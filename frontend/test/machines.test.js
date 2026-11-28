@@ -235,6 +235,40 @@ describe('useMachines', () => {
     expect(h.m.error.value).toBe('Failed to create an enrolment code')
   })
 
+  // A new daemon announces itself the moment it connects; while a code is on
+  // screen, an id the list does not have is the machine just enrolled.
+  it('hands over a machine enrolled while the code is on screen', async () => {
+    const onEnrolled = vi.fn()
+    const h = harness({ onEnrolled })
+    await h.m.load()
+    await h.m.requestCode()
+    h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm2', version: '0.9.3' } })
+    expect(onEnrolled).toHaveBeenCalledWith('m2')
+    expect(h.m.enrolmentCode.value).toBeNull()
+    expect(h.m.machines.value).toHaveLength(1)
+  })
+
+  it('does not hand over a listed machine, or any machine with no code on screen', async () => {
+    const onEnrolled = vi.fn()
+    const h = harness({ onEnrolled })
+    await h.m.load()
+    h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm2' } })
+    await h.m.requestCode()
+    h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm1', version: '0.9.3' } })
+    h.m.handleEvent({ type: 'machine.updated', payload: {} })
+    expect(onEnrolled).not.toHaveBeenCalled()
+    expect(h.m.enrolmentCode.value).not.toBeNull()
+    expect(h.m.machines.value[0].version).toBe('0.9.3')
+  })
+
+  it('ignores an enrolment when nobody asked to hear about it', async () => {
+    const h = harness()
+    await h.m.load()
+    await h.m.requestCode()
+    h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm2' } })
+    expect(h.m.enrolmentCode.value).toBeNull()
+  })
+
   it('folds live metrics into the row', async () => {
     const h = harness()
     await h.m.load()
