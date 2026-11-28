@@ -79,6 +79,7 @@ export function useMachines(deps = {}) {
     fetchMachines = api.fetchMachines,
     createEnrolmentCode = api.createEnrolmentCode,
     serverOrigin = api.serverOrigin,
+    onEnrolled = () => {},
   } = deps
 
   const machines = ref([])
@@ -140,6 +141,14 @@ export function useMachines(deps = {}) {
 
   function handleEvent(event) {
     if (event?.type === 'machine.updated') {
+      // A machine the list has never seen, while a code is on screen, is the
+      // one just enrolled: its daemon announces itself as soon as it connects.
+      const id = event.payload?.id
+      if (id && enrolmentCode.value && !machines.value.some((m) => m.id === id)) {
+        enrolmentCode.value = null
+        onEnrolled(id)
+        return
+      }
       machines.value = applyMachineEvent(machines.value, event)
       return
     }

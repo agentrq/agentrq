@@ -46,7 +46,7 @@ const {
   requestCode,
   dismissCode,
   handleEvent,
-} = useMachines()
+} = useMachines({ onEnrolled: (id) => router.push(`/machines/${id}#info`) })
 
 const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false })
 
