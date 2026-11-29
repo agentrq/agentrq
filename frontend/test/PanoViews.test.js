@@ -1547,7 +1547,9 @@ describe('a doc', () => {
       expect(text($(el, 'pano-save'))).toBe('Post note');
       expect($(el, 'pano-save').disabled).toBe(true);
       expect($(el, 'pano-editor-delete')).toBeNull();
-      expect($(el, 'pano-ttl-input').value).toBe('30');
+      // Empty: the server's default applies.
+      expect($(el, 'pano-ttl-input').value).toBe('');
+      expect($(el, 'pano-ttl-input').placeholder).toBe('Default');
       await click($(el, 'pano-preview-tab'));
       expect(text($(el, 'pano-preview'))).toBe('Nothing written yet.');
       // A browser agent's change has nothing to read back.
@@ -1567,7 +1569,7 @@ describe('a doc', () => {
       await type($(el, 'pano-title-input'), 'Fresh');
       await type($(el, 'pano-markdown-input'), 'Body');
       await click($(el, 'pano-save'));
-      expect(api.createPanoDoc).toHaveBeenCalledWith({ title: 'Fresh', markdown: 'Body', ttlDays: 30, color: 'blue', files: [] });
+      expect(api.createPanoDoc).toHaveBeenCalledWith({ title: 'Fresh', markdown: 'Body', ttlDays: 0, color: 'blue', files: [] });
       expect(lastToast()).toMatchObject({ type: 'success', message: 'Doc posted' });
       expect(router.currentRoute.value.path).toBe('/pano/new1');
     });

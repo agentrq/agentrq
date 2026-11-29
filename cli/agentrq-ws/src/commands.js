@@ -492,7 +492,7 @@ export const COMMANDS = [
       title: { type: 'string', short: 'T', description: "The doc's title (required)" },
       markdown: { type: 'string', short: 'M', description: "The doc's full markdown (@file or - for stdin; required)" },
       file: { type: 'string', multiple: true, description: 'A linked file, linked from the markdown by its file name (repeatable)' },
-      'ttl-days': { type: 'string', description: 'Days the doc lives after this save (default: 30, or its own)' },
+      'ttl-days': { type: 'string', description: 'Days the doc lives after this save (default: the server default, or its own)' },
       color: { type: 'string', description: `Its post-it's color: ${PANO_COLORS.join(', ')}` },
     },
     async run(ctx) {

@@ -174,7 +174,8 @@ type (
 			MaxFiles    int `yaml:"maxFiles"`
 		} `yaml:"skills"`
 		Pano struct {
-			MaxTTLDays int `yaml:"maxTtlDays"`
+			DefaultTTLDays int `yaml:"defaultTtlDays"`
+			MaxTTLDays     int `yaml:"maxTtlDays"`
 		} `yaml:"pano"`
 		// Hooks turn requests from outside services into events.
 		Hooks    hook.Config `yaml:"hooks"`
@@ -1623,6 +1624,7 @@ func applyLimits(cfg Config) error {
 	skill.MaxSkillFileBytes = cmp.Or(cfg.Skills.MaxFileSize, skill.DefaultMaxSkillFileBytes)
 	skill.MaxFiles = cmp.Or(cfg.Skills.MaxFiles, skill.DefaultMaxFiles)
 	crud.PanoMaxTTLDays = cmp.Or(cfg.Pano.MaxTTLDays, crud.DefaultPanoMaxTTLDays)
+	crud.PanoDefaultTTLDays = cmp.Or(cfg.Pano.DefaultTTLDays, crud.PanoMaxTTLDays)
 	crud.TeamSkillsPerWorkspace = cmp.Or(cfg.Teams.MaxSkillsPerWorkspace, crud.DefaultTeamSkillsPerWorkspace)
 	// Not cmp.Or: 0 is no cap here, not "unset".
 	crud.MachineMaxSessions = cfg.Machines.MaxSessions
@@ -1641,6 +1643,8 @@ func checkLimits(cfg Config) error {
 		return fmt.Errorf("skills.maxFiles: %d is negative", cfg.Skills.MaxFiles)
 	case cfg.Pano.MaxTTLDays < 0:
 		return fmt.Errorf("pano.maxTtlDays: %d is negative", cfg.Pano.MaxTTLDays)
+	case cfg.Pano.DefaultTTLDays < 0 || cfg.Pano.DefaultTTLDays > cmp.Or(cfg.Pano.MaxTTLDays, crud.DefaultPanoMaxTTLDays):
+		return fmt.Errorf("pano.defaultTtlDays: %d is not between 0 and pano.maxTtlDays", cfg.Pano.DefaultTTLDays)
 	case cfg.Machines.MaxSessions < 0:
 		return fmt.Errorf("machines.maxSessions: %d is negative", cfg.Machines.MaxSessions)
 	case cfg.Account.MaxExportsPerDay < 0:

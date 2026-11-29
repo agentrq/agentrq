@@ -148,10 +148,11 @@ artifacts:
   storage: ${AGENTRQ_ARTIFACTS_STORAGE:local}
 
 # Where Pano docs and their files are kept: "local" (<storage dir>/pano) or "s3", which
-# must then allow public reads under pano/. A doc lives 30 days from its last save
-# unless its writer asks otherwise, and maxTtlDays at most.
+# must then allow public reads under pano/. A doc lives defaultTtlDays from its last
+# save unless its writer asks otherwise (0: as long as maxTtlDays), and maxTtlDays at most.
 pano:
   storage: ${AGENTRQ_PANO_STORAGE:local}
+  defaultTtlDays: ${AGENTRQ_PANO_DEFAULT_TTL_DAYS:0}
   maxTtlDays: ${AGENTRQ_PANO_MAX_TTL_DAYS:365}
 
 # Hooks turn requests from outside services (a CI, GitHub) into events. Built-in

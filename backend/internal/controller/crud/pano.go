@@ -67,9 +67,6 @@ const (
 	PanoMaxCommentBytes  = 16 << 10
 	panoExcerptChars     = 280
 	panoMaxFilenameBytes = 255
-	// PanoDefaultTTLDays is how long a new doc lives when its writer does
-	// not say, or the longest allowed when that is shorter.
-	PanoDefaultTTLDays = 30
 	// DefaultPanoMaxTTLDays is pano.maxTtlDays when it is not set.
 	DefaultPanoMaxTTLDays = 365
 	// panoSweepBatch is how many expired docs one sweep query takes.
@@ -80,6 +77,10 @@ const (
 
 // PanoMaxTTLDays is the longest a doc may live, from pano.maxTtlDays.
 var PanoMaxTTLDays = DefaultPanoMaxTTLDays
+
+// PanoDefaultTTLDays is how long a new doc lives when its writer does not
+// say, from pano.defaultTtlDays, or PanoMaxTTLDays when that is not set.
+var PanoDefaultTTLDays = DefaultPanoMaxTTLDays
 
 // panoStale is the refusal of a write made without, or on a stale, version:
 // it names the current one, and what to do about it.
