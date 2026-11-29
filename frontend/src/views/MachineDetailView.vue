@@ -104,13 +104,25 @@ const TABS = [
 // Tracks an explicit click only. Until somebody clicks a tab, it follows
 // whether this machine has ever run a session — so a machine with none opens
 // straight on the form that starts one, and a machine that already has some
-// opens on the list of them. A tab named in the hash (`#info`) counts as a click.
-const hashTab = String(route.hash ?? '').slice(1)
-const chosenTab = ref(TABS.some((t) => t.id === hashTab) ? hashTab : '')
+// opens on the list of them. A tab named in the hash (`#info`) counts as a click,
+// and a real click drops the hash, or a reload or Back would reopen that tab.
+const tabInHash = (hash) => {
+  const id = String(hash ?? '').slice(1)
+  return TABS.some((t) => t.id === id) ? id : ''
+}
+const chosenTab = ref(tabInHash(route.hash))
+watch(
+  () => route.hash,
+  (hash) => {
+    const id = tabInHash(hash)
+    if (id) chosenTab.value = id
+  }
+)
 const activeTab = computed({
   get: () => chosenTab.value || (sessions.value.length === 0 ? 'new-session' : 'sessions'),
   set: (id) => {
     chosenTab.value = id
+    if (route.hash) router.replace({ query: route.query, hash: '' })
   },
 })
 
