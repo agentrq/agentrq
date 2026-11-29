@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -272,6 +273,45 @@ func TestGetTask_MessagesSinceKeepsOnlyLaterMessages(t *testing.T) {
 	}
 	if want := []string{"The session restarted", "From main."}; !slices.Equal(kept, want) {
 		t.Errorf("messages = %q, want %q", kept, want)
+	}
+}
+
+// get reads a card by its text: the card's JSON is for the page, and would
+// only fill the agent's context.
+func TestGetTask_LeavesOutCardJSON(t *testing.T) {
+	card := []any{map[string]any{"version": "1.0", "createSurface": map[string]any{"surfaceId": "s"}}}
+	reply := message(0, "agent", "Build is green.", map[string]any{"type": "a2ui", "surfaceId": "s", "messages": card})
+	question := message(1, "agent", "Release it?", map[string]any{"type": "elicitation_request", "mode": "a2ui", "status": "pending", "messages": card})
+	plain := message(2, "human", "Yes.", map[string]any{"slack_user": "U1"})
+	srv := taskServer(&mockTaskCrud{getTask: func(context.Context, entity.GetTaskRequest) (*entity.GetTaskResponse, error) {
+		return &entity.GetTaskResponse{Task: entity.Task{ID: testTriggerID, WorkspaceID: testWorkspace, Messages: []entity.Message{reply, question, plain}}}, nil
+	}})
+	text := textOf(t, callTask(t, srv, "get", map[string]any{}))
+	if strings.Contains(text, "createSurface") {
+		t.Errorf("get carries a card's JSON: %s", text)
+	}
+	var got view.GetTaskResponse
+	if err := json.Unmarshal([]byte(text), &got); err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	for _, m := range got.Task.Messages {
+		said = append(said, m.Text)
+	}
+	if want := []string{"Build is green.", "Release it?", "Yes."}; !slices.Equal(said, want) {
+		t.Fatalf("messages = %q, want %q", said, want)
+	}
+	for i, wantUI := range []bool{true, true, false} {
+		meta, _ := got.Task.Messages[i].Metadata.(map[string]any)
+		if (meta["ui"] == true) != wantUI {
+			t.Errorf("message %d metadata = %v, want ui %v", i, meta, wantUI)
+		}
+	}
+	if meta, _ := got.Task.Messages[1].Metadata.(map[string]any); meta["status"] != "pending" {
+		t.Errorf("the card question lost its status: %v", meta)
+	}
+	if reply.Metadata.(map[string]any)["messages"] == nil {
+		t.Error("withoutCards changed the task's own message")
 	}
 }
 

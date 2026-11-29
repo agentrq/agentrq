@@ -755,7 +755,7 @@ func (s *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolRe
 		res.Task.ToolCalls = nil
 	}
 	state := replyState(res.Task.Messages)
-	res.Task.Messages = messagesAfter(res.Task.Messages, since)
+	res.Task.Messages = withoutCards(messagesAfter(res.Task.Messages, since))
 
 	return textResponse(string(apiMapper.FromGetTaskResponseEntityToMCPResponse(res, state))), nil, nil
 }
