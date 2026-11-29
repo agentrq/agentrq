@@ -12,7 +12,7 @@ Components: `Text` (`text`, markdown; `variant` caption), `Image` (`url`), `Icon
 Patterns:
 - Result: Card → Column → Text `## Title`, Text, `Chart`.
 - Comparison: Card → List over `/rows` → Row → Text name, value.
-- Status: Card → Column → `Progress`, a Row per check: Icon `check`/`error`, Text.
+- Status: Card → Column → `Progress`, Rows of Icon (`check` done, `refresh` running, `moreHoriz` queued, `error`) + Text.
 
 ```json
 {"action":"reply","payload":{"taskId":"0kGogHmaqvZ","text":"Build passed: 412 tests.","ui":[{"version":"1.0","createSurface":{"surfaceId":"build","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},{"version":"1.0","updateComponents":{"surfaceId":"build","components":[{"id":"root","component":"Card","child":"title"},{"id":"title","component":"Text","text":"## Build passed"}]}}]}}
