@@ -122,7 +122,7 @@ describe('ExtensionsView without Node.js', () => {
     await nextTick();
     expect(find('node-prompt').textContent).toContain('50%');
 
-    find('node-prompt').click();
+    find('node-prompt').querySelector('[data-test=modal-backdrop]').click();
     await settle();
     expect(find('node-prompt')).not.toBeNull();
     expect(extensions.cancelNodeDownload).not.toHaveBeenCalled();
@@ -135,7 +135,7 @@ describe('ExtensionsView without Node.js', () => {
     expect(find('node-error')).toBeNull();
 
     // Idle, the backdrop puts the question away.
-    find('node-prompt').click();
+    find('node-prompt').querySelector('[data-test=modal-backdrop]').click();
     await settle();
     expect(find('node-prompt')).toBeNull();
   });

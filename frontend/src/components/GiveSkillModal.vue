@@ -9,44 +9,33 @@
      A refusal (a name the team workspace has, a full one) stays on screen in
      the server's words, so another can be picked. -->
 <template>
-  <Teleport to="body">
-    <div v-if="show" data-test="give-skill-modal" class="fixed inset-0 z-[100] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="give-skill-title">
-      <div class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" aria-hidden="true" @click="$emit('close')"></div>
-      <div class="relative z-[110] w-full max-w-md bg-white dark:bg-zinc-900 rounded-sm border border-gray-100 dark:border-zinc-800 shadow-2xl">
-        <div class="p-6 space-y-3">
-          <h3 id="give-skill-title" class="text-lg font-bold text-gray-900 dark:text-zinc-50 tracking-tight">Give to team</h3>
-          <p class="text-[13px] leading-relaxed text-gray-500 dark:text-zinc-400">
-            <span class="font-mono font-semibold text-gray-900 dark:text-white">{{ name }}</span>
-            moves out of your skills and belongs to the team workspace<template v-if="teamWorkspaces.length === 1">
-            <span class="font-semibold text-gray-900 dark:text-white">{{ teamWorkspaces[0].name }}</span> in {{ teamWorkspaces[0].teamName }}</template>.
-            Every teammate can then read and change it.
-          </p>
-          <label v-if="teamWorkspaces.length > 1" class="block">
-            <span class="block text-[9px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 mb-1">Team workspace</span>
-            <select v-model="picked" data-test="give-skill-target"
-                    class="w-full px-3 py-2 text-xs bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-sm text-gray-900 dark:text-zinc-100 focus:outline-none focus:border-gray-400 dark:focus:border-zinc-500">
-              <option v-for="t in teamWorkspaces" :key="t.id" :value="t.id">{{ t.name }} · {{ t.teamName }}</option>
-            </select>
-          </label>
-          <p v-if="error" data-test="give-skill-error" role="alert" class="text-[11px] font-bold text-red-600 dark:text-red-400 break-words">{{ error }}</p>
-        </div>
-        <div class="px-6 py-4 bg-gray-50/50 dark:bg-zinc-800/50 border-t border-gray-100 dark:border-zinc-800 flex flex-row-reverse gap-3">
-          <button type="button" data-test="give-skill-confirm" :disabled="busy || !picked" @click="$emit('confirm', picked)"
-                  class="px-5 py-2 rounded-sm bg-black dark:bg-white text-white dark:text-black text-[10px] font-black uppercase tracking-widest hover:opacity-90 disabled:opacity-40">
-            {{ busy ? 'Giving…' : 'Give' }}
-          </button>
-          <button type="button" data-test="give-skill-cancel" @click="$emit('close')"
-                  class="px-5 py-2 rounded-sm border border-gray-200 dark:border-zinc-700 text-[10px] font-semibold text-gray-700 dark:text-zinc-300 hover:bg-gray-50 dark:hover:bg-zinc-800">
-            Cancel
-          </button>
-        </div>
-      </div>
+  <ModalShell :show="show" title="Give to team" teleport data-test="give-skill-modal" @close="emit('close')">
+    <p>
+      <span class="font-mono font-semibold text-gray-900 dark:text-white">{{ name }}</span>
+      moves out of your skills and belongs to the team workspace<template v-if="teamWorkspaces.length === 1">
+      <span class="font-semibold text-gray-900 dark:text-white">{{ teamWorkspaces[0].name }}</span> in {{ teamWorkspaces[0].teamName }}</template>.
+      Every teammate can then read and change it.
+    </p>
+    <div v-if="teamWorkspaces.length > 1" class="space-y-1.5">
+      <label for="give-skill-target" :class="LABEL">Team workspace</label>
+      <select id="give-skill-target" v-model="picked" data-test="give-skill-target" :class="FIELD">
+        <option v-for="t in teamWorkspaces" :key="t.id" :value="t.id">{{ t.name }} · {{ t.teamName }}</option>
+      </select>
     </div>
-  </Teleport>
+    <p v-if="error" data-test="give-skill-error" role="alert" :class="['break-words', ERROR]">{{ error }}</p>
+    <template #footer>
+      <button type="button" data-test="give-skill-cancel" @click="emit('close')" :class="SECONDARY_BUTTON">Cancel</button>
+      <button type="button" data-test="give-skill-confirm" :disabled="busy || !picked" @click="emit('confirm', picked)" :class="PRIMARY_BUTTON">
+        {{ busy ? 'Giving…' : 'Give' }}
+      </button>
+    </template>
+  </ModalShell>
 </template>
 
 <script setup>
 import { ref, watch } from 'vue';
+import ModalShell from './ModalShell.vue';
+import { ERROR, FIELD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -56,7 +45,7 @@ const props = defineProps({
   busy: { type: Boolean, default: false },
   error: { type: String, default: '' },
 });
-defineEmits(['close', 'confirm']);
+const emit = defineEmits(['close', 'confirm']);
 
 // The first one to start with, each time it opens.
 const picked = ref('');

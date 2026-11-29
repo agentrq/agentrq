@@ -162,15 +162,15 @@ describe('the sidebar', () => {
     input.value = ' '
     input.dispatchEvent(new Event('input'))
     await settle()
-    const submit = document.body.querySelector('[aria-labelledby=fork-modal-title] button[type=submit]')
+    const submit = document.body.querySelector('[data-test=fork-modal] button[type=submit]')
     expect(submit.disabled).toBe(true) // "-" is no name
-    document.body.querySelector('[aria-labelledby=fork-modal-title] form').dispatchEvent(new Event('submit', { cancelable: true }))
+    document.body.querySelector('[data-test=fork-modal] form').dispatchEvent(new Event('submit', { cancelable: true }))
     await settle()
     expect(forkWorkspace).not.toHaveBeenCalled()
     input.value = 'ops-experiment'
     input.dispatchEvent(new Event('input'))
     await settle()
-    document.body.querySelector('[aria-labelledby=fork-modal-title] form').dispatchEvent(new Event('submit', { cancelable: true }))
+    document.body.querySelector('[data-test=fork-modal] form').dispatchEvent(new Event('submit', { cancelable: true }))
     await settle()
     expect(forkWorkspace).toHaveBeenCalledWith('p1', { name: 'ops-experiment' })
     expect(push).toHaveBeenCalledWith('/workspaces/f9')
@@ -187,7 +187,7 @@ describe('the sidebar', () => {
     expect(merge.disabled).toBe(true)
     merge.click()
     await settle()
-    expect(document.body.querySelector('[aria-labelledby=merge-modal-title]')).toBe(null)
+    expect(document.body.querySelector('[data-test=merge-modal]')).toBe(null)
   })
 
   it('confirms a merge with what will happen, then says how many moved and goes to the parent', async () => {
@@ -197,8 +197,8 @@ describe('the sidebar', () => {
     await settle()
     menuButtons()[0].click()
     await settle()
-    const dialog = document.body.querySelector('[aria-labelledby=merge-modal-title]')
-    expect(text(dialog.querySelector('#merge-modal-title'))).toBe('Merge into ops')
+    const dialog = document.body.querySelector('[data-test=merge-modal]')
+    expect(text(dialog.querySelector('h3'))).toBe('Merge into ops')
     expect(text(dialog.querySelector('[data-test=merge-message]'))).toBe(
       "The fork's agent is stopped, 2 tasks move back to ops, and the fork is removed. Its folder on the machine is left as it is: /home/me/.agentrq/forks/f1"
     )
@@ -217,7 +217,7 @@ describe('the sidebar', () => {
       await settle()
       menuButtons()[0].click()
       await settle()
-      return document.body.querySelector('[aria-labelledby=merge-modal-title]')
+      return document.body.querySelector('[data-test=merge-modal]')
     }
     let dialog = await open()
     const box = dialog.querySelector('[data-test=merge-delete-folder]')
@@ -245,7 +245,7 @@ describe('the sidebar', () => {
     await settle()
     menuButtons()[0].click()
     await settle()
-    const dialog = document.body.querySelector('[aria-labelledby=merge-modal-title]')
+    const dialog = document.body.querySelector('[data-test=merge-modal]')
     expect(dialog.querySelector('[data-test=merge-delete-folder]')).toBe(null)
     ;[...dialog.querySelectorAll('button')].find((b) => text(b) === 'Merge').click()
     await settle()
@@ -260,7 +260,7 @@ describe('the sidebar', () => {
     await settle()
     menuButtons()[0].click()
     await settle()
-    ;[...document.body.querySelectorAll('[aria-labelledby=merge-modal-title] button')].find((b) => text(b) === 'Merge').click()
+    ;[...document.body.querySelectorAll('[data-test=merge-modal] button')].find((b) => text(b) === 'Merge').click()
     await settle()
     expect(useToasts().toasts.value.at(-1).message).toBe('a task in this fork was reopened')
     expect(push).not.toHaveBeenCalled()

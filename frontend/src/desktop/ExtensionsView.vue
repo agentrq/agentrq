@@ -207,18 +207,13 @@
 
     <!-- A click outside puts the question away, but never a download under
          way: only Cancel stops that. -->
-    <div v-if="promptDownloadNode" data-test="node-prompt" role="dialog" aria-modal="true" aria-labelledby="node-prompt-title"
-         class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4"
-         @click.self="downloadingNode || cancelDownloadNode()">
-      <div class="w-full max-w-md bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-sm p-5">
-        <h2 id="node-prompt-title" class="text-lg font-black text-gray-900 dark:text-white">
-          {{ node?.update ? 'Update Node.js?' : 'Download Node.js?' }}
-        </h2>
-        <p class="mt-2 text-[11px] leading-relaxed text-gray-700 dark:text-zinc-300">
+    <ModalShell :show="promptDownloadNode" :title="node?.update ? 'Update Node.js?' : 'Download Node.js?'" data-test="node-prompt"
+                @close="downloadingNode || cancelDownloadNode()">
+        <p>
           Extensions run on Node.js {{ node?.version }}. AgentRQ downloads it once from nodejs.org
           ({{ nodeSize }}), checks it against a pinned SHA-256, and keeps it in its own data folder.
         </p>
-        <div v-if="downloadingNode" class="mt-4">
+        <div v-if="downloadingNode">
           <div class="flex justify-between text-[10px] font-mono text-gray-600 dark:text-zinc-400 mb-1">
             <span>Downloading…</span>
             <span>{{ nodePercent }}%</span>
@@ -229,21 +224,16 @@
           </div>
         </div>
         <p v-if="nodeError" data-test="node-error"
-           class="mt-4 px-3 py-2 rounded-sm border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-[11px] text-amber-800 dark:text-amber-300">
+           class="px-3 py-2 rounded-sm border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-[11px] text-amber-800 dark:text-amber-300">
           {{ nodeError }}
         </p>
-        <div class="mt-5 flex items-center justify-end gap-2">
-          <button type="button" data-test="node-cancel" @click="cancelDownloadNode()"
-                  class="px-4 py-2 rounded-lg border border-gray-200 dark:border-zinc-800 text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-300 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors">
-            Cancel
-          </button>
-          <button type="button" data-test="node-download" @click="downloadNode()" :disabled="downloadingNode"
-                  class="px-4 py-2 rounded-lg bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest hover:opacity-80 disabled:opacity-40 transition-all">
+        <template #footer>
+          <button type="button" data-test="node-cancel" @click="cancelDownloadNode()" :class="SECONDARY_BUTTON">Cancel</button>
+          <button type="button" data-test="node-download" @click="downloadNode()" :disabled="downloadingNode" :class="PRIMARY_BUTTON">
             {{ downloadingNode ? 'Downloading…' : nodeError ? 'Try again' : 'Download' }}
           </button>
-        </div>
-      </div>
-    </div>
+        </template>
+    </ModalShell>
 
     <ExtensionGrantDialog v-if="candidate"
                           :candidate="candidate"
@@ -268,11 +258,12 @@
  * actually running, which is not the same as being enabled.
  */
 import { computed, onMounted } from 'vue';
-import { PRIMARY_BUTTON } from '../utils/formStyles';
 
 import { megabytes, useExtensionCatalogue } from '../composables/useExtensionCatalogue';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import ExtensionGrantDialog from './ExtensionGrantDialog.vue';
+import ModalShell from '../components/ModalShell.vue';
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
 
 const GROUP_LABELS = {
   installed: 'Installed',

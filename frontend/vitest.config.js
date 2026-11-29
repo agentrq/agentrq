@@ -212,6 +212,7 @@ export default defineConfig({
         'src/components/ToggleSwitch.vue',
         'src/components/SegmentedControl.vue',
         'src/components/SettingsTabs.vue',
+        'src/components/ModalShell.vue',
         'src/components/BarChart.vue',
         'src/utils/formStyles.js',
         'src/utils/forms.js',
