@@ -18,7 +18,7 @@ This document outlines the core design principles and UI patterns to ensure cons
 ## 3. Topography & Components
 
 - **Main Action Buttons**:
-  - Rounding: `rounded-lg` (sharp and disciplined, not pill-shaped).
+  - Rounding: `rounded-sm` (sharp and disciplined; the shared `BUTTON` token sets it, so change it there).
   - Font Size: `text-[11px]` font-black uppercase tracking-widest.
   - Colors: `bg-black` for primary, `bg-white` with `border-gray-200` for secondary.
 - **A page's "+ New / + Add" button is `PageActionButton.vue`** (New Task's look), never a hand-rolled one; a test fails on a copy.
