@@ -203,6 +203,58 @@ describe('SegmentedControl, drawn by the caller', () => {
     }
     expect(show.mock.calls.map((c) => [c[1], c[2]])).toEqual([['Pick A', 'top'], ['Pick C', 'bottom']])
     expect(hide).toHaveBeenCalledTimes(2)
+    el.querySelector('[data-test="a"]').click()
+    el.querySelector('[data-test="b"]').click()
+    expect(hide.mock.calls.length, 'a click on a pill with a tip hides it').toBeGreaterThan(2)
+  })
+
+  it('answers a second click on a pill after the parent refused the first', async () => {
+    const picked = ref('a')
+    let accept = false
+    const asked = []
+    const el = mount(() => h(SegmentedControl, {
+      modelValue: picked.value,
+      'onUpdate:modelValue': (v) => { asked.push(v); if (accept) picked.value = v },
+      options: [{ value: 'a', label: 'A', test: 'a' }, { value: 'b', label: 'B', test: 'b' }],
+    }))
+    await nextTick()
+    const [a, b] = ['a', 'b'].map((t) => el.querySelector(`[data-test="${t}"] input`))
+    b.click()
+    await nextTick()
+    await nextTick()
+    expect(asked).toEqual(['b'])
+    expect([a.checked, b.checked], 'the refused radio unchecked, the held one checked again').toEqual([true, false])
+    accept = true
+    b.click()
+    await nextTick()
+    await nextTick()
+    expect(asked).toEqual(['b', 'b'])
+    expect(picked.value).toBe('b')
+    expect([a.checked, b.checked]).toEqual([false, true])
+  })
+
+  it('keeps Enter on a pill from submitting its form', async () => {
+    const el = mount(() => [h(SegmentedControl, { modelValue: 'a', options: [{ value: 'a', label: 'A' }] }),
+      h(SegmentedControl, { chat: true, modelValue: 'a', options: [{ value: 'a', label: 'A' }] })])
+    await nextTick()
+    for (const input of el.querySelectorAll('input')) {
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true })
+      input.dispatchEvent(enter)
+      expect(enter.defaultPrevented).toBe(true)
+    }
+  })
+
+  it('does not throw when a pick unmounts the control', async () => {
+    const shown = ref(true)
+    const el = mount(() => shown.value && h(SegmentedControl, {
+      modelValue: 'a', 'onUpdate:modelValue': () => { shown.value = false },
+      options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B', test: 'b' }],
+    }))
+    await nextTick()
+    el.querySelector('[data-test="b"] input').click()
+    await nextTick()
+    await nextTick()
+    expect(el.querySelector('[role="radiogroup"]')).toBeNull()
   })
 })
 
