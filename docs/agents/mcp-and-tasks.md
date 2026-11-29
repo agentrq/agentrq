@@ -276,7 +276,7 @@ Every hand-off of a not started task (the pushes, the reassign push, Slack and
 attachment (`getAttachment` answers base64 on local storage; `agentrq-ws`
 needs npx), then
 `workspace` get and `memory` load, the `updateStatus` call that completes
-it, and a real `help` call for an unsure payload. Without them agents started late and never read the task's messages; a
+it, and a real `help` call to use instead of guessing a tool's inputs. Without them agents started late and never read the task's messages; a
 new delivery path must add it too.
 
 ## The workspace's notes go with the task, never in it

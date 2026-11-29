@@ -9,7 +9,7 @@
 // each call, with the task's real ID. Attachments are offered both ways:
 // getAttachment answers base64 where storage is local, and the CLI, which
 // writes to disk, needs npx. A last line points at the help tool with a real
-// call, so an agent unsure of a payload asks the server rather than guessing.
+// call, so an agent that doesn't know a tool's inputs asks the server rather than guessing.
 package taskinstruction
 
 import "fmt"
@@ -29,5 +29,5 @@ func Start(taskID string) string {
 		"\n3) Read the workspace's mission: workspace {\"action\": \"get\"}" +
 		"\n4) Load the workspace's memory: memory {\"action\": \"load\"}" +
 		fmt.Sprintf("\n5) Work the task described below; when it is done, reply a summary, then mark it completed: task {\"action\": \"updateStatus\", \"payload\": {\"taskId\": %q, \"status\": \"completed\"}}", taskID) +
-		"\nUnsure of an action's payload? Ask help, which answers its fields and an example: help {\"action\": \"task.reply\"}"
+		"\nIf you don't know a tool's inputs, do not guess: use the help tool, which answers an action's fields and an example, e.g. help {\"action\": \"task.reply\"}"
 }
