@@ -53,17 +53,21 @@ vi.mock('../src/composables/useSpeechToText', async () => {
 
 // The event stream, faked: the page's handlers are kept so a test can send
 // them an event.
-const bus = vi.hoisted(() => ({ handlers: [], connect: vi.fn(), disconnect: vi.fn() }));
-vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({
-    connect: bus.connect,
-    disconnect: bus.disconnect,
-    onEvent: (fn) => {
-      bus.handlers.push(fn);
-      return () => {};
-    },
-  }),
-}));
+const bus = vi.hoisted(() => ({ handlers: [], connect: vi.fn(), disconnect: vi.fn(), isConnected: null }));
+vi.mock('../src/useEventBus', async () => {
+  const { ref } = await import('vue');
+  return {
+    useEventBus: () => ({
+      connect: bus.connect,
+      disconnect: bus.disconnect,
+      isConnected: (bus.isConnected = ref(false)),
+      onEvent: (fn) => {
+        bus.handlers.push(fn);
+        return () => {};
+      },
+    }),
+  };
+});
 
 const { default: PanoView } = await import('../src/views/PanoView.vue');
 const { default: PanoDocView } = await import('../src/views/PanoDocView.vue');
@@ -484,6 +488,18 @@ describe('the board', () => {
     notifyWebMCPChange();
     await settle();
     expect(api.listPanoDocs).toHaveBeenCalledTimes(3);
+  });
+  it('reads the board again when its stream reopens, not when it first opens', async () => {
+    await mount('/pano');
+    bus.isConnected.value = true;
+    await settle();
+    expect(api.listPanoDocs).toHaveBeenCalledTimes(1);
+    bus.isConnected.value = false;
+    await settle();
+    expect(api.listPanoDocs).toHaveBeenCalledTimes(1);
+    bus.isConnected.value = true;
+    await settle();
+    expect(api.listPanoDocs).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -1269,6 +1285,42 @@ describe('a doc', () => {
       await click(modalButton('Cancel'));
       expect(await dialogGone()).toBe(true);
       expect(api.deletePanoDoc).not.toHaveBeenCalled();
+    });
+
+    it('reads the doc again when its stream reopens, but not when it first opens, or over an edit', async () => {
+      const { el } = await mount('/pano/d1');
+      const reopen = async () => {
+        bus.isConnected.value = false;
+        await settle();
+        bus.isConnected.value = true;
+        await settle();
+      };
+      bus.isConnected.value = true;
+      await settle();
+      expect(api.getPanoDoc).toHaveBeenCalledTimes(1);
+      await reopen();
+      expect(api.getPanoDoc).toHaveBeenCalledTimes(2);
+      expect(text(el)).not.toContain('Loading…');
+      await click($(el, 'pano-edit'));
+      await reopen();
+      expect(api.getPanoDoc).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not read back its own delete when its stream reopens', async () => {
+      const removed = deferred();
+      api.deletePanoDoc.mockReturnValueOnce(removed.promise);
+      const { el } = await mount('/pano/d1');
+      bus.isConnected.value = true;
+      await settle();
+      await click($(el, 'pano-delete'));
+      await click(modalButton('Delete'));
+      bus.isConnected.value = false;
+      await settle();
+      bus.isConnected.value = true;
+      await settle();
+      expect(api.getPanoDoc).toHaveBeenCalledTimes(1);
+      removed.resolve(true);
+      await settle();
     });
 
     it('reads the doc back when it changes, but not for another doc, another event, or over an edit', async () => {

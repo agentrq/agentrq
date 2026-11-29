@@ -45,7 +45,17 @@ const { workspaces } = storeToRefs(useWorkspaceStore())
 // Shared with a team, a doc is read by its members; in none, there is no one to share with.
 const { teams } = storeToRefs(useTeamStore())
 const { notifySuccess, notifyError } = useToasts()
-const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false })
+const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false })
+// The stream reopening (a drop, or the app back from the background) means
+// changes may have been missed, a task's status on an item among them, and
+// nothing replays them: read the doc again, never over an edit. Not on the
+// first open, which follows the load that just read it.
+let streamOpened = false
+watch(isConnected, (now) => {
+  if (!now) return
+  if (streamOpened && !editing.value && !deleting) load({ quiet: true })
+  streamOpened = true
+})
 
 const commentText = ref('')
 const commentInput = ref(null)
