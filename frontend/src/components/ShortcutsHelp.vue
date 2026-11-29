@@ -45,12 +45,12 @@ const groups = computed(() =>
     <section v-for="group in groups" :key="group.scope" class="px-5 py-4 border-b border-gray-100 dark:border-zinc-800">
       <h4 class="text-[9px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 mb-3">{{ group.title }}</h4>
       <ul class="flex flex-col gap-2.5">
-        <li v-for="item in group.items" :key="item.id" class="flex items-baseline justify-between gap-4">
+        <li v-for="item in group.items" :key="item.id" class="flex items-start justify-between gap-4">
           <span class="min-w-0">
             <span class="block text-[13px] font-medium text-gray-900 dark:text-zinc-100">{{ item.label }}</span>
             <span v-if="item.hint" class="block text-[11px] text-gray-400 dark:text-zinc-500">{{ item.hint }}</span>
           </span>
-          <kbd class="shrink-0 text-[10px] font-mono text-gray-700 dark:text-zinc-200 border border-gray-200 dark:border-zinc-700 rounded px-1.5 py-0.5">{{ item.combo }}</kbd>
+          <kbd data-test="shortcut-key" class="shrink-0 min-w-[22px] text-center text-[10px] leading-none font-mono text-gray-700 dark:text-zinc-200 border border-gray-200 dark:border-zinc-700 rounded px-1.5 py-[5px] [text-box:trim-both_cap_alphabetic]">{{ item.combo }}</kbd>
         </li>
       </ul>
     </section>
