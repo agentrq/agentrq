@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -25,7 +26,7 @@ var icon string
 
 var manifest = sdk.Manifest{
 	Name:        "jira",
-	Version:     "1.2.0",
+	Version:     "1.3.0",
 	Icon:        sdk.SVGIcon(icon),
 	Description: "Jira Cloud issues and comments, from an admin webhook (checks X-Hub-Signature) or an Automation rule's Send web request (checks a bearer token).",
 	Inputs: []sdk.Input{
@@ -34,12 +35,17 @@ var manifest = sdk.Manifest{
 		{Name: "actors", Label: "Actors: Jira account ids; one must have run the rule, changed the issue or commented", Placeholder: "5b10ac8d82e05b22cc7d4ef5", Type: "array", Items: "string", Required: true},
 		{Name: "projects", Label: "Project keys, such as ABC (empty is every project)", Placeholder: "ABC, OPS", Type: "array", Items: "string"},
 		{Name: "labels", Label: "Labels; the issue must have one (empty is any issue)", Placeholder: "bug, backend", Type: "array", Items: "string"},
+		{Name: "ignore", Label: "Ignore: Jira account ids whose own changes and comments never fire, such as the agent's", Placeholder: "712020:5c8f3d2a-9b1e-4c6d-8f7a-2e4b6d8a0c1f", Type: "array", Items: "string"},
+		{Name: "fields", Label: "Changed fields; an update must change one (empty is any change)", Placeholder: "status, assignee", Type: "array", Items: "string"},
+		{Name: "commentKeywords", Label: "Comment keywords; a comment must contain one (empty is any comment)", Placeholder: "/agent", Type: "array", Items: "string"},
 	},
 	Events: []sdk.Event{
 		{Name: "jira.issue.sent", Description: "An Automation rule sent an issue, such as from a manual \"Send to AgentRQ\" action"},
 		{Name: "jira.issue.created", Description: "An issue was created"},
 		{Name: "jira.issue.updated", Description: "An issue was updated; the payload says what changed"},
+		{Name: "jira.issue.deleted", Description: "An issue was deleted"},
 		{Name: "jira.comment.created", Description: "A comment was added to an issue"},
+		{Name: "jira.comment.updated", Description: "A comment on an issue was edited"},
 	},
 }
 
@@ -50,6 +56,9 @@ const (
 	maxComment     = 4 << 10
 	maxValue       = 200
 	maxChanges     = 20
+	// sendWindow is how close, in milliseconds, two sends of one issue must
+	// be for the second to count as a double click.
+	sendWindow = 10_000
 )
 
 func main() { sdk.Main(manifest, handle) }
@@ -77,24 +86,38 @@ type issue struct {
 		Reporter    *person         `json:"reporter"`
 		Assignee    *person         `json:"assignee"`
 		Labels      []string        `json:"labels"`
+		Parent      *struct {
+			Key    string `json:"key"`
+			Fields struct {
+				Summary string `json:"summary"`
+			} `json:"fields"`
+		} `json:"parent"`
+		Attachment []json.RawMessage `json:"attachment"`
 	} `json:"fields"`
 }
 
 type payload struct {
-	WebhookEvent string  `json:"webhookEvent"`
-	User         *person `json:"user"`
-	Issue        *issue  `json:"issue"`
-	Comment      *struct {
-		Body   json.RawMessage `json:"body"`
-		Author *person         `json:"author"`
+	WebhookEvent string `json:"webhookEvent"`
+	// IssueEventType is Jira's own name for what happened, such as
+	// issue_commented on the jira:issue_updated a comment also sends.
+	IssueEventType string  `json:"issue_event_type_name"`
+	Timestamp      int64   `json:"timestamp"`
+	User           *person `json:"user"`
+	Issue          *issue  `json:"issue"`
+	Comment        *struct {
+		Body         json.RawMessage `json:"body"`
+		Author       *person         `json:"author"`
+		UpdateAuthor *person         `json:"updateAuthor"`
 	} `json:"comment"`
 	Changelog *struct {
-		Items []struct {
-			Field      string `json:"field"`
-			FromString string `json:"fromString"`
-			ToString   string `json:"toString"`
-		} `json:"items"`
+		Items []change `json:"items"`
 	} `json:"changelog"`
+}
+
+type change struct {
+	Field      string `json:"field"`
+	FromString string `json:"fromString"`
+	ToString   string `json:"toString"`
 }
 
 func handle(in sdk.In) sdk.Result {
@@ -116,12 +139,16 @@ func handle(in sdk.In) sdk.Result {
 	if name == "" {
 		return sdk.Accept()
 	}
-	if !wanted(in, p) {
+	if !wanted(in, p, name) {
 		return sdk.Accept()
 	}
 	ev := event(name, p)
-	if id := in.Request.Header("X-Atlassian-Webhook-Identifier"); len(id) <= 255 {
+	if id := in.Request.Header("X-Atlassian-Webhook-Identifier"); id != "" && len(id) <= 255 {
 		ev.DedupKey = id
+	} else if name == "jira.issue.sent" && p.Timestamp > 0 {
+		// A rule sends no identifier, so a double click would make two
+		// tasks; the issue and the window of Jira's timestamp make one key.
+		ev.DedupKey = fmt.Sprintf("sent:%s:%d", cut(p.Issue.Key, 200, ""), p.Timestamp/sendWindow)
 	}
 	return sdk.Accept(ev)
 }
@@ -147,17 +174,27 @@ func authentic(in sdk.In) string {
 }
 
 // webhookEvents maps the webhook events the hook takes to its own.
+// Issue links are not taken: their body names no issue to filter on.
 var webhookEvents = map[string]string{
 	"jira:issue_created": "jira.issue.created",
 	"jira:issue_updated": "jira.issue.updated",
+	"jira:issue_deleted": "jira.issue.deleted",
 	"comment_created":    "jira.comment.created",
+	"comment_updated":    "jira.comment.updated",
 }
 
 // eventName is the event a body stands for, or "" for one of no interest.
 func eventName(p payload) string {
 	hasIssue := p.Issue != nil && p.Issue.Key != ""
 	switch p.WebhookEvent {
-	case "jira:issue_created", "jira:issue_updated", "comment_created":
+	case "jira:issue_updated":
+		// A comment added, edited or deleted is also sent as an update that
+		// changes nothing; the comment's own event stands for it, so taking
+		// both would start two tasks.
+		if hasIssue && !strings.HasPrefix(p.IssueEventType, "issue_comment") {
+			return webhookEvents[p.WebhookEvent]
+		}
+	case "jira:issue_created", "jira:issue_deleted", "comment_created", "comment_updated":
 		if hasIssue {
 			return webhookEvents[p.WebhookEvent]
 		}
@@ -172,26 +209,53 @@ func eventName(p payload) string {
 }
 
 // wanted reports whether an issue passes the registration's filters.
-func wanted(in sdk.In, p payload) bool {
+func wanted(in sdk.In, p payload, name string) bool {
 	is := p.Issue
+	acting := []*person{p.User}
+	if p.Comment != nil {
+		if name == "jira.comment.updated" {
+			acting = append(acting, p.Comment.UpdateAuthor)
+		} else {
+			acting = append(acting, p.Comment.Author)
+		}
+	}
+	// Before actors: an agent working in Jira as one of them would otherwise
+	// start a task with each of its own comments.
+	if matches(in.Strings("ignore"), acting...) {
+		return false
+	}
 	if projects := in.Strings("projects"); len(projects) > 0 {
 		key := projectKey(is)
-		if !slices.ContainsFunc(projects, func(p string) bool { return strings.EqualFold(p, key) }) {
+		if !containsFold(projects, key) {
 			return false
 		}
 	}
 	if labels := in.Strings("labels"); len(labels) > 0 &&
-		!slices.ContainsFunc(is.Fields.Labels, func(l string) bool { return slices.Contains(labels, l) }) {
+		!slices.ContainsFunc(is.Fields.Labels, func(l string) bool { return containsFold(labels, l) }) {
 		return false
+	}
+	if fields := in.Strings("fields"); len(fields) > 0 && name == "jira.issue.updated" &&
+		(p.Changelog == nil || !slices.ContainsFunc(p.Changelog.Items, func(c change) bool { return containsFold(fields, c.Field) })) {
+		return false
+	}
+	if keywords := in.Strings("commentKeywords"); len(keywords) > 0 && strings.HasPrefix(name, "jira.comment.") {
+		body := ""
+		if p.Comment != nil {
+			body = strings.ToLower(text(p.Comment.Body))
+		}
+		if !slices.ContainsFunc(keywords, func(k string) bool { return k != "" && strings.Contains(body, strings.ToLower(k)) }) {
+			return false
+		}
 	}
 	if !matches(in.Strings("assignees"), is.Fields.Assignee) {
 		return false
 	}
-	var author *person
-	if p.Comment != nil {
-		author = p.Comment.Author
-	}
-	return matches(in.Strings("actors"), p.User, author)
+	return matches(in.Strings("actors"), acting...)
+}
+
+// containsFold reports whether list has s, in any case.
+func containsFold(list []string, s string) bool {
+	return slices.ContainsFunc(list, func(v string) bool { return strings.EqualFold(v, s) })
 }
 
 // matches reports whether one of the people's account ids is in want. Never
@@ -234,10 +298,20 @@ func event(name string, p payload) sdk.Out {
 		if p.User != nil && p.User.DisplayName != "" {
 			fmt.Fprintf(&b, " by %s", p.User.DisplayName)
 		}
+	case "jira.issue.deleted":
+		fmt.Fprintf(&b, "Jira issue %s deleted", is.Key)
+		if p.User != nil && p.User.DisplayName != "" {
+			fmt.Fprintf(&b, " by %s", p.User.DisplayName)
+		}
 	case "jira.comment.created":
 		fmt.Fprintf(&b, "Comment on Jira issue %s", is.Key)
 		if p.Comment != nil && p.Comment.Author != nil && p.Comment.Author.DisplayName != "" {
 			fmt.Fprintf(&b, " by %s", p.Comment.Author.DisplayName)
+		}
+	case "jira.comment.updated":
+		fmt.Fprintf(&b, "Comment on Jira issue %s edited", is.Key)
+		if p.Comment != nil && p.Comment.UpdateAuthor != nil && p.Comment.UpdateAuthor.DisplayName != "" {
+			fmt.Fprintf(&b, " by %s", p.Comment.UpdateAuthor.DisplayName)
 		}
 	}
 	fmt.Fprintf(&b, ": %s", cut(is.Fields.Summary, 512, ""))
@@ -257,7 +331,7 @@ func event(name string, p payload) sdk.Out {
 			fmt.Fprintf(&b, "\n- %s: %s → %s", cut(c.Field, maxValue, "…"), orNone(cut(c.FromString, maxValue, "…")), orNone(cut(c.ToString, maxValue, "…")))
 		}
 	}
-	if name == "jira.comment.created" && p.Comment != nil {
+	if strings.HasPrefix(name, "jira.comment.") && p.Comment != nil {
 		if body := text(p.Comment.Body); body != "" {
 			b.WriteString("\n\nComment:\n" + cut(body, maxComment, "\n… (cut; the rest is in Jira)"))
 		}
@@ -271,6 +345,16 @@ func event(name string, p payload) sdk.Out {
 	}
 	if key := projectKey(is); key != "" {
 		faq = append(faq, sdk.FAQ{Q: "Which Jira project?", A: key})
+	}
+	f := is.Fields
+	if f.Parent != nil && f.Parent.Key != "" {
+		faq = append(faq, sdk.FAQ{Q: "Which parent issue?", A: cut(f.Parent.Key, maxValue, "…")})
+	}
+	if f.IssueType != nil && f.IssueType.Name != "" {
+		faq = append(faq, sdk.FAQ{Q: "What type of issue?", A: cut(f.IssueType.Name, maxValue, "…")})
+	}
+	if f.Status != nil && f.Status.Name != "" {
+		faq = append(faq, sdk.FAQ{Q: "What is its status?", A: cut(f.Status.Name, maxValue, "…")})
 	}
 	return sdk.Out{Name: name, Subject: subject(is), Payload: b.String(), FAQ: faq}
 }
@@ -288,8 +372,8 @@ func subject(is *issue) string {
 	return sdk.Subject(s)
 }
 
-// details is the issue's type, priority, status, people and labels, as one
-// line.
+// details is the issue's type, priority, status, parent, people, labels and
+// attachments, as one line.
 func details(is *issue) string {
 	f := is.Fields
 	var parts []string
@@ -307,6 +391,13 @@ func details(is *issue) string {
 	if f.Status != nil {
 		add("Status", f.Status.Name)
 	}
+	if f.Parent != nil && f.Parent.Key != "" {
+		parent := f.Parent.Key
+		if s := strings.TrimSpace(f.Parent.Fields.Summary); s != "" {
+			parent += " (" + s + ")"
+		}
+		add("Parent", parent)
+	}
 	if f.Reporter != nil {
 		add("Reporter", f.Reporter.DisplayName)
 	}
@@ -314,6 +405,9 @@ func details(is *issue) string {
 		add("Assignee", f.Assignee.DisplayName)
 	}
 	add("Labels", strings.Join(f.Labels, ", "))
+	if n := len(f.Attachment); n > 0 {
+		add("Attachments", strconv.Itoa(n)+" (see Jira)")
+	}
 	return strings.Join(parts, " · ")
 }
 
