@@ -22,10 +22,7 @@
     <div class="sticky top-0 z-10 flex items-center gap-3 px-3 py-2 bg-gray-50 dark:bg-zinc-800 border-b border-gray-200 dark:border-zinc-700">
       <span aria-live="polite" class="text-[10px] text-gray-500 dark:text-zinc-400">{{ chosen.length }} of {{ choosable.length }} on</span>
       <span class="ml-auto text-[9px] font-black uppercase tracking-widest text-gray-500 dark:text-zinc-400" aria-hidden="true">All</span>
-      <button type="button" role="switch" :data-test="`${testPrefix}-choice-all`" :aria-checked="allOn" aria-label="Import all"
-              :disabled="importing || !choosable.length" :class="SWITCH" @click="chosen = allOn ? [] : choosable">
-        <span :class="SWITCH_KNOB"></span>
-      </button>
+      <ToggleSwitch :data-test="`${testPrefix}-choice-all`" :model-value="allOn" aria-label="Import all" :disabled="importing || !choosable.length" @update:model-value="chosen = allOn ? [] : choosable" />
     </div>
     <ul class="divide-y divide-gray-100 dark:divide-zinc-800">
       <li v-for="c in choice.candidates" :key="c.path" :data-test="`${testPrefix}-candidate`"
@@ -38,10 +35,7 @@
           </span>
           <span v-if="c.reason" class="block break-words text-amber-600 dark:text-amber-400">{{ c.reason }}</span>
         </span>
-        <button type="button" role="switch" :data-test="`${testPrefix}-candidate-switch`" :aria-checked="isOn(c)" :aria-label="`Import ${c.name}`"
-                :disabled="importing || !!c.reason" :class="SWITCH" @click="flip(c)">
-          <span :class="SWITCH_KNOB"></span>
-        </button>
+        <ToggleSwitch :data-test="`${testPrefix}-candidate-switch`" :model-value="isOn(c)" :aria-label="`Import ${c.name}`" :disabled="importing || !!c.reason" @update:model-value="flip(c)" />
       </li>
     </ul>
     </div>
@@ -63,9 +57,10 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue';
+import ToggleSwitch from './ToggleSwitch.vue';
 
 import { choosablePaths, formatSkillSize } from '../composables/useSkills';
-import { COMPACT_PRIMARY_BUTTON, COMPACT_SECONDARY_BUTTON, SWITCH, SWITCH_KNOB } from '../utils/formStyles';
+import { COMPACT_PRIMARY_BUTTON, COMPACT_SECONDARY_BUTTON } from '../utils/formStyles';
 
 // choice: { repo, candidates, tooLarge }; the model is the paths switched on.
 const props = defineProps({

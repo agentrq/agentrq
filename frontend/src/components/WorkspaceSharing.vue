@@ -28,40 +28,19 @@
           <p v-if="row.fork" data-test="share-fork" class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">Shared with parent</p>
           <div v-if="row.parts" data-test="share-parts" class="mt-2 flex flex-wrap gap-x-4 gap-y-2">
             <span v-for="p in PARTS" :key="p.key" class="flex items-center gap-1.5 text-[11px] font-semibold text-gray-600 dark:text-zinc-300">
-              <button type="button" role="switch" :data-test="`share-part-${p.key}`" :aria-checked="row.parts[p.key]"
-                      :aria-label="`Share the ${p.key} of ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key)"
-                      @click="togglePart(row, p)"
-                      class="shrink-0 w-7 h-4 rounded-full border transition-colors relative disabled:opacity-50"
-                      :class="row.parts[p.key] ? 'bg-gray-900 dark:bg-white border-gray-900 dark:border-white' : 'bg-gray-200 dark:bg-zinc-700 border-gray-300 dark:border-zinc-600'">
-                <span class="absolute top-[2px] w-2.5 h-2.5 rounded-full transition-all"
-                      :class="row.parts[p.key] ? 'left-[14px] bg-white dark:bg-zinc-900' : 'left-[2px] bg-white dark:bg-zinc-400'"></span>
-              </button>
+              <ToggleSwitch :data-test="`share-part-${p.key}`" :model-value="row.parts[p.key]" :aria-label="`Share the ${p.key} of ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key)" @update:model-value="togglePart(row, p)" />
               {{ p.label }}
             </span>
           </div>
           <div v-if="row.parts" data-test="share-auto-opt-in" class="mt-2">
             <span class="flex items-center gap-1.5 text-[11px] font-semibold text-gray-600 dark:text-zinc-300">
-              <button type="button" role="switch" data-test="share-part-autoOptInSkills" :aria-checked="row.parts.autoOptInSkills"
-                      :aria-label="`Turn new team skills on in ${row.workspaceName}`" :disabled="pending.has(row.key)"
-                      @click="togglePart(row, AUTO_OPT_IN)"
-                      class="shrink-0 w-7 h-4 rounded-full border transition-colors relative disabled:opacity-50"
-                      :class="row.parts.autoOptInSkills ? 'bg-gray-900 dark:bg-white border-gray-900 dark:border-white' : 'bg-gray-200 dark:bg-zinc-700 border-gray-300 dark:border-zinc-600'">
-                <span class="absolute top-[2px] w-2.5 h-2.5 rounded-full transition-all"
-                      :class="row.parts.autoOptInSkills ? 'left-[14px] bg-white dark:bg-zinc-900' : 'left-[2px] bg-white dark:bg-zinc-400'"></span>
-              </button>
+              <ToggleSwitch data-test="share-part-autoOptInSkills" :model-value="row.parts.autoOptInSkills" :aria-label="`Turn new team skills on in ${row.workspaceName}`" :disabled="pending.has(row.key)" @update:model-value="togglePart(row, AUTO_OPT_IN)" />
               {{ AUTO_OPT_IN.label }}
             </span>
             <p class="mt-1 text-[10px] text-gray-500 dark:text-zinc-400">New team skills are turned on in this workspace. Skills you turn off stay off.</p>
           </div>
         </div>
-        <button v-if="!row.fork" type="button" role="switch" data-test="share-switch" :aria-checked="row.on"
-                :aria-label="`Share ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key)"
-                @click="toggle(row)"
-                class="shrink-0 w-11 h-6 rounded-full border transition-colors relative disabled:opacity-50"
-                :class="row.on ? 'bg-gray-900 dark:bg-white border-gray-900 dark:border-white' : 'bg-gray-200 dark:bg-zinc-700 border-gray-300 dark:border-zinc-600'">
-          <span class="absolute top-[3px] w-4 h-4 rounded-full transition-all"
-                :class="row.on ? 'left-[23px] bg-white dark:bg-zinc-900' : 'left-[3px] bg-white dark:bg-zinc-400'"></span>
-        </button>
+        <ToggleSwitch v-if="!row.fork" data-test="share-switch" :model-value="row.on" :aria-label="`Share ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key)" @update:model-value="toggle(row)" />
       </li>
     </ul>
 
@@ -75,6 +54,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
+import ToggleSwitch from './ToggleSwitch.vue';
 import { listWorkspaceShares, shareWorkspace, unshareWorkspace } from '../api';
 import { useTeamStore } from '../stores/teamStore';
 import { useWorkspaceStore } from '../stores/workspaceStore';

@@ -64,13 +64,7 @@
         <!-- Follow: the selection keeps up with the stream, a row at a time. -->
         <label class="shrink-0 flex items-center gap-2 cursor-pointer" title="Show each new entry as it arrives">
           <span id="trajectory-follow-label" class="text-[9px] font-black uppercase tracking-wider text-gray-500 dark:text-zinc-400">Follow</span>
-          <button type="button" role="switch" data-testid="trajectory-follow" aria-labelledby="trajectory-follow-label"
-                  :aria-checked="following" @click="setFollowing(!following)"
-                  class="relative shrink-0 w-11 h-6 rounded-full border transition-colors"
-                  :class="following ? 'bg-gray-900 dark:bg-white border-gray-900 dark:border-white' : 'bg-gray-200 dark:bg-zinc-700 border-gray-300 dark:border-zinc-600'">
-            <span class="absolute top-[3px] w-4 h-4 rounded-full transition-all"
-                  :class="following ? 'left-[23px] bg-white dark:bg-zinc-900' : 'left-[3px] bg-white dark:bg-zinc-300'"></span>
-          </button>
+          <ToggleSwitch data-testid="trajectory-follow" aria-labelledby="trajectory-follow-label" :model-value="following" @update:model-value="setFollowing(!following)" />
         </label>
       </div>
 
@@ -181,6 +175,7 @@
 
 <script setup>
 import { ref, computed, watch, nextTick } from 'vue';
+import ToggleSwitch from './ToggleSwitch.vue';
 import { renderMarkdown } from '../utils/markdown';
 import { withClock } from '../composables/useTimeFormat';
 import {

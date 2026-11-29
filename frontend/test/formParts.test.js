@@ -4,13 +4,13 @@
 
 /** The pieces the hook and event forms are built from. */
 
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { createApp, h, nextTick, ref } from 'vue'
 import FormField from '../src/components/FormField.vue'
 import ChoiceCards from '../src/components/ChoiceCards.vue'
 import ToggleSwitch from '../src/components/ToggleSwitch.vue'
 import SegmentedControl from '../src/components/SegmentedControl.vue'
-import { FIELD, fieldClass } from '../src/utils/formStyles'
+import { FIELD, SWITCH, SWITCH_KNOB, fieldClass } from '../src/utils/formStyles'
 import { focusFirstInvalid, formKeyAction, submitHint } from '../src/utils/forms'
 
 const apps = []
@@ -180,5 +180,24 @@ describe('ToggleSwitch', () => {
     expect(loose.getAttribute('aria-label')).toBe('Loose')
     expect(held.disabled).toBe(true)
     expect(held.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('is drawn from the SWITCH tokens, the knob placed by aria-checked', async () => {
+    const el = mount(() => h(ToggleSwitch, { 'aria-label': 'On', class: 'mt-1' }))
+    await nextTick()
+    const button = el.querySelector('[role="switch"]')
+    expect(button.className).toBe(`${SWITCH} mt-1`)
+    expect(button.querySelector('span').className).toBe(SWITCH_KNOB)
+  })
+
+  it('leaves the value to a parent that listens, as a switch that saves first', async () => {
+    const save = vi.fn()
+    const el = mount(() => h(ToggleSwitch, { 'aria-label': 'Saved', modelValue: false, 'onUpdate:modelValue': save }))
+    await nextTick()
+    const button = el.querySelector('[role="switch"]')
+    button.click()
+    await nextTick()
+    expect(save).toHaveBeenCalledWith(true)
+    expect(button.getAttribute('aria-checked'), 'still off until the parent says so').toBe('false')
   })
 })

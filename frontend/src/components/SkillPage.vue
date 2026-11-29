@@ -54,13 +54,7 @@
               : 'On: agents find it with searchSkills in the workspaces it is on in, and load it when a task needs it.' }}
           </p>
         </div>
-        <button type="button" role="switch" data-test="skill-enabled" aria-labelledby="skill-enabled-label"
-                :aria-checked="skill.enabled !== false" :disabled="pendingEnabled" @click="toggleEnabled"
-                class="shrink-0 mt-1 w-11 h-6 rounded-full border transition-colors relative disabled:opacity-50"
-                :class="skill.enabled !== false ? 'bg-gray-900 dark:bg-white border-gray-900 dark:border-white' : 'bg-gray-200 dark:bg-zinc-700 border-gray-300 dark:border-zinc-600'">
-          <span class="absolute top-[3px] w-4 h-4 rounded-full transition-all"
-                :class="skill.enabled !== false ? 'left-[23px] bg-white dark:bg-zinc-900' : 'left-[3px] bg-white dark:bg-zinc-400'"></span>
-        </button>
+        <ToggleSwitch data-test="skill-enabled" aria-labelledby="skill-enabled-label" :model-value="skill.enabled !== false" :disabled="pendingEnabled" @update:model-value="toggleEnabled" class="mt-1" />
       </div>
 
       <!-- Every workspace that can use it, ticked where it is on: a tick turns
@@ -159,6 +153,7 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue';
+import ToggleSwitch from './ToggleSwitch.vue';
 import { useRouter } from 'vue-router';
 
 import {

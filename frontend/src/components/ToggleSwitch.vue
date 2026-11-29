@@ -6,18 +6,21 @@
 
 <script setup>
 /**
- * The small on/off switch of the hook and event pages. Name it with an
- * `aria-label` or `aria-labelledby`, passed through to the button.
+ * The app's one on/off switch: a 44×24 track, dark when on, styled by its own
+ * aria-checked so the look cannot disagree with what a screen reader is told.
+ * Name it with an `aria-label` or `aria-labelledby`, or wrap it in a <label>;
+ * attributes and classes pass through to the button. With v-model it flips
+ * itself; with `:model-value` and `@update:model-value`, the parent decides,
+ * as a switch that saves before it moves does.
  */
-const on = defineModel({ type: Boolean, default: false })
-defineProps({ disabled: Boolean })
+import { SWITCH, SWITCH_KNOB } from '../utils/formStyles';
+
+const on = defineModel({ type: Boolean, default: false });
+defineProps({ disabled: Boolean });
 </script>
 
 <template>
-  <button type="button" role="switch" :aria-checked="on" :disabled="disabled" @click="on = !on"
-    class="relative inline-flex w-9 h-5 shrink-0 rounded-full transition-colors disabled:opacity-50 disabled:cursor-not-allowed outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-gray-900 dark:focus-visible:ring-zinc-300 dark:focus-visible:ring-offset-zinc-900"
-    :class="on ? 'bg-black dark:bg-white' : 'bg-gray-200 dark:bg-zinc-700'">
-    <span class="absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all"
-      :class="on ? 'left-[18px] dark:bg-black' : 'left-0.5 dark:bg-zinc-400'"></span>
+  <button type="button" role="switch" :aria-checked="on" :disabled="disabled" :class="SWITCH" @click="on = !on">
+    <span :class="SWITCH_KNOB"></span>
   </button>
 </template>

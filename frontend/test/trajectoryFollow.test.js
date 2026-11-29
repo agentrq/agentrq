@@ -206,7 +206,7 @@ describe('the trajectory panel', () => {
 
   it('switches the detail tab with S and P, keeping P from the shell', async () => {
     await mount([toolCall('t1', 1), toolCall('t2', 2)])
-    const activeTab = () => [...el.querySelectorAll('button')].find((b) => b.className.includes('border-gray-900')).textContent.trim()
+    const activeTab = () => [...el.querySelectorAll('button:not([role="switch"])')].find((b) => b.className.includes('border-gray-900')).textContent.trim()
     const shell = vi.fn()
     window.addEventListener('keydown', shell)
     try {

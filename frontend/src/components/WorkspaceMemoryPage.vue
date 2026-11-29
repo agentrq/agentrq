@@ -36,14 +36,7 @@
     <!-- The same choice as the Sharing tab's: whether your agent's index
          lists this teammate's memory. Reading it here is not affected. -->
     <div v-if="selected" data-test="memory-source-include" class="ml-1 flex items-center gap-3">
-      <button type="button" role="switch" data-test="memory-source-switch" :aria-checked="selected.included"
-              :aria-label="`Your agent reads ${selected.label}'s memory`" :disabled="pending"
-              @click="toggleIncluded"
-              class="shrink-0 w-11 h-6 rounded-full border transition-colors relative disabled:opacity-50"
-              :class="selected.included ? 'bg-gray-900 dark:bg-white border-gray-900 dark:border-white' : 'bg-gray-200 dark:bg-zinc-700 border-gray-300 dark:border-zinc-600'">
-        <span class="absolute top-[3px] w-4 h-4 rounded-full transition-all"
-              :class="selected.included ? 'left-[23px] bg-white dark:bg-zinc-900' : 'left-[3px] bg-white dark:bg-zinc-400'"></span>
-      </button>
+      <ToggleSwitch data-test="memory-source-switch" :model-value="selected.included" :aria-label="`Your agent reads ${selected.label}'s memory`" :disabled="pending" @update:model-value="toggleIncluded" />
       <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">
         {{ selected.included ? `Your agent reads ${selected.label}'s memory.` : `Your agent leaves ${selected.label}'s memory out.` }}
       </p>
@@ -116,6 +109,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
+import ToggleSwitch from './ToggleSwitch.vue';
 
 import { fetchWorkspaceMemories, getTeammateMemory, getWorkspaceMemory, listTeammateMemories, listTeammateMemoryNames, setTeammateMemory } from '../api';
 import { INDEX_MEMORY, MemoriesState, memoryTitle, useMemoryReader } from '../composables/useMemories';

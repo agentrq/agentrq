@@ -24,14 +24,7 @@
             {{ t.updatedAt ? `Updated ${timeAgo(t.updatedAt)}` : 'No memory yet' }}
           </p>
         </div>
-        <button type="button" role="switch" data-test="teammate-memory-switch" :aria-checked="t.included"
-                :aria-label="`Your agent reads ${t.name || 'this member'}'s memory`" :disabled="pending.has(t.userId)"
-                @click="toggle(t)"
-                class="shrink-0 w-11 h-6 rounded-full border transition-colors relative disabled:opacity-50"
-                :class="t.included ? 'bg-gray-900 dark:bg-white border-gray-900 dark:border-white' : 'bg-gray-200 dark:bg-zinc-700 border-gray-300 dark:border-zinc-600'">
-          <span class="absolute top-[3px] w-4 h-4 rounded-full transition-all"
-                :class="t.included ? 'left-[23px] bg-white dark:bg-zinc-900' : 'left-[3px] bg-white dark:bg-zinc-400'"></span>
-        </button>
+        <ToggleSwitch data-test="teammate-memory-switch" :model-value="t.included" :aria-label="`Your agent reads ${t.name || 'this member'}'s memory`" :disabled="pending.has(t.userId)" @update:model-value="toggle(t)" />
       </li>
     </ul>
   </div>
@@ -39,6 +32,7 @@
 
 <script setup>
 import { onMounted, ref, watch } from 'vue';
+import ToggleSwitch from './ToggleSwitch.vue';
 import { listTeammateMemories, setTeammateMemory } from '../api';
 import { useToasts } from '../composables/useToasts';
 import { timeAgo } from '../composables/useTeamMode';

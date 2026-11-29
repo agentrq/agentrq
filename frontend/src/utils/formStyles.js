@@ -141,9 +141,10 @@ export const COMPACT_SECONDARY_BUTTON =
   `${COMPACT_BUTTON} border-gray-300 dark:border-zinc-700 text-gray-800 dark:text-white hover:bg-gray-100 dark:hover:bg-zinc-800`;
 
 /**
- * The on/off switch of the skill cards, styled by its own aria-checked so the
- * look cannot disagree with what a screen reader is told: a 44×24 track, dark
- * when on, and a 16px knob that slides 20px. Put SWITCH_KNOB in a span inside.
+ * ToggleSwitch's look, the app's one on/off switch, styled by its own
+ * aria-checked so the look cannot disagree with what a screen reader is told:
+ * a 44×24 track, dark when on, and a 16px knob that slides 20px. Use the
+ * component, not these.
  */
 export const SWITCH =
   'group relative block shrink-0 w-11 h-6 rounded-full border transition-colors motion-reduce:transition-none ' +

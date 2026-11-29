@@ -70,13 +70,7 @@
           </div>
 
           <div v-if="typeof fields[key] === 'boolean'" class="@xl:pt-0.5">
-            <button :id="inputId(key)" type="button" role="switch" :data-test="`config-${path}.${key}`" :aria-checked="fields[key]"
-              :aria-describedby="help(key) ? helpId(key) : undefined" @click="fields[key] = !fields[key]"
-              class="relative inline-flex w-11 shrink-0 rounded-full p-0.5 transition-colors duration-200 ease-in-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-900 dark:focus-visible:outline-white"
-              :class="fields[key] ? 'bg-gray-900 dark:bg-white' : 'bg-gray-200 dark:bg-white/10'">
-              <span aria-hidden="true" class="size-5 rounded-full bg-white shadow-xs ring-1 ring-gray-900/5 transition-transform duration-200 ease-in-out"
-                :class="fields[key] ? 'translate-x-5 dark:bg-zinc-900' : 'translate-x-0 dark:bg-zinc-400'"></span>
-            </button>
+            <ToggleSwitch :id="inputId(key)" :data-test="`config-${path}.${key}`" v-model="fields[key]" :aria-describedby="help(key) ? helpId(key) : undefined" />
           </div>
 
           <div v-else class="flex min-w-0 gap-2 self-start">
@@ -131,6 +125,7 @@
  * it is, with no change to the page. Edits are made in place on `fields`.
  */
 import { computed, inject, reactive } from 'vue'
+import ToggleSwitch from './ToggleSwitch.vue'
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
 import { uploadAdminLoginIcon } from '../api'
 import { useToasts } from '../composables/useToasts'
