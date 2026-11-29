@@ -8,7 +8,8 @@
 // infer them started late and missed messages, so every hand-off spells out
 // each call, with the task's real ID. Attachments are offered both ways:
 // getAttachment answers base64 where storage is local, and the CLI, which
-// writes to disk, needs npx.
+// writes to disk, needs npx. A last line points at the help tool with a real
+// call, so an agent that doesn't know a tool's inputs asks the server rather than guessing.
 package taskinstruction
 
 import "fmt"
@@ -27,5 +28,6 @@ func Start(taskID string) string {
 		fmt.Sprintf("\n   b) or, where npx is available, download it: npx -y @agentrq/agentrq-ws@latest attachment get <attachmentId> --task %s --out <dir> (prints its path; better for a large file, since a) answers base64 when the file has no link)", taskID) +
 		"\n3) Read the workspace's mission: workspace {\"action\": \"get\"}" +
 		"\n4) Load the workspace's memory: memory {\"action\": \"load\"}" +
-		fmt.Sprintf("\n5) Work the task described below; when it is done, reply a summary, then mark it completed: task {\"action\": \"updateStatus\", \"payload\": {\"taskId\": %q, \"status\": \"completed\"}}", taskID)
+		fmt.Sprintf("\n5) Work the task described below; when it is done, reply a summary, then mark it completed: task {\"action\": \"updateStatus\", \"payload\": {\"taskId\": %q, \"status\": \"completed\"}}", taskID) +
+		"\nNever guess a tool's inputs: call help first, e.g. help {\"action\": \"task.reply\"}"
 }
