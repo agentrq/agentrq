@@ -34,7 +34,7 @@
           </div>
           <!-- An icon alone on a phone. -->
           <button type="button" data-test="skill-delete" @click="pendingDelete = true" title="Delete" aria-label="Delete"
-                  class="shrink-0 p-2 sm:px-3 sm:py-1.5 border border-red-200 dark:border-red-500/30 rounded-lg text-[10px] font-black uppercase tracking-widest text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10">
+                  :class="[BUTTON, 'shrink-0 px-2.5 sm:px-4', QUIET_DANGER_COLORS, DISABLED_BUTTON]">
             <svg class="w-3.5 h-3.5 sm:hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg><span class="hidden sm:inline">Delete</span>
           </button>
         </div>
@@ -154,6 +154,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import ToggleSwitch from './ToggleSwitch.vue';
+import { BUTTON, DISABLED_BUTTON, QUIET_DANGER_COLORS } from '../utils/formStyles';
 import { useRouter } from 'vue-router';
 
 import {

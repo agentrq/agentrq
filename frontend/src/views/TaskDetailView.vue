@@ -380,7 +380,7 @@
                         </button>
                         <button @click="handleVerdict(permMeta(m).requestId, 'deny')"
                                 :disabled="!!workspace.archivedAt"
-                                class="px-3 py-1.5 rounded-sm bg-red-50 hover:bg-red-100 dark:bg-red-500/10 dark:hover:bg-red-500/20 text-red-700 dark:text-red-500 text-[10px] font-semibold transition-all disabled:opacity-50 border border-red-100 dark:border-red-500/20">
+                                :class="CHAT_DANGER_BUTTON">
                           Deny
                         </button>
                      </div>
@@ -1060,7 +1060,7 @@ import MarkdownBody from '../components/MarkdownBody.vue';
 import A2uiSurface from '../components/a2ui/A2uiSurface.vue';
 import A2uiPinnedCard from '../components/a2ui/A2uiPinnedCard.vue';
 import { FOLDED_CARD, PIN_ICON, isProgressCard, useCardPins } from '../composables/useCardPins';
-import { CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, COUNT_BADGE, fieldClass } from '../utils/formStyles';
+import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, COUNT_BADGE, fieldClass } from '../utils/formStyles';
 import DateTimeInput from '../components/DateTimeInput.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import { isCardMetadata } from '../a2ui/surface.js';

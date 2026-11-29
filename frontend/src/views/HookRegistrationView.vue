@@ -11,7 +11,7 @@
  * server keeps a hash of it.
  */
 import { computed, onMounted, ref } from 'vue'
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
+import { PRIMARY_BUTTON, QUIET_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { useRoute, useRouter } from 'vue-router'
 import {
   deleteHookRegistration, fetchAvailableHooks, fetchEvents, fetchHookDeliveries, getHookRegistration,
@@ -283,7 +283,7 @@ const small = 'px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200
         </section>
 
         <button data-test="reg-delete" type="button" :disabled="busy" @click="confirmDelete = true"
-          class="px-3 py-2 text-[11px] font-black uppercase tracking-widest rounded-lg border border-gray-200 dark:border-zinc-700 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 disabled:opacity-50">
+          :class="QUIET_DANGER_BUTTON">
           Delete registration
         </button>
       </div>

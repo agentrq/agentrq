@@ -49,7 +49,7 @@
               <div class="mb-5 flex items-center justify-between gap-4">
                 <span class="min-w-0 truncate text-sm/6 font-semibold text-gray-900 dark:text-white">{{ item.name || `New ${list(key).noun}` }}</span>
                 <button type="button" data-test="config-list-remove" @click="fields[key].splice(i, 1)"
-                  class="shrink-0 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-3 py-1.5 text-[11px] font-black uppercase tracking-widest text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10">
+                  :class="['shrink-0', CHAT_DANGER_BUTTON]">
                   Remove
                 </button>
               </div>
@@ -126,6 +126,7 @@
  */
 import { computed, inject, reactive } from 'vue'
 import ToggleSwitch from './ToggleSwitch.vue'
+import { CHAT_DANGER_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
 import { uploadAdminLoginIcon } from '../api'
 import { useToasts } from '../composables/useToasts'

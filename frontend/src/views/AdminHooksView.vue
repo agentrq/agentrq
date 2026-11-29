@@ -60,7 +60,7 @@
                 Upgrade
               </button>
               <button type="button" data-test="hook-delete" :disabled="busy" @click="deleting = hook"
-                class="px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200 dark:border-zinc-700 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 disabled:opacity-50">
+                :class="CHAT_DANGER_BUTTON">
                 Delete
               </button>
             </div>
@@ -95,6 +95,7 @@
  * turn it off for every account, or delete it.
  */
 import { onMounted, ref } from 'vue'
+import { CHAT_DANGER_BUTTON } from '../utils/formStyles'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
 import LoadingState from '../components/LoadingState.vue'

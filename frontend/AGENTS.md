@@ -43,6 +43,7 @@ This document outlines the core design principles and UI patterns to ensure cons
 
 - **No Native Modals**: Never use browser `confirm()` or `alert()`.
 - **Custom Deletion Flow**: Always use the branded `DeleteModal.vue` component for destructive actions like purging workspaces or deleting tasks.
+- **Two danger buttons**: `DANGER_BUTTON` (solid red) for the confirm of what cannot be undone, `QUIET_DANGER_BUTTON` / `CHAT_DANGER_BUTTON` (red words on a red edge) for the button that asks first. A test fails on a red button written by hand.
 - **Toast Notifications**: Use the global `useToasts` system for all mission-critical feedback (Success/Error/Info).
 
 ## 6. API Data Conventions

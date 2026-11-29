@@ -12,6 +12,7 @@
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
+import { QUIET_DANGER_COLORS } from '../utils/formStyles'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import * as api from '../api'
@@ -454,7 +455,7 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
               <div class="flex gap-2">
                 <button type="submit" data-test="pano-save" :class="primary" class="flex-1 !py-3" :disabled="!canSave">{{ id ? 'Save changes' : 'Post note' }}</button>
                 <button v-if="id" type="button" title="Delete" aria-label="Delete" data-test="pano-editor-delete" @click="pendingDelete = true"
-                  class="px-3 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/70">
+                  :class="['px-3 rounded-lg border', QUIET_DANGER_COLORS]">
                   <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="trash" /></svg>
                 </button>
               </div>

@@ -14,6 +14,7 @@
  * not consent, and that sentence is worth testing.
  */
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { BUTTON, DISABLED_BUTTON, PRIMARY_BUTTON, PRIMARY_COLORS, QUIET_DANGER_BUTTON, SECONDARY_BUTTON, SECONDARY_COLORS } from '../utils/formStyles'
 import { useRoute, useRouter } from 'vue-router'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
 import {
@@ -43,7 +44,6 @@ import DeleteModal from '../components/DeleteModal.vue'
 import AgentLaunchOptions from '../components/AgentLaunchOptions.vue'
 import MachineUsageTiles from '../components/MachineUsageTiles.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
-import { BUTTON, DISABLED_BUTTON, PRIMARY_BUTTON, PRIMARY_COLORS, SECONDARY_BUTTON, SECONDARY_COLORS } from '../utils/formStyles'
 import { useAgentLaunch } from '../composables/useAgentLaunch'
 import { terminalPath } from '../composables/useTerminalView'
 
@@ -791,7 +791,7 @@ async function stopSession(id) {
                 <button
                   :disabled="busy"
                   @click="showDelete = true"
-                  class="shrink-0 px-5 py-2.5 bg-white dark:bg-zinc-900 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50 text-[10px] font-black uppercase tracking-widest rounded-lg hover:bg-red-50 dark:hover:bg-red-500/10 transition-all active:scale-95 disabled:opacity-50"
+                  :class="['shrink-0', QUIET_DANGER_BUTTON]"
                 >
                   Delete
                 </button>

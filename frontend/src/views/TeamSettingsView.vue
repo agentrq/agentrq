@@ -112,7 +112,7 @@
                   <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">Delete the team for everyone in it. This action is irreversible.</p>
                 </div>
                 <button type="button" data-test="delete" @click="confirming = 'delete'" :disabled="busy"
-                        class="px-8 py-2.5 bg-red-600 text-white border border-red-700 text-[10px] font-bold hover:bg-red-700 transition-all shadow-lg shadow-red-600/20 rounded-sm uppercase tracking-widest whitespace-nowrap disabled:opacity-40">Delete team</button>
+                        :class="['whitespace-nowrap', DANGER_BUTTON]">Delete team</button>
               </div>
             </section>
           </div>
@@ -135,6 +135,7 @@
 
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
+import { DANGER_BUTTON, FIELD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import {
   createTeamInvitation, deleteTeam, fetchTeamActivities, fetchUser, leaveTeam as apiLeaveTeam, listTeamInvitations,
@@ -149,7 +150,6 @@ import DeleteModal from '../components/DeleteModal.vue';
 import InviteLinkModal from '../components/InviteLinkModal.vue';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
-import { FIELD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
 import TeamNameEditor from '../components/TeamNameEditor.vue';
 import WorkspaceSharing from '../components/WorkspaceSharing.vue';
 

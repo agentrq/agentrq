@@ -11,7 +11,7 @@
  * hooks.
  */
 import { onMounted, ref } from 'vue'
-import { SECONDARY_BUTTON } from '../utils/formStyles'
+import { CHAT_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { useRouter } from 'vue-router'
 import { deleteHook, fetchAvailableHooks, fetchHookRegistrations, uploadHook } from '../api'
 import { useToasts } from '../composables/useToasts'
@@ -168,7 +168,7 @@ onWebMCPChange(() => load({ quiet: true }))
             <button data-test="own-hook-upgrade" type="button" :aria-label="`Upgrade ${h.name}`" :disabled="busy" @click="pick(h.id)"
               class="px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200 dark:border-zinc-700 text-gray-700 dark:text-zinc-200 hover:bg-gray-50 dark:hover:bg-zinc-800 disabled:opacity-50">Upgrade</button>
             <button data-test="own-hook-delete" type="button" :aria-label="`Delete ${h.name}`" :disabled="busy" @click="deleting = h"
-              class="px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200 dark:border-zinc-700 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 disabled:opacity-50">Delete</button>
+              :class="CHAT_DANGER_BUTTON">Delete</button>
           </div>
         </section>
       </template>
