@@ -4,7 +4,7 @@ An AgentRQ hook turns a request from an outside service, such as a failed CI run
 
 - `generic/` checks a shared token in a header and passes the body through as the event's payload.
 - `github/` checks `X-Hub-Signature-256` and writes `ci.failed`, `ci.succeeded`, `pr.opened`, `pr.review_requested`, `issue.opened`, `release.published` and `push` events.
-- `jira/` takes a Jira Cloud admin webhook (it checks `X-Hub-Signature`) or an Automation rule's Send web request (it checks `Authorization: Bearer`), and writes `jira.issue.sent`, `jira.issue.created`, `jira.issue.updated` and `jira.comment.created` events. Each registration names the Jira account ids it takes, as assignees and as who acted, and may narrow by project and label.
+- `jira/` takes a Jira Cloud admin webhook (it checks `X-Hub-Signature`) or an Automation rule's Send web request (it checks `Authorization: Bearer`), and writes `jira.issue.sent`, `jira.issue.created`, `jira.issue.updated`, `jira.issue.deleted`, `jira.comment.created` and `jira.comment.updated` events. Each registration names the Jira account ids it takes, as assignees and as who acted, and those it ignores, and may narrow by project, label, changed field and comment keyword.
 - `sdk/` is the contract for hooks written in Go.
 
 `make wasm-hooks` builds them into `wasm-hooks/dist/`. Each release also ships them as `agentrq-hook-<name>_<version>.wasm`, for the root user to register.

@@ -82,7 +82,7 @@ Open an issue to try it, and look in the registration's **Deliveries** if no tas
 
 ### `jira`
 
-For Jira Cloud: a **Send to AgentRQ** action on an issue (a Jira Automation rule's **Send web request**, with the secret in `Authorization: Bearer`) fires `jira.issue.sent`. A Jira admin webhook, signed in `X-Hub-Signature`, fires `jira.issue.created`, `jira.issue.updated` and `jira.comment.created`. The required **Assignees** and **Actors**, Jira account ids, limit it to issues assigned to those people, sent or changed by them; **Project keys** and **Labels** narrow it further. Each payload has the issue's key, summary, link, details and description as plain text.
+For Jira Cloud: a **Send to AgentRQ** action on an issue (a Jira Automation rule's **Send web request**, with the secret in `Authorization: Bearer`) fires `jira.issue.sent`. A Jira admin webhook, signed in `X-Hub-Signature`, fires `jira.issue.created`, `jira.issue.updated`, `jira.issue.deleted`, `jira.comment.created` and `jira.comment.updated`. The required **Assignees** and **Actors**, Jira account ids, limit it to issues assigned to those people, sent or changed by them; **Ignore** drops what the accounts it lists did, such as the agent's own comments, and **Project keys**, **Labels**, **Changed fields** and **Comment keywords** narrow it further. Each payload has the issue's key, summary, link, details and description as plain text.
 
 [JIRA.md](JIRA.md) walks through every step of setting it up, in AgentRQ and in Jira.
 

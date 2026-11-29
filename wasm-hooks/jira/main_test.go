@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -154,6 +155,8 @@ func TestIssueCreated(t *testing.T) {
 		{Q: "Which Jira issue?", A: "ABC-7"},
 		{Q: "Where is it?", A: "https://acme.atlassian.net/browse/ABC-7"},
 		{Q: "Which Jira project?", A: "ABC"},
+		{Q: "What type of issue?", A: "Bug"},
+		{Q: "What is its status?", A: "To Do"},
 	}
 	if len(e.FAQ) != len(wantFAQ) {
 		t.Fatalf("faq = %+v", e.FAQ)
@@ -217,8 +220,8 @@ func TestTheSubjectNamesTheIssueWithoutAnEmptySummary(t *testing.T) {
 }
 
 func TestEventsOfNoInterest(t *testing.T) {
-	none(t, handle(webhook(`{"webhookEvent":"jira:issue_deleted","issue":`+issueJSON+`}`)))
-	none(t, handle(webhook(`{"webhookEvent":"comment_updated","issue":`+issueJSON+`}`)))
+	none(t, handle(webhook(`{"webhookEvent":"comment_deleted",`+actor+`,"issue":`+issueJSON+`}`)))
+	none(t, handle(webhook(`{"webhookEvent":"issuelink_created",`+actor+`,"issueLink":{"id":1}}`)))
 	none(t, handle(webhook(`{"webhookEvent":"jira:issue_created"}`)))
 	none(t, handle(webhook(`{"webhookEvent":"jira:issue_created","issue":{"fields":{}}}`)))
 	none(t, handle(automation(`{}`)))
@@ -233,7 +236,7 @@ func TestAutomationSendsAnIssue(t *testing.T) {
 	// "Work item data (Jira format)" wraps the issue, with who ran the rule.
 	e := one(t, handle(automation(`{"timestamp":1,`+actor+`,"issue":`+issueJSON+`}`)))
 	if e.Name != "jira.issue.sent" || !strings.HasPrefix(e.Payload.(string), "Jira issue ABC-7 sent by Uma: Login fails\nhttps://acme.atlassian.net/browse/ABC-7\n") ||
-		e.DedupKey != "" {
+		e.DedupKey != "sent:ABC-7:0" {
 		t.Errorf("Jira format = %+v", e)
 	}
 	if !strings.HasSuffix(e.Payload.(string), "Description:\nSteps:\n1. open") {
@@ -258,7 +261,8 @@ func TestFilters(t *testing.T) {
 	none(t, handle(with(sent(`"summary":"S",`+mine), "projects", "AB")))
 
 	one(t, handle(with(created(), "labels", "ops", "agentrq")))
-	none(t, handle(with(created(), "labels", "AgentRQ")))
+	one(t, handle(with(created(), "labels", "AgentRQ"))) // like a project key, in any case
+	none(t, handle(with(created(), "labels", "agent")))
 	none(t, handle(with(sent(mine), "labels", "agentrq")))
 
 	one(t, handle(with(created(), "assignees", "z-9", "a-1")))
@@ -331,7 +335,7 @@ func TestTheLinkComesFromSelf(t *testing.T) {
 		t.Errorf("no key = %q", got)
 	}
 	e := one(t, handle(automation(`{"user":{"accountId":"u-1"},"issue":{"key":"ABC-1","fields":{"summary":"S",`+mine+`}}}`)))
-	if e.Payload != "Jira issue ABC-1 sent: S" || len(e.FAQ) != 2 {
+	if e.Payload != "Jira issue ABC-1 sent: S" || len(e.FAQ) != 2 || e.DedupKey != "" {
 		t.Errorf("an issue with no link or details = %+v", e)
 	}
 }
@@ -356,5 +360,130 @@ func TestLongTextIsCut(t *testing.T) {
 	e := one(t, handle(webhook(`{"webhookEvent":"jira:issue_updated",`+actor+`,"issue":{"key":"ABC-1","fields":{`+mine+`,"status":{"name":"`+v+`"}}},"changelog":{"items":[{"field":"f","fromString":"`+v+`","toString":""}]}}`)))
 	if p := e.Payload.(string); !strings.Contains(p, "Status: "+v[:maxValue]+"…") || !strings.Contains(p, "- f: "+v[:maxValue]+"… → (none)") {
 		t.Errorf("long values = %q", p)
+	}
+}
+
+// Jira sends a comment twice: as comment_created and as a jira:issue_updated
+// of type issue_commented, changing nothing. Only the first starts a task.
+func TestACommentIsOneEvent(t *testing.T) {
+	comment := `"comment":{"body":"hi","author":{"accountId":"c-1"}}`
+	for _, typ := range []string{"issue_commented", "issue_comment_edited", "issue_comment_deleted"} {
+		none(t, handle(webhook(`{"webhookEvent":"jira:issue_updated","issue_event_type_name":"`+typ+`",`+actor+`,`+comment+`,"issue":`+issueJSON+`}`)))
+	}
+	one(t, handle(webhook(`{"webhookEvent":"jira:issue_updated","issue_event_type_name":"issue_generic",`+actor+`,"issue":`+issueJSON+`}`)))
+	one(t, handle(webhook(`{"webhookEvent":"comment_created",`+comment+`,"issue":`+issueJSON+`}`)))
+}
+
+func TestIssueDeleted(t *testing.T) {
+	e := one(t, handle(webhook(`{"webhookEvent":"jira:issue_deleted",`+actor+`,"issue":`+issueJSON+`}`)))
+	if e.Name != "jira.issue.deleted" || !strings.HasPrefix(e.Payload.(string), "Jira issue ABC-7 deleted by Uma: Login fails\n") {
+		t.Errorf("event = %+v", e)
+	}
+	e = one(t, handle(webhook(`{"webhookEvent":"jira:issue_deleted","user":{"accountId":"u-1"},"issue":{"key":"ABC-1","fields":{"summary":"S",`+mine+`}}}`)))
+	if e.Payload != "Jira issue ABC-1 deleted: S" {
+		t.Errorf("no name = %q", e.Payload)
+	}
+}
+
+// An edited comment's actor is who edited it, not who wrote it.
+func TestCommentUpdated(t *testing.T) {
+	body := func(editor string) string {
+		return `{"webhookEvent":"comment_updated","comment":{"body":"now with steps","author":{"accountId":"z-9","displayName":"Zed"},"updateAuthor":` + editor + `},"issue":{"key":"ABC-1","fields":{"summary":"S",` + mine + `}}}`
+	}
+	e := one(t, handle(webhook(body(`{"accountId":"c-1","displayName":"Cy"}`))))
+	if want := "Comment on Jira issue ABC-1 edited by Cy: S\n\nComment:\nnow with steps"; e.Name != "jira.comment.updated" || e.Payload != want {
+		t.Errorf("event = %+v\nwant payload %q", e, want)
+	}
+	if e := one(t, handle(webhook(body(`{"accountId":"c-1"}`)))); !strings.HasPrefix(e.Payload.(string), "Comment on Jira issue ABC-1 edited: S") {
+		t.Errorf("no name = %q", e.Payload)
+	}
+	none(t, handle(with(webhook(body(`{"accountId":"c-1"}`)), "actors", "z-9"))) // the author did not edit it
+	none(t, handle(webhook(body(`null`))))
+}
+
+// An agent working in Jira as one of the actors must not start a task with
+// its own comment or change.
+func TestIgnoredAccountsNeverFire(t *testing.T) {
+	comment := webhook(`{"webhookEvent":"comment_created","comment":{"body":"done","author":{"accountId":"c-1"}},"issue":` + issueJSON + `}`)
+	none(t, handle(with(comment, "ignore", "c-1")))
+	updated := webhook(`{"webhookEvent":"jira:issue_updated",` + actor + `,"issue":` + issueJSON + `}`)
+	none(t, handle(with(updated, "ignore", "u-1")))
+	edited := webhook(`{"webhookEvent":"comment_updated","comment":{"body":"x","author":{"accountId":"c-1"},"updateAuthor":{"accountId":"g-1"}},"user":{"accountId":"u-1"},"issue":` + issueJSON + `}`)
+	none(t, handle(with(edited, "ignore", "g-1")))
+	one(t, handle(with(webhook(`{"webhookEvent":"jira:issue_updated",`+actor+`,"issue":`+issueJSON+`}`), "ignore", "a-1", "c-1")))
+}
+
+func TestChangedFields(t *testing.T) {
+	updated := func(fields ...string) sdk.In {
+		var items []string
+		for _, f := range fields {
+			items = append(items, `{"field":"`+f+`","fromString":"a","toString":"b"}`)
+		}
+		return webhook(`{"webhookEvent":"jira:issue_updated",` + actor + `,"issue":` + issueJSON + `,"changelog":{"items":[` + strings.Join(items, ",") + `]}}`)
+	}
+	one(t, handle(with(updated("Rank", "status"), "fields", "assignee", "Status")))
+	none(t, handle(with(updated("Rank", "Sprint"), "fields", "status")))
+	none(t, handle(with(updated(), "fields", "status")))
+	none(t, handle(with(webhook(`{"webhookEvent":"jira:issue_updated",`+actor+`,"issue":`+issueJSON+`}`), "fields", "status")))
+	// Only updates have a changelog to filter.
+	one(t, handle(with(webhook(`{"webhookEvent":"jira:issue_created",`+actor+`,"issue":`+issueJSON+`}`), "fields", "status")))
+}
+
+func TestCommentKeywords(t *testing.T) {
+	comment := func(event, body string) sdk.In {
+		return webhook(`{"webhookEvent":"` + event + `","comment":{"body":` + body + `,"author":{"accountId":"c-1"},"updateAuthor":{"accountId":"c-1"}},"issue":` + issueJSON + `}`)
+	}
+	one(t, handle(with(comment("comment_created", `"/Agent please look"`), "commentKeywords", "", "/agent")))
+	one(t, handle(with(comment("comment_updated", `"ping @agent"`), "commentKeywords", "/agent", "@AGENT")))
+	adf := `{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"/agent fix it"}]}]}`
+	one(t, handle(with(comment("comment_created", adf), "commentKeywords", "/agent")))
+	none(t, handle(with(comment("comment_created", `"just a note"`), "commentKeywords", "/agent")))
+	none(t, handle(with(comment("comment_created", `"anything"`), "commentKeywords", "")))
+	none(t, handle(with(webhook(`{"webhookEvent":"comment_created",`+actor+`,"issue":`+issueJSON+`}`), "commentKeywords", "/agent")))
+	// Only comments have words to look for.
+	one(t, handle(with(webhook(`{"webhookEvent":"jira:issue_created",`+actor+`,"issue":`+issueJSON+`}`), "commentKeywords", "/agent")))
+}
+
+// A rule sends no identifier: a double click must still make one task.
+func TestADoubleClickIsOneSend(t *testing.T) {
+	key := func(ts int64, issueKey string) string {
+		return one(t, handle(automation(`{"timestamp":`+strconv.FormatInt(ts, 10)+`,`+actor+`,"issue":{"key":"`+issueKey+`","fields":{`+mine+`}}}`))).DedupKey
+	}
+	if a, b := key(1_700_000_000_100, "ABC-1"), key(1_700_000_004_900, "ABC-1"); a != b || a != "sent:ABC-1:170000000" {
+		t.Errorf("two clicks 5 s apart have the keys %q and %q", a, b)
+	}
+	if a, b := key(1_700_000_000_100, "ABC-1"), key(1_700_000_000_100, "ABC-2"); a == b {
+		t.Errorf("two issues share the key %q", a)
+	}
+	if a, b := key(1_700_000_000_100, "ABC-1"), key(1_700_000_010_100, "ABC-1"); a == b {
+		t.Errorf("two sends 10 s apart share the key %q", a)
+	}
+	if k := key(1, strings.Repeat("K", 300)); len(k) > 255 {
+		t.Errorf("a long issue key makes a %d-byte key", len(k))
+	}
+	// A webhook's own identifier wins, and only a send gets a made-up key.
+	in := webhook(`{"webhookEvent":"jira:issue_created","timestamp":1,` + actor + `,"issue":` + issueJSON + `}`)
+	delete(in.Request.Headers, "x-atlassian-webhook-identifier")
+	if e := one(t, handle(in)); e.DedupKey != "" {
+		t.Errorf("a webhook without an identifier got the key %q", e.DedupKey)
+	}
+}
+
+func TestParentAndAttachments(t *testing.T) {
+	e := one(t, handle(automation(`{`+actor+`,"issue":{"key":"ABC-2","fields":{"summary":"S",`+mine+
+		`,"parent":{"key":"ABC-1","fields":{"summary":"Epic one"}},"attachment":[{"filename":"a.png"},{"filename":"b.log"}]}}}`)))
+	if p := e.Payload.(string); !strings.Contains(p, "Parent: ABC-1 (Epic one)") || !strings.Contains(p, "Attachments: 2 (see Jira)") {
+		t.Errorf("payload = %q", p)
+	}
+	if last := e.FAQ[len(e.FAQ)-1]; last != (sdk.FAQ{Q: "Which parent issue?", A: "ABC-1"}) {
+		t.Errorf("faq = %+v", e.FAQ)
+	}
+	e = one(t, handle(automation(`{`+actor+`,"issue":{"key":"ABC-2","fields":{`+mine+`,"parent":{"key":"ABC-1"}}}}`)))
+	if p := e.Payload.(string); !strings.Contains(p, "Parent: ABC-1") || strings.Contains(p, "ABC-1 (") || strings.Contains(p, "Attachments") {
+		t.Errorf("payload = %q", p)
+	}
+	e = one(t, handle(automation(`{`+actor+`,"issue":{"key":"ABC-2","fields":{`+mine+`,"parent":{"key":""}}}}`)))
+	if strings.Contains(e.Payload.(string), "Parent") || len(e.FAQ) != 2 {
+		t.Errorf("an empty parent = %+v", e)
 	}
 }

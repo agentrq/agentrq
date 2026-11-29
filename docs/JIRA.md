@@ -54,7 +54,10 @@ The hook matches people by account id only. A display name can be shared by two 
    | **Assignees** (required) | your account id from step 2. The issue must be assigned to one of these people |
    | **Actors** (required) | your account id again. One of these people must be the one who ran the rule, so a teammate running it on your issue starts nothing |
    | Project keys | optional, such as `ABC` |
-   | Labels | optional; the issue must have one, such as `agentrq` |
+   | Labels | optional; the issue must have one, such as `agentrq`, in any case |
+   | Ignore | optional; account ids whose own changes and comments never start a task. Put the agent's Jira account here if it works in Jira, so its own comment does not start another task |
+   | Changed fields | optional, for the webhook below; an update must change one, such as `status`, so a rank or sprint change starts nothing |
+   | Comment keywords | optional, for the webhook below; a comment must contain one, such as `/agent`, in any case, so only a comment meant for the agent starts a task |
 
    Separate several account ids with commas. For a team's shared workspace, list everybody's in both.
 
@@ -80,6 +83,8 @@ A Jira project admin (or Jira admin) does this:
 
 A rule sends to one Payload URL, which belongs to one person's registration. Each person who wants their own tasks needs their own rule, or another **Send web request** action, with their URL and secret, in a shared rule.
 
+Choosing **Send to AgentRQ** twice within a few seconds makes one task, not two.
+
 ## Try it
 
 Open an issue assigned to you, and choose **Actions → Send to AgentRQ**. Within a few seconds, a task titled as in step 3 appears in the workspace.
@@ -98,6 +103,23 @@ If none appears, open the registration in **Events → Hooks** and look at its *
 
 The same rule can run on other triggers than a click, such as **Work item transitioned** to a status, or a label being added. Keep the conditions narrow: every request Jira sends is stored and checked, even one the filters then leave out.
 
-A Jira admin can also add a webhook, in **Jira settings → System → WebHooks**, with the Payload URL, the registration's **Secret**, and a JQL filter such as `project = ABC AND assignee = 5b10ac8d82e05b22cc7d4ef5`. It sends `jira.issue.created`, `jira.issue.updated` and `jira.comment.created`, which you route in the registration like `jira.issue.sent`. Here the actor is whoever created or changed the issue, or wrote the comment. Jira signs these requests itself, so no `Authorization` header is needed.
+A Jira admin can also add a webhook, in **Jira settings → System → WebHooks**, with the Payload URL, the registration's **Secret**, and a JQL filter such as `project = ABC AND assignee = 5b10ac8d82e05b22cc7d4ef5`. It sends `jira.issue.created`, `jira.issue.updated`, `jira.issue.deleted`, `jira.comment.created` and `jira.comment.updated`, which you route in the registration like `jira.issue.sent`. Here the actor is whoever created, changed or deleted the issue, or wrote or edited the comment. Jira signs these requests itself, so no `Authorization` header is needed.
 
-The hook only reads from Jira. For the agent to comment on the issue or move it when done, give the workspace access to Jira, such as the Atlassian MCP server, and say so in the trigger's instructions.
+- Jira also sends each new, edited or deleted comment as an issue update that changes nothing. The hook drops that update, so a comment starts one task: tick **Comment created** in the webhook to get comments.
+- To start the agent when an issue moves to a status, set **Changed fields** to `status`, and name the status in the JQL, such as `AND status = "Ready for agent"`.
+- Route **jira.issue.deleted** to an event whose trigger tells the agent to stop, so it does not keep working on an issue that is gone.
+
+## Reporting back to Jira
+
+The hook only reads from Jira. For the agent to comment on the issue or move it when done, give the workspace access to Jira, such as the Atlassian MCP server, and say so in the trigger's **Task Instructions**. For example:
+
+```
+Work on this Jira issue, then open a pull request.
+
+When you are done, use the Jira tools to comment on the issue with what you
+did and the pull request's link, then move it to In Review.
+
+{{EVENT_PAYLOAD}}
+```
+
+If the agent works in Jira under an account in **Actors**, put that account in **Ignore** too, or its own comment starts another task.
