@@ -148,6 +148,15 @@ describe('TaskTimeline', () => {
     return { el, state };
   }
 
+  // The dots scroll, and a scroll box clips at its padding edge: the current
+  // dot's ping (twice its 12px box) needs 6px left and top, given back by the margin.
+  it.each([false, true])('leaves room for the first dot\'s glow (compact: %s)', (compact) => {
+    const { el } = mount({ transitions: [{ toState: 'notstarted', createdAt: new Date().toISOString() }], compact });
+    const dots = el.querySelector('[data-testid=task-timeline-dots]').classList;
+    for (const c of ['overflow-x-auto', 'pl-1.5', '-ml-1.5', 'pt-1.5', '-mt-1.5', 'pb-1.5']) expect(dots).toContain(c);
+    expect(el.querySelector('.animate-ping')).not.toBeNull();
+  });
+
   it('renders nothing without history', () => {
     const { el } = mount({ transitions: [] });
     expect(el.querySelector('[data-testid=task-timeline]')).toBeNull();
