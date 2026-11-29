@@ -1,0 +1,131 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/**
+ * One line to copy, with its copy button inside the box: on its own, and in
+ * the machines page's add-a-machine panel, where each command uses it.
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { createApp, h, ref } from 'vue'
+
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ params: {}, hash: '' }),
+  useRouter: () => ({ push: vi.fn() }),
+}))
+vi.mock('../src/useEventBus', () => ({
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent() {} }),
+}))
+vi.mock('../src/api', async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchMachines: () => Promise.resolve({ machines: [] }),
+  createEnrolmentCode: () => Promise.resolve({ code: 'ABCD-EFGH' }),
+  serverOrigin: () => Promise.resolve('https://agentrq.example'),
+}))
+
+const { default: CopyField } = await import('../src/components/CopyField.vue')
+const { default: MachinesView } = await import('../src/views/MachinesView.vue')
+const { useToasts } = await import('../src/composables/useToasts')
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+
+let app
+async function mount(render) {
+  const el = document.createElement('div')
+  document.body.appendChild(el)
+  app = createApp({ render })
+  app.mount(el)
+  await settle()
+  return el
+}
+
+beforeEach(() => {
+  vi.unstubAllGlobals()
+  delete window.agentrq
+})
+afterEach(() => {
+  app?.unmount()
+  app = null
+  document.body.innerHTML = ''
+  vi.unstubAllGlobals()
+  delete window.agentrq
+})
+
+describe('CopyField', () => {
+  it('shows the line in a read-only box and copies it from the button inside', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const onCopied = vi.fn()
+    const el = await mount(() =>
+      h(CopyField, { value: 'agentrqd enrol', label: 'Command', inputTest: 'line', buttonTest: 'copy', onCopied }),
+    )
+    const input = el.querySelector('[data-test=line]')
+    expect(input.value).toBe('agentrqd enrol')
+    expect(input.readOnly).toBe(true)
+    expect(input.getAttribute('aria-label')).toBe('Command')
+    const button = el.querySelector('[data-test=copy]')
+    expect(button.getAttribute('aria-label')).toBe('Copy')
+    button.click()
+    await settle()
+    expect(writeText).toHaveBeenCalledWith('agentrqd enrol')
+    expect(button.getAttribute('aria-label')).toBe('Copied')
+    expect(button.dataset.copied).toBe('true')
+    expect(onCopied).toHaveBeenCalledTimes(1)
+  })
+
+  it('copies through the desktop bridge when there is one', async () => {
+    const write = vi.fn().mockResolvedValue(undefined)
+    window.agentrq = { clipboard: { write } }
+    const el = await mount(() => h(CopyField, { value: 'x' }))
+    el.querySelector('button').click()
+    await settle()
+    expect(write).toHaveBeenCalledWith('x')
+  })
+
+  it('stays uncopied, and selects the line on focus to copy by hand, when the clipboard refuses', async () => {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } })
+    const onCopied = vi.fn()
+    const el = await mount(() => h(CopyField, { value: 'x', copyLabel: 'Copy command', onCopied }))
+    const button = el.querySelector('button')
+    button.click()
+    await settle()
+    expect(button.getAttribute('aria-label')).toBe('Copy command')
+    expect(onCopied).not.toHaveBeenCalled()
+    const input = el.querySelector('input')
+    input.select = vi.fn()
+    input.dispatchEvent(new Event('focus'))
+    expect(input.select).toHaveBeenCalled()
+  })
+
+  it('goes back to uncopied when the line changes', async () => {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } })
+    const value = ref('one')
+    const el = await mount(() => h(CopyField, { value: value.value }))
+    const button = el.querySelector('button')
+    button.click()
+    await settle()
+    expect(button.getAttribute('aria-label')).toBe('Copied')
+    value.value = 'two'
+    await settle()
+    expect(button.getAttribute('aria-label')).toBe('Copy')
+  })
+})
+
+describe('MachinesView: the add-a-machine commands', () => {
+  it('puts each command in its own box with a copy button inside, and says which was copied', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, userAgent: 'Linux', clipboard: { writeText } })
+    const el = await mount(() => h(MachinesView))
+    const inputs = [...el.querySelectorAll('input[readonly]')]
+    expect(inputs.map((i) => i.getAttribute('aria-label'))).toEqual(['Install it', 'Enrol this machine'])
+    expect(inputs[0].value).toContain('install-agentrqd.sh')
+    expect(inputs[1].value).toContain('ABCD-EFGH')
+    const buttons = el.querySelectorAll('button[aria-label="Copy command"]')
+    expect(buttons).toHaveLength(2)
+    buttons[1].click()
+    await settle()
+    expect(writeText).toHaveBeenCalledWith(inputs[1].value)
+    expect(useToasts().toasts.value.at(-1)).toMatchObject({ message: 'Enrol this machine copied', type: 'success' })
+  })
+})
