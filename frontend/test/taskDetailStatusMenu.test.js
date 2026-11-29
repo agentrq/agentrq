@@ -157,6 +157,21 @@ describe('the status menu on a task page', () => {
     expect(key(window, 'Escape').defaultPrevented).toBe(false)
   })
 
+  it('closes on Tab and Shift+Tab, leaving the browser to move the focus on from its button', async () => {
+    for (const shiftKey of [false, true]) {
+      await mount()
+      await open()
+      const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })
+      $('[data-test=status-menu]').dispatchEvent(e)
+      expect(e.defaultPrevented).toBe(false)
+      expect(document.activeElement).toBe($('[data-test=status-trigger]'))
+      await nextTick()
+      expect($('[data-test=status-menu]')).toBeNull()
+      mounted.pop().unmount()
+      document.body.innerHTML = ''
+    }
+  })
+
   it('a second click on its button closes it, and picking a status sets it and closes', async () => {
     await mount()
     await open()

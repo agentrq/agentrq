@@ -877,7 +877,7 @@
               <!-- Speech-to-Text Mic -->
               <button v-if="sttSupported" type="button" @click="sttToggle"
                       :disabled="sttTranscribing || (!workspace.agentConnected && task.assignee !== 'human' && task.status !== 'pending')"
-                      @mouseenter="tooltipStore.show($event, sttRecording ? 'Stop recording' : sttTranscribing ? (sttModelLoading ? `Loading modelâ¦ ${sttProgress}%` : 'Transcribing...') : 'Voice input', 'top')"
+                      @mouseenter="tooltipStore.show($event, sttRecording ? 'Stop recording' : sttTranscribing ? (sttModelLoading ? `Loading model… ${sttProgress}%` : 'Transcribing...') : 'Voice input', 'top')"
                       @mouseleave="tooltipStore.hide()"
                       :class="[
                         sttRecording ? 'bg-red-500 text-white border-red-500' : sttTranscribing ? 'bg-gray-200 dark:bg-zinc-600 text-gray-500 dark:text-zinc-300 border-transparent' : 'bg-gray-100 dark:bg-zinc-700/50 text-gray-400 dark:text-zinc-500 border-transparent hover:text-gray-700 dark:hover:text-zinc-300'
@@ -1433,7 +1433,10 @@ function closeStatusMenu(refocus = false) {
   isStatusMenuOpen.value = false;
   if (refocus) statusTrigger.value?.focus();
 }
+// Tab closes it: the focus goes back to the button first, so Tab and
+// Shift+Tab then move on from there rather than from a removed item.
 function onStatusMenuKey(e) {
+  if (e.key === 'Tab') return closeStatusMenu(true);
   const items = statusItems();
   const i = items.indexOf(document.activeElement);
   const next = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1 }[e.key];

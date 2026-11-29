@@ -7,7 +7,7 @@
 <template>
   <div class="flex flex-col h-full w-full bg-transparent min-h-0">
     <div v-if="loading" class="flex-1 flex items-center justify-center py-20">
-      <LoadingState label="Loading boardâ¦" />
+      <LoadingState label="Loading board…" />
     </div>
 
     <div v-else class="flex-1 flex gap-2 md:gap-3 p-3 md:p-4 min-h-0">

@@ -12,7 +12,7 @@
   <div ref="layoutRef" class="@container flex flex-col h-full w-full bg-transparent">
     
     <div v-if="loading" class="flex-1 flex items-center justify-center py-20">
-      <LoadingState label="Loading workspace contextâ¦" />
+      <LoadingState label="Loading workspace context…" />
     </div>
     
     <div v-else-if="error" class="flex-1 text-center py-6 text-sm font-bold text-red-600 border border-red-300 bg-red-50 p-4 rounded-sm">

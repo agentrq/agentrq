@@ -33,7 +33,7 @@
     <!-- Workspace list -->
     <div v-if="listing" class="flex-1 overflow-y-auto px-4 pb-10 custom-scrollbar">
       <div v-if="loadingWorkspaces" class="py-8">
-        <LoadingState label="Loading Workspacesâ¦" />
+        <LoadingState label="Loading Workspaces…" />
       </div>
 
       <div v-else class="space-y-12">

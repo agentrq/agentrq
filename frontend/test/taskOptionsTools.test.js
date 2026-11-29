@@ -104,7 +104,7 @@ describe('pointing at a button', () => {
     stt.loading.value = false
     await nextTick()
     await hover(mic)
-    expect(said()).toEqual(['Voice input', 'Stop recording', 'Loading STT modelâ¦ 40%', 'Transcribing...'])
+    expect(said()).toEqual(['Voice input', 'Stop recording', 'Loading STT model… 40%', 'Transcribing...'])
     shown.mockClear()
 
     await hover($(el, 'task-assignee-agent'))
