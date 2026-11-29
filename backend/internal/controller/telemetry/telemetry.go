@@ -537,6 +537,8 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDAccountSettingsUpdate
 	case entity.ActionAccountExport:
 		action = model.ActionIDAccountExport
+	case entity.ActionUISessionRestart:
+		action = model.ActionIDUISessionRestart
 	default:
 		return 0, false
 	}

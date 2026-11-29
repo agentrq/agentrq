@@ -166,6 +166,7 @@ export default defineConfig({
         'src/composables/useMachineFormat.js',
         'src/composables/useMachines.js',
         'src/composables/useMachineDetail.js',
+        'src/composables/useSessionRestart.js',
         'src/components/MachineUsageTiles.vue',
         'src/composables/useDaemonInstall.js',
         'src/composables/useAgentLaunch.js',

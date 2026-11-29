@@ -1996,6 +1996,10 @@ const (
 	// An account's data downloaded from its settings page. Emitted by the
 	// backend; no workspace. The account is emailed that it was asked for.
 	ActionAccountExport Action = 157
+	// An agent's session restarted from its terminal or its machine's page:
+	// stopped, then started again after a countdown. Browser-reported, since
+	// the server sees only a stop and a launch.
+	ActionUISessionRestart Action = 158
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2067,6 +2071,8 @@ func ClientReportableAction(name string) (Action, bool) {
 		return ActionUISelectionQuote, true
 	case "ui_selection_copy":
 		return ActionUISelectionCopy, true
+	case "ui_session_restart":
+		return ActionUISessionRestart, true
 	}
 	return 0, false
 }
@@ -2333,6 +2339,8 @@ func (a Action) String() string {
 		return "account_settings_update"
 	case ActionAccountExport:
 		return "account_export"
+	case ActionUISessionRestart:
+		return "ui_session_restart"
 	}
 	return "unknown"
 }

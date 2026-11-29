@@ -965,6 +965,8 @@ const (
 	ActionIDAccountSettingsUpdate
 	// An account's data downloaded; emitted by the backend, workspace 0.
 	ActionIDAccountExport
+	// An agent's session restarted from the interface; browser-reported.
+	ActionIDUISessionRestart
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,
