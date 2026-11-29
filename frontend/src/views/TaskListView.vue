@@ -111,7 +111,7 @@
         
         <!-- Task List -->
         <div v-if="loading" class="flex-1 overflow-y-auto custom-scrollbar min-h-0 px-2 pb-20 relative flex items-center justify-center">
-          <LoadingState label="Loading tasksâ¦" />
+          <LoadingState label="Loading tasks…" />
         </div>
         
         <!-- A team with nothing shared yet (§9): say how it fills up. -->

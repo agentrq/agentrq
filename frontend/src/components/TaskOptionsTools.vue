@@ -100,7 +100,7 @@ function handleFileUpload(event) {
                 <!-- STT Button -->
                 <button v-if="sttSupported" type="button" @click="sttToggle(); tooltipStore.hide()"
                         :disabled="sttTranscribing"
-                        @mouseenter="tooltipStore.show($event, sttRecording ? 'Stop recording' : sttTranscribing ? (sttModelLoading ? `Loading STT modelâ¦ ${sttProgress}%` : 'Transcribing...') : 'Voice input', 'top')"
+                        @mouseenter="tooltipStore.show($event, sttRecording ? 'Stop recording' : sttTranscribing ? (sttModelLoading ? `Loading STT model… ${sttProgress}%` : 'Transcribing...') : 'Voice input', 'top')"
                         @mouseleave="tooltipStore.hide()"
                         :class="[
                           sttRecording ? 'bg-red-500 text-white border-red-500' : sttTranscribing ? 'bg-gray-200 dark:bg-zinc-600 text-gray-500 dark:text-zinc-300 border-transparent' : 'text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-200 dark:hover:bg-zinc-700'
