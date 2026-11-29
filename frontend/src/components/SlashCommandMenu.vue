@@ -37,7 +37,7 @@ watch(() => props.menu.selected.value, (i) => {
           role="option" :aria-selected="i === menu.selected.value"
           @mouseenter="menu.highlight(i)"
           @mousedown.prevent="emit('accept', command)"
-          :class="i === menu.selected.value ? 'bg-gray-105 dark:bg-zinc-700/60' : ''"
+          :class="i === menu.selected.value ? 'bg-gray-100 dark:bg-zinc-700/60' : ''"
           class="flex items-baseline gap-2 px-3 py-1.5 cursor-pointer transition-colors">
         <span class="text-[12px] font-bold text-gray-900 dark:text-zinc-100 shrink-0">{{ prefix }}{{ command.name }}</span>
         <span v-if="command.description"

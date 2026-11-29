@@ -26,6 +26,7 @@ function reset() {
   server.workflow = { id: 'wf1', name: 'release', startEventId: '' }
   server.steps = []
   server.text = 'workflow release'
+  server.tasks = []
 }
 
 vi.mock('../src/api', () => ({
@@ -41,7 +42,7 @@ vi.mock('../src/api', () => ({
     return { workflowStep: created }
   }),
   deleteWorkflowStep: vi.fn(),
-  fetchWorkflowTasks: vi.fn(async () => ({ tasks: [] })),
+  fetchWorkflowTasks: vi.fn(async () => ({ tasks: server.tasks })),
   fetchWorkflowText: vi.fn(async () => ({ text: server.text })),
   replaceWorkflowFromText: vi.fn(),
   fetchWorkflows: vi.fn(async () => ({ workflows: [{ ...server.workflow }] })),
@@ -54,6 +55,7 @@ vi.mock('../src/api', () => ({
 const api = await import('../src/api')
 const { default: WorkflowDetailView } = await import('../src/views/WorkflowDetailView.vue')
 const { connectWebMCP } = await import('../src/composables/useWebMCP')
+const { taskDotClass } = await import('../src/composables/useTaskStatusStyle')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 
@@ -194,5 +196,13 @@ describe('the open workflow page', () => {
     await settle()
     expect(el.querySelector('input[placeholder="Update the changelog"]').value).toBe('Announce')
     expect(el.querySelector('[data-test="step-insert-subject"]')).toBeNull()
+  })
+
+  it('colours its tasks by status as every other task list does', async () => {
+    server.tasks = ['ongoing', 'blocked', 'cron', 'completed'].map((status, i) => ({ id: `t${i}`, workspaceId: 'ws1', title: status, status }))
+    const el = await mount()
+    const dots = [...el.querySelectorAll('a span.rounded-full')]
+    expect(dots.map((d) => d.className.split(' ').filter((c) => c !== 'w-1.5' && c !== 'h-1.5' && c !== 'rounded-full' && c !== 'shrink-0').join(' ')))
+      .toEqual(server.tasks.map((t) => taskDotClass(t.status)))
   })
 })
