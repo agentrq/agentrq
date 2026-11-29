@@ -22,26 +22,11 @@
     <div class="flex-1 px-4 pb-20 min-w-0">
       <div class="w-full min-w-0 flex flex-col md:flex-row gap-8">
         <div class="w-full md:w-48 shrink-0">
-          <nav class="flex flex-col gap-1 sticky top-0" role="tablist">
-            <button v-for="t in TABS" :key="t.id" type="button" role="tab" :aria-selected="tab === t.id" :data-test="`settings-tab-${t.id}`" @click="select(t.id)"
-                    :class="tab === t.id ? 'bg-gray-900 text-white dark:bg-white dark:text-zinc-900 shadow-lg shadow-black/5' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-100 dark:hover:bg-zinc-800'"
-                    class="flex items-center gap-3 px-4 py-2.5 rounded-sm text-[10px] font-bold uppercase tracking-widest transition-all text-left">
-              <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" :d="t.icon" /></svg>
-              <span class="flex-1">{{ t.label }}</span>
-              <span v-if="t.id === 'invitations' && invitations.length" class="opacity-60">{{ invitations.length }}</span>
-            </button>
-            <div class="my-4 border-t border-gray-100 dark:border-zinc-800"></div>
-            <button type="button" role="tab" :aria-selected="tab === 'danger'" data-test="settings-tab-danger" @click="select('danger')"
-                    :class="tab === 'danger' ? 'bg-red-600 text-white shadow-lg shadow-red-500/20' : 'text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10'"
-                    class="flex items-center gap-3 px-4 py-2.5 rounded-sm text-[10px] font-bold uppercase tracking-widest transition-all text-left">
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
-              Danger Zone
-            </button>
-          </nav>
+          <SettingsTabs :model-value="tab" :tabs="navTabs" label="Team settings" @update:model-value="select" />
         </div>
 
         <div class="flex-1 min-w-0">
-          <div class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm overflow-hidden min-h-[500px] p-4 sm:p-8">
+          <div role="tabpanel" :aria-labelledby="`settings-tab-${tab}`" class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm overflow-hidden min-h-[500px] p-4 sm:p-8">
             <!-- Members: anyone removes anyone else. -->
             <section v-if="tab === 'members'" class="space-y-5">
               <ul class="divide-y divide-gray-100 dark:divide-zinc-800">
@@ -60,12 +45,12 @@
             <!-- Invitations: the form, then those not yet answered. -->
             <section v-else-if="tab === 'invitations'" class="space-y-5">
               <form @submit.prevent="invite" data-test="invite-form" class="space-y-2">
-                <label class="block text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest" for="invite-email">Invite by email</label>
+                <label :class="LABEL" for="invite-email">Invite by email</label>
                 <div class="flex flex-col sm:flex-row gap-2">
                   <input id="invite-email" ref="emailRef" v-model="inviteEmail" type="email" required placeholder="name@company.com" autocomplete="off"
-                         class="min-w-0 flex-1 bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-800 rounded-sm px-3 py-2 text-sm focus:border-gray-900 dark:focus:border-white focus:ring-0 outline-none font-medium text-gray-900 dark:text-zinc-100" />
+                         :class="['min-w-0 flex-1', FIELD]" />
                   <button type="submit" :disabled="inviting"
-                          class="bg-gray-900 dark:bg-white text-white dark:text-zinc-900 px-5 py-2 rounded-sm text-[10px] font-bold uppercase tracking-widest disabled:opacity-40">
+                          :class="PRIMARY_BUTTON">
                     {{ inviting ? 'Sending…' : 'Send' }}
                   </button>
                 </div>
@@ -119,7 +104,7 @@
                   <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">Your shares to it are removed. The last member to leave deletes the team.</p>
                 </div>
                 <button type="button" data-test="leave" @click="confirming = 'leave'" :disabled="busy"
-                        class="px-6 py-2.5 bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-[10px] font-bold text-gray-900 dark:text-zinc-100 hover:border-black dark:hover:border-white transition-all shadow-sm rounded-sm uppercase tracking-widest whitespace-nowrap disabled:opacity-40">Leave team</button>
+                        :class="['whitespace-nowrap', SECONDARY_BUTTON]">Leave team</button>
               </div>
               <div class="p-6 border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-900/10 rounded-sm flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-sm">
                 <div class="flex-1">
@@ -163,6 +148,8 @@ import {
 import DeleteModal from '../components/DeleteModal.vue';
 import InviteLinkModal from '../components/InviteLinkModal.vue';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
+import SettingsTabs from '../components/SettingsTabs.vue';
+import { FIELD, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
 import TeamNameEditor from '../components/TeamNameEditor.vue';
 import WorkspaceSharing from '../components/WorkspaceSharing.vue';
 
@@ -172,6 +159,7 @@ const TABS = [
   { id: 'activity', label: 'Activity', icon: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z' },
   { id: 'workspaces', label: 'Your workspaces', icon: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z' },
 ];
+const DANGER_TAB = { id: 'danger', label: 'Danger Zone', divider: true, danger: true, icon: 'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z' };
 // An activity page; a full one may have more behind it.
 const ACTIVITY_PAGE = 20;
 
@@ -182,6 +170,10 @@ const { notifySuccess } = useToasts();
 const { teamId, team, changeFailed } = useTeamMode();
 
 const tab = computed(() => settingsTabOf(route));
+const navTabs = computed(() => [
+  ...TABS.map((t) => (t.id === 'invitations' ? { ...t, badge: invitations.value.length } : t)),
+  DANGER_TAB,
+]);
 const version = () => store.getTeam(teamId.value)?.version;
 
 const me = ref(null);

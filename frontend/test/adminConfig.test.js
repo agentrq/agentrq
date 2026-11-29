@@ -119,7 +119,7 @@ describe('AdminConfigView', () => {
     const tabs = [...el.querySelectorAll('[role="tab"]')]
     // In the sidebar's categories, a block none names under Other.
     expect(tabs.map((t) => t.textContent.trim())).toEqual(['Auth', 'SMTP', 'Web push', 'Teams', 'Future'])
-    expect(qa(el, 'config-group-name').map((g) => g.textContent.trim())).toEqual(['Security', 'Messaging', 'Features', 'Other'])
+    expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim())).toEqual(['Security', 'Messaging', 'Features', 'Other'])
     expect(el.querySelector('[role="tablist"]').getAttribute('aria-orientation')).toBe('vertical')
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
     expect([...q(el, 'config-tab-select').options].map((o) => o.value)).toEqual(['auth', 'smtp', 'webPush', 'teams', 'future'])
@@ -204,14 +204,14 @@ describe('AdminConfigView', () => {
     await type(q(el, 'config-smtp.from'), '')
     await type(q(el, 'config-smtp.from'), 'x')
     await type(q(el, 'config-smtp.from'), '')
-    expect(qa(el, 'config-dirty')).toHaveLength(1)
+    expect(qa(el, 'settings-dirty')).toHaveLength(1)
     expect(q(el, 'config-tab-select').options[1].textContent).toBe('SMTP •')
 
     q(el, 'config-save').click()
     await settle()
     await nextTick()
     expect(JSON.parse(seen[1].init.body)).toEqual({ value: saved })
-    expect(qa(el, 'config-dirty')).toHaveLength(0)
+    expect(qa(el, 'settings-dirty')).toHaveLength(0)
     expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved SMTP. It takes effect when the server restarts.'])
   })
 
@@ -248,9 +248,9 @@ describe('AdminConfigView', () => {
 
     // Typed and emptied again, it is still the stored secret: nothing to save.
     await type(input, 'x')
-    expect(qa(el, 'config-dirty')).toHaveLength(1)
+    expect(qa(el, 'settings-dirty')).toHaveLength(1)
     await type(input, '')
-    expect(qa(el, 'config-dirty')).toHaveLength(0)
+    expect(qa(el, 'settings-dirty')).toHaveLength(0)
 
     await type(input, 'n3w$%#!')
     expect(input.value).toBe('n3w$%#!')
@@ -290,7 +290,7 @@ describe('AdminConfigView', () => {
     button.click()
     await nextTick()
     expect(input.value).not.toBe(first)
-    expect(qa(el, 'config-dirty')).toHaveLength(1)
+    expect(qa(el, 'settings-dirty')).toHaveLength(1)
     const generated = input.value
 
     q(el, 'config-save').click()
@@ -307,7 +307,7 @@ describe('AdminConfigView', () => {
       [`PUT ${CONFIGS}/prometheus`]: [[prometheus, 200]],
     })
     const el = await mount()
-    expect(qa(el, 'config-group-name').map((g) => g.textContent.trim())).toContain('Monitoring')
+    expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim())).toContain('Monitoring')
     await openTab(el, 'prometheus')
     expect(q(el, 'config-tab-prometheus').textContent.trim()).toBe('Prometheus')
 
@@ -332,7 +332,7 @@ describe('AdminConfigView', () => {
     const el = await mount()
     const tabs = [...el.querySelectorAll('[role="tab"]')].map((t) => t.textContent.trim())
     expect(tabs.slice(-3)).toEqual(['Sentry', 'Sentry (frontend)', 'Future'])
-    expect(qa(el, 'config-group-name').map((g) => g.textContent.trim()).slice(-2)).toEqual(['Monitoring', 'Other'])
+    expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim()).slice(-2)).toEqual(['Monitoring', 'Other'])
     for (const key of ['sentry', 'sentryFrontend']) {
       await openTab(el, key)
       const ids = [...el.querySelectorAll(`[data-test^="config-${key}."]`)].map((e) => e.dataset.test)
@@ -346,7 +346,7 @@ describe('AdminConfigView', () => {
       [`PUT ${CONFIGS}/telemetry`]: [[{ key: 'telemetry', value: { database: false, prometheus: true } }, 200]],
     })
     const el = await mount()
-    expect(qa(el, 'config-group-name').map((g) => g.textContent.trim()).slice(-2)).toEqual(['Monitoring', 'Other'])
+    expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim()).slice(-2)).toEqual(['Monitoring', 'Other'])
     expect(q(el, 'config-side-by-side')).toBeNull()
     await openTab(el, 'telemetry')
     const cards = q(el, 'config-side-by-side')

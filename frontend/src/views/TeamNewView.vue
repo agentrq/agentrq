@@ -20,14 +20,14 @@
       <form @submit.prevent="create" class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm p-4 sm:p-8 space-y-4">
         <h2 v-if="!store.teams.length" class="text-sm font-bold text-gray-900 dark:text-zinc-100">Create your first team</h2>
         <div class="space-y-2">
-          <label for="team-name" class="block text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Team name</label>
+          <label for="team-name" :class="LABEL">Team name</label>
           <input id="team-name" ref="nameRef" v-model="name" type="text" maxlength="100" required placeholder="e.g. Core"
-                 class="w-full bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-800 rounded-sm px-4 py-3 text-sm focus:border-gray-900 dark:focus:border-white focus:ring-0 outline-none font-bold text-gray-900 dark:text-zinc-100 transition-all shadow-sm" />
+                 :class="FIELD" />
         </div>
         <p v-if="error" data-test="create-error" class="text-[11px] font-semibold text-red-600 dark:text-red-400">{{ error }}</p>
         <div class="flex justify-end">
           <button type="submit" :disabled="busy || !name.trim()"
-                  class="bg-gray-900 dark:bg-white text-white dark:text-zinc-900 px-8 py-2.5 rounded-sm text-[10px] font-bold hover:bg-black dark:hover:bg-zinc-100 transition-all uppercase tracking-widest disabled:opacity-40 disabled:cursor-not-allowed">
+                  :class="PRIMARY_BUTTON">
             {{ busy ? 'Creating…' : 'Create' }}
           </button>
         </div>
@@ -47,6 +47,7 @@
 import { onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { createTeam } from '../api';
+import { FIELD, LABEL, PRIMARY_BUTTON } from '../utils/formStyles';
 import { useTeamStore, rememberTeam } from '../stores/teamStore';
 import { teamSettings } from '../composables/useTeamMode';
 

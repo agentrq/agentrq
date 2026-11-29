@@ -50,29 +50,29 @@
     <div class="space-y-4 pt-8 border-t border-gray-100 dark:border-zinc-800">
       <h3 data-test="preset-form-title" class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">{{ editing ? `Edit #${editing}` : 'Add a Preset' }}</h3>
       <div class="space-y-2">
-        <label for="presetName" class="block text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Name</label>
+        <label for="presetName" :class="LABEL">Name</label>
         <input id="presetName" v-model="name" data-test="preset-name" type="text" spellcheck="false" autocapitalize="off" autocorrect="off"
                @blur="name = toKebabCase(name)" @keydown.enter.prevent="submit"
-               class="w-full bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-800 rounded-sm px-4 py-3 text-sm focus:border-gray-900 dark:focus:border-white focus:ring-0 outline-none font-bold font-mono text-gray-900 dark:text-zinc-100 transition-all shadow-sm"
+               :class="['font-mono', FIELD]"
                placeholder="pull-n-push" />
-        <p class="text-[9px] text-gray-500 dark:text-zinc-500 font-bold uppercase tracking-wider ml-1">Lowercase letters and digits joined by hyphens, like skills.</p>
+        <p :class="HELP">Lowercase letters and digits joined by hyphens, like skills.</p>
       </div>
       <div class="space-y-2">
-        <label for="presetBody" class="block text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Message</label>
+        <label for="presetBody" :class="LABEL">Message</label>
         <textarea id="presetBody" ref="bodyInput" v-model="body" data-test="preset-body" rows="4"
                   @keydown="skillMenu.handleKeydown"
-                  class="w-full bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-800 rounded-sm px-4 py-3 text-sm focus:border-gray-900 dark:focus:border-white focus:ring-0 outline-none font-medium text-gray-800 dark:text-zinc-200 transition-all resize-none shadow-sm"
+                  :class="['resize-none', FIELD]"
                   placeholder="pull latest main, tag and push"></textarea>
         <!-- The workspace's skills, offered as a word starts with `/`. -->
         <SlashCommandMenu :menu="skillMenu" @accept="skillMenu.accept" />
       </div>
       <div class="flex items-center gap-3">
         <button type="button" data-test="preset-add" :disabled="!canAdd" @click="submit"
-                class="px-5 py-2.5 bg-gray-900 dark:bg-white text-white dark:text-zinc-900 rounded-sm text-[10px] font-bold uppercase tracking-widest hover:bg-black dark:hover:bg-zinc-100 transition-all shadow-sm disabled:opacity-40 disabled:cursor-not-allowed">
+                :class="PRIMARY_BUTTON">
           {{ saving ? 'Saving…' : editing ? 'Save Preset' : 'Add Preset' }}
         </button>
         <button v-if="editing" type="button" data-test="preset-cancel" @click="clear"
-                class="px-5 py-2.5 border border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300 rounded-sm text-[10px] font-bold uppercase tracking-widest hover:border-gray-900 dark:hover:border-white transition-all">
+                :class="SECONDARY_BUTTON">
           Cancel
         </button>
       </div>
@@ -85,6 +85,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useWorkspacePresets } from '../composables/usePresets';
 import { useInlineSkillMenu } from '../composables/useSlashCommands';
 import SlashCommandMenu from './SlashCommandMenu.vue';
+import { FIELD, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
 import { useFormat } from '../composables/useFormat';
 

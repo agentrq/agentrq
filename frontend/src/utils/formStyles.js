@@ -21,9 +21,14 @@ export const CONTROL_SIZE = {
 };
 
 const BASE =
-  'w-full bg-white dark:bg-zinc-950 border ' +
+  'w-full border ' +
   'text-gray-900 dark:text-zinc-100 placeholder:text-gray-400 dark:placeholder:text-zinc-600 ' +
   'outline-none transition-shadow focus:ring-2';
+
+const SURFACE = 'bg-white dark:bg-zinc-950';
+
+// A value shown to read or copy, not to change, as a fork's folder.
+const READONLY = 'bg-gray-50 dark:bg-zinc-900 cursor-default';
 
 const DISABLED = 'disabled:opacity-50 disabled:cursor-not-allowed';
 
@@ -42,13 +47,16 @@ const INVALID =
 /**
  * A text field, select or textarea; red while `invalid`. An `answered` one,
  * disabled because its answer was sent, keeps its text at full strength.
- * `size` is `form`, or `chat` for one inside the task chat.
+ * `size` is `form`, or `chat` for one inside the task chat. A `readonly`
+ * one is grey, for a value shown rather than asked for.
  */
-export function fieldClass(invalid = false, { answered = false, size = 'form' } = {}) {
-  return `${BASE} ${CONTROL_SIZE[size]} ${answered ? ANSWERED : DISABLED} ${invalid ? INVALID : VALID}`;
+export function fieldClass(invalid = false, { answered = false, size = 'form', readonly = false } = {}) {
+  return `${BASE} ${readonly ? READONLY : SURFACE} ${CONTROL_SIZE[size]} ${answered ? ANSWERED : DISABLED} ${invalid ? INVALID : VALID}`;
 }
 
 export const FIELD = fieldClass();
+
+export const READONLY_FIELD = fieldClass(false, { readonly: true });
 
 export const LABEL = 'block text-xs font-bold text-gray-800 dark:text-zinc-200';
 

@@ -12,52 +12,12 @@
         
         <!-- Sidebar Navigation -->
         <div class="w-full md:w-48 shrink-0">
-          <nav class="flex flex-col gap-1 sticky top-0">
-            <button v-for="tab in navItems" :key="tab.id"
-                    @click="selectTab(tab.id)"
-                    :class="[activeTab === tab.id ? 'bg-gray-900 text-white dark:bg-white dark:text-zinc-900 shadow-lg shadow-black/5' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-100 dark:hover:bg-zinc-800']"
-                    class="flex items-center gap-3 px-4 py-2.5 rounded-sm text-[10px] font-bold uppercase tracking-widest transition-all text-left">
-              <div class="w-4 h-4 flex items-center justify-center shrink-0">
-                <div v-if="tab.icon.startsWith('<')" v-html="tab.icon" class="w-full h-full flex items-center justify-center [&>svg]:w-full [&>svg]:h-full"></div>
-                <svg v-else class="w-full h-full" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" :d="tab.icon" />
-                </svg>
-              </div>
-              {{ tab.label }}
-            </button>
-            <!-- Extensions, after a divider and always below the built-in tabs,
-                 so nothing the application owns moves when something is
-                 installed and it stays visible where a row came from. -->
-            <template v-if="extensionTabs.tabs.value.length > 0">
-              <div class="my-4 border-t border-gray-100 dark:border-zinc-800"></div>
-              <button v-for="tab in extensionTabs.tabs.value" :key="tab.id" type="button"
-                      @click="selectTab(tab.id)"
-                      :class="[activeTab === tab.id ? 'bg-gray-900 text-white dark:bg-white dark:text-zinc-900 shadow-lg shadow-black/5' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-100 dark:hover:bg-zinc-800']"
-                      class="flex items-center gap-3 px-4 py-2.5 rounded-sm text-[10px] font-bold uppercase tracking-widest transition-all text-left">
-                <div class="w-4 h-4 flex items-center justify-center shrink-0">
-                  <svg class="w-full h-full" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z" />
-                  </svg>
-                </div>
-                <span class="min-w-0 truncate">{{ tab.label }}</span>
-              </button>
-            </template>
-
-            <div class="my-4 border-t border-gray-100 dark:border-zinc-800"></div>
-            <button @click="selectTab('danger')"
-                    :class="[activeTab === 'danger' ? 'bg-red-600 text-white shadow-lg shadow-red-500/20' : 'text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10']"
-                    class="flex items-center gap-3 px-4 py-2.5 rounded-sm text-[10px] font-bold uppercase tracking-widest transition-all text-left">
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-              </svg>
-              Danger Zone
-            </button>
-          </nav>
+          <SettingsTabs :model-value="activeTab" :tabs="sidebarTabs" label="Workspace settings" @update:model-value="selectTab" />
         </div>
 
         <!-- Form Area -->
         <div class="flex-1 min-w-0">
-          <div class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm overflow-hidden min-h-[500px]">
+          <div role="tabpanel" :aria-labelledby="`settings-tab-${activeTab}`" class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm overflow-hidden min-h-[500px]">
             <form @submit.prevent="save" class="h-full flex flex-col min-w-0">
               <div class="p-4 sm:p-8 flex-1 min-w-0">
                 <!-- A fork keeps its own name, mission and folder; the rest is
@@ -78,56 +38,56 @@
                     <!-- Side by side, a quarter and three quarters: a name is short, a path is not. -->
                     <div class="grid grid-cols-1 md:grid-cols-4 gap-6">
                       <div class="space-y-2 min-w-0">
-                        <label class="block text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Workspace Name</label>
-                        <input v-model="form.name" @blur="form.name = toKebabCase(form.name)" type="text" required class="w-full bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-800 rounded-sm px-4 py-3 text-sm focus:border-gray-900 dark:focus:border-white focus:ring-0 outline-none font-bold text-gray-900 dark:text-zinc-100 transition-all shadow-sm" placeholder="e.g. project-redstone" />
+                        <label for="workspaceName" :class="LABEL">Workspace Name</label>
+                        <input id="workspaceName" v-model="form.name" @blur="form.name = toKebabCase(form.name)" type="text" required :class="FIELD" placeholder="e.g. project-redstone" />
                       </div>
                       <div class="space-y-2 min-w-0 md:col-span-3">
-                        <label for="workingDirectory" class="block text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Working Directory</label>
+                        <label for="workingDirectory" :class="LABEL">Working Directory</label>
                         <!-- A fork's folder is made by the machine on its first
                              launch, and reported back; it is not chosen here. -->
                         <template v-if="isFork">
                           <input id="workingDirectory" :value="workspace.workingDirectory || ''" type="text" readonly
-                                 class="w-full bg-gray-100 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-800 rounded-sm px-4 py-3 text-sm outline-none font-mono text-gray-700 dark:text-zinc-300 shadow-sm cursor-default"
+                                 :class="['font-mono', READONLY_FIELD]"
                                  :placeholder="forkFolderPlaceholder" />
-                          <p class="text-[9px] text-gray-500 dark:text-zinc-500 font-bold uppercase tracking-wider ml-1 mt-2">Made by the machine for this fork. Merging leaves it where it is.</p>
+                          <p :class="HELP">Made by the machine for this fork. Merging leaves it where it is.</p>
                         </template>
                         <div v-else class="flex items-stretch gap-2">
                           <input id="workingDirectory" v-model="form.workingDirectory" type="text" spellcheck="false" autocapitalize="off" autocorrect="off"
-                                 class="min-w-0 flex-1 bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-800 rounded-sm px-4 py-3 text-sm focus:border-gray-900 dark:focus:border-white focus:ring-0 outline-none font-medium text-gray-800 dark:text-zinc-200 transition-all shadow-sm"
+                                 :class="['min-w-0 flex-1', FIELD]"
                                  :placeholder="workingDirectoryPlaceholder" />
                           <button v-if="canBrowseDirectories" type="button" @click="chooseWorkingDirectory" :disabled="isChoosingDirectory"
-                                  class="shrink-0 px-4 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-sm text-[10px] font-bold uppercase tracking-widest text-gray-900 dark:text-zinc-100 hover:border-gray-900 dark:hover:border-white transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">
+                                  :class="['shrink-0', SECONDARY_BUTTON]">
                             {{ isChoosingDirectory ? 'Choosing' : 'Browse' }}
                           </button>
                         </div>
-                        <p v-if="!isFork" class="text-[9px] text-gray-500 dark:text-zinc-500 font-bold uppercase tracking-wider ml-1 mt-2">Optional. Absolute path the agent should work in.<span v-if="!canBrowseDirectories"> Browse for it in the desktop app.</span></p>
+                        <p v-if="!isFork" :class="HELP">Optional. Absolute path the agent should work in.<span v-if="!canBrowseDirectories"> Browse for it in the desktop app.</span></p>
                       </div>
                     </div>
                     <div class="space-y-2">
-                      <label class="block text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Mission Description</label>
+                      <label for="workspaceMission" :class="LABEL">Mission Description</label>
                       <MissionTemplatePicker v-model="form.description" class="ml-1 pb-1" />
-                      <textarea v-model="form.description" rows="8" class="w-full bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-800 rounded-sm px-4 py-3 text-sm focus:border-gray-900 dark:focus:border-white focus:ring-0 outline-none font-medium text-gray-800 dark:text-zinc-200 transition-all resize-none shadow-sm" placeholder="What are we building together?"></textarea>
+                      <textarea id="workspaceMission" v-model="form.description" rows="8" :class="['resize-none', FIELD]" placeholder="What are we building together?"></textarea>
                     </div>
                   </div>
 
                   <fieldset :disabled="isFork" class="space-y-2 disabled:opacity-60">
-                    <label class="block text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Self-Learning Strategy</label>
-                    <textarea v-model="form.selfLearningLoopNote" rows="6" class="w-full bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-800 rounded-sm px-4 py-3 text-sm focus:border-gray-900 dark:focus:border-white focus:ring-0 outline-none font-medium text-gray-800 dark:text-zinc-200 transition-all resize-none shadow-sm" placeholder="Extract successful workarounds and record them in skills md files..."></textarea>
-                    <p class="text-[9px] text-gray-500 dark:text-zinc-500 font-bold uppercase tracking-wider ml-1 mt-2">Guidance for the agent to optimize its strategy over time.</p>
+                    <label for="selfLearningNote" :class="LABEL">Self-Learning Strategy</label>
+                    <textarea id="selfLearningNote" v-model="form.selfLearningLoopNote" rows="6" :class="['resize-none', FIELD]" placeholder="Extract successful workarounds and record them in skills md files..."></textarea>
+                    <p :class="HELP">Guidance for the agent to optimize its strategy over time.</p>
                   </fieldset>
                 </div>
 
                 <!-- Input -->
                 <div v-if="activeTab === 'input'" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
                   <div data-test="voice-language" class="space-y-2">
-                    <label class="block text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Voice Input Language</label>
-                    <select v-model="voiceLanguage" class="bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-800 rounded-sm px-3 py-2 text-xs font-semibold text-gray-900 dark:text-zinc-100 outline-none focus:border-gray-900 dark:focus:border-white focus:ring-0 transition-all shadow-sm w-full max-w-xs">
+                    <label for="voiceLanguage" :class="LABEL">Voice Input Language</label>
+                    <select id="voiceLanguage" v-model="voiceLanguage" :class="['max-w-xs', FIELD]">
                       <option value="auto">{{ browserLanguageLabel }}</option>
                       <option v-for="(name, code) in WHISPER_LANGUAGES" :key="code" :value="code">
                         {{ name }} ({{ code }})
                       </option>
                     </select>
-                    <p class="text-[9px] text-gray-500 dark:text-zinc-500 font-bold uppercase tracking-wider ml-1 mt-1">The language you speak when using the mic.</p>
+                    <p :class="HELP">The language you speak when using the mic.</p>
                   </div>
 
                   <!-- Kept on this device only, like the local copy: drawn the
@@ -150,7 +110,7 @@
                   </div>
 
                   <fieldset :disabled="isFork" data-test="send-delay" class="space-y-2 pt-4 border-t border-gray-100 dark:border-zinc-800/50 disabled:opacity-60">
-                    <label class="block text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Message Send Delay</label>
+                    <legend :class="LABEL">Message Send Delay</legend>
                     <div class="flex flex-wrap gap-1.5 mt-1">
                       <label v-for="opt in INPUT_SEND_DELAY_OPTIONS" :key="opt.value"
                              class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-sm border cursor-pointer transition-colors text-[11px] font-semibold"
@@ -168,7 +128,7 @@
                         {{ opt.label }}
                       </label>
                     </div>
-                    <p class="text-[9px] text-gray-500 dark:text-zinc-500 font-bold uppercase tracking-wider ml-1 mt-1">Hold sent messages for a countdown before delivery, with a chance to cancel.</p>
+                    <p :class="HELP">Hold sent messages for a countdown before delivery, with a chance to cancel.</p>
                   </fieldset>
                 </div>
 
@@ -198,17 +158,9 @@
                          kept, so it follows the switch rather than sitting
                          beside it. -->
                     <div v-if="localCacheOn" class="pt-3 border-t border-gray-200 dark:border-zinc-700/60">
-                      <p class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest mb-2">Keep tasks for</p>
-                      <div class="flex flex-wrap gap-2">
-                        <button v-for="opt in retentionOptions" :key="opt.days" type="button"
-                                @click="changeRetention(opt.days)"
-                                class="px-3 py-1.5 rounded-sm border text-[10px] font-bold uppercase tracking-widest transition-all"
-                                :class="retentionDays === opt.days
-                                  ? 'bg-gray-900 dark:bg-white text-white dark:text-zinc-900 border-gray-900 dark:border-white'
-                                  : 'bg-white dark:bg-zinc-900 text-gray-600 dark:text-zinc-300 border-gray-200 dark:border-zinc-700 hover:border-gray-900 dark:hover:border-white'">
-                          {{ opt.label }}
-                        </button>
-                      </div>
+                      <p id="keepTasksFor" :class="['mb-2', LABEL]">Keep tasks for</p>
+                      <SegmentedControl :model-value="retentionDays" :options="retentionChoices" aria-labelledby="keepTasksFor"
+                                        @update:model-value="changeRetention" />
                       <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-2 font-medium">
                         Counted from the last time you opened a task, not from when it was written — so anything you keep coming back to stays.
                       </p>
@@ -220,7 +172,7 @@
                         <span v-else>Your browser does not report how much it is storing.</span>
                       </p>
                       <button type="button" @click="clearLocalData()" :disabled="isClearingLocal"
-                              class="shrink-0 px-5 py-2 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-[10px] font-bold text-gray-900 dark:text-zinc-100 hover:border-black dark:hover:border-white transition-all shadow-sm rounded-sm uppercase tracking-widest disabled:opacity-50 whitespace-nowrap">
+                              :class="['shrink-0 whitespace-nowrap', SECONDARY_BUTTON]">
                         {{ isClearingLocal ? 'Clearing' : 'Clear this workspace' }}
                       </button>
                     </div>
@@ -277,7 +229,7 @@
                     <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">
                       Rather connect an agent yourself? The other tabs show how.
                     </p>
-                    <router-link to="/machines" class="inline-block px-6 py-2.5 bg-black dark:bg-white text-white dark:text-black text-[10px] font-bold hover:opacity-80 transition-all shadow-sm rounded-sm uppercase tracking-widest whitespace-nowrap">Set up a machine</router-link>
+                    <router-link to="/machines" :class="['whitespace-nowrap', PRIMARY_BUTTON]">Set up a machine</router-link>
                   </section>
 
                   <section v-if="activeConnectionTab !== 'deepseek' && activeConnectionTab !== 'machine'" class="space-y-4 min-w-0 w-full overflow-hidden">
@@ -308,11 +260,8 @@
                   </section>
 
                   <section v-if="activeConnectionTab === 'deepseek'" class="space-y-3 min-w-0 w-full overflow-hidden">
-                    <h3 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Entry point</h3>
-                    <div class="flex gap-2">
-                      <button type="button" @click="dshEntryMode = 'web'" :class="dshEntryMode === 'web' ? 'bg-black dark:bg-white text-white dark:text-black' : 'bg-gray-100 dark:bg-zinc-800 text-gray-500 dark:text-zinc-400 hover:text-gray-700 dark:hover:text-zinc-200'" class="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-colors">Browser (dsh web)</button>
-                      <button type="button" @click="dshEntryMode = 'terminal'" :class="dshEntryMode === 'terminal' ? 'bg-black dark:bg-white text-white dark:text-black' : 'bg-gray-100 dark:bg-zinc-800 text-gray-500 dark:text-zinc-400 hover:text-gray-700 dark:hover:text-zinc-200'" class="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-colors">Terminal (dsh)</button>
-                    </div>
+                    <h3 id="dshEntryPoint" class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Entry point</h3>
+                    <SegmentedControl v-model="dshEntryMode" :options="DSH_ENTRY_MODES" aria-labelledby="dshEntryPoint" />
                     <p v-if="dshEntryMode === 'web'" class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium px-1"><code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">dsh web</code> always boots the profile literally named <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">web</code> — a workspace-named profile (used by the terminal flow) is invisible to it. Install and configure into <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">web</code> directly instead. Since one profile can only carry one workspace's bundle, the browser UI can be wired to one AgentRQ workspace at a time this way — use the terminal flow for several at once.</p>
                   </section>
 
@@ -795,20 +744,20 @@
                           
                           <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                             <div class="space-y-2">
-                              <label class="block text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Channel ID</label>
-                              <input v-model="slackForm.channelId" type="text" placeholder="e.g. C08AB7C89DE"
-                                     class="w-full bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-800 rounded-sm px-4 py-3 text-sm focus:border-gray-900 dark:focus:border-white focus:ring-0 outline-none font-medium text-gray-800 dark:text-zinc-200 transition-all shadow-sm" />
+                              <label for="slackChannelId" :class="LABEL">Channel ID</label>
+                              <input id="slackChannelId" v-model="slackForm.channelId" type="text" placeholder="e.g. C08AB7C89DE"
+                                     :class="FIELD" />
                             </div>
                             <div class="space-y-2">
-                              <label class="block text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Channel Name</label>
-                              <input v-model="slackForm.channelName" type="text" placeholder="e.g. agentrq-general"
-                                     class="w-full bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-800 rounded-sm px-4 py-3 text-sm focus:border-gray-900 dark:focus:border-white focus:ring-0 outline-none font-medium text-gray-800 dark:text-zinc-200 transition-all shadow-sm" />
+                              <label for="slackChannelName" :class="LABEL">Channel Name</label>
+                              <input id="slackChannelName" v-model="slackForm.channelName" type="text" placeholder="e.g. agentrq-general"
+                                     :class="FIELD" />
                             </div>
                           </div>
 
                           <div class="flex justify-start">
                             <button type="button" @click="handleLinkSlack" :disabled="linkingSlack"
-                                    class="bg-gray-900 dark:bg-white text-white dark:text-zinc-900 px-8 py-2.5 rounded-sm text-[10px] font-bold hover:bg-black dark:hover:bg-zinc-100 shadow-md transition-all active:scale-95 flex items-center gap-2 uppercase tracking-widest">
+                                    :class="PRIMARY_BUTTON">
                               <svg v-if="linkingSlack" class="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M4 12a8 8 0 018-8v8H4z" /></svg>
                               Link Slack Channel
                             </button>
@@ -831,7 +780,7 @@
                         <p v-if="mergeBlocked" data-test="merge-blocked" class="text-[11px] text-amber-700 dark:text-amber-400 mt-2 font-semibold">Not yet: {{ mergeBlocked }}.</p>
                       </div>
                       <button type="button" @click="forkActions.startMerge(forkListEntry)" :disabled="!!mergeBlocked"
-                              class="px-6 py-2.5 bg-black dark:bg-white text-white dark:text-black text-[10px] font-bold hover:opacity-80 transition-all shadow-sm rounded-sm uppercase tracking-widest whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed">
+                              :class="['whitespace-nowrap', PRIMARY_BUTTON]">
                         Merge Fork
                       </button>
                     </div>
@@ -845,7 +794,7 @@
                         <h4 class="text-sm font-bold text-gray-900 dark:text-zinc-100">{{ workspace?.archivedAt ? 'Restore Workspace' : 'Archive Workspace' }}</h4>
                         <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">{{ workspace?.archivedAt ? 'Bring this workspace back to active status.' : 'Make this workspace read-only. Connections will be paused.' }}</p>
                       </div>
-                      <button type="button" @click="handleArchiveToggle" class="px-6 py-2.5 bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-[10px] font-bold text-gray-900 dark:text-zinc-100 hover:border-black dark:hover:border-white transition-all shadow-sm rounded-sm uppercase tracking-widest whitespace-nowrap">
+                      <button type="button" @click="handleArchiveToggle" :class="['whitespace-nowrap', SECONDARY_BUTTON]">
                         {{ workspace?.archivedAt ? 'Unarchive' : 'Archive Workspace' }}
                       </button>
                     </div>
@@ -868,7 +817,7 @@
                       <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">Only needed if this workspace's MCP token has been compromised. The workspace gets a new ID, which revokes every token issued for the old one.</p>
                       <p class="text-[11px] text-amber-700 dark:text-amber-400 mt-2 font-semibold">The MCP URL will change. Every agent connected with the current URL stops working until you set it up again with the new one.</p>
                     </div>
-                    <button type="button" @click="showResetIdConfirm = true" class="px-6 py-2.5 bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-[10px] font-bold text-gray-900 dark:text-zinc-100 hover:border-black dark:hover:border-white transition-all shadow-sm rounded-sm uppercase tracking-widest whitespace-nowrap">
+                    <button type="button" @click="showResetIdConfirm = true" :class="['whitespace-nowrap', SECONDARY_BUTTON]">
                       Reset ID
                     </button>
                   </div>
@@ -911,11 +860,11 @@
               </div>
 
               <!-- Action Bar Footer -->
-              <div v-if="showActionBar" class="px-8 py-6 bg-gray-50/50 dark:bg-zinc-800/50 border-t border-gray-100 dark:border-zinc-800 flex justify-end gap-3">
-                <button type="button" @click="router.back()" class="px-6 py-2.5 text-[10px] font-bold text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white uppercase tracking-widest transition-all">Cancel</button>
-                <button type="submit" class="bg-gray-900 dark:bg-white text-white dark:text-zinc-900 px-10 py-2.5 rounded-sm text-[10px] font-bold hover:bg-black dark:hover:bg-zinc-100 shadow-xl shadow-black/10 transition-all active:scale-95 flex items-center gap-2 uppercase tracking-widest" :disabled="saving">
+              <div v-if="showActionBar" data-test="settings-actions" :class="ACTIONS">
+                <button type="button" @click="router.back()" :class="CANCEL_BUTTON">Cancel</button>
+                <button type="submit" :class="PRIMARY_BUTTON" :disabled="saving">
                   <svg v-if="saving" class="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M4 12a8 8 0 018-8v8H4z" /></svg>
-                  {{ saving ? 'Saving...' : 'Update Workspace' }}
+                  {{ saving ? 'Saving…' : 'Update Workspace' }}
                 </button>
               </div>
             </form>
@@ -975,6 +924,9 @@ import WorkspaceMemoryPage from '../components/WorkspaceMemoryPage.vue';
 import WorkspacePresetsPanel from '../components/WorkspacePresetsPanel.vue';
 import WorkspaceSharing from '../components/WorkspaceSharing.vue';
 import TeammateMemories from '../components/TeammateMemories.vue';
+import SegmentedControl from '../components/SegmentedControl.vue';
+import SettingsTabs from '../components/SettingsTabs.vue';
+import { ACTIONS, CANCEL_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import SkillPage from '../components/SkillPage.vue';
 import SkillsPanel from '../components/SkillsPanel.vue';
 import StartAgentPanel from '../components/StartAgentPanel.vue';
@@ -1317,6 +1269,10 @@ const dshEnvExport = computed(() => `export AGENTRQ_WORKSPACE_MCP_URL='${authent
 // `dsh web` is the one exception — it always boots the profile literally
 // named `web`, so a workspace-named profile is invisible to it.
 const dshEntryMode = ref('web');
+const DSH_ENTRY_MODES = [
+  { value: 'web', label: 'Browser (dsh web)', test: 'dsh-entry-web' },
+  { value: 'terminal', label: 'Terminal (dsh)', test: 'dsh-entry-terminal' },
+];
 const dshProfile = computed(() => dshEntryMode.value === 'web' ? 'web' : `agentrq-${workspaceId.value}`);
 const dshInstallCommand = computed(() => `npx @deepseek-ai/dsh plugin --profile ${dshProfile.value} add @agentrq/dsh-plugin-agentrq`);
 const dshStartCommand = computed(() => dshEntryMode.value === 'web' ? 'npx @deepseek-ai/dsh web' : `npx @deepseek-ai/dsh --profile ${dshProfile.value}`);
@@ -1370,6 +1326,16 @@ const navItems = [
   { id: 'input', label: 'Input', icon: 'M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z' },
   { id: 'storage', label: 'Local Storage', icon: 'M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4' }
 ];
+
+// Extensions follow a divider, always below the built-in tabs, so nothing the
+// application owns moves when something is installed.
+const EXTENSION_ICON = 'M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z';
+const DANGER_TAB = { id: 'danger', label: 'Danger Zone', divider: true, danger: true, icon: 'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z' };
+const sidebarTabs = computed(() => [
+  ...navItems,
+  ...extensionTabs.tabs.value.map((tab, i) => ({ id: tab.id, label: tab.label, icon: EXTENSION_ICON, divider: i === 0 })),
+  DANGER_TAB,
+]);
 
 const eventTypes = [
   { key: 'taskCreated', label: 'Task Created', icon: '<path d="M12 4v16m8-8H4" />' },
@@ -1610,7 +1576,7 @@ function getShellPattern(tool) {
 
 const localCacheOn = ref(true);
 const retentionDays = ref(0);
-const retentionOptions = RETENTION_OPTIONS;
+const retentionChoices = RETENTION_OPTIONS.map((o) => ({ value: o.days, label: o.label, test: `retention-${o.days}` }));
 const localUsage = ref(null);
 const isClearingLocal = ref(false);
 
