@@ -30,29 +30,18 @@
         <div v-else-if="blocks.length" class="flex flex-col md:flex-row gap-4 md:gap-8 min-w-0">
           <!-- On a phone the tabs are a select, so nothing scrolls sideways. -->
           <select data-test="config-tab-select" :value="active" @change="active = $event.target.value" aria-label="Config section"
-            class="md:hidden w-full bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-800 rounded-sm px-3 py-2 text-xs font-semibold text-gray-900 dark:text-zinc-100 outline-none focus:border-gray-900 dark:focus:border-white">
+            :class="['md:hidden', FIELD]">
             <optgroup v-for="g in groups" :key="g.name" :label="g.name">
               <option v-for="b in g.blocks" :key="b.key" :value="b.key">{{ title(b.key) }}{{ dirty(b.key) ? ' •' : '' }}</option>
             </optgroup>
           </select>
 
           <!-- The workspace settings' sidebar, in small categories. -->
-          <nav role="tablist" aria-orientation="vertical" class="hidden md:flex flex-col gap-1 w-48 shrink-0 self-start sticky top-0">
-            <template v-for="(g, i) in groups" :key="g.name">
-              <p data-test="config-group-name" class="px-4 pb-1 text-[9px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500" :class="i ? 'pt-4' : ''">{{ g.name }}</p>
-              <button v-for="b in g.blocks" :key="b.key" type="button" role="tab" :data-test="`config-tab-${b.key}`"
-                :aria-selected="active === b.key" @click="active = b.key"
-                class="flex items-center justify-between gap-2 px-4 py-2.5 rounded-sm text-[10px] font-bold uppercase tracking-widest transition-all text-left"
-                :class="active === b.key
-                  ? 'bg-gray-900 text-white dark:bg-white dark:text-zinc-900 shadow-lg shadow-black/5'
-                  : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-100 dark:hover:bg-zinc-800'">
-                <span class="truncate">{{ title(b.key) }}</span>
-                <span v-if="dirty(b.key)" data-test="config-dirty" class="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" aria-label="unsaved"></span>
-              </button>
-            </template>
-          </nav>
+          <div class="hidden md:block w-48 shrink-0">
+            <SettingsTabs v-model="active" :tabs="navTabs" label="Config sections" id-prefix="config-tab" />
+          </div>
 
-          <section v-if="current" role="tabpanel" data-test="config-panel"
+          <section v-if="current" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel"
             class="flex-1 min-w-0 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm p-4 sm:p-8 flex flex-col gap-6 shadow-sm">
             <header class="pb-6 border-b border-gray-100 dark:border-zinc-800">
               <div class="flex items-start justify-between gap-4">
@@ -62,11 +51,11 @@
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
                   <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
-                    class="px-3 py-2 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-gray-700 dark:text-zinc-200 text-[11px] font-black uppercase tracking-widest rounded-lg hover:bg-gray-50 dark:hover:bg-zinc-800 disabled:opacity-50">
+                    :class="SECONDARY_BUTTON">
                     Reset
                   </button>
                   <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key)" @click="save(current.key)"
-                    class="px-3 sm:px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95 disabled:opacity-50">
+                    :class="PRIMARY_BUTTON">
                     Save
                   </button>
                 </div>
@@ -90,6 +79,8 @@ import { computed, onMounted, provide, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
 import AdminConfigFields from '../components/AdminConfigFields.vue'
+import SettingsTabs from '../components/SettingsTabs.vue'
+import { FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
 import { useToasts } from '../composables/useToasts'
 import { fetchAdminConfigurations, updateAdminConfiguration } from '../api'
@@ -135,6 +126,10 @@ const groups = computed(() => {
   out.push({ name: 'Other', blocks: blocks.value.filter((b) => !named.has(b.key)) })
   return out.filter((g) => g.blocks.length)
 })
+
+const navTabs = computed(() =>
+  groups.value.flatMap((g) => g.blocks.map((b) => ({ id: b.key, label: title(b.key), group: g.name, dirty: dirty(b.key) }))),
+)
 
 const current = computed(() => blocks.value?.find((b) => b.key === active.value))
 

@@ -20,23 +20,16 @@
     <div class="flex-1 px-4 pb-20 min-w-0">
       <div class="w-full min-w-0 flex flex-col md:flex-row gap-8">
         <div class="w-full md:w-48 shrink-0">
-          <nav class="flex flex-col gap-1 sticky top-0" role="tablist">
-            <button v-for="t in TABS" :key="t.id" type="button" role="tab" :aria-selected="tab === t.id" :data-test="`settings-tab-${t.id}`" @click="select(t.id)"
-                    :class="tab === t.id ? 'bg-gray-900 text-white dark:bg-white dark:text-zinc-900 shadow-lg shadow-black/5' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-100 dark:hover:bg-zinc-800'"
-                    class="flex items-center gap-3 px-4 py-2.5 rounded-sm text-[10px] font-bold uppercase tracking-widest transition-all text-left">
-              <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" :d="t.icon" /></svg>
-              {{ t.label }}
-            </button>
-          </nav>
+          <SettingsTabs :model-value="tab" :tabs="TABS" label="Account settings" @update:model-value="select" />
         </div>
 
         <div class="flex-1 min-w-0">
-          <div class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm overflow-hidden min-h-[500px] p-4 sm:p-8">
+          <div role="tabpanel" :aria-labelledby="`settings-tab-${tab}`" class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm overflow-hidden min-h-[500px] p-4 sm:p-8">
             <div v-if="tab === 'general'" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
               <fieldset data-test="time-format" class="space-y-2">
-                <legend class="block text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1 mb-2">Time Format</legend>
-                <SegmentedControl v-model="picked" :options="TIME_FORMAT_OPTIONS" class="ml-1" />
-                <p class="text-[9px] text-gray-500 dark:text-zinc-500 font-bold uppercase tracking-wider ml-1 mt-2">
+                <legend :class="['mb-2', LABEL]">Time Format</legend>
+                <SegmentedControl v-model="picked" :options="TIME_FORMAT_OPTIONS" />
+                <p :class="HELP">
                   Every time in the app is shown this way. It is now <span data-test="time-format-example" class="text-gray-900 dark:text-zinc-100">{{ example }}</span>.
                 </p>
               </fieldset>
@@ -46,7 +39,7 @@
 
             <!-- Each connection hides itself when the admin has not set it up. -->
             <div v-else-if="tab === 'connections'" data-test="settings-connections" class="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
-              <p class="text-[9px] text-gray-500 dark:text-zinc-500 font-bold uppercase tracking-wider ml-1">Private repositories skills are imported from, in every workspace.</p>
+              <p :class="HELP">Private repositories skills are imported from, in every workspace.</p>
               <GitHubConnection />
               <GitLabConnection />
             </div>
@@ -54,23 +47,23 @@
             <div v-else-if="tab === 'profile'" data-test="settings-profile" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
               <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div class="space-y-2 min-w-0">
-                  <label for="profile-name" class="block text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Name</label>
-                  <input id="profile-name" data-test="profile-name" :value="user?.name || ''" type="text" readonly :class="READONLY" />
+                  <label for="profile-name" :class="LABEL">Name</label>
+                  <input id="profile-name" data-test="profile-name" :value="user?.name || ''" type="text" readonly :class="READONLY_FIELD" />
                 </div>
                 <div class="space-y-2 min-w-0">
-                  <label for="profile-email" class="block text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Email</label>
-                  <input id="profile-email" data-test="profile-email" :value="user?.email || ''" type="email" readonly :class="READONLY" />
+                  <label for="profile-email" :class="LABEL">Email</label>
+                  <input id="profile-email" data-test="profile-email" :value="user?.email || ''" type="email" readonly :class="READONLY_FIELD" />
                 </div>
               </div>
-              <p class="text-[9px] text-gray-500 dark:text-zinc-500 font-bold uppercase tracking-wider ml-1 -mt-4">As your sign-in provider gives them.</p>
+              <p :class="['-mt-4', HELP]">As your sign-in provider gives them.</p>
 
               <section class="pt-6 border-t border-gray-100 dark:border-zinc-800/50 space-y-3">
-                <h2 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Your Data</h2>
-                <p class="text-xs text-gray-500 dark:text-zinc-400 ml-1 max-w-prose">
+                <h2 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest">Your Data</h2>
+                <p class="text-xs text-gray-500 dark:text-zinc-400 max-w-prose">
                   A gzipped JSON file of everything your account holds: settings, presets, workspaces (archived ones too), memories, Pano docs, and every task with its conversation. Attachments and skill files are not included.
                 </p>
                 <button type="button" data-test="export-data" :disabled="exporting" @click="exportData"
-                        class="ml-1 inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-zinc-100 hover:border-gray-900 dark:hover:border-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                        :class="SECONDARY_BUTTON">
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4" /></svg>
                   {{ exporting ? 'Preparing…' : 'Export my data' }}
                 </button>
@@ -90,6 +83,8 @@ import { exportAccountData, fetchUser, getGitHubConnection, getGitLabConnection 
 import GitHubConnection from '../components/GitHubConnection.vue';
 import GitLabConnection from '../components/GitLabConnection.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
+import SettingsTabs from '../components/SettingsTabs.vue';
+import { HELP, LABEL, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import WorkspacePresetsPanel from '../components/WorkspacePresetsPanel.vue';
 import { useToasts } from '../composables/useToasts';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
@@ -103,8 +98,6 @@ const ALL_TABS = [
   { id: 'connections', label: 'Connections', icon: 'M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1' },
   { id: 'profile', label: 'Profile', icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z' },
 ];
-
-const READONLY = 'w-full bg-gray-100 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-800 rounded-sm px-4 py-3 text-sm outline-none text-gray-700 dark:text-zinc-300 shadow-sm cursor-default';
 
 // How long the saved file's address outlives the click: long enough for the
 // browser to start reading it.

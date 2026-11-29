@@ -41,6 +41,8 @@ import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import DeleteModal from '../components/DeleteModal.vue'
 import AgentLaunchOptions from '../components/AgentLaunchOptions.vue'
 import MachineUsageTiles from '../components/MachineUsageTiles.vue'
+import SettingsTabs from '../components/SettingsTabs.vue'
+import { BUTTON, DISABLED_BUTTON, PRIMARY_BUTTON, PRIMARY_COLORS, SECONDARY_BUTTON, SECONDARY_COLORS } from '../utils/formStyles'
 import { useAgentLaunch } from '../composables/useAgentLaunch'
 import { terminalPath } from '../composables/useTerminalView'
 
@@ -110,6 +112,10 @@ const activeTab = computed({
     chosenTab.value = id
   },
 })
+
+// Restart / Update: an icon on a phone, its words beside it from sm up.
+const ICON_TEXT_BUTTON = `${BUTTON} shrink-0 px-2.5 sm:px-5 ${SECONDARY_COLORS} ${DISABLED_BUTTON}`
+const ICON_TEXT_PRIMARY = `${BUTTON} shrink-0 px-2.5 sm:px-4 ${PRIMARY_COLORS} ${DISABLED_BUTTON}`
 
 const TONES = {
   good: 'text-emerald-600 dark:text-emerald-400',
@@ -324,7 +330,7 @@ async function stopSession(id) {
             :disabled="busy || !machine.online"
             @click="showRestart = true"
             aria-label="Update daemon"
-            class="shrink-0 p-2.5 sm:px-4 sm:py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95 disabled:opacity-50"
+            :class="ICON_TEXT_PRIMARY"
           >
             <span class="hidden sm:inline">Update daemon</span>
             <svg class="sm:hidden w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -339,31 +345,11 @@ async function stopSession(id) {
              one, since the list it would otherwise lead on is empty. -->
         <div class="w-full min-w-0 flex flex-col md:flex-row gap-6">
           <div class="w-full md:w-48 shrink-0">
-            <nav class="flex flex-col gap-1 sticky top-0">
-              <button
-                v-for="tab in TABS"
-                :key="tab.id"
-                type="button"
-                @click="activeTab = tab.id"
-                :class="[
-                  activeTab === tab.id
-                    ? 'bg-gray-900 text-white dark:bg-white dark:text-zinc-900 shadow-lg shadow-black/5'
-                    : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-100 dark:hover:bg-zinc-800',
-                ]"
-                class="flex items-center gap-3 px-4 py-2.5 rounded-sm text-[10px] font-bold uppercase tracking-widest transition-all text-left"
-              >
-                <span class="w-4 h-4 flex items-center justify-center shrink-0">
-                  <svg class="w-full h-full" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                    <path stroke-linecap="round" stroke-linejoin="round" :d="tab.icon" />
-                  </svg>
-                </span>
-                {{ tab.label }}
-              </button>
-            </nav>
+            <SettingsTabs v-model="activeTab" :tabs="TABS" label="Machine sections" id-prefix="machine-tab" />
           </div>
 
           <div class="flex-1 min-w-0">
-            <div class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-xl shadow-sm overflow-hidden">
+            <div role="tabpanel" :aria-labelledby="`machine-tab-${activeTab}`" class="bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-xl shadow-sm overflow-hidden">
               <div class="p-6 md:p-8">
         <!-- Sessions: what is already running here.
 
@@ -596,7 +582,7 @@ async function stopSession(id) {
               data-test="launch-start"
               :disabled="!canLaunch"
               @click="startAgent"
-              class="px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+              :class="PRIMARY_BUTTON"
             >
               {{ launching ? 'Starting…' : 'Start agent' }}
             </button>
@@ -703,7 +689,7 @@ async function stopSession(id) {
                 <button
                   :disabled="busy"
                   @click="toggleEnabled"
-                  class="hidden sm:block shrink-0 px-5 py-2.5 bg-white dark:bg-zinc-900 text-gray-700 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 text-[10px] font-black uppercase tracking-widest rounded-lg hover:border-gray-900 dark:hover:border-white transition-all active:scale-95 disabled:opacity-50"
+                  :class="['max-sm:hidden shrink-0', SECONDARY_BUTTON]"
                 >
                   {{ machine.enabled ? 'Disable' : 'Enable' }}
                 </button>
@@ -766,7 +752,7 @@ async function stopSession(id) {
                   <button
                     type="submit"
                     :disabled="busy"
-                    class="px-4 py-2.5 bg-white dark:bg-zinc-900 text-gray-700 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 text-[10px] font-black uppercase tracking-widest rounded-lg hover:border-gray-900 dark:hover:border-white transition-all active:scale-95 disabled:opacity-50"
+                    :class="SECONDARY_BUTTON"
                   >
                     Save
                   </button>
@@ -794,7 +780,7 @@ async function stopSession(id) {
                   :disabled="busy || !machine.online"
                   @click="showRestart = true"
                   :aria-label="updating ? 'Update daemon' : 'Restart daemon'"
-                  class="shrink-0 p-2.5 sm:px-5 sm:py-2.5 bg-white dark:bg-zinc-900 text-gray-700 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 text-[10px] font-black uppercase tracking-widest rounded-lg hover:border-gray-900 dark:hover:border-white transition-all active:scale-95 disabled:opacity-50"
+                  :class="ICON_TEXT_BUTTON"
                 >
                   <span class="hidden sm:inline">{{ updating ? 'Update daemon' : 'Restart daemon' }}</span>
                   <svg class="sm:hidden w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">

@@ -23,6 +23,7 @@ This document outlines the core design principles and UI patterns to ensure cons
   - Colors: `bg-black` for primary, `bg-white` with `border-gray-200` for secondary.
 - **A page's "+ New / + Add" button is `PageActionButton.vue`** (New Task's look), never a hand-rolled one; a test fails on a copy.
 - **Either/or and tab switches are `SegmentedControl.vue`**, never a row of styled buttons.
+- **A settings page's sidebar is `SettingsTabs.vue`**, and its fields, labels and buttons come from `utils/formStyles.js`; a test fails on the old grey field or a copied tab.
 - **Cards**:
   - Rounding: `rounded-xl`.
   - Border: `border-gray-100` (subtle definition).
