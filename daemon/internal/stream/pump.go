@@ -108,6 +108,32 @@ func (p *Pump) Rebind(s Sender) {
 	p.coalescer.Discard()
 }
 
+// Resize keeps the screen the size of the window, and repaints a viewer at
+// the new size. Without it the screen kept its launch size, so a terminal
+// opened in a smaller panel got a redraw that wrapped every row, and stayed
+// shifted until something resized it again. Call it before the pty is
+// resized, so the repaint lands before the program's own redraw.
+func (p *Pump) Resize(cols, rows int) error {
+	if cols <= 0 || rows <= 0 {
+		return nil
+	}
+	if c, r := p.Screen.Size(); c == cols && r == rows {
+		return nil
+	}
+	p.Screen.Resize(cols, rows)
+
+	p.mu.Lock()
+	attached := p.attached
+	// Pending output is already on the screen; the redraw supersedes it.
+	p.coalescer.Discard()
+	p.mu.Unlock()
+
+	if !attached {
+		return nil
+	}
+	return p.sendFrame(wire.TypeReplay, p.Screen.Redraw())
+}
+
 // Detach marks the viewer as gone.
 //
 // The screen keeps being fed. Stopping would mean the next attach shows

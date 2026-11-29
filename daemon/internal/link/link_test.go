@@ -1046,3 +1046,81 @@ func TestAnACPV1LaunchStartsTheGateway(t *testing.T) {
 		return outputContains(b, "&& npx -y @agentrq/acp-gateway@latest --agent a")
 	}, "the gateway command was never shown in the terminal")
 }
+
+func resizeFrame(t *testing.T, id uint64, cols, rows uint16) wire.Frame {
+	t.Helper()
+	body, err := json.Marshal(wire.Resize{Cols: cols, Rows: rows})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := wire.SessionFrame(wire.TypeResize, id, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func replays(b *fakeBackend) int {
+	n := 0
+	for _, f := range b.frames() {
+		if f.Type == wire.TypeReplay {
+			n++
+		}
+	}
+	return n
+}
+
+// A terminal opened in a smaller window than the agent was launched in got a
+// redraw at the launch size, every row wrapped, until something resized it
+// again. The screen follows the window, and a viewer is repainted at it.
+func TestResizeRepaintsTheViewerAtTheNewSize(t *testing.T) {
+	b := newBackend(t)
+	h := start(t, b)
+
+	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
+		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a", MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace", Cols: 120, Rows: 40,
+	}))
+	waitFor(t, func() bool { _, ok := h.link.streams.get(7); return ok }, "the session never got a stream")
+	b.send(t, controlFrame(t, wire.OpAttach, wire.KillSession{SessionID: 7}))
+	waitFor(t, func() bool { return replays(b) == 1 }, "the attach sent no screen")
+
+	b.send(t, resizeFrame(t, 7, 100, 30))
+	waitFor(t, func() bool { c, r := h.tty.size(); return c == 100 && r == 30 }, "the terminal was never resized")
+	waitFor(t, func() bool { return replays(b) == 2 }, "the viewer was not repainted at the new size")
+	p, _ := h.link.streams.get(7)
+	if c, r := p.Screen.Size(); c != 100 || r != 30 {
+		t.Errorf("screen is %dx%d, want 100x30", c, r)
+	}
+}
+
+// None of these may touch a screen, and none may cost the connection.
+func TestAResizeThatCannotRepaintLeavesTheScreen(t *testing.T) {
+	b := newBackend(t)
+	h := start(t, b)
+
+	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
+		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a", MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace", Cols: 80, Rows: 24,
+	}))
+	waitFor(t, func() bool { _, ok := h.link.streams.get(7); return ok }, "the session never got a stream")
+	p, _ := h.link.streams.get(7)
+
+	// Another profile's session: not this link's to resize.
+	h.link.resizeScreen(resizeFrame(t, 8, 100, 30))
+	// Malformed: the supervisor reports it.
+	h.link.resizeScreen(wire.Frame{Type: wire.TypeResize, SessionID: 7, Payload: []byte("{")})
+	if c, r := p.Screen.Size(); c != 80 || r != 24 {
+		t.Errorf("screen is %dx%d, want it untouched at 80x24", c, r)
+	}
+
+	// A repaint that cannot be sent is logged, and the screen still follows.
+	p.Rebind(failingSender{err: errors.New("connection gone")})
+	_ = p.Attach()
+	h.link.resizeScreen(resizeFrame(t, 7, 100, 30))
+	if c, r := p.Screen.Size(); c != 100 || r != 30 {
+		t.Errorf("screen is %dx%d, want 100x30", c, r)
+	}
+
+	// A session whose stream has gone.
+	h.link.streams.remove(7)
+	h.link.resizeScreen(resizeFrame(t, 7, 90, 20))
+}

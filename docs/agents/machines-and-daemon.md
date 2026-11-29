@@ -459,12 +459,13 @@ is likewise insurance rather than a traced fix, because `sendResize` keeps the
 last size in `pendingSize` and re-sends it when the socket opens, which is
 always more than a frame after mount.
 
-So the terminal-sizing path is now hardened against a documented hazard, and
-the report it was written for — *text mis-shaped on first open, better after
-the sidebar is collapsed* — **is not explained by it**. The shape of the real
-cause is a measurement that is wrong but plausible, since every guard here
-passes such a number straight through. Do not let this section persuade the
-next person that the question is closed.
+So the terminal-sizing path is hardened against a documented hazard, and the
+report it was written for — *text mis-shaped on first open, better after the
+sidebar is collapsed* — was not explained by it. **The cause was the daemon's
+screen**: it never followed a resize, so the redraw sent on attach was at the
+launch size (measured from the whole content box, wider than the panel) and
+every row wrapped. A resize frame now resizes the `stream.Screen` and repaints
+the viewer before the pty is resized; drop that and the shift comes back.
 
 ## A launch ends at the terminal, from either end
 

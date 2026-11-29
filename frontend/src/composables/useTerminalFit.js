@@ -27,9 +27,8 @@
  * `TERMINAL_OPTIONS`, `proposeDimensions()` answered a real size synchronously,
  * in the same tick as `open()`, on every attempt. So treat this file as a
  * guard against a documented hazard, not as the proven cure for a reported
- * symptom. If you are here because terminals are still mis-shaped on first
- * open, this is probably not where the cause lives — look for a
- * wrong-but-plausible measurement, which every guard in here would let past.
+ * symptom. Mis-shaped text on first open turned out to be the daemon's
+ * screen not following a resize (`stream.Pump.Resize` in agentrqd).
  *
  * ## Nothing else was going to retry
  *
