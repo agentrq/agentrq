@@ -18,7 +18,7 @@ This document outlines the core design principles and UI patterns to ensure cons
 ## 3. Topography & Components
 
 - **Main Action Buttons**:
-  - Rounding: `rounded-lg` (sharp and disciplined, not pill-shaped).
+  - Rounding: `rounded-sm` (sharp and disciplined; the shared `BUTTON` token sets it, so change it there).
   - Font Size: `text-[11px]` font-black uppercase tracking-widest.
   - Colors: `bg-black` for primary, `bg-white` with `border-gray-200` for secondary.
 - **A page's "+ New / + Add" button is `PageActionButton.vue`** (New Task's look), never a hand-rolled one; a test fails on a copy.
@@ -43,6 +43,7 @@ This document outlines the core design principles and UI patterns to ensure cons
 
 - **No Native Modals**: Never use browser `confirm()` or `alert()`.
 - **Custom Deletion Flow**: Always use the branded `DeleteModal.vue` component for destructive actions like purging workspaces or deleting tasks.
+- **Two danger buttons**: `DANGER_BUTTON` (solid red) for the confirm of what cannot be undone, `QUIET_DANGER_BUTTON` / `CHAT_DANGER_BUTTON` (red words on a red edge) for the button that asks first. A test fails on a red button written by hand.
 - **Toast Notifications**: Use the global `useToasts` system for all mission-critical feedback (Success/Error/Info).
 
 ## 6. API Data Conventions

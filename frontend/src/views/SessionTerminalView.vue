@@ -13,7 +13,7 @@
  * Before this it sized itself to its output and pushed the page down forever.
  */
 import { computed, onMounted, onUnmounted } from 'vue'
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
+import { PRIMARY_BUTTON, QUIET_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { useRoute, useRouter } from 'vue-router'
 import SessionTerminal from '../components/SessionTerminal.vue'
 import {
@@ -143,7 +143,7 @@ async function stop() {
       <button
         v-if="!ended && !loading"
         @click="stop"
-        class="shrink-0 px-4 py-2 bg-white dark:bg-zinc-800 text-red-600 dark:text-red-400 border border-gray-200 dark:border-zinc-700 text-[11px] font-black uppercase tracking-widest rounded-lg hover:bg-red-50 dark:hover:bg-red-500/10 transition-all active:scale-95"
+        :class="['shrink-0', QUIET_DANGER_BUTTON]"
       >
         Stop
       </button>

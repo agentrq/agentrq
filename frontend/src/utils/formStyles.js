@@ -64,9 +64,9 @@ export const HELP = 'text-[11px] font-medium text-gray-500 dark:text-zinc-400';
 
 export const ERROR = 'text-[11px] font-bold text-red-600 dark:text-red-400';
 
-/** What every button shares: the field's height, a focus ring for the keyboard. Padding is each kind's own. */
+/** What every button shares: 36px tall (44 on touch), a focus ring for the keyboard. Padding is each kind's own. */
 export const BUTTON =
-  'inline-flex items-center justify-center gap-2 py-2.5 pointer-coarse:min-h-11 rounded-lg border ' +
+  'inline-flex items-center justify-center gap-2 py-2 pointer-coarse:min-h-11 rounded-sm border ' +
   'text-[11px] leading-5 font-black uppercase tracking-widest transition-all disabled:cursor-not-allowed ' +
   'outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25';
 
@@ -126,6 +126,23 @@ export const PRIMARY_BUTTON = `${BUTTON} px-5 ${PRIMARY_COLORS} ${DISABLED_BUTTO
 export const SECONDARY_BUTTON = `${BUTTON} px-5 ${SECONDARY_COLORS} ${DISABLED_BUTTON}`;
 
 export const CANCEL_BUTTON = `${BUTTON} px-4 ${CANCEL_COLORS} ${DISABLED_BUTTON}`;
+
+/** The confirm of what cannot be undone, as a delete dialog's. */
+export const DANGER_BUTTON =
+  `${BUTTON} px-5 bg-red-600 text-white border-transparent hover:bg-red-700 ${DISABLED_BUTTON}`;
+
+/**
+ * A destructive action that asks before it acts, as Delete machine or Deny:
+ * red words on a red-edged white. The solid red is kept for the confirm.
+ */
+export const QUIET_DANGER_COLORS =
+  'bg-white dark:bg-zinc-900 text-red-600 dark:text-red-400 border-red-200 dark:border-red-900/50 ' +
+  'hover:bg-red-50 dark:hover:bg-red-500/10';
+
+export const QUIET_DANGER_BUTTON = `${BUTTON} px-5 ${QUIET_DANGER_COLORS} ${DISABLED_BUTTON}`;
+
+/** The quiet danger at the chat's size, beside a CHAT_PRIMARY_BUTTON. */
+export const CHAT_DANGER_BUTTON = `${CHAT_BUTTON} ${QUIET_DANGER_COLORS} ${DISABLED_BUTTON}`;
 
 /** The band under a form's fields that holds its buttons. */
 export const ACTIONS =

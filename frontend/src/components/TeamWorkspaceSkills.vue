@@ -49,7 +49,7 @@
               <p v-if="skill.description" class="text-[12px] text-gray-500 dark:text-zinc-400">{{ skill.description }}</p>
             </div>
             <button type="button" data-test="tws-delete-skill" @click="confirming = { kind: 'skill' }"
-                    class="shrink-0 px-3 py-1.5 rounded-lg border border-red-200 dark:border-red-500/30 text-red-600 dark:text-red-400 text-[9px] font-black uppercase tracking-widest hover:bg-red-50 dark:hover:bg-red-500/10">
+                    :class="['shrink-0', CHAT_DANGER_BUTTON]">
               Delete skill
             </button>
           </div>
@@ -156,7 +156,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { CANCEL_BUTTON, CHAT_PRIMARY_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles';
+import { CANCEL_BUTTON, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import {
   createTeamWorkspaceSkill,

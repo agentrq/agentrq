@@ -129,7 +129,7 @@
                   <button @click="handleAction(t, 'allow')" data-test="card-allow" :class="CHAT_PRIMARY_BUTTON">
                     {{ isHumanNotStarted(t) ? 'Assign to agent' : 'Allow' }}
                   </button>
-                  <button @click="handleAction(t, 'deny')" class="px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-red-600 dark:text-red-400 border border-gray-100 dark:border-zinc-700 rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-red-50 dark:hover:bg-red-900/10 transition-all shadow-sm">
+                  <button @click="handleAction(t, 'deny')" :class="CHAT_DANGER_BUTTON">
                     Deny
                   </button>
                 </div>
@@ -180,7 +180,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
-import { CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
+import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchTasks, fetchGlobalTasks, fetchTeamTasks, updateTaskStatus, updateTaskOrder, moveTask, updateTaskAssignee, sendPermissionVerdict } from '../api';
 import { useEventBus } from '../useEventBus';

@@ -39,10 +39,8 @@
 
   <!-- button: the action is passed back verbatim and never interpreted here -->
   <button v-else-if="node.type === 'button'" type="button" @click="$emit('action', node.action)"
-          class="self-start px-3 py-1.5 rounded-lg text-[11px] font-black uppercase tracking-widest transition-all hover:opacity-80"
-          :class="node.tone === 'critical'
-            ? 'bg-red-600 text-white'
-            : 'bg-black dark:bg-white text-white dark:text-black'">
+          class="self-start"
+          :class="node.tone === 'critical' ? DANGER_BUTTON : PRIMARY_BUTTON">
     {{ node.label }}
   </button>
 
@@ -145,7 +143,7 @@
  * told, and worse for the reader than seeing nothing.
  */
 import { computed } from 'vue';
-import { PRIMARY_BUTTON } from '../utils/formStyles';
+import { DANGER_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles';
 
 import DiagramBlock from './DiagramBlock.vue';
 

@@ -665,7 +665,7 @@
                         </span>
                       </div>
                       <button v-if="slackConfig && slackConfig.installed" type="button" @click="handleUnlinkSlack" :disabled="linkingSlack"
-                              class="px-6 py-2 bg-white dark:bg-zinc-800 border border-red-200 dark:border-red-900/50 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/15 rounded-sm text-[10px] font-bold uppercase tracking-widest transition-all">
+                              :class="QUIET_DANGER_BUTTON">
                         {{ linkingSlack ? 'Unlinking...' : 'Disconnect Channel' }}
                       </button>
                     </div>
@@ -804,7 +804,7 @@
                         <h4 class="text-sm font-bold text-red-600 dark:text-red-500">Purge Workspace</h4>
                         <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">Permanently delete this workspace and all its history. This action is irreversible.</p>
                       </div>
-                      <button type="button" @click="handleDelete" class="px-8 py-2.5 bg-red-600 text-white border border-red-700 text-[10px] font-bold hover:bg-red-700 transition-all shadow-lg shadow-red-600/20 rounded-sm uppercase tracking-widest whitespace-nowrap">
+                      <button type="button" @click="handleDelete" :class="['whitespace-nowrap', DANGER_BUTTON]">
                         Purge Permanent
                       </button>
                     </div>
@@ -904,6 +904,7 @@
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
+import { ACTIONS, CANCEL_BUTTON, DANGER_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { API_BASE_URL, getWorkspace, updateWorkspace, archiveWorkspace, unarchiveWorkspace, deleteWorkspace, resetWorkspaceId, getWorkspaceToken, setWorkspaceSlackChannel, removeWorkspaceSlackChannel } from '../api';
 import { useToasts } from '../composables/useToasts';
@@ -926,7 +927,6 @@ import WorkspaceSharing from '../components/WorkspaceSharing.vue';
 import TeammateMemories from '../components/TeammateMemories.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
-import { ACTIONS, CANCEL_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import SkillPage from '../components/SkillPage.vue';
 import SkillsPanel from '../components/SkillsPanel.vue';
 import StartAgentPanel from '../components/StartAgentPanel.vue';
