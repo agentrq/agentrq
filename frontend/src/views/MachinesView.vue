@@ -33,6 +33,8 @@ import {
   DAEMON_DOCS_URL,
 } from '../composables/useDaemonInstall'
 import CopyField from '../components/CopyField.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
+import PageActionButton from '../components/PageActionButton.vue'
 
 const router = useRouter()
 const { notifySuccess } = useToasts()
@@ -54,6 +56,7 @@ const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false 
 // setting up a machine other than the one you are looking at — a build box, a
 // server, a spare laptop — so every platform stays one click away.
 const platform = ref(detectPlatform(navigator.userAgent))
+const platformOptions = PLATFORMS.map((p) => ({ value: p, label: platformLabel(p), test: `platform-${p}` }))
 const guide = computed(() => installGuide(platform.value, enrolCommand.value))
 
 onMounted(async () => {
@@ -82,12 +85,9 @@ onWebMCPChange(() => load({ quiet: true }))
           Computers running agentrqd that can host agents for your workspaces.
         </p>
       </div>
-      <button
-        @click="requestCode"
-        class="px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95 shrink-0"
-      >
-        + Add machine
-      </button>
+      <PageActionButton @click="requestCode">
+        Add machine
+      </PageActionButton>
     </div>
 
     <div class="px-4 space-y-6 pb-10">
@@ -125,21 +125,11 @@ onWebMCPChange(() => load({ quiet: true }))
           >.
         </p>
 
-        <div class="flex items-center gap-1">
-          <button
-            v-for="p in PLATFORMS"
-            :key="p"
-            @click="platform = p"
-            class="px-3 py-1.5 text-[11px] font-black uppercase tracking-widest rounded-lg transition-colors"
-            :class="
-              platform === p
-                ? 'bg-black dark:bg-white text-white dark:text-black'
-                : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-100 dark:hover:bg-zinc-800'
-            "
-          >
-            {{ platformLabel(p) }}
-          </button>
-        </div>
+        <SegmentedControl
+          v-model="platform"
+          :options="platformOptions"
+          aria-label="Platform"
+        />
 
         <ol class="space-y-3">
           <li v-for="(step, i) in guide.steps" :key="step.title" class="flex gap-3">

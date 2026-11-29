@@ -16,6 +16,7 @@ import DeleteModal from '../components/DeleteModal.vue'
 import FormField from '../components/FormField.vue'
 import LoadingState from '../components/LoadingState.vue'
 import EventsTabs from '../components/EventsTabs.vue'
+import PageActionButton from '../components/PageActionButton.vue'
 
 const { notifyError, notifySuccess } = useToasts()
 const saveKeys = submitHint(usesCommandKey())
@@ -155,15 +156,13 @@ onWebMCPChange(() => loadEvents({ quiet: true }))
         <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Events</h1>
         <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">Named signals that trigger tasks in subscriber workspaces.</p>
       </div>
-      <button
-        type="button"
+      <PageActionButton
         data-test="event-new"
         :aria-expanded="showCreateForm"
         aria-controls="event-create-form"
-        @click="toggleCreateForm"
-        class="px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95 shrink-0">
-        + New<span class="hidden sm:inline"> Event</span>
-      </button>
+        @click="toggleCreateForm">
+        <span>New<span class="hidden sm:inline"> Event</span></span>
+      </PageActionButton>
     </div>
 
     <EventsTabs active="events" />
@@ -235,10 +234,9 @@ onWebMCPChange(() => loadEvents({ quiet: true }))
              class="py-12 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-center">
           <p class="text-sm font-semibold text-gray-600 dark:text-zinc-300 mb-1">No events yet</p>
           <p class="text-xs text-gray-500 dark:text-zinc-400">Create an event to let agents and outside services signal your workspaces.</p>
-          <button type="button" data-test="events-empty-new" @click="openCreateForm"
-            class="mt-4 px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95">
-            + New Event
-          </button>
+          <PageActionButton data-test="events-empty-new" @click="openCreateForm" class="mt-4">
+            New Event
+          </PageActionButton>
         </div>
 
         <ul v-else class="space-y-2" aria-label="Events">

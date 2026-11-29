@@ -128,4 +128,17 @@ describe('MachinesView: the add-a-machine commands', () => {
     expect(writeText).toHaveBeenCalledWith(inputs[1].value)
     expect(useToasts().toasts.value.at(-1)).toMatchObject({ message: 'Enrol this machine copied', type: 'success' })
   })
+
+  it("picks the platform with the app's segmented pills, opening on the browser's own OS", async () => {
+    vi.stubGlobal('navigator', { ...navigator, userAgent: 'Macintosh; Intel Mac OS X' })
+    const el = await mount(() => h(MachinesView))
+    const group = el.querySelector('[role=radiogroup][aria-label=Platform]')
+    const radios = [...group.querySelectorAll('input[type=radio]')]
+    expect(radios.map((r) => r.closest('label').textContent.trim())).toEqual(['Linux', 'macOS', 'Windows'])
+    expect(radios.map((r) => r.checked)).toEqual([false, true, false])
+    expect(el.querySelector('input[readonly]').value).toContain('install-agentrqd.sh')
+    el.querySelector('[data-test=platform-windows] input').click()
+    await settle()
+    expect(el.querySelector('input[readonly]').value).toMatch(/^irm .* \| iex$/)
+  })
 })

@@ -14,10 +14,9 @@
             WebAssembly hooks every account can register, to turn requests from outside services into its events.
           </p>
         </div>
-        <button data-test="hook-add" type="button" @click="pick('')" :disabled="busy"
-          class="px-3 sm:px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95 shrink-0 disabled:opacity-50">
-          + Add hook
-        </button>
+        <PageActionButton data-test="hook-add" @click="pick('')" :disabled="busy">
+          Add hook
+        </PageActionButton>
         <input ref="fileInput" data-test="hook-file" type="file" accept=".wasm,application/wasm" class="hidden" @change="upload" />
       </div>
 
@@ -105,6 +104,7 @@ import HookIcon from '../components/HookIcon.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
 import { useToasts } from '../composables/useToasts'
 import { deleteAdminHook, fetchAdminHooks, setAdminHookEnabled, uploadAdminHook } from '../api'
+import PageActionButton from '../components/PageActionButton.vue'
 
 const router = useRouter()
 const hooks = ref(null)

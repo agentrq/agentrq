@@ -21,6 +21,8 @@ This document outlines the core design principles and UI patterns to ensure cons
   - Rounding: `rounded-lg` (sharp and disciplined, not pill-shaped).
   - Font Size: `text-[11px]` font-black uppercase tracking-widest.
   - Colors: `bg-black` for primary, `bg-white` with `border-gray-200` for secondary.
+- **A page's "+ New / + Add" button is `PageActionButton.vue`** (New Task's look), never a hand-rolled one; a test fails on a copy.
+- **Either/or and tab switches are `SegmentedControl.vue`**, never a row of styled buttons.
 - **Cards**:
   - Rounding: `rounded-xl`.
   - Border: `border-gray-100` (subtle definition).

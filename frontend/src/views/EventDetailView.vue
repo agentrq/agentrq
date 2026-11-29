@@ -23,6 +23,7 @@ import EventTriggerForm from '../components/EventTriggerForm.vue'
 import FormField from '../components/FormField.vue'
 import LoadingState from '../components/LoadingState.vue'
 import LoadMoreButton from '../components/LoadMoreButton.vue'
+import PageActionButton from '../components/PageActionButton.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -329,10 +330,9 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
             <h2 id="event-triggers-title" :class="SECTION_TITLE">Triggers</h2>
             <p :class="SECTION_HELP">Each one creates a task in a workspace when this event fires.</p>
           </div>
-          <button v-if="!showNewTrigger" type="button" data-test="trigger-add" @click="openNewTrigger"
-            class="px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95 shrink-0">
-            + Add<span class="hidden sm:inline"> trigger</span>
-          </button>
+          <PageActionButton v-if="!showNewTrigger" data-test="trigger-add" @click="openNewTrigger">
+            <span>Add<span class="hidden sm:inline"> trigger</span></span>
+          </PageActionButton>
         </div>
 
         <EventTriggerForm v-if="showNewTrigger" class="mb-3" :workspaces="workspaceStore.workspaces" :events="allEvents"
@@ -345,10 +345,9 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
           class="py-10 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-center">
           <p class="text-sm font-semibold text-gray-600 dark:text-zinc-300">No triggers yet</p>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-1">Firing this event does nothing until a trigger turns it into a task.</p>
-          <button type="button" data-test="triggers-empty-add" @click="openNewTrigger"
-            class="mt-4 px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95">
-            + Add trigger
-          </button>
+          <PageActionButton data-test="triggers-empty-add" @click="openNewTrigger" class="mt-4">
+            Add trigger
+          </PageActionButton>
         </div>
         <ul v-else class="space-y-2" aria-label="Triggers">
           <li v-for="t in triggers" :key="t.id" data-test="trigger-row">

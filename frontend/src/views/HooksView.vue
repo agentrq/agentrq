@@ -19,6 +19,7 @@ import DeleteModal from '../components/DeleteModal.vue'
 import EventsTabs from '../components/EventsTabs.vue'
 import HookIcon from '../components/HookIcon.vue'
 import LoadingState from '../components/LoadingState.vue'
+import PageActionButton from '../components/PageActionButton.vue'
 import { plural } from '../utils/hooks'
 
 const router = useRouter()
@@ -98,10 +99,9 @@ onWebMCPChange(() => load({ quiet: true }))
         <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Events</h1>
         <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">Outside services call a hook's URL; the hook turns the request into events.</p>
       </div>
-      <button data-test="reg-new" type="button" @click="router.push('/events/hooks/new')"
-        class="px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95 shrink-0">
-        + New<span class="hidden sm:inline"> registration</span>
-      </button>
+      <PageActionButton data-test="reg-new" @click="router.push('/events/hooks/new')">
+        <span>New<span class="hidden sm:inline"> registration</span></span>
+      </PageActionButton>
     </div>
 
     <EventsTabs active="hooks" />
@@ -116,10 +116,9 @@ onWebMCPChange(() => load({ quiet: true }))
           class="py-12 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-center">
           <p class="text-sm font-semibold text-gray-600 dark:text-zinc-300 mb-1">No hooks registered</p>
           <p class="text-xs text-gray-500 dark:text-zinc-400">Register a hook to let GitHub, your CI or any service fire your events.</p>
-          <button type="button" data-test="reg-empty-new" @click="router.push('/events/hooks/new')"
-            class="mt-4 px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95">
-            + New registration
-          </button>
+          <PageActionButton data-test="reg-empty-new" @click="router.push('/events/hooks/new')" class="mt-4">
+            New registration
+          </PageActionButton>
         </div>
 
         <div v-else class="space-y-2">
