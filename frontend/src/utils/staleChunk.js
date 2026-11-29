@@ -41,13 +41,12 @@ export function reloadOnce(href, { storage = window.sessionStorage, location = w
   return true
 }
 
-export function reloadOnStaleChunk(router, { storage = window.sessionStorage, location = window.location, target = window } = {}) {
+// No `vite:preloadError` listener: cancelling that event makes the lazy import
+// resolve to undefined, which the router reports as "Couldn't resolve component".
+// Left alone, it rejects and reaches `onError` here, which opens the right page.
+export function reloadOnStaleChunk(router, { storage = window.sessionStorage, location = window.location } = {}) {
   router.onError((err, to) => {
     if (isStaleChunkError(err) && to) reloadOnce(router.resolve(to).href, { storage, location })
-  })
-  // Vite's own preload of a lazy page's imports and CSS.
-  target.addEventListener('vite:preloadError', (event) => {
-    if (reloadOnce(location.href, { storage, location })) event.preventDefault()
   })
   // A page that loaded clears the guard, so the next deploy is handled too.
   router.afterEach((to, from, failure) => {
