@@ -64,9 +64,9 @@ export const HELP = 'text-[11px] font-medium text-gray-500 dark:text-zinc-400';
 
 export const ERROR = 'text-[11px] font-bold text-red-600 dark:text-red-400';
 
-/** What every button shares: the field's height, a focus ring for the keyboard. Padding is each kind's own. */
+/** What every button shares: 36px tall (44 on touch), a focus ring for the keyboard. Padding is each kind's own. */
 export const BUTTON =
-  'inline-flex items-center justify-center gap-2 py-2.5 pointer-coarse:min-h-11 rounded-sm border ' +
+  'inline-flex items-center justify-center gap-2 py-2 pointer-coarse:min-h-11 rounded-sm border ' +
   'text-[11px] leading-5 font-black uppercase tracking-widest transition-all disabled:cursor-not-allowed ' +
   'outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25';
 
