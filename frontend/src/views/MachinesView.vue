@@ -32,7 +32,7 @@ import {
   PLATFORMS,
   DAEMON_DOCS_URL,
 } from '../composables/useDaemonInstall'
-import { writeClipboard } from '../composables/useMarkdownLinks'
+import CopyField from '../components/CopyField.vue'
 
 const router = useRouter()
 const { notifySuccess } = useToasts()
@@ -69,21 +69,6 @@ onMounted(async () => {
 onUnmounted(disconnect)
 // A rename or removal by a browser agent is not among the live events.
 onWebMCPChange(() => load({ quiet: true }))
-
-async function copy(text, what) {
-  if (!text) return
-  try {
-    // The shell first: the browser's Clipboard API refuses to write from a
-    // document that is not focused, which the desktop window often is not.
-    await writeClipboard(text, {
-      bridge: window.agentrq?.clipboard,
-      clipboard: navigator.clipboard,
-    })
-    notifySuccess(`${what} copied`)
-  } catch {
-    // A clipboard that refuses is not worth an error: it is all on screen.
-  }
-}
 </script>
 
 <template>
@@ -165,22 +150,14 @@ async function copy(text, what) {
             <div class="min-w-0 flex-1">
               <p class="text-xs font-bold text-gray-800 dark:text-zinc-200">{{ step.title }}</p>
               <p v-if="step.hint" class="text-xs text-gray-600 dark:text-zinc-400">{{ step.hint }}</p>
-              <div v-if="step.lines.length" class="mt-1 flex items-start gap-2">
-                <!-- A foreground for every background. Without the text
-                     colours this inherits the document's, which is the browser
-                     default black — unreadable on the dark surface, and the
-                     one combination nobody sees while building in light mode.
-                     The pairing matches .md-body pre in style.css. -->
-                <pre
-                  class="flex-1 min-w-0 text-xs font-mono text-gray-800 dark:text-zinc-200 bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-lg p-3 overflow-x-auto"
-                >{{ step.lines.join('\n') }}</pre>
-                <button
-                  @click="copy(step.lines.join('\n'), step.title)"
-                  class="shrink-0 px-3 py-2 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 text-[11px] font-black uppercase tracking-widest rounded-lg hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all active:scale-95"
-                >
-                  Copy
-                </button>
-              </div>
+              <CopyField
+                v-if="step.lines.length"
+                class="mt-1"
+                :value="step.lines.join('\n')"
+                :label="step.title"
+                copy-label="Copy command"
+                @copied="notifySuccess(`${step.title} copied`)"
+              />
             </div>
           </li>
         </ol>

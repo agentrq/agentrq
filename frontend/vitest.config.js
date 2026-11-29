@@ -223,6 +223,7 @@ export default defineConfig({
         'src/components/WorkspaceSharing.vue',
         'src/components/TeammateMemories.vue',
         'src/components/InviteLinkModal.vue',
+        'src/components/CopyField.vue',
         'src/components/CloneTaskModal.vue',
         'src/components/TeamSkills.vue',
         'src/views/TeamNewView.vue',

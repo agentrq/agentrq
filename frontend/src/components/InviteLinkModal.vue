@@ -18,15 +18,7 @@
           <template v-else>No email was sent. Share this link with <span class="font-semibold text-gray-900 dark:text-white break-all">{{ email }}</span>.</template>
           It works once, for that email, for 7 days.
         </p>
-        <div class="relative">
-          <input :value="link" readonly data-test="invite-link" aria-label="Invitation link" @focus="$event.target.select()"
-                 class="w-full bg-gray-50 dark:bg-zinc-800/50 border border-gray-200 dark:border-zinc-700 rounded-sm pl-3 pr-10 py-2.5 text-xs font-mono text-gray-800 dark:text-zinc-200 outline-none focus:border-gray-400 dark:focus:border-zinc-500" />
-          <button type="button" data-test="invite-copy" @click="copy" :title="copied ? 'Copied' : 'Copy link'" :aria-label="copied ? 'Copied' : 'Copy link'" :data-copied="copied"
-                  class="absolute inset-y-0 right-0 flex items-center px-3 text-gray-400 dark:text-zinc-500 hover:text-gray-900 dark:hover:text-white transition-colors">
-            <svg v-if="!copied" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
-            <svg v-else class="w-4 h-4 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
-          </button>
-        </div>
+        <CopyField :value="link" label="Invitation link" copy-label="Copy link" input-test="invite-link" button-test="invite-copy" />
         <div class="flex justify-end">
           <button type="button" @click="$emit('close')"
                   class="rounded-sm border border-gray-200 dark:border-zinc-700 px-6 py-2.5 bg-white dark:bg-zinc-900 text-[10px] font-semibold text-gray-700 dark:text-zinc-300 hover:bg-gray-50 dark:hover:bg-zinc-800">
@@ -39,8 +31,7 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue';
-import { writeClipboard } from '../composables/useMarkdownLinks';
+import CopyField from './CopyField.vue';
 import { useEscapeKey } from '../composables/useEscapeKey';
 
 const props = defineProps({
@@ -49,19 +40,6 @@ const props = defineProps({
   emailSent: { type: Boolean, default: false },
 });
 const emit = defineEmits(['close']);
-
-const copied = ref(false);
-watch(() => props.link, () => { copied.value = false; });
-
-// A refused copy leaves the link selected in its box, to copy by hand.
-async function copy() {
-  try {
-    await writeClipboard(props.link, { bridge: window.agentrq?.clipboard, clipboard: navigator.clipboard });
-    copied.value = true;
-  } catch {
-    copied.value = false;
-  }
-}
 
 useEscapeKey(() => {
   if (!props.link) return false;
