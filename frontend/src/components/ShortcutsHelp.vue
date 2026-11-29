@@ -41,9 +41,9 @@ const groups = computed(() =>
 </script>
 
 <template>
-  <ModalShell :show="show" title="Keyboard shortcuts" data-test="shortcuts-help" @close="emit('close')">
-    <section v-for="group in groups" :key="group.scope">
-      <h4 class="text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 mb-3">{{ group.title }}</h4>
+  <ModalShell :show="show" title="Keyboard shortcuts" panel data-test="shortcuts-help" @close="emit('close')">
+    <section v-for="group in groups" :key="group.scope" class="px-5 py-4 border-b border-gray-100 dark:border-zinc-800">
+      <h4 class="text-[9px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 mb-3">{{ group.title }}</h4>
       <ul class="flex flex-col gap-2.5">
         <li v-for="item in group.items" :key="item.id" class="flex items-baseline justify-between gap-4">
           <span class="min-w-0">
@@ -54,6 +54,6 @@ const groups = computed(() =>
         </li>
       </ul>
     </section>
-    <p class="text-[11px] text-gray-400 dark:text-zinc-500">Single-key shortcuts pause while you are typing in a field.</p>
+    <p class="px-5 py-3 text-[11px] text-gray-400 dark:text-zinc-500 bg-gray-50/50 dark:bg-zinc-800/30">Single-key shortcuts pause while you are typing in a field.</p>
   </ModalShell>
 </template>

@@ -12,7 +12,9 @@
  * draws the tile beside the title, red with `danger`. `as="form"` makes the
  * card a form, its submit emitted as `submit`. `teleport` draws it on the
  * body, for a dialog opened from inside a clipped or transformed panel;
- * `wide` gives a long read more room.
+ * `wide` gives a long read more room. `panel` is a reference sheet rather
+ * than a question: a slim header bar with a small title and the ✕, and a body
+ * slot that draws its own padded sections, as the shortcuts list.
  */
 import { useId } from 'vue'
 import { useEscapeKey } from '../composables/useEscapeKey'
@@ -28,10 +30,12 @@ const props = defineProps({
   teleport: Boolean,
   // A longer read, as an extension's install: 32rem rather than 28.
   wide: Boolean,
+  panel: Boolean,
 })
 const emit = defineEmits(['close', 'submit'])
 
 const titleId = `modal-title-${useId()}`
+const CLOSE = 'p-1.5 -m-1.5 rounded-lg text-gray-400 hover:text-gray-900 hover:bg-gray-100 dark:text-zinc-500 dark:hover:text-white dark:hover:bg-zinc-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25'
 
 useEscapeKey(() => {
   if (!props.show) return false
@@ -45,9 +49,19 @@ useEscapeKey(() => {
          role="dialog" aria-modal="true" :aria-labelledby="titleId" v-bind="$attrs">
       <div data-test="modal-backdrop" class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" aria-hidden="true" @click="emit('close')"></div>
       <component :is="as" class="modal-shell-card relative w-full my-auto bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl text-left"
-                 :class="wide ? 'max-w-lg' : 'max-w-md'" @submit.prevent="emit('submit')">
+                 :class="[wide ? 'max-w-lg' : 'max-w-md', { 'overflow-hidden': panel }]" @submit.prevent="emit('submit')">
+        <template v-if="panel">
+          <div class="flex items-center justify-between gap-4 px-5 py-4 border-b border-gray-100 dark:border-zinc-800">
+            <h2 :id="titleId" class="text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-zinc-100">{{ title }}</h2>
+            <button type="button" data-test="modal-close" aria-label="Close" :class="CLOSE" @click="emit('close')">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+          </div>
+          <slot />
+        </template>
+        <template v-else>
         <button type="button" data-test="modal-close" aria-label="Close" @click="emit('close')"
-                class="absolute top-3 right-3 p-1.5 rounded-lg text-gray-400 hover:text-gray-900 hover:bg-gray-100 dark:text-zinc-500 dark:hover:text-white dark:hover:bg-zinc-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25">
+                class="absolute top-[30px] sm:top-[34px] right-4 sm:right-5 p-1.5 rounded-lg text-gray-400 hover:text-gray-900 hover:bg-gray-100 dark:text-zinc-500 dark:hover:text-white dark:hover:bg-zinc-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25">
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
         </button>
         <div class="px-6 pt-7 pb-6 sm:p-8 sm:pb-7 sm:flex sm:items-start sm:gap-4">
@@ -68,6 +82,7 @@ useEscapeKey(() => {
         <div v-if="$slots.footer" data-test="modal-actions" :class="ACTIONS">
           <slot name="footer" />
         </div>
+        </template>
       </component>
     </div>
   </Teleport>

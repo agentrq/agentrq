@@ -61,6 +61,23 @@ describe('ModalShell', () => {
     expect(dialog().querySelector('.modal-shell-card').className).toContain('max-w-lg')
   })
 
+  it('as a panel, puts the title and the ✕ in a slim header bar over a bare body', () => {
+    const { onClose } = mount({ panel: true, title: 'Keyboard shortcuts' }, {
+      default: () => h('section', { class: 'px-5' }, 'Anywhere'),
+      footer: () => h('button', 'Never drawn'),
+    })
+    const d = dialog()
+    const title = d.querySelector(`#${d.getAttribute('aria-labelledby')}`)
+    expect(title.tagName).toBe('H2')
+    expect(title.textContent).toBe('Keyboard shortcuts')
+    expect(title.parentElement.contains(d.querySelector('[data-test=modal-close]'))).toBe(true)
+    expect(d.querySelector('.modal-shell-card').className).toContain('overflow-hidden')
+    expect(d.querySelector('.modal-shell-card > section').textContent).toBe('Anywhere')
+    expect(d.querySelector('[data-test=modal-actions]')).toBeNull()
+    d.querySelector('[data-test=modal-close]').click()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
   it('draws the icon tile grey, or red for what cannot be undone', async () => {
     mount({}, { icon: () => h('svg') })
     expect(dialog().querySelector('[data-test=modal-icon]').className).toContain('bg-gray-50')
