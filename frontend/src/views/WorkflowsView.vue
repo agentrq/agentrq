@@ -6,6 +6,8 @@
 
 <script setup>
 import { ref, onMounted } from 'vue';
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
+import PageActionButton from '../components/PageActionButton.vue';
 import { useRouter } from 'vue-router';
 import { fetchWorkflows, createWorkflow, deleteWorkflow, fetchEvents } from '../api';
 import { useToasts } from '../composables/useToasts';
@@ -145,12 +147,7 @@ onWebMCPChange(() => Promise.all([loadWorkflows({ quiet: true }), loadEvents()])
           Chain events and workspaces into a named pipeline
         </p>
       </div>
-      <button
-        v-if="!showCreateForm"
-        @click="showCreateForm = true"
-        class="shrink-0 px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95">
-        New Workflow
-      </button>
+      <PageActionButton v-if="!showCreateForm" @click="showCreateForm = true">New Workflow</PageActionButton>
     </div>
 
     <div class="px-4 space-y-6 pb-10">
@@ -199,12 +196,12 @@ onWebMCPChange(() => Promise.all([loadWorkflows({ quiet: true }), loadEvents()])
             <button
               @click="handleCreate"
               :disabled="creating"
-              class="px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95 disabled:opacity-50">
+              :class="PRIMARY_BUTTON">
               {{ creating ? 'Creating…' : 'Create' }}
             </button>
             <button
               @click="resetForm"
-              class="px-4 py-2 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 text-[11px] font-black uppercase tracking-widest rounded-lg hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all active:scale-95">
+              :class="SECONDARY_BUTTON">
               Cancel
             </button>
           </div>

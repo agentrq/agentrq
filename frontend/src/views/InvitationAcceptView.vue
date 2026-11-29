@@ -23,7 +23,7 @@
         <h1 class="text-xl font-black text-gray-900 dark:text-white leading-tight">You have been invited to a team</h1>
         <p class="text-sm text-gray-500 dark:text-zinc-400">Sign in with the email the invitation was sent to, and you come back here to accept it.</p>
         <a :href="signInHref" data-test="accept-sign-in"
-           class="inline-flex px-6 py-2.5 rounded-lg bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest hover:opacity-90">Sign in</a>
+           :class="PRIMARY_BUTTON">Sign in</a>
       </template>
 
       <template v-else-if="state === 'ready'">
@@ -34,7 +34,7 @@
         <div class="flex gap-2">
           <router-link to="/" class="px-4 py-2 rounded-lg border border-gray-200 dark:border-zinc-700 text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200">Not now</router-link>
           <button type="button" data-test="accept-button" :disabled="busy" @click="accept"
-                  class="px-6 py-2 rounded-lg bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest hover:opacity-90 disabled:opacity-40">{{ busy ? 'Joining…' : 'Accept' }}</button>
+                  :class="PRIMARY_BUTTON">{{ busy ? 'Joining…' : 'Accept' }}</button>
         </div>
       </template>
 
@@ -68,6 +68,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
+import { PRIMARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { acceptInvitation, fetchUser, previewInvitation } from '../api';
 import { useTeamStore, rememberTeam } from '../stores/teamStore';

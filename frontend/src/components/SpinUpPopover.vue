@@ -13,6 +13,7 @@
 -->
 <script setup>
 import { computed } from 'vue'
+import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles'
 import { useRouter } from 'vue-router'
 import AcpAgentList from './AcpAgentList.vue'
 import UnverifiedAgentConsent from './UnverifiedAgentConsent.vue'
@@ -139,11 +140,11 @@ async function start() {
 
       <div class="flex items-center gap-2">
         <button type="button" :disabled="!spin.canRun.value" @click="start"
-                class="px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed">
+                :class="PRIMARY_BUTTON">
           {{ runLabel }}
         </button>
         <button type="button" @click="spin.close()"
-                class="px-4 py-2 text-[11px] font-black uppercase tracking-widest text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200 transition-all">
+                :class="CANCEL_BUTTON">
           Cancel
         </button>
       </div>

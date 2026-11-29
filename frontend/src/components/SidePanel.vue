@@ -87,7 +87,7 @@
         <p class="flex-1 min-w-0 text-[11px] font-medium text-gray-800 dark:text-zinc-100">{{ questionText }}</p>
         <button type="button" data-side-panel-permission-block @click="answer('block')" :class="textButton">Block</button>
         <button type="button" data-side-panel-permission-allow @click="answer('allow')"
-                class="px-3 py-1.5 rounded-md bg-black dark:bg-white text-[11px] font-semibold text-white dark:text-black hover:bg-gray-800 dark:hover:bg-zinc-200 transition-colors">Allow</button>
+                :class="CHAT_PRIMARY_BUTTON">Allow</button>
       </div>
 
       <!-- Find in page: Cmd/Ctrl+F, here or in the page itself. -->
@@ -146,6 +146,7 @@
  * guest's preferences before it is attached; nothing set here can loosen that.
  */
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { CHAT_PRIMARY_BUTTON } from '../utils/formStyles'
 import { usePanelGuest } from '../composables/usePanelGuest'
 import { isPanelUrl, normaliseAddress, panelWidth, useSidePanel } from '../composables/useSidePanel'
 import { describeQuestion, hasDecisions } from '../composables/useSitePermissions'

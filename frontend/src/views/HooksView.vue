@@ -11,6 +11,7 @@
  * hooks.
  */
 import { onMounted, ref } from 'vue'
+import { SECONDARY_BUTTON } from '../utils/formStyles'
 import { useRouter } from 'vue-router'
 import { deleteHook, fetchAvailableHooks, fetchHookRegistrations, uploadHook } from '../api'
 import { useToasts } from '../composables/useToasts'
@@ -152,7 +153,7 @@ onWebMCPChange(() => load({ quiet: true }))
               <p class="text-[11px] text-gray-500 dark:text-zinc-400">WebAssembly modules you added. Each must check a required secret.</p>
             </div>
             <button data-test="hook-upload" type="button" :disabled="busy" @click="pick('')"
-              class="px-3 py-2 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 text-[11px] font-black uppercase tracking-widest rounded-lg hover:bg-gray-50 dark:hover:bg-zinc-700 disabled:opacity-50 shrink-0">
+              :class="SECONDARY_BUTTON">
               {{ busy ? 'Uploading…' : 'Upload hook' }}
             </button>
             <input ref="fileInput" data-test="hook-file" type="file" accept=".wasm,application/wasm" class="hidden" @change="upload" />

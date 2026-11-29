@@ -118,7 +118,7 @@
         <div v-else-if="teamIsEmpty" data-test="team-empty" class="mx-4 py-6 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-[12px] text-gray-500 dark:text-zinc-400 font-medium space-y-3">
           <p>Nothing shared yet. Members choose which workspaces to share.</p>
           <router-link :to="teamSettings(teamId, 'workspaces')"
-                       class="inline-flex px-3 py-1.5 rounded-lg bg-black dark:bg-white text-white dark:text-black text-[10px] font-black uppercase tracking-widest">Share your workspaces</router-link>
+                       :class="CHAT_PRIMARY_BUTTON">Share your workspaces</router-link>
         </div>
 
         <div v-else class="space-y-6 pb-20 @min-[48rem]:pb-0 overflow-y-auto custom-scrollbar px-4">
@@ -186,7 +186,7 @@
                   <div v-if="filterType === 'pending' && !isTeamMode" class="mt-3" @click.stop>
                     <div class="flex flex-wrap gap-2" v-if="isAgentConnected(task.workspaceId)">
                       <template v-if="requiresAllowDeny(task)">
-                        <button @click="handleAction(task, 'allow')" data-test="list-allow" class="px-2.5 py-1.5 bg-gray-900 dark:bg-white text-white dark:text-black rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-black dark:hover:bg-gray-100 transition-all shadow-sm">
+                        <button @click="handleAction(task, 'allow')" data-test="list-allow" :class="CHAT_PRIMARY_BUTTON">
                           {{ isHumanNotStarted(task) ? 'Assign to agent' : 'Allow' }}
                         </button>
                         <button @click="handleAction(task, 'deny')" class="px-2.5 py-1.5 bg-white dark:bg-zinc-800 text-red-600 dark:text-red-400 border border-gray-100 dark:border-zinc-700 rounded-lg text-[9px] font-black uppercase tracking-widest hover:bg-red-50 dark:hover:bg-red-900/10 transition-all shadow-sm">
@@ -237,6 +237,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { CHAT_PRIMARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchGlobalTasks, fetchTeamTasks, sendPermissionVerdict, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask } from '../api';
 import { useToasts } from '../composables/useToasts';

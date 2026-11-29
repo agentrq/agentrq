@@ -79,10 +79,9 @@
               </button>
 
               <!-- Inline New Button -->
-              <button @click="newWorkspace" title="New workspace" aria-label="New workspace" class="bg-black dark:bg-white text-white dark:text-black px-3 sm:px-4 py-2 rounded-sm text-[10px] font-black hover:opacity-80 transition-all flex items-center gap-2 shrink-0 shadow-sm border border-transparent">
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg>
+              <PageActionButton @click="newWorkspace" title="New workspace" aria-label="New workspace">
                 <span class="hidden sm:inline">New</span>
-              </button>
+              </PageActionButton>
             </div>
           </div>
           <!-- Three columns where there is room, two where less, each
@@ -130,7 +129,7 @@
           </div>
           <p class="text-sm font-bold text-gray-700 dark:text-zinc-100">No active workspaces</p>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-2 font-bold">Build your first AgentRQ pipeline today.</p>
-          <button @click="newWorkspace" class="mt-6 px-6 py-2.5 bg-black dark:bg-white text-white dark:text-zinc-900 rounded-sm border border-transparent text-xs font-semibold transition-all shadow-sm inline-flex items-center gap-2">
+          <button @click="newWorkspace" :class="['mt-6', PRIMARY_BUTTON]">
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
             New Workspace
           </button>
@@ -210,6 +209,8 @@
 
 <script setup>
 import { ref, onMounted, onUnmounted, computed } from 'vue';
+import { PRIMARY_BUTTON } from '../utils/formStyles';
+import PageActionButton from '../components/PageActionButton.vue';
 import { useRouter } from 'vue-router';
 import { unarchiveWorkspace, fetchGlobalTaskStats, fetchTaskOverview, recordTelemetry, TELEMETRY_UI_OVERVIEW_TASK_OPEN } from '../api';
 import { useToasts } from '../composables/useToasts';

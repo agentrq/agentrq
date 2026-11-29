@@ -13,6 +13,7 @@
  * Before this it sized itself to its output and pushed the page down forever.
  */
 import { computed, onMounted, onUnmounted } from 'vue'
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { useRoute, useRouter } from 'vue-router'
 import SessionTerminal from '../components/SessionTerminal.vue'
 import {
@@ -165,14 +166,14 @@ async function stop() {
         <div class="mt-4 flex items-center justify-center gap-2">
           <button
             @click="router.push(machineHref)"
-            class="px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95"
+            :class="PRIMARY_BUTTON"
           >
             Back to the machine
           </button>
           <button
             v-if="workspaceHref"
             @click="router.push(workspaceHref)"
-            class="px-4 py-2 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 text-[11px] font-black uppercase tracking-widest rounded-lg hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all active:scale-95"
+            :class="SECONDARY_BUTTON"
           >
             Open workspace
           </button>

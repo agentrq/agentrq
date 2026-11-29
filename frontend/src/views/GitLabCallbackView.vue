@@ -29,13 +29,14 @@
       </div>
       <p v-if="message" data-test="gitlab-callback-message" class="text-sm text-gray-500 dark:text-zinc-400">{{ message }}</p>
       <router-link v-if="state !== 'connecting'" :to="back" data-test="gitlab-callback-back"
-                   class="inline-flex px-6 py-2.5 rounded-lg bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest hover:opacity-90">Back to AgentRQ</router-link>
+                   :class="PRIMARY_BUTTON">Back to AgentRQ</router-link>
     </div>
   </div>
 </template>
 
 <script setup>
 import { onMounted, ref } from 'vue';
+import { PRIMARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 
 import { connectGitLab } from '../api';

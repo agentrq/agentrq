@@ -108,7 +108,7 @@
     <ExtensionNode v-for="(child, i) in node.children" :key="i" :node="child" :values="values"
                    @action="$emit('action', $event)" @input="$emit('input', $event)" @submit="$emit('submit', $event)" />
     <button type="button" @click="$emit('submit', node.action)"
-            class="self-start px-3 py-1.5 rounded-lg bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest hover:opacity-80 transition-all">
+            :class="['self-start', PRIMARY_BUTTON]">
       {{ node.submit }}
     </button>
   </div>
@@ -145,6 +145,7 @@
  * told, and worse for the reader than seeing nothing.
  */
 import { computed } from 'vue';
+import { PRIMARY_BUTTON } from '../utils/formStyles';
 
 import DiagramBlock from './DiagramBlock.vue';
 

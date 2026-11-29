@@ -31,9 +31,9 @@
         </div>
         <div class="flex gap-2 shrink-0">
           <button type="button" data-test="invitation-decline" :disabled="busy === i.id" @click="decline(i)"
-                  class="px-4 py-2 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:border-gray-300 disabled:opacity-40">Decline</button>
+                  :class="SECONDARY_BUTTON">Decline</button>
           <button type="button" data-test="invitation-accept" :disabled="busy === i.id" @click="accept(i)"
-                  class="px-4 py-2 rounded-lg bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest hover:opacity-90 disabled:opacity-40">Accept</button>
+                  :class="PRIMARY_BUTTON">Accept</button>
         </div>
       </div>
     </div>
@@ -42,6 +42,7 @@
 
 <script setup>
 import { onMounted, ref } from 'vue';
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
 import { useRouter } from 'vue-router';
 import { acceptInvitationById, declineInvitation } from '../api';
 import { useTeamStore, rememberTeam } from '../stores/teamStore';

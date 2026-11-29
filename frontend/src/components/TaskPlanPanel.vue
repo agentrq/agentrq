@@ -55,7 +55,7 @@
                       class="w-full text-[12px] px-2 py-1.5 rounded border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-gray-800 dark:text-zinc-200 focus:outline-none focus:border-gray-400 dark:focus:border-zinc-500 resize-none"></textarea>
             <div class="flex items-center justify-end gap-2">
               <button type="button" @click="cancel" class="text-[10px] font-black uppercase tracking-widest px-2 py-1 rounded-lg border border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300">Cancel</button>
-              <button type="submit" :disabled="!draft.trim() || disabled" class="text-[10px] font-black uppercase tracking-widest px-2 py-1 rounded-lg bg-black dark:bg-white text-white dark:text-black disabled:opacity-40">Send</button>
+              <button type="submit" :disabled="!draft.trim() || disabled" :class="CHAT_PRIMARY_BUTTON">Send</button>
             </div>
           </form>
         </div>
@@ -84,6 +84,7 @@
  * path: held while the agent is mid-turn, and subject to the send delay.
  */
 import { computed, nextTick, ref } from 'vue';
+import { CHAT_PRIMARY_BUTTON } from '../utils/formStyles';
 import { renderMarkdown } from '../utils/markdown';
 import { parsePlan, planComments, planSummary } from '../composables/useTaskPlan';
 

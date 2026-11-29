@@ -143,12 +143,10 @@
             </template>
 
             <div class="w-px h-4 bg-gray-200 dark:bg-zinc-800"></div>
-            <button v-if="!workspace?.archivedAt" @click="router.push(`/workspaces/${workspaceId}/tasks/new`)" 
-                    class="group flex items-center gap-2 bg-gray-900 dark:bg-white text-white dark:text-zinc-900 px-3 h-8 rounded-sm text-[10px] font-bold shadow-sm transition-all hover:bg-gray-800 dark:hover:bg-zinc-100 uppercase tracking-widest"
-                    title="New Task">
-              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+            <PageActionButton v-if="!workspace?.archivedAt" @click="router.push(`/workspaces/${workspaceId}/tasks/new`)"
+                              title="New Task" aria-label="New Task">
               <span class="hidden @min-[40rem]:inline">New Task</span>
-           </button>
+            </PageActionButton>
           </div>
         </div>
       </div>
@@ -213,7 +211,7 @@
                @click="router.push({ path: `/workspaces/${workspaceId}/settings`, query: { tab: 'setup' } })"
                :class="canStartAgent
                  ? 'text-[10px] font-black uppercase tracking-widest text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200 transition-all'
-                 : 'w-full max-w-[420px] px-8 py-3 bg-black dark:bg-white text-white dark:text-zinc-900 rounded-sm text-[10px] font-black uppercase tracking-widest shadow-lg hover:shadow-xl active:scale-95 transition-all'">
+                 : ['w-full max-w-[420px]', PRIMARY_BUTTON]">
                Open Setup Guide
              </button>
            </div>
@@ -227,7 +225,7 @@
            </div>
            <h3 class="text-xl font-black text-gray-800 dark:text-zinc-100 tracking-tight">No tasks yet</h3>
            <p class="text-sm text-gray-500 dark:text-zinc-400 mt-2 max-w-[420px] leading-relaxed font-medium">Agent is connected and ready. Create your first task to see the agent in action.</p>
-           <button @click="router.push(`/workspaces/${workspaceId}/tasks/new`)" class="mt-8 px-8 py-3 bg-black dark:bg-white text-white dark:text-zinc-900 rounded-sm text-[10px] font-black uppercase tracking-widest shadow-lg hover:shadow-xl active:scale-95 transition-all">
+           <button @click="router.push(`/workspaces/${workspaceId}/tasks/new`)" :class="['mt-8', PRIMARY_BUTTON]">
              Create First Task
            </button>
         </template>
@@ -255,6 +253,8 @@
 
 <script setup>
 import { ref, onMounted, watch, computed, onUnmounted, inject } from 'vue';
+import { PRIMARY_BUTTON } from '../utils/formStyles';
+import PageActionButton from '../components/PageActionButton.vue';
 import { workspaceDot } from '../composables/useWorkspaceOverview';
 import { useRoute, useRouter } from 'vue-router';
 import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, deleteWorkspace } from '../api';

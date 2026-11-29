@@ -13,6 +13,7 @@
  * `useMachines` and `useMachineFormat`, where it is tested.
  */
 import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { useRouter } from 'vue-router'
 import { useMachines } from '../composables/useMachines'
 import {
@@ -107,7 +108,7 @@ onWebMCPChange(() => load({ quiet: true }))
           </div>
           <button
             @click="dismissCode"
-            class="shrink-0 px-4 py-2 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 text-[11px] font-black uppercase tracking-widest rounded-lg hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all active:scale-95"
+            :class="['shrink-0', SECONDARY_BUTTON]"
           >
             Done
           </button>
@@ -169,7 +170,7 @@ onWebMCPChange(() => load({ quiet: true }))
              nothing on it to explain what one even is. -->
         <button
           @click="requestCode"
-          class="mt-4 px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95"
+          :class="['mt-4', PRIMARY_BUTTON]"
         >
           Add your first machine
         </button>
