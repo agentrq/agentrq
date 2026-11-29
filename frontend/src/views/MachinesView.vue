@@ -134,11 +134,11 @@ onWebMCPChange(() => load({ quiet: true }))
         <ol class="space-y-3">
           <li v-for="(step, i) in guide.steps" :key="step.title" class="flex gap-3">
             <span
-              class="shrink-0 mt-0.5 h-5 w-5 rounded-full bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-zinc-300 text-[11px] font-black grid place-items-center tabular-nums"
+              class="shrink-0 h-5 w-5 rounded-full bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-zinc-300 text-[11px] font-black grid place-items-center tabular-nums"
               >{{ i + 1 }}</span
             >
             <div class="min-w-0 flex-1">
-              <p class="text-xs font-bold text-gray-800 dark:text-zinc-200">{{ step.title }}</p>
+              <p class="text-xs leading-5 font-bold text-gray-800 dark:text-zinc-200">{{ step.title }}</p>
               <p v-if="step.hint" class="text-xs text-gray-600 dark:text-zinc-400">{{ step.hint }}</p>
               <CopyField
                 v-if="step.lines.length"
