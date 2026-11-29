@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -303,6 +304,25 @@ func messagesAfter(msgs []entity.Message, since time.Time) []entity.Message {
 		if m.CreatedAt.After(since) {
 			out = append(out, m)
 		}
+	}
+	return out
+}
+
+// withoutCards leaves a card's JSON out of what an agent reads, as the
+// workspace server does: the message keeps its text, and "ui": true says the
+// human saw it drawn as a card.
+func withoutCards(msgs []entity.Message) []entity.Message {
+	out := make([]entity.Message, len(msgs))
+	for i, m := range msgs {
+		out[i] = m
+		meta, _ := m.Metadata.(map[string]any)
+		if meta["type"] != mcpevent.MessageTypeA2UI && (meta["type"] != "elicitation_request" || meta["mode"] != "a2ui") {
+			continue
+		}
+		kept := maps.Clone(meta)
+		delete(kept, "messages")
+		kept["ui"] = true
+		out[i].Metadata = kept
 	}
 	return out
 }
