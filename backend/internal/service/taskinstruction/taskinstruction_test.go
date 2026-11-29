@@ -16,6 +16,7 @@ func TestStartSpellsOutEveryCallWithTheTaskID(t *testing.T) {
 		"\n3) Read the workspace's mission: workspace {\"action\": \"get\"}" +
 		"\n4) Load the workspace's memory: memory {\"action\": \"load\"}" +
 		"\n5) Work the task described below; when it is done, reply a summary, then mark it completed: task {\"action\": \"updateStatus\", \"payload\": {\"taskId\": \"0kGogHmaqvZ\", \"status\": \"completed\"}}" +
+		"\n   Reply with a2ui cards for rich content (updates, results, a choice as buttons, not \"A or B?\"); guide: skills {\"action\": \"load\", \"payload\": {\"uri\": \"skill://agentrq/references/a2ui.md\"}}, buttons: a2ui-buttons.md" +
 		"\nNever guess a tool's inputs: call help first, e.g. help {\"action\": \"task.reply\"}"
 	if got := Start("0kGogHmaqvZ"); got != want {
 		t.Fatalf("Start:\n got %q\nwant %q", got, want)
