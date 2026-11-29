@@ -29,6 +29,7 @@ import { columnOffsets, enforceEdgeGaps, nodeWidth } from '../composables/useWor
 import DeleteModal from '../components/DeleteModal.vue';
 import LoadingState from '../components/LoadingState.vue';
 import { taskDotClass } from '../composables/useTaskStatusStyle';
+import SegmentedControl from '../components/SegmentedControl.vue';
 import LoadMoreButton from '../components/LoadMoreButton.vue';
 
 const route = useRoute();
@@ -774,6 +775,15 @@ async function discardText() {
   await loadText();
 }
 
+const MODES = [
+  { value: 'graph', label: 'Graph', test: 'workflow-mode-graph' },
+  { value: 'text', label: 'Text', test: 'workflow-mode-text' },
+];
+const ASSIGNEES = [
+  { value: 'agent', label: 'Agent', test: 'step-assignee-agent' },
+  { value: 'human', label: 'Human', test: 'step-assignee-human' },
+];
+
 // ── Tasks ─────────────────────────────────────────────────────────────────────
 
 const TASKS_PAGE_SIZE = 10;
@@ -882,20 +892,7 @@ onWebMCPChange(async () => {
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
-        <div class="flex p-1 bg-gray-100 dark:bg-zinc-950 border border-gray-200 dark:border-zinc-800 rounded-lg w-fit">
-          <button
-            @click="switchMode('graph')"
-            class="px-5 py-1.5 rounded-md text-[10px] font-semibold transition-all"
-            :class="mode === 'graph' ? 'bg-white dark:bg-zinc-800 text-gray-900 dark:text-white shadow-sm border border-gray-200 dark:border-zinc-700' : 'text-gray-500 dark:text-zinc-500 border border-transparent'">
-            Graph
-          </button>
-          <button
-            @click="switchMode('text')"
-            class="px-5 py-1.5 rounded-md text-[10px] font-semibold transition-all"
-            :class="mode === 'text' ? 'bg-white dark:bg-zinc-800 text-gray-900 dark:text-white shadow-sm border border-gray-200 dark:border-zinc-700' : 'text-gray-500 dark:text-zinc-500 border border-transparent'">
-            Text
-          </button>
-        </div>
+        <SegmentedControl :options="MODES" :model-value="mode" @update:model-value="switchMode" aria-label="View" />
       </div>
     </div>
 
@@ -1164,18 +1161,8 @@ onWebMCPChange(async () => {
 
                 <div class="flex items-center gap-4">
                   <div>
-                    <label class="block text-[11px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-widest mb-1">Assignee</label>
-                    <div class="flex p-1 bg-gray-100 dark:bg-zinc-950 border border-gray-200 dark:border-zinc-800 rounded-lg w-fit">
-                      <button
-                        type="button"
-                        v-for="who in ['agent', 'human']"
-                        :key="who"
-                        @click="stepForm.assignee = who"
-                        class="px-4 py-1 rounded-md text-[10px] font-semibold uppercase transition-all"
-                        :class="stepForm.assignee === who ? 'bg-white dark:bg-zinc-800 text-gray-900 dark:text-white shadow-sm border border-gray-200 dark:border-zinc-700' : 'text-gray-500 dark:text-zinc-500 border border-transparent'">
-                        {{ who }}
-                      </button>
-                    </div>
+                    <span id="step-assignee-label" class="block text-[11px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-widest mb-1">Assignee</span>
+                    <SegmentedControl uppercase :options="ASSIGNEES" v-model="stepForm.assignee" aria-labelledby="step-assignee-label" />
                   </div>
                   <label class="flex items-center gap-2 pt-4 cursor-pointer">
                     <input type="checkbox" v-model="stepForm.allowAllCommands" class="accent-black dark:accent-white" />

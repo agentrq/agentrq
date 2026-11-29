@@ -196,7 +196,7 @@ describe('the schedule menu', () => {
     await click($(el, 'task-schedule-onetime'))
     expect($(el, 'task-onetime-date')).not.toBeNull()
     await click($(el, 'task-schedule-repeated'))
-    await click(el.querySelector('[class*="flex-1 rounded-sm"]'))
+    await click($(el, 'task-schedule-none'))
     expect(opts.scheduleType.value).toBe('none')
     await click($(el, 'task-schedule-repeated'))
     const preset = $(el, 'task-repeat-preset')

@@ -11,6 +11,7 @@
  * the rules are in `usePano`, where they are tested.
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import * as api from '../api'
@@ -66,6 +67,10 @@ const draftFileInput = ref(null)
 const attachInput = ref(null)
 const markdownInput = ref(null)
 const preview = ref(false)
+const SURFACES = [
+  { value: false, label: 'Write', test: 'pano-write-tab' },
+  { value: true, label: 'Preview', test: 'pano-preview-tab' },
+]
 // Set while this page deletes the doc, so its own delete is not read back.
 let deleting = false
 
@@ -384,12 +389,7 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
           <section class="p-5 @min-[40rem]:p-8 bg-gray-50/60 dark:bg-zinc-950/40 min-w-0">
             <div class="flex items-center justify-between mb-6">
               <span :class="section">Note surface</span>
-              <div class="flex p-0.5 rounded-lg bg-gray-100 dark:bg-zinc-800 text-[11px] font-bold" role="tablist">
-                <button type="button" role="tab" :aria-selected="!preview" data-test="pano-write-tab" @click="preview = false"
-                  :class="!preview ? 'bg-white dark:bg-zinc-700 text-gray-900 dark:text-white' : 'text-gray-500 dark:text-zinc-400'" class="px-3 py-1 rounded-md">Write</button>
-                <button type="button" role="tab" :aria-selected="preview" data-test="pano-preview-tab" @click="preview = true"
-                  :class="preview ? 'bg-white dark:bg-zinc-700 text-gray-900 dark:text-white' : 'text-gray-500 dark:text-zinc-400'" class="px-3 py-1 rounded-md">Preview</button>
-              </div>
+              <SegmentedControl aria-label="Note surface" :options="SURFACES" :model-value="preview" @update:model-value="preview = $event" />
             </div>
             <div :class="[paper, color.card, color.body]" :style="{ '--pano-ink': color.inkHex, '--pano-tag': color.tagHex, '--pano-tag-ink': color.tagInkHex }" class="mx-auto max-w-2xl px-6 @min-[40rem]:px-8 pt-9 pb-6">
               <span aria-hidden="true" :class="color.tape" class="absolute -top-3 left-1/2 -translate-x-1/2 -rotate-2 w-24 h-6 rounded-[2px]"></span>

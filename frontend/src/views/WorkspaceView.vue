@@ -17,20 +17,7 @@
       </div>
 
       <!-- Tabs -->
-      <div class="flex items-center gap-1.5 bg-gray-100 dark:bg-zinc-900/90 p-1 border border-gray-200 dark:border-zinc-800 rounded-sm max-w-max shadow-sm shrink-0">
-        <button
-          v-for="tab in TABS"
-          :key="tab.id"
-          type="button"
-          @click="activeTab = tab.id"
-          class="px-3 py-1.5 text-[10px] font-black uppercase tracking-widest rounded-sm transition-all"
-          :class="activeTab === tab.id
-            ? 'bg-white dark:bg-zinc-800 text-black dark:text-zinc-50 shadow-sm border border-gray-200 dark:border-zinc-700'
-            : 'text-gray-500 hover:text-gray-900 dark:text-zinc-400 dark:hover:text-zinc-50'"
-        >
-          {{ tab.label }}
-        </button>
-      </div>
+      <SegmentedControl uppercase aria-label="View" class="shrink-0" :options="TABS" v-model="activeTab" />
     </div>
 
     <!-- Performance: the same analytics as a single workspace, summed across
@@ -216,6 +203,7 @@ import { unarchiveWorkspace, fetchGlobalTaskStats, fetchTaskOverview, recordTele
 import { useToasts } from '../composables/useToasts';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useFormat } from '../composables/useFormat';
+import SegmentedControl from '../components/SegmentedControl.vue';
 import { useTooltipStore } from '../stores/tooltipStore';
 import { useEventBus } from '../useEventBus';
 import { useNarrowLayout } from '../composables/useNarrowLayout';
@@ -234,9 +222,9 @@ import AccountStats from '../components/AccountStats.vue';
  * something the desktop build would have to mirror.
  */
 const TABS = Object.freeze([
-  { id: 'simple', label: 'Simple' },
-  { id: 'detailed', label: 'Detailed' },
-  { id: 'performance', label: 'Performance' },
+  { value: 'simple', label: 'Simple', test: 'overview-tab-simple' },
+  { value: 'detailed', label: 'Detailed', test: 'overview-tab-detailed' },
+  { value: 'performance', label: 'Performance', test: 'overview-tab-performance' },
 ]);
 const activeTab = ref('simple');
 const listing = computed(() => activeTab.value !== 'performance');

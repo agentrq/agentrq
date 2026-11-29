@@ -1050,8 +1050,8 @@ describe('cloning a teammate\'s task', () => {
     expect($('[data-test=clone-modal] select')).toBe(null);
     expect($('[data-test=clone-status]')).toBe(null);
     expect(text($('[data-test=clone-workspace]'))).toBe('API');
-    expect($('[data-test=clone-assignee-human]').getAttribute('aria-checked')).toBe('true');
-    expect($('[data-test=clone-assignee-agent]').getAttribute('aria-checked')).toBe('false');
+    expect($('[data-test=clone-assignee-human]').querySelector('input').checked).toBe(true);
+    expect($('[data-test=clone-assignee-agent]').querySelector('input').checked).toBe(false);
 
     await click($('[data-test=clone-workspace]'));
     expect($$('[data-test=clone-workspace-option]').map((o) => o.dataset.value)).toEqual(['m1', 'm2']);
@@ -1081,14 +1081,14 @@ describe('cloning a teammate\'s task', () => {
       },
     }));
     await click($('[data-test=clone-assignee-agent]'));
-    expect($('[data-test=clone-assignee-agent]').getAttribute('aria-checked')).toBe('true');
+    expect($('[data-test=clone-assignee-agent]').querySelector('input').checked).toBe(true);
     await click($('[data-test=clone-confirm]'));
     expect(api.cloneTeamTask).toHaveBeenCalledWith('tm1', 't1', 'm2', 'agent');
     expect(useToasts().toasts.value.at(-1).link).toEqual({ taskId: 'c1', workspaceId: 'm2', label: 'Open' });
 
     show.value = true;
     await flush();
-    expect($('[data-test=clone-assignee-human]').getAttribute('aria-checked')).toBe('true');
+    expect($('[data-test=clone-assignee-human]').querySelector('input').checked).toBe(true);
   });
 
   it('links the clone to the workspace chosen when the answer names none, or not at all', async () => {

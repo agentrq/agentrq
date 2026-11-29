@@ -176,7 +176,7 @@ const text = (node) => node.textContent.replace(/\s+/g, ' ').trim();
 const row = (node) => [...node.children].map(text).filter(Boolean).join(' ');
 // The page opens on the Simple tab; the tasks are on the Detailed one.
 const openTab = async (label) => {
-  $$('button').find((b) => text(b) === label).click();
+  $$('label').find((b) => text(b) === label).click();
   await settle();
 };
 const card = (name) => $$('[data-test="workspace-card"]').find((c) => text(c.querySelector('h3')) === name);

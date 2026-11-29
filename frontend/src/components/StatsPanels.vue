@@ -7,21 +7,12 @@
 <template>
   <div class="flex flex-col gap-8">
     <!-- Filters -->
-    <div class="flex flex-wrap items-center gap-1.5 bg-gray-100 dark:bg-zinc-900/90 p-1 border border-gray-200 dark:border-zinc-800 rounded-sm max-w-max shadow-sm">
-      <button
-        v-for="opt in rangeOptions"
-        :key="opt.id"
-        @click="$emit('update:activeRange', opt.id)"
-        class="px-3 py-1.5 text-[10px] font-black uppercase tracking-widest rounded-sm transition-all"
-        :class="activeRange === opt.id
-          ? 'bg-white dark:bg-zinc-800 text-black dark:text-zinc-50 shadow-sm border border-gray-200 dark:border-zinc-700'
-          : 'text-gray-500 hover:text-gray-900 dark:text-zinc-400 dark:hover:text-zinc-50'"
-      >
-        {{ opt.label }}
-      </button>
+    <div class="flex flex-wrap items-center gap-2">
+      <SegmentedControl uppercase aria-label="Range" :options="rangeOptions.map((o) => ({ value: o.id, label: o.label }))"
+                        :model-value="activeRange" @update:model-value="$emit('update:activeRange', $event)" />
 
       <!-- Custom Date Inputs (only if custom is selected) -->
-      <div v-if="activeRange === 'custom'" class="flex items-center gap-2 px-2 border-l border-gray-200 dark:border-zinc-800 ml-1">
+      <div v-if="activeRange === 'custom'" class="flex items-center gap-2 px-2">
         <input type="date" :value="customFrom" @input="$emit('update:customFrom', $event.target.value)" class="text-[10px] bg-transparent border-none focus:ring-0 text-gray-900 dark:text-zinc-50 font-black p-0 w-24" />
         <span class="text-[10px] font-black text-gray-500 dark:text-zinc-500">–</span>
         <input type="date" :value="customTo" @input="$emit('update:customTo', $event.target.value)" class="text-[10px] bg-transparent border-none focus:ring-0 text-gray-900 dark:text-zinc-50 font-black p-0 w-24" />
@@ -212,6 +203,7 @@
  */
 import ChartSVG from './ChartSVG.vue';
 import HeatmapChart from './HeatmapChart.vue';
+import SegmentedControl from './SegmentedControl.vue';
 
 defineProps({
   /** The stats response, or null while loading / after a failure. */

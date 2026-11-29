@@ -168,11 +168,11 @@ describe('a teammate\'s task in team mode', () => {
     expect(modal.querySelector('select')).toBe(null)
     expect(modal.querySelector('[data-test="clone-status"]')).toBe(null)
     expect(modal.querySelector('[data-test="clone-workspace"]').textContent).toContain('API')
-    expect(modal.querySelector('[data-test="clone-assignee-human"]').getAttribute('aria-checked')).toBe('true')
+    expect(modal.querySelector('[data-test="clone-assignee-human"]').querySelector('input').checked).toBe(true)
 
     modal.querySelector('[data-test="clone-assignee-agent"]').click()
     await settle()
-    expect(modal.querySelector('[data-test="clone-assignee-agent"]').getAttribute('aria-checked')).toBe('true')
+    expect(modal.querySelector('[data-test="clone-assignee-agent"]').querySelector('input').checked).toBe(true)
     modal.querySelector('[data-test="clone-confirm"]').click()
     await settle()
 

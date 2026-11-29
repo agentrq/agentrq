@@ -128,7 +128,7 @@ describe('a save that answers with the task row only', () => {
     updateTaskAssignee.mockResolvedValue({ task: row({ assignee: 'human' }) })
     const el = await mount()
 
-    buttonNamed(el, 'Human').click()
+    el.querySelector('[data-test="task-assignee-human"]').click()
     await settle()
 
     expect(updateTaskAssignee).toHaveBeenCalledWith('ws1', 't1', 'human')

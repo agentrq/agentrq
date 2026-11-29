@@ -138,7 +138,7 @@ describe('the open workflow page', () => {
     server.workflow.startEventId = 'e1'
     const el = await mount()
     const button = (label) => [...el.querySelectorAll('button')].find((b) => b.textContent.trim() === label)
-    button('Text').click()
+    el.querySelector('[data-test="workflow-mode-text"]').click()
     await settle()
     const textarea = () => el.querySelector('textarea')
     expect(textarea().value).toBe('workflow release')

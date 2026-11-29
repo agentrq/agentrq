@@ -1339,10 +1339,10 @@ describe('a doc', () => {
 
     it('switches between Write and Preview', async () => {
       const { el } = await mount('/pano/d1?edit=1');
-      expect($(el, 'pano-write-tab').getAttribute('aria-selected')).toBe('true');
+      expect($(el, 'pano-write-tab').querySelector('input').checked).toBe(true);
       expect($(el, 'pano-preview')).toBeNull();
       await click($(el, 'pano-preview-tab'));
-      expect($(el, 'pano-preview-tab').getAttribute('aria-selected')).toBe('true');
+      expect($(el, 'pano-preview-tab').querySelector('input').checked).toBe(true);
       expect($(el, 'pano-preview').querySelector('h1').textContent).toBe('Plan');
       expect($(el, 'pano-markdown-input').style.display).toBe('none');
       await click($(el, 'pano-write-tab'));
