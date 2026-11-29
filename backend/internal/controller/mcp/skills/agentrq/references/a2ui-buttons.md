@@ -1,8 +1,8 @@
 # A2UI buttons
 
-A card's `Button` (`child`: its label, `action`: `{"event": {"name", "context"}}`) is how the human answers it.
+A card's `Button` (`child`: its label, `action`: `{"event": {"name", "context", "userMessage"}}`) is how the human answers it.
 
-- **On a `reply` card**, a click posts the human's reply: the Button's `userMessage`, else its label.
+- **On a `reply` card**, a click posts the human's reply: the action's `event.userMessage`, else its label (a `Text` child), else the action's `name`. `userMessage` belongs in `action.event`: on the Button itself it is refused.
 - **To ask and wait**, `task.elicit` with `mode` `a2ui` and the card as `ui`, `message` its text: a click answers `{"action": "accept", "content": {"name", "context", "dataModel"}}`, the action's name and context and the card's data model. `decline` and the timeout's `cancel` are as for a form.
 - A question's card has no media: it carries no files. `requestedSchema` and `url` are refused beside it.
 
