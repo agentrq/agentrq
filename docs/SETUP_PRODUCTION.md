@@ -258,7 +258,8 @@ Every file is kept at a key that names its workspace and task, or its account an
 | `AGENTRQ_SKILLS_STORAGE` | `local` | `local` or `s3`. |
 | `AGENTRQ_ARTIFACTS_STORAGE` | `local` | `local` or `s3`, for attachments. |
 | `AGENTRQ_PANO_STORAGE` | `local` | `local` or `s3`, for the files of the Pano's docs. |
-| `AGENTRQ_PANO_MAX_TTL_DAYS` | `365` | Most days a Pano doc may live after its last save; a doc asks for 30 by default. A whole number; 0 means the default. |
+| `AGENTRQ_PANO_DEFAULT_TTL_DAYS` | `0` | Days a new Pano doc lives after its last save when its writer does not say. At most `AGENTRQ_PANO_MAX_TTL_DAYS`; 0 means that maximum. |
+| `AGENTRQ_PANO_MAX_TTL_DAYS` | `365` | Most days a Pano doc may live after its last save. A whole number; 0 means the default. |
 | `AGENTRQ_S3_ENDPOINT` | | The S3 endpoint URL, e.g. `https://s3.us-east-1.amazonaws.com`. Addressed path-style. |
 | `AGENTRQ_S3_ACCESS_KEY` | | Access key id. |
 | `AGENTRQ_S3_SECRET_ACCESS_KEY` | | Secret access key. |

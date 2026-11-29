@@ -130,7 +130,8 @@ export const CONFIG_HELP = {
 
   pano: 'The Pano: markdown docs shared by every workspace of an account.',
   'pano.storage': 'local keeps them in the storage folder, s3 in the bucket. With s3 the bucket must allow public reads under pano/.',
-  'pano.maxTtlDays': 'The most days a doc may live after its last save. A doc lives 30 days unless its writer asks for longer.',
+  'pano.defaultTtlDays': 'The days a doc lives after its last save when its writer does not say, up to pano.maxTtlDays. 0 means as long as pano.maxTtlDays.',
+  'pano.maxTtlDays': 'The most days a doc may live after its last save. A save asking for more is refused.',
 
   hooks: 'Hooks turn requests from outside services, such as a CI, into events.',
   'hooks.storage': 'Where hook modules are kept: local in the storage folder, s3 in the bucket under hooks/. They are never public.',

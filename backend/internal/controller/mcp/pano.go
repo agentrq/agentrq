@@ -37,7 +37,7 @@ var PanoToolDescription = "Read and write the Pano: markdown docs shared by ever
 	"A read shows the task's status now, and the box ticks when it completes; unticked by hand, it stays so until the status changes. " +
 	"With manual after the status (\"completed manual\") it never ticks itself: tick it when the work is really done, such as its PR merged. " +
 	"Tick your own steps as plain items; assign an item only for a whole task. " +
-	"A doc is deleted ttlDays after its last save (30, or the last ttlDays given). " +
+	"A doc is deleted ttlDays after its last save (the default, or the last given). " +
 	"files must each be linked from the markdown by filename, [text](name) or ![alt](name), or the save is refused; one no longer linked is dropped. " +
 	"read: a doc by id, with its version and linked files; includeComments and includeAttachments add those; in a long doc, outline lists its headings, section reads one. Also comment, attach (files that need no link) and delete. " +
 	"Your workspace (a fork's parent) is the author. No search: share a doc's id with the agents that need it. " +
@@ -56,7 +56,7 @@ type (
 		Version  int64           `json:"version,omitempty" jsonschema:"The doc's version, as you last read it. Required with an id, refused if the doc has changed since; not needed to create."`
 		Title    string          `json:"title" jsonschema:"The doc's title."`
 		Markdown string          `json:"markdown" jsonschema:"The doc's full markdown, replacing what it had. A fenced a2ui block holds an A2UI card the doc draws: a chart, tabs, cards, images, video or audio (the agentrq skill's references/pano-a2ui.md)."`
-		TTLDays  int             `json:"ttlDays,omitempty" jsonschema:"How many days the doc lives from this save before it is deleted. Leave it out to keep the doc's own, 30 for a new doc."`
+		TTLDays  int             `json:"ttlDays,omitempty" jsonschema:"How many days the doc lives from this save before it is deleted. Leave it out to keep the doc's own, the server's default for a new doc."`
 		Color    string          `json:"color,omitempty" jsonschema:"enum: yellow, pink, green, blue, orange, purple, amber"`
 		Files    []PanoFileParam `json:"files,omitempty" jsonschema:"Linked files, each linked from the markdown by its filename."`
 	}

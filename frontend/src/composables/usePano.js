@@ -16,7 +16,6 @@ import { withClock } from './useTimeFormat'
 
 // The server's limits, mirrored so the page can refuse before uploading. The
 // server checks them again whatever is sent.
-export const PANO_DEFAULT_TTL_DAYS = 30
 export const PANO_MAX_FILE_BYTES = 2 * 1024 * 1024
 
 // A linked file's name, as the server accepts one: one plain path segment.
@@ -629,7 +628,8 @@ export function usePanoDoc(id, { api, color = PANO_COLORS[0].name }) {
   const error = ref('')
   const busy = ref(false)
   const editing = ref(!id)
-  const draft = ref({ title: '', markdown: '', ttlDays: PANO_DEFAULT_TTL_DAYS, color: panoColor(color).name, files: [] })
+  // A new doc's ttlDays is left empty, so the server's default applies.
+  const draft = ref({ title: '', markdown: '', ttlDays: null, color: panoColor(color).name, files: [] })
   // Set when a write was refused because the doc changed since it was read.
   const conflict = ref(false)
   // The version the draft was started from: what its save must match.

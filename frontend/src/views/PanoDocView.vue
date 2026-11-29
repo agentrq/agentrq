@@ -456,7 +456,7 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
             <div>
               <label :class="label" for="pano-ttl-input">Lives for</label>
               <div class="flex items-center gap-2">
-                <input id="pano-ttl-input" v-model.number="draft.ttlDays" data-test="pano-ttl-input" type="number" min="1" :class="field" class="!w-24" />
+                <input id="pano-ttl-input" v-model.number="draft.ttlDays" data-test="pano-ttl-input" type="number" min="1" placeholder="Default" :class="field" class="!w-24" />
                 <span class="text-xs text-gray-500 dark:text-zinc-400">days after each save</span>
               </div>
             </div>

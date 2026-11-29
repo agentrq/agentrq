@@ -11,7 +11,6 @@ import {
   PANO_CHAT_TITLE_MAX,
   PANO_CHAT_WIDTH_KEY,
   PANO_COLORS,
-  PANO_DEFAULT_TTL_DAYS,
   PANO_MAX_FILE_BYTES,
   addFileLink,
   checkPanoItem,
@@ -548,7 +547,7 @@ describe('one doc', () => {
     const api = fakeApi();
     const d = usePanoDoc(null, { api });
     expect(d.editing.value).toBe(true);
-    expect(d.draft.value).toEqual({ title: '', markdown: '', ttlDays: PANO_DEFAULT_TTL_DAYS, color: 'yellow', files: [] });
+    expect(d.draft.value).toEqual({ title: '', markdown: '', ttlDays: null, color: 'yellow', files: [] });
     await d.load();
     expect(api.getPanoDoc).not.toHaveBeenCalled();
   });

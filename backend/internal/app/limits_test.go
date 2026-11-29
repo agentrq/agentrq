@@ -23,6 +23,7 @@ func resetLimits(t *testing.T) {
 		skill.MaxSkillFileBytes = skill.DefaultMaxSkillFileBytes
 		skill.MaxFiles = skill.DefaultMaxFiles
 		crud.PanoMaxTTLDays = crud.DefaultPanoMaxTTLDays
+		crud.PanoDefaultTTLDays = crud.DefaultPanoMaxTTLDays
 		crud.TeamSkillsPerWorkspace = crud.DefaultTeamSkillsPerWorkspace
 		crud.MachineMaxSessions = crud.DefaultMachineMaxSessions
 		crud.AccountMaxExportsPerDay = crud.DefaultAccountMaxExportsPerDay
@@ -56,7 +57,7 @@ func loadLimits(t *testing.T) (Config, error) {
 func TestLimitsDefaultWhenNoEnvIsSet(t *testing.T) {
 	resetLimits(t)
 	t.Setenv("ENV", "development")
-	for _, env := range []string{"AGENTRQ_MEMORY_MAX_FILE_SIZE", "AGENTRQ_SKILLS_MAX_FILE_SIZE", "AGENTRQ_SKILLS_MAX_FILES", "AGENTRQ_PANO_MAX_TTL_DAYS"} {
+	for _, env := range []string{"AGENTRQ_MEMORY_MAX_FILE_SIZE", "AGENTRQ_SKILLS_MAX_FILE_SIZE", "AGENTRQ_SKILLS_MAX_FILES", "AGENTRQ_PANO_MAX_TTL_DAYS", "AGENTRQ_PANO_DEFAULT_TTL_DAYS"} {
 		t.Setenv(env, "")
 	}
 	// Unset, not empty: an empty value reads 0, which is no cap here.
@@ -74,8 +75,8 @@ func TestLimitsDefaultWhenNoEnvIsSet(t *testing.T) {
 	if mcp.MaxMemoryBytes != 16*1024 || skill.MaxSkillFileBytes != 96*1024 || skill.MaxFiles != 256 {
 		t.Errorf("limits = %d, %d, %d; want 16 KiB, 96 KiB, 256", mcp.MaxMemoryBytes, skill.MaxSkillFileBytes, skill.MaxFiles)
 	}
-	if crud.PanoMaxTTLDays != 365 {
-		t.Errorf("the longest a Pano doc may live is %d days, want the default 365", crud.PanoMaxTTLDays)
+	if crud.PanoMaxTTLDays != 365 || crud.PanoDefaultTTLDays != 365 {
+		t.Errorf("a Pano doc lives %d days and at most %d, want the default 365 for both", crud.PanoDefaultTTLDays, crud.PanoMaxTTLDays)
 	}
 	if crud.MachineMaxSessions != crud.DefaultMachineMaxSessions {
 		t.Errorf("machines.maxSessions = %d, want the default %d", crud.MachineMaxSessions, crud.DefaultMachineMaxSessions)
@@ -137,6 +138,27 @@ func TestPanoMaxTTLDaysIsReadFromItsEnvVar(t *testing.T) {
 	if crud.PanoMaxTTLDays != 90 {
 		t.Errorf("the longest a Pano doc may live is %d days, want the 90 set in AGENTRQ_PANO_MAX_TTL_DAYS", crud.PanoMaxTTLDays)
 	}
+	// With no default of its own, a new doc lives as long as the maximum.
+	if crud.PanoDefaultTTLDays != 90 {
+		t.Errorf("a new Pano doc lives %d days, want the maximum, 90", crud.PanoDefaultTTLDays)
+	}
+}
+
+func TestPanoDefaultTTLDaysIsReadFromItsEnvVar(t *testing.T) {
+	resetLimits(t)
+	t.Setenv("ENV", "development")
+	t.Setenv("AGENTRQ_PANO_DEFAULT_TTL_DAYS", "30")
+	t.Setenv("AGENTRQ_PANO_MAX_TTL_DAYS", "")
+	cfg, err := loadLimits(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyLimits(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if crud.PanoDefaultTTLDays != 30 || crud.PanoMaxTTLDays != 365 {
+		t.Errorf("a new Pano doc lives %d days and at most %d, want the 30 set in AGENTRQ_PANO_DEFAULT_TTL_DAYS and 365", crud.PanoDefaultTTLDays, crud.PanoMaxTTLDays)
+	}
 }
 
 func TestLimitsAreReadFromTheirThreeEnvVars(t *testing.T) {
@@ -188,19 +210,23 @@ func TestLimitsRefuseAValueThatIsNotANumber(t *testing.T) {
 func TestApplyLimitsRefusesValuesItCannotHonour(t *testing.T) {
 	resetLimits(t)
 	for name, tc := range map[string]struct {
-		mem, size, files, ttl, sessions, exports int
-		want                                     string
+		mem, size, files, ttl, defTTL, sessions, exports int
+		want                                             string
 	}{
-		"memory over the database cap": {mem: model.MaxMemoryContentBytes + 1, want: "memory.maxFileSize"},
-		"negative memory":              {mem: -1, want: "memory.maxFileSize"},
-		"negative skill file size":     {size: -1, want: "skills.maxFileSize"},
-		"negative skill file count":    {files: -1, want: "skills.maxFiles"},
-		"negative Pano TTL":            {ttl: -1, want: "pano.maxTtlDays"},
-		"negative machine cap":         {sessions: -1, want: "machines.maxSessions"},
-		"negative export cap":          {exports: -1, want: "account.maxExportsPerDay"},
+		"memory over the database cap":      {mem: model.MaxMemoryContentBytes + 1, want: "memory.maxFileSize"},
+		"negative memory":                   {mem: -1, want: "memory.maxFileSize"},
+		"negative skill file size":          {size: -1, want: "skills.maxFileSize"},
+		"negative skill file count":         {files: -1, want: "skills.maxFiles"},
+		"negative Pano TTL":                 {ttl: -1, want: "pano.maxTtlDays"},
+		"negative Pano default TTL":         {defTTL: -1, want: "pano.defaultTtlDays"},
+		"Pano default over its max":         {ttl: 90, defTTL: 91, want: "pano.defaultTtlDays"},
+		"Pano default over the default max": {defTTL: crud.DefaultPanoMaxTTLDays + 1, want: "pano.defaultTtlDays"},
+		"negative machine cap":              {sessions: -1, want: "machines.maxSessions"},
+		"negative export cap":               {exports: -1, want: "account.maxExportsPerDay"},
 	} {
 		var cfg Config
 		cfg.Memory.MaxFileSize, cfg.Skills.MaxFileSize, cfg.Skills.MaxFiles, cfg.Pano.MaxTTLDays = tc.mem, tc.size, tc.files, tc.ttl
+		cfg.Pano.DefaultTTLDays = tc.defTTL
 		cfg.Machines.MaxSessions = tc.sessions
 		cfg.Account.MaxExportsPerDay = tc.exports
 		if err := applyLimits(cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -208,6 +234,11 @@ func TestApplyLimitsRefusesValuesItCannotHonour(t *testing.T) {
 		}
 	}
 	var cfg Config
+	cfg.Pano.DefaultTTLDays, cfg.Pano.MaxTTLDays = 90, 90
+	if err := applyLimits(cfg); err != nil || crud.PanoDefaultTTLDays != 90 {
+		t.Errorf("a Pano default at its max: err = %v, PanoDefaultTTLDays = %d", err, crud.PanoDefaultTTLDays)
+	}
+	cfg = Config{}
 	cfg.Memory.MaxFileSize = model.MaxMemoryContentBytes
 	if err := applyLimits(cfg); err != nil || mcp.MaxMemoryBytes != model.MaxMemoryContentBytes {
 		t.Errorf("memory at the database cap: err = %v, MaxMemoryBytes = %d", err, mcp.MaxMemoryBytes)

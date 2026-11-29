@@ -30,7 +30,7 @@ Only the board has a filter, by title.
   changed since, the write is refused with the current version, so two agents
   cannot overwrite each other: read the doc again, redo the change, save again.
   Creating a doc needs no version.
-- **Life**: a doc is deleted `ttlDays` after its last save, 30 by default. A
+- **Life**: a doc is deleted `ttlDays` after its last save, 365 by default. A
   save can ask for any whole number of days up to the server's maximum, 365 by
   default.
 
@@ -131,4 +131,6 @@ A doc's markdown is kept in the database. Its files are kept like skill files:
 in the storage directory under `pano/`, or in S3 with `AGENTRQ_PANO_STORAGE=s3`,
 at `pano/u-<account id>/pano-<doc id>/<id>`. Each file has a public link that is
 its only credential. See [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#skill-and-attachment-storage).
-`AGENTRQ_PANO_MAX_TTL_DAYS` sets the longest a doc may live.
+`AGENTRQ_PANO_MAX_TTL_DAYS` sets the longest a doc may live, and
+`AGENTRQ_PANO_DEFAULT_TTL_DAYS` how long a doc lives when its writer does not say
+(0, the default, means as long as the maximum). Both are on the admin config page.

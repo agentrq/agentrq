@@ -5096,7 +5096,7 @@ components:
         ttlDays:
           type: integer
           minimum: 0
-          description: Days the doc lives after this save, capped by the server's maximum. 0 keeps the doc's own, 30 for a new doc.
+          description: Days the doc lives after this save, capped by the server's maximum. 0 keeps the doc's own, the server's default for a new doc.
         color:
           type: string
           enum: ['', yellow, pink, green, blue, orange, purple, amber]
