@@ -520,11 +520,14 @@
                            <input type="checkbox" :checked="!!getElicitFormValue(m, field.name)" @change="setElicitFormValue(m, field.name, $event.target.checked)" />
                            <span class="text-[10px] text-gray-600 dark:text-zinc-400">Yes</span>
                          </label>
+                         <DateTimeInput v-else-if="field.format === 'date-time'" data-test="elicit-datetime"
+                                        :model-value="getElicitFormValue(m, field.name) || ''" @update:model-value="setElicitFormValue(m, field.name, $event)"
+                                        :class="['mt-0.5', ELICIT_FIELD]" />
                          <input v-else :type="elicitInputType(field)"
                                 :pattern="field.pattern" :minlength="field.minLength" :maxlength="field.maxLength"
                                 :min="field.minimum" :max="field.maximum"
                                 :value="getElicitFormValue(m, field.name)" @input="setElicitFormValue(m, field.name, $event.target.value)"
-                                class="w-full mt-0.5 px-2 py-1.5 text-[11px] bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-sm text-gray-800 dark:text-zinc-200" />
+                                :class="['mt-0.5', ELICIT_FIELD]" />
                        </div>
                        <div v-if="!isTeamMode" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
                           <button @click="submitElicitation(m, 'accept')" :disabled="!!workspace.archivedAt"
@@ -878,7 +881,7 @@
             <template #tools>
               <button type="button" @click="$refs.fileInput.click()"
                       :disabled="!workspace.agentConnected && task.assignee !== 'human' && task.status !== 'pending'"
-                      class="h-6 w-6 rounded-sm text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-105 dark:hover:bg-zinc-700 transition-colors flex items-center justify-center disabled:opacity-30"
+                      class="h-6 w-6 rounded-sm text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 transition-colors flex items-center justify-center disabled:opacity-30"
                       title="Attach files">
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"></path>
@@ -890,7 +893,7 @@
                       @mouseenter="tooltipStore.show($event, sttRecording ? 'Stop recording' : sttTranscribing ? (sttModelLoading ? `Loading model... ${sttProgress}%` : 'Transcribing...') : 'Voice input', 'top')"
                       @mouseleave="tooltipStore.hide()"
                       :class="[
-                        sttRecording ? 'bg-red-500 text-white border-red-500' : sttTranscribing ? 'bg-gray-200 dark:bg-zinc-600 text-gray-500 dark:text-zinc-300 border-transparent' : 'bg-gray-105 dark:bg-zinc-700/50 text-gray-400 dark:text-zinc-500 border-transparent hover:text-gray-700 dark:hover:text-zinc-300'
+                        sttRecording ? 'bg-red-500 text-white border-red-500' : sttTranscribing ? 'bg-gray-200 dark:bg-zinc-600 text-gray-500 dark:text-zinc-300 border-transparent' : 'bg-gray-100 dark:bg-zinc-700/50 text-gray-400 dark:text-zinc-500 border-transparent hover:text-gray-700 dark:hover:text-zinc-300'
                       ]"
                       class="h-6 w-6 rounded-sm border transition-all flex items-center justify-center disabled:opacity-30 relative">
                 <!-- Recording: pulsing dot -->
@@ -911,8 +914,8 @@
                         @mouseenter="tooltipStore.show($event, 'Emoji', 'top')"
                         @mouseleave="tooltipStore.hide()"
                         aria-label="Emoji"
-                        :class="composerPickerOpen ? 'text-gray-900 dark:text-zinc-50 bg-gray-105 dark:bg-zinc-700' : 'text-gray-500 dark:text-zinc-400'"
-                        class="h-6 w-6 rounded-sm hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-105 dark:hover:bg-zinc-700 transition-colors flex items-center justify-center disabled:opacity-30">
+                        :class="composerPickerOpen ? 'text-gray-900 dark:text-zinc-50 bg-gray-100 dark:bg-zinc-700' : 'text-gray-500 dark:text-zinc-400'"
+                        class="h-6 w-6 rounded-sm hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 transition-colors flex items-center justify-center disabled:opacity-30">
                   <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01M15 9h.01"/></svg>
                 </button>
                 <EmojiPicker v-if="composerPickerOpen" show-more class="left-0 bottom-full mb-2"
@@ -922,7 +925,7 @@
               <button type="button" @click.stop="toggleYOLO"
                       @mouseenter="tooltipStore.show($event, task.allowAllCommands ? 'YOLO Active: Agent will execute all commands without approval' : 'YOLO Mode: Skip approval for sensitive commands', 'top')"
                       @mouseleave="tooltipStore.hide()"
-                      :class="task.allowAllCommands ? 'bg-gray-600 text-white border-transparent' : 'bg-gray-105 dark:bg-zinc-700/50 text-gray-400 dark:text-zinc-500 border-transparent hover:text-gray-700 dark:hover:text-zinc-300'"
+                      :class="task.allowAllCommands ? 'bg-gray-600 text-white border-transparent' : 'bg-gray-100 dark:bg-zinc-700/50 text-gray-400 dark:text-zinc-500 border-transparent hover:text-gray-700 dark:hover:text-zinc-300'"
                       class="flex items-center gap-1 px-2 h-6 rounded-sm border transition-all text-[9px] font-bold uppercase tracking-wider">
                 <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 18.657A8 8 0 016.343 7.343S7 9 9 10c0-2 .5-5 2.986-7C14 5 16.09 5.777 17.656 7.343A7.99 7.99 0 0120 13a7.98 7.98 0 01-2.343 5.657z" /><path stroke-linecap="round" stroke-linejoin="round" d="M9.879 16.121A3 3 0 1012.015 11L11 14l2.015-2.879z" /></svg>
                 YOLO
@@ -937,7 +940,7 @@
                    @mouseleave="tooltipStore.hide()"
                    @focus="tooltipStore.show($event, contextUsage.tooltip, 'top')"
                    @blur="tooltipStore.hide()"
-                   class="h-6 w-6 rounded-sm bg-gray-105 dark:bg-zinc-700/50 flex items-center justify-center cursor-default focus:outline-none focus-visible:ring-1 focus-visible:ring-gray-400 dark:focus-visible:ring-zinc-500">
+                   class="h-6 w-6 rounded-sm bg-gray-100 dark:bg-zinc-700/50 flex items-center justify-center cursor-default focus:outline-none focus-visible:ring-1 focus-visible:ring-gray-400 dark:focus-visible:ring-zinc-500">
                 <svg class="w-3.5 h-3.5 -rotate-90" viewBox="0 0 20 20" aria-hidden="true">
                   <circle cx="10" cy="10" r="8" fill="none" stroke-width="3.5" stroke="currentColor" class="text-gray-300 dark:text-zinc-600" />
                   <circle cx="10" cy="10" r="8" fill="none" stroke-width="3.5" stroke-linecap="round" stroke="currentColor"
@@ -1071,7 +1074,8 @@ import MarkdownBody from '../components/MarkdownBody.vue';
 import A2uiSurface from '../components/a2ui/A2uiSurface.vue';
 import A2uiPinnedCard from '../components/a2ui/A2uiPinnedCard.vue';
 import { FOLDED_CARD, PIN_ICON, isProgressCard, useCardPins } from '../composables/useCardPins';
-import { CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON } from '../utils/formStyles';
+import { CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, fieldClass } from '../utils/formStyles';
+import DateTimeInput from '../components/DateTimeInput.vue';
 import { isCardMetadata } from '../a2ui/surface.js';
 import TaskPlanPanel from '../components/TaskPlanPanel.vue';
 import TaskLinksPanel from '../components/TaskLinksPanel.vue';
@@ -1907,12 +1911,16 @@ function fieldChoices(field) {
 
 // Maps a schema property to the best-matching native <input type="...">,
 // so browser-native validation/keyboards apply (e.g. a numeric keypad on
-// mobile for 'number', native date picker for 'date').
+// mobile for 'number', native date picker for 'date'). A date-time is a
+// DateTimeInput instead, whose time is on the account's clock.
 function elicitInputType(field) {
   if (field.type === 'number' || field.type === 'integer') return 'number';
-  const byFormat = { email: 'email', date: 'date', 'date-time': 'datetime-local', uri: 'url', url: 'url' };
+  const byFormat = { email: 'email', date: 'date', uri: 'url', url: 'url' };
   return byFormat[field.format] || 'text';
 }
+
+// A question's text field is the chat's own size, as the A2UI cards' are.
+const ELICIT_FIELD = fieldClass(false, { size: 'chat' });
 
 const elicitFormValues = ref({});
 // Ticks so a question flips to expired at its deadline without a reload.

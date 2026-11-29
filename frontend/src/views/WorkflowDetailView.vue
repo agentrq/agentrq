@@ -27,6 +27,7 @@ import {
 import { columnOffsets, enforceEdgeGaps, nodeWidth } from '../composables/useWorkflowLayout';
 import DeleteModal from '../components/DeleteModal.vue';
 import LoadingState from '../components/LoadingState.vue';
+import { taskDotClass } from '../composables/useTaskStatusStyle';
 import LoadMoreButton from '../components/LoadMoreButton.vue';
 
 const route = useRoute();
@@ -798,17 +799,6 @@ async function loadTasks({ quiet = false } = {}) {
   }
 }
 
-function statusColor(status) {
-  return {
-    notstarted: 'text-gray-400 dark:text-zinc-500',
-    ongoing: 'text-sky-500 dark:text-sky-400',
-    completed: 'text-emerald-500 dark:text-emerald-400',
-    rejected: 'text-red-500 dark:text-red-400',
-    blocked: 'text-amber-500 dark:text-amber-400',
-    cron: 'text-violet-500 dark:text-violet-400',
-  }[status] ?? 'text-gray-400 dark:text-zinc-500';
-}
-
 // ── Loading ───────────────────────────────────────────────────────────────────
 
 async function loadWorkflow() {
@@ -1295,7 +1285,9 @@ onWebMCPChange(async () => {
             :key="t.id"
             :to="`/workspaces/${t.workspaceId}/tasks/${t.id}`"
             class="flex items-center gap-3 px-4 py-2.5 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-xl hover:border-gray-200 dark:hover:border-zinc-700 transition-all">
-            <span class="shrink-0 text-[10px] font-bold uppercase tracking-wider" :class="statusColor(t.status)">{{ t.status }}</span>
+            <span class="shrink-0 inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
+              <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="taskDotClass(t.status)"></span>{{ t.status }}
+            </span>
             <span class="min-w-0 grow truncate text-xs text-gray-800 dark:text-zinc-200">{{ t.title }}</span>
             <span class="shrink-0 text-[10px] text-gray-400 dark:text-zinc-500 font-mono">{{ workspaceName(t.workspaceId) }}</span>
           </router-link>
