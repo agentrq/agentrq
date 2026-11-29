@@ -15,7 +15,8 @@ func TestStartSpellsOutEveryCallWithTheTaskID(t *testing.T) {
 		"\n   b) or, where npx is available, download it: npx -y @agentrq/agentrq-ws@latest attachment get <attachmentId> --task 0kGogHmaqvZ --out <dir> (prints its path; better for a large file, since a) answers base64 when the file has no link)" +
 		"\n3) Read the workspace's mission: workspace {\"action\": \"get\"}" +
 		"\n4) Load the workspace's memory: memory {\"action\": \"load\"}" +
-		"\n5) Work the task described below; when it is done, reply a summary, then mark it completed: task {\"action\": \"updateStatus\", \"payload\": {\"taskId\": \"0kGogHmaqvZ\", \"status\": \"completed\"}}"
+		"\n5) Work the task described below; when it is done, reply a summary, then mark it completed: task {\"action\": \"updateStatus\", \"payload\": {\"taskId\": \"0kGogHmaqvZ\", \"status\": \"completed\"}}" +
+		"\nUnsure of an action's payload? Ask help, which answers its fields and an example: help {\"action\": \"task.reply\"}"
 	if got := Start("0kGogHmaqvZ"); got != want {
 		t.Fatalf("Start:\n got %q\nwant %q", got, want)
 	}
