@@ -18,6 +18,22 @@ function memoryStorage() {
 
 const Page = { render: () => null }
 
+// What a production build wraps every lazy import in: Vite's preload helper,
+// which offers each failure as a cancellable `vite:preloadError` on window and
+// resolves to nothing when it is cancelled.
+function vitePreload(baseModule, deps = []) {
+  function handlePreloadError(err) {
+    const e = new Event('vite:preloadError', { cancelable: true })
+    e.payload = err
+    window.dispatchEvent(e)
+    if (!e.defaultPrevented) throw err
+  }
+  return Promise.allSettled(deps.map((d) => d())).then((res) => {
+    for (const item of res) if (item.status === 'rejected') handlePreloadError(item.reason)
+    return baseModule().catch(handlePreloadError)
+  })
+}
+
 describe('isStaleChunkError', () => {
   it.each([
     'error loading dynamically imported module: https://app.agentrq.com/assets/ScheduledTaskInstancesView-CZc2nIf3.js',
@@ -52,12 +68,11 @@ describe('reloadOnce', () => {
 })
 
 describe('reloadOnStaleChunk', () => {
-  let storage, location, target, router
+  let storage, location, router
 
   beforeEach(async () => {
     storage = memoryStorage()
     location = { assign: vi.fn(), href: 'https://app.test/workspaces/w' }
-    target = new EventTarget()
     router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -65,9 +80,11 @@ describe('reloadOnStaleChunk', () => {
         { path: '/ok', component: Page },
         { path: '/gone/:id', component: () => Promise.reject(new TypeError('error loading dynamically imported module: https://app.test/assets/Gone-abc.js')) },
         { path: '/broken', component: () => Promise.reject(new TypeError('x is undefined')) },
+        { path: '/built/:id', component: () => vitePreload(() => Promise.reject(new TypeError('error loading dynamically imported module: https://app.test/assets/Built-abc.js'))) },
+        { path: '/styled', component: () => vitePreload(() => Promise.resolve({ default: Page }), [() => Promise.reject(new Error('Unable to preload CSS for /assets/Styled-abc.css'))]) },
       ],
     })
-    reloadOnStaleChunk(router, { storage, location, target })
+    reloadOnStaleChunk(router, { storage, location })
     await router.push('/')
   })
 
@@ -94,14 +111,15 @@ describe('reloadOnStaleChunk', () => {
     expect(location.assign).not.toHaveBeenCalled()
   })
 
-  it("reloads on Vite's preload error, and keeps it from being thrown", () => {
-    const event = new Event('vite:preloadError', { cancelable: true })
-    target.dispatchEvent(event)
-    expect(location.assign).toHaveBeenCalledWith('https://app.test/workspaces/w')
-    expect(event.defaultPrevented).toBe(true)
+  it("lets a built page's missing file reach the router, and loads that page", async () => {
+    const err = await router.push('/built/1').catch((e) => e)
+    expect(String(err)).toMatch(/error loading dynamically imported module/)
+    expect(String(err)).not.toMatch(/Couldn't resolve component/)
+    expect(location.assign).toHaveBeenCalledWith('/built/1')
+  })
 
-    const again = new Event('vite:preloadError', { cancelable: true })
-    target.dispatchEvent(again)
-    expect(again.defaultPrevented).toBe(false)
+  it("loads the page it was going to when Vite can't preload its CSS", async () => {
+    await router.push('/styled').catch(() => {})
+    expect(location.assign).toHaveBeenCalledWith('/styled')
   })
 })
