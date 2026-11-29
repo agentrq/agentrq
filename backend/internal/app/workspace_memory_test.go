@@ -16,6 +16,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
@@ -204,9 +205,19 @@ func TestATeamWorkspacesMemoryIsAnIndexOfItsMembers(t *testing.T) {
 		"alice: " + id(aliceAPI) + "/memory.md\n" +
 		"Bob: " + id(memParent) + "/memory.md (your actual memory that you can update)\n"
 	for _, m := range []workspaceMemory{bob, fork} {
-		if got, _, found, err := m.load(ctx, "memory.md"); err != nil || !found || got != want {
-			t.Fatalf("the index: %v %v\n%s\nwant\n%s", found, err, got, want)
+		if got, version, found, err := m.load(ctx, "memory.md"); err != nil || !found || got != want || version != mcp.BuiltMemoryVersion {
+			t.Fatalf("the index: %v %v %d\n%s\nwant\n%s", found, err, version, got, want)
 		}
+	}
+
+	// The index is never saved: a plain save names the agent's own memory
+	// to save instead, which saves at the version its load shows.
+	if _, err := fork.save(ctx, "memory.md", "x", 0); err == nil || !strings.Contains(err.Error(), id(memParent)+"/memory.md") {
+		t.Errorf("a plain save of the index: %v", err)
+	}
+	_, version, _, _ := bob.load(ctx, id(memParent)+"/memory.md")
+	if v, err := bob.save(ctx, id(memParent)+"/memory.md", "mine", version); err != nil || v != version+1 {
+		t.Errorf("the agent's own memory.md by its id: %d %v", v, err)
 	}
 	if got, _, found, err := bob.load(ctx, id(aliceAPI)+"/memory.md"); err != nil || !found || got != "alice's" {
 		t.Errorf("a member's memory: %q %v %v", got, found, err)
@@ -279,8 +290,13 @@ func TestATeamWorkspacesMemoryIsAnIndexOfItsMembers(t *testing.T) {
 	}
 
 	// Shared nowhere, memory.md is the workspace's own.
-	if got, _, found, err := memoryOf(daveAPI).load(ctx, "memory.md"); err != nil || !found || got != "dave's" {
+	daves := memoryOf(daveAPI)
+	got, version, found, err := daves.load(ctx, "memory.md")
+	if err != nil || !found || got != "dave's" {
 		t.Errorf("a workspace in no team: %q %v %v", got, found, err)
+	}
+	if v, err := daves.save(ctx, "memory.md", "dave's too", version); err != nil || v != version+1 {
+		t.Errorf("a plain save in no team: %d %v", v, err)
 	}
 }
 
@@ -313,6 +329,10 @@ func TestATeamWorkspacesMemoryReportsStorageFailures(t *testing.T) {
 	repo.EXPECT().ListMemoryExclusions(gomock.Any(), memUser, memParent).Return(nil, errRepo)
 	if _, _, _, err := m.load(ctx, "memory.md"); err != errRepo {
 		t.Errorf("the index, the exclusions: %v", err)
+	}
+	repo.EXPECT().ListTeamPeerWorkspaces(gomock.Any(), memParent).Return(nil, errRepo)
+	if _, err := m.save(ctx, "memory.md", "x", 0); err != errRepo {
+		t.Errorf("a plain save of memory.md: %v", err)
 	}
 }
 

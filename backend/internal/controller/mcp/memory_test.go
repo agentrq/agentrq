@@ -581,6 +581,27 @@ func TestLoadMemoryShowsItsVersion(t *testing.T) {
 	}
 }
 
+// A memory built at load, like a team's index, offers no version to save
+// with: it points at the memory to change instead.
+func TestLoadMemoryOffersNoVersionForABuiltMemory(t *testing.T) {
+	store := &memoryStore{saved: map[string]string{"memory.md": "the index"}, versions: map[string]int64{"memory.md": BuiltMemoryVersion}}
+	ps := newMemoryServer(t, store)
+
+	res, _, err := ps.handleLoadMemory(context.Background(), &mcp.CallToolRequest{}, LoadMemoryParams{})
+	if err != nil || res.IsError {
+		t.Fatalf("loadMemory: %v", err)
+	}
+	if got := resultText(t, res); got != "the index" {
+		t.Errorf("the first block is %q, want the memory alone", got)
+	}
+	if len(res.Content) != 2 {
+		t.Fatalf("load returned %d blocks", len(res.Content))
+	}
+	if got := res.Content[1].(*mcp.TextContent).Text; strings.Contains(got, "Version") || !strings.Contains(got, "never saved") {
+		t.Errorf("the second block is %q", got)
+	}
+}
+
 // save hands on the version the agent read, and says the new one.
 func TestSaveMemorySendsTheVersionItRead(t *testing.T) {
 	store := &memoryStore{saved: map[string]string{"memory.md": "old"}, versions: map[string]int64{"memory.md": 3}}

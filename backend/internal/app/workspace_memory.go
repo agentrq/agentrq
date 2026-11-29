@@ -156,16 +156,28 @@ func (m workspaceMemory) load(ctx context.Context, name string) (string, int64, 
 			return "", 0, false, err
 		}
 		if len(peers) > 0 {
-			return m.teamIndex(peers), 0, true, nil
+			return m.teamIndex(peers), mcp.BuiltMemoryVersion, true, nil
 		}
 	}
 	return m.read(ctx, m.uid(), m.workspaceID, rest)
 }
 
 func (m workspaceMemory) save(ctx context.Context, name string, content string, version int64) (int64, error) {
-	workspaceID, rest, _ := m.split(name)
+	workspaceID, rest, prefixed := m.split(name)
 	if workspaceID != m.workspaceID {
 		return 0, errTeammateMemoryReadOnly
+	}
+	if !prefixed && rest == mcp.DefaultMemoryName {
+		// Plain memory.md loads the team's index here, so no version load
+		// shows is this memory's: refuse, rather than a conflict whose "load
+		// it again" only shows the index again.
+		peers, err := m.teamPeers(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if len(peers) > 0 {
+			return 0, fmt.Errorf("memory.md here is the team's index, built at each load: load %s/%s, your own, and save under that name with the version it shows", monoflake.ID(m.workspaceID).String(), mcp.DefaultMemoryName)
+		}
 	}
 	now := time.Now()
 	mem, err := m.repo.SaveMemory(ctx, model.Memory{
