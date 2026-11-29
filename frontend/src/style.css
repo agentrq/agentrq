@@ -115,6 +115,27 @@
   }
 }
 
+/* Since iOS 26 a Home Screen app blurs the page under the status bar, unless a
+ * fixed, full-width box over 10px tall covers the top centre: the status bar
+ * then takes that box's background-color. This strip declares the page colour
+ * under the bar and paints nothing (background-clip: text, no text). */
+.ios-status-fill {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 11px;
+  z-index: 2147483647;
+  pointer-events: none;
+  background-color: var(--color-white);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+@media (min-width: 768px) {
+  .ios-status-fill { background-color: var(--color-zinc-100); }
+}
+.dark .ios-status-fill { background-color: var(--color-zinc-950); }
+
 html, body, #app {
   height: 100%;
   width: 100%;
