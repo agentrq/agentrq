@@ -290,6 +290,9 @@ func (l *Link) serve(ctx context.Context, ws *websocket.Conn, conn *Conn) error 
 // machine is on it.
 func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 	if f.Type != wire.TypeControl {
+		if f.Type == wire.TypeResize {
+			l.resizeScreen(f)
+		}
 		if err := l.Supervisor.HandleFrame(l.Profile, f); err != nil {
 			l.Log.Warn("could not deliver a frame to its session",
 				"type", f.Type.String(), "session", f.SessionID, "error", err)
@@ -501,6 +504,26 @@ func (l *Link) listAcpModels(ctx context.Context, conn *Conn, c wire.Control) {
 		Op:   wire.OpAcpModels,
 		Body: mustJSON(wire.AcpModelsList{Agent: req.Agent, Models: models}),
 	})
+}
+
+// resizeScreen matches a session's screen to its new window; see
+// [stream.Pump.Resize]. Only the profile's own sessions, as for the pty, and a
+// malformed resize is left to the supervisor to report.
+func (l *Link) resizeScreen(f wire.Frame) {
+	if !l.Supervisor.Owns(l.Profile, f.SessionID) {
+		return
+	}
+	var r wire.Resize
+	if err := json.Unmarshal(f.Payload, &r); err != nil {
+		return
+	}
+	p, ok := l.streams.get(f.SessionID)
+	if !ok {
+		return
+	}
+	if err := p.Resize(int(r.Cols), int(r.Rows)); err != nil {
+		l.Log.Warn("could not repaint a resized terminal", "session", f.SessionID, "error", err)
+	}
 }
 
 func (l *Link) attach(c wire.Control) {

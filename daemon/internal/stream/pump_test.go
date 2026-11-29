@@ -374,3 +374,85 @@ func sentContains(s *fakeSender, want string) bool {
 	}
 	return false
 }
+
+// A viewer's window decides the screen's size. A screen left at its launch
+// size wraps every row of the redraw a smaller viewer gets.
+func TestResizeRepaintsAViewerAtTheNewSize(t *testing.T) {
+	p, snd, _ := newTestPump(t)
+	if err := p.Attach(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Feed([]byte("pending")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := p.Resize(20, 5); err != nil {
+		t.Fatalf("Resize: %v", err)
+	}
+	if c, r := p.Screen.Size(); c != 20 || r != 5 {
+		t.Errorf("screen is %dx%d, want 20x5", c, r)
+	}
+	replays := snd.ofType(wire.TypeReplay)
+	if len(replays) != 2 {
+		t.Fatalf("got %d replays, want the attach's and the resize's", len(replays))
+	}
+	if !bytes.Contains(replays[1].Payload, []byte("pending")) {
+		t.Error("the repaint lost what was on the screen")
+	}
+	// The pending batch is in the repaint, so it must not follow it as well.
+	if err := p.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(snd.ofType(wire.TypeOutput)); n != 0 {
+		t.Errorf("%d output frames followed the repaint", n)
+	}
+}
+
+func TestResizeWithNoViewerOnlyResizesTheScreen(t *testing.T) {
+	p, snd, _ := newTestPump(t)
+	if err := p.Resize(20, 5); err != nil {
+		t.Fatal(err)
+	}
+	if c, r := p.Screen.Size(); c != 20 || r != 5 {
+		t.Errorf("screen is %dx%d, want 20x5", c, r)
+	}
+	if n := len(snd.all()); n != 0 {
+		t.Errorf("%d frames sent with nobody attached", n)
+	}
+}
+
+// The same size again is not a change, or every fit would repaint.
+func TestResizeToTheSameSizeOrNoWindowDoesNothing(t *testing.T) {
+	p, snd, _ := newTestPump(t)
+	if err := p.Attach(); err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range [][2]int{{40, 10}, {0, 10}, {40, 0}} {
+		if err := p.Resize(size[0], size[1]); err != nil {
+			t.Fatalf("Resize(%v): %v", size, err)
+		}
+	}
+	if n := len(snd.ofType(wire.TypeReplay)); n != 1 {
+		t.Errorf("got %d replays, want only the attach's", n)
+	}
+	if c, r := p.Screen.Size(); c != 40 || r != 10 {
+		t.Errorf("screen is %dx%d, want 40x10", c, r)
+	}
+}
+
+func TestResizeReportsARepaintThatCouldNotBeSent(t *testing.T) {
+	p, snd, _ := newTestPump(t)
+	if err := p.Attach(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Feed([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	broken := errors.New("connection gone")
+	snd.mu.Lock()
+	snd.err = broken
+	snd.mu.Unlock()
+	if err := p.Resize(20, 5); !errors.Is(err, broken) {
+		t.Errorf("Resize = %v, want %v", err, broken)
+	}
+}
