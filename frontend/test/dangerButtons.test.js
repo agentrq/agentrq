@@ -27,8 +27,6 @@ const handRolled = (tag) => /\bbg-red-600\b/.test(tag) ||
 
 // The trajectory's Failed filter is red because failures are, not because it destroys anything.
 const ALLOWED = ['components/TrajectoryPanel.vue']
-// Fixed by the dialogs' pull request (#1524).
-const PENDING = ['components/ArchiveModal.vue', 'components/DeleteModal.vue']
 
 const offenders = (rel) => [...readFileSync(resolve(SRC, rel), 'utf8').matchAll(BUTTON_TAG)].filter((m) => handRolled(m[0]))
 
@@ -43,11 +41,7 @@ describe('danger buttons', () => {
   it('come from the tokens', () => {
     const found = vueFiles(SRC)
       .map((f) => relative(SRC, f))
-      .filter((rel) => !ALLOWED.includes(rel) && !PENDING.includes(rel) && offenders(rel).length > 0)
+      .filter((rel) => !ALLOWED.includes(rel) && offenders(rel).length > 0)
     expect(found).toEqual([])
-  })
-
-  it('lists as pending only files that still need it', () => {
-    expect(PENDING.filter((rel) => offenders(rel).length > 0)).toEqual(PENDING)
   })
 })
