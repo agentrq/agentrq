@@ -112,7 +112,7 @@ async function mount() {
   app.directive('click-outside', {})
   app.mount(el)
   await settle()
-  const trajectoryButton = () => [...el.querySelectorAll('button')].find((b) => b.textContent.includes('Trajectory'))
+  const trajectoryButton = () => el.querySelector('[data-test="task-view-trajectory"]')
   trajectoryButton().click()
   await settle()
   return {
@@ -121,7 +121,7 @@ async function mount() {
     listed: () => el.textContent,
     follow: () => el.querySelector('[data-testid="trajectory-follow"]'),
     show: async (label) => {
-      ;[...el.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith(label)).click()
+      ;el.querySelector(`[data-test="task-view-${label.toLowerCase()}"]`).click()
       await settle()
     },
   }

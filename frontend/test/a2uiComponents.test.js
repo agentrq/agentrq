@@ -261,7 +261,7 @@ describe('Tabs', () => {
       { id: 'b', component: 'Text', text: 'Second' },
     ], { second: 'Two' }))
     const tabs = q(el, 'a2ui-tabs')
-    expect(tabs.querySelector('[role="radiogroup"]').textContent.replace(/\s+/g, ' ').trim()).toBe('One Two')
+    expect([...tabs.querySelectorAll('[role="radiogroup"] label')].map((l) => l.textContent.trim())).toEqual(['One', 'Two'])
     expect(qa(el, 'a2ui-text').map((t) => t.textContent.trim())).toEqual(['First'])
     const radio = q(el, 'a2ui-tab-1').querySelector('input')
     radio.checked = true

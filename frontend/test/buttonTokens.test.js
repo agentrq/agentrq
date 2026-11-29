@@ -28,13 +28,11 @@ const handRolled = (cls) =>
 
 // The token itself.
 const ALLOWED = ['components/PageActionButton.vue']
-// Fixed by the settings pages' and the dialogs' own pull requests (#1523,
-// #1524); drop each from here as those land.
+// Fixed by the dialogs' own pull request (#1524); drop each from here as it lands.
 const PENDING = [
   'components/CloneTaskModal.vue', 'components/ForkNameModal.vue', 'components/GiveSkillModal.vue',
-  'components/MergeForkModal.vue', 'components/MoveTaskModal.vue', 'components/WorkspacePresetsPanel.vue',
-  'desktop/ExtensionGrantDialog.vue', 'desktop/ExtensionsView.vue', 'views/AdminConfigView.vue',
-  'views/MachineDetailView.vue', 'views/TeamNewView.vue', 'views/TeamSettingsView.vue', 'views/WorkspaceSettingsView.vue',
+  'components/MergeForkModal.vue', 'components/MoveTaskModal.vue',
+  'desktop/ExtensionGrantDialog.vue', 'desktop/ExtensionsView.vue',
 ]
 
 describe('primary buttons', () => {

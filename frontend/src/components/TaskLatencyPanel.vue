@@ -12,19 +12,8 @@
         <h3 class="text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-zinc-50">Task Latency</h3>
         <span class="text-gray-400 dark:text-zinc-500 text-[9px] font-black uppercase tracking-widest">Minutes · {{ closed.toLocaleString() }} closed</span>
       </div>
-      <div class="flex items-center gap-1 bg-gray-100 dark:bg-zinc-900 p-1 border border-gray-200 dark:border-zinc-800 rounded-sm" role="group" aria-label="Aggregate">
-        <button
-          v-for="opt in aggregates"
-          :key="opt.id"
-          type="button"
-          :aria-pressed="aggregate === opt.id"
-          @click="setAggregate(opt.id)"
-          class="px-3 py-1 text-[10px] font-black uppercase tracking-widest rounded-sm transition-all"
-          :class="aggregate === opt.id
-            ? 'bg-white dark:bg-zinc-800 text-black dark:text-zinc-50 shadow-sm border border-gray-200 dark:border-zinc-700'
-            : 'text-gray-500 hover:text-gray-900 dark:text-zinc-400 dark:hover:text-zinc-50'"
-        >{{ opt.label }}</button>
-      </div>
+      <SegmentedControl uppercase aria-label="Aggregate" :options="aggregates.map((o) => ({ value: o.id, label: o.label }))"
+                        :model-value="aggregate" @update:model-value="setAggregate" />
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,2.2fr)] gap-6">
@@ -188,6 +177,7 @@
  * differ only in the fetch they pass.
  */
 import { onMounted, toRef } from 'vue';
+import SegmentedControl from './SegmentedControl.vue';
 import { useTaskLatency, formatMinutes, toMinutes, bucketLabel } from '../composables/useTaskLatency';
 import { useThemeStore } from '../stores/themeStore';
 

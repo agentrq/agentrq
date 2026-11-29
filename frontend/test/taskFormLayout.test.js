@@ -28,7 +28,6 @@ describe('TaskFormView layout', () => {
   })
 
   it('shows the toggle as icons until the form has room for the words', () => {
-    expect(toolsTemplate).toContain('<span class="hidden @min-[40rem]:inline">Agent</span>')
-    expect(toolsTemplate).toContain('<span class="hidden @min-[40rem]:inline">Human</span>')
+    expect(toolsTemplate).toContain('<span class="hidden @min-[40rem]:inline">{{ option.label }}</span>')
   })
 })

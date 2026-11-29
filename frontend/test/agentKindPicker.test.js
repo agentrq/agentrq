@@ -40,7 +40,7 @@ describe('AgentKindPicker', () => {
 
     // A flex item's automatic minimum is its content, so the options need
     // this before the group's cap can take any effect.
-    for (const option of group.querySelectorAll('[role=radio]')) {
+    for (const option of group.querySelectorAll('label')) {
       expect(option.className).toContain('min-w-0')
     }
   })
@@ -51,7 +51,7 @@ describe('AgentKindPicker', () => {
     for (const k of KINDS) {
       const option = el.querySelector(`#kind-${k.id}`)
       expect(option).toBeTruthy()
-      expect(option.getAttribute('aria-checked')).toBe(String(k.id === 'acp-gateway'))
+      expect(option.checked).toBe(k.id === 'acp-gateway')
     }
   })
 

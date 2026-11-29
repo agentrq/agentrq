@@ -5,6 +5,8 @@
 /** The pieces the hook and event forms are built from. */
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { useTooltipStore } from '../src/stores/tooltipStore'
 import { createApp, h, nextTick, ref } from 'vue'
 import FormField from '../src/components/FormField.vue'
 import ChoiceCards from '../src/components/ChoiceCards.vue'
@@ -165,6 +167,42 @@ describe('SegmentedControl', () => {
     expect(picked.value, 'the pick').toBe('b')
     expect(b.classList.contains('shadow-sm'), 'the new pick, raised').toBe(true)
     expect(a.classList.contains('shadow-sm'), 'the old pick, lowered').toBe(false)
+  })
+})
+
+describe('SegmentedControl, drawn by the caller', () => {
+  it('draws a pill from its slot, ids its radio, and stretches across', async () => {
+    const el = mount(() => [
+      h(SegmentedControl, { stretch: true, modelValue: 'a', options: [{ value: 'a', label: 'A', id: 'pick-a' }, { value: 'b', label: 'B' }] },
+        { default: ({ option, on }) => h('b', { 'data-on': String(on) }, `[${option.label}]`) }),
+      h(SegmentedControl, { chat: true, stretch: true, modelValue: 'a', options: [{ value: 'a', label: 'A' }] }),
+    ])
+    await nextTick()
+    const [group, chat] = el.querySelectorAll('[role="radiogroup"]')
+    expect(group.classList.contains('w-full')).toBe(true)
+    expect(group.querySelector('label').classList.contains('flex-1')).toBe(true)
+    expect([...group.querySelectorAll('b')].map((b) => `${b.textContent} ${b.dataset.on}`)).toEqual(['[A] true', '[B] false'])
+    expect(group.querySelector('#pick-a').checked).toBe(true)
+    expect(chat.classList.contains('w-full')).toBe(true)
+    expect(chat.querySelector('label').classList.contains('flex-1')).toBe(true)
+  })
+
+  it("shows a pill's tip where asked, and only for a pill that has one", async () => {
+    setActivePinia(createPinia())
+    const tooltip = useTooltipStore()
+    const show = vi.spyOn(tooltip, 'show').mockImplementation(() => {})
+    const hide = vi.spyOn(tooltip, 'hide').mockImplementation(() => {})
+    const el = mount(() => [
+      h(SegmentedControl, { chat: true, tipPlacement: 'top', options: [{ value: 'a', label: 'A', tip: 'Pick A', test: 'a' }, { value: 'b', label: 'B', test: 'b' }] }),
+      h(SegmentedControl, { options: [{ value: 'c', label: 'C', tip: 'Pick C', test: 'c' }] }),
+    ])
+    await nextTick()
+    for (const t of ['a', 'b', 'c']) {
+      el.querySelector(`[data-test="${t}"]`).dispatchEvent(new MouseEvent('mouseenter'))
+      el.querySelector(`[data-test="${t}"]`).dispatchEvent(new MouseEvent('mouseleave'))
+    }
+    expect(show.mock.calls.map((c) => [c[1], c[2]])).toEqual([['Pick A', 'top'], ['Pick C', 'bottom']])
+    expect(hide).toHaveBeenCalledTimes(2)
   })
 })
 

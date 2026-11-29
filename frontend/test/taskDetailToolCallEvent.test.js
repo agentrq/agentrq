@@ -93,7 +93,7 @@ async function mount() {
   app.directive('click-outside', {})
   app.mount(el)
   await settle()
-  const trajectoryButton = () => [...el.querySelectorAll('button')].find((b) => b.textContent.includes('Trajectory'))
+  const trajectoryButton = () => el.querySelector('[data-test="task-view-trajectory"]')
   return { toolCallCount: () => trajectoryButton().querySelector('span.rounded-full')?.textContent.trim() }
 }
 

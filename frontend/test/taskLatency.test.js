@@ -319,11 +319,11 @@ describe('TaskLatencyPanel', () => {
     await nextTick();
     expect(container.textContent).toContain('Sep 20 · 2 closed');
 
-    const max = [...container.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Max');
+    const max = [...container.querySelectorAll('label')].find((b) => b.textContent.trim() === 'Max');
     max.click();
     await settle();
     expect(fetchLatency).toHaveBeenLastCalledWith('7d', 0, 0, 'max');
-    expect(max.getAttribute('aria-pressed')).toBe('true');
+    expect(max.querySelector('input').checked).toBe(true);
   });
 
   it('says so when nothing closed, and shows a lone point', async () => {

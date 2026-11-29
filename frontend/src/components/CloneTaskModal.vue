@@ -27,15 +27,7 @@
           </div>
           <div class="space-y-1">
             <span id="clone-assignee-label" class="block text-[10px] font-bold uppercase tracking-widest text-gray-500 dark:text-zinc-400">Assign to</span>
-            <div role="radiogroup" aria-labelledby="clone-assignee-label" data-test="clone-assignee"
-                 class="flex p-0.5 bg-gray-100 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700/50 rounded-lg">
-              <button v-for="a in ASSIGNEES" :key="a.value" type="button" role="radio" :aria-checked="assignee === a.value"
-                      :data-test="`clone-assignee-${a.value}`" @click="assignee = a.value"
-                      :class="assignee === a.value ? 'bg-white dark:bg-zinc-700 text-black dark:text-white shadow-sm' : 'text-gray-500 dark:text-zinc-400 hover:text-gray-700 dark:hover:text-zinc-200'"
-                      class="flex-1 py-1.5 rounded-md text-[10px] font-black uppercase tracking-widest transition-all">
-                {{ a.label }}
-              </button>
-            </div>
+            <SegmentedControl uppercase stretch aria-labelledby="clone-assignee-label" data-test="clone-assignee" :options="ASSIGNEES" v-model="assignee" />
           </div>
         </template>
         <div class="flex justify-end gap-2">
@@ -61,8 +53,12 @@ import { useToasts } from '../composables/useToasts';
 import { useEscapeKey } from '../composables/useEscapeKey';
 import { preferredWorkspace } from '../composables/useTeamMode';
 import ItemPicker from './ItemPicker.vue';
+import SegmentedControl from './SegmentedControl.vue';
 
-const ASSIGNEES = [{ value: 'human', label: 'Human' }, { value: 'agent', label: 'Agent' }];
+const ASSIGNEES = [
+  { value: 'human', label: 'Human', test: 'clone-assignee-human' },
+  { value: 'agent', label: 'Agent', test: 'clone-assignee-agent' },
+];
 
 const props = defineProps({
   show: { type: Boolean, default: false },

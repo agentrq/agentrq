@@ -67,31 +67,22 @@
             </template>
             <template v-else>
             <!-- Assignee Toggle -->
-            <div class="flex p-0.5 bg-gray-100 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700/50 rounded-lg h-7">
-              <button @click.stop="updateAssignee('agent')"
-                      @mouseenter="tooltipStore.show($event, 'Assign to Agent', 'bottom')"
-                      @mouseleave="tooltipStore.hide()"
-                      :class="task.assignee === 'agent' ? 'bg-white dark:bg-zinc-700 text-black dark:text-white shadow-sm' : 'text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300'"
-                      class="px-1.5 rounded-md text-[8px] font-black uppercase tracking-tighter transition-all flex items-center justify-center">
-                <span class="hidden @min-[40rem]:inline">Agent</span>
-                <svg class="@min-[40rem]:hidden w-3 h-3" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg>
-              </button>
-              <button @click.stop="updateAssignee('human')"
-                      @mouseenter="tooltipStore.show($event, 'Assign to Human (Stop Agent)', 'bottom')"
-                      @mouseleave="tooltipStore.hide()"
-                      :class="task.assignee === 'human' ? 'bg-white dark:bg-zinc-700 text-black dark:text-white shadow-sm' : 'text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300'"
-                      class="px-1.5 rounded-md text-[8px] font-black uppercase tracking-tighter transition-all flex items-center justify-center">
-                <span class="hidden @min-[40rem]:inline">Human</span>
-                <svg class="@min-[40rem]:hidden w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
-              </button>
-            </div>
+            <SegmentedControl chat :options="ASSIGNEES" :model-value="task.assignee" @update:model-value="updateAssignee" @click.stop>
+              <template #default="{ option }">
+                <span class="inline-flex items-center">
+                  <span class="hidden @min-[40rem]:inline">{{ option.label }}</span>
+                  <svg v-if="option.value === 'agent'" class="@min-[40rem]:hidden w-3 h-3" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg>
+                  <svg v-else class="@min-[40rem]:hidden w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
+                </span>
+              </template>
+            </SegmentedControl>
 
             <!-- Status Selector -->
             <div class="relative">
               <button @click.stop="isStatusMenuOpen = !isStatusMenuOpen"
                       @mouseenter="tooltipStore.show($event, 'Change Task Status', 'bottom')"
                       @mouseleave="tooltipStore.hide()"
-                      class="px-2 @min-[48rem]:px-4 text-[8px] font-black text-gray-700 dark:text-zinc-200 bg-gray-100 dark:bg-zinc-800 rounded-lg border border-transparent hover:border-black/10 transition-all flex items-center gap-1.5 shadow-sm uppercase tracking-tighter h-7">
+                      class="px-2.5 py-1.5 text-[10px] leading-[15px] font-bold text-gray-700 dark:text-zinc-200 bg-gray-100 dark:bg-zinc-800 rounded-lg border border-gray-200 dark:border-zinc-700/50 hover:border-gray-300 dark:hover:border-zinc-600 transition-all flex items-center gap-1.5 uppercase tracking-widest">
                 <div class="w-1.5 h-1.5 rounded-full" :class="taskDotClass(task.status)"></div>
                 <span class="hidden @min-[48rem]:inline">{{ task.status }}</span>
                 <svg class="w-2.5 h-2.5 transition-transform" :class="isStatusMenuOpen ? 'rotate-180' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
@@ -111,32 +102,25 @@
             </template>
 
             <!-- Chat / Trajectory view toggle -->
-            <div class="flex p-0.5 bg-gray-100 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700/50 rounded-lg h-7">
-              <button @click.stop="activeView = 'chat'"
-                      @mouseenter="tooltipStore.show($event, `Message thread  ${viewShortcut('chat-view')}`, 'bottom')"
-                      @mouseleave="tooltipStore.hide()"
-                      :class="activeView === 'chat' ? 'bg-white dark:bg-zinc-700 text-black dark:text-white shadow-sm' : 'text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300'"
-                      class="px-1.5 rounded-md text-[8px] font-black uppercase tracking-tighter transition-all flex items-center justify-center">
-                <span class="hidden @min-[40rem]:inline">Chat</span>
-                <svg class="@min-[40rem]:hidden w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8-1.06 0-2.077-.163-3.02-.463L3 21l1.51-4.532A7.965 7.965 0 013 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
-              </button>
-              <button @click.stop="showTrajectory()"
-                      @mouseenter="tooltipStore.show($event, `Tool call trajectory  ${viewShortcut('trajectory-view')}`, 'bottom')"
-                      @mouseleave="tooltipStore.hide()"
-                      :class="activeView === 'trajectory' ? 'bg-white dark:bg-zinc-700 text-black dark:text-white shadow-sm' : 'text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300'"
-                      class="px-1.5 rounded-md text-[8px] font-black uppercase tracking-tighter transition-all flex items-center gap-1 justify-center">
-                <span class="hidden @min-[40rem]:inline">Trajectory</span>
-                <svg class="@min-[40rem]:hidden w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M11.42 15.17L17.25 21A2.652 2.652 0 1021 17.25l-5.877-5.877M11.42 15.17l2.496-3.03c.317-.384.74-.626 1.208-.766M11.42 15.17l-4.655 5.653a2.548 2.548 0 11-3.586-3.586l6.837-5.63m5.108-.929a2.548 2.548 0 00-3.586-3.586l-6.837 5.63m5.108-.929l-4.655 5.653" /></svg>
-                <span v-if="toolCallTotal > 0" class="min-w-[13px] h-3 px-1 rounded-full bg-gray-900 dark:bg-white text-white dark:text-black text-[7px] flex items-center justify-center font-black">{{ toolCallTotal }}</span>
-              </button>
-            </div>
+            <SegmentedControl chat :options="VIEWS" :model-value="activeView" @update:model-value="(v) => v === 'chat' ? (activeView = 'chat') : showTrajectory()" @click.stop>
+              <template #default="{ option }">
+                <span class="inline-flex items-center gap-1">
+                  <span class="hidden @min-[40rem]:inline">{{ option.label }}</span>
+                  <svg v-if="option.value === 'chat'" class="@min-[40rem]:hidden w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8-1.06 0-2.077-.163-3.02-.463L3 21l1.51-4.532A7.965 7.965 0 013 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
+                  <template v-else>
+                    <svg class="@min-[40rem]:hidden w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M11.42 15.17L17.25 21A2.652 2.652 0 1021 17.25l-5.877-5.877M11.42 15.17l2.496-3.03c.317-.384.74-.626 1.208-.766M11.42 15.17l-4.655 5.653a2.548 2.548 0 11-3.586-3.586l6.837-5.63m5.108-.929a2.548 2.548 0 00-3.586-3.586l-6.837 5.63m5.108-.929l-4.655 5.653" /></svg>
+                    <span v-if="toolCallTotal > 0" class="min-w-[13px] h-3 px-1 rounded-full bg-gray-900 dark:bg-white text-white dark:text-black text-[7px] flex items-center justify-center font-black">{{ toolCallTotal }}</span>
+                  </template>
+                </span>
+              </template>
+            </SegmentedControl>
 
             <!-- Beside a board or a doc: opens the task on its own page. -->
             <button v-if="taskPage" type="button" data-test="task-expand" @click.stop="tooltipStore.hide(); router.push(taskPage)"
                     aria-label="Open full task"
                     @mouseenter="tooltipStore.show($event, 'Open full task', 'bottom')"
                     @mouseleave="tooltipStore.hide()"
-                    class="w-7 h-7 rounded-lg border border-gray-200 dark:border-zinc-700/50 bg-gray-100 dark:bg-zinc-800 text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 transition-all flex items-center justify-center">
+                    class="size-[29px] rounded-lg border border-gray-200 dark:border-zinc-700/50 bg-gray-100 dark:bg-zinc-800 text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 transition-all flex items-center justify-center">
               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
               </svg>
@@ -148,7 +132,7 @@
                     aria-label="Side panel"
                     @mouseenter="tooltipStore.show($event, `Open side panel  ${usesCommandKey(platformStore.$state) ? '⌘\\' : 'Ctrl+\\'}`, 'bottom')"
                     @mouseleave="tooltipStore.hide()"
-                    class="w-7 h-7 rounded-lg border border-gray-200 dark:border-zinc-700/50 bg-gray-100 dark:bg-zinc-800 text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 transition-all flex items-center justify-center">
+                    class="size-[29px] rounded-lg border border-gray-200 dark:border-zinc-700/50 bg-gray-100 dark:bg-zinc-800 text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 transition-all flex items-center justify-center">
               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zm11 0v14" />
               </svg>
@@ -1076,6 +1060,7 @@ import A2uiPinnedCard from '../components/a2ui/A2uiPinnedCard.vue';
 import { FOLDED_CARD, PIN_ICON, isProgressCard, useCardPins } from '../composables/useCardPins';
 import { CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, fieldClass } from '../utils/formStyles';
 import DateTimeInput from '../components/DateTimeInput.vue';
+import SegmentedControl from '../components/SegmentedControl.vue';
 import { isCardMetadata } from '../a2ui/surface.js';
 import TaskPlanPanel from '../components/TaskPlanPanel.vue';
 import TaskLinksPanel from '../components/TaskLinksPanel.vue';
@@ -1655,6 +1640,15 @@ async function openSystemEmoji() {
   if (!opened) notifyInfo(emojiKeyboardHint(platformStore.$state));
 }
 
+// The header's two toggles, the chat's own (SegmentedControl chat).
+const ASSIGNEES = [
+  { value: 'agent', label: 'Agent', tip: 'Assign to Agent', test: 'task-assignee-agent' },
+  { value: 'human', label: 'Human', tip: 'Assign to Human (Stop Agent)', test: 'task-assignee-human' },
+];
+const VIEWS = computed(() => [
+  { value: 'chat', label: 'Chat', tip: `Message thread  ${viewShortcut('chat-view')}`, test: 'task-view-chat' },
+  { value: 'trajectory', label: 'Trajectory', tip: `Tool call trajectory  ${viewShortcut('trajectory-view')}`, test: 'task-view-trajectory' },
+]);
 const activeView = ref('chat');
 // The trajectory's Follow switch, kept here because the panel unmounts on Chat.
 const trajectoryFollowing = ref(false);

@@ -22,6 +22,7 @@ import AgentModelPicker from './AgentModelPicker.vue'
 import AgentEffortPicker from './AgentEffortPicker.vue'
 import ClockInput from './ClockInput.vue'
 import DateTimeInput from './DateTimeInput.vue'
+import SegmentedControl from './SegmentedControl.vue'
 
 const props = defineProps({
   /** The `useTaskOptions` this row edits. */
@@ -60,6 +61,27 @@ const {
   toggleRecording: sttToggle,
 } = useSpeechToText(text, props.workspaceId, toRef(props, 'inputEl'))
 
+const ASSIGNEES = [
+  { value: 'agent', label: 'Agent', tip: 'Assign to Agent', test: 'task-assignee-agent' },
+  { value: 'human', label: 'Human', tip: 'Assign to Human', test: 'task-assignee-human' },
+]
+const SCHEDULES = [
+  { value: 'none', label: 'None', test: 'task-schedule-none' },
+  { value: 'onetime', label: 'One-time', test: 'task-schedule-onetime' },
+  { value: 'repeated', label: 'Repeated', test: 'task-schedule-repeated' },
+]
+const COMPLETIONS = [
+  { value: 'event', label: 'Event', test: 'task-completion-event' },
+  { value: 'workflow', label: 'Workflow', test: 'task-completion-workflow' },
+]
+// One control, two kinds. Picking either clears the other, so an impossible
+// "both" state cannot be built.
+function setCompletionKind(kind) {
+  completionKind.value = kind
+  if (kind === 'event') selectedWorkflowId.value = ''
+  else selectedEventId.value = ''
+}
+
 function handleFileUpload(event) {
   processFiles(event.target.files)
   fileInput.value.value = ''
@@ -93,22 +115,15 @@ function handleFileUpload(event) {
                 <div class="w-px h-4 bg-gray-200 dark:bg-zinc-700 mx-1"></div>
 
                 <!-- Agent/Human Toggle -->
-                <div class="flex p-0.5 bg-gray-200 dark:bg-zinc-800 border border-gray-300 dark:border-zinc-700/50 rounded-md h-7">
-                  <button type="button" data-test="task-assignee-agent" @click="assignee = 'agent'; tooltipStore.hide()"
-                          @mouseenter="tooltipStore.show($event, 'Assign to Agent', 'top')" @mouseleave="tooltipStore.hide()"
-                          :class="assignee === 'agent' ? 'bg-white dark:bg-zinc-700 text-black dark:text-white shadow-sm' : 'text-gray-500 dark:text-zinc-400 hover:text-gray-700 dark:hover:text-zinc-300'"
-                          class="px-2 rounded flex items-center justify-center text-[10px] font-bold uppercase tracking-wider transition-all">
-                    <span class="hidden @min-[40rem]:inline">Agent</span>
-                    <svg class="@min-[40rem]:hidden w-3.5 h-3.5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg>
-                  </button>
-                  <button type="button" data-test="task-assignee-human" @click="assignee = 'human'; tooltipStore.hide()"
-                          @mouseenter="tooltipStore.show($event, 'Assign to Human', 'top')" @mouseleave="tooltipStore.hide()"
-                          :class="assignee === 'human' ? 'bg-white dark:bg-zinc-700 text-black dark:text-white shadow-sm' : 'text-gray-500 dark:text-zinc-400 hover:text-gray-700 dark:hover:text-zinc-300'"
-                          class="px-2 rounded flex items-center justify-center text-[10px] font-bold uppercase tracking-wider transition-all">
-                    <span class="hidden @min-[40rem]:inline">Human</span>
-                    <svg class="@min-[40rem]:hidden w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
-                  </button>
-                </div>
+                <SegmentedControl chat :options="ASSIGNEES" v-model="assignee" tip-placement="top">
+                  <template #default="{ option }">
+                    <span class="inline-flex items-center">
+                      <span class="hidden @min-[40rem]:inline">{{ option.label }}</span>
+                      <svg v-if="option.value === 'agent'" class="@min-[40rem]:hidden w-3.5 h-3.5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg>
+                      <svg v-else class="@min-[40rem]:hidden w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
+                    </span>
+                  </template>
+                </SegmentedControl>
 
                 <!-- Clear-context toggle. Icon only, and shown only when the
                      workspace has a running Claude Code session to type /clear
@@ -150,17 +165,7 @@ function handleFileUpload(event) {
                    <div v-if="showScheduleMenu" class="fixed @min-[40rem]:absolute left-4 right-4 @min-[40rem]:left-0 @min-[40rem]:right-auto bottom-4 @min-[40rem]:bottom-full mb-3 w-auto @min-[40rem]:w-[320px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl z-50 p-4 animate-in fade-in slide-in-from-bottom-2">
                        <h3 class="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-3 border-b border-gray-100 dark:border-zinc-800 pb-2">Execution Strategy</h3>
                        
-                       <div class="flex p-1 bg-gray-100 dark:bg-zinc-950 border border-gray-200 dark:border-zinc-800 rounded-sm mb-4">
-                         <button type="button" @click="scheduleType = 'none'"
-                                 :class="scheduleType === 'none' ? 'bg-white dark:bg-zinc-800 text-gray-900 dark:text-white shadow-sm border border-gray-200 dark:border-zinc-700' : 'text-gray-500 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-300 border border-transparent'"
-                                 class="px-2 py-1.5 flex-1 rounded-sm text-[10px] font-semibold transition-all">None</button>
-                         <button type="button" data-test="task-schedule-onetime" @click="scheduleType = 'onetime'"
-                                 :class="scheduleType === 'onetime' ? 'bg-white dark:bg-zinc-800 text-gray-900 dark:text-white shadow-sm border border-gray-200 dark:border-zinc-700' : 'text-gray-500 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-300 border border-transparent'"
-                                 class="px-2 py-1.5 flex-1 rounded-sm text-[10px] font-semibold transition-all">One-time</button>
-                         <button type="button" data-test="task-schedule-repeated" @click="scheduleType = 'repeated'"
-                                 :class="scheduleType === 'repeated' ? 'bg-white dark:bg-zinc-800 text-gray-900 dark:text-white shadow-sm border border-gray-200 dark:border-zinc-700' : 'text-gray-500 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-300 border border-transparent'"
-                                 class="px-2 py-1.5 flex-1 rounded-sm text-[10px] font-semibold transition-all">Repeated</button>
-                       </div>
+                       <SegmentedControl stretch :options="SCHEDULES" v-model="scheduleType" class="mb-4" />
 
                        <div class="min-h-[100px]">
                          <div v-if="scheduleType === 'onetime'" class="animate-in fade-in slide-in-from-top-2 duration-200">
@@ -226,20 +231,7 @@ function handleFileUpload(event) {
                    <div v-if="showEventMenu" class="fixed @min-[40rem]:absolute left-4 right-4 @min-[40rem]:left-auto @min-[40rem]:right-0 bottom-4 @min-[40rem]:bottom-full mb-3 w-auto @min-[40rem]:w-[260px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl z-50 p-4 animate-in fade-in slide-in-from-bottom-2">
                        <h3 class="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-3 border-b border-gray-100 dark:border-zinc-800 pb-2">On Completion</h3>
 
-                       <!-- One control, two kinds. Selecting either clears the
-                            other, so an impossible "both" state cannot be built. -->
-                       <div class="flex p-1 bg-gray-100 dark:bg-zinc-950 border border-gray-200 dark:border-zinc-800 rounded-lg mb-3">
-                         <button type="button" data-test="task-completion-event" @click="completionKind = 'event'; selectedWorkflowId = ''"
-                                 class="grow px-3 py-1 rounded-md text-[10px] font-semibold transition-all"
-                                 :class="completionKind === 'event' ? 'bg-white dark:bg-zinc-800 text-gray-900 dark:text-white shadow-sm border border-gray-200 dark:border-zinc-700' : 'text-gray-500 dark:text-zinc-500 border border-transparent'">
-                           Event
-                         </button>
-                         <button type="button" data-test="task-completion-workflow" @click="completionKind = 'workflow'; selectedEventId = ''"
-                                 class="grow px-3 py-1 rounded-md text-[10px] font-semibold transition-all"
-                                 :class="completionKind === 'workflow' ? 'bg-white dark:bg-zinc-800 text-gray-900 dark:text-white shadow-sm border border-gray-200 dark:border-zinc-700' : 'text-gray-500 dark:text-zinc-500 border border-transparent'">
-                           Workflow
-                         </button>
-                       </div>
+                       <SegmentedControl stretch :options="COMPLETIONS" :model-value="completionKind" @update:model-value="setCompletionKind" class="mb-3" />
 
                        <select v-if="completionKind === 'event'" v-model="selectedEventId" data-test="task-event" class="w-full bg-gray-50 dark:bg-zinc-950 border border-gray-200 dark:border-zinc-800 rounded-md px-2 py-2 text-[11px] font-semibold text-gray-900 dark:text-zinc-100 outline-none">
                          <option value="">None</option>
