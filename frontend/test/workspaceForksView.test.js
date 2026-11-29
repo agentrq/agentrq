@@ -337,10 +337,10 @@ describe('the Move dialog', () => {
     return { el, onConfirm, dialog: () => document.body.querySelector('[role=dialog]') }
   }
 
-  it('lists forks under their parent, and the current workspace only as their heading', async () => {
+  it('lists forks under their parent, without its name, and the current workspace only as their heading', async () => {
     const { dialog } = await open('p1')
     const labels = [...dialog().querySelectorAll('.divide-y > *')].map(text)
-    expect(labels).toEqual(['ops (this workspace)', 'ops try', 'supervisor', 'web', 'New fork of this workspace…'])
+    expect(labels).toEqual(['ops (this workspace)', 'try', 'supervisor', 'web', 'New fork of this workspace…'])
     expect(dialog().querySelector('[data-test=move-fork]').className).toMatch(/pl-7/)
   })
 
