@@ -1523,6 +1523,9 @@ export const TELEMETRY_UI_MESSAGE_REACT = 'ui_message_react';
 // An agent picked from the ACP registry's list in a launch form. The launch
 // carries only the id, so only the browser knows it was picked, not typed.
 export const TELEMETRY_UI_ACP_AGENT_PICK = 'ui_acp_agent_pick';
+// An agent's session restarted from its terminal or its machine's page. The
+// server sees a stop and a launch; only the browser knows they were one.
+export const TELEMETRY_UI_SESSION_RESTART = 'ui_session_restart';
 
 // Records one local-AI feature use. Never throws and never blocks the caller:
 // a metric is not worth failing a user's click over, so a rejected or

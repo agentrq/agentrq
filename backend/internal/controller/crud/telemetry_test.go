@@ -45,6 +45,7 @@ var clientReportable = map[string]entity.Action{
 	"ui_autoscroll_pause":     entity.ActionUIAutoscrollPause,
 	"ui_selection_quote":      entity.ActionUISelectionQuote,
 	"ui_selection_copy":       entity.ActionUISelectionCopy,
+	"ui_session_restart":      entity.ActionUISessionRestart,
 }
 
 func TestClientReportableActionAllowsOnlyTheNamedActions(t *testing.T) {

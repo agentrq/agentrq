@@ -21,10 +21,12 @@ import {
   statusLabel,
   statusTone,
   endedReason,
+  terminalPath,
 } from '../composables/useTerminalView'
 import { useEventBus } from '../useEventBus'
 import { useToasts } from '../composables/useToasts'
 import { killSession } from '../api'
+import { useSessionRestart, canRestart, restartLabel } from '../composables/useSessionRestart'
 
 const route = useRoute()
 const router = useRouter()
@@ -81,6 +83,17 @@ async function stop() {
   } catch (e) {
     notifyError(e?.message || 'Failed to stop the session')
   }
+}
+
+const restarter = useSessionRestart()
+const { countdown: restartIn, session: restarting } = restarter
+
+// Stopped, a countdown, then started again; the new session is a new
+// terminal, so the page moves to it.
+async function restart() {
+  const next = await restarter.restart(session.value)
+  if (next) router.push(terminalPath(next))
+  else if (restarter.error.value) notifyError(restarter.error.value)
 }
 </script>
 
@@ -140,13 +153,25 @@ async function stop() {
         </p>
       </div>
 
-      <button
-        v-if="!ended && !loading"
-        @click="stop"
-        :class="['shrink-0', QUIET_DANGER_BUTTON]"
-      >
-        Stop
-      </button>
+      <!-- The countdown stays on screen after the old session has ended:
+           it is what says another one is on its way. -->
+      <div class="shrink-0 flex items-center gap-2">
+        <button
+          v-if="restarting || (!ended && !loading && canRestart(session))"
+          :disabled="Boolean(restarting)"
+          @click="restart"
+          :class="SECONDARY_BUTTON"
+        >
+          {{ restartLabel(restarting, restartIn) }}
+        </button>
+        <button
+          v-if="!ended && !loading && !restarting"
+          @click="stop"
+          :class="QUIET_DANGER_BUTTON"
+        >
+          Stop
+        </button>
+      </div>
     </div>
 
     <!-- A terminal that has ended says so. A blank rectangle is the worst

@@ -46,6 +46,7 @@ import MachineUsageTiles from '../components/MachineUsageTiles.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { useAgentLaunch } from '../composables/useAgentLaunch'
 import { terminalPath } from '../composables/useTerminalView'
+import { useSessionRestart, canRestart, restartLabel } from '../composables/useSessionRestart'
 
 const route = useRoute()
 const router = useRouter()
@@ -54,6 +55,8 @@ const { notifySuccess, notifyError } = useToasts()
 const machineId = String(route.params.id ?? '')
 const detail = useMachineDetail({ machineId })
 const { machine, sessions, liveSessions, canControl, updating, loading, error, busy } = detail
+const restarter = useSessionRestart()
+const { session: restarting, countdown: restartIn } = restarter
 
 const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false })
 
@@ -119,7 +122,8 @@ watch(
   }
 )
 const activeTab = computed({
-  get: () => chosenTab.value || (sessions.value.length === 0 ? 'new-session' : 'sessions'),
+  // A session mid-restart keeps the list open, though its row has gone.
+  get: () => chosenTab.value || (sessions.value.length === 0 && !restarting.value ? 'new-session' : 'sessions'),
   set: (id) => {
     chosenTab.value = id
     if (route.hash) router.replace({ query: route.query, hash: '' })
@@ -281,6 +285,14 @@ async function stopSession(id) {
   if (await detail.stop(id)) notifySuccess('Asked the machine to stop that session')
   else notifyError(error.value)
 }
+
+
+// Ends at the new terminal, as a launch from this page does.
+async function restartSession(s) {
+  const next = await restarter.restart(s)
+  if (next) router.push(terminalPath(next))
+  else if (restarter.error.value) notifyError(restarter.error.value)
+}
 </script>
 
 <template>
@@ -376,11 +388,25 @@ async function stopSession(id) {
             <span class="text-gray-400 dark:text-zinc-500 font-medium">({{ liveCount }} running)</span>
           </h2>
 
-          <p v-if="sessions.length === 0" class="text-xs text-gray-400 dark:text-zinc-500">
+          <p v-if="sessions.length === 0 && !restarting" class="text-xs text-gray-400 dark:text-zinc-500">
             No agents have run on this machine yet.
           </p>
 
           <div v-else class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            <!-- The session being restarted leaves the list once it has
+                 stopped; this card is what says it is coming back. -->
+            <div
+              v-if="restarting && !sessions.some((s) => s.id === restarting.id)"
+              class="border border-gray-100 dark:border-zinc-800 rounded-lg p-3 bg-gray-50/60 dark:bg-zinc-800/30 flex items-start gap-2"
+            >
+              <span class="w-2 h-2 rounded-full shrink-0 mt-1.5" :class="DOTS.pending" />
+              <div class="min-w-0 flex-1">
+                <p class="text-xs font-bold text-gray-900 dark:text-zinc-100 truncate">{{ sessionLabel(restarting) }}</p>
+                <p class="text-[10px] mt-0.5 tabular-nums truncate" :class="TONES.pending">
+                  {{ restartLabel(restarting, restartIn) }}
+                </p>
+              </div>
+            </div>
             <div
               v-for="s in sessions"
               :key="s.id"
@@ -446,6 +472,27 @@ async function stopSession(id) {
                   >
                     <polyline points="4 17 10 11 4 5" />
                     <line x1="12" y1="19" x2="20" y2="19" />
+                  </svg>
+                </button>
+                <button
+                  v-if="canRestart(s)"
+                  :disabled="busy || Boolean(restarting)"
+                  @click="restartSession(s)"
+                  title="Restart this session"
+                  aria-label="Restart this session"
+                  class="w-7 h-7 flex items-center justify-center bg-white dark:bg-zinc-800 text-gray-600 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 rounded-md hover:text-gray-900 dark:hover:text-white hover:border-gray-300 dark:hover:border-zinc-600 transition-all active:scale-95 disabled:opacity-50"
+                >
+                  <svg
+                    class="w-3.5 h-3.5"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                    <polyline points="21 3 21 9 15 9" />
                   </svg>
                 </button>
                 <button
