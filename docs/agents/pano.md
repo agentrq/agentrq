@@ -63,6 +63,9 @@
   colors; never reorder them.
 - **The workspace tool's description ends with the agentrq-ws hint; CoreMCP's
   does not**, because the CLI reads a workspace's `.mcp.json`.
+- **The board and the doc page read again when their stream reopens**: no
+  event is replayed, so an item whose task moved during a drop or a spell in
+  the background stays stale until a reload. Never over an edit.
 - **The doc page must not reload on its own delete**: the `pano.changed` it
   causes would GET a deleted doc and 404.
 - **The chat box's task options are the New Task form's**, one

@@ -9,7 +9,7 @@
  * The Pano board: every doc of the account as a post-it, showing only its
  * opening. Thin on purpose: the rules are in `usePano`, where they are tested.
  */
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import * as api from '../api'
@@ -38,7 +38,17 @@ const { docs, loading, error, query, color, shown, load } = usePanoBoard({ api }
 const workspaceStore = useWorkspaceStore()
 const { workspaces } = storeToRefs(workspaceStore)
 const { notifySuccess, notifyError } = useToasts()
-const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false })
+const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false })
+// The stream reopening (a drop, or the app back from the background) means
+// changes may have been missed, a task's status on an item among them, and
+// nothing replays them: read the board again. Not on the first open, which
+// follows the load that just read it.
+let streamOpened = false
+watch(isConnected, (now) => {
+  if (!now) return
+  if (streamOpened) load({ quiet: true })
+  streamOpened = true
+})
 
 // The chat with the supervisor: a box under the board on a large screen. Once
 // a message is sent its task opens in a card of its own beside the page,
