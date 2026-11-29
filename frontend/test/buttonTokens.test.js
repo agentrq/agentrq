@@ -28,12 +28,6 @@ const handRolled = (cls) =>
 
 // The token itself.
 const ALLOWED = ['components/PageActionButton.vue']
-// Fixed by the dialogs' own pull request (#1524); drop each from here as it lands.
-const PENDING = [
-  'components/CloneTaskModal.vue', 'components/ForkNameModal.vue', 'components/GiveSkillModal.vue',
-  'components/MergeForkModal.vue', 'components/MoveTaskModal.vue',
-  'desktop/ExtensionGrantDialog.vue', 'desktop/ExtensionsView.vue',
-]
 
 describe('primary buttons', () => {
   it('come from the tokens, not a copied class string', () => {
@@ -46,16 +40,7 @@ describe('primary buttons', () => {
         if (handRolled(m[2])) found.push(`${rel}:${source.slice(0, m.index).split('\n').length}`)
       }
     }
-    const pending = found.filter((f) => PENDING.includes(f.split(':')[0]))
-    expect(found.filter((f) => !pending.includes(f))).toEqual([])
-  })
-
-  it('lists as pending only files that still need it', () => {
-    const still = PENDING.filter((rel) => {
-      const source = readFileSync(resolve(SRC, rel), 'utf8')
-      return [...source.matchAll(TAG)].some((m) => handRolled(m[2]))
-    })
-    expect(still).toEqual(PENDING)
+    expect(found).toEqual([])
   })
 })
 

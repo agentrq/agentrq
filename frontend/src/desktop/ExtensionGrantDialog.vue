@@ -5,17 +5,12 @@
 -->
 
 <template>
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4" @click.self="$emit('cancel')">
-    <div class="w-full max-w-lg bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-sm max-h-[85vh] overflow-y-auto custom-scrollbar">
-
-      <div class="px-5 pt-5 pb-4 border-b border-gray-100 dark:border-zinc-800">
-        <h2 class="text-lg font-black text-gray-900 dark:text-white">
-          Install {{ candidate.manifest.displayName || candidate.manifest.name }}?
-        </h2>
+  <ModalShell show wide :title="`Install ${candidate.manifest.displayName || candidate.manifest.name}?`" data-test="extension-grant" @close="$emit('cancel')">
+      <div>
         <!-- Where it is about to come from. A folder shows its path; a
              catalogue entry shows the repository, because "who published this"
              is the question being answered by pressing Install. -->
-        <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-1 font-mono truncate">
+        <p class="-mt-2 text-[11px] text-gray-500 dark:text-zinc-400 font-mono truncate">
           {{ candidate.path || candidate.fullName }}
         </p>
 
@@ -33,7 +28,7 @@
         </dl>
       </div>
 
-      <div class="px-5 py-4 flex flex-col gap-4">
+      <div class="flex flex-col gap-4">
 
         <!-- Shown verbatim. A summary of what an extension may do is a
              paraphrase of a permission, and this is not the place for one. -->
@@ -121,28 +116,18 @@
               </span>
               <input v-model="values[field.key]"
                      :type="field.type === 'secret' ? 'password' : field.type === 'number' ? 'number' : 'text'"
-                     class="px-2.5 py-1.5 text-[12px] rounded-sm border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 text-gray-900 dark:text-white focus:outline-none focus:border-gray-400 dark:focus:border-zinc-600" />
+                     :class="FIELD" />
             </label>
           </div>
         </section>
       </div>
 
-      <div class="px-5 py-4 border-t border-gray-100 dark:border-zinc-800 flex items-center justify-between gap-3">
-        <p class="text-[11px] text-amber-700 dark:text-amber-400">{{ problem }}</p>
-        <div class="flex items-center gap-2 shrink-0">
-          <button type="button" @click="$emit('cancel')"
-                  class="px-4 py-2 rounded-lg border border-gray-200 dark:border-zinc-800 text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-300 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors">
-            Cancel
-          </button>
-          <button type="button" @click="confirm" :disabled="!valid"
-                  class="px-4 py-2 rounded-lg bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest hover:opacity-80 disabled:opacity-40 transition-all">
-            Install
-          </button>
-        </div>
-      </div>
-
-    </div>
-  </div>
+      <template #footer>
+        <p v-if="problem" class="sm:mr-auto text-[11px] text-amber-700 dark:text-amber-400">{{ problem }}</p>
+        <button type="button" @click="$emit('cancel')" :class="SECONDARY_BUTTON">Cancel</button>
+        <button type="button" @click="confirm" :disabled="!valid" :class="PRIMARY_BUTTON">Install</button>
+      </template>
+  </ModalShell>
 </template>
 
 <script setup>
@@ -177,6 +162,8 @@
  * machine-access sentence, in the author's voice.
  */
 import { reactive } from 'vue';
+import ModalShell from '../components/ModalShell.vue';
+import { FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
 
 import { SCOPE, consentLabel, useExtensionGrant, scopeLabel as labelFor } from '../composables/useExtensionGrant';
 

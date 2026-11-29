@@ -42,6 +42,7 @@ This document outlines the core design principles and UI patterns to ensure cons
 ## 5. Dialogs & Interactions
 
 - **No Native Modals**: Never use browser `confirm()` or `alert()`.
+- **Every dialog is `ModalShell.vue`**: backdrop, title, ✕, Escape and the footer band. A test fails on a hand-built overlay.
 - **Custom Deletion Flow**: Always use the branded `DeleteModal.vue` component for destructive actions like purging workspaces or deleting tasks.
 - **Two danger buttons**: `DANGER_BUTTON` (solid red) for the confirm of what cannot be undone, `QUIET_DANGER_BUTTON` / `CHAT_DANGER_BUTTON` (red words on a red edge) for the button that asks first. A test fails on a red button written by hand.
 - **Toast Notifications**: Use the global `useToasts` system for all mission-critical feedback (Success/Error/Info).

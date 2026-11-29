@@ -140,7 +140,7 @@ describe('a fork\'s settings page', () => {
     expect(text(card.querySelector('h4'))).toBe('Merge into ops')
     card.querySelector('button').click()
     await settle()
-    const dialog = document.body.querySelector('[aria-labelledby=merge-modal-title]')
+    const dialog = document.body.querySelector('[data-test=merge-modal]')
     expect(text(dialog.querySelector('[data-test=merge-message]'))).toMatch(/1 task moves back to ops/)
     ;[...dialog.querySelectorAll('button')].find((b) => text(b) === 'Merge').click()
     await settle()

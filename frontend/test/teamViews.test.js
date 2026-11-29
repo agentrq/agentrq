@@ -127,7 +127,7 @@ async function submit(form) {
 }
 
 // The dialog DeleteModal draws, by its title.
-const dialog = (title) => [...document.querySelectorAll('[role=dialog]')].find((d) => text(d.querySelector('#modal-title')) === title);
+const dialog = (title) => [...document.querySelectorAll('[role=dialog]')].find((d) => text(d.querySelector('h3')) === title);
 
 beforeEach(() => {
   localStorage.clear();
