@@ -85,11 +85,11 @@
             </div>
             <div class="flex items-center gap-2">
               <button type="button" data-test="tws-save" :disabled="editor.saving || editor.loading || !editor.path.trim() || (!editor.isNew && !dirty)" @click="saveFile"
-                      class="px-4 py-2 bg-black dark:bg-white text-white dark:text-black rounded-lg text-[11px] font-black uppercase tracking-widest disabled:opacity-40">
+                      :class="PRIMARY_BUTTON">
                 {{ editor.saving ? 'Saving…' : (editor.isNew ? 'Add file' : 'Save') }}
               </button>
               <button type="button" data-test="tws-cancel" @click="editor = null"
-                      class="px-3 py-2 text-[10px] font-black uppercase tracking-widest text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-100">Close</button>
+                      :class="CANCEL_BUTTON">Close</button>
             </div>
           </div>
           <button v-else type="button" data-test="tws-add-file" @click="newFile"
@@ -103,7 +103,7 @@
       <template v-else>
         <div class="flex flex-wrap gap-2">
           <button type="button" data-test="tws-new" @click="toggleCreate"
-                  class="px-3 py-1.5 rounded-lg bg-black dark:bg-white text-white dark:text-black text-[9px] font-black uppercase tracking-widest hover:opacity-90">
+                  :class="CHAT_PRIMARY_BUTTON">
             New skill
           </button>
         </div>
@@ -116,11 +116,11 @@
           <p v-if="createError" data-test="tws-create-error" role="alert" class="text-[11px] font-bold text-red-600 dark:text-red-400 break-words">{{ createError }}</p>
           <div class="flex items-center gap-2">
             <button type="submit" data-test="tws-create-submit" :disabled="createBusy || !newContent.trim()"
-                    class="px-4 py-2 bg-black dark:bg-white text-white dark:text-black rounded-lg text-[11px] font-black uppercase tracking-widest disabled:opacity-40">
+                    :class="PRIMARY_BUTTON">
               {{ createBusy ? 'Creating…' : 'Create' }}
             </button>
             <button type="button" @click="creating = false"
-                    class="px-3 py-2 text-[10px] font-black uppercase tracking-widest text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-100">Cancel</button>
+                    :class="CANCEL_BUTTON">Cancel</button>
           </div>
         </form>
 
@@ -156,6 +156,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { CANCEL_BUTTON, CHAT_PRIMARY_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import {
   createTeamWorkspaceSkill,

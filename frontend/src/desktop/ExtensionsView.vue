@@ -16,7 +16,7 @@
             Install from folder
           </button>
           <button type="button" @click="refresh()" :disabled="busy"
-                  class="px-4 py-2 rounded-sm bg-black dark:bg-white text-white dark:text-black text-[10px] font-black uppercase tracking-widest hover:opacity-80 disabled:opacity-40 transition-all">
+                  :class="PRIMARY_BUTTON">
             {{ loading ? 'Checking…' : 'Check GitHub' }}
           </button>
         </div>
@@ -62,7 +62,7 @@
           </template>
         </p>
         <button type="button" @click="askForNode()" :disabled="busy"
-                class="shrink-0 px-4 py-2 rounded-sm bg-black dark:bg-white text-white dark:text-black text-[10px] font-black uppercase tracking-widest hover:opacity-80 disabled:opacity-40 transition-all">
+                :class="['shrink-0', PRIMARY_BUTTON]">
           {{ node?.update ? 'Update' : 'Download' }}
         </button>
       </div>
@@ -78,7 +78,7 @@
           server's own sign-in page.
         </p>
         <button type="button" @click="authorize()" :disabled="busy"
-                class="shrink-0 px-4 py-2 rounded-sm bg-black dark:bg-white text-white dark:text-black text-[10px] font-black uppercase tracking-widest hover:opacity-80 disabled:opacity-40 transition-all">
+                :class="['shrink-0', PRIMARY_BUTTON]">
           Authorise
         </button>
       </div>
@@ -268,6 +268,7 @@
  * actually running, which is not the same as being enabled.
  */
 import { computed, onMounted } from 'vue';
+import { PRIMARY_BUTTON } from '../utils/formStyles';
 
 import { megabytes, useExtensionCatalogue } from '../composables/useExtensionCatalogue';
 import { useWorkspaceStore } from '../stores/workspaceStore';

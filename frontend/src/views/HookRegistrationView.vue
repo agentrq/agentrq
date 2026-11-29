@@ -11,6 +11,7 @@
  * server keeps a hash of it.
  */
 import { computed, onMounted, ref } from 'vue'
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { useRoute, useRouter } from 'vue-router'
 import {
   deleteHookRegistration, fetchAvailableHooks, fetchEvents, fetchHookDeliveries, getHookRegistration,
@@ -204,12 +205,12 @@ const small = 'px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200
             <code data-test="reg-url" class="flex-1 min-w-0 px-3 py-2 rounded-lg bg-gray-50 dark:bg-zinc-800 text-xs text-gray-800 dark:text-zinc-100 break-all select-all">{{ tokenUrl || reg.url }}</code>
             <div class="flex gap-2 shrink-0">
               <button data-test="reg-copy" type="button" @click="copy"
-                class="inline-flex items-center justify-center gap-1.5 min-w-[6.5rem] px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80">
+                :class="['min-w-[6.5rem]', PRIMARY_BUTTON]">
                 <svg v-if="copied" class="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143Z" clip-rule="evenodd" /></svg>
                 <span aria-live="polite">{{ copied ? 'Copied' : 'Copy URL' }}</span>
               </button>
               <button data-test="reg-rotate" type="button" :disabled="busy" @click="confirmRotate = true"
-                class="px-3 py-2 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 text-[11px] font-black uppercase tracking-widest rounded-lg hover:bg-gray-50 dark:hover:bg-zinc-700 disabled:opacity-50">Rotate token</button>
+                :class="SECONDARY_BUTTON">Rotate token</button>
             </div>
           </div>
           <p v-if="tokenUrl" data-test="reg-token-once"

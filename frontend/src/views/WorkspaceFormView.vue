@@ -129,7 +129,7 @@
               Cancel
             </button>
             <button type="submit" :disabled="!canCreate"
-                    class="w-full md:w-auto justify-center bg-black dark:bg-white text-white dark:text-zinc-900 px-5 py-2.5 rounded-lg text-[11px] font-black uppercase tracking-widest hover:opacity-90 disabled:opacity-30 transition-all flex items-center gap-2">
+                    :class="['w-full md:w-auto', PRIMARY_BUTTON]">
               <svg v-if="loading" class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 12a8 8 0 018-8v8H4z" /></svg>
               {{ loading ? 'Creating…' : 'Create Workspace' }}
             </button>
@@ -160,7 +160,7 @@ import {
   canCreateWorkspace,
   emptyWorkspaceForm,
 } from '../utils/workspaceForm';
-import { FIELD } from '../utils/formStyles';
+import { FIELD, PRIMARY_BUTTON } from '../utils/formStyles';
 
 const router = useRouter();
 const { notifyError } = useToasts();

@@ -130,7 +130,7 @@
         </form>
         
         <div class="flex justify-center mt-6">
-          <button type="button" @click="() => goBack()" class="px-6 py-2 rounded-full bg-transparent text-gray-500 hover:text-gray-800 dark:text-zinc-500 dark:hover:text-zinc-300 text-[10px] font-bold uppercase tracking-widest transition-colors">Cancel</button>
+          <button type="button" @click="() => goBack()" :class="CANCEL_BUTTON">Cancel</button>
         </div>
       </div>
     </main>
@@ -139,6 +139,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, nextTick } from 'vue';
+import { CANCEL_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { getWorkspace, createTask, updateScheduledTask, getTask, fetchEvents, fetchWorkflows } from '../api';
 import { useToasts } from '../composables/useToasts';

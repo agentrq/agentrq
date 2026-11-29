@@ -60,7 +60,7 @@
               <button type="button" data-test="clone-task" aria-label="Clone to my workspace" @click="cloning = true"
                       @mouseenter="tooltipStore.show($event, 'Clone to my workspace', 'bottom')"
                       @mouseleave="tooltipStore.hide()"
-                      class="px-2 @min-[48rem]:px-2.5 h-7 rounded-lg bg-black dark:bg-white text-white dark:text-black text-[9px] font-black uppercase tracking-widest hover:opacity-90 whitespace-nowrap flex items-center gap-1.5">
+                      :class="['h-7 whitespace-nowrap', CHAT_PRIMARY_BUTTON]">
                 <svg data-test="clone-icon" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></svg>
                 <span class="hidden @min-[48rem]:inline">Clone to my workspace</span>
               </button>
@@ -383,7 +383,7 @@
                      <div v-if="!isTeamMode" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
                         <button @click="handleVerdict(permMeta(m).requestId, 'allow')"
                                 :disabled="!!workspace.archivedAt"
-                                class="px-3 py-1.5 rounded-sm bg-gray-900 hover:bg-black dark:bg-white dark:hover:bg-gray-100 text-white dark:text-black text-[10px] font-semibold transition-all disabled:opacity-50 shadow-sm">
+                                :class="CHAT_PRIMARY_BUTTON">
                           Allow Once
                         </button>
                         <button @click="handleVerdict(permMeta(m).requestId, 'allow_always')"
@@ -528,7 +528,7 @@
                        </div>
                        <div v-if="!isTeamMode" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
                           <button @click="submitElicitation(m, 'accept')" :disabled="!!workspace.archivedAt"
-                                  class="px-3 py-1.5 rounded-sm bg-gray-900 hover:bg-black dark:bg-white dark:hover:bg-gray-100 text-white dark:text-black text-[10px] font-semibold transition-all disabled:opacity-50 shadow-sm">
+                                  :class="CHAT_PRIMARY_BUTTON">
                             Submit
                           </button>
                           <button @click="submitElicitation(m, 'decline')" :disabled="!!workspace.archivedAt"
@@ -542,7 +542,7 @@
                           class="text-[11px] text-blue-600 dark:text-blue-400 underline break-all">{{ m.metadata.url }}</a>
                        <div v-if="!isTeamMode" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
                           <button @click="submitElicitation(m, 'accept')" :disabled="!!workspace.archivedAt"
-                                  class="px-3 py-1.5 rounded-sm bg-gray-900 hover:bg-black dark:bg-white dark:hover:bg-gray-100 text-white dark:text-black text-[10px] font-semibold transition-all disabled:opacity-50 shadow-sm">
+                                  :class="CHAT_PRIMARY_BUTTON">
                             I'm Done
                           </button>
                           <button @click="submitElicitation(m, 'cancel')" :disabled="!!workspace.archivedAt"

@@ -6,6 +6,7 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted } from 'vue';
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import {
   getWorkflow, updateWorkflow, fetchWorkflowSteps, createWorkflowStep,
@@ -1196,12 +1197,12 @@ onWebMCPChange(async () => {
                   <button
                     @click="saveStepForm"
                     :disabled="savingStep"
-                    class="px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95 disabled:opacity-50">
+                    :class="PRIMARY_BUTTON">
                     {{ savingStep ? 'Saving…' : (stepForm.mode === 'edit' ? 'Save' : 'Add step') }}
                   </button>
                   <button
                     @click="closeStepForm"
-                    class="px-4 py-2 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 text-[11px] font-black uppercase tracking-widest rounded-lg hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all active:scale-95">
+                    :class="SECONDARY_BUTTON">
                     Cancel
                   </button>
                 </div>
@@ -1248,13 +1249,13 @@ onWebMCPChange(async () => {
               <button
                 @click="discardText"
                 :disabled="!textDirty || savingText"
-                class="px-4 py-2 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 text-[11px] font-black uppercase tracking-widest rounded-lg hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all active:scale-95 disabled:opacity-50">
+                :class="SECONDARY_BUTTON">
                 Discard
               </button>
               <button
                 @click="saveText"
                 :disabled="savingText"
-                class="px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95 disabled:opacity-50">
+                :class="PRIMARY_BUTTON">
                 {{ savingText ? 'Saving…' : 'Save' }}
               </button>
             </div>

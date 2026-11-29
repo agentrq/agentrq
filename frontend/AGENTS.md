@@ -22,6 +22,7 @@ This document outlines the core design principles and UI patterns to ensure cons
   - Font Size: `text-[11px]` font-black uppercase tracking-widest.
   - Colors: `bg-black` for primary, `bg-white` with `border-gray-200` for secondary.
 - **A page's "+ New / + Add" button is `PageActionButton.vue`** (New Task's look), never a hand-rolled one; a test fails on a copy.
+- **A primary button is a `formStyles` token** (`PRIMARY_BUTTON`, `CHAT_PRIMARY_BUTTON` in the chat and feeds, `COMPACT_PRIMARY_BUTTON`), never a copied black class string; a test fails on one.
 - **Either/or and tab switches are `SegmentedControl.vue`**, never a row of styled buttons.
 - **Cards**:
   - Rounding: `rounded-xl`.

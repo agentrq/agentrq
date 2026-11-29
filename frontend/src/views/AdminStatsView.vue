@@ -15,7 +15,7 @@
           </p>
         </div>
         <button data-test="admin-refresh" type="button" @click="refresh" :disabled="loading" title="Refresh" aria-label="Refresh"
-          class="px-3 sm:px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95 shrink-0 disabled:opacity-50">
+          :class="[BUTTON, 'shrink-0 px-3 sm:px-5', PRIMARY_COLORS, DISABLED_BUTTON]">
           <svg class="sm:hidden w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
           </svg>
@@ -95,6 +95,7 @@
  * user. Reached only by typing its address; nothing in the app links here.
  */
 import { computed, onMounted, onUnmounted } from 'vue'
+import { BUTTON, DISABLED_BUTTON, PRIMARY_COLORS } from '../utils/formStyles'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
 import { useAdminStats } from '../composables/useAdminStats'

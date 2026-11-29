@@ -17,6 +17,7 @@
 -->
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
+import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles'
 import { useRouter } from 'vue-router'
 import { useWorkspaceAgentLaunch } from '../composables/useWorkspaceAgentLaunch'
 import AgentLaunchOptions from './AgentLaunchOptions.vue'
@@ -153,7 +154,7 @@ async function start() {
         data-test="start-agent-quick"
         :disabled="launching || !!started"
         @click="quickStart"
-        class="w-full px-8 py-3 bg-black dark:bg-white text-white dark:text-zinc-900 rounded-lg text-[11px] font-black uppercase tracking-widest hover:opacity-80 active:scale-95 transition-all disabled:opacity-60"
+        :class="['w-full', PRIMARY_BUTTON]"
       >
         {{ quickLabel }}
       </button>
@@ -289,7 +290,7 @@ async function start() {
           v-if="variant === 'hero'"
           type="button"
           @click="open = false"
-          class="px-4 py-2 text-[11px] font-black uppercase tracking-widest text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200 transition-all"
+          :class="CANCEL_BUTTON"
         >
           Cancel
         </button>
@@ -298,7 +299,7 @@ async function start() {
           data-test="start-agent-start"
           :disabled="!canLaunch"
           @click="start"
-          class="px-4 py-2 bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest rounded-lg hover:opacity-80 transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+          :class="PRIMARY_BUTTON"
         >
           {{ primaryLabel }}
         </button>
