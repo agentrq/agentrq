@@ -9,7 +9,7 @@ import { ref, computed, watch } from 'vue';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useFormat } from '../composables/useFormat';
 import { forkWorkspace } from '../api';
-import { canFork, kebabName, MAX_WORKSPACE_NAME, workspaceTree } from '../composables/useWorkspaceForks';
+import { canFork, forkShortName, kebabName, MAX_WORKSPACE_NAME, workspaceTree } from '../composables/useWorkspaceForks';
 import ForkIcon from './ForkIcon.vue';
 
 const props = defineProps({
@@ -148,7 +148,7 @@ async function confirmMove() {
                                   ? 'bg-black dark:bg-white text-white dark:text-black'
                                   : 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-zinc-100 hover:bg-gray-50 dark:hover:bg-zinc-800'">
                           <ForkIcon class="w-3 h-3 shrink-0 opacity-60" />
-                          <span class="truncate">{{ f.name }}</span>
+                          <span class="truncate">{{ forkShortName(f, g.workspace) }}</span>
                         </button>
                       </template>
                       <button v-if="canForkHere" type="button" data-test="move-new-fork"
