@@ -23,16 +23,11 @@ import {
 } from '../composables/useMachineDetail'
 import {
   formatBytes,
-  formatPercent,
   formatUptime,
   formatLoadAvg,
   formatAge,
   diskUsedPercent,
-  memoryUsedPercent,
   nearlyFull,
-  cpuHot,
-  meterCells,
-  METER_CELLS,
   isSessionLive,
   sessionTone,
   sessionLabel,
@@ -45,6 +40,7 @@ import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import DeleteModal from '../components/DeleteModal.vue'
 import AgentLaunchOptions from '../components/AgentLaunchOptions.vue'
+import MachineUsageTiles from '../components/MachineUsageTiles.vue'
 import { useAgentLaunch } from '../composables/useAgentLaunch'
 import { terminalPath } from '../composables/useTerminalView'
 
@@ -132,11 +128,8 @@ const REFRESH_ICON =
 // Machine Info's readings, one tile each, as the session cards are drawn.
 const TILE = 'border border-gray-100 dark:border-zinc-800 rounded-lg p-3 bg-gray-50/60 dark:bg-zinc-800/30'
 const TILE_LABEL = 'text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500'
-// A figure is coloured only when the machine is close to its limit.
-const CRITICAL = 'text-red-800 dark:text-red-700'
 // The charts' palette: gray then black in light, neon in dark.
 const METER_FILL = 'bg-gray-500 dark:bg-[#aec477]'
-const METER_WARN = 'bg-black dark:bg-[#aec477]'
 // Running out of disk is the one reading that stops work, so it alone is red.
 const DISK_FULL = 'bg-red-800'
 
@@ -629,45 +622,7 @@ async function stopSession(id) {
               class="grid grid-cols-2 gap-2"
               :class="formatLoadAvg(machine.metrics.loadAvg) ? '@min-[48rem]:grid-cols-4' : '@min-[48rem]:grid-cols-3'"
             >
-              <div :class="TILE" data-testid="tile-cpu">
-                <p :class="TILE_LABEL">CPU</p>
-                <p
-                  class="text-base font-bold tabular-nums"
-                  :class="nearlyFull(machine.metrics.cpuPercent) ? CRITICAL : 'text-gray-900 dark:text-zinc-100'"
-                >
-                  {{ formatPercent(machine.metrics.cpuPercent) }}
-                </p>
-                <div class="flex gap-1 mt-1.5" aria-hidden="true">
-                  <span
-                    v-for="c in METER_CELLS"
-                    :key="c"
-                    class="h-1.5 flex-1 rounded-sm"
-                    :class="c > meterCells(machine.metrics.cpuPercent)
-                      ? 'bg-gray-200 dark:bg-zinc-700'
-                      : cpuHot(machine.metrics.cpuPercent) ? METER_WARN : METER_FILL"
-                  />
-                </div>
-              </div>
-              <div :class="TILE" data-testid="tile-memory">
-                <p :class="TILE_LABEL">Memory</p>
-                <p class="text-base font-bold text-gray-900 dark:text-zinc-100 tabular-nums">
-                  {{ formatBytes(machine.metrics.memAvailable) }}
-                </p>
-                <!-- The meter first, so it lines up with the CPU meter beside it. -->
-                <div class="flex gap-1 mt-1.5" aria-hidden="true">
-                  <span
-                    v-for="c in METER_CELLS"
-                    :key="c"
-                    class="h-1.5 flex-1 rounded-sm"
-                    :class="c > meterCells(memoryUsedPercent(machine.metrics))
-                      ? 'bg-gray-200 dark:bg-zinc-700'
-                      : nearlyFull(memoryUsedPercent(machine.metrics)) ? METER_WARN : METER_FILL"
-                  />
-                </div>
-                <p class="text-[11px] text-gray-400 dark:text-zinc-500 mt-1">
-                  free of {{ formatBytes(machine.metrics.memTotal) }}
-                </p>
-              </div>
+              <MachineUsageTiles :metrics="machine.metrics" />
               <div :class="TILE">
                 <p :class="TILE_LABEL">Uptime</p>
                 <p class="text-base font-bold text-gray-900 dark:text-zinc-100 tabular-nums">

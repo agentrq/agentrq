@@ -16,9 +16,6 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useMachines } from '../composables/useMachines'
 import {
-  formatBytes,
-  formatPercent,
-  memoryUsedPercent,
   daemonOutdated,
   DAEMON_OUTDATED_HINT,
 } from '../composables/useMachineFormat'
@@ -35,6 +32,7 @@ import {
 import CopyField from '../components/CopyField.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import PageActionButton from '../components/PageActionButton.vue'
+import MachineUsageTiles from '../components/MachineUsageTiles.vue'
 
 const router = useRouter()
 const { notifySuccess } = useToasts()
@@ -223,22 +221,9 @@ onWebMCPChange(() => load({ quiet: true }))
             </div>
           </div>
 
-          <div v-if="m.metrics" class="mt-3 pt-3 border-t border-gray-100 dark:border-zinc-800 flex gap-5">
-            <div>
-              <p class="text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500">CPU</p>
-              <p class="text-xs font-bold text-gray-800 dark:text-zinc-200 tabular-nums">
-                {{ formatPercent(m.metrics.cpuPercent) }}
-              </p>
-            </div>
-            <div>
-              <p class="text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500">Memory</p>
-              <p class="text-xs font-bold text-gray-800 dark:text-zinc-200 tabular-nums">
-                {{ formatPercent(memoryUsedPercent(m.metrics)) }}
-                <span class="font-medium text-gray-400 dark:text-zinc-500"
-                  >of {{ formatBytes(m.metrics.memTotal) }}</span
-                >
-              </p>
-            </div>
+          <!-- The same tiles as Machine Info, so the two read alike. -->
+          <div v-if="m.metrics" class="mt-3 pt-3 border-t border-gray-100 dark:border-zinc-800 grid grid-cols-2 gap-2">
+            <MachineUsageTiles :metrics="m.metrics" />
           </div>
           <!-- A machine that has never reported says so, rather than showing zeros. -->
           <p v-else class="mt-3 pt-3 border-t border-gray-100 dark:border-zinc-800 text-[11px] text-gray-400 dark:text-zinc-500">
