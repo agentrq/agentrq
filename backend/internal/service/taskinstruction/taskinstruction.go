@@ -29,5 +29,5 @@ func Start(taskID string) string {
 		"\n3) Read the workspace's mission: workspace {\"action\": \"get\"}" +
 		"\n4) Load the workspace's memory: memory {\"action\": \"load\"}" +
 		fmt.Sprintf("\n5) Work the task described below; when it is done, reply a summary, then mark it completed: task {\"action\": \"updateStatus\", \"payload\": {\"taskId\": %q, \"status\": \"completed\"}}", taskID) +
-		"\nIf you don't know a tool's inputs, do not guess: use the help tool, which answers an action's fields and an example, e.g. help {\"action\": \"task.reply\"}"
+		"\nNever guess a tool's inputs: call help first, e.g. help {\"action\": \"task.reply\"}"
 }
