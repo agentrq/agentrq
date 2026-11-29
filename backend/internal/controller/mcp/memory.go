@@ -46,6 +46,11 @@ const (
 
 	// DefaultMaxMemoryBytes is MaxMemoryBytes when memory.maxFileSize is unset.
 	DefaultMaxMemoryBytes = 16 * 1024
+
+	// BuiltMemoryVersion is the version LoadMemoryFunc gives a memory built at
+	// load and never stored, like a team workspace's index: load offers no
+	// version to save it with, since none would ever be accepted.
+	BuiltMemoryVersion int64 = -1
 )
 
 // MaxMemoryBytes caps one memory, in bytes of UTF-8. Set once at startup from
@@ -207,6 +212,15 @@ func (ps *WorkspaceServer) handleLoadMemory(ctx context.Context, req *mcp.CallTo
 			Content: []mcp.Content{&mcp.TextContent{
 				Text: fmt.Sprintf("No memory saved under %q yet. Use memory save to write one.", name),
 			}},
+		}, nil, nil
+	}
+
+	if version == BuiltMemoryVersion {
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{
+				&mcp.TextContent{Text: content},
+				&mcp.TextContent{Text: "Built at each load, never saved: to change your own memory, load the one marked as yours by its full name and save it under that name, with the version that load shows."},
+			},
 		}, nil, nil
 	}
 
