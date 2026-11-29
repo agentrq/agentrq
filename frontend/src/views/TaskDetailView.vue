@@ -79,7 +79,8 @@
 
             <!-- Status Selector -->
             <div class="relative">
-              <button @click.stop="isStatusMenuOpen = !isStatusMenuOpen"
+              <button ref="statusTrigger" @click.stop="toggleStatusMenu()" data-test="status-trigger"
+                      aria-haspopup="menu" :aria-expanded="isStatusMenuOpen"
                       @mouseenter="tooltipStore.show($event, 'Change Task Status', 'bottom')"
                       @mouseleave="tooltipStore.hide()"
                       class="px-2.5 py-1.5 text-[10px] leading-[15px] font-bold text-gray-700 dark:text-zinc-200 bg-gray-100 dark:bg-zinc-800 rounded-lg border border-gray-200 dark:border-zinc-700/50 hover:border-gray-300 dark:hover:border-zinc-600 transition-all flex items-center gap-1.5 uppercase tracking-widest">
@@ -89,9 +90,11 @@
               </button>
               <!-- Status Menu -->
               <div v-if="isStatusMenuOpen" v-click-outside="() => isStatusMenuOpen = false"
+                   ref="statusMenu" role="menu" aria-label="Task status" data-test="status-menu" @keydown="onStatusMenuKey"
                    class="absolute right-0 top-full mt-2 w-12 @min-[48rem]:w-40 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-2xl shadow-xl z-50 p-1 @min-[48rem]:p-2 animate-in fade-in slide-in-from-top-2">
-                <button v-for="s in ['notstarted', 'ongoing', 'completed', 'rejected']" :key="s"
-                        @click="updateStatus(s); isStatusMenuOpen = false"
+                <button v-for="s in STATUS_CHOICES" :key="s" type="button" role="menuitem" data-test="status-option"
+                        :tabindex="s === task.status ? 0 : -1"
+                        @click="updateStatus(s); closeStatusMenu()"
                         class="w-full flex items-center justify-center @min-[48rem]:justify-start gap-3 px-3 py-3 @min-[48rem]:py-2 text-[10px] font-bold uppercase tracking-widest text-gray-600 dark:text-zinc-100 hover:bg-gray-50 dark:hover:bg-zinc-800 rounded-xl transition-colors cursor-pointer"
                         :title="s">
                   <div class="w-2 h-2 rounded-full shrink-0" :class="taskDotClass(s)"></div>
@@ -109,7 +112,7 @@
                   <svg v-if="option.value === 'chat'" class="@min-[40rem]:hidden w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8-1.06 0-2.077-.163-3.02-.463L3 21l1.51-4.532A7.965 7.965 0 013 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
                   <template v-else>
                     <svg class="@min-[40rem]:hidden w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M11.42 15.17L17.25 21A2.652 2.652 0 1021 17.25l-5.877-5.877M11.42 15.17l2.496-3.03c.317-.384.74-.626 1.208-.766M11.42 15.17l-4.655 5.653a2.548 2.548 0 11-3.586-3.586l6.837-5.63m5.108-.929a2.548 2.548 0 00-3.586-3.586l-6.837 5.63m5.108-.929l-4.655 5.653" /></svg>
-                    <span v-if="toolCallTotal > 0" class="min-w-[13px] h-3 px-1 rounded-full bg-gray-900 dark:bg-white text-white dark:text-black text-[7px] flex items-center justify-center font-black">{{ toolCallTotal }}</span>
+                    <span v-if="toolCallTotal > 0" :class="COUNT_BADGE">{{ toolCallTotal }}</span>
                   </template>
                 </span>
               </template>
@@ -874,7 +877,7 @@
               <!-- Speech-to-Text Mic -->
               <button v-if="sttSupported" type="button" @click="sttToggle"
                       :disabled="sttTranscribing || (!workspace.agentConnected && task.assignee !== 'human' && task.status !== 'pending')"
-                      @mouseenter="tooltipStore.show($event, sttRecording ? 'Stop recording' : sttTranscribing ? (sttModelLoading ? `Loading model... ${sttProgress}%` : 'Transcribing...') : 'Voice input', 'top')"
+                      @mouseenter="tooltipStore.show($event, sttRecording ? 'Stop recording' : sttTranscribing ? (sttModelLoading ? `Loading modelâ¦ ${sttProgress}%` : 'Transcribing...') : 'Voice input', 'top')"
                       @mouseleave="tooltipStore.hide()"
                       :class="[
                         sttRecording ? 'bg-red-500 text-white border-red-500' : sttTranscribing ? 'bg-gray-200 dark:bg-zinc-600 text-gray-500 dark:text-zinc-300 border-transparent' : 'bg-gray-100 dark:bg-zinc-700/50 text-gray-400 dark:text-zinc-500 border-transparent hover:text-gray-700 dark:hover:text-zinc-300'
@@ -1003,17 +1006,16 @@
     <p class="text-sm text-gray-500 dark:text-zinc-400 mt-2 max-w-[420px] leading-relaxed">Its owner stopped sharing this workspace with the team, or archived it.</p>
   </div>
   <div v-else class="h-full flex flex-col items-center justify-center bg-transparent">
-    <div class="p-8 flex flex-col items-center gap-4 opacity-50">
-      <div class="w-12 h-12 rounded-full border-4 border-gray-200 dark:border-zinc-700 border-t-gray-900 dark:border-t-white animate-spin"></div>
-      <p class="text-[10px] font-semibold text-gray-500 dark:text-zinc-500">Loading Context...</p>
-    </div>
+    <LoadingState class="p-8" />
   </div>
 </template>
 
 <script setup>
 import { ref, onMounted, computed, onUnmounted, watch, nextTick } from 'vue';
+import { useEscapeKey } from '../composables/useEscapeKey';
 import { isInlineImage } from '../composables/useAttachmentDownload';
 import AttachmentPreview from '../components/AttachmentPreview.vue';
+import LoadingState from '../components/LoadingState.vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, updateTaskAssignee, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY } from '../api';
 import { useTooltipStore } from '../stores/tooltipStore';
@@ -1058,7 +1060,7 @@ import MarkdownBody from '../components/MarkdownBody.vue';
 import A2uiSurface from '../components/a2ui/A2uiSurface.vue';
 import A2uiPinnedCard from '../components/a2ui/A2uiPinnedCard.vue';
 import { FOLDED_CARD, PIN_ICON, isProgressCard, useCardPins } from '../composables/useCardPins';
-import { CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, fieldClass } from '../utils/formStyles';
+import { CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, COUNT_BADGE, fieldClass } from '../utils/formStyles';
 import DateTimeInput from '../components/DateTimeInput.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import { isCardMetadata } from '../a2ui/surface.js';
@@ -1413,6 +1415,36 @@ function onDrop(e) {
   processFiles(e.dataTransfer.files);
 }
 const isStatusMenuOpen = ref(false);
+const STATUS_CHOICES = ['notstarted', 'ongoing', 'completed', 'rejected'];
+const statusTrigger = ref(null);
+const statusMenu = ref(null);
+const statusItems = () => [...(statusMenu.value?.querySelectorAll('[role=menuitem]') ?? [])];
+// A menu takes the focus when it opens, on the current status, so the arrows,
+// Home/End and Escape work from the keyboard; Escape hands the focus back.
+function toggleStatusMenu() {
+  isStatusMenuOpen.value = !isStatusMenuOpen.value;
+  if (!isStatusMenuOpen.value) return;
+  nextTick(() => {
+    const items = statusItems();
+    (items.find(el => el.tabIndex === 0) ?? items[0])?.focus();
+  });
+}
+function closeStatusMenu(refocus = false) {
+  isStatusMenuOpen.value = false;
+  if (refocus) statusTrigger.value?.focus();
+}
+function onStatusMenuKey(e) {
+  const items = statusItems();
+  const i = items.indexOf(document.activeElement);
+  const next = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1 }[e.key];
+  if (next === undefined) return;
+  e.preventDefault();
+  items[(next + items.length) % items.length].focus();
+}
+useEscapeKey(() => {
+  if (!isStatusMenuOpen.value) return false;
+  closeStatusMenu(true);
+});
 const isDescriptionCollapsed = ref(true);
 const isTaskBodyRaw = ref(false);
 const taskBodyCopied = ref(false);

@@ -11,6 +11,7 @@
 -->
 <script setup>
 import { computed, ref } from 'vue'
+import { COUNT_BADGE } from '../utils/formStyles'
 import { useRoute, useRouter } from 'vue-router'
 import ContextMenu from './ContextMenu.vue'
 import ForkIcon from './ForkIcon.vue'
@@ -110,7 +111,7 @@ function onWorkspaceMenuSelect(key) {
           <span class="truncate flex-1">{{ ws === group.workspace ? toKebabCase(ws.name) : forkShortName(ws, group.workspace) }}</span>
           <span v-if="activityOf(ws).queued" data-test="sidebar-queued"
                 :title="`${activityOf(ws).queued} queued for the agent`"
-                class="shrink-0 min-w-4 px-1 rounded text-[10px] leading-4 text-center font-medium tabular-nums bg-black/5 dark:bg-white/10 text-gray-500 dark:text-zinc-400">{{ activityOf(ws).queued }}</span>
+                :class="[COUNT_BADGE, 'shrink-0']">{{ activityOf(ws).queued }}</span>
           <button v-if="!ws.forkOfId && group.forks.length > 0" type="button"
                   @click.prevent.stop="toggleGroup(ws.id)"
                   :aria-expanded="!isGroupCollapsed(ws.id)"

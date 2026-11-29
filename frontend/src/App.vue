@@ -367,7 +367,7 @@
                   <span v-else>{{ user?.name?.charAt(0) || user?.email?.charAt(0) || '?' }}</span>
                 </div>
                 <div class="min-w-0 flex-1">
-                  <p class="text-[13px] font-medium text-gray-900 dark:text-zinc-100 truncate" :title="user?.email">{{ user?.name || user?.email || 'Loading...' }}</p>
+                  <p class="text-[13px] font-medium text-gray-900 dark:text-zinc-100 truncate" :title="user?.email">{{ user?.name || user?.email || 'Loading…' }}</p>
                   <p v-if="user?.name && user?.email" class="text-xs text-gray-500 dark:text-zinc-400 truncate" :title="user.email">{{ user.email }}</p>
                   <p v-if="activeProfile" class="text-[11px] text-gray-400 dark:text-zinc-500 truncate" :title="activeProfile.serverUrl">{{ activeProfile.label }}<template v-if="activeProfile.serverUrl"> · {{ activeProfile.serverUrl }}</template></p>
                   <!-- The profile you have just signed in on is the one that

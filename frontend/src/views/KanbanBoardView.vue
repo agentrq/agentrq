@@ -7,7 +7,7 @@
 <template>
   <div class="flex flex-col h-full w-full bg-transparent min-h-0">
     <div v-if="loading" class="flex-1 flex items-center justify-center py-20">
-      <LoadingState label="Loading board..." />
+      <LoadingState label="Loading boardâ¦" />
     </div>
 
     <div v-else class="flex-1 flex gap-2 md:gap-3 p-3 md:p-4 min-h-0">
@@ -26,7 +26,7 @@
         <div class="flex items-center gap-1.5 px-2.5 md:px-3 py-2.5 shrink-0 min-w-0">
           <div class="w-1.5 h-1.5 rounded-full shrink-0" :class="col.dot"></div>
           <h3 class="text-[10px] font-semibold text-gray-500 dark:text-zinc-400 uppercase tracking-wider md:tracking-widest truncate">{{ col.title }}</h3>
-          <span class="text-[9px] font-bold text-gray-500 dark:text-zinc-500 bg-gray-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded-sm shrink-0 ml-auto">{{ buckets[col.id].length }}</span>
+          <span :class="[COUNT_BADGE, 'shrink-0 ml-auto']">{{ buckets[col.id].length }}</span>
         </div>
 
         <!-- Cards -->
@@ -180,7 +180,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
-import { CHAT_PRIMARY_BUTTON } from '../utils/formStyles';
+import { CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchTasks, fetchGlobalTasks, fetchTeamTasks, updateTaskStatus, updateTaskOrder, moveTask, updateTaskAssignee, sendPermissionVerdict } from '../api';
 import { useEventBus } from '../useEventBus';

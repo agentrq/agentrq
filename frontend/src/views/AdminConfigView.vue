@@ -23,9 +23,7 @@
           {{ error }}
         </div>
 
-        <div v-if="blocks === null" class="py-8 text-center text-[10px] font-black text-gray-300 dark:text-zinc-400 animate-pulse">
-          Loading...
-        </div>
+        <LoadingState v-if="blocks === null" class="py-8" />
 
         <div v-else-if="blocks.length" class="flex flex-col md:flex-row gap-4 md:gap-8 min-w-0">
           <!-- On a phone the tabs are a select, so nothing scrolls sideways. -->
@@ -78,6 +76,7 @@
 import { computed, onMounted, provide, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
+import LoadingState from '../components/LoadingState.vue'
 import AdminConfigFields from '../components/AdminConfigFields.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'

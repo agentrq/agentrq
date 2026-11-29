@@ -54,7 +54,7 @@
         <div v-for="grp in displayGroups" :key="grp.title" class="mb-4 md:last:mb-0">
           <div class="mb-3 flex items-center gap-3">
             <h3 class="text-[10px] font-semibold text-gray-500 dark:text-zinc-400 uppercase tracking-widest">{{ grp.title }}</h3>
-            <span class="text-[9px] font-bold text-gray-500 dark:text-zinc-500 bg-gray-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded-sm">{{ grp.totalCount !== undefined ? grp.totalCount : grp.tasks.length }}</span>
+            <span :class="COUNT_BADGE">{{ grp.totalCount !== undefined ? grp.totalCount : grp.tasks.length }}</span>
           </div>
           
           <div v-if="grp.tasks.length === 0" class="py-4 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-[11px] text-gray-500 dark:text-zinc-500 font-medium">
@@ -142,7 +142,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
-import { CHAT_PRIMARY_BUTTON } from '../utils/formStyles';
+import { CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
 import { useRouter } from 'vue-router';
 import cronParser from 'cron-parser';
 import { deleteTask, respondToTask, updateTaskOrder, updateTaskStatus, sendPermissionVerdict, updateTaskAssignee, moveTask, fetchTasks, fetchTaskCounts } from '../api';

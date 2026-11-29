@@ -167,3 +167,18 @@ export const SWITCH_KNOB =
 
 /** The card a form sits in. */
 export const FORM_CARD = 'bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-sm';
+
+/**
+ * A count beside a heading, tab or row, and the red one that asks for action
+ * (pending invitations). One pill size everywhere; add only placement classes.
+ * The text box is trimmed to the digits' cap height and padded back to 16px,
+ * or the font's ascent leaves the digit visibly low; the fill is translucent
+ * so the pill shows on a grey toggle as well as on white.
+ */
+const BADGE =
+  'inline-block min-w-4 px-1 py-[4px] rounded-full text-center text-[9px] leading-none font-bold tabular-nums ' +
+  '[text-box:trim-both_cap_alphabetic]';
+
+export const COUNT_BADGE = `${BADGE} bg-black/5 dark:bg-white/10 text-gray-600 dark:text-zinc-300`;
+
+export const ALERT_BADGE = `${BADGE} bg-red-500 text-white`;
