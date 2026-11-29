@@ -84,12 +84,7 @@
                   class="block px-2 py-1 rounded-lg border border-gray-300 dark:border-zinc-600 text-[8px] font-black uppercase tracking-widest text-gray-600 dark:text-zinc-300 hover:bg-gray-100 dark:hover:bg-zinc-800">
             Give to team
           </button>
-          <button type="button" role="switch" data-test="skill-card-enabled"
-                  :aria-checked="skillSwitchOn(s, workspaceId)" :aria-label="`${workspaceId ? 'On in this workspace' : 'Available to agents'}: ${s.name}`"
-                  :title="switchTitle(s)"
-                  :disabled="pendingEnabled.has(s.name)" @click="toggleEnabled(s)" :class="SWITCH">
-            <span :class="SWITCH_KNOB"></span>
-          </button>
+          <ToggleSwitch data-test="skill-card-enabled" :model-value="skillSwitchOn(s, workspaceId)" :aria-label="`${workspaceId ? 'On in this workspace' : 'Available to agents'}: ${s.name}`" :title="switchTitle(s)" :disabled="pendingEnabled.has(s.name)" @update:model-value="toggleEnabled(s)" />
           </span>
         </template>
       </SkillCard>
@@ -102,6 +97,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import ToggleSwitch from './ToggleSwitch.vue';
 
 import {
   giveSkillToTeam,
@@ -133,7 +129,6 @@ import { useToasts } from '../composables/useToasts';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useEventBus } from '../useEventBus';
-import { SWITCH, SWITCH_KNOB } from '../utils/formStyles';
 import GiveSkillModal from './GiveSkillModal.vue';
 import SkillCard from './SkillCard.vue';
 import SkillImportForm from './SkillImportForm.vue';

@@ -39,13 +39,7 @@
             </button>
           </div>
         </div>
-        <button type="button" role="switch" data-test="team-skill-switch" :aria-checked="s.on"
-                :aria-label="`On in this workspace: ${s.name}`" :disabled="pending.has(s.id)" @click="toggle(s)"
-                class="relative shrink-0 block w-11 h-6 rounded-full border transition-colors disabled:opacity-50"
-                :class="s.on ? 'bg-gray-900 dark:bg-white border-gray-900 dark:border-white' : 'bg-gray-200 dark:bg-zinc-700 border-gray-300 dark:border-zinc-600'">
-          <span class="absolute top-[3px] w-4 h-4 rounded-full transition-all"
-                :class="s.on ? 'left-[23px] bg-white dark:bg-zinc-900' : 'left-[3px] bg-white dark:bg-zinc-400'"></span>
-        </button>
+        <ToggleSwitch data-test="team-skill-switch" :model-value="s.on" :aria-label="`On in this workspace: ${s.name}`" :disabled="pending.has(s.id)" @update:model-value="toggle(s)" />
       </li>
     </ul>
   </section>
@@ -53,6 +47,7 @@
 
 <script setup>
 import { ref } from 'vue';
+import ToggleSwitch from './ToggleSwitch.vue';
 import { setWorkspaceSkillEnabled, setWorkspaceTeamSkill } from '../api';
 import { useToasts } from '../composables/useToasts';
 

@@ -12,14 +12,7 @@
     <ul class="divide-y divide-gray-100 dark:divide-zinc-800">
       <li v-for="row in rows" :key="row.teamId" data-test="pano-share-row" class="py-2 flex items-center gap-3">
         <p class="flex-1 min-w-0 text-[12px] font-bold text-gray-700 dark:text-zinc-300 truncate">{{ row.teamName }}</p>
-        <button type="button" role="switch" data-test="pano-share-switch" :aria-checked="row.on"
-                :aria-label="`Share ${title} with ${row.teamName}`" :disabled="loading || pending.has(row.teamId)"
-                @click="toggle(row)"
-                class="shrink-0 w-9 h-5 rounded-full border transition-colors relative disabled:opacity-50"
-                :class="row.on ? 'bg-gray-900 dark:bg-white border-gray-900 dark:border-white' : 'bg-gray-200 dark:bg-zinc-700 border-gray-300 dark:border-zinc-600'">
-          <span class="absolute top-[2px] w-3.5 h-3.5 rounded-full transition-all"
-                :class="row.on ? 'left-[18px] bg-white dark:bg-zinc-900' : 'left-[2px] bg-white dark:bg-zinc-400'"></span>
-        </button>
+        <ToggleSwitch data-test="pano-share-switch" :model-value="row.on" :aria-label="`Share ${title} with ${row.teamName}`" :disabled="loading || pending.has(row.teamId)" @update:model-value="toggle(row)" />
       </li>
     </ul>
 
@@ -33,6 +26,7 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue';
+import ToggleSwitch from './ToggleSwitch.vue';
 import { listPanoShares, sharePanoDoc, unsharePanoDoc } from '../api';
 import { useTeamStore } from '../stores/teamStore';
 import { useToasts } from '../composables/useToasts';

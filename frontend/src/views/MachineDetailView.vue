@@ -15,6 +15,7 @@
  */
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import ToggleSwitch from '../components/ToggleSwitch.vue'
 import {
   useMachineDetail,
   updateConsequence,
@@ -708,21 +709,7 @@ async function stopSession(id) {
                   {{ machine.enabled ? 'Disable' : 'Enable' }}
                 </button>
                 <!-- A phone gets the switch workspace settings uses instead. -->
-                <button
-                  type="button"
-                  role="switch"
-                  :aria-checked="machine.enabled"
-                  aria-label="Enabled"
-                  :disabled="busy"
-                  @click="toggleEnabled"
-                  class="sm:hidden shrink-0 w-11 h-6 rounded-full border transition-colors relative disabled:opacity-50"
-                  :class="machine.enabled ? 'bg-gray-900 dark:bg-white border-gray-900 dark:border-white' : 'bg-gray-200 dark:bg-zinc-700 border-gray-300 dark:border-zinc-600'"
-                >
-                  <span
-                    class="absolute top-[3px] w-4 h-4 rounded-full transition-all"
-                    :class="machine.enabled ? 'left-[23px] bg-white dark:bg-zinc-900' : 'left-[3px] bg-white dark:bg-zinc-400'"
-                  ></span>
-                </button>
+                <ToggleSwitch :model-value="machine.enabled" aria-label="Enabled" :disabled="busy" @update:model-value="toggleEnabled" class="sm:hidden" />
               </div>
             </div>
 

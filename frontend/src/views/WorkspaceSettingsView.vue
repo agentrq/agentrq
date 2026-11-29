@@ -145,12 +145,7 @@
                           A task you create here without a title is named from its description by the local AI model, in the background.
                         </p>
                       </div>
-                      <button type="button" role="switch" :aria-checked="autoTitleOn" @click="toggleAutoTitle"
-                              class="shrink-0 mt-1 w-11 h-6 rounded-full border transition-colors relative"
-                              :class="autoTitleOn ? 'bg-gray-900 dark:bg-white border-gray-900 dark:border-white' : 'bg-gray-200 dark:bg-zinc-700 border-gray-300 dark:border-zinc-600'">
-                        <span class="absolute top-[3px] w-4 h-4 rounded-full transition-all"
-                              :class="autoTitleOn ? 'left-[23px] bg-white dark:bg-zinc-900' : 'left-[3px] bg-white dark:bg-zinc-400'"></span>
-                      </button>
+                      <ToggleSwitch :model-value="autoTitleOn" @update:model-value="toggleAutoTitle" aria-label="Name untitled tasks" class="mt-1" />
                     </div>
                   </div>
 
@@ -196,12 +191,7 @@
                           <span class="block mt-1 text-gray-500 dark:text-zinc-500">This choice is not shared with your other devices, and the server is always what an open task shows.</span>
                         </p>
                       </div>
-                      <button type="button" role="switch" :aria-checked="localCacheOn" @click="toggleLocalCache"
-                              class="shrink-0 mt-1 w-11 h-6 rounded-full border transition-colors relative"
-                              :class="localCacheOn ? 'bg-gray-900 dark:bg-white border-gray-900 dark:border-white' : 'bg-gray-200 dark:bg-zinc-700 border-gray-300 dark:border-zinc-600'">
-                        <span class="absolute top-[3px] w-4 h-4 rounded-full transition-all"
-                              :class="localCacheOn ? 'left-[23px] bg-white dark:bg-zinc-900' : 'left-[3px] bg-white dark:bg-zinc-400'"></span>
-                      </button>
+                      <ToggleSwitch :model-value="localCacheOn" @update:model-value="toggleLocalCache" aria-label="Keep a copy on this device" class="mt-1" />
                     </div>
 
                     <!-- Retention. Only meaningful while something is being
@@ -566,10 +556,7 @@
                           <span class="text-[10px] text-red-600 dark:text-red-400 font-bold mt-0.5 uppercase tracking-tight">Warning: Agent will not ask for permission</span>
                         </div>
                       </div>
-                      <div class="relative inline-flex items-center cursor-pointer">
-                        <input type="checkbox" v-model="form.allowAllCommands" class="sr-only peer" />
-                        <div class="w-10 h-6 bg-gray-200 dark:bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-4 peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-black dark:peer-checked:bg-white dark:peer-checked:after:bg-zinc-900"></div>
-                      </div>
+                      <ToggleSwitch v-model="form.allowAllCommands" />
                     </label>
                   </div>
 
@@ -594,10 +581,7 @@
                           </span>
                         </div>
                       </div>
-                      <div class="relative inline-flex items-center cursor-pointer shrink-0">
-                        <input type="checkbox" v-model="form.clearContextDefault" class="sr-only peer" />
-                        <div class="w-10 h-6 bg-gray-200 dark:bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-4 peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-black dark:peer-checked:bg-white dark:peer-checked:after:bg-zinc-900"></div>
-                      </div>
+                      <ToggleSwitch v-model="form.clearContextDefault" />
                     </label>
                   </div>
                 </fieldset>
@@ -614,10 +598,7 @@
                             </div>
                             <span class="text-xs font-bold text-gray-700 dark:text-zinc-200">{{ evt.label }}</span>
                           </div>
-                          <div class="relative inline-flex items-center cursor-pointer">
-                            <input type="checkbox" v-model="form.notificationSettings[evt.key]" class="sr-only peer" />
-                            <div class="w-10 h-6 bg-gray-200 dark:bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-4 peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-black dark:peer-checked:bg-white dark:peer-checked:after:bg-zinc-900"></div>
-                          </div>
+                          <ToggleSwitch v-model="form.notificationSettings[evt.key]" />
                         </label>
                       </div>
                    </fieldset>
@@ -973,6 +954,7 @@
 
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue';
+import ToggleSwitch from '../components/ToggleSwitch.vue';
 import { useRoute, useRouter } from 'vue-router';
 import { API_BASE_URL, getWorkspace, updateWorkspace, archiveWorkspace, unarchiveWorkspace, deleteWorkspace, resetWorkspaceId, getWorkspaceToken, setWorkspaceSlackChannel, removeWorkspaceSlackChannel } from '../api';
 import { useToasts } from '../composables/useToasts';

@@ -100,8 +100,8 @@ describe('teammates\' memory your agent reads', () => {
     expect(toggle('Alice').getAttribute('aria-checked')).toBe('true');
     expect(toggle('Bob').getAttribute('aria-checked')).toBe('false');
     expect(toggle('Alice').getAttribute('aria-label')).toBe('Your agent reads Alice\'s memory');
-    expect(toggle('Alice').querySelector('span').className).toContain('left-[23px]');
-    expect(toggle('Bob').querySelector('span').className).toContain('left-[3px]');
+    // The knob's place follows aria-checked (ToggleSwitch), so the two cannot disagree.
+    expect(toggle('Alice').querySelector('span').className).toContain('group-aria-checked:translate-x-5');
   });
 
   it('names a teammate with no name as a member', async () => {
