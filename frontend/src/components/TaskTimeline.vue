@@ -6,8 +6,10 @@
 
 <template>
   <div v-if="segments.length" class="flex min-w-0" :class="compact ? 'items-center gap-3' : 'flex-col-reverse gap-1'" data-testid="task-timeline">
-    <!-- The dots: one per transition, the time spent in a state on the line to the next -->
-    <ol class="flex items-start min-w-0 overflow-x-auto no-scrollbar" :class="compact ? 'flex-1 pr-1' : 'w-full pb-0.5'">
+    <!-- The dots: one per transition, the time spent in a state on the line to the next.
+         A scroll box clips at its padding edge, so the padding (cancelled by the margin)
+         keeps the current dot's ring and ping inside it. -->
+    <ol class="flex items-start min-w-0 overflow-x-auto no-scrollbar pl-1.5 -ml-1.5 pt-1.5 -mt-1.5 pb-1.5" :class="compact ? 'flex-1 pr-1 -mb-1.5' : 'self-stretch -mb-1'" data-testid="task-timeline-dots">
       <li v-for="(s, i) in shown" :key="i"
           class="flex flex-col min-w-0"
           :class="[i < shown.length - 1 ? 'flex-1' : 'shrink-0', compact ? 'min-w-5' : 'min-w-[4.5rem]']"
