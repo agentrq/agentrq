@@ -11,11 +11,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, h } from 'vue'
 
+import { reactive } from 'vue'
+
 const push = vi.fn()
-let hash = ''
+const route = reactive({ params: { id: 'm9' }, query: {}, hash: '' })
+const replace = vi.fn((to) => {
+  route.hash = to.hash
+})
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { id: 'm9' }, hash }),
-  useRouter: () => ({ push }),
+  useRoute: () => route,
+  useRouter: () => ({ push, replace }),
 }))
 
 let handler = null
@@ -30,10 +35,11 @@ vi.mock('../src/useEventBus', () => ({
 }))
 
 const MACHINE = { id: 'm9', name: 'box', enabled: true, online: true, os: 'linux', arch: 'amd64', version: '0.9.3' }
+let listed = []
 
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
-  fetchMachines: () => Promise.resolve({ machines: [] }),
+  fetchMachines: () => Promise.resolve({ machines: listed.slice() }),
   createEnrolmentCode: () => Promise.resolve({ code: 'ABCD-EFGH' }),
   serverOrigin: () => Promise.resolve('https://agentrq.example'),
   getMachine: () => Promise.resolve({ machine: MACHINE }),
@@ -63,8 +69,10 @@ const headings = (el) => [...el.querySelectorAll('h2')].map((h2) => h2.textConte
 
 beforeEach(() => {
   push.mockReset()
+  replace.mockClear()
   handler = null
-  hash = ''
+  route.hash = ''
+  listed = []
 })
 afterEach(() => {
   app?.unmount()
@@ -76,6 +84,7 @@ describe('MachinesView: a machine enrolled while the code is on screen', () => {
     const el = await mount(MachinesView)
     expect(headings(el)).toContain('Add a machine')
 
+    listed = [MACHINE]
     handler({ type: 'machine.updated', payload: { id: 'm9', version: '0.9.3' } })
     await settle()
 
@@ -86,15 +95,36 @@ describe('MachinesView: a machine enrolled while the code is on screen', () => {
 
 describe('MachineDetailView: a tab named in the hash', () => {
   it('opens on it', async () => {
-    hash = '#info'
+    route.hash = '#info'
     const el = await mount(MachineDetailView)
     expect(headings(el)).toContain('Resources')
     expect(headings(el)).not.toContain('Run an agent here')
   })
 
   it('falls back to the default for a hash that names no tab', async () => {
-    hash = '#nope'
+    route.hash = '#nope'
     const el = await mount(MachineDetailView)
     expect(headings(el)).toContain('Run an agent here')
+  })
+
+  it('drops the hash once another tab is picked, and follows a new one', async () => {
+    route.hash = '#info'
+    const el = await mount(MachineDetailView)
+    el.querySelector('#machine-tab-settings').click()
+    await settle()
+    expect(replace).toHaveBeenCalledWith({ query: {}, hash: '' })
+    expect(route.hash).toBe('')
+
+    route.hash = '#info'
+    await settle()
+    expect(headings(el)).toContain('Resources')
+  })
+
+  it('leaves the URL alone when there is no hash to drop', async () => {
+    const el = await mount(MachineDetailView)
+    el.querySelector('#machine-tab-settings').click()
+    route.hash = '#nope'
+    await settle()
+    expect(replace).not.toHaveBeenCalled()
   })
 })

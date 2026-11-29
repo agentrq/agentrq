@@ -235,17 +235,20 @@ describe('useMachines', () => {
     expect(h.m.error.value).toBe('Failed to create an enrolment code')
   })
 
-  // A new daemon announces itself the moment it connects; while a code is on
-  // screen, an id the list does not have is the machine just enrolled.
+  // A new daemon announces itself the moment it connects, but every machine
+  // also sends machine.updated on each heartbeat. So an unknown id is checked:
+  // it is the one just enrolled only if a re-read lists it and the read taken
+  // when the code was minted did not.
   it('hands over a machine enrolled while the code is on screen', async () => {
     const onEnrolled = vi.fn()
     const h = harness({ onEnrolled })
     await h.m.load()
     await h.m.requestCode()
-    h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm2', version: '0.9.3' } })
+    h.fetchMachines.mockResolvedValue({ machines: [machine(), machine({ id: 'm2' })] })
+    await h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm2', version: '0.9.3' } })
     expect(onEnrolled).toHaveBeenCalledWith('m2')
     expect(h.m.enrolmentCode.value).toBeNull()
-    expect(h.m.machines.value).toHaveLength(1)
+    expect(h.m.machines.value).toHaveLength(2)
   })
 
   it('does not hand over a listed machine, or any machine with no code on screen', async () => {
@@ -261,12 +264,140 @@ describe('useMachines', () => {
     expect(h.m.machines.value[0].version).toBe('0.9.3')
   })
 
+  // The first load failed, so the list is empty: an existing machine's
+  // heartbeat must not be taken for the enrolment.
+  it("stays put for an existing machine's heartbeat when the first load failed", async () => {
+    const onEnrolled = vi.fn()
+    const h = harness({ onEnrolled })
+    h.fetchMachines.mockRejectedValueOnce(new Error('down'))
+    await h.m.load()
+    expect(h.m.machines.value).toEqual([])
+    await h.m.requestCode()
+    await h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm1', metrics: {} } })
+    expect(onEnrolled).not.toHaveBeenCalled()
+    expect(h.m.enrolmentCode.value).not.toBeNull()
+    expect(h.m.machines.value).toHaveLength(1)
+  })
+
+  // Still loading: the list is empty, and the code's own read lists it.
+  it("stays put for an existing machine's heartbeat while the list is loading", async () => {
+    const onEnrolled = vi.fn()
+    const h = harness({ onEnrolled })
+    await h.m.requestCode()
+    h.m.machines.value = []
+    await h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm1', metrics: {} } })
+    expect(onEnrolled).not.toHaveBeenCalled()
+    expect(h.m.enrolmentCode.value).not.toBeNull()
+  })
+
+  // Enrolled from another tab before this code was minted: in the baseline.
+  it('stays put for a machine enrolled elsewhere before the code', async () => {
+    const onEnrolled = vi.fn()
+    const h = harness({ onEnrolled })
+    await h.m.load()
+    h.fetchMachines.mockResolvedValue({ machines: [machine(), machine({ id: 'm3' })] })
+    await h.m.requestCode()
+    h.m.machines.value = [machine()]
+    await h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm3' } })
+    expect(onEnrolled).not.toHaveBeenCalled()
+    expect(h.m.machines.value).toHaveLength(2)
+  })
+
+  it('stays put for an unknown id the re-read does not list', async () => {
+    const onEnrolled = vi.fn()
+    const h = harness({ onEnrolled })
+    await h.m.load()
+    await h.m.requestCode()
+    await h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm4' } })
+    expect(onEnrolled).not.toHaveBeenCalled()
+    expect(h.m.enrolmentCode.value).not.toBeNull()
+  })
+
+  // With no read at minting there is nothing to tell new from old.
+  it('opens nothing when the read at minting failed', async () => {
+    const onEnrolled = vi.fn()
+    const h = harness({ onEnrolled })
+    await h.m.load()
+    h.fetchMachines.mockRejectedValueOnce(new Error('down'))
+    expect(await h.m.requestCode()).toEqual({ code: 'ABCD-EFGH', expiresAt: 'later' })
+    h.fetchMachines.mockResolvedValue({ machines: [machine(), machine({ id: 'm2' })] })
+    await h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm2' } })
+    expect(onEnrolled).not.toHaveBeenCalled()
+    expect(h.m.machines.value).toHaveLength(2)
+  })
+
+  it('keeps the code when the re-read fails, and asks again on the next event', async () => {
+    const onEnrolled = vi.fn()
+    const h = harness({ onEnrolled })
+    await h.m.load()
+    await h.m.requestCode()
+    h.fetchMachines.mockRejectedValueOnce(new Error('down'))
+    await h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm2' } })
+    expect(onEnrolled).not.toHaveBeenCalled()
+    h.fetchMachines.mockResolvedValue({ machines: [machine(), machine({ id: 'm2' })] })
+    await h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm2' } })
+    expect(onEnrolled).toHaveBeenCalledWith('m2')
+  })
+
+  it('reads once for a burst of events about the same id', async () => {
+    const onEnrolled = vi.fn()
+    const h = harness({ onEnrolled })
+    await h.m.load()
+    await h.m.requestCode()
+    h.fetchMachines.mockClear()
+    h.fetchMachines.mockResolvedValue({ machines: [machine(), machine({ id: 'm2' })] })
+    const first = h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm2' } })
+    await h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm2' } })
+    await first
+    expect(h.fetchMachines).toHaveBeenCalledTimes(1)
+    expect(onEnrolled).toHaveBeenCalledTimes(1)
+  })
+
+  // Dismissed (or replaced) while a read was out: its answer is stale.
+  it('ignores a read that comes back after the code was put away', async () => {
+    const onEnrolled = vi.fn()
+    const h = harness({ onEnrolled })
+    await h.m.load()
+    await h.m.requestCode()
+    h.fetchMachines.mockResolvedValue({ machines: [machine(), machine({ id: 'm2' })] })
+    const pending = h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm2' } })
+    h.m.dismissCode()
+    await pending
+    expect(onEnrolled).not.toHaveBeenCalled()
+    expect(h.m.machines.value).toHaveLength(1)
+  })
+
+  it('keeps no baseline from a minting read that lands after the code was put away', async () => {
+    const onEnrolled = vi.fn()
+    const h = harness({ onEnrolled })
+    await h.m.load()
+    let resolve
+    h.fetchMachines.mockReturnValueOnce(new Promise((r) => (resolve = r)))
+    const minting = h.m.requestCode()
+    await new Promise((r) => setTimeout(r, 0))
+    h.m.dismissCode()
+    resolve({ machines: [machine(), machine({ id: 'm9' })] })
+    await minting
+    expect(h.m.machines.value).toHaveLength(1)
+  })
+
   it('ignores an enrolment when nobody asked to hear about it', async () => {
     const h = harness()
     await h.m.load()
     await h.m.requestCode()
-    h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm2' } })
+    h.fetchMachines.mockResolvedValue({ machines: [machine(), machine({ id: 'm2' })] })
+    await h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm2' } })
     expect(h.m.enrolmentCode.value).toBeNull()
+  })
+
+  it('reads an empty answer as no machines', async () => {
+    const onEnrolled = vi.fn()
+    const h = harness({ onEnrolled })
+    h.fetchMachines.mockResolvedValue(null)
+    await h.m.requestCode()
+    await h.m.handleEvent({ type: 'machine.updated', payload: { id: 'm2' } })
+    expect(h.m.machines.value).toEqual([])
+    expect(onEnrolled).not.toHaveBeenCalled()
   })
 
   it('folds live metrics into the row', async () => {

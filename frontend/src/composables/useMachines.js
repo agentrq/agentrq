@@ -121,6 +121,14 @@ export function useMachines(deps = {}) {
     }
   }
 
+  // The machines that existed when the code was minted, read after minting it.
+  // Every machine sends machine.updated on each heartbeat, so an id the list
+  // lacks proves nothing — the list may have failed to load, or the machine
+  // came from another tab. Only one missing from this read enrolled since.
+  // null when that read failed: then nothing is taken for the enrolment.
+  let baseline = null
+  const checking = new Set()
+
   async function requestCode() {
     error.value = ''
     try {
@@ -128,26 +136,54 @@ export function useMachines(deps = {}) {
       // is a command somebody will copy and then have to debug.
       origin.value = await serverOrigin()
       enrolmentCode.value = await createEnrolmentCode()
-      return enrolmentCode.value
     } catch (e) {
       error.value = e?.message || 'Failed to create an enrolment code'
       return null
     }
+    const code = enrolmentCode.value
+    baseline = null
+    try {
+      const data = await fetchMachines()
+      if (enrolmentCode.value === code) {
+        machines.value = data?.machines ?? []
+        baseline = new Set(machines.value.map((m) => m.id))
+      }
+    } catch {
+      // The code is still good; it just cannot open the machine by itself.
+    }
+    return code
   }
 
   function dismissCode() {
     enrolmentCode.value = null
   }
 
-  function handleEvent(event) {
-    if (event?.type === 'machine.updated') {
-      // A machine the list has never seen, while a code is on screen, is the
-      // one just enrolled: its daemon announces itself as soon as it connects.
-      const id = event.payload?.id
-      if (id && enrolmentCode.value && !machines.value.some((m) => m.id === id)) {
+  // An unknown id while a code is on screen: re-read the list, and open the
+  // machine only if it is there now and was not when the code was minted.
+  async function checkEnrolled(id) {
+    if (checking.has(id)) return
+    checking.add(id)
+    const code = enrolmentCode.value
+    try {
+      const list = (await fetchMachines())?.machines ?? []
+      if (enrolmentCode.value !== code) return
+      machines.value = list
+      if (baseline && !baseline.has(id) && list.some((m) => m.id === id)) {
         enrolmentCode.value = null
         onEnrolled(id)
-        return
+      }
+    } catch {
+      // The next event for it asks again.
+    } finally {
+      checking.delete(id)
+    }
+  }
+
+  function handleEvent(event) {
+    if (event?.type === 'machine.updated') {
+      const id = event.payload?.id
+      if (id && enrolmentCode.value && !machines.value.some((m) => m.id === id)) {
+        return checkEnrolled(id)
       }
       machines.value = applyMachineEvent(machines.value, event)
       return
