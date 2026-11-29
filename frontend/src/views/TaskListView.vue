@@ -111,7 +111,7 @@
         
         <!-- Task List -->
         <div v-if="loading" class="flex-1 overflow-y-auto custom-scrollbar min-h-0 px-2 pb-20 relative flex items-center justify-center">
-          <LoadingState label="Loading tasks..." />
+          <LoadingState label="Loading tasksâ¦" />
         </div>
         
         <!-- A team with nothing shared yet (§9): say how it fills up. -->
@@ -125,7 +125,7 @@
           <div v-for="grp in displayGroups" :key="grp.title" class="mb-4 @min-[48rem]:last:mb-0">
             <div class="mb-3 flex items-center gap-3">
               <h3 class="text-[10px] font-semibold text-gray-500 dark:text-zinc-400 uppercase tracking-widest">{{ grp.title }}</h3>
-              <span class="text-[9px] font-bold text-gray-500 dark:text-zinc-500 bg-gray-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded-sm">{{ grp.tasks.length }}</span>
+              <span :class="COUNT_BADGE">{{ grp.tasks.length }}</span>
             </div>
             
             <div v-if="grp.tasks.length === 0" class="py-4 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-[11px] text-gray-500 dark:text-zinc-500 font-medium">
@@ -237,7 +237,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
-import { CHAT_PRIMARY_BUTTON } from '../utils/formStyles';
+import { CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchGlobalTasks, fetchTeamTasks, sendPermissionVerdict, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask } from '../api';
 import { useToasts } from '../composables/useToasts';
@@ -697,11 +697,11 @@ const getTaskBgStyle = (t) => {
     return 'bg-white dark:bg-zinc-800 border-l-gray-400 dark:border-l-gray-500 shadow-sm';
   }
   
-  if (t.status === 'ongoing') return 'bg-yellow-50/50 dark:bg-yellow-900/5 hover:bg-yellow-50 dark:hover:bg-yellow-900/20 hover:shadow-sm';
-  if (t.status === 'blocked') return 'bg-red-50/50 dark:bg-red-900/5 hover:bg-red-50 dark:hover:bg-red-900/20 hover:shadow-sm';
-  if (t.status === 'completed') return 'bg-gray-50/50 dark:bg-zinc-900/5 hover:bg-gray-100 dark:hover:bg-zinc-800/80 hover:shadow-sm';
-  if (t.status === 'cron') return 'bg-sky-50/50 dark:bg-sky-900/5 hover:bg-sky-50 dark:hover:bg-sky-900/20 hover:shadow-sm';
-  return 'bg-white/40 dark:bg-zinc-900/30 hover:bg-white dark:hover:bg-zinc-900/80 hover:shadow-sm';
+  if (t.status === 'ongoing') return 'bg-yellow-50/50 dark:bg-yellow-900/5 hover:bg-yellow-50 dark:hover:bg-yellow-900/20';
+  if (t.status === 'blocked') return 'bg-red-50/50 dark:bg-red-900/5 hover:bg-red-50 dark:hover:bg-red-900/20';
+  if (t.status === 'completed') return 'bg-gray-50/50 dark:bg-zinc-900/5 hover:bg-gray-100 dark:hover:bg-zinc-800/80';
+  if (t.status === 'cron') return 'bg-sky-50/50 dark:bg-sky-900/5 hover:bg-sky-50 dark:hover:bg-sky-900/20';
+  return 'bg-white/40 dark:bg-zinc-900/30 hover:bg-white dark:hover:bg-zinc-900/80';
 };
 
 const getTaskLabel = (status) => {

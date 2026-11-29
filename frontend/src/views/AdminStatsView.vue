@@ -26,9 +26,7 @@
       <div class="px-4 flex flex-col gap-8 pb-10">
         <p v-if="error" data-test="admin-error" class="text-xs text-red-600 dark:text-red-400">{{ error }}</p>
 
-        <div v-if="!stats" class="py-8 text-center text-[10px] font-black text-gray-300 dark:text-zinc-400 animate-pulse">
-          Loading...
-        </div>
+        <LoadingState v-if="!stats" class="py-8" />
 
         <template v-else>
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -98,6 +96,7 @@ import { computed, onMounted, onUnmounted } from 'vue'
 import { BUTTON, DISABLED_BUTTON, PRIMARY_COLORS } from '../utils/formStyles'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
+import LoadingState from '../components/LoadingState.vue'
 import { useAdminStats } from '../composables/useAdminStats'
 import { withClock } from '../composables/useTimeFormat'
 

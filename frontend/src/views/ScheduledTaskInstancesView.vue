@@ -101,7 +101,7 @@
         <div class="flex items-center justify-between mb-8">
           <div class="flex items-center gap-3">
             <h3 class="text-xs font-black text-gray-900 dark:text-zinc-100 uppercase tracking-widest">Recent Instances</h3>
-            <span class="text-[10px] font-black text-gray-500 dark:text-zinc-400 bg-gray-100 dark:bg-zinc-800 rounded-md px-2 py-0.5 border border-gray-200 dark:border-zinc-700 shadow-sm">{{ instances.length }}</span>
+            <span :class="COUNT_BADGE">{{ instances.length }}</span>
           </div>
         </div>
 
@@ -137,21 +137,20 @@
   </div>
 
   <div v-else class="h-full flex items-center justify-center bg-transparent">
-    <div class="p-8 flex flex-col items-center gap-4 opacity-50">
-      <div class="w-12 h-12 rounded-full border-4 border-gray-200 dark:border-zinc-700 border-t-gray-900 dark:border-t-white animate-spin"></div>
-      <p class="text-[10px] font-semibold text-gray-500 dark:text-zinc-500">Loading Instances...</p>
-    </div>
+    <LoadingState class="p-8" />
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue';
+import { COUNT_BADGE } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import cronParser from 'cron-parser';
 import { renderMarkdown } from '../utils/markdown';
 import { fetchTasks, getWorkspace, getAttachmentUrl } from '../api';
 import { isInlineImage } from '../composables/useAttachmentDownload';
 import AttachmentPreview from '../components/AttachmentPreview.vue';
+import LoadingState from '../components/LoadingState.vue';
 import { useCron } from '../composables/useCron';
 import { taskDotClass } from '../composables/useTaskStatusStyle';
 import { withClock } from '../composables/useTimeFormat';

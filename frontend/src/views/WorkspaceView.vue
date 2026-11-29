@@ -33,7 +33,7 @@
     <!-- Workspace list -->
     <div v-if="listing" class="flex-1 overflow-y-auto px-4 pb-10 custom-scrollbar">
       <div v-if="loadingWorkspaces" class="py-8">
-        <LoadingState label="Loading Workspaces..." />
+        <LoadingState label="Loading Workspacesâ¦" />
       </div>
 
       <div v-else class="space-y-12">
@@ -132,7 +132,7 @@
           <div v-if="filteredArchivedWorkspaces.length > 0" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <div v-for="p in filteredArchivedWorkspaces"
                  :key="p.id"
-                 class="group relative border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-zinc-900/50 rounded-sm p-4 opacity-60 hover:opacity-100 hover:border-gray-300 dark:hover:border-zinc-700 transition-all cursor-pointer shadow-sm hover:shadow-md"
+                 class="group relative border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-zinc-900/50 rounded-sm p-4 opacity-60 hover:opacity-100 hover:border-gray-300 dark:hover:border-zinc-700 transition-all cursor-pointer shadow-sm"
                  @click="goToWorkspace(p.id)">
               
               <div class="flex items-center justify-between gap-3">

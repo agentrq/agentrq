@@ -26,9 +26,7 @@
           {{ error }}
         </div>
 
-        <div v-if="hooks === null" class="py-8 text-center text-[10px] font-black text-gray-300 dark:text-zinc-400 animate-pulse">
-          Loading...
-        </div>
+        <LoadingState v-if="hooks === null" class="py-8" />
 
         <div v-else-if="!hooks.length" data-test="hook-empty" class="py-10 px-4 text-center border border-dashed border-gray-200 dark:border-zinc-800 rounded-sm">
           <p class="text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500">No built-in hooks</p>
@@ -99,6 +97,7 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
+import LoadingState from '../components/LoadingState.vue'
 import DeleteModal from '../components/DeleteModal.vue'
 import HookIcon from '../components/HookIcon.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'

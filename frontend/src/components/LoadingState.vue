@@ -10,7 +10,7 @@
 defineProps({
   label: {
     type: String,
-    default: 'Loading...'
+    default: 'Loading…'
   }
 })
 </script>

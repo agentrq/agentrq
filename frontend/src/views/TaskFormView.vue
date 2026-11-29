@@ -68,7 +68,7 @@
             <!-- AI Sparkles Button -->
             <button v-if="isAutoTitleSupported && bodyRef && bodyRef.trim().length >= 5" type="button" @click="generateTitle(); tooltipStore.hide()"
                     :disabled="isGenerating"
-                    @mouseenter="tooltipStore.show($event, isModelLoading ? `Loading Model... ${modelProgress}%` : 'Generate title from description using local AI', 'top')"
+                    @mouseenter="tooltipStore.show($event, isModelLoading ? `Loading Modelâ¦ ${modelProgress}%` : 'Generate title from description using local AI', 'top')"
                     @mouseleave="tooltipStore.hide()"
                     class="p-1 hover:bg-gray-100 dark:hover:bg-zinc-800 rounded text-gray-400 dark:text-zinc-500 hover:text-sky-600 dark:hover:text-sky-400 transition-all shrink-0">
                <svg v-if="isGenerating" class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path></svg>
@@ -273,7 +273,7 @@ const canSubmit = computed(() =>
 );
 
 const titlePlaceholder = computed(() => {
-  if (isModelLoading.value) return `Loading AI Model... ${modelProgress.value}%`;
+  if (isModelLoading.value) return `Loading AI Modelâ¦ ${modelProgress.value}%`;
   if (isGenerating.value) return 'Generating title...';
   if (isEditMode.value) return isAutoTitleSupported ? 'Task Title (Click sparkle to auto-generate)' : 'Task Title';
   // Short enough to fit a phone; the sparkle button says what it does on hover.

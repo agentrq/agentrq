@@ -9,7 +9,7 @@
      click on a task opens the task; anywhere else opens the workspace. -->
 <template>
   <div data-test="workspace-card"
-       class="group relative bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-sm p-4 cursor-pointer transition-all duration-300 hover:border-gray-400 dark:hover:border-zinc-600 shadow-sm hover:shadow-md"
+       class="group relative bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-sm p-4 cursor-pointer transition-all duration-300 hover:border-gray-400 dark:hover:border-zinc-600 shadow-sm"
        :class="dimmed ? 'opacity-60 hover:opacity-100' : ''"
        @click="$emit('open', workspace)">
 

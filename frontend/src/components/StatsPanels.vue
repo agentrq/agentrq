@@ -25,7 +25,7 @@
     <!-- Summary Cards -->
     <div v-if="stats && stats.summary" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
       <!-- Tasks Completed -->
-      <div class="bg-white dark:bg-zinc-900/90 border border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-[#aec477]/40 rounded-sm p-5 flex flex-col gap-1.5 shadow-sm hover:shadow-md transition-all duration-200 group">
+      <div class="bg-white dark:bg-zinc-900/90 border border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-[#aec477]/40 rounded-sm p-5 flex flex-col gap-1.5 shadow-sm transition-all duration-200 group">
         <div class="flex items-center gap-1.5">
           <span class="w-1.5 h-1.5 rounded-full bg-zinc-800 dark:bg-[#aec477]"></span>
           <span class="text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-400 dark:group-hover:text-[#aec477] transition-colors">Completed</span>
@@ -34,7 +34,7 @@
       </div>
 
       <!-- Tasks Scheduled -->
-      <div class="bg-white dark:bg-zinc-900/90 border border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-zinc-700/80 rounded-sm p-5 flex flex-col gap-1.5 shadow-sm hover:shadow-md transition-all duration-200 group">
+      <div class="bg-white dark:bg-zinc-900/90 border border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-zinc-700/80 rounded-sm p-5 flex flex-col gap-1.5 shadow-sm transition-all duration-200 group">
         <div class="flex items-center gap-1.5">
           <span class="w-1.5 h-1.5 rounded-full bg-gray-400 dark:bg-zinc-500"></span>
           <span class="text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-400">Scheduled</span>
@@ -43,7 +43,7 @@
       </div>
 
       <!-- Messages -->
-      <div class="bg-white dark:bg-zinc-900/90 border border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-[#a8a3d9]/40 rounded-sm p-5 flex flex-col gap-1.5 shadow-sm hover:shadow-md transition-all duration-200 group">
+      <div class="bg-white dark:bg-zinc-900/90 border border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-[#a8a3d9]/40 rounded-sm p-5 flex flex-col gap-1.5 shadow-sm transition-all duration-200 group">
         <div class="flex items-center gap-1.5">
           <span class="w-1.5 h-1.5 rounded-full bg-zinc-800 dark:bg-[#a8a3d9]"></span>
           <span class="text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-400 dark:group-hover:text-[#a8a3d9] transition-colors">Messages</span>
@@ -52,7 +52,7 @@
       </div>
 
       <!-- Manual Approvals -->
-      <div class="bg-white dark:bg-zinc-900/90 border border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-zinc-700/80 rounded-sm p-5 flex flex-col gap-1.5 shadow-sm hover:shadow-md transition-all duration-200 group">
+      <div class="bg-white dark:bg-zinc-900/90 border border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-zinc-700/80 rounded-sm p-5 flex flex-col gap-1.5 shadow-sm transition-all duration-200 group">
         <div class="flex items-center gap-1.5">
           <span class="w-1.5 h-1.5 rounded-full bg-gray-400 dark:bg-zinc-500"></span>
           <span class="text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-400">Manual</span>
@@ -61,7 +61,7 @@
       </div>
 
       <!-- Auto Approvals -->
-      <div class="bg-white dark:bg-zinc-900/90 border border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-zinc-700/80 rounded-sm p-5 flex flex-col gap-1.5 shadow-sm hover:shadow-md transition-all duration-200 group">
+      <div class="bg-white dark:bg-zinc-900/90 border border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-zinc-700/80 rounded-sm p-5 flex flex-col gap-1.5 shadow-sm transition-all duration-200 group">
         <div class="flex items-center gap-1.5">
           <span class="w-1.5 h-1.5 rounded-full bg-gray-400 dark:bg-zinc-500"></span>
           <span class="text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-400">Auto</span>
@@ -70,7 +70,7 @@
       </div>
 
       <!-- Denies -->
-      <div class="bg-white dark:bg-zinc-900/90 border border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-zinc-700/80 rounded-sm p-5 flex flex-col gap-1.5 shadow-sm hover:shadow-md transition-all duration-200 group">
+      <div class="bg-white dark:bg-zinc-900/90 border border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-zinc-700/80 rounded-sm p-5 flex flex-col gap-1.5 shadow-sm transition-all duration-200 group">
         <div class="flex items-center gap-1.5">
           <span class="w-1.5 h-1.5 rounded-full bg-gray-400 dark:bg-zinc-500"></span>
           <span class="text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-400">Denies</span>

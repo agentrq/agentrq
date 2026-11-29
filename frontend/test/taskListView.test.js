@@ -230,7 +230,7 @@ describe('the sidebar task list', () => {
     await settle()
 
     expect(rows(el)).toHaveLength(10)
-    expect(button(el, 'Loading...')).not.toBeUndefined()
+    expect(button(el, 'Loading…')).not.toBeUndefined()
 
     release({ tasks: pages[1] })
     await settle()

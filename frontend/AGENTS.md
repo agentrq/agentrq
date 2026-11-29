@@ -25,6 +25,7 @@ This document outlines the core design principles and UI patterns to ensure cons
 - **A primary button is a `formStyles` token** (`PRIMARY_BUTTON`, `CHAT_PRIMARY_BUTTON` in the chat and feeds, `COMPACT_PRIMARY_BUTTON`), never a copied black class string; a test fails on one.
 - **Either/or and tab switches are `SegmentedControl.vue`**, never a row of styled buttons.
 - **A settings page's sidebar is `SettingsTabs.vue`**, and its fields, labels and buttons come from `utils/formStyles.js`; a test fails on the old grey field or a copied tab.
+- **A page waits behind `LoadingState.vue`**, saying "Loading…", and **a count is `COUNT_BADGE`** (`ALERT_BADGE` when it asks for action) from `formStyles.js`; a test fails on a hand-rolled spinner, pill or hover shadow.
 - **Cards**:
   - Rounding: `rounded-xl`.
   - Border: `border-gray-100` (subtle definition).

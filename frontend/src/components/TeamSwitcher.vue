@@ -15,7 +15,7 @@
             class="relative w-full flex items-center justify-center py-1.5 rounded-md transition-colors"
             :class="isTeamMode ? 'bg-gray-900 dark:bg-white text-white dark:text-zinc-900' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700'">
       <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" :d="TEAM_ICON" /></svg>
-      <span v-if="pendingCount" data-test="team-badge" class="absolute -top-0.5 right-1 min-w-[14px] h-[14px] px-1 rounded-full bg-red-500 text-white text-[8px] font-black inline-flex items-center justify-center leading-none">{{ pendingCount }}</span>
+      <span v-if="pendingCount" data-test="team-badge" :class="[ALERT_BADGE, 'absolute -top-0.5 right-1']">{{ pendingCount }}</span>
     </button>
 
     <div v-else class="flex items-center gap-1.5">
@@ -41,7 +41,7 @@
       </div>
       <router-link v-if="pendingCount" to="/invitations" data-test="team-badge"
                    :title="`${pendingCount} pending invitation${pendingCount === 1 ? '' : 's'}`"
-                   class="shrink-0 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[9px] font-black inline-flex items-center justify-center leading-none">{{ pendingCount }}</router-link>
+                   :class="[ALERT_BADGE, 'shrink-0']">{{ pendingCount }}</router-link>
     </div>
 
     <div v-if="open" v-click-outside="close" role="menu" data-test="team-menu"
@@ -90,6 +90,7 @@
 
 <script setup>
 import { computed, ref } from 'vue';
+import { ALERT_BADGE } from '../utils/formStyles';
 import { storeToRefs } from 'pinia';
 import { useRouter } from 'vue-router';
 import { useTeamStore, rememberTeam, rememberedTeam } from '../stores/teamStore';
