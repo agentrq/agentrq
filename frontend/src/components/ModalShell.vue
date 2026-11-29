@@ -14,11 +14,15 @@
  * body, for a dialog opened from inside a clipped or transformed panel;
  * `wide` gives a long read more room. `panel` is a reference sheet rather
  * than a question: a slim header bar with a small title and the ✕, and a body
- * slot that draws its own padded sections, as the shortcuts list.
+ * slot that draws its own padded sections, as the shortcuts list. It sits
+ * near the top of the screen, where a list is read, not centred.
  */
 import { useId } from 'vue'
 import { useEscapeKey } from '../composables/useEscapeKey'
 import { ACTIONS } from '../utils/formStyles'
+
+// The card keeps the sharper corner the dialogs had, so its footer band does too.
+const FOOTER = ACTIONS.replace('rounded-b-xl', 'rounded-b-sm')
 
 defineOptions({ inheritAttrs: false })
 
@@ -45,11 +49,11 @@ useEscapeKey(() => {
 
 <template>
   <Teleport to="body" :disabled="!teleport">
-    <div v-if="show" class="modal-shell fixed inset-0 z-[120] flex items-center justify-center p-4 overflow-y-auto"
+    <div v-if="show" class="modal-shell fixed inset-0 z-[120] flex justify-center p-4 overflow-y-auto" :class="panel ? 'items-start pt-[14vh]' : 'items-center'"
          role="dialog" aria-modal="true" :aria-labelledby="titleId" v-bind="$attrs">
       <div data-test="modal-backdrop" class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" aria-hidden="true" @click="emit('close')"></div>
-      <component :is="as" class="modal-shell-card relative w-full my-auto bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl text-left"
-                 :class="[wide ? 'max-w-lg' : 'max-w-md', { 'overflow-hidden': panel }]" @submit.prevent="emit('submit')">
+      <component :is="as" class="modal-shell-card relative w-full bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-sm shadow-2xl text-left"
+                 :class="[wide ? 'max-w-lg' : 'max-w-md', panel ? 'overflow-hidden' : 'my-auto']" @submit.prevent="emit('submit')">
         <template v-if="panel">
           <div class="flex items-center justify-between gap-4 px-5 py-4 border-b border-gray-100 dark:border-zinc-800">
             <h2 :id="titleId" class="text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-zinc-100">{{ title }}</h2>
@@ -79,7 +83,7 @@ useEscapeKey(() => {
             </div>
           </div>
         </div>
-        <div v-if="$slots.footer" data-test="modal-actions" :class="ACTIONS">
+        <div v-if="$slots.footer" data-test="modal-actions" :class="FOOTER">
           <slot name="footer" />
         </div>
         </template>

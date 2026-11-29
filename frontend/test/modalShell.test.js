@@ -53,6 +53,7 @@ describe('ModalShell', () => {
     expect(d.querySelector('[data-test=modal-actions]').textContent).toBe('Move')
     expect(d.querySelector('[data-test=modal-icon]')).toBeNull()
     expect(d.querySelector('.modal-shell-card').className).toContain('max-w-md')
+    expect(d.className).toContain('items-center')
   })
 
   it('has no footer band without buttons, and is wider when asked', () => {
@@ -72,6 +73,7 @@ describe('ModalShell', () => {
     expect(title.textContent).toBe('Keyboard shortcuts')
     expect(title.parentElement.contains(d.querySelector('[data-test=modal-close]'))).toBe(true)
     expect(d.querySelector('.modal-shell-card').className).toContain('overflow-hidden')
+    expect(d.className).toContain('items-start')
     expect(d.querySelector('.modal-shell-card > section').textContent).toBe('Anywhere')
     expect(d.querySelector('[data-test=modal-actions]')).toBeNull()
     d.querySelector('[data-test=modal-close]').click()
