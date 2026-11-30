@@ -29,8 +29,9 @@ func (ps *WorkspaceServer) SetWorkspaceNotes(fn WorkspaceNotesFunc, record Agent
 }
 
 // SetWorkspaceMission gives the server where to read the mission workspace
-// get answers, as it is now: a team workspace's in place of the
-// workspace's own. Called before the server is handed out, never after.
+// get answers in place of the workspace's own, as it is now: a team
+// workspace's, or "" for its own. Called before the server is handed out,
+// never after.
 func (ps *WorkspaceServer) SetWorkspaceMission(fn WorkspaceNotesFunc) {
 	ps.workspaceMission = fn
 }

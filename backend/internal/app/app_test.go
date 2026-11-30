@@ -552,8 +552,13 @@ func TestWorkspaceTextsTakeTheTeams(t *testing.T) {
 		t.Errorf("workspaceNotes = %q, want the team's", got)
 	}
 	repo.EXPECT().ListWorkspaceTeamTexts(ctx, int64(5)).Return(nil, errors.New("database unavailable"))
-	if got := workspaceMission(repo, 6, fork)(ctx); got != "Own mission." {
-		t.Errorf("after a failed team read workspaceMission = %q, want its own", got)
+	if got := workspaceMission(repo, 6, fork)(ctx); got != "" {
+		t.Errorf("after a failed team read workspaceMission = %q, want none, leaving the server's own", got)
+	}
+	repo.EXPECT().SystemGetWorkspace(ctx, int64(6)).Return(fork, nil)
+	repo.EXPECT().ListWorkspaceTeamTexts(ctx, int64(5)).Return([]base.TeamWorkspaceTexts{{Mission: "Team mission."}}, nil)
+	if got := workspaceMission(repo, 6, fork)(ctx); got != "" {
+		t.Errorf("with no team mission in use workspaceMission = %q, want none", got)
 	}
 }
 

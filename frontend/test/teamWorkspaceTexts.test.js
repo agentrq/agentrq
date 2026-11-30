@@ -134,8 +134,25 @@ describe('team workspace texts', () => {
     expect(api.getTeamWorkspace).toHaveBeenCalledTimes(reads + 1);
     expect(toasts()).toContain('boom');
 
+    app.unmount();
     api.getTeamWorkspace.mockRejectedValue(new Error('gone'));
+    await mount();
     await open();
     expect(toasts()).toContain('gone');
+  });
+
+  it('keeps unsaved edits when a panel is closed and opened again', async () => {
+    await mount();
+    await open();
+    const reads = api.getTeamWorkspace.mock.calls.length;
+    const mission = $('[data-test=tw-mission]');
+    mission.value = 'Draft.';
+    mission.dispatchEvent(new Event('input'));
+    const d = $('[data-test=team-workspace]');
+    d.open = false;
+    d.dispatchEvent(new Event('toggle'));
+    await open();
+    expect(api.getTeamWorkspace).toHaveBeenCalledTimes(reads);
+    expect($('[data-test=tw-mission]').value).toBe('Draft.');
   });
 });

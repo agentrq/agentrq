@@ -68,6 +68,11 @@ type SharedParts struct {
 	// team workspace's mission and self-learning note in place of its own.
 	TeamMission          bool
 	TeamSelfLearningNote bool
+	// KeepTeamMission and KeepTeamSelfLearningNote are a request that left
+	// them out: an existing share keeps them as they are, a new one has
+	// them on. Only a request sets them.
+	KeepTeamMission          bool
+	KeepTeamSelfLearningNote bool
 }
 
 // TeamWorkspaceTexts is a team workspace's mission and self-learning note.

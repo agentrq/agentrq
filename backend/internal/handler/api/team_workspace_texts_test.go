@@ -32,7 +32,7 @@ func TestTeamWorkspaceTextRoutes(t *testing.T) {
 	path := "/teams/" + team + "/team-workspaces/" + monoflake.ID(tw.ID).String()
 
 	status, body = call(t, app, bobID, http.MethodGet, path, "")
-	if status != http.StatusOK || body["mission"] != "Alice's mission." || body["selfLearningLoopNote"] != "Alice's note." || body["name"] != "backend" ||
+	if status != http.StatusOK || body["mission"] != "Alice's mission." || body["selfLearningLoopNote"] != "" || body["name"] != "backend" ||
 		body["teamId"] != team || body["version"] != nil {
 		t.Errorf("Bob reading the team workspace answered %d %v", status, body)
 	}

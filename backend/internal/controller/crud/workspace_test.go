@@ -220,7 +220,8 @@ func TestGetWorkspace_Success(t *testing.T) {
 }
 
 // The workspace's own page also reads the team texts of the team
-// workspaces it, or the parent of a fork, is shared into.
+// workspaces it, or the parent of a fork, is shared into; a failed read of
+// them leaves them out.
 func TestGetWorkspace_TeamTexts(t *testing.T) {
 	e := newTestController(t)
 	ws := model.Workspace{ID: 1, UserID: testUserID, Name: "Fork", ForkOfID: 7}
@@ -234,8 +235,8 @@ func TestGetWorkspace_TeamTexts(t *testing.T) {
 		t.Errorf("the team texts read %+v (%v)", resp, err)
 	}
 	e.repo.EXPECT().ListWorkspaceTeamTexts(gomock.Any(), int64(7)).Return(nil, errors.New("database unavailable"))
-	if _, err := e.controller.GetWorkspace(context.Background(), entity.GetWorkspaceRequest{ID: 1, UserID: testUserIDStr, TeamTexts: true}); err == nil {
-		t.Error("a failed team texts read answered no error")
+	if resp, err := e.controller.GetWorkspace(context.Background(), entity.GetWorkspaceRequest{ID: 1, UserID: testUserIDStr, TeamTexts: true}); err != nil || resp.Workspace.Name != "Fork" || resp.Workspace.TeamTexts != nil {
+		t.Errorf("a failed team texts read answered %+v (%v), want the workspace without them", resp, err)
 	}
 }
 

@@ -121,6 +121,12 @@ func TestWorkspaceServer_HandleGetWorkspace(t *testing.T) {
 	if text := res.Content[0].(*mcp.TextContent).Text; !contains(text, "Description: The team's mission.\n") {
 		t.Errorf("with a mission func, workspace get answered %s", text)
 	}
+	// None in use leaves the server's own description.
+	ps.SetWorkspaceMission(func(context.Context) string { return "" })
+	res, _, _ = ps.handleGetWorkspace(context.Background(), nil, nil)
+	if text := res.Content[0].(*mcp.TextContent).Text; !contains(text, "Description: My Description\n") {
+		t.Errorf("with no team mission, workspace get answered %s", text)
+	}
 
 	// Error case: listTasks fails
 	ps.listTasks = func(ctx context.Context, _ ListTasksFilter) ([]model.Task, error) {

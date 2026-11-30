@@ -92,8 +92,13 @@ func TestTeamEntitiesRender(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"version":1,"skills":false}`), &old); err != nil {
 		t.Fatal(err)
 	}
-	if got := FromShareWorkspaceRequestViewToSharedPartsEntity(old); got != (entity.SharedParts{Tasks: true, Memory: true, AutoOptInSkills: true, TeamMission: true, TeamSelfLearningNote: true}) {
+	if got := FromShareWorkspaceRequestViewToSharedPartsEntity(old); got != (entity.SharedParts{Tasks: true, Memory: true, AutoOptInSkills: true, TeamMission: true, TeamSelfLearningNote: true,
+		KeepTeamMission: true, KeepTeamSelfLearningNote: true}) {
 		t.Errorf("an older client's skills part is not ignored: %+v", got)
+	}
+	off := false
+	if got := FromShareWorkspaceRequestViewToSharedPartsEntity(view.ShareWorkspaceRequest{TeamMission: &off}); got.TeamMission || got.KeepTeamMission || !got.KeepTeamSelfLearningNote {
+		t.Errorf("a request sending only the team mission read %+v", got)
 	}
 	for what, c := range map[string]struct {
 		rq   view.SetTeamWorkspaceRequest

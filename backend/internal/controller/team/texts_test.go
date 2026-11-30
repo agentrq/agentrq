@@ -28,13 +28,13 @@ func TestATeamWorkspacesMissionAndNote(t *testing.T) {
 		if got := lastDetails(f); got != `{"autoOptInSkills":"off","memory":"off","tasks":"on","teamMission":"on","teamSelfLearningNote":"off","workspaceName":"api"}` {
 			t.Errorf("the share recorded %s", got)
 		}
-		must(f.c.ShareWorkspace(f.ctx, f.ch(bob), 701, allParts))
+		must(f.c.ShareWorkspace(f.ctx, f.ch(bob), 701, entity.SharedParts{TeamMission: true, TeamSelfLearningNote: true}))
 		var tw model.TeamWorkspace
 		f.db.Where("team_id = ?", f.team).First(&tw)
 
 		got, err := f.c.GetTeamWorkspaceTexts(f.ctx, carol, f.team, tw.ID)
-		if err != nil || got.Mission != "Alice's mission." || got.SelfLearningLoopNote != "Alice's note." || got.Name != "api" || got.TeamID != f.team || got.TeamWorkspaceID != tw.ID {
-			t.Errorf("Carol reads %+v (%v), want Alice's texts, the first sharer's", got, err)
+		if err != nil || got.Mission != "Alice's mission." || got.SelfLearningLoopNote != "" || got.Name != "api" || got.TeamID != f.team || got.TeamWorkspaceID != tw.ID {
+			t.Errorf("Carol reads %+v (%v), want Alice's mission, the first sharer's, and not the note she keeps", got, err)
 		}
 		expectNotFound(t, "Dave reading", errOf(f.c.GetTeamWorkspaceTexts(f.ctx, dave, f.team, tw.ID)))
 
@@ -53,6 +53,18 @@ func TestATeamWorkspacesMissionAndNote(t *testing.T) {
 		if err != nil || set.Mission != "Bob's mission." || set.SelfLearningLoopNote != "Bob's note." {
 			t.Errorf("copying Bob's texts answered %+v (%v)", set, err)
 		}
+		// A teammate's text its share keeps for its own agent is not copied;
+		// the owner copies their own whole.
+		set, err = f.c.SetTeamWorkspaceTexts(f.ctx, f.ch(bob), entity.SetTeamWorkspaceTexts{TeamWorkspaceID: tw.ID, FromWorkspaceID: 700})
+		if err != nil || set.Mission != "Alice's mission." || set.SelfLearningLoopNote != "Bob's note." {
+			t.Errorf("Bob copying Alice's texts answered %+v (%v), want her mission and the team's note kept", set, err)
+		}
+		set, err = f.c.SetTeamWorkspaceTexts(f.ctx, f.ch(alice), entity.SetTeamWorkspaceTexts{TeamWorkspaceID: tw.ID, FromWorkspaceID: 700})
+		if err != nil || set.SelfLearningLoopNote != "Alice's note." {
+			t.Errorf("Alice copying her own texts answered %+v (%v)", set, err)
+		}
+		must(f.c.ShareWorkspace(f.ctx, f.ch(alice), 700, entity.SharedParts{}))
+		expectNotFound(t, "copying a teammate's sharing neither", errOf(f.c.SetTeamWorkspaceTexts(f.ctx, f.ch(bob), entity.SetTeamWorkspaceTexts{TeamWorkspaceID: tw.ID, FromWorkspaceID: 700})))
 		expectConflict(t, "a change from a replaced version", errOf(f.c.SetTeamWorkspaceTexts(f.ctx, f.stale(alice), entity.SetTeamWorkspaceTexts{TeamWorkspaceID: tw.ID})), f.version(f.team))
 		expectNotFound(t, "Dave setting", errOf(f.c.SetTeamWorkspaceTexts(f.ctx, f.ch(dave), entity.SetTeamWorkspaceTexts{TeamWorkspaceID: tw.ID})))
 	})

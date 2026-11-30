@@ -687,12 +687,26 @@ func (r *repository) SetWorkspaceShare(ctx context.Context, s model.WorkspaceSha
 			return err
 		}
 		isNew := errors.Is(err, ErrNotFound)
+		if !isNew && s.KeepMission {
+			s.OwnMission = old.OwnMission
+		}
+		if !isNew && s.KeepSelfLearningNote {
+			s.OwnSelfLearningNote = old.OwnSelfLearningNote
+		}
 		if err := oneTeamText(tx, &s, old, isNew); err != nil {
 			return err
 		}
+		act.Details = textDetails(act.Details, s)
 		switch {
 		case isNew:
+			// Only a text the share uses seeds a team workspace it creates.
 			tw.TeamID = s.TeamID
+			if s.OwnMission {
+				tw.Mission = ""
+			}
+			if s.OwnSelfLearningNote {
+				tw.SelfLearningLoopNote = ""
+			}
 			if s.TeamWorkspaceID, err = teamWorkspaceFor(tx, tw, act); err != nil {
 				return err
 			}
@@ -730,6 +744,25 @@ func (r *repository) SetWorkspaceShare(ctx context.Context, s model.WorkspaceSha
 		return err
 	})
 	return out, next, err
+}
+
+// textDetails is a share's activity details with its team texts as the
+// share has them, which the one-team rule or a part left out may have
+// changed from what was asked. Details naming none are left as they are.
+func textDetails(details string, s model.WorkspaceShare) string {
+	v := map[string]string{}
+	if json.Unmarshal([]byte(details), &v) != nil || v["teamMission"] == "" {
+		return details
+	}
+	v["teamMission"], v["teamSelfLearningNote"] = onOff(!s.OwnMission), onOff(!s.OwnSelfLearningNote)
+	return TeamActivityDetails(v)
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
 }
 
 // TeamTextInUse refuses a share using its team workspace's mission, or

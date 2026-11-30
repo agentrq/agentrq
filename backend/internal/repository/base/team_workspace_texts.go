@@ -74,8 +74,10 @@ func (r *repository) GetTeamWorkspace(ctx context.Context, userID, teamID, teamW
 // team workspace's mission and self-learning note, and returns the team's
 // new version. With fromWorkspaceID, both are copied from that workspace,
 // which must be shared into the team workspace by a member, and the texts
-// given are ignored. ErrNotFound for a team, team workspace or workspace
-// the member cannot reach.
+// given are ignored. From a teammate's workspace only a text its share uses
+// is copied, the team's staying as it is otherwise: one kept for its own
+// agent is the teammate's alone. ErrNotFound for a team, team workspace or
+// workspace the member cannot reach, or a teammate's sharing neither.
 func (r *repository) SetTeamWorkspaceTexts(ctx context.Context, tw model.TeamWorkspace, userID, version, fromWorkspaceID int64, act model.TeamManagementActivity) (model.TeamWorkspace, int64, error) {
 	var out model.TeamWorkspace
 	var next int64
@@ -88,11 +90,21 @@ func (r *repository) SetTeamWorkspaceTexts(ctx context.Context, tw model.TeamWor
 			return err
 		}
 		if fromWorkspaceID != 0 {
-			var from model.Workspace
+			var from copySource
 			if from, err = sharedInto(tx, tw.ID, fromWorkspaceID); err != nil {
 				return err
 			}
-			tw.Mission, tw.SelfLearningLoopNote = from.Description, from.SelfLearningLoopNote
+			mine := from.UserID == userID
+			if !mine && from.OwnMission && from.OwnSelfLearningNote {
+				return ErrNotFound
+			}
+			tw.Mission, tw.SelfLearningLoopNote = out.Mission, out.SelfLearningLoopNote
+			if mine || !from.OwnMission {
+				tw.Mission = from.Description
+			}
+			if mine || !from.OwnSelfLearningNote {
+				tw.SelfLearningLoopNote = from.SelfLearningLoopNote
+			}
 		}
 		out.Mission, out.SelfLearningLoopNote, out.UpdatedAt = tw.Mission, tw.SelfLearningLoopNote, act.CreatedAt
 		if err := tx.Model(&model.TeamWorkspace{}).Where("id = ?", tw.ID).
@@ -106,10 +118,22 @@ func (r *repository) SetTeamWorkspaceTexts(ctx context.Context, tw model.TeamWor
 	return out, next, err
 }
 
+// copySource is a workspace's texts, its owner and whether its share keeps
+// each text for its own agent.
+type copySource struct {
+	Description          string
+	SelfLearningLoopNote string
+	UserID               int64
+	OwnMission           bool
+	OwnSelfLearningNote  bool
+}
+
 // sharedInto is a workspace shared into the team workspace while its owner
 // is in the team and it is not archived; ErrNotFound otherwise.
-func sharedInto(tx *gorm.DB, teamWorkspaceID, workspaceID int64) (model.Workspace, error) {
-	return first[model.Workspace](tx.Model(&model.Workspace{}).
+func sharedInto(tx *gorm.DB, teamWorkspaceID, workspaceID int64) (copySource, error) {
+	return first[copySource](tx.Model(&model.Workspace{}).
+		Select("COALESCE(workspaces.description, '') AS description, COALESCE(workspaces.self_learning_loop_note, '') AS self_learning_loop_note, "+
+			"workspaces.user_id, sh.own_mission, sh.own_self_learning_note").
 		Joins("JOIN workspace_shares AS sh ON sh.workspace_id = workspaces.id AND sh.team_workspace_id = ?", teamWorkspaceID).
 		Joins("JOIN team_members AS m ON m.team_id = sh.team_id AND m.user_id = workspaces.user_id").
 		Where("workspaces.id = ? AND workspaces.archived_at IS NULL", workspaceID))

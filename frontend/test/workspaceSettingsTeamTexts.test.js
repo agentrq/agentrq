@@ -19,6 +19,7 @@ let loaded = WORKSPACE
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   getWorkspace: () => Promise.resolve({ workspace: { ...loaded } }),
+  updateWorkspace: (id, payload) => Promise.resolve({ workspace: { ...WORKSPACE, ...payload } }),
   getWorkspaceToken: () => Promise.resolve({ token: 't' }),
   fetchWorkspaces: () => Promise.resolve({ workspaces: [WORKSPACE] }),
   fetchMachines: () => Promise.resolve({ machines: [] }),
@@ -69,5 +70,10 @@ describe('a workspace shared into a team workspace', () => {
     await settle()
     expect(el.querySelector('#workspaceMission').value).toBe('Team mission.')
     expect(el.querySelector('#selfLearningNote').value).toBe('Team note.')
+
+    // Saving answers no team texts: the notices stay.
+    el.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+    expect(el.querySelector('[data-test=team-mission-in-use]')).not.toBe(null)
   })
 })

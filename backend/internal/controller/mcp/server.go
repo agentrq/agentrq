@@ -2023,7 +2023,9 @@ func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.Call
 	desc := ps.description
 	ps.metadataMu.RUnlock()
 	if ps.workspaceMission != nil {
-		desc = ps.workspaceMission(ctx)
+		if m := ps.workspaceMission(ctx); m != "" {
+			desc = m
+		}
 	}
 
 	tasks, err := ps.listTasks(ctx, ListTasksFilter{})

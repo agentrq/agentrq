@@ -74,7 +74,7 @@ func (c *controller) ShareWorkspace(ctx context.Context, ch entity.TeamChange, w
 	now := c.now()
 	// Its id is taken first, so a team workspace created by the share is
 	// recorded before the share. One created starts with the sharer's
-	// mission and self-learning note.
+	// mission and self-learning note, each one its share uses.
 	tw := model.TeamWorkspace{
 		ID: c.ids.NextID(), CreatedAt: now, UpdatedAt: now, Name: strings.TrimSpace(ws.Name), NameKey: teamview.WorkspaceKey(ws.Name), Version: 1,
 		Mission: ws.Description, SelfLearningLoopNote: ws.SelfLearningLoopNote,
@@ -89,6 +89,7 @@ func (c *controller) ShareWorkspace(ctx context.Context, ch entity.TeamChange, w
 		ID: c.ids.NextID(), TeamID: ch.TeamID, WorkspaceID: workspaceID, UserID: ch.UserID, CreatedAt: now, UpdatedAt: now,
 		HideTasks: !parts.Tasks, HideMemory: !parts.Memory, ManualTeamSkills: !parts.AutoOptInSkills,
 		OwnMission: !parts.TeamMission, OwnSelfLearningNote: !parts.TeamSelfLearningNote,
+		KeepMission: parts.KeepTeamMission, KeepSelfLearningNote: parts.KeepTeamSelfLearningNote,
 	}, tw, c.ids.NextID, ch.Version, act)
 	if err != nil {
 		return entity.WorkspaceShare{}, fromRepo(err)

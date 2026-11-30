@@ -189,6 +189,20 @@ func TestASharesTeamTextsAndItsChoice(t *testing.T) {
 			t.Errorf("the team workspace holds %q and %q, want the first sharer's", tw.Mission, tw.SelfLearningLoopNote)
 		}
 
+		// A share keeping its own texts seeds none into the team workspace it creates.
+		db.Create(&model.Workspace{ID: 300, UserID: 10, Name: "web"})
+		private := share(4, 300, 10)
+		private.OwnMission, private.OwnSelfLearningNote = true, true
+		web := named("Alice's private")
+		web.Name, web.NameKey = "web", "web"
+		if _, v, err = r.SetWorkspaceShare(ctx, private, web, testIDs, v, act()); err != nil {
+			t.Fatal(err)
+		}
+		var seeded model.TeamWorkspace
+		if err := db.First(&seeded, web.ID).Error; err != nil || seeded.Mission != "" || seeded.SelfLearningLoopNote != "" {
+			t.Errorf("a share keeping its own seeded %+v (%v)", seeded, err)
+		}
+
 		own := share(3, 200, 11)
 		own.OwnMission = true
 		s, _, err := r.SetWorkspaceShare(ctx, own, named("x"), testIDs, v, act())
@@ -212,10 +226,24 @@ func TestAWorkspaceUsesOneTeamsTexts(t *testing.T) {
 		}
 		infra := model.TeamWorkspace{Name: "infra", NameKey: "infra"}
 
-		// 200 uses backend's (team 1) texts, so its share into ops keeps its own.
-		s, v, err := r.SetWorkspaceShare(ctx, ops(6, 200), infra, testIDs, 1, act())
+		// 200 uses backend's (team 1) texts, so its share into ops keeps its
+		// own, and is recorded so.
+		asked := act()
+		asked.Details = `{"teamMission":"on","teamSelfLearningNote":"on","workspaceName":"backend"}`
+		s, v, err := r.SetWorkspaceShare(ctx, ops(6, 200), infra, testIDs, 1, asked)
 		if err != nil || !s.OwnMission || !s.OwnSelfLearningNote {
 			t.Fatalf("sharing 200 into ops answered %+v (%v), want its own texts kept", s, err)
+		}
+		var logged model.TeamManagementActivity
+		db.First(&logged, asked.ID)
+		if logged.Details != `{"teamMission":"off","teamSelfLearningNote":"off","workspaceName":"backend"}` {
+			t.Errorf("the share recorded %s", logged.Details)
+		}
+		// A change leaving the texts out keeps them as stored.
+		keep := ops(6, 200)
+		keep.HideTasks, keep.KeepMission, keep.KeepSelfLearningNote = true, true, true
+		if s, v, err = r.SetWorkspaceShare(ctx, keep, infra, testIDs, v, act()); err != nil || !s.HideTasks || !s.OwnMission || !s.OwnSelfLearningNote {
+			t.Fatalf("holding 200's tasks back from ops answered %+v (%v), want its own texts kept", s, err)
 		}
 		// 201 is in team 1's docs too, but keeps its own note there: ops' note is free.
 		db.Model(&model.WorkspaceShare{}).Where("id = 3").Update("own_self_learning_note", true)
@@ -256,4 +284,13 @@ func TestAWorkspaceUsesOneTeamsTexts(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Details naming no team texts, or not JSON, are recorded as given.
+func TestTextDetailsLeaveOthersAlone(t *testing.T) {
+	for _, d := range []string{"", "{}", `{"name":"api"}`, "{"} {
+		if got := textDetails(d, model.WorkspaceShare{OwnMission: true}); got != d {
+			t.Errorf("%q became %q", d, got)
+		}
+	}
 }

@@ -144,12 +144,14 @@ func fromWorkspaceShareEntity(e entity.WorkspaceShare) view.WorkspaceShare {
 }
 
 // FromShareWorkspaceRequestViewToSharedPartsEntity is what a share request
-// lets the team read; a part not sent is shared.
+// lets the team read; a part not sent is shared. The team texts not sent
+// stay as they are on an existing share.
 func FromShareWorkspaceRequestViewToSharedPartsEntity(rq view.ShareWorkspaceRequest) entity.SharedParts {
 	on := func(b *bool) bool { return b == nil || *b }
 	return entity.SharedParts{
 		Tasks: on(rq.Tasks), Memory: on(rq.Memory), AutoOptInSkills: on(rq.AutoOptInSkills),
 		TeamMission: on(rq.TeamMission), TeamSelfLearningNote: on(rq.TeamSelfLearningNote),
+		KeepTeamMission: rq.TeamMission == nil, KeepTeamSelfLearningNote: rq.TeamSelfLearningNote == nil,
 	}
 }
 

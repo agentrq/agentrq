@@ -628,7 +628,7 @@
                     <h3 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Sharing</h3>
                     <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium ml-1">Teammates see a shared workspace and its tasks, read-only.</p>
                   </div>
-                  <WorkspaceSharing :workspace-id="String(workspaceId)" @changed="teammateMemories?.reload()" />
+                  <WorkspaceSharing :workspace-id="String(workspaceId)" @changed="sharingChanged" />
                   <!-- A fork reads its parent's memory, so it has none of its own to choose. -->
                   <TeammateMemories v-if="workspace && !isFork" ref="teammateMemories" :workspace-id="String(workspaceId)" class="pt-4" />
                 </div>
@@ -1464,11 +1464,24 @@ async function load() {
   }
 }
 
+// A share changed: whose memory the agent reads, and which team's mission
+// and note it gets, may have too.
+async function sharingChanged() {
+  teammateMemories.value?.reload();
+  try {
+    const res = await getWorkspace(workspaceId.value);
+    workspace.value = { ...workspace.value, teamTexts: res.workspace.teamTexts };
+  } catch (err) {
+    notifyError(err.message);
+  }
+}
+
 async function save() {
   saving.value = true;
   try {
     const res = await updateWorkspace(workspaceId.value, workspaceUpdatePayload(form.value, workspace.value));
-    workspace.value = res.workspace;
+    // An update answers no team texts: the ones read stay.
+    workspace.value = { ...res.workspace, teamTexts: workspace.value?.teamTexts };
     workspaceStore.updateWorkspaceMetadata(res.workspace);
     
     // Save local voice preference

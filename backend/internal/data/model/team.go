@@ -78,6 +78,10 @@ type WorkspaceShare struct {
 	// workspace's. Stored negated, so a share starts using the team's.
 	OwnMission          bool `gorm:"not null;default:false"`
 	OwnSelfLearningNote bool `gorm:"not null;default:false"`
+	// KeepMission and KeepSelfLearningNote are a change that leaves them
+	// out: an existing share keeps its Own* as stored. Never stored.
+	KeepMission          bool `gorm:"-"`
+	KeepSelfLearningNote bool `gorm:"-"`
 }
 
 // TeamSkillChoice is whether a workspace (a fork's parent, for a fork) uses

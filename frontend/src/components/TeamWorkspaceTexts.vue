@@ -12,7 +12,7 @@
   <div data-test="team-workspace-texts" class="space-y-3">
     <p v-if="teamWorkspaces.length === 0" data-test="texts-empty" :class="HELP">No workspace is shared with the team yet.</p>
     <details v-for="tw in teamWorkspaces" :key="tw.id" data-test="team-workspace" class="border border-gray-100 dark:border-zinc-800 rounded-sm"
-             @toggle="(e) => e.target.open && open(tw)">
+             @toggle="(e) => e.target.open && !forms[tw.id] && open(tw)">
       <summary class="px-4 py-3 cursor-pointer text-sm font-bold text-gray-900 dark:text-zinc-100">{{ tw.name }}</summary>
       <div v-if="forms[tw.id]" class="px-4 pb-4 space-y-4">
         <div class="space-y-2">
