@@ -2,7 +2,7 @@
 
 A hook turns a request from an outside service into one of your account's events, and so into a task. For example, when a GitHub Actions run fails, GitHub calls a hook URL and an agent gets a task to look at the failure.
 
-- A **hook** is a small WebAssembly program that checks that a request is genuine and decides which events it fires. AgentRQ ships three built-in hooks, `github`, `jira` and `generic`, and you can write your own.
+- A **hook** is a small WebAssembly program that checks that a request is genuine and decides which events it fires. AgentRQ ships four built-in hooks, `github`, `jira`, `sentry` and `generic`, and you can write your own.
 - A **registration** is one use of a hook in your account. It has a name, its own URL, the hook's inputs (such as the webhook secret), and **routes** that map each of the hook's events to one of your events.
 
 An event fires the tasks its triggers describe, so set up the event and its trigger first: **Events → New event**, then add a trigger that creates a task in a workspace. A trigger's body can include `{{EVENT_PAYLOAD}}`, the request's details, and its title `{{EVENT_SUBJECT}}`, a one-line name the hook gives the event, such as `Jira issue ABC-1234: Login fails` or `GH I#12: Crash on start`. A title made only of `{{EVENT_SUBJECT}}` is the event's name when the event has no subject.
@@ -85,6 +85,27 @@ Open an issue to try it, and look in the registration's **Deliveries** if no tas
 For Jira Cloud: a **Send to AgentRQ** action on an issue (a Jira Automation rule's **Send web request**, with the secret in `Authorization: Bearer`) fires `jira.issue.sent`. A Jira admin webhook, signed in `X-Hub-Signature`, fires `jira.issue.created`, `jira.issue.updated`, `jira.issue.deleted`, `jira.comment.created` and `jira.comment.updated`. The required **Assignees** and **Actors**, Jira account ids, limit it to issues assigned to those people, sent or changed by them; **Ignore** drops what the accounts it lists did, such as the agent's own comments, and **Project keys**, **Labels**, **Changed fields** and **Comment keywords** narrow it further. Each payload has the issue's key, summary, link, details and description as plain text.
 
 [JIRA.md](JIRA.md) walks through every step of setting it up, in AgentRQ and in Jira.
+
+### `sentry`
+
+For a Sentry internal integration's webhooks. It checks `Sentry-Hook-Signature`, the body signed with the integration's **Client Secret**, and fires:
+
+| Sentry webhook | Events |
+|---|---|
+| **issue** | `issue.created`, `issue.unresolved` (a resolved or archived issue came back), `issue.assigned`, `issue.resolved`, `issue.archived` |
+| **error** | `error.created` |
+| Alert rule action (issue alert) | `alert.triggered`, naming the rule that fired |
+| Alert rule action (metric alert) | `metric_alert.critical`, `metric_alert.warning`, `metric_alert.resolved` |
+| **comment** | `comment.created` |
+
+Set it up in Sentry and in AgentRQ, in this order:
+
+1. In Sentry, open **Settings → Developer Settings → Custom Integrations → Create New Integration → Internal Integration**, give it a name, and **Save Changes**. Copy the **Client Secret** the page now shows.
+2. In AgentRQ, register the **sentry** hook. Paste the Client Secret into **Client secret of the Sentry integration**, route the events you want, **Create registration**, and copy the payload URL.
+3. Back in the Sentry integration, set **Webhook URL** to the payload URL, `agentrq_hook_token` included. Under **Permissions**, give **Issue & Event** read access. Under **Webhooks**, tick **issue**, **error** and **comment** as you need them, and turn on **Alert Rule Action** to send issue and metric alerts. **Save Changes**.
+4. For alerts, add an action that sends a notification via the integration to an issue or metric alert rule.
+
+Every payload has the issue's or event's title, culprit, level and link; a metric alert's has its title, description and link. **Project slugs** limits it to the projects it lists, such as `backend`; left empty, every project counts. A delivery that comes again with the same `Request-ID` header fires nothing the second time.
 
 ### `generic`
 
@@ -169,6 +190,6 @@ GOOS=wasip1 GOARCH=wasm go build -o deploys.wasm .
 - Return `sdk.Reject` for a request that is not genuine, and `sdk.Accept` with no events for a genuine one with nothing to do.
 - `Icon` is an optional picture the app shows beside the hook: a base64 `data:` URI of an SVG or PNG, at most 16 KiB. Embed the file and wrap it with `sdk.SVGIcon` or `sdk.PNGIcon`, as the built-in hooks do with `//go:embed icon.svg`.
 - Inputs are `string`, `number`, `boolean` or `array` (with `Items` naming the element type). `Label` names one in the registration form, and `Placeholder` is an example value the form shows in the empty field, such as `main, release/*`.
-- [`wasm-hooks/generic`](../wasm-hooks/generic/main.go), [`wasm-hooks/github`](../wasm-hooks/github/main.go) and [`wasm-hooks/jira`](../wasm-hooks/jira/main.go) are complete examples, with tests that run the built module.
+- [`wasm-hooks/generic`](../wasm-hooks/generic/main.go), [`wasm-hooks/github`](../wasm-hooks/github/main.go), [`wasm-hooks/jira`](../wasm-hooks/jira/main.go) and [`wasm-hooks/sentry`](../wasm-hooks/sentry/main.go) are complete examples, with tests that run the built module.
 
 Uploading a new version of a hook keeps its registrations, unless it would break one: an event someone routes is gone, an input becomes required, or an input changes type or stops being secret. Such an upgrade is refused. An input the new version drops is no longer given to it, and is cleared the next time the registration is saved.

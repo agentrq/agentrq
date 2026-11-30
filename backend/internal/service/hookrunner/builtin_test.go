@@ -36,8 +36,8 @@ func buildHook(t *testing.T, name string) []byte {
 }
 
 // The built-in hooks are what the server runs, so each must pass its own
-// checks, and the GitHub and Jira ones must turn a genuine delivery into an
-// event.
+// checks, and the GitHub, Jira and Sentry ones must turn a genuine delivery
+// into an event.
 func TestBuiltInHooksRunOnTheServer(t *testing.T) {
 	s := newService(t)
 	s.maxPayloadSize = 65536
@@ -46,6 +46,7 @@ func TestBuiltInHooksRunOnTheServer(t *testing.T) {
 		"generic": {},
 		"github":  {"branches": "main, release/*"},
 		"jira":    {"assignees": "5b10ac8d82e05b22cc7d4ef5", "actors": "5b10ac8d82e05b22cc7d4ef5", "projects": "ABC, OPS", "labels": "bug, backend", "ignore": "712020:5c8f3d2a-9b1e-4c6d-8f7a-2e4b6d8a0c1f", "fields": "status, assignee", "commentKeywords": "/agent"},
+		"sentry":  {"projects": "backend, web"},
 	}
 	for name, want := range wantPlaceholders {
 		m, _, err := s.Inspect(context.Background(), buildHook(t, name))
@@ -96,6 +97,48 @@ func TestBuiltInHooksRunOnTheServer(t *testing.T) {
 	}
 	if want := "CI failed on main: test"; res.Events[0].Subject != want {
 		t.Errorf("the github hook gave the subject %q, want %q", res.Events[0].Subject, want)
+	}
+}
+
+// Sentry signs the body with the integration's client secret, as bare hex.
+func TestBuiltInSentryHookRunsOnTheServer(t *testing.T) {
+	s := newService(t)
+	s.maxPayloadSize = 65536
+	wasm := buildHook(t, "sentry")
+	m, sum, err := s.Inspect(context.Background(), wasm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"action":"created","data":{"issue":{"id":"42","shortId":"WEB-1","title":"TypeError: x is undefined","culprit":"app.js","level":"error","count":"1","userCount":1,"web_url":"https://acme.sentry.io/issues/42/","project":{"slug":"web"}}}}`)
+	mac := hmac.New(sha256.New, []byte("s3cret"))
+	mac.Write(body)
+	handle := func(sig string) (Result, error) {
+		return s.Handle(context.Background(),
+			Module{SHA256: sum, Load: func(context.Context) ([]byte, error) { return wasm, nil }}, m,
+			HandleInput{
+				RegistrationID: "0ls4JilchmO",
+				Request: Request{Method: "POST", Body: body, Headers: map[string][]string{
+					"sentry-hook-resource":  {"issue"},
+					"request-id":            {"r-1"},
+					"sentry-hook-signature": {sig},
+				}},
+				Inputs: map[string]any{"clientSecret": "s3cret", "projects": []string{"web"}},
+				Now:    time.Now(),
+			})
+	}
+	res, err := handle(hex.EncodeToString(mac.Sum(nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Accept || len(res.Events) != 1 || res.Events[0].Name != "issue.created" || res.Events[0].DedupKey != "r-1" ||
+		!strings.HasPrefix(res.Events[0].Payload, "Sentry issue WEB-1 created in web") {
+		t.Errorf("result = %+v", res)
+	}
+	if want := "Sentry WEB-1: TypeError: x is undefined"; res.Events[0].Subject != want {
+		t.Errorf("the sentry hook gave the subject %q, want %q", res.Events[0].Subject, want)
+	}
+	if res, err := handle("00"); err != nil || res.Accept {
+		t.Errorf("a wrong signature = %+v, %v", res, err)
 	}
 }
 
