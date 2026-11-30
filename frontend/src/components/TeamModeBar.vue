@@ -17,7 +17,7 @@
         <span class="shrink-0">(read-only)</span>
       </span>
       <router-link :to="teamSettings(teamId)" data-test="team-bar-manage" class="ml-auto shrink-0 font-semibold text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-white">Manage</router-link>
-      <router-link to="/" @click="rememberTeam('')" class="shrink-0 font-semibold text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-white">Back to Me</router-link>
+      <router-link :to="backToMe" @click="rememberTeam('')" class="shrink-0 font-semibold text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-white">Back to Me</router-link>
     </div>
     <div v-if="joined" data-test="joined-banner" class="flex items-center gap-3 px-4 py-2 text-[12px] bg-gray-50 dark:bg-zinc-900 text-gray-800 dark:text-zinc-100 border-b md:border-b-0 md:border-t border-gray-100 dark:border-zinc-800">
       <span class="flex-1 min-w-0">You joined <span class="font-semibold">{{ team?.name || name }}</span>. Share your workspaces?</span>
@@ -33,7 +33,8 @@
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { rememberTeam } from '../stores/teamStore';
-import { teamSettings, useTeamMode } from '../composables/useTeamMode';
+import { switchTarget, teamSettings, useTeamMode } from '../composables/useTeamMode';
+import { useWorkspaceStore } from '../stores/workspaceStore';
 import TeamNameEditor from './TeamNameEditor.vue';
 
 defineProps({ name: { type: String, default: 'Team' } });
@@ -42,6 +43,10 @@ const route = useRoute();
 const router = useRouter();
 const { team, teamId } = useTeamMode();
 const joined = computed(() => route.query.joined === '1');
+const workspaces = useWorkspaceStore();
+
+// Me, on the page matching this one, as the switch's Me does.
+const backToMe = computed(() => switchTarget(route, '', { mine: workspaces.workspaces }));
 
 // The welcome's offer: the team's settings on your workspaces, which leaves
 // the welcome behind.

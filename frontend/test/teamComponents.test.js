@@ -142,6 +142,7 @@ const toasts = () => useToasts().toasts.value.map((t) => t.message);
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   vi.clearAllMocks();
   useToasts().toasts.value = [];
   api.listTeams.mockResolvedValue({ teams: [] });
@@ -253,8 +254,26 @@ describe('the Me | Team switch', () => {
     expect(text($('[data-test=switch-team-current]'))).toBe('Team: Core');
     expect($('[data-test=switch-team]')).toBe(null);
     await click($('[data-test=switch-me]'));
-    expect(here().path).toBe('/');
+    expect(here().path).toBe('/tasks/active');
     expect(rememberedTeam()).toBe('');
+  });
+
+  it('keeps Kanban or Pano across the switch, else returns to the last page there', async () => {
+    await withTeams([core, docs], [], { path: '/kanban' });
+    await click($('[data-test=switch-team]'));
+    expect(here().fullPath).toBe('/teams/tm1/kanban');
+    await click($('[data-test=switch-menu]'));
+    await click([...$$('[role=menuitem]')].find((b) => text(b).includes('Docs')));
+    expect(here().fullPath).toBe('/teams/tm2/kanban');
+
+    await router.push('/teams/tm2/pano');
+    await click($('[data-test=switch-me]'));
+    expect(here().fullPath).toBe('/pano');
+
+    sessionStorage.setItem('agentrq:page:tm1', '/teams/tm1/skills/deploy');
+    await router.push('/machines');
+    await click($('[data-test=switch-team]'));
+    expect(here().fullPath).toBe('/teams/tm1/skills/deploy');
   });
 
   it('stays put choosing Me while already in Me', async () => {
@@ -328,7 +347,7 @@ describe('the Me | Team switch', () => {
     const me = [...$$('[role=menuitem]')].find((b) => text(b) === 'Me');
     expect(me.querySelector('svg')).toBe(null);
     await click(me);
-    expect(here().path).toBe('/');
+    expect(here().path).toBe('/tasks/active');
   });
 
   it('marks Me in the folded menu while in Me', async () => {
@@ -516,9 +535,16 @@ describe('the team-mode bar', () => {
     expect($('[data-test=joined-banner]')).toBe(null);
     expect($('[data-test=team-bar-manage]').getAttribute('href')).toBe('/teams/tm1/settings?tab=members');
 
-    await click([...$$('a')].find((a) => text(a) === 'Back to Me'));
-    expect(here().path).toBe('/');
+    const back = () => [...$$('a')].find((a) => text(a) === 'Back to Me');
+    await click(back());
+    expect(here().path).toBe('/kanban');
     expect(rememberedTeam()).toBe('');
+
+    // A team workspace you have one of: yours.
+    useWorkspaceStore().workspaces = [{ id: 'w1', name: 'Backend' }];
+    await router.push('/teams/tm1/tasks/active?workspace=backend');
+    await flush();
+    expect(back().getAttribute('href')).toBe('/workspaces/w1');
   });
 
   it('offers to share once, right after joining, in the team settings', async () => {

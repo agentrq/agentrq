@@ -5,6 +5,7 @@
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useTeamStore, rememberTeam } from '../stores/teamStore';
+import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useToasts } from './useToasts';
 
 /**
@@ -87,6 +88,59 @@ export function teamLanding(to, from, remembered) {
   if (to.path !== '/') return undefined;
   if (remembered && from.matched.length === 0) return teamHome(remembered);
   return undefined;
+}
+
+// The last page seen in Me ('') or in a team, per browser tab.
+const LAST_PAGE_KEY = 'agentrq:page:';
+
+/** Keeps `route` as the last page of its mode in this tab. */
+export function rememberPage(route, storage = globalThis.sessionStorage) {
+  // The sign-in and invitation pages are no mode's.
+  if (route.meta?.public) return;
+  try {
+    storage?.setItem(LAST_PAGE_KEY + teamIdOf(route), route.fullPath);
+  } catch {
+    // Storage blocked: the switch opens the mode's home.
+  }
+}
+
+/** The last page seen in team `teamId` ('' for Me) in this tab, '' for none. */
+export function lastPage(teamId, storage = globalThis.sessionStorage) {
+  try {
+    return storage?.getItem(LAST_PAGE_KEY + teamId) || '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Where the Me | Team switch takes the page on screen, `route`, into team
+ * `teamId` ('' for Me): the same page when both modes have it (Kanban, Pano,
+ * a task list, a workspace yours or shared under its name), else the last page
+ * seen there in this tab, else that mode's home. `mine` is your workspaces,
+ * `shared` the target team's.
+ */
+export function switchTarget(route, teamId, { mine = [], shared = [], storage } = {}) {
+  const path = mePath(route.path);
+  const into = (rest, query) => ({ path: teamId ? teamPath(teamId, rest) : rest, ...(query && { query }) });
+  if (path.startsWith('/kanban')) return into('/kanban');
+  if (path.startsWith('/pano')) return into('/pano');
+  // The workspace on screen: by its name in a team, by its id in Me.
+  const wsId = /^\/workspaces\/([^/]+)/.exec(path)?.[1];
+  const ws = wsId ? mine.find((w) => String(w.id) === wsId) : null;
+  const name = teamIdOf(route) ? route.query?.workspace : ws?.name;
+  if (teamId && name) {
+    const group = teamWorkspaceList(shared).find((g) => sameSharedName(g.name, name));
+    if (group) return into('/tasks/active', { workspace: group.name });
+  }
+  if (!teamId && (ws || name)) {
+    const own = ws ? String(ws.id) : ownTeamWorkspace(mine, name);
+    if (own) return { path: `/workspaces/${own}` };
+  }
+  if (!name && !wsId && path.startsWith('/tasks/')) return into(path);
+  const last = lastPage(teamId, storage);
+  if (last) return last;
+  return teamId ? teamHome(teamId) : { path: '/' };
 }
 
 /**
@@ -304,6 +358,7 @@ export function useTeamMode() {
   const route = useRoute();
   const router = useRouter();
   const store = useTeamStore();
+  const workspaces = useWorkspaceStore();
   const { notifyInfo, notifyError } = useToasts();
 
   const teamId = computed(() => teamIdOf(route));
@@ -351,5 +406,20 @@ export function useTeamMode() {
     return 'error';
   }
 
-  return { teamId, isTeamMode, team, link, leaveTeam, changeFailed };
+  /**
+   * The Me | Team switch: into team `id` ('' for Me), on the page that
+   * matches the one on screen (see switchTarget). A team's workspaces are
+   * read first only when the page on screen is a workspace.
+   */
+  async function switchTo(id = '') {
+    const target = String(id);
+    rememberTeam(target);
+    const onWorkspace = route.query.workspace || mePath(route.path).startsWith('/workspaces/');
+    const shared = target && onWorkspace
+      ? (store.workspacesByTeam[target] || await store.loadWorkspaces(target).catch(() => []))
+      : [];
+    return router.push(switchTarget(route, target, { mine: workspaces.workspaces, shared }));
+  }
+
+  return { teamId, isTeamMode, team, link, leaveTeam, changeFailed, switchTo };
 }

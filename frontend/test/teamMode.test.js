@@ -47,7 +47,11 @@ import {
   useTeamMode,
   teamEvent,
   inTeamFilter,
+  rememberPage,
+  lastPage,
+  switchTarget,
 } from '../src/composables/useTeamMode';
+import { useWorkspaceStore } from '../src/stores/workspaceStore';
 import { useToasts } from '../src/composables/useToasts';
 import { routes, createAgentRQApp } from '../src/app';
 
@@ -57,7 +61,102 @@ const bob = { userId: 'u2', name: 'Bob' };
 beforeEach(() => {
   setActivePinia(createPinia());
   localStorage.clear();
+  sessionStorage.clear();
   vi.clearAllMocks();
+});
+
+describe('the last page of each mode', () => {
+  const at = (fullPath, meta = {}) => ({ path: fullPath.split('?')[0], fullPath, meta });
+
+  it('is kept per tab, for Me and for each team apart', () => {
+    expect(lastPage('')).toBe('');
+    rememberPage(at('/machines'));
+    rememberPage(at('/teams/tm1/skills/deploy'));
+    rememberPage(at('/teams/tm2/analytics?workspace=api'));
+    expect(lastPage('')).toBe('/machines');
+    expect(lastPage('tm1')).toBe('/teams/tm1/skills/deploy');
+    expect(lastPage('tm2')).toBe('/teams/tm2/analytics?workspace=api');
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('is never the sign-in or an invitation page', () => {
+    rememberPage(at('/machines'));
+    rememberPage(at('/login', { public: true }));
+    expect(lastPage('')).toBe('/machines');
+  });
+
+  it('survives storage that throws', () => {
+    const blocked = {
+      getItem: () => { throw new Error('SecurityError'); },
+      setItem: () => { throw new Error('SecurityError'); },
+    };
+    expect(() => rememberPage(at('/machines'), blocked)).not.toThrow();
+    expect(lastPage('', blocked)).toBe('');
+  });
+
+  it('is kept by the app on every page opened but the public ones', async () => {
+    const { router } = createAgentRQApp({ history: createMemoryHistory() });
+    sessionStorage.setItem('agentrq:page:', '/machines');
+    await router.push('/invite#t');
+    expect(router.currentRoute.value.path).toBe('/invite');
+    expect(lastPage('')).toBe('/machines');
+  });
+});
+
+describe('where the Me | Team switch goes', () => {
+  const route = (fullPath) => {
+    const [path, search = ''] = fullPath.split('?');
+    return { path, fullPath, query: Object.fromEntries(new URLSearchParams(search)) };
+  };
+  const mine = [
+    { id: 'w1', name: 'Backend' },
+    { id: 'w2', name: 'notes' },
+    { id: 'w3', name: 'old', archivedAt: '2026-01-01' },
+  ];
+  const shared = [{ id: 'x9', name: 'api', sharedName: 'backend ' }, { id: 'x8', name: 'docs' }];
+
+  it('keeps Kanban and Pano, either way', () => {
+    expect(switchTarget(route('/kanban'), 'tm1')).toEqual({ path: '/teams/tm1/kanban' });
+    expect(switchTarget(route('/kanban/chat/w1/t1'), 'tm1')).toEqual({ path: '/teams/tm1/kanban' });
+    expect(switchTarget(route('/teams/tm1/kanban'), '')).toEqual({ path: '/kanban' });
+    expect(switchTarget(route('/pano/d1'), 'tm1')).toEqual({ path: '/teams/tm1/pano' });
+    expect(switchTarget(route('/teams/tm1/pano/d1'), '')).toEqual({ path: '/pano' });
+    expect(switchTarget(route('/teams/tm1/pano'), 'tm2')).toEqual({ path: '/teams/tm2/pano' });
+  });
+
+  it('keeps a task list', () => {
+    expect(switchTarget(route('/tasks/completed'), 'tm1')).toEqual({ path: '/teams/tm1/tasks/completed' });
+    expect(switchTarget(route('/teams/tm1/tasks/active'), '')).toEqual({ path: '/tasks/active' });
+  });
+
+  it('keeps a workspace of yours shared with the team, by its name', () => {
+    expect(switchTarget(route('/workspaces/w1/tasks/t1'), 'tm1', { mine, shared }))
+      .toEqual({ path: '/teams/tm1/tasks/active', query: { workspace: 'backend' } });
+    expect(switchTarget(route('/teams/tm1/tasks/active?workspace=docs'), 'tm2', { mine, shared }))
+      .toEqual({ path: '/teams/tm2/tasks/active', query: { workspace: 'docs' } });
+  });
+
+  it('keeps a team workspace you have one of, or one of yours opened from the team', () => {
+    expect(switchTarget(route('/teams/tm1/tasks/active?workspace=BACKEND'), '', { mine })).toEqual({ path: '/workspaces/w1' });
+    expect(switchTarget(route('/teams/tm1/workspaces/w2/tasks/t1'), '', { mine })).toEqual({ path: '/workspaces/w2' });
+  });
+
+  it('else goes to the last page seen there in this tab', () => {
+    rememberPage({ path: '/machines', fullPath: '/machines?m=1', meta: {} });
+    rememberPage({ path: '/teams/tm1/skills', fullPath: '/teams/tm1/skills', meta: {} });
+    // Not shared with the team, none of yours, a teammate's, archived, or a page only one mode has.
+    expect(switchTarget(route('/workspaces/w2'), 'tm1', { mine, shared })).toBe('/teams/tm1/skills');
+    expect(switchTarget(route('/teams/tm1/tasks/active?workspace=zzz'), '', { mine })).toBe('/machines?m=1');
+    expect(switchTarget(route('/teams/tm1/tasks/active?workspace=old'), '', { mine })).toBe('/machines?m=1');
+    expect(switchTarget(route('/teams/tm1/workspaces/x9/tasks/t1'), '', { mine })).toBe('/machines?m=1');
+    expect(switchTarget(route('/teams/tm2/workspaces/w1/tasks/t1'), 'tm1', { mine, shared: [] })).toBe('/teams/tm1/skills');
+    expect(switchTarget(route('/teams/tm1/analytics'), '')).toBe('/machines?m=1');
+  });
+
+  it('else to the home of that mode', () => {
+    expect(switchTarget(route('/machines'), 'tm1')).toEqual({ path: '/teams/tm1/tasks/active' });
+    expect(switchTarget(route('/teams/tm1/settings?tab=members'), '')).toEqual({ path: '/' });
+  });
 });
 
 describe('the remembered team', () => {
@@ -560,6 +659,40 @@ describe('useTeamMode', () => {
     await mode.leaveTeam();
 
     expect(toasts.value.at(-1).message).toBe("You're no longer in that team");
+    app.unmount();
+  });
+
+  it('switches to the matching page, reading the team workspaces only on a workspace', async () => {
+    api.fetchTeamWorkspaces.mockResolvedValue({ workspaces: [{ id: 'x1', name: 'backend' }] });
+    const { mode, router, store, app } = await mountAt('/kanban');
+    useWorkspaceStore().workspaces = [{ id: 'w1', name: 'Backend' }];
+
+    await mode.switchTo('tm1');
+    expect(router.currentRoute.value.fullPath).toBe('/teams/tm1/kanban');
+    expect(rememberedTeam()).toBe('tm1');
+    expect(api.fetchTeamWorkspaces).not.toHaveBeenCalled();
+
+    await router.push('/workspaces/w1');
+    await mode.switchTo('tm2');
+    expect(router.currentRoute.value.fullPath).toBe('/teams/tm2/tasks/active?workspace=backend');
+    expect(api.fetchTeamWorkspaces).toHaveBeenCalledWith('tm2');
+
+    // Already read: not again.
+    await mode.switchTo('');
+    await router.push('/workspaces/w1');
+    await mode.switchTo('tm2');
+    expect(api.fetchTeamWorkspaces).toHaveBeenCalledTimes(1);
+
+    // A failed read matches nothing.
+    store.workspacesByTeam = {};
+    api.fetchTeamWorkspaces.mockRejectedValueOnce(Object.assign(new Error('gone'), { status: 404 }));
+    await router.push('/workspaces/w1');
+    await mode.switchTo('tm3');
+    expect(router.currentRoute.value.fullPath).toBe('/teams/tm3/tasks/active');
+
+    await mode.switchTo();
+    expect(router.currentRoute.value.fullPath).toBe('/tasks/active');
+    expect(rememberedTeam()).toBe('');
     app.unmount();
   });
 

@@ -22,7 +22,7 @@ import App from './App.vue'
 import { fetchUser } from './api'
 import { usePlatformStore } from './stores/platformStore'
 import { rememberedTeam } from './stores/teamStore'
-import { teamLanding } from './composables/useTeamMode'
+import { rememberPage, teamLanding } from './composables/useTeamMode'
 import { startSentry } from './utils/sentry'
 
 // The Pano's board, shared by its two routes below.
@@ -242,6 +242,8 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
   // The home page in team mode is the team's tasks, and the first page opened
   // follows the Me | Team switch's last choice in this browser.
   router.beforeEach((to, from) => teamLanding(to, from, rememberedTeam()))
+  // Where the switch returns to a mode with no page like the one on screen.
+  router.afterEach((to, _from, failure) => { if (!failure) rememberPage(to) })
 
   const pinia = createPinia()
   const app = createApp(App)
