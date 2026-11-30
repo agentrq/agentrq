@@ -81,6 +81,10 @@ type Link struct {
 	streams  *streams
 	viewers  *viewerCount
 	restored bool
+
+	// mu guards live, the connection held now: nil between connections.
+	mu   sync.Mutex
+	live *liveConn
 }
 
 // New builds a link.
@@ -141,6 +145,7 @@ func (l *Link) once(ctx context.Context) error {
 
 	conn := NewConn(ws)
 	defer func() {
+		l.setLive(nil)
 		_ = conn.Close()
 		// The viewers go; the pumps and the sessions do not. A daemon that
 		// killed its agents every time the network blinked would be worse than
@@ -179,6 +184,7 @@ func (l *Link) once(ctx context.Context) error {
 		return fmt.Errorf("hello: %w", err)
 	}
 	l.Log.Info("connected to the backend")
+	l.setLive(&liveConn{ctx: connCtx, conn: conn})
 
 	// The sessions that lived through the gap have pumps pointing at the
 	// socket that went. They are moved onto this one, and anything somebody is

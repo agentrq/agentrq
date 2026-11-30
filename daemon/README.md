@@ -30,7 +30,7 @@ machine with its keystrokes and output travelling both ways.
 | `internal/update/` | Verifying, swapping and rolling back the binary |
 | `internal/restore/` | The note that survives the daemon replacing itself |
 | `internal/localstatus/` | What is running here, for the person at the keyboard |
-| `cmd/agentrqd/` | The CLI: enroll, serve, status, disable, rollback, version |
+| `cmd/agentrqd/` | The CLI: enroll, serve, status, disable, update, rollback, version |
 | `cmd/agentrqd-release/` | Signing and verifying a release |
 
 ## Running it
@@ -90,6 +90,14 @@ verify → download → test → *write the note* → stop → swap → restart
 A restart from the panel (`restart`) is the same handover without the first
 three steps or the swap. Both are sent only to a daemon whose hello lists the
 `restart` or `update` capability and that is at least `MinRemoteControlVersion`.
+
+`agentrqd update [version]` asks the same of a running daemon from the machine
+itself: it leaves `update-request.json` in the config folder, which the daemon
+checks every second and answers in `update-result.json` only when it refuses —
+a file rather than a signal, because Windows has none. It installs what the
+feed offers now, never a pinned offer, and needs a connection: agents a failed
+handover stopped are started again over it. With no daemon running, the
+command prepares and swaps the binary itself.
 
 Everything before the note is reversible; everything after it is not. Four
 things hold this together:

@@ -411,6 +411,20 @@ Before anything is replaced, the daemon:
 3. runs the new binary and confirms it works on this machine,
 4. writes down what was running, *then* stops it.
 
+The same update can be started on the machine itself:
+
+```sh
+agentrqd update            # the newest release
+agentrqd update 0.19.19    # that release
+```
+
+It installs what the release feed offers now, whatever the panel was last
+offered, and does nothing if this machine already runs it. A running daemon
+updates itself exactly as from the panel, agents included; it must be connected
+to its server. With no daemon running, the binary is checked the same way and
+replaced in place. A version older than the one running is refused; going back
+is `agentrqd rollback`.
+
 A build with no release key **refuses to update itself** and says so; update it
 by hand. If an update turns out to be bad, `agentrqd rollback` puts the previous
 binary back — it is kept for exactly that reason.
@@ -442,6 +456,7 @@ agentrqd serve  [--profile <id>] [--foreground] [--verbose]
 agentrqd stop
 agentrqd status
 agentrqd disable --profile <id>
+agentrqd update [version]
 agentrqd rollback
 agentrqd version
 ```

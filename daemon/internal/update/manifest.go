@@ -171,6 +171,20 @@ func checkURL(raw string) error {
 	return nil
 }
 
+// latestPath is where a GitHub feed names the newest release.
+const latestPath = "/releases/latest/download/"
+
+// ReleaseFeed is the feed of one release, from the feed of the newest.
+func ReleaseFeed(latest, version string) (string, error) {
+	if !versionPattern.MatchString(version) {
+		return "", fmt.Errorf("%w: %q", ErrBadVersion, version)
+	}
+	if !strings.Contains(latest, latestPath) {
+		return "", fmt.Errorf("update: cannot pick a version from the release feed %s", latest)
+	}
+	return strings.Replace(latest, latestPath, "/releases/download/v"+version+"/", 1), nil
+}
+
 // Newer reports whether the manifest offers something later than what is
 // running.
 //

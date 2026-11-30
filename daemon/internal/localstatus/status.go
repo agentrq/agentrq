@@ -70,9 +70,6 @@ func Path(dir string) string { return filepath.Join(dir, Name) }
 // something every user on it needs. Temp file and rename, so a reader never
 // sees half a report.
 func Write(dir string, f File) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("localstatus: create %s: %w", dir, err)
-	}
 	f.UpdatedAt = time.Now()
 	sort.Slice(f.Sessions, func(i, j int) bool { return f.Sessions[i].ID < f.Sessions[j].ID })
 
@@ -80,8 +77,15 @@ func Write(dir string, f File) error {
 	if err != nil {
 		return fmt.Errorf("localstatus: encode: %w", err)
 	}
-	b = append(b, '\n')
+	return writeFile(dir, Name, append(b, '\n'))
+}
 
+// writeFile writes dir/name, 0600, by temp file and rename so a reader never
+// sees half of it.
+func writeFile(dir, name string, b []byte) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("localstatus: create %s: %w", dir, err)
+	}
 	tmp, err := os.CreateTemp(dir, ".status-*")
 	if err != nil {
 		return fmt.Errorf("localstatus: create temp: %w", err)
@@ -100,7 +104,7 @@ func Write(dir string, f File) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, Path(dir))
+	return os.Rename(tmpName, filepath.Join(dir, name))
 }
 
 // ErrNoDaemon means nothing is reporting.

@@ -235,3 +235,17 @@ func TestNewer(t *testing.T) {
 		t.Error("a pre-release of a later version was not seen as newer")
 	}
 }
+
+func TestReleaseFeed(t *testing.T) {
+	latest := "https://github.com/agentrq/agentrq/releases/latest/download/agentrqd.json"
+	got, err := ReleaseFeed(latest, "0.19.18")
+	if err != nil || got != "https://github.com/agentrq/agentrq/releases/download/v0.19.18/agentrqd.json" {
+		t.Errorf("ReleaseFeed = %q, %v", got, err)
+	}
+	if _, err := ReleaseFeed(latest, "../0.19.18"); !errors.Is(err, ErrBadVersion) {
+		t.Errorf("an unusable version: %v, want ErrBadVersion", err)
+	}
+	if _, err := ReleaseFeed("https://releases.example/agentrqd.json", "0.19.18"); err == nil {
+		t.Error("picked a version from a feed that names none")
+	}
+}

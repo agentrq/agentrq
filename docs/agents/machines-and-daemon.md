@@ -159,6 +159,9 @@ Two details in `cmdServe` are load-bearing and easy to undo:
   `Expect`) keeps naming them until restored — or the backend deletes the rows
   and the restored agents run unlisted. Both commands are sent only to a daemon
   ≥ `wire.MinRemoteControlVersion` with the `restart`/`update` capability.
+- **`agentrqd update` never swaps the binary under a running daemon**; it asks
+  that daemon, through a request file, for the panel's handover. A swap under it
+  would leave the old version running, and its agents would not be restored.
 
 ## A background without a foreground is a bug in one theme
 

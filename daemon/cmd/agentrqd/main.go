@@ -37,6 +37,7 @@ const usage = `agentrqd — the AgentRQ machine daemon
                  [--max-per-profile <n>] [--max-per-machine <n>]
                  [--forks-dir <path>]
   agentrqd stop
+  agentrqd update [version]
   agentrqd rollback
   agentrqd status
   agentrqd disable --profile <id>
@@ -83,6 +84,8 @@ func run(ctx context.Context, args []string) error {
 		return cmdServe(ctx, args[1:])
 	case "stop":
 		return cmdStop()
+	case "update":
+		return cmdUpdate(ctx, args[1:])
 	case "rollback":
 		return cmdRollback()
 	case "status":

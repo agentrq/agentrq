@@ -112,8 +112,13 @@ var ErrNotWhatWasApproved = errors.New("update: the available release is not the
 // It returns only on failure. On success the process has been replaced or has
 // exited for its supervisor to restart.
 func (u *Updater) Apply(ctx context.Context, approved string) error {
+	return u.applyFrom(ctx, u.ManifestURL, approved)
+}
+
+// applyFrom is Apply, reading the release from feed.
+func (u *Updater) applyFrom(ctx context.Context, feed, approved string) error {
 	r := u.Restarter
-	plan, err := update.Prepare(ctx, u.Client, u.ManifestURL, r.Version, u.GOOS, u.GOARCH, r.BinaryPath)
+	plan, err := update.Prepare(ctx, u.Client, feed, r.Version, u.GOOS, u.GOARCH, r.BinaryPath)
 	if err != nil {
 		return err
 	}

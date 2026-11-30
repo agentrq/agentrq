@@ -221,6 +221,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	// The machine's own record of what is running on it, for whoever is
 	// sitting at it. `agentrqd status` reads this.
 	go reportStatus(ctx, st.dir, sup, links, log)
+	go watchUpdateRequests(ctx, st.dir, links, log)
 
 	<-ctx.Done()
 
@@ -308,12 +309,9 @@ func startBackground(dir string, args []string, now time.Time) error {
 		return nil
 	}
 
-	self, err := executable()
+	self, err := selfPath()
 	if err != nil {
-		return fmt.Errorf("cannot locate this binary: %w", err)
-	}
-	if resolved, err := filepath.EvalSymlinks(self); err == nil {
-		self = resolved
+		return err
 	}
 
 	logPath := filepath.Join(dir, "agentrqd.log")
@@ -403,15 +401,10 @@ var executable = os.Executable
 // when the binary's own path cannot be resolved — said out loud rather than
 // discovered as a silent no-op later.
 func newRestarter(stateDir string, log *slog.Logger, sup *supervisor.Supervisor) *link.Restarter {
-	self, err := executable()
+	self, err := selfPath()
 	if err != nil {
 		log.Warn("cannot locate this binary, so it cannot be restarted or updated from the panel", "error", err)
 		return nil
-	}
-	// Symlinks resolved, because replacing a symlink with a binary is not what
-	// anybody meant by updating.
-	if resolved, err := filepath.EvalSymlinks(self); err == nil {
-		self = resolved
 	}
 	return &link.Restarter{
 		BinaryPath: self,
@@ -468,12 +461,9 @@ func (dialer) Dial(url string, h http.Header) (*websocket.Conn, *http.Response, 
 // undo an update that installed cleanly and then misbehaved — so this exists
 // for the person who has to fix that, and it needs no working daemon to run.
 func cmdRollback() error {
-	self, err := os.Executable()
+	self, err := selfPath()
 	if err != nil {
-		return fmt.Errorf("cannot locate this binary: %w", err)
-	}
-	if resolved, err := filepath.EvalSymlinks(self); err == nil {
-		self = resolved
+		return err
 	}
 	if err := update.Rollback(self); err != nil {
 		return err
