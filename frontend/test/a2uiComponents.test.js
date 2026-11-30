@@ -106,11 +106,13 @@ describe('Text', () => {
     expect(c.textContent.trim()).toBe('Hi Ada')
   })
 
-  it('draws no image or link from a bound value', () => {
+  it('draws no image from a bound value, and its links only as links', () => {
     const el = mount(card([{ id: 'root', component: 'Text', text: { '@path': '/t' } }],
       { t: '![x](https://tracker.example/p.png) [go](https://example.com) <img src=x onerror=alert(1)>' }))
     expect(el.querySelector('img')).toBeNull()
-    expect(el.querySelector('a')).toBeNull()
+    const link = el.querySelector('[data-test="a2ui-text"] a')
+    expect(link.getAttribute('href')).toBe('https://example.com')
+    expect(link.textContent).toBe('go')
   })
 })
 

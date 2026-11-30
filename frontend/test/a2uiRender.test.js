@@ -83,9 +83,15 @@ describe('a2ui text', () => {
     expect(html).toContain('<h2')
     expect(html).toContain('<strong>bold</strong>')
     expect(html).not.toContain('<img')
-    expect(html).not.toContain('<a')
-    expect(html).toContain('site')
+    expect(html).toContain('<a href="https://example.com">site</a>')
     expect(html).not.toContain('<b>')
+  })
+
+  it('keeps only links a message would follow', () => {
+    const html = textHtml('[bad](javascript:alert(1)) [rel](notes.md) [mail](mailto:a@example.com)')
+    expect(html).not.toContain('href="javascript:')
+    expect(html).not.toContain('href="notes.md"')
+    expect(html).toContain('href="mailto:a@example.com"')
   })
 })
 

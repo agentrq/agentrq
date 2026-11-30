@@ -112,12 +112,12 @@ export function progressPercent(value, max) {
 }
 
 /**
- * A Text's markdown as HTML. The spec allows no HTML, images or links in it,
- * and an image would make the page fetch whatever the agent (or a value bound
- * from the data model) named, so both go, keeping a link's words.
+ * A Text's markdown as HTML, with no HTML or images: an image would make the
+ * page fetch whatever the agent (or a value bound from the data model) named.
+ * A link stays, as in a message: nothing is fetched until it is clicked.
  */
 export function textHtml(text) {
-  return DOMPurify.sanitize(renderMarkdown(text), { FORBID_TAGS: ['img', 'a', 'picture', 'source'] })
+  return DOMPurify.sanitize(renderMarkdown(text), { FORBID_TAGS: ['img', 'picture', 'source'] })
 }
 
 /**
