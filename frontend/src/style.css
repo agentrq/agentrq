@@ -76,6 +76,22 @@
   color-scheme: dark;
 }
 
+/* A select draws our own arrow, inset from its edge: Chrome's own sits on the
+ * border, WebKit's (the Tauri app) does not. Unlayered, so a field's `px-*`
+ * cannot pull the text under it; `appearance-none` opts out (ClockInput). */
+select:not(.appearance-none, [multiple], [size]) {
+  appearance: none;
+  padding-right: 2.25rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5M7 9l5-5 5 5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 1rem;
+}
+
+.dark select:not(.appearance-none, [multiple], [size]) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5M7 9l5-5 5 5'/%3E%3C/svg%3E");
+}
+
 /* The page card. On a phone in dark mode it takes the shell's colour, as the
  * light card is the shell's white, because the status bar is coloured once at
  * launch and must match the page and the open menu alike. A class, not
