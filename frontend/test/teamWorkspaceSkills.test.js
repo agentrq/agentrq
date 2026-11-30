@@ -479,7 +479,9 @@ describe("the team's Skills page", () => {
     api.deleteTeamWorkspaceSkillFile.mockResolvedValue({ skill: { ...deploy, files: [files[1]] } });
     await mount(SkillsView, { path: '/teams/tm1/skills' });
     await click($('[data-test=tws-open]'));
+    expect($('[data-test=tws-add-file]')).toBe(null);
     await click($('[data-test=tws-cancel]'));
+    expect($('[data-test=tws-add-file]').nextElementSibling).toBe($('[data-test=tws-delete-skill]'));
     await click($('[data-test=tws-add-file]'));
     await type($('[data-test=tws-new-path]'), ' notes.md ');
     await type($('[data-test=tws-content]'), 'Notes');

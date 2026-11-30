@@ -48,10 +48,16 @@
               <h2 data-test="tws-skill-name" class="text-sm font-bold font-mono text-gray-900 dark:text-zinc-100 break-all">{{ skill.name }}</h2>
               <p v-if="skill.description" class="text-[12px] text-gray-500 dark:text-zinc-400">{{ skill.description }}</p>
             </div>
-            <button type="button" data-test="tws-delete-skill" @click="confirming = { kind: 'skill' }"
-                    :class="['shrink-0', CHAT_DANGER_BUTTON]">
-              Delete skill
-            </button>
+            <div data-test="tws-skill-actions" class="flex shrink-0 items-center gap-2">
+              <button v-if="!editor" type="button" data-test="tws-add-file" @click="newFile"
+                      :class="CHAT_SECONDARY_BUTTON">
+                Add a file
+              </button>
+              <button type="button" data-test="tws-delete-skill" @click="confirming = { kind: 'skill' }"
+                      :class="CHAT_DANGER_BUTTON">
+                Delete skill
+              </button>
+            </div>
           </div>
 
           <ul class="divide-y divide-gray-100 dark:divide-zinc-800 border-y border-gray-100 dark:border-zinc-800">
@@ -92,10 +98,6 @@
                       :class="CANCEL_BUTTON">Close</button>
             </div>
           </div>
-          <button v-else type="button" data-test="tws-add-file" @click="newFile"
-                  class="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-zinc-600 text-gray-900 dark:text-white text-[9px] font-black uppercase tracking-widest hover:bg-gray-100 dark:hover:bg-zinc-800">
-            Add a file
-          </button>
         </template>
       </div>
 
@@ -156,7 +158,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { CANCEL_BUTTON, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles';
+import { CANCEL_BUTTON, CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import {
   createTeamWorkspaceSkill,
