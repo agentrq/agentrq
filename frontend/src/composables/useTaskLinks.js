@@ -9,7 +9,8 @@
  *
  * Links are read with marked's own lexer, so they are exactly the links the
  * messages render: a URL inside code is not one, and a bare URL ends where the
- * rendered link does, without the full stop after it.
+ * rendered link does, without the full stop after it. An agent's card is read
+ * too, where its Text gives a link the title the message's text often lacks.
  */
 import { marked } from 'marked';
 
@@ -53,11 +54,21 @@ export function linksInText(text) {
   return links;
 }
 
+// The literal markdown of a card's Text components; a bound value is left out.
+function cardTexts(card) {
+  if (!Array.isArray(card)) return [];
+  return card
+    .flatMap((m) => m?.createSurface?.components ?? m?.updateComponents?.components ?? [])
+    .filter((c) => c?.component === 'Text' && typeof c.text === 'string')
+    .map((c) => c.text);
+}
+
 function messageLinks(message) {
+  const card = message.metadata?.messages;
   const cached = linksByMessage.get(message);
-  if (cached && cached.text === message.text) return cached.links;
-  const links = linksInText(message.text);
-  linksByMessage.set(message, { text: message.text, links });
+  if (cached && cached.text === message.text && cached.card === card) return cached.links;
+  const links = [message.text, ...cardTexts(card)].flatMap(linksInText);
+  linksByMessage.set(message, { text: message.text, card, links });
   return links;
 }
 
@@ -65,6 +76,40 @@ function messageLinks(message) {
 function readableText(link) {
   const text = String(link.text || '').trim();
   return text && text !== link.href && !/^https?:\/\//i.test(text) ? text : '';
+}
+
+const PAGE_EXTENSION = /\.(?:html?|php|aspx?|jsp)$/i;
+// A segment that names nothing by itself: a number, a UUID, or a long id or hash.
+const LONG_ID = /^(?=[a-z]*\d)[a-z\d]{12,}$/i;
+const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const isId = (segment) => /^\d+$/.test(segment) || UUID.test(segment) || LONG_ID.test(segment);
+
+function decoded(segment) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+// A slug in words, without the id some sites end it with (`Release-checklist-2f9c…`).
+function words(segment) {
+  const parts = decoded(segment).replace(PAGE_EXTENSION, '').split(/[-_+\s]+/).filter(Boolean);
+  if (parts.length > 1 && LONG_ID.test(parts.at(-1))) parts.pop();
+  return parts.join(' ');
+}
+
+/**
+ * A short name for a link that has no title: the last part of its path in
+ * words (`prompt-caching.html` reads `prompt caching`), after the part before
+ * it when the last is only an id (`issues 4821`). Empty for a site's root.
+ */
+export function pathTitle(pathname) {
+  const segments = pathname.split('/').filter(Boolean);
+  const last = segments.pop();
+  if (!last) return '';
+  if (!isId(last)) return words(last) || decoded(last);
+  return [segments.length ? words(segments.pop()) : '', last].filter(Boolean).join(' ');
 }
 
 /**
@@ -119,15 +164,17 @@ export function classifyLink(link, origin) {
     }
   }
 
-  const label = text || `${url.host}${url.pathname === '/' ? '' : url.pathname}`;
-  return { kind: 'external', key: url.href, href: url.href, label };
+  // The site is shown beside the name, so a title alone never hides where it goes.
+  const site = url.host.replace(/^www\./, '');
+  const label = text || pathTitle(url.pathname) || site;
+  return { kind: 'external', key: url.href, href: url.href, label, site };
 }
 
 /**
  * A task's links, grouped and de-duplicated, each in the order it first
- * appears. A link to the task itself is left out. The Pano docs linked to the
- * task come first among its Pano links, by their title, whether or not the
- * conversation mentions them.
+ * appears, under the first title any mention of it gives. A link to the task
+ * itself is left out. The Pano docs linked to the task come first among its
+ * Pano links, by their title, whether or not the conversation mentions them.
  *
  * @param {{ body?: string, messages?: Array<{ text?: string }> }} task
  * @param {{ origin: string, taskId?: string, panoDocs?: Array<{ id: string, title: string }> }} context
@@ -135,18 +182,29 @@ export function classifyLink(link, origin) {
  */
 export function taskLinks(task, { origin, taskId, panoDocs = [] }) {
   const links = [...linksInText(task?.body), ...(task?.messages || []).flatMap(messageLinks)];
-  const seen = new Set();
+  // Each listed link by kind and key, and whether its label is a title.
+  const seen = new Map();
   const byKind = Object.fromEntries(LINK_GROUPS.map((g) => [g.kind, []]));
   for (const doc of panoDocs) {
     if (seen.has(`pano ${doc.id}`)) continue;
-    seen.add(`pano ${doc.id}`);
-    byKind.pano.push({ kind: 'pano', key: doc.id, to: `/pano/${doc.id}`, label: doc.title || doc.id });
+    const entry = { kind: 'pano', key: doc.id, to: `/pano/${doc.id}`, label: doc.title || doc.id };
+    seen.set(`pano ${doc.id}`, { entry, titled: true });
+    byKind.pano.push(entry);
   }
   for (const link of links) {
     const found = classifyLink(link, origin);
-    if (!found || seen.has(`${found.kind} ${found.key}`)) continue;
-    if (found.kind === 'task' && found.taskId === taskId) continue;
-    seen.add(`${found.kind} ${found.key}`);
+    if (!found || (found.kind === 'task' && found.taskId === taskId)) continue;
+    const titled = Boolean(readableText(link));
+    const listed = seen.get(`${found.kind} ${found.key}`);
+    if (listed) {
+      // A bare mention came first: a later one's title replaces the name made up for it.
+      if (titled && !listed.titled) {
+        listed.entry.label = found.label;
+        listed.titled = true;
+      }
+      continue;
+    }
+    seen.set(`${found.kind} ${found.key}`, { entry: found, titled });
     byKind[found.kind].push(found);
   }
 

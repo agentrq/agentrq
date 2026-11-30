@@ -27,7 +27,9 @@
             <a v-else-if="link.number" :href="link.href" target="_blank" rel="noopener noreferrer" :title="link.href"
                :class="chip" class="flex items-center gap-1 h-[calc(1.5em+6px)] font-mono [&>span]:[text-box:trim-both_cap_alphabetic]" @click="emit('follow')">
               <svg class="w-3 h-3 shrink-0" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true" :data-testid="`task-links-${link.mark}`"><path :d="MARKS[link.mark]" /></svg><span class="shrink-0" data-testid="task-links-number">{{ link.sigil }}{{ link.number }}</span><span class="ml-auto pl-1 py-1 -my-1 truncate min-w-0 text-gray-400 dark:text-zinc-500" data-testid="task-links-repo">{{ link.repo }}</span></a>
-            <a v-else :href="link.href" target="_blank" rel="noopener noreferrer" :title="link.href" :class="chip" class="block truncate" @click="emit('follow')">{{ link.label }}</a>
+            <a v-else :href="link.href" target="_blank" rel="noopener noreferrer" :title="link.href"
+               :class="chip" class="flex items-center gap-1 h-[calc(1.5em+6px)] [&>span]:[text-box:trim-both_cap_alphabetic]" @click="emit('follow')">
+              <span class="py-1 -my-1 truncate max-w-full shrink-0" data-testid="task-links-title">{{ link.label }}</span><span v-if="link.site !== link.label" class="ml-auto pl-1 py-1 -my-1 truncate min-w-0 text-gray-400 dark:text-zinc-500" data-testid="task-links-site">{{ link.site }}</span></a>
           </li>
         </ul>
       </div>
