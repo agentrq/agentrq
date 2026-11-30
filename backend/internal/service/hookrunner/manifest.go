@@ -58,15 +58,17 @@ type Manifest struct {
 
 // Input is a value a registration of the hook provides, such as its webhook
 // secret. A secret one is write-only once stored.
-// Placeholder is an example value for the registration form.
+// Placeholder is an example value for the registration form. FromProvider
+// marks a secret the provider issues, which the form never generates.
 type Input struct {
-	Name        string `json:"name"`
-	Label       string `json:"label,omitempty"`
-	Placeholder string `json:"placeholder,omitempty"`
-	Type        string `json:"type"`
-	Items       string `json:"items,omitempty"`
-	Secret      bool   `json:"secret,omitempty"`
-	Required    bool   `json:"required,omitempty"`
+	Name         string `json:"name"`
+	Label        string `json:"label,omitempty"`
+	Placeholder  string `json:"placeholder,omitempty"`
+	Type         string `json:"type"`
+	Items        string `json:"items,omitempty"`
+	Secret       bool   `json:"secret,omitempty"`
+	FromProvider bool   `json:"fromProvider,omitempty"`
+	Required     bool   `json:"required,omitempty"`
 }
 
 // Event is one kind of event the hook writes.
@@ -173,6 +175,9 @@ func (in Input) validate() error {
 		}
 	default:
 		return fmt.Errorf("input %q: type %q is not string, number, boolean or array", in.Name, in.Type)
+	}
+	if in.FromProvider && !in.Secret {
+		return fmt.Errorf("input %q: only a secret comes from the provider", in.Name)
 	}
 	if in.Type == InputArray && in.Items != InputString && in.Items != InputNumber {
 		return fmt.Errorf("input %q: an array's items must be string or number", in.Name)

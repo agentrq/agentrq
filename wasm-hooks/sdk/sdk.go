@@ -55,14 +55,18 @@ func PNGIcon(png []byte) string {
 // declare at least one required secret input, and check it.
 // Placeholder is an example value the registration form shows in the empty
 // field, such as "main, release/*" for a list of branches.
+// FromProvider marks a secret the provider issues, such as a Sentry
+// integration's client secret, so the form asks for it instead of offering
+// to generate one.
 type Input struct {
-	Name        string `json:"name"`
-	Label       string `json:"label,omitempty"`
-	Placeholder string `json:"placeholder,omitempty"`
-	Type        string `json:"type"`
-	Items       string `json:"items,omitempty"`
-	Secret      bool   `json:"secret,omitempty"`
-	Required    bool   `json:"required,omitempty"`
+	Name         string `json:"name"`
+	Label        string `json:"label,omitempty"`
+	Placeholder  string `json:"placeholder,omitempty"`
+	Type         string `json:"type"`
+	Items        string `json:"items,omitempty"`
+	Secret       bool   `json:"secret,omitempty"`
+	FromProvider bool   `json:"fromProvider,omitempty"`
+	Required     bool   `json:"required,omitempty"`
 }
 
 // Event is one kind of event the hook writes.

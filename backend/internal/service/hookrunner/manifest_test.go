@@ -46,6 +46,16 @@ func TestParseManifestAcceptsAnIcon(t *testing.T) {
 	}
 }
 
+func TestParseManifestKeepsASecretFromTheProvider(t *testing.T) {
+	m := validManifest()
+	m.Inputs[0].FromProvider = true
+	b, _ := json.Marshal(m)
+	got, err := parseManifest(b)
+	if err != nil || !got.Inputs[0].FromProvider {
+		t.Errorf("manifest = %+v, err = %v", got, err)
+	}
+}
+
 func TestParseManifestRefuses(t *testing.T) {
 	long := strings.Repeat("x", maxTextSize+1)
 	for _, tc := range []struct {
@@ -77,6 +87,7 @@ func TestParseManifestRefuses(t *testing.T) {
 		{"a long placeholder", func(m *Manifest) { m.Inputs[1].Placeholder = long }, "placeholder"},
 		{"an unknown type", func(m *Manifest) { m.Inputs[1].Type = "object" }, "type"},
 		{"a secret number", func(m *Manifest) { m.Inputs[2].Secret = true }, "only a string"},
+		{"a plain input from the provider", func(m *Manifest) { m.Inputs[1].FromProvider = true }, "only a secret"},
 		{"an array of booleans", func(m *Manifest) { m.Inputs[1].Items = InputBoolean }, "items"},
 		{"items on a string", func(m *Manifest) { m.Inputs[0].Items = InputString }, "items is for an array"},
 		{"an input twice", func(m *Manifest) { m.Inputs[1].Name = "webhookSecret" }, "twice"},

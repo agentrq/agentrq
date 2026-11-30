@@ -5639,6 +5639,7 @@ components:
               type: { type: string, enum: [string, number, boolean, array] }
               items: { type: string }
               secret: { type: boolean }
+              fromProvider: { type: boolean, description: The provider issues this secret, so the registration form asks for it rather than generating one. }
               required: { type: boolean }
         events:
           type: array

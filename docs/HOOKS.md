@@ -11,7 +11,7 @@ An event fires the tasks its triggers describe, so set up the event and its trig
 
 1. Open **Events → Hooks** and choose **New registration**.
 2. Pick the hook and give the registration a name.
-3. Fill in its inputs. Every hook has at least one secret, which the service you are connecting must also know. **Generate** makes a random one; **Copy** it now, because it is never shown again.
+3. Fill in its inputs. Every hook has at least one secret, which the service you are connecting must also know. **Generate** makes a random one; **Copy** it now, because it is never shown again. A secret the service issues itself, such as a Sentry integration's Client Secret, has no Generate: paste it from the service.
 4. Route the hook's events to your events. An event left as **Not routed** is ignored.
 5. Choose **Create registration**.
 
@@ -155,7 +155,7 @@ When the server allows it (`AGENTRQ_HOOKS_ALLOW_USER_HOOKS=true`), **Events → 
 
 A hook is a WASI preview1 program, written in any language that compiles to `wasip1`. It runs in a sandbox, a fresh one for every request: no files, no network, no environment, 32 MiB of memory and 250 ms. It is called two ways:
 
-- **`manifest`**: it prints its name, version, inputs and events as JSON. It must declare at least one input that is both `secret` and `required`, and check it, because the URL's id alone can be guessed.
+- **`manifest`**: it prints its name, version, inputs and events as JSON. It must declare at least one input that is both `secret` and `required`, and check it, because the URL's id alone can be guessed. A secret input marked `fromProvider` is one the service issues: the form asks for it to be pasted, and offers no Generate.
 - **`handle`**: it reads `{registrationId, request, inputs, now}` on stdin and prints `{accept, reason, events}`. Each event has a `name` the manifest declares, and optionally a `dedupKey`, a `subject` (one line of at most 76 characters that a trigger's title takes through `{{EVENT_SUBJECT}}`; `sdk.Subject` makes one), a `payload` (a string or any JSON value) and a `faq`.
 
 In Go, the SDK in [`wasm-hooks/sdk`](../wasm-hooks/sdk) does the plumbing:
