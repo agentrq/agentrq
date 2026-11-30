@@ -5,11 +5,13 @@
 package sqlite
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -42,6 +44,52 @@ func TestNewCreatesTheDatabaseFolder(t *testing.T) {
 	}
 	if conn.Conn(t.Context()).Logger != dbconn.Logger {
 		t.Error("the connection does not use the shared logger")
+	}
+}
+
+// Close returns once a connection a background job still holds is closed, so
+// SQLite has removed its -wal file: a test's temp folder then empties cleanly.
+func TestCloseWaitsForAConnectionStillInUse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agentrq.db")
+	conn, err := New(Params{Config: newConfig(t, path)})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, _ := conn.Conn(t.Context()).DB()
+	held, err := sqlDB.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := held.ExecContext(t.Context(), "CREATE TABLE t (id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		held.Close()
+	}()
+	conn.Close(t.Context())
+	if _, err := os.Stat(path + "-wal"); !os.IsNotExist(err) {
+		t.Errorf("Close returned with the -wal file still there (%v)", err)
+	}
+}
+
+// Close gives up on a connection still held once its context ends.
+func TestCloseStopsWaitingWhenItsContextEnds(t *testing.T) {
+	conn, err := New(Params{Config: newConfig(t, filepath.Join(t.TempDir(), "agentrq.db"))})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	sqlDB, _ := conn.Conn(t.Context()).DB()
+	held, err := sqlDB.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	conn.Close(ctx)
+	if ctx.Err() == nil {
+		t.Error("Close returned before its context ended, with a connection still held")
 	}
 }
 
