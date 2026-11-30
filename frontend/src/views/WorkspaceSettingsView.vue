@@ -755,7 +755,7 @@
                             </div>
                           </div>
 
-                          <div class="flex justify-start">
+                          <div class="flex justify-end">
                             <button type="button" @click="handleLinkSlack" :disabled="linkingSlack"
                                     :class="PRIMARY_BUTTON">
                               <svg v-if="linkingSlack" class="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M4 12a8 8 0 018-8v8H4z" /></svg>

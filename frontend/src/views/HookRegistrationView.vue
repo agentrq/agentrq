@@ -282,10 +282,12 @@ const small = 'px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200
           </div>
         </section>
 
-        <button data-test="reg-delete" type="button" :disabled="busy" @click="confirmDelete = true"
-          :class="QUIET_DANGER_BUTTON">
-          Delete registration
-        </button>
+        <div class="flex justify-end">
+          <button data-test="reg-delete" type="button" :disabled="busy" @click="confirmDelete = true"
+            :class="QUIET_DANGER_BUTTON">
+            Delete registration
+          </button>
+        </div>
       </div>
 
       <DeleteModal :show="confirmRotate" title="Rotate the hook token?" confirm-label="Rotate"
