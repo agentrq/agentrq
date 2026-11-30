@@ -3,7 +3,7 @@
 An AgentRQ hook turns a request from an outside service, such as a failed CI run on GitHub, into the account's events. It is a WebAssembly program the server runs in a sandbox: no files, no network, no environment, 32 MiB of memory and 250 ms per request.
 
 - `generic/` checks a shared token in a header and passes the body through as the event's payload.
-- `github/` checks `X-Hub-Signature-256` and writes `ci.failed`, `ci.succeeded`, `pr.opened`, `pr.review_requested`, `issue.opened`, `release.published` and `push` events.
+- `github/` checks `X-Hub-Signature-256` and writes `ci.failed`, `ci.succeeded`, `pr.opened`, `pr.review_requested`, `pr.labeled`, `issue.opened`, `release.published` and `push` events.
 - `jira/` takes a Jira Cloud admin webhook (it checks `X-Hub-Signature`) or an Automation rule's Send web request (it checks `Authorization: Bearer`), and writes `jira.issue.sent`, `jira.issue.created`, `jira.issue.updated`, `jira.issue.deleted`, `jira.comment.created` and `jira.comment.updated` events. Each registration names the Jira account ids it takes, as assignees and as who acted, and those it ignores, and may narrow by project, label, changed field and comment keyword.
 - `sentry/` takes a Sentry integration's webhooks (it checks `Sentry-Hook-Signature`) and writes `issue.created`, `issue.unresolved`, `issue.assigned`, `issue.resolved`, `issue.archived`, `error.created`, `alert.triggered`, `metric_alert.critical`, `metric_alert.warning`, `metric_alert.resolved` and `comment.created` events, optionally only for the project slugs it lists.
 - `sdk/` is the contract for hooks written in Go.

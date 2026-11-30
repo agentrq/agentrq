@@ -72,13 +72,13 @@ This example gives an agent a task whenever an issue is opened in a repository.
 
 ![The Issues event ticked](assets/hooks/github-7-events.png)
 
-5. Tick the GitHub event for each route: **Issues** here. The others are **Workflow runs** (`ci.failed`, `ci.succeeded`), **Pull requests** (`pr.opened`, `pr.review_requested`), **Releases** (`release.published`) and **Pushes** (`push`).
+5. Tick the GitHub event for each route: **Issues** here. The others are **Workflow runs** (`ci.failed`, `ci.succeeded`), **Pull requests** (`pr.opened`, `pr.review_requested`, `pr.labeled`), **Releases** (`release.published`) and **Pushes** (`push`).
 
 ![The Add webhook button](assets/hooks/github-8-add-webhook.png)
 
 6. **Add webhook**.
 
-Open an issue to try it, and look in the registration's **Deliveries** if no task appears. **Branches** limits CI runs, pull requests and pushes to branches matching one of its globs, such as `main` or `release/*`; left empty, every branch counts.
+Open an issue to try it, and look in the registration's **Deliveries** if no task appears. **Branches** limits CI runs, pull requests and pushes to branches matching one of its globs, such as `main` or `release/*`; left empty, every branch counts. **Repositories** limits every event to repositories matching one of its `owner/name` globs, such as `agentrq/agentrq` or `agentrq/*`, ignoring case; left empty, every repository counts. With an organisation webhook, one registration per repository, each with its own webhook and routes, sends each repository's requests to its own events. **Labels** and **Authors** limit `pr.labeled` to a label added from the list, on a pull request opened by one of the GitHub logins listed, such as `code-review` on a pull request by `octocat`; left empty, any label or author counts.
 
 ### `jira`
 
