@@ -406,6 +406,11 @@ func (l *Link) updateNow(ctx context.Context, conn *Conn, c wire.Control) {
 		if err := l.Updater.Apply(ctx, req.Version); err != nil {
 			l.Log.Error("update refused", "approved", req.Version, "error", err)
 			l.report(conn, c.ID, err.Error())
+			// A release came out after the offer. Offer it now, or the panel
+			// keeps the old version and the button fails until the hourly check.
+			if errors.Is(err, ErrNotWhatWasApproved) {
+				l.Updater.Check(ctx, conn)
+			}
 			l.recoverFrom(ctx, conn, err)
 		}
 	}()
