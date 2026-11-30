@@ -965,6 +965,7 @@ describe('HookRegistrationView', () => {
   it('deletes the registration once confirmed, and shows a refused delete', async () => {
     serve(page({ [`DELETE ${R}`]: [[{ error: { message: 'busy' } }, 500], [undefined, 204]] }))
     const el = await mount(HookRegistrationView)
+    expect(q(el, 'reg-delete').parentElement.classList).toContain('justify-end')
     q(el, 'reg-delete').click()
     await flush()
     expect(document.body.textContent).toContain('Delete agentrq CI?')
