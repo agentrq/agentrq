@@ -12,8 +12,7 @@
   <ModalShell :show="show" title="Give to team" teleport data-test="give-skill-modal" @close="emit('close')">
     <p>
       <span class="font-mono font-semibold text-gray-900 dark:text-white">{{ name }}</span>
-      moves out of your skills and belongs to the team workspace<template v-if="teamWorkspaces.length === 1">
-      <span class="font-semibold text-gray-900 dark:text-white">{{ teamWorkspaces[0].name }}</span> in {{ teamWorkspaces[0].teamName }}</template>.
+      moves out of your skills and belongs to the team workspace<span v-if="teamWorkspaces.length === 1">{{ ' ' }}<span class="font-semibold text-gray-900 dark:text-white">{{ teamWorkspaces[0].name }}</span> in {{ teamWorkspaces[0].teamName }}</span>.
       Every teammate can then read and change it.
     </p>
     <div v-if="teamWorkspaces.length > 1" class="space-y-1.5">

@@ -95,6 +95,8 @@ const text = (node) => {
   while (walker.nextNode()) parts.push(walker.currentNode.nodeValue);
   return parts.join(' ').replace(/\s+/g, ' ').replace(/ \./g, '.').trim();
 };
+// The text as the DOM renders it, so a missing space between two nodes shows.
+const sentence = (node) => node?.textContent.replace(/\s+/g, ' ').trim();
 const click = async (node) => {
   node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   await settle();
@@ -224,7 +226,7 @@ describe("a workspace's Skills tab", () => {
       await mount(SkillsPanel, { props: { workspaceId: 'ws1' } });
       await click($('[data-test=skill-card-give]'));
       expect(api.giveSkillToTeam).not.toHaveBeenCalled();
-      expect(text($('[data-test=give-skill-modal]'))).toContain('deploy moves out of your skills and belongs to the team workspace backend in Core.');
+      expect(sentence($('[data-test=give-skill-modal] p'))).toBe('deploy moves out of your skills and belongs to the team workspace backend in Core. Every teammate can then read and change it.');
       expect($('[data-test=give-skill-target]')).toBe(null);
       await click($('[data-test=give-skill-confirm]'));
       expect(api.giveSkillToTeam).toHaveBeenCalledWith('ws1', 'deploy', 'tw1');
@@ -244,6 +246,7 @@ describe("a workspace's Skills tab", () => {
       expect(api.giveSkillToTeam).not.toHaveBeenCalled();
 
       await click($('[data-test=skill-card-give]'));
+      expect(sentence($('[data-test=give-skill-modal] p'))).toBe('deploy moves out of your skills and belongs to the team workspace. Every teammate can then read and change it.');
       const select = $('[data-test=give-skill-target]');
       expect([...select.options].map((o) => o.textContent.trim())).toEqual(['backend · Core', 'frontend · Web']);
       await type(select, 'tw2');
