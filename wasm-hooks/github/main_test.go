@@ -112,6 +112,20 @@ func TestBranchesFilter(t *testing.T) {
 	one(t, failed("anything"))
 }
 
+func TestRepositoriesFilter(t *testing.T) {
+	failed := func(repos ...string) sdk.Result {
+		in := delivery("workflow_run", fmt.Sprintf(workflowRun, "main", "failure"))
+		if repos != nil {
+			in.Inputs["repositories"], _ = json.Marshal(repos)
+		}
+		return handle(in)
+	}
+	one(t, failed())
+	one(t, failed("agentrq/agentrq"))
+	one(t, failed("other/x", "AgentRQ/*"))
+	none(t, failed("agentrq/agentrq-landing", "other/*"))
+}
+
 func TestPullRequests(t *testing.T) {
 	const pr = `{"action":"%s","repository":{"full_name":"o/r"},"pull_request":{"number":7,"title":"Add hooks","html_url":"https://github.com/o/r/pull/7","user":{"login":"ada"},"base":{"ref":"main"},"head":{"ref":"feat/hooks"}}%s}`
 	e := one(t, handle(delivery("pull_request", fmt.Sprintf(pr, "opened", ""))))
@@ -135,6 +149,33 @@ func TestPullRequests(t *testing.T) {
 	}
 	none(t, handle(delivery("pull_request", fmt.Sprintf(pr, "closed", ""))))
 	none(t, handle(delivery("pull_request", fmt.Sprintf(pr, "opened", ""), "release/*")))
+}
+
+func TestPullRequestLabels(t *testing.T) {
+	const pr = `{"action":"labeled","label":{"name":"%s"},"repository":{"full_name":"o/r"},"pull_request":{"number":7,"title":"Add hooks","html_url":"https://github.com/o/r/pull/7","user":{"login":"%s"},"base":{"ref":"main"},"head":{"ref":"feat/hooks"}}}`
+	labeled := func(label, author string, labels, authors []string, branches ...string) sdk.Result {
+		in := delivery("pull_request", fmt.Sprintf(pr, label, author), branches...)
+		if labels != nil {
+			in.Inputs["labels"], _ = json.Marshal(labels)
+		}
+		if authors != nil {
+			in.Inputs["authors"], _ = json.Marshal(authors)
+		}
+		return handle(in)
+	}
+	e := one(t, labeled("code-review", "mustafaturan", []string{"code-review"}, []string{"mustafaturan"}))
+	if want := "Pull request #7 by mustafaturan labeled `code-review` in o/r: Add hooks\n`feat/hooks` → `main`\nhttps://github.com/o/r/pull/7"; e.Name != "pr.labeled" || e.Payload != want || len(e.FAQ) != 3 {
+		t.Errorf("labeled = %+v", e)
+	}
+	if want := "GH P#7: Add hooks"; e.Subject != want {
+		t.Errorf("a labeled pull request has the subject %q, want %q", e.Subject, want)
+	}
+	one(t, labeled("Code-Review", "MustafaTuran", []string{"bug", "code-review"}, []string{"ada", "mustafaturan"}))
+	one(t, labeled("anything", "anyone", nil, nil))
+	none(t, labeled("bug", "mustafaturan", []string{"code-review"}, nil))
+	none(t, labeled("code-review", "ada", nil, []string{"mustafaturan"}))
+	none(t, labeled("code-review", "mustafaturan", nil, nil, "release/*"))
+	none(t, handle(delivery("pull_request", strings.Replace(fmt.Sprintf(pr, "code-review", "ada"), "labeled", "unlabeled", 1))))
 }
 
 func TestIssuesAndReleases(t *testing.T) {

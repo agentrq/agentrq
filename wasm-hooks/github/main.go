@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/agentrq/agentrq/wasm-hooks/sdk"
@@ -22,18 +23,22 @@ var icon string
 
 var manifest = sdk.Manifest{
 	Name:        "github",
-	Version:     "1.2.0",
+	Version:     "1.3.0",
 	Icon:        sdk.SVGIcon(icon),
 	Description: "CI runs, pull requests, issues, releases and pushes. Checks X-Hub-Signature-256.",
 	Inputs: []sdk.Input{
 		{Name: "webhookSecret", Label: "Webhook secret", Type: "string", Secret: true, Required: true},
 		{Name: "branches", Label: "Branches, as globs such as release/* (empty is every branch)", Placeholder: "main, release/*", Type: "array", Items: "string"},
+		{Name: "repositories", Label: "Repositories, as globs such as agentrq/* (empty is all)", Placeholder: "agentrq/agentrq", Type: "array", Items: "string"},
+		{Name: "labels", Label: "Labels for pr.labeled (empty is any label)", Placeholder: "code-review", Type: "array", Items: "string"},
+		{Name: "authors", Label: "Authors for pr.labeled, as GitHub logins (empty is anyone)", Placeholder: "octocat", Type: "array", Items: "string"},
 	},
 	Events: []sdk.Event{
 		{Name: "ci.failed", Description: "A GitHub Actions workflow run finished with failure or timed out"},
 		{Name: "ci.succeeded", Description: "A GitHub Actions workflow run finished with success"},
 		{Name: "pr.opened", Description: "A pull request was opened"},
 		{Name: "pr.review_requested", Description: "A review was requested on a pull request"},
+		{Name: "pr.labeled", Description: "A label was added to a pull request"},
 		{Name: "issue.opened", Description: "An issue was opened"},
 		{Name: "release.published", Description: "A release was published"},
 		{Name: "push", Description: "Commits were pushed to a branch"},
@@ -79,7 +84,10 @@ type payload struct {
 		} `json:"head"`
 	} `json:"pull_request"`
 	RequestedReviewer *user `json:"requested_reviewer"`
-	Issue             *struct {
+	Label             struct {
+		Name string `json:"name"`
+	} `json:"label"`
+	Issue *struct {
 		Number  int    `json:"number"`
 		Title   string `json:"title"`
 		HTMLURL string `json:"html_url"`
@@ -110,18 +118,31 @@ func handle(in sdk.In) sdk.Result {
 	if err := json.Unmarshal(in.Request.Body, &p); err != nil {
 		return sdk.Reject("the body is not JSON")
 	}
-	branches := in.Strings("branches")
-	ev := event(in.Request.Header("X-GitHub-Event"), p, branches)
+	// GitHub repository names are case-insensitive.
+	if !watched(strings.ToLower(p.Repository.FullName), lower(in.Strings("repositories"))) {
+		return sdk.Accept()
+	}
+	ev := event(in.Request.Header("X-GitHub-Event"), p, filters{
+		branches: in.Strings("branches"),
+		labels:   in.Strings("labels"),
+		authors:  in.Strings("authors"),
+	})
 	if ev == nil {
-		// ping, an action of no interest, or a branch not watched.
+		// ping, an action of no interest, or a branch, label or author not
+		// watched.
 		return sdk.Accept()
 	}
 	ev.DedupKey = in.Request.Header("X-GitHub-Delivery")
 	return sdk.Accept(*ev)
 }
 
-func event(kind string, p payload, branches []string) *sdk.Out {
-	repo := p.Repository.FullName
+// filters are the registration's inputs that narrow what fires.
+type filters struct {
+	branches, labels, authors []string
+}
+
+func event(kind string, p payload, f filters) *sdk.Out {
+	repo, branches := p.Repository.FullName, f.branches
 	switch {
 	case kind == "workflow_run" && p.Action == "completed" && p.WorkflowRun != nil:
 		r := p.WorkflowRun
@@ -168,6 +189,18 @@ func event(kind string, p payload, branches []string) *sdk.Out {
 			Payload: fmt.Sprintf("Pull request #%d %s in %s: %s\n`%s` → `%s`\n%s",
 				pr.Number, what, repo, pr.Title, pr.Head.Ref, pr.Base.Ref, pr.HTMLURL),
 			FAQ: []sdk.FAQ{{Q: "Which repository?", A: repo}, {Q: "Which pull request?", A: pr.HTMLURL}},
+		}
+	case kind == "pull_request" && p.PullRequest != nil && p.Action == "labeled":
+		pr := p.PullRequest
+		if !watched(pr.Base.Ref, branches) || !anyOrFold(f.labels, p.Label.Name) || !anyOrFold(f.authors, pr.User.Login) {
+			return nil
+		}
+		return &sdk.Out{
+			Name:    "pr.labeled",
+			Subject: sdk.Subject(fmt.Sprintf("GH P#%d: %s", pr.Number, pr.Title)),
+			Payload: fmt.Sprintf("Pull request #%d by %s labeled `%s` in %s: %s\n`%s` → `%s`\n%s",
+				pr.Number, pr.User.Login, p.Label.Name, repo, pr.Title, pr.Head.Ref, pr.Base.Ref, pr.HTMLURL),
+			FAQ: []sdk.FAQ{{Q: "Which repository?", A: repo}, {Q: "Which pull request?", A: pr.HTMLURL}, {Q: "Which label?", A: p.Label.Name}},
 		}
 	case kind == "issues" && p.Action == "opened" && p.Issue != nil:
 		is := p.Issue
@@ -217,6 +250,20 @@ func watched(branch string, globs []string) bool {
 		}
 	}
 	return false
+}
+
+// anyOrFold reports whether s is in list, ignoring case; an empty list
+// matches anything. GitHub logins and label names are case-insensitive.
+func anyOrFold(list []string, s string) bool {
+	return len(list) == 0 || slices.ContainsFunc(list, func(v string) bool { return strings.EqualFold(v, s) })
+}
+
+func lower(list []string) []string {
+	out := make([]string, len(list))
+	for i, s := range list {
+		out[i] = strings.ToLower(s)
+	}
+	return out
 }
 
 func short(sha string) string { return sha[:min(7, len(sha))] }
