@@ -609,6 +609,31 @@ describe('HookRegistrationForm', () => {
     expect(q(el, 'reg-warning').textContent).toContain('ci_failed has a trigger')
   })
 
+  it('asks for a secret the provider issues to be pasted, offering neither Generate nor Copy', async () => {
+    serve({})
+    const sentry = github({
+      id: 'se1', name: 'sentry',
+      inputs: [{ name: 'clientSecret', label: 'Client secret', type: 'string', secret: true, fromProvider: true, required: true }],
+      events: [],
+    })
+    const { el, onSubmit } = await form({ hooks: [sentry] })
+    type(q(el, 'reg-name'), 'Sentry')
+    const radio = q(el, 'reg-hook').querySelector('input')
+    radio.checked = true
+    radio.dispatchEvent(new Event('change'))
+    await flush()
+    const secret = q(el, 'reg-input-clientSecret')
+    expect(el.textContent).toContain('Paste the value the provider shows.')
+    expect(q(el, 'reg-generate-clientSecret')).toBeNull()
+    type(secret, 'from-sentry')
+    await flush()
+    expect(q(el, 'reg-copy-clientSecret')).toBeNull()
+    expect(q(el, 'reg-reveal-clientSecret')).not.toBeNull()
+    q(el, 'reg-submit').click()
+    await flush()
+    expect(onSubmit).toHaveBeenCalledWith({ hookId: 'se1', name: 'Sentry', inputs: { clientSecret: 'from-sentry' }, routes: {} })
+  })
+
   it('edits a registration: its hook fixed, a blank secret kept', async () => {
     serve(triggers({ ev1: false }))
     const { el, onSubmit } = await form({ registration: reg(), events: [] })

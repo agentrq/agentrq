@@ -23,11 +23,11 @@ var icon string
 
 var manifest = sdk.Manifest{
 	Name:        "sentry",
-	Version:     "1.0.0",
+	Version:     "1.1.0",
 	Icon:        sdk.SVGIcon(icon),
 	Description: "Issues, errors, issue and metric alerts, and comments. Checks Sentry-Hook-Signature.",
 	Inputs: []sdk.Input{
-		{Name: "clientSecret", Label: "Client secret of the Sentry integration", Type: "string", Secret: true, Required: true},
+		{Name: "clientSecret", Label: "Client secret of the Sentry integration", Type: "string", Secret: true, FromProvider: true, Required: true},
 		{Name: "projects", Label: "Project slugs (empty is every project)", Placeholder: "backend, web", Type: "array", Items: "string"},
 	},
 	Events: []sdk.Event{

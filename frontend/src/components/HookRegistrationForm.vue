@@ -81,8 +81,9 @@ const label = (input) => input.label || input.name
 
 function describe(input) {
   if (input.secret) {
-    return editing.value && secretSet(input)
-      ? 'Set. Leave it blank to keep it, or enter a new one.'
+    if (editing.value && secretSet(input)) return 'Set. Leave it blank to keep it, or enter a new one.'
+    return input.fromProvider
+      ? "Paste the value the provider shows. It is stored encrypted, so you won't see it again after saving."
       : "Give the provider the same value. It is stored encrypted, so you won't see it again after saving."
   }
   if (input.type === 'array') return input.items === 'number' ? 'Numbers, separated by commas.' : 'Separate values with commas.'
@@ -221,7 +222,7 @@ const INLINE_BUTTON = 'inline-flex items-center justify-center gap-1.5 px-3 text
                     <svg v-else class="w-4 h-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z" /><path fill-rule="evenodd" d="M.664 10.59a1.651 1.651 0 0 1 0-1.186A10.004 10.004 0 0 1 10 3c4.257 0 7.893 2.66 9.336 6.41.147.381.146.804 0 1.186A10.004 10.004 0 0 1 10 17c-4.257 0-7.893-2.66-9.336-6.41ZM14 10a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z" clip-rule="evenodd" /></svg>
                   </button>
                 </div>
-                <div v-if="input.secret" class="flex gap-2 basis-full sm:basis-auto">
+                <div v-if="input.secret && !input.fromProvider" class="flex gap-2 basis-full sm:basis-auto">
                   <button type="button" :data-test="`reg-generate-${input.name}`" :class="INLINE_BUTTON" class="flex-1 sm:flex-none py-2.5"
                     @click="generate(input)">Generate</button>
                   <button v-if="values[input.name]" type="button" :data-test="`reg-copy-${input.name}`" :class="INLINE_BUTTON" class="flex-1 sm:flex-none py-2.5 min-w-[5.5rem]"

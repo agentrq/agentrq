@@ -63,6 +63,17 @@ func TestBuiltInHooksRunOnTheServer(t *testing.T) {
 		if !maps.Equal(got, want) {
 			t.Errorf("the %s hook's inputs have placeholders %v, want %v", name, got, want)
 		}
+		// Only a secret the provider issues comes from it; one the human
+		// makes up keeps the form's Generate button.
+		var fromProvider []string
+		for _, in := range m.Inputs {
+			if in.FromProvider {
+				fromProvider = append(fromProvider, in.Name)
+			}
+		}
+		if wantFrom := map[string]string{"sentry": "clientSecret"}[name]; strings.Join(fromProvider, ",") != wantFrom {
+			t.Errorf("the %s hook's secrets from the provider are %v, want %q", name, fromProvider, wantFrom)
+		}
 		if !strings.HasPrefix(m.Icon, "data:image/svg+xml;base64,") {
 			t.Errorf("the %s hook has no SVG icon: %.40q", name, m.Icon)
 		}
