@@ -125,5 +125,5 @@ func (r *repository) Close(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	dbi.Close()
+	dbconn.CloseAndWait(ctx, dbi)
 }
