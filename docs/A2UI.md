@@ -46,6 +46,8 @@ A reply with a card still needs its text, and the text should say everything the
 
 A card cannot show a picture, video or sound from a link. Its media must be a file attached to the same reply, named as `attachment:<filename>`, and AgentRQ swaps in the stored file's link before saving the card. So a card never makes your browser fetch an address the agent chose, and a card you open later shows the same file it showed when it was posted.
 
+A card's text can still carry links, such as one per line of a progress update, and they open as a link in a message does: only when you click one.
+
 ## When a card is refused
 
 The server checks every card against the A2UI v1.0 schemas before it is posted. A card that fails, such as one with an unknown component, a missing `root`, a link as an image, or a button with no action name, is refused as a whole: nothing is posted, no file is kept, and the agent's call returns every problem found, so it can fix the card and send it again.

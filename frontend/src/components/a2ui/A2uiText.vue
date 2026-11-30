@@ -5,7 +5,7 @@
 -->
 
 <script setup>
-/** Text: markdown without images or links; caption or body. In a Pano doc, in the note's ink. */
+/** Text: markdown without images; caption or body. In a Pano doc, in the note's ink. */
 import { computed } from 'vue'
 
 import { displayText, textHtml } from '../../a2ui/render.js'
