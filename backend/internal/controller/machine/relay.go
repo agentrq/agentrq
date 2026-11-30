@@ -5,6 +5,7 @@
 package machine
 
 import (
+	"encoding/json"
 	"errors"
 	"sort"
 	"sync"
@@ -48,9 +49,14 @@ const RateWindow = time.Second
 type Relay struct {
 	registry *Registry
 
-	mu       sync.RWMutex
-	viewers  map[uint64]map[Viewer]struct{} // session → viewers
-	machines map[uint64]int64               // session → machine
+	// sizeMu is held from working out a terminal's size to sending it, so
+	// two resizes cannot reach the daemon in the opposite order.
+	sizeMu sync.Mutex
+	mu     sync.RWMutex
+	// session → viewers, each with the window it last reported (zero until
+	// it has). The terminal is one size for all of them; see [Relay.FromViewer].
+	viewers  map[uint64]map[Viewer]wire.Resize
+	machines map[uint64]int64 // session → machine
 	rates    map[uint64]*rate
 }
 
@@ -58,7 +64,7 @@ type Relay struct {
 func NewRelay(r *Registry) *Relay {
 	return &Relay{
 		registry: r,
-		viewers:  map[uint64]map[Viewer]struct{}{},
+		viewers:  map[uint64]map[Viewer]wire.Resize{},
 		machines: map[uint64]int64{},
 		rates:    map[uint64]*rate{},
 	}
@@ -76,9 +82,9 @@ func (r *Relay) Attach(sessionID uint64, machineID int64, v Viewer) error {
 
 	r.mu.Lock()
 	if r.viewers[sessionID] == nil {
-		r.viewers[sessionID] = map[Viewer]struct{}{}
+		r.viewers[sessionID] = map[Viewer]wire.Resize{}
 	}
-	r.viewers[sessionID][v] = struct{}{}
+	r.viewers[sessionID][v] = wire.Resize{}
 	r.machines[sessionID] = machineID
 	first := len(r.viewers[sessionID]) == 1
 	r.mu.Unlock()
@@ -98,9 +104,13 @@ func (r *Relay) Attach(sessionID uint64, machineID int64, v Viewer) error {
 
 // Detach removes a viewer, and tells the daemon when the last one leaves.
 func (r *Relay) Detach(sessionID uint64, v Viewer) {
+	r.sizeMu.Lock()
+	defer r.sizeMu.Unlock()
 	r.mu.Lock()
 	vs := r.viewers[sessionID]
+	before := smallest(vs)
 	delete(vs, v)
+	after := smallest(vs)
 	last := len(vs) == 0
 	machineID := r.machines[sessionID]
 	if last {
@@ -117,6 +127,11 @@ func (r *Relay) Detach(sessionID uint64, v Viewer) {
 	// Somebody left and somebody is still here. They are told, so a terminal
 	// that has stopped being shared stops saying it is.
 	r.announce(sessionID)
+	// The window that left may have been the one holding the terminal small,
+	// or large: either way the ones still here get it back at their size.
+	if after != before && after != (wire.Resize{}) && machineID != 0 {
+		_ = r.resize(machineID, sessionID, after)
+	}
 }
 
 // announce tells every viewer of a session who is watching it.
@@ -199,7 +214,11 @@ func (r *Relay) FromDaemon(f wire.Frame) {
 // timer because a progress bar redraws constantly; doing the same to input
 // would add that delay to every keypress and, worse, merge a deliberate Esc
 // with the next key into an escape sequence nobody typed.
-func (r *Relay) FromViewer(sessionID uint64, f wire.Frame) error {
+//
+// A resize is the one frame the relay reads: the terminal is given the smallest
+// window watching, as tmux does. Forwarding each one's own size let the last
+// win, and a narrower window then drew every row wrapped, lines overlapping.
+func (r *Relay) FromViewer(sessionID uint64, v Viewer, f wire.Frame) error {
 	r.mu.RLock()
 	machineID := r.machines[sessionID]
 	r.mu.RUnlock()
@@ -211,11 +230,56 @@ func (r *Relay) FromViewer(sessionID uint64, f wire.Frame) error {
 	// synthesise output or an exit, which would let one browser lie to every
 	// other viewer of the same session.
 	switch f.Type {
-	case wire.TypeInput, wire.TypeResize:
+	case wire.TypeInput:
+	case wire.TypeResize:
+		var size wire.Resize
+		// A malformed one is passed on for the daemon to report, as before.
+		if err := json.Unmarshal(f.Payload, &size); err != nil || size.Cols == 0 || size.Rows == 0 {
+			break
+		}
+		r.sizeMu.Lock()
+		defer r.sizeMu.Unlock()
+		r.mu.Lock()
+		vs := r.viewers[sessionID]
+		_, attached := vs[v]
+		if attached {
+			vs[v] = size
+		}
+		size = smallest(vs)
+		r.mu.Unlock()
+		// A viewer already detached has no say in the size.
+		if !attached {
+			return nil
+		}
+		return r.resize(machineID, sessionID, size)
 	default:
 		return errors.New("machine: a viewer may only send input or a resize")
 	}
 	return r.registry.Send(machineID, f)
+}
+
+// resize tells the daemon a session's terminal size.
+func (r *Relay) resize(machineID int64, sessionID uint64, size wire.Resize) error {
+	b, _ := json.Marshal(size) // two integers: it cannot fail
+	return r.registry.Send(machineID, wire.Frame{Type: wire.TypeResize, SessionID: sessionID, Payload: b})
+}
+
+// smallest is the size that fits every window that has reported one: the
+// fewest columns and, separately, the fewest rows. Zero when none has.
+func smallest(vs map[Viewer]wire.Resize) wire.Resize {
+	var out wire.Resize
+	for _, s := range vs {
+		if s.Cols == 0 || s.Rows == 0 {
+			continue
+		}
+		if out.Cols == 0 || s.Cols < out.Cols {
+			out.Cols = s.Cols
+		}
+		if out.Rows == 0 || s.Rows < out.Rows {
+			out.Rows = s.Rows
+		}
+	}
+	return out
 }
 
 // SendInput writes bytes into a session's terminal on the server's own behalf.

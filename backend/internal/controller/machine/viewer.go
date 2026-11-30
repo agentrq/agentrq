@@ -197,7 +197,7 @@ func (h *ViewerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// the frame claims. Without this, an attached browser could type into
 		// any session on that machine by changing a number.
 		f.SessionID = sessionID
-		if err := h.Relay.FromViewer(sessionID, f); err != nil {
+		if err := h.Relay.FromViewer(sessionID, conn, f); err != nil {
 			return
 		}
 	}

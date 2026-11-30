@@ -467,6 +467,10 @@ launch size (measured from the whole content box, wider than the panel) and
 every row wrapped. A resize frame now resizes the `stream.Screen` and repaints
 the viewer before the pty is resized; drop that and the shift comes back.
 
+**Several windows share one pty, so it is the smallest of them** (`Relay.FromViewer`,
+re-checked when one closes). Forwarding each window's size let the last win, and
+a narrower window drew the agent's rows wrapped over each other.
+
 ## A launch ends at the terminal, from either end
 
 Both launch sites — the workspace's `StartAgentPanel` and the machine page's
