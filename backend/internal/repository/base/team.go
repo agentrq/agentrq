@@ -635,7 +635,8 @@ func sharesWithTeams(tx *gorm.DB) *gorm.DB {
 	return tx.Model(&model.WorkspaceShare{}).
 		Select("workspace_shares.id, workspace_shares.created_at, workspace_shares.updated_at, workspace_shares.team_id, " +
 			"workspace_shares.workspace_id, workspace_shares.user_id, workspace_shares.hide_tasks, " +
-			"workspace_shares.hide_memory, workspace_shares.team_workspace_id, workspace_shares.manual_team_skills, teams.name AS team_name").
+			"workspace_shares.hide_memory, workspace_shares.team_workspace_id, workspace_shares.manual_team_skills, " +
+			"workspace_shares.own_mission, workspace_shares.own_self_learning_note, teams.name AS team_name").
 		Joins("JOIN teams ON teams.id = workspace_shares.team_id")
 }
 
@@ -667,7 +668,8 @@ func teamWorkspaceFor(tx *gorm.DB, tw model.TeamWorkspace, act model.TeamManagem
 // outlives it: ErrNotFound when the team is gone or the sharer is not in it.
 // A new share goes into the team workspace of tw's name, created from tw
 // when the team has none. Sharing a workspace already shared sets what it
-// holds back from the team and its auto opt-in to team skills, recorded only
+// holds back from the team, its auto opt-in to team skills and whether it
+// keeps its own mission and self-learning note, recorded only
 // when that changed; it stays in its team workspace. Turning auto opt-in off
 // opts the workspace into the team skills it uses now, with ids from ids, so
 // its agent loses none; only later ones start off.
@@ -681,14 +683,19 @@ func (r *repository) SetWorkspaceShare(ctx context.Context, s model.WorkspaceSha
 		}
 		act.TeamID, act.ActorUserID = s.TeamID, s.UserID
 		old, err := first[model.WorkspaceShare](tx.Where("team_id = ? AND workspace_id = ?", s.TeamID, s.WorkspaceID))
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		isNew := errors.Is(err, ErrNotFound)
+		if err := oneTeamText(tx, &s, old, isNew); err != nil {
+			return err
+		}
 		switch {
-		case errors.Is(err, ErrNotFound):
+		case isNew:
 			tw.TeamID = s.TeamID
 			if s.TeamWorkspaceID, err = teamWorkspaceFor(tx, tw, act); err != nil {
 				return err
 			}
-		case err != nil:
-			return err
 		case s.ManualTeamSkills && !old.ManualTeamSkills:
 			// Auto opt-in turned off: what its agent uses now stays on.
 			if err := optInTeamSkillsOnNow(tx, old, ids, s.UpdatedAt); err != nil {
@@ -704,8 +711,12 @@ func (r *repository) SetWorkspaceShare(ctx context.Context, s model.WorkspaceSha
 			act.Action = model.TeamActivityShareChanged
 			res = tx.Model(&model.WorkspaceShare{}).
 				Where("team_id = ? AND workspace_id = ? AND user_id = ?", s.TeamID, s.WorkspaceID, s.UserID).
-				Where("hide_tasks <> ? OR hide_memory <> ? OR manual_team_skills <> ?", s.HideTasks, s.HideMemory, s.ManualTeamSkills).
-				Updates(map[string]any{"hide_tasks": s.HideTasks, "hide_memory": s.HideMemory, "manual_team_skills": s.ManualTeamSkills, "updated_at": s.UpdatedAt})
+				Where("hide_tasks <> ? OR hide_memory <> ? OR manual_team_skills <> ? OR own_mission <> ? OR own_self_learning_note <> ?",
+					s.HideTasks, s.HideMemory, s.ManualTeamSkills, s.OwnMission, s.OwnSelfLearningNote).
+				Updates(map[string]any{
+					"hide_tasks": s.HideTasks, "hide_memory": s.HideMemory, "manual_team_skills": s.ManualTeamSkills,
+					"own_mission": s.OwnMission, "own_self_learning_note": s.OwnSelfLearningNote, "updated_at": s.UpdatedAt,
+				})
 			if res.Error != nil {
 				return res.Error
 			}
@@ -719,6 +730,58 @@ func (r *repository) SetWorkspaceShare(ctx context.Context, s model.WorkspaceSha
 		return err
 	})
 	return out, next, err
+}
+
+// TeamTextInUse refuses a share using its team workspace's mission, or
+// self-learning note (Note), while another team's share of the workspace
+// already does.
+type TeamTextInUse struct {
+	TeamName string
+	Note     bool
+}
+
+func (e *TeamTextInUse) Error() string {
+	if e.Note {
+		return "the workspace already uses the self-learning note of " + e.TeamName
+	}
+	return "the workspace already uses the mission of " + e.TeamName
+}
+
+// oneTeamText keeps a workspace on the mission, and the self-learning note,
+// of one team at most. When s would start using one (a new share, or one
+// keeping its own until now) while another team's share of the workspace
+// uses it, a new share keeps its own instead and a change is refused. The
+// workspace's row is held until the transaction ends, so two teams' shares
+// cannot both pass.
+func oneTeamText(tx *gorm.DB, s *model.WorkspaceShare, old model.WorkspaceShare, isNew bool) error {
+	mission := !s.OwnMission && (isNew || old.OwnMission)
+	note := !s.OwnSelfLearningNote && (isNew || old.OwnSelfLearningNote)
+	if !mission && !note {
+		return nil
+	}
+	if err := tx.Exec("UPDATE workspaces SET id = id WHERE id = ?", s.WorkspaceID).Error; err != nil {
+		return err
+	}
+	others := []WorkspaceShareWithTeam{}
+	if err := sharesWithTeams(tx).Where("workspace_shares.workspace_id = ? AND workspace_shares.team_id <> ?", s.WorkspaceID, s.TeamID).
+		Order("teams.name ASC").Scan(&others).Error; err != nil {
+		return err
+	}
+	for _, o := range others {
+		switch {
+		case mission && !o.OwnMission && isNew:
+			s.OwnMission = true
+		case mission && !o.OwnMission:
+			return &TeamTextInUse{TeamName: o.TeamName}
+		}
+		switch {
+		case note && !o.OwnSelfLearningNote && isNew:
+			s.OwnSelfLearningNote = true
+		case note && !o.OwnSelfLearningNote:
+			return &TeamTextInUse{TeamName: o.TeamName, Note: true}
+		}
+	}
+	return nil
 }
 
 // ListWorkspaceShares returns the owner's shares of a workspace, by team name.

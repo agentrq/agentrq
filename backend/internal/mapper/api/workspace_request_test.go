@@ -50,7 +50,7 @@ func TestFromHTTPRequestToUpdateWorkspaceRequestEntity(t *testing.T) {
 func TestFromHTTPRequestToWorkspaceIDRequestEntities(t *testing.T) {
 	ws := "/workspaces/" + b62(20)
 	checkRequest(t, "/workspaces/:id", FromHTTPRequestToGetWorkspaceRequestEntity, []requestCase[entity.GetWorkspaceRequest]{
-		{"a workspace", ws, ``, &entity.GetWorkspaceRequest{ID: 20}},
+		{"a workspace", ws, ``, &entity.GetWorkspaceRequest{ID: 20, TeamTexts: true}},
 		{"workspace 0", "/workspaces/0", ``, nil},
 	})
 	checkRequest(t, "/workspaces/:id", FromHTTPRequestToDeleteWorkspaceRequestEntity, []requestCase[entity.DeleteWorkspaceRequest]{
@@ -106,7 +106,9 @@ var (
 		AutoAllowedTools: []string{"Bash"}, AllowAllCommands: true, ClearContextDefault: true, SelfLearningLoopNote: "n",
 		InputSendDelaySeconds: 3, WorkingDirectory: "/src/api",
 		Slack:    &entity.SlackConfig{Enabled: true, Installed: true, ChannelID: "C1", ChannelName: "api", AutoCreated: true, ClientID: "cid", AuthURL: "https://slack/auth"},
-		ForkOfID: 19, ForkOf: &entity.WorkspaceRef{ID: 19, Name: "parent"}, ForkCount: 2, UnfinishedTasks: 4}
+		ForkOfID: 19, ForkOf: &entity.WorkspaceRef{ID: 19, Name: "parent"}, ForkCount: 2, UnfinishedTasks: 4,
+		TeamTexts: []entity.WorkspaceTeamText{{TeamID: 3, TeamName: "core", TeamWorkspaceID: 5, Name: "api", Mission: "m", SelfLearningLoopNote: "n",
+			MissionInUse: true, SelfLearningLoopNoteInUse: true}}}
 	fullWorkspaceView = view.Workspace{ID: b62(20), CreatedAt: at, UpdatedAt: at.Add(1), Name: "api", Description: "d", ArchivedAt: &at,
 		Icon: "data:x", NotificationSettings: &view.NotificationSettings{TaskCreated: true, TaskStatusUpdated: true, TaskReceivedMessage: true,
 			WorkspaceArchived: true, WorkspaceUnarchived: true, Channels: []string{"email"}},
@@ -119,7 +121,9 @@ var (
 		MCPURL:        "https://mcp/20", AutoAllowedTools: []string{"Bash"}, AllowAllCommands: true, ClearContextDefault: true,
 		SelfLearningLoopNote: "n", InputSendDelaySeconds: 3, WorkingDirectory: "/src/api",
 		Slack:    &view.SlackConfig{Enabled: true, Installed: true, ChannelID: "C1", ChannelName: "api", AutoCreated: true, ClientID: "cid", AuthURL: "https://slack/auth"},
-		ForkOfID: b62(19), ForkOf: &view.WorkspaceRef{ID: b62(19), Name: "parent"}, ForkCount: 2, UnfinishedTasks: 4}
+		ForkOfID: b62(19), ForkOf: &view.WorkspaceRef{ID: b62(19), Name: "parent"}, ForkCount: 2, UnfinishedTasks: 4,
+		TeamTexts: []view.WorkspaceTeamText{{TeamID: b62(3), TeamName: "core", TeamWorkspaceID: b62(5), Name: "api", Mission: "m", SelfLearningLoopNote: "n",
+			MissionInUse: true, SelfLearningLoopNoteInUse: true}}}
 
 	// bareWorkspace leaves every optional field out.
 	bareWorkspace     = entity.Workspace{ID: 21, CreatedAt: at, UpdatedAt: at, Name: "bare", Icon: "data:y"}

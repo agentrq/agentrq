@@ -93,7 +93,10 @@
             <!-- Your workspaces, each with a switch for this team. -->
             <section v-else-if="tab === 'workspaces'" class="space-y-3">
               <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">Teammates in {{ team?.name }} see the workspaces you share here, and their tasks, read-only.</p>
-              <WorkspaceSharing :team-id="teamId" />
+              <WorkspaceSharing :team-id="teamId" @changed="store.loadWorkspaces(teamId)" />
+              <h4 class="pt-4 text-sm font-bold text-gray-900 dark:text-zinc-100">Team workspaces</h4>
+              <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">The mission and self-learning strategy each one gives the agents of the workspaces shared into it.</p>
+              <TeamWorkspaceTexts :team-id="teamId" />
             </section>
 
             <!-- Leaving, and deleting it for everyone. -->
@@ -151,6 +154,7 @@ import InviteLinkModal from '../components/InviteLinkModal.vue';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
 import TeamNameEditor from '../components/TeamNameEditor.vue';
+import TeamWorkspaceTexts from '../components/TeamWorkspaceTexts.vue';
 import WorkspaceSharing from '../components/WorkspaceSharing.vue';
 
 const TABS = [

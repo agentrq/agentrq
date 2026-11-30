@@ -1782,7 +1782,7 @@ export function declineInvitation(invitationId) {
   return teamCall(`/invitations/${enc(invitationId)}/decline`, 'Failed to decline the invitation', { method: 'POST' });
 }
 
-// The teams a workspace is shared with: { shares: [{ teamId, teamName, workspaceId, tasks, memory, autoOptInSkills, createdAt, updatedAt }] }.
+// The teams a workspace is shared with: { shares: [{ teamId, teamName, workspaceId, tasks, memory, autoOptInSkills, teamMission, teamSelfLearningNote, createdAt, updatedAt }] }.
 export function listWorkspaceShares(workspaceId) {
   return teamCall(`/workspaces/${enc(workspaceId)}/shares`, 'Failed to load sharing');
 }
@@ -1791,8 +1791,25 @@ export function listWorkspaceShares(workspaceId) {
 // says what the team reads, each shared unless false; on a workspace already
 // shared it sets them. `autoOptInSkills`, on unless false, opts the workspace
 // in to each team skill it has made no choice about, later ones included.
+// `teamMission` and `teamSelfLearningNote`, on unless false, give its agent
+// the team workspace's mission and self-learning note in place of its own.
 export function shareWorkspace(workspaceId, teamId, version, parts = {}) {
   return teamCall(`/workspaces/${enc(workspaceId)}/shares/${enc(teamId)}`, 'Failed to share the workspace', { method: 'PUT', body: { ...parts, version } });
+}
+
+// A team workspace's mission and self-learning note, which the agents of the
+// workspaces shared into it get in place of their own:
+// { id, teamId, name, mission, selfLearningLoopNote, updatedAt }.
+export function getTeamWorkspace(teamId, teamWorkspaceId) {
+  return teamCall(`/teams/${enc(teamId)}/team-workspaces/${enc(teamWorkspaceId)}`, 'Failed to load the team workspace');
+}
+
+// Sets them from the team's version, or with `fromWorkspaceId` copies both
+// from that workspace, shared into it. The team workspace, with the team's new `version`.
+export function setTeamWorkspace(teamId, teamWorkspaceId, version, { mission = '', selfLearningLoopNote = '', fromWorkspaceId = '' } = {}) {
+  return teamCall(`/teams/${enc(teamId)}/team-workspaces/${enc(teamWorkspaceId)}`, 'Failed to save the team workspace', {
+    method: 'PUT', body: { version, mission, selfLearningLoopNote, ...(fromWorkspaceId ? { fromWorkspaceId } : {}) },
+  });
 }
 
 // { version }.

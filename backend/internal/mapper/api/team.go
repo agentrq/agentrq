@@ -138,6 +138,7 @@ func fromWorkspaceShareEntity(e entity.WorkspaceShare) view.WorkspaceShare {
 	return view.WorkspaceShare{
 		TeamID: id62(e.TeamID), TeamName: e.TeamName, WorkspaceID: id62(e.WorkspaceID),
 		Tasks: e.Tasks, Memory: e.Memory, AutoOptInSkills: e.AutoOptInSkills,
+		TeamMission: e.TeamMission, TeamSelfLearningNote: e.TeamSelfLearningNote,
 		CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt, Version: e.Version,
 	}
 }
@@ -146,7 +147,10 @@ func fromWorkspaceShareEntity(e entity.WorkspaceShare) view.WorkspaceShare {
 // lets the team read; a part not sent is shared.
 func FromShareWorkspaceRequestViewToSharedPartsEntity(rq view.ShareWorkspaceRequest) entity.SharedParts {
 	on := func(b *bool) bool { return b == nil || *b }
-	return entity.SharedParts{Tasks: on(rq.Tasks), Memory: on(rq.Memory), AutoOptInSkills: on(rq.AutoOptInSkills)}
+	return entity.SharedParts{
+		Tasks: on(rq.Tasks), Memory: on(rq.Memory), AutoOptInSkills: on(rq.AutoOptInSkills),
+		TeamMission: on(rq.TeamMission), TeamSelfLearningNote: on(rq.TeamSelfLearningNote),
+	}
 }
 
 // FromWorkspaceShareEntityToHTTPResponse renders a share.
@@ -208,5 +212,27 @@ func FromTeamPanoDocEntitiesToHTTPResponse(es []entity.TeamPanoDoc) []byte {
 // team.
 func FromTeamPanoDocEntityToHTTPResponse(e entity.TeamPanoDoc) []byte {
 	b, _ := json.Marshal(view.TeamPanoDocResponse{Doc: fromTeamPanoDocEntity(e)})
+	return b
+}
+
+// FromSetTeamWorkspaceRequestViewToEntity is what a request sets on the team
+// workspace; ok is false when fromWorkspaceId is sent and is not an id.
+func FromSetTeamWorkspaceRequestViewToEntity(teamWorkspaceID int64, rq view.SetTeamWorkspaceRequest) (entity.SetTeamWorkspaceTexts, bool) {
+	out := entity.SetTeamWorkspaceTexts{TeamWorkspaceID: teamWorkspaceID, Mission: rq.Mission, SelfLearningLoopNote: rq.SelfLearningLoopNote}
+	if rq.FromWorkspaceID != "" {
+		if out.FromWorkspaceID = monoflake.IDFromBase62(rq.FromWorkspaceID).Int64(); out.FromWorkspaceID == 0 {
+			return entity.SetTeamWorkspaceTexts{}, false
+		}
+	}
+	return out, true
+}
+
+// FromTeamWorkspaceTextsEntityToHTTPResponse renders a team workspace's
+// mission and self-learning note.
+func FromTeamWorkspaceTextsEntityToHTTPResponse(e entity.TeamWorkspaceTexts) []byte {
+	b, _ := json.Marshal(view.TeamWorkspaceDetail{
+		ID: id62(e.TeamWorkspaceID), TeamID: id62(e.TeamID), Name: e.Name, Mission: e.Mission,
+		SelfLearningLoopNote: e.SelfLearningLoopNote, UpdatedAt: e.UpdatedAt, Version: e.Version,
+	})
 	return b
 }

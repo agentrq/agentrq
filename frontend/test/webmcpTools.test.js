@@ -701,6 +701,7 @@ describe('the grouped team tools', () => {
     expect(page({ action: 'invite', teamId: 't/1' })).toBe('/teams/t%2F1/settings?tab=invitations');
     expect(page({ action: 'revokeInvitation', teamId: 'tm1' })).toBe('/teams/tm1/settings?tab=invitations');
     expect(page({ action: 'removeMember', teamId: 'tm1' })).toBe('/teams/tm1/settings?tab=members');
+    expect(page({ action: 'teamWorkspace', teamId: 'tm1', teamWorkspaceId: 'tw1' })).toBe('/teams/tm1/settings?tab=workspaces');
     expect(page({ action: 'sharePano', docId: 'd/1', teamId: 'tm1' })).toBe('/pano/d%2F1');
     expect(page({ action: 'unsharePano', docId: 'd1', teamId: 'tm1' })).toBe('/pano/d1');
     expect(page(undefined)).toBe('/teams//settings?tab=members');

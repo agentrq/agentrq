@@ -28,6 +28,13 @@ func (ps *WorkspaceServer) SetWorkspaceNotes(fn WorkspaceNotesFunc, record Agent
 	ps.recordAgentNote = record
 }
 
+// SetWorkspaceMission gives the server where to read the mission workspace
+// get answers, as it is now: a team workspace's in place of the
+// workspace's own. Called before the server is handed out, never after.
+func (ps *WorkspaceServer) SetWorkspaceMission(fn WorkspaceNotesFunc) {
+	ps.workspaceMission = fn
+}
+
 // AgentTaskBody is a task's body as the agent is handed it, with the
 // workspace's notes after it. They are added here, at the hand-off, and never
 // stored with the task; which notes it was handed is recorded instead.

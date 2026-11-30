@@ -61,10 +61,12 @@ func TestTeamEntitiesRender(t *testing.T) {
 			`{"invitations":[` + invJSON + `],"version":5}`},
 		"a preview": {string(FromTeamInvitationPreviewEntityToHTTPResponse(entity.TeamInvitationPreview{TeamID: 1, TeamName: "core", InvitedByName: "Bob", Email: "d***@x.io", EmailMatches: true, ExpiresAt: at})),
 			`{"teamId":"00000000001","teamName":"core","invitedByName":"Bob","email":"d***@x.io","emailMatches":true,"expiresAt":"2026-11-13T12:00:00Z"}`},
-		"a share": {string(FromWorkspaceShareEntityToHTTPResponse(entity.WorkspaceShare{TeamID: 1, TeamName: "core", WorkspaceID: 4, SharedParts: entity.SharedParts{Tasks: true, Memory: true, AutoOptInSkills: true}, CreatedAt: at, UpdatedAt: at})),
-			`{"teamId":"00000000001","teamName":"core","workspaceId":"00000000004","tasks":true,"memory":true,"autoOptInSkills":true,"createdAt":"2026-11-13T12:00:00Z","updatedAt":"2026-11-13T12:00:00Z"}`},
+		"a share": {string(FromWorkspaceShareEntityToHTTPResponse(entity.WorkspaceShare{TeamID: 1, TeamName: "core", WorkspaceID: 4, SharedParts: entity.SharedParts{Tasks: true, Memory: true, AutoOptInSkills: true, TeamMission: true}, CreatedAt: at, UpdatedAt: at})),
+			`{"teamId":"00000000001","teamName":"core","workspaceId":"00000000004","tasks":true,"memory":true,"autoOptInSkills":true,"teamMission":true,"teamSelfLearningNote":false,"createdAt":"2026-11-13T12:00:00Z","updatedAt":"2026-11-13T12:00:00Z"}`},
 		"a share just made": {string(FromWorkspaceShareEntityToHTTPResponse(entity.WorkspaceShare{TeamID: 1, WorkspaceID: 4, CreatedAt: at, UpdatedAt: at, Version: 6})),
-			`{"teamId":"00000000001","teamName":"","workspaceId":"00000000004","tasks":false,"memory":false,"autoOptInSkills":false,"createdAt":"2026-11-13T12:00:00Z","updatedAt":"2026-11-13T12:00:00Z","version":6}`},
+			`{"teamId":"00000000001","teamName":"","workspaceId":"00000000004","tasks":false,"memory":false,"autoOptInSkills":false,"teamMission":false,"teamSelfLearningNote":false,"createdAt":"2026-11-13T12:00:00Z","updatedAt":"2026-11-13T12:00:00Z","version":6}`},
+		"a team workspace": {string(FromTeamWorkspaceTextsEntityToHTTPResponse(entity.TeamWorkspaceTexts{TeamID: 1, TeamWorkspaceID: 5, Name: "api", Mission: "m", SelfLearningLoopNote: "n", UpdatedAt: at, Version: 3})),
+			`{"id":"00000000005","teamId":"00000000001","name":"api","mission":"m","selfLearningLoopNote":"n","updatedAt":"2026-11-13T12:00:00Z","version":3}`},
 		"a version": {string(FromTeamVersionToHTTPResponse(7)), `{"version":7}`},
 		"a conflict": {string(FromTeamVersionErrorToHTTPResponse(&entity.TeamVersionError{Version: 8})),
 			`{"error":{"message":"someone changed this team: reload it and try again","code":409},"conflict":true,"version":8}`},
@@ -90,8 +92,21 @@ func TestTeamEntitiesRender(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"version":1,"skills":false}`), &old); err != nil {
 		t.Fatal(err)
 	}
-	if got := FromShareWorkspaceRequestViewToSharedPartsEntity(old); got != (entity.SharedParts{Tasks: true, Memory: true, AutoOptInSkills: true}) {
+	if got := FromShareWorkspaceRequestViewToSharedPartsEntity(old); got != (entity.SharedParts{Tasks: true, Memory: true, AutoOptInSkills: true, TeamMission: true, TeamSelfLearningNote: true}) {
 		t.Errorf("an older client's skills part is not ignored: %+v", got)
+	}
+	for what, c := range map[string]struct {
+		rq   view.SetTeamWorkspaceRequest
+		want entity.SetTeamWorkspaceTexts
+		ok   bool
+	}{
+		"texts":           {view.SetTeamWorkspaceRequest{Mission: "m", SelfLearningLoopNote: "n"}, entity.SetTeamWorkspaceTexts{TeamWorkspaceID: 5, Mission: "m", SelfLearningLoopNote: "n"}, true},
+		"a copy":          {view.SetTeamWorkspaceRequest{FromWorkspaceID: "00000000004"}, entity.SetTeamWorkspaceTexts{TeamWorkspaceID: 5, FromWorkspaceID: 4}, true},
+		"a bad workspace": {view.SetTeamWorkspaceRequest{FromWorkspaceID: "!"}, entity.SetTeamWorkspaceTexts{}, false},
+	} {
+		if got, ok := FromSetTeamWorkspaceRequestViewToEntity(5, c.rq); got != c.want || ok != c.ok {
+			t.Errorf("%s maps to %+v %v", what, got, ok)
+		}
 	}
 	var v struct{ Name string }
 	if !FromHTTPRequestToTeamRequestView([]byte(`{"name":"x"}`), &v) || v.Name != "x" || FromHTTPRequestToTeamRequestView([]byte(`{`), &v) {

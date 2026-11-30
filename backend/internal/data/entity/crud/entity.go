@@ -58,6 +58,22 @@ type (
 		ForkOf          *WorkspaceRef
 		ForkCount       int
 		UnfinishedTasks int
+		// TeamTexts is the mission and self-learning note of each team
+		// workspace it is shared into, read only for one workspace.
+		TeamTexts []WorkspaceTeamText
+	}
+
+	// WorkspaceTeamText is a team workspace's mission and self-learning
+	// note, and whether the workspace's agent gets each in place of its own.
+	WorkspaceTeamText struct {
+		TeamID                    int64
+		TeamName                  string
+		TeamWorkspaceID           int64
+		Name                      string
+		Mission                   string
+		SelfLearningLoopNote      string
+		MissionInUse              bool
+		SelfLearningLoopNoteInUse bool
 	}
 
 	// WorkspaceRef names another workspace without carrying all of it.
@@ -159,6 +175,9 @@ type (
 	GetWorkspaceRequest struct {
 		ID     int64
 		UserID string
+		// TeamTexts also reads the missions and notes of the team
+		// workspaces it is shared into, for the workspace's own page.
+		TeamTexts bool
 	}
 
 	GetWorkspaceResponse struct {
@@ -2000,6 +2019,9 @@ const (
 	// stopped, then started again after a countdown. Browser-reported, since
 	// the server sees only a stop and a launch.
 	ActionUISessionRestart Action = 158
+	// A team workspace's mission and self-learning note set, or copied from
+	// a member's workspace. Emitted by the backend; no workspace.
+	ActionTeamWorkspaceTextsSave Action = 159
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2341,6 +2363,8 @@ func (a Action) String() string {
 		return "account_export"
 	case ActionUISessionRestart:
 		return "ui_session_restart"
+	case ActionTeamWorkspaceTextsSave:
+		return "team_workspace_texts_save"
 	}
 	return "unknown"
 }

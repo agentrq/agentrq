@@ -47,6 +47,8 @@ func (h *handler) registerTeamRoutes() {
 	h.router.Get("/workspaces/:id/shares", h.listWorkspaceShares())
 	h.router.Put("/workspaces/:id/shares/:teamId", h.shareWorkspace())
 	h.router.Delete("/workspaces/:id/shares/:teamId", h.unshareWorkspace())
+	h.router.Get("/teams/:teamId/team-workspaces/:teamWorkspaceId", h.getTeamWorkspace())
+	h.router.Put("/teams/:teamId/team-workspaces/:teamWorkspaceId", h.setTeamWorkspace())
 	h.router.Get("/pano/:id/shares", h.listPanoDocShares())
 	h.router.Put("/pano/:id/shares/:teamId", h.sharePanoDoc())
 	h.router.Delete("/pano/:id/shares/:teamId", h.unsharePanoDoc())
@@ -148,6 +150,7 @@ var (
 	teamPathMyInvitation = []string{"invitationId"}
 	teamPathShare        = []string{"id", "teamId"}
 	teamPathWorkspace    = []string{"id"}
+	teamPathTeamWS       = []string{"teamId", "teamWorkspaceId"}
 )
 
 func (h *handler) listTeams() fiber.Handler {
@@ -392,6 +395,36 @@ func (h *handler) shareWorkspace() fiber.Handler {
 		defer cancel()
 		s, err := h.teams.ShareWorkspace(ctx, ch, ids[0], mapper.FromShareWorkspaceRequestViewToSharedPartsEntity(rq))
 		return mapper.FromWorkspaceShareEntityToHTTPResponse(s), err
+	})
+}
+
+func (h *handler) getTeamWorkspace() fiber.Handler {
+	return teamRoute(teamPathTeamWS, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+		ctx, cancel := newContext(c)
+		defer cancel()
+		tw, err := h.teams.GetTeamWorkspaceTexts(ctx, sessionUser(c), ids[0], ids[1])
+		return mapper.FromTeamWorkspaceTextsEntityToHTTPResponse(tw), err
+	})
+}
+
+func (h *handler) setTeamWorkspace() fiber.Handler {
+	return teamRoute(teamPathTeamWS, func(c fiber.Ctx, ids []int64) ([]byte, error) {
+		var rq view.SetTeamWorkspaceRequest
+		if err := body(c, &rq); err != nil {
+			return nil, err
+		}
+		ch, err := change(c, ids[0], rq.Version)
+		if err != nil {
+			return nil, err
+		}
+		set, ok := mapper.FromSetTeamWorkspaceRequestViewToEntity(ids[1], rq)
+		if !ok {
+			return nil, errBadRequest
+		}
+		ctx, cancel := newContext(c)
+		defer cancel()
+		tw, err := h.teams.SetTeamWorkspaceTexts(ctx, ch, set)
+		return mapper.FromTeamWorkspaceTextsEntityToHTTPResponse(tw), err
 	})
 }
 

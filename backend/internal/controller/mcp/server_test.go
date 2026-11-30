@@ -115,6 +115,13 @@ func TestWorkspaceServer_HandleGetWorkspace(t *testing.T) {
 		t.Errorf("unexpected content: %s", text)
 	}
 
+	// The mission it answers is the one read for its agent now: a team's.
+	ps.SetWorkspaceMission(func(context.Context) string { return "The team's mission." })
+	res, _, _ = ps.handleGetWorkspace(context.Background(), nil, nil)
+	if text := res.Content[0].(*mcp.TextContent).Text; !contains(text, "Description: The team's mission.\n") {
+		t.Errorf("with a mission func, workspace get answered %s", text)
+	}
+
 	// Error case: listTasks fails
 	ps.listTasks = func(ctx context.Context, _ ListTasksFilter) ([]model.Task, error) {
 		return nil, fmt.Errorf("database unavailable")

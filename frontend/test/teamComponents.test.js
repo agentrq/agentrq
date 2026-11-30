@@ -920,14 +920,14 @@ describe('sharing a workspace', () => {
     api.shareWorkspace.mockResolvedValue({ teamId: 'tm1', version: 4 });
     await inWorkspace({ shares: [{ teamId: 'tm1', tasks: true, memory: true }] });
     await click(part('Core', 'memory'));
-    expect(api.shareWorkspace).toHaveBeenCalledWith('w1', 'tm1', 3, { tasks: true, memory: false, autoOptInSkills: true });
+    expect(api.shareWorkspace).toHaveBeenCalledWith('w1', 'tm1', 3, { tasks: true, memory: false, autoOptInSkills: true, teamMission: true, teamSelfLearningNote: true });
     expect(useTeamStore().getTeam('tm1').version).toBe(4);
     expect(checked('Core')).toEqual(['true', 'false']);
     expect(toasts()).toContain('Core no longer reads the memory of api');
 
     api.shareWorkspace.mockResolvedValue({ teamId: 'tm1', version: 5 });
     await click(part('Core', 'memory'));
-    expect(api.shareWorkspace).toHaveBeenLastCalledWith('w1', 'tm1', 4, { tasks: true, memory: true, autoOptInSkills: true });
+    expect(api.shareWorkspace).toHaveBeenLastCalledWith('w1', 'tm1', 4, { tasks: true, memory: true, autoOptInSkills: true, teamMission: true, teamSelfLearningNote: true });
     expect(checked('Core')).toEqual(['true', 'true']);
     expect(toasts()).toContain('Core now reads the memory of api');
   });
@@ -947,14 +947,45 @@ describe('sharing a workspace', () => {
     api.shareWorkspace.mockResolvedValue({ teamId: 'tm1', version: 4 });
     await inWorkspace({ shares: [{ teamId: 'tm1', tasks: true, memory: true }] });
     await click(part('Core', 'autoOptInSkills'));
-    expect(api.shareWorkspace).toHaveBeenCalledWith('w1', 'tm1', 3, { tasks: true, memory: true, autoOptInSkills: false });
+    expect(api.shareWorkspace).toHaveBeenCalledWith('w1', 'tm1', 3, { tasks: true, memory: true, autoOptInSkills: false, teamMission: true, teamSelfLearningNote: true });
     expect(part('Core', 'autoOptInSkills').getAttribute('aria-checked')).toBe('false');
     expect(toasts()).toContain('New team skills stay off in api');
 
     api.shareWorkspace.mockResolvedValue({ teamId: 'tm1', version: 5 });
     await click(part('Core', 'autoOptInSkills'));
-    expect(api.shareWorkspace).toHaveBeenLastCalledWith('w1', 'tm1', 4, { tasks: true, memory: true, autoOptInSkills: true });
+    expect(api.shareWorkspace).toHaveBeenLastCalledWith('w1', 'tm1', 4, { tasks: true, memory: true, autoOptInSkills: true, teamMission: true, teamSelfLearningNote: true });
     expect(toasts()).toContain('New team skills are turned on in api');
+  });
+
+  it('uses the team workspace\'s mission and note unless the share says off, and keeps its own on a switch', async () => {
+    await inWorkspace({ shares: [{ teamId: 'tm1', teamSelfLearningNote: false }] });
+    expect(part('Core', 'teamMission').getAttribute('aria-checked')).toBe('true');
+    expect(part('Core', 'teamSelfLearningNote').getAttribute('aria-checked')).toBe('false');
+    expect(text(row('Core').querySelector('[data-test=share-team-texts]'))).toBe('Use team mission Use team self-learning strategy');
+
+    api.shareWorkspace.mockResolvedValue({ teamId: 'tm1', version: 4 });
+    await click(part('Core', 'teamMission'));
+    expect(api.shareWorkspace).toHaveBeenCalledWith('w1', 'tm1', 3, { tasks: true, memory: true, autoOptInSkills: true, teamMission: false, teamSelfLearningNote: false });
+    expect(toasts()).toContain('api keeps its own mission');
+    api.shareWorkspace.mockResolvedValue({ teamId: 'tm1', version: 5 });
+    await click(part('Core', 'teamSelfLearningNote'));
+    expect(toasts()).toContain('api uses the self-learning strategy of Core');
+  });
+
+  it('takes each team text from one team only, greying out a switch another team\'s share holds', async () => {
+    await inWorkspace({ shares: [{ teamId: 'tm1', teamSelfLearningNote: false }, { teamId: 'tm2', teamMission: false }] });
+    expect(part('Docs', 'teamMission').disabled).toBe(true);
+    expect(part('Core', 'teamSelfLearningNote').disabled).toBe(true);
+    expect(part('Core', 'teamMission').disabled).toBe(false);
+    expect(part('Docs', 'teamSelfLearningNote').disabled).toBe(false);
+    expect(text(row('Docs').querySelector('[data-test=share-taken-teamMission]'))).toBe('api uses the mission of Core: turn it off there first.');
+    expect(text(row('Core').querySelector('[data-test=share-taken-teamSelfLearningNote]'))).toBe('api uses the self-learning strategy of Docs: turn it off there first.');
+    expect(row('Core').querySelector('[data-test=share-taken-teamMission]')).toBe(null);
+
+    api.shareWorkspace.mockResolvedValue({ teamId: 'tm1', version: 4, teamMission: false, teamSelfLearningNote: false });
+    await click(part('Core', 'teamMission'));
+    expect(part('Docs', 'teamMission').disabled).toBe(false);
+    expect(row('Docs').querySelector('[data-test=share-taken-teamMission]')).toBe(null);
   });
 
   it('keeps a part as it was when holding it back fails', async () => {
