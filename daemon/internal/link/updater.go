@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/agentrq/agentrq/daemon/internal/update"
@@ -44,11 +45,17 @@ type Updater struct {
 	// the handover that brings the agents back.
 	Restarter *Restarter
 
+	// mu guards available: the hourly check and a refused update both check.
+	mu        sync.Mutex
 	available string
 }
 
 // Available is the version this daemon has found and reported, if any.
-func (u *Updater) Available() string { return u.available }
+func (u *Updater) Available() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.available
+}
 
 // Check reads the release feed and reports anything newer.
 //
@@ -70,7 +77,9 @@ func (u *Updater) Check(ctx context.Context, conn *Conn) {
 	// would be a second place that could be got wrong, and a signature that
 	// failed now would simply mean no offer, which is what an unreadable feed
 	// already does.
+	u.mu.Lock()
 	u.available = m.Version
+	u.mu.Unlock()
 	u.Log.Info("a newer agentrqd is available", "version", m.Version, "running", u.Restarter.Version)
 
 	if err := conn.Control(wire.Control{Op: wire.OpUpdateAvailable, Body: mustJSON(wire.UpdateAvailable{

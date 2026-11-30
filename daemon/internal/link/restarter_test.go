@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -295,6 +296,37 @@ func TestARefusedUpdateLeavesTheSessionsRunning(t *testing.T) {
 	waitFor(t, func() bool { return len(b.controls(t, wire.OpError)) > 0 }, "the refusal never came back")
 	if live := h.link.Supervisor.Live(); len(live) != 1 {
 		t.Errorf("%d sessions running after a refused update, want 1", len(live))
+	}
+	if rig.count() != 0 {
+		t.Error("a refused update restarted the daemon")
+	}
+}
+
+// A release that came out between the offer and the approval is offered at
+// once: the panel kept the old version until the hourly check, and every
+// press of Update was refused.
+func TestARefusalForANewerReleaseOffersIt(t *testing.T) {
+	b := newBackend(t)
+	rig := &restartRig{state: t.TempDir()}
+	f := signedFeed(t, "0.7.1", "0.7.1")
+	h := start(t, b, rig.option, func(l *Link) {
+		l.Restarter.Version = "0.7.0"
+		// A script stands in for the binary; Windows runs only a .bat as one.
+		l.Restarter.BinaryPath = filepath.Join(t.TempDir(), "agentrqd"+stubSuffix())
+		l.Updater = &Updater{ManifestURL: "https://releases.example/agentrqd.json", Client: f, Log: quietLog(), Restarter: l.Restarter, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH}
+	})
+	launch(t, b, h, 7)
+	waitFor(t, func() bool { return len(b.controls(t, wire.OpUpdateAvailable)) > 0 }, "0.7.1 was never offered")
+	// 0.8.0 comes out after the offer and before the approval.
+	*f = *signedFeed(t, "0.8.0", "0.8.0")
+	before := len(b.controls(t, wire.OpUpdateAvailable))
+
+	b.send(t, controlFrame(t, wire.OpUpdateNow, wire.UpdateNow{Version: "0.7.1"}))
+	waitFor(t, func() bool { return len(b.controls(t, wire.OpUpdateAvailable)) > before }, "the newer release was not offered")
+	offers := b.controls(t, wire.OpUpdateAvailable)
+	var offer wire.UpdateAvailable
+	if err := json.Unmarshal(offers[len(offers)-1].Body, &offer); err != nil || offer.Version != "0.8.0" {
+		t.Errorf("offer = %+v (%v), want 0.8.0", offer, err)
 	}
 	if rig.count() != 0 {
 		t.Error("a refused update restarted the daemon")
