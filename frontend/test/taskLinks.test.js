@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { describe, it, expect } from 'vitest'
-import { classifyLink, linksInText, taskLinks } from '../src/composables/useTaskLinks'
+import { classifyLink, linksInText, pathTitle, taskLinks } from '../src/composables/useTaskLinks'
 
 const origin = 'https://app.agentrq.com'
 
@@ -63,7 +63,7 @@ describe('classifyLink', () => {
   })
 
   it('treats any other GitHub page as external', () => {
-    expect(classifyLink({ href: 'https://github.com/a/b/issues' }, origin)).toMatchObject({ kind: 'external', label: 'github.com/a/b/issues' })
+    expect(classifyLink({ href: 'https://github.com/a/b/issues' }, origin)).toMatchObject({ kind: 'external', label: 'issues', site: 'github.com' })
     expect(classifyLink({ href: 'https://github.com/a/b/issues/new' }, origin).kind).toBe('external')
     expect(classifyLink({ href: 'https://github.com/a/b/actions' }, origin).kind).toBe('external')
     expect(classifyLink({ href: 'https://github.com/a/b/actions/workflows/ci.yml' }, origin).kind).toBe('external')
@@ -86,12 +86,37 @@ describe('classifyLink', () => {
 
   it('treats a task path on another server as external', () => {
     expect(classifyLink({ href: 'https://other.example/workspaces/w1/tasks/t2' }, origin))
-      .toMatchObject({ kind: 'external', label: 'other.example/workspaces/w1/tasks/t2' })
+      .toMatchObject({ kind: 'external', label: 't2', site: 'other.example' })
   })
 
-  it('labels an external link by its text, or its host and path', () => {
-    expect(classifyLink({ href: 'https://example.com/', text: '' }, origin).label).toBe('example.com')
-    expect(classifyLink({ href: 'https://example.com/a', text: ' Docs ' }, origin).label).toBe('Docs')
+  it('labels an external link by its text, or a name from its path, beside its site', () => {
+    expect(classifyLink({ href: 'https://example.com/', text: '' }, origin)).toMatchObject({ label: 'example.com', site: 'example.com' })
+    expect(classifyLink({ href: 'https://example.com/a', text: ' Docs ' }, origin)).toMatchObject({ label: 'Docs', site: 'example.com' })
+    expect(classifyLink({ href: 'https://www.example.com/guides/prompt-caching.html?x=1#top' }, origin))
+      .toMatchObject({ label: 'prompt caching', site: 'example.com' })
+    expect(classifyLink({ href: 'https://example.com/a/b/', text: 'https://example.com/a/b/' }, origin).label).toBe('b')
+  })
+})
+
+describe('pathTitle', () => {
+  it('reads the last part of a path as words', () => {
+    expect(pathTitle('/')).toBe('')
+    expect(pathTitle('')).toBe('')
+    expect(pathTitle('/docs/Getting_Started')).toBe('Getting Started')
+    expect(pathTitle('/wiki/Caf%C3%A9+au+lait')).toBe('Café au lait')
+    expect(pathTitle('/a/index.php')).toBe('index')
+    expect(pathTitle('/a/--')).toBe('--')
+    expect(pathTitle('/a/%E0%A4%A')).toBe('%E0%A4%A')
+    expect(pathTitle('/blog/release-notes-2024')).toBe('release notes 2024')
+    expect(pathTitle('/acme/Release-checklist-2f9c1e7d8a6b4c3d9e0f1a2b3c4d5e6f')).toBe('Release checklist')
+  })
+
+  it('names an id by the part before it', () => {
+    expect(pathTitle('/issues/4821')).toBe('issues 4821')
+    expect(pathTitle('/sales-orders/550e8400-e29b-41d4-a716-446655440000/')).toBe('sales orders 550e8400-e29b-41d4-a716-446655440000')
+    expect(pathTitle('/commit/3c32a4589f0e1b2c')).toBe('commit 3c32a4589f0e1b2c')
+    expect(pathTitle('/4821')).toBe('4821')
+    expect(pathTitle('/abcdefghijklmnop')).toBe('abcdefghijklmnop')
   })
 
   it('skips what is not a web link, and what is not a URL at all', () => {
@@ -120,7 +145,7 @@ describe('taskLinks', () => {
       ['pr', ['agentrq#12']],
       ['pano', ['Roadmap']],
       ['task', ['Login']],
-      ['external', ['example.com/x']],
+      ['external', ['x']],
     ])
     expect(result.groups[0].label).toBe('Pull requests')
   })
@@ -160,6 +185,40 @@ describe('taskLinks', () => {
     expect(kinds(taskLinks(task, { origin }))).toEqual([['pr', ['back!7', 'back#7']], ['issue', ['back#3']], ['run', ['back#9']]])
   })
 
+  it('names a link by the first title any mention gives it, though a bare mention came first', () => {
+    const task = {
+      body: `See https://example.com/guide-v2 and ${origin}/workspaces/w1/tasks/t2`,
+      messages: [
+        { text: '[the guide](https://example.com/guide-v2) and [Login](/workspaces/w1/tasks/t2)' },
+        { text: '[old name](https://example.com/guide-v2)' },
+      ],
+    }
+    expect(kinds(taskLinks(task, { origin }))).toEqual([['task', ['Login']], ['external', ['the guide']]])
+  })
+
+  it('reads the links in the text of an agent\'s card, and again when the card changes', () => {
+    const message = {
+      text: 'Shipped https://example.com/report-41',
+      metadata: {
+        type: 'a2ui',
+        messages: [
+          { createSurface: { surfaceId: 's', components: [
+            { id: 'root', component: 'Column', children: ['t', 'b'] },
+            { id: 't', component: 'Text', text: 'Read [the Q3 report](https://example.com/report-41)' },
+            { id: 'b', component: 'Text', text: { path: '/link' } },
+          ] } },
+          { updateComponents: { components: [{ id: 'u', component: 'Text', text: 'and [the slides](https://example.com/s/9)' }] } },
+          { updateDataModel: { path: '/link', value: '[Bound](https://example.com/bound)' } },
+          null,
+        ],
+      },
+    }
+    const task = { messages: [message, { text: 'x', metadata: { messages: 'not a card' } }] }
+    expect(kinds(taskLinks(task, { origin }))).toEqual([['external', ['the Q3 report', 'the slides']]])
+    message.metadata = { type: 'a2ui', messages: [{ createSurface: { surfaceId: 's', components: [{ id: 't', component: 'Text', text: '[Final report](https://example.com/report-42)' }] } }] }
+    expect(kinds(taskLinks(task, { origin }))).toEqual([['external', ['report 41', 'Final report']]])
+  })
+
   it('has nothing for a task without links, or without a task', () => {
     expect(taskLinks({ body: 'no links here', messages: [] }, { origin })).toEqual({ total: 0, groups: [] })
     expect(taskLinks(null, { origin })).toEqual({ total: 0, groups: [] })
@@ -170,6 +229,6 @@ describe('taskLinks', () => {
     const first = taskLinks({ messages: [message] }, { origin }).groups[0].links[0]
     expect(taskLinks({ messages: [message] }, { origin }).groups[0].links[0]).toEqual(first)
     message.text = 'https://example.com/b https://example.com/c'
-    expect(kinds(taskLinks({ messages: [message] }, { origin }))).toEqual([['external', ['example.com/b', 'example.com/c']]])
+    expect(kinds(taskLinks({ messages: [message] }, { origin }))).toEqual([['external', ['b', 'c']]])
   })
 })

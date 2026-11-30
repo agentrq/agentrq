@@ -54,7 +54,7 @@ describe('TaskLinksPanel', () => {
     const { q } = mount(task)
     await settle()
     expect(q('task-links-count').textContent.trim()).toBe('4')
-    expect(q('task-links-summary').textContent).toBe('· agentrq#1099 · Roadmap · Login · example.com/docs')
+    expect(q('task-links-summary').textContent).toBe('· agentrq#1099 · Roadmap · Login · docs')
     expect(q('task-links').hasAttribute('data-pinned')).toBe(false)
     expect(q('task-links-body')).toBeNull()
     expect(q('task-links-toggle').textContent).toContain('Links')
@@ -79,6 +79,8 @@ describe('TaskLinksPanel', () => {
     const external = q('task-links-external').querySelector('a')
     expect(external.getAttribute('href')).toBe('https://example.com/docs')
     expect(external.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(external.querySelector('[data-testid="task-links-title"]').textContent).toBe('docs')
+    expect(external.querySelector('[data-testid="task-links-site"]').textContent).toBe('example.com')
 
     for (const kind of ['pr', 'pano', 'task', 'external']) q(`task-links-${kind}`).querySelector('a').click()
     expect(state.followed).toBe(4)
@@ -120,6 +122,16 @@ describe('TaskLinksPanel', () => {
       document.removeEventListener('click', listen)
     }
     expect(opened).toEqual(['https://github.com/agentrq/agentrq/pull/1099', 'https://example.com/docs'])
+  })
+
+  it('names an external link by its title, the site beside it, and only once for a site\'s root', async () => {
+    const { q } = mount({ messages: [{ text: '[Pricing plans](https://www.example.com/p?id=7) and https://example.org/' }] }, { pinned: true })
+    await settle()
+    const [titled, root] = q('task-links-external').querySelectorAll('a')
+    expect(titled.textContent.trim()).toBe('Pricing plansexample.com')
+    expect(titled.getAttribute('title')).toBe('https://www.example.com/p?id=7')
+    expect(root.textContent.trim()).toBe('example.org')
+    expect(root.querySelector('[data-testid="task-links-site"]')).toBeNull()
   })
 
   it('shows an issue as a short GitHub chip, like a pull request', async () => {
