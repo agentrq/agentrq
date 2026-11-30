@@ -222,7 +222,8 @@ func TestAttachingToAMachineHeldElsewhereIsRefused(t *testing.T) {
 // one browser lie to every other viewer of the same session.
 func TestAViewerMaySendOnlyInputAndResize(t *testing.T) {
 	r, _, conn := relayWithMachine(t)
-	if err := r.Attach(7, 11, &fakeViewer{}); err != nil {
+	v := &fakeViewer{}
+	if err := r.Attach(7, 11, v); err != nil {
 		t.Fatal(err)
 	}
 	before := conn.count()
@@ -232,7 +233,7 @@ func TestAViewerMaySendOnlyInputAndResize(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := r.FromViewer(7, f); err != nil {
+		if err := r.FromViewer(7, v, f); err != nil {
 			t.Errorf("FromViewer(%s) = %v, want it allowed", typ, err)
 		}
 	}
@@ -245,7 +246,7 @@ func TestAViewerMaySendOnlyInputAndResize(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := r.FromViewer(7, f); err == nil {
+		if err := r.FromViewer(7, v, f); err == nil {
 			t.Errorf("a viewer was allowed to send %s", typ)
 		}
 	}
@@ -257,7 +258,7 @@ func TestInputToAnUnattachedSessionIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.FromViewer(99, f); !errors.Is(err, ErrSessionNotHere) {
+	if err := r.FromViewer(99, nil, f); !errors.Is(err, ErrSessionNotHere) {
 		t.Errorf("error = %v, want ErrSessionNotHere", err)
 	}
 }
@@ -452,5 +453,130 @@ func TestTypingIntoAMachineHeldElsewhereFails(t *testing.T) {
 
 	if err := r.SendInput(999, 42, []byte("/clear\r")); err == nil {
 		t.Error("SendInput to an unheld machine returned nil, want an error")
+	}
+}
+
+func resizeFrom(t *testing.T, cols, rows uint16) wire.Frame {
+	t.Helper()
+	body, err := json.Marshal(wire.Resize{Cols: cols, Rows: rows})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := wire.SessionFrame(wire.TypeResize, 7, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// lastSize is the size the daemon was last told, and how many resizes it got.
+func lastSize(t *testing.T, c *fakeConn) (wire.Resize, int) {
+	t.Helper()
+	f, ok := c.lastOfType(wire.TypeResize)
+	if !ok {
+		return wire.Resize{}, 0
+	}
+	var r wire.Resize
+	if err := json.Unmarshal(f.Payload, &r); err != nil {
+		t.Fatalf("resize payload %q: %v", f.Payload, err)
+	}
+	return r, c.countOfType(wire.TypeResize)
+}
+
+// Two windows on one terminal: the last to resize used to win, and the
+// narrower one wrapped every row the agent drew, lines on top of each other.
+func TestTheTerminalIsTheSmallestWindowWatching(t *testing.T) {
+	r, _, conn := relayWithMachine(t)
+	small, big := &fakeViewer{who: "small"}, &fakeViewer{who: "big"}
+	for _, v := range []*fakeViewer{small, big} {
+		if err := r.Attach(7, 11, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := r.FromViewer(7, small, resizeFrom(t, 100, 40)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := lastSize(t, conn); got != (wire.Resize{Cols: 100, Rows: 40}) {
+		t.Fatalf("size = %+v, want the only window's 100x40", got)
+	}
+
+	// Wider but shorter: columns and rows are each the smallest.
+	if err := r.FromViewer(7, big, resizeFrom(t, 120, 30)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := lastSize(t, conn); got != (wire.Resize{Cols: 100, Rows: 30}) {
+		t.Errorf("size = %+v, want 100x30", got)
+	}
+
+	// The small window leaves: the one still here gets its own size back.
+	r.Detach(7, small)
+	if got, _ := lastSize(t, conn); got != (wire.Resize{Cols: 120, Rows: 30}) {
+		t.Errorf("size after the small window left = %+v, want 120x30", got)
+	}
+}
+
+// A window leaving that changes nothing sends nothing, and neither does one
+// leaving before anybody has a size.
+func TestALeavingWindowResizesOnlyWhenTheSizeChanges(t *testing.T) {
+	r, _, conn := relayWithMachine(t)
+	a, b, c := &fakeViewer{who: "a"}, &fakeViewer{who: "b"}, &fakeViewer{who: "c"}
+	for _, v := range []*fakeViewer{a, b, c} {
+		if err := r.Attach(7, 11, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.Detach(7, c) // nobody has a size yet
+	if _, n := lastSize(t, conn); n != 0 {
+		t.Fatalf("%d resizes before any window had a size", n)
+	}
+
+	if err := r.FromViewer(7, a, resizeFrom(t, 80, 24)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.FromViewer(7, b, resizeFrom(t, 80, 24)); err != nil {
+		t.Fatal(err)
+	}
+	_, before := lastSize(t, conn)
+	r.Detach(7, b) // same size as the one staying
+	if _, n := lastSize(t, conn); n != before {
+		t.Errorf("a window of the same size leaving sent %d resizes", n-before)
+	}
+}
+
+// A malformed or empty resize is not a window size: it is passed on for the
+// daemon to report, and remembers nothing. A frame from a viewer that has
+// already gone records nothing either.
+func TestAResizeThatIsNotAWindowIsPassedOn(t *testing.T) {
+	r, _, conn := relayWithMachine(t)
+	v := &fakeViewer{}
+	if err := r.Attach(7, 11, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, payload := range []string{"{", `{"cols":0,"rows":24}`} {
+		f, err := wire.SessionFrame(wire.TypeResize, 7, []byte(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.FromViewer(7, v, f); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := conn.lastOfType(wire.TypeResize); !ok || string(got.Payload) != payload {
+			t.Errorf("resize %q was not passed on as it was", payload)
+		}
+	}
+
+	_, n := lastSize(t, conn)
+	if err := r.FromViewer(7, &fakeViewer{}, resizeFrom(t, 50, 10)); err != nil {
+		t.Fatal(err)
+	}
+	if _, after := lastSize(t, conn); after != n {
+		t.Error("a window that is not attached resized the terminal")
+	}
+	if err := r.FromViewer(7, v, resizeFrom(t, 90, 30)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := lastSize(t, conn); got != (wire.Resize{Cols: 90, Rows: 30}) {
+		t.Errorf("size = %+v, want 90x30: a window not attached was counted", got)
 	}
 }
