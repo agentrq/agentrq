@@ -7,7 +7,7 @@
  * script per format (see `src/drawers/builtIn.js` for why classic).
  *
  * Used by the web build and the desktop renderer build alike. Each script is a
- * separate bundle with its library (KaTeX) inside, so none is in the app's own
+ * separate bundle with mermaid or KaTeX inside, so neither is in the app's own
  * bundle, and it is fetched only when a frame draws that format. In dev the
  * same files are built on first request.
  */

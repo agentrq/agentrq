@@ -202,11 +202,12 @@ describe('createDrawerSource', () => {
     expect(await bare.find('plantuml')).toEqual({ ok: false, reason: '' });
   });
 
-  // Math is AgentRQ's own: drawn on the web too, and never asked of an
-  // extension, even one that claims it.
-  it('draws math itself, with no bridge and without asking one', async () => {
+  // Mermaid and math are AgentRQ's own: drawn on the web too, and never asked
+  // of an extension, even one that claims them.
+  it('draws mermaid and math itself, with no bridge and without asking one', async () => {
     const b = bridge();
     for (const source of [createDrawerSource({ bridge: b }), createDrawerSource({ bridge: undefined })]) {
+      expect(await source.find('mermaid')).toEqual({ ok: true, url: '', frame: '/drawers/mermaid.html' });
       expect(await source.find('Math')).toEqual({ ok: true, url: '', frame: '/drawers/math.html' });
     }
     expect(b.drawer).not.toHaveBeenCalled();
@@ -228,7 +229,7 @@ describe('builtInFrameUrl', () => {
 
   // Same-origin and relative, like every other request the app makes.
   it('is a path in the app, under its base path when it has one', () => {
-    expect(builtInFrameUrl('math')).toBe('/drawers/math.html');
+    expect(builtInFrameUrl('mermaid')).toBe('/drawers/mermaid.html');
 
     window.__AGENTRQ_BASE_PATH__ = '/agentrq/';
     expect(builtInFrameUrl('MATH')).toBe('/agentrq/drawers/math.html');

@@ -4,15 +4,26 @@
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
 
+vi.mock('mermaid', () => ({
+  default: {
+    initialize: vi.fn(),
+    render: vi.fn(async (id, text) => ({ svg: `<svg id="${id}"><text>${text.length}</text></svg>` })),
+  },
+}));
+
+import mermaid from 'mermaid';
+
 import {
   BUILT_IN_DRAWERS,
   FRAME_CSP,
+  MAX_MERMAID_LINES,
   builtInBlock,
   frameDocument,
   isBuiltInDrawer,
 } from '../src/drawers/builtIn';
 import { MAX_SOURCE } from '../src/composables/useExtensionView';
 import { serveDrawer } from '../src/drawers/frame';
+import { configFor, draw as drawMermaid } from '../src/drawers/mermaid';
 import {
   draw as drawMath,
   ensureStyles,
@@ -24,10 +35,10 @@ import {
 } from '../src/drawers/math';
 
 describe('the built-in formats', () => {
-  it('are math, in any case', () => {
-    expect(BUILT_IN_DRAWERS).toEqual(['math']);
+  it('are mermaid and math, in any case', () => {
+    expect(BUILT_IN_DRAWERS).toEqual(['mermaid', 'math']);
+    expect(isBuiltInDrawer('Mermaid')).toBe(true);
     expect(isBuiltInDrawer('MATH')).toBe(true);
-    expect(isBuiltInDrawer('mermaid')).toBe(false);
     expect(isBuiltInDrawer('vega-lite')).toBe(false);
     expect(isBuiltInDrawer(undefined)).toBe(false);
   });
@@ -35,23 +46,37 @@ describe('the built-in formats', () => {
 
 describe('builtInBlock', () => {
   it('turns a fence into a diagram node of its format', () => {
+    expect(builtInBlock('mermaid', 'graph TD;\n A-->B;')).toEqual({ type: 'diagram', format: 'mermaid', source: 'graph TD;\n A-->B;', label: '' });
     expect(builtInBlock('MATH', 'a^2+b^2=c^2')).toEqual({ type: 'diagram', format: 'math', source: 'a^2+b^2=c^2', label: '' });
   });
 
   // Each refusal leaves the code block, which is what somebody needs to fix it.
   it('leaves an empty, unknown or oversized fence as text', () => {
-    expect(builtInBlock('math', '  \n ')).toBeNull();
+    expect(builtInBlock('mermaid', '  \n ')).toBeNull();
     expect(builtInBlock('math', undefined)).toBeNull();
     expect(builtInBlock('plantuml', '@startuml')).toBeNull();
     expect(builtInBlock(null, 'x')).toBeNull();
     expect(builtInBlock('math', 'x'.repeat(MAX_SOURCE + 1))).toBeNull();
   });
+
+  // The directive could set mermaid's own security level from the source.
+  it('leaves a mermaid source that reconfigures mermaid as text', () => {
+    expect(builtInBlock('mermaid', '%%{init: {"securityLevel": "loose"}}%%\ngraph TD;')).toBeNull();
+    expect(builtInBlock('mermaid', 'graph TD;\n  %% { INIT : {} }%%')).toBeNull();
+    expect(builtInBlock('math', '%%{init: x}')).not.toBeNull();
+  });
+
+  it(`leaves a mermaid diagram over ${MAX_MERMAID_LINES} lines as text`, () => {
+    const lines = (n) => Array.from({ length: n }, (_, i) => `A${i}-->B${i}`).join('\n');
+    expect(builtInBlock('mermaid', lines(MAX_MERMAID_LINES))).not.toBeNull();
+    expect(builtInBlock('mermaid', lines(MAX_MERMAID_LINES + 1))).toBeNull();
+  });
 });
 
 describe('frameDocument', () => {
   it('loads its own format as a classic script, under its own policy', () => {
-    const html = frameDocument('Math');
-    expect(html).toContain('<script src="./math.js"></script>');
+    const html = frameDocument('Mermaid');
+    expect(html).toContain('<script src="./mermaid.js"></script>');
     expect(html).not.toContain('type="module"');
     expect(html).toContain(`content="${FRAME_CSP}"`);
     expect(html).toContain('<div id="root"></div>');
@@ -153,6 +178,65 @@ describe('serveDrawer', () => {
   });
 });
 
+describe('the mermaid drawer', () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  // The whole configuration every time: initialize replaces, it does not merge.
+  it('draws strictly, with no HTML labels, in the page theme', () => {
+    expect(configFor('dark')).toEqual({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      htmlLabels: false,
+      flowchart: { htmlLabels: false },
+      fontFamily: 'inherit',
+      theme: 'dark',
+    });
+    expect(configFor('light').theme).toBe('default');
+    expect(configFor('sepia').theme).toBe('default');
+  });
+
+  it('draws the diagram into the root, each with its own id', async () => {
+    const root = document.createElement('div');
+    await drawMermaid(root, '  graph TD;\n A-->B; ', { theme: 'dark' });
+    await drawMermaid(root, 'graph LR;');
+
+    expect(mermaid.initialize).toHaveBeenNthCalledWith(1, configFor('dark'));
+    expect(mermaid.initialize).toHaveBeenNthCalledWith(2, configFor('light'));
+    const [first, second] = mermaid.render.mock.calls;
+    expect(first[1]).toBe('graph TD;\n A-->B;');
+    expect(first[0]).not.toBe(second[0]);
+    expect(root.querySelector('svg').id).toBe(second[0]);
+  });
+
+  it('centres the drawing, and lets it grow to twice its width when drawn wide', async () => {
+    const capped = (id) => ({ svg: `<svg id="${id}" style="max-width: 300px;"></svg>` });
+    const root = document.createElement('div');
+
+    mermaid.render.mockImplementationOnce(async (id) => capped(id));
+    await drawMermaid(root, 'graph LR;');
+    const svg = root.querySelector('svg');
+    expect(svg.style.display).toBe('block');
+    expect(svg.style.margin).toBe('0px auto');
+    expect(svg.style.maxWidth, 'mermaid\'s own cap, in the page').toBe('300px');
+
+    mermaid.render.mockImplementationOnce(async (id) => capped(id));
+    await drawMermaid(root, 'graph LR;', { wide: true });
+    expect(root.querySelector('svg').style.maxWidth).toBe('600px');
+
+    // One mermaid drew without a cap stays without one.
+    await drawMermaid(root, 'graph LR;', { wide: true });
+    expect(root.querySelector('svg').style.maxWidth).toBe('');
+  });
+
+  it('refuses an empty diagram', async () => {
+    await expect(drawMermaid(document.createElement('div'), ' ')).rejects.toThrow('This diagram is empty.');
+    await expect(drawMermaid(document.createElement('div'), undefined)).rejects.toThrow('This diagram is empty.');
+    expect(mermaid.render).not.toHaveBeenCalled();
+  });
+});
+
 describe('the math drawer', () => {
   it('typesets TeX with links, images and HTML attributes off', async () => {
     const doc = document.implementation.createHTMLDocument('frame');
@@ -230,23 +314,25 @@ describe('the math drawer', () => {
   });
 });
 
-// The entry of drawers/math.js.
+// The entries of drawers/mermaid.js and drawers/math.js.
 describe('the frame entries', () => {
   afterEach(() => {
     vi.doUnmock('../src/drawers/frame.js');
     vi.resetModules();
   });
 
-  it('serves the math drawer, with its copy rewrite', async () => {
+  it('serve their own drawer, math with its copy rewrite', async () => {
     const serveDrawer = vi.fn();
     vi.resetModules();
     vi.doMock('../src/drawers/frame.js', () => ({ serveDrawer }));
     const copies = vi.spyOn(document, 'addEventListener');
 
+    await import('../src/drawers/mermaidFrame.js');
     await import('../src/drawers/mathFrame.js');
+    const mermaidModule = await import('../src/drawers/mermaid.js');
     const mathModule = await import('../src/drawers/math.js');
 
-    expect(serveDrawer.mock.calls.map(([draw]) => draw)).toEqual([mathModule.draw]);
+    expect(serveDrawer.mock.calls.map(([draw]) => draw)).toEqual([mermaidModule.draw, mathModule.draw]);
     expect(copies).toHaveBeenCalledWith('copy', mathModule.rewriteCopiedTex);
     copies.mockRestore();
   });

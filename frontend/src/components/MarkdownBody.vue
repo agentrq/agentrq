@@ -83,7 +83,7 @@ let pass = 0;
 async function build() {
   const token = (pass += 1);
   const text = props.text ?? '';
-  // Math is drawn by AgentRQ itself; extensions claim the rest.
+  // Mermaid and math are drawn by AgentRQ itself; extensions claim the rest.
   const languages = [...new Set([...BUILT_IN_DRAWERS, ...renderers.languages.value])];
 
   // The common case, and it has to stay cheap: no claimed language, or no

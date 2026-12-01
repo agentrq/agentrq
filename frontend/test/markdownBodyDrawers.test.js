@@ -8,7 +8,6 @@ import { createPinia } from 'pinia';
 
 import MarkdownBody from '../src/components/MarkdownBody.vue';
 import { resetRenderers } from '../src/composables/useExtensionRenderers';
-import { MAX_SOURCE } from '../src/composables/useExtensionView';
 
 const fence = (language, body) => ['```' + language, body, '```'].join('\n');
 
@@ -35,15 +34,15 @@ afterEach(() => {
   delete window.agentrq;
 });
 
-describe('a message body with math in it', () => {
+describe('a message body with mermaid and math in it', () => {
   // On the web: no extensions bridge at all.
-  it('draws each equation in a sandboxed frame of its own, without any extension', async () => {
-    await mount(['Before.', fence('math', 'e^{i\\pi}+1=0'), 'Between.', fence('math', 'a^2+b^2=c^2'), 'After.'].join('\n\n'));
+  it('draws both in sandboxed frames of their own, without any extension', async () => {
+    await mount(['Before.', fence('mermaid', 'graph TD;\n  A-->B;'), 'Between.', fence('math', 'a^2+b^2=c^2'), 'After.'].join('\n\n'));
 
     const frames = [...el.querySelectorAll('iframe')];
-    expect(frames.map((frame) => frame.getAttribute('src'))).toEqual(['/drawers/math.html', '/drawers/math.html']);
+    expect(frames.map((frame) => frame.getAttribute('src'))).toEqual(['/drawers/mermaid.html', '/drawers/math.html']);
     for (const frame of frames) expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
-    expect([...el.querySelectorAll('[data-test="diagram-label"]')].map((label) => label.textContent.trim())).toEqual(['math', 'math']);
+    expect([...el.querySelectorAll('[data-test="diagram-label"]')].map((label) => label.textContent.trim())).toEqual(['mermaid', 'math']);
     expect(el.textContent).toContain('Between.');
     expect(el.textContent).toContain('After.');
   });
@@ -99,30 +98,30 @@ describe('a message body with math in it', () => {
   });
 
   it('leaves a refused fence as the code block it was', async () => {
-    await mount(fence('math', 'x'.repeat(MAX_SOURCE + 1)));
+    await mount(fence('mermaid', '%%{init: {"securityLevel": "loose"}}%%\ngraph TD;'));
 
     expect(el.querySelector('iframe')).toBeNull();
-    expect(el.querySelector('pre code').textContent.trim()).toBe('x'.repeat(MAX_SOURCE + 1));
+    expect(el.querySelector('pre code').textContent).toContain('securityLevel');
   });
 
-  // An installed math extension is not consulted; other languages still are.
-  it('asks no extension about math, and still asks about the rest', async () => {
+  // An installed mermaid extension is not consulted; other languages still are.
+  it('asks no extension about mermaid, and still asks about the rest', async () => {
     const invoke = vi.fn(async () => ({ ok: true, view: { nodes: [{ type: 'text', value: 'drawn by the extension' }] } }));
     window.agentrq = {
       extensions: {
         entries: vi.fn(async () => [
-          { owner: 'math-agentrq', id: 'math', language: 'math' },
           { owner: 'mermaid-agentrq', id: 'mermaid', language: 'mermaid' },
+          { owner: 'vega-agentrq', id: 'vega', language: 'vega' },
         ]),
         invoke,
       },
     };
 
-    await mount([fence('math', 'x^2'), fence('mermaid', 'graph TD;')].join('\n\n'));
+    await mount([fence('mermaid', 'graph TD;'), fence('vega', '{}')].join('\n\n'));
 
     expect(invoke).toHaveBeenCalledTimes(1);
-    expect(invoke.mock.calls[0][1]).toMatchObject({ language: 'mermaid' });
-    expect(el.querySelector('iframe').getAttribute('src')).toBe('/drawers/math.html');
+    expect(invoke.mock.calls[0][1]).toMatchObject({ language: 'vega' });
+    expect(el.querySelector('iframe').getAttribute('src')).toBe('/drawers/mermaid.html');
     expect(el.textContent).toContain('drawn by the extension');
   });
 });

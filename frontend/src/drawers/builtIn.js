@@ -16,21 +16,28 @@
 import { MAX_SOURCE } from '../composables/useExtensionView.js';
 
 /** The fence languages drawn without any extension. */
-export const BUILT_IN_DRAWERS = Object.freeze(['math']);
+export const BUILT_IN_DRAWERS = Object.freeze(['mermaid', 'math']);
 
 export function isBuiltInDrawer(format) {
   return BUILT_IN_DRAWERS.includes(String(format ?? '').toLowerCase());
 }
 
+/** How long a mermaid diagram may be: its parser runs while the message is read. */
+export const MAX_MERMAID_LINES = 400;
+
+/** `%%{init: …}%%`, which could set mermaid's own security level from the source. */
+const INIT_DIRECTIVE = /%%\s*\{\s*init\s*:/i;
+
 /**
  * The diagram node a claimed fence becomes, or null to leave it a code block:
- * empty or too long. The text is what somebody needs to see what is wrong, so
- * a refusal is never an error.
+ * empty, too long, or asking to reconfigure mermaid. The text is what somebody
+ * needs to see what is wrong, so a refusal is never an error.
  */
 export function builtInBlock(language, source) {
   const format = String(language ?? '').toLowerCase();
   const text = String(source ?? '');
   if (!isBuiltInDrawer(format) || !text.trim() || text.length > MAX_SOURCE) return null;
+  if (format === 'mermaid' && (INIT_DIRECTIVE.test(text) || text.split('\n').length > MAX_MERMAID_LINES)) return null;
   return { type: 'diagram', format, source: text, label: '' };
 }
 
