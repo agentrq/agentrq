@@ -10,10 +10,12 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
 	"github.com/agentrq/agentrq/daemon/internal/config"
+	"github.com/agentrq/agentrq/daemon/internal/proxy"
 	"github.com/agentrq/agentrq/daemon/internal/secret"
 )
 
@@ -106,10 +108,20 @@ func newFlags(name string) *flag.FlagSet {
 // different problems and only one of them is ever deliberate.
 type httpClient struct {
 	timeout time.Duration
+	// transport is nil for net/http's own, which reads the proxy from the
+	// environment; proxied when --proxy or --no-proxy may say otherwise.
+	transport http.RoundTripper
 }
 
 func (c *httpClient) Do(r *http.Request) (*http.Response, error) {
-	return (&http.Client{Timeout: c.timeout, CheckRedirect: noDowngrade}).Do(r)
+	return (&http.Client{Timeout: c.timeout, CheckRedirect: noDowngrade, Transport: c.transport}).Do(r)
+}
+
+// proxied is net/http's transport, taking its proxy from s.
+func proxied(s proxy.Settings) http.RoundTripper {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = func(r *http.Request) (*url.URL, error) { return s.For(r.URL.Scheme, r.URL.Host) }
+	return t
 }
 
 // noDowngrade refuses a redirect from https to anything else. The release feed

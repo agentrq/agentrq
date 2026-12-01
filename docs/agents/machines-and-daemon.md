@@ -71,6 +71,10 @@ pseudo-terminals, and streams them to the browser.
   `Expect`, input, resize and kill all take the profile; by id alone a server
   could type into another account's agent. `profileSessions` tells the backend
   a hello's list is scoped.
+- **The backend socket dials through `proxy.Dialer`, never `websocket.Dialer`'s
+  own.** A `websocket.Dialer` built by hand has no proxy, so behind a CONNECT-only
+  egress TLS went to the proxy (`tls: first record does not look like a TLS
+  handshake`) while enrolment, on net/http, worked.
 - Machine and session events ride the **user's global** stream
   (`bus.Publish(0, userID, …)`), not a workspace's: a machine does not belong
   to a workspace, and the person watching the machines page may have none open.

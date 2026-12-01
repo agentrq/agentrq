@@ -33,11 +33,12 @@ var version = "dev"
 const usage = `agentrqd — the AgentRQ machine daemon
 
   agentrqd enroll --server <url> --code <code> [--profile <id>] [--insecure]
+                  [--proxy <url>] [--no-proxy <hosts>]
   agentrqd serve [--profile <id>] [--foreground] [--verbose]
                  [--max-per-profile <n>] [--max-per-machine <n>]
-                 [--forks-dir <path>]
+                 [--forks-dir <path>] [--proxy <url>] [--no-proxy <hosts>]
   agentrqd stop
-  agentrqd update [version]
+  agentrqd update [--proxy <url>] [--no-proxy <hosts>] [version]
   agentrqd rollback
   agentrqd status
   agentrqd disable --profile <id>
@@ -46,6 +47,19 @@ const usage = `agentrqd — the AgentRQ machine daemon
 Enrol a machine from the control panel: Machines → Add machine gives you a
 short code, and the install steps. Run enroll on the machine itself; there is
 no remote enrolment.
+
+Behind an HTTP proxy, the server is reached through a CONNECT tunnel. The
+proxy is read from HTTPS_PROXY (HTTP_PROXY for an http server, then
+ALL_PROXY) and NO_PROXY, or given as flags, which win. A flag can take an
+environment variable, for a service that does not inherit your shell's:
+
+  agentrqd serve --proxy "$HTTPS_PROXY" --no-proxy "$NO_PROXY"
+  agentrqd serve --proxy http://user:pass@proxy.internal:3128
+  agentrqd serve --proxy ""          (no proxy, whatever the environment says)
+
+A password on the command line is visible to everyone on the machine; keep
+one in HTTPS_PROXY instead. On update the flags reach only what it downloads
+itself: a running daemon downloads through the proxy it was started with.
 
 Enrolling lets anyone who can sign in to that AgentRQ account run commands on
 this machine, as you. https://agentrq.com/docs/daemon
@@ -132,7 +146,12 @@ func cmdEnrol(ctx context.Context, args []string) error {
 	label := fs.String("label", "", "human-readable name for this profile")
 	name := fs.String("name", "", "name for this machine (defaults to the hostname)")
 	insecure := fs.Bool("insecure", false, "allow plain HTTP to a non-loopback server")
+	proxySettings := proxyFlags(fs)
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	via, err := proxySettings()
+	if err != nil {
 		return err
 	}
 
@@ -159,7 +178,7 @@ func cmdEnrol(ctx context.Context, args []string) error {
 		machineName = hostname
 	}
 
-	client := &httpClient{timeout: enrol.DefaultTimeout}
+	client := &httpClient{timeout: enrol.DefaultTimeout, transport: proxied(via)}
 	resp, err := enrol.Enrol(ctx, client, resolved.URL, *code, enrol.Machine{
 		Name:     machineName,
 		Hostname: hostname,
@@ -202,6 +221,7 @@ func cmdEnrol(ctx context.Context, args []string) error {
 	if w := config.InsecureWarning(p); w != "" {
 		fmt.Fprintf(os.Stderr, "\n%s\n", w)
 	}
+	proxyEnv(fs)
 	return serveAfterEnrol(ctx, st.dir, time.Now())
 }
 
