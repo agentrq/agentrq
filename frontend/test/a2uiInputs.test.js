@@ -584,3 +584,89 @@ describe('interact', async () => {
     expect(cardAnswer(null)).toBeNull()
   })
 })
+
+describe('several questions on one card', () => {
+  const chooser = (id, label, options, path, extra = {}) =>
+    ({ id, component: 'ChoicePicker', label, options: options.map((o) => ({ label: o.toUpperCase(), value: o })), value: { '@path': path }, ...extra })
+  const decision = (buttonExtra = {}, dataModel = { d1: [], d2: [] }) => card([
+    { id: 'root', component: 'Card', child: 'body' },
+    { id: 'body', component: 'Column', children: ['d1', 'd2', 'send'] },
+    chooser('d1', 'Database', ['pg', 'sqlite'], '/d1'),
+    chooser('d2', 'Regions', ['eu', 'us', 'asia'], '/d2', { variant: 'multipleSelection', displayStyle: 'chips' }),
+    button('send', 'decide', buttonExtra), text('send-label', 'Send'),
+  ], dataModel)
+
+  it('answers every question with one Button: a pick does not send, the click carries every pick', async () => {
+    const { el, actions } = mount(decision())
+    qa(el, 'a2ui-choice')[1].querySelector('input').click(); await nextTick()
+    const chips = qa(el, 'a2ui-chip')
+    chips[0].click(); await nextTick()
+    chips[2].click(); await nextTick()
+    expect(actions, 'picking an option sends nothing').toEqual([])
+    q(el, 'a2ui-button').click()
+    expect(actions).toHaveLength(1)
+    expect(actions[0].userMessage).toBe('Send\n\n- Database: SQLITE\n- Regions: EU, ASIA')
+    expect(actions[0].dataModel).toEqual({ d1: ['sqlite'], d2: ['eu', 'asia'] })
+  })
+
+  it("keeps the Button's own userMessage before the picks, and only its own when nothing is picked", async () => {
+    const own = { action: { event: { name: 'decide', userMessage: 'My choices' } } }
+    let { el, actions } = mount(decision(own, { d1: ['pg'], d2: [] }))
+    q(el, 'a2ui-button').click()
+    expect(actions[0].userMessage).toBe('My choices\n\n- Database: PG')
+    ;({ el, actions } = mount(decision(own)))
+    q(el, 'a2ui-button').click()
+    expect(actions[0].userMessage).toBe('My choices')
+  })
+})
+
+describe('choicePicks', async () => {
+  const { buttonAction, choicePicks } = await import('../src/a2ui/interact.js')
+  const { applyMessages, surfaceContext } = await import('../src/a2ui/surface.js')
+  const at = (components, dataModel) => surfaceContext(applyMessages([
+    { createSurface: { surfaceId: 's1', dataModel } }, { updateComponents: { components } },
+  ]))
+  const opts = [{ label: 'Yes', value: 'y' }, { label: 'No', value: 'n' }]
+
+  it('reads pickers in tabs, a modal and a list template, each item in its own place', () => {
+    const ctx = at([
+      // 'gone' names no component: the page draws nothing there either.
+      { id: 'root', component: 'Column', children: ['tabs', 'modal', 'list', 'gone'] },
+      { id: 'tabs', component: 'Tabs', tabs: [{ title: 'One', child: 'inTab' }] },
+      { id: 'inTab', component: 'ChoicePicker', label: { '@path': '/q' }, options: opts, value: { '@path': '/tab' } },
+      { id: 'modal', component: 'Modal', trigger: 'open', content: 'inModal' },
+      { id: 'open', component: 'Text', text: 'Open' },
+      { id: 'inModal', component: 'ChoicePicker', options: opts, value: { '@path': '/modal' } },
+      { id: 'list', component: 'List', children: { path: '/rows', componentId: 'row' } },
+      { id: 'row', component: 'ChoicePicker', label: { '@path': 'name' }, options: opts, value: { '@path': 'pick' } },
+    ], { q: 'Tab question', tab: ['y'], modal: ['n'], rows: [{ name: 'First', pick: ['n'] }, { name: 'Second', pick: ['y'] }] })
+    expect(choicePicks({ ...ctx, scope: ['rows', '0'], index: 0 })).toEqual([
+      '- Tab question: Yes', '- No', '- First: No', '- Second: Yes',
+    ])
+  })
+
+  it('leaves out a picker with nothing picked, a value that is no list, or no option it names', () => {
+    const ctx = at([
+      { id: 'root', component: 'Column', children: ['a', 'b', 'c', 'd'] },
+      { id: 'a', component: 'ChoicePicker', label: 'A', options: opts, value: { '@path': '/a' } },
+      { id: 'b', component: 'ChoicePicker', label: 'B', options: opts, value: 'y' },
+      { id: 'c', component: 'ChoicePicker', label: 'C', options: opts, value: ['maybe'] },
+      { id: 'd', component: 'Text', text: 'not a picker' },
+    ], { a: [] })
+    expect(choicePicks(ctx)).toEqual([])
+  })
+
+  it("puts the picks after the Button's label, else its action's name", () => {
+    const ctx = at([
+      { id: 'root', component: 'Column', children: ['p', 'icon', 'blank'] },
+      { id: 'p', component: 'ChoicePicker', label: 'P', options: opts, value: ['y'] },
+      { id: 'icon', component: 'Button', child: 'i', action: { event: { name: 'withIcon' } } },
+      { id: 'i', component: 'Icon', name: 'check' },
+      { id: 'blank', component: 'Button', child: 'empty', action: { event: { name: 'withBlank' } } },
+      { id: 'empty', component: 'Text', text: ' ' },
+    ], {})
+    const button = (id) => ctx.surface.components.get(id)
+    expect(buttonAction(button('icon'), ctx).userMessage).toBe('withIcon\n\n- P: Yes')
+    expect(buttonAction(button('blank'), ctx).userMessage).toBe('withBlank\n\n- P: Yes')
+  })
+})

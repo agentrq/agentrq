@@ -12,6 +12,7 @@ import { toBoolean } from './functions.js'
 import { resolvePath, setPointer } from './pointer.js'
 import { isDynamic, resolveValue } from './resolve.js'
 import { displayText } from './render.js'
+import { childEntries } from './surface.js'
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isBinding = (v) => isObject(v) && typeof v['@path'] === 'string'
@@ -85,18 +86,66 @@ export function resolveDeep(value, ctx) {
   return value
 }
 
+// The components that hold others, by the properties naming them.
+const CHILD_PROPS = ['child', 'trigger', 'content']
+
+// Every component the card draws, each with the context it is drawn in: a
+// List template once per item.
+function drawn(id, ctx, out = []) {
+  const c = ctx.surface.components.get(id)
+  if (!c) return out
+  out.push({ c, ctx })
+  for (const prop of CHILD_PROPS) if (typeof c[prop] === 'string') drawn(c[prop], ctx, out)
+  for (const tab of Array.isArray(c.tabs) ? c.tabs : []) drawn(tab.child, ctx, out)
+  for (const e of childEntries(ctx.surface, c.children, ctx)) drawn(e.id, e.ctx, out)
+  return out
+}
+
+/**
+ * What the card's ChoicePickers have picked, a line each, "- label: options"
+ * by their labels; a picker with nothing picked says nothing. Several
+ * questions on one card are answered by one Button, so its reply carries
+ * them all.
+ */
+export function choicePicks(ctx) {
+  const lines = []
+  for (const { c, ctx: at } of drawn(ctx.surface.rootId, { ...ctx, scope: [], index: undefined })) {
+    if (c.component !== 'ChoicePicker') continue
+    const picked = resolveValue(c.value, at)
+    if (!Array.isArray(picked) || !picked.length) continue
+    const labels = choiceOptions(c, at).filter((o) => picked.includes(o.value)).map((o) => o.label)
+    if (!labels.length) continue
+    const label = displayText(resolveValue(c.label, at)).trim()
+    lines.push(`- ${label ? `${label}: ` : ''}${labels.join(', ')}`)
+  }
+  return lines
+}
+
+// A Button's own reply: its resolved userMessage, else its Text label, else
+// its action's name.
+function buttonText(c, ctx) {
+  const own = displayText(resolveValue(c.action.event.userMessage, ctx)).trim()
+  if (own) return own
+  const label = ctx.surface.components.get(c.child)
+  const text = label?.component === 'Text' ? displayText(resolveValue(label.text, ctx)).trim() : ''
+  return text || c.action.event.name
+}
+
 /**
  * What a click on Button c sends: its event's name, its context and
- * userMessage resolved now, and a copy of the data model as it stands.
+ * userMessage resolved now, and a copy of the data model as it stands. With
+ * choices picked on the card, the userMessage is the Button's reply followed
+ * by the picks.
  */
 export function buttonAction(c, ctx) {
   const event = c.action.event
+  const picks = choicePicks(ctx)
   return {
     surfaceId: ctx.surface.surfaceId,
     name: event.name,
     sourceComponentId: c.id,
     context: resolveDeep(event.context ?? {}, ctx),
-    userMessage: displayText(resolveValue(event.userMessage, ctx)).trim(),
+    userMessage: picks.length ? `${buttonText(c, ctx)}\n\n${picks.join('\n')}` : displayText(resolveValue(event.userMessage, ctx)).trim(),
     dataModel: structuredClone(toRaw(ctx.surface.dataModel)),
   }
 }

@@ -27,7 +27,7 @@ What you type or pick stays in the card until you press a button. A field's own 
 
 Pressing a button answers the card, once:
 
-- On a reply's card, the press is posted as your reply, in the button's words, and the agent reads it like any other reply, with the button's name and details.
+- On a reply's card, the press is posted as your reply, in the button's words followed by what you picked in each `ChoicePicker`, and the agent reads it like any other reply, with the button's name and details. So a card asking several questions, or one taking several answers, asks each with a `ChoicePicker` and sends them all with one button.
 - On a question asked as a card (`elicit` with `mode: "a2ui"`), the agent gets the button's name, its details and everything you entered.
 
 Then the card stays in the thread read-only, the button you pressed marked, and a question shows what you entered. A card in an archived workspace, on a teammate's task, or a question the agent stopped waiting for takes no answer. A button that opens a link opens only `http` and `https` links, in a new tab, and only when you press it.
