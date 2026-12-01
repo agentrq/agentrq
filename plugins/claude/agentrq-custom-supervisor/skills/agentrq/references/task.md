@@ -1,6 +1,6 @@
 # The task tool
 
-Every action but `listAll` and `changes` takes `workspaceId`. Following tasks up (`changes`, `list`, `listAll`, `messages`) is in `task-follow-up.md`.
+Every action but `listAll` and `changes` takes `workspaceId`. Following tasks up (`changes`, `list`, `listAll`, `messages`) is in `task-follow-up.md`. `body` and reply `text` are markdown; a ` ```math ` block's TeX draws with KaTeX ([examples.md](examples.md), 3).
 
 - `create` with `title`, `body`, `assignee` (`human`/`agent`), optional `cronSchedule` and `parentId`; the supervisor is its `createdByWorkspaceId`.
 - `get`: the whole task, too big to poll with; tool calls with `includeToolCalls: true`; `messagesSince` (RFC3339) keeps newer ones.

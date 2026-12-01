@@ -1,0 +1,40 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/**
+ * What runs inside a built-in drawer's frame: receive, draw, measure, report.
+ *
+ * The same messages as an extension's drawer frame (`ready`, then `draw` in and
+ * `drawn` or `failed` out), so `DrawerFrame.vue` hosts either one unchanged.
+ * Only the page that framed this document is listened to.
+ */
+export function serveDrawer(draw, { win = window, doc = document } = {}) {
+  const root = doc.getElementById('root');
+  const post = (message) => win.parent.postMessage(message, '*');
+
+  const measure = () => {
+    const height = Math.ceil(root.getBoundingClientRect().height);
+    post({ type: 'drawn', height: Math.max(height, 1) });
+  };
+
+  win.addEventListener('message', async (event) => {
+    const request = event.data;
+    if (event.source !== win.parent || request?.type !== 'draw') return;
+
+    try {
+      root.replaceChildren();
+      if (request.colour) doc.body.style.color = request.colour;
+      await draw(root, request.source, { theme: request.theme });
+      // Now, and again on the next frame if one ever comes: a window that is
+      // not painting never runs the callback, and the block would wait forever.
+      measure();
+      win.requestAnimationFrame(measure);
+    } catch (error) {
+      root.replaceChildren();
+      post({ type: 'failed', reason: String(error?.message ?? error).split('\n')[0] });
+    }
+  });
+
+  post({ type: 'ready' });
+}

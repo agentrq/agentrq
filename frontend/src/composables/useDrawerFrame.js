@@ -2,6 +2,8 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { isBuiltInDrawer } from '../drawers/builtIn.js';
+
 /**
  * Running an extension's drawer without letting it near this origin.
  *
@@ -82,6 +84,16 @@ export function appOrigin() {
 }
 
 /**
+ * Where a format AgentRQ draws itself is drawn: a document of its own in the
+ * app's build (`drawers.vite.js`), same-origin and relative like every other
+ * request, so the web app under a base path and the desktop app both find it.
+ */
+export function builtInFrameUrl(format) {
+  const base = String(globalThis.window?.__AGENTRQ_BASE_PATH__ ?? '').replace(/\/$/, '');
+  return `${base}/drawers/${encodeURIComponent(String(format ?? '').toLowerCase())}.html`;
+}
+
+/**
  * Where the frame imports a drawer from.
  *
  * A URL rather than the code itself. A real drawer is megabytes — mermaid
@@ -135,16 +147,23 @@ export function createDrawerSource({ bridge = globalThis.window?.agentrq?.extens
   return {
     available,
 
-    /** @returns {Promise<{ok: true, url: string} | {ok: false, reason: string}>} */
+    /**
+     * `frame` is the document to frame; `url` the drawer it imports, which a
+     * built-in frame already carries.
+     *
+     * @returns {Promise<{ok: true, url: string, frame: string} | {ok: false, reason: string}>}
+     */
     async find(format) {
       const wanted = String(format ?? '').toLowerCase();
+      // Drawn by AgentRQ on every platform, whatever is installed.
+      if (isBuiltInDrawer(wanted)) return { ok: true, url: '', frame: builtInFrameUrl(wanted) };
       if (!available || !wanted) return { ok: false, reason: '' };
 
       if (!known.has(wanted)) {
         known.set(
           wanted,
           Promise.resolve(bridge.drawer(wanted))
-            .then((result) => (result?.ok ? { ok: true, url: drawerUrl(wanted) } : { ok: false, reason: result?.reason ?? '' }))
+            .then((result) => (result?.ok ? { ok: true, url: drawerUrl(wanted), frame: drawerFrameUrl() } : { ok: false, reason: result?.reason ?? '' }))
             // Never throws: this runs while a message is being drawn, and an
             // exception would take the whole message rather than one block.
             .catch((error) => ({ ok: false, reason: error?.message ?? '' })),

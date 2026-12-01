@@ -139,7 +139,9 @@ type exampleCall struct {
 func exampleCalls(t *testing.T, name string, body []byte) []exampleCall {
 	t.Helper()
 	var calls []exampleCall
-	for _, block := range regexp.MustCompile("(?s)```json\\n(.*?)```").FindAllSubmatch(body, -1) {
+	// The block closes on a fence at a line's start: a reply's text may hold a
+	// ```math block inside its JSON string.
+	for _, block := range regexp.MustCompile("(?s)```json\\n(.*?)\\n```").FindAllSubmatch(body, -1) {
 		for _, line := range strings.Split(strings.TrimSpace(string(block[1])), "\n") {
 			var c exampleCall
 			if err := json.Unmarshal([]byte(line), &c); err != nil {
