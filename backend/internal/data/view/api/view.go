@@ -42,6 +42,23 @@ type (
 		ForkOf                *WorkspaceRef `json:"forkOf,omitempty"`
 		ForkCount             int           `json:"forkCount,omitempty"`
 		UnfinishedTasks       int           `json:"unfinishedTasks,omitempty"`
+		// TeamTexts is the mission and self-learning note of each team
+		// workspace it is shared into, oldest first; only on a single read.
+		TeamTexts []WorkspaceTeamText `json:"teamTexts,omitempty"`
+	}
+
+	// WorkspaceTeamText is a team workspace's mission and self-learning
+	// note; missionInUse and selfLearningLoopNoteInUse mark the ones the
+	// workspace's agent gets in place of its own.
+	WorkspaceTeamText struct {
+		TeamID                    string `json:"teamId"`
+		TeamName                  string `json:"teamName"`
+		TeamWorkspaceID           string `json:"teamWorkspaceId"`
+		Name                      string `json:"name"`
+		Mission                   string `json:"mission"`
+		SelfLearningLoopNote      string `json:"selfLearningLoopNote"`
+		MissionInUse              bool   `json:"missionInUse"`
+		SelfLearningLoopNoteInUse bool   `json:"selfLearningLoopNoteInUse"`
 	}
 
 	// AgentState is what a workspace's agent is doing, for the supervisor:

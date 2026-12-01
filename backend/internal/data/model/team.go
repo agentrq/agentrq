@@ -73,6 +73,15 @@ type WorkspaceShare struct {
 	// for the workspace is off rather than on. Stored negated, as the Hide
 	// flags are, so a share starts opted in.
 	ManualTeamSkills bool `gorm:"not null;default:false"`
+	// OwnMission and OwnSelfLearningNote keep the workspace's own mission
+	// and self-learning note for its agent rather than its team
+	// workspace's. Stored negated, so a share starts using the team's.
+	OwnMission          bool `gorm:"not null;default:false"`
+	OwnSelfLearningNote bool `gorm:"not null;default:false"`
+	// KeepMission and KeepSelfLearningNote are a change that leaves them
+	// out: an existing share keeps its Own* as stored. Never stored.
+	KeepMission          bool `gorm:"-"`
+	KeepSelfLearningNote bool `gorm:"-"`
 }
 
 // TeamSkillChoice is whether a workspace (a fork's parent, for a fork) uses
@@ -100,6 +109,11 @@ type TeamWorkspace struct {
 	Name      string `gorm:"type:varchar(128);not null"`
 	NameKey   string `gorm:"type:varchar(128);not null;uniqueIndex:uk_team_workspaces_team_id_name_key,priority:2"`
 	Version   int64  `gorm:"not null;default:1"`
+	// Mission and SelfLearningLoopNote are what the agents of the workspaces
+	// shared into it get in place of their own, unless their share keeps
+	// their own. Copied from the first sharer's workspace when it is created.
+	Mission              string `gorm:"type:text"`
+	SelfLearningLoopNote string `gorm:"type:text"`
 }
 
 // PanoDocShare lets a team's members read one of UserID's Pano docs, and
@@ -138,6 +152,7 @@ const (
 	TeamActivityWorkspaceUnshared    = "workspace.unshared"
 	TeamActivityShareChanged         = "workspace.shareChanged"
 	TeamActivityTeamWorkspaceCreated = "teamWorkspace.created"
+	TeamActivityTeamWorkspaceTexts   = "teamWorkspace.textsChanged"
 	TeamActivitySkillCreated         = "teamSkill.created"
 	TeamActivitySkillDeleted         = "teamSkill.deleted"
 	TeamActivitySkillGiven           = "teamSkill.given"

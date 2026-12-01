@@ -245,6 +245,12 @@ function autoOptIn(d) {
   return '';
 }
 
+// Which of the team workspace's texts a share keeps its own of, when the details say.
+function ownTexts(d) {
+  const own = [['teamMission', 'mission'], ['teamSelfLearningNote', 'self-learning strategy']].filter(([k]) => d[k] === 'off').map(([, n]) => n);
+  return own.length ? `; keeps its own ${own.join(' and ')}` : '';
+}
+
 export function describeActivity(a = {}) {
   const who = personName(a.actor);
   const d = a.details || {};
@@ -264,13 +270,14 @@ export function describeActivity(a = {}) {
     case 'member.removed': return `${who} removed ${target || 'a member'}`;
     case 'member.left': return `${who} left`;
     case 'workspace.shared': return `${who} shared ${workspace}${d.autoOptInSkills === 'off' ? autoOptIn(d) : ''}`;
-    case 'workspace.shareChanged': return `${who} changed what is shared of ${workspace}: ${sharedParts(d)}${autoOptIn(d)}`;
+    case 'workspace.shareChanged': return `${who} changed what is shared of ${workspace}: ${sharedParts(d)}${autoOptIn(d)}${ownTexts(d)}`;
     case 'teamSkill.created': return `${who} created ${teamSkill}${inTeamWorkspace(' in')}`;
     case 'teamSkill.deleted': return `${who} deleted ${teamSkill}${inTeamWorkspace(' from')}`;
     case 'teamSkill.given': return `${who} gave ${d.skill ? `the skill ${d.skill}` : 'a skill'} to ${d.teamWorkspace || 'a team workspace'}`;
     case 'teamSkill.optedIn': return `${who} opted a workspace into ${teamSkill}`;
     case 'teamSkill.optedOut': return `${who} opted a workspace out of ${teamSkill}`;
     case 'workspace.unshared': return `${who} stopped sharing ${workspace}`;
+    case 'teamWorkspace.textsChanged': return `${who} changed the mission and self-learning strategy of ${d.name || 'a team workspace'}`;
     case 'teamWorkspace.created': return d.name ? `${who} started the team workspace ${d.name}` : `${who} started a team workspace`;
     case 'pano.shared': return `${who} shared ${doc}`;
     case 'pano.unshared': return `${who} stopped sharing ${doc}`;

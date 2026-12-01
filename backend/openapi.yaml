@@ -4280,6 +4280,41 @@ paths:
         '409': { $ref: '#/components/responses/InvalidPayload' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
+  /teams/{teamId}/team-workspaces/{teamWorkspaceId}:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/TeamWorkspaceId'
+    get:
+      tags: [Team mode]
+      summary: A team workspace's mission and self-learning note
+      description: What the agents of the workspaces shared into it get in place of their own, unless their share keeps their own.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamWorkspaceDetail' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Team mode]
+      summary: Set a team workspace's mission and self-learning note
+      description: From the team's version. With fromWorkspaceId, both are copied from that workspace, shared into the team workspace, and the texts sent are ignored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetTeamWorkspaceRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamWorkspaceDetail' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamVersionConflict' }
+
   /teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills:
     parameters:
       - $ref: '#/components/parameters/TeamId'
@@ -4804,6 +4839,23 @@ components:
           description: |
             How many of a fork's tasks keep it from merging, on the list of
             workspaces.
+        teamTexts:
+          type: array
+          description: |
+            The mission and self-learning note of each team workspace it is
+            shared into, oldest first, on a single workspace's read. The ones
+            marked in use are what its agent gets in place of its own.
+          items:
+            type: object
+            properties:
+              teamId: { type: string }
+              teamName: { type: string }
+              teamWorkspaceId: { type: string }
+              name: { type: string }
+              mission: { type: string }
+              selfLearningLoopNote: { type: string }
+              missionInUse: { type: boolean }
+              selfLearningLoopNoteInUse: { type: boolean }
 
     AgentModels:
       type: object
@@ -5807,6 +5859,26 @@ components:
         tasks: { type: boolean, default: true, description: Whether the team reads the workspace's tasks. }
         memory: { type: boolean, default: true, description: Whether the team's agents read the workspace's memory. }
         autoOptInSkills: { type: boolean, default: true, description: Opt the workspace into every skill of the team workspace it is shared into, later ones included, but those it was opted out of. Off, only the skills it is opted into now stay on. }
+        teamMission: { type: boolean, default: true, description: Give the workspace's agent its team workspace's mission in place of its own. }
+        teamSelfLearningNote: { type: boolean, default: true, description: Give the workspace's agent its team workspace's self-learning note in place of its own. }
+    SetTeamWorkspaceRequest:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer, format: int64, minimum: 1 }
+        mission: { type: string }
+        selfLearningLoopNote: { type: string }
+        fromWorkspaceId: { type: string, description: A workspace shared into the team workspace to copy both from. }
+    TeamWorkspaceDetail:
+      type: object
+      properties:
+        id: { type: string }
+        teamId: { type: string }
+        name: { type: string }
+        mission: { type: string }
+        selfLearningLoopNote: { type: string }
+        updatedAt: { type: string, format: date-time }
+        version: { type: integer, format: int64, description: The team's version, after a change. }
     TeamMember:
       type: object
       properties:
@@ -5880,6 +5952,8 @@ components:
         tasks: { type: boolean }
         memory: { type: boolean }
         autoOptInSkills: { type: boolean }
+        teamMission: { type: boolean }
+        teamSelfLearningNote: { type: boolean }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         version: { type: integer, format: int64, description: The team's version, on the share just made. }

@@ -130,7 +130,7 @@ func FromHTTPRequestToGetWorkspaceRequestEntity(c fiber.Ctx) *entity.GetWorkspac
 	if id == 0 {
 		return nil
 	}
-	return &entity.GetWorkspaceRequest{ID: id}
+	return &entity.GetWorkspaceRequest{ID: id, TeamTexts: true}
 }
 
 func FromHTTPRequestToDeleteWorkspaceRequestEntity(c fiber.Ctx) *entity.DeleteWorkspaceRequest {
@@ -228,6 +228,13 @@ func fromEntityWorkspaceToView(p entity.Workspace, mcpURL string) view.Workspace
 	}
 	if p.ForkOf != nil {
 		v.ForkOf = &view.WorkspaceRef{ID: monoflake.ID(p.ForkOf.ID).String(), Name: p.ForkOf.Name}
+	}
+	for _, t := range p.TeamTexts {
+		v.TeamTexts = append(v.TeamTexts, view.WorkspaceTeamText{
+			TeamID: id62(t.TeamID), TeamName: t.TeamName, TeamWorkspaceID: id62(t.TeamWorkspaceID), Name: t.Name,
+			Mission: t.Mission, SelfLearningLoopNote: t.SelfLearningLoopNote,
+			MissionInUse: t.MissionInUse, SelfLearningLoopNoteInUse: t.SelfLearningLoopNoteInUse,
+		})
 	}
 	if p.Slack != nil {
 		v.Slack = &view.SlackConfig{

@@ -8,11 +8,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 )
@@ -214,6 +216,27 @@ func TestGetWorkspace_Success(t *testing.T) {
 	}
 	if resp.Workspace.Name != "Found" {
 		t.Errorf("expected Name Found, got %s", resp.Workspace.Name)
+	}
+}
+
+// The workspace's own page also reads the team texts of the team
+// workspaces it, or the parent of a fork, is shared into; a failed read of
+// them leaves them out.
+func TestGetWorkspace_TeamTexts(t *testing.T) {
+	e := newTestController(t)
+	ws := model.Workspace{ID: 1, UserID: testUserID, Name: "Fork", ForkOfID: 7}
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil).Times(2)
+	e.repo.EXPECT().ListWorkspaceTeamTexts(gomock.Any(), int64(7)).Return([]base.TeamWorkspaceTexts{{
+		TeamWorkspaceID: 5, TeamID: 3, TeamName: "core", Name: "api", Mission: "m", SelfLearningLoopNote: "n", MissionInUse: true,
+	}}, nil)
+	resp, err := e.controller.GetWorkspace(context.Background(), entity.GetWorkspaceRequest{ID: 1, UserID: testUserIDStr, TeamTexts: true})
+	want := []entity.WorkspaceTeamText{{TeamID: 3, TeamName: "core", TeamWorkspaceID: 5, Name: "api", Mission: "m", SelfLearningLoopNote: "n", MissionInUse: true}}
+	if err != nil || !reflect.DeepEqual(resp.Workspace.TeamTexts, want) {
+		t.Errorf("the team texts read %+v (%v)", resp, err)
+	}
+	e.repo.EXPECT().ListWorkspaceTeamTexts(gomock.Any(), int64(7)).Return(nil, errors.New("database unavailable"))
+	if resp, err := e.controller.GetWorkspace(context.Background(), entity.GetWorkspaceRequest{ID: 1, UserID: testUserIDStr, TeamTexts: true}); err != nil || resp.Workspace.Name != "Fork" || resp.Workspace.TeamTexts != nil {
+		t.Errorf("a failed team texts read answered %+v (%v), want the workspace without them", resp, err)
 	}
 }
 

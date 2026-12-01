@@ -64,6 +64,36 @@ type SharedParts struct {
 	// AutoOptInSkills opts the workspace into every skill of its team
 	// workspace it has made no choice about, later ones included.
 	AutoOptInSkills bool
+	// TeamMission and TeamSelfLearningNote give the workspace's agent its
+	// team workspace's mission and self-learning note in place of its own.
+	TeamMission          bool
+	TeamSelfLearningNote bool
+	// KeepTeamMission and KeepTeamSelfLearningNote are a request that left
+	// them out: an existing share keeps them as they are, a new one has
+	// them on. Only a request sets them.
+	KeepTeamMission          bool
+	KeepTeamSelfLearningNote bool
+}
+
+// TeamWorkspaceTexts is a team workspace's mission and self-learning note.
+// Version is the team's after a change, when one was just made.
+type TeamWorkspaceTexts struct {
+	TeamID               int64
+	TeamWorkspaceID      int64
+	Name                 string
+	Mission              string
+	SelfLearningLoopNote string
+	UpdatedAt            time.Time
+	Version              int64
+}
+
+// SetTeamWorkspaceTexts sets a team workspace's mission and self-learning
+// note, or with FromWorkspaceID copies both from a workspace shared into it.
+type SetTeamWorkspaceTexts struct {
+	TeamWorkspaceID      int64
+	Mission              string
+	SelfLearningLoopNote string
+	FromWorkspaceID      int64
 }
 
 // WorkspaceShare is a workspace shared with a team. Version is the team's

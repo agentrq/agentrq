@@ -128,6 +128,7 @@ type WorkspaceServer struct {
 	registerTaskAgent  RegisterTaskAgentFunc
 	getTask            GetTaskFunc
 	workspaceNotes     WorkspaceNotesFunc
+	workspaceMission   WorkspaceNotesFunc
 	// a2ui validates cards; nil uses sharedA2UI.
 	a2ui                  a2ui.Service
 	recordAgentNote       AgentNoteRecorder
@@ -2021,6 +2022,11 @@ func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.Call
 	name := ps.name
 	desc := ps.description
 	ps.metadataMu.RUnlock()
+	if ps.workspaceMission != nil {
+		if m := ps.workspaceMission(ctx); m != "" {
+			desc = m
+		}
+	}
 
 	tasks, err := ps.listTasks(ctx, ListTasksFilter{})
 	if err != nil {

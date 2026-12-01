@@ -45,6 +45,34 @@ type ShareWorkspaceRequest struct {
 	// workspace it has made no choice about, later ones included; on unless
 	// sent false.
 	AutoOptInSkills *bool `json:"autoOptInSkills,omitempty"`
+	// TeamMission and TeamSelfLearningNote give the workspace's agent its
+	// team workspace's mission and self-learning note in place of its own;
+	// on unless sent false.
+	TeamMission          *bool `json:"teamMission,omitempty"`
+	TeamSelfLearningNote *bool `json:"teamSelfLearningNote,omitempty"`
+}
+
+// SetTeamWorkspaceRequest sets a team workspace's mission and self-learning
+// note from the team's version; with fromWorkspaceId, copies both from that
+// workspace, shared into it, instead.
+type SetTeamWorkspaceRequest struct {
+	Version              int64  `json:"version"`
+	Mission              string `json:"mission"`
+	SelfLearningLoopNote string `json:"selfLearningLoopNote"`
+	FromWorkspaceID      string `json:"fromWorkspaceId,omitempty"`
+}
+
+// TeamWorkspaceDetail is a team workspace's mission and self-learning note,
+// which the agents of the workspaces shared into it get in place of their
+// own. version, the team's after a change, is set when one was just made.
+type TeamWorkspaceDetail struct {
+	ID                   string    `json:"id"`
+	TeamID               string    `json:"teamId"`
+	Name                 string    `json:"name"`
+	Mission              string    `json:"mission"`
+	SelfLearningLoopNote string    `json:"selfLearningLoopNote"`
+	UpdatedAt            time.Time `json:"updatedAt"`
+	Version              int64     `json:"version,omitempty"`
 }
 
 // TeamVersionResponse is the team's version after a change.
@@ -144,10 +172,14 @@ type WorkspaceShare struct {
 	Memory      bool   `json:"memory"`
 	// AutoOptInSkills is whether the workspace is opted into each skill of
 	// its team workspace it has made no choice about.
-	AutoOptInSkills bool      `json:"autoOptInSkills"`
-	CreatedAt       time.Time `json:"createdAt"`
-	UpdatedAt       time.Time `json:"updatedAt"`
-	Version         int64     `json:"version,omitempty"`
+	AutoOptInSkills bool `json:"autoOptInSkills"`
+	// TeamMission and TeamSelfLearningNote are whether the workspace's agent
+	// gets its team workspace's mission and self-learning note.
+	TeamMission          bool      `json:"teamMission"`
+	TeamSelfLearningNote bool      `json:"teamSelfLearningNote"`
+	CreatedAt            time.Time `json:"createdAt"`
+	UpdatedAt            time.Time `json:"updatedAt"`
+	Version              int64     `json:"version,omitempty"`
 }
 
 // PanoDocShare is a Pano doc shared with a team.

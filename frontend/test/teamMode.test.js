@@ -534,6 +534,10 @@ describe('the activity log', () => {
     expect(line('teamSkill.optedOut', { details: skill })).toBe('Alice opted a workspace out of the team skill deploy');
     expect(line('teamWorkspace.created', { details: { name: 'api' } })).toBe('Alice started the team workspace api');
     expect(line('teamWorkspace.created')).toBe('Alice started a team workspace');
+    expect(line('teamWorkspace.textsChanged', { details: { name: 'api' } })).toBe('Alice changed the mission and self-learning strategy of api');
+    expect(line('teamWorkspace.textsChanged')).toBe('Alice changed the mission and self-learning strategy of a team workspace');
+    expect(line('workspace.shareChanged', { details: { workspaceName: 'api', tasks: 'on', teamMission: 'off', teamSelfLearningNote: 'off' } }))
+      .toBe('Alice changed what is shared of api: tasks; keeps its own mission and self-learning strategy');
     expect(line('pano.shared', { details: { docTitle: 'Plan' } })).toBe('Alice shared the Pano doc Plan');
     expect(line('pano.unshared')).toBe('Alice stopped sharing a Pano doc');
     expect(line('team.deleted', { details: { name: 'Core' } })).toBe('Alice deleted the team');

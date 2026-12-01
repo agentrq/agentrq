@@ -122,6 +122,7 @@ export default defineConfig({
         'src/composables/useTaskOptions.js',
         'src/composables/useComposerFit.js',
         'src/composables/useTaskPlan.js',
+        'src/composables/useTeamTexts.js',
         'src/components/TaskPlanPanel.vue',
         'src/composables/useTaskLinks.js',
         'src/components/TaskLinksPanel.vue',

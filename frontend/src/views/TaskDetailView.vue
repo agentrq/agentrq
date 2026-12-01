@@ -1050,6 +1050,7 @@ import { taskListPath, taskPagePath } from '../composables/taskListPath';
 import { forkNotice, forkedTaskPath } from '../composables/useTaskFork';
 import { useTaskRename } from '../composables/useTaskRename';
 import { getTeamTask, teamFileUrl } from '../api';
+import { agentText } from '../composables/useTeamTexts';
 import { lostTeam, teamEvent, useTeamMode } from '../composables/useTeamMode';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
 import CloneTaskModal from '../components/CloneTaskModal.vue';
@@ -1138,7 +1139,7 @@ const agentNote = computed(() => {
   const t = task.value;
   if (!t || t.assignee !== 'agent') return null;
   const sent = t.agentNote != null;
-  const text = sent ? t.agentNote : (t.status === 'notstarted' ? workspace.value?.selfLearningLoopNote || '' : '');
+  const text = sent ? t.agentNote : (t.status === 'notstarted' ? agentText(workspace.value, 'selfLearningLoopNote', localWorkspace.value?.teamTexts) : '');
   if (!text || (t.body || '').includes(text)) return null;
   return { text, sent };
 });

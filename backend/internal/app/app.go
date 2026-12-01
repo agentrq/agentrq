@@ -691,6 +691,7 @@ func New(cfg Config) (*App, error) {
 			pubsubSvc,
 		)
 		srv.SetWorkspaceNotes(workspaceNotes(repo, workspaceID, workspace), recordAgentNote(repo, workspace.UserID))
+		srv.SetWorkspaceMission(workspaceMission(repo, workspaceID, workspace))
 		srv.StartPoller(repo)
 		srv.StartPing()
 		return srv
@@ -1122,15 +1123,61 @@ func mcpTaskDefaults(ctx context.Context, repo base.Repository, workspaceID int6
 
 // workspaceNotes reads the workspace's notes for its agent as they are now, so
 // an edit reaches tasks already queued; started is the copy read when the
-// server was, used if that read fails.
+// server was, used if that read fails. A team workspace's note its share
+// uses replaces the workspace's own.
 func workspaceNotes(repo base.Repository, workspaceID int64, started model.Workspace) mcp.WorkspaceNotesFunc {
 	return func(ctx context.Context) string {
-		workspace, err := repo.SystemGetWorkspace(ctx, workspaceID)
-		if err != nil {
-			workspace = started
-		}
-		return workspace.SelfLearningLoopNote
+		_, note := workspaceTexts(ctx, repo, workspaceID, started)
+		return note
 	}
+}
+
+// workspaceMission is the team workspace's mission the workspace's agent
+// gets in place of its own, read as it is now; "" when it gets its own, or
+// the team's cannot be read, which leaves the server's own description.
+func workspaceMission(repo base.Repository, workspaceID int64, started model.Workspace) mcp.WorkspaceNotesFunc {
+	return func(ctx context.Context) string {
+		_, teams := teamTextsOf(ctx, repo, workspaceID, started)
+		for _, t := range teams {
+			if t.MissionInUse {
+				return t.Mission
+			}
+		}
+		return ""
+	}
+}
+
+// workspaceTexts is the mission and self-learning note the workspace's agent
+// gets: its team workspace's where its share uses them, its own otherwise.
+func workspaceTexts(ctx context.Context, repo base.Repository, workspaceID int64, started model.Workspace) (mission, note string) {
+	workspace, teams := teamTextsOf(ctx, repo, workspaceID, started)
+	mission, note = workspace.Description, workspace.SelfLearningLoopNote
+	for _, t := range teams {
+		if t.MissionInUse {
+			mission = t.Mission
+		}
+		if t.SelfLearningLoopNoteInUse {
+			note = t.SelfLearningLoopNote
+		}
+	}
+	return mission, note
+}
+
+// teamTextsOf is the workspace as it is now (the copy read at start when it
+// cannot be read), and the team texts of the team workspaces it is shared
+// into: a fork follows its parent's shares. A failed team read is logged
+// and reads none.
+func teamTextsOf(ctx context.Context, repo base.Repository, workspaceID int64, started model.Workspace) (model.Workspace, []base.TeamWorkspaceTexts) {
+	workspace, err := repo.SystemGetWorkspace(ctx, workspaceID)
+	if err != nil {
+		workspace = started
+	}
+	teams, err := repo.ListWorkspaceTeamTexts(ctx, workspace.ContentID())
+	if err != nil {
+		zlog.Warn().Err(err).Int64("workspaceID", workspaceID).Msg("could not read the team's mission and note")
+		return workspace, nil
+	}
+	return workspace, teams
 }
 
 // recordAgentNote records the note a task of userID was handed with, unless

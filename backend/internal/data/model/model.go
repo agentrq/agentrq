@@ -967,6 +967,9 @@ const (
 	ActionIDAccountExport
 	// An agent's session restarted from the interface; browser-reported.
 	ActionIDUISessionRestart
+	// A team workspace's mission and note saved; emitted by the backend,
+	// workspace 0.
+	ActionIDTeamWorkspaceTextsSave
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

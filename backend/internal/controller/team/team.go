@@ -81,6 +81,10 @@ type Controller interface {
 	ListShares(ctx context.Context, userID, workspaceID int64) ([]entity.WorkspaceShare, error)
 	ShareWorkspace(ctx context.Context, ch entity.TeamChange, workspaceID int64, parts entity.SharedParts) (entity.WorkspaceShare, error)
 	UnshareWorkspace(ctx context.Context, ch entity.TeamChange, workspaceID int64) (int64, error)
+	// GetTeamWorkspaceTexts and SetTeamWorkspaceTexts are a team workspace's
+	// mission and self-learning note, for a member of its team.
+	GetTeamWorkspaceTexts(ctx context.Context, userID, teamID, teamWorkspaceID int64) (entity.TeamWorkspaceTexts, error)
+	SetTeamWorkspaceTexts(ctx context.Context, ch entity.TeamChange, rq entity.SetTeamWorkspaceTexts) (entity.TeamWorkspaceTexts, error)
 	// ListPanoShares, SharePanoDoc and UnsharePanoDoc are the account's own
 	// Pano doc's shares, as for a workspace's.
 	ListPanoShares(ctx context.Context, userID, docID int64) ([]entity.PanoDocShare, error)
@@ -124,6 +128,8 @@ type Repository interface {
 	SetWorkspaceShare(ctx context.Context, s model.WorkspaceShare, tw model.TeamWorkspace, ids func() int64, version int64, act model.TeamManagementActivity) (base.WorkspaceShareWithTeam, int64, error)
 	ListWorkspaceShares(ctx context.Context, workspaceID, userID int64) ([]base.WorkspaceShareWithTeam, error)
 	DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, userID, version int64, act model.TeamManagementActivity, keep base.TeamSkillCopies) (int64, error)
+	GetTeamWorkspace(ctx context.Context, userID, teamID, teamWorkspaceID int64) (model.TeamWorkspace, error)
+	SetTeamWorkspaceTexts(ctx context.Context, tw model.TeamWorkspace, userID, version, fromWorkspaceID int64, act model.TeamManagementActivity) (model.TeamWorkspace, int64, error)
 	GetPanoDoc(ctx context.Context, userID, id int64, now time.Time) (model.PanoDoc, error)
 	SetPanoDocShare(ctx context.Context, s model.PanoDocShare, version int64, act model.TeamManagementActivity) (base.PanoDocShareWithTeam, int64, error)
 	ListPanoDocShares(ctx context.Context, docID, userID int64) ([]base.PanoDocShareWithTeam, error)
@@ -202,6 +208,14 @@ func fromRepo(err error) error {
 	var vc *base.TeamVersionConflict
 	if errors.As(err, &vc) {
 		return &entity.TeamVersionError{Version: vc.Current}
+	}
+	var ti *base.TeamTextInUse
+	if errors.As(err, &ti) {
+		what := "mission"
+		if ti.Note {
+			what = "self-learning strategy"
+		}
+		return teamErr(entity.TeamInvalid, "this workspace already uses the team %s of %s: turn it off there first", what, ti.TeamName)
 	}
 	return err
 }

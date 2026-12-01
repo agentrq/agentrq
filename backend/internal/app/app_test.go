@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
@@ -523,9 +524,41 @@ func TestWorkspaceNotesReadTheWorkspaceFresh(t *testing.T) {
 	ctx := context.Background()
 
 	repo.EXPECT().SystemGetWorkspace(ctx, int64(5)).Return(model.Workspace{ID: 5, SelfLearningLoopNote: "Edited."}, nil)
+	repo.EXPECT().ListWorkspaceTeamTexts(ctx, int64(5)).Return(nil, nil)
 
 	if got := workspaceNotes(repo, 5, model.Workspace{ID: 5, SelfLearningLoopNote: "Startup."})(ctx); got != "Edited." {
 		t.Errorf("workspaceNotes = %q, want the current notes", got)
+	}
+}
+
+// A team workspace's mission and note its share uses replace the
+// workspace's own, read through a fork's parent; a failed team read leaves
+// the workspace's own.
+func TestWorkspaceTextsTakeTheTeams(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	repo := mock_repository.NewMockRepository(ctrl)
+	ctx := context.Background()
+	fork := model.Workspace{ID: 6, ForkOfID: 5, Description: "Own mission.", SelfLearningLoopNote: "Own note."}
+
+	repo.EXPECT().SystemGetWorkspace(ctx, int64(6)).Return(fork, nil).Times(3)
+	repo.EXPECT().ListWorkspaceTeamTexts(ctx, int64(5)).Return([]base.TeamWorkspaceTexts{
+		{Mission: "Old team's.", SelfLearningLoopNote: "Old team's note.", OwnMission: true},
+		{Mission: "Team mission.", SelfLearningLoopNote: "Team note.", MissionInUse: true, SelfLearningLoopNoteInUse: true},
+	}, nil).Times(2)
+	if got := workspaceMission(repo, 6, fork)(ctx); got != "Team mission." {
+		t.Errorf("workspaceMission = %q, want the team's", got)
+	}
+	if got := workspaceNotes(repo, 6, fork)(ctx); got != "Team note." {
+		t.Errorf("workspaceNotes = %q, want the team's", got)
+	}
+	repo.EXPECT().ListWorkspaceTeamTexts(ctx, int64(5)).Return(nil, errors.New("database unavailable"))
+	if got := workspaceMission(repo, 6, fork)(ctx); got != "" {
+		t.Errorf("after a failed team read workspaceMission = %q, want none, leaving the server's own", got)
+	}
+	repo.EXPECT().SystemGetWorkspace(ctx, int64(6)).Return(fork, nil)
+	repo.EXPECT().ListWorkspaceTeamTexts(ctx, int64(5)).Return([]base.TeamWorkspaceTexts{{Mission: "Team mission."}}, nil)
+	if got := workspaceMission(repo, 6, fork)(ctx); got != "" {
+		t.Errorf("with no team mission in use workspaceMission = %q, want none", got)
 	}
 }
 
@@ -570,6 +603,7 @@ func TestWorkspaceNotesFallBackWhenTheWorkspaceCannotBeRead(t *testing.T) {
 	ctx := context.Background()
 
 	repo.EXPECT().SystemGetWorkspace(ctx, int64(5)).Return(model.Workspace{}, errors.New("database unavailable"))
+	repo.EXPECT().ListWorkspaceTeamTexts(ctx, int64(5)).Return(nil, nil)
 
 	if got := workspaceNotes(repo, 5, model.Workspace{ID: 5, SelfLearningLoopNote: "Startup."})(ctx); got != "Startup." {
 		t.Errorf("workspaceNotes = %q, want the startup copy's notes", got)

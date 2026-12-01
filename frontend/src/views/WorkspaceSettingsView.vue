@@ -67,6 +67,10 @@
                       <label for="workspaceMission" :class="LABEL">Mission Description</label>
                       <MissionTemplatePicker v-model="form.description" class="ml-1 pb-1" />
                       <textarea id="workspaceMission" v-model="form.description" rows="8" :class="['resize-none', FIELD]" placeholder="What are we building together?"></textarea>
+                      <p v-if="teamMission" data-test="team-mission-in-use" :class="HELP">
+                        Its agent gets the mission of {{ teamMission.name }} in {{ teamMission.teamName }} instead.
+                        <button type="button" data-test="copy-team-mission" class="font-semibold underline" @click="form.description = teamMission.mission">Copy it here</button>
+                      </p>
                     </div>
                   </div>
 
@@ -74,6 +78,10 @@
                     <label for="selfLearningNote" :class="LABEL">Self-Learning Strategy</label>
                     <textarea id="selfLearningNote" v-model="form.selfLearningLoopNote" rows="6" :class="['resize-none', FIELD]" placeholder="Extract successful workarounds and record them in skills md files..."></textarea>
                     <p :class="HELP">Guidance for the agent to optimize its strategy over time.</p>
+                    <p v-if="teamNote" data-test="team-note-in-use" :class="HELP">
+                      Its agent gets the self-learning strategy of {{ teamNote.name }} in {{ teamNote.teamName }} instead.
+                      <button type="button" data-test="copy-team-note" class="font-semibold underline" @click="form.selfLearningLoopNote = teamNote.selfLearningLoopNote">Copy it here</button>
+                    </p>
                   </fieldset>
                 </div>
 
@@ -620,7 +628,7 @@
                     <h3 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Sharing</h3>
                     <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium ml-1">Teammates see a shared workspace and its tasks, read-only.</p>
                   </div>
-                  <WorkspaceSharing :workspace-id="String(workspaceId)" @changed="teammateMemories?.reload()" />
+                  <WorkspaceSharing :workspace-id="String(workspaceId)" @changed="sharingChanged" />
                   <!-- A fork reads its parent's memory, so it has none of its own to choose. -->
                   <TeammateMemories v-if="workspace && !isFork" ref="teammateMemories" :workspace-id="String(workspaceId)" class="pt-4" />
                 </div>
@@ -924,6 +932,7 @@ import DeleteModal from '../components/DeleteModal.vue';
 import WorkspaceMemoryPage from '../components/WorkspaceMemoryPage.vue';
 import WorkspacePresetsPanel from '../components/WorkspacePresetsPanel.vue';
 import WorkspaceSharing from '../components/WorkspaceSharing.vue';
+import { teamTextInUse } from '../composables/useTeamTexts';
 import TeammateMemories from '../components/TeammateMemories.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
@@ -980,6 +989,10 @@ const activeTab = ref('general');
 // A fork's inherited settings are shown and not edited. The list's copy of the
 // workspace is the one that carries the parent's name and the unfinished count.
 const isFork = computed(() => isForkWorkspace(workspace.value));
+// The team workspace whose mission or self-learning strategy its agent gets
+// in place of this one's, if any.
+const teamMission = computed(() => teamTextInUse(workspace.value?.teamTexts, 'mission'));
+const teamNote = computed(() => teamTextInUse(workspace.value?.teamTexts, 'selfLearningLoopNote'));
 // Settings › Sharing's teammates, read again when a share changes who they are.
 const teammateMemories = ref(null);
 const forkListEntry = computed(() => workspaceStore.getWorkspace(workspaceId.value) ?? workspace.value);
@@ -1451,11 +1464,24 @@ async function load() {
   }
 }
 
+// A share changed: whose memory the agent reads, and which team's mission
+// and note it gets, may have too.
+async function sharingChanged() {
+  teammateMemories.value?.reload();
+  try {
+    const res = await getWorkspace(workspaceId.value);
+    workspace.value = { ...workspace.value, teamTexts: res.workspace.teamTexts };
+  } catch (err) {
+    notifyError(err.message);
+  }
+}
+
 async function save() {
   saving.value = true;
   try {
     const res = await updateWorkspace(workspaceId.value, workspaceUpdatePayload(form.value, workspace.value));
-    workspace.value = res.workspace;
+    // An update answers no team texts: the ones read stay.
+    workspace.value = { ...res.workspace, teamTexts: workspace.value?.teamTexts };
     workspaceStore.updateWorkspaceMetadata(res.workspace);
     
     // Save local voice preference

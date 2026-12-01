@@ -17,8 +17,11 @@ import (
 func shareEntity(s base.WorkspaceShareWithTeam) entity.WorkspaceShare {
 	return entity.WorkspaceShare{
 		TeamID: s.TeamID, TeamName: s.TeamName, WorkspaceID: s.WorkspaceID,
-		SharedParts: entity.SharedParts{Tasks: !s.HideTasks, Memory: !s.HideMemory, AutoOptInSkills: !s.ManualTeamSkills},
-		CreatedAt:   s.CreatedAt, UpdatedAt: s.UpdatedAt,
+		SharedParts: entity.SharedParts{
+			Tasks: !s.HideTasks, Memory: !s.HideMemory, AutoOptInSkills: !s.ManualTeamSkills,
+			TeamMission: !s.OwnMission, TeamSelfLearningNote: !s.OwnSelfLearningNote,
+		},
+		CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 	}
 }
 
@@ -70,18 +73,23 @@ func (c *controller) ShareWorkspace(ctx context.Context, ch entity.TeamChange, w
 	}
 	now := c.now()
 	// Its id is taken first, so a team workspace created by the share is
-	// recorded before the share.
+	// recorded before the share. One created starts with the sharer's
+	// mission and self-learning note, each one its share uses.
 	tw := model.TeamWorkspace{
 		ID: c.ids.NextID(), CreatedAt: now, UpdatedAt: now, Name: strings.TrimSpace(ws.Name), NameKey: teamview.WorkspaceKey(ws.Name), Version: 1,
+		Mission: ws.Description, SelfLearningLoopNote: ws.SelfLearningLoopNote,
 	}
 	act := c.activity()
 	act.Details = base.TeamActivityDetails(map[string]string{
 		"workspaceName": ws.Name, "tasks": onOff(parts.Tasks), "memory": onOff(parts.Memory),
-		"autoOptInSkills": onOff(parts.AutoOptInSkills),
+		"autoOptInSkills": onOff(parts.AutoOptInSkills), "teamMission": onOff(parts.TeamMission),
+		"teamSelfLearningNote": onOff(parts.TeamSelfLearningNote),
 	})
 	s, next, err := c.repo.SetWorkspaceShare(ctx, model.WorkspaceShare{
 		ID: c.ids.NextID(), TeamID: ch.TeamID, WorkspaceID: workspaceID, UserID: ch.UserID, CreatedAt: now, UpdatedAt: now,
 		HideTasks: !parts.Tasks, HideMemory: !parts.Memory, ManualTeamSkills: !parts.AutoOptInSkills,
+		OwnMission: !parts.TeamMission, OwnSelfLearningNote: !parts.TeamSelfLearningNote,
+		KeepMission: parts.KeepTeamMission, KeepSelfLearningNote: parts.KeepTeamSelfLearningNote,
 	}, tw, c.ids.NextID, ch.Version, act)
 	if err != nil {
 		return entity.WorkspaceShare{}, fromRepo(err)
@@ -126,5 +134,38 @@ func (c *controller) ListTeamWorkspaces(ctx context.Context, userID, teamID int6
 			Tasks: !w.HideTasks,
 		}
 	}
+	return out, nil
+}
+
+func teamWorkspaceTexts(tw model.TeamWorkspace) entity.TeamWorkspaceTexts {
+	return entity.TeamWorkspaceTexts{
+		TeamID: tw.TeamID, TeamWorkspaceID: tw.ID, Name: tw.Name,
+		Mission: tw.Mission, SelfLearningLoopNote: tw.SelfLearningLoopNote, UpdatedAt: tw.UpdatedAt,
+	}
+}
+
+// GetTeamWorkspaceTexts is a team workspace's mission and self-learning
+// note, for a member of its team.
+func (c *controller) GetTeamWorkspaceTexts(ctx context.Context, userID, teamID, teamWorkspaceID int64) (entity.TeamWorkspaceTexts, error) {
+	tw, err := c.repo.GetTeamWorkspace(ctx, userID, teamID, teamWorkspaceID)
+	if err != nil {
+		return entity.TeamWorkspaceTexts{}, err
+	}
+	return teamWorkspaceTexts(tw), nil
+}
+
+// SetTeamWorkspaceTexts sets a team workspace's mission and self-learning
+// note, which the agents of the workspaces shared into it get in place of
+// their own; or copies both from a member's workspace shared into it.
+func (c *controller) SetTeamWorkspaceTexts(ctx context.Context, ch entity.TeamChange, rq entity.SetTeamWorkspaceTexts) (entity.TeamWorkspaceTexts, error) {
+	tw, next, err := c.repo.SetTeamWorkspaceTexts(ctx, model.TeamWorkspace{
+		ID: rq.TeamWorkspaceID, TeamID: ch.TeamID, Mission: rq.Mission, SelfLearningLoopNote: rq.SelfLearningLoopNote,
+	}, ch.UserID, ch.Version, rq.FromWorkspaceID, c.activity())
+	if err != nil {
+		return entity.TeamWorkspaceTexts{}, fromRepo(err)
+	}
+	c.emit(ctx, entity.ActionTeamWorkspaceTextsSave, ch.UserID, 0, ch.TeamID)
+	out := teamWorkspaceTexts(tw)
+	out.Version = next
 	return out, nil
 }

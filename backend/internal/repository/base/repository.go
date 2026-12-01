@@ -228,6 +228,10 @@ type Repository interface {
 	ListWorkspaceTeamSkills(ctx context.Context, workspaceID int64, q string, onlyOn bool) ([]TeamSkillRow, error)
 	GetWorkspaceTeamSkill(ctx context.Context, workspaceID int64, name string) (TeamSkillRow, error)
 	ListWorkspaceTeamWorkspaces(ctx context.Context, workspaceID int64) ([]WorkspaceTeamWorkspace, error)
+	// Team workspace missions and notes: see team_workspace_texts.go.
+	ListWorkspaceTeamTexts(ctx context.Context, workspaceID int64) ([]TeamWorkspaceTexts, error)
+	GetTeamWorkspace(ctx context.Context, userID, teamID, teamWorkspaceID int64) (model.TeamWorkspace, error)
+	SetTeamWorkspaceTexts(ctx context.Context, tw model.TeamWorkspace, userID, version, fromWorkspaceID int64, act model.TeamManagementActivity) (model.TeamWorkspace, int64, error)
 	ListTeamWorkspaceSkills(ctx context.Context, userID, teamID, teamWorkspaceID int64) ([]TeamSkillRow, error)
 	GetTeamSkill(ctx context.Context, userID, teamID, skillID int64) (TeamSkillRow, error)
 	CreateTeamSkill(ctx context.Context, a TeamSkillAccess, s model.Skill, files []model.SkillFile, maxSkills int) (model.Skill, int64, error)

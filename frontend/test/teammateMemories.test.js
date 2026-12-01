@@ -209,6 +209,21 @@ describe('the Sharing tab of a workspace\'s settings', () => {
     expect(api.listTeammateMemories).toHaveBeenCalledTimes(2);
   });
 
+  it('reads which team texts its agent gets again after a share, keeping them when that fails', async () => {
+    api.shareWorkspace.mockResolvedValue({ teamId: 'tm1', version: 4 });
+    await settings(W1);
+    const teamTexts = [{ teamName: 'Core', name: 'api', mission: 'Team mission.', missionInUse: true }];
+    api.getWorkspace.mockResolvedValueOnce({ workspace: { ...W1, teamTexts } });
+    document.body.querySelector('[data-test=share-switch]').click();
+    await flush();
+    expect(api.getWorkspace).toHaveBeenCalledTimes(2);
+
+    api.getWorkspace.mockRejectedValueOnce(new Error('Read failed'));
+    document.body.querySelector('[data-test=share-part-tasks]').click();
+    await flush();
+    expect(toasts()).toContain('Read failed');
+  });
+
   it('has no teammates\' memory for a fork, which reads its parent\'s', async () => {
     await settings(FORK);
     expect(document.body.querySelector('[data-test=workspace-sharing]')).not.toBe(null);

@@ -36,6 +36,7 @@ vi.mock('../src/api', async (importOriginal) => ({
   acceptInvitation: vi.fn(),
   acceptInvitationById: vi.fn(),
   declineInvitation: vi.fn(),
+  shareWorkspace: vi.fn(),
 }));
 
 import * as api from '../src/api';
@@ -278,6 +279,17 @@ describe('the team settings page', () => {
     expect(here()).toBe('/teams/tm1/settings?tab=danger');
     expect(d$('[data-test=leave]')).not.toBe(null);
     expect(d$('[data-test=delete]')).not.toBe(null);
+  });
+
+  it('reads the team workspaces again after a share, for their missions and strategies', async () => {
+    api.fetchWorkspaces.mockResolvedValue({ workspaces: [{ id: 'w1', name: 'api' }] });
+    api.shareWorkspace.mockResolvedValue({ teamId: 'tm1', workspaceId: 'w1', version: 4 });
+    await mount('/teams/tm1/settings?tab=workspaces', asTeam());
+    expect(d$('[data-test=team-workspace-texts]')).not.toBe(null);
+    const reads = api.fetchTeamWorkspaces.mock.calls.length;
+    await click(d$('[data-test=share-switch]'));
+    expect(api.shareWorkspace).toHaveBeenCalledWith('w1', 'tm1', 3);
+    expect(api.fetchTeamWorkspaces.mock.calls.length).toBeGreaterThan(reads);
   });
 
   it('renames the team from its title', async () => {

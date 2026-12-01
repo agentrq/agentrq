@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
 	"gorm.io/datatypes"
 )
 
@@ -112,7 +113,23 @@ func (c *controller) GetWorkspace(ctx context.Context, req entity.GetWorkspaceRe
 	if err != nil {
 		return nil, err
 	}
-	return &entity.GetWorkspaceResponse{Workspace: fromModelWorkspaceToEntity(m)}, nil
+	w := fromModelWorkspaceToEntity(m)
+	if !req.TeamTexts {
+		return &entity.GetWorkspaceResponse{Workspace: w}, nil
+	}
+	// The team texts only add to the page: a failed read leaves them out.
+	teams, err := c.repository.ListWorkspaceTeamTexts(ctx, m.ContentID())
+	if err != nil {
+		zlog.Warn().Err(err).Int64("workspaceID", m.ID).Msg("could not read the workspace's team texts")
+	}
+	for _, t := range teams {
+		w.TeamTexts = append(w.TeamTexts, entity.WorkspaceTeamText{
+			TeamID: t.TeamID, TeamName: t.TeamName, TeamWorkspaceID: t.TeamWorkspaceID, Name: t.Name,
+			Mission: t.Mission, SelfLearningLoopNote: t.SelfLearningLoopNote,
+			MissionInUse: t.MissionInUse, SelfLearningLoopNoteInUse: t.SelfLearningLoopNoteInUse,
+		})
+	}
+	return &entity.GetWorkspaceResponse{Workspace: w}, nil
 }
 
 func (c *controller) CheckWorkspaceAccess(ctx context.Context, id int64, userID string) (bool, error) {

@@ -12,6 +12,7 @@
 - **Read access goes through `CanReadWorkspaceInTeam`, never through an owner check.** It sees a fork through its parent's share and hides archived workspaces. The existing owner checks must stay as they are.
 - **Only a parent workspace is shared; a fork follows its parent's share** and shows under its parent's name.
 - **A team workspace is a `team_workspaces` row, and a share belongs to it by `team_workspace_id`, never by name.** A new share joins the one whose `name_key` (`teamview.WorkspaceKey`, computed in Go: SQLite's `LOWER` folds ASCII only) matches its name, or creates it under the team lock, so a rename later moves nothing. The row outlives its last share, so what it owns survives; it goes with the team.
+- **A workspace takes its agent's mission and self-learning note from one team at most** (`oneTeamText`, under a lock on the workspace row). A new share into a second team starts on its own text (`own_*`, stored negated: opt-in by default), and turning it on there is refused. The agent reads them only through `workspaceTexts` in `app`, so MCP clients need no new tool.
 
 ## Team mode (`controller/teamview`, `handler/api/team_view.go`)
 

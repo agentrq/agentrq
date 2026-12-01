@@ -151,6 +151,7 @@ const TEAM_READS = (api) => ({
   panoShares: ({ docId }) => api.listPanoShares(docId),
   panoDocs: ({ teamId }) => api.listTeamPanoDocs(teamId),
   panoDoc: ({ teamId, docId }) => api.getTeamPanoDoc(teamId, docId),
+  teamWorkspace: ({ teamId, teamWorkspaceId }) => api.getTeamWorkspace(teamId, teamWorkspaceId),
 })
 
 // A change to a team names the version it was read at; the server refuses one
@@ -164,12 +165,14 @@ const TEAM_WRITES = (api) => ({
   revokeInvitation: ({ teamId, invitationId, version }) => api.revokeTeamInvitation(teamId, invitationId, version),
   accept: ({ token, invitationId }) => (token ? api.acceptInvitation(token) : api.acceptInvitationById(invitationId)),
   decline: ({ invitationId }) => api.declineInvitation(invitationId),
-  share: ({ workspaceId, teamId, version, tasks, memory, autoOptInSkills }) =>
-    api.shareWorkspace(workspaceId, teamId, version, { tasks, memory, autoOptInSkills }),
+  share: ({ workspaceId, teamId, version, tasks, memory, autoOptInSkills, teamMission, teamSelfLearningNote }) =>
+    api.shareWorkspace(workspaceId, teamId, version, { tasks, memory, autoOptInSkills, teamMission, teamSelfLearningNote }),
   unshare: ({ workspaceId, teamId, version }) => api.unshareWorkspace(workspaceId, teamId, version),
   teammateMemory: ({ workspaceId, userId, included }) => api.setTeammateMemory(workspaceId, userId, included !== false),
   sharePano: ({ docId, teamId, version }) => api.sharePanoDoc(docId, teamId, version),
   unsharePano: ({ docId, teamId, version }) => api.unsharePanoDoc(docId, teamId, version),
+  teamWorkspace: ({ teamId, teamWorkspaceId, version, mission, selfLearningLoopNote, fromWorkspaceId }) =>
+    api.setTeamWorkspace(teamId, teamWorkspaceId, version, { mission, selfLearningLoopNote, fromWorkspaceId }),
 })
 
 /** Where a manageTeam action shows: the page that holds what it changes. */
@@ -178,6 +181,7 @@ function teamWritePage(input = {}) {
   if (input.action === 'accept' || input.action === 'decline') return '/invitations'
   if (input.action === 'sharePano' || input.action === 'unsharePano') return panoDocPage({ id: input.docId })
   if (input.action === 'invite' || input.action === 'revokeInvitation') return teamPage(input, 'invitations')
+  if (input.action === 'teamWorkspace') return teamPage(input, 'workspaces')
   return teamPage(input)
 }
 
@@ -208,10 +212,12 @@ function teamSkillWritePage(input = {}) {
   return input.teamId ? `/teams/${seg(input.teamId)}/skills` : '/'
 }
 
+const TEAM_WORKSPACE_ID = str('A team workspace\'s ID: teamWorkspaces from the workspace action, or teamWorkspaceId on readTeams workspaces.')
+
 const TEAM_SKILL_FIELDS = {
   teamId: TEAM_ID,
   workspaceId: str('One of your workspaces, shared into a team workspace.'),
-  teamWorkspaceId: str('A team workspace\'s ID: teamWorkspaces from the workspace action, or teamWorkspaceId on readTeams workspaces.'),
+  teamWorkspaceId: TEAM_WORKSPACE_ID,
   skillId: str('A team skill\'s ID, as list or workspace reports it.'),
   path: str('A file\'s path in the skill, e.g. "SKILL.md" or "scripts/run.sh".'),
 }
@@ -1671,10 +1677,12 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         'teammateMemory (workspaceId, teammateWorkspaceId from teammateMemories: their memories; with name, one). ' +
         'A team\'s shared work, read-only: workspaces (each with the sharedName it shows under), ' +
         'tasks (status, workspace, member), task (taskId), analytics (range; workspace: one team workspace), ' +
-        'panoDocs (docs members shared), panoDoc (docId). panoShares (docId: the teams a doc of yours is shared with).',
+        'panoDocs (docs members shared), panoDoc (docId). panoShares (docId: the teams a doc of yours is shared with). ' +
+        'teamWorkspace (teamWorkspaceId: its mission and self-learning note).',
       properties: {
         action: { type: 'string', enum: Object.keys(TEAM_READS({})), description: 'What to read.' },
         ...TEAM_FIELDS,
+        teamWorkspaceId: TEAM_WORKSPACE_ID,
         taskId: TASK_ID,
         status: str('Comma-separated task statuses to keep, e.g. "ongoing,blocked".'),
         workspace: str('A team workspace\'s sharedName, as the workspaces action reports it: only its tasks or analytics.'),
@@ -1705,7 +1713,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         'invite (email; at most a few per team per day, 429 past it), revokeInvitation (invitationId), ' +
         'share/unshare (workspaceId: one of yours; share takes tasks, memory, false to hold that back, and sets them on a shared one), accept (token or invitationId), decline (invitationId), ' +
         'teammateMemory (workspaceId: one of yours, userId, included: whether its agent\'s memory index lists that teammate\'s memory), ' +
-        'sharePano/unsharePano (docId: a Pano doc of yours). ' +
+        'sharePano/unsharePano (docId: a Pano doc of yours), teamWorkspace (teamWorkspaceId: sets mission and selfLearningLoopNote, or copies both from fromWorkspaceId). ' +
         'Every change but accept, decline and teammateMemory takes the team\'s version, from get, members or invitations; ' +
         'one made after someone else\'s is refused with 409, conflict: true and the current version: read again, then retry.',
       properties: {
@@ -1718,6 +1726,12 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         tasks: bool('For share: false holds the workspace\'s tasks back from the team. Defaults to true.'),
         memory: bool('For share: false holds its memory back from teammates\' agents. Defaults to true.'),
         autoOptInSkills: bool('For share: false stops opting the workspace in to new team skills. Defaults to true.'),
+        teamMission: bool('For share: false keeps its own mission rather than the team workspace\'s. Defaults to true.'),
+        teamSelfLearningNote: bool('For share: false keeps its own self-learning note. Defaults to true.'),
+        teamWorkspaceId: TEAM_WORKSPACE_ID,
+        mission: str('For teamWorkspace: the team workspace\'s mission.'),
+        selfLearningLoopNote: str('For teamWorkspace: its self-learning note.'),
+        fromWorkspaceId: str('For teamWorkspace: a workspace shared into it to copy both from.'),
       },
       required: ['action'],
       destructive: true,
