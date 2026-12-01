@@ -10,6 +10,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
+import { createPinia } from 'pinia'
 import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -37,6 +38,7 @@ function mount(metadata, props = {}) {
   document.body.appendChild(el)
   const app = createApp({ render: () => h(A2uiSurface, { metadata, text: 'the fallback', ...props }) })
   apps.push(app)
+  app.use(createPinia())
   app.mount(el)
   return el
 }
@@ -113,6 +115,27 @@ describe('Text', () => {
     const link = el.querySelector('[data-test="a2ui-text"] a')
     expect(link.getAttribute('href')).toBe('https://example.com')
     expect(link.textContent).toBe('go')
+  })
+
+  it('draws a math fence in a sandboxed frame, the rest as markdown', async () => {
+    const math = ['Before **x**', '```math', 'e^{i\\pi}+1=0', '```', 'After'].join('\n')
+    const el = mount(card([{ id: 'root', component: 'Text', text: math }]))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    await nextTick()
+    const text = q(el, 'a2ui-text')
+    expect(text.querySelector('strong').textContent).toBe('x')
+    expect(text.querySelector('iframe').getAttribute('src')).toBe('/drawers/math.html')
+    expect(text.querySelector('iframe').getAttribute('sandbox')).toBe('allow-scripts')
+    expect(text.textContent).toContain('After')
+    text.querySelector('figcaption button').click()
+    await nextTick()
+    expect(text.querySelector('figure pre code').textContent).toBe('e^{i\\pi}+1=0')
+  })
+
+  it('leaves an empty math fence a code block', () => {
+    const el = mount(card([{ id: 'root', component: 'Text', text: '```math\n \n```' }]))
+    expect(q(el, 'a2ui-text').querySelector('figure')).toBeNull()
+    expect(q(el, 'a2ui-text').querySelector('pre code')).not.toBeNull()
   })
 })
 
