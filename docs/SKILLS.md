@@ -138,7 +138,7 @@ On the workspace server, which every agent in the workspace connects to:
 | `skills.save(uri, content, version?)` | Writes one file of a skill on in this workspace. Writing `SKILL.md` creates or updates the skill; a new one belongs to the account and is on in this workspace. `version` is the one `skills.load` showed: a file of a skill shared with your team can only be replaced with it, and a save on a version someone has replaced since is refused with the version there is now |
 | `skills.delete(uri)` | `skill://<name>` turns the skill off in this workspace, and deletes it from the account when no other workspace has it on; `skill://<name>/<path>` deletes one of its files. A `SKILL.md` cannot be deleted on its own |
 
-Agents are told to call `skills.search` at the start of a task and to load the `SKILL.md` of any skill that matches it.
+Agents are told to call `skills.search` when a task or a message includes `/<name>`, as the composer's `/` menu writes it, with `q` set to that name, and to load and follow the `SKILL.md` it returns.
 
 The supervisor's account-wide server has read-only `skills.search(workspaceId, q?, limit?, offset?)` and `skills.get(workspaceId, uri)`.
 
