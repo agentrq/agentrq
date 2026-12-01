@@ -7,6 +7,8 @@ import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath, URL } from 'node:url'
 
+import { drawersPlugin } from '../frontend/drawers.vite.js'
+
 const resolvePath = (p) => fileURLToPath(new URL(p, import.meta.url))
 
 const FRONTEND_SRC = resolvePath('../frontend/src')
@@ -44,7 +46,8 @@ export default defineConfig({
     ],
     dedupe: ['vue', 'vue-router', 'pinia'],
   },
-  plugins: [vue(), tailwindcss()],
+  // The built-in math drawer, written into drawers/ beside the app.
+  plugins: [vue(), tailwindcss(), drawersPlugin()],
   optimizeDeps: {
     exclude: ['@huggingface/transformers'],
   },

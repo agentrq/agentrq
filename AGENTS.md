@@ -90,6 +90,9 @@ Each line says what the note will stop you getting wrong.
   revoked invitations. In team mode, the two checks every read starts from,
   why a teammate's task events carry a type of their own, and why a team's
   memory is an index built at each load.
+- **[Built-in drawers](docs/agents/diagrams.md)** — ```` ```math ```` drawn on
+  every platform. Why it draws in a sandboxed frame and not the page, and why
+  that makes it a classic script with inlined fonts.
 - **[A2UI cards](docs/agents/a2ui.md)** — the `ui` an agent's reply may
   carry. Why `text` is still required, why media is only an attached file,
   and why there is no `@a2ui` package.

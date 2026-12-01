@@ -33,6 +33,8 @@
 
 ## 3. Replying to a Task Thread
 
+`text` is markdown; a ` ```math ` block's TeX draws with KaTeX.
+
 **task**
 ```json
 {
@@ -40,7 +42,7 @@
   "payload": {
     "workspaceId": "aB3dE5gH7jK",
     "taskId": "zX9vW7tS5rQ",
-    "text": "Analysis complete. The connection pool exhausts at 50 concurrent connections. Recommend increasing max pool size to 100 and adding a 30s idle timeout."
+    "text": "Analysis complete. The pool exhausts at 50 connections, but peak load needs, by Little's law:\n```math\nL = \\lambda W = 400\\,\\text{req/s} \\times 0.2\\,\\text{s} = 80\n```\nRecommend a max pool size of 100 and a 30s idle timeout."
   }
 }
 ```

@@ -56,6 +56,7 @@ import { renderMarkdown } from '../utils/markdown';
 import { mayHaveBlocks, splitFences } from '../utils/markdownBlocks';
 import { normaliseView } from '../composables/useExtensionView';
 import { useExtensionRenderers } from '../composables/useExtensionRenderers';
+import { BUILT_IN_DRAWERS, builtInBlock, isBuiltInDrawer } from '../drawers/builtIn';
 
 const props = defineProps({
   text: { type: String, default: '' },
@@ -82,7 +83,8 @@ let pass = 0;
 async function build() {
   const token = (pass += 1);
   const text = props.text ?? '';
-  const languages = renderers.languages.value;
+  // Math is drawn by AgentRQ itself; extensions claim the rest.
+  const languages = [...new Set([...BUILT_IN_DRAWERS, ...renderers.languages.value])];
 
   // The common case, and it has to stay cheap: no claimed language, or no
   // fence at all, means one run and nothing asked of anybody.
@@ -98,6 +100,13 @@ async function build() {
 
   for (const segment of parts) {
     if (segment.type !== 'block') continue;
+
+    // No extension is asked about a format AgentRQ draws, even one claiming it.
+    if (isBuiltInDrawer(segment.language)) {
+      const node = builtInBlock(segment.language, segment.source);
+      if (node) drawn.value = new Map(drawn.value).set(segment.key, node);
+      continue;
+    }
 
     const answer = await renderers.render(segment.language, segment.source, { workspaceId: props.workspaceId });
     if (token !== pass) return;

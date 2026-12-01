@@ -9,7 +9,7 @@
           :sandbox="FRAME_SANDBOX"
           :src="frameUrl"
           :style="{ height: `${height}px` }"
-          class="block w-full border-0 bg-transparent"
+          class="block w-full border-0 bg-transparent [color-scheme:light]"
           referrerpolicy="no-referrer"
           title="" />
 </template>
@@ -36,8 +36,11 @@ import { drawerFrameUrl, DRAW_TIMEOUT_MS, FRAME_SANDBOX, readFrameMessage } from
 import { useThemeStore } from '../stores/themeStore';
 
 const props = defineProps({
-  url: { type: String, required: true },
+  /** The drawer an extension's frame imports; a built-in frame carries its own. */
+  url: { type: String, default: '' },
   source: { type: String, required: true },
+  /** The document to frame: an extension's drawer frame unless named. */
+  src: { type: String, default: '' },
 });
 
 const emit = defineEmits(['failed', 'drawn']);
@@ -47,7 +50,10 @@ const { isDark } = storeToRefs(themeStore);
 
 const frame = ref(null);
 const height = ref(1);
-const frameUrl = drawerFrameUrl();
+const frameUrl = props.src || drawerFrameUrl();
+
+// The element's `[color-scheme:light]` holds whatever the theme: a frame whose
+// scheme differs from its element's is painted opaque, a white box in the dark.
 
 /**
  * The `src` never changes, which is the point.

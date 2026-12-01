@@ -8,6 +8,8 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { readFileSync } from 'node:fs'
 
+import { drawersPlugin } from './drawers.vite.js'
+
 const { version } = JSON.parse(readFileSync('./package.json', 'utf-8'))
 
 // The backend the dev server proxies to. The QA suite in qa/ runs its own on
@@ -91,6 +93,7 @@ export default defineConfig({
   plugins: [
     vue(),
     tailwindcss(),
+    drawersPlugin(),
     VitePWA({
       strategies: 'injectManifest',
       srcDir: 'src',
@@ -102,7 +105,8 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         // Only the install sheet shows the screenshots, and iOS fetches its
         // one launch screen when the app is added; no need to precache them.
-        globIgnores: ['**/screenshots/**', '**/launch/**'],
+        // The built-in drawers are fetched only when a block needs one.
+        globIgnores: ['**/screenshots/**', '**/launch/**', '**/drawers/**'],
       },
     }),
   ],

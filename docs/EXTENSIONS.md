@@ -420,19 +420,22 @@ the app is in front of you.
 
 ```js
 ctx.renderers.add({
-  id: 'mermaid',
-  language: 'mermaid',
+  id: 'plantuml',
+  language: 'plantuml',
   when: (context) => appliesTo(context.workspaceId),
-  run: (context) => ({ nodes: [{ type: 'diagram', format: 'mermaid', source: context.source }] }),
+  run: (context) => ({ nodes: [{ type: 'diagram', format: 'plantuml', source: context.source }] }),
 })
 ```
 
-When a task body or a message contains a ```` ```mermaid ```` fence, whoever
+When a task body or a message contains a ```` ```plantuml ```` fence, whoever
 claimed that language is asked what to do with it, and answers with a view spec
 like any other surface. AgentRQ draws the answer and puts a **Text** / **Diagram**
 toggle beside it, so the source is always one click away.
 
-**A language belongs to one extension.** Two renderers both claiming `mermaid`
+**`math` is AgentRQ's own.** That fence is drawn on the web and the desktop
+alike with no extension installed, and a renderer claiming it is never asked.
+
+**A language belongs to one extension.** Two renderers both claiming `plantuml`
 would be resolved by whichever loaded first, which is no answer at all — so the
 second claim is refused at install, naming the first.
 
@@ -717,7 +720,8 @@ privileged origin free of anybody else's code.
 Limits: 200 nodes, 5 levels deep, 2000 characters per string. Longer strings are
 truncated; the other two are refused.
 
-**A `diagram` carries source, not markup.** `format` is `mermaid`; `source` is
+**A `diagram` carries source, not markup.** `format` names what draws it —
+`math` is built in, anything else is an extension's drawer; `source` is
 the diagram's text, which AgentRQ draws. It is the one node whose content is not
 clamped — half a diagram is a syntax error rather than a shorter diagram — so a
 source longer than 20,000 characters is refused instead. There is deliberately

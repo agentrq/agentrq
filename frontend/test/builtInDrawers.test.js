@@ -1,0 +1,237 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+import { afterEach, describe, it, expect, vi } from 'vitest';
+
+import {
+  BUILT_IN_DRAWERS,
+  FRAME_CSP,
+  builtInBlock,
+  frameDocument,
+  isBuiltInDrawer,
+} from '../src/drawers/builtIn';
+import { MAX_SOURCE } from '../src/composables/useExtensionView';
+import { serveDrawer } from '../src/drawers/frame';
+import {
+  draw as drawMath,
+  ensureStyles,
+  escapeDollars,
+  katexOptions,
+  rewriteCopiedTex,
+  setup,
+  unwrapCopiedTex,
+} from '../src/drawers/math';
+
+describe('the built-in formats', () => {
+  it('are math, in any case', () => {
+    expect(BUILT_IN_DRAWERS).toEqual(['math']);
+    expect(isBuiltInDrawer('MATH')).toBe(true);
+    expect(isBuiltInDrawer('mermaid')).toBe(false);
+    expect(isBuiltInDrawer('vega-lite')).toBe(false);
+    expect(isBuiltInDrawer(undefined)).toBe(false);
+  });
+});
+
+describe('builtInBlock', () => {
+  it('turns a fence into a diagram node of its format', () => {
+    expect(builtInBlock('MATH', 'a^2+b^2=c^2')).toEqual({ type: 'diagram', format: 'math', source: 'a^2+b^2=c^2', label: '' });
+  });
+
+  // Each refusal leaves the code block, which is what somebody needs to fix it.
+  it('leaves an empty, unknown or oversized fence as text', () => {
+    expect(builtInBlock('math', '  \n ')).toBeNull();
+    expect(builtInBlock('math', undefined)).toBeNull();
+    expect(builtInBlock('plantuml', '@startuml')).toBeNull();
+    expect(builtInBlock(null, 'x')).toBeNull();
+    expect(builtInBlock('math', 'x'.repeat(MAX_SOURCE + 1))).toBeNull();
+  });
+});
+
+describe('frameDocument', () => {
+  it('loads its own format as a classic script, under its own policy', () => {
+    const html = frameDocument('Math');
+    expect(html).toContain('<script src="./math.js"></script>');
+    expect(html).not.toContain('type="module"');
+    expect(html).toContain(`content="${FRAME_CSP}"`);
+    expect(html).toContain('<div id="root"></div>');
+  });
+
+  // A drawer reaches nothing: what it was handed cannot leave the frame.
+  it('lets the frame reach no network', () => {
+    expect(FRAME_CSP).toContain("default-src 'none'");
+    expect(FRAME_CSP).toContain("connect-src 'none'");
+    expect(FRAME_CSP).toContain("script-src 'self'");
+    expect(FRAME_CSP).toContain('font-src data:');
+    expect(FRAME_CSP).not.toContain('unsafe-eval');
+    expect(FRAME_CSP).not.toMatch(/script-src[^;]*unsafe-inline/);
+  });
+
+  it('has no document for a format it does not draw', () => {
+    expect(() => frameDocument('plantuml')).toThrow('No built-in drawer for "plantuml".');
+  });
+});
+
+describe('serveDrawer', () => {
+  function frameWindow() {
+    const listeners = [];
+    const parent = { postMessage: vi.fn() };
+    const win = {
+      parent,
+      addEventListener: (type, fn) => listeners.push(fn),
+      requestAnimationFrame: vi.fn((fn) => fn()),
+    };
+    const doc = document.implementation.createHTMLDocument('frame');
+    const root = doc.createElement('div');
+    root.id = 'root';
+    root.getBoundingClientRect = () => ({ height: 41.2 });
+    doc.body.appendChild(root);
+    const send = (data, source = parent) => Promise.all(listeners.map((fn) => fn({ data, source })));
+    return { win, doc, root, parent, send };
+  }
+
+  it('says it is ready, draws what it is sent, and reports the height', async () => {
+    const f = frameWindow();
+    const draw = vi.fn(async (root, source) => {
+      root.textContent = source;
+    });
+    serveDrawer(draw, { win: f.win, doc: f.doc });
+    expect(f.parent.postMessage).toHaveBeenCalledWith({ type: 'ready' }, '*');
+
+    await f.send({ type: 'draw', source: 'A-->B', theme: 'dark', colour: '#e4e4e7' });
+
+    expect(draw).toHaveBeenCalledWith(f.root, 'A-->B', { theme: 'dark' });
+    expect(f.root.textContent).toBe('A-->B');
+    expect(f.doc.body.style.color).toBe('rgb(228, 228, 231)');
+    // Now, and again on the next frame.
+    expect(f.parent.postMessage.mock.calls.filter(([m]) => m.type === 'drawn')).toEqual([
+      [{ type: 'drawn', height: 42 }, '*'],
+      [{ type: 'drawn', height: 42 }, '*'],
+    ]);
+  });
+
+  it('reports a failure by its first line, and leaves nothing drawn', async () => {
+    const f = frameWindow();
+    serveDrawer(
+      async (root) => {
+        root.textContent = 'half';
+        throw new Error('Parse error on line 2\n----^');
+      },
+      { win: f.win, doc: f.doc },
+    );
+
+    await f.send({ type: 'draw', source: 'graph' });
+
+    expect(f.root.textContent).toBe('');
+    expect(f.parent.postMessage).toHaveBeenLastCalledWith({ type: 'failed', reason: 'Parse error on line 2' }, '*');
+    expect(f.doc.body.style.color).toBe('');
+  });
+
+  it('reports something thrown that is not an Error', async () => {
+    const f = frameWindow();
+    serveDrawer(() => Promise.reject('no'), { win: f.win, doc: f.doc });
+
+    await f.send({ type: 'draw', source: 'x' });
+
+    expect(f.parent.postMessage).toHaveBeenLastCalledWith({ type: 'failed', reason: 'no' }, '*');
+  });
+
+  it('listens only to the page that framed it, and only for a draw', async () => {
+    const f = frameWindow();
+    const draw = vi.fn();
+    serveDrawer(draw, { win: f.win, doc: f.doc });
+
+    await f.send({ type: 'draw', source: 'x' }, {});
+    await f.send({ type: 'other' });
+    await f.send(null);
+
+    expect(draw).not.toHaveBeenCalled();
+  });
+});
+
+describe('the math drawer', () => {
+  it('typesets TeX with links, images and HTML attributes off', async () => {
+    const doc = document.implementation.createHTMLDocument('frame');
+    const root = doc.createElement('div');
+    doc.body.appendChild(root);
+
+    await drawMath(root, ' \\frac{a}{b} ');
+
+    expect(root.querySelector('.katex-display')).not.toBeNull();
+    expect(root.querySelector('annotation').textContent).toBe('\\frac{a}{b}');
+    expect(doc.getElementById('agentrq-katex-css').textContent).toContain('.katex{}');
+    expect(katexOptions()).toMatchObject({ displayMode: true, throwOnError: true, trust: false });
+    // A fresh macro store each time, so one equation's \gdef cannot reach the next.
+    expect(katexOptions().macros).not.toBe(katexOptions().macros);
+
+    await drawMath(root, '\\href{https://example.com}{x}');
+    expect(root.querySelector('a')).toBeNull();
+  });
+
+  it('refuses TeX that will not parse, or nothing at all', async () => {
+    const root = document.createElement('div');
+    await expect(drawMath(root, '\\frac{1}{')).rejects.toThrow(/KaTeX parse error/);
+    await expect(drawMath(root, '')).rejects.toThrow('This equation is empty.');
+    await expect(drawMath(root, undefined)).rejects.toThrow('This equation is empty.');
+  });
+
+  it('adds its stylesheet once', () => {
+    const doc = document.implementation.createHTMLDocument('frame');
+    ensureStyles(doc, 'a{}');
+    ensureStyles(doc, 'b{}');
+    const styles = doc.querySelectorAll('style');
+    expect(styles).toHaveLength(1);
+    expect(styles[0].textContent).toContain('a{}');
+  });
+
+  // As GitHub draws it: the dollar signs of `$$a$$` show.
+  it('keeps dollar signs as written', () => {
+    expect(escapeDollars('$$a$$ + \\$b')).toBe('\\$\\$a\\$\\$ + \\$b');
+  });
+
+  it('copies the TeX alone, not wrapped in dollars', () => {
+    expect(unwrapCopiedTex('$$\\frac{a}{b}$$')).toBe('\\frac{a}{b}');
+    expect(unwrapCopiedTex('$x^2$')).toBe('x^2');
+    expect(unwrapCopiedTex('$a$ + $b$')).toBe('$a$ + $b$');
+    expect(unwrapCopiedTex('plain')).toBe('plain');
+
+    const data = new Map([['text/plain', '$$x$$']]);
+    const event = { clipboardData: { getData: (t) => data.get(t), setData: (t, v) => data.set(t, v) } };
+    rewriteCopiedTex(event);
+    expect(data.get('text/plain')).toBe('x');
+
+    const setData = vi.fn();
+    rewriteCopiedTex({ clipboardData: { getData: () => 'plain', setData } });
+    rewriteCopiedTex({ clipboardData: { getData: () => '', setData } });
+    rewriteCopiedTex({});
+    expect(setData).not.toHaveBeenCalled();
+  });
+
+  it('rewrites copies from the frame once set up', () => {
+    const doc = { addEventListener: vi.fn() };
+    setup(doc);
+    expect(doc.addEventListener).toHaveBeenCalledWith('copy', rewriteCopiedTex);
+  });
+});
+
+// The entry of drawers/math.js.
+describe('the frame entries', () => {
+  afterEach(() => {
+    vi.doUnmock('../src/drawers/frame.js');
+    vi.resetModules();
+  });
+
+  it('serves the math drawer, with its copy rewrite', async () => {
+    const serveDrawer = vi.fn();
+    vi.resetModules();
+    vi.doMock('../src/drawers/frame.js', () => ({ serveDrawer }));
+    const copies = vi.spyOn(document, 'addEventListener');
+
+    await import('../src/drawers/mathFrame.js');
+    const mathModule = await import('../src/drawers/math.js');
+
+    expect(serveDrawer.mock.calls.map(([draw]) => draw)).toEqual([mathModule.draw]);
+    expect(copies).toHaveBeenCalledWith('copy', mathModule.rewriteCopiedTex);
+    copies.mockRestore();
+  });
+});

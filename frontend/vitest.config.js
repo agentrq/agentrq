@@ -24,6 +24,8 @@ export default defineConfig({
       // App.vue imports this virtual module, which vite-plugin-pwa would
       // normally provide.
       'virtual:pwa-register/vue': resolvePath('./stubs/pwa-register.js'),
+      // KaTeX's stylesheet with its fonts inlined, which drawers.vite.js builds.
+      'virtual:katex-css': resolvePath('./stubs/katex-css.js'),
     },
   },
   test: {
@@ -54,6 +56,7 @@ export default defineConfig({
         'src/composables/usePushDisplay.js',
         'src/composables/useToasts.js',
         'src/composables/useDrawerFrame.js',
+        'src/drawers/*.js',
         'src/composables/usePanelGuest.js',
         'src/composables/useOverlayOpen.js',
         'src/composables/useEscapeKey.js',

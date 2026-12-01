@@ -34,8 +34,8 @@
     <!-- The drawing, and only the drawing. Everything around it — this border,
          the caption, the label, the toggle — is out here, which is what keeps a
          diagram looking like every other block on the page. -->
-    <div v-else-if="url" class="px-3 py-2.5 overflow-x-auto custom-scrollbar">
-      <DrawerFrame :url="url" :source="source" @failed="onFailed" />
+    <div v-else-if="frame" class="px-3 py-2.5 overflow-x-auto custom-scrollbar">
+      <DrawerFrame :key="frame" :src="frame" :url="url" :source="source" @failed="onFailed" />
     </div>
 
     <p v-else class="px-3 py-2.5 text-[11px] text-gray-400 dark:text-zinc-500">Drawing…</p>
@@ -74,6 +74,8 @@ const drawers = createDrawerSource();
 
 /** Where the frame imports the drawer from. The page never holds the code. */
 const url = ref('');
+/** The document the drawing happens in; empty until a drawer is found. */
+const frame = ref('');
 const error = ref('');
 const showSource = ref(false);
 
@@ -83,12 +85,16 @@ let finding = 0;
 async function find() {
   const token = (finding += 1);
   url.value = '';
+  frame.value = '';
   error.value = '';
 
   const found = await drawers.find(props.format);
   if (token !== finding) return;
 
-  if (found.ok) url.value = found.url;
+  if (found.ok) {
+    url.value = found.url;
+    frame.value = found.frame;
+  }
   // Said rather than left blank: a format nothing draws is the commonest reason
   // a block does not become a picture, and the reader is owed the sentence.
   else error.value = found.reason || `Nothing installed draws ${props.format}.`;
@@ -96,7 +102,7 @@ async function find() {
 
 /** A drawer that threw, or never answered. The source is still worth showing. */
 function onFailed(reason) {
-  url.value = '';
+  frame.value = '';
   error.value = reason || 'This could not be drawn.';
 }
 

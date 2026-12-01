@@ -2,12 +2,13 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 
 import {
   DRAW_TIMEOUT_MS,
   FRAME_SANDBOX,
   appOrigin,
+  builtInFrameUrl,
   drawerFrameUrl,
   createDrawerSource,
   drawerUrl,
@@ -127,7 +128,7 @@ describe('readFrameMessage', () => {
 
 describe('createDrawerSource', () => {
   const bridge = (over = {}) => ({
-    drawer: vi.fn(async (format) => (format === 'mermaid' ? { ok: true, owner: 'mermaid' } : { ok: false, reason: `Nothing installed draws "${format}".` })),
+    drawer: vi.fn(async (format) => (format === 'plantuml' ? { ok: true, owner: 'plantuml-ext' } : { ok: false, reason: `Nothing installed draws "${format}".` })),
     ...over,
   });
 
@@ -136,16 +137,16 @@ describe('createDrawerSource', () => {
   it('answers with where the frame should import from', async () => {
     const source = createDrawerSource({ bridge: bridge() });
 
-    expect(await source.find('mermaid')).toEqual({ ok: true, url: drawerUrl('mermaid') });
+    expect(await source.find('plantuml')).toEqual({ ok: true, url: drawerUrl('plantuml'), frame: drawerFrameUrl() });
   });
 
   it('folds the format, so one drawer is not two', async () => {
     const b = bridge();
     const source = createDrawerSource({ bridge: b });
 
-    await source.find('MERMAID');
+    await source.find('PLANTUML');
 
-    expect(b.drawer).toHaveBeenCalledWith('mermaid');
+    expect(b.drawer).toHaveBeenCalledWith('plantuml');
   });
 
   // Asked once per format, failures included: an unclaimed fence is the common
@@ -154,7 +155,7 @@ describe('createDrawerSource', () => {
     const b = bridge();
     const source = createDrawerSource({ bridge: b });
 
-    await Promise.all([source.find('mermaid'), source.find('mermaid'), source.find('mermaid')]);
+    await Promise.all([source.find('plantuml'), source.find('plantuml'), source.find('plantuml')]);
     await source.find('vega-lite');
     await source.find('vega-lite');
 
@@ -165,9 +166,9 @@ describe('createDrawerSource', () => {
     const b = bridge();
     const source = createDrawerSource({ bridge: b });
 
-    await source.find('mermaid');
+    await source.find('plantuml');
     source.forget();
-    await source.find('mermaid');
+    await source.find('plantuml');
 
     expect(b.drawer).toHaveBeenCalledTimes(2);
   });
@@ -178,7 +179,7 @@ describe('createDrawerSource', () => {
       const source = createDrawerSource({ bridge: b });
 
       expect(source.available).toBe(false);
-      expect(await source.find('mermaid')).toEqual({ ok: false, reason: '' });
+      expect(await source.find('plantuml')).toEqual({ ok: false, reason: '' });
     }
   });
 
@@ -186,19 +187,29 @@ describe('createDrawerSource', () => {
   // would take the whole message rather than the one block.
   it('answers rather than throwing when the bridge does', async () => {
     const thrown = createDrawerSource({ bridge: bridge({ drawer: vi.fn(async () => { throw new Error('EPIPE'); }) }) });
-    expect(await thrown.find('mermaid')).toEqual({ ok: false, reason: 'EPIPE' });
+    expect(await thrown.find('plantuml')).toEqual({ ok: false, reason: 'EPIPE' });
 
     const nonsense = createDrawerSource({ bridge: bridge({ drawer: vi.fn(async () => undefined) }) });
-    expect((await nonsense.find('mermaid')).ok).toBe(false);
+    expect((await nonsense.find('plantuml')).ok).toBe(false);
 
     // A rejection carrying nothing to say still has to answer with a shape —
     // an Error with an empty message, and something thrown that is not an Error
     // at all and has no message to read.
     const mute = createDrawerSource({ bridge: bridge({ drawer: vi.fn(() => Promise.reject(new Error(''))) }) });
-    expect(await mute.find('mermaid')).toEqual({ ok: false, reason: '' });
+    expect(await mute.find('plantuml')).toEqual({ ok: false, reason: '' });
 
     const bare = createDrawerSource({ bridge: bridge({ drawer: vi.fn(() => Promise.reject('drawer crashed')) }) });
-    expect(await bare.find('mermaid')).toEqual({ ok: false, reason: '' });
+    expect(await bare.find('plantuml')).toEqual({ ok: false, reason: '' });
+  });
+
+  // Math is AgentRQ's own: drawn on the web too, and never asked of an
+  // extension, even one that claims it.
+  it('draws math itself, with no bridge and without asking one', async () => {
+    const b = bridge();
+    for (const source of [createDrawerSource({ bridge: b }), createDrawerSource({ bridge: undefined })]) {
+      expect(await source.find('Math')).toEqual({ ok: true, url: '', frame: '/drawers/math.html' });
+    }
+    expect(b.drawer).not.toHaveBeenCalled();
   });
 
   it('has nothing to look up for no format', async () => {
@@ -207,6 +218,29 @@ describe('createDrawerSource', () => {
     expect((await source.find('')).ok).toBe(false);
     expect((await source.find(undefined)).ok).toBe(false);
     expect((await source.find(null)).ok).toBe(false);
+  });
+});
+
+describe('builtInFrameUrl', () => {
+  afterEach(() => {
+    delete window.__AGENTRQ_BASE_PATH__;
+  });
+
+  // Same-origin and relative, like every other request the app makes.
+  it('is a path in the app, under its base path when it has one', () => {
+    expect(builtInFrameUrl('math')).toBe('/drawers/math.html');
+
+    window.__AGENTRQ_BASE_PATH__ = '/agentrq/';
+    expect(builtInFrameUrl('MATH')).toBe('/agentrq/drawers/math.html');
+  });
+
+  it('is a path, not a crash, with no window', () => {
+    vi.stubGlobal('window', undefined);
+    try {
+      expect(builtInFrameUrl(undefined)).toBe('/drawers/.html');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
