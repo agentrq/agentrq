@@ -171,6 +171,9 @@ describe('the Presets tab', () => {
     await settle()
     expect(page.q('presets-error').textContent).toBe('a preset named "deploy" exists')
     expect(page.q('preset-form-title').textContent).toBe('Edit #pull-n-push')
+    // The form's buttons sit at the right, Cancel before Save.
+    expect(page.q('preset-actions').classList.contains('justify-end')).toBe(true)
+    expect([...page.q('preset-actions').children].map((b) => b.dataset.test)).toEqual(['preset-cancel', 'preset-add'])
     expect(page.names()).toEqual(['#pull-n-push'])
 
     page.q('preset-cancel').click()
@@ -189,6 +192,18 @@ describe('the Presets tab', () => {
     expect(deleteWorkspacePreset).toHaveBeenCalledWith('ws1', 'pull-n-push')
     expect(page.names()).toEqual([])
     expect(page.q('presets-empty')).not.toBeNull()
+    // Removing does not also open the row for editing.
+    expect(page.q('preset-form-title').textContent).toBe('Add a Preset')
+  })
+
+  it('opens a preset for editing when its row is clicked, as its pencil does', async () => {
+    const page = await mount()
+    page.q('preset-row').querySelector('span').click()
+    await settle()
+    expect(page.q('preset-form-title').textContent).toBe('Edit #pull-n-push')
+    expect(page.q('preset-name').value).toBe('pull-n-push')
+    expect(page.q('preset-body').value).toBe('pull latest main, tag and push')
+    expect(document.activeElement).toBe(page.q('preset-body'))
   })
 
   it('says it is loading until the list arrives', async () => {
