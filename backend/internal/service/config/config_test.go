@@ -114,8 +114,8 @@ database:
 		if s.AppShortName() != "agentrq" {
 			t.Errorf("AppShortName mismatch: %s", s.AppShortName())
 		}
-		if s.Version() != "v0.19.21" {
-			t.Errorf("Expected version v0.19.21, got %s", s.Version())
+		if s.Version() != "v0.19.22" {
+			t.Errorf("Expected version v0.19.22, got %s", s.Version())
 		}
 		if Release() != strings.TrimPrefix(s.Version(), "v") {
 			t.Errorf("Release() = %s, want %s without its v", Release(), s.Version())
