@@ -94,7 +94,7 @@ import { ALERT_BADGE } from '../utils/formStyles';
 import { storeToRefs } from 'pinia';
 import { useRouter } from 'vue-router';
 import { useTeamStore, rememberTeam, rememberedTeam } from '../stores/teamStore';
-import { TEAM_ICON, teamHome, teamSettings, useTeamMode } from '../composables/useTeamMode';
+import { TEAM_ICON, teamSettings, useTeamMode } from '../composables/useTeamMode';
 import TeamNameEditor from './TeamNameEditor.vue';
 
 defineProps({ collapsed: { type: Boolean, default: false } });
@@ -104,7 +104,7 @@ defineProps({ collapsed: { type: Boolean, default: false } });
 const router = useRouter();
 const store = useTeamStore();
 const { teams, pendingCount } = storeToRefs(store);
-const { teamId, isTeamMode, team } = useTeamMode();
+const { teamId, isTeamMode, team, switchTo } = useTeamMode();
 
 const open = ref(false);
 const close = () => { open.value = false; };
@@ -121,15 +121,17 @@ function go(to) {
   return router.push(to);
 }
 
+// Each side opens on the page matching the one on screen, else the last one
+// seen there in this tab.
 function chooseMe() {
   rememberTeam('');
   close();
-  if (isTeamMode.value) return router.push('/');
+  if (isTeamMode.value) return switchTo('');
 }
 
 function chooseTeam(id) {
-  rememberTeam(String(id));
-  return go(teamHome(id));
+  close();
+  return switchTo(id);
 }
 
 // No team yet: the Team side is where you make one (§1 of the flows).
