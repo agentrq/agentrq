@@ -498,7 +498,7 @@ When connected, the AI agent has seven tools. Each takes two inputs, `action` an
 Skills are `SKILL.md` playbooks that agents load when a task matches one. They belong to the account, can be imported from a public GitHub repository such as [obra/superpowers](https://github.com/obra/superpowers), and are turned on workspace by workspace. A skill on in several workspaces is one skill, not copies.
 
 - **Import:** on the **Skills** page or in a workspace's **Settings → Skills**, paste a GitHub link to a repository, branch or folder, tick the workspaces to turn the skills on in, and choose **Import**. The report lists what was imported and why anything was skipped. For a very large repository the tab lists its skills and you choose which to import.
-- **Use:** when a task or a message includes `/<name>` (the composer's `/` menu writes it), agents are told to call `skills.search` with that name, then `skills.load` the `SKILL.md` it returns and follow it. Every file is addressed as `skill://<name>/<path>`.
+- **Use:** when a task or a message includes `/<name>` (the composer's `/` menu writes it), agents are told to `skills.load` `skill://<name>` directly and follow it, and to `skills.search` that name only when the load finds nothing. Every file is addressed as `skill://<name>/<path>`.
 - **Write:** an agent can create or edit the skills on in its workspace with `skills.save`, so a lesson learned in one task becomes a playbook for the next.
 - **Supervisor:** the account-wide server can search any workspace's skills and read them with `skills.search` and `skills.get`.
 

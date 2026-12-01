@@ -577,7 +577,7 @@ func NewWorkspaceServer(
 					"## RULES\n"+
 					"1. **START**: On a not started or blocked task, before anything else, `task` updateStatus it to 'ongoing' so no other agent picks it up. Then `workspace` get.\n"+
 					"2. **REMEMBER**: Call `memory` load before you start (the `memory.md` index) and load linked `memory://` entries. `memory` save what the next agent should know.\n"+
-					"3. **SKILLS**: For /<name> in a task or message, `skills` search it, `skills` load its SKILL.md (and `skill://` files it names) and follow it. Improve with `skills` save.\n"+
+					"3. **SKILLS**: For /<name> in a task or message, `skills` load skill://<name> directly (and `skill://` files it names) and follow it. Improve with `skills` save.\n"+
 					"4. **PROGRESS UPDATES**: `task` reply at each milestone, a `ui` card if it has structure. Do NOT go silent.\n"+
 					"5. **ASK**: Ask with `task` elicit or reply.\n"+
 					"6. **COMPLETE**: When done, `task` reply a summary, then set it 'completed'; 'blocked' if you need the human.\n\n"+

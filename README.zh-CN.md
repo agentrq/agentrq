@@ -324,7 +324,7 @@ AgentRQ 可以接入多种 Agent CLI 或 MCP 客户端。每个 Workspace 的 MC
 - 导入会保留技能目录中的所有 Markdown（`.md`）文件（`README.md`、`CLAUDE.md`、`AGENTS.md` 等仓库元文件除外），其他文件则只保留被 `SKILL.md` 或已保留文件直接或间接引用到的；若仓库带有 `.agentrq/plugin.json` 或 `.muse-plugin/plugin.json`，以其中列出的技能为准。
 - 文件地址形如 `skill://<name>/<path>`，`skill://<name>` 即该技能的 `SKILL.md`。界面中不单独列出子文件，点击 `SKILL.md` 中的引用即可打开。
 - 在 Workspace 的 **Settings → Skills** 中粘贴 GitHub 仓库、分支或目录链接并点击 **Import** 即可导入；超大仓库会先列出其中的技能，由你勾选要导入的。
-- 当任务或消息中包含 `/<name>`（输入框的 `/` 菜单会写入）时，Agent 会被要求以该名称调用 `skills.search`，再用 `skills.load` 读取它返回的 `SKILL.md` 并照做；也可以用 `skills.save` 创建或修改本 Workspace 的技能，把一次任务中学到的经验沉淀下来。
+- 当任务或消息中包含 `/<name>`（输入框的 `/` 菜单会写入）时，Agent 会被要求直接用 `skills.load` 读取 `skill://<name>` 并照做，只有找不到时才以该名称调用 `skills.search`；也可以用 `skills.save` 创建或修改本 Workspace 的技能，把一次任务中学到的经验沉淀下来。
 
 详见 [docs/SKILLS.md](docs/SKILLS.md)（英文）。
 

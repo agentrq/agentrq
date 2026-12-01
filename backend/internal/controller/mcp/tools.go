@@ -50,12 +50,12 @@ const (
 	SkillsToolDescription = "The skills this workspace can use. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
 		"search {q}: finds a skill by name or description. load {uri}: a skill's SKILL.md or one of its files, by skill:// URI, when the work needs it. save {uri, content}: writes a skill file. delete {uri}: removes a skill or a file." +
 		SkillsSlashHint
-	// SkillsSlashHint is when an agent searches skills: when the work names one
-	// as /<name>, as the composer's / menu writes it. q is matched as one
-	// substring, so it is the name, never a paraphrase of it.
-	SkillsSlashHint = " Call search when the task description or the user's message includes /<name>, like /release-notes, with q set to that name: " +
-		"q matches one piece of a name or description, not keywords, so a paraphrase like \"notes for a release\" finds nothing. " +
-		"Load the SKILL.md it returns and follow it to the end; the rest of the message is what to do with it."
+	// SkillsSlashHint is how an agent finds the skill the work names as /<name>,
+	// as the composer's / menu writes it: by its URI. Search matches q as one
+	// substring, so a paraphrase of the name finds nothing.
+	SkillsSlashHint = " When the task description or the user's message includes /<name>, like /release-notes, load skill://<name> directly, with no search first, " +
+		"and follow its SKILL.md to the end; the rest of the message is what to do with it. " +
+		"Only if that finds nothing, search with q set to the name: q matches one piece of a name or description, not keywords, so a paraphrase like \"notes for a release\" finds nothing."
 	WorkspaceToolDescription = "This workspace. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
 		"get: the workspace's title and mission. publishEvent {name, taskId, payload}: publishes a named event so subscriber workspaces get their trigger tasks."
 	SiteToolsToolDescription = "The WebMCP tools of websites the human shared with this workspace from the AgentRQ Chrome extension, run in their own Chrome. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
@@ -84,10 +84,10 @@ func (ps *WorkspaceServer) skillsActions() []ToolAction {
 	return []ToolAction{
 		NewToolAction("search", "Find skills by name or description, with the skill:// URI of each one's SKILL.md.", ps.handleSearchSkills).
 			WithAlias("query", "q").
-			WithDetails("Call it when the task description or the user's message includes /<name-of-the-skill>, with q set to that name, then load the SKILL.md of the skill it returns; never load every skill up front. q is matched as one piece of a name or description, not as keywords. Bodies are not included, and skills the human turned off are not listed.").
+			WithDetails("A /<name> in the task or a message needs no search: load skill://<name> directly, and search with q set to that name only when the load finds nothing. Load a skill's SKILL.md only when the work calls for it; never load every skill up front. q is matched as one piece of a name or description, not as keywords. Bodies are not included, and skills the human turned off are not listed.").
 			WithExample(`{"q": "release-notes"}`),
 		NewToolAction("load", "Read one file of a skill; skill://<name> alone reads its SKILL.md.", ps.handleLoadSkill).
-			WithDetails("For a message with /<name>, like /release-notes v1.2, load the SKILL.md that search returns for that name, follow it to the end, and take the rest of the message as what to do with it. " +
+			WithDetails("When the task description or the user's message includes /<name>, like /release-notes v1.2, load skill://<name> directly, with no search first, follow its SKILL.md to the end, and take the rest of the message as what to do with it. " +
 				"A SKILL.md comes with the URIs of the skill's other files: load those only when it points you to them. A skill or file that does not exist, or one turned off, is not an error.").
 			WithExample(`{"uri": "skill://release-notes"}`),
 		NewToolAction("save", "Write one file of a skill, replacing it completely.", ps.handleSaveSkill).
