@@ -13,3 +13,7 @@
   start.
 - Env-only, never stored: `postgres`, `sqlite`, `idgen` (`envOnlyBlocks`) and
   `auth.rootAccessToken`, `auth.workspaceTokenKey` (`envOnlyFields`).
+- The outbound proxy (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`) is
+  the environment's, not config: no `AGENTRQ_` name, no row. The SDKs read
+  those names themselves, and net/http only once per process, so
+  `egress.Start` must stay the first thing `main` does.
