@@ -469,16 +469,21 @@ describe('the team sidebar', () => {
     await mount(TeamSidebar, { path: '/teams/tm1/tasks/active', props: { showTooltip, hideTooltip } });
     expect(api.fetchTeamWorkspaces).toHaveBeenCalledWith('tm1');
 
-    expect(text($('[data-test=team-sidebar]'))).toMatch(/^Team Tasks Kanban Pano Workspaces /);
+    // The same order as the Me sidebar: Pano, then Kanban.
+    expect(text($('[data-test=team-sidebar]'))).toMatch(/^Team Tasks Pano Kanban Workspaces /);
     const links = $$('[data-test=team-sidebar] > a').map((a) => [text(a), a.getAttribute('href')]);
     expect(links).toEqual([
       ['Tasks', '/teams/tm1/tasks/active'],
-      ['Kanban', '/teams/tm1/kanban'],
       ['Pano', '/teams/tm1/pano'],
+      ['Kanban', '/teams/tm1/kanban'],
       ['Backend C D +1', '/teams/tm1/tasks/active?workspace=Backend'],
       ['docs B F', '/teams/tm1/tasks/active?workspace=docs'],
     ]);
     expect($$('[data-test=team-workspace]')[0].querySelectorAll('[data-test=owner-avatar]').length).toBe(3);
+    // The Pano icon tilts as it does in the Me sidebar; the others stay upright.
+    const tilt = $$('[data-test=team-sidebar] > a path').slice(0, 3).map((p) => p.getAttribute('transform'));
+    expect(tilt).toEqual([null, 'rotate(-5 12 12)', null]);
+    expect($$('[data-test=team-sidebar] > a')[2].className).toContain('hidden md:flex');
     expect($$('[data-test=team-sidebar] > a')[0].classList.contains('bg-gray-200')).toBe(true);
 
     const first = $$('[data-test=team-sidebar] > a')[0];
