@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/daemon/internal/proxy"
 	"github.com/agentrq/agentrq/daemon/internal/supervisor"
 	"github.com/agentrq/agentrq/daemon/internal/update"
 )
@@ -63,7 +64,7 @@ func TestTheDefaultFeedIsTheReleaseAsset(t *testing.T) {
 
 func TestTheUpdaterNeedsARestarterAndAKey(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if u := newUpdater(nil, log, DefaultManifestURL); u != nil {
+	if u := newUpdater(nil, log, DefaultManifestURL, proxy.Settings{}); u != nil {
 		t.Error("an updater with nothing to restart")
 	}
 	r := newRestarter(t.TempDir(), log, supervisor.New(nil, 0, 0))
@@ -74,14 +75,14 @@ func TestTheUpdaterNeedsARestarterAndAKey(t *testing.T) {
 	previous := update.ReleaseKey
 	t.Cleanup(func() { update.ReleaseKey = previous })
 	update.ReleaseKey = ""
-	if u := newUpdater(r, log, DefaultManifestURL); u != nil {
+	if u := newUpdater(r, log, DefaultManifestURL, proxy.Settings{}); u != nil {
 		t.Error("a build with no release key would update itself")
 	}
 	update.ReleaseKey = "00"
-	if u := newUpdater(r, log, DefaultManifestURL); u == nil || u.Restarter != r {
+	if u := newUpdater(r, log, DefaultManifestURL, proxy.Settings{}); u == nil || u.Restarter != r {
 		t.Errorf("updater = %+v", u)
 	}
-	if r, u := remoteControl(t.TempDir(), log, supervisor.New(nil, 0, 0), DefaultManifestURL); r == nil || u == nil || u.Restarter != r {
+	if r, u := remoteControl(t.TempDir(), log, supervisor.New(nil, 0, 0), DefaultManifestURL, proxy.Settings{}); r == nil || u == nil || u.Restarter != r {
 		t.Errorf("remoteControl = %+v, %+v", r, u)
 	}
 }
@@ -91,7 +92,7 @@ func TestADaemonThatCannotFindItselfCannotBeRestarted(t *testing.T) {
 	executable = func() (string, error) { return "", errors.New("no /proc here") }
 	t.Cleanup(func() { executable = os.Executable })
 
-	r, u := remoteControl(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)), supervisor.New(nil, 0, 0), DefaultManifestURL)
+	r, u := remoteControl(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)), supervisor.New(nil, 0, 0), DefaultManifestURL, proxy.Settings{})
 	if r != nil || u != nil {
 		t.Errorf("remoteControl = %+v, %+v", r, u)
 	}

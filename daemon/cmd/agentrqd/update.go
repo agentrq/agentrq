@@ -36,7 +36,12 @@ var (
 func cmdUpdate(ctx context.Context, args []string) error {
 	fs := newFlags("update")
 	feed := fs.String("release-feed", DefaultManifestURL, "where to look for newer releases")
+	proxySettings := proxyFlags(fs)
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	via, err := proxySettings()
+	if err != nil {
 		return err
 	}
 	if fs.NArg() > 1 {
@@ -47,7 +52,7 @@ func cmdUpdate(ctx context.Context, args []string) error {
 		return err
 	}
 	want := strings.TrimPrefix(fs.Arg(0), "v")
-	return updateDaemon(ctx, dir, *feed, want, &httpClient{timeout: dialTimeout}, time.Now())
+	return updateDaemon(ctx, dir, *feed, want, &httpClient{timeout: dialTimeout, transport: proxied(via)}, time.Now())
 }
 
 // updateDaemon has a running daemon update itself, so its agents come back as

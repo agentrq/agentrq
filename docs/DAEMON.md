@@ -190,6 +190,26 @@ agentrqd enroll --server https://your-agentrq-server --code ABCD-EFGH
 There is no remote enrolment. Somebody has to be at the machine, which is what
 makes the code safe to display.
 
+### Behind an HTTP proxy
+
+Where the only way out is an HTTP proxy, agentrqd reaches the server through a
+`CONNECT` tunnel and checks the server's own certificate inside it. It reads
+`HTTPS_PROXY` (`HTTP_PROXY` for a plain-HTTP server, then `ALL_PROXY`) and
+`NO_PROXY` from the environment, as most tools do; `--proxy` and `--no-proxy`,
+on `enroll`, `serve` and `update`, take their place. A variable naming a proxy
+that cannot tunnel, such as `socks5://`, is skipped with a warning. A service does not inherit your shell's environment, so pass the
+variable to the flag:
+
+```sh
+agentrqd serve --proxy "$HTTPS_PROXY" --no-proxy "$NO_PROXY"
+```
+
+`--proxy ""` connects directly whatever the environment says. Keep a proxy
+password in `HTTPS_PROXY` rather than on the command line, where everyone on
+the machine can read it; the log names the proxy by host and port only. On
+`update`, the flags reach only what it downloads itself: a running daemon
+downloads through the proxy it was started with.
+
 ### Keep it running
 
 Enrolling starts it straight away in the background (`agentrqd serve` does the
@@ -450,13 +470,14 @@ pasted into a bug report. The tokens directory is.
 
 ```sh
 agentrqd enroll --server <url> --code <code> [--profile <id>]
+                [--proxy <url>] [--no-proxy <hosts>]
 agentrqd serve  [--profile <id>] [--foreground] [--verbose]
                 [--max-per-profile <n>] [--max-per-machine <n>]
-                [--forks-dir <path>]
+                [--forks-dir <path>] [--proxy <url>] [--no-proxy <hosts>]
 agentrqd stop
 agentrqd status
 agentrqd disable --profile <id>
-agentrqd update [version]
+agentrqd update [--proxy <url>] [--no-proxy <hosts>] [version]
 agentrqd rollback
 agentrqd version
 ```

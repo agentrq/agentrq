@@ -7,9 +7,11 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq/daemon/internal/link"
 	"github.com/agentrq/agentrq/daemon/internal/localstatus"
 	"github.com/agentrq/agentrq/daemon/internal/metrics"
+	"github.com/agentrq/agentrq/daemon/internal/proxy"
 	"github.com/agentrq/agentrq/daemon/internal/pty"
 	"github.com/agentrq/agentrq/daemon/internal/supervisor"
 	"github.com/agentrq/agentrq/daemon/internal/update"
@@ -101,7 +104,12 @@ func cmdServe(ctx context.Context, args []string) error {
 	maxPerProfile := fs.Int("max-per-profile", sessionsPerProfile, "most agents one account may run here (0 for no limit)")
 	maxPerMachine := fs.Int("max-per-machine", sessionsPerMachine, "most agents this machine will run at once (0 for no limit)")
 	forksFlag := fs.String("forks-dir", "", "the folder workspace forks are made in (default ~/.agentrq/forks)")
+	proxySettings := proxyFlags(fs)
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	via, err := proxySettings()
+	if err != nil {
 		return err
 	}
 
@@ -193,16 +201,17 @@ func cmdServe(ctx context.Context, args []string) error {
 			// ago, is not a safeguard.
 			fmt.Fprintf(os.Stderr, "%s\n", w)
 		}
+		logProxy(log, p.ID, via, url)
 
 		l := link.New(p.ID, url, link.Identity{
 			MachineID: p.MachineID,
 			UserID:    p.UserID,
 			Token:     token,
 			Version:   version,
-		}, &dialer{}, sup, log.With("profile", p.ID))
+		}, &dialer{proxy: via}, sup, log.With("profile", p.ID))
 		l.Metrics = collector.Snapshot
 		l.Pending = pending
-		l.Restarter, l.Updater = remoteControl(st.dir, log.With("profile", p.ID), sup, *manifestURL)
+		l.Restarter, l.Updater = remoteControl(st.dir, log.With("profile", p.ID), sup, *manifestURL, via)
 
 		links = append(links, l)
 		started++
@@ -389,9 +398,9 @@ func stopDaemon(dir string, now time.Time) error {
 const DefaultManifestURL = "https://github.com/agentrq/agentrq/releases/latest/download/agentrqd.json"
 
 // remoteControl builds what restarts and updates this daemon from the panel.
-func remoteControl(stateDir string, log *slog.Logger, sup *supervisor.Supervisor, manifestURL string) (*link.Restarter, *link.Updater) {
+func remoteControl(stateDir string, log *slog.Logger, sup *supervisor.Supervisor, manifestURL string, via proxy.Settings) (*link.Restarter, *link.Updater) {
 	r := newRestarter(stateDir, log, sup)
-	return r, newUpdater(r, log, manifestURL)
+	return r, newUpdater(r, log, manifestURL, via)
 }
 
 // executable is os.Executable, swapped out by a test.
@@ -420,7 +429,7 @@ func newRestarter(stateDir string, log *slog.Logger, sup *supervisor.Supervisor)
 // newUpdater builds the self-update machinery, or nothing when there is no
 // restarter or this build has no release key: a verification step with
 // nothing to verify against is worse than none.
-func newUpdater(r *link.Restarter, log *slog.Logger, manifestURL string) *link.Updater {
+func newUpdater(r *link.Restarter, log *slog.Logger, manifestURL string, via proxy.Settings) *link.Updater {
 	if r == nil {
 		return nil
 	}
@@ -430,7 +439,7 @@ func newUpdater(r *link.Restarter, log *slog.Logger, manifestURL string) *link.U
 	}
 	return &link.Updater{
 		ManifestURL: manifestURL,
-		Client:      &httpClient{timeout: dialTimeout},
+		Client:      &httpClient{timeout: dialTimeout, transport: proxied(via)},
 		Log:         log,
 		GOOS:        runtime.GOOS,
 		GOARCH:      runtime.GOARCH,
@@ -443,15 +452,86 @@ func newUpdater(r *link.Restarter, log *slog.Logger, manifestURL string) *link.U
 // Certificate verification is never disabled here, and there is no flag that
 // would. --insecure permits plain HTTP to a host that asked for it, which the
 // URL already records; it does not mean "and stop checking certificates".
-type dialer struct{}
+//
+// Every attempt, the first and each reconnect, dials through proxy.Dialer:
+// websocket.Dialer's own proxy support is off unless set, and left off it
+// started TLS with the proxy, which answers in plain HTTP.
+type dialer struct {
+	proxy proxy.Settings
+}
 
-func (dialer) Dial(url string, h http.Header) (*websocket.Conn, *http.Response, error) {
-	d := &websocket.Dialer{
-		HandshakeTimeout: dialTimeout,
-		ReadBufferSize:   4096,
-		WriteBufferSize:  4096,
+func (d dialer) Dial(url string, h http.Header) (*websocket.Conn, *http.Response, error) {
+	pd := &proxy.Dialer{Settings: d.proxy}
+	wd := &websocket.Dialer{
+		HandshakeTimeout:  dialTimeout,
+		ReadBufferSize:    4096,
+		WriteBufferSize:   4096,
+		NetDialContext:    pd.DialContext,
+		NetDialTLSContext: pd.DialTLSContext,
 	}
-	return d.Dial(url, h)
+	ws, resp, err := wd.Dial(url, h)
+	var pe *proxy.Error
+	if err != nil && !errors.As(err, &pe) && !errors.Is(err, proxy.ErrBadProxy) {
+		// Connected, and the backend's answer was not a WebSocket.
+		err = fmt.Errorf("backend handshake: %w", err)
+	}
+	return ws, resp, err
+}
+
+// proxyFlags adds --proxy and --no-proxy to a command. What it returns is
+// called after Parse: the environment's settings, with a flag that was given
+// in place of its variable, even an empty one, which turns the proxy off.
+//
+// A flag that cannot be used stops the command. A variable that cannot is
+// skipped with a warning: a socks5 ALL_PROXY set for other tools must not
+// stop a daemon that connected directly before it learned about proxies.
+func proxyFlags(fs *flag.FlagSet) func() (proxy.Settings, error) {
+	p := fs.String("proxy", "", "HTTP proxy to the server, http://[user:pass@]host:port (default $HTTPS_PROXY, or $HTTP_PROXY for an http server, then $ALL_PROXY)")
+	np := fs.String("no-proxy", "", "hosts reached without the proxy, comma-separated (default $NO_PROXY)")
+	return func() (proxy.Settings, error) {
+		s := proxy.FromEnv(os.Getenv)
+		for _, v := range []*string{&s.HTTPSProxy, &s.HTTPProxy} {
+			if err := (proxy.Settings{HTTPSProxy: *v}).Validate(); err != nil {
+				fmt.Fprintf(os.Stderr, "agentrqd: ignoring the proxy in the environment (%v); connecting directly\n", err)
+				*v = ""
+			}
+		}
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "proxy":
+				s.HTTPSProxy, s.HTTPProxy = *p, *p
+			case "no-proxy":
+				s.NoProxy = *np
+			}
+		})
+		return s, s.Validate()
+	}
+}
+
+// proxyEnvNames are the variables proxy.FromEnv reads, in both cases.
+var proxyEnvNames = map[string][]string{
+	"proxy":    {"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"},
+	"no-proxy": {"NO_PROXY", "no_proxy"},
+}
+
+// proxyEnv hands the proxy flags a command was given to the serve an
+// enrolment starts, through its environment: on its command line a proxy's
+// password would be in every `ps` for as long as the daemon ran.
+func proxyEnv(fs *flag.FlagSet) {
+	fs.Visit(func(f *flag.Flag) {
+		for _, name := range proxyEnvNames[f.Name] {
+			_ = os.Setenv(name, f.Value.String())
+		}
+	})
+}
+
+// logProxy says, once per profile, when its connection goes through a proxy.
+// Never the credentials: the proxy is named by scheme, host and port.
+func logProxy(log *slog.Logger, profile string, s proxy.Settings, socketURL string) {
+	u, _ := url.Parse(socketURL) // link.SocketURL built it
+	if p, _ := s.For(u.Scheme, u.Host); p != nil {
+		log.Info("connecting through a proxy", "profile", profile, "proxy", proxy.Redact(p))
+	}
 }
 
 // cmdRollback puts the previous binary back.
