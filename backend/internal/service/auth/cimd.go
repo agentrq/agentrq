@@ -6,6 +6,7 @@ package auth
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/service/egress"
 )
 
 // ClientMetadata is the subset of RFC 7591 client metadata fields this
@@ -67,35 +70,14 @@ type cimdResolver struct {
 // connect to loopback/private/link-local/unspecified addresses, and it never
 // follows HTTP redirects (both required by the draft).
 func NewCIMDResolver() CIMDResolver {
-	dialer := &net.Dialer{Timeout: cimdFetchTimeout}
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
-			if err != nil {
-				return nil, err
-			}
-			if len(ips) == 0 {
-				return nil, fmt.Errorf("cimd: %q did not resolve", host)
-			}
-			// Reject the host outright if ANY of its addresses is special-use,
-			// rather than picking a routable one. A name that resolves to both
-			// a public and an internal address is the shape of a rebinding
-			// attack, and a legitimate client metadata host has no reason to.
-			for _, ip := range ips {
-				if isSpecialUseIP(ip) {
-					return nil, fmt.Errorf("cimd: %q resolves to the special-use address %s", host, ip)
-				}
-			}
-			// Dial the address that was actually validated, never the hostname:
-			// re-resolving here would reopen the DNS-rebinding window between
-			// the check above and the connection.
-			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
-		},
+	d := &cimdDialer{
+		lookup: net.DefaultResolver.LookupIP,
+		dial:   (&net.Dialer{Timeout: cimdFetchTimeout}).DialContext,
+		proxy:  http.ProxyFromEnvironment,
 	}
+	// Proxy stays unset: through a proxy, DialContext opens the tunnel itself,
+	// to the address it validated, which net/http's own CONNECT cannot do.
+	transport := &http.Transport{DialContext: d.DialContext}
 
 	return &cimdResolver{
 		client: &http.Client{
@@ -109,6 +91,51 @@ func NewCIMDResolver() CIMDResolver {
 		},
 		cache: make(map[string]cimdCacheEntry),
 	}
+}
+
+// cimdDialer connects to a client metadata host only at an address it has
+// checked, directly or through the proxy the environment names for it.
+type cimdDialer struct {
+	lookup   func(ctx context.Context, network, host string) ([]net.IP, error)
+	dial     egress.DialFunc
+	proxy    func(*http.Request) (*url.URL, error)
+	proxyTLS *tls.Config
+}
+
+func (d *cimdDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := d.lookup(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("cimd: %q did not resolve", host)
+	}
+	// Reject the host outright if ANY of its addresses is special-use,
+	// rather than picking a routable one. A name that resolves to both
+	// a public and an internal address is the shape of a rebinding
+	// attack, and a legitimate client metadata host has no reason to.
+	for _, ip := range ips {
+		if isSpecialUseIP(ip) {
+			return nil, fmt.Errorf("cimd: %q resolves to the special-use address %s", host, ip)
+		}
+	}
+	// Dial the address that was actually validated, never the hostname:
+	// re-resolving here, or letting a proxy resolve it, would reopen the
+	// DNS-rebinding window between the check above and the connection.
+	target := net.JoinHostPort(ips[0].String(), port)
+	// The fetch is https only, and NO_PROXY is matched against the name.
+	p, err := d.proxy(&http.Request{URL: &url.URL{Scheme: "https", Host: addr}})
+	if err != nil {
+		return nil, fmt.Errorf("cimd: %w", err)
+	}
+	if p == nil {
+		return d.dial(ctx, network, target)
+	}
+	return egress.Tunnel(ctx, d.dial, p, d.proxyTLS, network, target)
 }
 
 // blockedIPNets are the RFC 6890 special-use ranges that Go's own IP

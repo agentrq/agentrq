@@ -157,6 +157,7 @@ cp .env .env.backup
 - DDoS protection is on by default: more than 200 requests in a second blocks an address for a minute
 - Behind a proxy, set `AGENTRQ_TRUSTED_PROXIES` (see [Client addresses](#client-addresses))
 - Use firewall rules to restrict non-HTTP(S) traffic
+- Where outbound traffic must go through an HTTP proxy, set `HTTPS_PROXY` (and `HTTP_PROXY`, or `ALL_PROXY` for both) to its URL, `http://user:password@proxy:3128` with credentials, and `NO_PROXY` to the hosts reached directly. Every outbound call the server makes (sign-in providers, S3, Slack, push, certificates, Sentry, skill imports) takes that proxy. These are environment variables only, never stored in the database or shown on `/admin/config`; a proxy URL that cannot be used stops the server at start, and its password is never logged. Mail (SMTP) is not HTTP and is not proxied.
 
 ### 6. Regular Updates
 
