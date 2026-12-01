@@ -76,24 +76,25 @@ func Setup(getenv func(string) string, setenv func(string, string) error) (Setti
 	return s, nil
 }
 
-// Start is Setup on the process environment, logging the proxies in effect
-// without their credentials. It must run before the first outbound request.
-func Start() error {
-	s, err := Setup(os.Getenv, os.Setenv)
-	if err != nil {
-		return err
+// Start is Setup on the process environment. It must run before the first
+// outbound request, and before the logger is set up, so Log comes after.
+func Start() (Settings, error) {
+	return Setup(os.Getenv, os.Setenv)
+}
+
+// Log names the proxies in effect, without their credentials.
+func (s Settings) Log() {
+	if s.HTTPSProxy == "" && s.HTTPProxy == "" {
+		return
 	}
-	if s.HTTPSProxy != "" || s.HTTPProxy != "" {
-		ev := zlog.Info()
-		if s.HTTPSProxy != "" {
-			ev = ev.Str("https", Redact(s.HTTPSProxy))
-		}
-		if s.HTTPProxy != "" {
-			ev = ev.Str("http", Redact(s.HTTPProxy))
-		}
-		ev.Str("noProxy", s.NoProxy).Msg("outbound connections go through a proxy")
+	ev := zlog.Info()
+	if s.HTTPSProxy != "" {
+		ev = ev.Str("https", Redact(s.HTTPSProxy))
 	}
-	return nil
+	if s.HTTPProxy != "" {
+		ev = ev.Str("http", Redact(s.HTTPProxy))
+	}
+	ev.Str("noProxy", s.NoProxy).Msg("outbound connections go through a proxy")
 }
 
 // Parse reads a proxy URL as net/http does: one with no scheme is http.

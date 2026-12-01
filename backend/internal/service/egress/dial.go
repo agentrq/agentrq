@@ -50,7 +50,9 @@ func Tunnel(ctx context.Context, dial DialFunc, p *url.URL, proxyTLS *tls.Config
 		return nil, fmt.Errorf("cannot reach proxy %s: %w", via, err)
 	}
 	// A proxy that accepts and never answers must not hold the dial open.
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	// raw, never reassigned, so the callback reads nothing this goroutine writes.
+	raw := conn
+	stop := context.AfterFunc(ctx, func() { _ = raw.SetDeadline(time.Now()) })
 	defer stop()
 	if p.Scheme == "https" {
 		cfg := &tls.Config{}
@@ -85,6 +87,11 @@ func Tunnel(ctx context.Context, dial DialFunc, p *url.URL, proxyTLS *tls.Config
 	if resp.StatusCode/100 != 2 {
 		_ = conn.Close()
 		return nil, fmt.Errorf("proxy %s refused CONNECT %s: %s", via, addr, resp.Status)
+	}
+	if !stop() {
+		// The context ended as the tunnel opened: its deadline is already set.
+		_ = conn.Close()
+		return nil, fmt.Errorf("through proxy %s to %s: %w", via, addr, context.Cause(ctx))
 	}
 	if br.Buffered() > 0 {
 		// Whatever the proxy sent past its reply belongs to the target.

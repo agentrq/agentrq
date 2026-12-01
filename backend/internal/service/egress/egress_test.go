@@ -165,9 +165,14 @@ func TestStartLogsTheProxyWithoutItsPassword(t *testing.T) {
 	t.Setenv("HTTP_PROXY", "http://plain:8080")
 	t.Setenv("NO_PROXY", "internal.example")
 	buf := logs(t)
-	if err := Start(); err != nil {
+	s, err := Start()
+	if err != nil {
 		t.Fatal(err)
 	}
+	if buf.Len() != 0 {
+		t.Fatalf("Start logged %q before the logger is set up", buf.String())
+	}
+	s.Log()
 	out := buf.String()
 	for _, want := range []string{`"https":"http://egress:3128"`, `"http":"http://plain:8080"`, `"noProxy":"internal.example"`, "outbound connections go through a proxy"} {
 		if !strings.Contains(out, want) {
@@ -183,9 +188,11 @@ func TestStartLogsOnlyTheProxiesSet(t *testing.T) {
 	clearProxyEnv(t)
 	t.Setenv("http_proxy", "http://plain:8080")
 	buf := logs(t)
-	if err := Start(); err != nil {
+	s, err := Start()
+	if err != nil {
 		t.Fatal(err)
 	}
+	s.Log()
 	if out := buf.String(); strings.Contains(out, `"https"`) || !strings.Contains(out, `"http":"http://plain:8080"`) {
 		t.Fatalf("log = %s", out)
 	}
@@ -194,7 +201,9 @@ func TestStartLogsOnlyTheProxiesSet(t *testing.T) {
 func TestStartIsSilentWithNoProxy(t *testing.T) {
 	clearProxyEnv(t)
 	buf := logs(t)
-	if err := Start(); err != nil || buf.Len() != 0 {
+	s, err := Start()
+	s.Log()
+	if err != nil || buf.Len() != 0 {
 		t.Fatalf("Start = %v, logged %q", err, buf.String())
 	}
 }
@@ -202,7 +211,7 @@ func TestStartIsSilentWithNoProxy(t *testing.T) {
 func TestStartRefusesAnUnusableProxy(t *testing.T) {
 	clearProxyEnv(t)
 	t.Setenv("HTTPS_PROXY", "ftp://u:secret@egress")
-	if err := Start(); !errors.Is(err, ErrBadProxy) {
+	if _, err := Start(); !errors.Is(err, ErrBadProxy) {
 		t.Fatalf("Start = %v, want ErrBadProxy", err)
 	}
 }

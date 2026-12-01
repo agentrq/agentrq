@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -257,6 +258,32 @@ func TestTunnelGivesUpOnASilentProxyWhenTheContextEnds(t *testing.T) {
 	}
 }
 
+// cancelOnRead ends a context once the proxy's reply has been read.
+type cancelOnRead struct {
+	net.Conn
+	cancel context.CancelFunc
+}
+
+func (c cancelOnRead) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.cancel()
+	return n, err
+}
+
+func TestTunnelGivesNoTunnelWhenTheContextEndsAsItOpens(t *testing.T) {
+	p := newConnectProxy(t, nil, ok200, echo(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := netDial(ctx, network, addr)
+		return cancelOnRead{Conn: c, cancel: cancel}, err
+	}
+	c, err := Tunnel(ctx, dial, mustURL(t, "http://"+p.ln.Addr().String()), nil, "tcp", "203.0.113.7:443")
+	if c != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Tunnel = %v, %v; want no connection and the context's error", c, err)
+	}
+}
+
 // socksProxy is a minimal SOCKS5 server for CONNECT with an IPv4 target:
 // no auth, or the username and password it is given. It records the target.
 func socksProxy(t *testing.T, user, pass, upstream string) (string, chan string) {
@@ -386,7 +413,7 @@ func TestStartTakesTheDefaultTransportThroughTheProxy(t *testing.T) {
 }
 
 func e2eChild(t *testing.T) {
-	if err := Start(); err != nil {
+	if _, err := Start(); err != nil {
 		t.Fatal(err)
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()

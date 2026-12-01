@@ -36,7 +36,8 @@ func webApp() fs.FS {
 
 func main() {
 	// Before anything reaches out: net/http reads the proxy settings once.
-	if err := egress.Start(); err != nil {
+	proxies, err := egress.Start()
+	if err != nil {
 		zlog.Fatal().Err(err).Msg("proxy")
 	}
 
@@ -56,6 +57,7 @@ func main() {
 	if err != nil {
 		zlog.Fatal().Err(err).Msg("init")
 	}
+	proxies.Log() // now that the logger carries the server's fields
 
 	// Run the server in the background so we can react to termination signals and shut
 	// down gracefully (drain in-flight requests, flush telemetry) instead of exiting hard.
