@@ -48,7 +48,13 @@ const (
 	MemoryToolDescription = "This workspace's memory: notes that outlive a task, shared by every agent working here. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
 		"load {name}: a memory, " + DefaultMemoryName + " (the index) when no name is given; call it at the start of a task. save {name, content, version}: replaces a memory whole; changing one needs the version load showed, and if refused, load again, merge, retry. delete {name}: removes one."
 	SkillsToolDescription = "The skills this workspace can use. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
-		"search {q}: at the start of a task, to find skills that match the work. load {uri}: a skill's SKILL.md or one of its files, by skill:// URI, when the work needs it. save {uri, content}: writes a skill file. delete {uri}: removes a skill or a file."
+		"search {q}: at the start of a task, to find skills that match the work. load {uri}: a skill's SKILL.md or one of its files, by skill:// URI, when the work needs it. save {uri, content}: writes a skill file. delete {uri}: removes a skill or a file." +
+		SkillsSlashHint
+	// SkillsSlashHint is how an agent finds the skill a message names with a
+	// leading slash, which the composer's / menu inserts: by its URI, because
+	// search matches q as one substring and a paraphrase finds nothing.
+	SkillsSlashHint = " A message that starts with /<name>, like /release-notes, names a skill: load skill://<name> directly, with no search first. " +
+		"Search matches q as one piece of a name or description, not as keywords, so a paraphrase like \"notes for a release\" finds nothing."
 	WorkspaceToolDescription = "This workspace. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
 		"get: the workspace's title and mission. publishEvent {name, taskId, payload}: publishes a named event so subscriber workspaces get their trigger tasks."
 	SiteToolsToolDescription = "The WebMCP tools of websites the human shared with this workspace from the AgentRQ Chrome extension, run in their own Chrome. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
@@ -77,10 +83,11 @@ func (ps *WorkspaceServer) skillsActions() []ToolAction {
 	return []ToolAction{
 		NewToolAction("search", "Find skills by name or description, with the skill:// URI of each one's SKILL.md.", ps.handleSearchSkills).
 			WithAlias("query", "q").
-			WithDetails("Call it at the start of a task, then load the SKILL.md of a skill only when its description matches the work; never load every skill up front. Bodies are not included, and skills the human turned off are not listed.").
+			WithDetails("Call it at the start of a task, then load the SKILL.md of a skill only when its description matches the work; never load every skill up front. q is matched as one piece of a name or description, not as keywords. Bodies are not included, and skills the human turned off are not listed.").
 			WithExample(`{"q": "release"}`),
 		NewToolAction("load", "Read one file of a skill; skill://<name> alone reads its SKILL.md.", ps.handleLoadSkill).
-			WithDetails("A SKILL.md comes with the URIs of the skill's other files: load those only when it points you to them. A skill or file that does not exist, or one turned off, is not an error.").
+			WithDetails("A message that starts with /<name>, like /release-notes patch, names a skill: load skill://<name> directly, with no search first, follow its SKILL.md to the end, and take the rest of the message as what to do with it. " +
+				"A SKILL.md comes with the URIs of the skill's other files: load those only when it points you to them. A skill or file that does not exist, or one turned off, is not an error.").
 			WithExample(`{"uri": "skill://release-notes"}`),
 		NewToolAction("save", "Write one file of a skill, replacing it completely.", ps.handleSaveSkill).
 			WithDetails("Writing skill://<name>/SKILL.md creates or updates the skill: it must start with YAML frontmatter holding a description of at most 1024 characters, and a name, if any, equal to <name>. " +
