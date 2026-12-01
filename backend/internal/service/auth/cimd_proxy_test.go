@@ -70,9 +70,9 @@ func publicLookup(context.Context, string, string) ([]net.IP, error) {
 }
 
 // A client metadata document fetched through the proxy: the tunnel goes to
-// the address the resolver checked, never to a name the proxy would resolve
-// again, and TLS is still checked against the client_id's host.
-func TestCIMD_FetchesThroughTheProxyToTheCheckedAddress(t *testing.T) {
+// the client_id's host, which a domain-allowlisting proxy needs, once the
+// resolver has checked its addresses, and TLS is checked against that host.
+func TestCIMD_FetchesThroughTheProxyByName(t *testing.T) {
 	const clientID = "https://example.com/client.json"
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"client_id":"`+clientID+`","client_name":"Proxied"}`)
@@ -101,8 +101,8 @@ func TestCIMD_FetchesThroughTheProxyToTheCheckedAddress(t *testing.T) {
 	if md.ClientName != "Proxied" {
 		t.Fatalf("metadata = %+v", md)
 	}
-	if got := seen(); len(got) != 1 || got[0] != "CONNECT 8.8.8.8:443" {
-		t.Fatalf("proxy saw %v, want CONNECT to the checked address", got)
+	if got := seen(); len(got) != 1 || got[0] != "CONNECT example.com:443" {
+		t.Fatalf("proxy saw %v, want CONNECT to the client_id's host", got)
 	}
 }
 

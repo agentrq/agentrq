@@ -75,8 +75,8 @@ func NewCIMDResolver() CIMDResolver {
 		dial:   (&net.Dialer{Timeout: cimdFetchTimeout}).DialContext,
 		proxy:  http.ProxyFromEnvironment,
 	}
-	// Proxy stays unset: through a proxy, DialContext opens the tunnel itself,
-	// to the address it validated, which net/http's own CONNECT cannot do.
+	// Proxy stays unset: DialContext opens the tunnel itself, after the
+	// address check, which net/http would run on the proxy's own address.
 	transport := &http.Transport{DialContext: d.DialContext}
 
 	return &cimdResolver{
@@ -123,19 +123,20 @@ func (d *cimdDialer) DialContext(ctx context.Context, network, addr string) (net
 			return nil, fmt.Errorf("cimd: %q resolves to the special-use address %s", host, ip)
 		}
 	}
-	// Dial the address that was actually validated, never the hostname:
-	// re-resolving here, or letting a proxy resolve it, would reopen the
-	// DNS-rebinding window between the check above and the connection.
-	target := net.JoinHostPort(ips[0].String(), port)
 	// The fetch is https only, and NO_PROXY is matched against the name.
 	p, err := d.proxy(&http.Request{URL: &url.URL{Scheme: "https", Host: addr}})
 	if err != nil {
 		return nil, fmt.Errorf("cimd: %w", err)
 	}
 	if p == nil {
-		return d.dial(ctx, network, target)
+		// Dial the address that was actually validated, never the hostname:
+		// re-resolving here would reopen the DNS-rebinding window between
+		// the check above and the connection.
+		return d.dial(ctx, network, net.JoinHostPort(ips[0].String(), port))
 	}
-	return egress.Tunnel(ctx, d.dial, p, d.proxyTLS, network, target)
+	// Through a proxy, the operator's and trusted, CONNECT names the host:
+	// proxies that allow destinations by domain refuse a bare address.
+	return egress.Tunnel(ctx, d.dial, p, d.proxyTLS, network, addr)
 }
 
 // blockedIPNets are the RFC 6890 special-use ranges that Go's own IP
@@ -281,7 +282,8 @@ func (r *cimdResolver) fetch(ctx context.Context, clientID string) (*ClientMetad
 	//    loopback, private, link-local, CGNAT, and the NAT64/6to4 ranges that
 	//    smuggle an IPv4 address inside an IPv6 one). It then dials the address
 	//    it validated rather than the hostname, leaving no window to
-	//    re-resolve, and never follows redirects. parseClientIDURL has already
+	//    re-resolve (through the operator's proxy, which is trusted, it
+	//    names the host after the same check), and never follows redirects. parseClientIDURL has already
 	//    constrained the URL to https with no userinfo, fragment or
 	//    dot-segments, and the response is capped at 5KB.
 	//
