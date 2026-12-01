@@ -23,18 +23,19 @@
 
       <p v-if="loading && !presets.length" class="text-[11px] text-gray-400 dark:text-zinc-500 ml-1">Loading presets…</p>
       <div v-else-if="presets.length" class="grid grid-cols-1 gap-2">
-        <div v-for="preset in presets" :key="preset.name" data-test="preset-row"
-             class="flex items-start justify-between gap-3 p-4 bg-gray-50 dark:bg-zinc-800/50 rounded-sm border border-gray-100 dark:border-zinc-800 hover:border-gray-900 dark:hover:border-white transition-all shadow-sm min-w-0">
+        <!-- Clicking a row edits it, like its pencil. -->
+        <div v-for="preset in presets" :key="preset.name" data-test="preset-row" @click="startEdit(preset)"
+             class="flex items-start justify-between gap-3 p-4 bg-gray-50 dark:bg-zinc-800/50 rounded-sm border border-gray-100 dark:border-zinc-800 hover:border-gray-900 dark:hover:border-white transition-all shadow-sm min-w-0 cursor-pointer">
           <div class="flex flex-col gap-1 min-w-0">
             <span class="text-xs font-bold text-gray-800 dark:text-zinc-200 font-mono">#{{ preset.name }}</span>
             <span class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium whitespace-pre-wrap break-words line-clamp-3">{{ preset.body }}</span>
           </div>
           <div class="shrink-0 flex items-center gap-4">
-            <button type="button" data-test="preset-edit" :aria-label="`Edit #${preset.name}`" @click="startEdit(preset)"
+            <button type="button" data-test="preset-edit" :aria-label="`Edit #${preset.name}`" @click.stop="startEdit(preset)"
                     class="text-gray-300 hover:text-gray-900 dark:hover:text-white transition-colors p-2 -m-2">
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536M9 13l6.232-6.232a2.5 2.5 0 113.536 3.536L12.536 16.536 8 18l1.464-4.536z" /></svg>
             </button>
-            <button type="button" data-test="preset-remove" :aria-label="`Remove #${preset.name}`" @click="remove(preset.name)"
+            <button type="button" data-test="preset-remove" :aria-label="`Remove #${preset.name}`" @click.stop="remove(preset.name)"
                     class="text-gray-300 hover:text-red-500 transition-colors p-2 -m-2">
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
             </button>
@@ -66,14 +67,14 @@
         <!-- The workspace's skills, offered as a word starts with `/`. -->
         <SlashCommandMenu :menu="skillMenu" @accept="skillMenu.accept" />
       </div>
-      <div class="flex items-center gap-3">
-        <button type="button" data-test="preset-add" :disabled="!canAdd" @click="submit"
-                :class="PRIMARY_BUTTON">
-          {{ saving ? 'Saving…' : editing ? 'Save Preset' : 'Add Preset' }}
-        </button>
+      <div data-test="preset-actions" class="flex items-center justify-end gap-3">
         <button v-if="editing" type="button" data-test="preset-cancel" @click="clear"
                 :class="SECONDARY_BUTTON">
           Cancel
+        </button>
+        <button type="button" data-test="preset-add" :disabled="!canAdd" @click="submit"
+                :class="PRIMARY_BUTTON">
+          {{ saving ? 'Saving…' : editing ? 'Save Preset' : 'Add Preset' }}
         </button>
       </div>
     </div>
