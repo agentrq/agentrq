@@ -23,7 +23,7 @@ Read those files beside this one, or with `skills load`.
 
 1. **Start**: set a not started or blocked task `ongoing` first (`task.updateStatus`), so no other agent takes it; then `workspace.get`.
 2. **Remember**: `memory.load` first (no name: `memory.md`, the index); `memory.save` lessons.
-3. **Skills**: `skills.search` at the start; `skills.load` a matching `SKILL.md` and follow it; `skills.save` one you improve.
+3. **Skills**: on `/<name>`, `skills.load` `skill://<name>` and follow it; `skills.save` one you improve.
 4. **Share everything**: `task.reply` what you do and why, files, commands, errors, decisions.
 5. **Progress**: reply at every milestone, a `ui` card if it has structure; never go silent.
 6. **Ask**: `task.elicit` waits for the answer; or `reply`.

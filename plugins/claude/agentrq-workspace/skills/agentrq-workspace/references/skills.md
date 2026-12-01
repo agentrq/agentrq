@@ -2,16 +2,16 @@
 
 The account's playbooks for kinds of task, the same format as Claude Code skills. When you improve one this workspace uses, save it so the next agent gets the better one.
 
-- `search`: `q` matches a skill's name or description; each result has its `SKILL.md`'s `skill://` URI. Call it at the start of a task.
-Examples:
-```json
-{ "action": "search", "payload": { "q": "release" } }
-```
-
-- `load`: one file by `uri` (`skill://<name>/<path>`; `skill://<name>` alone reads its `SKILL.md`). Load a matching skill's `SKILL.md` and follow it; its other files only when it points you to them.
+- `load`: one file by `uri` (`skill://<name>/<path>`; `skill://<name>` alone reads its `SKILL.md`). **When the task description or the user's message includes `/<name>`, load `skill://<name>` directly, with no search first**, and follow its `SKILL.md` to the end; the rest of the message is what to do with it. For `/release-notes v1.2`:
 Examples:
 ```json
 { "action": "load", "payload": { "uri": "skill://release-notes" } }
+```
+
+- `search`: `q` matches a skill's name or description as one piece, not as keywords, so a paraphrase finds nothing; each result has its `SKILL.md`'s `skill://` URI. Use it when a `/<name>` load finds nothing, with `q` set to that name.
+Examples:
+```json
+{ "action": "search", "payload": { "q": "release-notes" } }
 ```
 
 - `save`: `uri` and `content`; replaces the file whole. Writing `SKILL.md` creates or updates the skill: it starts with YAML frontmatter holding a `description`. A skill shared with a team needs the `version` `load` showed.

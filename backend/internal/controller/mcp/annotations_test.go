@@ -155,6 +155,21 @@ func TestToolDescriptionsFitClaudeCode(t *testing.T) {
 	}
 }
 
+// A message's leading /<name> is a skill, found by its URI: search matches q
+// as one substring, so an agent that searches a paraphrase misses the skill.
+func TestSkillsToolLoadsASlashNameByURI(t *testing.T) {
+	for _, tool := range toolsOverTheWire(t) {
+		if tool["name"] != "skills" {
+			continue
+		}
+		if d, _ := tool["description"].(string); !strings.HasSuffix(d, SkillsSlashHint) {
+			t.Errorf("the skills tool's description %q does not end with the slash-name hint", d)
+		}
+		return
+	}
+	t.Error("the workspace server offers no skills tool")
+}
+
 // The workspace's task tool sends its agent to agentrq-ws for attachments,
 // which keeps their base64 out of the agent's context.
 func TestTaskToolPointsAtTheCLI(t *testing.T) {
