@@ -174,6 +174,33 @@ func TestValidate_Messages(t *testing.T) {
 	}
 }
 
+func TestValidate_OldVersionNamesTheCatalogOnlyWhenItIsWrongToo(t *testing.T) {
+	hint := `version must be "1.0", and createSurface's catalogId "` + BasicCatalogID + `" or "` + AgentRQCatalogID + `"`
+	tests := map[string]struct {
+		raw  json.RawMessage
+		want []string
+	}{
+		"v0.9 surface and catalog": {
+			ui(`{"version":"v0.9","createSurface":{"surfaceId":"s","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"}}`,
+				`{"version":"v0.9","updateComponents":{"surfaceId":"s","components":[]}}`),
+			[]string{"ui[0]: " + hint, `ui[1]: version must be "1.0"`},
+		},
+		"no catalog":          {ui(`{"version":"0.9","createSurface":{"surfaceId":"s"}}`), []string{"ui[0]: " + hint}},
+		"right catalog":       {ui(`{"version":"0.9","createSurface":{"surfaceId":"s","catalogId":"` + BasicCatalogID + `"}}`), []string{`ui[0]: version must be "1.0"`}},
+		"legacy ours":         {ui(`{"version":"0.9","createSurface":{"surfaceId":"s","catalogId":"` + LegacyAgentRQCatalogID + `"}}`), []string{`ui[0]: version must be "1.0"`}},
+		"body not an object":  {ui(`{"version":"0.9","createSurface":"s"}`), []string{`ui[0]: version must be "1.0"`}},
+		"not a createSurface": {ui(`{"version":"0.9","deleteSurface":{"surfaceId":"s"}}`), []string{`ui[0]: version must be "1.0"`}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, err := svc(t).Validate(context.Background(), tc.raw, Options{})
+			if got := problems(t, err); !slices.Equal(got, tc.want) {
+				t.Errorf("problems\n got %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestValidate_AcceptsEveryKindOfMessage(t *testing.T) {
 	raw := ui(
 		create(`,"sendDataModel":true,"dataModel":{"a":1},"metadata":{"extensions":{"éxtra_1":{"x":1},"_k":2}}`),

@@ -218,6 +218,13 @@ func (v *validator) message(i int, m, p any) {
 		return
 	}
 	if obj["version"] != "1.0" {
+		// A client on an older version names that version's catalog too:
+		// say both, so one retry fixes them.
+		body, _ := obj["createSurface"].(map[string]any)
+		if id, _ := body["catalogId"].(string); body != nil && !slices.Contains(acceptedCatalogIDs, id) {
+			v.addf(`%s: version must be "1.0", and createSurface's catalogId %q or %q`, at, BasicCatalogID, AgentRQCatalogID)
+			return
+		}
 		v.addf(`%s: version must be "1.0"`, at)
 		return
 	}
