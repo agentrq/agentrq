@@ -56,13 +56,13 @@
                 <span class="w-1.5 h-1.5 rounded-full" :class="taskDotClass(task.status)"></span>
                 <span class="hidden @min-[48rem]:inline">{{ task.status }}</span>
               </span>
-              <!-- Icon only where the header is narrow, named by its tooltip. -->
-              <button type="button" data-test="clone-task" aria-label="Clone to my workspace" @click="cloning = true"
-                      @mouseenter="tooltipStore.show($event, 'Clone to my workspace', 'bottom')"
+              <!-- An icon only, the size and colour of the status beside it,
+                   named by its tooltip. -->
+              <button type="button" data-test="clone-task" aria-label="Clone this task to your workspace" @click="cloning = true"
+                      @mouseenter="tooltipStore.show($event, 'Clone this task to your workspace', 'bottom')"
                       @mouseleave="tooltipStore.hide()"
-                      :class="['h-7 whitespace-nowrap', CHAT_PRIMARY_BUTTON]">
-                <svg data-test="clone-icon" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></svg>
-                <span class="hidden @min-[48rem]:inline">Clone to my workspace</span>
+                      class="h-7 w-7 shrink-0 flex items-center justify-center rounded-lg text-gray-700 dark:text-zinc-200 bg-gray-100 dark:bg-zinc-800 hover:bg-gray-200 dark:hover:bg-zinc-700 transition-colors">
+                <ForkIcon data-test="clone-icon" class="w-3.5 h-3.5" />
               </button>
             </template>
             <template v-else>
@@ -1054,6 +1054,7 @@ import { agentText } from '../composables/useTeamTexts';
 import { lostTeam, teamEvent, useTeamMode } from '../composables/useTeamMode';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
 import CloneTaskModal from '../components/CloneTaskModal.vue';
+import ForkIcon from '../components/ForkIcon.vue';
 import { elicitOutcome, elicitRows, isElicitExpired } from '../composables/useElicitAnswer';
 import { withRequestAnswered } from '../composables/useRequestAnswer';
 import { cardReadOnly as cardReadOnlyFor, useCardActions } from '../composables/useCardActions';
