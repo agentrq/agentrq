@@ -81,7 +81,7 @@ export const VIEWER_SESSION = 0
  */
 export function encodeFrame(type, sessionId, payload = new Uint8Array()) {
   // Tested for string rather than `instanceof Uint8Array`: a typed array that
-  // crossed a realm boundary — Electron's preload seam, a worker — fails that
+  // crossed a realm boundary — the desktop bridge, a worker — fails that
   // check and would be stringified into its own comma-separated digits.
   const body = typeof payload === 'string' ? new TextEncoder().encode(payload) : payload
   const out = new Uint8Array(HEADER_SIZE + body.length)

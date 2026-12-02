@@ -75,8 +75,8 @@ export function drawerFrameUrl() {
 }
 
 /**
- * The origin the app itself is served from — `app://agentrq` in Electron, and
- * whatever the shell serves it from elsewhere. Read when asked, never frozen
+ * The origin the app itself is served from — the desktop app's own scheme, or
+ * the web server. Read when asked, never frozen
  * into a constant, so a shell on another origin needs no change here.
  */
 export function appOrigin() {

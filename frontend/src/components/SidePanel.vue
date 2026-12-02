@@ -110,9 +110,7 @@
         </button>
       </div>
 
-      <!-- The page. The element is created in script rather than declared
-           here: its `src` has to be set before it is attached, and a
-           `<webview>` is not an element the template compiler knows. -->
+      <!-- The page: the shell's guest, mounted into this host in script. -->
       <div class="relative flex-1 min-h-0">
         <div ref="hostRef" data-side-panel-host :class="['absolute inset-0', shown ? '' : 'invisible', dragging ? 'pointer-events-none' : '']"></div>
 
@@ -140,10 +138,9 @@
 /**
  * The desktop app's side panel.
  *
- * A `<webview>`, not a native view laid over the window, so the app's own
- * menus, dialogs and toasts still draw on top of it. What it may do is decided
- * in the main process (`desktop/src/main/side-panel/`), which overwrites every
- * guest's preferences before it is attached; nothing set here can loosen that.
+ * The page itself is the shell's guest (`usePanelGuest`), mounted into the
+ * host element below. What it may do is decided by the shell; nothing set here
+ * can loosen that.
  */
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { CHAT_PRIMARY_BUTTON } from '../utils/formStyles'
@@ -154,8 +151,6 @@ import SidePanelPermissions from './SidePanelPermissions.vue'
 import ResizeHandle from './ResizeHandle.vue'
 
 const props = defineProps({
-  /** Test seam: what makes the Electron guest's element. */
-  createGuest: { type: Function, default: () => document.createElement('webview') },
   /** Test seam: the shell's bridge. */
   bridge: { type: Object, default: () => globalThis.window?.agentrq?.sidePanel },
 })
@@ -174,7 +169,7 @@ const failure = ref('')
 const dragging = ref(false)
 const nav = reactive({ canGoBack: false, canGoForward: false, loading: false })
 
-/** The guest element, once it exists. */
+/** The guest, once it exists. */
 let guest = null
 /** The URL the guest is showing, which is not always the one typed. */
 const current = ref(panel.state.url)
@@ -228,7 +223,7 @@ function openPage(page) {
   show(page.url)
 }
 
-// Find in page. The guest searches and reports back with `found-in-page`.
+// Find in page. The guest searches and reports back with `found`.
 const findRef = ref(null)
 const finding = ref(false)
 const findText = ref('')
@@ -314,7 +309,7 @@ function show(url) {
 }
 
 function mountGuest(url) {
-  guest = usePanelGuest({ bridge: props.bridge, options: { createElement: props.createGuest } })
+  guest = usePanelGuest({ bridge: props.bridge })
   guest.on('loading', (loading) => {
     nav.loading = loading
     if (!loading) refreshNav()
@@ -377,8 +372,7 @@ watch(() => panel.state.url, (url) => {
   if (url && url !== current.value && isPanelUrl(url)) show(url)
 })
 
-// The guest decides what hiding it and dragging over it take; Electron's is
-// the host's own classes above.
+// The guest decides what hiding it and dragging over it take.
 watch(shown, (visible) => guest?.setVisible(visible))
 watch(dragging, (isDragging) => guest?.setDragging(isDragging))
 

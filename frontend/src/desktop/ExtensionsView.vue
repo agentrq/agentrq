@@ -49,7 +49,7 @@
         {{ notice }}
       </div>
 
-      <!-- Tauri only: Electron bundles Node. Said up front with its size,
+      <!-- Only while the app has no Node yet. Said up front with its size,
            because nothing downloads it on the way to something else. -->
       <div v-if="!nodeInstalled" data-test="node-banner"
            class="mb-6 px-3 py-2.5 rounded-sm border border-gray-200 dark:border-zinc-800 bg-gray-50 dark:bg-zinc-900 flex items-start justify-between gap-4">

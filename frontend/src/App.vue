@@ -607,7 +607,7 @@ import { useExtensionShortcuts } from './composables/useExtensionShortcuts'
 import ExtensionViewPanel from './components/ExtensionViewPanel.vue'
 
 const appVersion = __APP_VERSION__
-// Desktop progress comes from the Electron updater, the web's from the service worker.
+// Desktop progress comes from the app's updater, the web's from the service worker.
 const registeredSW = withUpdateProgress(useRegisterSW())
 const { needRefresh, updateServiceWorker } = registeredSW
 const updateProgress = registeredSW.progress ?? ref(null)

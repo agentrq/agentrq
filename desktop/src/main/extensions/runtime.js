@@ -20,11 +20,10 @@ import { CONSENT_ORDER, availableConsents, narrowConsent } from './tool-calls.js
  * with an extension that is loaded but was never granted anything, or one that
  * was uninstalled and left a cron task running every night.
  *
- * This is that sequence, and it lives here rather than in `index.js` for one
- * reason: `index.js` imports Electron at module scope and is excluded from
- * coverage, so anything that ends up in it is code nobody can test. What belongs
- * there is wiring — a dialog, a path, a session — and what belongs here is every
- * decision about what happens when.
+ * This is that sequence, and it lives here rather than in the shell for one
+ * reason: what the shell holds is wiring — a dialog, a path, a session — and
+ * every decision about what happens when belongs where it is tested without a
+ * shell, which is here.
  *
  * ## A grant is checked against the manifest on every load
  *

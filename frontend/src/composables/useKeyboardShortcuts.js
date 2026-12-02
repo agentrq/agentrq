@@ -16,7 +16,7 @@ import { onMounted, onUnmounted } from 'vue';
  *   own menu. (Cmd+Shift+N is *New Incognito Window*, so shifting it does not
  *   help either; the desktop app's menu reaches the same conclusion.)
  * - **Cmd+H** is *Hide Application* on macOS, handled by the window server
- *   before any application — browser or Electron — is offered the event.
+ *   before any application — browser or desktop app — is offered the event.
  * - **Cmd+M** is *Minimize Window* on macOS, in the standard Window menu.
  *
  * A handler bound to those would simply never fire, which is worse than having

@@ -590,7 +590,7 @@
                           On iPhone and iPad, push needs the app on your Home Screen: tap Share, then Add to Home Screen, and open AgentRQ from there.
                         </p>
                         <!--
-                          Desktop only. Web Push has no Electron equivalent, so the desktop app
+                          Desktop only. Web Push does not reach the desktop app, so it
                           raises native notifications from the event stream instead; this is the
                           switch for that, per workspace.
                         -->

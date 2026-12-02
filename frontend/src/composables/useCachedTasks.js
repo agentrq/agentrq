@@ -48,7 +48,7 @@ export function cacheSettingKey(workspaceId) {
  * setting. What it controls is a per-device store against a per-device quota,
  * so the same workspace can be cached on one machine and not another, and
  * neither learns about the other. On the desktop each profile has its own
- * Electron session partition, so profiles get their own answer for free.
+ * webview storage, so profiles get their own answer for free.
  *
  * A storage that cannot be read resolves to **off**, not on. Failing to cache
  * costs a little speed; caching for someone who turned it off breaks a promise

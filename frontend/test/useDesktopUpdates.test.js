@@ -152,7 +152,7 @@ describe('useRegisterSW on the desktop', () => {
   })
 
   it('stays inert with no bridge, exactly as the plain stub does', async () => {
-    // This is what the frontend's own test run and any non-Electron context see.
+    // This is what the frontend's own test run and any context without the desktop bridge see.
     const { needRefresh, updateServiceWorker } = useRegisterSW()
 
     expect(needRefresh.value).toBe(false)

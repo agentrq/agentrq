@@ -20,8 +20,8 @@
  * fallback the Go backend does, so ordinary history routing works.
  *
  * No service worker is registered. The desktop app's assets are already local,
- * and updates arrive through electron-updater (phase 6, task 0huaAvwzIuH)
- * rather than a waiting worker.
+ * and updates arrive through the app's own updater rather than a waiting
+ * worker.
  */
 import { createApp, watch } from 'vue'
 import { createWebHistory } from 'vue-router'

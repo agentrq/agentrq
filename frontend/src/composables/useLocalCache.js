@@ -174,8 +174,8 @@ export function toAttachmentRecords(task, now = Date.now()) {
  * The user is in the name because a browser origin outlives a session: sign out
  * of the web app, sign in as someone else, and a shared name would hand the
  * second person the first person's task titles. The desktop app needs no such
- * care between *profiles* — each runs on its own Electron session partition,
- * which gives it its own storage — but a single profile whose account changes
+ * care between *profiles* — each has its own webview storage — but a single
+ * profile whose account changes
  * has exactly the web build's problem.
  */
 export function databaseName(userId) {

@@ -536,7 +536,7 @@ export async function serverOrigin() {
  * why this exists. Every other call in this module is a same-origin relative
  * URL, and that is what lets the desktop app forward it through its `app://`
  * handler with the cookie attached in the main process. A WebSocket cannot be
- * forwarded that way — Electron's handler does not intercept upgrades — so the
+ * forwarded that way — a custom scheme's handler never sees an upgrade — so the
  * socket's URL is necessarily absolute, its upgrade is a cross-site request,
  * and the browser withholds a SameSite=Lax cookie from it. The desktop
  * terminal therefore never connected at all.
@@ -559,8 +559,8 @@ export async function terminalTicket(sessionId) {
  * The WebSocket a terminal session is watched over.
  *
  * This is one of the two **absolute** URLs in the frontend, and a deliberate
- * exception to the rule in AGENTS.md rather than an oversight: Electron's
- * custom-protocol handler — which forwards every other API call to the
+ * exception to the rule in AGENTS.md rather than an oversight: the desktop
+ * app's `app://` handler — which forwards every other API call to the
  * configured server — does not intercept WebSockets, so a relative URL would
  * resolve to `app://` and simply fail to open.
  *

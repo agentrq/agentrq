@@ -105,7 +105,7 @@ export function readToolResult(message) {
  * @param {() => string} deps.endpoint  Where to POST. Read each time, because
  *   the server a profile points at can change while the app is open.
  * @param {() => Promise<object>} [deps.headers]  Credentials, per request.
- * @param {Function} [deps.fetchImpl]  Electron's session-aware fetch in the app.
+ * @param {Function} [deps.fetchImpl]  the profile's own fetch in the app.
  */
 export function createMcpClient({ endpoint, headers = async () => ({}), fetchImpl = fetch }) {
   let sessionId = ''
@@ -134,7 +134,7 @@ export function createMcpClient({ endpoint, headers = async () => ({}), fetchImp
     return {
       status: response.status,
       ok: response.ok,
-      // Header names are case-insensitive, and Electron's Headers normalises;
+      // Header names are case-insensitive, and a Headers object normalises;
       // reading it through `.get` avoids depending on which case arrived.
       session: response.headers?.get?.('mcp-session-id') ?? '',
       message: parseBody(response.headers?.get?.('content-type') ?? '', text),

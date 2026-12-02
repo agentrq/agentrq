@@ -10,7 +10,7 @@
  * file is what makes it an extension. Everything downstream — the catalogue, the
  * installer, the grant screen — trusts what comes out of here, so this is
  * deliberately the most testable thing in the feature: pure functions, no
- * Electron, no network, no filesystem.
+ * shell, no network, no filesystem.
  *
  * ## Every rejection carries a reason, and the reason is copy
  *

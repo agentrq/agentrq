@@ -8,7 +8,7 @@
  * The application itself is assembled in `app.js`, which the desktop renderer
  * calls too. Only what is genuinely browser-specific belongs here: the base
  * path the Go backend injects into index.html, the service worker, which
- * the desktop build replaces with electron-updater, reloading a tab whose
+ * the desktop build replaces with the app's own updater, reloading a tab whose
  * build a deploy replaced, and telling the Chrome
  * extension's popup, when it frames the app, which page is open.
  */

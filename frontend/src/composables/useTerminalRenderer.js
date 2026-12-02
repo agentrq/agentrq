@@ -17,7 +17,7 @@
  * ## Why it is a list rather than an addon
  *
  * **WebGL is not always there.** Some Linux boxes, most VMs, a Chromium started
- * without a GPU, and the Electron build on a machine with a blocked driver all
+ * without a GPU, and a desktop webview on a machine with a blocked driver all
  * fail it — and they fail it *late*, inside `activate()`, not in the
  * constructor, so `new WebglAddon()` succeeding proves nothing. Each candidate
  * is therefore tried by loading it, and a throw moves to the next one. The last
