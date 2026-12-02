@@ -45,6 +45,9 @@
   },
   "overrides": {
     "sharp": "^0.35.5",
-    "adm-zip": "^0.6.1"
+    "adm-zip": "^0.6.1",
+    "workbox-build": {
+      "glob": "^14.0.7"
+    }
   }
 }
