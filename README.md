@@ -218,10 +218,10 @@ AgentRQ follows a decoupled service-oriented architecture:
 - **Glassmorphism**: A sleek, premium design language with smooth transitions and real-time updates.
 - **Reactive State**: Synchronized with the backend via SSE events.
 
-### Desktop (Electron)
+### Desktop (Tauri)
 - **Same application, native shell**: the desktop app renders the *same* Vue components as the browser, so the two never diverge.
 - **Native notifications**: agent activity reaches you while the window is in the background, with a dock or taskbar badge.
-- **Tray, global shortcut, deep links**: `Cmd/Ctrl+Shift+N` from anywhere, and `agentrq://` URLs that open the app at a specific task.
+- **Tray, global shortcut, deep links**: `Cmd/Ctrl+Shift+N` from anywhere, and `agentrq-tauri://` URLs that open the app at a specific task.
 - **Auto-updating**: checks in the background and installs on restart.
 
 ## 💻 Desktop App
@@ -241,7 +241,7 @@ On Windows, in PowerShell:
 irm https://agentrq.com/install.ps1 | iex
 ```
 
-Both install the [Tauri build](docs/DESKTOP.md#preview-tauri-build). Or **[download the latest release →](https://github.com/agentrq/agentrq-desktop/releases/latest)**
+Or **[download the latest release →](https://github.com/agentrq/agentrq-desktop/releases/latest)**
 
 | Platform | Download |
 |---|---|
@@ -250,10 +250,8 @@ Both install the [Tauri build](docs/DESKTOP.md#preview-tauri-build). Or **[downl
 | Linux | `.AppImage` or `.deb` — x64 and arm64 |
 | iPhone and iPad | No download: add the web app to your Home Screen from Safari — see [AgentRQ on iPhone and iPad](docs/IPHONE.md) |
 
-Builds are currently **unsigned**, so a hand-downloaded build warns on first
-launch on macOS and Windows, and macOS cannot auto-update until signing
-certificates are in place — the install command above is the way around both.
-Connecting to a server and troubleshooting are covered in the
+A hand-downloaded build may warn on first launch on macOS and Windows; the
+install command above avoids it on macOS. Connecting to a server and troubleshooting are covered in the
 [Desktop Guide](docs/DESKTOP.md).
 
 ## Extending the desktop app
@@ -386,13 +384,9 @@ does an ACP gateway older than the release that learned to switch on request:
 it says which model it is on without claiming it can change it. Nothing to
 configure either way.
 
-To run it from source:
-
-```bash
-make install       # dependencies for the whole repo
-make desktop-dev   # run the desktop app against a local server
-make desktop       # build installers into desktop/release/
-```
+It is built from this repository's frontend in
+[agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop), whose
+README covers running it from source.
 
 ## 🛠 Getting Started
 
@@ -427,7 +421,7 @@ make dev
 ```
 
 The frontend will be available at `http://localhost:5173`. For the desktop app,
-run `make desktop-dev` in another terminal — see the [Desktop Guide](docs/DESKTOP.md).
+see the [Desktop Guide](docs/DESKTOP.md).
 
 ### Self-Hosting (Docker)
 For running the production or development stack using the pre-built Docker image, see the [Self-Hosting Setup Guide](SETUP.md).
@@ -694,7 +688,7 @@ Test coverage of each tested component, measured on `main` in November 2026. Whe
 |-----------|----------|---------|-----------|
 | Backend (Go) | 98.4% | — | `make mocks && cd backend && go test ./internal/... -cover` |
 | Frontend (Vue) | 100% | 100% | `cd frontend && npm run test:coverage` |
-| Desktop (Electron) | 100% | 100% | `cd desktop && npm run test:coverage` |
+| Desktop (shared code in `desktop/`) | 100% | 100% | `cd desktop && npm run test:coverage` |
 | `agentrqd` daemon (Go) | 87.2% | — | `cd daemon && go test ./... -cover` |
 | WebAssembly hooks (Go) | 100% | — | `cd wasm-hooks && go test ./... -cover` |
 | `agentrq-ws` CLI | 100% lines, 98.3% branches | 100% lines, 95% branches | `cd cli/agentrq-ws && npm run test:ci` |

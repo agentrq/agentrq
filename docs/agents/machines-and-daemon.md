@@ -18,9 +18,8 @@ pseudo-terminals, and streams them to the browser.
 - **`terminalSocketUrl` and `serverOrigin` are the only absolute URLs in the
   frontend**, and they are a deliberate exception to the
   no-absolute-API-URLs rule in [`AGENTS.md`](../../AGENTS.md) rather than an
-  oversight: Electron's custom-protocol handler forwards `/api` but does not
-  intercept WebSockets, so a relative URL would resolve to `app://` and never
-  open. Both ask the shell where the server is. Nothing else should.
+  oversight: the desktop app's proxy forwards `/api` but not WebSockets, so a
+  relative URL would resolve to the app's own origin and never open. Both ask the shell where the server is. Nothing else should.
 - **The socket authenticates with a ticket, not the `at` cookie**, and the
   section below says why. A ticket lasts a minute, so it is fetched per
   connection attempt and never cached.
@@ -236,7 +235,7 @@ For its whole life before this was fixed, the desktop terminal said
 "Connecting" and stopped. The browser's worked. Two separate things made that
 happen, and neither of them is visible anywhere near the terminal code.
 
-**The policy refused the socket.** `buildCSP` in `desktop/src/main/protocol.js`
+**The policy refused the socket.** The desktop app's content security policy
 emitted `connect-src 'self' <model hosts>`, and `'self'` is the `app://`
 origin. The socket is deliberately addressed absolutely, at the configured
 server — so Chromium refused it. The way it refuses is the part worth

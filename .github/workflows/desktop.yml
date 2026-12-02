@@ -1,5 +1,8 @@
 name: Desktop App
 
+# The code the desktop app in agentrq/agentrq-desktop builds from this
+# repository: the renderer entry, the bridge, the extension host.
+
 on:
   push:
     branches:
@@ -23,8 +26,7 @@ env:
 jobs:
   test:
     name: Test and build
-    # The renderer bundles the same sources on every platform, but the main
-    # process touches per-platform paths, so all three are built.
+    # The extension host touches per-platform paths, so all three run.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -58,12 +60,8 @@ jobs:
       - name: Test with coverage
         working-directory: desktop
         # The coverage thresholds in vitest.config.mjs are the gate — a drop
-        # below 100% on the main-process modules fails here.
+        # below 100% fails here.
         run: npm run test:coverage
-
-      - name: Build
-        working-directory: desktop
-        run: npm run build
 
       - name: Check version is in lockstep with the rest of the repo
         working-directory: desktop

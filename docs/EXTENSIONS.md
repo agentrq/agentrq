@@ -943,4 +943,4 @@ pattern:
 | Extensions' own settings storage | `desktop/src/main/extensions/storage.js` |
 | The grant screen's rules | `frontend/src/composables/useExtensionGrant.js` |
 | The view vocabulary | `frontend/src/composables/useExtensionView.js` |
-| Side panel pages: serving, and the page's bridge | `desktop/src/main/side-panel/ext-scheme.js`, `bridge.js`, `desktop/src/preload/panel.js` |
+| Side panel pages: the page's bridge | `desktop/src/main/side-panel/bridge.js`; serving them is the desktop app's, in agentrq/agentrq-desktop |

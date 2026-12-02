@@ -3,40 +3,15 @@
   "private": true,
   "version": "0.19.25",
   "license": "AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial",
-  "description": "AgentRQ desktop app \u2014 AI-powered task queue for autonomous agents",
-  "desktopName": "agentrq-desktop.desktop",
+  "description": "Code the AgentRQ desktop app (agentrq/agentrq-desktop) builds from this repository: its renderer entry, the bridge it implements, and the extension host",
   "type": "module",
-  "main": "dist/main/index.js",
   "scripts": {
-    "dev": "node scripts/dev.mjs",
-    "build": "node scripts/build.mjs",
-    "start": "npm run build && electron .",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "spike:eventsource": "npm run build && electron scripts/spike-eventsource.mjs",
-    "verify:e2e": "npm run build && electron scripts/verify-e2e.mjs",
-    "verify:extensions": "npm run build && electron scripts/verify-extensions.mjs",
-    "verify:connection": "npm run build && electron scripts/verify-connection.mjs",
-    "verify:markdown-links": "npm run build && electron scripts/verify-markdown-links.mjs",
-    "verify:webmcp": "npm run build && electron scripts/verify-webmcp.mjs",
-    "verify:ui-telemetry": "npm run build && electron scripts/verify-ui-telemetry.mjs",
-    "verify:side-panel": "npm run build && electron scripts/verify-side-panel.mjs",
-    "check:versions": "node scripts/check-versions.mjs",
-    "icons": "node scripts/generate-icons.mjs",
-    "package": "npm run build && electron-builder --publish never",
-    "package:dir": "npm run build && electron-builder --dir"
-  },
-  "dependencies": {
-    "electron-updater": "^6.6.2"
+    "check:versions": "node scripts/check-versions.mjs"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.0.0",
-    "@vitejs/plugin-vue": "^6.0.1",
     "@vitest/coverage-v8": "^5.0.5",
-    "electron": "^44.9.3",
-    "electron-builder": "^26.0.12",
-    "tailwindcss": "^4.0.0",
-    "vite": "^8.3.4",
     "vitest": "^5.0.5"
   },
   "volta": {

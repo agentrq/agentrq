@@ -6,7 +6,7 @@
 // enrolled with, and where each one lives.
 //
 // The rules here are deliberately the same ones the desktop app already
-// settled, in desktop/src/main/profiles.js. Its defining sentence carries over
+// settled for its profiles (agentrq/agentrq-desktop). Its defining sentence carries over
 // unchanged:
 //
 //	A profile is an account. [...] Each profile carries its own server URL [...]
