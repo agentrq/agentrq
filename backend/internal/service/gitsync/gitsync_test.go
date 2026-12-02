@@ -65,6 +65,20 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	switch {
+	case len(f.branches) == 0 && strings.HasPrefix(p, "/git/"):
+		// GitHub's git data API on a repository with no commit.
+		write(409, map[string]any{"message": "Git Repository is empty."})
+	case r.Method == http.MethodPut && strings.HasPrefix(p, "/contents/"):
+		b := body["branch"].(string)
+		if _, ok := f.branches[b]; ok {
+			write(422, nil)
+			return
+		}
+		c, _ := base64.StdEncoding.DecodeString(body["content"].(string))
+		id := f.id("c")
+		f.commits[id] = map[string][]byte{strings.TrimPrefix(p, "/contents/"): c}
+		f.branches[b] = id
+		write(201, map[string]any{"commit": map[string]any{"sha": id}})
 	case r.Method == http.MethodGet && p == "":
 		write(200, map[string]any{"default_branch": f.def})
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/git/ref/heads/"):
@@ -307,18 +321,15 @@ func TestGitHubPushErrors(t *testing.T) {
 	for name, tc := range map[string]struct {
 		before func(w http.ResponseWriter, r *http.Request) bool
 		branch bool
-		def    string
 		want   error
 		text   string
 	}{
 		"ref unauthorized": {before: fail("GET", "/repos/o/r/git/ref/heads/agentrq", 401, ""), want: ErrDenied},
 		"ref forbidden":    {before: fail("GET", "/repos/o/r/git/ref/heads/agentrq", 403, ""), want: ErrDenied},
-		"ref empty repo":   {before: fail("GET", "/repos/o/r/git/ref/heads/agentrq", 409, ""), want: ErrEmptyRepository},
 		"ref other":        {before: fail("GET", "/repos/o/r/git/ref/heads/agentrq", 500, ""), text: "answered 500 to reading the branch"},
 		"repo exact missing": {before: func(w http.ResponseWriter, r *http.Request) bool {
 			return r.URL.Path == "/repos/o/r" && fail("GET", "/repos/o/r", 404, "")(w, r)
 		}, want: ErrNotFound},
-		"default missing":     {def: "trunk", want: ErrEmptyRepository},
 		"default other":       {before: fail("GET", "/repos/o/r/git/ref/heads/main", 500, ""), text: "reading the default branch"},
 		"commit refused":      {branch: true, before: fail("GET", "/repos/o/r/git/commits/", 500, ""), text: "reading the branch's commit"},
 		"root tree refused":   {branch: true, before: fail("GET", "/repos/o/r/git/trees/t", 500, ""), text: "reading the branch's files"},
@@ -359,9 +370,6 @@ func TestGitHubPushErrors(t *testing.T) {
 			f.commits["c0"][".agentrq/old.md"] = []byte("old")
 			if tc.branch {
 				f.branches["agentrq"] = "c0"
-			}
-			if tc.def != "" {
-				f.def = tc.def
 			}
 			f.before = tc.before
 			_, err := githubService(t, f).Push(context.Background(), ghTarget, files, "m")
@@ -407,6 +415,7 @@ type fakeGitLab struct {
 	mu       sync.Mutex
 	branches map[string]map[string][]byte
 	def      string
+	empty    bool
 	pageSize int
 	commits  int
 	last     map[string]any
@@ -435,7 +444,7 @@ func (f *fakeGitLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.Method == http.MethodGet && p == "":
-		write(200, map[string]any{"default_branch": f.def})
+		write(200, map[string]any{"default_branch": f.def, "empty_repo": f.empty})
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/repository/branches/"):
 		name := strings.ReplaceAll(strings.TrimPrefix(p, "/repository/branches/"), "%2F", "/")
 		if _, ok := f.branches[name]; !ok {
@@ -572,7 +581,6 @@ func TestGitLabPushErrors(t *testing.T) {
 	for name, tc := range map[string]struct {
 		before func(w http.ResponseWriter, r *http.Request) bool
 		branch bool
-		def    string
 		target *Target
 		want   error
 		text   string
@@ -580,7 +588,6 @@ func TestGitLabPushErrors(t *testing.T) {
 		"bad token":            {target: &Target{Provider: ProviderGitLab, Host: "h", Repo: "group/proj", Branch: "agentrq", Token: "x"}, want: ErrNotFound},
 		"branch denied":        {before: fail("GET", "/repository/branches/agentrq", 403, ""), want: ErrDenied},
 		"project refused":      {before: fail("GET", "", 500, ""), text: "reading the project"},
-		"empty project":        {def: "-", want: ErrEmptyRepository},
 		"tree refused":         {branch: true, before: fail("GET", "/repository/tree", 500, ""), text: "reading the branch's files"},
 		"commit denied":        {before: fail("POST", "/repository/commits", 403, ""), want: ErrDenied},
 		"commit keeps failing": {before: fail("POST", "/repository/commits", 400, ""), want: errMoved},
@@ -609,13 +616,6 @@ func TestGitLabPushErrors(t *testing.T) {
 			f.branches["main"][".agentrq/old.md"] = []byte("old")
 			if tc.branch {
 				f.branches["agentrq"] = f.branches["main"]
-			}
-			switch tc.def {
-			case "-":
-				f.def = ""
-			case "":
-			default:
-				f.def = tc.def
 			}
 			f.before = tc.before
 			target := glTarget
@@ -675,5 +675,161 @@ func TestPushRateLimited(t *testing.T) {
 	s := githubService(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusForbidden) }))
 	if _, err := s.Push(context.Background(), ghTarget, map[string][]byte{Folder + "/plugin.json": []byte("{}")}, "m"); !errors.Is(err, ErrDenied) {
 		t.Fatalf("a plain 403: %v", err)
+	}
+}
+
+func newEmptyGitHub() *fakeGitHub {
+	f := newFakeGitHub()
+	f.branches, f.commits = map[string]string{}, map[string]map[string][]byte{}
+	return f
+}
+
+// An empty repository's first commit holds one file, through the contents
+// API; the rest of the snapshot follows in a commit on top of it.
+func TestGitHubPushMakesTheFirstCommitOfAnEmptyRepository(t *testing.T) {
+	f := newEmptyGitHub()
+	s := githubService(t, f)
+	ctx := context.Background()
+	bin := []byte{0xff, 0xfe, 0x00}
+	files := map[string][]byte{
+		".agentrq/plugin.json":         []byte(`{}`),
+		".agentrq/memory/memory.md":    []byte("one"),
+		".agentrq/skills/a/assets/x.b": bin,
+	}
+	res, err := s.Push(ctx, ghTarget, files, "sync")
+	if err != nil || !res.Changed || res.URL != "https://github.example/o/r/commit/"+res.Commit {
+		t.Fatalf("push: %+v %v", res, err)
+	}
+	head := f.branches["agentrq"]
+	if res.Commit != head || len(f.branches) != 1 {
+		t.Fatalf("result %s, branches %v", res.Commit, f.branches)
+	}
+	seed := f.parents[head]
+	if got := f.commits[seed]; len(got) != 1 || string(got[".agentrq/memory/memory.md"]) != "one" {
+		t.Fatalf("the first commit holds %v", got)
+	}
+	got := f.commits[head]
+	if len(got) != 3 || string(got[".agentrq/skills/a/assets/x.b"]) != string(bin) || string(got[".agentrq/plugin.json"]) != "{}" {
+		t.Fatalf("branch holds %v", got)
+	}
+	if res, err := s.Push(ctx, ghTarget, files, "sync"); err != nil || res.Changed {
+		t.Fatalf("unchanged push: %+v %v", res, err)
+	}
+}
+
+// A snapshot of one file is the first commit itself.
+func TestGitHubPushOfOneFileToAnEmptyRepository(t *testing.T) {
+	f := newEmptyGitHub()
+	res, err := githubService(t, f).Push(context.Background(), ghTarget, map[string][]byte{".agentrq/plugin.json": []byte("{}")}, "sync")
+	if err != nil || !res.Changed || res.Commit == "" || res.Commit != f.branches["agentrq"] || res.URL != "https://github.example/o/r/commit/"+res.Commit {
+		t.Fatalf("push: %+v %v; branches %v", res, err, f.branches)
+	}
+}
+
+// Nothing to write leaves an empty repository as it is.
+func TestGitHubPushOfNothingToAnEmptyRepository(t *testing.T) {
+	f := newEmptyGitHub()
+	res, err := githubService(t, f).Push(context.Background(), ghTarget, map[string][]byte{}, "sync")
+	if err != nil || res.Changed || len(f.branches) != 0 {
+		t.Fatalf("push: %+v %v; branches %v", res, err, f.branches)
+	}
+}
+
+// Another push making the first commit meanwhile sends this one on to the
+// branch it made.
+func TestGitHubPushToAnEmptyRepositoryAnotherPushFilled(t *testing.T) {
+	f := newEmptyGitHub()
+	f.before = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodPut {
+			f.commits["cX"] = map[string][]byte{".agentrq/other.md": []byte("x")}
+			f.branches["agentrq"] = "cX"
+			f.before = nil
+			w.WriteHeader(409)
+			return true
+		}
+		return false
+	}
+	res, err := githubService(t, f).Push(context.Background(), ghTarget, map[string][]byte{".agentrq/plugin.json": []byte("{}")}, "sync")
+	if err != nil || !res.Changed || f.parents[res.Commit] != "cX" {
+		t.Fatalf("push: %+v %v", res, err)
+	}
+}
+
+func TestGitHubPushToAnEmptyRepositoryErrors(t *testing.T) {
+	files := map[string][]byte{".agentrq/plugin.json": []byte("{}"), ".agentrq/b.md": []byte("b")}
+	answer := func(status int, body string) func(w http.ResponseWriter, r *http.Request) bool {
+		return func(w http.ResponseWriter, r *http.Request) bool {
+			if r.Method != http.MethodPut {
+				return false
+			}
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+			return true
+		}
+	}
+	for name, tc := range map[string]struct {
+		before func(w http.ResponseWriter, r *http.Request) bool
+		want   error
+		text   string
+	}{
+		"denied":         {before: answer(403, ""), want: ErrDenied},
+		"refused":        {before: answer(500, ""), text: "answered 500 to making the first commit"},
+		"keeps moving":   {before: answer(422, ""), want: errMoved},
+		"bad json":       {before: answer(201, "{"), text: "could not be read"},
+		"unreachable":    {before: hangUp("PUT")},
+		"after the seed": {before: hangUp("POST /repos/o/r/git/trees")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newEmptyGitHub()
+			f.before = tc.before
+			_, err := githubService(t, f).Push(context.Background(), ghTarget, files, "m")
+			switch {
+			case tc.want != nil && !errors.Is(err, tc.want):
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			case tc.text != "" && (err == nil || !strings.Contains(err.Error(), tc.text)):
+				t.Fatalf("err = %v, want %q", err, tc.text)
+			case err == nil:
+				t.Fatal("no error")
+			}
+		})
+	}
+}
+
+// An empty project's first commit makes the branch, from no other.
+func TestGitLabPushToAnEmptyProject(t *testing.T) {
+	for name, setup := range map[string]func(f *fakeGitLab){
+		"marked empty":      func(f *fakeGitLab) { f.empty = true },
+		"no default branch": func(f *fakeGitLab) { f.def = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeGitLab()
+			f.branches = map[string]map[string][]byte{}
+			setup(f)
+			files := map[string][]byte{".agentrq/plugin.json": []byte("{}"), ".agentrq/b.md": []byte("b")}
+			res, err := githubService(t, f).Push(context.Background(), glTarget, files, "sync")
+			if err != nil || !res.Changed {
+				t.Fatalf("push: %+v %v", res, err)
+			}
+			if _, has := f.last["start_branch"]; has || len(f.branches["agentrq"]) != 2 {
+				t.Fatalf("sent %v; branch holds %v", f.last, f.branches["agentrq"])
+			}
+		})
+	}
+}
+
+// A branch GitHub calls missing, on a repository whose default branch it
+// calls empty, is an empty repository too.
+func TestGitHubPushToAnEmptyRepositoryFoundByItsDefaultBranch(t *testing.T) {
+	f := newEmptyGitHub()
+	f.before = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/repos/o/r/git/ref/heads/agentrq" {
+			w.WriteHeader(404)
+			return true
+		}
+		return false
+	}
+	res, err := githubService(t, f).Push(context.Background(), ghTarget, map[string][]byte{".agentrq/plugin.json": []byte("{}")}, "sync")
+	if err != nil || !res.Changed || res.Commit != f.branches["agentrq"] {
+		t.Fatalf("push: %+v %v; branches %v", res, err, f.branches)
 	}
 }
