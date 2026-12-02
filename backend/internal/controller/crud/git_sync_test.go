@@ -7,7 +7,6 @@ package crud
 import (
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -30,15 +29,16 @@ type fakePusher struct {
 	mu     sync.Mutex
 	pushes []gitsync.Target
 	files  map[string][]byte
+	snap   gitsync.Snapshot
 	res    gitsync.Result
 	err    error
 }
 
-func (f *fakePusher) Push(_ context.Context, t gitsync.Target, files map[string][]byte, _ string) (gitsync.Result, error) {
+func (f *fakePusher) Push(_ context.Context, t gitsync.Target, snap gitsync.Snapshot, _ string) (gitsync.Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pushes = append(f.pushes, t)
-	f.files = files
+	f.files, f.snap = snap.Files, snap
 	return f.res, f.err
 }
 
@@ -168,16 +168,13 @@ func TestGitSync_PushesSkillsAndMemory(t *testing.T) {
 	if _, ok := files[mine+"/elsewhere/SKILL.md"]; ok {
 		t.Fatal("a skill off in the workspace was pushed")
 	}
-	if len(files) != 7 {
+	if len(files) != 6 {
 		t.Fatalf("files %v", keys(files))
 	}
-	var man gitManifest
-	if err := json.Unmarshal(files[".agentrq/plugin.json"], &man); err != nil {
-		t.Fatal(err)
-	}
-	if man.Name != monoflake.ID(skWS).String() || len(man.Capabilities.Skills) != 3 || !slices.Contains(man.Capabilities.Skills, gitManifestEntry{ID: "deploy", Path: mine + "/deploy"}) ||
-		len(man.Capabilities.Memory) != 2 || man.Capabilities.Memory[1] != (gitManifestEntry{ID: strings.TrimPrefix(memories, ".agentrq/memories/") + "/memory.md", Path: memories + "/memory.md"}) {
-		t.Fatalf("manifest %+v", man)
+	snap := e.pusher.snap
+	if snap.ID != monoflake.ID(skWS).String() || len(snap.Skills) != 3 || !slices.Contains(snap.Skills, gitsync.Entry{ID: "deploy", Path: mine + "/deploy"}) ||
+		len(snap.Memory) != 2 || snap.Memory[1] != (gitsync.Entry{ID: strings.TrimPrefix(memories, ".agentrq/memories/") + "/memory.md", Path: memories + "/memory.md"}) {
+		t.Fatalf("snapshot %+v", snap)
 	}
 	if n := len(e.events.actions); n < 2 || e.events.actions[n-2] != entity.ActionGitSyncSave || e.events.actions[n-1] != entity.ActionGitSyncPush {
 		t.Fatalf("events %v", e.events.actions)

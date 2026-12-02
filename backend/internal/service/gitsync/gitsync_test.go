@@ -118,6 +118,18 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		write(200, map[string]any{"tree": es})
+	case r.Method == http.MethodGet && strings.HasPrefix(p, "/git/blobs/"):
+		for _, files := range f.commits {
+			for _, c := range files {
+				if BlobSHA(c) == strings.TrimPrefix(p, "/git/blobs/") {
+					// GitHub breaks its base64 into lines.
+					b := base64.StdEncoding.EncodeToString(c)
+					write(200, map[string]any{"content": b[:len(b)/2] + "\n" + b[len(b)/2:], "encoding": "base64"})
+					return
+				}
+			}
+		}
+		write(404, nil)
 	case r.Method == http.MethodPost && p == "/git/blobs":
 		c, _ := base64.StdEncoding.DecodeString(body["content"].(string))
 		sha := BlobSHA(c)
@@ -178,6 +190,15 @@ func githubService(t *testing.T, f http.Handler) *service {
 	return &service{client: srv.Client(), githubAPI: srv.URL, githubWeb: "https://github.example", gitlabBase: func(string) string { return srv.URL }}
 }
 
+// snapOf is sync w1's snapshot of files, each one a memory of its claim.
+func snapOf(files map[string][]byte) Snapshot {
+	snap := Snapshot{ID: "w1", Files: files}
+	for p := range files {
+		snap.Memory = append(snap.Memory, Entry{ID: p, Path: p})
+	}
+	return snap
+}
+
 var ghTarget = Target{Provider: ProviderGitHub, Repo: "o/r", Branch: "agentrq", Token: "tok"}
 
 func TestNew(t *testing.T) {
@@ -219,12 +240,20 @@ func TestPushRefusesBadTargets(t *testing.T) {
 		{Target{Provider: "bitbucket", Repo: "o/r", Branch: "b"}, nil},
 		{Target{Provider: ProviderGitLab, Repo: "o/r", Branch: "b"}, nil},
 	} {
-		if _, err := s.Push(ctx, tc.t, tc.files, "m"); !errors.Is(err, ErrInvalidTarget) {
+		if _, err := s.Push(ctx, tc.t, snapOf(tc.files), "m"); !errors.Is(err, ErrInvalidTarget) {
 			t.Errorf("%+v: err = %v", tc.t, err)
 		}
 	}
-	if _, err := s.Push(ctx, ghTarget, map[string][]byte{"README.md": nil}, "m"); err == nil || !strings.Contains(err.Error(), "outside") {
+	if _, err := s.Push(ctx, ghTarget, Snapshot{ID: "../w1"}, "m"); !errors.Is(err, ErrInvalidTarget) {
+		t.Fatalf("a claim name with a slash: err = %v", err)
+	}
+	if _, err := s.Push(ctx, ghTarget, snapOf(map[string][]byte{"README.md": nil}), "m"); err == nil || !strings.Contains(err.Error(), "outside") {
 		t.Fatalf("a file outside the folder: err = %v", err)
+	}
+	for _, p := range []string{ManifestPath, claimDir + "w2.json"} {
+		if _, err := s.Push(ctx, ghTarget, snapOf(map[string][]byte{p: nil}), "m"); err == nil || !strings.Contains(err.Error(), "is a manifest") {
+			t.Fatalf("%s: err = %v", p, err)
+		}
 	}
 }
 
@@ -234,13 +263,12 @@ func TestGitHubPushCreatesBranchThenUpdatesAndDeletes(t *testing.T) {
 	ctx := context.Background()
 	bin := []byte{0xff, 0xfe, 0x00}
 	files := map[string][]byte{
-		".agentrq/plugin.json":            []byte(`{}`),
 		".agentrq/memory/memory.md":       []byte("one"),
 		".agentrq/skills/a/SKILL.md":      []byte("skill"),
 		".agentrq/skills/a/assets/x.bin":  bin,
 		".agentrq/skills/a/refs/notes.md": []byte("notes"),
 	}
-	res, err := s.Push(ctx, ghTarget, files, "sync")
+	res, err := s.Push(ctx, ghTarget, snapOf(files), "sync")
 	if err != nil || !res.Changed {
 		t.Fatalf("first push: %+v %v", res, err)
 	}
@@ -248,7 +276,7 @@ func TestGitHubPushCreatesBranchThenUpdatesAndDeletes(t *testing.T) {
 		t.Fatalf("URL = %s", res.URL)
 	}
 	got := f.commits[f.branches["agentrq"]]
-	if string(got["README.md"]) != "hi" || string(got[".agentrq/skills/a/assets/x.bin"]) != string(bin) || len(got) != 6 {
+	if string(got["README.md"]) != "hi" || string(got[".agentrq/skills/a/assets/x.bin"]) != string(bin) || got[ManifestPath] == nil || got[claimDir+"w1.json"] == nil || len(got) != 7 {
 		t.Fatalf("branch holds %v", got)
 	}
 	if f.branches["main"] != "c0" {
@@ -256,13 +284,13 @@ func TestGitHubPushCreatesBranchThenUpdatesAndDeletes(t *testing.T) {
 	}
 
 	// The same snapshot again changes nothing.
-	if res, err := s.Push(ctx, ghTarget, files, "sync"); err != nil || res.Changed || res.Commit != "" {
+	if res, err := s.Push(ctx, ghTarget, snapOf(files), "sync"); err != nil || res.Changed || res.Commit != "" {
 		t.Fatalf("unchanged push: %+v %v", res, err)
 	}
 
 	delete(files, ".agentrq/skills/a/refs/notes.md")
 	files[".agentrq/memory/memory.md"] = []byte("two")
-	res, err = s.Push(ctx, ghTarget, files, "sync")
+	res, err = s.Push(ctx, ghTarget, snapOf(files), "sync")
 	if err != nil || !res.Changed {
 		t.Fatalf("second push: %+v %v", res, err)
 	}
@@ -285,7 +313,7 @@ func TestGitHubPushRetriesWhenTheBranchMoves(t *testing.T) {
 		}
 		return false
 	}
-	res, err := s.Push(context.Background(), ghTarget, map[string][]byte{".agentrq/plugin.json": []byte("{}")}, "m")
+	res, err := s.Push(context.Background(), ghTarget, snapOf(map[string][]byte{".agentrq/a.md": []byte("a")}), "m")
 	if err != nil || !res.Changed {
 		t.Fatalf("push: %+v %v", res, err)
 	}
@@ -301,13 +329,13 @@ func TestGitHubPushRetriesWhenTheBranchMoves(t *testing.T) {
 		}
 		return false
 	}
-	if _, err := s.Push(context.Background(), ghTarget, map[string][]byte{".agentrq/plugin.json": []byte("{\"x\":1}")}, "m"); !errors.Is(err, errMoved) {
+	if _, err := s.Push(context.Background(), ghTarget, snapOf(map[string][]byte{".agentrq/a.md": []byte("b")}), "m"); !errors.Is(err, errMoved) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestGitHubPushErrors(t *testing.T) {
-	files := map[string][]byte{".agentrq/plugin.json": []byte("{}"), ".agentrq/b.bin": {0xff}}
+	files := map[string][]byte{".agentrq/a.md": []byte("a"), ".agentrq/b.bin": {0xff}}
 	fail := func(method, prefix string, status int, body string) func(w http.ResponseWriter, r *http.Request) bool {
 		return func(w http.ResponseWriter, r *http.Request) bool {
 			if r.Method == method && strings.HasPrefix(r.URL.RequestURI(), prefix) {
@@ -364,15 +392,19 @@ func TestGitHubPushErrors(t *testing.T) {
 		"unreachable on blob":    {branch: true, before: hangUp("POST /repos/o/r/git/blobs")},
 		"unreachable on tree":    {branch: true, before: hangUp("POST /repos/o/r/git/trees")},
 		"unreachable on make":    {branch: true, before: hangUp("POST /repos/o/r/git/commits")},
+		"claim refused":          {branch: true, before: fail("GET", "/repos/o/r/git/blobs/", 500, ""), text: "reading a sync's manifest"},
+		"bad claim json":         {branch: true, before: fail("GET", "/repos/o/r/git/blobs/", 200, "{"), text: "could not be read"},
+		"unreachable on claim":   {branch: true, before: hangUp("GET /repos/o/r/git/blobs/")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeGitHub()
 			f.commits["c0"][".agentrq/old.md"] = []byte("old")
+			f.commits["c0"][claimDir+"w2.json"] = []byte(`{"name":"w2"}`)
 			if tc.branch {
 				f.branches["agentrq"] = "c0"
 			}
 			f.before = tc.before
-			_, err := githubService(t, f).Push(context.Background(), ghTarget, files, "m")
+			_, err := githubService(t, f).Push(context.Background(), ghTarget, snapOf(files), "m")
 			switch {
 			case tc.want != nil && !errors.Is(err, tc.want):
 				t.Fatalf("err = %v, want %v", err, tc.want)
@@ -475,6 +507,17 @@ func (f *fakeGitLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Next-Page", strconv.Itoa(page+1))
 		}
 		write(200, es[from:to])
+	case r.Method == http.MethodGet && strings.HasPrefix(p, "/repository/blobs/"):
+		sha := strings.TrimSuffix(strings.TrimPrefix(p, "/repository/blobs/"), "/raw")
+		for _, files := range f.branches {
+			for _, c := range files {
+				if BlobSHA(c) == sha {
+					_, _ = w.Write(c)
+					return
+				}
+			}
+		}
+		w.WriteHeader(404)
 	case r.Method == http.MethodPost && p == "/repository/commits":
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
@@ -537,24 +580,23 @@ func TestGitLabPushCreatesBranchThenUpdatesAndDeletes(t *testing.T) {
 	s := githubService(t, f)
 	ctx := context.Background()
 	files := map[string][]byte{
-		".agentrq/plugin.json":       []byte("{}"),
 		".agentrq/memory/memory.md":  []byte("one"),
 		".agentrq/skills/a/SKILL.md": []byte("skill"),
 		".agentrq/skills/a/x.md":     []byte("x"),
 	}
-	res, err := s.Push(ctx, glTarget, files, "sync")
+	res, err := s.Push(ctx, glTarget, snapOf(files), "sync")
 	if err != nil || !res.Changed || res.URL != "https://gitlab.example/group/proj/-/commit/g1" {
 		t.Fatalf("first push: %+v %v", res, err)
 	}
-	if f.last["start_branch"] != "main" || len(f.branches["agentrq"]) != 5 {
+	if f.last["start_branch"] != "main" || len(f.branches["agentrq"]) != 6 {
 		t.Fatalf("first push sent %v; branch holds %v", f.last, f.branches["agentrq"])
 	}
-	if res, err := s.Push(ctx, glTarget, files, "sync"); err != nil || res.Changed {
+	if res, err := s.Push(ctx, glTarget, snapOf(files), "sync"); err != nil || res.Changed {
 		t.Fatalf("unchanged push: %+v %v", res, err)
 	}
 	delete(files, ".agentrq/skills/a/x.md")
 	files[".agentrq/memory/memory.md"] = []byte("two")
-	if res, err := s.Push(ctx, glTarget, files, "sync"); err != nil || !res.Changed {
+	if res, err := s.Push(ctx, glTarget, snapOf(files), "sync"); err != nil || !res.Changed {
 		t.Fatalf("second push: %+v %v", res, err)
 	}
 	if _, has := f.last["start_branch"]; has {
@@ -567,7 +609,7 @@ func TestGitLabPushCreatesBranchThenUpdatesAndDeletes(t *testing.T) {
 }
 
 func TestGitLabPushErrors(t *testing.T) {
-	files := map[string][]byte{".agentrq/plugin.json": []byte("{}")}
+	files := map[string][]byte{".agentrq/a.md": []byte("a")}
 	fail := func(method, path string, status int, body string) func(w http.ResponseWriter, r *http.Request) bool {
 		return func(w http.ResponseWriter, r *http.Request) bool {
 			if r.Method == method && r.URL.EscapedPath() == "/api/v4/projects/group%2Fproj"+path {
@@ -601,6 +643,17 @@ func TestGitLabPushErrors(t *testing.T) {
 		}},
 		"unreachable tree":   {branch: true, before: hangUp("GET /api/v4/projects/group%2Fproj/repository/tree")},
 		"unreachable commit": {before: hangUp("POST")},
+		"claim refused":      {before: fail("GET", "/repository/blobs/"+BlobSHA([]byte(`{"name":"w2"}`))+"/raw", 500, ""), text: "reading a sync's manifest"},
+		"unreachable claim":  {before: hangUp("GET /api/v4/projects/group%2Fproj/repository/blobs/")},
+		"claim cut short": {before: func(w http.ResponseWriter, r *http.Request) bool {
+			if !strings.Contains(r.URL.Path, "/repository/blobs/") {
+				return false
+			}
+			w.Header().Set("Content-Length", "100")
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte("{"))
+			return true
+		}, text: "could not be read"},
 		"too many pages": {branch: true, before: func(w http.ResponseWriter, r *http.Request) bool {
 			if !strings.HasSuffix(r.URL.Path, "/repository/tree") {
 				return false
@@ -614,6 +667,7 @@ func TestGitLabPushErrors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeGitLab()
 			f.branches["main"][".agentrq/old.md"] = []byte("old")
+			f.branches["main"][claimDir+"w2.json"] = []byte(`{"name":"w2"}`)
 			if tc.branch {
 				f.branches["agentrq"] = f.branches["main"]
 			}
@@ -622,7 +676,7 @@ func TestGitLabPushErrors(t *testing.T) {
 			if tc.target != nil {
 				target = *tc.target
 			}
-			_, err := githubService(t, f).Push(context.Background(), target, files, "m")
+			_, err := githubService(t, f).Push(context.Background(), target, snapOf(files), "m")
 			switch {
 			case tc.want != nil && !errors.Is(err, tc.want):
 				t.Fatalf("err = %v, want %v", err, tc.want)
@@ -658,7 +712,7 @@ func TestPushRateLimited(t *testing.T) {
 				}
 				w.WriteHeader(tc.status)
 			}))
-			_, err := s.Push(context.Background(), ghTarget, map[string][]byte{Folder + "/plugin.json": []byte("{}")}, "m")
+			_, err := s.Push(context.Background(), ghTarget, snapOf(map[string][]byte{Folder + "/a.md": []byte("a")}), "m")
 			var rl *RateLimitedError
 			if !errors.As(err, &rl) {
 				t.Fatalf("error %v", err)
@@ -673,7 +727,7 @@ func TestPushRateLimited(t *testing.T) {
 	}
 	// A plain 403 is a refusal, not a limit.
 	s := githubService(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusForbidden) }))
-	if _, err := s.Push(context.Background(), ghTarget, map[string][]byte{Folder + "/plugin.json": []byte("{}")}, "m"); !errors.Is(err, ErrDenied) {
+	if _, err := s.Push(context.Background(), ghTarget, snapOf(map[string][]byte{Folder + "/a.md": []byte("a")}), "m"); !errors.Is(err, ErrDenied) {
 		t.Fatalf("a plain 403: %v", err)
 	}
 }
@@ -692,11 +746,10 @@ func TestGitHubPushMakesTheFirstCommitOfAnEmptyRepository(t *testing.T) {
 	ctx := context.Background()
 	bin := []byte{0xff, 0xfe, 0x00}
 	files := map[string][]byte{
-		".agentrq/plugin.json":         []byte(`{}`),
 		".agentrq/memory/memory.md":    []byte("one"),
 		".agentrq/skills/a/assets/x.b": bin,
 	}
-	res, err := s.Push(ctx, ghTarget, files, "sync")
+	res, err := s.Push(ctx, ghTarget, snapOf(files), "sync")
 	if err != nil || !res.Changed || res.URL != "https://github.example/o/r/commit/"+res.Commit {
 		t.Fatalf("push: %+v %v", res, err)
 	}
@@ -709,27 +762,22 @@ func TestGitHubPushMakesTheFirstCommitOfAnEmptyRepository(t *testing.T) {
 		t.Fatalf("the first commit holds %v", got)
 	}
 	got := f.commits[head]
-	if len(got) != 3 || string(got[".agentrq/skills/a/assets/x.b"]) != string(bin) || string(got[".agentrq/plugin.json"]) != "{}" {
+	var man Manifest
+	if err := json.Unmarshal(got[ManifestPath], &man); err != nil || len(man.Capabilities.Memory) != 2 {
+		t.Fatalf("manifest %s: %v", got[ManifestPath], err)
+	}
+	if len(got) != 4 || string(got[".agentrq/skills/a/assets/x.b"]) != string(bin) || got[claimDir+"w1.json"] == nil {
 		t.Fatalf("branch holds %v", got)
 	}
-	if res, err := s.Push(ctx, ghTarget, files, "sync"); err != nil || res.Changed {
+	if res, err := s.Push(ctx, ghTarget, snapOf(files), "sync"); err != nil || res.Changed {
 		t.Fatalf("unchanged push: %+v %v", res, err)
-	}
-}
-
-// A snapshot of one file is the first commit itself.
-func TestGitHubPushOfOneFileToAnEmptyRepository(t *testing.T) {
-	f := newEmptyGitHub()
-	res, err := githubService(t, f).Push(context.Background(), ghTarget, map[string][]byte{".agentrq/plugin.json": []byte("{}")}, "sync")
-	if err != nil || !res.Changed || res.Commit == "" || res.Commit != f.branches["agentrq"] || res.URL != "https://github.example/o/r/commit/"+res.Commit {
-		t.Fatalf("push: %+v %v; branches %v", res, err, f.branches)
 	}
 }
 
 // Nothing to write leaves an empty repository as it is.
 func TestGitHubPushOfNothingToAnEmptyRepository(t *testing.T) {
 	f := newEmptyGitHub()
-	res, err := githubService(t, f).Push(context.Background(), ghTarget, map[string][]byte{}, "sync")
+	res, err := githubService(t, f).Push(context.Background(), ghTarget, snapOf(map[string][]byte{}), "sync")
 	if err != nil || res.Changed || len(f.branches) != 0 {
 		t.Fatalf("push: %+v %v; branches %v", res, err, f.branches)
 	}
@@ -749,14 +797,14 @@ func TestGitHubPushToAnEmptyRepositoryAnotherPushFilled(t *testing.T) {
 		}
 		return false
 	}
-	res, err := githubService(t, f).Push(context.Background(), ghTarget, map[string][]byte{".agentrq/plugin.json": []byte("{}")}, "sync")
+	res, err := githubService(t, f).Push(context.Background(), ghTarget, snapOf(map[string][]byte{".agentrq/a.md": []byte("a")}), "sync")
 	if err != nil || !res.Changed || f.parents[res.Commit] != "cX" {
 		t.Fatalf("push: %+v %v", res, err)
 	}
 }
 
 func TestGitHubPushToAnEmptyRepositoryErrors(t *testing.T) {
-	files := map[string][]byte{".agentrq/plugin.json": []byte("{}"), ".agentrq/b.md": []byte("b")}
+	files := map[string][]byte{".agentrq/a.md": []byte("a"), ".agentrq/b.md": []byte("b")}
 	answer := func(status int, body string) func(w http.ResponseWriter, r *http.Request) bool {
 		return func(w http.ResponseWriter, r *http.Request) bool {
 			if r.Method != http.MethodPut {
@@ -782,7 +830,7 @@ func TestGitHubPushToAnEmptyRepositoryErrors(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newEmptyGitHub()
 			f.before = tc.before
-			_, err := githubService(t, f).Push(context.Background(), ghTarget, files, "m")
+			_, err := githubService(t, f).Push(context.Background(), ghTarget, snapOf(files), "m")
 			switch {
 			case tc.want != nil && !errors.Is(err, tc.want):
 				t.Fatalf("err = %v, want %v", err, tc.want)
@@ -805,12 +853,12 @@ func TestGitLabPushToAnEmptyProject(t *testing.T) {
 			f := newFakeGitLab()
 			f.branches = map[string]map[string][]byte{}
 			setup(f)
-			files := map[string][]byte{".agentrq/plugin.json": []byte("{}"), ".agentrq/b.md": []byte("b")}
-			res, err := githubService(t, f).Push(context.Background(), glTarget, files, "sync")
+			files := map[string][]byte{".agentrq/a.md": []byte("a"), ".agentrq/b.md": []byte("b")}
+			res, err := githubService(t, f).Push(context.Background(), glTarget, snapOf(files), "sync")
 			if err != nil || !res.Changed {
 				t.Fatalf("push: %+v %v", res, err)
 			}
-			if _, has := f.last["start_branch"]; has || len(f.branches["agentrq"]) != 2 {
+			if _, has := f.last["start_branch"]; has || len(f.branches["agentrq"]) != 4 {
 				t.Fatalf("sent %v; branch holds %v", f.last, f.branches["agentrq"])
 			}
 		})
@@ -828,8 +876,146 @@ func TestGitHubPushToAnEmptyRepositoryFoundByItsDefaultBranch(t *testing.T) {
 		}
 		return false
 	}
-	res, err := githubService(t, f).Push(context.Background(), ghTarget, map[string][]byte{".agentrq/plugin.json": []byte("{}")}, "sync")
+	res, err := githubService(t, f).Push(context.Background(), ghTarget, snapOf(map[string][]byte{".agentrq/a.md": []byte("a")}), "sync")
 	if err != nil || !res.Changed || res.Commit != f.branches["agentrq"] {
 		t.Fatalf("push: %+v %v; branches %v", res, err, f.branches)
+	}
+}
+
+// sharedSnap is sync id's snapshot: each skill a SKILL.md in its folder
+// under the account's, each memory a file in the sync's own folder.
+func sharedSnap(id string, skills []string, mems ...string) Snapshot {
+	snap := Snapshot{ID: id, Files: map[string][]byte{}}
+	for _, name := range skills {
+		dir := Folder + "/skills/u/" + name
+		snap.Files[dir+"/SKILL.md"] = []byte(name)
+		snap.Skills = append(snap.Skills, Entry{ID: name, Path: dir})
+	}
+	for _, m := range mems {
+		p := Folder + "/memories/u/" + id + "/" + m
+		snap.Files[p] = []byte(m)
+		snap.Memory = append(snap.Memory, Entry{ID: "u/" + id + "/" + m, Path: p})
+	}
+	return snap
+}
+
+// Syncs sharing a branch each delete only what they pushed and no other
+// claims; the manifest lists them all, and a file none claims stays.
+func TestPushesShareABranch(t *testing.T) {
+	gh, gl := newFakeGitHub(), newFakeGitLab()
+	gh.commits["c0"][Folder+"/hand.md"] = []byte("mine")
+	gl.branches["main"][Folder+"/hand.md"] = []byte("mine")
+	for name, tc := range map[string]struct {
+		target Target
+		h      http.Handler
+		branch func() map[string][]byte
+	}{
+		"github": {ghTarget, gh, func() map[string][]byte { return gh.commits[gh.branches["agentrq"]] }},
+		"gitlab": {glTarget, gl, func() map[string][]byte { return gl.branches["agentrq"] }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := githubService(t, tc.h)
+			push := func(snap Snapshot) {
+				t.Helper()
+				if _, err := s.Push(context.Background(), tc.target, snap, "m"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			has := func(want bool, paths ...string) {
+				t.Helper()
+				got := tc.branch()
+				for _, p := range paths {
+					if _, ok := got[Folder+"/"+p]; ok != want {
+						t.Fatalf("%s on the branch: %v; branch holds %v", p, ok, got)
+					}
+				}
+			}
+			push(sharedSnap("w1", []string{"s1"}, "a.md"))
+			push(sharedSnap("w2", []string{"s1", "s2"}, "b.md"))
+			has(true, "skills/u/s1/SKILL.md", "skills/u/s2/SKILL.md", "memories/u/w1/a.md", "memories/u/w2/b.md")
+
+			// w1 drops s1, which w2 still pushes, and a memory of its own.
+			push(sharedSnap("w1", nil))
+			has(true, "skills/u/s1/SKILL.md", "skills/u/s2/SKILL.md", "memories/u/w2/b.md", "hand.md")
+			has(false, "memories/u/w1/a.md")
+			var man Manifest
+			if err := json.Unmarshal(tc.branch()[ManifestPath], &man); err != nil {
+				t.Fatal(err)
+			}
+			if man.Name != "w1" || len(man.Capabilities.Skills) != 2 || man.Capabilities.Skills[0].Path != Folder+"/skills/u/s1" || len(man.Capabilities.Memory) != 1 {
+				t.Fatalf("manifest %+v", man)
+			}
+
+			// Now no claim holds s1.
+			push(sharedSnap("w2", []string{"s2"}, "b.md"))
+			has(false, "skills/u/s1/SKILL.md")
+			has(true, "skills/u/s2/SKILL.md", "hand.md", "syncs/w1.json", "syncs/w2.json")
+		})
+	}
+}
+
+// Before claims the manifest was the last push's own: the sync it names
+// deletes what it listed, and no other sync does.
+func TestPushAfterAPushWithoutClaims(t *testing.T) {
+	legacy := []byte(`{"name":"w1","capabilities":{"skills":[{"id":"old","path":".agentrq/skills/u/old"}],"memory":[]}}`)
+	for id, kept := range map[string]bool{"w1": false, "w2": true} {
+		f := newFakeGitHub()
+		f.commits["c0"][ManifestPath] = legacy
+		f.commits["c0"][Folder+"/skills/u/old/SKILL.md"] = []byte("old")
+		if _, err := githubService(t, f).Push(context.Background(), ghTarget, sharedSnap(id, []string{"new"}), "m"); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := f.commits[f.branches["agentrq"]][Folder+"/skills/u/old/SKILL.md"]; ok != kept {
+			t.Fatalf("%s: the old skill kept: %v", id, ok)
+		}
+	}
+}
+
+// A claim that is no manifest could cover anything, so a push deletes
+// nothing; the manifest lists only what is on the branch.
+func TestPushBesideAnUnreadableClaim(t *testing.T) {
+	f := newFakeGitHub()
+	s := githubService(t, f)
+	ctx := context.Background()
+	if _, err := s.Push(ctx, ghTarget, sharedSnap("w1", []string{"s1"}), "m"); err != nil {
+		t.Fatal(err)
+	}
+	head := f.commits[f.branches["agentrq"]]
+	head[claimDir+"w2.json"] = []byte("not json")
+	head[claimDir+"w3.json"] = []byte(`{"name":"w3","capabilities":{"skills":[{"id":"gone","path":".agentrq/skills/u/gone"}]}}`)
+	if _, err := s.Push(ctx, ghTarget, sharedSnap("w1", nil), "m"); err != nil {
+		t.Fatal(err)
+	}
+	got := f.commits[f.branches["agentrq"]]
+	if got[Folder+"/skills/u/s1/SKILL.md"] == nil {
+		t.Fatal("a push beside an unreadable claim deleted a file")
+	}
+	var man Manifest
+	if err := json.Unmarshal(got[ManifestPath], &man); err != nil || len(man.Capabilities.Skills) != 0 {
+		t.Fatalf("manifest %+v: %v", man, err)
+	}
+	// A legacy manifest that is no manifest names no sync.
+	got[claimDir+"w2.json"] = []byte(`{}`)
+	delete(got, claimDir+"w1.json")
+	got[ManifestPath] = []byte("not json")
+	if _, err := s.Push(ctx, ghTarget, sharedSnap("w1", nil), "m"); err != nil || f.commits[f.branches["agentrq"]][Folder+"/skills/u/s1/SKILL.md"] == nil {
+		t.Fatalf("push: %v", err)
+	}
+}
+
+// A sync's own last claim the host will not serve fails the push.
+func TestPushWhenItsClaimCannotBeRead(t *testing.T) {
+	f := newFakeGitHub()
+	f.commits["c0"][claimDir+"w1.json"] = []byte(`{"name":"w1"}`)
+	f.branches["agentrq"] = "c0"
+	f.before = func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasPrefix(r.URL.Path, "/repos/o/r/git/blobs/") {
+			w.WriteHeader(500)
+			return true
+		}
+		return false
+	}
+	if _, err := githubService(t, f).Push(context.Background(), ghTarget, sharedSnap("w1", nil), "m"); err == nil || !strings.Contains(err.Error(), "reading a sync's manifest") {
+		t.Fatalf("err = %v", err)
 	}
 }

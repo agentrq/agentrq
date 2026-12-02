@@ -5,7 +5,6 @@
 package crud
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -59,15 +58,11 @@ func TestGitSync_TeamWorkspace(t *testing.T) {
 	}
 	team := ".agentrq/skills/" + monoflake.ID(tkTeam).String()
 	files := e.pusher.files
-	if len(files) != 2 || files[team+"/team-only/SKILL.md"] == nil {
+	if len(files) != 1 || files[team+"/team-only/SKILL.md"] == nil {
 		t.Fatalf("files %v", keys(files))
 	}
-	var man gitManifest
-	if err := json.Unmarshal(files[".agentrq/plugin.json"], &man); err != nil {
-		t.Fatal(err)
-	}
-	if man.Name != monoflake.ID(tkBackend).String() || len(man.Capabilities.Skills) != 1 || len(man.Capabilities.Memory) != 0 {
-		t.Fatalf("manifest %+v", man)
+	if snap := e.pusher.snap; snap.ID != monoflake.ID(tkBackend).String() || len(snap.Skills) != 1 || len(snap.Memory) != 0 {
+		t.Fatalf("snapshot %+v", snap)
 	}
 	if n := len(e.events.actions); n < 2 || e.events.actions[n-2] != entity.ActionTeamGitSyncSave || e.events.actions[n-1] != entity.ActionTeamGitSyncPush {
 		t.Fatalf("events %v", e.events.actions)

@@ -6,9 +6,12 @@
 // GitHub repository or GitLab project, as one commit, through the host's API:
 // no clone, and nothing on disk.
 //
-// A push owns only the Folder of the branch. Files under it the snapshot no
-// longer has are deleted; everything else on the branch is left as it is, so
-// the branch can be anything, the repository's main branch included.
+// A push writes only under the Folder of the branch, so the branch can be
+// anything, the repository's main branch included. Several syncs can share a
+// branch: each writes its claim, Folder/syncs/<id>.json, a manifest of the
+// skill folders and memory files it pushes, and deletes only a file its last
+// claim covered and no other claim covers. Folder/plugin.json lists what every
+// claim does.
 package gitsync
 
 import (
@@ -32,8 +35,12 @@ import (
 )
 
 const (
-	// Folder is the part of the branch a push owns.
+	// Folder is the part of the branch a push writes.
 	Folder = ".agentrq"
+	// ManifestPath is the manifest of every sync on the branch, and
+	// claimDir holds each sync's own.
+	ManifestPath = Folder + "/plugin.json"
+	claimDir     = Folder + "/syncs/"
 
 	// ProviderGitHub and ProviderGitLab are the hosts a push goes to.
 	ProviderGitHub = "github"
@@ -60,6 +67,7 @@ var (
 	// errMoved is a branch another push moved meanwhile.
 	errMoved = errors.New("the branch moved during the push")
 
+	idPattern     = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	repoPattern   = regexp.MustCompile(`^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+$`)
 	branchPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`)
 )
@@ -83,10 +91,40 @@ type (
 		URL     string
 	}
 
-	// Service pushes snapshots. files maps each path, under Folder, to its
-	// content.
+	// Entry is a skill's folder or a memory's file, as a manifest lists it.
+	Entry struct {
+		ID   string `json:"id"`
+		Path string `json:"path"`
+	}
+
+	// Capabilities are a manifest's skills, in the format a skill import
+	// reads, and the memories beside them.
+	Capabilities struct {
+		Skills []Entry `json:"skills"`
+		Memory []Entry `json:"memory"`
+	}
+
+	// Manifest is a plugin.json: a sync's claim, or the branch's whole list.
+	Manifest struct {
+		Name         string       `json:"name"`
+		Description  string       `json:"description"`
+		Capabilities Capabilities `json:"capabilities"`
+	}
+
+	// Snapshot is what one sync pushes. ID names its claim, and Files maps
+	// each path, under Folder, to its content; Skills and Memory are the
+	// entries the claim lists, which cover every file.
+	Snapshot struct {
+		ID          string
+		Description string
+		Files       map[string][]byte
+		Skills      []Entry
+		Memory      []Entry
+	}
+
+	// Service pushes snapshots.
 	Service interface {
-		Push(ctx context.Context, t Target, files map[string][]byte, message string) (Result, error)
+		Push(ctx context.Context, t Target, snap Snapshot, message string) (Result, error)
 	}
 
 	service struct {
@@ -128,13 +166,16 @@ func BlobSHA(content []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (s *service) Push(ctx context.Context, t Target, files map[string][]byte, message string) (Result, error) {
-	if !ValidRepo(t.Repo) || !ValidBranch(t.Branch) {
+func (s *service) Push(ctx context.Context, t Target, snap Snapshot, message string) (Result, error) {
+	if !ValidRepo(t.Repo) || !ValidBranch(t.Branch) || !idPattern.MatchString(snap.ID) {
 		return Result{}, ErrInvalidTarget
 	}
-	for p := range files {
-		if !strings.HasPrefix(p, Folder+"/") {
+	for p := range snap.Files {
+		switch {
+		case !strings.HasPrefix(p, Folder+"/"):
 			return Result{}, fmt.Errorf("%s is outside %s", p, Folder)
+		case p == ManifestPath || strings.HasPrefix(p, claimDir):
+			return Result{}, fmt.Errorf("%s is a manifest, which the push writes", p)
 		}
 	}
 	push := s.pushGitHub
@@ -151,33 +192,167 @@ func (s *service) Push(ctx context.Context, t Target, files map[string][]byte, m
 	var err error
 	for range attempts {
 		var res Result
-		if res, err = push(ctx, t, files, message); !errors.Is(err, errMoved) {
+		if res, err = push(ctx, t, snap, message); !errors.Is(err, errMoved) {
 			return res, err
 		}
 	}
 	return Result{}, err
 }
 
-// changes are the paths of files whose content differs from what the
-// branch holds, sorted, and the paths under Folder it holds that files does
-// not, which are to go.
-func changes(files map[string][]byte, have map[string]string) (changed, gone []string) {
-	for p, c := range files {
-		if have[p] != BlobSHA(c) {
-			changed = append(changed, p)
+// plan is what a push of snap does to a branch holding have, each path under
+// Folder to its blob id: the files it writes, the snapshot's and the two
+// manifests, and the paths it deletes. read is a blob's content, for the
+// claims.
+func plan(snap Snapshot, have map[string]string, read func(sha string) ([]byte, error)) (map[string][]byte, []string, error) {
+	mine := claimDir + snap.ID + ".json"
+	var others Capabilities
+	var old []Entry
+	// An unreadable claim could cover anything: nothing is deleted.
+	guarded := false
+	paths := make([]string, 0, len(have))
+	for p := range have {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		if !strings.HasPrefix(p, claimDir) || p == mine {
+			continue
+		}
+		m, err := readManifest(read, have[p])
+		if err != nil {
+			return nil, nil, err
+		}
+		if m == nil {
+			guarded = true
+			continue
+		}
+		others.Skills = append(others.Skills, m.Capabilities.Skills...)
+		others.Memory = append(others.Memory, m.Capabilities.Memory...)
+	}
+	// Before claims, the manifest was the last push's own: this sync's last
+	// claim when it names it.
+	last, legacy := have[mine], false
+	if last == "" {
+		last, legacy = have[ManifestPath], true
+	}
+	if last != "" {
+		m, err := readManifest(read, last)
+		if err != nil {
+			return nil, nil, err
+		}
+		if m != nil && (!legacy || m.Name == snap.ID) {
+			old = append(m.Capabilities.Skills, m.Capabilities.Memory...)
 		}
 	}
-	for p := range have {
-		if _, ok := files[p]; !ok {
+
+	files := make(map[string][]byte, len(snap.Files)+2)
+	for p, c := range snap.Files {
+		files[p] = c
+	}
+	theirs := append(append([]Entry{}, others.Skills...), others.Memory...)
+	var gone []string
+	for _, p := range paths {
+		if _, ok := files[p]; ok || guarded || strings.HasPrefix(p, claimDir) || p == ManifestPath {
+			continue
+		}
+		if covers(old, p) && !covers(theirs, p) {
 			gone = append(gone, p)
 		}
 	}
-	sort.Strings(changed)
-	sort.Strings(gone)
-	return changed, gone
+
+	own := Manifest{Name: snap.ID, Description: snap.Description, Capabilities: Capabilities{Skills: entries(snap.Skills, nil), Memory: entries(snap.Memory, nil)}}
+	files[mine] = manifestJSON(own)
+	// The whole list holds what is on the branch after the push.
+	final := map[string]bool{}
+	for _, p := range paths {
+		final[p] = true
+	}
+	for _, p := range gone {
+		delete(final, p)
+	}
+	for p := range files {
+		final[p] = true
+	}
+	all := own
+	all.Capabilities = Capabilities{
+		Skills: entries(append(append([]Entry{}, snap.Skills...), others.Skills...), final),
+		Memory: entries(append(append([]Entry{}, snap.Memory...), others.Memory...), final),
+	}
+	files[ManifestPath] = manifestJSON(all)
+	return files, gone, nil
 }
 
-// call sends one request and decodes a 2xx answer into out, when given.
+// readManifest is the manifest in blob sha; nil when it is not one.
+func readManifest(read func(sha string) ([]byte, error), sha string) (*Manifest, error) {
+	c, err := read(sha)
+	if err != nil {
+		return nil, err
+	}
+	var m Manifest
+	if json.Unmarshal(c, &m) != nil {
+		return nil, nil
+	}
+	return &m, nil
+}
+
+// covers reports whether p is an entry's file, or in an entry's folder.
+func covers(es []Entry, p string) bool {
+	for _, e := range es {
+		if e.Path != "" && (p == e.Path || strings.HasPrefix(p, e.Path+"/")) {
+			return true
+		}
+	}
+	return false
+}
+
+// entries are es sorted by path, each path once, and, when final is given,
+// only those covering a path in it.
+func entries(es []Entry, final map[string]bool) []Entry {
+	out := []Entry{}
+	seen := map[string]bool{}
+	for _, e := range es {
+		if seen[e.Path] || final != nil && !coversAny(e, final) {
+			continue
+		}
+		seen[e.Path] = true
+		out = append(out, e)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+func coversAny(e Entry, paths map[string]bool) bool {
+	if paths[e.Path] {
+		return true
+	}
+	for p := range paths {
+		if strings.HasPrefix(p, e.Path+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func manifestJSON(m Manifest) []byte {
+	b, _ := json.MarshalIndent(m, "", "  ")
+	return append(b, '\n')
+}
+
+// modified are the paths of files whose content differs from what the branch
+// holds, sorted.
+func modified(files map[string][]byte, have map[string]string) []string {
+	var out []string
+	for p, c := range files {
+		if have[p] != BlobSHA(c) {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// call sends one request and decodes a 2xx answer into out, when given; a
+// *[]byte gets the answer as it is.
 func (s *service) call(ctx context.Context, method, u string, header http.Header, body, out any) (int, http.Header, error) {
 	var r io.Reader
 	if body != nil {
@@ -205,7 +380,11 @@ func (s *service) call(ctx context.Context, method, u string, header http.Header
 	if wait, limited := rateLimit(resp, time.Now()); limited {
 		return resp.StatusCode, resp.Header, &RateLimitedError{RetryAfter: wait}
 	}
-	if resp.StatusCode/100 == 2 && out != nil {
+	if raw, ok := out.(*[]byte); ok && resp.StatusCode/100 == 2 {
+		if *raw, err = io.ReadAll(io.LimitReader(resp.Body, 32<<20)); err != nil {
+			return 0, nil, fmt.Errorf("%s sent an answer that could not be read: %w", req.URL.Host, err)
+		}
+	} else if resp.StatusCode/100 == 2 && out != nil {
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(out); err != nil {
 			return 0, nil, fmt.Errorf("%s sent an answer that could not be read: %w", req.URL.Host, err)
 		}
@@ -269,7 +448,7 @@ func escapePath(p string) string {
 
 // --- GitHub ---
 
-func (s *service) pushGitHub(ctx context.Context, t Target, files map[string][]byte, message string) (Result, error) {
+func (s *service) pushGitHub(ctx context.Context, t Target, snap Snapshot, message string) (Result, error) {
 	h := http.Header{
 		"Accept":               {"application/vnd.github+json"},
 		"Authorization":        {"Bearer " + t.Token},
@@ -285,10 +464,12 @@ func (s *service) pushGitHub(ctx context.Context, t Target, files map[string][]b
 	head, exists, err := s.githubHead(call, t.Branch)
 	var seeded Result
 	if errors.Is(err, errEmpty) {
-		if len(files) == 0 {
+		if len(snap.Files) == 0 {
 			return Result{}, nil
 		}
-		seeded, err = s.githubSeed(call, t, files, message)
+		// Nothing on the branch to read: the first commit is one of the files.
+		first, _, _ := plan(snap, nil, nil)
+		seeded, err = s.githubSeed(call, t, first, message)
 		head, exists = seeded.Commit, true
 	}
 	if err != nil {
@@ -308,7 +489,23 @@ func (s *service) pushGitHub(ctx context.Context, t Target, files map[string][]b
 	if err != nil {
 		return Result{}, err
 	}
-	changed, gone := changes(files, have)
+	files, gone, err := plan(snap, have, func(sha string) ([]byte, error) {
+		var blob struct {
+			Content string `json:"content"`
+		}
+		if status, err := call(http.MethodGet, "/git/blobs/"+sha, nil, &blob); err != nil {
+			return nil, err
+		} else if status != http.StatusOK {
+			return nil, refused(status, "reading a sync's manifest")
+		}
+		// Content that is not base64 is no manifest, and reads as none.
+		c, _ := base64.StdEncoding.DecodeString(strings.ReplaceAll(blob.Content, "\n", ""))
+		return c, nil
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	changed := modified(files, have)
 	if len(changed) == 0 && len(gone) == 0 {
 		return seeded, nil
 	}
@@ -480,7 +677,7 @@ func (s *service) githubFolder(call githubCall, tree string) (map[string]string,
 
 // --- GitLab ---
 
-func (s *service) pushGitLab(ctx context.Context, t Target, files map[string][]byte, message string) (Result, error) {
+func (s *service) pushGitLab(ctx context.Context, t Target, snap Snapshot, message string) (Result, error) {
 	h := http.Header{
 		"Authorization": {"Bearer " + t.Token},
 		"User-Agent":    {"agentrq-git-sync"},
@@ -549,7 +746,19 @@ func (s *service) pushGitLab(ctx context.Context, t Target, files map[string][]b
 		page, _ = strconv.Atoi(header.Get("X-Next-Page"))
 	}
 
-	changed, gone := changes(files, have)
+	files, gone, err := plan(snap, have, func(sha string) ([]byte, error) {
+		var c []byte
+		if status, _, err := call(http.MethodGet, "/repository/blobs/"+sha+"/raw", nil, &c); err != nil {
+			return nil, err
+		} else if status != http.StatusOK {
+			return nil, refused(status, "reading a sync's manifest")
+		}
+		return c, nil
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	changed := modified(files, have)
 	if len(changed) == 0 && len(gone) == 0 {
 		return Result{}, nil
 	}
