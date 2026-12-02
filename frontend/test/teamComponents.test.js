@@ -1026,6 +1026,32 @@ describe('sharing a workspace', () => {
     expect(row('Docs').querySelector('[data-test=share-taken-teamMission]')).toBe(null);
   });
 
+  it('puts each team in a card, its switches in two labelled groups, each label flipping its own switch', async () => {
+    api.shareWorkspace.mockResolvedValue({ teamId: 'tm1', version: 4 });
+    await inWorkspace({ shares: [{ teamId: 'tm1', teamSelfLearningNote: false }, { teamId: 'tm2', teamMission: false }] });
+    expect(row('Core').className).toContain('rounded-xl');
+    expect([...row('Core').querySelectorAll('legend')].map(text)).toEqual(['Teammates can read', 'This workspace uses']);
+    expect(row('Docs').querySelector('legend')).not.toBe(null);
+
+    const help = row('Core').querySelector(`#${CSS.escape(part('Core', 'autoOptInSkills').getAttribute('aria-describedby'))}`);
+    expect(text(help)).toBe('New team skills are turned on in this workspace. Skills you turn off stay off.');
+
+    // The notice sits under the switch it explains, whose label says it cannot be turned on.
+    const taken = row('Docs').querySelector('[data-test=share-taken-teamMission]');
+    expect(taken.previousElementSibling.contains(part('Docs', 'teamMission'))).toBe(true);
+    expect(taken.previousElementSibling.className).toContain('cursor-not-allowed');
+
+    await click(part('Core', 'memory').closest('label'));
+    expect(api.shareWorkspace).toHaveBeenCalledWith('w1', 'tm1', 3, expect.objectContaining({ memory: false }));
+  });
+
+  it('keeps a plain row for each workspace in the team dialog', async () => {
+    api.fetchWorkspaces.mockResolvedValue({ workspaces: [api1] });
+    await mount(defineComponent({ render: () => h(WorkspaceSharing, { teamId: 'tm1' }) }));
+    expect(row('api').className).toContain('py-3');
+    expect(row('api').className).not.toContain('rounded-xl');
+  });
+
   it('keeps a part as it was when holding it back fails', async () => {
     api.shareWorkspace.mockRejectedValue(failure(500, 'Share failed'));
     await inWorkspace({ shares: [{ teamId: 'tm1' }] });

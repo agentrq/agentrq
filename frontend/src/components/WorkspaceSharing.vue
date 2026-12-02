@@ -22,36 +22,56 @@
       <template v-else>You have no workspaces to share.</template>
     </p>
 
-    <ul v-else class="divide-y divide-gray-100 dark:divide-zinc-800">
+    <!-- In Workspace settings each team is a card: its share switch in the
+         header, and what a share holds in two groups below it, one switch a
+         line, each beside its own label. In the Manage team dialog a
+         workspace is a plain row. -->
+    <ul v-else :class="workspaceId ? 'space-y-3' : 'divide-y divide-gray-100 dark:divide-zinc-800'">
       <li v-for="row in rows" :key="row.key" data-test="share-row"
-          class="py-3 flex items-center gap-4" :class="row.fork ? 'opacity-60' : ''">
-        <div class="flex-1 min-w-0">
-          <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ row.label }}</p>
-          <p v-if="row.fork" data-test="share-fork" class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">Shared with parent</p>
-          <div v-if="row.parts" data-test="share-parts" class="mt-2 flex flex-wrap gap-x-4 gap-y-2">
-            <span v-for="p in PARTS" :key="p.key" class="flex items-center gap-1.5 text-[11px] font-semibold text-gray-600 dark:text-zinc-300">
-              <ToggleSwitch :data-test="`share-part-${p.key}`" :model-value="row.parts[p.key]" :aria-label="`Share the ${p.key} of ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key)" @update:model-value="togglePart(row, p)" />
-              {{ p.label }}
-            </span>
+          :class="[workspaceId ? CARD : 'py-3', row.fork ? 'opacity-60' : '']">
+        <div class="flex items-center gap-4" :class="workspaceId ? 'px-4 py-3' : ''">
+          <div class="flex-1 min-w-0">
+            <p class="text-sm font-bold text-gray-900 dark:text-zinc-100 truncate">{{ row.label }}</p>
+            <p v-if="row.fork" data-test="share-fork" :class="HELP">Shared with parent</p>
           </div>
-          <div v-if="row.parts" data-test="share-auto-opt-in" class="mt-2">
-            <span class="flex items-center gap-1.5 text-[11px] font-semibold text-gray-600 dark:text-zinc-300">
-              <ToggleSwitch data-test="share-part-autoOptInSkills" :model-value="row.parts.autoOptInSkills" :aria-label="`Turn new team skills on in ${row.workspaceName}`" :disabled="pending.has(row.key)" @update:model-value="togglePart(row, AUTO_OPT_IN)" />
-              {{ AUTO_OPT_IN.label }}
-            </span>
-            <p class="mt-1 text-[10px] text-gray-500 dark:text-zinc-400">New team skills are turned on in this workspace. Skills you turn off stay off.</p>
-          </div>
-          <div v-if="row.parts" data-test="share-team-texts" class="mt-2 flex flex-wrap gap-x-4 gap-y-2">
-            <span v-for="p in TEAM_TEXTS" :key="p.key" class="flex items-center gap-1.5 text-[11px] font-semibold text-gray-600 dark:text-zinc-300">
-              <ToggleSwitch :data-test="`share-part-${p.key}`" :model-value="row.parts[p.key]" :aria-label="`${p.label} of ${row.teamName} in ${row.workspaceName}`" :disabled="pending.has(row.key) || !!takenBy(row, p.key)" @update:model-value="togglePart(row, p)" />
-              {{ p.label }}
-            </span>
-            <p v-for="p in TEAM_TEXTS.filter((t) => takenBy(row, t.key))" :key="`taken-${p.key}`" :data-test="`share-taken-${p.key}`" class="w-full text-[10px] text-gray-500 dark:text-zinc-400">
-              {{ row.workspaceName }} uses the {{ p.text }} of {{ takenBy(row, p.key) }}: turn it off there first.
-            </p>
-          </div>
+          <ToggleSwitch v-if="!row.fork" data-test="share-switch" :model-value="row.on" :aria-label="`Share ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key)" @update:model-value="toggle(row)" />
         </div>
-        <ToggleSwitch v-if="!row.fork" data-test="share-switch" :model-value="row.on" :aria-label="`Share ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key)" @update:model-value="toggle(row)" />
+
+        <div v-if="row.parts" class="grid gap-x-8 gap-y-5 lg:grid-cols-2 px-4 pt-4 pb-5 border-t border-gray-100 dark:border-zinc-800">
+          <fieldset>
+            <legend :class="LEGEND">Teammates can read</legend>
+            <div data-test="share-parts" class="mt-3 space-y-3">
+              <label v-for="p in PARTS" :key="p.key" :class="OPTION">
+                <ToggleSwitch :data-test="`share-part-${p.key}`" :model-value="row.parts[p.key]" :aria-label="`Share the ${p.key} of ${row.workspaceName} with ${row.teamName}`" :disabled="pending.has(row.key)" @update:model-value="togglePart(row, p)" />
+                {{ p.label }}
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend :class="LEGEND">This workspace uses</legend>
+            <div class="mt-3 space-y-3">
+              <div data-test="share-auto-opt-in">
+                <label :class="OPTION">
+                  <ToggleSwitch data-test="share-part-autoOptInSkills" :model-value="row.parts.autoOptInSkills" :aria-label="`Turn new team skills on in ${row.workspaceName}`" :aria-describedby="`share-help-${row.key}`" :disabled="pending.has(row.key)" @update:model-value="togglePart(row, AUTO_OPT_IN)" />
+                  {{ AUTO_OPT_IN.label }}
+                </label>
+                <p :id="`share-help-${row.key}`" :class="[HELP, INDENT]">New team skills are turned on in this workspace. Skills you turn off stay off.</p>
+              </div>
+              <div data-test="share-team-texts" class="space-y-3">
+                <div v-for="p in TEAM_TEXTS" :key="p.key">
+                  <label :class="[OPTION, takenBy(row, p.key) ? 'cursor-not-allowed' : '']">
+                    <ToggleSwitch :data-test="`share-part-${p.key}`" :model-value="row.parts[p.key]" :aria-label="`${p.label} of ${row.teamName} in ${row.workspaceName}`" :disabled="pending.has(row.key) || !!takenBy(row, p.key)" @update:model-value="togglePart(row, p)" />
+                    {{ p.label }}
+                  </label>
+                  <p v-if="takenBy(row, p.key)" :data-test="`share-taken-${p.key}`" :class="[HELP, INDENT]">
+                    {{ row.workspaceName }} uses the {{ p.text }} of {{ takenBy(row, p.key) }}: turn it off there first.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </fieldset>
+        </div>
       </li>
     </ul>
 
@@ -72,6 +92,14 @@ import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useToasts } from '../composables/useToasts';
 import { useTeamMode } from '../composables/useTeamMode';
 import DeleteModal from './DeleteModal.vue';
+import { HELP } from '../utils/formStyles';
+
+// A team's card in Workspace settings, a group's heading, one switch and its
+// label, and a help line set under the label rather than the switch.
+const CARD = 'rounded-xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900';
+const LEGEND = 'text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest';
+const OPTION = 'flex items-center gap-3 w-fit text-[13px] font-medium text-gray-800 dark:text-zinc-200 cursor-pointer';
+const INDENT = 'mt-1 pl-14';
 
 const props = defineProps({
   // One of the two: which workspace to share, or which team to share with.
