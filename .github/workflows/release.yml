@@ -9,7 +9,7 @@ on:
       - 'v*'
   pull_request:
     paths:
-      - '.github/workflows/desktop-release.yml'
+      - '.github/workflows/release.yml'
   workflow_dispatch:
 
 env:
