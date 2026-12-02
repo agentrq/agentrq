@@ -404,12 +404,12 @@ describe('loading workspaces', () => {
   })
 })
 
-// The page lists the workspaces instead of hiding them in a dropdown, which
-// only helps if the list says which of them can actually take an agent.
+// The picker lists every workspace, which only helps if the list says which
+// of them can actually take an agent.
 describe('workspaceOptions', () => {
   it('notes a ready workspace with its folder, which is what tells two apart', () => {
     expect(workspaceOptions([READY_WORKSPACE])).toEqual([
-      { id: 'ws1', name: 'Ops', ready: true, note: '/srv/app', tone: null },
+      { id: 'ws1', name: 'Ops', fork: false, label: 'Ops', ready: true, note: '/srv/app', tone: null },
     ])
   })
 
@@ -424,6 +424,32 @@ describe('workspaceOptions', () => {
     expect(homeless).toMatchObject({ ready: false, note: 'no folder set', tone: 'warn' })
   })
 
+  it('lists them as the sidebar does: by name, supervisor first, each fork under its parent', () => {
+    const W = (id, name, forkOfId) => ({ ...READY_WORKSPACE, id, name, ...(forkOfId ? { forkOfId } : {}) })
+    const options = workspaceOptions([
+      W('w3', 'web'),
+      W('f2', 'ops-zeta', 'w1'),
+      W('w1', 'Ops'),
+      W('s', 'supervisor'),
+      W('f1', 'ops-alpha', 'w1'),
+      W('w10', 'app 10'),
+      W('w2', 'app 2'),
+      W('lost', 'orphan', 'gone'),
+    ])
+    // A fork's row drops its parent's name, as the sidebar does.
+    expect(options.map((o) => [o.id, o.fork, o.label])).toEqual([
+      ['s', false, 'supervisor'],
+      ['w2', false, 'app 2'],
+      ['w10', false, 'app 10'],
+      ['w1', false, 'Ops'],
+      ['f1', true, 'alpha'],
+      ['f2', true, 'zeta'],
+      ['lost', false, 'orphan'],
+      ['w3', false, 'web'],
+    ])
+    expect(options.find((o) => o.id === 'f1').name).toBe('ops-alpha')
+  })
+
   it('has nothing to list before the workspaces have loaded', () => {
     expect(workspaceOptions(undefined)).toEqual([])
   })
@@ -432,7 +458,7 @@ describe('workspaceOptions', () => {
     const h = harness()
     await h.l.load()
     expect(h.l.choices.value).toEqual([
-      { id: 'ws1', name: 'Ops', ready: true, note: '/srv/app', tone: null },
+      { id: 'ws1', name: 'Ops', fork: false, label: 'Ops', ready: true, note: '/srv/app', tone: null },
     ])
   })
 })
@@ -479,9 +505,28 @@ describe('what stops a launch', () => {
   })
 
   it('will not launch before a workspace is picked', async () => {
+    const h = harness({
+      deps: { fetchWorkspaces: vi.fn().mockResolvedValue({ workspaces: [{ ...READY_WORKSPACE }, { ...READY_WORKSPACE, id: 'ws2', name: 'Web' }] }) },
+    })
+    await h.l.load()
+    await flush()
+    expect(h.l.onlyChoice.value).toBe(null)
+    expect(h.l.workspaceId.value).toBe('')
+    expect(h.l.canLaunch.value).toBe(false)
+  })
+
+  // One workspace is not a choice, so it is picked, and picked again when
+  // the page clears its pick after a launch.
+  it('picks the only workspace, and keeps it picked', async () => {
     const h = harness()
     await h.l.load()
-    expect(h.l.canLaunch.value).toBe(false)
+    await flush()
+    expect(h.l.onlyChoice.value).toMatchObject({ id: 'ws1' })
+    expect(h.l.workspaceId.value).toBe('ws1')
+    expect(h.l.canLaunch.value).toBe(true)
+    h.l.workspaceId.value = ''
+    await flush()
+    expect(h.l.workspaceId.value).toBe('ws1')
   })
 })
 

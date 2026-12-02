@@ -21,6 +21,7 @@ import { ref, computed, watch } from 'vue'
 import * as api from '../api'
 import { launchTerminalSize } from './useLaunchTerminalSize'
 import { useAcpRegistry } from './useAcpRegistry'
+import { forkShortName, sidebarOrder } from './useWorkspaceForks'
 
 /** The two things a daemon will run, and nothing else. */
 export const KINDS = [
@@ -423,10 +424,12 @@ export function forkParent(workspace, workspaces) {
  * The workspaces to offer, each with the one word that decides whether it is
  * worth picking.
  *
- * The page lists them rather than hiding them behind a dropdown, which means
- * the reason one of them will not work is visible before it is chosen instead
- * of after. The judgement is `workspaceEligibility`'s, not a second one: two
+ * The picker lists every one with its note, which means the reason one of
+ * them will not work is visible before it is chosen instead of after. The judgement is `workspaceEligibility`'s, not a second one: two
  * answers that disagreed would be worse than one.
+ *
+ * In the sidebar's order: by name, each fork under its parent (`fork`), its
+ * `label` without the parent's name in front.
  *
  * A ready workspace is noted with its folder, because that is the thing that
  * tells two similarly named workspaces apart on a machine. `tone` is a token
@@ -434,12 +437,15 @@ export function forkParent(workspace, workspaces) {
  * it looks and this stays testable without asserting a class name.
  */
 export function workspaceOptions(workspaces) {
-  return (workspaces ?? []).map((w) => {
+  return sidebarOrder(workspaces ?? []).map((w) => {
     const parent = forkParent(w, workspaces)
     const eligibility = workspaceEligibility(w, parent)
     return {
       id: w.id,
       name: w.name,
+      fork: !!w.fork,
+      // A fork's row drops its parent's name in front, as the sidebar does.
+      label: w.fork ? forkShortName(w, parent) : w.name,
       ready: eligibility.ok,
       note: eligibility.ok ? launchFolderNote(w, parent) : eligibility.note,
       tone: eligibility.ok ? null : eligibility.tone,
@@ -755,6 +761,12 @@ export function useAgentLaunch(deps = {}) {
   /** The same workspaces, as the page lists them. */
   const choices = computed(() => workspaceOptions(workspaces.value))
 
+  /** The workspace it will run in when there is no choice to make. */
+  const onlyChoice = computed(() => (choices.value.length === 1 ? choices.value[0] : null))
+  // One workspace is not a choice: it is picked, and stays picked, even
+  // through the page clearing its pick after a launch.
+  watch([onlyChoice, workspaceId], ([only, id]) => { if (only && !id) workspaceId.value = only.id })
+
   /**
    * Every reason this launch would be refused, in the order they are worth
    * reading: the machine first, because nothing can run on a machine that is
@@ -823,6 +835,7 @@ export function useAgentLaunch(deps = {}) {
   return {
     workspaces,
     choices,
+    onlyChoice,
     loading,
     error,
     launching,

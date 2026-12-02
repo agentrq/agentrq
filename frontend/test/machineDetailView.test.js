@@ -42,6 +42,9 @@ const MACHINE = {
   version: '0.7.1',
 }
 const WORKSPACE = { id: 'ws1', name: 'Ops', agentConnected: false, workingDirectory: '/srv/app' }
+const OTHER = { id: 'ws2', name: 'Web', agentConnected: false, workingDirectory: '/srv/web' }
+// Two, so there is a workspace to pick; one is picked for you.
+let workspaces = [WORKSPACE, OTHER]
 // One live session, so the card's two actions are rendered — for another
 // workspace, or its presence would block the launches tested below.
 const SESSIONS = [
@@ -55,7 +58,7 @@ const recordTelemetry = vi.fn()
 vi.mock('../src/api', () => ({
   getMachine: () => Promise.resolve({ machine: MACHINE }),
   fetchMachineSessions: () => Promise.resolve({ sessions: SESSIONS }),
-  fetchWorkspaces: () => Promise.resolve({ workspaces: [WORKSPACE] }),
+  fetchWorkspaces: () => Promise.resolve({ workspaces }),
   launchAgent: (...args) => launchAgent(...args),
   fetchAcpAgents: () =>
     Promise.resolve({
@@ -95,12 +98,17 @@ async function mount() {
   app.mount(el)
   await settle()
 
-  // Neither choice is a dropdown any more: the workspaces are listed as
-  // cards over a hidden radio each, and the kind is a segmented control. So
-  // both are picked by clicking the option itself, which is also what a
-  // person now does.
+  // A workspace is picked from the list its search field opens, pressed as
+  // a mouse does (the list keeps the field focused); the kind is a segmented
+  // control, clicked.
   const choose = async (id) => {
-    el.querySelector(`#${id}`).click()
+    if (id.startsWith('launch-workspace-')) {
+      el.querySelector('[data-test=launch-workspace]').focus()
+      await settle()
+      el.querySelector(`#${id}`).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    } else {
+      el.querySelector(`#${id}`).click()
+    }
     await settle()
   }
 
@@ -126,6 +134,7 @@ describe('MachineDetailView: starting an agent', () => {
     push.mockClear()
     launchAgent.mockClear()
     launchResult = { session: { id: 'sess-9', kind: 'claude-code', status: 'starting' } }
+    workspaces = [WORKSPACE, OTHER]
   })
 
   it('opens the terminal of the Claude Code session it just started', async () => {
@@ -248,6 +257,30 @@ describe('MachineDetailView: starting an agent', () => {
 
     expect(launchAgent).toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
+  })
+
+  it('asks which workspace with a search field when there are several', async () => {
+    const { el, clickTab } = await mount()
+    await clickTab('New Session')
+    expect(el.querySelector('[data-test=launch-workspace]').value).toBe('')
+    expect(el.querySelector('[data-test=launch-only-workspace]')).toBe(null)
+    expect(el.textContent).toMatch(/No workspace selected/)
+  })
+
+  // One workspace is not a choice: the field is left out and the line above
+  // names it, as a single machine is named on the workspace's own form.
+  it('names the only workspace instead of asking, and launches in it', async () => {
+    workspaces = [WORKSPACE]
+    launchResult = { session: {} }
+    const { el, clickStart, clickTab } = await mount()
+    await clickTab('New Session')
+    expect(el.querySelector('[data-test=launch-workspace]')).toBe(null)
+    expect(el.querySelector('[data-test=launch-only-workspace]').textContent).toBe('Ops')
+    expect(el.textContent).toMatch(/Ops, your only workspace\./)
+    await clickStart()
+    expect(launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ kind: 'claude-code' }))
+    // Still picked after the launch clears the form, with no field to pick it again.
+    expect(el.textContent).not.toMatch(/No workspace selected/)
   })
 })
 
