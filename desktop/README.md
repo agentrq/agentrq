@@ -16,13 +16,14 @@ parts it takes from here:
 | `src/version.js`, `scripts/check-versions.mjs` | The check that desktop, frontend and backend versions agree |
 
 A change here reaches the app when agentrq-desktop next moves its pin; CI in
-this repository cannot see it break the app. See
+this repository cannot see it break the app, and no workflow here runs these
+tests, so run them before pushing a change to this folder. See
 [`docs/agents/desktop.md`](../docs/agents/desktop.md).
 
 ```bash
 cd frontend && npm install      # some tests import from frontend/src
 cd ../desktop && npm install
-npm run test:coverage           # gated at 100%
+npm run test:coverage           # keep it at 100%
 npm run check:versions          # desktop, frontend and backend must agree
 ```
 

@@ -7,7 +7,9 @@ builds from it: `frontend/`, the renderer entry in `desktop/src/renderer`, the
 bridge contract in `desktop/src/preload/index.js`, and the extension host in
 `desktop/src/main/extensions` and `desktop/src/main/side-panel`. **CI here cannot
 see it break**: a change to any of those reaches the app when agentrq-desktop
-next moves its pin, and fails there.
+next moves its pin, and fails there. No workflow here runs `desktop/`'s tests
+either: run `npm run test:coverage` there (and agentrq-desktop's core
+`cargo test`, which reads files from here) before pushing a change to it.
 
 The app renders the *same* Vue application as the browser. Both call
 `createAgentRQApp({ history, platform })` from `frontend/src/app.js`, so there is
