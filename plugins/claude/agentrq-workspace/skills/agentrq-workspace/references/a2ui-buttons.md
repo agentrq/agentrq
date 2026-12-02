@@ -4,6 +4,7 @@ A card's `Button` (`child`: its label, `action`: `{"event": {"name", "context", 
 
 - **On a `reply` card**, a click posts the human's reply: the action's `event.userMessage`, else its label (a `Text` child), else the action's `name`. `userMessage` belongs in `action.event`: on the Button itself it is refused.
 - **To ask and wait**, `task.elicit` with `mode` `a2ui` and the card as `ui`, `message` its text: a click answers `{"action": "accept", "content": {"name", "context", "dataModel"}}`, the action's name and context and the card's data model. `decline` and the timeout's `cancel` are as for a form.
+- **Several questions, or several answers to one: never a Button per option**, whose first click answers the whole card. Draw a `ChoicePicker` per question (`label`; `options`: `[{"label", "value"}]`; `value`: `{"@path": "/d1"}`; `variant` `multipleSelection` for several answers) and one Button that sends them all: its reply lists each picker's picks.
 - A question's card has no media: it carries no files. `requestedSchema` and `url` are refused beside it.
 
 ```json
