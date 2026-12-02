@@ -6,26 +6,24 @@
 #
 #   irm https://agentrq.com/install.ps1 | iex
 #
-# The same command installs and updates: it resolves the newest GitHub Release,
-# downloads the setup program, checks it against the SHA-256 digest GitHub
-# records for the asset, and runs it silently. Both setup programs install for
-# the current user, so no administrator rights are needed.
-#
-# By default this installs the Electron app from agentrq/agentrq; -Tauri
-# installs the Tauri app from agentrq/agentrq-desktop instead.
+# The same command installs and updates: it resolves the newest release of the
+# AgentRQ app (agentrq/agentrq-desktop), downloads the setup program, checks it
+# against the SHA-256 digest GitHub records for the asset, and runs it silently.
+# The setup program installs for the current user, so no administrator rights
+# are needed.
 #
 # Piped in with `irm | iex`, this script cannot see command-line flags. Set the
 # equivalent environment variable first:
 #
-#   $env:AGENTRQ_TAURI = '1'; irm https://agentrq.com/install.ps1 | iex
+#   $env:AGENTRQ_QUIT = '1'; irm https://agentrq.com/install.ps1 | iex
 #
 # Run as a file, ordinary parameters work:
 #
-#   .\install.ps1 -Tauri -Version v0.19.4 -Quit -Force
+#   .\install.ps1 -Version v0.19.4 -Quit -Force
 #
 # Flags / environment variables:
 #
-#   -Tauri           / AGENTRQ_TAURI     install the Tauri app instead of the Electron one
+#   -Tauri           / AGENTRQ_TAURI     accepted and ignored: older instructions pass it
 #   -Version <tag>   / AGENTRQ_VERSION   install a specific release, e.g. v0.19.4
 #   -Quit            / AGENTRQ_QUIT      close the running app instead of refusing
 #   -Force           / AGENTRQ_FORCE     reinstall even when the installed version already matches
@@ -58,49 +56,35 @@ function Install-AgentRQDesktop {
         Write-Host @'
 AgentRQ desktop installer and updater, for Windows.
 
-  install.ps1 [-Tauri] [-Version <tag>] [-Quit] [-Force]
+  install.ps1 [-Version <tag>] [-Quit] [-Force]
 
-  -Tauri           install the Tauri app instead of the Electron one
   -Version <tag>   install a specific release, e.g. v0.19.4
   -Quit            close the running app instead of refusing
   -Force           reinstall even when the installed version already matches
   -Help            this
 
-Environment: AGENTRQ_TAURI, AGENTRQ_VERSION, AGENTRQ_QUIT, AGENTRQ_FORCE, GITHUB_TOKEN
+Environment: AGENTRQ_VERSION, AGENTRQ_QUIT, AGENTRQ_FORCE, GITHUB_TOKEN
 
 Piped in (irm | iex) does not accept flags directly -- set the environment
 variable first:
-  $env:AGENTRQ_TAURI = '1'; irm https://agentrq.com/install.ps1 | iex
+  $env:AGENTRQ_QUIT = '1'; irm https://agentrq.com/install.ps1 | iex
 '@
         return
     }
 
-    if ($Tauri) {
-        # The Tauri build is released from its own repository, one setup
-        # program per architecture: AgentRQ-Tauri-<version>-<arch>.exe.
-        $repo = 'agentrq/agentrq-desktop'
-        $product = 'AgentRQ Tauri'
-        $processName = 'agentrq-tauri'
-        $updateCmd = "`$env:AGENTRQ_TAURI = '1'; irm https://agentrq.com/install.ps1 | iex"
-        # Windows on Arm runs the x64 build under emulation until an arm64 one ships.
-        switch ($env:PROCESSOR_ARCHITECTURE) {
-            'AMD64' { $patterns = @('-x64\.exe$') }
-            'ARM64' { $patterns = @('-arm64\.exe$', '-x64\.exe$') }
-            default { Die "unsupported architecture: $($env:PROCESSOR_ARCHITECTURE). See https://github.com/$repo/releases" }
-        }
-        # Its uninstall entry is named after the product alone.
-        $isEntry = { param($name) $name -eq 'AgentRQ Tauri' }
+    # One setup program per architecture: AgentRQ-Tauri-<version>-<arch>.exe.
+    $repo = 'agentrq/agentrq-desktop'
+    $product = 'AgentRQ Tauri'
+    $processName = 'agentrq-tauri'
+    $updateCmd = 'irm https://agentrq.com/install.ps1 | iex'
+    # Windows on Arm runs the x64 build under emulation until an arm64 one ships.
+    switch ($env:PROCESSOR_ARCHITECTURE) {
+        'AMD64' { $patterns = @('-x64\.exe$') }
+        'ARM64' { $patterns = @('-arm64\.exe$', '-x64\.exe$') }
+        default { Die "unsupported architecture: $($env:PROCESSOR_ARCHITECTURE). See https://github.com/$repo/releases" }
     }
-    else {
-        # One setup program carries both x64 and arm64: AgentRQ-Setup-<version>.exe.
-        $repo = 'agentrq/agentrq'
-        $product = 'AgentRQ'
-        $processName = 'AgentRQ'
-        $updateCmd = 'irm https://agentrq.com/install.ps1 | iex'
-        $patterns = @('^AgentRQ[-. ]Setup[-. ].*\.exe$')
-        # electron-builder names its uninstall entry "<product> <version>".
-        $isEntry = { param($name) $name -eq 'AgentRQ' -or $name -match '^AgentRQ [0-9]' }
-    }
+    # Its uninstall entry is named after the product alone.
+    $isEntry = { param($name) $name -eq 'AgentRQ Tauri' }
     $api = "https://api.github.com/repos/$repo/releases"
     $releasesPage = "https://github.com/$repo/releases"
 

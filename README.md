@@ -241,14 +241,13 @@ On Windows, in PowerShell:
 irm https://agentrq.com/install.ps1 | iex
 ```
 
-Or **[download the latest release →](https://github.com/agentrq/agentrq/releases/latest)**
+Both install the [Tauri build](docs/DESKTOP.md#preview-tauri-build). Or **[download the latest release →](https://github.com/agentrq/agentrq-desktop/releases/latest)**
 
 | Platform | Download |
 |---|---|
 | macOS | `.dmg` — Apple silicon and Intel |
-| Windows | `.exe` installer — x64 and arm64 |
+| Windows | `.exe` installer — x64 (Windows on Arm runs it under emulation) |
 | Linux | `.AppImage` or `.deb` — x64 and arm64 |
-| Tauri build (preview) | `.dmg`, `.exe`, `.AppImage`, or `.deb` (`AgentRQ-Tauri-` assets, `install.sh --tauri`, or `install.ps1` with `AGENTRQ_TAURI=1`) — see [Preview: Tauri build](docs/DESKTOP.md#preview-tauri-build) |
 | iPhone and iPad | No download: add the web app to your Home Screen from Safari — see [AgentRQ on iPhone and iPad](docs/IPHONE.md) |
 
 Builds are currently **unsigned**, so a hand-downloaded build warns on first

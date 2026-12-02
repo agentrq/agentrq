@@ -71,23 +71,17 @@ jobs:
       - name: Test
         run: node --test installers/test/
 
-  # install.ps1 installs the real latest release of each app, the way the
-  # docs run it (irm | iex in Windows PowerShell 5.1), then runs again in
-  # PowerShell 7 to prove the "already installed" check.
+  # install.ps1 installs the real latest release, the way the docs run it
+  # (irm | iex in Windows PowerShell 5.1), then runs again in PowerShell 7 to
+  # prove the "already installed" check.
   windows:
-    name: install.ps1 ${{ matrix.app }}
+    name: install.ps1
     runs-on: windows-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        app: [electron, tauri]
     permissions:
       contents: read
     env:
       GITHUB_TOKEN: ${{ github.token }}
-      AGENTRQ_TAURI: ${{ matrix.app == 'tauri' && '1' || '' }}
-      PRODUCT: ${{ matrix.app == 'tauri' && 'AgentRQ Tauri' || 'AgentRQ' }}
 
     steps:
       - name: Checkout
@@ -110,7 +104,7 @@ jobs:
         run: |
           $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
             ForEach-Object { Get-ItemProperty $_.PSPath } |
-            Where-Object { $_.DisplayName -eq $env:PRODUCT -or ($env:PRODUCT -eq 'AgentRQ' -and $_.DisplayName -match '^AgentRQ [0-9]') }
+            Where-Object { $_.DisplayName -eq 'AgentRQ Tauri' }
           if (-not $entry) { 'no uninstall entry'; exit 1 }
           $entry | Format-List DisplayName, DisplayVersion, InstallLocation, UninstallString
 
