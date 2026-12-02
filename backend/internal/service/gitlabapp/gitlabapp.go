@@ -100,6 +100,9 @@ type (
 		Username(ctx context.Context, accessToken string) (string, error)
 		// Revoke tells GitLab a token is no longer wanted.
 		Revoke(ctx context.Context, token string) error
+		// Projects are the path of each project accessToken's person may
+		// push to, a Developer or more, the latest active first.
+		Projects(ctx context.Context, accessToken string) ([]string, error)
 	}
 
 	service struct {
@@ -265,24 +268,65 @@ func (s *service) Username(ctx context.Context, accessToken string) (string, err
 	if !s.enabled {
 		return "", ErrDisabled
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+"/api/v4/user", nil)
+	var body struct {
+		Username string `json:"username"`
+	}
+	status, err := s.get(ctx, "/api/v4/user", accessToken, &body)
 	if err != nil {
 		return "", err
+	}
+	if status != http.StatusOK || body.Username == "" {
+		return "", fmt.Errorf("GitLab answered %d naming who connected", status)
+	}
+	return body.Username, nil
+}
+
+// maxProjectPages is how many pages of 100 projects Projects reads at most.
+const maxProjectPages = 10
+
+func (s *service) Projects(ctx context.Context, accessToken string) ([]string, error) {
+	if !s.enabled {
+		return nil, ErrDisabled
+	}
+	out := []string{}
+	for page := 1; page <= maxProjectPages; page++ {
+		var body []struct {
+			Path string `json:"path_with_namespace"`
+		}
+		status, err := s.get(ctx, "/api/v4/projects?membership=true&min_access_level=30&simple=true&archived=false&order_by=last_activity_at&per_page=100&page="+strconv.Itoa(page), accessToken, &body)
+		if err != nil {
+			return nil, err
+		}
+		if status != http.StatusOK {
+			return nil, fmt.Errorf("GitLab answered %d listing your projects", status)
+		}
+		for _, p := range body {
+			out = append(out, p.Path)
+		}
+		if len(body) < 100 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// get reads p of the API with accessToken, decoding a 200 answer into out.
+func (s *service) get(ctx context.Context, p, accessToken string, out any) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+p, nil)
+	if err != nil {
+		return 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("User-Agent", "agentrq-gitlab-app")
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("reach GitLab: %w", err)
+		return 0, fmt.Errorf("reach GitLab: %w", err)
 	}
 	defer resp.Body.Close()
-	var body struct {
-		Username string `json:"username"`
+	if resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out) != nil {
+		return 0, errors.New("GitLab sent an answer that could not be read")
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body) != nil || body.Username == "" {
-		return "", fmt.Errorf("GitLab answered %d naming who connected", resp.StatusCode)
-	}
-	return body.Username, nil
+	return resp.StatusCode, nil
 }
 
 func (s *service) Revoke(ctx context.Context, token string) error {

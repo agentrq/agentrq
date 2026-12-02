@@ -6,7 +6,9 @@ package gitlabapp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -79,6 +81,9 @@ func TestDisabled(t *testing.T) {
 		}
 		if err := s.Revoke(ctx, "a"); !errors.Is(err, ErrDisabled) {
 			t.Error("Revoke")
+		}
+		if _, err := s.Projects(ctx, "a"); !errors.Is(err, ErrDisabled) {
+			t.Error("Projects")
 		}
 	}
 	// The host is there whether or not connecting is on: public imports read it.
@@ -263,6 +268,9 @@ func TestUnreachable(t *testing.T) {
 	if err := s.Revoke(ctx, "a"); err == nil || !strings.Contains(err.Error(), "reach GitLab") {
 		t.Errorf("revoke: %v", err)
 	}
+	if _, err := s.Projects(ctx, "a"); err == nil || !strings.Contains(err.Error(), "reach GitLab") {
+		t.Errorf("projects: %v", err)
+	}
 	if _, err := s.Refresh(ctx, "r"); err == nil || !strings.Contains(err.Error(), "reach GitLab") {
 		t.Errorf("refresh: %v", err)
 	}
@@ -272,5 +280,43 @@ func TestUnreachable(t *testing.T) {
 	}
 	if err := s.Revoke(ctx, "a"); err == nil {
 		t.Error("revoke with a bad base")
+	}
+	if _, err := s.Projects(ctx, "a"); err == nil {
+		t.Error("projects with a bad base")
+	}
+}
+
+func TestProjects(t *testing.T) {
+	var pages []string
+	s := newTest(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/api/v4/projects" || r.Header.Get("Authorization") != "Bearer a" {
+			w.WriteHeader(401)
+			return
+		}
+		if q.Get("membership") != "true" || q.Get("min_access_level") != "30" || q.Get("per_page") != "100" {
+			t.Errorf("asked %s", r.URL.RawQuery)
+		}
+		pages = append(pages, q.Get("page"))
+		if q.Get("page") == "1" {
+			list := make([]map[string]string, 100)
+			for i := range list {
+				list[i] = map[string]string{"path_with_namespace": fmt.Sprintf("g/p%d", i)}
+			}
+			json.NewEncoder(w).Encode(list)
+			return
+		}
+		w.Write([]byte(`[{"path_with_namespace":"g/sub/last"}]`))
+	})
+	got, err := s.Projects(context.Background(), "a")
+	if err != nil || len(got) != 101 || got[0] != "g/p0" || got[100] != "g/sub/last" || strings.Join(pages, ",") != "1,2" {
+		t.Fatalf("projects: %d %v, pages %v", len(got), err, pages)
+	}
+	if _, err := s.Projects(context.Background(), "b"); err == nil || !strings.Contains(err.Error(), "answered 401") {
+		t.Errorf("refused: %v", err)
+	}
+	s = newTest(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{`)) })
+	if _, err := s.Projects(context.Background(), "a"); err == nil || !strings.Contains(err.Error(), "could not be read") {
+		t.Errorf("garbled: %v", err)
 	}
 }

@@ -101,6 +101,9 @@ type (
 		// contents, which a git sync pushes with. It needs the app to have
 		// been given that permission.
 		RepoWriteToken(ctx context.Context, installationID int64, repo string) (string, error)
+		// Repositories are the owner/name of each repository the
+		// installation was given, as GitHub lists them.
+		Repositories(ctx context.Context, installationID int64) ([]string, error)
 	}
 
 	service struct {
@@ -298,6 +301,50 @@ func (s *service) repoToken(ctx context.Context, installationID int64, repo, acc
 	if installationID <= 0 || !repoPattern.MatchString(repo) {
 		return "", ErrRepoNotCovered
 	}
+	reqBody, _ := json.Marshal(map[string]any{
+		"repositories": []string{repo},
+		"permissions":  map[string]string{"contents": access, "metadata": "read"},
+	})
+	return s.installationToken(ctx, installationID, reqBody)
+}
+
+func (s *service) Repositories(ctx context.Context, installationID int64) ([]string, error) {
+	if !s.Enabled() {
+		return nil, ErrDisabled
+	}
+	if installationID <= 0 {
+		return nil, ErrInstallationGone
+	}
+	token, err := s.installationToken(ctx, installationID, []byte(`{"permissions":{"metadata":"read"}}`))
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for page := 1; page <= maxPages; page++ {
+		var body struct {
+			Repositories []struct {
+				FullName string `json:"full_name"`
+			} `json:"repositories"`
+		}
+		status, err := s.call(ctx, http.MethodGet, "/installation/repositories?per_page=100&page="+strconv.Itoa(page), token, nil, &body)
+		if err != nil {
+			return nil, err
+		}
+		if status != http.StatusOK {
+			return nil, fmt.Errorf("GitHub answered %d listing the GitHub App's repositories", status)
+		}
+		for _, r := range body.Repositories {
+			out = append(out, r.FullName)
+		}
+		if len(body.Repositories) < 100 {
+			break
+		}
+	}
+	return out, nil
+}
+
+// installationToken mints a token for installationID, of what reqBody asks.
+func (s *service) installationToken(ctx context.Context, installationID int64, reqBody []byte) (string, error) {
 	now := s.now()
 	appJWT, err := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.RegisteredClaims{
 		Issuer: s.cfg.AppID,
@@ -308,10 +355,6 @@ func (s *service) repoToken(ctx context.Context, installationID int64, repo, acc
 	if err != nil {
 		return "", err
 	}
-	reqBody, _ := json.Marshal(map[string]any{
-		"repositories": []string{repo},
-		"permissions":  map[string]string{"contents": access, "metadata": "read"},
-	})
 	var body struct {
 		Token string `json:"token"`
 	}

@@ -28,6 +28,8 @@ type fakeGitHubApp struct {
 	urlErr        error
 	tokens        map[int64]error
 	minted        []string
+	// repos are each installation's repositories; tokens fails a listing too.
+	repos map[int64][]string
 }
 
 func (f *fakeGitHubApp) Enabled() bool { return !f.off }
@@ -59,6 +61,13 @@ func (f *fakeGitHubApp) RepoWriteToken(_ context.Context, id int64, repo string)
 		return "", err
 	}
 	return fmt.Sprintf("wtok-%d-%s", id, repo), nil
+}
+
+func (f *fakeGitHubApp) Repositories(_ context.Context, id int64) ([]string, error) {
+	if err := f.tokens[id]; err != nil {
+		return nil, err
+	}
+	return f.repos[id], nil
 }
 
 func githubEnv(t *testing.T) (*skillEnv, *fakeGitHubApp) {

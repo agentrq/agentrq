@@ -12,6 +12,8 @@ type (
 	GitSyncRequest struct {
 		WorkspaceID int64
 		UserID      string
+		// Repositories asks a read for the repositories a sync can push to.
+		Repositories bool
 	}
 
 	// SaveGitSyncRequest sets where a workspace's skills and memory are
@@ -31,6 +33,8 @@ type (
 		TeamID          int64
 		TeamWorkspaceID int64
 		Version         int64
+		// Repositories asks a read for the repositories a sync can push to.
+		Repositories bool
 	}
 
 	// SaveTeamGitSyncRequest sets, from the team's Version, where a team
@@ -55,5 +59,15 @@ type (
 		LastCommit   string
 		LastURL      string
 		LastError    string
+		// Repositories, when a read asked for them, are those the reader's
+		// connections can push to.
+		Repositories []GitRepository
+	}
+
+	// GitRepository is a GitHub repository or GitLab project a sync can
+	// push to.
+	GitRepository struct {
+		Provider string
+		Repo     string
 	}
 )

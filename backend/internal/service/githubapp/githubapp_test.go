@@ -106,6 +106,9 @@ func TestDisabled(t *testing.T) {
 		if _, err := s.RepoToken(ctx, 1, "r"); !errors.Is(err, ErrDisabled) {
 			t.Fatal(err)
 		}
+		if _, err := s.Repositories(ctx, 1); !errors.Is(err, ErrDisabled) {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -296,5 +299,70 @@ func TestRepoToken(t *testing.T) {
 	s.key = &rsa.PrivateKey{PublicKey: rsa.PublicKey{N: big.NewInt(15), E: 3}, D: big.NewInt(3)}
 	if _, err := s.RepoToken(ctx, 9, "skills"); err == nil {
 		t.Error("a key too small to sign with signed")
+	}
+}
+
+func TestRepositories(t *testing.T) {
+	var asked map[string]any
+	var pages []string
+	s := newTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/app/installations/9/access_tokens":
+			b, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(b, &asked)
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"token":"ghs_list"}`)
+		case "/app/installations/404/access_tokens":
+			w.WriteHeader(http.StatusNotFound)
+		case "/app/installations/7/access_tokens":
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"token":"ghs_refused"}`)
+		case "/app/installations/8/access_tokens":
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"token":"ghs_dropped"}`)
+		case "/installation/repositories":
+			if r.Header.Get("Authorization") == "Bearer ghs_dropped" {
+				conn, _, _ := w.(http.Hijacker).Hijack()
+				conn.Close()
+				return
+			}
+			if r.Header.Get("Authorization") != "Bearer ghs_list" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			pages = append(pages, r.URL.Query().Get("page"))
+			var list []map[string]string
+			if r.URL.Query().Get("page") == "1" {
+				for i := range 100 {
+					list = append(list, map[string]string{"full_name": fmt.Sprintf("acme/r%d", i)})
+				}
+			} else {
+				list = []map[string]string{{"full_name": "acme/last"}}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"repositories": list})
+		}
+	}))
+	ctx := context.Background()
+	got, err := s.Repositories(ctx, 9)
+	if err != nil || len(got) != 101 || got[0] != "acme/r0" || got[100] != "acme/last" || strings.Join(pages, ",") != "1,2" {
+		t.Fatalf("Repositories = %d, %v, pages %v", len(got), err, pages)
+	}
+	if fmt.Sprint(asked) != "map[permissions:map[metadata:read]]" {
+		t.Fatalf("asked for %v", asked)
+	}
+	for id, want := range map[int64]error{404: ErrInstallationGone, 0: ErrInstallationGone} {
+		if _, err := s.Repositories(ctx, id); !errors.Is(err, want) {
+			t.Errorf("%d: %v", id, err)
+		}
+	}
+	if _, err := s.Repositories(ctx, 7); err == nil || !strings.Contains(err.Error(), "403") {
+		t.Errorf("listing refused: %v", err)
+	}
+	if _, err := s.Repositories(ctx, 8); err == nil || !strings.Contains(err.Error(), "reach GitHub") {
+		t.Errorf("listing dropped: %v", err)
+	}
+	s.apiBase = "://bad"
+	if _, err := s.Repositories(ctx, 9); err == nil {
+		t.Error("bad base")
 	}
 }
