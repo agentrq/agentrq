@@ -281,15 +281,30 @@ describe('the team settings page', () => {
     expect(d$('[data-test=delete]')).not.toBe(null);
   });
 
-  it('reads the team workspaces again after a share, for their missions and strategies', async () => {
+  it('lists the team workspaces, each to its settings, reading them again after a share', async () => {
     api.fetchWorkspaces.mockResolvedValue({ workspaces: [{ id: 'w1', name: 'api' }] });
     api.shareWorkspace.mockResolvedValue({ teamId: 'tm1', workspaceId: 'w1', version: 4 });
     await mount('/teams/tm1/settings?tab=workspaces', asTeam());
-    expect(d$('[data-test=team-workspace-texts]')).not.toBe(null);
+    expect(text(d$('[data-test=texts-empty]'))).toBe('No workspace is shared with the team yet.');
     const reads = api.fetchTeamWorkspaces.mock.calls.length;
+    api.fetchTeamWorkspaces.mockResolvedValue({ workspaces: [
+      { id: 'w1', name: 'api', teamWorkspaceId: 't1' },
+      { id: 'w9', name: 'web', sharedName: 'Docs', teamWorkspaceId: 't2' },
+    ] });
     await click(d$('[data-test=share-switch]'));
     expect(api.shareWorkspace).toHaveBeenCalledWith('w1', 'tm1', 3);
     expect(api.fetchTeamWorkspaces.mock.calls.length).toBeGreaterThan(reads);
+    expect(d$('[data-test=texts-empty]')).toBe(null);
+    expect(d$$('[data-test=team-workspace]').map((a) => [text(a), a.getAttribute('href')])).toEqual([
+      ['api Settings →', '/teams/tm1/team-workspaces/t1/settings?tab=general'],
+      ['Docs Settings →', '/teams/tm1/team-workspaces/t2/settings?tab=general'],
+    ]);
+  });
+
+  it('says nothing is shared when the team workspaces cannot be read', async () => {
+    api.fetchTeamWorkspaces.mockRejectedValue(fail(500));
+    await mount('/teams/tm1/settings?tab=workspaces', asTeam());
+    expect(text(d$('[data-test=texts-empty]'))).toBe('No workspace is shared with the team yet.');
   });
 
   it('renames the team from its title', async () => {

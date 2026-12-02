@@ -2026,6 +2026,11 @@ const (
 	// and memory that made a commit. Emitted by the backend.
 	ActionGitSyncSave Action = 160
 	ActionGitSyncPush Action = 161
+	// A team workspace's git sync set up or changed by a member, and a push
+	// of its skills that made a commit. Emitted by the backend; no
+	// workspace.
+	ActionTeamGitSyncSave Action = 162
+	ActionTeamGitSyncPush Action = 163
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2373,6 +2378,10 @@ func (a Action) String() string {
 		return "git_sync_save"
 	case ActionGitSyncPush:
 		return "git_sync_push"
+	case ActionTeamGitSyncSave:
+		return "team_git_sync_save"
+	case ActionTeamGitSyncPush:
+		return "team_git_sync_push"
 	}
 	return "unknown"
 }

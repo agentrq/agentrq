@@ -75,7 +75,7 @@ type gitSyncEnv struct {
 func newGitSyncEnv(t *testing.T) *gitSyncEnv {
 	t.Helper()
 	e := newTeamSkillEnv(t)
-	if err := e.db.AutoMigrate(&model.Memory{}, &model.WorkspaceGitSync{}); err != nil {
+	if err := e.db.AutoMigrate(&model.Memory{}, &model.WorkspaceGitSync{}, &model.TeamWorkspaceGitSync{}); err != nil {
 		t.Fatal(err)
 	}
 	gh := &fakeGitHubApp{tokens: map[int64]error{}}

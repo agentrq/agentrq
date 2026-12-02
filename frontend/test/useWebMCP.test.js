@@ -289,6 +289,7 @@ describe('the navigate tool\'s map of the interface', () => {
     '/teams/tm1/pano',
     '/teams/tm1/pano/d1',
     '/teams/tm1/settings?tab=members',
+    '/teams/tm1/team-workspaces/t1/settings?tab=git',
     '/teams/tm1',
     '/teams/tm1/tasks/active',
     '/teams/tm1/tasks/active/ws1/t1',

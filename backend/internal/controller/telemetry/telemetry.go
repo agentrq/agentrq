@@ -545,6 +545,10 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDGitSyncSave
 	case entity.ActionGitSyncPush:
 		action = model.ActionIDGitSyncPush
+	case entity.ActionTeamGitSyncSave:
+		action = model.ActionIDTeamGitSyncSave
+	case entity.ActionTeamGitSyncPush:
+		action = model.ActionIDTeamGitSyncPush
 	default:
 		return 0, false
 	}

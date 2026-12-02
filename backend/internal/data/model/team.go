@@ -153,6 +153,7 @@ const (
 	TeamActivityShareChanged         = "workspace.shareChanged"
 	TeamActivityTeamWorkspaceCreated = "teamWorkspace.created"
 	TeamActivityTeamWorkspaceTexts   = "teamWorkspace.textsChanged"
+	TeamActivityTeamWorkspaceGitSync = "teamWorkspace.gitSyncChanged"
 	TeamActivitySkillCreated         = "teamSkill.created"
 	TeamActivitySkillDeleted         = "teamSkill.deleted"
 	TeamActivitySkillGiven           = "teamSkill.given"

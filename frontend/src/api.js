@@ -1840,6 +1840,25 @@ export function setTeamWorkspace(teamId, teamWorkspaceId, version, { mission = '
   });
 }
 
+// Where a team workspace's skills are pushed, as getGitSync answers a
+// workspace's. Any member reads it.
+export function getTeamGitSync(teamId, teamWorkspaceId) {
+  return teamCall(`/teams/${enc(teamId)}/team-workspaces/${enc(teamWorkspaceId)}/git-sync`, 'Failed to fetch the git sync');
+}
+
+// Pushes the team workspace's skills to a branch, with your own connection,
+// from the team's version: the sync, with the team's new `version`.
+export function saveTeamGitSync(teamId, teamWorkspaceId, version, { provider, repo, branch }) {
+  return teamCall(`/teams/${enc(teamId)}/team-workspaces/${enc(teamWorkspaceId)}/git-sync`, 'Failed to save the git sync', {
+    method: 'PUT', body: { version, provider, repo, branch },
+  });
+}
+
+// Stops pushing, from the team's version; the branch keeps what it has. { version }.
+export function deleteTeamGitSync(teamId, teamWorkspaceId, version) {
+  return teamCall(atVersion(`/teams/${enc(teamId)}/team-workspaces/${enc(teamWorkspaceId)}/git-sync`, version), 'Failed to stop the git sync', { method: 'DELETE' });
+}
+
 // { version }.
 export function unshareWorkspace(workspaceId, teamId, version) {
   return teamCall(atVersion(`/workspaces/${enc(workspaceId)}/shares/${enc(teamId)}`, version), 'Failed to stop sharing the workspace', { method: 'DELETE' });

@@ -112,6 +112,9 @@ const PANO_DOC = {
 const TEAM_ID = str('The team ID, as listTeams reports it.')
 // A team is managed on its settings page, open on one tab.
 const teamPage = ({ teamId } = {}, tab = 'members') => `/teams/${seg(teamId)}/settings?tab=${tab}`
+// A team workspace's settings page, open on one tab.
+const teamWorkspacePage = ({ teamId, teamWorkspaceId } = {}, tab = 'general') =>
+  `/teams/${seg(teamId)}/team-workspaces/${seg(teamWorkspaceId)}/settings?tab=${tab}`
 const sharingPage = ({ workspaceId }) => `/workspaces/${seg(workspaceId)}/settings?tab=sharing`
 const TEAM_FIELDS = {
   teamId: TEAM_ID,
@@ -122,17 +125,22 @@ const TEAM_FIELDS = {
   docId: str('A Pano doc ID: one of yours from listPanoDocs, or a teammate\'s from the panoDocs action.'),
 }
 
-// ---- Git connections and a workspace's git sync --------------------------
+// ---- Git connections and git syncs ---------------------------------------
 // Grouped, as teams are, to stay under the 128 tools: the GitHub and GitLab
-// connections, and where a workspace's skills and memory are pushed.
+// connections, and where a workspace's skills and memory, or a team
+// workspace's skills, are pushed.
 const GIT_READS = (api) => ({
   github: () => api.getGitHubConnection(),
   gitlab: () => api.getGitLabConnection(),
   sync: ({ workspaceId }) => api.getGitSync(workspaceId),
+  teamSync: ({ teamId, teamWorkspaceId }) => api.getTeamGitSync(teamId, teamWorkspaceId),
 })
 const GIT_WRITES = (api) => ({
   save: ({ workspaceId, provider, repo, branch = '' }) => api.saveGitSync(workspaceId, { provider, repo, branch }),
   stop: ({ workspaceId }) => api.deleteGitSync(workspaceId),
+  teamSave: ({ teamId, teamWorkspaceId, version, provider, repo, branch = '' }) =>
+    api.saveTeamGitSync(teamId, teamWorkspaceId, version, { provider, repo, branch }),
+  teamStop: ({ teamId, teamWorkspaceId, version }) => api.deleteTeamGitSync(teamId, teamWorkspaceId, version),
 })
 
 /** One action of a grouped tool: its `api.js` call, and what it needs. */
@@ -194,7 +202,7 @@ function teamWritePage(input = {}) {
   if (input.action === 'accept' || input.action === 'decline') return '/invitations'
   if (input.action === 'sharePano' || input.action === 'unsharePano') return panoDocPage({ id: input.docId })
   if (input.action === 'invite' || input.action === 'revokeInvitation') return teamPage(input, 'invitations')
-  if (input.action === 'teamWorkspace') return teamPage(input, 'workspaces')
+  if (input.action === 'teamWorkspace') return teamWorkspacePage(input)
   return teamPage(input)
 }
 
@@ -272,18 +280,18 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
     tool({
       name: 'navigate',
       description:
-        'Go to an in-app path (?query ok); IDs: getCurrentPage/list tools.\n' +
+        'Go to an in-app path (?query ok); IDs: getCurrentPage/lists.\n' +
         '- "/" workspaces, "/workspaces/new".\n' +
         '- "/kanban", "/tasks/<filter>" (active|notstarted|pending|ongoing|completed|scheduled) of all ' +
-        'workspaces; + "/<w>/<t>" opens one, + "/instances".\n' +
+        'workspaces; + "/<w>/<t>[/instances]".\n' +
         '- "/workspaces/<id>" ("?filter=" as above); under it "/{board[/chat/<t>],analytics,settings}", ' +
         '"/settings/skills/<n>", "/tasks/{new,<t>}" + "/instances"|"/edit". Its ' +
         '"?tab=" general|setup|automations|notifications|memories|presets|skills|sharing|slack|input|storage|danger.\n' +
         '- "/events", "/events/hooks", "/workflows", "/pano", each + "/<id>"; "/{pano,events/hooks}/new", ' +
         '"/{pano[/<id>],kanban}/chat/<w>/<t>".\n' +
-        '- "/machines[/<id>]", "/sessions/<id>" (terminal).\n' +
+        '- "/machines[/<id>]", "/sessions/<id>".\n' +
         '- "/extensions[/<n>/<page>]" (desktop).\n' +
-        '- "/team/new", "/invitations", "/settings" (account; ?tab=general|presets); team: "/teams/<id>" + "/{tasks/*,kanban[/chat/<w>/<t>],skills*,workspaces/<w>/tasks/<t>,analytics,settings,pano[/<id>]}"; ' +
+        '- "/team/new", "/invitations", "/settings" (account; ?tab=general|presets); team: "/teams/<id>" + "/{tasks/*,kanban[/chat/<w>/<t>],skills*,workspaces/<w>/tasks/<t>,team-workspaces/<w>/settings,analytics,settings,pano[/<id>]}"; ' +
         'settings "?tab=members|invitations|activity|workspaces|danger".\n' +
         'Else refused.',
       properties: { path: str('An in-app path beginning with "/", e.g. "/workspaces/<workspaceId>/board".') },
@@ -644,10 +652,12 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         'read private GitHub repositories, and the GitHub accounts connected; a person connects one on GitHub, from installUrl), ' +
         'gitlab (the GitLab host, whether this account can connect it, who is connected, and canWrite: whether that connection ' +
         'may push; a person connects from authorizeUrl, or writeAuthorizeUrl to push), sync (workspaceId: where its skills and ' +
-        'memory are pushed, and how the last push went).',
+        'memory are pushed, and how the last push went), teamSync (teamId, teamWorkspaceId: where its skills are pushed).',
       properties: {
         action: { type: 'string', enum: Object.keys(GIT_READS({})), description: 'What to read.' },
         workspaceId: WORKSPACE_ID,
+        teamId: TEAM_ID,
+        teamWorkspaceId: TEAM_WORKSPACE_ID,
       },
       required: ['action'],
       readOnly: true,
@@ -659,17 +669,21 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         'Push a workspace\'s skills and memory to a branch of a GitHub repository or GitLab project, as one commit to its ' +
         '.agentrq folder after every change, a teammate\'s too. action: save (provider: github or gitlab, repo: owner/name, ' +
         'branch: agentrq when left out; queues the first push: read sync for lastError), ' +
-        'stop (the branch keeps what it has).',
+        'stop (the branch keeps what it has). teamSave and teamStop do the same for a team workspace\'s skills ' +
+        '(teamId, teamWorkspaceId, version: the team\'s), pushed with your own connection; 409 when the team changed first.',
       properties: {
         action: { type: 'string', enum: Object.keys(GIT_WRITES({})), description: 'What to do.' },
-        workspaceId: WORKSPACE_ID,
+        workspaceId: str('For save and stop: the workspace ID.'),
+        teamId: TEAM_ID,
+        teamWorkspaceId: TEAM_WORKSPACE_ID,
+        version: int('For teamSave and teamStop: the team\'s version, from readTeams get.'),
         provider: { type: 'string', enum: ['github', 'gitlab'], description: 'For save: where the repository is.' },
         repo: str('For save: owner/name on GitHub, the project\'s path on GitLab.'),
         branch: str('For save: the branch to push to; agentrq when left out.'),
       },
-      required: ['action', 'workspaceId'],
+      required: ['action'],
       destructive: true,
-      screen: before(settingsPage('git')),
+      screen: before((input) => (input.action?.startsWith('team') ? teamWorkspacePage(input, 'git') : settingsPage('git')(input))),
       run: dispatch(GIT_WRITES(api), 'manageGitSync'),
     }),
     tool({

@@ -3,13 +3,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * The Git Sync tab: where a workspace's skills and memory are pushed, whether
- * the account can push there, and starting, pushing and stopping a sync.
+ * The Git Sync tab: where a workspace's skills and memory, or a team
+ * workspace's skills, are pushed, whether the account can push there, and
+ * starting, pushing and stopping a sync.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createApp, h } from 'vue';
-import { createPinia } from 'pinia';
+import { createPinia, setActivePinia } from 'pinia';
 import { createMemoryHistory, createRouter } from 'vue-router';
 
 const api = vi.hoisted(() => ({
@@ -18,6 +19,10 @@ const api = vi.hoisted(() => ({
   deleteGitSync: vi.fn(),
   getGitHubConnection: vi.fn(),
   getGitLabConnection: vi.fn(),
+  getTeamGitSync: vi.fn(),
+  saveTeamGitSync: vi.fn(),
+  deleteTeamGitSync: vi.fn(),
+  getTeam: vi.fn(),
 }));
 vi.mock('../src/api', () => api);
 
@@ -25,6 +30,7 @@ const { default: WorkspaceGitSync } = await import('../src/components/WorkspaceG
 const { GITHUB_RETURN_KEY } = await import('../src/utils/githubConnect');
 const { GITLAB_RETURN_KEY } = await import('../src/utils/gitlabConnect');
 const { toasts } = (await import('../src/composables/useToasts')).useToasts();
+const { useTeamStore } = await import('../src/stores/teamStore');
 
 const settle = () => new Promise((r) => setTimeout(r, 20));
 const q = (el, t) => el.querySelector(`[data-test="${t}"]`);
@@ -45,7 +51,10 @@ async function mount(props = { workspaceId: 'ws1' }) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:any(.*)*', component: { render: () => null } }] });
   await router.push('/workspaces/ws1/settings?tab=git');
   const app = createApp({ render: () => h(WorkspaceGitSync, props) });
-  app.use(createPinia());
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  useTeamStore().upsert({ id: 'tm1', name: 'Core', version: 3 });
+  app.use(pinia);
   app.use(router);
   app.mount(el);
   apps.push(app);
@@ -183,17 +192,39 @@ describe('the Git Sync tab', () => {
     expect(text(q(el, 'git-sync-access'))).toBe('Connect GitLab on gitlab.example to push.Connect GitLab');
   });
 
-  it('says when the server cannot reach either host', async () => {
+  it('says when the server cannot reach either host, offering no switch', async () => {
     api.getGitSync.mockResolvedValue({ enabled: false });
     api.getGitHubConnection.mockRejectedValue(new Error('down'));
     api.getGitLabConnection.mockRejectedValue(new Error('down'));
     const el = await mount();
     expect(text(q(el, 'git-sync-access'))).toBe('This server has no GitHub App, so it cannot push to GitHub.');
     expect(text(el)).toContain('owner/name');
-    q(el, 'git-sync-gitlab').click();
-    await settle();
+    expect(q(el, 'git-sync-gitlab')).toBeNull();
+  });
+
+  it('offers only the host an admin set up', async () => {
+    api.getGitSync.mockResolvedValue({ enabled: false });
+    api.getGitHubConnection.mockResolvedValue({ enabled: false });
+    const el = await mount();
+    expect(q(el, 'git-sync-github')).toBeNull();
+    expect(q(el, 'git-sync-gitlab')).toBeNull();
+    expect(text(q(el, 'git-sync-access'))).toContain('ann is connected to read only.');
+    expect(text(el)).toContain("The project's path on gitlab.example");
+
+    api.getGitLabConnection.mockResolvedValue({ enabled: false });
+    api.getGitHubConnection.mockResolvedValue(GITHUB);
+    const other = await mount();
+    expect(q(other, 'git-sync-gitlab')).toBeNull();
+    expect(text(other)).toContain('owner/name');
+  });
+
+  it('keeps offering the host a sync uses after it is no longer set up', async () => {
+    api.getGitSync.mockResolvedValue({ ...SYNCED, provider: 'gitlab', repo: 'grp/notes' });
+    api.getGitLabConnection.mockResolvedValue({ enabled: false });
+    const el = await mount();
+    expect(q(el, 'git-sync-github')).not.toBeNull();
+    expect(q(el, 'git-sync-gitlab')).not.toBeNull();
     expect(text(q(el, 'git-sync-access'))).toBe('This server cannot connect to GitLab, so it cannot push there.');
-    expect(text(el)).toContain("The project's path on GitLab");
   });
 
   it('offers the GitHub App when no installation is listed, remembering this tab', async () => {
@@ -216,5 +247,67 @@ describe('the Git Sync tab', () => {
     const el = await mount();
     expect(messages()).toContain('no such workspace');
     expect(q(el, 'git-sync-form')).not.toBeNull();
+  });
+});
+
+describe('the Git Sync buttons', () => {
+  it('sit in the settings card\'s footer band, as Update Workspace does, primary last', async () => {
+    api.getGitSync.mockResolvedValue(SYNCED);
+    const el = await mount();
+    const band = q(el, 'git-sync-actions');
+    expect(band.className).toContain('sm:justify-end');
+    expect(band.className).toContain('sm:-mx-8');
+    expect(band.className).toContain('sm:-mb-8');
+    expect([...band.querySelectorAll('button')].map((b) => b.dataset.test)).toEqual(['git-sync-stop', 'git-sync-save']);
+    expect(band.previousElementSibling.contains(q(el, 'git-sync-status'))).toBe(true);
+  });
+});
+
+describe('a team workspace\'s Git Sync', () => {
+  const team = { teamId: 'tm1', teamWorkspaceId: 'tw1' };
+
+  it('starts and stops a sync from the team\'s version, keeping the one it answers', async () => {
+    api.getTeamGitSync.mockResolvedValue({ enabled: false });
+    api.saveTeamGitSync.mockResolvedValue({ ...SYNCED, repo: 'acme/skills', version: 4 });
+    api.deleteTeamGitSync.mockResolvedValue({ version: 5 });
+    const el = await mount(team);
+    expect(api.getTeamGitSync).toHaveBeenCalledWith('tm1', 'tw1');
+    expect(api.getGitSync).not.toHaveBeenCalled();
+    expect(text(el)).toContain("Push this team workspace's skills");
+
+    await type(q(el, 'git-sync-repo'), 'acme/skills');
+    q(el, 'git-sync-form').dispatchEvent(new Event('submit'));
+    await settle();
+    expect(api.saveTeamGitSync).toHaveBeenCalledWith('tm1', 'tw1', 3, { provider: 'github', repo: 'acme/skills', branch: '' });
+    expect(useTeamStore().getTeam('tm1').version).toBe(4);
+    expect(messages()).toContain("Saved. The team's skills are pushed within seconds.");
+    expect(text(q(el, 'git-sync-status'))).toContain('Pushing to acme/skills on agentrq.');
+
+    q(el, 'git-sync-stop').click();
+    await settle();
+    modalButton('Stop').click();
+    await settle();
+    expect(api.deleteTeamGitSync).toHaveBeenCalledWith('tm1', 'tw1', 4);
+    expect(useTeamStore().getTeam('tm1').version).toBe(5);
+    expect(messages()).toContain('Stopped syncing.');
+  });
+
+  it('reads the sync again after a teammate\'s change, and says why a change failed', async () => {
+    api.getTeamGitSync.mockResolvedValue(SYNCED);
+    api.getTeam.mockResolvedValue({ id: 'tm1', name: 'Core', version: 9 });
+    api.saveTeamGitSync.mockRejectedValue(Object.assign(new Error('changed'), { status: 409, conflict: true, version: 9 }));
+    const el = await mount(team);
+    q(el, 'git-sync-form').dispatchEvent(new Event('submit'));
+    await settle();
+    expect(api.getTeamGitSync).toHaveBeenCalledTimes(2);
+    expect(useTeamStore().getTeam('tm1').version).toBe(9);
+
+    api.deleteTeamGitSync.mockRejectedValue(new Error('down'));
+    q(el, 'git-sync-stop').click();
+    await settle();
+    modalButton('Stop').click();
+    await settle();
+    expect(messages()).toContain('down');
+    expect(api.getTeamGitSync).toHaveBeenCalledTimes(2);
   });
 });

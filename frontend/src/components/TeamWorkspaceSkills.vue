@@ -12,18 +12,19 @@
      first; picking another sets it, so the teammates' list below follows.
      A skill opens in place, with its files: one is edited in a textarea and
      saved against the version read, and a save over someone else's is
-     refused, with a reload. -->
+     refused, with a reload. Given a teamWorkspaceId, as on the Skills tab of
+     a team workspace's settings, it shows that one and offers no other. -->
 <template>
   <section data-test="team-workspace-skills" class="space-y-5">
     <p v-if="groups === null" class="text-[11px] text-gray-400 dark:text-zinc-500 ml-1">Loading…</p>
     <p v-else-if="loadError" data-test="tws-error" class="text-[11px] font-bold text-red-600 dark:text-red-400">{{ loadError }}</p>
-    <div v-else-if="groups.length === 0" data-test="tws-none" class="p-6 bg-gray-50 dark:bg-zinc-800/50 rounded-sm border border-gray-100 dark:border-zinc-800 text-center">
+    <div v-else-if="!current" data-test="tws-none" class="p-6 bg-gray-50 dark:bg-zinc-800/50 rounded-sm border border-gray-100 dark:border-zinc-800 text-center">
       <p class="text-[11px] font-bold text-gray-700 dark:text-zinc-200">No team workspaces yet.</p>
       <p class="mt-1 text-[11px] text-gray-500 dark:text-zinc-400">Share a workspace with the team to start one; its skills show here.</p>
     </div>
 
     <template v-else>
-      <div class="flex flex-wrap items-center gap-3">
+      <div v-if="!teamWorkspaceId" class="flex flex-wrap items-center gap-3">
         <label v-if="groups.length > 1" class="flex items-center gap-2">
           <span class="text-[9px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500">Team workspace</span>
           <select data-test="tws-pick" :value="current.id" @change="pick($event.target.value)"
@@ -179,6 +180,11 @@ import { useToasts } from '../composables/useToasts';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
 import { useEventBus } from '../useEventBus';
 
+const props = defineProps({
+  // The one team workspace to show; else the route's ?workspace=, with a picker.
+  teamWorkspaceId: { type: String, default: '' },
+});
+
 const route = useRoute();
 const router = useRouter();
 const { teamId, leaveTeam } = useTeamMode();
@@ -202,6 +208,7 @@ function teamWorkspacesOf(rows = []) {
 const queryName = computed(() => (typeof route.query.workspace === 'string' ? route.query.workspace : ''));
 const current = computed(() => {
   const list = groups.value || [];
+  if (props.teamWorkspaceId) return list.find((g) => g.id === props.teamWorkspaceId) || null;
   return list.find((g) => sameSharedName(g.name, queryName.value)) || list[0] || null;
 });
 

@@ -16,10 +16,11 @@ vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: 
 
 const WORKSPACE = { id: 'w1', name: 'api', description: 'Own mission.', selfLearningLoopNote: 'Own note.', notificationSettings: {} }
 let loaded = WORKSPACE
+const saved = vi.hoisted(() => [])
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   getWorkspace: () => Promise.resolve({ workspace: { ...loaded } }),
-  updateWorkspace: (id, payload) => Promise.resolve({ workspace: { ...WORKSPACE, ...payload } }),
+  updateWorkspace: (id, payload) => { saved.push(payload); return Promise.resolve({ workspace: { ...WORKSPACE, ...payload } }) },
   getWorkspaceToken: () => Promise.resolve({ token: 't' }),
   fetchWorkspaces: () => Promise.resolve({ workspaces: [WORKSPACE] }),
   fetchMachines: () => Promise.resolve({ machines: [] }),
@@ -59,6 +60,21 @@ describe('a workspace shared into a team workspace', () => {
     const el = await mount(WORKSPACE)
     expect(el.querySelector('[data-test=team-mission-in-use]')).toBe(null)
     expect(el.querySelector('[data-test=team-note-in-use]')).toBe(null)
+  })
+
+  it('edits its own mission and strategy in the shared fields', async () => {
+    const el = await mount(WORKSPACE)
+    expect(el.textContent).toContain('Start from a template')
+    for (const [sel, value] of [['#workspaceMission', 'New mission.'], ['#selfLearningNote', 'New note.']]) {
+      const field = el.querySelector(sel)
+      field.value = value
+      field.dispatchEvent(new Event('input'))
+    }
+    await settle()
+    saved.length = 0
+    el.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+    expect(saved.at(-1)).toMatchObject({ description: 'New mission.', selfLearningLoopNote: 'New note.' })
   })
 
   it('says whose mission and strategy its agent gets, and copies each in', async () => {
