@@ -176,7 +176,7 @@ export function filePathFromUrl(rawUrl) {
  * Which of the two things a click can do here.
  *
  * The bridge is checked as well as the platform because those are different
- * questions: a desktop build whose preload predates this feature is still
+ * questions: a desktop build whose bridge predates this feature is still
  * "desktop", and calling a method it does not have would fail silently — the
  * very bug this is fixing. Copying the path is the honest fallback.
  *

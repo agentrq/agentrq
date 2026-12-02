@@ -32,7 +32,7 @@ describe('directoryPickerState', () => {
 
   it('is unavailable on a desktop build whose bridge lacks the chooser', () => {
     // The case that produced a button which did nothing when clicked: the
-    // platform says desktop, but the preload has no chooser to call, so
+    // platform says desktop, but the bridge has no chooser to call, so
     // optional chaining resolved to undefined and the click was a no-op.
     for (const bridge of [undefined, null, {}, { chooseDirectory: 'nope' }]) {
       expect(directoryPickerState({ isDesktop: true, bridge })).toEqual({

@@ -174,7 +174,7 @@ describe('WindowMenu', () => {
 
   it('is clickable inside the title bar\'s drag region', () => {
     mount()
-    expect(el.firstElementChild.classList.contains('app-no-drag')).toBe(true)
+    expect(el.firstElementChild.getAttribute('data-tauri-drag-region')).toBe('false')
   })
 
   it('names the app version and the server, and reads the zoom on opening', async () => {

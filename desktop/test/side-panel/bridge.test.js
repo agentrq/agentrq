@@ -4,7 +4,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { MAX_MESSAGE_BYTES, createPanelHub, deliverTo, extensionOf } from '../../src/main/side-panel/bridge.js'
+import { EXT_SCHEME, MAX_MESSAGE_BYTES, createPanelHub, deliverTo, extensionOf } from '../../src/main/side-panel/bridge.js'
 
 function setup() {
   const show = vi.fn()
@@ -16,6 +16,7 @@ function setup() {
 
 describe('extensionOf', () => {
   it('names the extension an address belongs to', () => {
+    expect(EXT_SCHEME).toBe('agentrq-ext')
     expect(extensionOf('agentrq-ext://notes/panel/index.html')).toBe('notes')
   })
 

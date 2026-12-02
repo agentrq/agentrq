@@ -53,7 +53,7 @@ describe('DesktopTitleBar', () => {
   it('is the window drag handle and shows the page title', async () => {
     const { state } = mount()
     const bar = el.firstElementChild
-    expect(bar.classList.contains('app-drag')).toBe(true)
+    expect(bar.getAttribute('data-tauri-drag-region')).toBe('deep')
     expect(el.querySelector('[data-window-title]').textContent).toBe('agentrq-static')
 
     state.title = 'All Tasks'
@@ -63,13 +63,13 @@ describe('DesktopTitleBar', () => {
 
   it('keeps the profile button clickable inside the drag region', () => {
     mount()
-    expect(avatar().closest('.app-no-drag')).not.toBeNull()
+    expect(avatar().closest('[data-tauri-drag-region="false"]')).not.toBeNull()
   })
 
   it('opens and closes the side panel from a button the drag region lets through', async () => {
     const { state, onToggleSidePanel } = mount()
     const toggle = el.querySelector('[data-side-panel-toggle]')
-    expect(toggle.classList.contains('app-no-drag')).toBe(true)
+    expect(toggle.getAttribute('data-tauri-drag-region')).toBe('false')
     expect(toggle.getAttribute('aria-pressed')).toBe('false')
 
     toggle.click()
@@ -204,14 +204,14 @@ describe('DesktopTitleBar', () => {
 })
 
 describe('drag region', () => {
-  // Tauri drags by this attribute; Electron ignores it and keeps using `.app-drag`.
-  it('marks the strip for both shells and leaves clickable children out', () => {
+  it('marks the strip and leaves the profile menu, the side panel button and the window menu out', () => {
     mount()
-    const strip = el.querySelector('.app-drag')
     // "deep" so the title text drags too; a bare attribute drags from the strip itself only.
-    expect(strip.getAttribute('data-tauri-drag-region')).toBe('deep')
-    const noDrag = [...el.querySelectorAll('.app-no-drag')]
-    expect(noDrag.length).toBeGreaterThan(0)
-    for (const zone of noDrag) expect(zone.getAttribute('data-tauri-drag-region')).toBe('false')
+    expect(el.querySelectorAll('[data-tauri-drag-region="deep"]')).toHaveLength(1)
+    const noDrag = [...el.querySelectorAll('[data-tauri-drag-region="false"]')]
+    expect(noDrag).toHaveLength(3)
+    expect(noDrag[0].contains(avatar())).toBe(true)
+    expect(noDrag[1].matches('[data-side-panel-toggle]')).toBe(true)
+    expect(noDrag[2].querySelector('[aria-haspopup="menu"]')).not.toBeNull()
   })
 })

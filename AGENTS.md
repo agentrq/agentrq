@@ -21,7 +21,7 @@ index: the detail lives in `docs/agents/`, one note per subsystem.
 
 - `backend/` — Go backend (Fiber HTTP, GORM, MCP server)
 - `frontend/` — Vue3 frontend, and the single source of UI for **both** the web and desktop builds
-- `desktop/` — the code the desktop app (agentrq/agentrq-desktop, Tauri) builds from here: its renderer entry, the `window.agentrq` bridge contract and the extension host. There is no Electron app any more
+- `desktop/` — the code the desktop app (agentrq/agentrq-desktop, Tauri) builds from here: its renderer entry, the `window.agentrq` bridge contract and the extension host
 - `daemon/` — `agentrqd`, which runs agents on somebody's machine. A **separate Go module**, wired in with a `replace` directive, and **Apache-2.0**: it must never import the AGPL `backend/`
 - `wasm-hooks/` — the built-in event hooks (WebAssembly, built for `wasip1`) and the Go SDK for writing one. A **separate Go module** and **Apache-2.0**, like `daemon/`. Not `hooks/`: a root folder by that name would ship inside the Gemini extension
 - `installers/` — the desktop and `agentrqd` install scripts (Apache-2.0); agentrq.com serves agentrq-landing's copy of each
@@ -42,7 +42,7 @@ Each line says what the note will stop you getting wrong.
 - **The desktop app lives in
   [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop)**, with
   its notes. It pins this repository and builds `frontend/`,
-  `desktop/src/renderer`, `desktop/src/preload` and `desktop/src/main/extensions`
+  `desktop/src/renderer`, `desktop/src/contract.js` and `desktop/src/main/extensions`
   as they are, so a change there can break it; CI here cannot tell you.
 - **[Machines and the daemon](docs/agents/machines-and-daemon.md)** — `daemon/`,
   the machines pages, terminals. Why a reconnect must not kill the agents and a
