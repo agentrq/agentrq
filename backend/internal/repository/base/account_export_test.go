@@ -20,7 +20,7 @@ func exportDB(t *testing.T) (*gorm.DB, Repository) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&model.AccountExport{}, &model.Preset{}, &model.Memory{}, &model.PanoDoc{}, &model.Task{}, &model.Message{}); err != nil {
+	if err := db.AutoMigrate(&model.AccountExport{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Memory{}, &model.PanoDoc{}, &model.Task{}, &model.Message{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db, New(&mockDB{db: db})

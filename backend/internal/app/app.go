@@ -62,6 +62,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
 	"github.com/agentrq/agentrq/backend/internal/service/gitlabapp"
+	"github.com/agentrq/agentrq/backend/internal/service/gitsync"
 	"github.com/agentrq/agentrq/backend/internal/service/hookrunner"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/image"
@@ -84,6 +85,7 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/gofiber/fiber/v3/middleware/cors"
 	"github.com/gofiber/fiber/v3/middleware/static"
+	"github.com/mustafaturan/fq"
 	"github.com/mustafaturan/monoflake"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -242,6 +244,9 @@ type (
 		probes *health.Handler
 		// memq holds the queued emails, sent before shutdown returns.
 		memq memq.Service
+		// gitQueue holds the queued git sync pushes, on disk, closed on
+		// shutdown once its workers stopped.
+		gitQueue fq.FileQueue
 		// db is closed last on shutdown, when New opened it: closing waits
 		// for the background sweeps' queries in flight.
 		db         dbconn.DBConn
@@ -430,6 +435,10 @@ func New(cfg Config) (*App, error) {
 
 	rateLimiter := svclimit.New()
 
+	gitQueue, err := newGitSyncQueue(cfg.Storage.StorageDir)
+	if err != nil {
+		return nil, fmt.Errorf("git sync queue: %w", err)
+	}
 	crudCtrl := crud.New(crud.Params{
 		IDGen:            ids,
 		Repository:       repo,
@@ -446,7 +455,15 @@ func New(cfg Config) (*App, error) {
 		GitLabApp:        gitlabapp.New(cfg.GitLabApp, cfg.App.BaseURL),
 		TokenKey:         cfg.Auth.WorkspaceTokenKey,
 		TaskAgents:       taskAgentCtrl,
+		GitSync:          gitsync.New(),
+		GitQueue:         gitQueue,
+		MemoryPeers:      teamview.MemoryPeersFor(repo),
 	})
+	// Its workers stop with the app context; what is still queued then
+	// stays on disk, and is pushed after the next start.
+	if err := crudCtrl.StartGitSync(appCtx); err != nil {
+		return nil, fmt.Errorf("git sync: %w", err)
+	}
 	hookCtrl := hook.New(hook.Params{
 		Repository: repo,
 		Storage:    hookStorageSvc,
@@ -522,7 +539,7 @@ func New(cfg Config) (*App, error) {
 	// ── MCP manager ───────────────────────────────────────────────────────────
 	mcpManager := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
 		workspace, workspaceOwner, contentID := mcpWorkspace(context.Background(), repo, workspaceID, userID)
-		memory := workspaceMemory{repo: repo, ids: ids, workspaceID: contentID, userID: workspaceOwner}
+		memory := workspaceMemory{repo: repo, ids: ids, workspaceID: contentID, userID: workspaceOwner, changed: crudCtrl.GitSyncChanged}
 
 		srv := mcp.NewWorkspaceServer(
 			workspaceID,
@@ -1037,7 +1054,7 @@ func New(cfg Config) (*App, error) {
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, probes: probes, memq: mqSvc, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, probes: probes, memq: mqSvc, gitQueue: gitQueue, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1536,6 +1553,9 @@ func (a *App) Shutdown(ctx context.Context) error {
 			zlog.Warn().Err(qerr).Msg("shutdown: queued emails not all sent")
 		}
 	}
+	if a.gitQueue != nil {
+		a.gitQueue.Close(ctx)
+	}
 	if a.telemetry != nil {
 		a.telemetry.Close()
 	}
@@ -1613,6 +1633,7 @@ func migratedModels() []any {
 		&model.AccountExport{},
 		&model.GitHubInstallation{},
 		&model.GitLabConnection{},
+		&model.WorkspaceGitSync{},
 		&model.Skill{},
 		&model.SkillFile{},
 		&model.SkillShare{},

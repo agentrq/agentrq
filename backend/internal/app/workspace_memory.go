@@ -48,6 +48,9 @@ type workspaceMemory struct {
 	ids         idgen.Service
 	workspaceID int64
 	userID      string
+	// changed hears of each memory saved or deleted, by its owner, for the
+	// workspace's git sync. Nil hears nothing.
+	changed func(ctx context.Context, userID int64)
 }
 
 // errTeammateMemoryReadOnly refuses a write to another member's memory.
@@ -190,7 +193,17 @@ func (m workspaceMemory) save(ctx context.Context, name string, content string, 
 		Content:     content,
 		Version:     version,
 	})
+	if err == nil {
+		m.notify(ctx)
+	}
 	return mem.Version, err
+}
+
+// notify tells changed a memory of this workspace changed.
+func (m workspaceMemory) notify(ctx context.Context) {
+	if m.changed != nil {
+		m.changed(ctx, m.uid())
+	}
 }
 
 func (m workspaceMemory) delete(ctx context.Context, name string) (bool, error) {
@@ -205,5 +218,6 @@ func (m workspaceMemory) delete(ctx context.Context, name string) (bool, error) 
 	if err != nil {
 		return false, err
 	}
+	m.notify(ctx)
 	return true, nil
 }

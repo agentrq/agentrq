@@ -21,6 +21,6 @@ func FromHTTPRequestToConnectGitLabRequestEntity(c fiber.Ctx) *entity.ConnectGit
 }
 
 func FromGitLabConnectionResponseEntityToHTTPResponse(rs *entity.GitLabConnectionResponse) []byte {
-	payload, _ := json.Marshal(view.GitLabConnectionResponse{Host: rs.Host, Enabled: rs.Enabled, AuthorizeURL: rs.AuthorizeURL, Username: rs.Username})
+	payload, _ := json.Marshal(view.GitLabConnectionResponse{Host: rs.Host, Enabled: rs.Enabled, AuthorizeURL: rs.AuthorizeURL, Username: rs.Username, CanWrite: rs.CanWrite, WriteAuthorizeURL: rs.WriteAuthorizeURL})
 	return payload
 }

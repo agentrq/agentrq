@@ -7,6 +7,8 @@ package crud
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -66,6 +68,9 @@ func (c *controller) gitlabConnection(ctx context.Context, uid int64) (*entity.G
 	if out.AuthorizeURL, err = c.gitlabApp.AuthorizeURL(ctx, state); err != nil {
 		return nil, err
 	}
+	if out.WriteAuthorizeURL, err = c.gitlabApp.AuthorizeWriteURL(ctx, state); err != nil {
+		return nil, err
+	}
 	row, err := c.repository.GetGitLabConnection(ctx, uid)
 	switch {
 	case errors.Is(err, base.ErrNotFound):
@@ -73,8 +78,15 @@ func (c *controller) gitlabConnection(ctx context.Context, uid int64) (*entity.G
 		return nil, err
 	case row.Host == out.Host:
 		out.Username = row.Username
+		out.CanWrite = gitlabCanWrite(row)
 	}
 	return out, nil
+}
+
+// gitlabCanWrite says whether a connection may push: one granted the write
+// scope.
+func gitlabCanWrite(row model.GitLabConnection) bool {
+	return slices.Contains(strings.Fields(row.Scope), gitlabapp.WriteScope)
 }
 
 // ConnectGitLab keeps the token GitLab grants for the code, in place of the
@@ -101,7 +113,7 @@ func (c *controller) ConnectGitLab(ctx context.Context, req entity.ConnectGitLab
 		return nil, skillErr(SkillUpstream, "%v", err)
 	}
 	now := time.Now()
-	row := model.GitLabConnection{ID: c.idgen.NextID(), CreatedAt: now, UserID: uid, Host: c.gitlabHost(), Username: username}
+	row := model.GitLabConnection{ID: c.idgen.NextID(), CreatedAt: now, UserID: uid, Host: c.gitlabHost(), Username: username, Scope: tok.Scope}
 	if err := c.sealGitLabToken(&row, tok, now); err != nil {
 		return nil, err
 	}

@@ -965,6 +965,72 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
+  /workspaces/{id}/git-sync:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+    get:
+      tags: [Workspaces]
+      summary: Where the workspace's skills and memory are pushed
+      description: >
+        A branch of a GitHub repository or GitLab project the workspace's
+        skills and memory are pushed to, and how the last push went. `enabled`
+        is false when it has none. A fork has its parent's.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitSync' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/InvalidPayload' }
+    put:
+      tags: [Workspaces]
+      summary: Push the workspace's skills and memory to a branch
+      description: >
+        Sets the target and queues its first push. Each push is one commit that
+        writes only the branch's `.agentrq/` folder: `plugin.json`, listing the
+        skills as a skill import reads them; `memories/<userId>/<workspaceId>/`, the memory
+        of the owner and, in a team, of each member the workspace reads; and
+        `skills/<userId>/<name>/` for the owner's skills, `skills/<teamId>/<name>/`
+        for the team's. A missing branch starts from the default branch. After
+        that, every change to those skills or memory, a teammate's too, is
+        pushed within seconds. Only the workspace's owner has a sync.
+        GitHub pushes through the account's installation of the server's
+        GitHub App on the repository's owner, which needs permission to write
+        contents; GitLab through the account's connection, granted the api
+        scope. The target is kept when the push fails, with the error.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider, repo]
+              properties:
+                provider: { type: string, enum: [github, gitlab] }
+                repo: { type: string, example: acme/agent-notes, description: owner/name on GitHub, the project's path on GitLab. }
+                branch: { type: string, default: agentrq }
+      responses:
+        '200':
+          description: The sync; how its first push went shows on the next read
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitSync' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: The provider, repository or branch is not one a sync takes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    delete:
+      tags: [Workspaces]
+      summary: Stop pushing the workspace's skills and memory
+      description: The branch and what was pushed stay as they are.
+      responses:
+        '204': { description: Stopped }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/InvalidPayload' }
+
   /workspaces/{id}/presets:
     parameters:
       - $ref: '#/components/parameters/WorkspaceId'
@@ -4656,6 +4722,19 @@ components:
         enabled: { type: boolean, description: Whether the account can connect GitLab, for its private projects. }
         authorizeUrl: { type: string, description: Where to approve the connection on GitLab; set while enabled. }
         username: { type: string, description: The GitLab account connected; absent when none is. }
+        canWrite: { type: boolean, description: Whether the connection may push, as a git sync does; it needs the api scope. }
+        writeAuthorizeUrl: { type: string, description: Where to connect again with the api scope; set while enabled. }
+    GitSync:
+      type: object
+      properties:
+        enabled: { type: boolean, description: Whether the workspace has a git sync; false, nothing else is set. }
+        provider: { type: string, enum: [github, gitlab] }
+        repo: { type: string, example: acme/agent-notes }
+        branch: { type: string, example: agentrq }
+        lastSyncedAt: { type: string, format: date-time, description: When the last push ran. }
+        lastCommit: { type: string, description: The last commit a push made. }
+        lastUrl: { type: string, description: That commit on GitHub or GitLab. }
+        lastError: { type: string, description: Why the last push failed; absent when it did not. }
     GitHubConnection:
       type: object
       properties:

@@ -1,0 +1,29 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package api
+
+import "time"
+
+type (
+	// SaveGitSyncRequest is where a workspace's skills and memory are
+	// pushed. An empty branch is "agentrq".
+	SaveGitSyncRequest struct {
+		Provider string `json:"provider"`
+		Repo     string `json:"repo"`
+		Branch   string `json:"branch"`
+	}
+
+	// GitSyncResponse is a workspace's git sync, and how its last push went.
+	GitSyncResponse struct {
+		Enabled      bool       `json:"enabled"`
+		Provider     string     `json:"provider,omitempty"`
+		Repo         string     `json:"repo,omitempty"`
+		Branch       string     `json:"branch,omitempty"`
+		LastSyncedAt *time.Time `json:"lastSyncedAt,omitempty"`
+		LastCommit   string     `json:"lastCommit,omitempty"`
+		LastURL      string     `json:"lastUrl,omitempty"`
+		LastError    string     `json:"lastError,omitempty"`
+	}
+)

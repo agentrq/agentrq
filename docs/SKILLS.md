@@ -83,7 +83,7 @@ When your server's admin has set up a GitHub App (see below), the import shows *
 
 **Setting up the GitHub App (admins).** Create a GitHub App under your organization's or your own developer settings:
 1. **Callback URL**: `<your AgentRQ URL>/github/callback`. Tick **Request user authorization (OAuth) during installation**; without it AgentRQ cannot check who installed the app, and refuses the connect.
-2. **Repository permissions**: Contents, read-only. Nothing else is needed, and webhooks can stay off.
+2. **Repository permissions**: Contents, read and write (read-only is enough if nobody uses [Git Sync](#git-sync)). Nothing else is needed, and webhooks can stay off. Raising the permission on an existing app makes GitHub ask each installation to accept it.
 3. Generate a client secret and a private key.
 4. On **/admin/config → GitHub App**, fill in the App ID, the slug (the name in `github.com/apps/<slug>`), the client ID and secret, and paste the private key. Then turn on **enabled**. The same settings can come from the `AGENTRQ_GITHUB_APP_*` environment variables on first start.
 
@@ -96,8 +96,22 @@ When your server's admin has set up a GitLab application (see below), the import
 
 **Setting up the GitLab application (admins).** On the GitLab host, register an OAuth application under **Edit profile → Applications** (or, for the whole instance, **Admin → Applications**):
 1. **Redirect URI**: `<your AgentRQ URL>/gitlab/callback`.
-2. **Confidential**: on. **Scopes**: `read_api` only.
+2. **Confidential**: on. **Scopes**: `read_api`, and `api` too for [Git Sync](#git-sync). An import still asks for `read_api` only; `api` is asked for only when someone connects to push.
 3. On **/admin/config → GitLab app**, set the host (gitlab.com by default; a self-managed one such as `gitlab.example.com`), the Application ID as the client ID, and the Secret. Then turn on **enabled**. The same settings can come from the `AGENTRQ_GITLAB_APP_*` environment variables on first start. The host applies to public imports too, even while **enabled** is off.
+
+## Git Sync
+
+A workspace's owner can push its skills and memory to a branch of their own repository, under **Settings → Git Sync**: pick GitHub or GitLab, name the repository and a branch (`agentrq` by default, created from the default branch), and choose **Start syncing**. From then on every skill or memory change, a teammate's included, is committed within seconds to the branch's `.agentrq/` folder, and nothing outside it is touched:
+
+```
+.agentrq/plugin.json                              # read by skill import
+.agentrq/memories/<userId>/<workspaceId>/<name>.md
+.agentrq/skills/<userId or teamId>/<name>/...
+```
+
+- **GitHub**: the admin's GitHub App, with Contents read and write, installed on the repository's owner and given that repository.
+- **GitLab**: a GitLab connection with the `api` scope. A connection made for imports reads only, so the tab offers **Connect GitLab** again to allow pushing.
+- A failed push shows on the tab and is tried again on the next change and at server start. When the host rate limits, pushes for that account wait as long as it asks.
 
 ## Turning a skill on and off
 

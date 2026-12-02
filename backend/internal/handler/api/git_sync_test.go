@@ -1,0 +1,140 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
+)
+
+type gitSyncCrud struct {
+	crud.Controller
+	err error
+	saw any
+	via string
+}
+
+func gitSyncState() *entity.GitSyncResponse {
+	at := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	return &entity.GitSyncResponse{Enabled: true, Provider: "github", Repo: "acme/notes", Branch: "agentrq", LastSyncedAt: &at, LastCommit: "c1", LastURL: "https://github.com/acme/notes/commit/c1"}
+}
+
+func (g *gitSyncCrud) GetGitSync(_ context.Context, rq entity.GitSyncRequest) (*entity.GitSyncResponse, error) {
+	g.saw, g.via = rq, "get"
+	return gitSyncState(), g.err
+}
+
+func (g *gitSyncCrud) SaveGitSync(_ context.Context, rq entity.SaveGitSyncRequest) (*entity.GitSyncResponse, error) {
+	g.saw, g.via = rq, "save"
+	return gitSyncState(), g.err
+}
+
+func (g *gitSyncCrud) DeleteGitSync(_ context.Context, rq entity.GitSyncRequest) error {
+	g.saw, g.via = rq, "delete"
+	return g.err
+}
+
+func gitSyncApp(c crud.Controller) *fiber.App {
+	app := fiber.New()
+	app.Use(func(ctx fiber.Ctx) error {
+		ctx.Locals("user_id", "user-1")
+		return ctx.Next()
+	})
+	h := &handler{crud: c, router: app}
+	h.registerGitSyncRoutes(app.Group("/workspaces"))
+	return app
+}
+
+func doGitSync(t *testing.T, c crud.Controller, method, path, body string) (int, string) {
+	t.Helper()
+	var r *strings.Reader
+	if body != "" {
+		r = strings.NewReader(body)
+	}
+	req, _ := http.NewRequest(method, path, nil)
+	if r != nil {
+		req, _ = http.NewRequest(method, path, r)
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := gitSyncApp(c).Test(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	b := new(strings.Builder)
+	buf := make([]byte, 4096)
+	for {
+		n, err := res.Body.Read(buf)
+		b.Write(buf[:n])
+		if err != nil {
+			break
+		}
+	}
+	return res.StatusCode, b.String()
+}
+
+func TestGitSyncRoutes(t *testing.T) {
+	ws := monoflake.ID(4242).String()
+	base := "/workspaces/" + ws + "/git-sync"
+	for _, tc := range []struct {
+		name, method, path, body string
+		status                   int
+		via                      string
+		want                     any
+		contains                 string
+	}{
+		{"the sync", http.MethodGet, base, "", 200, "get", entity.GitSyncRequest{WorkspaceID: 4242, UserID: "user-1"},
+			`{"enabled":true,"provider":"github","repo":"acme/notes","branch":"agentrq","lastSyncedAt":"2026-12-02T08:00:00Z","lastCommit":"c1","lastUrl":"https://github.com/acme/notes/commit/c1"}`},
+		{"a save", http.MethodPut, base, `{"provider":"gitlab","repo":"g/p","branch":"b"}`, 200, "save",
+			entity.SaveGitSyncRequest{WorkspaceID: 4242, UserID: "user-1", Provider: "gitlab", Repo: "g/p", Branch: "b"}, `"lastCommit":"c1"`},
+		{"a save of no JSON", http.MethodPut, base, `{`, 422, "", nil, "invalid request payload"},
+		{"a stop", http.MethodDelete, base, "", 204, "delete", entity.GitSyncRequest{WorkspaceID: 4242, UserID: "user-1"}, ""},
+		{"no workspace", http.MethodGet, "/workspaces/0/git-sync", "", 422, "", nil, "invalid request payload"},
+		{"no workspace to save", http.MethodPut, "/workspaces/0/git-sync", `{}`, 422, "", nil, "invalid request payload"},
+		{"no workspace to stop", http.MethodDelete, "/workspaces/0/git-sync", "", 422, "", nil, "invalid request payload"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &gitSyncCrud{}
+			status, body := doGitSync(t, g, tc.method, tc.path, tc.body)
+			if status != tc.status || !strings.Contains(body, tc.contains) {
+				t.Fatalf("got %d %s", status, body)
+			}
+			if g.via != tc.via || !reflect.DeepEqual(g.saw, tc.want) {
+				t.Fatalf("controller saw %s %#v, want %s %#v", g.via, g.saw, tc.via, tc.want)
+			}
+		})
+	}
+}
+
+func TestGitSyncRoutes_Errors(t *testing.T) {
+	base := "/workspaces/" + monoflake.ID(4242).String() + "/git-sync"
+	for _, tc := range []struct {
+		method, path, body string
+		err                error
+		status             int
+		contains           string
+	}{
+		{http.MethodGet, base, "", errors.New("db down"), 500, ""},
+		{http.MethodPut, base, `{"provider":"x"}`, &crud.SkillError{Kind: crud.SkillInvalid, Message: "choose GitHub or GitLab"}, 422, "choose GitHub or GitLab"},
+		{http.MethodDelete, base, "", base_ErrNotFound(), 404, ""},
+	} {
+		status, body := doGitSync(t, &gitSyncCrud{err: tc.err}, tc.method, tc.path, tc.body)
+		if status != tc.status || !strings.Contains(body, tc.contains) {
+			t.Errorf("%s %s: got %d %s", tc.method, tc.path, status, body)
+		}
+	}
+}
+
+func base_ErrNotFound() error { return base.ErrNotFound }

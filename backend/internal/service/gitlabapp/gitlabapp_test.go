@@ -59,6 +59,9 @@ func TestDisabled(t *testing.T) {
 		if _, err := s.AuthorizeURL(ctx, "x"); !errors.Is(err, ErrDisabled) {
 			t.Error("AuthorizeURL")
 		}
+		if _, err := s.AuthorizeWriteURL(ctx, "x"); !errors.Is(err, ErrDisabled) {
+			t.Error("AuthorizeWriteURL")
+		}
 		if _, err := s.NewState(ctx, 1); !errors.Is(err, ErrDisabled) {
 			t.Error("NewState")
 		}
@@ -98,6 +101,10 @@ func TestAuthorizeURL(t *testing.T) {
 	if u.Scheme+"://"+u.Host+u.Path != "https://gitlab.example/oauth/authorize" || q.Get("client_id") != "cid" || q.Get("redirect_uri") != "https://agentrq.example/gitlab/callback" ||
 		q.Get("response_type") != "code" || q.Get("scope") != "read_api" || q.Get("state") != "st&ate" {
 		t.Errorf("authorize URL %s", got)
+	}
+	got, err = s.AuthorizeWriteURL(context.Background(), "st")
+	if u, _ := url.Parse(got); err != nil || u.Query().Get("scope") != "api" || u.Query().Get("state") != "st" {
+		t.Errorf("write authorize URL %s, %v", got, err)
 	}
 }
 
@@ -147,9 +154,9 @@ func tokenServer(t *testing.T, status int, body string, saw *url.Values) http.Ha
 
 func TestExchange(t *testing.T) {
 	var saw url.Values
-	s := newTest(t, tokenServer(t, 200, `{"access_token":"a","refresh_token":"r","expires_in":7200}`, &saw))
+	s := newTest(t, tokenServer(t, 200, `{"access_token":"a","refresh_token":"r","expires_in":7200,"scope":"api"}`, &saw))
 	tok, err := s.Exchange(context.Background(), "code1")
-	if err != nil || tok.Access != "a" || tok.Refresh != "r" || !tok.Expiry.Equal(testNow.Add(2*time.Hour)) {
+	if err != nil || tok.Access != "a" || tok.Refresh != "r" || tok.Scope != "api" || !tok.Expiry.Equal(testNow.Add(2*time.Hour)) {
 		t.Fatalf("exchange: %+v, %v", tok, err)
 	}
 	if saw.Get("grant_type") != "authorization_code" || saw.Get("code") != "code1" || saw.Get("client_id") != "cid" || saw.Get("client_secret") != "shh" ||

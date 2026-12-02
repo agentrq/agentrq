@@ -2022,6 +2022,10 @@ const (
 	// A team workspace's mission and self-learning note set, or copied from
 	// a member's workspace. Emitted by the backend; no workspace.
 	ActionTeamWorkspaceTextsSave Action = 159
+	// A workspace's git sync set up or changed, and a push of its skills
+	// and memory that made a commit. Emitted by the backend.
+	ActionGitSyncSave Action = 160
+	ActionGitSyncPush Action = 161
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2365,6 +2369,10 @@ func (a Action) String() string {
 		return "ui_session_restart"
 	case ActionTeamWorkspaceTextsSave:
 		return "team_workspace_texts_save"
+	case ActionGitSyncSave:
+		return "git_sync_save"
+	case ActionGitSyncPush:
+		return "git_sync_push"
 	}
 	return "unknown"
 }

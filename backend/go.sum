@@ -140,6 +140,8 @@ github.com/molecule-man/go-brrr v1.3.1 h1:EwaJUzRIlp/dFmIpzq4J17CA5Zi5OHo2vOGmu0
 github.com/molecule-man/go-brrr v1.3.1/go.mod h1:7ybW6/7gA3oKY45jOfVNjSJDtrr6ea4tzbsTkjmQDC4=
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 h1:C3w9PqII01/Oq1c1nUAm88MOHcQC9l5mIlSMApZMrHA=
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822/go.mod h1:+n7T8mK8HuQTcFwEeznm/DIxMOiR9yIdICNftLE1DvQ=
+github.com/mustafaturan/fq v1.0.0 h1:AdZGbVtbMB36eVNkNwAlGsKV3JGTKSAynr4eDXloH0o=
+github.com/mustafaturan/fq v1.0.0/go.mod h1:9znyOLziNUt/LQvzwhBJ1H5PYjWuzGlLLSawlffQHsU=
 github.com/mustafaturan/monoflake v1.2.0 h1:DwygYis8/QiMr84zcJzAmDR2dh1pNApt5ylXWC5HWtw=
 github.com/mustafaturan/monoflake v1.2.0/go.mod h1:gAnkOg+noehg+iX8QlljquhBwS5UV6m+BlsDfSTcf7k=
 github.com/ncruces/go-strftime v1.0.0 h1:HMFp8mLCTPp341M/ZnA4qaf7ZlsbTc+miZjCLOFAw7w=

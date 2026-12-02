@@ -247,6 +247,7 @@ func (c *controller) SetSkillEnabled(ctx context.Context, req entity.SetSkillEna
 			action = entity.ActionSkillDisable
 		}
 		c.emitSkillEvent(ctx, action, uid, req.WorkspaceID, s.ID)
+		c.GitSyncChanged(ctx, uid)
 	}
 	return &entity.SetSkillEnabledResponse{Skill: fromModelSkill(s, workspaces, scope)}, nil
 }
@@ -410,6 +411,7 @@ func (c *controller) SaveSkillFile(ctx context.Context, req entity.SaveSkillFile
 	if replaced != "" {
 		_ = c.skillStorage.Delete(replaced)
 	}
+	c.GitSyncChanged(ctx, uid)
 	return &entity.SaveSkillFileResponse{
 		Skill: fromModelSkill(saved, workspaces, scope),
 		File:  entity.SkillFile{Path: path, SizeBytes: len(content), UpdatedAt: now, URL: c.skillFileURL(stored), Version: stored.Version},
@@ -507,6 +509,7 @@ func (c *controller) DeleteSkill(ctx context.Context, req entity.DeleteSkillRequ
 			return err
 		}
 		if len(on[s.ID]) > 0 {
+			c.GitSyncChanged(ctx, uid)
 			return nil
 		}
 	}
@@ -515,6 +518,7 @@ func (c *controller) DeleteSkill(ctx context.Context, req entity.DeleteSkillRequ
 		return err
 	}
 	c.purge(storageIDs)
+	c.GitSyncChanged(ctx, uid)
 	return nil
 }
 
@@ -551,6 +555,7 @@ func (c *controller) DeleteSkillFile(ctx context.Context, req entity.DeleteSkill
 		return nil, err
 	}
 	c.purge([]string{storageID})
+	c.GitSyncChanged(ctx, uid)
 	return &entity.DeleteSkillFileResponse{Skill: fromModelSkill(saved, on[s.ID], scope)}, nil
 }
 
@@ -628,6 +633,9 @@ func (c *controller) ImportSkills(ctx context.Context, req entity.ImportSkillsRe
 		}
 		out.Imported = append(out.Imported, fromModelSkill(saved, withWorkspaces(on[saved.ID], workspaces), 0))
 		c.emitSkillEvent(ctx, entity.ActionSkillImport, uid, 0, saved.ID)
+	}
+	if len(out.Imported) > 0 {
+		c.GitSyncChanged(ctx, uid)
 	}
 	return out, nil
 }

@@ -97,6 +97,10 @@ type (
 		// RepoToken is a token reading owner/repo's contents through
 		// installationID, for an hour at most.
 		RepoToken(ctx context.Context, installationID int64, repo string) (string, error)
+		// RepoWriteToken is RepoToken that may also write the repository's
+		// contents, which a git sync pushes with. It needs the app to have
+		// been given that permission.
+		RepoWriteToken(ctx context.Context, installationID int64, repo string) (string, error)
 	}
 
 	service struct {
@@ -278,6 +282,16 @@ func (s *service) exchange(ctx context.Context, code string) (string, error) {
 }
 
 func (s *service) RepoToken(ctx context.Context, installationID int64, repo string) (string, error) {
+	return s.repoToken(ctx, installationID, repo, "read")
+}
+
+func (s *service) RepoWriteToken(ctx context.Context, installationID int64, repo string) (string, error) {
+	return s.repoToken(ctx, installationID, repo, "write")
+}
+
+// repoToken mints an installation token for one repository, its contents
+// with access ("read" or "write").
+func (s *service) repoToken(ctx context.Context, installationID int64, repo, access string) (string, error) {
 	if !s.Enabled() {
 		return "", ErrDisabled
 	}
@@ -296,7 +310,7 @@ func (s *service) RepoToken(ctx context.Context, installationID int64, repo stri
 	}
 	reqBody, _ := json.Marshal(map[string]any{
 		"repositories": []string{repo},
-		"permissions":  map[string]string{"contents": "read", "metadata": "read"},
+		"permissions":  map[string]string{"contents": access, "metadata": "read"},
 	})
 	var body struct {
 		Token string `json:"token"`
