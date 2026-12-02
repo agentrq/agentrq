@@ -48,11 +48,14 @@ set -eu
 REPO="agentrq/agentrq-desktop"
 API="https://api.github.com/repos/$REPO/releases"
 RELEASES_PAGE="https://github.com/$REPO/releases"
-# The icons live in agentrq/agentrq, whose tags are not this repository's.
-ICON_BASE="https://raw.githubusercontent.com/agentrq/agentrq/main/frontend/public"
+RAW="https://raw.githubusercontent.com/$REPO"
 
-APP_PRODUCT="AgentRQ Tauri"
-APP_BUNDLE="AgentRQ Tauri.app"
+APP_PRODUCT="AgentRQ"
+APP_BUNDLE="AgentRQ.app"
+BUNDLE_ID="com.agentrq.desktop.tauri"
+# The app's name until it was renamed AgentRQ. A copy under it is this app,
+# and is replaced by the new install.
+OLD_BUNDLE="AgentRQ Tauri.app"
 BIN_NAME="agentrq-tauri"
 DESKTOP_FILE="agentrq-tauri.desktop"
 MARKER_FILE=".agentrq-tauri-version"
@@ -222,7 +225,10 @@ if [ -z "$FORCE" ]; then
 	if [ "$platform" = "mac" ]; then
 		probe="${INSTALL_DIR:-/Applications}/$APP_BUNDLE"
 		[ -d "$probe" ] || probe="$HOME/Applications/$APP_BUNDLE"
-		if [ -d "$probe" ]; then
+		# AgentRQ.app may be the discontinued Electron app, which shares
+		# version numbers with this one: only this app's bundle id counts.
+		if [ -d "$probe" ] && [ "$(defaults read "$probe/Contents/Info" \
+			CFBundleIdentifier 2>/dev/null || true)" = "$BUNDLE_ID" ]; then
 			installed="$(defaults read "$probe/Contents/Info" \
 				CFBundleShortVersionString 2>/dev/null || true)"
 		fi
@@ -309,12 +315,20 @@ if [ "$platform" = "mac" ]; then
 	# Replacing the bundle under a running app leaves it in a state where the
 	# window still works but every later launch is broken, which is a confusing
 	# thing to discover hours afterwards.
-	if pgrep -f "/$APP_BUNDLE/Contents/MacOS/" >/dev/null 2>&1; then
+	# Either bundle: the old one is removed below.
+	app_running() {
+		pgrep -f "/$APP_BUNDLE/Contents/MacOS/" >/dev/null 2>&1 ||
+			pgrep -f "/$OLD_BUNDLE/Contents/MacOS/" >/dev/null 2>&1
+	}
+	if app_running; then
 		[ -n "$QUIT" ] || die "$APP_PRODUCT is running. Quit it and run this again, or pass --quit to have the installer close it."
 		say "Quitting $APP_PRODUCT..."
+		# By id for this app under either name; by name for an Electron
+		# AgentRQ.app this install replaces.
+		osascript -e "quit app id \"$BUNDLE_ID\"" >/dev/null 2>&1 || true
 		osascript -e "quit app \"$APP_PRODUCT\"" >/dev/null 2>&1 || true
 		waited=0
-		while pgrep -f "/$APP_BUNDLE/Contents/MacOS/" >/dev/null 2>&1; do
+		while app_running; do
 			[ "$waited" -lt 15 ] || die "$APP_PRODUCT did not quit. Close it manually and run this again."
 			sleep 1
 			waited=$((waited + 1))
@@ -355,13 +369,17 @@ if [ "$platform" = "mac" ]; then
 
 	rm -rf "$app"
 	mv "$staging" "$app"
+	if [ -d "$dest_dir/$OLD_BUNDLE" ]; then
+		rm -rf "$dest_dir/$OLD_BUNDLE"
+		note "Removed $dest_dir/$OLD_BUNDLE, the same app under its old name."
+	fi
 
 	hdiutil detach "$MOUNTPOINT" -quiet >/dev/null 2>&1 || true
 	MOUNTPOINT=""
 
 	say ""
 	say "$APP_PRODUCT $version installed to $app"
-	note "Launch it with: open -a '$APP_PRODUCT'"
+	note "Launch it with: open -a $APP_PRODUCT"
 else
 	bindir="${INSTALL_DIR:-$HOME/.local/bin}"
 	mkdir -p "$bindir"
@@ -380,21 +398,20 @@ else
 	# alt-tab switcher all show a generic placeholder. The AppImage does carry
 	# the icon, but digging it out means `--appimage-extract`, which unpacks
 	# the whole ~150MB squashfs and executes the binary we just downloaded --
-	# far too much machinery for a decorative asset. These are the web app's
-	# own PNGs.
+	# far too much machinery for a decorative asset. These are the PNGs the
+	# app packages, taken from its repository at this exact tag.
 	#
 	# Entirely best effort: an icon that will not download is a cosmetic loss,
 	# never a reason to fail an install that has already succeeded.
 	icons_dir="$HOME/.local/share/icons/hicolor"
 	icon_ok=""
-	for size in 512x512 192x192; do
-		case "$size" in
-		512x512) src_icon="pwa-512x512.png" ;;
-		*) src_icon="pwa-192x192.png" ;;
-		esac
+	# Each entry is <size>=<path in the repository>.
+	for icon in 512x512=src/tauri/src-tauri/icons/icon.png 256x256=src/tauri/src-tauri/icons/128x128@2x.png; do
+		size="${icon%%=*}"
+		src_icon="${icon#*=}"
 		if mkdir -p "$icons_dir/$size/apps" 2>/dev/null &&
 			curl -fsL -o "$icons_dir/$size/apps/$BIN_NAME.png" \
-				"$ICON_BASE/$src_icon" </dev/null; then
+				"$RAW/$tag/$src_icon" </dev/null; then
 			icon_ok=1
 		else
 			rm -f "$icons_dir/$size/apps/$BIN_NAME.png"

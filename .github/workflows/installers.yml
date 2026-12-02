@@ -104,7 +104,7 @@ jobs:
         run: |
           $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
             ForEach-Object { Get-ItemProperty $_.PSPath } |
-            Where-Object { $_.DisplayName -eq 'AgentRQ Tauri' }
+            Where-Object { $_.PSChildName -in @('AgentRQ', 'AgentRQ Tauri') }
           if (-not $entry) { 'no uninstall entry'; exit 1 }
           $entry | Format-List DisplayName, DisplayVersion, InstallLocation, UninstallString
 
