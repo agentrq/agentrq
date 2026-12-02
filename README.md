@@ -688,7 +688,7 @@ Test coverage of each tested component, measured on `main` in November 2026. Whe
 |-----------|----------|---------|-----------|
 | Backend (Go) | 98.4% | — | `make mocks && cd backend && go test ./internal/... -cover` |
 | Frontend (Vue) | 100% | 100% | `cd frontend && npm run test:coverage` |
-| Desktop (shared code in `desktop/`) | 100% | 100% | `cd desktop && npm run test:coverage` |
+| Desktop (shared code in `desktop/`) | 100% | — | `cd desktop && npm run test:coverage` |
 | `agentrqd` daemon (Go) | 87.2% | — | `cd daemon && go test ./... -cover` |
 | WebAssembly hooks (Go) | 100% | — | `cd wasm-hooks && go test ./... -cover` |
 | `agentrq-ws` CLI | 100% lines, 98.3% branches | 100% lines, 95% branches | `cd cli/agentrq-ws && npm run test:ci` |

@@ -443,7 +443,7 @@ npx @deepseek-ai/dsh --profile agentrq-<workspace>
 |------|--------|---------|----------|
 | 后端（Go） | 98.4% | — | `make mocks && cd backend && go test ./internal/... -cover` |
 | 前端（Vue） | 100% | 100% | `cd frontend && npm run test:coverage` |
-| 桌面端（`desktop/` 共享代码） | 100% | 100% | `cd desktop && npm run test:coverage` |
+| 桌面端（`desktop/` 共享代码） | 100% | — | `cd desktop && npm run test:coverage` |
 | `agentrqd` 守护进程（Go） | 87.2% | — | `cd daemon && go test ./... -cover` |
 | WebAssembly hooks（Go） | 100% | — | `cd wasm-hooks && go test ./... -cover` |
 | `agentrq-ws` CLI | 行 100%，分支 98.3% | 行 100%，分支 95% | `cd cli/agentrq-ws && npm run test:ci` |
