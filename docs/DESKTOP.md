@@ -21,10 +21,12 @@ curl -fsSL https://agentrq.com/install.sh | sh
 ```
 
 That is also how you update — run the same command again and it replaces the
-app in place. It works out which build matches your machine, checks the download
-against the checksum published with the release, and installs to `/Applications`
-(or `~/Applications` if that is locked down) on macOS, or `~/.local/bin/agentrq`
-plus a launcher entry on Linux.
+app in place. It installs the [Tauri build](#preview-tauri-build) from
+[agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop/releases/latest):
+it works out which build matches your machine, checks the download against the
+SHA-256 GitHub records for it, and installs **AgentRQ Tauri** to `/Applications`
+(or `~/Applications` if that is locked down) on macOS, or
+`~/.local/bin/agentrq-tauri` plus a launcher entry on Linux.
 
 On macOS it does one more thing worth knowing about: it clears the quarantine
 flag, so the ["developer cannot be verified" dialog](#the-first-launch-security-warning)
@@ -34,7 +36,7 @@ Options go after a `--`:
 
 | Option | Effect |
 |---|---|
-| `--quit` | Quit a running AgentRQ instead of refusing to overwrite it |
+| `--quit` | Quit a running AgentRQ Tauri instead of refusing to overwrite it |
 | `--version v0.5.0` | Install a specific release rather than the newest |
 | `--dir <path>` | Install somewhere other than the default |
 | `--force` | Reinstall even if that version is already installed |
@@ -51,16 +53,17 @@ In PowerShell:
 irm https://agentrq.com/install.ps1 | iex
 ```
 
-Run it again to update. It picks the setup program from the latest release,
-checks it against the SHA-256 GitHub records for it, and runs it silently. It
-installs for your user only, so it needs no administrator rights.
+Run it again to update. It picks the Tauri setup program from the latest
+release of agentrq/agentrq-desktop, checks it against the SHA-256 GitHub records
+for it, and runs it silently. It installs for your user only, so it needs no
+administrator rights.
 
 Piped into `iex` it cannot take flags, so its options are environment
 variables, set first:
 
 | Variable | Effect |
 |---|---|
-| `$env:AGENTRQ_QUIT = '1'` | Close a running AgentRQ instead of refusing to install over it |
+| `$env:AGENTRQ_QUIT = '1'` | Close a running AgentRQ Tauri instead of refusing to install over it |
 | `$env:AGENTRQ_VERSION = 'v0.5.0'` | Install a specific release rather than the newest |
 | `$env:AGENTRQ_FORCE = '1'` | Reinstall even if that version is already installed |
 
@@ -71,15 +74,16 @@ $env:AGENTRQ_QUIT = '1'; irm https://agentrq.com/install.ps1 | iex
 ### Downloading by hand
 
 Take the build for your machine from the
-[latest release](https://github.com/agentrq/agentrq/releases/latest).
+[latest release](https://github.com/agentrq/agentrq-desktop/releases/latest) of
+agentrq/agentrq-desktop.
 
 | Platform | File | Notes |
 |---|---|---|
-| macOS (Apple silicon) | `AgentRQ-<version>-arm64.dmg` | |
-| macOS (Intel) | `AgentRQ-<version>-x64.dmg` | |
-| Windows | `AgentRQ Setup <version>.exe` | x64 and arm64 |
-| Linux (AppImage) | `AgentRQ-<version>.AppImage` | `chmod +x` then run |
-| Linux (Debian/Ubuntu) | `agentrq_<version>_amd64.deb` | `sudo dpkg -i` |
+| macOS (Apple silicon) | `AgentRQ-Tauri-<version>-arm64.dmg` | |
+| macOS (Intel) | `AgentRQ-Tauri-<version>-x64.dmg` | |
+| Windows | `AgentRQ-Tauri-<version>-x64.exe` | x64; Windows on Arm runs it under emulation |
+| Linux (AppImage) | `AgentRQ-Tauri-<version>-<x64\|arm64>.AppImage` | `chmod +x` then run |
+| Linux (Debian/Ubuntu) | `AgentRQ-Tauri-<version>-<x64\|arm64>.deb` | `sudo dpkg -i` |
 
 Linux ships both x64 and arm64, so a Raspberry Pi or an ARM cloud instance works
 as well as an ordinary desktop.
@@ -308,27 +312,16 @@ WebView2 on Windows) rather than shipping a browser of its own, so the
 download is around 15 MB instead of 100 to 230 MB, and the app uses less
 memory.
 
-**Electron stays the default.** The install command, the downloads in the table
-above and the updates of an installed app are all Electron's. The Tauri build
-is a preview: try it if you are curious, and expect the differences listed below.
-The Tauri build updates from its own `latest-tauri.json` feed rather than
-Electron's `latest*.yml`.
+**The install commands install the Tauri build.** They no longer install the
+Electron app: an Electron app already installed stays as it is, and the Tauri
+build installs beside it. The Tauri build updates from its own
+`latest-tauri.json` feed.
 
-### Installing the preview
+### Installing it
 
-On macOS and Linux, add `--tauri` to the install command:
-
-```sh
-curl -fsSL https://agentrq.com/install.sh | sh -s -- --tauri
-```
-
-Run it again to update. Setting `AGENTRQ_TAURI=1` does the same as `--tauri`.
-
-On Windows, set `AGENTRQ_TAURI` first:
-
-```powershell
-$env:AGENTRQ_TAURI = '1'; irm https://agentrq.com/install.ps1 | iex
-```
+The [install commands](#installing) above install it, and run again, update it.
+`--tauri` and `AGENTRQ_TAURI=1`, which older instructions add, are still
+accepted and change nothing.
 
 Or by hand from the
 [latest release](https://github.com/agentrq/agentrq-desktop/releases/latest) of
@@ -337,7 +330,7 @@ Tauri build lives, download the
 assets named `AgentRQ-Tauri-<version>-<arch>.<ext>`:
 - **macOS**: `AgentRQ-Tauri-<version>-arm64.dmg` (Apple silicon) or `AgentRQ-Tauri-<version>-x64.dmg` (Intel)
 - **Windows**: `AgentRQ-Tauri-<version>-x64.exe` (NSIS setup installer)
-- **Linux**: `AgentRQ-Tauri-<version>-x64.AppImage` or `AgentRQ-Tauri-<version>-x64.deb`
+- **Linux**: `AgentRQ-Tauri-<version>-<x64|arm64>.AppImage` or `AgentRQ-Tauri-<version>-<x64|arm64>.deb`
 
 The preview installs beside the Electron app, not over it. It is called
 **AgentRQ Tauri**, it opens `agentrq-tauri://` links rather than `agentrq://`,
@@ -358,7 +351,6 @@ Each of the following differences remains between the Tauri preview and the Elec
 
 - **Extensions run on a Node.js the app downloads.** The Electron app runs extensions on the Node.js inside Electron. The preview ships without one, so the first time you install an extension, the Extensions page offers to download Node.js v24.22.1 from nodejs.org, once, with its checksum pinned. The download is 27.5 MB on Apple silicon Macs, 29.3 MB on Intel Macs, 32.0 MB on Linux x64, 31.0 MB on Linux arm64, 37.7 MB on Windows x64 and 33.8 MB on Windows arm64. Only the `node` binary is kept in the data directory: 82 to 127 MB unpacked.
 - WKWebView lacks public permission hooks for geolocation, notifications and screen capture, so side-panel guests cannot request them on macOS.
-- No Linux arm64 preview build is published in release assets yet (Linux preview is x64 only).
 - On macOS 13 and earlier, WKWebView ignores `data_store_identifier`, so side-panel guests run incognito and do not retain cookies across restarts.
 - On macOS, WKWebView process crashes are not reported through wry, so a crashed webview stays blank until manually reloaded with `Cmd+R`.
 - During preview, deep links use the `agentrq-tauri://` scheme and bundle ID `com.agentrq.desktop.tauri` to avoid conflicting with Electron.
