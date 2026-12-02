@@ -1033,9 +1033,10 @@ export async function disconnectGitLab() {
 
 // Where a workspace's skills and memory are pushed, on GitHub or GitLab, and
 // how the last push went: { enabled, provider?, repo?, branch?, lastSyncedAt?,
-// lastCommit?, lastUrl?, lastError? }.
-export async function getGitSync(workspaceId) {
-  const res = await apiFetch(`${API_BASE_URL}/workspaces/${encodeURIComponent(workspaceId)}/git-sync`);
+// lastCommit?, lastUrl?, lastError? }. With { repositories: true }, also the
+// repositories your connections can push to: repositories [{ provider, repo }].
+export async function getGitSync(workspaceId, { repositories = false } = {}) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${encodeURIComponent(workspaceId)}/git-sync${repositories ? '?repositories=true' : ''}`);
   if (!res.ok) throw await skillError(res, 'Failed to fetch the git sync');
   return res.json();
 }
@@ -1841,9 +1842,9 @@ export function setTeamWorkspace(teamId, teamWorkspaceId, version, { mission = '
 }
 
 // Where a team workspace's skills are pushed, as getGitSync answers a
-// workspace's. Any member reads it.
-export function getTeamGitSync(teamId, teamWorkspaceId) {
-  return teamCall(`/teams/${enc(teamId)}/team-workspaces/${enc(teamWorkspaceId)}/git-sync`, 'Failed to fetch the git sync');
+// workspace's, repositories too when asked. Any member reads it.
+export function getTeamGitSync(teamId, teamWorkspaceId, { repositories = false } = {}) {
+  return teamCall(`/teams/${enc(teamId)}/team-workspaces/${enc(teamWorkspaceId)}/git-sync${repositories ? '?repositories=true' : ''}`, 'Failed to fetch the git sync');
 }
 
 // Pushes the team workspace's skills to a branch, with your own connection,

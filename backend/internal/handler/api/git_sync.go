@@ -93,7 +93,9 @@ func (h *handler) getTeamGitSync() fiber.Handler {
 	return teamRoute(teamPathTeamWS, func(c fiber.Ctx, ids []int64) ([]byte, error) {
 		ctx, cancel := newContext(c)
 		defer cancel()
-		rs, err := h.crud.GetTeamGitSync(ctx, crud.TeamGitSyncRequest{UserID: sessionUser(c), TeamID: ids[0], TeamWorkspaceID: ids[1]})
+		rs, err := h.crud.GetTeamGitSync(ctx, crud.TeamGitSyncRequest{
+			UserID: sessionUser(c), TeamID: ids[0], TeamWorkspaceID: ids[1], Repositories: fiber.Query[bool](c, "repositories"),
+		})
 		if err != nil {
 			return nil, err
 		}

@@ -41,6 +41,9 @@ type fakeGitLabApp struct {
 	grants    int
 	refreshed []string
 	revoked   []string
+	// projects are what Projects lists, or projectsErr.
+	projects    []string
+	projectsErr error
 }
 
 func (f *fakeGitLabApp) Enabled() bool { return !f.off }
@@ -87,6 +90,12 @@ func (f *fakeGitLabApp) Refresh(_ context.Context, refresh string) (gitlabapp.To
 }
 func (f *fakeGitLabApp) Username(_ context.Context, access string) (string, error) {
 	return "ann", f.userErr
+}
+func (f *fakeGitLabApp) Projects(_ context.Context, access string) ([]string, error) {
+	if f.projectsErr != nil {
+		return nil, f.projectsErr
+	}
+	return f.projects, nil
 }
 func (f *fakeGitLabApp) Revoke(_ context.Context, token string) error {
 	f.revoked = append(f.revoked, token)

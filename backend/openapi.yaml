@@ -975,6 +975,8 @@ paths:
         A branch of a GitHub repository or GitLab project the workspace's
         skills and memory are pushed to, and how the last push went. `enabled`
         is false when it has none. A fork has its parent's.
+      parameters:
+        - $ref: '#/components/parameters/GitSyncRepositories'
       responses:
         '200':
           description: OK
@@ -4392,6 +4394,8 @@ paths:
         A branch of a GitHub repository or GitLab project the team
         workspace's skills are pushed to, and how the last push went.
         `enabled` is false when it has none. Any member reads it.
+      parameters:
+        - $ref: '#/components/parameters/GitSyncRepositories'
       responses:
         '200':
           description: OK
@@ -4643,6 +4647,12 @@ components:
       description: Access token cookie, set by any of the `/auth` login flows.
 
   parameters:
+    GitSyncRepositories:
+      name: repositories
+      in: query
+      required: false
+      schema: { type: boolean }
+      description: When true, the answer lists the repositories the reader's connections can push to.
     WorkspaceId:
       name: id
       in: path
@@ -4809,6 +4819,18 @@ components:
         lastCommit: { type: string, description: The last commit a push made. }
         lastUrl: { type: string, description: That commit on GitHub or GitLab. }
         lastError: { type: string, description: Why the last push failed; absent when it did not. }
+        repositories:
+          type: array
+          description: >
+            With `?repositories=true`, the repositories the reader's own
+            connections can push to: each GitHub repository their
+            installations of the GitHub App were given, then each GitLab
+            project they may push to. A host that cannot list them is left out.
+          items:
+            type: object
+            properties:
+              provider: { type: string, enum: [github, gitlab] }
+              repo: { type: string, example: acme/agent-notes }
     GitHubConnection:
       type: object
       properties:

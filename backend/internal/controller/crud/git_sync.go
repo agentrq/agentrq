@@ -123,13 +123,52 @@ func (c *controller) GetGitSync(ctx context.Context, req entity.GitSyncRequest) 
 		return nil, err
 	}
 	row, err := c.repository.GetWorkspaceGitSync(ctx, uid, scope)
-	if errors.Is(err, base.ErrNotFound) {
-		return &entity.GitSyncResponse{}, nil
-	}
-	if err != nil {
+	out := &entity.GitSyncResponse{}
+	switch {
+	case err == nil:
+		out = gitSyncView(row)
+	case !errors.Is(err, base.ErrNotFound):
 		return nil, err
 	}
-	return gitSyncView(row), nil
+	if req.Repositories {
+		out.Repositories = c.gitRepositories(ctx, uid)
+	}
+	return out, nil
+}
+
+// gitRepositories are the repositories uid's connections can push to: each
+// GitHub repository the account's installations of the GitHub App were
+// given, then each GitLab project its write connection may push to. A host
+// that cannot list them is left out, so the person can still type one.
+func (c *controller) gitRepositories(ctx context.Context, uid int64) []entity.GitRepository {
+	out := []entity.GitRepository{}
+	if c.githubEnabled() {
+		rows, err := c.repository.ListGitHubInstallations(ctx, uid)
+		if err != nil {
+			zlog.Warn().Err(err).Int64("user", uid).Msg("[git sync] list GitHub installations")
+		}
+		for _, r := range rows {
+			repos, err := c.githubApp.Repositories(ctx, r.InstallationID)
+			if errors.Is(err, githubapp.ErrInstallationGone) {
+				_ = c.repository.DeleteGitHubInstallation(ctx, uid, r.InstallationID)
+			} else if err != nil {
+				zlog.Warn().Err(err).Int64("installation", r.InstallationID).Msg("[git sync] list GitHub repositories")
+			}
+			for _, repo := range repos {
+				out = append(out, entity.GitRepository{Provider: gitsync.ProviderGitHub, Repo: repo})
+			}
+		}
+	}
+	if token, err := c.gitlabWriteToken(ctx, uid); err == nil {
+		projects, err := c.gitlabApp.Projects(ctx, token)
+		if err != nil {
+			zlog.Warn().Err(err).Int64("user", uid).Msg("[git sync] list GitLab projects")
+		}
+		for _, p := range projects {
+			out = append(out, entity.GitRepository{Provider: gitsync.ProviderGitLab, Repo: p})
+		}
+	}
+	return out
 }
 
 // SaveGitSync sets the workspace's target and queues its first push, as a
@@ -189,10 +228,15 @@ func (c *controller) GetTeamGitSync(ctx context.Context, req entity.TeamGitSyncR
 	if err != nil {
 		return nil, err
 	}
-	if row == nil {
-		return &entity.GitSyncResponse{}, nil
+	out := &entity.GitSyncResponse{}
+	if row != nil {
+		out = gitSyncView(teamGitJob(*row).WorkspaceGitSync)
 	}
-	return gitSyncView(teamGitJob(*row).WorkspaceGitSync), nil
+	// A member pushes with their own connection, so the list is theirs.
+	if req.Repositories {
+		out.Repositories = c.gitRepositories(ctx, req.UserID)
+	}
+	return out, nil
 }
 
 // SaveTeamGitSync is a member setting the team workspace's target, pushed

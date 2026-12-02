@@ -37,5 +37,15 @@ type (
 		LastCommit   string     `json:"lastCommit,omitempty"`
 		LastURL      string     `json:"lastUrl,omitempty"`
 		LastError    string     `json:"lastError,omitempty"`
+		// Repositories are there when the read asked for them with
+		// ?repositories=true.
+		Repositories []GitRepository `json:"repositories,omitempty"`
+	}
+
+	// GitRepository is a GitHub repository or GitLab project the reader's
+	// connections can push to.
+	GitRepository struct {
+		Provider string `json:"provider"`
+		Repo     string `json:"repo"`
 	}
 )

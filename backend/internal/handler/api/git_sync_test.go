@@ -34,7 +34,15 @@ func gitSyncState() *entity.GitSyncResponse {
 
 func (g *gitSyncCrud) GetGitSync(_ context.Context, rq entity.GitSyncRequest) (*entity.GitSyncResponse, error) {
 	g.saw, g.via = rq, "get"
-	return gitSyncState(), g.err
+	return withRepositories(gitSyncState(), rq.Repositories), g.err
+}
+
+// withRepositories adds the list a read asked for.
+func withRepositories(rs *entity.GitSyncResponse, asked bool) *entity.GitSyncResponse {
+	if asked {
+		rs.Repositories = []entity.GitRepository{{Provider: "github", Repo: "acme/notes"}, {Provider: "gitlab", Repo: "g/sub/p"}}
+	}
+	return rs
 }
 
 func (g *gitSyncCrud) SaveGitSync(_ context.Context, rq entity.SaveGitSyncRequest) (*entity.GitSyncResponse, error) {
@@ -97,6 +105,8 @@ func TestGitSyncRoutes(t *testing.T) {
 	}{
 		{"the sync", http.MethodGet, base, "", 200, "get", entity.GitSyncRequest{WorkspaceID: 4242, UserID: "user-1"},
 			`{"enabled":true,"provider":"github","repo":"acme/notes","branch":"agentrq","lastSyncedAt":"2026-12-02T08:00:00Z","lastCommit":"c1","lastUrl":"https://github.com/acme/notes/commit/c1"}`},
+		{"the sync and its repositories", http.MethodGet, base + "?repositories=true", "", 200, "get", entity.GitSyncRequest{WorkspaceID: 4242, UserID: "user-1", Repositories: true},
+			`"repositories":[{"provider":"github","repo":"acme/notes"},{"provider":"gitlab","repo":"g/sub/p"}]}`},
 		{"a save", http.MethodPut, base, `{"provider":"gitlab","repo":"g/p","branch":"b"}`, 200, "save",
 			entity.SaveGitSyncRequest{WorkspaceID: 4242, UserID: "user-1", Provider: "gitlab", Repo: "g/p", Branch: "b"}, `"lastCommit":"c1"`},
 		{"a save of no JSON", http.MethodPut, base, `{`, 422, "", nil, "invalid request payload"},
@@ -144,7 +154,7 @@ func (g *gitSyncCrud) GetTeamGitSync(_ context.Context, rq entity.TeamGitSyncReq
 	if g.err != nil {
 		return nil, g.err
 	}
-	return gitSyncState(), nil
+	return withRepositories(gitSyncState(), rq.Repositories), nil
 }
 
 func (g *gitSyncCrud) SaveTeamGitSync(_ context.Context, rq entity.SaveTeamGitSyncRequest) (*entity.GitSyncResponse, error) {
@@ -170,6 +180,8 @@ func TestTeamGitSyncRoutes(t *testing.T) {
 	saved := entity.SaveTeamGitSyncRequest{TeamGitSyncRequest: entity.TeamGitSyncRequest{UserID: user, TeamID: 7, TeamWorkspaceID: 8, Version: 3}, Provider: "github", Repo: "acme/skills", Branch: "b"}
 	stopped := req
 	stopped.Version = 3
+	listed := req
+	listed.Repositories = true
 	for _, tc := range []struct {
 		name, method, path, body string
 		status                   int
@@ -178,6 +190,7 @@ func TestTeamGitSyncRoutes(t *testing.T) {
 		contains                 string
 	}{
 		{"the sync", http.MethodGet, path, "", 200, "team get", req, `{"enabled":true,"provider":"github","repo":"acme/notes"`},
+		{"the sync and its repositories", http.MethodGet, path + "?repositories=true", "", 200, "team get", listed, `"repositories":[{"provider":"github","repo":"acme/notes"}`},
 		{"a save", http.MethodPut, path, `{"version":3,"provider":"github","repo":"acme/skills","branch":"b"}`, 200, "team save", saved, `{"version":4,"enabled":true`},
 		{"a save of no JSON", http.MethodPut, path, `{`, 400, "", nil, "invalid request payload"},
 		{"a save with no version", http.MethodPut, path, `{"provider":"github","repo":"a/b"}`, 400, "", nil, "invalid request payload"},

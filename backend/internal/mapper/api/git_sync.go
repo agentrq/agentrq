@@ -18,7 +18,7 @@ func FromHTTPRequestToGitSyncRequestEntity(c fiber.Ctx) *entity.GitSyncRequest {
 	if workspaceID == 0 {
 		return nil
 	}
-	return &entity.GitSyncRequest{WorkspaceID: workspaceID}
+	return &entity.GitSyncRequest{WorkspaceID: workspaceID, Repositories: fiber.Query[bool](c, "repositories")}
 }
 
 func FromHTTPRequestToSaveGitSyncRequestEntity(c fiber.Ctx) *entity.SaveGitSyncRequest {
@@ -31,10 +31,14 @@ func FromHTTPRequestToSaveGitSyncRequestEntity(c fiber.Ctx) *entity.SaveGitSyncR
 }
 
 func FromGitSyncResponseEntityToHTTPResponse(rs *entity.GitSyncResponse) []byte {
-	payload, _ := json.Marshal(view.GitSyncResponse{
+	out := view.GitSyncResponse{
 		Version: rs.Version, Enabled: rs.Enabled, Provider: rs.Provider, Repo: rs.Repo, Branch: rs.Branch,
 		LastSyncedAt: rs.LastSyncedAt, LastCommit: rs.LastCommit, LastURL: rs.LastURL, LastError: rs.LastError,
-	})
+	}
+	for _, r := range rs.Repositories {
+		out.Repositories = append(out.Repositories, view.GitRepository{Provider: r.Provider, Repo: r.Repo})
+	}
+	payload, _ := json.Marshal(out)
 	return payload
 }
 
