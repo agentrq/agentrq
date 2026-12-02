@@ -54,8 +54,9 @@ var (
 	ErrNotFound = errors.New("the repository was not found, or the connection cannot see it")
 	// ErrDenied is a repository the token cannot write to.
 	ErrDenied = errors.New("the connection cannot write to this repository")
-	// ErrEmptyRepository is a repository with no commit to branch from.
-	ErrEmptyRepository = errors.New("the repository has no commits yet; push a first commit to it")
+	// errEmpty is a GitHub repository with no commit yet, which its git
+	// data API refuses until a first commit is made another way.
+	errEmpty = errors.New("the repository has no commits yet")
 	// errMoved is a branch another push moved meanwhile.
 	errMoved = errors.New("the branch moved during the push")
 
@@ -282,6 +283,14 @@ func (s *service) pushGitHub(ctx context.Context, t Target, files map[string][]b
 	}
 
 	head, exists, err := s.githubHead(call, t.Branch)
+	var seeded Result
+	if errors.Is(err, errEmpty) {
+		if len(files) == 0 {
+			return Result{}, nil
+		}
+		seeded, err = s.githubSeed(call, t, files, message)
+		head, exists = seeded.Commit, true
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -301,7 +310,7 @@ func (s *service) pushGitHub(ctx context.Context, t Target, files map[string][]b
 	}
 	changed, gone := changes(files, have)
 	if len(changed) == 0 && len(gone) == 0 {
-		return Result{}, nil
+		return seeded, nil
 	}
 
 	entries := make([]map[string]any, 0, len(changed)+len(gone))
@@ -376,7 +385,7 @@ func (s *service) githubHead(call githubCall, branch string) (string, bool, erro
 	case status == http.StatusOK:
 		return ref.Object.SHA, true, nil
 	case status == http.StatusConflict:
-		return "", false, ErrEmptyRepository
+		return "", false, errEmpty
 	case status != http.StatusNotFound:
 		return "", false, refused(status, "reading the branch")
 	}
@@ -395,9 +404,37 @@ func (s *service) githubHead(call githubCall, branch string) (string, bool, erro
 	case status == http.StatusOK:
 		return ref.Object.SHA, false, nil
 	case status == http.StatusNotFound || status == http.StatusConflict:
-		return "", false, ErrEmptyRepository
+		return "", false, errEmpty
 	}
 	return "", false, refused(status, "reading the default branch")
+}
+
+// githubSeed makes an empty repository's first commit, on the branch, out of
+// one file of the snapshot: the contents API is the one GitHub takes before
+// a repository has a commit, and it writes a file a commit.
+func (s *service) githubSeed(call githubCall, t Target, files map[string][]byte, message string) (Result, error) {
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	var made struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	body := map[string]string{"message": message, "content": base64.StdEncoding.EncodeToString(files[paths[0]]), "branch": t.Branch}
+	status, err := call(http.MethodPut, "/contents/"+escapePath(paths[0]), body, &made)
+	switch {
+	case err != nil:
+		return Result{}, err
+	case status == http.StatusConflict || status == http.StatusUnprocessableEntity:
+		// Another push made the first commit meanwhile.
+		return Result{}, errMoved
+	case status != http.StatusCreated:
+		return Result{}, refused(status, "making the first commit")
+	}
+	return Result{Changed: true, Commit: made.Commit.SHA, URL: s.githubWeb + "/" + t.Repo + "/commit/" + made.Commit.SHA}, nil
 }
 
 // githubFolder is the files under Folder in tree, each path to its blob id.
@@ -466,16 +503,18 @@ func (s *service) pushGitLab(ctx context.Context, t Target, files map[string][]b
 	case status == http.StatusNotFound:
 		var p struct {
 			DefaultBranch string `json:"default_branch"`
+			EmptyRepo     bool   `json:"empty_repo"`
 		}
 		if status, _, err := call(http.MethodGet, "", nil, &p); err != nil {
 			return Result{}, err
 		} else if status != http.StatusOK {
 			return Result{}, refused(status, "reading the project")
 		}
-		if p.DefaultBranch == "" {
-			return Result{}, ErrEmptyRepository
+		// An empty project has no branch to start from: the commit is its
+		// first, and makes the branch.
+		if !p.EmptyRepo && p.DefaultBranch != "" {
+			ref, start = p.DefaultBranch, p.DefaultBranch
 		}
-		ref, start = p.DefaultBranch, p.DefaultBranch
 	case status != http.StatusOK:
 		return Result{}, refused(status, "reading the branch")
 	}
