@@ -30,9 +30,11 @@ That is also how you update — run the same command again and it replaces the
 app in place. It installs the latest release of
 [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop/releases/latest):
 it works out which build matches your machine, checks the download against the
-SHA-256 GitHub records for it, and installs **AgentRQ Tauri** to `/Applications`
+SHA-256 GitHub records for it, and installs **AgentRQ** to `/Applications`
 (or `~/Applications` if that is locked down) on macOS, or
-`~/.local/bin/agentrq-tauri` plus a launcher entry on Linux.
+`~/.local/bin/agentrq-tauri` plus a launcher entry on Linux. Releases before
+v0.20.0 called the app AgentRQ Tauri; installing replaces such an install on
+every platform and keeps its settings.
 
 On macOS it does one more thing worth knowing about: it clears the quarantine
 flag, so the ["developer cannot be verified" dialog](#the-first-launch-security-warning)
@@ -42,7 +44,7 @@ Options go after a `--`:
 
 | Option | Effect |
 |---|---|
-| `--quit` | Quit a running AgentRQ Tauri instead of refusing to overwrite it |
+| `--quit` | Quit a running AgentRQ instead of refusing to overwrite it |
 | `--version v0.5.0` | Install a specific release rather than the newest |
 | `--dir <path>` | Install somewhere other than the default |
 | `--force` | Reinstall even if that version is already installed |
@@ -69,7 +71,7 @@ variables, set first:
 
 | Variable | Effect |
 |---|---|
-| `$env:AGENTRQ_QUIT = '1'` | Close a running AgentRQ Tauri instead of refusing to install over it |
+| `$env:AGENTRQ_QUIT = '1'` | Close a running AgentRQ instead of refusing to install over it |
 | `$env:AGENTRQ_VERSION = 'v0.5.0'` | Install a specific release rather than the newest |
 | `$env:AGENTRQ_FORCE = '1'` | Reinstall even if that version is already installed |
 
@@ -90,6 +92,8 @@ agentrq/agentrq-desktop.
 | Windows | `AgentRQ-Tauri-<version>-x64.exe` | x64; Windows on Arm runs it under emulation |
 | Linux (AppImage) | `AgentRQ-Tauri-<version>-<x64\|arm64>.AppImage` | `chmod +x` then run |
 | Linux (Debian/Ubuntu) | `AgentRQ-Tauri-<version>-<x64\|arm64>.deb` | `sudo dpkg -i` |
+
+The files keep the `AgentRQ-Tauri-` prefix from before the app was renamed.
 
 Linux ships both x64 and arm64, so a Raspberry Pi or an ARM cloud instance works
 as well as an ordinary desktop.
