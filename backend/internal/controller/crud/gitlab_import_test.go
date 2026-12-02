@@ -29,6 +29,9 @@ type fakeGitLabApp struct {
 	host        string
 	stateErr    error
 	urlErr      error
+	writeURLErr error
+	// scope is what each grant is given.
+	scope       string
 	exchangeErr error
 	userErr     error
 	refreshErr  error
@@ -50,6 +53,9 @@ func (f *fakeGitLabApp) Host() string {
 func (f *fakeGitLabApp) AuthorizeURL(_ context.Context, state string) (string, error) {
 	return "https://gitlab.example/oauth/authorize?state=" + state, f.urlErr
 }
+func (f *fakeGitLabApp) AuthorizeWriteURL(_ context.Context, state string) (string, error) {
+	return "https://gitlab.example/oauth/authorize?scope=api&state=" + state, f.writeURLErr
+}
 func (f *fakeGitLabApp) NewState(_ context.Context, userID int64) (string, error) {
 	return fmt.Sprintf("state-%d", userID), f.stateErr
 }
@@ -61,7 +67,7 @@ func (f *fakeGitLabApp) CheckState(_ context.Context, state string, userID int64
 }
 func (f *fakeGitLabApp) grant(life time.Duration) gitlabapp.Token {
 	f.grants++
-	return gitlabapp.Token{Access: fmt.Sprintf("a%d", f.grants), Refresh: fmt.Sprintf("r%d", f.grants), Expiry: time.Now().Add(life)}
+	return gitlabapp.Token{Access: fmt.Sprintf("a%d", f.grants), Refresh: fmt.Sprintf("r%d", f.grants), Expiry: time.Now().Add(life), Scope: f.scope}
 }
 func (f *fakeGitLabApp) Exchange(_ context.Context, code string) (gitlabapp.Token, error) {
 	if f.exchangeErr != nil {
@@ -236,7 +242,11 @@ func TestGitLabConnection_Errors(t *testing.T) {
 	if _, err := e.c.GetGitLabConnection(e.ctx, entity.GetGitLabConnectionRequest{UserID: skUserStr}); err == nil {
 		t.Error("a link that cannot be made")
 	}
-	app.urlErr = nil
+	app.urlErr, app.writeURLErr = nil, errors.New("no write url")
+	if _, err := e.c.GetGitLabConnection(e.ctx, entity.GetGitLabConnectionRequest{UserID: skUserStr}); err == nil {
+		t.Error("a write link that cannot be made")
+	}
+	app.writeURLErr = nil
 
 	// A database that fails says so.
 	sqlDB, _ := e.db.DB()

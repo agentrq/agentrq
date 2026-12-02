@@ -23,7 +23,7 @@ func presetDB(t *testing.T) (*gorm.DB, Repository) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Preset{}); err != nil {
+	if err := db.AutoMigrate(&model.Preset{}, &model.WorkspaceGitSync{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db, New(&mockDB{db: db})

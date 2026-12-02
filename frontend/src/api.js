@@ -1031,6 +1031,34 @@ export async function disconnectGitLab() {
   return true;
 }
 
+// Where a workspace's skills and memory are pushed, on GitHub or GitLab, and
+// how the last push went: { enabled, provider?, repo?, branch?, lastSyncedAt?,
+// lastCommit?, lastUrl?, lastError? }.
+export async function getGitSync(workspaceId) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${encodeURIComponent(workspaceId)}/git-sync`);
+  if (!res.ok) throw await skillError(res, 'Failed to fetch the git sync');
+  return res.json();
+}
+
+// Pushes the workspace's skills and memory to a branch, now and on every
+// change; answers the sync after its first push.
+export async function saveGitSync(workspaceId, { provider, repo, branch }) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${encodeURIComponent(workspaceId)}/git-sync`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider, repo, branch }),
+  });
+  if (!res.ok) throw await skillError(res, 'Failed to save the git sync');
+  return res.json();
+}
+
+// Stops pushing; the branch keeps what it has.
+export async function deleteGitSync(workspaceId) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${encodeURIComponent(workspaceId)}/git-sync`, { method: 'DELETE' });
+  if (!res.ok) throw await skillError(res, 'Failed to stop the git sync');
+  return true;
+}
+
 // Whether the server's GitHub App is offered, where to install it, and the
 // GitHub accounts this account imports private skills from through it.
 export async function getGitHubConnection() {

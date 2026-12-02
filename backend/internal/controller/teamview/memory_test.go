@@ -208,6 +208,9 @@ func TestMemoryPeers(t *testing.T) {
 	if !reflect.DeepEqual(got, []int64{200, 300}) {
 		t.Fatalf("peers %v, want bob's own and carol's", got)
 	}
+	if bound, err := MemoryPeersFor(f)(ctx, 2, 200); err != nil || !reflect.DeepEqual(bound, peers) {
+		t.Fatalf("MemoryPeersFor = %v, %v; want %v", bound, err, peers)
+	}
 
 	f.mem().peers = f.mem().peers[:1]
 	f.fail = "ListMemoryExclusions"

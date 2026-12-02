@@ -53,6 +53,13 @@ func (f *fakeGitHubApp) RepoToken(_ context.Context, id int64, repo string) (str
 	}
 	return fmt.Sprintf("tok-%d-%s", id, repo), nil
 }
+func (f *fakeGitHubApp) RepoWriteToken(_ context.Context, id int64, repo string) (string, error) {
+	f.minted = append(f.minted, fmt.Sprintf("write %d/%s", id, repo))
+	if err := f.tokens[id]; err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("wtok-%d-%s", id, repo), nil
+}
 
 func githubEnv(t *testing.T) (*skillEnv, *fakeGitHubApp) {
 	e := newSkillEnv(t)

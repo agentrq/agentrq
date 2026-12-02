@@ -346,3 +346,35 @@ func TestATeamMemoryIndexOrdersOneOwnersWorkspaces(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
+
+// Each memory saved or deleted is told to the git sync, by its owner, and a
+// write that does not happen is not.
+func TestWorkspaceMemoryTellsTheGitSync(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{TranslateError: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Memory{}); err != nil {
+		t.Fatal(err)
+	}
+	var told []int64
+	m := workspaceMemory{repo: base.New(sqliteConn{db: db}), ids: &countingIDs{}, workspaceID: memParent, userID: monoflake.ID(memUser).String(),
+		changed: func(_ context.Context, userID int64) { told = append(told, userID) }}
+	ctx := context.Background()
+
+	if _, err := m.save(ctx, "notes.md", "x", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.save(ctx, "notes.md", "y", 7); err == nil {
+		t.Fatal("a stale version saved")
+	}
+	if deleted, err := m.delete(ctx, "notes.md"); err != nil || !deleted {
+		t.Fatalf("delete: %v, %v", deleted, err)
+	}
+	if deleted, err := m.delete(ctx, "notes.md"); err != nil || deleted {
+		t.Fatalf("a second delete: %v, %v", deleted, err)
+	}
+	if len(told) != 2 || told[0] != memUser || told[1] != memUser {
+		t.Fatalf("told %v", told)
+	}
+}

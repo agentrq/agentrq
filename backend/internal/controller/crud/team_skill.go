@@ -249,6 +249,7 @@ func (c *controller) SaveWorkspaceTeamSkillFile(ctx context.Context, req entity.
 	if created {
 		c.emitTeamSkillEvent(ctx, entity.ActionTeamSkillCreate, uid, a.WorkspaceID, teamID, rs.Skill.ID)
 	}
+	c.GitSyncChanged(ctx, uid)
 	return rs, nil
 }
 
@@ -344,15 +345,20 @@ func (c *controller) DeleteWorkspaceTeamSkill(ctx context.Context, req entity.Wo
 	if gone {
 		c.emitTeamSkillEvent(ctx, entity.ActionTeamSkillDelete, uid, a.WorkspaceID, teamID, t.ID)
 	}
+	c.GitSyncChanged(ctx, uid)
 	return &entity.OptOutTeamSkillResponse{Deleted: gone}, nil
 }
 
 func (c *controller) DeleteWorkspaceTeamSkillFile(ctx context.Context, req entity.WorkspaceTeamSkillRequest) (*entity.TeamSkill, error) {
-	_, a, t, err := c.workspaceTeamSkill(ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: req.WorkspaceID, UserID: req.UserID, Name: req.Name})
+	uid, a, t, err := c.workspaceTeamSkill(ctx, entity.WorkspaceTeamSkillRequest{WorkspaceID: req.WorkspaceID, UserID: req.UserID, Name: req.Name})
 	if err != nil {
 		return nil, err
 	}
-	return c.deleteTeamSkillFile(ctx, a, t, req.Path)
+	out, err := c.deleteTeamSkillFile(ctx, a, t, req.Path)
+	if err == nil {
+		c.GitSyncChanged(ctx, uid)
+	}
+	return out, err
 }
 
 func (c *controller) deleteTeamSkillFile(ctx context.Context, a base.TeamSkillAccess, t entity.TeamSkill, path string) (*entity.TeamSkill, error) {
@@ -391,6 +397,7 @@ func (c *controller) SetWorkspaceTeamSkill(ctx context.Context, req entity.SetWo
 		action = entity.ActionTeamSkillOptOut
 	}
 	c.emitTeamSkillEvent(ctx, action, uid, a.WorkspaceID, teamID, req.SkillID)
+	c.GitSyncChanged(ctx, uid)
 	rows, err := c.repository.ListWorkspaceTeamSkills(ctx, a.WorkspaceID, "", false)
 	if err != nil {
 		return nil, err
@@ -453,6 +460,7 @@ func (c *controller) GiveSkillToTeam(ctx context.Context, req entity.GiveSkillTo
 	}
 	c.purge(replaced)
 	c.emitTeamSkillEvent(ctx, entity.ActionTeamSkillGive, uid, a.WorkspaceID, teamID, s.ID)
+	c.GitSyncChanged(ctx, uid)
 	r, err := c.repository.GetWorkspaceTeamSkill(ctx, a.WorkspaceID, name)
 	if err != nil {
 		return nil, err
@@ -534,6 +542,7 @@ func (c *controller) SaveTeamSkillFile(ctx context.Context, req entity.SaveTeamS
 	if created {
 		c.emitTeamSkillEvent(ctx, entity.ActionTeamSkillCreate, req.UserID, 0, teamID, rs.Skill.ID)
 	}
+	c.GitSyncChanged(ctx, req.UserID)
 	return rs, nil
 }
 
@@ -542,7 +551,11 @@ func (c *controller) DeleteTeamSkillFile(ctx context.Context, req entity.TeamSki
 	if err != nil {
 		return nil, err
 	}
-	return c.deleteTeamSkillFile(ctx, c.memberAccess(req), t, req.Path)
+	out, err := c.deleteTeamSkillFile(ctx, c.memberAccess(req), t, req.Path)
+	if err == nil {
+		c.GitSyncChanged(ctx, req.UserID)
+	}
+	return out, err
 }
 
 // DeleteTeamSkill deletes one of the team's skills for every workspace.
@@ -556,6 +569,7 @@ func (c *controller) DeleteTeamSkill(ctx context.Context, req entity.TeamSkillsR
 	}
 	c.purge(storageIDs)
 	c.emitTeamSkillEvent(ctx, entity.ActionTeamSkillDelete, req.UserID, 0, teamID, req.SkillID)
+	c.GitSyncChanged(ctx, req.UserID)
 	return nil
 }
 
@@ -608,6 +622,9 @@ func (c *controller) ImportTeamSkills(ctx context.Context, req entity.ImportTeam
 			continue
 		}
 		out.Imported = append(out.Imported, saved)
+	}
+	if len(out.Imported) > 0 {
+		c.GitSyncChanged(ctx, req.UserID)
 	}
 	return out, nil
 }

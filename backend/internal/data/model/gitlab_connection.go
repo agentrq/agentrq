@@ -21,6 +21,10 @@ type GitLabConnection struct {
 	RefreshToken string `gorm:"type:text"`
 	RefreshNonce string `gorm:"type:varchar(32)"`
 	ExpiresAt    time.Time
+	// Scope is the scopes GitLab granted, space separated: read_api for an
+	// import, api for a git sync too. Empty on a connection from before it
+	// was kept, which was read_api.
+	Scope string `gorm:"type:varchar(255)"`
 }
 
 // TableName keeps GitLab one word; gorm would make it git_lab.

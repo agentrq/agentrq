@@ -38,6 +38,9 @@ const (
 	// Scope is all an import needs: read access to the API, which serves a
 	// project's archive and files.
 	Scope = "read_api"
+	// WriteScope is what a git sync needs: GitLab's commits API, which
+	// writes a project's files, takes the whole api scope.
+	WriteScope = "api"
 	// CallbackPath is where GitLab returns a person, in the web app.
 	CallbackPath = "/gitlab/callback"
 )
@@ -69,6 +72,8 @@ type (
 		Access  string
 		Refresh string
 		Expiry  time.Time
+		// Scope is the scopes GitLab granted, space separated.
+		Scope string
 	}
 
 	// Service is the GitLab application. Every method but Enabled and Host
@@ -80,6 +85,9 @@ type (
 		// AuthorizeURL is where a person approves the application; GitLab
 		// brings them back to the web app with state.
 		AuthorizeURL(ctx context.Context, state string) (string, error)
+		// AuthorizeWriteURL is AuthorizeURL asking for WriteScope, which a
+		// git sync pushes with.
+		AuthorizeWriteURL(ctx context.Context, state string) (string, error)
 		// NewState is the state for userID's connect, and CheckState
 		// whether state is one.
 		NewState(ctx context.Context, userID int64) (string, error)
@@ -140,12 +148,20 @@ func (s *service) Enabled() bool { return s.enabled }
 func (s *service) Host() string { return s.cfg.Host }
 
 func (s *service) AuthorizeURL(_ context.Context, state string) (string, error) {
+	return s.authorizeURL(state, Scope)
+}
+
+func (s *service) AuthorizeWriteURL(_ context.Context, state string) (string, error) {
+	return s.authorizeURL(state, WriteScope)
+}
+
+func (s *service) authorizeURL(state, scope string) (string, error) {
 	if !s.enabled {
 		return "", ErrDisabled
 	}
 	q := url.Values{
 		"client_id": {s.cfg.ClientID}, "redirect_uri": {s.redirectURI}, "response_type": {"code"},
-		"scope": {Scope}, "state": {state},
+		"scope": {scope}, "state": {state},
 	}
 	return s.base + "/oauth/authorize?" + q.Encode(), nil
 }
@@ -233,6 +249,7 @@ func (s *service) token(ctx context.Context, form url.Values) (Token, int, error
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
 		ExpiresIn    int64  `json:"expires_in"`
+		Scope        string `json:"scope"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&body); err != nil || body.AccessToken == "" || body.RefreshToken == "" {
 		return Token{}, 0, errors.New("GitLab sent a token that could not be read")
@@ -241,7 +258,7 @@ func (s *service) token(ctx context.Context, form url.Values) (Token, int, error
 		// GitLab grants two hours; one it does not state is renewed soon.
 		body.ExpiresIn = 60
 	}
-	return Token{Access: body.AccessToken, Refresh: body.RefreshToken, Expiry: s.now().Add(time.Duration(body.ExpiresIn) * time.Second)}, http.StatusOK, nil
+	return Token{Access: body.AccessToken, Refresh: body.RefreshToken, Expiry: s.now().Add(time.Duration(body.ExpiresIn) * time.Second), Scope: body.Scope}, http.StatusOK, nil
 }
 
 func (s *service) Username(ctx context.Context, accessToken string) (string, error) {

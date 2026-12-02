@@ -30,7 +30,7 @@ func (r *repository) GetGitLabConnection(ctx context.Context, userID int64) (mod
 func (r *repository) SaveGitLabConnection(ctx context.Context, row model.GitLabConnection) error {
 	return r.conn(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"updated_at", "host", "username", "access_token", "access_nonce", "refresh_token", "refresh_nonce", "expires_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"updated_at", "host", "username", "access_token", "access_nonce", "refresh_token", "refresh_nonce", "expires_at", "scope"}),
 	}).Create(&row).Error
 }
 

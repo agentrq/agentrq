@@ -273,6 +273,12 @@ func TestRepoToken(t *testing.T) {
 	if fmt.Sprint(seen) != "map[permissions:map[contents:read metadata:read] repositories:[skills]]" {
 		t.Fatalf("asked for %v", seen)
 	}
+	if tok, err := s.RepoWriteToken(ctx, 9, "skills"); err != nil || tok != "ghs_repo" {
+		t.Fatalf("RepoWriteToken = %q, %v", tok, err)
+	}
+	if fmt.Sprint(seen) != "map[permissions:map[contents:write metadata:read] repositories:[skills]]" {
+		t.Fatalf("a write token asked for %v", seen)
+	}
 	for id, want := range map[int64]error{404: ErrInstallationGone, 422: ErrRepoNotCovered, 0: ErrRepoNotCovered} {
 		if _, err := s.RepoToken(ctx, id, "skills"); !errors.Is(err, want) {
 			t.Errorf("%d: %v", id, err)

@@ -753,6 +753,7 @@ func (h *handler) registerWorkspaceRoutes() error {
 	r.Put("/:id/presets/:name", h.updateWorkspacePreset())
 	r.Delete("/:id/presets/:name", h.deleteWorkspacePreset())
 	h.registerSkillRoutes(r)
+	h.registerGitSyncRoutes(r)
 	r.Put("/:id/slack", h.setWorkspaceSlackChannel())
 	r.Delete("/:id/slack", h.removeWorkspaceSlackChannel())
 	r.Post("/:id/agent/model", h.setAgentModel())

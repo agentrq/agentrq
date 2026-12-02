@@ -1,0 +1,523 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package crud
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"sort"
+	"strings"
+	"time"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
+	"github.com/agentrq/agentrq/backend/internal/service/gitsync"
+	"github.com/agentrq/agentrq/backend/internal/service/skill"
+	"github.com/mustafaturan/fq"
+	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
+)
+
+const (
+	// DefaultGitSyncBranch is the branch a git sync pushes to when none is
+	// named.
+	DefaultGitSyncBranch = "agentrq"
+	// gitSyncWorkers push the queued accounts, each waiting gitSyncDelay
+	// first so that a burst of saves is one commit. An idle worker looks
+	// at the queue again every gitSyncPoll, or when an account is queued.
+	gitSyncWorkers = 8
+	gitSyncDelay   = 3 * time.Second
+	gitSyncPoll    = time.Second
+	gitSyncQueueID = uint8(1)
+	// A host's rate limit holds an account's pushes to it back for what
+	// the host asked, or else gitBreakerFirst, doubling to gitBreakerMax.
+	gitBreakerFirst = time.Minute
+	gitBreakerMax   = time.Hour
+	// maxGitSyncError is the most of a push's error kept.
+	maxGitSyncError = 512
+)
+
+// GitSyncController pushes a workspace's skills and memory to a branch of a
+// GitHub repository or GitLab project, with the owner's own connection.
+type GitSyncController interface {
+	GetGitSync(ctx context.Context, req entity.GitSyncRequest) (*entity.GitSyncResponse, error)
+	SaveGitSync(ctx context.Context, req entity.SaveGitSyncRequest) (*entity.GitSyncResponse, error)
+	DeleteGitSync(ctx context.Context, req entity.GitSyncRequest) error
+	// StartGitSync starts the workers GitSyncChanged queues work for, until
+	// ctx ends, and queues again the accounts whose last push failed, so a
+	// restart loses no push. Without a queue, or a push service, changes
+	// queue nothing.
+	StartGitSync(ctx context.Context) error
+	// GitSyncChanged queues a push of the synced workspaces the account's
+	// skills or memory reach, its own and its teams', after they changed.
+	// Only the workspaces whose skills or memory differ from their last push
+	// are pushed.
+	GitSyncChanged(ctx context.Context, userID int64)
+}
+
+// GitSyncQueues is the queue a git sync keeps the queued accounts in, for
+// the fq.FileQueue it is given.
+var GitSyncQueues = []fq.QueueConfig{{ID: gitSyncQueueID, Name: "git-sync"}}
+
+// gitBreaker holds an account's pushes to a host back until a time, after
+// the host rate limited them; wait is how long it held them last.
+type gitBreaker struct {
+	until time.Time
+	wait  time.Duration
+}
+
+func gitSyncView(row model.WorkspaceGitSync) *entity.GitSyncResponse {
+	return &entity.GitSyncResponse{
+		Enabled: true, Provider: row.Provider, Repo: row.Repo, Branch: row.Branch,
+		LastSyncedAt: row.LastSyncedAt, LastCommit: row.LastCommit, LastURL: row.LastURL, LastError: row.LastError,
+	}
+}
+
+func (c *controller) GetGitSync(ctx context.Context, req entity.GitSyncRequest) (*entity.GitSyncResponse, error) {
+	uid, scope, err := c.memoryOwner(ctx, req.WorkspaceID, req.UserID)
+	if err != nil {
+		return nil, err
+	}
+	row, err := c.repository.GetWorkspaceGitSync(ctx, uid, scope)
+	if errors.Is(err, base.ErrNotFound) {
+		return &entity.GitSyncResponse{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return gitSyncView(row), nil
+}
+
+// SaveGitSync sets the workspace's target and queues its first push, as a
+// change does; how it went, or why the connection cannot write there, shows
+// on the next read. Every push after it follows a change of skills or
+// memory.
+func (c *controller) SaveGitSync(ctx context.Context, req entity.SaveGitSyncRequest) (*entity.GitSyncResponse, error) {
+	uid, scope, err := c.memoryOwner(ctx, req.WorkspaceID, req.UserID)
+	if err != nil {
+		return nil, err
+	}
+	repo := strings.Trim(strings.TrimSpace(req.Repo), "/")
+	repo = strings.TrimSuffix(repo, ".git")
+	branch := strings.TrimSpace(req.Branch)
+	if branch == "" {
+		branch = DefaultGitSyncBranch
+	}
+	switch {
+	case req.Provider != gitsync.ProviderGitHub && req.Provider != gitsync.ProviderGitLab:
+		return nil, skillErr(SkillInvalid, "choose GitHub or GitLab")
+	case req.Provider == gitsync.ProviderGitHub && strings.Count(repo, "/") != 1, !gitsync.ValidRepo(repo):
+		return nil, skillErr(SkillInvalid, "%q is not a repository: give it as owner/name", req.Repo)
+	case !gitsync.ValidBranch(branch):
+		return nil, skillErr(SkillInvalid, "%q is not a branch name a sync can push to", branch)
+	}
+	now := time.Now()
+	row := model.WorkspaceGitSync{ID: c.idgen.NextID(), CreatedAt: now, UpdatedAt: now, UserID: uid, WorkspaceID: scope, Provider: req.Provider, Repo: repo, Branch: branch}
+	if err := c.repository.SaveWorkspaceGitSync(ctx, row); err != nil {
+		return nil, err
+	}
+	c.emitEvent(ctx, entity.CRUDEvent{Action: entity.ActionGitSyncSave, UserID: uid, WorkspaceID: scope, ResourceType: entity.ResourceWorkspace, ResourceID: scope, Actor: entity.ActorHuman})
+	c.GitSyncChanged(ctx, uid)
+	return gitSyncView(row), nil
+}
+
+func (c *controller) DeleteGitSync(ctx context.Context, req entity.GitSyncRequest) error {
+	uid, scope, err := c.memoryOwner(ctx, req.WorkspaceID, req.UserID)
+	if err != nil {
+		return err
+	}
+	return c.repository.DeleteWorkspaceGitSync(ctx, uid, scope)
+}
+
+func (c *controller) StartGitSync(ctx context.Context) error {
+	if c.gitQueue == nil || c.gitSync == nil {
+		return nil
+	}
+	c.gitSyncStarted.Store(true)
+	for range gitSyncWorkers {
+		go c.runGitSync(ctx)
+	}
+	ids, err := c.repository.ListFailedGitSyncAccounts(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		c.GitSyncChanged(ctx, id)
+	}
+	return nil
+}
+
+// GitSyncChanged queues the account once: while it waits, more changes join
+// the push it is already queued for. It fails open: a queue that cannot
+// take the account costs that push, never the write that changed it.
+func (c *controller) GitSyncChanged(ctx context.Context, userID int64) {
+	if !c.gitSyncStarted.Load() || userID == 0 {
+		return
+	}
+	if _, queued := c.gitSyncPending.LoadOrStore(userID, struct{}{}); queued {
+		return
+	}
+	if err := c.gitQueue.Push(ctx, gitSyncQueueID, binary.BigEndian.AppendUint64(nil, uint64(userID))); err != nil {
+		c.gitSyncPending.Delete(userID)
+		zlog.Warn().Err(err).Int64("user", userID).Msg("[git sync] queue a push")
+		return
+	}
+	select {
+	case c.gitSyncNotify <- struct{}{}:
+	default:
+	}
+}
+
+// runGitSync pushes the queued accounts until ctx ends or the queue closes.
+// What is still queued then stays on disk, for the next start.
+func (c *controller) runGitSync(ctx context.Context) {
+	for {
+		data, err := c.gitQueue.Pop(ctx, gitSyncQueueID)
+		switch {
+		case err == nil && len(data) == 8:
+			if err := c.handleGitSync(ctx, int64(binary.BigEndian.Uint64(data))); err != nil {
+				zlog.Warn().Err(err).Msg("[git sync] list the syncs to push")
+			}
+			continue
+		case err == nil:
+			continue
+		case ctx.Err() != nil, errors.Is(err, fq.ErrClosed):
+			return
+		case !errors.Is(err, fq.ErrEmpty):
+			zlog.Warn().Err(err).Msg("[git sync] read the queue")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-c.gitSyncNotify:
+		case <-time.After(gitSyncPoll):
+		}
+	}
+}
+
+// handleGitSync pushes every synced workspace the account reaches whose
+// skills or memory changed since its last push.
+func (c *controller) handleGitSync(ctx context.Context, userID int64) error {
+	select {
+	case <-time.After(c.gitSyncDelay):
+	case <-ctx.Done():
+	}
+	c.gitSyncPending.Delete(userID)
+	rows, err := c.repository.ListWorkspaceGitSyncs(ctx, userID)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		c.pushGitSync(ctx, row)
+	}
+	return nil
+}
+
+// pushGitSync pushes row's workspace, unless nothing changed since its last
+// good push, and records how it went. A push follows a change, almost
+// always an agent's, and is counted as one; a new target's first push too.
+func (c *controller) pushGitSync(ctx context.Context, row model.WorkspaceGitSync) model.WorkspaceGitSync {
+	// A push the breaker holds back reads no content.
+	var held time.Time
+	files, digest, err := c.gitSnapshot(ctx, row, func(digest string) bool {
+		if digest == row.Digest && row.LastError == "" {
+			return false
+		}
+		held = c.gitBreakerOpen(row)
+		return held.IsZero()
+	})
+	if err == nil && files == nil && held.IsZero() {
+		return row
+	}
+	if !held.IsZero() {
+		err = fmt.Errorf("the host is rate limiting pushes; the next try is at %s", held.UTC().Format(time.RFC3339))
+	}
+	var res gitsync.Result
+	if err == nil {
+		res, err = c.pushGitFiles(ctx, row, files)
+		var limited *gitsync.RateLimitedError
+		switch {
+		case errors.As(err, &limited):
+			c.tripGitBreaker(row, limited.RetryAfter)
+		case err == nil:
+			c.closeGitBreaker(row)
+		}
+	}
+	now := time.Now()
+	row.LastSyncedAt = &now
+	if err != nil {
+		row.LastError = gitSyncError(err)
+		zlog.Warn().Err(err).Int64("workspace", row.WorkspaceID).Msg("[git sync] push")
+	} else {
+		row.Digest, row.LastError = digest, ""
+		if res.Changed {
+			row.LastCommit, row.LastURL = res.Commit, res.URL
+			c.emitEvent(ctx, entity.CRUDEvent{Action: entity.ActionGitSyncPush, UserID: row.UserID, WorkspaceID: row.WorkspaceID, ResourceType: entity.ResourceWorkspace, ResourceID: row.WorkspaceID, Actor: entity.ActorAgent})
+		}
+	}
+	if err := c.repository.RecordWorkspaceGitSync(ctx, row); err != nil {
+		zlog.Warn().Err(err).Int64("workspace", row.WorkspaceID).Msg("[git sync] record a push")
+	}
+	return row
+}
+
+// gitSyncError is err as the person reads it on the page, cut to fit.
+func gitBreakerKey(row model.WorkspaceGitSync) string {
+	return fmt.Sprintf("%s/%d", row.Provider, row.UserID)
+}
+
+// gitBreakerOpen is until when the account's pushes to row's host are held
+// back; zero when they are not.
+func (c *controller) gitBreakerOpen(row model.WorkspaceGitSync) time.Time {
+	c.gitBreakerMu.Lock()
+	defer c.gitBreakerMu.Unlock()
+	if b, ok := c.gitBreakers[gitBreakerKey(row)]; ok && time.Now().Before(b.until) {
+		return b.until
+	}
+	return time.Time{}
+}
+
+// tripGitBreaker holds the account's pushes to row's host back for asked,
+// or twice the last wait when the host did not say, and queues the account
+// again when it ends. A restart before then tries it again at start.
+func (c *controller) tripGitBreaker(row model.WorkspaceGitSync, asked time.Duration) {
+	c.gitBreakerMu.Lock()
+	b := c.gitBreakers[gitBreakerKey(row)]
+	b.wait = min(max(2*b.wait, gitBreakerFirst), gitBreakerMax)
+	if asked > 0 {
+		b.wait = asked
+	}
+	b.until = time.Now().Add(b.wait)
+	if c.gitBreakers == nil {
+		c.gitBreakers = map[string]gitBreaker{}
+	}
+	c.gitBreakers[gitBreakerKey(row)] = b
+	c.gitBreakerMu.Unlock()
+	time.AfterFunc(b.wait, func() { c.GitSyncChanged(context.Background(), row.UserID) })
+}
+
+func (c *controller) closeGitBreaker(row model.WorkspaceGitSync) {
+	c.gitBreakerMu.Lock()
+	defer c.gitBreakerMu.Unlock()
+	delete(c.gitBreakers, gitBreakerKey(row))
+}
+
+func gitSyncError(err error) string {
+	msg := err.Error()
+	var se *SkillError
+	if errors.As(err, &se) {
+		msg = se.Message
+	}
+	if len(msg) > maxGitSyncError {
+		msg = msg[:maxGitSyncError]
+	}
+	return msg
+}
+
+// pushGitFiles pushes files with the token row's provider gives its owner.
+func (c *controller) pushGitFiles(ctx context.Context, row model.WorkspaceGitSync, files map[string][]byte) (gitsync.Result, error) {
+	if c.gitSync == nil {
+		return gitsync.Result{}, skillErr(SkillInvalid, "git sync is not available on this server")
+	}
+	target := gitsync.Target{Provider: row.Provider, Repo: row.Repo, Branch: row.Branch}
+	var err error
+	if row.Provider == gitsync.ProviderGitLab {
+		target.Host = c.gitlabHost()
+		target.Token, err = c.gitlabWriteToken(ctx, row.UserID)
+	} else {
+		target.Token, err = c.githubWriteToken(ctx, row.UserID, row.Repo)
+	}
+	if err != nil {
+		return gitsync.Result{}, err
+	}
+	return c.gitSync.Push(ctx, target, files, "Sync skills and memory from AgentRQ")
+}
+
+// githubWriteToken is a token writing repo, from the account's installation
+// of the GitHub App on the repository's owner.
+func (c *controller) githubWriteToken(ctx context.Context, uid int64, repo string) (string, error) {
+	if !c.githubEnabled() {
+		return "", skillErr(SkillInvalid, "%v", githubapp.ErrDisabled)
+	}
+	owner, name, _ := strings.Cut(repo, "/")
+	rows, err := c.repository.ListGitHubInstallations(ctx, uid)
+	if err != nil {
+		return "", err
+	}
+	for _, r := range rows {
+		if !strings.EqualFold(r.Account, owner) {
+			continue
+		}
+		token, err := c.githubApp.RepoWriteToken(ctx, r.InstallationID, name)
+		switch {
+		case err == nil:
+			return token, nil
+		case errors.Is(err, githubapp.ErrInstallationGone):
+			_ = c.repository.DeleteGitHubInstallation(ctx, uid, r.InstallationID)
+		case !errors.Is(err, githubapp.ErrRepoNotCovered):
+			return "", err
+		}
+	}
+	return "", skillErr(SkillInvalid, "connect GitHub and give the GitHub App access to %s, with permission to write its contents", repo)
+}
+
+// gitlabWriteToken is the account's GitLab connection's token, when it was
+// granted the write scope.
+func (c *controller) gitlabWriteToken(ctx context.Context, uid int64) (string, error) {
+	row, err := c.repository.GetGitLabConnection(ctx, uid)
+	if err != nil && !errors.Is(err, base.ErrNotFound) {
+		return "", err
+	}
+	if err != nil || !c.gitlabEnabled() || row.Host != c.gitlabHost() || !gitlabCanWrite(row) {
+		return "", skillErr(SkillInvalid, "connect GitLab with write access to push to %s", c.gitlabHost())
+	}
+	token := c.gitlabToken(ctx, uid)
+	if token == "" {
+		return "", skillErr(SkillInvalid, "the GitLab connection no longer works; connect GitLab with write access again")
+	}
+	return token, nil
+}
+
+// gitManifest is the .agentrq/plugin.json a push writes: the skills in the
+// format a skill import reads, so the branch can be imported again, and the
+// memories beside them.
+type gitManifest struct {
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	Capabilities struct {
+		Skills []gitManifestEntry `json:"skills"`
+		Memory []gitManifestEntry `json:"memory"`
+	} `json:"capabilities"`
+}
+
+type gitManifestEntry struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
+
+// gitMemory and gitSkill are a memory and a skill as a push writes them,
+// under dir.
+type gitMemory struct {
+	dir string
+	model.Memory
+}
+
+type gitSkill struct {
+	dir string
+	model.Skill
+}
+
+// gitSnapshot is the files of row's workspace a push sends, and their
+// digest: the memory its agent reads, under memories/<user id>/<workspace
+// id>, its owner's
+// and, shared with a team, each member's the owner has not left out; and the
+// skills its agent sees, under skills/<user id> for the owner's on in it and
+// skills/<team id> for the team skills it is opted into. The digest is made
+// from what the database says of them, so want can turn the push down, files
+// then nil, before any content is read.
+func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync, want func(digest string) bool) (map[string][]byte, string, error) {
+	var peers []base.TeamWorkspacePeer
+	if c.memoryPeers != nil {
+		var err error
+		if peers, err = c.memoryPeers(ctx, row.UserID, row.WorkspaceID); err != nil {
+			return nil, "", err
+		}
+	}
+	if len(peers) == 0 {
+		peers = []base.TeamWorkspacePeer{{UserID: row.UserID, WorkspaceID: row.WorkspaceID}}
+	}
+	mems := []gitMemory{}
+	for _, p := range peers {
+		ms, err := c.repository.ListMemoriesByWorkspace(ctx, p.UserID, p.WorkspaceID)
+		if err != nil {
+			return nil, "", err
+		}
+		dir := gitsync.Folder + "/memories/" + monoflake.ID(p.UserID).String() + "/" + monoflake.ID(p.WorkspaceID).String()
+		for _, m := range ms {
+			if strings.ContainsAny(m.Name, "/\\") || m.Name == "" || strings.HasPrefix(m.Name, ".") {
+				continue
+			}
+			mems = append(mems, gitMemory{dir: dir, Memory: m})
+		}
+	}
+	own, _, err := c.repository.SearchSkills(ctx, row.UserID, "", base.SkillFilter{InWorkspace: row.WorkspaceID, EnabledOnly: true}, 0, 0)
+	if err != nil {
+		return nil, "", err
+	}
+	team, err := c.repository.ListWorkspaceTeamSkills(ctx, row.WorkspaceID, "", true)
+	if err != nil {
+		return nil, "", err
+	}
+	skills := make([]gitSkill, 0, len(own)+len(team))
+	taken := map[string]bool{}
+	for _, s := range own {
+		skills = append(skills, gitSkill{dir: gitsync.Folder + "/skills/" + monoflake.ID(row.UserID).String() + "/" + s.Name, Skill: s})
+	}
+	for _, t := range team {
+		// Two team workspaces of one team with a skill of one name: the first.
+		dir := gitsync.Folder + "/skills/" + monoflake.ID(t.TeamID).String() + "/" + t.Name
+		if !taken[dir] {
+			taken[dir] = true
+			skills = append(skills, gitSkill{dir: dir, Skill: t.Skill})
+		}
+	}
+	sort.Slice(skills, func(i, j int) bool { return skills[i].dir < skills[j].dir })
+	sort.Slice(mems, func(i, j int) bool { return mems[i].dir+"/"+mems[i].Name < mems[j].dir+"/"+mems[j].Name })
+
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%s\n", row.Provider, row.Repo, row.Branch)
+	for _, m := range mems {
+		fmt.Fprintf(h, "m\x00%s\x00%s\x00%d\n", m.dir, m.Name, m.Version)
+	}
+	for _, s := range skills {
+		fmt.Fprintf(h, "s\x00%s\x00%d\x00%d\x00%d\x00%d\n", s.dir, s.ID, s.UpdatedAt.UnixNano(), s.FileCount, s.TotalBytes)
+	}
+	digest := hex.EncodeToString(h.Sum(nil))
+	if !want(digest) {
+		return nil, digest, nil
+	}
+
+	files := map[string][]byte{}
+	var man gitManifest
+	// The id, not the name: a rename would rename the plugin.
+	man.Name = monoflake.ID(row.WorkspaceID).String()
+	man.Description = "Skills and memory of an AgentRQ workspace, pushed by its git sync."
+	man.Capabilities.Skills = []gitManifestEntry{}
+	man.Capabilities.Memory = []gitManifestEntry{}
+	for _, m := range mems {
+		p := m.dir + "/" + m.Name
+		files[p] = []byte(m.Content)
+		man.Capabilities.Memory = append(man.Capabilities.Memory, gitManifestEntry{ID: strings.TrimPrefix(p, gitsync.Folder+"/memories/"), Path: p})
+	}
+	for _, s := range skills {
+		sf, err := c.repository.ListSkillFiles(ctx, s.ID)
+		if err != nil {
+			return nil, "", err
+		}
+		for _, f := range sf {
+			clean, err := skill.CleanPath(f.Path)
+			if err != nil {
+				continue
+			}
+			content, err := c.skillStorage.LoadRaw(f.StorageID)
+			if err != nil {
+				return nil, "", fmt.Errorf("load %s of skill %s: %w", f.Path, s.Name, err)
+			}
+			files[path.Join(s.dir, clean)] = content
+		}
+		man.Capabilities.Skills = append(man.Capabilities.Skills, gitManifestEntry{ID: s.Name, Path: s.dir})
+	}
+	manifest, _ := json.MarshalIndent(man, "", "  ")
+	files[gitsync.Folder+"/plugin.json"] = append(manifest, '\n')
+	return files, digest, nil
+}

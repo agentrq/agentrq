@@ -132,6 +132,12 @@ type Repository interface {
 	SaveGitLabConnection(ctx context.Context, row model.GitLabConnection) error
 	RenewGitLabConnection(ctx context.Context, row model.GitLabConnection, oldRefresh string) (bool, error)
 	DeleteGitLabConnection(ctx context.Context, userID int64) error
+	GetWorkspaceGitSync(ctx context.Context, userID, workspaceID int64) (model.WorkspaceGitSync, error)
+	SaveWorkspaceGitSync(ctx context.Context, row model.WorkspaceGitSync) error
+	ListWorkspaceGitSyncs(ctx context.Context, userID int64) ([]model.WorkspaceGitSync, error)
+	ListFailedGitSyncAccounts(ctx context.Context) ([]int64, error)
+	RecordWorkspaceGitSync(ctx context.Context, row model.WorkspaceGitSync) error
+	DeleteWorkspaceGitSync(ctx context.Context, userID, workspaceID int64) error
 	DeleteMemory(ctx context.Context, userID, workspaceID int64, name string) error
 
 	// Hook — WebAssembly modules that turn outside requests into events.
@@ -718,6 +724,9 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.Preset{}).Error; err != nil {
 		return err
 	}
+	if err := tx.Where("workspace_id = ?", id).Delete(&model.WorkspaceGitSync{}).Error; err != nil {
+		return err
+	}
 	if err := deleteEventRouting(tx, id); err != nil {
 		return err
 	}
@@ -782,7 +791,7 @@ var workspaceIDTables = []any{
 	&model.Memory{}, &model.Skill{}, &model.WorkspaceSkill{}, &model.EventTrigger{}, &model.WorkflowStep{},
 	&model.PanoFile{}, &model.PanoComment{}, &model.PanoDocTask{}, &model.Session{}, &model.ForkFolder{},
 	&model.SiteShare{}, &model.SlackWorkspaceLink{}, &model.SlackTaskThread{}, &model.PushSubscription{}, &model.WorkspaceShare{},
-	&model.MemoryExclusion{}, &model.TeamSkillChoice{}, &model.Preset{},
+	&model.MemoryExclusion{}, &model.TeamSkillChoice{}, &model.Preset{}, &model.WorkspaceGitSync{},
 	&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
 }
 

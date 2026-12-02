@@ -12,6 +12,10 @@ type (
 		Enabled      bool   `json:"enabled"`
 		AuthorizeURL string `json:"authorizeUrl,omitempty"`
 		Username     string `json:"username,omitempty"`
+		// CanWrite says the connection may push, as a git sync does;
+		// WriteAuthorizeURL connects again with that access.
+		CanWrite          bool   `json:"canWrite"`
+		WriteAuthorizeURL string `json:"writeAuthorizeUrl,omitempty"`
 	}
 
 	// ConnectGitLabRequest is what GitLab returned to /gitlab/callback.

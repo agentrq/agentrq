@@ -17,6 +17,10 @@ type (
 		AuthorizeURL string
 		// Username is the connected GitLab account, empty when none is.
 		Username string
+		// CanWrite says the connection may push, as a git sync does, and
+		// WriteAuthorizeURL is where to connect again with that scope.
+		CanWrite          bool
+		WriteAuthorizeURL string
 	}
 
 	// ConnectGitLabRequest is GitLab's return from an authorization: the

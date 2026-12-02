@@ -24,7 +24,7 @@ type gitlabCrud struct {
 }
 
 func gitlabConnection() *entity.GitLabConnectionResponse {
-	return &entity.GitLabConnectionResponse{Host: "gitlab.example", Enabled: true, AuthorizeURL: "https://gitlab.example/oauth/authorize?state=s", Username: "ann"}
+	return &entity.GitLabConnectionResponse{Host: "gitlab.example", Enabled: true, AuthorizeURL: "https://gitlab.example/oauth/authorize?state=s", Username: "ann", CanWrite: true, WriteAuthorizeURL: "https://gitlab.example/oauth/authorize?scope=api&state=s"}
 }
 
 func (g *gitlabCrud) GetGitLabConnection(_ context.Context, rq entity.GetGitLabConnectionRequest) (*entity.GitLabConnectionResponse, error) {
@@ -50,7 +50,7 @@ func TestGitLabRoutes(t *testing.T) {
 		contains                 string
 	}{
 		{"the connection", http.MethodGet, "/gitlab", "", 200, entity.GetGitLabConnectionRequest{UserID: "user-1"},
-			`{"host":"gitlab.example","enabled":true,"authorizeUrl":"https://gitlab.example/oauth/authorize?state=s","username":"ann"}`},
+			`{"host":"gitlab.example","enabled":true,"authorizeUrl":"https://gitlab.example/oauth/authorize?state=s","username":"ann","canWrite":true,"writeAuthorizeUrl":"https://gitlab.example/oauth/authorize?scope=api\u0026state=s"}`},
 		{"a connect", http.MethodPost, "/gitlab/connection", `{"code":"c","state":"s"}`, 200, entity.ConnectGitLabRequest{UserID: "user-1", Code: "c", State: "s"}, `"username":"ann"`},
 		{"a connect with no state", http.MethodPost, "/gitlab/connection", `{"code":"c"}`, 422, nil, "invalid request payload"},
 		{"a disconnect", http.MethodDelete, "/gitlab/connection", "", 204, entity.DisconnectGitLabRequest{UserID: "user-1"}, ""},

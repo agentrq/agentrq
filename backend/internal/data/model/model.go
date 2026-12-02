@@ -970,6 +970,10 @@ const (
 	// A team workspace's mission and note saved; emitted by the backend,
 	// workspace 0.
 	ActionIDTeamWorkspaceTextsSave
+	// A workspace's git sync saved, and a push that made a commit; emitted
+	// by the backend.
+	ActionIDGitSyncSave
+	ActionIDGitSyncPush
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

@@ -6,6 +6,8 @@ package crud
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -13,12 +15,14 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/avatar"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
 	"github.com/agentrq/agentrq/backend/internal/service/gitlabapp"
+	"github.com/agentrq/agentrq/backend/internal/service/gitsync"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/image"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/ratelimit"
 	"github.com/agentrq/agentrq/backend/internal/service/skillimport"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
+	"github.com/mustafaturan/fq"
 )
 
 type (
@@ -49,6 +53,15 @@ type (
 		GitLabApp gitlabapp.Service
 		// TokenKey encrypts the GitLab tokens kept for a connection.
 		TokenKey string
+		// GitSync pushes workspaces' skills and memory to GitHub or GitLab,
+		// and GitQueue keeps the pushes their changes queue, on disk, with
+		// GitSyncQueues. Nil turns that off.
+		GitSync  gitsync.Service
+		GitQueue fq.FileQueue
+		// MemoryPeers is the members' workspaces whose memory a workspace's
+		// agent reads (teamview.MemoryPeers). Nil pushes only the
+		// workspace's own.
+		MemoryPeers MemoryPeers
 		// TaskAgents names the agents in a task's history. Nil leaves them
 		// unnamed.
 		TaskAgents TaskAgentNames
@@ -72,6 +85,7 @@ type (
 		SkillController
 		GitHubController
 		GitLabController
+		GitSyncController
 		PanoController
 		SiteShareController
 		ACPController
@@ -108,7 +122,22 @@ type (
 		gitlabApp        gitlabapp.Service
 		tokenKey         string
 		taskAgents       TaskAgentNames
+
+		gitSync        gitsync.Service
+		gitQueue       fq.FileQueue
+		gitSyncStarted atomic.Bool
+		gitSyncNotify  chan struct{}
+		gitSyncPending sync.Map
+		gitSyncDelay   time.Duration
+		gitBreakerMu   sync.Mutex
+		gitBreakers    map[string]gitBreaker
+		memoryPeers    MemoryPeers
 	}
+
+	// MemoryPeers lists the members' workspaces whose memory userID's
+	// workspace reads, itself among them; none when it is shared with no
+	// team.
+	MemoryPeers func(ctx context.Context, userID, workspaceID int64) ([]base.TeamWorkspacePeer, error)
 )
 
 func New(p Params) Controller {
@@ -137,6 +166,11 @@ func New(p Params) Controller {
 		gitlabApp:        p.GitLabApp,
 		tokenKey:         p.TokenKey,
 		taskAgents:       p.TaskAgents,
+		gitSync:          p.GitSync,
+		gitQueue:         p.GitQueue,
+		gitSyncNotify:    make(chan struct{}, 1),
+		gitSyncDelay:     gitSyncDelay,
+		memoryPeers:      p.MemoryPeers,
 	}
 }
 

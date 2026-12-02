@@ -191,6 +191,7 @@ describe('the catalogue as a whole', () => {
         'resetWorkspaceId',
         // Teams' changes, grouped in one tool: it deletes a team, removes
         // members, and unshares workspaces from teammates.
+        'manageGitSync',
         'manageTeam',
         // A team workspace's skills, grouped in one tool: it deletes a skill
         // or a file for every workspace in the team, and opts a workspace out.
@@ -401,9 +402,12 @@ describe('each tool calls the interface the way the UI does', () => {
       ['https://github.com/a/b', true, ['guard'], ['ws1', 'ws2']],
     ],
     ['deleteSkill', { name: 'tdd' }, 'deleteSkill', ['tdd']],
-    ['getGitHubConnection', {}, 'getGitHubConnection', []],
+    ['readGit', { action: 'github' }, 'getGitHubConnection', []],
+    ['readGit', { action: 'gitlab' }, 'getGitLabConnection', []],
+    ['readGit', { action: 'sync', workspaceId: 'ws1' }, 'getGitSync', ['ws1']],
+    ['manageGitSync', { action: 'save', workspaceId: 'ws1', provider: 'github', repo: 'o/r' }, 'saveGitSync', ['ws1', { provider: 'github', repo: 'o/r', branch: '' }]],
+    ['manageGitSync', { action: 'stop', workspaceId: 'ws1' }, 'deleteGitSync', ['ws1']],
     ['disconnectGitHub', { installationId: 99 }, 'disconnectGitHub', [99]],
-    ['getGitLabConnection', {}, 'getGitLabConnection', []],
     ['disconnectGitLab', {}, 'disconnectGitLab', []],
     ['setSkillEnabled', { name: 'tdd', enabled: false }, 'setSkillEnabled', ['tdd', false]],
     ['searchWorkspaceSkills', { workspaceId: 'ws1', q: 'debug' }, 'searchWorkspaceSkills', ['ws1', { q: 'debug', limit: undefined, offset: undefined }]],

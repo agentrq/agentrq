@@ -65,6 +65,14 @@ func MemoryPeers(ctx context.Context, repo Peers, userID, workspaceID int64) ([]
 	return out, nil
 }
 
+// MemoryPeersFor is MemoryPeers reading repo, for a caller this package
+// cannot be imported by.
+func MemoryPeersFor(repo Peers) func(ctx context.Context, userID, workspaceID int64) ([]base.TeamWorkspacePeer, error) {
+	return func(ctx context.Context, userID, workspaceID int64) ([]base.TeamWorkspacePeer, error) {
+		return MemoryPeers(ctx, repo, userID, workspaceID)
+	}
+}
+
 func excludedSet(ctx context.Context, repo Peers, userID, workspaceID int64) (map[int64]bool, error) {
 	ids, err := repo.ListMemoryExclusions(ctx, userID, workspaceID)
 	if err != nil {

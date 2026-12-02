@@ -117,7 +117,8 @@ Each line says what the note will stop you getting wrong.
 - **[Skills](docs/agents/skills.md)** — why content is never in the database and
   the blob is written first, why an oversized file is refused rather than cut,
   why the importer builds its own GitHub URLs and keeps only referenced files,
-  and why the UI never lists a skill's other files.
+  why the UI never lists a skill's other files, and why every skill or
+  memory write must tell Git Sync.
 
 ## Rules that hold everywhere
 

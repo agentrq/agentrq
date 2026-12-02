@@ -122,6 +122,19 @@ const TEAM_FIELDS = {
   docId: str('A Pano doc ID: one of yours from listPanoDocs, or a teammate\'s from the panoDocs action.'),
 }
 
+// ---- Git connections and a workspace's git sync --------------------------
+// Grouped, as teams are, to stay under the 128 tools: the GitHub and GitLab
+// connections, and where a workspace's skills and memory are pushed.
+const GIT_READS = (api) => ({
+  github: () => api.getGitHubConnection(),
+  gitlab: () => api.getGitLabConnection(),
+  sync: ({ workspaceId }) => api.getGitSync(workspaceId),
+})
+const GIT_WRITES = (api) => ({
+  save: ({ workspaceId, provider, repo, branch = '' }) => api.saveGitSync(workspaceId, { provider, repo, branch }),
+  stop: ({ workspaceId }) => api.deleteGitSync(workspaceId),
+})
+
 /** One action of a grouped tool: its `api.js` call, and what it needs. */
 function dispatch(actions, toolName) {
   return (input = {}) => {
@@ -609,7 +622,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       name: 'importSkills',
       description:
         'Import skills from a public GitHub repository into the account, e.g. https://github.com/obra/superpowers ' +
-        'or a /tree/<ref>/<path> link to part of one, or from a project on the server\'s GitLab (getGitLabConnection; a private one once the account connected GitLab), ' +
+        'or a /tree/<ref>/<path> link to part of one, or from a project on the server\'s GitLab (readGit gitlab; a private one once the account connected GitLab), ' +
         'e.g. https://gitlab.com/group/project/-/tree/<ref>/<path>, turning them on in the workspaces named. Returns what was imported and what was skipped, with why. ' +
         'A repository too large to import whole imports nothing and returns `candidates`; import again naming the wanted ones in `skills`.',
       properties: {
@@ -625,30 +638,46 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       run: ({ url, overwrite, skills, workspaceIds }) => api.importSkills(url, overwrite, skills, workspaceIds),
     }),
     tool({
-      name: 'getGitLabConnection',
+      name: 'readGit',
       description:
-        'The GitLab host this server imports skills from (gitlab.com unless its admin chose another), whether this ' +
-        'account can connect GitLab to import its private projects, and the GitLab account connected. Connecting is ' +
-        'done by a person on GitLab, from authorizeUrl.',
-      properties: {},
+        'The account\'s GitHub and GitLab connections, and a workspace\'s git sync. action: github (whether this server can ' +
+        'read private GitHub repositories, and the GitHub accounts connected; a person connects one on GitHub, from installUrl), ' +
+        'gitlab (the GitLab host, whether this account can connect it, who is connected, and canWrite: whether that connection ' +
+        'may push; a person connects from authorizeUrl, or writeAuthorizeUrl to push), sync (workspaceId: where its skills and ' +
+        'memory are pushed, and how the last push went).',
+      properties: {
+        action: { type: 'string', enum: Object.keys(GIT_READS({})), description: 'What to read.' },
+        workspaceId: WORKSPACE_ID,
+      },
+      required: ['action'],
       readOnly: true,
-      run: () => api.getGitLabConnection(),
+      run: dispatch(GIT_READS(api), 'readGit'),
     }),
     tool({
-      name: 'getGitHubConnection',
+      name: 'manageGitSync',
       description:
-        'Whether this server can import skills from private GitHub repositories, and the GitHub accounts this account ' +
-        'imports them from. Connecting one is done by a person on GitHub, from installUrl.',
-      properties: {},
-      readOnly: true,
-      run: () => api.getGitHubConnection(),
+        'Push a workspace\'s skills and memory to a branch of a GitHub repository or GitLab project, as one commit to its ' +
+        '.agentrq folder after every change, a teammate\'s too. action: save (provider: github or gitlab, repo: owner/name, ' +
+        'branch: agentrq when left out; queues the first push: read sync for lastError), ' +
+        'stop (the branch keeps what it has).',
+      properties: {
+        action: { type: 'string', enum: Object.keys(GIT_WRITES({})), description: 'What to do.' },
+        workspaceId: WORKSPACE_ID,
+        provider: { type: 'string', enum: ['github', 'gitlab'], description: 'For save: where the repository is.' },
+        repo: str('For save: owner/name on GitHub, the project\'s path on GitLab.'),
+        branch: str('For save: the branch to push to; agentrq when left out.'),
+      },
+      required: ['action', 'workspaceId'],
+      destructive: true,
+      screen: before(settingsPage('git')),
+      run: dispatch(GIT_WRITES(api), 'manageGitSync'),
     }),
     tool({
       name: 'disconnectGitHub',
       description:
         'Stop importing skills through one GitHub account\'s installation of the GitHub App; its private repositories can no longer be imported. ' +
         'The app stays installed on GitHub.',
-      properties: { installationId: int('The installationId getGitHubConnection reports.') },
+      properties: { installationId: int('The installationId readGit github reports.') },
       required: ['installationId'],
       destructive: true,
       screen: before(accountSkillsPage),
