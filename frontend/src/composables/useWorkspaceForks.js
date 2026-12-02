@@ -16,6 +16,7 @@
 import { reactive } from 'vue';
 import * as api from '../api';
 import { useFormat } from './useFormat';
+import { byName } from '../stores/workspaceStore';
 
 const { toKebabCase } = useFormat();
 
@@ -95,6 +96,15 @@ export function workspaceTree(workspaces = []) {
   return workspaces
     .filter((w) => !isFork(w) || !ids.has(String(w.forkOfId)))
     .map((w) => ({ workspace: w, forks: forks.get(String(w.id)) ?? [] }));
+}
+
+/**
+ * The workspaces in the sidebar's order, flat: by name, each fork right under
+ * its parent. A fork's row carries `fork: true`.
+ */
+export function sidebarOrder(workspaces = []) {
+  return workspaceTree([...workspaces].sort(byName))
+    .flatMap((g) => [g.workspace, ...g.forks.map((f) => ({ ...f, fork: true }))]);
 }
 
 /** "1 task is not finished" / "2 tasks are not finished". */

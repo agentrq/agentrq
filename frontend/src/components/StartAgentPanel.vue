@@ -21,6 +21,8 @@ import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles'
 import { useRouter } from 'vue-router'
 import { useWorkspaceAgentLaunch } from '../composables/useWorkspaceAgentLaunch'
 import AgentLaunchOptions from './AgentLaunchOptions.vue'
+import LaunchTargetInput from './LaunchTargetInput.vue'
+import { MACHINE_ICON } from '../composables/useTeamMode'
 import { terminalPath } from '../composables/useTerminalView'
 import { launchFolderNote } from '../composables/useAgentLaunch'
 import { useWorkspaceStore } from '../stores/workspaceStore'
@@ -201,7 +203,7 @@ async function start() {
 
       <!-- One machine is not a choice, so it is stated in the line above rather
            than asked for here. -->
-      <div v-if="available.length > 1" class="@container">
+      <div v-if="available.length > 1">
         <p
           id="start-agent-machine-label"
           class="block text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 mb-1"
@@ -209,51 +211,17 @@ async function start() {
           Machine
         </p>
         <!-- The machine page's workspace picker, so the two launch forms look
-             alike. `min-w-0` on the card and not only on the name: a grid
-             item's minimum width is its content, so without it a long machine
-             name widens the card instead of truncating. -->
-        <div
-          role="radiogroup"
-          aria-labelledby="start-agent-machine-label"
-          class="grid gap-2 @sm:grid-cols-2 max-h-40 overflow-y-auto custom-scrollbar"
-        >
-          <label
-            v-for="m in available"
-            :key="m.id"
-            class="flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer transition-all min-w-0"
-            :class="
-              machineId === m.id
-                ? 'border-gray-900 dark:border-white bg-gray-50 dark:bg-zinc-800'
-                : 'border-gray-200 dark:border-zinc-700 hover:border-gray-300 dark:hover:border-zinc-600'
-            "
-          >
-            <input
-              :id="`start-agent-machine-${m.id}`"
-              type="radio"
-              name="start-agent-machine"
-              class="sr-only"
-              :value="m.id"
-              :checked="machineId === m.id"
-              @change="machineId = m.id"
-            />
-            <span
-              class="w-3 h-3 rounded-full border flex items-center justify-center shrink-0"
-              :class="
-                machineId === m.id
-                  ? 'border-gray-900 dark:border-white'
-                  : 'border-gray-300 dark:border-zinc-600'
-              "
-            >
-              <span
-                v-if="machineId === m.id"
-                class="w-1.5 h-1.5 rounded-full bg-gray-900 dark:bg-white"
-              />
-            </span>
-            <span class="block text-xs font-bold text-gray-900 dark:text-zinc-100 truncate min-w-0">
-              {{ m.name }}
-            </span>
-          </label>
-        </div>
+             alike. -->
+        <LaunchTargetInput
+          v-model="machineId"
+          :items="available"
+          :icon="MACHINE_ICON"
+          id-prefix="start-agent-machine"
+          labelled-by="start-agent-machine-label"
+          list-label="Machines"
+          placeholder="Pick a machine"
+          data-test="start-agent-machine"
+        />
       </div>
 
       <AgentLaunchOptions

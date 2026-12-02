@@ -43,6 +43,8 @@ import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import DeleteModal from '../components/DeleteModal.vue'
 import AgentLaunchOptions from '../components/AgentLaunchOptions.vue'
 import MachineUsageTiles from '../components/MachineUsageTiles.vue'
+import LaunchTargetInput from '../components/LaunchTargetInput.vue'
+import { WORKSPACE_ICON } from '../composables/useTeamMode'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { useAgentLaunch } from '../composables/useAgentLaunch'
 import { terminalPath } from '../composables/useTerminalView'
@@ -69,6 +71,7 @@ const showRestart = ref(false)
 const launcher = useAgentLaunch({ machine, sessions })
 const {
   choices: launchChoices,
+  onlyChoice: onlyWorkspace,
   workspaceId: launchWorkspace,
   kind: launchKind,
   params: launchParams,
@@ -523,16 +526,17 @@ async function restartSession(s) {
           <div>
             <h2 class="text-sm font-bold text-gray-800 dark:text-zinc-200">Run an agent here</h2>
             <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-0.5">
-              Starts it in the workspace's folder on this machine.
+              Starts it in the workspace's folder on this machine<template v-if="onlyWorkspace"
+                >: <span data-test="launch-only-workspace" class="font-semibold text-gray-900 dark:text-zinc-100">{{ onlyWorkspace.name }}</span>, your only workspace.</template
+              ><template v-else>.</template>
             </p>
           </div>
 
-          <!-- The workspaces are listed, not folded into a dropdown.
-               Which one to run in is the only real decision on this page, and
-               a list is also the only place there is room to say, before it is
-               picked, why one of them cannot take an agent. Real radios behind
-               the card, so it is reachable from the keyboard. -->
-          <div>
+          <!-- Picked as Git Sync's repository is: a field that searches, so
+               a long list of workspaces is a few letters away. Each row says,
+               before it is picked, why a workspace cannot take an agent. One
+               workspace is not a choice, so the line above names it instead. -->
+          <div v-if="!onlyWorkspace">
             <p
               id="launch-workspace-label"
               class="block text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 mb-1"
@@ -542,75 +546,17 @@ async function restartSession(s) {
             <p v-if="!launchChoices.length" class="text-[11px] text-gray-500 dark:text-zinc-400">
               No workspaces yet.
             </p>
-            <div
+            <LaunchTargetInput
               v-else
-              role="radiogroup"
-              aria-labelledby="launch-workspace-label"
-              class="grid gap-2 sm:grid-cols-2 max-h-56 overflow-y-auto custom-scrollbar"
-            >
-              <!-- `min-w-0` on the card itself, not just on the text inside
-                   it: a grid item's minimum width is its content, so without
-                   it a folder path too long for one column widens the card
-                   past the panel instead of being truncated — visible on a
-                   phone, where there is one column and paths are long. -->
-              <label
-                v-for="w in launchChoices"
-                :key="w.id"
-                class="flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer transition-all min-w-0"
-                :class="
-                  launchWorkspace === w.id
-                    ? 'border-gray-900 dark:border-white bg-gray-50 dark:bg-zinc-800'
-                    : 'border-gray-200 dark:border-zinc-700 hover:border-gray-300 dark:hover:border-zinc-600'
-                "
-              >
-                <input
-                  :id="`launch-workspace-${w.id}`"
-                  type="radio"
-                  name="launch-workspace"
-                  class="sr-only"
-                  :value="w.id"
-                  :checked="launchWorkspace === w.id"
-                  @change="launchWorkspace = w.id"
-                />
-                <span
-                  class="w-3 h-3 rounded-full border flex items-center justify-center shrink-0"
-                  :class="
-                    launchWorkspace === w.id
-                      ? 'border-gray-900 dark:border-white'
-                      : 'border-gray-300 dark:border-zinc-600'
-                  "
-                >
-                  <span
-                    v-if="launchWorkspace === w.id"
-                    class="w-1.5 h-1.5 rounded-full bg-gray-900 dark:bg-white"
-                  />
-                </span>
-                <span class="min-w-0">
-                  <span class="block text-xs font-bold text-gray-900 dark:text-zinc-100 truncate">
-                    {{ w.name }}
-                  </span>
-                  <!-- A ready workspace shows its folder, which is what tells
-                       two similarly named ones apart; one that is not shows
-                       why in the same place. Green for one already running an
-                       agent elsewhere — that is not a problem, only a reason
-                       this launch cannot start a second one — amber for
-                       anything that actually needs fixing. -->
-                  <span
-                    v-if="w.note"
-                    class="block text-[10px] truncate"
-                    :class="
-                      w.ready
-                        ? 'font-mono text-gray-400 dark:text-zinc-500'
-                        : w.tone === 'good'
-                          ? 'font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400'
-                          : 'font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400'
-                    "
-                  >
-                    {{ w.note }}
-                  </span>
-                </span>
-              </label>
-            </div>
+              v-model="launchWorkspace"
+              :items="launchChoices"
+              :icon="WORKSPACE_ICON"
+              id-prefix="launch-workspace"
+              labelled-by="launch-workspace-label"
+              list-label="Workspaces"
+              placeholder="Search workspaces"
+              data-test="launch-workspace"
+            />
           </div>
 
           <AgentLaunchOptions

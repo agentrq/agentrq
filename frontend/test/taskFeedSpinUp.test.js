@@ -27,12 +27,14 @@ const forkWorkspace = vi.fn(() => Promise.resolve({ workspace: { id: 'f1', name:
 const moveTask = vi.fn(() => Promise.resolve({}))
 const launchAgent = vi.fn(() => Promise.resolve({ session: { id: 's1' } }))
 let acpAgents = []
+const PI = { id: 'm1', name: 'pi', enabled: true, online: true }
+let machines = [PI]
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchTasks: (_ws, { status }) => Promise.resolve({ tasks: (rows[status] ?? []).map((t) => ({ ...t })) }),
   fetchTaskCounts: () => Promise.resolve({ notstarted: 1 }),
   fetchWorkspaces: () => Promise.resolve({ workspaces: [] }),
-  fetchMachines: () => Promise.resolve({ machines: [{ id: 'm1', name: 'pi', enabled: true, online: true }] }),
+  fetchMachines: () => Promise.resolve({ machines: machines.map((m) => ({ ...m })) }),
   forkWorkspace: (...a) => forkWorkspace(...a),
   moveTask: (...a) => moveTask(...a),
   launchAgent: (...a) => launchAgent(...a),
@@ -66,6 +68,7 @@ async function mount(workspace) {
 
 beforeEach(() => {
   document.body.innerHTML = ''
+  machines = [PI]
   localStorage.clear()
   vi.clearAllMocks()
 })
@@ -80,6 +83,24 @@ describe('Spin up on a task row', () => {
     expect(titles.slice(titles.indexOf('Spin up in a fork'))).toEqual(['Spin up in a fork', 'Move Task', 'Edit Task', 'Delete Task'])
     expect(row('Nightly').querySelector('[title="Spin up in a fork"]')).toBe(null)
     expect(row('Done thing').querySelector('[title="Spin up in a fork"]')).toBe(null)
+  })
+
+  it('asks which machine with the sidebar\'s machine icon when several are online, and spins up on the one picked', async () => {
+    machines = [PI, { id: 'm2', name: 'laptop', enabled: true, online: true }]
+    const { row } = await mount(PARENT)
+    row('Fix login').querySelector('[title="Spin up in a fork"]').click()
+    await settle()
+    const field = document.body.querySelector('[data-test=spin-up-machine]')
+    expect(document.body.querySelector('#spin-up-machine')).toBe(field)
+    expect(document.body.querySelectorAll('[data-test=spin-up] select')).toHaveLength(0)
+    field.focus()
+    await settle()
+    document.body.querySelector('#spin-up-machine-option-m2').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    await settle()
+    expect(field.value).toBe('laptop')
+    ;[...document.body.querySelectorAll('[data-test=spin-up] button')].find((b) => b.textContent.trim() === 'Spin up').click()
+    await settle()
+    expect(launchAgent).toHaveBeenCalledWith('f1', expect.objectContaining({ machineId: 'm2' }))
   })
 
   it('is not offered in a fork', async () => {

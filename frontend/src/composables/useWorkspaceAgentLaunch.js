@@ -41,9 +41,13 @@ import { launchTerminalSize } from './useLaunchTerminalSize'
  * decision, `online` is whether the daemon is there. A machine failing either
  * is not offered, because the point of this panel is a button that works —
  * the machines page is where a broken machine gets explained and fixed.
+ * By name, as the pickers list them.
  */
 export function launchableMachines(machines) {
-  return (machines ?? []).filter((m) => m?.enabled && m?.online)
+  const nameOf = (m) => String(m.name ?? '')
+  return (machines ?? [])
+    .filter((m) => m?.enabled && m?.online)
+    .sort((a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true, sensitivity: 'base' }))
 }
 
 /**

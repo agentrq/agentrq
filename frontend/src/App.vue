@@ -326,7 +326,7 @@
                 $route.path.startsWith('/machines') ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'
               ]">
             <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M21.75 17.25v-.228a4.5 4.5 0 00-.12-1.03l-2.268-9.64a3.375 3.375 0 00-3.285-2.602H7.923a3.375 3.375 0 00-3.285 2.602l-2.268 9.64a4.5 4.5 0 00-.12 1.03v.228m19.5 0a3 3 0 01-3 3H5.25a3 3 0 01-3-3m19.5 0a3 3 0 00-3-3H5.25a3 3 0 00-3 3m16.5 0h.008v.008h-.008v-.008zm-3 0h.008v.008h-.008v-.008z" />
+              <path stroke-linecap="round" stroke-linejoin="round" :d="MACHINE_ICON" />
             </svg>
             <span v-if="!isCollapsed || isMobileMenuOpen">Machines</span>
           </router-link>
@@ -575,7 +575,7 @@ import TeamSwitcher from './components/TeamSwitcher.vue'
 import TeamSidebar from './components/TeamSidebar.vue'
 import TeamModeBar from './components/TeamModeBar.vue'
 import { useTeamStore } from './stores/teamStore'
-import { useTeamMode, mePath, WORKSPACE_ICON } from './composables/useTeamMode'
+import { useTeamMode, mePath, MACHINE_ICON, WORKSPACE_ICON } from './composables/useTeamMode'
 import { coalesce, indexOverview } from './composables/useWorkspaceOverview'
 import { setBadge, waitingOnYou } from './composables/useAppBadge'
 import DesktopTitleBar from './components/DesktopTitleBar.vue'

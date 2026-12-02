@@ -176,7 +176,7 @@ describe('StartAgentPanel', () => {
     el.querySelector('[data-test=start-agent-quick]').click()
     await settle()
     expect(launchAgent.mock.calls.length).toBe(calls)
-    expect(el.querySelector('#start-agent-machine-m1')).toBeTruthy()
+    expect(el.querySelector('[data-test=start-agent-machine]')).toBeTruthy()
   })
 
   // Several machines are a choice left to the person, even when this
@@ -189,7 +189,7 @@ describe('StartAgentPanel', () => {
     el.querySelector('[data-test=start-agent-quick]').click()
     await settle()
     expect(launchAgent.mock.calls.length).toBe(calls)
-    expect(el.querySelector('#start-agent-machine-m1')).toBeTruthy()
+    expect(el.querySelector('[data-test=start-agent-machine]')).toBeTruthy()
   })
 
   // Until the machine's agent list is in, a consent the agent needs is unknown.
@@ -257,10 +257,14 @@ describe('StartAgentPanel', () => {
   it('asks which machine when there are several, and says so before the button', async () => {
     const { el, text, open } = await mount({ workspace: WORKSPACE }, [ONLINE, SECOND])
     await open()
-    // Every machine is on the page to be picked, rather than behind a dropdown.
-    expect([...el.querySelectorAll('input[name=start-agent-machine]')].map((i) => i.id)).toEqual([
-      'start-agent-machine-m1',
+    // Every machine is in the list the field opens, by name: laptop first.
+    const field = el.querySelector('[data-test=start-agent-machine]')
+    expect(field.value).toBe('')
+    field.focus()
+    await settle()
+    expect([...el.querySelectorAll('[data-test=start-agent-machine-option]')].map((o) => o.id)).toEqual([
       'start-agent-machine-m2',
+      'start-agent-machine-m1',
     ])
     expect(el.querySelectorAll('select')).toHaveLength(0)
     expect(text()).toMatch(/on the machine you pick/)
@@ -273,10 +277,12 @@ describe('StartAgentPanel', () => {
     // is the one that has to reach the daemon.
     const { el, open } = await mount({ workspace: WORKSPACE }, [ONLINE, SECOND])
     await open()
-    const second = el.querySelector('#start-agent-machine-m2')
-    second.checked = true
-    second.dispatchEvent(new Event('change'))
+    const field = el.querySelector('[data-test=start-agent-machine]')
+    field.focus()
     await settle()
+    el.querySelector('#start-agent-machine-m2').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    await settle()
+    expect(field.value).toBe(SECOND.name)
 
     const go = [...el.querySelectorAll('button')].find((b) => /Start an agent/i.test(b.textContent))
     go.click()

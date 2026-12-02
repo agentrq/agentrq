@@ -20,6 +20,8 @@ import UnverifiedAgentConsent from './UnverifiedAgentConsent.vue'
 import AgentKindPicker from './AgentKindPicker.vue'
 import ClaudeOptionsPicker from './ClaudeOptionsPicker.vue'
 import AcpEffortPicker from './AcpEffortPicker.vue'
+import LaunchTargetInput from './LaunchTargetInput.vue'
+import { MACHINE_ICON } from '../composables/useTeamMode'
 import { terminalPath } from '../composables/useTerminalView'
 import { spinUpName } from '../composables/useSpinUp'
 import { useWorkspaceStore } from '../stores/workspaceStore'
@@ -89,12 +91,10 @@ async function start() {
       </div>
 
       <div v-if="spin.available.value.length > 1">
-        <label for="spin-up-machine" class="block text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 mb-1">Machine</label>
-        <select id="spin-up-machine" :value="spin.machineId.value" @change="spin.machineId.value = $event.target.value"
-                class="w-full px-3 py-2 text-xs font-semibold border border-gray-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 text-gray-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-black dark:focus:ring-white">
-          <option value="" disabled>Pick a machine</option>
-          <option v-for="m in spin.available.value" :key="m.id" :value="m.id">{{ m.name }}</option>
-        </select>
+        <p id="spin-up-machine-label" class="block text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 mb-1">Machine</p>
+        <LaunchTargetInput id="spin-up-machine" :model-value="spin.machineId.value" @update:model-value="spin.machineId.value = $event"
+                           :items="spin.available.value" :icon="MACHINE_ICON" id-prefix="spin-up-machine-option" size="compact"
+                           labelled-by="spin-up-machine-label" list-label="Machines" placeholder="Pick a machine" data-test="spin-up-machine" />
       </div>
       <p v-else-if="spin.available.value.length === 1" class="text-[11px] text-gray-500 dark:text-zinc-400">
         On {{ spin.available.value[0].name }}, your only machine that is online.

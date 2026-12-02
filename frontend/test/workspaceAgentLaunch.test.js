@@ -69,6 +69,12 @@ describe('launchableMachines', () => {
     expect(launchableMachines(machines).map((m) => m.id)).toEqual(['m1'])
   })
 
+  it('lists them by name, numbers in order, ignoring case', () => {
+    const m = (id, name) => ({ id, name, enabled: true, online: true })
+    const machines = [m('a', 'pi-10'), m('b', 'Laptop'), m('c', 'pi-2'), { id: 'd', enabled: true, online: true }]
+    expect(launchableMachines(machines).map((x) => x.id)).toEqual(['d', 'b', 'c', 'a'])
+  })
+
   it('copes with nothing at all', () => {
     expect(launchableMachines()).toEqual([])
     expect(launchableMachines([null])).toEqual([])
