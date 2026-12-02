@@ -153,6 +153,7 @@ describe('the sidebar task list', () => {
     expect(row.querySelector('[title="Edit Task"]')).toBeNull()
     expect(row.querySelector('[title="Delete Task"]')).toBeNull()
     expect(row.querySelector('[title="Move Up"]')).toBeNull()
+    expect(row.querySelector('[title="Move Task"]')).toBeNull()
 
     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
     await settle()
@@ -197,6 +198,23 @@ describe('the sidebar task list', () => {
     rowOf(el, 'task a2').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
     await settle()
     button(el, 'Move Task').click()
+    await settle()
+    button(el, 'Billing').click()
+    await settle()
+    button(el, 'Move').click()
+    await settle()
+
+    expect(moveTask).toHaveBeenCalledWith('w1', 'a2', 'w3')
+    expect(rows(el)).not.toContain('task a2')
+  })
+
+  it('moves a task from its row too, then Edit and Delete', async () => {
+    const el = await mount(TaskListView)
+    const row = rowOf(el, 'task a2')
+    const titles = [...row.querySelectorAll('button[title]')].map((b) => b.title)
+    expect(titles.slice(-3)).toEqual(['Move Task', 'Edit Task', 'Delete Task'])
+
+    row.querySelector('[title="Move Task"]').click()
     await settle()
     button(el, 'Billing').click()
     await settle()
@@ -326,6 +344,24 @@ describe('a workspace task list', () => {
     const el = await mount(TaskFeed, { workspaceId: 'w1', filter: 'notstarted' })
     rowOf(el, 'task n0').querySelector('[title="Edit Task"]').click()
     expect(push).toHaveBeenCalledWith('/workspaces/w1/tasks/n0/edit')
+  })
+
+  it('moves from the row, then Edit and Delete', async () => {
+    fetchTasksPages = [[task('n0')]]
+    const el = await mount(TaskFeed, { workspaceId: 'w1', filter: 'notstarted' })
+    const row = rowOf(el, 'task n0')
+    const titles = [...row.querySelectorAll('button[title]')].map((b) => b.title)
+    expect(titles.slice(-3)).toEqual(['Move Task', 'Edit Task', 'Delete Task'])
+
+    row.querySelector('[title="Move Task"]').click()
+    await settle()
+    button(el, 'Billing').click()
+    await settle()
+    button(el, 'Move').click()
+    await settle()
+
+    expect(moveTask).toHaveBeenCalledWith('w1', 'n0', 'w3')
+    expect(rows(el)).not.toContain('task n0')
   })
 })
 

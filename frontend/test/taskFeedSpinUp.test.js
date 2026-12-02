@@ -74,10 +74,10 @@ afterEach(() => app?.unmount())
 describe('Spin up on a task row', () => {
   const PARENT = { id: 'p1', name: 'ops', workingDirectory: '/srv/ops' }
 
-  it('sits next to Edit on unfinished work, and not on a schedule or a finished task', async () => {
+  it('comes before Move, Edit and Delete on unfinished work, and not on a schedule or a finished task', async () => {
     const { row } = await mount(PARENT)
     const titles = [...row('Fix login').querySelectorAll('button[title]')].map((b) => b.title)
-    expect(titles.slice(titles.indexOf('Edit Task'), titles.indexOf('Edit Task') + 2)).toEqual(['Edit Task', 'Spin up in a fork'])
+    expect(titles.slice(titles.indexOf('Spin up in a fork'))).toEqual(['Spin up in a fork', 'Move Task', 'Edit Task', 'Delete Task'])
     expect(row('Nightly').querySelector('[title="Spin up in a fork"]')).toBe(null)
     expect(row('Done thing').querySelector('[title="Spin up in a fork"]')).toBe(null)
   })
