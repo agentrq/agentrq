@@ -1634,6 +1634,7 @@ func migratedModels() []any {
 		&model.GitHubInstallation{},
 		&model.GitLabConnection{},
 		&model.WorkspaceGitSync{},
+		&model.TeamWorkspaceGitSync{},
 		&model.Skill{},
 		&model.SkillFile{},
 		&model.SkillShare{},

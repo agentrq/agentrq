@@ -4,65 +4,73 @@
   SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 -->
 
-<!-- A team's team workspaces, each with the mission and self-learning note the
-     agents of the workspaces shared into it get in place of their own (unless
-     a share keeps its own). Any member edits them, or copies both from a
-     member's workspace shared into it. Team settings › Workspaces. -->
+<!-- A team workspace's mission and self-learning note, which the agents of
+     the workspaces shared into it get in place of their own (unless a share
+     keeps its own). Any member edits them, or copies both from a member's
+     workspace shared into it. The General tab of its settings page. -->
 <template>
-  <div data-test="team-workspace-texts" class="space-y-3">
-    <p v-if="teamWorkspaces.length === 0" data-test="texts-empty" :class="HELP">No workspace is shared with the team yet.</p>
-    <details v-for="tw in teamWorkspaces" :key="tw.id" data-test="team-workspace" class="border border-gray-100 dark:border-zinc-800 rounded-sm"
-             @toggle="(e) => e.target.open && !forms[tw.id] && open(tw)">
-      <summary class="px-4 py-3 cursor-pointer text-sm font-bold text-gray-900 dark:text-zinc-100">{{ tw.name }}</summary>
-      <div v-if="forms[tw.id]" class="px-4 pb-4 space-y-4">
-        <div class="space-y-2">
-          <label :for="`tw-mission-${tw.id}`" :class="LABEL">Mission</label>
-          <textarea :id="`tw-mission-${tw.id}`" v-model="forms[tw.id].mission" data-test="tw-mission" rows="6" :class="['resize-none', FIELD]"></textarea>
-        </div>
-        <div class="space-y-2">
-          <label :for="`tw-note-${tw.id}`" :class="LABEL">Self-Learning Strategy</label>
-          <textarea :id="`tw-note-${tw.id}`" v-model="forms[tw.id].selfLearningLoopNote" data-test="tw-note" rows="6" :class="['resize-none', FIELD]"></textarea>
-          <p :class="HELP">Every workspace shared into {{ tw.name }} gives its agent these in place of its own, unless its share keeps its own.</p>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <button type="button" data-test="tw-save" :disabled="busy" :class="PRIMARY_BUTTON" @click="save(tw)">Save</button>
-          <template v-if="tw.workspaces.length">
-            <select v-model="forms[tw.id].from" data-test="tw-from" :aria-label="`Copy into ${tw.name} from`" :class="['max-w-xs', FIELD]">
-              <option value="">Copy from a workspace…</option>
-              <option v-for="w in tw.workspaces" :key="w.id" :value="w.id">{{ w.ownerName ? `${w.ownerName}'s ${w.name}` : w.name }}</option>
-            </select>
-            <button type="button" data-test="tw-copy" :disabled="busy || !forms[tw.id].from" :class="SECONDARY_BUTTON" @click="save(tw, forms[tw.id].from)">Copy</button>
+  <div data-test="team-workspace-texts" class="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
+    <LoadingState v-if="!form" />
+    <!-- Save is the settings card's footer band, as Update Workspace's is. -->
+    <form v-else @submit.prevent="save()">
+      <div class="space-y-5">
+        <MissionStrategyFields v-model:mission="form.mission" v-model:strategy="form.selfLearningLoopNote" mission-id="tw-mission" strategy-id="tw-note">
+          <template #strategy-help>
+            <p :class="HELP">Every workspace shared into {{ name }} gives its agent these in place of its own, unless its share keeps its own.</p>
           </template>
+        </MissionStrategyFields>
+        <div v-if="shared.length" class="flex flex-wrap items-center gap-2">
+          <select v-model="form.from" data-test="tw-from" :aria-label="`Copy into ${name} from`" :class="['max-w-xs', FIELD]">
+            <option value="">Copy from a workspace…</option>
+            <option v-for="w in shared" :key="w.id" :value="w.id">{{ w.ownerName ? `${w.ownerName}'s ${w.name}` : w.name }}</option>
+          </select>
+          <button type="button" data-test="tw-copy" :disabled="busy || !form.from" :class="SECONDARY_BUTTON" @click="save(form.from)">Copy</button>
         </div>
       </div>
-    </details>
+      <div data-test="tw-actions" :class="[ACTIONS, CARD_FOOT]">
+        <button type="submit" data-test="tw-save" :disabled="busy" :class="PRIMARY_BUTTON">Save</button>
+      </div>
+    </form>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { getTeamWorkspace, setTeamWorkspace } from '../api';
 import { useTeamStore } from '../stores/teamStore';
 import { useToasts } from '../composables/useToasts';
 import { useTeamMode } from '../composables/useTeamMode';
 import { teamWorkspacesOf } from '../composables/useTeamTexts';
-import { FIELD, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
+import { ACTIONS, CARD_FOOT, FIELD, HELP, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles';
+import LoadingState from './LoadingState.vue';
+import MissionStrategyFields from './MissionStrategyFields.vue';
 
-const props = defineProps({ teamId: { type: String, required: true } });
+const props = defineProps({
+  teamId: { type: String, required: true },
+  teamWorkspaceId: { type: String, required: true },
+});
 
 const teamStore = useTeamStore();
 const { notifySuccess, notifyError } = useToasts();
 const { changeFailed } = useTeamMode();
 
-const teamWorkspaces = computed(() => teamWorkspacesOf(teamStore.workspacesOf(props.teamId)));
-// Each opened team workspace's texts as edited, and the workspace to copy from.
-const forms = ref({});
+// The members' workspaces shared into it, to copy from.
+const current = computed(() => teamWorkspacesOf(teamStore.workspacesOf(props.teamId)).find((tw) => String(tw.id) === props.teamWorkspaceId));
+const shared = computed(() => current.value?.workspaces || []);
+// The texts as edited, and the workspace to copy from.
+const form = ref(null);
+const name = ref('');
 const busy = ref(false);
 
-async function open(tw) {
+function fill(res) {
+  name.value = res?.name || current.value?.name || 'this team workspace';
+  form.value = { mission: res?.mission || '', selfLearningLoopNote: res?.selfLearningLoopNote || '', from: '' };
+}
+
+async function load() {
+  form.value = null;
   try {
-    const res = await getTeamWorkspace(props.teamId, tw.id);
-    forms.value = { ...forms.value, [tw.id]: { mission: res.mission || '', selfLearningLoopNote: res.selfLearningLoopNote || '', from: '' } };
+    fill(await getTeamWorkspace(props.teamId, props.teamWorkspaceId));
   } catch (err) {
     notifyError(err.message);
   }
@@ -71,31 +79,21 @@ async function open(tw) {
 // Saves the texts as edited, or copies both from a workspace: against the
 // team's version, which the answer moves on. One made over someone else's
 // change reads the team workspace again.
-async function save(tw, fromWorkspaceId = '') {
-  const form = forms.value[tw.id];
+async function save(fromWorkspaceId = '') {
   busy.value = true;
   try {
-    const res = await setTeamWorkspace(props.teamId, tw.id, teamStore.getTeam(props.teamId)?.version, {
-      mission: form.mission, selfLearningLoopNote: form.selfLearningLoopNote, fromWorkspaceId,
+    const res = await setTeamWorkspace(props.teamId, props.teamWorkspaceId, teamStore.getTeam(props.teamId)?.version, {
+      mission: form.value.mission, selfLearningLoopNote: form.value.selfLearningLoopNote, fromWorkspaceId,
     });
     teamStore.setVersion(props.teamId, res?.version);
-    forms.value = { ...forms.value, [tw.id]: { mission: res.mission || '', selfLearningLoopNote: res.selfLearningLoopNote || '', from: '' } };
-    notifySuccess(fromWorkspaceId ? `Copied into ${tw.name}` : `Saved ${tw.name}`);
+    fill(res);
+    notifySuccess(fromWorkspaceId ? `Copied into ${name.value}` : `Saved ${name.value}`);
   } catch (err) {
-    if (await changeFailed(err, props.teamId) === 'conflict') await open(tw);
+    if (await changeFailed(err, props.teamId) === 'conflict') await load();
   } finally {
     busy.value = false;
   }
 }
 
-async function load() {
-  try {
-    await teamStore.loadWorkspaces(props.teamId);
-  } catch (err) {
-    notifyError(err.message);
-  }
-}
-
-onMounted(load);
-watch(() => props.teamId, () => { forms.value = {}; load(); });
+watch(() => [props.teamId, props.teamWorkspaceId], load, { immediate: true });
 </script>

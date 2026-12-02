@@ -284,7 +284,7 @@ func deleteTeamRows(tx *gorm.DB, teamID int64, act model.TeamManagementActivity)
 	if err != nil {
 		return nil, err
 	}
-	for _, m := range []any{&model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.PanoDocShare{}, &model.TeamWorkspace{}} {
+	for _, m := range []any{&model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.PanoDocShare{}, &model.TeamWorkspaceGitSync{}, &model.TeamWorkspace{}} {
 		if err := tx.Where("team_id = ?", teamID).Delete(m).Error; err != nil {
 			return nil, err
 		}

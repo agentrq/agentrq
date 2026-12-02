@@ -69,6 +69,7 @@ describe('routes', () => {
       '/teams/:teamId/pano',
       '/teams/:teamId/pano/:docId',
       '/teams/:teamId/settings',
+      '/teams/:teamId/team-workspaces/:teamWorkspaceId/settings',
       '/invitations',
       '/settings',
       '/invite',

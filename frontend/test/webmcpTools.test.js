@@ -407,6 +407,12 @@ describe('each tool calls the interface the way the UI does', () => {
     ['readGit', { action: 'sync', workspaceId: 'ws1' }, 'getGitSync', ['ws1']],
     ['manageGitSync', { action: 'save', workspaceId: 'ws1', provider: 'github', repo: 'o/r' }, 'saveGitSync', ['ws1', { provider: 'github', repo: 'o/r', branch: '' }]],
     ['manageGitSync', { action: 'stop', workspaceId: 'ws1' }, 'deleteGitSync', ['ws1']],
+    ['readGit', { action: 'teamSync', teamId: 'tm1', teamWorkspaceId: 'tw1' }, 'getTeamGitSync', ['tm1', 'tw1']],
+    ['manageGitSync', { action: 'teamSave', teamId: 'tm1', teamWorkspaceId: 'tw1', version: 3, provider: 'gitlab', repo: 'g/p', branch: 'b' }, 'saveTeamGitSync',
+      ['tm1', 'tw1', 3, { provider: 'gitlab', repo: 'g/p', branch: 'b' }]],
+    ['manageGitSync', { action: 'teamSave', teamId: 'tm1', teamWorkspaceId: 'tw1', version: 3, provider: 'github', repo: 'o/r' }, 'saveTeamGitSync',
+      ['tm1', 'tw1', 3, { provider: 'github', repo: 'o/r', branch: '' }]],
+    ['manageGitSync', { action: 'teamStop', teamId: 'tm1', teamWorkspaceId: 'tw1', version: 3 }, 'deleteTeamGitSync', ['tm1', 'tw1', 3]],
     ['disconnectGitHub', { installationId: 99 }, 'disconnectGitHub', [99]],
     ['disconnectGitLab', {}, 'disconnectGitLab', []],
     ['setSkillEnabled', { name: 'tdd', enabled: false }, 'setSkillEnabled', ['tdd', false]],
@@ -705,7 +711,7 @@ describe('the grouped team tools', () => {
     expect(page({ action: 'invite', teamId: 't/1' })).toBe('/teams/t%2F1/settings?tab=invitations');
     expect(page({ action: 'revokeInvitation', teamId: 'tm1' })).toBe('/teams/tm1/settings?tab=invitations');
     expect(page({ action: 'removeMember', teamId: 'tm1' })).toBe('/teams/tm1/settings?tab=members');
-    expect(page({ action: 'teamWorkspace', teamId: 'tm1', teamWorkspaceId: 'tw1' })).toBe('/teams/tm1/settings?tab=workspaces');
+    expect(page({ action: 'teamWorkspace', teamId: 'tm1', teamWorkspaceId: 'tw1' })).toBe('/teams/tm1/team-workspaces/tw1/settings?tab=general');
     expect(page({ action: 'sharePano', docId: 'd/1', teamId: 'tm1' })).toBe('/pano/d%2F1');
     expect(page({ action: 'unsharePano', docId: 'd1', teamId: 'tm1' })).toBe('/pano/d1');
     expect(page(undefined)).toBe('/teams//settings?tab=members');
@@ -903,6 +909,14 @@ describe('the page every write tool shows', () => {
     expect(by('setWorkspaceSkillEnabled')).toBe('/workspaces/w1/settings?tab=skills');
     expect(by('setWorkspaceSlackChannel')).toBe('/workspaces/w1/settings?tab=slack');
     expect(by('updateWorkspace')).toBe('/workspaces/w1/settings');
+  });
+
+  it('opens the Git Sync tab of a workspace, or of a team workspace', () => {
+    const page = (input) => writes.find((t) => t.name === 'manageGitSync').screen.before(input);
+
+    expect(page({ action: 'save', workspaceId: 'w1' })).toBe('/workspaces/w1/settings?tab=git');
+    expect(page({ action: 'teamStop', teamId: 't/1', teamWorkspaceId: 'tw1' })).toBe('/teams/t%2F1/team-workspaces/tw1/settings?tab=git');
+    expect(page({})).toBe('/workspaces//settings?tab=git');
   });
 
   it('opens a workspace\'s presets, or the account\'s with no workspace', () => {

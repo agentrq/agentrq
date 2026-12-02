@@ -150,6 +150,12 @@ export const ACTIONS =
   'border-t border-gray-100 dark:border-zinc-800 bg-gray-50/60 dark:bg-zinc-950/40 rounded-b-xl';
 
 /**
+ * Puts an ACTIONS band drawn inside a settings card's `p-4 sm:p-8` padding at
+ * the card's foot, its full width, where Update Workspace's is.
+ */
+export const CARD_FOOT = 'mt-8 -mx-4 -mb-4 sm:-mx-8 sm:-mb-8';
+
+/**
  * The image preview's buttons, for a panel's own actions rather than a
  * form's: 36px and a 4px corner, as Update Workspace's, sentence case.
  * The primary is the page's ink (black, white on dark), the secondary

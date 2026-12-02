@@ -163,8 +163,9 @@ export function teamWorkspaceList(workspaces = []) {
   for (const w of workspaces) {
     const name = sharedNameOf(w);
     const key = name.toLowerCase();
-    if (!byName.has(key)) byName.set(key, { name, owners: [], workspaceIds: [] });
+    if (!byName.has(key)) byName.set(key, { name, owners: [], workspaceIds: [], teamWorkspaceId: '' });
     const g = byName.get(key);
+    if (!g.teamWorkspaceId && w.teamWorkspaceId) g.teamWorkspaceId = String(w.teamWorkspaceId);
     g.workspaceIds.push(String(w.id));
     if (w.owner && !g.owners.some((o) => ownerKey(o) === ownerKey(w.owner))) g.owners.push(w.owner);
   }
@@ -226,6 +227,11 @@ export function teamSettings(teamId, tab = 'members') {
 /** The settings tab a route asks for, its first for any other. */
 export const settingsTabOf = (route) => (SETTINGS_TABS.includes(route?.query?.tab) ? route.query.tab : 'members');
 
+/** A team workspace's settings page, on `tab`. */
+export function teamWorkspaceSettings(teamId, teamWorkspaceId, tab = 'general') {
+  return { path: teamPath(teamId, `/team-workspaces/${encodeURIComponent(String(teamWorkspaceId))}/settings`), query: { tab } };
+}
+
 const personName = (p) => p?.name || p?.email || 'Someone';
 
 /**
@@ -278,6 +284,9 @@ export function describeActivity(a = {}) {
     case 'teamSkill.optedOut': return `${who} opted a workspace out of ${teamSkill}`;
     case 'workspace.unshared': return `${who} stopped sharing ${workspace}`;
     case 'teamWorkspace.textsChanged': return `${who} changed the mission and self-learning strategy of ${d.name || 'a team workspace'}`;
+    case 'teamWorkspace.gitSyncChanged': return d.repo
+      ? `${who} set ${d.name || 'a team workspace'} to push its skills to ${d.repo}${d.branch ? ` (${d.branch})` : ''}`
+      : `${who} stopped pushing the skills of ${d.name || 'a team workspace'}`;
     case 'teamWorkspace.created': return d.name ? `${who} started the team workspace ${d.name}` : `${who} started a team workspace`;
     case 'pano.shared': return `${who} shared ${doc}`;
     case 'pano.unshared': return `${who} stopped sharing ${doc}`;

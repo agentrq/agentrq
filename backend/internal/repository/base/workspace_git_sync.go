@@ -6,6 +6,7 @@ package base
 
 import (
 	"context"
+	"slices"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"gorm.io/gorm/clause"
@@ -47,11 +48,24 @@ func (r *repository) ListWorkspaceGitSyncs(ctx context.Context, userID int64) ([
 }
 
 // ListFailedGitSyncAccounts is the accounts with a sync whose last push
-// failed, or was held back, so that a restart tries them again.
+// failed, or was held back, so that a restart tries them again: a team
+// workspace's by the member it pushes as.
 func (r *repository) ListFailedGitSyncAccounts(ctx context.Context) ([]int64, error) {
 	ids := []int64{}
-	err := r.conn(ctx).Model(&model.WorkspaceGitSync{}).Where("last_error <> ?", "").Distinct().Order("user_id").Pluck("user_id", &ids).Error
-	return ids, err
+	if err := r.conn(ctx).Model(&model.WorkspaceGitSync{}).Where("last_error <> ?", "").Distinct().Order("user_id").Pluck("user_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	team := []int64{}
+	if err := r.conn(ctx).Model(&model.TeamWorkspaceGitSync{}).Where("last_error <> ?", "").Distinct().Order("user_id").Pluck("user_id", &team).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range team {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
 }
 
 // RecordWorkspaceGitSync stores how a push of the sync went: its digest,

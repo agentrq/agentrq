@@ -138,6 +138,11 @@ type Repository interface {
 	ListFailedGitSyncAccounts(ctx context.Context) ([]int64, error)
 	RecordWorkspaceGitSync(ctx context.Context, row model.WorkspaceGitSync) error
 	DeleteWorkspaceGitSync(ctx context.Context, userID, workspaceID int64) error
+	GetTeamWorkspaceGitSync(ctx context.Context, userID, teamID, teamWorkspaceID int64) (*model.TeamWorkspaceGitSync, error)
+	SaveTeamWorkspaceGitSync(ctx context.Context, row model.TeamWorkspaceGitSync, version int64, act model.TeamManagementActivity) (int64, error)
+	DeleteTeamWorkspaceGitSync(ctx context.Context, userID, teamID, teamWorkspaceID, version int64, act model.TeamManagementActivity) (int64, error)
+	ListTeamWorkspaceGitSyncs(ctx context.Context, userID int64) ([]model.TeamWorkspaceGitSync, error)
+	RecordTeamWorkspaceGitSync(ctx context.Context, row model.TeamWorkspaceGitSync) error
 	DeleteMemory(ctx context.Context, userID, workspaceID int64, name string) error
 
 	// Hook — WebAssembly modules that turn outside requests into events.

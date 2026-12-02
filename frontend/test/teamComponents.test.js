@@ -456,7 +456,7 @@ describe('the team sidebar', () => {
   it('lists the team\'s pages, then its workspaces with their owners', async () => {
     api.fetchTeamWorkspaces.mockResolvedValue({
       workspaces: [
-        { id: 'w1', name: 'api', sharedName: 'Backend', owner: alice },
+        { id: 'w1', name: 'api', sharedName: 'Backend', owner: alice, teamWorkspaceId: 't1' },
         { id: 'w2', name: 'docs', owner: bob },
         { id: 'w6', name: 'docs', owner: { id: 'o9', name: 'Fi' } },
         { id: 'w3', name: 'b2', sharedName: 'backend ', owner: { userId: 'u3', name: 'Cy' } },
@@ -471,7 +471,7 @@ describe('the team sidebar', () => {
 
     // The same order as the Me sidebar: Pano, then Kanban.
     expect(text($('[data-test=team-sidebar]'))).toMatch(/^Team Tasks Pano Kanban Workspaces /);
-    const links = $$('[data-test=team-sidebar] > a').map((a) => [text(a), a.getAttribute('href')]);
+    const links = [...$$('[data-test=team-sidebar] > a'), ...$$('[data-test=team-workspace]')].map((a) => [text(a), a.getAttribute('href')]);
     expect(links).toEqual([
       ['Tasks', '/teams/tm1/tasks/active'],
       ['Pano', '/teams/tm1/pano'],
@@ -480,6 +480,11 @@ describe('the team sidebar', () => {
       ['docs B F', '/teams/tm1/tasks/active?workspace=docs'],
     ]);
     expect($$('[data-test=team-workspace]')[0].querySelectorAll('[data-test=owner-avatar]').length).toBe(3);
+    // A team workspace's settings, from its row; one not yet known by id has none.
+    const cogs = $$('[data-test=team-workspace-settings]');
+    expect(cogs.map((a) => [a.getAttribute('aria-label'), a.getAttribute('href')])).toEqual([['Backend settings', '/teams/tm1/team-workspaces/t1/settings?tab=general']]);
+    expect($$('[data-test=team-workspace]')[0].className).toContain('pr-7');
+    expect($$('[data-test=team-workspace]')[1].className).toContain('pr-2');
     // The Pano icon tilts as it does in the Me sidebar; the others stay upright.
     const tilt = $$('[data-test=team-sidebar] > a path').slice(0, 3).map((p) => p.getAttribute('transform'));
     expect(tilt).toEqual([null, 'rotate(-5 12 12)', null]);
@@ -498,11 +503,13 @@ describe('the team sidebar', () => {
       ['/teams/tm1/tasks/active?workspace=docs', 'docs B F'],
       ['/teams/tm1/kanban', 'Kanban'],
       ['/teams/tm1/pano/d1', 'Pano'],
+      ['/teams/tm1/team-workspaces/t1/settings', 'Backend C D +1'],
+      ['/teams/tm1/team-workspaces/t2/settings', null],
     ]) {
       await router.push(path);
       await flush();
       const active = [...$$('[data-test=team-sidebar] a')].filter((a) => a.classList.contains('bg-gray-200'));
-      expect(active.map(text), path).toEqual([label]);
+      expect(active.map(text), path).toEqual(label ? [label] : []);
     }
   });
 

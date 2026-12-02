@@ -4381,6 +4381,80 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/TeamVersionConflict' }
 
+  /teams/{teamId}/team-workspaces/{teamWorkspaceId}/git-sync:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/TeamWorkspaceId'
+    get:
+      tags: [Team mode]
+      summary: Where the team workspace's skills are pushed
+      description: >
+        A branch of a GitHub repository or GitLab project the team
+        workspace's skills are pushed to, and how the last push went.
+        `enabled` is false when it has none. Any member reads it.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitSync' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Team mode]
+      summary: Push the team workspace's skills to a branch
+      description: >
+        From the team's version, any member sets the target and queues its
+        first push, as a workspace's git sync does: one commit writing only
+        the branch's `.agentrq/` folder, `plugin.json` and
+        `skills/<teamId>/<name>/` for each of the team workspace's skills.
+        Every change to them, by any member, is pushed within seconds. It
+        pushes with the connection of the member who set it last, and stops
+        pushing once they leave the team. The change is recorded in the
+        team's activity.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, provider, repo]
+              properties:
+                version: { type: integer, format: int64, description: The team's version the change is made from. }
+                provider: { type: string, enum: [github, gitlab] }
+                repo: { type: string, example: acme/team-skills, description: owner/name on GitHub, the project's path on GitLab. }
+                branch: { type: string, default: agentrq }
+      responses:
+        '200':
+          description: The sync, with the team's version after the change; how its first push went shows on the next read
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/GitSync'
+                  - type: object
+                    properties:
+                      version: { type: integer, format: int64 }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamVersionConflict' }
+        '422':
+          description: The provider, repository or branch is not one a sync takes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    delete:
+      tags: [Team mode]
+      summary: Stop pushing the team workspace's skills
+      description: From the team's version. The branch and what was pushed stay as they are; 404 when it has no sync.
+      parameters:
+        - $ref: '#/components/parameters/TeamVersion'
+      responses:
+        '200': { $ref: '#/components/responses/TeamVersion' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamVersionConflict' }
+
   /teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills:
     parameters:
       - $ref: '#/components/parameters/TeamId'
@@ -4727,7 +4801,7 @@ components:
     GitSync:
       type: object
       properties:
-        enabled: { type: boolean, description: Whether the workspace has a git sync; false, nothing else is set. }
+        enabled: { type: boolean, description: Whether the workspace or team workspace has a git sync; false, nothing else is set. }
         provider: { type: string, enum: [github, gitlab] }
         repo: { type: string, example: acme/agent-notes }
         branch: { type: string, example: agentrq }

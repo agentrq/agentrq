@@ -95,8 +95,17 @@
               <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">Teammates in {{ team?.name }} see the workspaces you share here, and their tasks, read-only.</p>
               <WorkspaceSharing :team-id="teamId" @changed="store.loadWorkspaces(teamId)" />
               <h4 class="pt-4 text-sm font-bold text-gray-900 dark:text-zinc-100">Team workspaces</h4>
-              <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">The mission and self-learning strategy each one gives the agents of the workspaces shared into it.</p>
-              <TeamWorkspaceTexts :team-id="teamId" />
+              <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">Each one's settings: the mission and self-learning strategy it gives the agents of the workspaces shared into it, and where its skills are pushed.</p>
+              <p v-if="teamWorkspaces.length === 0" data-test="texts-empty" class="text-[11px] text-gray-500 dark:text-zinc-400">No workspace is shared with the team yet.</p>
+              <ul v-else class="divide-y divide-gray-100 dark:divide-zinc-800 border border-gray-100 dark:border-zinc-800 rounded-sm">
+                <li v-for="tw in teamWorkspaces" :key="tw.id">
+                  <router-link :to="teamWorkspaceSettings(teamId, tw.id)" data-test="team-workspace"
+                               class="flex items-center justify-between gap-3 px-4 py-3 text-sm font-bold text-gray-900 dark:text-zinc-100 hover:bg-gray-50 dark:hover:bg-zinc-800/50">
+                    <span class="truncate">{{ tw.name }}</span>
+                    <span class="shrink-0 text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500">Settings →</span>
+                  </router-link>
+                </li>
+              </ul>
             </section>
 
             <!-- Leaving, and deleting it for everyone. -->
@@ -147,14 +156,14 @@ import {
 import { rememberTeam, useTeamStore } from '../stores/teamStore';
 import { useToasts } from '../composables/useToasts';
 import {
-  describeActivity, expiresIn, inviteError, inviterName, isVersionConflict, settingsTabOf, teamSettings, timeAgo, useTeamMode,
+  describeActivity, expiresIn, inviteError, inviterName, isVersionConflict, settingsTabOf, teamSettings, teamWorkspaceSettings, timeAgo, useTeamMode,
 } from '../composables/useTeamMode';
+import { teamWorkspacesOf } from '../composables/useTeamTexts';
 import DeleteModal from '../components/DeleteModal.vue';
 import InviteLinkModal from '../components/InviteLinkModal.vue';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
 import TeamNameEditor from '../components/TeamNameEditor.vue';
-import TeamWorkspaceTexts from '../components/TeamWorkspaceTexts.vue';
 import WorkspaceSharing from '../components/WorkspaceSharing.vue';
 
 const TABS = [
@@ -174,6 +183,7 @@ const { notifySuccess } = useToasts();
 const { teamId, team, changeFailed } = useTeamMode();
 
 const tab = computed(() => settingsTabOf(route));
+const teamWorkspaces = computed(() => teamWorkspacesOf(store.workspacesOf(teamId.value)));
 const navTabs = computed(() => [
   ...TABS.map((t) => (t.id === 'invitations' ? { ...t, badge: invitations.value.length } : t)),
   DANGER_TAB,
@@ -321,6 +331,8 @@ watch(teamId, (id) => {
   if (!id) return;
   activities.value = null;
   load();
+  // The team workspaces the Workspaces tab links to.
+  store.loadWorkspaces(id).catch(() => {});
 }, { immediate: true });
 watch(tab, (t, before) => {
   if (t === 'activity' && before !== 'activity') loadActivity();

@@ -63,26 +63,23 @@
                         <p v-if="!isFork" :class="HELP">Optional. Absolute path the agent should work in.<span v-if="!canBrowseDirectories"> Browse for it in the desktop app.</span></p>
                       </div>
                     </div>
-                    <div class="space-y-2">
-                      <label for="workspaceMission" :class="LABEL">Mission Description</label>
-                      <MissionTemplatePicker v-model="form.description" class="ml-1 pb-1" />
-                      <textarea id="workspaceMission" v-model="form.description" rows="8" :class="['resize-none', FIELD]" placeholder="What are we building together?"></textarea>
+                  </div>
+
+                  <MissionStrategyFields v-model:mission="form.description" v-model:strategy="form.selfLearningLoopNote"
+                                         mission-id="workspaceMission" strategy-id="selfLearningNote" :strategy-disabled="isFork">
+                    <template #mission-help>
                       <p v-if="teamMission" data-test="team-mission-in-use" :class="HELP">
                         Its agent gets the mission of {{ teamMission.name }} in {{ teamMission.teamName }} instead.
                         <button type="button" data-test="copy-team-mission" class="font-semibold underline" @click="form.description = teamMission.mission">Copy it here</button>
                       </p>
-                    </div>
-                  </div>
-
-                  <fieldset :disabled="isFork" class="space-y-2 disabled:opacity-60">
-                    <label for="selfLearningNote" :class="LABEL">Self-Learning Strategy</label>
-                    <textarea id="selfLearningNote" v-model="form.selfLearningLoopNote" rows="6" :class="['resize-none', FIELD]" placeholder="Extract successful workarounds and record them in skills md files..."></textarea>
-                    <p :class="HELP">Guidance for the agent to optimize its strategy over time.</p>
-                    <p v-if="teamNote" data-test="team-note-in-use" :class="HELP">
-                      Its agent gets the self-learning strategy of {{ teamNote.name }} in {{ teamNote.teamName }} instead.
-                      <button type="button" data-test="copy-team-note" class="font-semibold underline" @click="form.selfLearningLoopNote = teamNote.selfLearningLoopNote">Copy it here</button>
-                    </p>
-                  </fieldset>
+                    </template>
+                    <template #strategy-help>
+                      <p v-if="teamNote" data-test="team-note-in-use" :class="HELP">
+                        Its agent gets the self-learning strategy of {{ teamNote.name }} in {{ teamNote.teamName }} instead.
+                        <button type="button" data-test="copy-team-note" class="font-semibold underline" @click="form.selfLearningLoopNote = teamNote.selfLearningLoopNote">Copy it here</button>
+                      </p>
+                    </template>
+                  </MissionStrategyFields>
                 </div>
 
                 <!-- Input -->
@@ -623,7 +620,7 @@
                 <SkillsPanel v-else-if="activeTab === 'skills'" :workspace-id="workspaceId" />
 
                 <!-- Git Sync: skills and memory pushed to a branch of the owner's repository. -->
-                <WorkspaceGitSync v-if="activeTab === 'git'" :workspace-id="workspaceId" />
+                <WorkspaceGitSync v-if="activeTab === 'git' && canGitSync" :workspace-id="workspaceId" />
 
                 <!-- Sharing: which of your teams see this workspace, and as what. -->
                 <div v-if="activeTab === 'sharing'" class="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
@@ -942,8 +939,9 @@ import SettingsTabs from '../components/SettingsTabs.vue';
 import SkillPage from '../components/SkillPage.vue';
 import SkillsPanel from '../components/SkillsPanel.vue';
 import WorkspaceGitSync from '../components/WorkspaceGitSync.vue';
+import { gitHosts } from '../composables/useGitHosts';
 import StartAgentPanel from '../components/StartAgentPanel.vue';
-import MissionTemplatePicker from '../components/MissionTemplatePicker.vue';
+import MissionStrategyFields from '../components/MissionStrategyFields.vue';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useFormat } from '../composables/useFormat';
 import { isCacheEnabled, sharedCache } from '../composables/useCachedTasks';
@@ -1349,8 +1347,11 @@ const navItems = [
 // application owns moves when something is installed.
 const EXTENSION_ICON = 'M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z';
 const DANGER_TAB = { id: 'danger', label: 'Danger Zone', divider: true, danger: true, icon: 'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z' };
+// Git Sync is offered only once an admin has set up GitHub or GitLab.
+const canGitSync = ref(false);
+gitHosts().then((h) => { canGitSync.value = h.github || h.gitlab; });
 const sidebarTabs = computed(() => [
-  ...navItems,
+  ...navItems.filter((t) => t.id !== 'git' || canGitSync.value),
   ...extensionTabs.tabs.value.map((tab, i) => ({ id: tab.id, label: tab.label, icon: EXTENSION_ICON, divider: i === 0 })),
   DANGER_TAB,
 ]);

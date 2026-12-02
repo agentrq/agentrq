@@ -1,0 +1,167 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package crud
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/mustafaturan/monoflake"
+)
+
+func teamSyncReq(user, version int64) entity.TeamGitSyncRequest {
+	return entity.TeamGitSyncRequest{UserID: user, TeamID: tkTeam, TeamWorkspaceID: tkBackend, Version: version}
+}
+
+func teamSyncSave(user, version int64, repo string) entity.SaveTeamGitSyncRequest {
+	return entity.SaveTeamGitSyncRequest{TeamGitSyncRequest: teamSyncReq(user, version), Provider: "github", Repo: repo}
+}
+
+// A member sets a team workspace's sync from the team's version, and its
+// skills are pushed with that member's connection, after their change or a
+// teammate's; it stops pushing once they leave the team.
+func TestGitSync_TeamWorkspace(t *testing.T) {
+	e := newGitSyncEnv(t)
+	e.install(t, "Acme", 9)
+	e.mustCreate(t, "team-only")
+
+	if rs, err := e.c.GetTeamGitSync(e.ctx, teamSyncReq(skOther, 0)); err != nil || rs.Enabled {
+		t.Fatalf("none yet: %+v, %v", rs, err)
+	}
+	if _, err := e.c.GetTeamGitSync(e.ctx, entity.TeamGitSyncRequest{UserID: skUser, TeamID: tkOtherTeam, TeamWorkspaceID: tkInfra}); !errors.Is(err, base.ErrNotFound) {
+		t.Fatalf("another team's: %v", err)
+	}
+	var se *SkillError
+	if _, err := e.c.SaveTeamGitSync(e.ctx, entity.SaveTeamGitSyncRequest{TeamGitSyncRequest: teamSyncReq(skUser, 1), Provider: "svn", Repo: "a/b"}); !errors.As(err, &se) {
+		t.Fatalf("an unknown host: %v", err)
+	}
+	var ve *entity.TeamVersionError
+	if _, err := e.c.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 7, "acme/skills")); !errors.As(err, &ve) || ve.Version != 1 {
+		t.Fatalf("from a replaced version: %v", err)
+	}
+
+	rs, err := e.c.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 1, " acme/skills.git "))
+	if err != nil || !rs.Enabled || rs.Version != 2 || rs.Repo != "acme/skills" || rs.Branch != DefaultGitSyncBranch {
+		t.Fatalf("saving: %+v, %v", rs, err)
+	}
+	if err := e.c.handleGitSync(e.ctx, skUser); err != nil || e.pusher.count() != 1 {
+		t.Fatalf("push: %v, %d pushes", err, e.pusher.count())
+	}
+	if got := e.pusher.pushes[0]; got.Repo != "acme/skills" || got.Token != "wtok-9-skills" {
+		t.Fatalf("pushed to %+v", got)
+	}
+	team := ".agentrq/skills/" + monoflake.ID(tkTeam).String()
+	files := e.pusher.files
+	if len(files) != 2 || files[team+"/team-only/SKILL.md"] == nil {
+		t.Fatalf("files %v", keys(files))
+	}
+	var man gitManifest
+	if err := json.Unmarshal(files[".agentrq/plugin.json"], &man); err != nil {
+		t.Fatal(err)
+	}
+	if man.Name != monoflake.ID(tkBackend).String() || len(man.Capabilities.Skills) != 1 || len(man.Capabilities.Memory) != 0 {
+		t.Fatalf("manifest %+v", man)
+	}
+	if n := len(e.events.actions); n < 2 || e.events.actions[n-2] != entity.ActionTeamGitSyncSave || e.events.actions[n-1] != entity.ActionTeamGitSyncPush {
+		t.Fatalf("events %v", e.events.actions)
+	}
+	if rs, _ := e.c.GetTeamGitSync(e.ctx, teamSyncReq(skOther, 0)); rs.LastCommit != "c1" || rs.LastError != "" {
+		t.Fatalf("a teammate reads %+v", rs)
+	}
+
+	// Nothing changed: no push. A new skill, queued by a teammate: pushed.
+	if err := e.c.handleGitSync(e.ctx, skOther); err != nil || e.pusher.count() != 1 {
+		t.Fatalf("unchanged: %v, %d pushes", err, e.pusher.count())
+	}
+	e.mustCreate(t, "second")
+	if err := e.c.handleGitSync(e.ctx, skOther); err != nil || e.pusher.count() != 2 || e.pusher.files[team+"/second/SKILL.md"] == nil {
+		t.Fatalf("a teammate's queue: %v, %d pushes", err, e.pusher.count())
+	}
+
+	// The member who set it leaves: it pushes nothing, and says why.
+	if err := e.db.Where("user_id = ? AND team_id = ?", skUser, tkTeam).Delete(&model.TeamMember{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	e.mustCreateAs(t, "third")
+	if err := e.c.handleGitSync(e.ctx, skOther); err != nil || e.pusher.count() != 2 {
+		t.Fatalf("after leaving: %v, %d pushes", err, e.pusher.count())
+	}
+	rs, _ = e.c.GetTeamGitSync(e.ctx, teamSyncReq(skOther, 0))
+	if !strings.Contains(rs.LastError, "no longer in the team") {
+		t.Fatalf("after leaving the sync reads %+v", rs)
+	}
+
+	// A teammate saves it again, and stops it.
+	if rs, err = e.c.SaveTeamGitSync(e.ctx, teamSyncSave(skOther, 2, "acme/skills")); err != nil || rs.Version != 3 {
+		t.Fatalf("saving again: %+v, %v", rs, err)
+	}
+	if _, err := e.c.DeleteTeamGitSync(e.ctx, teamSyncReq(skOther, 2)); !errors.As(err, &ve) || ve.Version != 3 {
+		t.Fatalf("stopping from a replaced version: %v", err)
+	}
+	if v, err := e.c.DeleteTeamGitSync(e.ctx, teamSyncReq(skOther, 3)); err != nil || v != 4 {
+		t.Fatalf("stopping: %d, %v", v, err)
+	}
+	if _, err := e.c.DeleteTeamGitSync(e.ctx, teamSyncReq(skOther, 4)); !errors.Is(err, base.ErrNotFound) {
+		t.Fatalf("stopping again: %v", err)
+	}
+}
+
+// mustCreateAs creates a team skill from the teammate's workspace.
+func (e *gitSyncEnv) mustCreateAs(t *testing.T, name string) {
+	t.Helper()
+	if _, err := e.agentSave(skForgn, monoflake.ID(skOther).String(), name, "", md(name, "About "+name+"."), nil); err != nil {
+		t.Fatalf("creating %s: %v", name, err)
+	}
+}
+
+func TestGitSync_TeamWorkspaceFailures(t *testing.T) {
+	setup := func(t *testing.T) *gitSyncEnv {
+		e := newGitSyncEnv(t)
+		e.install(t, "acme", 9)
+		e.mustCreate(t, "team-only")
+		if _, err := e.c.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 1, "acme/skills")); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	t.Run("the team's skills unread", func(t *testing.T) {
+		e := setup(t)
+		if err := e.db.Migrator().DropTable(&model.Skill{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.c.handleGitSync(e.ctx, skUser); err != nil {
+			t.Fatal(err)
+		}
+		if rs, _ := e.c.GetTeamGitSync(e.ctx, teamSyncReq(skUser, 0)); rs.LastError == "" || strings.Contains(rs.LastError, "no longer") {
+			t.Fatalf("the sync reads %+v", rs)
+		}
+	})
+	t.Run("reads and writes of the sync", func(t *testing.T) {
+		e := setup(t)
+		failTeamSQL(e.db, "query", "FROM `team_workspace_git_syncs`", 0)
+		if _, err := e.c.GetTeamGitSync(e.ctx, teamSyncReq(skUser, 0)); err == nil {
+			t.Error("get")
+		}
+		if err := e.c.handleGitSync(e.ctx, skUser); err == nil {
+			t.Error("a queued sync")
+		}
+		if err := e.db.Migrator().DropTable(&model.TeamWorkspaceGitSync{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.c.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 2, "o/r")); err == nil {
+			t.Error("save")
+		}
+		// A push whose result cannot be stored still answers.
+		job := e.c.pushGitJob(e.ctx, teamGitJob(model.TeamWorkspaceGitSync{ID: 1, TeamID: tkTeam, TeamWorkspaceID: tkBackend, UserID: skUser, Provider: "github", Repo: "acme/skills", Branch: "agentrq"}))
+		if job.LastCommit != "c1" || job.teamRow().TeamWorkspaceID != tkBackend {
+			t.Errorf("the push answered %+v", job)
+		}
+	})
+}

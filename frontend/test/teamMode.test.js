@@ -37,6 +37,7 @@ import {
   CONFLICT_NOTICE,
   SETTINGS_TABS,
   teamSettings,
+  teamWorkspaceSettings,
   settingsTabOf,
   describeActivity,
   timeAgo,
@@ -382,7 +383,7 @@ describe('landing on the home page', () => {
 describe('team workspaces and owners', () => {
   const shared = [
     { id: 'w1', name: 'backend', owner: alice },
-    { id: 'w2', name: 'api', sharedName: 'Backend ', owner: bob },
+    { id: 'w2', name: 'api', sharedName: 'Backend ', owner: bob, teamWorkspaceId: 9 },
     { id: 'w3', name: 'docs', owner: alice },
     { id: 'w4', name: 'backend', owner: alice },
     { id: 'w5', name: 'orphan' },
@@ -402,9 +403,9 @@ describe('team workspaces and owners', () => {
 
   it('lists workspaces by name, ignoring case, each owner once', () => {
     expect(teamWorkspaceList(shared)).toEqual([
-      { name: 'backend', owners: [alice, bob], workspaceIds: ['w1', 'w2', 'w4'] },
-      { name: 'docs', owners: [alice], workspaceIds: ['w3'] },
-      { name: 'orphan', owners: [], workspaceIds: ['w5'] },
+      { name: 'backend', owners: [alice, bob], workspaceIds: ['w1', 'w2', 'w4'], teamWorkspaceId: '9' },
+      { name: 'docs', owners: [alice], workspaceIds: ['w3'], teamWorkspaceId: '' },
+      { name: 'orphan', owners: [], workspaceIds: ['w5'], teamWorkspaceId: '' },
     ]);
     expect(teamWorkspaceList()).toEqual([]);
   });
@@ -485,6 +486,11 @@ describe('the team settings page in the URL', () => {
     expect(teamSettings(7)).toEqual({ path: '/teams/7/settings', query: { tab: 'members' } });
   });
 
+  it('opens a team workspace\'s settings on general by default', () => {
+    expect(teamWorkspaceSettings('tm1', 't1', 'git')).toEqual({ path: '/teams/tm1/team-workspaces/t1/settings', query: { tab: 'git' } });
+    expect(teamWorkspaceSettings('tm1', 9)).toEqual({ path: '/teams/tm1/team-workspaces/9/settings', query: { tab: 'general' } });
+  });
+
   it('opens on one of its tabs, and on members for anything else', () => {
     for (const tab of SETTINGS_TABS) expect(settingsTabOf({ query: { tab } })).toBe(tab);
     expect(SETTINGS_TABS).toEqual(['members', 'invitations', 'activity', 'workspaces', 'danger']);
@@ -536,6 +542,11 @@ describe('the activity log', () => {
     expect(line('teamWorkspace.created')).toBe('Alice started a team workspace');
     expect(line('teamWorkspace.textsChanged', { details: { name: 'api' } })).toBe('Alice changed the mission and self-learning strategy of api');
     expect(line('teamWorkspace.textsChanged')).toBe('Alice changed the mission and self-learning strategy of a team workspace');
+    expect(line('teamWorkspace.gitSyncChanged', { details: { name: 'api', provider: 'github', repo: 'acme/skills', branch: 'agentrq' } }))
+      .toBe('Alice set api to push its skills to acme/skills (agentrq)');
+    expect(line('teamWorkspace.gitSyncChanged', { details: { repo: 'acme/skills' } })).toBe('Alice set a team workspace to push its skills to acme/skills');
+    expect(line('teamWorkspace.gitSyncChanged', { details: { name: 'api' } })).toBe('Alice stopped pushing the skills of api');
+    expect(line('teamWorkspace.gitSyncChanged')).toBe('Alice stopped pushing the skills of a team workspace');
     expect(line('workspace.shareChanged', { details: { workspaceName: 'api', tasks: 'on', teamMission: 'off', teamSelfLearningNote: 'off' } }))
       .toBe('Alice changed what is shared of api: tasks; keeps its own mission and self-learning strategy');
     expect(line('pano.shared', { details: { docTitle: 'Plan' } })).toBe('Alice shared the Pano doc Plan');

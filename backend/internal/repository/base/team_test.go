@@ -27,7 +27,7 @@ var errTeamDB = errors.New("database unavailable")
 
 var teamT0 = time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
 
-var teamTables = []any{&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.TeamWorkspace{}, &model.PanoDoc{}, &model.PanoDocShare{}, &model.TeamManagementActivity{}, &model.MemoryExclusion{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.TeamSkillChoice{}}
+var teamTables = []any{&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.TeamWorkspace{}, &model.TeamWorkspaceGitSync{}, &model.PanoDoc{}, &model.PanoDocShare{}, &model.TeamManagementActivity{}, &model.MemoryExclusion{}, &model.Skill{}, &model.SkillFile{}, &model.WorkspaceSkill{}, &model.TeamSkillChoice{}}
 
 func openTeamDB(t *testing.T, d gorm.Dialector) *gorm.DB {
 	t.Helper()
@@ -396,6 +396,8 @@ func TestDeleteTeamTakesEverythingOfTheTeamAndKeepsTheLog(t *testing.T) {
 		// Another team's rows stay.
 		db.Create(&model.Team{ID: 2, Name: "other", Version: 1})
 		db.Create(&model.TeamMember{ID: 9, TeamID: 2, UserID: 11})
+		db.Create(&model.TeamWorkspaceGitSync{ID: 1, TeamID: 1, TeamWorkspaceID: 7, UserID: 10})
+		db.Create(&model.TeamWorkspaceGitSync{ID: 2, TeamID: 2, TeamWorkspaceID: 8, UserID: 11})
 		if err := dropBlobs(r.DeleteTeam(ctx, 1, 12, v, act(), TeamSkillCopies{})); !errors.Is(err, ErrNotFound) {
 			t.Errorf("deleting a team the caller is not in returned %v, want ErrNotFound", err)
 		}
@@ -409,7 +411,7 @@ func TestDeleteTeamTakesEverythingOfTheTeamAndKeepsTheLog(t *testing.T) {
 		if _, err := r.GetTeam(ctx, 1); !errors.Is(err, ErrNotFound) {
 			t.Errorf("the deleted team is still read (%v)", err)
 		}
-		for _, m := range []any{&model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}} {
+		for _, m := range []any{&model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.TeamWorkspaceGitSync{}} {
 			var n int64
 			db.Model(m).Where("team_id = 1").Count(&n)
 			if n != 0 {
@@ -423,6 +425,9 @@ func TestDeleteTeamTakesEverythingOfTheTeamAndKeepsTheLog(t *testing.T) {
 		db.Model(&model.TeamMember{}).Where("team_id = 2").Count(&left)
 		if left != 1 {
 			t.Errorf("another team has %d members after deleting team 1, want 1", left)
+		}
+		if n := countTeamRows(db, &model.TeamWorkspaceGitSync{}, "team_id = 2"); n != 1 {
+			t.Errorf("another team has %d git syncs after deleting team 1, want 1", n)
 		}
 	})
 }
