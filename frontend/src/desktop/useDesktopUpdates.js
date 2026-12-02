@@ -11,7 +11,7 @@ import { ref, watch } from 'vue'
  * the banner it shows when a service worker is waiting, with an "Update now"
  * button and a dismiss. The desktop app has no service worker, but it has the
  * same thing to say — so rather than build a second banner that looks almost
- * the same, this presents the Electron updater through the interface App.vue
+ * the same, this presents the desktop app's updater through the interface App.vue
  * already consumes.
  *
  * The result is that the desktop update prompt is, by construction, pixel

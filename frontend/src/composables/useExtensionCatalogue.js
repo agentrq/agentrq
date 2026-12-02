@@ -226,7 +226,7 @@ export function clampPercent(percent) {
   return Math.min(100, Math.max(0, Math.round(Number(percent) || 0)));
 }
 
-/** What a failure says: Tauri rejects with the reason itself, Electron with an Error. */
+/** What a failure says: Tauri rejects with the reason itself, JavaScript with an Error. */
 function reasonOf(err, otherwise) {
   return (typeof err === 'string' ? err : err?.message) || otherwise;
 }
@@ -265,8 +265,8 @@ export function useExtensionCatalogue({ bridge = globalThis.window?.agentrq?.ext
 
   /**
    * The Node.js extensions run on, as the Tauri app reports it: `installed`,
-   * `update`, `version` and `size`. Electron bundles Node and reports nothing,
-   * which reads as installed.
+   * `update`, `version` and `size`. A shell that reports nothing reads as
+   * installed.
    */
   const node = ref(null);
   const nodeInstalled = computed(() => node.value?.installed !== false);

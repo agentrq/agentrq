@@ -1065,7 +1065,7 @@ describe('useExtensionCatalogue', () => {
       return bridge;
     };
 
-    it('reads as installed where nothing is said, as in Electron', async () => {
+    it('reads as installed where nothing is said', async () => {
       const catalogue = useExtensionCatalogue({ bridge: fakeBridge() });
       await catalogue.load();
       expect(catalogue.node.value).toBeNull();

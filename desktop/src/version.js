@@ -7,7 +7,7 @@
  *
  * The desktop app, the web frontend and the Go backend each carry their own
  * version, and they are meant to be the same number. That matters more for the
- * desktop app than for the others: its version is what electron-updater
+ * desktop app than for the others: its version is what the updater
  * compares against a GitHub Release to decide whether an update exists. A
  * desktop build stamped lower than the release it came from would offer to
  * update to itself, forever.
@@ -80,7 +80,7 @@ export function compareVersions(versions) {
   }
   if (problems.length > 0) return { ok: false, version: null, problems }
 
-  // The desktop version is the reference: it is the one electron-updater
+  // The desktop version is the reference: it is the one the updater
   // compares against a release, so it is the one that must be right.
   const expected = versions.desktop
   for (const [name, version] of Object.entries(versions)) {
@@ -96,7 +96,7 @@ export function compareVersions(versions) {
  * Check that a git tag matches the version being built.
  *
  * Publishing `v0.5.0` from a tree stamped 0.4.8 would put artifacts named for
- * one version inside a release named for another, and electron-updater would
+ * one version inside a release named for another, and the updater would
  * then hand users an "update" to the build they already have.
  *
  * @param {string} ref  a git ref such as `refs/tags/v0.5.0`, or a bare tag

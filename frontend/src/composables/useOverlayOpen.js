@@ -8,10 +8,9 @@ import { useToasts } from './useToasts';
 /**
  * Whether the app has drawn something over the page: a menu, a dialog or a toast.
  *
- * A guest that is a native view sits above the whole page, so anything the app
- * draws where it is would vanish behind it — the Tauri side panel hides or
- * shrinks its guest while this is true. Electron's `<webview>` is part of the
- * page and ignores it.
+ * The side panel's guest is a native view that sits above the whole page, so
+ * anything the app draws where it is would vanish behind it — the desktop app
+ * hides or shrinks its guest while this is true.
  *
  * Menus and dialogs are found rather than registered: every one the app has
  * carries `role="dialog"` or `role="menu"`, so a new one is covered without

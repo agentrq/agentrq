@@ -7,6 +7,13 @@ const { contextBridge, ipcRenderer } = require('electron')
 /**
  * The seam between the shared Vue app and the desktop shell.
  *
+ * No app runs this file any more: it is the contract for `window.agentrq`.
+ * agentrq/agentrq-desktop's parity test runs it against a stand-in
+ * `require('electron')`, holds the Tauri bridge to it member for member, and
+ * names each Tauri command after the `agentrq:…` channel it invokes — so a
+ * member added here, or a channel renamed, is a change there too. That is why
+ * it still reads as an Electron preload.
+ *
  * Kept deliberately narrow — the renderer runs sandboxed with context
  * isolation, and every addition here is a hole in that boundary. Each method is
  * an explicit request the renderer can make, never a handle to an Electron
@@ -306,7 +313,10 @@ contextBridge.exposeInMainWorld('agentrq', {
   },
 
   sidePanel: {
-    /** Which guest the panel shows its page in: Electron's `<webview>`. */
+    /**
+     * Which guest the panel shows its page in. The desktop app declares its
+     * own, `tauri`; agentrq-desktop's parity test holds this one to Electron's.
+     */
     guest: 'electron',
     /**
      * The View menu's Side Panel item, and its Cmd/Ctrl+\ accelerator.

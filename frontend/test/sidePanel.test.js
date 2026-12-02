@@ -3,15 +3,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * The side panel, mounted, with a stand-in for the `<webview>` it creates —
- * jsdom has no guest pages, so the element records what it was asked to do and
- * the test plays the events a real one would fire.
+ * The side panel, mounted, with a stand-in for the guest the shell supplies —
+ * jsdom has no guest pages, so the stand-in records what it was asked to do and
+ * the test plays the events a real one would report.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 
 import SidePanel from '../src/components/SidePanel.vue'
+import { registerPanelGuest } from '../src/composables/usePanelGuest'
 import {
   MIN_MAIN,
   MIN_WIDTH,
@@ -21,46 +22,61 @@ import {
 } from '../src/composables/useSidePanel'
 
 function fakeGuest() {
-  const guest = document.createElement('div')
-  guest.history = { back: false, forward: false }
-  Object.assign(guest, {
+  const listeners = new Map()
+  const guest = {
+    history: { back: false, forward: false },
+    host: null,
+    url: null,
+    on(event, listener) {
+      if (!listeners.has(event)) listeners.set(event, new Set())
+      listeners.get(event).add(listener)
+      return () => listeners.get(event).delete(listener)
+    },
+    emit(event, payload) {
+      for (const listener of listeners.get(event) ?? []) listener(payload)
+    },
+    mount: vi.fn((host, url) => Object.assign(guest, { host, url })),
     loadURL: vi.fn(),
     goBack: vi.fn(),
     goForward: vi.fn(),
     reload: vi.fn(),
     stop: vi.fn(),
+    focus: vi.fn(),
     findInPage: vi.fn(),
     stopFindInPage: vi.fn(),
+    setVisible: vi.fn(),
+    setDragging: vi.fn(),
+    destroy: vi.fn(),
     canGoBack: () => guest.history.back,
     canGoForward: () => guest.history.forward,
-  })
+  }
   return guest
 }
 
-function fire(guest, type, fields = {}) {
-  const event = new Event(type)
-  Object.assign(event, fields)
-  guest.dispatchEvent(event)
-}
+/** Report `event` from `guest`, as the shell's guest would. */
+const fire = (guest, event, payload) => guest.emit(event, payload)
 
 let app
 let el
-let guests
+let guests = []
+
+registerPanelGuest('fake', () => {
+  const guest = fakeGuest()
+  guests.push(guest)
+  return guest
+})
 
 function mount({ url = '', open = true, full = false, width = null, bridge = { openExternal: vi.fn() } } = {}) {
+  // Every shell names its guest; this one is the stand-in above.
+  if (bridge) bridge.guest ??= 'fake'
   localStorage.setItem(SIDE_PANEL_STORAGE_KEY, JSON.stringify({ open, full, width, url }))
   resetSidePanelForTests()
   guests = []
-  const createGuest = () => {
-    const guest = fakeGuest()
-    guests.push(guest)
-    return guest
-  }
   el = document.createElement('div')
   // The row the panel shares with the main column.
   Object.defineProperty(el, 'clientWidth', { configurable: true, value: 1400 })
   document.body.appendChild(el)
-  app = createApp({ render: () => h(SidePanel, { createGuest, bridge }) })
+  app = createApp({ render: () => h(SidePanel, { bridge }) })
   app.mount(el)
   return { bridge, panel: useSidePanel() }
 }
@@ -100,9 +116,8 @@ describe('SidePanel', () => {
   it('reopens the page it was showing, at the width it was left', async () => {
     mount({ url: 'https://example.com/', width: 520 })
     expect(guests).toHaveLength(1)
-    expect(guests[0].getAttribute('src')).toBe('https://example.com/')
-    // A guest is transparent; a page with no background must not show the app's dark theme through it.
-    expect(guests[0].className).toContain('bg-white')
+    expect(guests[0].url).toBe('https://example.com/')
+    expect(guests[0].host).toBe($('[data-side-panel-host]'))
     expect($('[data-side-panel]').style.width).toBe('520px')
     expect($('[data-side-panel-address]').value).toBe('https://example.com/')
   })
@@ -110,7 +125,7 @@ describe('SidePanel', () => {
   it('loads what is typed into the address field', async () => {
     const { panel } = mount()
     await type('example.com')
-    expect(guests[0].getAttribute('src')).toBe('https://example.com/')
+    expect(guests[0].url).toBe('https://example.com/')
 
     await type('https://example.org/next')
     expect(guests).toHaveLength(1)
@@ -133,12 +148,12 @@ describe('SidePanel', () => {
     const guest = guests[0]
     guest.history.back = true
 
-    fire(guest, 'did-start-loading')
+    fire(guest, 'loading', true)
     await nextTick()
     expect($('[data-side-panel-reload]').title).toBe('Stop')
 
-    fire(guest, 'did-navigate', { url: 'https://example.com/next' })
-    fire(guest, 'did-stop-loading')
+    fire(guest, 'navigate', { url: 'https://example.com/next', inPage: false })
+    fire(guest, 'loading', false)
     await nextTick()
 
     expect($('[data-side-panel-address]').value).toBe('https://example.com/next')
@@ -154,18 +169,14 @@ describe('SidePanel', () => {
     input.focus()
     input.value = 'half-typ'
     input.dispatchEvent(new Event('input'))
-    fire(guests[0], 'did-navigate', { url: 'https://example.com/next' })
+    fire(guests[0], 'navigate', { url: 'https://example.com/next', inPage: false })
     await nextTick()
     expect(input.value).toBe('half-typ')
   })
 
-  it('follows a navigation inside the page, but not one in a frame', async () => {
+  it('follows a navigation inside the page', async () => {
     mount({ url: 'https://example.com/' })
-    fire(guests[0], 'did-navigate-in-page', { url: 'https://example.com/#frame', isMainFrame: false })
-    await nextTick()
-    expect($('[data-side-panel-address]').value).toBe('https://example.com/')
-
-    fire(guests[0], 'did-navigate-in-page', { url: 'https://example.com/#section', isMainFrame: true })
+    fire(guests[0], 'navigate', { url: 'https://example.com/#section', inPage: true })
     await nextTick()
     expect($('[data-side-panel-address]').value).toBe('https://example.com/#section')
   })
@@ -174,7 +185,7 @@ describe('SidePanel', () => {
     const { bridge } = mount({ url: 'https://example.com/' })
     const guest = guests[0]
     guest.history = { back: true, forward: true }
-    fire(guest, 'did-stop-loading')
+    fire(guest, 'loading', false)
     await nextTick()
 
     await click('[data-side-panel-back]')
@@ -184,7 +195,7 @@ describe('SidePanel', () => {
     expect(guest.goForward).toHaveBeenCalled()
     expect(guest.reload).toHaveBeenCalled()
 
-    fire(guest, 'did-start-loading')
+    fire(guest, 'loading', true)
     await nextTick()
     await click('[data-side-panel-reload]')
     expect(guest.stop).toHaveBeenCalled()
@@ -232,19 +243,11 @@ describe('SidePanel', () => {
     expect(panel.state.open).toBe(false)
   })
 
-  it('shows a failed load with a way to retry, and ignores an aborted one', async () => {
+  it('shows a failed load with a way to retry', async () => {
     mount({ url: 'https://example.com/' })
     const guest = guests[0]
 
-    fire(guest, 'did-fail-load', { errorCode: -3, errorDescription: 'ERR_ABORTED', isMainFrame: true })
-    await nextTick()
-    expect($('[data-side-panel-error]')).toBeNull()
-
-    fire(guest, 'did-fail-load', { errorCode: -105, errorDescription: 'ERR_NAME_NOT_RESOLVED', isMainFrame: false })
-    await nextTick()
-    expect($('[data-side-panel-error]')).toBeNull()
-
-    fire(guest, 'did-fail-load', { errorCode: -105, errorDescription: 'ERR_NAME_NOT_RESOLVED', isMainFrame: true })
+    fire(guest, 'fail', { code: -105, description: 'ERR_NAME_NOT_RESOLVED' })
     await nextTick()
     expect($('[data-side-panel-error]').textContent).toContain('ERR_NAME_NOT_RESOLVED')
 
@@ -255,7 +258,7 @@ describe('SidePanel', () => {
 
   it('names the error code when the guest gives no description', async () => {
     mount({ url: 'https://example.com/' })
-    fire(guests[0], 'did-fail-load', { errorCode: -7, isMainFrame: true })
+    fire(guests[0], 'fail', { code: -7 })
     await nextTick()
     expect($('[data-side-panel-error]').textContent).toContain('Error -7')
     expect($('[data-side-panel-error]').textContent).toContain('Open in browser')
@@ -298,7 +301,8 @@ describe('SidePanel', () => {
       const gesture = drag(1000, 900)
       await nextTick()
       expect(gesture.handle.setPointerCapture).toHaveBeenCalled()
-      expect(guests[0].parentElement.className).toContain('pointer-events-none')
+      expect(guests[0].host.className).toContain('pointer-events-none')
+      expect(guests[0].setDragging).toHaveBeenLastCalledWith(true)
       expect(el.querySelector('[data-side-panel-handle] [data-resize-grip]').className).toContain('bg-gray-500')
 
       gesture.move(900)
@@ -308,7 +312,8 @@ describe('SidePanel', () => {
 
       gesture.end()
       await nextTick()
-      expect(guests[0].parentElement.className).not.toContain('pointer-events-none')
+      expect(guests[0].host.className).not.toContain('pointer-events-none')
+      expect(guests[0].setDragging).toHaveBeenLastCalledWith(false)
       // Moves after the drag ended change nothing.
       window.dispatchEvent(new MouseEvent('pointermove', { clientX: 100 }))
       expect(panel.state.width).toBe(540)
@@ -382,7 +387,7 @@ describe('SidePanel', () => {
       }
       el = document.createElement('div')
       document.body.appendChild(el)
-      app = createApp({ render: () => h('div', [h('main'), h(SidePanel, { createGuest: fakeGuest })]) })
+      app = createApp({ render: () => h('div', [h('main'), h(SidePanel, { bridge: { guest: 'fake' } })]) })
       app.mount(el)
       return observer
     }
@@ -409,16 +414,16 @@ describe('SidePanel', () => {
     })
   })
 
-  it('makes a real webview element and reaches the shell bridge by default', async () => {
-    window.agentrq = { sidePanel: { openExternal: vi.fn() } }
+  it('reaches the shell bridge by default', async () => {
+    window.agentrq = { sidePanel: { guest: 'fake', openExternal: vi.fn() } }
+    guests = []
     localStorage.setItem(SIDE_PANEL_STORAGE_KEY, JSON.stringify({ open: true, width: 440, url: 'https://example.com/' }))
     resetSidePanelForTests()
     el = document.createElement('div')
     document.body.appendChild(el)
     app = createApp({ render: () => h(SidePanel) })
     app.mount(el)
-    const webview = el.querySelector('webview')
-    expect(webview.getAttribute('src')).toBe('https://example.com/')
+    expect(guests[0].url).toBe('https://example.com/')
     await click('[data-side-panel-external]')
     expect(window.agentrq.sidePanel.openExternal).toHaveBeenCalledWith('https://example.com/')
     delete window.agentrq
@@ -460,7 +465,7 @@ describe('SidePanel', () => {
 
       await find('agent')
       expect(guest.findInPage).toHaveBeenLastCalledWith('agent', { findNext: true })
-      fire(guest, 'found-in-page', { result: { activeMatchOrdinal: 1, matches: 4 } })
+      fire(guest, 'found', { active: 1, total: 4 })
       await nextTick()
       expect($('[data-side-panel-find-count]').textContent).toBe('1/4')
 
@@ -475,18 +480,18 @@ describe('SidePanel', () => {
       expect(guest.findInPage).toHaveBeenLastCalledWith('agent', { forward: false, findNext: false })
     })
 
-    it('counts nothing for a result with no numbers, or once the page navigates away', async () => {
+    it('counts no matches as 0/0, and none once the page navigates away', async () => {
       const { bridge, press } = findBridge()
       mount({ url: 'https://example.com/', bridge })
       const guest = guests[0]
       await press()
       await find('agent')
-      fire(guest, 'found-in-page', {})
+      fire(guest, 'found', { active: 0, total: 0 })
       await nextTick()
       expect($('[data-side-panel-find-count]').textContent).toBe('0/0')
 
-      fire(guest, 'found-in-page', { result: { activeMatchOrdinal: 2, matches: 3 } })
-      fire(guest, 'did-navigate', { url: 'https://example.com/next' })
+      fire(guest, 'found', { active: 2, total: 3 })
+      fire(guest, 'navigate', { url: 'https://example.com/next', inPage: false })
       await nextTick()
       expect($('[data-side-panel-find-count]').textContent).toBe('0/0')
     })
@@ -497,7 +502,7 @@ describe('SidePanel', () => {
       const guest = guests[0]
       await press()
       await find('agent')
-      fire(guest, 'found-in-page', { result: { activeMatchOrdinal: 1, matches: 2 } })
+      fire(guest, 'found', { active: 1, total: 2 })
       await find('')
 
       expect(guest.stopFindInPage).toHaveBeenCalledWith('clearSelection')
@@ -511,7 +516,6 @@ describe('SidePanel', () => {
       const { bridge, press } = findBridge()
       mount({ url: 'https://example.com/', bridge })
       const guest = guests[0]
-      guest.focus = vi.fn()
       await press()
       key($('[data-side-panel-find-input]'), { key: 'Escape' })
       await nextTick()
@@ -565,7 +569,7 @@ describe('SidePanel', () => {
 
       $('[data-side-panel-address]').value = 'https://example.com/'
       await type('https://example.com/')
-      fire(guests[0], 'did-fail-load', { errorCode: -105, errorDescription: 'Not found', isMainFrame: true })
+      fire(guests[0], 'fail', { code: -105, description: 'Not found' })
       await nextTick()
       await press()
       expect($('[data-side-panel-find]')).toBeNull()
@@ -734,7 +738,7 @@ describe('SidePanel', () => {
 
       items[1].click()
       await nextTick()
-      expect(guests[0].getAttribute('src')).toBe('agentrq-ext://digest/panel/today.html')
+      expect(guests[0].url).toBe('agentrq-ext://digest/panel/today.html')
       expect($('[data-side-panel-pages]')).toBeNull()
       // Named beside the address, by the name it was installed as.
       expect($('[data-side-panel-extension]').textContent.trim()).toBe('Digest')
