@@ -10,6 +10,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, h, ref } from 'vue'
 import { createPinia } from 'pinia'
+import { useTooltipStore } from '../src/stores/tooltipStore'
 
 const push = vi.fn()
 const replace = vi.fn()
@@ -154,12 +155,16 @@ describe('a teammate\'s task in team mode', () => {
     cloneTeamTask.mockResolvedValue({ task: { id: 'c1', workspaceId: 'm1' } })
     const el = await mount()
     const clone = el.querySelector('[data-test="clone-task"]')
-    // Its words are hidden where the header is narrow; its name never is.
-    expect(clone.getAttribute('aria-label')).toBe('Clone to my workspace')
+    // An icon only: its name is the label and the tooltip.
+    expect(clone.getAttribute('aria-label')).toBe('Clone this task to your workspace')
     expect(clone.querySelector('[data-test="clone-icon"]')).not.toBe(null)
-    expect(clone.querySelector('span.hidden').textContent).toBe('Clone to my workspace')
+    expect(clone.textContent.trim()).toBe('')
+    const tooltip = useTooltipStore()
     clone.dispatchEvent(new MouseEvent('mouseenter'))
+    expect(tooltip.visible).toBe(true)
+    expect(tooltip.text).toBe('Clone this task to your workspace')
     clone.dispatchEvent(new MouseEvent('mouseleave'))
+    expect(tooltip.visible).toBe(false)
 
     clone.click()
     await settle()
