@@ -20,6 +20,11 @@ export function canDeleteTask(task, archived) {
   return !archived && !!task;
 }
 
+/** Moving, like deleting, is open to any task outside an archived workspace. */
+export function canMoveTask(task, archived) {
+  return !archived && !!task;
+}
+
 /** The edit form lives under the task's own workspace, whichever list opened it. */
 export function taskEditPath(task) {
   return `/workspaces/${task.workspaceId}/tasks/${task.id}/edit`;

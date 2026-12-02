@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { describe, it, expect } from 'vitest'
-import { canEditTask, canDeleteTask, taskEditPath, withoutTask } from '../src/composables/useTaskRowActions'
+import { canEditTask, canDeleteTask, canMoveTask, taskEditPath, withoutTask } from '../src/composables/useTaskRowActions'
 
 describe('task row actions', () => {
   it('edits only tasks that have not run yet, and schedules', () => {
@@ -18,6 +18,9 @@ describe('task row actions', () => {
     expect(canDeleteTask({ status: 'completed' }, true)).toBe(false)
     expect(canDeleteTask({ status: 'completed' }, false)).toBe(true)
     expect(canDeleteTask(null, false)).toBe(false)
+    expect(canMoveTask({ status: 'ongoing' }, true)).toBe(false)
+    expect(canMoveTask({ status: 'ongoing' }, false)).toBe(true)
+    expect(canMoveTask(null, false)).toBe(false)
   })
 
   it('edits under the task’s own workspace', () => {
