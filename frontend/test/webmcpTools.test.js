@@ -229,6 +229,9 @@ describe('parity with the interface', () => {
     connectGitHub: 'finishes a GitHub install in the person\'s browser, with GitHub\'s one-time code',
     // Likewise GitLab's, on its way back from approving the application.
     connectGitLab: 'finishes a GitLab connect in the person\'s browser, with GitLab\'s one-time code',
+    // The fetch every function here goes through, exported for the event
+    // stream's sign-in check, which must renew a session the same way.
+    apiFetch: 'the fetch the functions here go through, not an action',
     // Builds a URL for an <img>/<a>; the bytes are fetched by the browser with
     // the session cookie, which an agent cannot replay outside the page.
     getAttachmentUrl: 'returns a URL the page renders, not an action',

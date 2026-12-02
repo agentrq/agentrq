@@ -21,7 +21,7 @@ import { apiBreaker } from './utils/circuitBreaker';
  * the app, so every call here — the session renewal included — waits it out
  * rather than hammering it.
  */
-const apiFetch = createAuthedFetch({
+export const apiFetch = createAuthedFetch({
   fetchImpl: apiBreaker.wrap((input, init) => fetch(input, init)),
   refreshUrl: `${API_BASE_URL}/auth/refresh`,
 });

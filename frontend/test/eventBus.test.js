@@ -459,6 +459,28 @@ describe('useEventBus', () => {
       expect(warn).toHaveBeenCalled()
     })
 
+    // The access token lasts a day, the refresh cookie a month: a stream that
+    // drops after a day must renew the session, not send it to login.
+    it('renews an expired access token instead of going to the login page', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      fetchMock
+        .mockResolvedValueOnce({ status: 401 })
+        .mockResolvedValueOnce({ ok: true, status: 200 })
+        .mockResolvedValueOnce({ status: 200 })
+      const href = vi.fn()
+      vi.stubGlobal('location', { pathname: '/workspaces/a', set href(v) { href(v) } })
+
+      useEventBus('0n1RenewTest').connect()
+      FakeEventSource.last().fail()
+      await vi.advanceTimersByTimeAsync(1000)
+
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        '/api/v1/auth/user', '/api/v1/auth/refresh', '/api/v1/auth/user',
+      ])
+      expect(href).not.toHaveBeenCalled()
+      expect(FakeEventSource.last().url).toBe('/api/v1/workspaces/0n1RenewTest/events')
+    })
+
     it('keeps the base path when redirecting to login', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       vi.spyOn(console, 'warn').mockImplementation(() => {})

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { ref, onUnmounted, unref, getCurrentInstance } from 'vue';
-import { API_BASE_URL } from './api';
+import { API_BASE_URL, apiFetch } from './api';
 import { apiBreaker } from './utils/circuitBreaker';
 
 // Shared across all useEventBus instances — ensures only one auth check fires at a time
@@ -18,9 +18,11 @@ let sharedAuthCheckPromise = null;
  */
 export const RESUME_RECONNECT_MS = 5000;
 
+// Through apiFetch, so an access token that aged out is renewed here like on
+// any other call: a plain fetch would send a still-renewable session to login.
 async function checkAuth() {
   if (sharedAuthCheckPromise) return sharedAuthCheckPromise;
-  sharedAuthCheckPromise = fetch(`${API_BASE_URL}/auth/user`)
+  sharedAuthCheckPromise = apiFetch(`${API_BASE_URL}/auth/user`)
     .then(res => res.status)
     .catch(() => null)
     .finally(() => { sharedAuthCheckPromise = null; });
