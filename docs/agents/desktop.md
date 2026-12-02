@@ -4,7 +4,7 @@
 
 The desktop app (Tauri) lives in agentrq-desktop, which pins this repository and
 builds from it: `frontend/`, the renderer entry in `desktop/src/renderer`, the
-bridge contract in `desktop/src/preload/index.js`, and the extension host in
+bridge contract in `desktop/src/contract.js`, and the extension host in
 `desktop/src/main/extensions` and `desktop/src/main/side-panel`. **CI here cannot
 see it break**: a change to any of those reaches the app when agentrq-desktop
 next moves its pin, and fails there. No workflow here runs `desktop/`'s tests
@@ -28,14 +28,14 @@ drift apart silently.
 - **`img-src` allows any `https:` host, on purpose.** A profile picture is the
   server's bucket or any operator-added OAuth2 provider; a host list broke
   every avatar in v0.16.0.
-- **`window.agentrq` is `desktop/src/preload/index.js`, member for member.**
-  The app's bridge is tested against that file, so a member added or renamed
-  there is a change in agentrq-desktop too. Components branch on
+- **`window.agentrq` is `desktop/src/contract.js`, member for member.**
+  The app's bridge is tested against that list, so a member, a command or a
+  payload key added or renamed there is a change in agentrq-desktop too. Components branch on
   `usePlatformStore()`, never on user-agent sniffing or probing for
   `window.agentrq`.
 - **Links leave for the real browser; the AgentRQ sign-in may not.**
-  `classifyLink` keeps auth URLs on the configured server in-app, because the
-  `at` cookie has to land in the app's jar.
+  The app's `core::links` keeps auth URLs on the configured server in-app,
+  because the `at` cookie has to land in the app's jar.
 - **Never make a `file:` URL followable.** Message bodies are agent-written.
   Rendered markdown strips the href and parks the URL in `data-file-url`
   (`frontend/src/utils/markdown.js`); clicking it is a bridge request.
@@ -50,8 +50,9 @@ drift apart silently.
   dropped from the stylesheet. `frontend/src/style.css` declares `@source './'`,
   and desktop-only *views* live in `frontend/src/desktop/` for that reason.
 - **macOS hides the title bar, so the page owns the window.** A window with no
-  title bar cannot be dragged until the page declares a region with the
-  `.app-drag` class, and the traffic lights are drawn over the page's top-left.
-  Both are gated on `platformStore.isMacDesktop`. The strip is
-  `DesktopTitleBar.vue`; anything clickable in it needs `.app-no-drag`, or the
-  drag region swallows the click.
+  title bar cannot be dragged until the page marks a region with
+  `data-tauri-drag-region="deep"`, and the traffic lights are drawn over the
+  page's top-left. Both are gated on `platformStore.isMacDesktop`. The strip is
+  `DesktopTitleBar.vue`; anything clickable in it needs
+  `data-tauri-drag-region="false"`, or the drag region swallows the click. CSS
+  `app-region` does nothing there: WKWebView ignores it.

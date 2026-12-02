@@ -2,18 +2,19 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-import { EXT_SCHEME } from './guest.js'
-
 /**
  * An Extension and its own pages in the side panel, talking to each other.
  *
- * The page side is `window.agentrq.panel` (the panel preload); the Extension
+ * The page side is `window.agentrq.panel` (each panel page's init script); the Extension
  * side is `ctx.panel`. Who a message is for is decided by **the address of
  * the page that sent it** — `agentrq-ext://<extension>/…` reaches that
  * Extension and no other — and never by anything in the message. A website in
  * the panel has no bridge to begin with, and if it had one its address would
  * name no Extension, so it would reach nothing.
  */
+
+/** The scheme an Extension's own pages are served from. */
+export const EXT_SCHEME = 'agentrq-ext'
 
 /** A message is a request between two pieces of this app, not a file transfer. */
 export const MAX_MESSAGE_BYTES = 1024 * 1024

@@ -11,7 +11,7 @@
  * into, and saying so is better than a button that cannot work.
  *
  * The bridge is checked as well as the platform, because those are two
- * different questions. A desktop build whose preload predates this feature is
+ * different questions. A desktop build whose bridge predates this feature is
  * still "desktop", but has no `chooseDirectory` to call: optional chaining then
  * resolves to undefined and the click does nothing at all, which is
  * indistinguishable from a broken button. Checking here means the button is not

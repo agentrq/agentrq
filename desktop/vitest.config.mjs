@@ -10,7 +10,7 @@ export default defineConfig({
     include: ['test/**/*.test.js'],
     coverage: {
       provider: 'v8',
-      include: ['src/main/**/*.js', 'src/version.js', 'src/copyright.js'],
+      include: ['src/main/**/*.js', 'src/contract.js', 'src/version.js', 'src/copyright.js'],
       // fetch-source.js is the shim that copies a directory, shells out to git
       // and unpacks an archive, and none of that is observable without a real
       // disk and a real git. Its
