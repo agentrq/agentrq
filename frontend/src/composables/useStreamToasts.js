@@ -7,8 +7,8 @@
  *
  * A pure decision, separate from the component that shows it, because the
  * component is not in the coverage include list and this is the part with rules
- * in it. The desktop app makes the same decision in
- * `desktop/src/main/notifications.js`; the two differ in what they can show —
+ * in it. The desktop app makes the same decision for its system
+ * notifications; the two differ in what they can show —
  * a toast here, a system notification there — not in what counts as news.
  *
  * ## Why the sender decides, and not the event type

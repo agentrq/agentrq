@@ -10,6 +10,12 @@ It is a **client**. Your AgentRQ server keeps running wherever you run it —
 localhost, a machine on your network, or a hosted instance — and the app
 connects to it.
 
+It is built on [Tauri](https://tauri.app) in
+[agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop), and uses
+the webview your operating system already has (WebKit on macOS and Linux,
+WebView2 on Windows) rather than shipping a browser of its own, so the download
+is around 15 MB.
+
 ---
 
 ## Installing
@@ -21,7 +27,7 @@ curl -fsSL https://agentrq.com/install.sh | sh
 ```
 
 That is also how you update — run the same command again and it replaces the
-app in place. It installs the [Tauri build](#preview-tauri-build) from
+app in place. It installs the latest release of
 [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop/releases/latest):
 it works out which build matches your machine, checks the download against the
 SHA-256 GitHub records for it, and installs **AgentRQ Tauri** to `/Applications`
@@ -53,7 +59,7 @@ In PowerShell:
 irm https://agentrq.com/install.ps1 | iex
 ```
 
-Run it again to update. It picks the Tauri setup program from the latest
+Run it again to update. It picks the setup program from the latest
 release of agentrq/agentrq-desktop, checks it against the SHA-256 GitHub records
 for it, and runs it silently. It installs for your user only, so it needs no
 administrator rights.
@@ -104,11 +110,8 @@ warning means rather than clicking through blind:
   **Run anyway**.
 - **Linux**: no warning.
 
-The other consequence is on macOS, and it is not cosmetic: **an unsigned macOS
-build cannot update itself.** macOS validates an application's signature before
-replacing it, so the app can check for updates and tell you one exists, but
-cannot install it. That is what the install command is for. Windows and Linux
-update normally. See [Auto-update](#auto-update).
+Updates are unaffected: the app checks each one against its own signing key,
+not the operating system's. See [Auto-update](#auto-update).
 
 ---
 
@@ -126,13 +129,13 @@ To point at a different server afterwards, use **Switch Server** in the
 application menu (macOS: `AgentRQ` menu; Windows and Linux: `File`).
 **Log Out** clears the session without forgetting the server.
 
-The choice is stored in `agentrq-desktop.json` under the app's data directory:
+The choice is stored in the app's data directory:
 
 | Platform | Location |
 |---|---|
-| macOS | `~/Library/Application Support/agentrq-desktop/` |
-| Windows | `%APPDATA%\agentrq-desktop\` |
-| Linux | `~/.config/agentrq-desktop/` |
+| macOS | `~/Library/Application Support/com.agentrq.desktop.tauri/` |
+| Windows | `%APPDATA%\com.agentrq.desktop.tauri\` |
+| Linux | `~/.local/share/com.agentrq.desktop.tauri/` |
 
 ---
 
@@ -152,13 +155,13 @@ a shortcut to create a task.
 **Global shortcut.** `Cmd/Ctrl+Shift+N` creates a task from anywhere, even when
 the app is not focused.
 
-**Deep links.** `agentrq://` URLs open the app at a specific place:
+**Deep links.** `agentrq-tauri://` URLs open the app at a specific place:
 
 ```
-agentrq://workspaces/<workspaceId>
-agentrq://workspaces/<workspaceId>/tasks/<taskId>
-agentrq://events
-agentrq://workflows
+agentrq-tauri://workspaces/<workspaceId>
+agentrq-tauri://workspaces/<workspaceId>/tasks/<taskId>
+agentrq-tauri://events
+agentrq-tauri://workflows
 ```
 
 Useful in a Slack message, a calendar invite, or a script.
@@ -234,24 +237,12 @@ banner stays until you act on it or close it with the ✕ — a later check will
 take it away, and dismissing it keeps it away until a newer version appears.
 Ignore it and the update installs the next time you quit.
 
-On a build that cannot replace itself — an unsigned macOS app, which Squirrel
-refuses to update — **Update now** runs the one-command installer for you
-instead: it closes the app, installs the new version, and reopens it. Nothing to
-copy into a terminal.
+Where the app cannot replace itself, **Update now** runs the one-command
+installer for you instead: it closes the app, installs the new version, and
+reopens it. Nothing to copy into a terminal.
 
 **Check for Updates…** in the application menu asks immediately and tells you
 what it found. A background check that finds nothing stays silent.
-
-> **macOS needs a signed build.** An unsigned build reports *"This build is not
-> signed, so it cannot update itself"* — macOS refuses to replace an unsigned
-> app in place. Update with the install command instead, which is not subject to
-> that check:
->
-> ```sh
-> curl -fsSL https://agentrq.com/install.sh | sh -s -- --quit --force
-> ```
->
-> Windows and Linux are unaffected and update themselves normally.
 
 ---
 
@@ -280,7 +271,7 @@ AgentRQ**, Windows **Settings → System → Notifications**. Then check the
 workspace is not muted under **Workspace Settings → Notifications**. Remember
 that only agent activity notifies.
 
-**`agentrq://` links do nothing.**
+**`agentrq-tauri://` links do nothing.**
 The app registers the scheme when it first runs, so launch it once. On Linux
 you may need `update-desktop-database`. If another application has claimed the
 scheme, the operating system will prefer that one.
@@ -293,7 +284,8 @@ a moment.
 
 **The window opened somewhere I cannot see it.**
 It should not — saved positions are checked against your current displays. If it
-happens, delete `agentrq-window.json` from the data directory above and relaunch.
+happens, quit the app, delete its window state file from the data directory
+above, and relaunch.
 
 **Starting over.**
 Quit the app and delete its data directory. That clears the server URL, the
@@ -302,100 +294,28 @@ server.
 
 ---
 
-## Preview: Tauri build
+## Known differences from a browser
 
-There is a second build of the desktop app, on [Tauri](https://tauri.app)
-instead of Electron. It is the same application: the same views, built from the
-same code, with the features above. What changes is the shell around it. Tauri
-uses the webview your operating system already has (WebKit on macOS and Linux,
-WebView2 on Windows) rather than shipping a browser of its own, so the
-download is around 15 MB instead of 100 to 230 MB, and the app uses less
-memory.
+- **Extensions run on a Node.js the app downloads.** The first time you install an extension, the Extensions page offers to download Node.js v24.22.1 from nodejs.org, once, with its checksum pinned. The download is 27.5 MB on Apple silicon Macs, 29.3 MB on Intel Macs, 32.0 MB on Linux x64, 31.0 MB on Linux arm64, 37.7 MB on Windows x64 and 33.8 MB on Windows arm64. Only the `node` binary is kept in the data directory: 82 to 127 MB unpacked.
+- WKWebView lacks public permission hooks for geolocation, notifications and screen capture, so side-panel pages cannot request them on macOS.
+- On macOS 13 and earlier, WKWebView ignores `data_store_identifier`, so side-panel pages run incognito and do not retain cookies across restarts.
+- On macOS, WKWebView process crashes are not reported to the app, so a crashed webview stays blank until manually reloaded with `Cmd+R`.
+- In the side panel, WebKit makes no new window of a Cmd/Ctrl-click, so link clicks there go to the system browser instead of an in-app window.
 
-**The install commands install the Tauri build.** They no longer install the
-Electron app: an Electron app already installed stays as it is, and the Tauri
-build installs beside it. The Tauri build updates from its own
-`latest-tauri.json` feed.
+### Coming from the Electron app
 
-### Installing it
-
-The [install commands](#installing) above install it, and run again, update it.
-`--tauri` and `AGENTRQ_TAURI=1`, which older instructions add, are still
-accepted and change nothing.
-
-Or by hand from the
-[latest release](https://github.com/agentrq/agentrq-desktop/releases/latest) of
-[agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop), where the
-Tauri build lives, download the
-assets named `AgentRQ-Tauri-<version>-<arch>.<ext>`:
-- **macOS**: `AgentRQ-Tauri-<version>-arm64.dmg` (Apple silicon) or `AgentRQ-Tauri-<version>-x64.dmg` (Intel)
-- **Windows**: `AgentRQ-Tauri-<version>-x64.exe` (NSIS setup installer)
-- **Linux**: `AgentRQ-Tauri-<version>-<x64|arm64>.AppImage` or `AgentRQ-Tauri-<version>-<x64|arm64>.deb`
-
-The preview installs beside the Electron app, not over it. It is called
-**AgentRQ Tauri**, it opens `agentrq-tauri://` links rather than `agentrq://`,
-and it keeps its own data, so you connect and sign in again the first time:
-
-| Platform | Data directory |
-|---|---|
-| macOS | `~/Library/Application Support/com.agentrq.desktop.tauri/` |
-| Windows | `%APPDATA%\com.agentrq.desktop.tauri\` |
-| Linux | `~/.local/share/com.agentrq.desktop.tauri/` |
-
-The first-launch security warning and the rest of this guide apply to it as
-they do to the Electron app.
-
-### Differences that remain
-
-Each of the following differences remains between the Tauri preview and the Electron app:
-
-- **Extensions run on a Node.js the app downloads.** The Electron app runs extensions on the Node.js inside Electron. The preview ships without one, so the first time you install an extension, the Extensions page offers to download Node.js v24.22.1 from nodejs.org, once, with its checksum pinned. The download is 27.5 MB on Apple silicon Macs, 29.3 MB on Intel Macs, 32.0 MB on Linux x64, 31.0 MB on Linux arm64, 37.7 MB on Windows x64 and 33.8 MB on Windows arm64. Only the `node` binary is kept in the data directory: 82 to 127 MB unpacked.
-- WKWebView lacks public permission hooks for geolocation, notifications and screen capture, so side-panel guests cannot request them on macOS.
-- On macOS 13 and earlier, WKWebView ignores `data_store_identifier`, so side-panel guests run incognito and do not retain cookies across restarts.
-- On macOS, WKWebView process crashes are not reported through wry, so a crashed webview stays blank until manually reloaded with `Cmd+R`.
-- During preview, deep links use the `agentrq-tauri://` scheme and bundle ID `com.agentrq.desktop.tauri` to avoid conflicting with Electron.
-- In the side panel, WebKit makes no new window of a Cmd/Ctrl-click, so user link clicks are routed to the system browser instead of an in-app window.
+Releases up to v0.19.25 also shipped an Electron app, called **AgentRQ**. It is
+no longer built and gets no more updates. The install commands install this app
+beside it, under its own name and with its own data, so connect and sign in
+once; then remove the Electron app the way you remove any other.
 
 ---
 
 ## Building it yourself
 
-```bash
-make install        # dependencies for the whole repo
-make desktop-dev    # run the desktop app against a local server
-make desktop        # build installers into desktop/release/
-```
-
-`make desktop-dev` expects an AgentRQ server on `http://localhost:3000` — `make
-dev` in another terminal gives you one. Point it elsewhere with
-`AGENTRQ_SERVER_URL`:
-
-```bash
-AGENTRQ_SERVER_URL=https://agentrq.example.com make desktop-dev
-```
-
-The renderer is built from `frontend/src`, so a change to the web app appears in
-the desktop app with no separate step.
-
-The Tauri preview lives in
+The app is built and released from
 [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop), which
-pins this repository as a submodule and builds the same renderer.
-
-Deeper detail — how the app:// proxy works, why the connection screen lives
-where it does, how to run the verification scripts — is in
-[`desktop/README.md`](../desktop/README.md).
-
----
-
-## Releasing
-
-Pushing a `v*` tag builds on all three platforms and publishes installers and
-the update manifests to a GitHub Release, which is also the update feed. The
-desktop, frontend and backend versions must agree, and the tag must match them;
-the release is published only once every platform has finished, so nobody sees a
-release missing the installer for their machine.
-
-To enable signing, add `MAC_CERTIFICATE`, `MAC_CERTIFICATE_PASSWORD`,
-`APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` as repository
-secrets, plus `WIN_CERTIFICATE` and `WIN_CERTIFICATE_PASSWORD` for Windows. No
-code changes are needed — the workflow builds unsigned when they are absent.
+pins this repository as a submodule and builds the same renderer from
+`frontend/src`. A change to the web app reaches the desktop app when that pin
+moves. How to build it, run it against a local server and verify it is in its
+README.

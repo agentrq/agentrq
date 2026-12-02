@@ -21,7 +21,7 @@ index: the detail lives in `docs/agents/`, one note per subsystem.
 
 - `backend/` — Go backend (Fiber HTTP, GORM, MCP server)
 - `frontend/` — Vue3 frontend, and the single source of UI for **both** the web and desktop builds
-- `desktop/` — Electron shell; its renderer is built from `frontend/src`
+- `desktop/` — the code the desktop app (agentrq/agentrq-desktop, Tauri) builds from here: its renderer entry, the `window.agentrq` bridge contract and the extension host. There is no Electron app any more
 - `daemon/` — `agentrqd`, which runs agents on somebody's machine. A **separate Go module**, wired in with a `replace` directive, and **Apache-2.0**: it must never import the AGPL `backend/`
 - `wasm-hooks/` — the built-in event hooks (WebAssembly, built for `wasip1`) and the Go SDK for writing one. A **separate Go module** and **Apache-2.0**, like `daemon/`. Not `hooks/`: a root folder by that name would ship inside the Gemini extension
 - `installers/` — the desktop and `agentrqd` install scripts (Apache-2.0); agentrq.com serves agentrq-landing's copy of each
@@ -35,13 +35,11 @@ index: the detail lives in `docs/agents/`, one note per subsystem.
 Each line says what the note will stop you getting wrong.
 
 - **[Desktop app](docs/agents/desktop.md)** — `desktop/`, and *any* frontend
-  change, since the desktop build renders the same Vue app. The `app://` proxy
-  and why a cross-origin API call can never carry the auth cookie; how a profile
-  keeps the name of the account it belongs to; why every main-process await
-  needs a deadline; and five traps that leave no trace in source — Tailwind's
-  scan root, the macOS title bar, macOS URL schemes, the macOS sandbox log
-  line, and the Linux app icon.
-- **The Tauri desktop app lives in
+  change, since the desktop app renders the same Vue app. Why a cross-origin
+  API call can never carry the auth cookie, why `window.agentrq` is one file
+  member for member, and two traps that leave no trace in source — Tailwind's
+  scan root and the macOS title bar.
+- **The desktop app lives in
   [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop)**, with
   its notes. It pins this repository and builds `frontend/`,
   `desktop/src/renderer`, `desktop/src/preload` and `desktop/src/main/extensions`

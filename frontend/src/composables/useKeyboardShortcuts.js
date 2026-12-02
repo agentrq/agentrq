@@ -14,8 +14,7 @@ import { onMounted, onUnmounted } from 'vue';
  *
  * - **Cmd/Ctrl+N** is *New Window* in every browser, claimed by the browser's
  *   own menu. (Cmd+Shift+N is *New Incognito Window*, so shifting it does not
- *   help either — see `desktop/src/main/menu.js`, which reaches the same
- *   conclusion for the desktop menu.)
+ *   help either; the desktop app's menu reaches the same conclusion.)
  * - **Cmd+H** is *Hide Application* on macOS, handled by the window server
  *   before any application — browser or Electron — is offered the event.
  * - **Cmd+M** is *Minimize Window* on macOS, in the standard Window menu.
@@ -42,7 +41,7 @@ import { onMounted, onUnmounted } from 'vue';
  * - **On the desktop the one chord worth having is not the page's to bind.**
  *   Cmd/Ctrl+Shift+N opens the task form through the application menu and a
  *   global shortcut, both in the main process, so it works whether or not the
- *   window even has focus — see `desktop/src/main/menu.js`.
+ *   window even has focus.
  *
  * So a bare letter is the whole scheme: one binding to explain, and one thing
  * that can break.
@@ -363,7 +362,7 @@ export function routeWorkspaceId(route) {
  * task in the wrong place. With none, the workspace list, to make one.
  *
  * The desktop menu answers the same question from its recent-workspace list
- * (`newTaskRoute` in `desktop/src/main/index.js`); this is the browser's
+ * (in agentrq/agentrq-desktop); this is the browser's
  * equivalent, using what the router already knows.
  *
  * @param {string | undefined} currentWorkspaceId

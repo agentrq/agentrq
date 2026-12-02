@@ -1,20 +1,14 @@
-name: Desktop Release
+name: Release
 
-# The published GitHub Release is also the auto-update feed: electron-updater
-# reads the latest*.yml manifests published alongside the installers. Anything
-# that breaks this workflow stops existing installs updating, not just new
-# downloads.
+# Checks a v* tag, creates its draft release, and publishes it once the server
+# and daemon release workflows have uploaded into it. The desktop app is
+# released from agentrq/agentrq-desktop.
 on:
   push:
     tags:
       - 'v*'
-  # A packaging break is invisible to the ordinary test workflow, which never
-  # runs electron-builder. This job builds without publishing so review catches
-  # it instead of a release attempt.
   pull_request:
     paths:
-      - 'desktop/**'
-      - 'frontend/**'
       - '.github/workflows/desktop-release.yml'
   workflow_dispatch:
 
@@ -22,7 +16,7 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  # Cheap, and it fails the whole release before any 20-minute build starts.
+  # Cheap, and it fails the whole release before any build starts.
   versions:
     name: Version sync
     runs-on: ubuntu-latest
@@ -54,10 +48,8 @@ jobs:
 
       # A tag is just a pointer, and it can be pushed from any commit — a
       # branch that is still in review, or one that was never opened as a pull
-      # request at all. Shipping that means the release, the auto-update feed
-      # and main all disagree about what the app is. The check is here rather
-      # than in the build matrix so it fails in seconds, before a draft exists
-      # or a 20-minute build starts.
+      # request at all. Shipping that means the release and main disagree. The
+      # check fails in seconds, before a draft exists.
       - name: Check the tagged commit is on main
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -68,20 +60,10 @@ jobs:
           fi
           echo "tagged commit is on main"
 
-      # Create the draft up front so nothing downstream ever has to.
-      #
-      # electron-builder creates the release when it finds none, and in v0.4.10
-      # that raced three ways: the matrix runs in parallel, and a single job
-      # runs several publishers at once (macOS logged "creating GitHub release
-      # reason=release doesn't exist" twice in the same second). GitHub permits
-      # more than one *draft* sharing a tag, so the duplicates were accepted
-      # silently and the uploads scattered across them. The publish job then
-      # promoted whichever one `gh` resolved, and v0.4.10 shipped with the
-      # macOS and Windows artifacts but none of the four Linux ones — every job
-      # green, the release quietly incomplete.
-      #
-      # With the draft already present, every publisher takes the "found it"
-      # path and they all upload to the same release.
+      # Create the draft up front so nothing downstream ever has to. GitHub
+      # permits more than one *draft* sharing a tag, so publishers racing to
+      # create it scatter their uploads across duplicates; with the draft
+      # already present, every publisher takes the "found it" path.
       - name: Create the draft release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -96,138 +78,36 @@ jobs:
             echo "Created draft release $TAG"
           fi
 
-  build:
-    name: Build ${{ matrix.os }}
-    needs: versions
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
-    permissions:
-      contents: write
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '26'
-
-      - name: Use npm 12.2.0
-        run: npm install -g npm@12.2.0
-
-      # The renderer is built from ../frontend/src, and those modules resolve
-      # their own dependencies out of frontend/node_modules.
-      - name: Install frontend dependencies
-        working-directory: frontend
-        run: npm ci
-
-      - name: Install desktop dependencies
-        working-directory: desktop
-        run: npm ci
-
-      - name: Test
-        working-directory: desktop
-        run: npm run test:coverage
-
-      # Signing is credential-gated rather than assumed. Without a certificate
-      # the build still succeeds and ships unsigned: Windows and Linux install
-      # and update normally, while macOS auto-update stays unavailable because
-      # Squirrel.Mac refuses to install onto an unsigned app. Adding the
-      # secrets is all that is needed to turn it on.
-      - name: Detect signing credentials
-        id: signing
-        shell: bash
-        run: |
-          if [ -n "${{ secrets.MAC_CERTIFICATE }}${{ secrets.WIN_CERTIFICATE }}" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::No signing certificate configured; building unsigned. macOS auto-update will not work for this release."
-          fi
-
-      - name: Build and publish
-        working-directory: desktop
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # macOS Developer ID, and the Apple account used to notarize.
-          CSC_LINK: ${{ secrets.MAC_CERTIFICATE }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          # Windows certificate, reusing electron-builder's CSC_* convention.
-          WIN_CSC_LINK: ${{ secrets.WIN_CERTIFICATE }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CERTIFICATE_PASSWORD }}
-          # Without this, electron-builder hunts the runner's keychain and
-          # fails confusingly instead of building an unsigned app.
-          CSC_IDENTITY_AUTO_DISCOVERY: ${{ steps.signing.outputs.available }}
-        run: |
-          npm run build
-
-          # An empty CSC_LINK is not the same as an unset one. GitHub Actions
-          # defines the variable as "" when the secret does not exist, and
-          # electron-builder then resolves that empty string as a certificate
-          # path -- landing on the working directory and dying with
-          # "<projectDir> not a file" before it packages anything.
-          #
-          # Pull request builds cannot catch this: electron-builder detects a
-          # PR and skips code signing entirely ("Current build is a part of
-          # pull request, code signing will be skipped"), so the empty value is
-          # never resolved. It only surfaces on a tag build, which is the worst
-          # possible moment to find out.
-          if [ "${{ steps.signing.outputs.available }}" != "true" ]; then
-            unset CSC_LINK CSC_KEY_PASSWORD WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
-          fi
-
-          # A tag is the only thing that publishes. Asking "is this a pull
-          # request?" instead let a manual run from any branch reach the
-          # `always` path: electron-builder finds no release for the version in
-          # package.json, creates one itself, and uploads installers built from
-          # unmerged code under a tag that does not exist yet. Worse, the draft
-          # it leaves behind is then adopted by the real tag build — which
-          # deliberately reuses an existing release for its tag — mixing
-          # artifacts from two different trees into one release.
-          #
-          # Dispatching the workflow against a tag still publishes, which is
-          # the escape hatch for a release that failed halfway.
-          if [ "${{ startsWith(github.ref, 'refs/tags/v') }}" = "true" ]; then
-            npx electron-builder --publish always
-          else
-            # Prove it packages; publish nothing.
-            npx electron-builder --publish never
-          fi
-
-      # Kept for a tag build too: if publishing ever fails, the installers are
-      # still recoverable from the run rather than needing a rebuild.
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: agentrq-desktop-${{ matrix.os }}
-          retention-days: 14
-          if-no-files-found: error
-          path: |
-            desktop/release/*.dmg
-            desktop/release/*.zip
-            desktop/release/*.exe
-            desktop/release/*.AppImage
-            desktop/release/*.deb
-            desktop/release/latest*.yml
-
-  # electron-builder attaches to a draft; publishing only once every platform
-  # has finished means users never see a release missing the installer for
-  # their machine, and electron-updater never reads a half-populated feed.
+  # Publishing only once the server and the daemon have uploaded means nobody
+  # sees, and no agentrqd updates from, a release missing their files.
   publish:
     name: Publish release
-    needs: build
+    needs: versions
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - name: Wait for the server and daemon uploads
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          # The last file each release workflow uploads.
+          want="agentrq_${TAG#v}_checksums.txt agentrqd.json"
+          for i in $(seq 1 120); do
+            have="$(gh release view "$TAG" --json assets -q '.assets[].name' --repo "$GITHUB_REPOSITORY" || true)"
+            missing=""
+            for f in $want; do
+              printf '%s\n' "$have" | grep -qxF "$f" || missing="$missing $f"
+            done
+            [ -n "$missing" ] || exit 0
+            echo "waiting for:$missing"
+            sleep 30
+          done
+          echo "::error::$TAG is still missing:$missing"
+          exit 1
 
       - name: Publish the draft release
         env:
