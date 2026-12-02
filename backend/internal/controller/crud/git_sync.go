@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -383,21 +382,21 @@ func (c *controller) pushGitJob(ctx context.Context, job gitSyncJob) gitSyncJob 
 	row := job.WorkspaceGitSync
 	snapshot, message := c.gitSnapshot, "Sync skills and memory from AgentRQ"
 	if job.TeamWorkspaceID != 0 {
-		snapshot = func(ctx context.Context, _ model.WorkspaceGitSync, want func(string) bool) (map[string][]byte, string, error) {
+		snapshot = func(ctx context.Context, _ model.WorkspaceGitSync, want func(string) bool) (gitsync.Snapshot, string, error) {
 			return c.gitTeamSnapshot(ctx, job, want)
 		}
 		message = "Sync team skills from AgentRQ"
 	}
 	// A push the breaker holds back reads no content.
 	var held time.Time
-	files, digest, err := snapshot(ctx, row, func(digest string) bool {
+	snap, digest, err := snapshot(ctx, row, func(digest string) bool {
 		if digest == row.Digest && row.LastError == "" {
 			return false
 		}
 		held = c.gitBreakerOpen(row)
 		return held.IsZero()
 	})
-	if err == nil && files == nil && held.IsZero() {
+	if err == nil && snap.Files == nil && held.IsZero() {
 		return job
 	}
 	if !held.IsZero() {
@@ -405,7 +404,7 @@ func (c *controller) pushGitJob(ctx context.Context, job gitSyncJob) gitSyncJob 
 	}
 	var res gitsync.Result
 	if err == nil {
-		res, err = c.pushGitFiles(ctx, row, files, message)
+		res, err = c.pushGitFiles(ctx, row, snap, message)
 		var limited *gitsync.RateLimitedError
 		switch {
 		case errors.As(err, &limited):
@@ -494,8 +493,8 @@ func gitSyncError(err error) string {
 	return msg
 }
 
-// pushGitFiles pushes files with the token row's provider gives its owner.
-func (c *controller) pushGitFiles(ctx context.Context, row model.WorkspaceGitSync, files map[string][]byte, message string) (gitsync.Result, error) {
+// pushGitFiles pushes snap with the token row's provider gives its owner.
+func (c *controller) pushGitFiles(ctx context.Context, row model.WorkspaceGitSync, snap gitsync.Snapshot, message string) (gitsync.Result, error) {
 	if c.gitSync == nil {
 		return gitsync.Result{}, skillErr(SkillInvalid, "git sync is not available on this server")
 	}
@@ -510,7 +509,7 @@ func (c *controller) pushGitFiles(ctx context.Context, row model.WorkspaceGitSyn
 	if err != nil {
 		return gitsync.Result{}, err
 	}
-	return c.gitSync.Push(ctx, target, files, message)
+	return c.gitSync.Push(ctx, target, snap, message)
 }
 
 // githubWriteToken is a token writing repo, from the account's installation
@@ -558,23 +557,6 @@ func (c *controller) gitlabWriteToken(ctx context.Context, uid int64) (string, e
 	return token, nil
 }
 
-// gitManifest is the .agentrq/plugin.json a push writes: the skills in the
-// format a skill import reads, so the branch can be imported again, and the
-// memories beside them.
-type gitManifest struct {
-	Name         string `json:"name"`
-	Description  string `json:"description"`
-	Capabilities struct {
-		Skills []gitManifestEntry `json:"skills"`
-		Memory []gitManifestEntry `json:"memory"`
-	} `json:"capabilities"`
-}
-
-type gitManifestEntry struct {
-	ID   string `json:"id"`
-	Path string `json:"path"`
-}
-
 // gitMemory and gitSkill are a memory and a skill as a push writes them,
 // under dir.
 type gitMemory struct {
@@ -593,14 +575,14 @@ type gitSkill struct {
 // and, shared with a team, each member's the owner has not left out; and the
 // skills its agent sees, under skills/<user id> for the owner's on in it and
 // skills/<team id> for the team skills it is opted into. The digest is made
-// from what the database says of them, so want can turn the push down, files
+// from what the database says of them, so want can turn the push down, its files
 // then nil, before any content is read.
-func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync, want func(digest string) bool) (map[string][]byte, string, error) {
+func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync, want func(digest string) bool) (gitsync.Snapshot, string, error) {
 	var peers []base.TeamWorkspacePeer
 	if c.memoryPeers != nil {
 		var err error
 		if peers, err = c.memoryPeers(ctx, row.UserID, row.WorkspaceID); err != nil {
-			return nil, "", err
+			return gitsync.Snapshot{}, "", err
 		}
 	}
 	if len(peers) == 0 {
@@ -610,7 +592,7 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 	for _, p := range peers {
 		ms, err := c.repository.ListMemoriesByWorkspace(ctx, p.UserID, p.WorkspaceID)
 		if err != nil {
-			return nil, "", err
+			return gitsync.Snapshot{}, "", err
 		}
 		dir := gitsync.Folder + "/memories/" + monoflake.ID(p.UserID).String() + "/" + monoflake.ID(p.WorkspaceID).String()
 		for _, m := range ms {
@@ -622,11 +604,11 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 	}
 	own, _, err := c.repository.SearchSkills(ctx, row.UserID, "", base.SkillFilter{InWorkspace: row.WorkspaceID, EnabledOnly: true}, 0, 0)
 	if err != nil {
-		return nil, "", err
+		return gitsync.Snapshot{}, "", err
 	}
 	team, err := c.repository.ListWorkspaceTeamSkills(ctx, row.WorkspaceID, "", true)
 	if err != nil {
-		return nil, "", err
+		return gitsync.Snapshot{}, "", err
 	}
 	skills := make([]gitSkill, 0, len(own)+len(team))
 	taken := map[string]bool{}
@@ -649,13 +631,13 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 // their digest, as gitSnapshot's: its skills, under skills/<team id>, the
 // folder a member's workspace sync puts them in. It pushes as the member
 // who set it, so once they are not in the team it pushes nothing.
-func (c *controller) gitTeamSnapshot(ctx context.Context, job gitSyncJob, want func(digest string) bool) (map[string][]byte, string, error) {
+func (c *controller) gitTeamSnapshot(ctx context.Context, job gitSyncJob, want func(digest string) bool) (gitsync.Snapshot, string, error) {
 	rows, err := c.repository.ListTeamWorkspaceSkills(ctx, job.UserID, job.TeamID, job.TeamWorkspaceID)
 	if errors.Is(err, base.ErrNotFound) {
-		return nil, "", skillErr(SkillInvalid, "the member who set this sync is no longer in the team: save it again to push with your own connection")
+		return gitsync.Snapshot{}, "", skillErr(SkillInvalid, "the member who set this sync is no longer in the team: save it again to push with your own connection")
 	}
 	if err != nil {
-		return nil, "", err
+		return gitsync.Snapshot{}, "", err
 	}
 	skills := make([]gitSkill, 0, len(rows))
 	for _, t := range rows {
@@ -664,11 +646,11 @@ func (c *controller) gitTeamSnapshot(ctx context.Context, job gitSyncJob, want f
 	return c.gitFiles(ctx, job.WorkspaceGitSync, monoflake.ID(job.TeamWorkspaceID).String(), "Skills of an AgentRQ team workspace, pushed by its git sync.", nil, skills, want)
 }
 
-// gitFiles is the files a push of mems and skills sends under row's target,
-// with a plugin.json named name, and their digest. The digest is made from
-// what the database says of them, so want can turn the push down, files
-// then nil, before any content is read.
-func (c *controller) gitFiles(ctx context.Context, row model.WorkspaceGitSync, name, description string, mems []gitMemory, skills []gitSkill, want func(digest string) bool) (map[string][]byte, string, error) {
+// gitFiles is the snapshot a push of mems and skills sends under row's
+// target, its claim named id, and its digest. The digest is made from what
+// the database says of them, so want can turn the push down, its files then
+// nil, before any content is read.
+func (c *controller) gitFiles(ctx context.Context, row model.WorkspaceGitSync, id, description string, mems []gitMemory, skills []gitSkill, want func(digest string) bool) (gitsync.Snapshot, string, error) {
 	sort.Slice(skills, func(i, j int) bool { return skills[i].dir < skills[j].dir })
 	sort.Slice(mems, func(i, j int) bool { return mems[i].dir+"/"+mems[i].Name < mems[j].dir+"/"+mems[j].Name })
 
@@ -682,23 +664,19 @@ func (c *controller) gitFiles(ctx context.Context, row model.WorkspaceGitSync, n
 	}
 	digest := hex.EncodeToString(h.Sum(nil))
 	if !want(digest) {
-		return nil, digest, nil
+		return gitsync.Snapshot{}, digest, nil
 	}
 
-	files := map[string][]byte{}
-	var man gitManifest
-	man.Name, man.Description = name, description
-	man.Capabilities.Skills = []gitManifestEntry{}
-	man.Capabilities.Memory = []gitManifestEntry{}
+	snap := gitsync.Snapshot{ID: id, Description: description, Files: map[string][]byte{}}
 	for _, m := range mems {
 		p := m.dir + "/" + m.Name
-		files[p] = []byte(m.Content)
-		man.Capabilities.Memory = append(man.Capabilities.Memory, gitManifestEntry{ID: strings.TrimPrefix(p, gitsync.Folder+"/memories/"), Path: p})
+		snap.Files[p] = []byte(m.Content)
+		snap.Memory = append(snap.Memory, gitsync.Entry{ID: strings.TrimPrefix(p, gitsync.Folder+"/memories/"), Path: p})
 	}
 	for _, s := range skills {
 		sf, err := c.repository.ListSkillFiles(ctx, s.ID)
 		if err != nil {
-			return nil, "", err
+			return gitsync.Snapshot{}, "", err
 		}
 		for _, f := range sf {
 			clean, err := skill.CleanPath(f.Path)
@@ -707,13 +685,11 @@ func (c *controller) gitFiles(ctx context.Context, row model.WorkspaceGitSync, n
 			}
 			content, err := c.skillStorage.LoadRaw(f.StorageID)
 			if err != nil {
-				return nil, "", fmt.Errorf("load %s of skill %s: %w", f.Path, s.Name, err)
+				return gitsync.Snapshot{}, "", fmt.Errorf("load %s of skill %s: %w", f.Path, s.Name, err)
 			}
-			files[path.Join(s.dir, clean)] = content
+			snap.Files[path.Join(s.dir, clean)] = content
 		}
-		man.Capabilities.Skills = append(man.Capabilities.Skills, gitManifestEntry{ID: s.Name, Path: s.dir})
+		snap.Skills = append(snap.Skills, gitsync.Entry{ID: s.Name, Path: s.dir})
 	}
-	manifest, _ := json.MarshalIndent(man, "", "  ")
-	files[gitsync.Folder+"/plugin.json"] = append(manifest, '\n')
-	return files, digest, nil
+	return snap, digest, nil
 }

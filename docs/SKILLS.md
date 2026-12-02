@@ -105,9 +105,12 @@ A workspace's owner can push its skills and memory to a branch of their own repo
 
 ```
 .agentrq/plugin.json                              # read by skill import
+.agentrq/syncs/<workspaceId>.json                 # what this workspace pushes
 .agentrq/memories/<userId>/<workspaceId>/<name>.md
 .agentrq/skills/<userId or teamId>/<name>/...
 ```
+
+Several workspaces, a team workspace's included, can sync to the same branch. Each push removes only what that workspace pushed before and no other workspace still pushes, and `plugin.json` lists them all.
 
 - **GitHub**: the admin's GitHub App, with Contents read and write, installed on the repository's owner and given that repository.
 - **GitLab**: a GitLab connection with the `api` scope. A connection made for imports reads only, so the tab offers **Connect GitLab** again to allow pushing.
