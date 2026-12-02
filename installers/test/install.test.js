@@ -183,14 +183,16 @@ test('without a SHA-256 tool the check is skipped, not failed', () => {
   assert.ok(installed(root));
 });
 
-test('Linux: writes the launcher entry for the app', () => {
-  const { r, root } = install({});
+test('Linux: writes the launcher entry for the app, with the icons from the release\'s tag', () => {
+  const { r, root, downloads } = install({});
+  const ICONS = `https://raw.githubusercontent.com/agentrq/agentrq-desktop/${TAG}/src/tauri/src-tauri/icons`;
+  assert.deepEqual(downloads.slice(1), [`DOWNLOAD ${ICONS}/icon.png`, `DOWNLOAD ${ICONS}/128x128@2x.png`]);
   assert.equal(r.status, 0, r.stderr);
   const content = fs.readFileSync(path.join(root, 'home', '.local', 'share', 'applications', 'agentrq-tauri.desktop'), 'utf8');
   const expected = [
     '[Desktop Entry]',
     'Type=Application',
-    'Name=AgentRQ Tauri',
+    'Name=AgentRQ',
     'Comment=Task orchestration for coding agents',
     `Exec=${path.join(root, 'home', '.local', 'bin', 'agentrq-tauri')} %u`,
     'Icon=agentrq-tauri',
@@ -208,7 +210,7 @@ test('an installed version that matches is left alone', () => {
   const { root } = install({});
   const { r, downloads } = run({ arch: 'x86_64', names: RENAMED, env: { HOME: path.join(root, 'home') } });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /AgentRQ Tauri 1\.2\.3 is already installed/);
+  assert.match(r.stdout, /AgentRQ 1\.2\.3 is already installed/);
   assert.deepEqual(downloads, []);
 });
 

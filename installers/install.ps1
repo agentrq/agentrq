@@ -74,7 +74,7 @@ variable first:
 
     # One setup program per architecture: AgentRQ-Tauri-<version>-<arch>.exe.
     $repo = 'agentrq/agentrq-desktop'
-    $product = 'AgentRQ Tauri'
+    $product = 'AgentRQ'
     $processName = 'agentrq-tauri'
     $updateCmd = 'irm https://agentrq.com/install.ps1 | iex'
     # Windows on Arm runs the x64 build under emulation until an arm64 one ships.
@@ -83,17 +83,16 @@ variable first:
         'ARM64' { $patterns = @('-arm64\.exe$', '-x64\.exe$') }
         default { Die "unsupported architecture: $($env:PROCESSOR_ARCHITECTURE). See https://github.com/$repo/releases" }
     }
-    # Its uninstall entry is named after the product alone.
-    $isEntry = { param($name) $name -eq 'AgentRQ Tauri' }
     $api = "https://api.github.com/repos/$repo/releases"
     $releasesPage = "https://github.com/$repo/releases"
 
-    # The setup program's own uninstall entry, under the current user.
+    # The setup program's uninstall entry is a key named after the product:
+    # AgentRQ, or AgentRQ Tauri for an install from before the rename, which
+    # the new setup program removes. The Electron app's keys are named otherwise.
     function Get-InstalledVersion {
-        $keys = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue
-        foreach ($key in $keys) {
-            $entry = Get-ItemProperty $key.PSPath -ErrorAction SilentlyContinue
-            if ($entry -and $entry.DisplayName -and (& $isEntry $entry.DisplayName)) { return [string]$entry.DisplayVersion }
+        foreach ($name in @('AgentRQ', 'AgentRQ Tauri')) {
+            $entry = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$name" -ErrorAction SilentlyContinue
+            if ($entry -and $entry.DisplayVersion) { return [string]$entry.DisplayVersion }
         }
         return $null
     }
