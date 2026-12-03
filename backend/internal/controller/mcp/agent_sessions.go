@@ -22,6 +22,10 @@ type AgentSessionStore interface {
 	SetTurn(ctx context.Context, taskID int64, running bool) error
 	CutTurns(ctx context.Context, agent string) ([]int64, error)
 	Choice(ctx context.Context, taskID int64, agent string) (agentlink.Choice, bool)
+	// AgentID is the id a task names an agent by: its name's.
+	AgentID(name string) int64
+	// NameTaskAgent records the agent that took up a task naming none.
+	NameTaskAgent(ctx context.Context, taskID int64, agent string) error
 }
 
 // SetAgentSessions gives the server where a native agent's sessions are
@@ -105,4 +109,49 @@ func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, linkID, agent stri
 		}
 		return false
 	})
+}
+
+// taskAgentID is the agent a task names, by its name's id; 0 when it names
+// none or cannot be read, and then any agent may have it, as before tasks
+// named theirs.
+func (ps *WorkspaceServer) taskAgentID(ctx context.Context, taskID int64) int64 {
+	if ps.agentSessions == nil || ps.getTask == nil {
+		return 0
+	}
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil {
+		return 0
+	}
+	return t.AgentID
+}
+
+// runsAgent reports whether an agent is the one agentID names, by the id it
+// was started as or the name it gave: a task chosen in New Task is filed
+// under the name. Every agent runs a task that names none.
+func (ps *WorkspaceServer) runsAgent(info *agentlink.ClientInfo, agentID int64) bool {
+	if agentID == 0 || ps.agentSessions == nil {
+		return true
+	}
+	return info != nil && (ps.agentSessions.AgentID(info.Name) == agentID || ps.agentSessions.AgentID(info.Agent) == agentID)
+}
+
+// agentAttached reports whether the agent agentID names is attached here; a
+// task naming none is anyone's, attached or not.
+func (ps *WorkspaceServer) agentAttached(agentID int64) bool {
+	if agentID == 0 || ps.agentSessions == nil {
+		return true
+	}
+	return slices.ContainsFunc(ps.Agents(), func(a agentlink.AgentState) bool { return ps.runsAgent(&a.ClientInfo, agentID) })
+}
+
+// nameTaskAgent records the agent that took up a task, when the task names
+// none, so its follow-ups go back to that agent rather than to whichever is
+// free.
+func (ps *WorkspaceServer) nameTaskAgent(ctx context.Context, taskID int64, agent string) {
+	if ps.agentSessions == nil || agent == "" {
+		return
+	}
+	if err := ps.agentSessions.NameTaskAgent(ctx, taskID, agent); err != nil {
+		zlog.Warn().Err(err).Int64("task_id", taskID).Str("agent", agent).Msg("could not record the agent that took up the task")
+	}
 }

@@ -152,3 +152,18 @@ func TestAgentSessionStoreChoiceWithoutNames(t *testing.T) {
 		t.Fatalf("Choice = %+v, %v; want the agent's, unnamed", got, ok)
 	}
 }
+
+// A task names its agent by the id the agent's name is filed under, and the
+// agent that took one up is filed and recorded the same way.
+func TestAgentSessionStoreNamesATasksAgent(t *testing.T) {
+	s, repo, names := newAgentSessionStore(t)
+	ctx := context.Background()
+	want := names.Register(ctx, entity.TaskAgent{Name: "codex"}).ID
+	if got := s.AgentID("codex"); got != want || got == 0 {
+		t.Fatalf("AgentID = %d, want %d", got, want)
+	}
+	repo.EXPECT().NameTaskAgent(ctx, int64(101), memParent, memUser, want).Return(nil)
+	if err := s.NameTaskAgent(ctx, 101, "codex"); err != nil {
+		t.Fatal(err)
+	}
+}
