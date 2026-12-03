@@ -877,6 +877,8 @@
         <p class="text-[11px] font-medium text-amber-900 dark:text-amber-200 leading-relaxed">{{ OFFLINE_NOTICE }}</p>
       </div>
 
+      <TaskAgentWaiting :workspace="workspace" :task="task" />
+
       <!-- Attachment previews -->
       <div v-if="replyAttachments.length > 0" class="flex flex-wrap gap-2 mb-3">
         <div v-for="(att, i) in replyAttachments" :key="i"
@@ -1125,6 +1127,7 @@ import { useTaskPlan, planCommentText } from '../composables/useTaskPlan';
 import EmojiPicker from '../components/EmojiPicker.vue';
 import ComposerBox from '../components/ComposerBox.vue';
 import AgentPickerChip from '../components/AgentPickerChip.vue';
+import TaskAgentWaiting from '../components/TaskAgentWaiting.vue';
 import ComposerNotice from '../components/ComposerNotice.vue';
 import { foldReactions, summarizeReactions, emojiKeyboardHint, openEmojiKeyboard } from '../composables/useEmojiReactions';
 import { insertAtCursor } from '../utils/insertAtCursor';

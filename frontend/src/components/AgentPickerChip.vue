@@ -25,7 +25,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AgentLogo from './AgentLogo.vue'
 import AgentPickerPanel from './AgentPickerPanel.vue'
-import { DEFAULT_MODEL, pickerModelGroups, taskRailAgents } from '../composables/useAgentPicker'
+import { DEFAULT_MODEL, attachedAgents, pickerModelGroups, taskRailAgents } from '../composables/useAgentPicker'
 import { useAcpRegistry } from '../composables/useAcpRegistry'
 import { usedAcpAgents } from '../composables/useAgentLaunch'
 import { useAgentModelPicker } from '../composables/useAgentModelPicker'
@@ -77,15 +77,7 @@ const efforts = {
 const { addToast } = useToasts()
 
 // ── The form: every agent ───────────────────────────────────────────────
-// The agents attached, each with what it reports; a server that lists none
-// still names the one it has.
-const attached = computed(() => {
-  const listed = (props.workspace?.agents ?? []).filter((a) => a?.agent)
-  if (listed.length) return listed
-  const client = props.workspace?.agentConnected ? props.workspace.agentClient : null
-  const id = client?.agent || client?.name
-  return id ? [{ ...client, agent: id, models: props.workspace.agentModels, effort: props.workspace.agentEffort }] : []
-})
+const attached = computed(() => attachedAgents(props.workspace))
 const entryFor = (id) => attached.value.find((a) => a.agent === id) ?? null
 const registry = useAcpRegistry().agents
 const usedAgents = usedAcpAgents()

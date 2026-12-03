@@ -143,6 +143,7 @@ import { CANCEL_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
 import { getWorkspace, createTask, updateScheduledTask, getTask, fetchEvents, fetchWorkflows } from '../api';
 import { useToasts } from '../composables/useToasts';
+import { startTaskAgent } from '../composables/useTaskAgentStart';
 import { useTaskOptions } from '../composables/useTaskOptions';
 import { useAutoTitle } from '../composables/useAutoTitle';
 import { nameUntitledTask } from '../composables/useUntitledTaskTitles';
@@ -162,7 +163,7 @@ import { boardReturnPath } from '../utils/boardReturn';
 
 const route = useRoute();
 const router = useRouter();
-const { notifyError, notifySuccess } = useToasts();
+const { notifyError, notifySuccess, notifyInfo } = useToasts();
 const tooltipStore = useTooltipStore();
 
 const workspaceId = route.params.id;
@@ -348,6 +349,9 @@ async function submitHumanTask() {
     );
     if (!title) nameUntitledTask(workspaceId, res?.task?.id, newTask.value.body);
     notifySuccess('Task Created successfully');
+    // A task for an agent not running here starts it, rather than wait for it.
+    const agent = status === 'notstarted' ? opts.chosen()?.agent : '';
+    if (agent) startTaskAgent(liveWorkspace.value, agent).then(({ reason }) => reason && notifyInfo(reason));
     goBack(status === 'cron');
   } catch(err) {
     notifyError("Dispatch Error: " + err.message);

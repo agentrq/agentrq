@@ -1516,7 +1516,7 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 		}, nil, nil
 	}
 	if params.Status == "ongoing" {
-		ps.nameTaskAgent(ctx, taskID, ps.callingAgent(req).Name)
+		ps.nameTaskAgent(ctx, taskID, ps.callerInfo(req))
 	}
 
 	// Update session-to-task mapping for context-aware routing (like permissions)

@@ -212,6 +212,18 @@ func (ps *WorkspaceServer) callingAgent(req *mcp.CallToolRequest) entity.TaskAge
 	return ps.sessionAgent(req.Session.ID(), clientInfoFrom(req.Session.InitializeParams()))
 }
 
+// callerInfo is the agent behind a tool call: what its session reported, else
+// what its client named itself in the handshake.
+func (ps *WorkspaceServer) callerInfo(req *mcp.CallToolRequest) *agentlink.ClientInfo {
+	if req == nil || req.Session == nil {
+		return nil
+	}
+	if reported := ps.reportedAgent(req.Session.ID()); reported != nil {
+		return reported
+	}
+	return clientInfoFrom(req.Session.InitializeParams())
+}
+
 // sessionAgent names the agent behind one session and the model it last said
 // it was running: what a native link reported, else an MCP client's own name.
 // info is nil for a native link, which has no handshake.

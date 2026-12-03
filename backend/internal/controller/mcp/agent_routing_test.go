@@ -116,8 +116,8 @@ func TestMarkTaskOngoingNamesTheAgentThatTookItUp(t *testing.T) {
 		if err := rec.ps.MarkTaskOngoing(ctx, "acp1:a", 1); err != nil {
 			t.Fatalf("MarkTaskOngoing = %v, want nil", err)
 		}
-		if fail == nil && store.named[1] != "codex" {
-			t.Errorf("named %q, want codex, by the name it gave", store.named[1])
+		if fail == nil && store.named[1] != "codex-acp" {
+			t.Errorf("named %q, want codex-acp, by the id it was started as, which a launch can start again", store.named[1])
 		}
 	}
 

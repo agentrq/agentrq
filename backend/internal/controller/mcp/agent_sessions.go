@@ -5,6 +5,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"slices"
 
@@ -155,10 +156,20 @@ func (ps *WorkspaceServer) agentAttached(agentID int64) bool {
 	return slices.ContainsFunc(ps.Agents(), func(a agentlink.AgentState) bool { return ps.runsAgent(&a.ClientInfo, agentID) })
 }
 
+// launchName is what a task names its agent by: the id it was started as,
+// which a launch can start again, else the name it gave.
+func launchName(info *agentlink.ClientInfo) string {
+	if info == nil {
+		return ""
+	}
+	return cmp.Or(info.Agent, info.Name)
+}
+
 // nameTaskAgent records the agent that took up a task, when the task names
 // none, so its follow-ups go back to that agent rather than to whichever is
 // free.
-func (ps *WorkspaceServer) nameTaskAgent(ctx context.Context, taskID int64, agent string) {
+func (ps *WorkspaceServer) nameTaskAgent(ctx context.Context, taskID int64, info *agentlink.ClientInfo) {
+	agent := launchName(info)
 	if ps.agentSessions == nil || agent == "" {
 		return
 	}
@@ -232,8 +243,8 @@ func (ps *WorkspaceServer) claimUnnamed(ctx context.Context, taskID int64) int64
 	if !ok {
 		return 0
 	}
-	ps.nameTaskAgent(ctx, taskID, agent.Name)
-	return ps.agentSessions.AgentID(agent.Name)
+	ps.nameTaskAgent(ctx, taskID, &agent)
+	return ps.agentSessions.AgentID(launchName(&agent))
 }
 
 // held reports whether an agent already has the task: a link holding a

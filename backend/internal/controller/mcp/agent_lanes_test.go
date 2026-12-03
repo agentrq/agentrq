@@ -112,8 +112,8 @@ func TestAnUnnamedTaskIsClaimedByOneFreeAgent(t *testing.T) {
 	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) { return busy, nil }
 
 	ps.SendChannelNotification(ctx, 3, "task")
-	if store.named[3] != "gemini-cli" {
-		t.Errorf("task 3 named %q, want gemini-cli, the free agent", store.named[3])
+	if store.named[3] != "gemini" {
+		t.Errorf("task 3 named %q, want gemini, the free agent, by the id it was started as", store.named[3])
 	}
 	if got, _, _ := gemini.recorded(); len(got) != 1 || got[0] != fmtTask(3, "task") {
 		t.Errorf("gemini got %v, want task 3", got)
@@ -140,7 +140,7 @@ func TestAnUnnamedTaskIsClaimedByOneFreeAgent(t *testing.T) {
 		t.Errorf("claimed %d for a task an MCP session holds, want 0", got)
 	}
 	// Free and unheld: claimed, by id.
-	if got := ps.claimUnnamed(ctx, 11); got != store.AgentID("codex") {
+	if got := ps.claimUnnamed(ctx, 11); got != store.AgentID("codex-acp") {
 		t.Errorf("claimed %d, want Codex's id", got)
 	}
 

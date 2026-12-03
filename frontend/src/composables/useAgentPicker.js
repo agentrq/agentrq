@@ -53,6 +53,29 @@ export function railAgents(acpAgents = [], { used = [], picked = [] } = {}) {
 }
 
 /**
+ * The agents attached to a workspace, each with what it reports. A server
+ * that lists none still names the one it has.
+ */
+export function attachedAgents(workspace) {
+  const listed = (workspace?.agents ?? []).filter((a) => a?.agent)
+  if (listed.length) return listed
+  const client = workspace?.agentConnected ? workspace.agentClient : null
+  const id = client?.agent || client?.name
+  return id ? [{ ...client, agent: id, models: workspace.agentModels, effort: workspace.agentEffort }] : []
+}
+
+/** Whether the agent a task names, by either of its names, is attached. */
+export function isAgentAttached(workspace, agent) {
+  return attachedAgents(workspace).some((a) => a.agent === agent || a.name === agent)
+}
+
+/** An agent as people know it: Claude Code, the registry's name, else its id. */
+export function agentTitle(id, registry = []) {
+  if (id === CLAUDE_CODE.id) return CLAUDE_CODE.name
+  return registry.find((a) => a?.id === id)?.name || id
+}
+
+/**
  * The New Task form's rail: the agents attached to the workspace first, by the
  * id each was started as, then those a launch offers, each once. Any of them
  * may be the task's, running or not.
