@@ -78,6 +78,9 @@ func TestHandOffTask_StopsTheOldTurnAndOffersTheTask(t *testing.T) {
 	if !slices.Equal(srv.cancelled, []int64{48}) {
 		t.Errorf("stopped %v, want task 48", srv.cancelled)
 	}
+	if !slices.Equal(srv.released, []int64{48}) {
+		t.Errorf("released %v, want task 48: the old agent's session is to be forgotten", srv.released)
+	}
 	if srv.notifiedTaskID != 48 || !strings.Contains(srv.notifiedContent, "[Task "+monoflake.ID(48).String()+"]") {
 		t.Errorf("pushed task %d with %q, want task 48 handed over as a new task", srv.notifiedTaskID, srv.notifiedContent)
 	}

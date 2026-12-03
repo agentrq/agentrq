@@ -200,8 +200,11 @@ and a self-reported name is nothing a launch can start.
 one rule** (`roomFor`, `HasRoomFor`): an agent is busy while a task naming it
 is ongoing, and an ongoing task naming none is held against every agent. With
 several agents attached, a task naming none is named to one free agent as it
-is pushed (`claimUnnamed`); offered to all, two would start it. With one
-agent the workspace is one lane, as before.
+is pushed (`claimUnnamed`); offered to all, two would start it. Only a not
+started task is claimed: an ongoing one is some agent's, even unnamed, and a
+claimed follow-up would rename it for good. Only agent tasks hold a lane, as
+the poller counts them; a fork asks for its source's agent (`HasRoomForFork`).
+With one agent the workspace is one lane, as before.
 
 **A reply records its writer's agent, model and level as IDs, from the
 context** (`withTaskAgent`, `CreateMessage`); only the task read and the
@@ -211,8 +214,8 @@ lookup blanks nothing.
 
 **A handoff makes the task new to the next agent** (`HandOffTask`): it names
 the agent, puts the task back to `notstarted` and forgets the kept session,
-so the agent gets the ordinary not started hand-off and reads the thread with
-`task get`. Never resume or pass a transcript: another agent cannot take the
+and the old link its live one (`ReleaseTask`), so the agent gets the ordinary
+not started hand-off and reads the thread with `task get`. Never resume or pass a transcript: another agent cannot take the
 session up, and the one handed back to starts afresh. On the page, another
 agent picked on the task's chip is only staged (`staged`); Send hands off
 (`sendHandoff`), never queued behind the old agent's turn, which it stops.
@@ -231,6 +234,9 @@ attached reaches nobody, silently. Recording the push instead — which is what
 `MarkTaskPushed` used to do — turned a task created at that moment into one
 that never arrived at all. The `/clear` is the half that must not repeat, and
 `clearContextFor` remembers it per task, only once it has actually gone out.
+It goes out only with a task going to Claude Code (`goesToClaudeCode`), the
+one agent it reaches: typed for another agent's task, it wipes whatever
+Claude Code is doing.
 
 
 ## Status history is written by the repository

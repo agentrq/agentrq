@@ -65,9 +65,12 @@ func postFork(t *testing.T, ctrl *mockCrudForkTask, srv *fakeWorkspaceServer, bo
 // offers an ongoing task, so a fork that is not pushed here is never sent.
 func TestForkTask_OngoingAndPushedWhenTheAgentHasRoom(t *testing.T) {
 	ctrl := &mockCrudForkTask{}
-	srv := &fakeWorkspaceServer{}
+	srv := &fakeWorkspaceServer{room: true}
 	resp := postFork(t, ctrl, srv, `{"messageId":"`+monoflake.ID(5).String()+`"}`)
 
+	if len(srv.forkRoomAsked) != 1 || srv.forkRoomAsked[0] != 9 {
+		t.Errorf("room was asked for a fork of %v, want of task 9: the fork goes to its agent", srv.forkRoomAsked)
+	}
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("the request answered status %d, want 201", resp.StatusCode)
 	}
@@ -104,6 +107,28 @@ func TestForkTask_WaitsAsNotStartedWhileTheAgentIsBusy(t *testing.T) {
 	}
 	if len(srv.calls) != 0 {
 		t.Errorf("the agent was sent %v, want no push while it is busy", srv.calls)
+	}
+}
+
+// With no server running there is nobody to push the fork to: it waits as
+// notstarted for the poller.
+func TestForkTask_WaitsAsNotStartedWithNoServer(t *testing.T) {
+	ctrl := &mockCrudForkTask{}
+	app := fiber.New()
+	h := &handler{crud: ctrl, mcpManager: noServerManager{&fakeMCPManager{}}, bus: eventbus.New()}
+	app.Post(_routePathFork, func(c fiber.Ctx) error {
+		c.Locals("user_id", monoflake.ID(100).String())
+		return h.forkTask()(c)
+	})
+	url := "/workspaces/" + monoflake.ID(1).String() + "/tasks/" + monoflake.ID(9).String() + "/fork"
+	req := httptest.NewRequest(http.MethodPost, url, strings.NewReader(`{"messageId":"`+monoflake.ID(5).String()+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusCreated || ctrl.got.Status != "notstarted" {
+		t.Errorf("status %d, fork requested as %q; want 201 and notstarted", resp.StatusCode, ctrl.got.Status)
 	}
 }
 

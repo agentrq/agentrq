@@ -1185,8 +1185,14 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       },
       required: ['workspaceId', 'taskId', 'title', 'body', 'assignee', 'cronSchedule'],
       screen: before(taskPage),
-      run: ({ workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands = false }) =>
-        api.updateScheduledTask(workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands),
+      // What the tool does not set, clearing the context and the agent, model
+      // and effort the runs are on, is kept as the task has it: the update
+      // replaces them all, and left out they would be wiped.
+      run: async ({ workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands = false }) => {
+        const { task = {} } = await api.getTask(workspaceId, taskId);
+        const choice = task.chosenAgent ? { agent: task.chosenAgent, model: task.chosenModel, effort: task.chosenEffort } : null;
+        return api.updateScheduledTask(workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands, task.clearContext === true, choice);
+      },
     }),
     tool({
       name: 'getTaskCounts',

@@ -412,7 +412,9 @@ func (l *Launcher) release(key launchKey) {
 // Stop asks the machines running a workspace's agents to stop them: the one
 // rq.Agent names, else every one. It answers the newest session it stopped,
 // or nil when none was running on a machine. It returns once the requests are
-// on their way: the daemon reports each end on the session row.
+// on their way: the daemon reports each end on the session row. A machine
+// that cannot be reached does not keep the others' agents running: every
+// session is asked, and the first refusal is the answer.
 func (l *Launcher) Stop(ctx context.Context, rq StopRequest) (*entity.SessionView, error) {
 	if monoflake.IDFromBase62(rq.WorkspaceID).Int64() == 0 {
 		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "name a workspace to stop its agent")
@@ -427,10 +429,14 @@ func (l *Launcher) Stop(ctx context.Context, rq StopRequest) (*entity.SessionVie
 	if err != nil || len(active.Sessions) == 0 {
 		return nil, err
 	}
+	var refused error
 	for i := range active.Sessions {
-		if err := l.stopSession(ctx, rq.UserID, &active.Sessions[i]); err != nil {
-			return nil, err
+		if err := l.stopSession(ctx, rq.UserID, &active.Sessions[i]); err != nil && refused == nil {
+			refused = err
 		}
+	}
+	if refused != nil {
+		return nil, refused
 	}
 	return &active.Sessions[0], nil
 }

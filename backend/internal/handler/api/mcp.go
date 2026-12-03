@@ -64,6 +64,9 @@ type (
 		// HasRoomFor reports whether the agent the task would go to is
 		// free, while another task is ongoing.
 		HasRoomFor(ctx context.Context, taskID int64) bool
+		// HasRoomForFork is HasRoomFor for a fork of the task, before the
+		// fork exists: it goes to the task's agent.
+		HasRoomForFork(ctx context.Context, sourceID int64) bool
 		// AgentTaskBody is a task's body with the workspace's notes, which
 		// go with the task only when it is handed to the agent, and records
 		// which notes those were.
@@ -74,6 +77,9 @@ type (
 		ClearContextForTask(ctx context.Context, taskID int64, clearContext bool)
 		SendPermissionVerdictFrom(ctx context.Context, taskID int64, requestID, behavior, decidedBy string) error
 		SendCancelNotification(ctx context.Context, taskID int64) mcpctrl.StopOutcome
+		// ReleaseTask has the native agents forget their session for a task
+		// handed to another agent.
+		ReleaseTask(ctx context.Context, taskID int64)
 		RespondToElicitation(requestID, action string, content map[string]any) error
 		UpdateArchivedAt(at *time.Time)
 		UpdateMetadata(name, description, icon string)

@@ -1994,3 +1994,49 @@ func TestSessionSet(t *testing.T) {
 		}
 	})
 }
+
+// A task handed to another agent is forgotten: handed back, it opens a new
+// session rather than go on in the old conversation. An idle session is
+// closed; one whose turn is still running is left to end that turn.
+func TestReleaseTaskForgetsTheTasksSession(t *testing.T) {
+	t.Run("an idle session is closed, and the task comes back to a new one", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		a.answer(a.expect("initialize"), `{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{}}}}`)
+		a.answer(a.expect("session/new"), `{"sessionId":"s-1"}`)
+		l := rec.link(t)
+		rec.wait(t, func() bool { return rec.offers == 1 })
+		a.turn(rec, l, 1, "s-1", "end_turn")
+
+		l.ReleaseTask(context.Background(), 1)
+		a.answer(a.expectParams("session/close", `{"sessionId":"s-1"}`), `{}`)
+		if owns, _ := l.Dispatch(1); owns {
+			t.Fatal("the released task still counted as held")
+		}
+		l.ReleaseTask(context.Background(), 1) // nothing left to forget
+
+		l.DeliverTask(context.Background(), 1, "back")
+		a.answer(a.expect("session/new"), `{"sessionId":"s-2"}`)
+		a.expectParams("session/prompt", `{"sessionId":"s-2","prompt":[{"type":"text","text":"back"}]}`)
+	})
+
+	t.Run("a running turn ends in its session, and the task comes back to a new one", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		a.answer(a.expect("initialize"), `{"protocolVersion":1}`) // keeps no sessions to restore
+		a.answer(a.expect("session/new"), `{"sessionId":"idle-1"}`)
+		l := rec.link(t)
+		rec.wait(t, func() bool { return rec.offers == 1 })
+		l.DeliverTask(context.Background(), 1, "go")
+		p := a.expect("session/prompt")
+
+		l.ReleaseTask(context.Background(), 1)
+		a.chunk("idle-1", "agent_message_chunk", "Done")
+		a.answer(p, `{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return len(rec.replies) == 1 })
+
+		l.DeliverTask(context.Background(), 1, "back")
+		a.answer(a.expect("session/new"), `{"sessionId":"s-2"}`)
+		a.expectParams("session/prompt", `{"sessionId":"s-2","prompt":[{"type":"text","text":"back"}]}`)
+	})
+}

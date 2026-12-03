@@ -83,8 +83,8 @@ func TestHasRoomFor(t *testing.T) {
 		t.Error("listing failed: no room, want room")
 	}
 	ps.listTasks = func(_ context.Context, f ListTasksFilter) ([]model.Task, error) {
-		if len(f.Status) != 1 || f.Status[0] != "ongoing" || f.Limit != 0 {
-			t.Errorf("listed %+v, want every ongoing task", f)
+		if len(f.Status) != 1 || f.Status[0] != "ongoing" || f.Assignee != "agent" || f.Limit != 0 {
+			t.Errorf("listed %+v, want every ongoing agent task: the human's hold no lane", f)
 		}
 		return []model.Task{{ID: 5, Status: "ongoing", AgentID: store.AgentID("codex")}}, nil
 	}
@@ -190,5 +190,127 @@ func TestPollOnceOffersToAFreeAgentBesideABusyOne(t *testing.T) {
 	})
 	if got := ps.pollOnce(failing); got != 0 {
 		t.Errorf("offered %d with the ongoing tasks unreadable, want nothing", got)
+	}
+}
+
+// A fork names its source's agent, so it has room only while that agent is
+// free; the source itself, ongoing, keeps it busy.
+func TestAForkHasRoomOnlyWhenItsSourcesAgentIsFree(t *testing.T) {
+	ctx := context.Background()
+	ps, _ := newLinkServer(t)
+	store := &fakeSessions{}
+	namingTasks(ps, store, map[int64]string{5: "codex"})
+	codexAndGemini(ps)
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) {
+		return []model.Task{{ID: 5, Status: "ongoing", AgentID: store.AgentID("codex")}}, nil
+	}
+
+	if ps.HasRoomForFork(ctx, 5) {
+		t.Error("Codex busy with 5: room for a fork of 5, which goes to Codex; want none")
+	}
+	if !ps.HasRoomForFork(ctx, 6) {
+		t.Error("a fork of 6, which names nobody: no room beside busy Codex, want Gemini's")
+	}
+}
+
+// An ongoing task naming no agent is already some agent's, one that took it
+// up before tasks were named or before a restart: a follow-up is not claimed
+// for whichever agent is free, which would name the task to it for good.
+func TestAFollowUpOnAnOngoingUnnamedTaskIsNotClaimed(t *testing.T) {
+	ctx := context.Background()
+	ps, _ := newLinkServer(t)
+	store := &fakeSessions{}
+	ps.SetAgentSessions(store)
+	ps.getTask = func(_ context.Context, id int64) (model.Task, error) {
+		return model.Task{ID: id, Status: "ongoing"}, nil
+	}
+	codexAndGemini(ps)
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) { return nil, nil }
+
+	ps.SendChannelNotification(ctx, 3, "a follow-up")
+	if store.named[3] != "" {
+		t.Errorf("ongoing task 3 named %q by a follow-up, want left as it is", store.named[3])
+	}
+}
+
+// /clear reaches only Claude Code, so it goes out only with a task going
+// there: one naming it, or, naming none, one Claude Code is the free agent
+// for. A task for another agent must not wipe Claude Code's context, which
+// may be its own task's.
+func TestTheClearGoesOutOnlyWithATaskForClaudeCode(t *testing.T) {
+	ctx := context.Background()
+	ps, _ := newLinkServer(t)
+	ps.done = make(chan struct{})
+	close(ps.done) // no settle wait
+	cleared := 0
+	ps.clearAgentContext = func(context.Context) error { cleared++; return nil }
+	store := &fakeSessions{}
+	namingTasks(ps, store, map[int64]string{1: "codex", 2: "claude-code"})
+	ps.AttachAgentLink(&fakeLink{id: "acp1:0", free: 1})
+	ps.HandleAgentIdentity(ctx, "acp1:0", agentlink.IdentityReport{Agent: "claude-code", Name: "claude-code"})
+	ps.AttachAgentLink(&fakeLink{id: "acp1:a", free: 1})
+	ps.HandleAgentIdentity(ctx, "acp1:a", agentlink.IdentityReport{Agent: "codex-acp", Name: "codex"})
+	var ongoing []model.Task
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) { return ongoing, nil }
+
+	for _, c := range []struct {
+		name    string
+		taskID  int64
+		ongoing []model.Task
+		want    int // clears so far
+	}{
+		{"a task naming Codex", 1, nil, 0},
+		{"a task naming Claude Code", 2, nil, 1},
+		{"an unnamed task while Claude Code is busy", 3, []model.Task{{ID: 2, Status: "ongoing", AgentID: store.AgentID("claude-code")}}, 1},
+		{"an unnamed task, Claude Code free", 4, nil, 2},
+	} {
+		ongoing = c.ongoing
+		ps.ClearContextForTask(ctx, c.taskID, true)
+		if cleared != c.want {
+			t.Errorf("%s: %d clears, want %d", c.name, cleared, c.want)
+		}
+	}
+
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) {
+		return nil, errors.New("database unavailable")
+	}
+	ps.ClearContextForTask(ctx, 5, true)
+	if cleared != 2 {
+		t.Errorf("%d clears with the workspace unreadable, want still 2: whose task it is is unknown", cleared)
+	}
+}
+
+// With one agent the workspace is one lane, and an unnamed task's clear goes
+// out as it always did.
+func TestTheClearGoesOutWithOneAgent(t *testing.T) {
+	ctx := context.Background()
+	ps, _ := newLinkServer(t)
+	ps.done = make(chan struct{})
+	close(ps.done)
+	cleared := 0
+	ps.clearAgentContext = func(context.Context) error { cleared++; return nil }
+	namingTasks(ps, &fakeSessions{}, nil)
+	attachLink(ps, "acp1:a")
+
+	ps.ClearContextForTask(ctx, 7, true)
+	if cleared != 1 {
+		t.Errorf("%d clears, want 1", cleared)
+	}
+}
+
+// A task handed to another agent is forgotten by every link, so the agent
+// that left it starts afresh if it comes back.
+func TestReleaseTaskReachesEveryLink(t *testing.T) {
+	ps, _ := newLinkServer(t)
+	a, b := attachLink(ps, "acp1:a"), attachLink(ps, "acp1:b")
+
+	ps.ReleaseTask(context.Background(), 9)
+	for _, l := range []*fakeLink{a, b} {
+		l.mu.Lock()
+		got := l.released
+		l.mu.Unlock()
+		if len(got) != 1 || got[0] != 9 {
+			t.Errorf("%s released %v, want task 9", l.id, got)
+		}
 	}
 }

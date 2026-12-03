@@ -31,6 +31,7 @@ type fakeLink struct {
 	mu       sync.Mutex
 	tasks    []string // fmtTask(taskID, content)
 	stops    []int64
+	released []int64
 	verdicts []string // requestID=behavior
 	models   []string // session/config/model
 	efforts  []string // session/config/effort
@@ -60,6 +61,12 @@ func (l *fakeLink) CancelTask(_ context.Context, taskID int64) bool {
 	defer l.mu.Unlock()
 	l.stops = append(l.stops, taskID)
 	return l.hasTask[taskID]
+}
+
+func (l *fakeLink) ReleaseTask(_ context.Context, taskID int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.released = append(l.released, taskID)
 }
 
 func (l *fakeLink) DeliverVerdict(_ context.Context, requestID, behavior string) bool {
