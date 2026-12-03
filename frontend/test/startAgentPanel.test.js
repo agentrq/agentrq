@@ -340,6 +340,17 @@ describe('StartAgentPanel', () => {
     localStorage.clear()
   })
 
+  // An API key or a login is the gateway agent's own; Claude Code in a terminal
+  // signs in where it runs.
+  it('offers Sign in for a gateway agent, folded, and none for Claude Code in a terminal', async () => {
+    localStorage.clear()
+    const { el, pick } = await mount({ workspace: WORKSPACE, variant: 'card' }, [ONLINE])
+    expect(el.querySelector('[data-test="start-agent-sign-in"]')).toBeNull()
+    await pick('[data-agent=codex-acp]')
+    expect(el.querySelector('[data-test="start-agent-sign-in-open"]').textContent.trim()).toBe('Sign in…')
+    localStorage.clear()
+  })
+
   it('the ACP gateway form offers an effort and no protocol, and a launch sends the effort', async () => {
     localStorage.clear()
     const { el, pick, start } = await mountOpen({ workspace: WORKSPACE }, [ONLINE])

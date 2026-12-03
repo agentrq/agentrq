@@ -165,6 +165,17 @@ describe('MachineDetailView: starting an agent', () => {
     localStorage.clear()
   })
 
+  // Below the picker, for a gateway agent only, with the workspace a login runs in.
+  it('offers Sign in for a gateway agent, and none for Claude Code in a terminal', async () => {
+    const { el, choose, clickTab } = await mount()
+    await clickTab('New Session')
+    await choose('launch-workspace-ws1')
+    expect(el.querySelector('[data-test="launch-sign-in"]')).toBeNull()
+    await choose('[data-agent=codex-acp]')
+    expect(el.querySelector('[data-test="launch-sign-in-open"]').textContent.trim()).toBe('Sign in…')
+    localStorage.clear()
+  })
+
   // The gateway refuses to install an agent with no checksum unless told to.
   it('asks before installing a gateway agent with no checksum', async () => {
     launchResult = { session: { id: 'sess-10', kind: 'acp-gateway', status: 'starting' } }
