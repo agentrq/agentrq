@@ -325,19 +325,58 @@ export function lastLaunchParams(workspaceId, kind) {
 
 /**
  * Remembers a launch's machine and kind for its workspace, and the parameters
- * it was launched with, beside those of the workspace's other kind.
+ * it was launched with, beside those of the workspace's other kind. The agent
+ * it ran keeps its own model and effort too (`lastAgentParams`), so picking
+ * it again brings them back rather than another agent's.
  */
-export function rememberLaunchChoice(workspaceId, { machineId, kind, params }) {
+export function rememberLaunchChoice(workspaceId, { machineId, kind, params }, now = Date.now()) {
   if (!workspaceId || !machineId) return
   try {
     const all = readLaunches()
     const key = String(workspaceId)
     const kept = all[key]?.params && typeof all[key].params === 'object' ? all[key].params : {}
-    all[key] = { machineId, kind, params: params ? { ...kept, [kind]: params } : kept }
+    const agents = all[key]?.agents && typeof all[key].agents === 'object' ? all[key].agents : {}
+    const agent = kind === 'acp-gateway' ? params?.agent : kind
+    all[key] = {
+      machineId,
+      kind,
+      params: params ? { ...kept, [kind]: params } : kept,
+      agents: params && agent ? { ...agents, [agent]: { model: params.model ?? '', effort: params.effort ?? '', autocompact: params.autocompact ?? '', at: now } } : agents,
+    }
     localStorage.setItem(LAST_LAUNCH_KEY, JSON.stringify(all))
   } catch {
     // As with the gateway's choice: the next launch just asks again.
   }
+}
+
+/**
+ * The model, effort and auto-compact window this workspace last ran `agent`
+ * with (Claude Code is `claude-code`), or null when it never has. Read
+ * through the same checks as a kind's, so only what can be shown comes back.
+ */
+export function lastAgentParams(workspaceId, agent) {
+  if (!workspaceId || !agent) return null
+  const own = readLaunches()[String(workspaceId)]?.agents?.[agent]
+  if (!own || typeof own !== 'object') return null
+  if (agent === 'claude-code') return claudeCodeParams(own)
+  return { model: typeof own.model === 'string' ? own.model : '', effort: CLAUDE_CODE_EFFORTS[stepIndex(CLAUDE_CODE_EFFORTS, own.effort)].id, autocompact: '' }
+}
+
+/**
+ * Every ACP agent launched from this browser, in any workspace, the latest
+ * first: the agents somebody uses, which the picker offers before the rest.
+ */
+export function usedAcpAgents() {
+  const last = new Map()
+  for (const entry of Object.values(readLaunches())) {
+    const agents = entry?.agents && typeof entry.agents === 'object' ? entry.agents : {}
+    for (const [agent, own] of Object.entries(agents)) {
+      if (agent === 'claude-code') continue
+      const at = Number(own?.at) || 0
+      if (!last.has(agent) || last.get(agent) < at) last.set(agent, at)
+    }
+  }
+  return [...last].sort((a, b) => b[1] - a[1]).map(([agent]) => agent)
 }
 
 /**
@@ -501,7 +540,7 @@ const BAD_SHAPE_REASON = (field) =>
     : `That ${field} has characters the daemon will not accept: letters, digits, dot, dash and underscore, starting with a letter or digit.`
 
 /** Whether `value` is a shape the daemon accepts for `field`. */
-const safeShape = (field, value) => (field === 'model' ? SAFE_MODEL : SAFE_PARAM).test(value)
+export const safeShape = (field, value) => (field === 'model' ? SAFE_MODEL : SAFE_PARAM).test(value)
 
 /**
  * Whether the machine says installing `agent` downloads a binary the ACP
@@ -627,6 +666,9 @@ export function useAcpGatewaySuggestions({
   // agent that needs checksum consent looks as if it does not.
   const agentsLoaded = ref(true)
   const acpModels = ref([])
+  // True while the machine is asked for the chosen agent's models, which
+  // starts the agent and can take seconds: the picker says so meanwhile.
+  const modelsLoading = ref(false)
   const claudeReported = ref([])
 
   let agentsAsked = 0
@@ -663,21 +705,34 @@ export function useAcpGatewaySuggestions({
     recordTelemetry(api.TELEMETRY_UI_ACP_AGENT_PICK, getWorkspaceId())
   }
 
+  // Asked again for another agent, workspace or machine; an answer that
+  // arrives after the next question was asked is dropped, or a slow agent's
+  // list would land on the one picked after it.
+  let modelsAsked = 0
   watch(
-    () => (kind.value === 'acp-gateway' ? (params.value.agent ?? '').trim() : ''),
-    async (agent) => {
+    () => {
+      const agent = kind.value === 'acp-gateway' ? (params.value.agent ?? '').trim() : ''
+      return `${agent}\n${getWorkspaceId() ?? ''}\n${getMachineId() ?? ''}`
+    },
+    async (key, prev) => {
+      const asked = ++modelsAsked
+      const [agent, workspaceId, machineId] = key.split('\n')
       acpModels.value = []
+      modelsLoading.value = false
       // Consent is to one agent, never carried over to the next.
-      if (params.value.allowUnverified) params.value.allowUnverified = false
-      const machineId = getMachineId()
-      const workspaceId = getWorkspaceId()
+      if (agent !== prev?.split('\n')[0] && params.value.allowUnverified) params.value.allowUnverified = false
       if (!agent || !machineId || !workspaceId) return
+      modelsLoading.value = true
+      let models = []
       try {
         const data = await fetchAcpModels(workspaceId, machineId, agent)
-        acpModels.value = data?.models ?? []
+        models = data?.models ?? []
       } catch {
-        acpModels.value = []
+        models = []
       }
+      if (asked !== modelsAsked) return
+      acpModels.value = models
+      modelsLoading.value = false
     }
   )
 
@@ -704,7 +759,7 @@ export function useAcpGatewaySuggestions({
   )
   const claudeModels = computed(() => claudeModelSteps(claudeReported.value))
 
-  return { acpAgents, agentsLoaded, acpModels, claudeModels, pickAcpAgent, unverifiedAgent }
+  return { acpAgents, agentsLoaded, acpModels, modelsLoading, claudeModels, pickAcpAgent, unverifiedAgent }
 }
 
 /**
@@ -745,7 +800,7 @@ export function useAgentLaunch(deps = {}) {
     { flush: 'sync' }
   )
 
-  const { acpAgents, acpModels, claudeModels, pickAcpAgent, unverifiedAgent } = useAcpGatewaySuggestions({
+  const { acpAgents, acpModels, modelsLoading, claudeModels, pickAcpAgent, unverifiedAgent } = useAcpGatewaySuggestions({
     kind,
     params,
     getMachineId: () => machine?.value?.id,
@@ -847,6 +902,7 @@ export function useAgentLaunch(deps = {}) {
     canLaunch,
     acpAgents,
     acpModels,
+    modelsLoading,
     claudeModels,
     pickAcpAgent,
     unverifiedAgent,

@@ -1096,7 +1096,7 @@ import TrajectoryPanel from '../components/TrajectoryPanel.vue';
 import AgentLogo from '../components/AgentLogo.vue';
 import AgentPickerChip from '../components/AgentPickerChip.vue';
 import AgentSwitchDivider from '../components/AgentSwitchDivider.vue';
-import { useTaskAgentPicker } from '../composables/useAgentPicker';
+import { useTaskAgentPicker } from '../prototype/taskAgentPicker';
 import TaskTimeline from '../components/TaskTimeline.vue';
 import {
   SHORTCUTS,

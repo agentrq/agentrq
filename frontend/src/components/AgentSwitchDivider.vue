@@ -13,7 +13,7 @@
 <script setup>
 import { computed } from 'vue'
 import AgentLogo from './AgentLogo.vue'
-import { findAgent, selectionLabel } from '../composables/useAgentPicker'
+import { findAgent, selectionLabel } from '../prototype/taskAgentPicker'
 import { withClock } from '../composables/useTimeFormat'
 
 const props = defineProps({

@@ -13,7 +13,7 @@ import { createApp, h } from 'vue';
 import { createPinia } from 'pinia';
 import AgentPickerChip from '../src/components/AgentPickerChip.vue';
 import ComposerBox from '../src/components/ComposerBox.vue';
-import { PICKER_AGENTS } from '../src/composables/useAgentPicker';
+import { PICKER_AGENTS } from '../src/prototype/taskAgentPicker';
 
 const rect = ({ left = 0, right = 0, top = 0, bottom = 0 }) =>
   ({ left, right, top, bottom, x: left, y: top, width: right - left, height: bottom - top });

@@ -25,7 +25,7 @@ import DateTimeInput from './DateTimeInput.vue'
 import SegmentedControl from './SegmentedControl.vue'
 // PROTOTYPE: the one agent picker (design: Pano 0mz71gOQbjY, section 9).
 import AgentPickerChip from './AgentPickerChip.vue'
-import { PICKER_AGENTS, agentIdOfClient, lastPick, recallPick, rememberPick } from '../composables/useAgentPicker'
+import { PICKER_AGENTS, agentEntry, agentIdOfClient, lastPick, recallPick, rememberPick } from '../prototype/taskAgentPicker'
 
 const props = defineProps({
   /** The `useTaskOptions` this row edits. */
@@ -57,7 +57,7 @@ function onAgentPick(sel) {
   rememberPick(props.workspace?.id, sel)
 }
 function addPickerAgent(a) {
-  if (!pickerAgents.value.some((b) => b.id === a.id)) pickerAgents.value.push(a)
+  if (!pickerAgents.value.some((b) => b.id === a.id)) pickerAgents.value.push(agentEntry(a))
 }
 const showScheduleMenu = ref(false)
 const showEventMenu = ref(false)

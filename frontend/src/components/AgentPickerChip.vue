@@ -17,7 +17,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import AgentLogo from './AgentLogo.vue'
 import AgentPickerPanel from './AgentPickerPanel.vue'
-import { findAgent, sameSelection, selectionLabel } from '../composables/useAgentPicker'
+import { findAgent, fromPanel, sameSelection, selectionLabel, toPanel } from '../prototype/taskAgentPicker'
+import { useAcpRegistry } from '../composables/useAcpRegistry'
 import { useTooltipStore } from '../stores/tooltipStore'
 
 const props = defineProps({
@@ -48,6 +49,11 @@ const position = ref({ top: 0, left: 0, maxWidth: null })
 const agent = computed(() => findAgent(props.agents, props.selection?.agentId))
 const label = computed(() => selectionLabel(agent.value, props.selection))
 const title = computed(() => (agent.value ? `${agent.value.name} · ${label.value}` : 'Pick an agent'))
+
+// The launch picker's panel, on this prototype's lists and shape.
+const { agents: registry } = useAcpRegistry()
+const pick = computed({ get: () => toPanel(draft.value), set: (sel) => { draft.value = fromPanel(sel) } })
+const pickedModels = computed(() => findAgent(props.agents, draft.value?.agentId)?.models ?? [])
 
 const GAP = 8
 const MARGIN = 8
@@ -144,7 +150,7 @@ const CHIP = {
     <div v-if="open" ref="menu" role="dialog" aria-label="Agent, model and effort"
          class="fixed z-50 w-[468px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl overflow-hidden animate-in fade-in slide-in-from-bottom-1 duration-150"
          :style="{ top: `${position.top}px`, left: `${position.left}px`, maxWidth: position.maxWidth ? `${position.maxWidth}px` : null }" @click.stop>
-      <AgentPickerPanel ref="panel" v-model="draft" :agents="agents" :running="running" :recall="recall" @done="close" @add="emit('add', $event)" />
+      <AgentPickerPanel ref="panel" v-model="pick" :agents="agents" :catalogue="registry" :models="pickedModels" :running="running" :recall="recall" @done="close" @add="emit('add', $event)" />
     </div>
   </Teleport>
 </template>
