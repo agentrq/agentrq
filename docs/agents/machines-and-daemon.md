@@ -610,3 +610,10 @@ authority: two people can press at once, and only the server sees both.
 and the supervisor's `launchAgent`/`stopAgent` both call. A gate added to the
 handler instead is one the supervisor walks straight past.
 
+
+## A daemon's reply reaches its request only through `daemonFrames`
+
+An op it does not route is dropped as a newer daemon's, and the REST request
+that asked waits out its whole timeout. Its test finds the reply ops by their
+`daemon → backend, reply` comment in `daemon/wire/control.go`: give a new one
+that comment.
