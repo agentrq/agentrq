@@ -157,3 +157,39 @@ func TestRecordSessionOptions(t *testing.T) {
 		t.Errorf("another person's session was written: %q at %q", theirs.Model, theirs.Effort)
 	}
 }
+
+// Whether a session's agent asks is kept on the reporting machine's own
+// session, which is answered; another machine's is neither written nor found.
+func TestRecordSessionAsking(t *testing.T) {
+	db := agentActivityDB(t, &model.Session{})
+	now := time.Now().UTC().Truncate(time.Second)
+	seed(t, db,
+		&model.Session{ID: 1, MachineID: 3, UserID: memUserID, WorkspaceID: 7, Status: "running", CreatedAt: now},
+		&model.Session{ID: 2, MachineID: 4, UserID: memUserID, WorkspaceID: 8, Status: "running", CreatedAt: now},
+	)
+	repo := New(&mockDB{db: db})
+	ctx := context.Background()
+
+	s, err := repo.RecordSessionAsking(ctx, 1, 3, true)
+	if err != nil || !s.Asking || s.WorkspaceID != 7 {
+		t.Fatalf("session = %+v, err = %v", s, err)
+	}
+	if s, err = repo.RecordSessionAsking(ctx, 1, 3, false); err != nil || s.Asking {
+		t.Errorf("session = %+v, err = %v, want no longer asking", s, err)
+	}
+	if _, err := repo.RecordSessionAsking(ctx, 2, 3, true); err == nil {
+		t.Error("another machine's session was found")
+	}
+	var theirs model.Session
+	db.First(&theirs, 2)
+	if theirs.Asking {
+		t.Error("another machine's session was written")
+	}
+}
+
+func TestRecordSessionAsking_Fails(t *testing.T) {
+	repo := New(&mockDB{db: agentActivityDB(t)})
+	if _, err := repo.RecordSessionAsking(context.Background(), 1, 3, true); err == nil {
+		t.Error("a database with no sessions table answered")
+	}
+}

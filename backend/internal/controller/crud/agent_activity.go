@@ -30,6 +30,20 @@ func (c *controller) RecordSessionOptions(ctx context.Context, req entity.Record
 	return c.repository.RecordSessionOptions(ctx, id, uid, req.Model, req.Effort)
 }
 
+// RecordSessionAsking keeps whether a session's agent has a question waiting on
+// its terminal, and says which workspace that is, so its pages can be told.
+func (c *controller) RecordSessionAsking(ctx context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error) {
+	s, err := c.repository.RecordSessionAsking(ctx, req.SessionID, req.MachineID, req.Asking)
+	if err != nil {
+		return nil, err
+	}
+	rs := &entity.RecordSessionAskingResponse{}
+	if s.WorkspaceID != 0 {
+		rs.WorkspaceID = monoflake.ID(s.WorkspaceID).String()
+	}
+	return rs, nil
+}
+
 // ListAgentActivity is what the database knows of each workspace's agent: its
 // live session, newest first if there are several, and its latest ongoing
 // task. Whether it is connected is the MCP server's to say, not this.

@@ -34,6 +34,7 @@ type SessionController interface {
 	RecordSessionKill(ctx context.Context, req entity.RecordSessionKillRequest)
 	RecordSessionActivity(ctx context.Context, req entity.RecordSessionActivityRequest) error
 	RecordSessionOptions(ctx context.Context, req entity.RecordSessionOptionsRequest) error
+	RecordSessionAsking(ctx context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error)
 	ListAgentActivity(ctx context.Context, req entity.ListAgentActivityRequest) (*entity.ListAgentActivityResponse, error)
 }
 
@@ -44,6 +45,7 @@ func toSessionView(s model.Session) entity.SessionView {
 		Kind:      s.Kind,
 		Model:     s.Model,
 		Effort:    s.Effort,
+		Asking:    s.Asking,
 		Status:    s.Status,
 		ExitCode:  s.ExitCode,
 		Restored:  s.Restored,

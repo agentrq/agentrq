@@ -27,6 +27,8 @@ type recordedState struct {
 	versions   []entity.RecordMachineVersionRequest
 	forkDirs   []entity.RecordForkDirectoryRequest
 	activity   []entity.RecordSessionActivityRequest
+	asking     []entity.RecordSessionAskingRequest
+	askingWS   string
 	decided    entity.ReconcileSessionsResponse
 	err        error
 }
@@ -34,6 +36,14 @@ type recordedState struct {
 func (r *recordedState) RecordSessionActivity(_ context.Context, req entity.RecordSessionActivityRequest) error {
 	r.activity = append(r.activity, req)
 	return r.err
+}
+
+func (r *recordedState) RecordSessionAsking(_ context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error) {
+	r.asking = append(r.asking, req)
+	if r.err != nil {
+		return nil, r.err
+	}
+	return &entity.RecordSessionAskingResponse{WorkspaceID: r.askingWS}, nil
 }
 
 func (r *recordedState) RecordForkDirectory(_ context.Context, req entity.RecordForkDirectoryRequest) error {
@@ -705,4 +715,72 @@ func TestTheForksFolderIsRecordedWhenItsSessionRuns(t *testing.T) {
 	})); err != nil {
 		t.Errorf("a folder that could not be recorded ended the connection: %v", err)
 	}
+}
+
+// A daemon saying its agent's question waits is recorded on that machine's
+// session and told to the workspace's pages; and saying it is gone, likewise.
+func TestASessionsQuestionReachesItsWorkspace(t *testing.T) {
+	for _, asking := range []bool{true, false} {
+		var sent []announced
+		rec := &recordedState{askingWS: monoflake.ID(7).String()}
+		handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent))
+		f, err := wire.ControlFrame(wire.Control{Op: wire.OpSessionAsking, Body: mustMarshal(t, wire.SessionAsking{SessionID: 9, Asking: asking})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handle(context.Background(), &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 3}}, f); err != nil {
+			t.Fatal(err)
+		}
+		if want := (entity.RecordSessionAskingRequest{MachineID: 11, SessionID: 9, Asking: asking}); len(rec.asking) != 1 || rec.asking[0] != want {
+			t.Errorf("recorded %+v, want %+v", rec.asking, want)
+		}
+		if len(sent) != 1 || sent[0].userID != monoflake.ID(3).String() || sent[0].evt.Type != "agent.asking" {
+			t.Fatalf("announced %+v", sent)
+		}
+		payload := sent[0].evt.Payload.(map[string]any)
+		if payload["workspaceId"] != monoflake.ID(7).String() || payload["asking"] != asking {
+			t.Errorf("payload = %v", payload)
+		}
+	}
+}
+
+// Nothing is told of a question that could not be read or recorded, nor of one
+// whose session belongs to no workspace; and the connection is kept.
+func TestASessionsQuestionThatCannotBeToldIsNot(t *testing.T) {
+	unreadable, err := wire.ControlFrame(wire.Control{Op: wire.OpSessionAsking, Body: []byte(`"yes"`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asking, err := wire.ControlFrame(wire.Control{Op: wire.OpSessionAsking, Body: mustMarshal(t, wire.SessionAsking{SessionID: 9, Asking: true})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		rec *recordedState
+		f   wire.Frame
+	}{
+		"an unreadable body":        {&recordedState{askingWS: "w"}, unreadable},
+		"a failed record":           {&recordedState{err: errors.New("database is down")}, asking},
+		"a session in no workspace": {&recordedState{}, asking},
+	} {
+		var sent []announced
+		handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), tc.rec, collectAnnouncements(&sent))
+		if err := handle(context.Background(), &machine.Session{Identity: machine.Identity{MachineID: 11, UserID: 3}}, tc.f); err != nil {
+			t.Errorf("%s ended the connection: %v", name, err)
+		}
+		if len(sent) != 0 {
+			t.Errorf("%s was told: %+v", name, sent)
+		}
+	}
+	// With nobody to tell, there is nothing to do.
+	announceAsking(nil, machine.Identity{UserID: 3}, "w", true)
+}
+
+func mustMarshal(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

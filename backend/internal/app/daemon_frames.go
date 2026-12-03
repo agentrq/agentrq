@@ -30,6 +30,7 @@ type daemonRecorder interface {
 	ReconcileSessions(ctx context.Context, req entity.ReconcileSessionsRequest) (*entity.ReconcileSessionsResponse, error)
 	RecordForkDirectory(ctx context.Context, req entity.RecordForkDirectoryRequest) error
 	RecordSessionActivity(ctx context.Context, req entity.RecordSessionActivityRequest) error
+	RecordSessionAsking(ctx context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error)
 }
 
 // notifier tells the browser something changed, so a page showing machines
@@ -102,6 +103,21 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier) fun
 			reconcile(ctx, rec, s.Identity, s.HasCapability(wire.CapabilityProfileSessions), s.Send, notify, hb.Sessions)
 			recordActivity(ctx, rec, s.Identity.MachineID, hb.Activity, time.Now())
 			announceMachine(notify, s.Identity, hb)
+			return nil
+		case wire.OpSessionAsking:
+			var a wire.SessionAsking
+			if err := json.Unmarshal(c.Body, &a); err != nil {
+				zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] unreadable session question")
+				return nil
+			}
+			rs, err := rec.RecordSessionAsking(ctx, entity.RecordSessionAskingRequest{
+				MachineID: s.Identity.MachineID, SessionID: int64(a.SessionID), Asking: a.Asking,
+			})
+			if err != nil {
+				zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not record a session's question")
+				return nil
+			}
+			announceAsking(notify, s.Identity, rs.WorkspaceID, a.Asking)
 			return nil
 		case wire.OpAcpAgents, wire.OpAcpModels:
 			// A reply to an on-demand acp-gateway lookup, correlated by id
@@ -338,6 +354,18 @@ func announceMachine(notify notifier, id machine.Identity, hb wire.Heartbeat) {
 				ReportedAt:   time.Now(),
 			},
 		},
+	})
+}
+
+// announceAsking tells the workspace's pages that its agent's question waits on
+// its terminal, or no longer does, so the terminal's icon can say so.
+func announceAsking(notify notifier, id machine.Identity, workspaceID string, asking bool) {
+	if notify == nil || workspaceID == "" {
+		return
+	}
+	notify(monoflake.ID(id.UserID).String(), eventbus.Event{
+		Type:    "agent.asking",
+		Payload: map[string]any{"workspaceId": workspaceID, "asking": asking},
 	})
 }
 

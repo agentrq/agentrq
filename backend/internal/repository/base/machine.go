@@ -306,6 +306,18 @@ func (r *repository) RecordSessionOptions(ctx context.Context, id, userID int64,
 	return r.conn(ctx).Model(&model.Session{}).Where("id = ? AND user_id = ?", id, userID).Updates(fields).Error
 }
 
+// RecordSessionAsking keeps whether a session's agent has a question waiting,
+// as the machine running it said, and answers the session.
+func (r *repository) RecordSessionAsking(ctx context.Context, id, machineID int64, asking bool) (model.Session, error) {
+	var s model.Session
+	q := r.conn(ctx).Model(&model.Session{}).Where("id = ? AND machine_id = ?", id, machineID)
+	if err := q.Update("asking", asking).Error; err != nil {
+		return s, err
+	}
+	err := r.conn(ctx).Where("id = ? AND machine_id = ?", id, machineID).First(&s).Error
+	return s, err
+}
+
 // ListLiveSessionsByUser returns the sessions still starting or running on
 // any of a user's machines.
 func (r *repository) ListLiveSessionsByUser(ctx context.Context, userID int64) ([]model.Session, error) {

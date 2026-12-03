@@ -668,6 +668,9 @@ type (
 		// and Effort likewise: what the task's chip shows for Claude Code.
 		Model  string `gorm:"type:varchar(128)"`
 		Effort string `gorm:"type:varchar(16)"`
+		// Asking is the agent's question waiting on its terminal for a person,
+		// as its daemon last said.
+		Asking bool `gorm:"default:false"`
 		// What the daemon's heartbeat last said of the terminal: when it last
 		// printed, and whether a usage-limit notice is on it, until when.
 		LastOutputAt  *time.Time

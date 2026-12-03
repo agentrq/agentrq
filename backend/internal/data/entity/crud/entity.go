@@ -2751,8 +2751,10 @@ type (
 		Kind          string `json:"kind"`
 		// Model and Effort are what the launch asked for, blank for the
 		// agent's default: Claude Code in a terminal reports neither.
-		Model     string     `json:"model,omitempty"`
-		Effort    string     `json:"effort,omitempty"`
+		Model  string `json:"model,omitempty"`
+		Effort string `json:"effort,omitempty"`
+		// Asking is a question of the agent's waiting on its terminal.
+		Asking    bool       `json:"asking,omitempty"`
 		Status    string     `json:"status"`
 		ExitCode  *int       `json:"exitCode,omitempty"`
 		Restored  bool       `json:"restored,omitempty"`
@@ -2772,6 +2774,18 @@ type (
 		Effort      string
 		Cols        uint16
 		Rows        uint16
+	}
+
+	// RecordSessionAskingRequest is a daemon saying whether a session's agent
+	// has a question waiting on its terminal. MachineID is the socket's.
+	RecordSessionAskingRequest struct {
+		MachineID int64
+		SessionID int64
+		Asking    bool
+	}
+	// RecordSessionAskingResponse names the session's workspace, blank for none.
+	RecordSessionAskingResponse struct {
+		WorkspaceID string
 	}
 
 	// RecordSessionOptionsRequest is the model or effort last asked of a
