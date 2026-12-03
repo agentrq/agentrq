@@ -24,6 +24,9 @@ var (
 	errAuthUnavailable = errors.New("the agent needs a login AgentRQ cannot run")
 	errProcessExited   = errors.New("the agent process exited")
 	errNoSessionID     = errors.New("the agent opened a session with no id")
+	// errNoSessionToCarryOn is a cut turn whose session could not be taken up
+	// again: a new one would know nothing of what the agent was doing.
+	errNoSessionToCarryOn = errors.New("the cut turn's session could not be taken up again")
 )
 
 // maxStderrLines is how much of the agent's stderr is kept for the log line

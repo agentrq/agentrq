@@ -216,11 +216,11 @@ func TestRestore(t *testing.T) {
 	t.Run("a restore cut off by the connection ending gives up without a notice", func(t *testing.T) {
 		ctx, stop := context.WithCancel(context.Background())
 		stop()
-		rec := &recorder{kept: keptFor(42, agentlink.Session{SessionID: "old-1"})}
+		rec := &recorder{kept: keptFor(42, agentlink.Session{Agent: "agent-a", SessionID: "old-1"})}
 		e := &engineV1{c: newConnection("A", 100, "user-1", bridgeMeta{}), ctx: ctx, stop: stop, lim: currentLimits(),
 			updates: make(chan update), sessions: newSessionSet(), ws: rec, cause: errPeerClosed,
-			caps: agentCapabilities{LoadSession: true}}
-		if _, err := e.sessionFor(context.Background(), 42); !errors.Is(err, errPeerClosed) {
+			caps: agentCapabilities{LoadSession: true}, agent: agentlink.IdentityReport{Name: "agent-a"}}
+		if _, err := e.sessionFor(context.Background(), 42, false); !errors.Is(err, errPeerClosed) {
 			t.Fatalf("sessionFor returned %v, want %v", err, errPeerClosed)
 		}
 		rec.read(func() {
@@ -248,4 +248,17 @@ func TestSessionSetKeepsIdle(t *testing.T) {
 	if len(out) != 2 || ss.byID["idle"] != idle {
 		t.Fatalf("evicted %d and kept %v, want both task sessions gone and the idle one kept", len(out), ss.byID)
 	}
+}
+
+func TestUnnamedAgentKeepsNoSessions(t *testing.T) {
+	rec := &recorder{cut: []int64{42}, kept: keptFor(42, agentlink.Session{SessionID: "old-1"})}
+	a := startAgent(t, rec)
+	l := a.readyWith(rec, `{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"close":{},"resume":{}}}}`, `{"sessionId":"idle-1"}`)
+	a.turn(rec, l, 42, "idle-1", "end_turn") // in the idle session: another unnamed agent's is not taken up
+	rec.read(func() {
+		if rec.keptReads != 0 || rec.kept[42].SessionID != "old-1" || len(rec.turnMarks) != 0 || rec.cutAsked != "" {
+			t.Fatalf("read %d, kept %+v, marked %q, asked about %q; want nothing kept, marked or carried on",
+				rec.keptReads, rec.kept[42], rec.turnMarks, rec.cutAsked)
+		}
+	})
 }

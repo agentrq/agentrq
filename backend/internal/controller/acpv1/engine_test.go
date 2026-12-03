@@ -1925,7 +1925,7 @@ func TestEngineEdges(t *testing.T) {
 		e := bare(t, 1, `{}`)
 		e.idlePending = make(chan struct{})
 		e.stop()
-		if _, err := e.sessionFor(e.ctx, 1); !errors.Is(err, context.Canceled) {
+		if _, err := e.sessionFor(e.ctx, 1, false); !errors.Is(err, context.Canceled) {
 			t.Fatalf("sessionFor returned %v, want %v", err, context.Canceled)
 		}
 	})

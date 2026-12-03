@@ -81,6 +81,7 @@ type Link struct {
 	streams  *streams
 	viewers  *viewerCount
 	restored bool
+	switches typedSwitches
 
 	// mu guards live, the connection held now: nil between connections.
 	mu   sync.Mutex
@@ -300,7 +301,9 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 		if f.Type == wire.TypeResize {
 			l.resizeScreen(f)
 		}
-		l.watchModelSwitch(f)
+		if l.holdSwitch(f) {
+			return // typed in its turn, once no question is open
+		}
 		if err := l.Supervisor.HandleFrame(l.Profile, f); err != nil {
 			l.Log.Warn("could not deliver a frame to its session",
 				"type", f.Type.String(), "session", f.SessionID, "error", err)

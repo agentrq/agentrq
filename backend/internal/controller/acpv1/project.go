@@ -285,10 +285,10 @@ func (e *engineV1) runTurn(d delivery) {
 		e.logout(d.taskID)
 		return
 	}
-	s, err := e.sessionFor(e.ctx, d.taskID)
+	s, err := e.sessionFor(e.ctx, d.taskID, d.carryOn)
 	if err != nil {
-		if e.isEnding() {
-			return
+		if e.isEnding() || errors.Is(err, errNoSessionToCarryOn) {
+			return // the person has the note from when the turn was cut
 		}
 		if errors.Is(err, errAuthUnavailable) {
 			err = errors.New(e.loginInstructions())
@@ -340,7 +340,7 @@ func (e *engineV1) runTurn(d delivery) {
 // turn cut off by the connection, the server or the agent going is known to
 // the next connection. Only a session the agent can take up again is kept.
 func (e *engineV1) markTurn(taskID int64, running bool) {
-	if e.restoreMethod() != "" {
+	if e.keepsSessions() {
 		e.ws.MarkAgentTurn(e.ctx, taskID, running)
 	}
 }
@@ -350,9 +350,10 @@ func (e *engineV1) markTurn(taskID int64, running bool) {
 // session has what the agent was doing, so a word to go on is all it needs;
 // nothing is posted in the chat. It is tried once: the mark is cleared first,
 // and a carrying-on turn sets none, so a task that cuts the agent off again is
-// left to the person, not handed back on every reconnect.
+// left to the person, not handed back on every reconnect. Nor is one whose
+// session cannot be taken up again: a new session would know nothing of it.
 func (e *engineV1) carryOn() {
-	if e.restoreMethod() == "" {
+	if !e.keepsSessions() {
 		return
 	}
 	for _, taskID := range e.ws.CutAgentTurns(e.ctx, e.linkID, e.agent.Name) {

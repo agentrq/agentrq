@@ -293,3 +293,90 @@ func TestRestartQueue(t *testing.T) {
 		}
 	})
 }
+
+func TestSwitchWithoutRestart(t *testing.T) {
+	t.Run("a model the session does not offer restarts nothing", func(t *testing.T) {
+		var n restartCounts
+		rec := &recorder{}
+		a := startAgentWith(t, rec, withRestartCounts(rec, &n))
+		l := a.readyAsking(rec)
+		a.turn(rec, l, 42, "sess-1", "end_turn")
+		var reports int
+		rec.read(func() { reports = len(rec.models) })
+		l.SetModel(context.Background(), "sess-1", "model", "model-unknown")
+		rec.wait(t, func() bool { return len(rec.models) > reports })
+		a.quiet()
+		rec.read(func() {
+			if n.restarted != 0 || len(rec.states) != 0 {
+				t.Fatalf("%d restarts and states %q, want neither", n.restarted, rec.states)
+			}
+		})
+	})
+
+	t.Run("a level the session does not offer restarts nothing", func(t *testing.T) {
+		var n restartCounts
+		rec := &recorder{}
+		a := startAgentWith(t, rec, withRestartCounts(rec, &n))
+		l := a.readyAsking(rec)
+		a.turn(rec, l, 42, "sess-1", "end_turn")
+		var reports int
+		rec.read(func() { reports = len(rec.effort) })
+		l.SetEffort(context.Background(), "sess-1", "effort", "unknown")
+		rec.wait(t, func() bool { return len(rec.effort) > reports })
+		a.quiet()
+		rec.read(func() {
+			if n.restarted != 0 || len(rec.states) != 0 {
+				t.Fatalf("%d restarts and states %q, want neither", n.restarted, rec.states)
+			}
+		})
+	})
+
+	t.Run("a level the agent refuses restarts the session onto it", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		l := a.readyAsking(rec)
+		a.turn(rec, l, 42, "sess-1", "end_turn")
+		l.SetEffort(context.Background(), "sess-1", "effort", "low")
+		a.fail(a.expect("session/set_config_option"), codeInvalidParams, "only for a new session")
+		a.answer(a.expect("session/close"), `{}`)
+		a.answer(a.expect("session/resume"), string(fixture(t, "session_new.response.json")))
+		a.answer(a.expectParams("session/set_config_option", `{"sessionId":"sess-1","configId":"effort","value":"low"}`), `{}`)
+		a.answer(a.expect("session/set_mode"), `{}`)
+		rec.wait(t, func() bool { return rec.kept[42].Effort == "low" })
+	})
+
+	t.Run("only an answer from the agent can call for a restart", func(t *testing.T) {
+		if got := switchAnswered(&rpcError{Code: codeInvalidParams, Message: "only for a new session"}); got != switchRefused {
+			t.Fatalf("an error answer gave %v, want switchRefused", got)
+		}
+		if got := switchAnswered(context.DeadlineExceeded); got != switchFailed {
+			t.Fatalf("no answer gave %v, want switchFailed", got)
+		}
+	})
+
+	t.Run("a second restart keeps the model the first one was for", func(t *testing.T) {
+		var n restartCounts
+		rec := &recorder{}
+		a := startAgentWith(t, rec, withRestartCounts(rec, &n))
+		l := a.readyAsking(rec)
+		a.turn(rec, l, 42, "sess-1", "end_turn")
+		l.SetModel(context.Background(), "sess-1", "model", "model-small")
+		a.answer(a.expect("session/set_config_option"), unswitched(t))
+		// Restarted, and the agent still reports model-large.
+		a.answer(a.expect("session/close"), `{}`)
+		a.answer(a.expect("session/resume"), string(fixture(t, "session_new.response.json")))
+		a.answer(a.expectParams("session/set_config_option", `{"sessionId":"sess-1","configId":"model","value":"model-small"}`), unswitched(t))
+		a.answer(a.expect("session/set_mode"), `{}`)
+		rec.wait(t, func() bool { return n.restarted == 1 })
+		l.SetEffort(context.Background(), "sess-1", "effort", "low")
+		a.answer(a.expect("session/set_config_option"), unswitched(t))
+		a.answer(a.expect("session/close"), `{}`)
+		a.answer(a.expect("session/resume"), string(fixture(t, "session_new.response.json")))
+		a.answer(a.expectParams("session/set_config_option", `{"sessionId":"sess-1","configId":"model","value":"model-small"}`), `{}`)
+		a.answer(a.expectParams("session/set_config_option", `{"sessionId":"sess-1","configId":"effort","value":"low"}`), `{}`)
+		a.answer(a.expect("session/set_mode"), `{}`)
+		rec.wait(t, func() bool {
+			return n.restarted == 2 && rec.kept[42].Model == "model-small" && rec.kept[42].Effort == "low"
+		})
+	})
+}

@@ -231,10 +231,17 @@ func (e *engineV1) restoreMethod() string {
 	return ""
 }
 
+// keepsSessions reports whether the tasks' sessions are kept: only for an
+// agent that can take one up again, and that names itself, since a kept
+// session is matched to its agent by name and every unnamed agent shares "".
+func (e *engineV1) keepsSessions() bool {
+	return e.restoreMethod() != "" && e.agent.Name != ""
+}
+
 // keptSession is the session the task last ran on, when this agent can take
 // it up again: another agent's is no use to it.
 func (e *engineV1) keptSession(ctx context.Context, taskID int64) (agentlink.Session, bool) {
-	if e.restoreMethod() == "" {
+	if !e.keepsSessions() {
 		return agentlink.Session{}, false
 	}
 	k, ok := e.ws.AgentSession(ctx, taskID, e.agent.Name)
@@ -245,7 +252,7 @@ func (e *engineV1) keptSession(ctx context.Context, taskID int64) (agentlink.Ses
 // reconnect, a restart or an eviction. A session no agent could restore is
 // not worth keeping.
 func (e *engineV1) keep(s *session) {
-	if e.restoreMethod() == "" {
+	if !e.keepsSessions() {
 		return
 	}
 	e.mu.Lock()
@@ -278,6 +285,7 @@ func (e *engineV1) restoreSession(ctx context.Context, taskID int64, kept agentl
 		return nil, err
 	}
 	s.replaying, s.modes = false, resp.Modes
+	s.pickModel, s.pickEffort = kept.Model, kept.Effort // a later restart puts it back on them
 	s.configID, s.current, s.models, _ = modelsFrom(resp.ConfigOptions)
 	s.effortID, s.effort, s.efforts, _ = effortFrom(resp.ConfigOptions)
 	model, effort := e.preferredModel, e.preferredEffort
@@ -314,7 +322,7 @@ func (e *engineV1) replayed(s *session, kind string) bool {
 // can restore stays open: its task keeps its id, and the next message takes
 // it up again.
 func (e *engineV1) closeSession(s *session) {
-	if !supported(e.caps.SessionCapabilities.Close) || e.restoreMethod() != "" {
+	if !supported(e.caps.SessionCapabilities.Close) || e.keepsSessions() {
 		return
 	}
 	go func() {
@@ -372,8 +380,9 @@ func (e *engineV1) logout(taskID int64) {
 // busy so it cannot be evicted: the task's own, else the one it last ran on,
 // taken up again, else the idle session (waiting for it while it is still
 // opening), else a new one. A task whose session could not be taken up again
-// is told so, in the new one.
-func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (*session, error) {
+// is told so, in the new one. Carrying a cut turn on needs the session it was
+// cut from: without it, errNoSessionToCarryOn.
+func (e *engineV1) sessionFor(ctx context.Context, taskID int64, carryingOn bool) (*session, error) {
 	e.mu.Lock()
 	pending := e.idlePending
 	e.mu.Unlock()
@@ -396,6 +405,9 @@ func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (*session, erro
 	}
 	kept, ok := e.keptSession(ctx, taskID)
 	if !ok {
+		if carryingOn {
+			return nil, errNoSessionToCarryOn
+		}
 		return e.openFor(ctx, taskID, nil)
 	}
 	e.sessionState(taskID, agentlink.SessionResuming)
@@ -405,6 +417,11 @@ func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (*session, erro
 		e.keep(s)
 		e.counted(e.deps.OnRestore)
 		return s, nil
+	}
+	if carryingOn && !e.isEnding() {
+		zlog.Info().Str("link", e.linkID).Err(lost).Int64("task_id", taskID).Msg("acp v1: could not take a cut turn's session up again; leaving the task to the person")
+		e.counted(e.deps.OnRestoreFail)
+		return nil, errNoSessionToCarryOn
 	}
 	return e.openFor(ctx, taskID, lost)
 }
@@ -552,21 +569,47 @@ func (e *engineV1) reportModels(s *session) {
 	}
 }
 
+// switchResult is what came of asking the agent to switch a session's model
+// or reasoning level.
+type switchResult int
+
+const (
+	// switchFailed: nothing to restart onto, since the session does not offer
+	// it, or no answer to go by, since the call failed or timed out.
+	switchFailed switchResult = iota
+	// switchApplied: the agent says the session is on it now.
+	switchApplied
+	// switchRefused: the agent answered, and the session is not on it, which
+	// a session the agent opens may be.
+	switchRefused
+)
+
+// switchAnswered is the result of a switch call the agent answered: refused
+// when it answered with an error, failed when no answer came at all.
+func switchAnswered(err error) switchResult {
+	var rerr *rpcError
+	if errors.As(err, &rerr) {
+		return switchRefused
+	}
+	return switchFailed
+}
+
 // applyModel switches a session to the requested model, found by id or by
-// display name among the latest models it reported, and reports whether the
-// agent says it is on it now. The picker is always answered: with the agent's
-// new options on success, with what was last known otherwise.
-func (e *engineV1) applyModel(ctx context.Context, s *session, requested string) bool {
+// display name among the latest models it reported, and reports what came of
+// it. The picker is always answered: with the agent's new options on
+// success, with what was last known otherwise.
+func (e *engineV1) applyModel(ctx context.Context, s *session, requested string) switchResult {
 	e.mu.Lock()
 	configID, sessionID, models := s.configID, s.id, s.models
 	e.mu.Unlock()
 	id, ok := resolveModel(models, requested)
-	applied := false
+	result := switchFailed
 	if ok {
 		var resp setConfigOptionResponse
 		err := e.callWithin(ctx, methodSessionSetConfig, setConfigOptionRequest{SessionID: sessionID, ConfigID: configID, Value: id}, &resp)
 		if err != nil {
 			zlog.Warn().Str("link", e.linkID).Err(err).Str("model", id).Msg("acp v1: the agent did not switch models")
+			result = switchAnswered(err)
 		} else {
 			e.mu.Lock()
 			if cid, current, models, found := modelsFrom(resp.ConfigOptions); found {
@@ -574,7 +617,10 @@ func (e *engineV1) applyModel(ctx context.Context, s *session, requested string)
 			} else {
 				s.current, s.models = id, withCurrent(s.models, id)
 			}
-			applied = s.current == id
+			result = switchRefused
+			if s.current == id {
+				result = switchApplied
+			}
 			e.mu.Unlock()
 			if len(resp.ConfigOptions) > 0 {
 				e.setEffortOptions(s, resp.ConfigOptions)
@@ -582,7 +628,7 @@ func (e *engineV1) applyModel(ctx context.Context, s *session, requested string)
 		}
 	}
 	e.reportModels(s)
-	return applied
+	return result
 }
 
 // setEffortOptions takes the session's reasoning level from the agent's full
@@ -613,9 +659,9 @@ func (e *engineV1) reportEffort(s *session) {
 }
 
 // applyEffort switches a session to a reasoning level it offers, and reports
-// whether the agent says it is on it now. The picker is always answered, with
-// what the agent now says or what was last known.
-func (e *engineV1) applyEffort(ctx context.Context, s *session, requested string) bool {
+// what came of it. The picker is always answered, with what the agent now
+// says or what was last known.
+func (e *engineV1) applyEffort(ctx context.Context, s *session, requested string) switchResult {
 	e.mu.Lock()
 	configID, sessionID, offered := s.effortID, s.id, offersEffort(s.efforts, requested)
 	e.mu.Unlock()
@@ -625,22 +671,27 @@ func (e *engineV1) applyEffort(ctx context.Context, s *session, requested string
 		switch {
 		case err != nil:
 			zlog.Warn().Str("link", e.linkID).Err(err).Str("effort", requested).Msg("acp v1: the agent did not switch reasoning level")
+			e.reportEffort(s)
+			return switchAnswered(err)
 		case len(resp.ConfigOptions) > 0:
 			e.setModelOptions(s, resp.ConfigOptions)
 			e.setEffortOptions(s, resp.ConfigOptions)
 			e.mu.Lock()
 			defer e.mu.Unlock()
-			return s.effort == requested
+			if s.effort == requested {
+				return switchApplied
+			}
+			return switchRefused
 		default:
 			e.mu.Lock()
 			s.effort = requested
 			e.mu.Unlock()
 			e.reportEffort(s)
-			return true
+			return switchApplied
 		}
 	}
 	e.reportEffort(s)
-	return false
+	return switchFailed
 }
 
 // setEffort is the human picking a reasoning level for a session: it becomes
@@ -660,12 +711,17 @@ func (e *engineV1) setEffort(acpSessionID, effort string) bool {
 }
 
 // switched follows the human's pick on a session: kept for its task when the
-// agent took it; else, for an agent that can take a session up again, the
-// task's session is restarted onto it once no turn is running, since some
-// agents apply a switch only to a session they open.
-func (e *engineV1) switched(s *session, applied bool) {
-	if applied {
+// agent took it; else, when the agent answered without taking it and can take
+// a session up again, the task's session is restarted onto it once no turn is
+// running, since some agents apply a switch only to a session they open. A
+// pick the session does not offer, or a call that got no answer, restarts
+// nothing: the restart could lose the session's context for no gain.
+func (e *engineV1) switched(s *session, result switchResult) {
+	switch result {
+	case switchApplied:
 		e.keep(s)
+		return
+	case switchFailed:
 		return
 	}
 	if taskID := e.taskOf(s); taskID != 0 && e.restoreMethod() != "" {

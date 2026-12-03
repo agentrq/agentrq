@@ -84,3 +84,38 @@ func TestCarryOn(t *testing.T) {
 		})
 	})
 }
+
+func TestCarryOnWithoutItsSession(t *testing.T) {
+	t.Run("a cut turn whose session cannot be taken up again is left to the person", func(t *testing.T) {
+		var n restoreCounts
+		rec := &recorder{cut: []int64{42}, kept: keptFor(42, agentlink.Session{Agent: "example-agent", SessionID: "old-1"})}
+		a := startAgentWith(t, rec, withRestoreCounts(rec, &n))
+		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
+		a.answer(a.expect("session/new"), `{"sessionId":"idle-1"}`)
+		a.fail(a.expect("session/resume"), codeNotFound, "session not found")
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		a.quiet() // no prompt, in the idle session or a new one
+		rec.read(func() {
+			if !slices.Equal(rec.log, []string{"usage:"}) {
+				t.Fatalf("the human read %q, want only the footer", rec.log)
+			}
+			if n.failed != 1 || rec.kept[42].SessionID != "old-1" {
+				t.Fatalf("failed %d, kept %+v; want the failure counted and old-1 still kept", n.failed, rec.kept[42])
+			}
+		})
+	})
+
+	t.Run("a cut turn with no session of this agent's to take up is left to the person", func(t *testing.T) {
+		rec := &recorder{cut: []int64{42}}
+		a := startAgent(t, rec)
+		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
+		a.answer(a.expect("session/new"), `{"sessionId":"idle-1"}`)
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		a.quiet()
+		rec.read(func() {
+			if !slices.Equal(rec.log, []string{"usage:"}) {
+				t.Fatalf("the human read %q, want only the footer", rec.log)
+			}
+		})
+	})
+}
