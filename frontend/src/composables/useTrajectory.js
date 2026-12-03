@@ -511,3 +511,21 @@ export function describeToolCall(call) {
   if (verb) return gist ? `${verb[1]} ${gist}` : verb[1];
   return gist ? `${humanizeToolName(raw)}: ${gist}` : humanizeToolName(raw);
 }
+
+/**
+ * The last few tool calls of the turn being worked on, newest last, each
+ * described. Calls from before the turn began are left out, so a quiet start
+ * does not show the previous turn's tools as if they were this one's.
+ *
+ * @param {Array<object>} toolCalls
+ * @param {number|null} since ms timestamp the turn began, or null for all
+ * @param {number} limit
+ */
+export function recentToolCalls(toolCalls, since = null, limit = 5) {
+  const list = Array.isArray(toolCalls) ? toolCalls : [];
+  return list
+    .filter((call) => since === null || new Date(call.createdAt).getTime() >= since)
+    .sort(byCreatedAt)
+    .slice(-limit)
+    .map((call) => ({ id: call.id, text: describeToolCall(call), kind: toolCallKind(call) }));
+}

@@ -363,6 +363,26 @@ describe('the working indicator', () => {
     expect(group.querySelector('[data-test="tool-activity-live"]').textContent.trim()).toBe('Running step 5')
   })
 
+  it('lists the last three tool calls in words while the agent works, when tool calls are off in the chat', async () => {
+    localStorage.setItem('agentrq.toolActivity.shown', 'off')
+    toolCalls = Array.from({ length: 6 }, (_, i) => ({
+      id: `c${i}`, toolName: 'Bash', inputPreview: `{"command":"step ${i}"}`, createdAt: `2026-09-22T07:0${i}:00Z`,
+    }))
+    try {
+      const { el } = await mount()
+      const rows = [...el.querySelectorAll('[data-testid="agent-working-tools"] li')].map((li) => li.textContent)
+      expect(rows).toEqual(['Ran step 3', 'Ran step 4', 'Ran step 5'])
+      expect(el.querySelector('[data-test="tool-activity-group"]')).toBeNull()
+
+      el.querySelector('[data-test="tool-activity-shown"]').click()
+      await settle()
+      expect(el.querySelector('[data-testid="agent-working-tools"]')).toBeNull()
+      expect(el.querySelector('[data-test="tool-activity-group"]')).not.toBeNull()
+    } finally {
+      localStorage.removeItem('agentrq.toolActivity.shown')
+    }
+  })
+
   it('turns the tool calls in the chat off and on with one button, kept in this browser', async () => {
     toolCalls = [{ id: 'c0', toolName: 'Bash', inputPreview: '{"command":"ls"}', createdAt: '2026-09-22T07:00:00Z', status: 'running' }]
     const { el } = await mount()
