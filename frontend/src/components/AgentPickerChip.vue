@@ -30,10 +30,14 @@ const props = defineProps({
   disabled: { type: Boolean, default: false },
   /** Asked for, not yet confirmed by the agent. */
   pending: { type: Boolean, default: false },
+  /** An agent's own last model and effort, brought back when it is picked. */
+  recall: { type: Function, default: null },
 })
 const emit = defineEmits(['pick', 'add'])
 
-const tooltipStore = useTooltipStore()
+// Asked for when a tip is shown, as SegmentedControl does, so this mounts
+// where no store is set up.
+const tooltipStore = { show: (...args) => useTooltipStore().show(...args), hide: () => useTooltipStore().hide() }
 const open = ref(false)
 const trigger = ref(null)
 const menu = ref(null)
@@ -125,7 +129,7 @@ const CHIP = {
     <div v-if="open" ref="menu" role="dialog" aria-label="Agent, model and effort"
          class="fixed z-50 w-[468px] max-w-[calc(100vw-16px)] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl overflow-hidden animate-in fade-in slide-in-from-bottom-1 duration-150"
          :style="{ top: `${position.top}px`, left: `${position.left}px` }" @click.stop>
-      <AgentPickerPanel ref="panel" v-model="draft" :agents="agents" :running="running" @done="close" @add="emit('add', $event)" />
+      <AgentPickerPanel ref="panel" v-model="draft" :agents="agents" :running="running" :recall="recall" @done="close" @add="emit('add', $event)" />
     </div>
   </Teleport>
 </template>

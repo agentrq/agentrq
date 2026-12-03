@@ -28,7 +28,7 @@ import { useWorkspaceStore } from '../stores/workspaceStore'
 import AgentPickerPanel from './AgentPickerPanel.vue'
 import UnverifiedAgentConsent from './UnverifiedAgentConsent.vue'
 import SegmentedControl from './SegmentedControl.vue'
-import { PICKER_AGENTS, findAgent, sameSelection, selectionLabel } from '../composables/useAgentPicker'
+import { useLaunchPicker } from '../composables/useAgentPicker'
 
 const props = defineProps({
   workspace: { type: Object, default: null },
@@ -75,51 +75,10 @@ const {
 const open = ref(props.variant === 'card')
 const started = ref(null)
 
-// PROTOTYPE: the picker's choice and the launch's kind and fields, kept in
-// step both ways. The launcher restores the last launch after this is set up,
-// and the button must name, and start, that one.
-const pickerAgents = ref([...PICKER_AGENTS])
-function pickOfLaunch() {
-  const p = params.value ?? {}
-  return kind.value === 'acp-gateway'
-    ? { agentId: p.agent || 'codex-acp', modelId: p.model ?? '', effort: p.effort ?? '', autocompact: '' }
-    : { agentId: 'claude-code', modelId: p.model ?? '', effort: p.effort ?? '', autocompact: p.autocompact ?? '' }
-}
-const pick = ref(pickOfLaunch())
-watch([kind, params], () => {
-  const next = pickOfLaunch()
-  if (sameSelection(next, pick.value)) return
-  const agent = findAgent(pickerAgents.value, next.agentId)
-  if (agent && !pickerAgents.value.includes(agent)) pickerAgents.value.push(agent)
-  pick.value = next
-}, { deep: true })
-watch(pick, (sel) => {
-  if (sameSelection(sel, pickOfLaunch())) return
-  if (sel.agentId === 'claude-code') {
-    kind.value = 'claude-code'
-    params.value = { ...params.value, model: sel.modelId, effort: sel.effort, autocompact: sel.autocompact }
-  } else {
-    kind.value = 'acp-gateway'
-    params.value = { ...params.value, agent: sel.agentId, model: sel.modelId, effort: sel.effort }
-  }
-}, { deep: true })
-// The machine's own answers wherever it has given them: Claude Code's models
-// as its Claude reported them (the fixed list until then), and the chosen ACP
-// agent's as the gateway did.
-const shownAgents = computed(() => pickerAgents.value.map((a) => {
-  if (a.id === 'claude-code') return { ...a, models: claudeModels.value }
-  if (a.id !== pick.value.agentId || a.kind !== 'acp' || !acpModels.value.length) return a
-  const reported = acpModels.value.filter((m) => m?.id).map((m) => ({ id: m.id, name: m.name || m.id, group: m.group }))
-  return { ...a, models: [{ id: '', name: 'Default' }, ...reported] }
-}))
-const pickedAgent = computed(() => findAgent(shownAgents.value, pick.value.agentId))
-// The folded line's words for it, as main has them: "default model" when
-// nothing is picked.
-const pickLabel = computed(() => selectionLabel(pickedAgent.value, pick.value).replace(/^Default model/, 'default model'))
+// PROTOTYPE: the one agent picker, in step with the launch (useLaunchPicker).
+const { pick, agents: shownAgents, picked: pickedAgent, label: pickLabel, addAgent: addPickerAgent, recall, remember } =
+  useLaunchPicker({ kind, params, claudeModels, acpModels, workspaceId: () => props.workspace?.id })
 const machineOptions = computed(() => available.value.map((m) => ({ value: m.id, label: m.name, test: `start-agent-machine-${m.name}` })))
-function addPickerAgent(a) {
-  if (!pickerAgents.value.some((b) => b.id === a.id)) pickerAgents.value.push(a)
-}
 
 onMounted(launcher.load)
 
@@ -175,6 +134,7 @@ function quickStart() {
 async function start() {
   const session = await launcher.launch()
   if (!session) return
+  remember()
   started.value = session
   emit('started', session)
   // Straight to the terminal: the daemon has been *asked*, and what happens
@@ -242,7 +202,7 @@ async function start() {
            said, only on a fork, so a start there is no surprise. -->
       <p v-if="workspace?.forkOfId && !workspace?.workingDirectory" data-test="fork-folder-note" class="px-5 -mt-1 mb-3 text-[11px] text-gray-500 dark:text-zinc-400">Runs in a folder of its own — {{ folderNote }}</p>
       <div class="mx-5 border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden">
-        <AgentPickerPanel v-model="pick" :agents="shownAgents" launch :height="296" @add="addPickerAgent" />
+        <AgentPickerPanel v-model="pick" :agents="shownAgents" launch :height="296" :recall="recall" @add="addPickerAgent" />
       </div>
       <!-- Kept from the form this replaces: consent to an install with no
            checksum, asked of that one agent. -->

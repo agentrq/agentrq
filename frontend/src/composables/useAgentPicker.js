@@ -110,6 +110,112 @@ function save(key, value) {
   }
 }
 
+/**
+ * Each workspace's picks: the last one, and every agent's own last model,
+ * effort and auto-compact. One click then starts what was used last, and
+ * picking an agent brings back its own choices rather than its defaults. Kept
+ * beside agentrq:lastLaunch, in this browser only; the design keeps it on the
+ * server, per person and workspace, so it follows them to the desktop app and
+ * a phone.
+ */
+const PICKS_KEY = 'agentrq.proto.picks'
+
+function readPicks() {
+  const all = load(PICKS_KEY, {})
+  return all && typeof all === 'object' && !Array.isArray(all) ? all : {}
+}
+
+/** The workspace's last pick, or null when nothing was picked there. */
+export function lastPick(workspaceId) {
+  const ws = readPicks()[String(workspaceId)]
+  const own = ws?.last ? ws.agents?.[ws.last] : null
+  return own ? { agentId: ws.last, ...own } : null
+}
+
+/** An agent's own last model, effort and auto-compact in the workspace, or null. */
+export function recallPick(workspaceId, agentId) {
+  return readPicks()[String(workspaceId)]?.agents?.[agentId] ?? null
+}
+
+/** Remembers a pick that was used: started, switched to or handed a task. */
+export function rememberPick(workspaceId, sel) {
+  if (!workspaceId || !sel?.agentId) return
+  const all = readPicks()
+  const ws = all[String(workspaceId)] ?? {}
+  const own = { modelId: sel.modelId ?? '', effort: sel.effort ?? '', autocompact: sel.autocompact ?? '' }
+  all[String(workspaceId)] = { last: sel.agentId, agents: { ...(ws.agents ?? {}), [sel.agentId]: own } }
+  save(PICKS_KEY, all)
+}
+
+/**
+ * The picker in a launch form, kept in step both ways with the launch's kind
+ * and fields: the launcher restores the last launch after the form is set up,
+ * and the button must name, and start, that one. One function for every launch
+ * form (Start agent, the machine page), so they cannot disagree, as
+ * AgentLaunchOptions was one component for them.
+ *
+ * The lists are the machine's own answers wherever it has given them: Claude
+ * Code's models as its Claude reported them (the fixed list until then), and
+ * the chosen ACP agent's as the gateway did.
+ */
+export function useLaunchPicker({ kind, params, claudeModels, acpModels, workspaceId = () => '' }) {
+  const rail = ref([...PICKER_AGENTS])
+
+  function ofLaunch() {
+    const p = params.value ?? {}
+    return kind.value === 'acp-gateway'
+      ? { agentId: p.agent || 'codex-acp', modelId: p.model ?? '', effort: p.effort ?? '', autocompact: '' }
+      : { agentId: 'claude-code', modelId: p.model ?? '', effort: p.effort ?? '', autocompact: p.autocompact ?? '' }
+  }
+
+  function addAgent(agent) {
+    if (agent && !rail.value.some((a) => a.id === agent.id)) rail.value.push(agent)
+  }
+
+  // What the launcher restored, with the agent's own last choices here laid
+  // over it: those are written on every launch and every switch in a task,
+  // so they are never older than the launcher's.
+  function withRecall(sel) {
+    const own = recallPick(workspaceId(), sel.agentId)
+    return own ? { ...sel, modelId: own.modelId ?? '', effort: own.effort ?? '', autocompact: sel.agentId === 'claude-code' ? own.autocompact ?? '' : '' } : sel
+  }
+
+  const pick = ref(withRecall(ofLaunch()))
+  watch([kind, params], () => {
+    const next = ofLaunch()
+    if (sameSelection(next, pick.value)) return
+    addAgent(findAgent(rail.value, next.agentId))
+    pick.value = withRecall(next)
+  }, { deep: true })
+  watch(pick, (sel) => {
+    if (sameSelection(sel, ofLaunch())) return
+    if (sel.agentId === 'claude-code') {
+      kind.value = 'claude-code'
+      params.value = { ...params.value, model: sel.modelId, effort: sel.effort, autocompact: sel.autocompact }
+    } else {
+      kind.value = 'acp-gateway'
+      params.value = { ...params.value, agent: sel.agentId, model: sel.modelId, effort: sel.effort }
+    }
+  }, { deep: true })
+
+  const agents = computed(() => rail.value.map((a) => {
+    if (a.id === 'claude-code') return claudeModels.value?.length ? { ...a, models: claudeModels.value } : a
+    if (a.id !== pick.value.agentId || a.kind !== 'acp' || !acpModels.value?.length) return a
+    const reported = acpModels.value.filter((m) => m?.id).map((m) => ({ id: m.id, name: m.name || m.id, group: m.group }))
+    return { ...a, models: [DEFAULT_MODEL, ...reported] }
+  }))
+  const picked = computed(() => findAgent(agents.value, pick.value.agentId))
+  // A folded line's words for it, as Start agent has always put them:
+  // "default model" when nothing is picked.
+  const label = computed(() => selectionLabel(picked.value, pick.value).replace(/^Default model/, 'default model'))
+
+  const recall = (agentId) => recallPick(workspaceId(), agentId)
+  /** Called once the launch has started: it is then this workspace's last pick. */
+  const remember = () => rememberPick(workspaceId(), pick.value)
+
+  return { pick, agents, picked, label, addAgent, recall, remember }
+}
+
 /** The agent a connected client is, as the picker names it. */
 export function agentIdOfClient(workspace) {
   const name = String(workspace?.agentClient?.name ?? '').toLowerCase()
@@ -155,6 +261,7 @@ export function useTaskAgentPicker({ taskId, workspace }) {
       if (!sameSelection(sel, s.running)) {
         s.events.push({ id: `switch-${Date.now()}`, type: 'model', from: s.running, to: sel, at: new Date().toISOString() })
         s.running = sel
+        rememberPick(workspace.value?.id, sel)
       }
       return
     }
@@ -168,6 +275,7 @@ export function useTaskAgentPicker({ taskId, workspace }) {
     s.events.push({ id: `handoff-${Date.now()}`, type: 'handoff', from: s.running, to: s.staged, at: new Date().toISOString() })
     s.running = s.staged
     s.staged = null
+    rememberPick(workspace.value?.id, s.running)
   }
 
   /** The agent that wrote a message: whoever ran the task when it was written. */
@@ -186,5 +294,7 @@ export function useTaskAgentPicker({ taskId, workspace }) {
     if (!agents.value.some((a) => a.id === agent.id)) agents.value.push(agent)
   }
 
-  return { agents, running, staged, shown, runningAgent, stagedAgent, events, pick, beforeSend, agentAt, addAgent }
+  const recall = (agentId) => recallPick(workspace.value?.id, agentId)
+
+  return { agents, running, staged, shown, runningAgent, stagedAgent, events, pick, beforeSend, agentAt, addAgent, recall }
 }

@@ -28,11 +28,15 @@ const props = defineProps({
   /** Show Claude Code's auto-compact choice, which only a launch can set. */
   launch: { type: Boolean, default: false },
   height: { type: Number, default: 296 },
+  /** An agent's own last model and effort here, brought back when it is picked. */
+  recall: { type: Function, default: null },
 })
 const selection = defineModel({ type: Object, required: true })
 const emit = defineEmits(['done', 'add'])
 
-const tooltipStore = useTooltipStore()
+// Asked for when a tip is shown, as SegmentedControl does, so this mounts
+// where no store is set up.
+const tooltipStore = { show: (...args) => useTooltipStore().show(...args), hide: () => useTooltipStore().hide() }
 const adding = ref(false)
 const query = ref('')
 const search = ref(null)
@@ -80,8 +84,10 @@ function pickAgent(a) {
   tooltipStore.hide()
   adding.value = false
   if (a.id === selection.value.agentId) return
-  const effort = a.efforts.some((e) => e.id === selection.value.effort) ? selection.value.effort : ''
-  selection.value = { agentId: a.id, modelId: '', effort, autocompact: '' }
+  const own = props.recall?.(a.id) ?? null
+  const kept = (list, id) => (list?.some((x) => x.id === id) ? id : '')
+  const effort = own ? kept(a.efforts, own.effort) : kept(a.efforts, selection.value.effort)
+  selection.value = { agentId: a.id, modelId: kept(a.models, own?.modelId), effort, autocompact: kept(a.autocompacts, own?.autocompact) }
 }
 
 function pickModel(m) {

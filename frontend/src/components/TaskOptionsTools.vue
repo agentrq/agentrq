@@ -25,7 +25,7 @@ import DateTimeInput from './DateTimeInput.vue'
 import SegmentedControl from './SegmentedControl.vue'
 // PROTOTYPE: the one agent picker (design: Pano 0mz71gOQbjY, section 9).
 import AgentPickerChip from './AgentPickerChip.vue'
-import { PICKER_AGENTS, agentIdOfClient } from '../composables/useAgentPicker'
+import { PICKER_AGENTS, agentIdOfClient, lastPick, recallPick, rememberPick } from '../composables/useAgentPicker'
 
 const props = defineProps({
   /** The `useTaskOptions` this row edits. */
@@ -49,7 +49,13 @@ const fileInput = ref(null)
 // PROTOTYPE: which agent the new task is for, on what model and effort:
 // the agent running here now, until another is picked.
 const pickerAgents = ref([...PICKER_AGENTS])
-const agentPick = ref({ agentId: agentIdOfClient(props.workspace) ?? 'claude-code', modelId: 'opus', effort: 'high' })
+// Opens on what was last used in the workspace, and remembers what is picked.
+const agentPick = ref(lastPick(props.workspace?.id) ?? { agentId: agentIdOfClient(props.workspace) ?? 'claude-code', modelId: 'opus', effort: 'high' })
+const recallAgent = (agentId) => recallPick(props.workspace?.id, agentId)
+function onAgentPick(sel) {
+  agentPick.value = sel
+  rememberPick(props.workspace?.id, sel)
+}
 function addPickerAgent(a) {
   if (!pickerAgents.value.some((b) => b.id === a.id)) pickerAgents.value.push(a)
 }
@@ -274,5 +280,5 @@ function handleFileUpload(event) {
                      as the YOLO toggle beside it is, so the two agree about
                      what an agent task means. -->
                 <AgentPickerChip v-if="assignee === 'agent'" variant="form" :agents="pickerAgents" :selection="agentPick"
-                                 :running="agentIdOfClient(workspace) ?? ''" @pick="agentPick = $event" @add="addPickerAgent" />
+                                 :running="agentIdOfClient(workspace) ?? ''" :recall="recallAgent" @pick="onAgentPick" @add="addPickerAgent" />
 </template>
