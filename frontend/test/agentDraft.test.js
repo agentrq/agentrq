@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest'
 import { nextTick, ref } from 'vue'
 
 import {
-  DRAFT_ID, applyDraftFrame, draftBlocks, draftBytes, draftReplacedBy, useAgentDraft, withDraft,
+  DRAFT_ID, applyDraftFrame, draftBlocks, draftBytes, draftEnded, draftReplacedBy, useAgentDraft, withDraft,
 } from '../src/composables/useAgentDraft'
 
 const whole = (text, extra = {}) => ({ turn: 7, offset: 0, text, full: true, thought: '', ...extra })
@@ -89,6 +89,20 @@ describe('draftReplacedBy', () => {
   it('reads every agent message when the turn has no start, and one with no text as empty', () => {
     expect(draftReplacedBy(draft, [agent('a', 'The fix is in.', '2020-01-01T00:00:00Z')], null)).toBe('a')
     expect(draftReplacedBy(draft, [{ id: 'card', sender: 'agent', createdAt: '2026-12-03T09:00:10Z' }], null)).toBe(null)
+  })
+})
+
+describe('draftEnded', () => {
+  const footer = (reportedAt) => ({ id: 'u', sender: 'agent', text: '', metadata: { type: 'agent_usage', reportedAt } })
+  const draft = { turn: Date.parse('2026-12-03T09:00:00Z') }
+
+  it('ends at a footer reported since the draft began, and not at an older one', () => {
+    expect(draftEnded(draft, [footer('2026-12-03T08:59:59Z')])).toBe(false)
+    expect(draftEnded(draft, [footer('2026-12-03T09:00:30Z')])).toBe(true)
+  })
+
+  it('does not end at anything else: a reply, or a footer with no time', () => {
+    expect(draftEnded(draft, [{ id: 'a', sender: 'agent', text: 'Done.' }, footer(undefined)])).toBe(false)
   })
 })
 

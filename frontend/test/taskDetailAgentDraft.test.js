@@ -45,15 +45,18 @@ const fromHuman = { id: 'h1', sender: 'human', text: 'fix it', createdAt: '2026-
 const reply = { id: 'a1', sender: 'agent', text: 'Found it.\n\nThe fix is in, and the tests pass.', createdAt: '2026-12-03T09:01:00Z' }
 const footer = { id: 'u1', sender: 'agent', text: '', metadata: { type: 'agent_usage' }, createdAt: '2026-12-03T09:01:01Z' }
 
-const task = (messages) => ({
-  id: 't1', title: 'Fix', status: 'ongoing', assignee: 'agent', body: '', messages, toolCalls: [],
+const task = (messages, status = taskStatus) => ({
+  id: 't1', title: 'Fix', status, assignee: 'agent', body: taskBody, messages, toolCalls: [],
 })
 
 let snapshot = null
+let taskStatus = 'ongoing'
+let taskBody = ''
+let opened = [fromHuman]
 
 vi.mock('../src/api', () => ({
   getWorkspace: () => Promise.resolve({ workspace: WORKSPACE }),
-  getTask: () => Promise.resolve({ task: task([fromHuman]), agentDraft: snapshot }),
+  getTask: () => Promise.resolve({ task: task(opened), agentDraft: snapshot }),
   fetchUser: () => Promise.resolve({ id: 'u1', name: 'Dev' }),
   fetchTasks: () => Promise.resolve({ tasks: [] }),
   respondToTask: vi.fn(),
@@ -110,6 +113,9 @@ beforeEach(() => {
   localStorage.clear()
   events.value = []
   snapshot = null
+  taskStatus = 'ongoing'
+  taskBody = ''
+  opened = [fromHuman]
 })
 
 describe('the agent\'s draft in the task view', () => {
@@ -150,6 +156,43 @@ describe('the agent\'s draft in the task view', () => {
     await page.taskEvent([fromHuman, reply, footer])
     expect(page.working()).toBe(null)
     expect(page.draft()).toBe(null)
+  })
+
+  it('is shown on a task the agent marked completed before writing its answer, until the footer', async () => {
+    taskStatus = 'completed'
+    const page = await mount()
+    const turn = Date.parse('2026-12-03T09:00:30Z')
+    await page.frame({ turn, offset: 0, text: 'All done: the fix', full: true, thought: '' })
+    expect(page.draft().textContent).toContain('All done: the fix')
+    expect(page.working()).toBe(null) // not working on the task, but still writing
+
+    // The footer ends it even if its done frame was lost.
+    const ended = { ...footer, metadata: { type: 'agent_usage', reportedAt: '2026-12-03T09:01:01Z' } }
+    await page.taskEvent([fromHuman, ended])
+    expect(page.draft()).toBe(null)
+  })
+
+  it('closes the description as it starts on a new task, so the reply lands where it was', async () => {
+    taskBody = 'Explain Bloom filters'
+    opened = []
+    const page = await mount()
+    const open = () => page.el.querySelector('button[title="Collapse details"]')
+    expect(open()).not.toBe(null)
+    await page.frame({ turn: 7, offset: 0, text: 'A Bloom', full: true, thought: '' })
+    expect(open()).toBe(null)
+  })
+
+  it('leaves the description as it is on a task that already has a conversation', async () => {
+    taskBody = 'Explain Bloom filters'
+    const page = await mount()
+    const open = () => page.el.querySelector('button[title="Collapse details"]')
+    expect(open()).toBe(null)
+    page.el.querySelector('.truncate.cursor-pointer').click() // the person opens it to read it again
+    await settle()
+    expect(open()).not.toBe(null)
+    await page.frame({ turn: 7, offset: 0, text: 'A Bloom', full: true, thought: '' })
+    expect(page.draft()).not.toBe(null)
+    expect(open()).not.toBe(null)
   })
 
   it('shows nothing for a draft of only blank space', async () => {

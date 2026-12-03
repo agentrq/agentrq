@@ -4,6 +4,8 @@
 
 import { ref, unref, watch } from 'vue'
 
+import { footerReportedAt } from './useAgentTurn'
+
 /**
  * The answer a native agent is still writing, shown as it writes it.
  *
@@ -77,6 +79,15 @@ export function draftReplacedBy(draft, messages, since) {
     && !(since && new Date(m.createdAt).getTime() < since)
     && (m.text || '').trim().startsWith(want))
   return found ? found.id : null
+}
+
+/**
+ * Whether the draft's turn has ended: a usage footer reported since its first
+ * frame. Not the task's status, which an agent may set to completed before it
+ * writes its answer: the draft is shown while it writes that answer too.
+ */
+export function draftEnded(draft, messages) {
+  return messages.some((m) => (footerReportedAt(m) ?? -Infinity) >= draft.turn)
 }
 
 /** The id the draft is drawn under in the thread. */

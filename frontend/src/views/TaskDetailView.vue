@@ -278,8 +278,8 @@
               <span class="text-[9px] font-semibold">Agent · writing…</span>
             </div>
             <AgentDraftBody :text="m.text" class="text-[13px] text-gray-800 dark:text-zinc-200" />
-            <!-- The height of the actions under a message, which the reply brings. -->
-            <div class="h-[18px] mt-1" aria-hidden="true"></div>
+            <!-- The height of the actions under a message, which the reply brings: 16px, measured. -->
+            <div class="h-4 mt-1" aria-hidden="true"></div>
           </div>
         </div>
 
@@ -1080,7 +1080,7 @@ import { withRequestAnswered } from '../composables/useRequestAnswer';
 import { cardReadOnly as cardReadOnlyFor, useCardActions } from '../composables/useCardActions';
 import MarkdownBody from '../components/MarkdownBody.vue';
 import AgentDraftBody from '../components/AgentDraftBody.vue';
-import { draftReplacedBy, useAgentDraft, withDraft } from '../composables/useAgentDraft';
+import { draftEnded, draftReplacedBy, useAgentDraft, withDraft } from '../composables/useAgentDraft';
 import A2uiSurface from '../components/a2ui/A2uiSurface.vue';
 import A2uiPinnedCard from '../components/a2ui/A2uiPinnedCard.vue';
 import { FOLDED_CARD, PIN_ICON, isProgressCard, useCardPins } from '../composables/useCardPins';
@@ -1650,8 +1650,10 @@ const shownThread = computed(() => foldReactions(displayMessages.value, (m) => !
 // entrance animation, so nothing moves.
 const draftReply = computed(() => (agentDraft.value
   ? draftReplacedBy(agentDraft.value, threadMessages.value, turnStartedAt(sortedMessages.value)) : null));
-const shownDraft = computed(() => (agentBusy.value && agentDraft.value && agentDraft.value.text.trim() && !draftReply.value
-  ? agentDraft.value : null));
+// Until its turn's footer, whatever the task's status says: an agent may mark
+// the task completed and then write its answer.
+const shownDraft = computed(() => (!knownIdle.value && agentDraft.value && agentDraft.value.text.trim() && !draftReply.value
+  && !draftEnded(agentDraft.value, sortedMessages.value) ? agentDraft.value : null));
 const draftSwapped = ref([]);
 watch(draftReply, (id) => { if (id) draftSwapped.value.push(id); });
 watch(taskId, () => { draftSwapped.value = []; });
@@ -1800,6 +1802,11 @@ async function loadEarlierToolCalls() {
 // and the first reply closes it.
 watch(() => sortedMessages.value.length, (count, before) => {
   if (before === 0 && count > 0) isDescriptionCollapsed.value = true;
+});
+// The answer being written is that first reply: it closes the description when
+// it starts, a line long, and not under the reader when the stored reply lands.
+watch(() => !!shownDraft.value, (shown) => {
+  if (shown && sortedMessages.value.length === 0) isDescriptionCollapsed.value = true;
 });
 
 function scrollToBottom() {
