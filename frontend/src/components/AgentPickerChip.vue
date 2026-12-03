@@ -127,9 +127,11 @@ onBeforeUnmount(() => {
 
 defineExpose({ toggle, close })
 
+// Wider on the left beside a label and chevron; on a phone, where only the
+// icon shows, the same padding each side, so the chip is a square around it.
 const CHIP = {
-  composer: 'h-6 pl-1.5 pr-1 gap-1.5 rounded-sm bg-gray-100 dark:bg-zinc-700/50 text-[10px]',
-  form: 'h-7 pl-2 pr-1.5 gap-1.5 rounded-md bg-gray-100 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-[10px]',
+  composer: 'h-6 pl-1.5 pr-1 max-sm:pl-[5px] max-sm:pr-[5px] gap-1.5 rounded-sm bg-gray-100 dark:bg-zinc-700/50 text-[10px]',
+  form: 'h-7 pl-2 pr-1.5 max-sm:pl-1.5 max-sm:pr-1.5 gap-1.5 rounded-md bg-gray-100 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-[10px]',
 }
 </script>
 

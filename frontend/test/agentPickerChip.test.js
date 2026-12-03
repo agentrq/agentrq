@@ -78,3 +78,39 @@ describe('the agent picker popover', () => {
     expect(await open(mount({ inReplyBox: false }))).toEqual({ left: '8px', top: '473px', maxWidth: '374px' });
   });
 });
+
+// On a phone the chip is the agent's icon alone, so Send keeps its row. Its
+// padding is wider on the left beside a label; left like that around the icon
+// alone, the icon sat 1px right of centre (#1619's follow-up).
+describe('the agent picker chip on a phone', () => {
+  const phonePadding = (classes, side) => classes.split(/\s+/).find((c) => c.startsWith(`max-sm:p${side}-`))?.slice(`max-sm:p${side}-`.length);
+
+  function chipIn(variant, extra = {}) {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const app = createApp({ render: () => h(AgentPickerChip, { variant, agents: PICKER_AGENTS, selection: { agentId: PICKER_AGENTS[0].id, modelId: 'opus', effort: 'high' }, ...extra }) });
+    app.use(createPinia());
+    app.mount(host);
+    apps.push(app);
+    return host.querySelector('[data-test="agent-picker-chip"]');
+  }
+
+  for (const variant of ['composer', 'form']) {
+    it(`centres the icon in the ${variant}'s chip: the same padding each side`, () => {
+      const chip = chipIn(variant);
+      const left = phonePadding(chip.className, 'l');
+      expect(left).toBeTruthy();
+      expect(phonePadding(chip.className, 'r')).toBe(left);
+      // The label and chevron go; the icon stays.
+      expect(chip.querySelector('[data-test="agent-picker-chip-label"]').className).toContain('max-sm:hidden');
+      expect(chip.querySelector('svg.transition-transform').getAttribute('class')).toContain('max-sm:hidden');
+      expect(chip.querySelector('[data-test="agent-logo"]').className).not.toContain('max-sm:hidden');
+    });
+  }
+
+  it('keeps the waiting mark beside the icon', () => {
+    const mark = chipIn('composer', { pending: true }).querySelector('[aria-label="waiting for the agent"]');
+    expect(mark.textContent).toBe('…');
+    expect(mark.className).not.toContain('max-sm:hidden');
+  });
+});
