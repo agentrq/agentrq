@@ -598,6 +598,8 @@ func TestUIActionsPersistWithDistinctIDs(t *testing.T) {
 		{entity.ActionGitSyncPush, model.ActionIDGitSyncPush, "git sync push"},
 		{entity.ActionTeamGitSyncSave, model.ActionIDTeamGitSyncSave, "team git sync save"},
 		{entity.ActionTeamGitSyncPush, model.ActionIDTeamGitSyncPush, "team git sync push"},
+		{entity.ActionACPV1SessionRestore, model.ActionIDACPV1SessionRestore, "acp v1 session restore"},
+		{entity.ActionACPV1SessionRestoreFail, model.ActionIDACPV1SessionRestoreFail, "acp v1 session restore fail"},
 		{entity.ActionTeamInviteEmailSent, model.ActionIDTeamInviteEmailSent, "team invite email sent"},
 		{entity.ActionTeamInviteEmailFailed, model.ActionIDTeamInviteEmailFailed, "team invite email failed"},
 		{entity.ActionTeamInviteRevoke, model.ActionIDTeamInviteRevoke, "team invite revoke"},

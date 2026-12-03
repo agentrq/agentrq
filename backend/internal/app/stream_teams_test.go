@@ -89,7 +89,7 @@ func kinds(es []streamEvent) string {
 func TestForwardCRUDEvent_Teams(t *testing.T) {
 	for name, db := range teamStreamDBs(t) {
 		t.Run(name, func(t *testing.T) {
-			if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{},
+			if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{},
 				&model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{}); err != nil {
 				t.Fatal(err)
 			}

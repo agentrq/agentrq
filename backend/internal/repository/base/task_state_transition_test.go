@@ -7,6 +7,7 @@ package base
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,6 +131,34 @@ func TestAgentAndModelNameTables(t *testing.T) {
 	}
 	if none, err := repo.ListAgentModels(ctx, []int64{42}); err != nil || len(none) != 0 {
 		t.Errorf("model 42 = %+v, %v; want no rows", none, err)
+	}
+}
+
+// A reasoning level is stored once too, and a model's name is kept whole up
+// to 255 characters, since it is sent to the agent again.
+func TestAgentEffortTableAndLongModels(t *testing.T) {
+	db := deleteTaskDB(t)
+	repo := New(&mockDB{db: db})
+	ctx := context.Background()
+
+	for _, e := range []model.AgentEffort{{ID: 5, Name: "high"}, {ID: 5, Name: "renamed"}, {ID: 6, Name: "low"}} {
+		if err := repo.CreateAgentEfforts(ctx, []model.AgentEffort{e}); err != nil {
+			t.Fatalf("create effort: %v", err)
+		}
+	}
+	if all, err := repo.ListAgentEfforts(ctx, nil); err != nil || len(all) != 2 {
+		t.Fatalf("all efforts = %+v, %v; want high and low", all, err)
+	}
+	if some, err := repo.ListAgentEfforts(ctx, []int64{5, 42}); err != nil || len(some) != 1 || some[0].Name != "high" {
+		t.Errorf("efforts 5 and 42 = %+v, %v; want only 5, still named high", some, err)
+	}
+
+	long := strings.Repeat("m", 255)
+	if err := repo.CreateAgentModels(ctx, []model.AgentModel{{ID: 7, Name: long}}); err != nil {
+		t.Fatalf("create a 255-character model: %v", err)
+	}
+	if got, err := repo.ListAgentModels(ctx, []int64{7}); err != nil || len(got) != 1 || got[0].Name != long {
+		t.Errorf("model 7 = %+v, %v; want its whole name", got, err)
 	}
 }
 

@@ -27,6 +27,10 @@ const (
 	noteLoggedOut       = "⚠️ The agent logged out: its next session asks for a login again."
 )
 
+// noticeContextLost titles the notice a task gets when the agent could not
+// take its session up again, and the task goes on in a new one.
+const noticeContextLost = "The agent's earlier context could not be restored"
+
 // maxNoteErrorRunes is how much of an agent's error message a note quotes.
 const maxNoteErrorRunes = 200
 

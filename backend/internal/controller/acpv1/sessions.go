@@ -34,6 +34,7 @@ type session struct {
 	effortShown bool // the workspace was last told the session offers levels
 	proj        *projector
 	stopTurn    context.CancelFunc // gives up on the running turn's prompt; nil between turns
+	replaying   bool               // a load is replaying the conversation, which the task already has
 }
 
 // sessionSet finds a session by its id or its task in O(1), and keeps them in
@@ -69,13 +70,14 @@ func (ss *sessionSet) remove(s *session) {
 
 // evict removes least recently used sessions with no turn running until at
 // most limit are left, and returns them. Running sessions are never evicted,
-// so the set may stay over the limit while every session is busy.
+// nor is the idle one, the only session without a task, which a restored
+// session may open beside; so the set may stay over the limit.
 func (ss *sessionSet) evict(limit int) []*session {
 	var out []*session
 	for el := ss.lru.Back(); el != nil && ss.lru.Len() > limit; {
 		s := el.Value.(*session)
 		el = el.Prev()
-		if !s.busy {
+		if !s.busy && s.taskID != 0 {
 			ss.remove(s)
 			out = append(out, s)
 		}
@@ -156,32 +158,51 @@ func (e *engineV1) newSession(ctx context.Context, taskID int64) (*session, erro
 		proj: newProjector(e.lim.reply, e.lim.thought, e.lim.tool)}
 	s.configID, s.current, s.models, _ = modelsFrom(resp.ConfigOptions)
 	s.effortID, s.effort, s.efforts, _ = effortFrom(resp.ConfigOptions)
-	registered := make(chan []*session, 1)
-	if !e.enqueue(update{register: s, registered: registered}) {
-		return nil, errPeerClosed
-	}
-	var evicted []*session
-	select {
-	case evicted = <-registered:
-	case <-e.ctx.Done():
-		return nil, errPeerClosed
+	if err := e.registerSession(s); err != nil {
+		return nil, err
 	}
 	e.mu.Lock()
-	preferred, models, current := e.preferredModel, s.models, s.current
+	model, effort := e.preferredModel, e.preferredEffort
 	e.mu.Unlock()
-	for _, old := range evicted {
-		e.closeSession(old)
+	e.settle(ctx, s, model, effort)
+	return s, nil
+}
+
+// registerSession adds a session on the update loop, and lets go of the ones
+// that evicted.
+func (e *engineV1) registerSession(s *session) error {
+	registered := make(chan []*session, 1)
+	if !e.enqueue(update{register: s, registered: registered}) {
+		return errPeerClosed
 	}
-	if id, ok := resolveModel(models, preferred); ok && id != current {
-		e.applyModel(ctx, s, preferred)
+	select {
+	case evicted := <-registered:
+		for _, old := range evicted {
+			e.closeSession(old)
+		}
+		return nil
+	case <-e.ctx.Done():
+		return errPeerClosed
+	}
+}
+
+// settle puts a session that has just opened on the model and reasoning
+// level wanted, when it offers them and is not on them already, else tells
+// the workspace what it is on; then into a mode that asks the human.
+func (e *engineV1) settle(ctx context.Context, s *session, model, effort string) {
+	e.mu.Lock()
+	models, current := s.models, s.current
+	e.mu.Unlock()
+	if id, ok := resolveModel(models, model); ok && id != current {
+		e.applyModel(ctx, s, model)
 	} else {
 		e.reportModels(s)
 	}
 	e.mu.Lock()
-	preferredEffort, efforts, effort := e.preferredEffort, s.efforts, s.effort
+	efforts, currentEffort := s.efforts, s.effort
 	e.mu.Unlock()
-	if preferredEffort != "" && preferredEffort != effort && offersEffort(efforts, preferredEffort) {
-		e.applyEffort(ctx, s, preferredEffort)
+	if effort != "" && effort != currentEffort && offersEffort(efforts, effort) {
+		e.applyEffort(ctx, s, effort)
 	} else {
 		e.reportEffort(s)
 	}
@@ -191,13 +212,105 @@ func (e *engineV1) newSession(ctx context.Context, taskID int64) (*session, erro
 		e.mu.Unlock()
 		e.enforceHumanMode(ctx, s, current)
 	}
+}
+
+// restoreMethod is how the agent takes up a session it opened before:
+// session/resume, which replays nothing, else session/load; "" when it can
+// do neither.
+func (e *engineV1) restoreMethod() string {
+	switch {
+	case supported(e.caps.SessionCapabilities.Resume):
+		return methodSessionResume
+	case e.caps.LoadSession:
+		return methodSessionLoad
+	}
+	return ""
+}
+
+// keptSession is the session the task last ran on, when this agent can take
+// it up again: another agent's is no use to it.
+func (e *engineV1) keptSession(ctx context.Context, taskID int64) (agentlink.Session, bool) {
+	if e.restoreMethod() == "" {
+		return agentlink.Session{}, false
+	}
+	k, ok := e.ws.AgentSession(ctx, taskID, e.agent.Name)
+	return k, ok && k.SessionID != ""
+}
+
+// keep files a task's session, so the agent can take it up again after a
+// reconnect, a restart or an eviction. A session no agent could restore is
+// not worth keeping.
+func (e *engineV1) keep(s *session) {
+	if e.restoreMethod() == "" {
+		return
+	}
+	e.mu.Lock()
+	taskID := s.taskID
+	k := agentlink.Session{Agent: e.agent.Name, SessionID: s.id, Model: s.current, Effort: s.effort}
+	e.mu.Unlock()
+	if taskID != 0 {
+		e.ws.SaveAgentSession(e.ctx, taskID, k)
+	}
+}
+
+// restoreSession takes up the session a task last ran on, on the model and
+// reasoning level it was using. It is registered before the agent is asked:
+// a load replays the conversation before it answers, and the replay, which
+// the task already has, must find the session to be dropped.
+func (e *engineV1) restoreSession(ctx context.Context, taskID int64, kept agentlink.Session) (*session, error) {
+	method := e.restoreMethod()
+	s := &session{id: kept.SessionID, taskID: taskID, busy: true, replaying: method == methodSessionLoad,
+		proj: newProjector(e.lim.reply, e.lim.thought, e.lim.tool)}
+	if err := e.registerSession(s); err != nil {
+		return nil, err
+	}
+	var resp restoreSessionResponse
+	err := e.callWithin(ctx, method, restoreSessionRequest{SessionID: s.id, MCPServers: e.mcpServers()}, &resp)
+	e.barrier() // the agent replays before it answers: all of it is applied, and dropped, by now
+	e.mu.Lock()
+	if err != nil {
+		e.sessions.remove(s)
+		e.mu.Unlock()
+		return nil, err
+	}
+	s.replaying, s.modes = false, resp.Modes
+	s.configID, s.current, s.models, _ = modelsFrom(resp.ConfigOptions)
+	s.effortID, s.effort, s.efforts, _ = effortFrom(resp.ConfigOptions)
+	model, effort := e.preferredModel, e.preferredEffort
+	e.mu.Unlock()
+	if kept.Model != "" {
+		model = kept.Model
+	}
+	if kept.Effort != "" {
+		effort = kept.Effort
+	}
+	e.settle(ctx, s, model, effort)
 	return s, nil
 }
 
+// replayed reports whether an update is history a load is replaying: what
+// the conversation said and did, which the task already shows. What the
+// session is now (its commands, mode, options and usage) still applies.
+func (e *engineV1) replayed(s *session, kind string) bool {
+	e.mu.Lock()
+	replaying := s.replaying
+	e.mu.Unlock()
+	if !replaying {
+		return false
+	}
+	switch kind {
+	case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "plan_update", "plan_removed":
+		return true
+	}
+	return false
+}
+
 // closeSession tells the agent an evicted session is over, when it can be
-// told: an agent without session/close just keeps it.
+// told: an agent without session/close just keeps it. A session the agent
+// can restore stays open: its task keeps its id, and the next message takes
+// it up again.
 func (e *engineV1) closeSession(s *session) {
-	if !supported(e.caps.SessionCapabilities.Close) {
+	if !supported(e.caps.SessionCapabilities.Close) || e.restoreMethod() != "" {
 		return
 	}
 	go func() {
@@ -252,8 +365,10 @@ func (e *engineV1) logout(taskID int64) {
 }
 
 // sessionFor finds or opens the session a task's turn runs on, and marks it
-// busy so it cannot be evicted: the task's own, else the idle session (waiting
-// for it while it is still opening), else a new one.
+// busy so it cannot be evicted: the task's own, else the one it last ran on,
+// taken up again, else the idle session (waiting for it while it is still
+// opening), else a new one. A task whose session could not be taken up again
+// is told so, in the new one.
 func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (*session, error) {
 	e.mu.Lock()
 	pending := e.idlePending
@@ -267,25 +382,59 @@ func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (*session, erro
 	}
 	e.mu.Lock()
 	s := e.sessions.byTask[taskID]
-	adopted := s == nil && e.idle != nil
-	if adopted {
-		s, e.idle = e.idle, nil
-		s.taskID = taskID
-		e.sessions.byTask[taskID] = s
-	}
 	if s != nil {
 		s.busy = true
 		e.sessions.touch(s)
 	}
 	e.mu.Unlock()
-	if adopted {
-		e.reportModels(s) // now the task's
-		e.reportEffort(s)
-	}
 	if s != nil {
 		return s, nil
 	}
-	return e.newSession(ctx, taskID) // registered busy
+	var lost error
+	if kept, ok := e.keptSession(ctx, taskID); ok {
+		s, lost = e.restoreSession(ctx, taskID, kept) // registered busy
+		if lost == nil {
+			e.keep(s)
+			e.counted(e.deps.OnRestore)
+			return s, nil
+		}
+		if e.isEnding() {
+			return nil, lost
+		}
+		zlog.Info().Str("link", e.linkID).Err(lost).Int64("task_id", taskID).Msg("acp v1: could not take the task's session up again; opening a new one")
+	}
+	e.mu.Lock()
+	s = e.idle
+	if s != nil {
+		e.idle = nil
+		s.taskID, s.busy = taskID, true
+		e.sessions.byTask[taskID] = s
+		e.sessions.touch(s)
+	}
+	e.mu.Unlock()
+	if s != nil {
+		e.reportModels(s) // now the task's
+		e.reportEffort(s)
+	} else {
+		var err error
+		if s, err = e.newSession(ctx, taskID); err != nil { // registered busy
+			return nil, err
+		}
+	}
+	e.keep(s)
+	if lost != nil {
+		detail := errorText(lost)
+		e.sendNotice(s, notice{Severity: "warning", Title: noticeContextLost, Description: &detail})
+		e.counted(e.deps.OnRestoreFail)
+	}
+	return s, nil
+}
+
+// counted runs a telemetry hook, when app gave one.
+func (e *engineV1) counted(fn func(ctx context.Context, workspaceID int64, userID string)) {
+	if fn != nil {
+		fn(e.ctx, e.c.WorkspaceID(), e.c.UserID())
+	}
 }
 
 // sessionByID is a session by its ACP id, nil when unknown.
@@ -428,7 +577,10 @@ func (e *engineV1) setEffort(acpSessionID, effort string) bool {
 	s := e.sessions.byID[acpSessionID]
 	e.mu.Unlock()
 	if s != nil {
-		go e.applyEffort(e.ctx, s, effort)
+		go func() {
+			e.applyEffort(e.ctx, s, effort)
+			e.keep(s)
+		}()
 	}
 	return true
 }
@@ -441,7 +593,10 @@ func (e *engineV1) setModel(acpSessionID, modelID string) bool {
 	s := e.sessions.byID[acpSessionID]
 	e.mu.Unlock()
 	if s != nil {
-		go e.applyModel(e.ctx, s, modelID)
+		go func() {
+			e.applyModel(e.ctx, s, modelID)
+			e.keep(s)
+		}()
 	}
 	return true
 }

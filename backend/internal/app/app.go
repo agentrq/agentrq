@@ -709,6 +709,7 @@ func New(cfg Config) (*App, error) {
 		)
 		srv.SetWorkspaceNotes(workspaceNotes(repo, workspaceID, workspace), recordAgentNote(repo, workspace.UserID))
 		srv.SetWorkspaceMission(workspaceMission(repo, workspaceID, workspace))
+		srv.SetAgentSessions(agentSessionStore{repo: repo, names: taskAgentCtrl, workspaceID: workspaceID, owner: workspaceOwner})
 		srv.StartPoller(repo)
 		srv.StartPing()
 		return srv
@@ -1615,6 +1616,7 @@ func migratedModels() []any {
 		&model.MCPClient{},
 		&model.Agent{},
 		&model.AgentModel{},
+		&model.AgentEffort{},
 		&model.AgentNote{},
 		&model.User{},
 		&model.SlackWorkspaceLink{},
@@ -1626,6 +1628,7 @@ func migratedModels() []any {
 		&model.WorkflowStep{},
 		&model.ToolCall{},
 		&model.TaskPlan{},
+		&model.TaskAgentSession{},
 		&model.TaskStateTransition{},
 		&model.Memory{},
 		&model.Preset{},

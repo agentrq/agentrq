@@ -13,14 +13,22 @@ import (
 
 func TestRecordACPV1(t *testing.T) {
 	for _, tc := range []struct {
-		turn, logout bool
-		want         entity.Action
-	}{{false, false, entity.ActionACPV1Connect}, {true, false, entity.ActionACPV1Turn}, {false, true, entity.ActionACPV1Logout}} {
+		kind entity.RecordACPV1Request
+		want entity.Action
+	}{
+		{entity.RecordACPV1Request{}, entity.ActionACPV1Connect},
+		{entity.RecordACPV1Request{Turn: true}, entity.ActionACPV1Turn},
+		{entity.RecordACPV1Request{Logout: true}, entity.ActionACPV1Logout},
+		{entity.RecordACPV1Request{Restore: true}, entity.ActionACPV1SessionRestore},
+		{entity.RecordACPV1Request{RestoreFail: true}, entity.ActionACPV1SessionRestoreFail},
+	} {
 		env := newMachineTelemetryEnv(t)
-		env.controller.RecordACPV1(context.Background(), entity.RecordACPV1Request{UserID: 7, WorkspaceID: 70, Turn: tc.turn, Logout: tc.logout})
+		req := tc.kind
+		req.UserID, req.WorkspaceID = 7, 70
+		env.controller.RecordACPV1(context.Background(), req)
 		e := env.only(t)
 		if e.Action != tc.want || e.UserID != 7 || e.WorkspaceID != 70 || e.ResourceType != entity.ResourceWorkspace || e.ResourceID != 70 || e.Actor != entity.ActorAgent {
-			t.Errorf("turn=%v logout=%v: the event was %+v, want %v for user 7 in workspace 70, by the agent", tc.turn, tc.logout, e, tc.want)
+			t.Errorf("%+v: the event was %+v, want %v for user 7 in workspace 70, by the agent", tc.kind, e, tc.want)
 		}
 	}
 }

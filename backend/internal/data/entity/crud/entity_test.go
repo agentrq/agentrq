@@ -131,6 +131,8 @@ func TestActionString(t *testing.T) {
 		{ActionGitSyncPush, "git_sync_push"},
 		{ActionTeamGitSyncSave, "team_git_sync_save"},
 		{ActionTeamGitSyncPush, "team_git_sync_push"},
+		{ActionACPV1SessionRestore, "acp_v1_session_restore"},
+		{ActionACPV1SessionRestoreFail, "acp_v1_session_restore_fail"},
 		{ActionA2UIReply, "a2ui_reply"},
 		{ActionA2UIAction, "a2ui_action"},
 		{ActionA2UIElicit, "a2ui_elicit"},

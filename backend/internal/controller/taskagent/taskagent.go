@@ -3,10 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // Package taskagent names the agents, and the models they run, that change a
-// task's status.
+// task's status or run its session, and the reasoning levels they run at.
 //
-// A name is stored once, in the agents or agent_models table, under the hash
-// of the name, and a task's history carries only the ID. The names live in kv,
+// A name is stored once, in the agents, agent_models or agent_efforts table,
+// under the hash of the name, and a task's history or session carries only
+// the ID. The names live in kv,
 // which is filled from the tables at startup and on every miss, so a lookup
 // reaches the database only for a name it has never seen.
 //
@@ -46,6 +47,15 @@ type (
 		// Names returns the names filed under the given IDs. An ID nothing is
 		// filed under is left out.
 		Names(ctx context.Context, agentIDs, modelIDs []int64) (agents, models map[int64]string, err error)
+		// AgentID is the ID Register files an agent's name under, 0 for
+		// none, without filing it.
+		AgentID(name string) int64
+		// RegisterEffort files a reasoning level's name and returns its ID,
+		// 0 for none.
+		RegisterEffort(ctx context.Context, name string) int64
+		// Efforts returns the reasoning levels filed under the given IDs, as
+		// Names does.
+		Efforts(ctx context.Context, ids []int64) (map[int64]string, error)
 		// Close writes the names still pending and stops.
 		Close()
 	}
@@ -62,9 +72,10 @@ type (
 		kv         kv.Service
 		interval   time.Duration
 
-		mu            sync.Mutex
-		pendingAgents map[int64]string
-		pendingModels map[int64]string
+		mu             sync.Mutex
+		pendingAgents  map[int64]string
+		pendingModels  map[int64]string
+		pendingEfforts map[int64]string
 
 		stop      chan struct{}
 		closeOnce sync.Once
@@ -73,16 +84,20 @@ type (
 )
 
 const (
-	// maxAgentName and maxModelName are the widths, in characters, of the
-	// name columns of agents and agent_models: room for the names agents
-	// actually give, and no more.
-	maxAgentName = 32
-	maxModelName = 32
+	// maxAgentName, maxModelName and maxEffortName are the widths, in
+	// characters, of the name columns of agents, agent_models and
+	// agent_efforts: room for the names agents actually give, and no more. A
+	// model is read back and sent to the agent again, so it is never cut
+	// short of any id an agent gives one.
+	maxAgentName  = 32
+	maxModelName  = 255
+	maxEffortName = 32
 	// maxPending is how many new names per table one batch takes.
 	maxPending = 1000
 
-	agentKeyPrefix = "agent:"
-	modelKeyPrefix = "agent_model:"
+	agentKeyPrefix  = "agent:"
+	modelKeyPrefix  = "agent_model:"
+	effortKeyPrefix = "agent_effort:"
 )
 
 func New(p Params) Controller {
@@ -90,12 +105,13 @@ func New(p Params) Controller {
 		p.Interval = time.Minute
 	}
 	return &controller{
-		repository:    p.Repository,
-		kv:            p.KV,
-		interval:      p.Interval,
-		pendingAgents: make(map[int64]string),
-		pendingModels: make(map[int64]string),
-		stop:          make(chan struct{}),
+		repository:     p.Repository,
+		kv:             p.KV,
+		interval:       p.Interval,
+		pendingAgents:  make(map[int64]string),
+		pendingModels:  make(map[int64]string),
+		pendingEfforts: make(map[int64]string),
+		stop:           make(chan struct{}),
 	}
 }
 
@@ -113,6 +129,13 @@ func (c *controller) Start(ctx context.Context) error {
 	}
 	for _, m := range models {
 		c.kv.Set(ctx, modelKey(m.ID), m.Name)
+	}
+	efforts, err := c.repository.ListAgentEfforts(ctx, nil)
+	if err != nil {
+		return err
+	}
+	for _, e := range efforts {
+		c.kv.Set(ctx, effortKey(e.ID), e.Name)
 	}
 
 	c.wg.Add(1)
@@ -132,6 +155,37 @@ func (c *controller) Register(ctx context.Context, a entity.TaskAgent) entity.Ta
 		c.cacheAndQueue(ctx, modelKey(registered.ModelID), c.pendingModels, registered.ModelID, registered.Model)
 	}
 	return registered
+}
+
+func (c *controller) AgentID(name string) int64 {
+	if name = truncateName(name, maxAgentName); name == "" {
+		return 0
+	}
+	return nameID(name)
+}
+
+func (c *controller) RegisterEffort(ctx context.Context, name string) int64 {
+	if name = truncateName(name, maxEffortName); name == "" {
+		return 0
+	}
+	id := nameID(name)
+	c.cacheAndQueue(ctx, effortKey(id), c.pendingEfforts, id, name)
+	return id
+}
+
+func (c *controller) Efforts(ctx context.Context, ids []int64) (map[int64]string, error) {
+	efforts, missing := c.cachedNames(ctx, effortKey, ids)
+	if len(missing) > 0 {
+		rows, err := c.repository.ListAgentEfforts(ctx, missing)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			c.kv.Set(ctx, effortKey(r.ID), r.Name)
+			efforts[r.ID] = r.Name
+		}
+	}
+	return efforts, nil
 }
 
 // cacheAndQueue puts a name kv does not have yet in kv, and queues it for the
@@ -198,8 +252,8 @@ func (c *controller) worker() {
 // them whether or not the write succeeded.
 func (c *controller) writePending() {
 	c.mu.Lock()
-	pendingAgents, pendingModels := c.pendingAgents, c.pendingModels
-	c.pendingAgents, c.pendingModels = make(map[int64]string), make(map[int64]string)
+	pendingAgents, pendingModels, pendingEfforts := c.pendingAgents, c.pendingModels, c.pendingEfforts
+	c.pendingAgents, c.pendingModels, c.pendingEfforts = make(map[int64]string), make(map[int64]string), make(map[int64]string)
 	c.mu.Unlock()
 
 	// Not the app's context: this also runs at shutdown, after it is cancelled.
@@ -223,6 +277,15 @@ func (c *controller) writePending() {
 			zlog.Warn().Err(err).Int("count", len(models)).Msg("[taskagent] could not write new model names; dropped them, they stay named in memory until restart")
 		}
 	}
+	if len(pendingEfforts) > 0 {
+		efforts := make([]model.AgentEffort, 0, len(pendingEfforts))
+		for id, name := range pendingEfforts {
+			efforts = append(efforts, model.AgentEffort{ID: id, Name: name})
+		}
+		if err := c.repository.CreateAgentEfforts(ctx, efforts); err != nil {
+			zlog.Warn().Err(err).Int("count", len(efforts)).Msg("[taskagent] could not write new reasoning levels; dropped them, they stay named in memory until restart")
+		}
+	}
 }
 
 // cachedNames returns the names kv holds for ids, and the IDs it does not.
@@ -242,8 +305,9 @@ func (c *controller) cachedNames(ctx context.Context, key func(int64) string, id
 	return names, missing
 }
 
-func agentKey(id int64) string { return agentKeyPrefix + strconv.FormatInt(id, 10) }
-func modelKey(id int64) string { return modelKeyPrefix + strconv.FormatInt(id, 10) }
+func agentKey(id int64) string  { return agentKeyPrefix + strconv.FormatInt(id, 10) }
+func modelKey(id int64) string  { return modelKeyPrefix + strconv.FormatInt(id, 10) }
+func effortKey(id int64) string { return effortKeyPrefix + strconv.FormatInt(id, 10) }
 
 // truncateName trims a name and cuts it to max characters.
 func truncateName(name string, max int) string {

@@ -38,6 +38,10 @@ type EngineDeps struct {
 	OnConnect  func(ctx context.Context, workspaceID int64, userID string) // telemetry, Task 6
 	OnTurn     func(ctx context.Context, workspaceID int64, userID string) // telemetry, Task 6
 	OnLogout   func(ctx context.Context, workspaceID int64, userID string) // telemetry
+	// OnRestore counts a task's session taken up again, OnRestoreFail one
+	// that could not be, whose task went on in a new session.
+	OnRestore     func(ctx context.Context, workspaceID int64, userID string)
+	OnRestoreFail func(ctx context.Context, workspaceID int64, userID string)
 }
 
 // update is one item of the ordered update queue: a notification; a barrier
@@ -419,8 +423,6 @@ func (e *engineV1) applyUpdates() {
 // commonly reports its commands and options the moment it has answered. What
 // came for it before then is applied now, in the order it came.
 func (e *engineV1) register(s *session) []*session {
-	// No session opens while the idle one waits unadopted (sessionFor adopts
-	// it first), so eviction never takes the idle session.
 	e.mu.Lock()
 	e.sessions.add(s)
 	evicted := e.sessions.evict(e.lim.sessions)

@@ -1252,7 +1252,7 @@ func TestPano_AStatusChangeDoesNotStaleAnEdit(t *testing.T) {
 // their docs' counts follow, so a completed task deleted leaves no tick behind.
 func TestPano_DeleteTaskUnassignsItems(t *testing.T) {
 	e := newPanoEnv(t)
-	if err := e.db.AutoMigrate(&model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.SlackTaskThread{}, &model.TaskStateTransition{}); err != nil {
+	if err := e.db.AutoMigrate(&model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{}, &model.SlackTaskThread{}, &model.TaskStateTransition{}); err != nil {
 		t.Fatal(err)
 	}
 	tasks := e.panoTasks(t, "ongoing", "ongoing")

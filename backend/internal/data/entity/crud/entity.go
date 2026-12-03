@@ -2032,6 +2032,10 @@ const (
 	// workspace.
 	ActionTeamGitSyncSave Action = 162
 	ActionTeamGitSyncPush Action = 163
+	// A native ACP v1 agent taking a task's session up again, and one it
+	// could not, whose task went on in a new session. Emitted by the backend.
+	ActionACPV1SessionRestore     Action = 164
+	ActionACPV1SessionRestoreFail Action = 165
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2393,6 +2397,10 @@ func (a Action) String() string {
 		return "team_git_sync_save"
 	case ActionTeamGitSyncPush:
 		return "team_git_sync_push"
+	case ActionACPV1SessionRestore:
+		return "acp_v1_session_restore"
+	case ActionACPV1SessionRestoreFail:
+		return "acp_v1_session_restore_fail"
 	}
 	return "unknown"
 }
@@ -2658,12 +2666,15 @@ type (
 	}
 
 	// RecordACPV1Request counts a native ACP v1 connection coming up, (Turn)
-	// one turn it ran, or (Logout) the agent logging out.
+	// one turn it ran, (Logout) the agent logging out, or a task's session
+	// (Restore) taken up again or (RestoreFail) not.
 	RecordACPV1Request struct {
 		UserID      int64
 		WorkspaceID int64
 		Turn        bool
 		Logout      bool
+		Restore     bool
+		RestoreFail bool
 	}
 
 	// RecordSiteShareRequest counts a site shared into (Shared) or withdrawn

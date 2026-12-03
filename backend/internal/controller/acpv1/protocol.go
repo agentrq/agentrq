@@ -18,6 +18,8 @@ const (
 	methodAuthenticate     = "authenticate"
 	methodLogout           = "logout"
 	methodSessionNew       = "session/new"
+	methodSessionLoad      = "session/load"
+	methodSessionResume    = "session/resume"
 	methodSessionPrompt    = "session/prompt"
 	methodSessionCancel    = "session/cancel"
 	methodSessionClose     = "session/close"
@@ -212,6 +214,30 @@ func (r newSessionRequest) MarshalJSON() ([]byte, error) {
 		r.MCPServers = []mcpServerHTTP{}
 	}
 	return json.Marshal(plain(r))
+}
+
+// restoreSessionRequest takes a session up again, by session/resume or
+// session/load. Like session/new it has no cwd: the gateway writes its own.
+type restoreSessionRequest struct {
+	SessionID  string          `json:"sessionId"`
+	MCPServers []mcpServerHTTP `json:"mcpServers"`
+}
+
+// MarshalJSON writes mcpServers as [] when there are none: session/load
+// requires the field, and null is not a list.
+func (r restoreSessionRequest) MarshalJSON() ([]byte, error) {
+	type plain restoreSessionRequest
+	if r.MCPServers == nil {
+		r.MCPServers = []mcpServerHTTP{}
+	}
+	return json.Marshal(plain(r))
+}
+
+// restoreSessionResponse is what session/resume and session/load answer: the
+// session as it is now, without its id, which the request named.
+type restoreSessionResponse struct {
+	Modes         *sessionModeState `json:"modes"`
+	ConfigOptions []configOption    `json:"configOptions"`
 }
 
 type newSessionResponse struct {

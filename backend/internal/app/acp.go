@@ -89,7 +89,8 @@ type acpCounter interface {
 }
 
 // countACPV1 builds one of the engine's telemetry hooks: kind says which
-// (zero for OnConnect, Turn for OnTurn, Logout for OnLogout).
+// (zero for OnConnect, Turn for OnTurn, Logout for OnLogout, Restore and
+// RestoreFail for OnRestore and OnRestoreFail).
 func countACPV1(rec acpCounter, kind entity.RecordACPV1Request) func(ctx context.Context, workspaceID int64, userID string) {
 	return func(ctx context.Context, workspaceID int64, userID string) {
 		req := kind
@@ -116,12 +117,14 @@ func mountACP(mux *http.ServeMux, d acpDeps) {
 		Hub:  d.hub,
 		Auth: acpV1Auth{d.auth},
 		NewEngine: acpv1.NewEngineFactory(acpv1.EngineDeps{
-			Workspace:  func(id int64, userID string) acpv1.Workspace { return d.workspaces.Get(id, userID) },
-			MCPURL:     d.mcpURL,
-			AppVersion: d.appVersion,
-			OnConnect:  countACPV1(d.counter, entity.RecordACPV1Request{}),
-			OnTurn:     countACPV1(d.counter, entity.RecordACPV1Request{Turn: true}),
-			OnLogout:   countACPV1(d.counter, entity.RecordACPV1Request{Logout: true}),
+			Workspace:     func(id int64, userID string) acpv1.Workspace { return d.workspaces.Get(id, userID) },
+			MCPURL:        d.mcpURL,
+			AppVersion:    d.appVersion,
+			OnConnect:     countACPV1(d.counter, entity.RecordACPV1Request{}),
+			OnTurn:        countACPV1(d.counter, entity.RecordACPV1Request{Turn: true}),
+			OnLogout:      countACPV1(d.counter, entity.RecordACPV1Request{Logout: true}),
+			OnRestore:     countACPV1(d.counter, entity.RecordACPV1Request{Restore: true}),
+			OnRestoreFail: countACPV1(d.counter, entity.RecordACPV1Request{RestoreFail: true}),
 		}),
 	})
 }
