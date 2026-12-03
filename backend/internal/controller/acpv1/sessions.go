@@ -451,7 +451,7 @@ func (e *engineV1) openFor(ctx context.Context, taskID int64, lost error) (*sess
 	var chosen agentlink.Choice
 	hasChoice := false
 	if lost == nil {
-		chosen, hasChoice = e.ws.AgentChoice(ctx, taskID, e.agent.Name)
+		chosen, hasChoice = e.ws.AgentChoice(ctx, taskID, e.agent.Name, e.agent.Agent)
 	}
 	e.mu.Lock()
 	s := e.idle

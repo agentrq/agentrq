@@ -18,13 +18,16 @@
 
   In the form a pick is the new task's alone: it goes into `choice` and is sent
   with the task, never to the running agent, whose other tasks it would move.
-  The form offers nothing for Claude Code in a terminal: it has one session.
+  There the rail offers every agent, running or not, named by the id it was
+  started as: a running one with what it reports, any other on its default.
 -->
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AgentLogo from './AgentLogo.vue'
 import AgentPickerPanel from './AgentPickerPanel.vue'
-import { pickerModelGroups } from '../composables/useAgentPicker'
+import { DEFAULT_MODEL, pickerModelGroups, taskRailAgents } from '../composables/useAgentPicker'
+import { useAcpRegistry } from '../composables/useAcpRegistry'
+import { usedAcpAgents } from '../composables/useAgentLaunch'
 import { useAgentModelPicker } from '../composables/useAgentModelPicker'
 import { useAgentEffortPicker } from '../composables/useAgentEffortPicker'
 import { CLAUDE_CODE_TERMINAL, eitherOption, useClaudeCodeOptions } from '../composables/useClaudeCodeOptions'
@@ -73,45 +76,87 @@ const efforts = {
 }
 const { addToast } = useToasts()
 
-const available = computed(() => (models.available.value || efforts.available.value) && !(forTask.value && viaTerminal.value))
+// ── The form: every agent ───────────────────────────────────────────────
+// The agents attached, each with what it reports; a server that lists none
+// still names the one it has.
+const attached = computed(() => {
+  const listed = (props.workspace?.agents ?? []).filter((a) => a?.agent)
+  if (listed.length) return listed
+  const client = props.workspace?.agentConnected ? props.workspace.agentClient : null
+  const id = client?.agent || client?.name
+  return id ? [{ ...client, agent: id, models: props.workspace.agentModels, effort: props.workspace.agentEffort }] : []
+})
+const entryFor = (id) => attached.value.find((a) => a.agent === id) ?? null
+const registry = useAcpRegistry().agents
+const usedAgents = usedAcpAgents()
+const draft = ref(null)
+const rail = computed(() => taskRailAgents(attached.value, registry.value, { used: usedAgents, picked: [choice.value?.agent, draft.value?.agent] }))
+/** What an agent offers the task: a running one's own report, else its default. */
+const modelsFor = (id) => entryFor(id)?.models?.models?.filter((m) => m?.id) ?? [DEFAULT_MODEL]
+const effortsFor = (id) => entryFor(id)?.effort?.efforts ?? []
+/** Said under a stopped agent's default: the task is held for it, not given to another. */
+const stoppedNote = computed(() => {
+  if (!forTask.value || entryFor(draft.value.agent)) return ''
+  // Read only while open, and whatever is picked is on the rail.
+  const { name } = rail.value.find((a) => a.id === draft.value.agent)
+  return `${name} isn't running here. The task waits for it, and starts on its default model.`
+})
+/** The task's agent as the chip shows it: its pick, else the agent running. */
+const formAgentId = computed(() => choice.value?.agent || attached.value[0]?.agent || '')
+
+const available = computed(() => (forTask.value ? !!props.workspace : models.available.value || efforts.available.value))
 const pending = computed(() => models.isPending.value || efforts.isPending.value)
 const sending = computed(() => models.sending.value || efforts.sending.value)
 
 /** The running agent, as the picker names it: the only one on offer here. */
 const agent = computed(() => {
+  if (forTask.value) return rail.value.find((a) => a.id === formAgentId.value) ?? { id: '', kind: 'acp', name: 'Agent' }
   if (viaTerminal.value) return CLAUDE_CODE_TERMINAL
   const client = scoped.value.agentClient ?? {}
   return { id: client.name || 'agent', kind: 'acp', name: client.title || client.name || 'Agent' }
 })
 const modelList = computed(() => {
+  if (forTask.value) return modelsFor(draft.value.agent) // drawn only while open, for the agent on
   if (!models.available.value) return []
   return viaTerminal.value ? claude.modelList.value : scoped.value.agentModels.models.filter((m) => m?.id)
 })
-const effortList = computed(() => (efforts.available.value ? efforts.efforts.value : []))
-// The new task's pick, while it is the running agent's; else what the agent is on.
-const picked = computed(() => (forTask.value && choice.value?.agent === agent.value.id ? choice.value : null))
-const modelId = computed(() => (picked.value ? picked.value.model : models.selectedId.value))
-const effortId = computed(() => (picked.value ? picked.value.effort : efforts.selectedId.value))
+const effortList = computed(() => {
+  if (forTask.value) return effortsFor(draft.value.agent)
+  return efforts.available.value ? efforts.efforts.value : []
+})
+// In the form, the new task's pick; else what its agent is on, as running.
+const formPick = computed(() => {
+  if (choice.value?.agent) return choice.value
+  const entry = entryFor(formAgentId.value)
+  return { agent: formAgentId.value, model: entry?.models?.currentModel ?? '', effort: entry?.effort?.currentEffort ?? '' }
+})
+const modelId = computed(() => (forTask.value ? formPick.value.model : models.selectedId.value))
+const effortId = computed(() => (forTask.value ? formPick.value.effort : efforts.selectedId.value))
 const nameIn = (list, id) => list.find((item) => item.id === id)?.name || id
-const modelName = computed(() => (picked.value ? nameIn(modelList.value, picked.value.model) : models.selectedName.value))
-const effortName = computed(() => (picked.value ? nameIn(effortList.value, picked.value.effort) : efforts.selectedName.value))
+const modelName = computed(() => (forTask.value ? nameIn(modelsFor(formPick.value.agent), formPick.value.model) : models.selectedName.value))
+const effortName = computed(() => (forTask.value ? nameIn(effortsFor(formPick.value.agent), formPick.value.effort) : efforts.selectedName.value))
 // As tall as its longer column, 40px of header and 29px a row, its group
-// headings counted; a long list stops at the launch picker's height and scrolls.
+// headings counted, and in the form as its rail, 40px a tile with + one more;
+// a long list stops at the launch picker's height and scrolls.
 const panelHeight = computed(() => {
   const groups = pickerModelGroups(modelList.value).filter((g) => g.name).length
-  return Math.min(296, 52 + 29 * Math.max(modelList.value.length + groups, effortList.value.length))
+  const columns = 52 + 29 * Math.max(modelList.value.length + groups, effortList.value.length)
+  return Math.min(296, Math.max(columns, forTask.value ? 44 + 40 * rail.value.length : 0))
 })
-const label = computed(() =>
-  [models.available.value && (modelName.value || 'Model'), efforts.available.value && (effortName.value || 'Effort')]
+const label = computed(() => {
+  if (forTask.value) {
+    const offersEffort = effortsFor(formPick.value.agent).length > 0
+    return [modelName.value || DEFAULT_MODEL.name, offersEffort && (effortName.value || 'Effort')].filter(Boolean).join(' · ')
+  }
+  return [models.available.value && (modelName.value || 'Model'), efforts.available.value && (effortName.value || 'Effort')]
     .filter(Boolean)
-    .join(' · '),
-)
+    .join(' · ')
+})
 const title = computed(() => `${agent.value.name} · ${label.value}`)
 
 const open = ref(false)
 const trigger = ref(null)
 const menu = ref(null)
-const draft = ref(null)
 const position = ref({ top: 0, left: 0, maxWidth: null })
 // Hidden until placed: drawn first where it has no place yet, it would be
 // seen travelling from the screen's corner to the chip.
@@ -164,7 +209,7 @@ let opened = null
 async function toggle() {
   hideTip()
   if (open.value) return close()
-  opened = { agent: agent.value.id, model: modelId.value, effort: effortId.value, autocompact: '' }
+  opened = { agent: agent.value.id || rail.value[0].id, model: modelId.value, effort: effortId.value, autocompact: '' }
   draft.value = { ...opened }
   placed.value = false
   open.value = true
@@ -179,8 +224,11 @@ async function toggle() {
 function close() {
   open.value = false
   if (forTask.value) {
-    const { model, effort } = draft.value
-    if (model !== opened.model || effort !== opened.effort) choice.value = { agent: opened.agent, model, effort }
+    const { agent: id, model, effort } = draft.value
+    if (id === opened.agent && model === opened.model && effort === opened.effort) return
+    // Another agent's model or effort means nothing to this one.
+    const own = (list, pick) => (list.some((item) => item.id === pick) ? pick : '')
+    choice.value = { agent: id, model: own(modelsFor(id), model), effort: own(effortsFor(id), effort) }
     return
   }
   if (draft.value.model !== opened.model) models.choose(draft.value.model)
@@ -254,9 +302,10 @@ const CHIP = {
            class="fixed z-50 w-[420px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl overflow-hidden"
            :class="!placed && 'invisible'"
            :style="{ top: `${position.top}px`, left: `${position.left}px`, maxWidth: `${position.maxWidth}px` }" @click.stop>
-        <AgentPickerPanel v-model="draft" :agents="[agent]" :rail="false" :models="modelList" :efforts="effortList" :height="panelHeight" />
+        <AgentPickerPanel v-model="draft" :agents="forTask ? rail : [agent]" :rail="forTask" :catalogue="forTask ? registry : []"
+                          :models="modelList" :efforts="effortList" :note="stoppedNote" :height="panelHeight" />
         <!-- What typing into Claude Code means, said before it is done. -->
-        <p v-if="viaTerminal" data-test="agent-picker-chip-terminal-note"
+        <p v-if="viaTerminal && !forTask" data-test="agent-picker-chip-terminal-note"
            class="px-3.5 py-2.5 border-t border-gray-100 dark:border-zinc-800 text-[10px] leading-4 text-gray-500 dark:text-zinc-400">
           Typed into Claude Code's terminal as /model or /effort, which it also saves as its default. Mid-turn it may ask you to
           confirm there:
