@@ -230,6 +230,37 @@ describe('workspaceStore', () => {
     })
   })
 
+  describe('updateAgents', () => {
+    beforeEach(async () => {
+      fetchWorkspaces.mockResolvedValue({ workspaces: [ws('0ZzhYQG2qtl', 'alpha'), ws('0iAx25vra8v', 'beta')] })
+      await useWorkspaceStore().fetchWorkspaces()
+    })
+
+    const agents = [{ agent: 'codex-acp', name: 'codex', models: { currentModel: 'gpt' } }, { agent: 'gemini', name: 'gemini-cli' }]
+
+    it('records every attached agent against the named workspace only', () => {
+      const store = useWorkspaceStore()
+      store.updateAgents('0ZzhYQG2qtl', agents)
+      expect(store.getWorkspace('0ZzhYQG2qtl').agents).toEqual(agents)
+      expect(store.getWorkspace('0iAx25vra8v').agents).toBeUndefined()
+    })
+
+    it('clears the field when the last agent leaves, as the payload omits it', () => {
+      const store = useWorkspaceStore()
+      store.updateAgents('0ZzhYQG2qtl', agents)
+      store.updateAgents('0ZzhYQG2qtl', [])
+      expect(store.getWorkspace('0ZzhYQG2qtl').agents).toBeUndefined()
+      store.updateAgents('0ZzhYQG2qtl', null)
+      expect(store.getWorkspace('0ZzhYQG2qtl').agents).toBeUndefined()
+    })
+
+    it('ignores a workspace it does not hold', () => {
+      const store = useWorkspaceStore()
+      store.updateAgents('nope', agents)
+      expect(store.workspaces.some((w) => w.agents)).toBe(false)
+    })
+  })
+
   describe('updateAgentEffort', () => {
     beforeEach(async () => {
       fetchWorkspaces.mockResolvedValue({ workspaces: [ws('0ZzhYQG2qtl', 'alpha'), ws('0iAx25vra8v', 'beta')] })

@@ -1096,6 +1096,12 @@ onEvent((event) => {
     workspaceStore.updateAgentEffort(workspaceId, { configId, currentEffort, canSet, efforts })
   }
 
+  // Every attached agent with what each offers: on its own when an agent
+  // arrives, leaves or names itself, and with every report above.
+  if (['agent.agents', 'agent.models', 'agent.effort', 'agent.commands'].includes(event.type) && Array.isArray(event.payload.agents)) {
+    workspaceStore.updateAgents(event.payload.workspaceId, event.payload.agents)
+  }
+
   // A task's agent session being taken up again, and ready: the task says
   // "Resuming session…" meanwhile, from this signal and nothing else.
   if (event.type === 'agent.session') {

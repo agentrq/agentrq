@@ -964,7 +964,7 @@
               <!-- The running agent's model and effort, switched in place;
                    nothing unless it offers a choice it will act on. After
                    YOLO, as in the New Task form, so YOLO keeps its place. -->
-              <AgentPickerChip v-if="task.assignee !== 'human'" :workspace="workspace" />
+              <AgentPickerChip v-if="task.assignee !== 'human'" :workspace="workspace" :task-agent="task.chosenAgent || ''" />
               <!-- Context window. Not a message: the counters describe the
                    session as a whole and only the current value means
                    anything, so they sit here where they stay in view rather

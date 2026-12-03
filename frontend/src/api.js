@@ -629,12 +629,14 @@ export async function sendPermissionVerdict(workspaceId, taskId, requestId, beha
  * Answers 202 rather than 200: the agent has been asked, and only its own next
  * models notification — which arrives over the event stream — says whether it
  * switched. Callers must not treat this resolving as the model having changed.
+ * `agent`, the id of one of the workspace's `agents`, names which to switch
+ * when several are attached; left out, the first that offers a choice.
  */
-export async function setAgentModel(workspaceId, modelId) {
+export async function setAgentModel(workspaceId, modelId, agent) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/agent/model`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ modelId })
+    body: JSON.stringify(agent ? { modelId, agent } : { modelId })
   });
   if (!res.ok) {
     // The server says why it refused — most usefully that the connected agent
@@ -649,12 +651,13 @@ export async function setAgentModel(workspaceId, modelId) {
 /**
  * Ask the workspace's connected agent to switch reasoning level. Like the model
  * switch, resolving means asked: the agent's next report says whether it did.
+ * `agent` names which agent, as for the model.
  */
-export async function setAgentEffort(workspaceId, effort) {
+export async function setAgentEffort(workspaceId, effort, agent) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/agent/effort`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ effort })
+    body: JSON.stringify(agent ? { effort, agent } : { effort })
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
