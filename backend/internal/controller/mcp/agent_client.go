@@ -6,13 +6,16 @@ package mcp
 
 import (
 	"context"
+	"slices"
 	"strings"
 
+	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
@@ -38,12 +41,14 @@ func (ps *WorkspaceServer) HandleAgentIdentity(ctx context.Context, sessionID st
 	if agent == "" {
 		agent = name
 	}
-	ps.agentIdentities[sessionID] = agentlink.ClientInfo{
+	info := agentlink.ClientInfo{
 		Agent:   agent,
 		Name:    name,
 		Title:   strings.TrimSpace(p.Title),
 		Version: strings.TrimSpace(p.Version),
 	}
+	changed := ps.agentIdentities[sessionID] != info
+	ps.agentIdentities[sessionID] = info
 	// Same housekeeping as the commands next door: nothing else drops these, so
 	// a long-lived workspace whose gateway reconnects repeatedly would collect
 	// one entry per session for the life of the process.
@@ -51,6 +56,9 @@ func (ps *WorkspaceServer) HandleAgentIdentity(ctx context.Context, sessionID st
 	ps.agentIdentitiesMu.Unlock()
 
 	zlog.Debug().Str("session_id", sessionID).Str("agent", name).Msg("recorded the agent behind the gateway")
+	if changed {
+		ps.publishAgents()
+	}
 }
 
 // reportedAgent returns what a session said it was driving, if anything.
@@ -100,23 +108,93 @@ func (ps *WorkspaceServer) AgentClient() *agentlink.ClientInfo {
 // Agents lists every agent attached to this workspace, one per session that
 // named itself, in AgentClient's order: MCP sessions holding a stream, then
 // native links. Several can run at once, each its own agent, so a reader that
-// needs to know which are here, and not only the first, reads this.
-func (ps *WorkspaceServer) Agents() []agentlink.ClientInfo {
-	var agents []agentlink.ClientInfo
+// needs to know which are here, and not only the first, reads this. Each
+// carries what its own session offered, where AgentModels and the like pick
+// one session's for the whole workspace.
+func (ps *WorkspaceServer) Agents() []agentlink.AgentState {
+	var agents []agentlink.AgentState
 	if ps.mcpServer != nil {
 		for sess := range ps.mcpServer.Sessions() {
 			if !ps.isStreaming(sess.ID()) {
 				continue
 			}
 			if info := clientInfoFrom(sess.InitializeParams()); info != nil {
-				agents = append(agents, *info)
+				agents = append(agents, ps.agentState(sess.ID(), *info))
 			}
 		}
 	}
 	for _, id := range ps.linkIDs() {
 		if agent := ps.reportedAgent(id); agent != nil {
-			agents = append(agents, *agent)
+			agents = append(agents, ps.agentState(id, *agent))
 		}
+	}
+	return agents
+}
+
+// agentState is one session's agent with what that session last offered.
+func (ps *WorkspaceServer) agentState(sessionID string, info agentlink.ClientInfo) agentlink.AgentState {
+	st := agentlink.AgentState{ClientInfo: info}
+	ps.agentModelsMu.RLock()
+	if s, ok := ps.agentModels[sessionID]; ok && len(s.Models) > 0 {
+		st.Models = &s
+	}
+	ps.agentModelsMu.RUnlock()
+	ps.agentEffortMu.RLock()
+	if s, ok := ps.agentEffort[sessionID]; ok && len(s.Efforts) > 0 {
+		st.Effort = &s
+	}
+	ps.agentEffortMu.RUnlock()
+	ps.agentCommandsMu.RLock()
+	if s, ok := ps.agentCommands[sessionID]; ok && len(s.Commands) > 0 {
+		st.Commands = &s
+	}
+	ps.agentCommandsMu.RUnlock()
+	return st
+}
+
+// agentSessionIDs lists the live sessions a model or effort switch may reach:
+// every one, or with an agent named the native links running it. Only a link
+// offers models or reasoning levels, so only a link is named.
+func (ps *WorkspaceServer) agentSessionIDs(agent string) []string {
+	live := ps.streamingSessionIDs()
+	if agent == "" {
+		return live
+	}
+	return slices.DeleteFunc(live, func(id string) bool {
+		reported := ps.reportedAgent(id)
+		return reported == nil || reported.Agent != agent
+	})
+}
+
+// publishAgents tells the open pages which agents are attached, when one
+// arrives, leaves or names itself. A change to what one offers goes out on
+// agent.models, agent.effort or agent.commands, each carrying the same list.
+func (ps *WorkspaceServer) publishAgents() {
+	ps.bus.Publish(ps.workspaceID, ps.userID, eventbus.Event{
+		Type: "agent.agents",
+		Payload: map[string]any{
+			"agents":      ps.agentsPayload(),
+			"workspaceId": monoflake.ID(ps.workspaceID).String(),
+		},
+	})
+}
+
+// agentsPayload is Agents as a page reads it: the workspace payload's agents
+// list.
+func (ps *WorkspaceServer) agentsPayload() []map[string]any {
+	agents := []map[string]any{}
+	for _, a := range ps.Agents() {
+		entry := map[string]any{"agent": a.Agent, "name": a.Name, "title": a.Title, "version": a.Version}
+		if a.Models != nil {
+			entry["models"] = modelsPayload(*a.Models)
+		}
+		if a.Effort != nil {
+			entry["effort"] = effortPayload(*a.Effort)
+		}
+		if a.Commands != nil {
+			entry["commands"] = map[string]any{"commands": a.Commands.Commands}
+		}
+		agents = append(agents, entry)
 	}
 	return agents
 }

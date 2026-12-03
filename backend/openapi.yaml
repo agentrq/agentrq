@@ -1804,6 +1804,12 @@ paths:
                 modelId:
                   type: string
                   description: One of the ids the agent advertised in `agentModels.models`.
+                agent:
+                  type: string
+                  description: |
+                    The agent to switch, by its `agent` id in the workspace's
+                    `agents`, when several are attached. Left out, the first
+                    agent that offers a choice is asked.
       responses:
         '202':
           description: The agent was asked to switch
@@ -1855,6 +1861,9 @@ paths:
                 effort:
                   type: string
                   description: One of the ids the agent offers in `agentEffort.efforts`.
+                agent:
+                  type: string
+                  description: The agent to switch, as for choosing a model.
       responses:
         '202':
           description: The agent was asked to switch

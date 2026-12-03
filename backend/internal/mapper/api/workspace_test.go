@@ -65,9 +65,18 @@ func TestFromEntityAgentClientsToViews(t *testing.T) {
 	if got := fromEntityAgentClientsToViews(nil); got != nil {
 		t.Errorf("got %+v, want nil so the field is omitted", got)
 	}
-	got := fromEntityAgentClientsToViews([]entity.AgentClient{{Agent: "claude-code", Name: "claude-code"}, {Agent: "codex-acp", Name: "codex", Title: "Codex"}})
+	got := fromEntityAgentClientsToViews([]entity.AgentClient{{Agent: "claude-code", Name: "claude-code"}, {
+		Agent: "codex-acp", Name: "codex", Title: "Codex",
+		Models:   &entity.AgentModels{CurrentModel: "gpt", Models: []entity.AgentModel{{ID: "gpt"}}},
+		Effort:   &entity.AgentEffort{CurrentEffort: "high", Efforts: []entity.AgentEffortLevel{{ID: "high"}}},
+		Commands: &entity.AgentCommands{Commands: []entity.AgentCommand{{Name: "review"}}},
+	}})
 	if len(got) != 2 || got[0].Agent != "claude-code" || got[1].Agent != "codex-acp" || got[1].Title != "Codex" {
 		t.Errorf("got %+v, want both agents in order", got)
+	}
+	if got[0].Models != nil || got[1].Models == nil || got[1].Models.CurrentModel != "gpt" ||
+		got[1].Effort == nil || got[1].Effort.CurrentEffort != "high" || got[1].Commands == nil {
+		t.Errorf("got %+v, want Codex's own models, effort and commands", got)
 	}
 }
 

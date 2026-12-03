@@ -67,16 +67,21 @@ func (ps *WorkspaceServer) publishAgentEffort(reported agentlink.EffortSnapshot)
 	if efforts == nil {
 		efforts = []agentlink.Effort{}
 	}
-	ps.bus.Publish(ps.workspaceID, ps.userID, eventbus.Event{
-		Type: "agent.effort",
-		Payload: map[string]any{
-			"configId":      published.ConfigID,
-			"currentEffort": published.CurrentEffort,
-			"canSet":        published.Selectable(),
-			"efforts":       efforts,
-			"workspaceId":   monoflake.ID(ps.workspaceID).String(),
-		},
-	})
+	payload := effortPayload(published)
+	payload["efforts"] = efforts
+	payload["workspaceId"] = monoflake.ID(ps.workspaceID).String()
+	payload["agents"] = ps.agentsPayload()
+	ps.bus.Publish(ps.workspaceID, ps.userID, eventbus.Event{Type: "agent.effort", Payload: payload})
+}
+
+// effortPayload is an effort snapshot as a page reads it.
+func effortPayload(s agentlink.EffortSnapshot) map[string]any {
+	return map[string]any{
+		"configId":      s.ConfigID,
+		"currentEffort": s.CurrentEffort,
+		"canSet":        s.Selectable(),
+		"efforts":       s.Efforts,
+	}
 }
 
 // AgentEffort reports the reasoning levels the connected agent offers, or nil
@@ -111,10 +116,12 @@ func pickAgentEffortSession(snapshots map[string]agentlink.EffortSnapshot, live 
 // SetAgentEffort asks the one session that offered the choice to switch its
 // reasoning level. Only a native link reports reasoning levels, so only a link
 // is asked, by its own call. The snapshot is not updated here: the agent's next
-// report says whether it did.
-func (ps *WorkspaceServer) SetAgentEffort(ctx context.Context, effortID string) error {
+// report says whether it did. agent names the agent to switch, as for
+// SetAgentModel.
+func (ps *WorkspaceServer) SetAgentEffort(ctx context.Context, agent, effortID string) error {
+	live := ps.agentSessionIDs(agent)
 	ps.agentEffortMu.RLock()
-	sessID, snapshot := pickAgentEffortSession(ps.agentEffort, ps.streamingSessionIDs())
+	sessID, snapshot := pickAgentEffortSession(ps.agentEffort, live)
 	ps.agentEffortMu.RUnlock()
 
 	if snapshot == nil || !snapshot.Selectable() {

@@ -50,7 +50,7 @@ type (
 		AgentCommands(workspaceID int64) *agentlink.CommandsSnapshot
 		AgentDraft(workspaceID, taskID int64) *agentlink.DraftSnapshot
 		AgentClient(workspaceID int64) *agentlink.ClientInfo
-		Agents(workspaceID int64) []agentlink.ClientInfo
+		Agents(workspaceID int64) []agentlink.AgentState
 		ConnectionsByUser() map[string]int
 	}
 
@@ -58,8 +58,8 @@ type (
 	// uses: everything the HTTP layer asks a connected agent to do, plus the
 	// workspace metadata a running server has to be told about.
 	workspaceServer interface {
-		SetAgentModel(ctx context.Context, modelID string) error
-		SetAgentEffort(ctx context.Context, effort string) error
+		SetAgentModel(ctx context.Context, agent, modelID string) error
+		SetAgentEffort(ctx context.Context, agent, effort string) error
 		SendChannelNotification(ctx context.Context, taskID int64, content string, attachments ...entity.Attachment)
 		// AgentTaskBody is a task's body with the workspace's notes, which
 		// go with the task only when it is handed to the agent, and records

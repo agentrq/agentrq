@@ -186,7 +186,7 @@ func (m *Manager) IsAgentConnectedAs(workspaceID int64, agent string) bool {
 
 // Agents lists every agent attached to the workspace, none when no server
 // runs for it.
-func (m *Manager) Agents(workspaceID int64) []agentlink.ClientInfo {
+func (m *Manager) Agents(workspaceID int64) []agentlink.AgentState {
 	m.mu.RLock()
 	srv, ok := m.servers[workspaceID]
 	m.mu.RUnlock()

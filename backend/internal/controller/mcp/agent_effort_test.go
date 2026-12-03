@@ -118,7 +118,7 @@ func TestHandleAgentEffort(t *testing.T) {
 func TestSetAgentEffort(t *testing.T) {
 	t.Run("refuses when nothing offers a level", func(t *testing.T) {
 		ps, _, _ := linkedEffortServer(t, "acp1:a")
-		err := ps.SetAgentEffort(context.Background(), "low")
+		err := ps.SetAgentEffort(context.Background(), "", "low")
 		if !errors.Is(err, ErrEffortSelectUnsupported) || err.Error() != "the connected agent does not support choosing a reasoning level" {
 			t.Fatalf("err = %v, want ErrEffortSelectUnsupported", err)
 		}
@@ -129,7 +129,7 @@ func TestSetAgentEffort(t *testing.T) {
 		p := settableEffort
 		p.ConfigID = ""
 		ps.HandleAgentEffort(context.Background(), "acp1:a", p)
-		if err := ps.SetAgentEffort(context.Background(), "low"); !errors.Is(err, ErrEffortSelectUnsupported) {
+		if err := ps.SetAgentEffort(context.Background(), "", "low"); !errors.Is(err, ErrEffortSelectUnsupported) {
 			t.Fatalf("err = %v, want ErrEffortSelectUnsupported", err)
 		}
 	})
@@ -137,7 +137,7 @@ func TestSetAgentEffort(t *testing.T) {
 	t.Run("refuses a level the agent did not offer", func(t *testing.T) {
 		ps, _, links := linkedEffortServer(t, "acp1:a")
 		ps.HandleAgentEffort(context.Background(), "acp1:a", settableEffort)
-		if err := ps.SetAgentEffort(context.Background(), "max"); !errors.Is(err, ErrEffortNotOffered) {
+		if err := ps.SetAgentEffort(context.Background(), "", "max"); !errors.Is(err, ErrEffortNotOffered) {
 			t.Fatalf("err = %v, want ErrEffortNotOffered", err)
 		}
 		if len(links[0].efforts) != 0 {
@@ -148,7 +148,7 @@ func TestSetAgentEffort(t *testing.T) {
 	t.Run("reaches the link that offered it as a typed call, without recording the switch", func(t *testing.T) {
 		ps, _, links := linkedEffortServer(t, "acp1:a")
 		ps.HandleAgentEffort(context.Background(), "acp1:a", settableEffort)
-		if err := ps.SetAgentEffort(context.Background(), "low"); err != nil {
+		if err := ps.SetAgentEffort(context.Background(), "", "low"); err != nil {
 			t.Fatalf("err = %v, want nil", err)
 		}
 		if len(links[0].efforts) != 1 || links[0].efforts[0] != "s1/effort/low" {
@@ -163,7 +163,7 @@ func TestSetAgentEffort(t *testing.T) {
 		ps, _, links := linkedEffortServer(t, "acp1:a")
 		links[0].unreachable = true
 		ps.HandleAgentEffort(context.Background(), "acp1:a", settableEffort)
-		if err := ps.SetAgentEffort(context.Background(), "low"); !errors.Is(err, ErrEffortSetNotDelivered) {
+		if err := ps.SetAgentEffort(context.Background(), "", "low"); !errors.Is(err, ErrEffortSetNotDelivered) {
 			t.Fatalf("err = %v, want ErrEffortSetNotDelivered", err)
 		}
 	})
@@ -181,14 +181,14 @@ func TestAgentSettingsNeverReachAnMCPSession(t *testing.T) {
 	streamFor(ps, sessionID)
 
 	ps.HandleAgentEffort(context.Background(), sessionID, settableEffort)
-	if err := ps.SetAgentEffort(context.Background(), "low"); !errors.Is(err, ErrEffortSetNotDelivered) {
+	if err := ps.SetAgentEffort(context.Background(), "", "low"); !errors.Is(err, ErrEffortSetNotDelivered) {
 		t.Errorf("effort: err = %v, want ErrEffortSetNotDelivered", err)
 	}
 
 	ps.HandleAgentModels(context.Background(), sessionID, agentlink.ModelsReport{
 		ConfigID: "model", CurrentModel: "a", CanSet: true, Models: []agentlink.Model{{ID: "a"}, {ID: "b"}},
 	})
-	if err := ps.SetAgentModel(context.Background(), "b"); !errors.Is(err, ErrModelSetNotDelivered) {
+	if err := ps.SetAgentModel(context.Background(), "", "b"); !errors.Is(err, ErrModelSetNotDelivered) {
 		t.Errorf("model: err = %v, want ErrModelSetNotDelivered", err)
 	}
 }

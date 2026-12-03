@@ -131,7 +131,7 @@ func TestClientInfoFrom(t *testing.T) {
 
 func TestHandleAgentIdentity(t *testing.T) {
 	t.Run("trims what the gateway sent", func(t *testing.T) {
-		ps := &WorkspaceServer{agentIdentities: make(map[string]agentlink.ClientInfo)}
+		ps := &WorkspaceServer{bus: eventbus.New(), agentIdentities: make(map[string]agentlink.ClientInfo)}
 		ps.HandleAgentIdentity(context.Background(), "sess-1", agentlink.IdentityReport{
 			Name: "  gemini  ", Title: "  Gemini CLI  ", Version: "  2.0  ",
 		})
@@ -143,7 +143,7 @@ func TestHandleAgentIdentity(t *testing.T) {
 	})
 
 	t.Run("keeps the id the agent was started as beside its own name", func(t *testing.T) {
-		ps := &WorkspaceServer{agentIdentities: make(map[string]agentlink.ClientInfo)}
+		ps := &WorkspaceServer{bus: eventbus.New(), agentIdentities: make(map[string]agentlink.ClientInfo)}
 		ps.HandleAgentIdentity(context.Background(), "sess-1", agentlink.IdentityReport{Agent: " codex-acp ", Name: "codex"})
 		ps.HandleAgentIdentity(context.Background(), "sess-2", agentlink.IdentityReport{Name: "gemini"})
 
@@ -159,7 +159,7 @@ func TestHandleAgentIdentity(t *testing.T) {
 	t.Run("ignores a payload that named nobody", func(t *testing.T) {
 		// The name is the entire point of this notification, and an empty one
 		// would replace a perfectly good client name with nothing.
-		ps := &WorkspaceServer{agentIdentities: make(map[string]agentlink.ClientInfo)}
+		ps := &WorkspaceServer{bus: eventbus.New(), agentIdentities: make(map[string]agentlink.ClientInfo)}
 		ps.HandleAgentIdentity(context.Background(), "sess-1", agentlink.IdentityReport{Name: "   "})
 
 		if len(ps.agentIdentities) != 0 {
@@ -168,7 +168,7 @@ func TestHandleAgentIdentity(t *testing.T) {
 	})
 
 	t.Run("the newest report replaces the previous one", func(t *testing.T) {
-		ps := &WorkspaceServer{agentIdentities: make(map[string]agentlink.ClientInfo)}
+		ps := &WorkspaceServer{bus: eventbus.New(), agentIdentities: make(map[string]agentlink.ClientInfo)}
 		ps.HandleAgentIdentity(context.Background(), "sess-1", agentlink.IdentityReport{Name: "codex"})
 		ps.HandleAgentIdentity(context.Background(), "sess-1", agentlink.IdentityReport{Name: "gemini"})
 
