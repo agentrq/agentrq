@@ -245,7 +245,7 @@ func (r *recorder) MarkAgentTurn(_ context.Context, taskID int64, running bool) 
 	r.turnMarks = append(r.turnMarks, fmt.Sprintf("%d|%v", taskID, running))
 }
 
-func (r *recorder) CutAgentTurns(_ context.Context, agent string) []int64 {
+func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) []int64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cutAsked = agent

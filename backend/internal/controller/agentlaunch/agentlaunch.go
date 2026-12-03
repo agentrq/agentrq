@@ -474,6 +474,11 @@ func (l *Launcher) SetClaudeOption(ctx context.Context, rq ClaudeOptionRequest) 
 	if session == nil || session.Kind != "claude-code" || session.Status != machinectrl.SessionRunning {
 		return nil, ErrNoClaudeTerminal
 	}
+	// A question open in the terminal takes the line: the Enter would answer
+	// it, approving whatever it asks with the option it has highlighted.
+	if session.Asking {
+		return nil, entity.NewLaunchError(entity.ErrLaunchBusy, "Claude Code is waiting for an answer in its terminal: answer it there first")
+	}
 	// Carriage return, as Enter sends it: a newline would leave it unsent.
 	frame, err := wire.SessionFrame(wire.TypeInput, uint64(monoflake.IDFromBase62(session.ID).Int64()), []byte(command+"\r"))
 	if err != nil {

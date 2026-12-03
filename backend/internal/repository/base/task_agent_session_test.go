@@ -215,3 +215,20 @@ func TestTaskAgentTurns(t *testing.T) {
 		})
 	}
 }
+
+// A task's session is forgotten on its own, and with a fork's finished tasks
+// when the fork merges into its parent.
+func TestTaskAgentSession_ForgottenOnMoveAndMerge(t *testing.T) {
+	db, repo := forkDB(t)
+	ctx := context.Background()
+	seedForkTask(t, db, wfParent, 200, "ongoing")
+	if err := repo.SaveTaskAgentSession(ctx, model.TaskAgentSession{ID: 200, SessionID: "s-1"}, wfParent, wfUser); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteTaskAgentSession(ctx, 200); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.GetTaskAgentSession(ctx, 200, wfParent, wfUser); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after DeleteTaskAgentSession: err = %v, want ErrNotFound", err)
+	}
+}

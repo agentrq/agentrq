@@ -348,6 +348,7 @@ type Repository interface {
 	GetTaskPlan(ctx context.Context, taskID int64) (model.TaskPlan, error)
 	SaveTaskAgentSession(ctx context.Context, s model.TaskAgentSession, workspaceID, userID int64) error
 	GetTaskAgentSession(ctx context.Context, taskID, workspaceID, userID int64) (model.TaskAgentSession, error)
+	DeleteTaskAgentSession(ctx context.Context, taskID int64) error
 	SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt *time.Time) error
 	ListCutTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]int64, error)
 	ListTaskStateTransitions(ctx context.Context, taskID int64) ([]model.TaskStateTransition, error)
@@ -615,6 +616,11 @@ func (r *repository) MergeForkIntoParent(ctx context.Context, forkID, parentID i
 		if len(moved) > 0 {
 			if err := tx.Model(&model.Task{}).Where("id IN ?", moved).
 				Update("workspace_id", parentID).Error; err != nil {
+				return err
+			}
+			// The fork's agent sessions ran in the fork's folder: the
+			// parent's agent cannot take them up.
+			if err := tx.Where("id IN ?", moved).Delete(&model.TaskAgentSession{}).Error; err != nil {
 				return err
 			}
 		}
@@ -1499,6 +1505,12 @@ func (r *repository) GetTaskAgentSession(ctx context.Context, taskID, workspaceI
 		return model.TaskAgentSession{}, ErrNotFound
 	}
 	return ss[0], nil
+}
+
+// DeleteTaskAgentSession forgets the agent session a task ran on, as a task
+// moved to another workspace must: that workspace's agent runs elsewhere.
+func (r *repository) DeleteTaskAgentSession(ctx context.Context, taskID int64) error {
+	return r.conn(ctx).Where("id = ?", taskID).Delete(&model.TaskAgentSession{}).Error
 }
 
 // SetTaskAgentTurn marks a turn started on the agent session of a task of

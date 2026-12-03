@@ -47,6 +47,6 @@ type Workspace interface {
 	SaveAgentSession(ctx context.Context, taskID int64, s agentlink.Session)
 	HandleAgentSessionState(ctx context.Context, linkID string, taskID int64, state string)
 	MarkAgentTurn(ctx context.Context, taskID int64, running bool)
-	CutAgentTurns(ctx context.Context, agent string) []int64
+	CutAgentTurns(ctx context.Context, linkID, agent string) []int64
 	ToolNames() map[string]struct{}
 }

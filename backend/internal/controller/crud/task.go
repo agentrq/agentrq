@@ -824,6 +824,13 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 		return nil, err
 	}
 
+	// The agent session it ran on belongs to the old workspace's agent and
+	// folder: the new one's agent would take up a stranger's conversation, or
+	// be told to carry on a turn it never ran.
+	if err := c.repository.DeleteTaskAgentSession(ctx, updated.ID); err != nil {
+		return nil, err
+	}
+
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionTaskUpdate,
 		WorkspaceID:  updated.WorkspaceID,

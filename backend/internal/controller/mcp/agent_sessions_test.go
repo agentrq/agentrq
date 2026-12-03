@@ -101,7 +101,7 @@ func TestAgentTurnMarks(t *testing.T) {
 	t.Run("with no store, nothing is marked and nothing was cut", func(t *testing.T) {
 		ps := &WorkspaceServer{}
 		ps.MarkAgentTurn(ctx, 1, true)
-		if ids := ps.CutAgentTurns(ctx, "claude-acp"); ids != nil {
+		if ids := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); ids != nil {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
 		}
 	})
@@ -115,7 +115,7 @@ func TestAgentTurnMarks(t *testing.T) {
 		if !slices.Equal(store.turns, []string{"1|true", "1|false"}) {
 			t.Fatalf("marked %q, want started then ended", store.turns)
 		}
-		if ids := ps.CutAgentTurns(ctx, "claude-acp"); !slices.Equal(ids, []int64{7, 9}) || store.asked != "claude-acp" {
+		if ids := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); !slices.Equal(ids, []int64{7, 9}) || store.asked != "claude-acp" {
 			t.Fatalf("CutAgentTurns = %v for %q, want [7 9] for claude-acp", ids, store.asked)
 		}
 	})
@@ -125,8 +125,21 @@ func TestAgentTurnMarks(t *testing.T) {
 		ps := &WorkspaceServer{}
 		ps.SetAgentSessions(store)
 		ps.MarkAgentTurn(ctx, 1, true)
-		if ids := ps.CutAgentTurns(ctx, "claude-acp"); len(ids) != 0 {
+		if ids := ps.CutAgentTurns(ctx, "acp1:A", "claude-acp"); len(ids) != 0 {
 			t.Fatalf("CutAgentTurns = %v, want none", ids)
 		}
 	})
+}
+
+// A task another attached link is running is not cut, nor handed to a second
+// link; the asking link's own tasks are.
+func TestCutAgentTurnsSkipsOtherLinksTasks(t *testing.T) {
+	ps, _ := newLinkServer(t)
+	ps.SetAgentSessions(&fakeSessions{cut: []int64{7, 9, 11}})
+	other, asking := &fakeLink{id: "acp1:OLD", owns: map[int64]bool{9: true}}, &fakeLink{id: "acp1:NEW", owns: map[int64]bool{11: true}}
+	ps.AttachAgentLink(other)
+	ps.AttachAgentLink(asking)
+	if ids := ps.CutAgentTurns(context.Background(), "acp1:NEW", "claude-acp"); !slices.Equal(ids, []int64{7, 11}) {
+		t.Fatalf("CutAgentTurns = %v, want [7 11]: 9 runs on the other link", ids)
+	}
 }

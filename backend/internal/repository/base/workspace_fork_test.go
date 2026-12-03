@@ -97,6 +97,11 @@ func TestMergeForkIntoParent_MovesEverythingAndDeletesTheFork(t *testing.T) {
 	if err := repo.RecordForkFolder(context.Background(), wfFork, 5, wfUser); err != nil {
 		t.Fatal(err)
 	}
+	for task, ws := range map[int64]int64{100: wfParent, 200: wfFork} {
+		if err := repo.SaveTaskAgentSession(context.Background(), model.TaskAgentSession{ID: task, SessionID: "s"}, ws, wfUser); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	moved, err := repo.MergeForkIntoParent(context.Background(), wfFork, wfParent)
 	if err != nil {
@@ -104,6 +109,12 @@ func TestMergeForkIntoParent_MovesEverythingAndDeletesTheFork(t *testing.T) {
 	}
 	if len(moved) != 3 || moved[0] != 200 || moved[1] != 300 || moved[2] != 400 {
 		t.Fatalf("the merge moved tasks %v, want [200 300 400]", moved)
+	}
+	// The fork's agent sessions ran in its folder; the parent's own stay.
+	var kept []int64
+	db.Model(&model.TaskAgentSession{}).Order("id").Pluck("id", &kept)
+	if len(kept) != 1 || kept[0] != 100 {
+		t.Errorf("agent sessions left for tasks %v, want only the parent's 100", kept)
 	}
 	for _, m := range followTask {
 		if n := countIn(t, db, m, wfParent); n != 4 {
@@ -397,6 +408,7 @@ func TestMergeForkIntoParent_EachStatementCanFail(t *testing.T) {
 		_ = db.Callback().Raw().Before("gorm:raw").Register("fail", failNth)
 		_ = db.Callback().Row().Before("gorm:row").Register("fail", failNth)
 		_ = db.Callback().Create().Before("gorm:create").Register("fail", failNth)
+		_ = db.Callback().Delete().Before("gorm:delete").Register("fail", failNth)
 		_, err := repo.MergeForkIntoParent(context.Background(), wfFork, wfParent)
 		if !errors.Is(err, errStatement) {
 			t.Errorf("failing statement %d, the merge returned %v, want %v", n, err, errStatement)

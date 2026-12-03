@@ -925,6 +925,7 @@ func TestMoveTask_Success(t *testing.T) {
 	})
 	e.repo.EXPECT().UpdateToolCallsWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
 	e.repo.EXPECT().UpdateSlackTaskThreadWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
+	e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), int64(10)).Return(nil)
 
 	resp, err := e.controller.MoveTask(context.Background(), entity.MoveTaskRequest{
 		WorkspaceID: 1, TaskID: 10, DestinationWorkspaceID: 2, UserID: testUserIDStr,
@@ -992,6 +993,29 @@ func TestMoveTask_UpdateSlackTaskThreadWorkspaceIDError(t *testing.T) {
 	}
 	if resp != nil {
 		t.Errorf("expected nil response, got %v", resp)
+	}
+}
+
+// A moved task forgets its agent session, or the new workspace's agent would
+// take up the old one's; a failure to forget it fails the move.
+func TestMoveTask_DeleteTaskAgentSessionError(t *testing.T) {
+	e := newTestController(t)
+
+	task := model.Task{ID: 10, WorkspaceID: 1, UserID: testUserID}
+	updated := model.Task{ID: 10, WorkspaceID: 2, UserID: testUserID}
+
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(2), testUserID).Return(model.Workspace{ID: 2, UserID: testUserID}, nil)
+	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "WorkspaceID").Return(updated, nil)
+	e.repo.EXPECT().UpdateToolCallsWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
+	e.repo.EXPECT().UpdateSlackTaskThreadWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
+	e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), int64(10)).Return(fmt.Errorf("database unavailable"))
+
+	if resp, err := e.controller.MoveTask(context.Background(), entity.MoveTaskRequest{
+		WorkspaceID: 1, TaskID: 10, DestinationWorkspaceID: 2, UserID: testUserIDStr,
+	}); err == nil || resp != nil {
+		t.Fatalf("MoveTask = %v, %v; want the error", resp, err)
 	}
 }
 

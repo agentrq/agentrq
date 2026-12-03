@@ -63,6 +63,13 @@ func TestCarryOn(t *testing.T) {
 				t.Fatalf("asked about %q and the human read %q, want example-agent's cut turns and only the agent's answer", rec.cutAsked, rec.log)
 			}
 		})
+		// Tried once: the mark goes before the carrying on, which sets none, so
+		// a carrying on cut off again is not handed back on the next connect.
+		rec.read(func() {
+			if !slices.Equal(rec.turnMarks, []string{"42|false", "42|false"}) {
+				t.Fatalf("marks were %q, want cleared, and never set by the carrying on", rec.turnMarks)
+			}
+		})
 	})
 
 	t.Run("an agent that cannot take a session up again marks no turns and carries nothing on", func(t *testing.T) {

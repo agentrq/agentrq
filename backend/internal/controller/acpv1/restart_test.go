@@ -184,6 +184,34 @@ func TestRestart(t *testing.T) {
 		})
 	})
 
+	// The engine's preferred model is the last pick on any session: a
+	// restart puts a task back on its own picks, never another task's.
+	t.Run("a restart keeps the task's own model when another task's was picked last", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		l := a.readyAsking(rec)
+		a.turn(rec, l, 42, "sess-1", "end_turn")
+		l.DeliverTask(context.Background(), 43, "go")
+		a.answer(a.expect("session/new"), `{"sessionId":"sess-2","configOptions":`+configOptionsOf(t)+`}`)
+		a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return rec.ends(43) == 1 })
+		l.SetModel(context.Background(), "sess-2", "model", "model-small") // task 43's pick, taken live
+		a.answer(a.expectParams("session/set_config_option", `{"sessionId":"sess-2","configId":"model","value":"model-small"}`), `{}`)
+		rec.wait(t, func() bool { return rec.kept[43].Model == "model-small" })
+		l.SetEffort(context.Background(), "sess-1", "effort", "low") // task 42's, not taken live
+		a.answer(a.expect("session/set_config_option"), unswitched(t))
+		a.answer(a.expect("session/close"), `{}`)
+		a.answer(a.expect("session/resume"), string(fixture(t, "session_new.response.json")))
+		a.answer(a.expectParams("session/set_config_option", `{"sessionId":"sess-1","configId":"effort","value":"low"}`), `{}`)
+		a.answer(a.expect("session/set_mode"), `{}`)
+		rec.wait(t, func() bool { return rec.kept[42].Effort == "low" })
+		rec.read(func() {
+			if rec.kept[42].Model != "model-large" {
+				t.Fatalf("task 42 was kept on %q, want its own model-large", rec.kept[42].Model)
+			}
+		})
+	})
+
 	t.Run("a session with no task is never restarted, nor one an agent cannot restore", func(t *testing.T) {
 		rec := &recorder{}
 		a := startAgent(t, rec)
