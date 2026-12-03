@@ -25,6 +25,20 @@ export function canMoveTask(task, archived) {
   return !archived && !!task;
 }
 
+/**
+ * The row's buttons as a phone's swipe tray offers them, in the hover row's order.
+ * `reorder` and `spinUp` are the list's own call; the rest are the rules above.
+ */
+export function swipeActions(task, archived, { reorder = false, spinUp = false } = {}) {
+  const actions = [];
+  if (reorder) actions.push({ key: 'up', label: 'Up' }, { key: 'down', label: 'Down' });
+  if (spinUp) actions.push({ key: 'spinUp', label: 'Spin up' });
+  if (canMoveTask(task, archived)) actions.push({ key: 'move', label: 'Move' });
+  if (canEditTask(task, archived)) actions.push({ key: 'edit', label: 'Edit' });
+  if (canDeleteTask(task, archived)) actions.push({ key: 'delete', label: 'Delete' });
+  return actions;
+}
+
 /** The edit form lives under the task's own workspace, whichever list opened it. */
 export function taskEditPath(task) {
   return `/workspaces/${task.workspaceId}/tasks/${task.id}/edit`;

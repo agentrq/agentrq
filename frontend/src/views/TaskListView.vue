@@ -135,9 +135,14 @@
             <div v-else class="space-y-2">
               <template v-for="task in grp.tasks" :key="task.id">
                 <!-- Consistent Compact Task Item (KeywordInbox Style) -->
+                <!-- On a phone the hover buttons sit behind the row, a swipe left away. -->
+                <TaskSwipeRow :row-key="task.id" :enabled="isMobile && !isTeamMode"
+                              :actions="swipeActions(task, isArchived(task), { reorder: filterType === 'notstarted' && !isArchived(task) })"
+                              @action="(key) => onSwipeAction(key, grp.tasks, task)"
+                              class="-mx-4 @min-[48rem]:mx-0 mb-1 rounded-xl">
                 <div @click="openTask(task)"
                      @contextmenu.prevent.stop="openContextMenu($event, task)"
-                     :class="[ 'p-4 -mx-4 @min-[48rem]:mx-0 cursor-pointer border-b border-gray-50 dark:border-zinc-800/50 group relative rounded-xl mb-1', String(selectedTaskId) === String(task.id) ? 'bg-white dark:bg-zinc-800 border-gray-100 dark:border-zinc-800 z-10' : 'bg-transparent hover:bg-gray-50 dark:hover:bg-zinc-800/50 ' ]">
+                     :class="[ 'p-4 cursor-pointer border-b border-gray-50 dark:border-zinc-800/50 group relative rounded-xl', String(selectedTaskId) === String(task.id) ? 'bg-white dark:bg-zinc-800 border-gray-100 dark:border-zinc-800 z-10' : 'bg-transparent hover:bg-gray-50 dark:hover:bg-zinc-800/50 ' ]">
                   
                   <div v-if="String(selectedTaskId) === String(task.id)" class="absolute left-0 top-4 bottom-4 w-1 bg-black dark:bg-white rounded-full"></div>
                   
@@ -149,8 +154,8 @@
                       </span>
                     </div>
                     <div class="flex items-center gap-2 relative">
-                       <!-- Action Menu (Visible on mobile, hover on desktop), as in a workspace's list -->
-                       <div v-if="!isTeamMode" class="opacity-100 @min-[48rem]:opacity-0 @min-[48rem]:group-hover:opacity-100 flex items-center gap-1 mr-2 transition-opacity duration-150">
+                       <!-- Action Menu: hover on desktop, a swipe away on a phone, as in a workspace's list -->
+                       <div v-if="!isTeamMode && !isMobile" class="opacity-0 group-hover:opacity-100 flex items-center gap-1 mr-2 transition-opacity duration-150">
                           <template v-if="filterType === 'notstarted' && !isArchived(task)">
                             <button @click.stop="reorderTask(grp.tasks, task, -1)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Up">
                               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7" /></svg>
@@ -159,8 +164,7 @@
                               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
                             </button>
                           </template>
-                          <!-- Wide screens only: a phone's row has no room, and keeps the right-click menu. -->
-                          <button v-if="canMoveTask(task, isArchived(task))" @click.stop="taskToMove = task" class="hidden @min-[48rem]:block text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Task">
+                          <button v-if="canMoveTask(task, isArchived(task))" @click.stop="taskToMove = task" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Task">
                             <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" /></svg>
                           </button>
                           <button v-if="canEditTask(task, isArchived(task))" @click.stop="router.push(taskEditPath(task))" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Edit Task">
@@ -209,6 +213,7 @@
                     <span>{{ getNextRunLabel(task.cronSchedule) }}</span>
                   </div>
                 </div>
+                </TaskSwipeRow>
               </template>
             </div>
 
@@ -261,7 +266,8 @@ import MoveTaskModal from '../components/MoveTaskModal.vue';
 import ContextMenu from '../components/ContextMenu.vue';
 import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
 import NewTaskButton from '../components/NewTaskButton.vue';
-import { canEditTask, canDeleteTask, canMoveTask, taskEditPath, withoutTask } from '../composables/useTaskRowActions';
+import { canEditTask, canDeleteTask, canMoveTask, swipeActions, taskEditPath, withoutTask } from '../composables/useTaskRowActions';
+import TaskSwipeRow from '../components/TaskSwipeRow.vue';
 import { menuItemsFor, parseSelection } from '../composables/useTaskContextMenu';
 import { useExtensionSurfaces } from '../composables/useExtensionSurfaces';
 import { cacheTasks, sharedCache } from '../composables/useCachedTasks';
@@ -388,6 +394,14 @@ const isArchived = (task) => !!workspaceStore.getWorkspace(task.workspaceId)?.ar
 // reached from the sidebar can be handled without first opening its workspace.
 const taskToDelete = ref(null);
 const taskToMove = ref(null);
+
+// A phone's swipe tray runs the hover row's buttons.
+function onSwipeAction(key, groupTasks, task) {
+  if (key === 'up' || key === 'down') reorderTask(groupTasks, task, key === 'up' ? -1 : 1);
+  else if (key === 'move') taskToMove.value = task;
+  else if (key === 'edit') router.push(taskEditPath(task));
+  else taskToDelete.value = task;
+}
 
 // After a delete or a move the row goes at once, and the selected task's pane
 // with it; the event that follows refreshes the list anyway.

@@ -5,7 +5,7 @@
 -->
 
 <template>
-  <div class="flex-1 flex flex-col min-h-0 w-full bg-transparent relative">
+  <div ref="rootRef" class="flex-1 flex flex-col min-h-0 w-full bg-transparent relative">
 
     <div v-if="isArchived" class="p-3 bg-amber-50 dark:bg-amber-500/10 border-b border-amber-100 dark:border-amber-500/20 flex items-center justify-center gap-2">
       <svg class="w-3.5 h-3.5 text-amber-600 dark:text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
@@ -62,10 +62,14 @@
           </div>
 
           <div v-else class="space-y-2">
-            <div v-for="(t, idx) in grp.tasks" :key="t.id"
-                 @click="openTask(t)"
+            <!-- On a phone the hover buttons sit behind the row, a swipe left away. -->
+            <TaskSwipeRow v-for="(t, idx) in grp.tasks" :key="t.id" :row-key="t.id" :enabled="narrow"
+                          :actions="swipeActions(t, isArchived, { reorder: !isArchived && t.status === 'notstarted' && grp.title === 'Not Started', spinUp: canSpinUp(t, currentWorkspace) })"
+                          @action="(key, e) => onSwipeAction(key, e, t)"
+                          class="-mx-4 @min-[48rem]:mx-0 mb-1 rounded-xl">
+            <div @click="openTask(t)"
                  @contextmenu.prevent.stop="openContextMenu($event, t)"
-                 :class="[ 'p-4 -mx-4 @min-[48rem]:mx-0 cursor-pointer border-b border-gray-50 dark:border-zinc-800/50 group relative rounded-xl mb-1', String(selectedTaskId) === String(t.id) ? 'bg-white dark:bg-zinc-800 border-gray-100 dark:border-zinc-800 z-10' : 'bg-transparent hover:bg-gray-50 dark:hover:bg-zinc-800/50 ' ]">
+                 :class="[ 'p-4 cursor-pointer border-b border-gray-50 dark:border-zinc-800/50 group relative rounded-xl', String(selectedTaskId) === String(t.id) ? 'bg-white dark:bg-zinc-800 border-gray-100 dark:border-zinc-800 z-10' : 'bg-transparent hover:bg-gray-50 dark:hover:bg-zinc-800/50 ' ]">
               
               <div v-if="String(selectedTaskId) === String(t.id)" class="absolute left-0 top-4 bottom-4 w-1 bg-black dark:bg-white rounded-full"></div>
               
@@ -75,8 +79,8 @@
                   <span class="text-[10px] font-medium text-gray-500 dark:text-zinc-400 bg-gray-50 dark:bg-zinc-800/50 px-1.5 py-0.5 rounded uppercase tracking-tight group-hover:bg-gray-100 dark:group-hover:bg-zinc-700 group-hover:text-black dark:group-hover:text-white transition-colors">{{ t.assignee === 'agent' ? 'Agent' : 'Human' }}</span>
                 </div>
                 <div class="flex items-center gap-2">
-                   <!-- Action Menu (Visible on mobile, hover on desktop) -->
-                   <div class="opacity-100 md:opacity-0 md:group-hover:opacity-100 flex items-center gap-1 mr-2 transition-opacity duration-150">
+                   <!-- Action Menu: hover on desktop, a swipe away on a phone -->
+                   <div v-if="!narrow" class="opacity-0 group-hover:opacity-100 flex items-center gap-1 mr-2 transition-opacity duration-150">
                       <!-- Task Reordering -->
                       <template v-if="!isArchived && t.status === 'notstarted' && grp.title === 'Not Started'">
                         <button @click.stop="reorderTask(t, -1)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Up">
@@ -90,8 +94,7 @@
                       <button v-if="canSpinUp(t, currentWorkspace)" @click.stop="openSpinUp($event, t)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Spin up in a fork">
                         <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
                       </button>
-                      <!-- Wide screens only: a phone's row has no room, and keeps the right-click menu. -->
-                      <button v-if="canMoveTask(t, isArchived)" @click.stop="triggerMove(t)" class="hidden @min-[48rem]:block text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Task">
+                      <button v-if="canMoveTask(t, isArchived)" @click.stop="triggerMove(t)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Task">
                         <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" /></svg>
                       </button>
                       <button v-if="canEditTask(t, isArchived)" @click.stop="triggerEdit(t)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Edit Task">
@@ -131,6 +134,7 @@
                 <span>{{ getNextRunLabel(t.cronSchedule) }}</span>
               </div>
             </div>
+            </TaskSwipeRow>
           </div>
 
           <LoadMoreButton v-if="grp.hasMore" class="mt-2"
@@ -160,7 +164,9 @@ import MoveTaskModal from './MoveTaskModal.vue';
 import { orderForStep } from '../composables/useKanbanOrder';
 import ContextMenu from './ContextMenu.vue';
 import LoadMoreButton from './LoadMoreButton.vue';
-import { canEditTask, canDeleteTask, canMoveTask, taskEditPath } from '../composables/useTaskRowActions';
+import { canEditTask, canDeleteTask, canMoveTask, swipeActions, taskEditPath } from '../composables/useTaskRowActions';
+import { useNarrowLayout } from '../composables/useNarrowLayout';
+import TaskSwipeRow from './TaskSwipeRow.vue';
 import { useToasts } from '../composables/useToasts';
 import { canSpinUp, useSpinUp } from '../composables/useSpinUp';
 import { useWorkspaceStore } from '../stores/workspaceStore';
@@ -217,6 +223,17 @@ const taskToDeleteTitle = ref('');
 const workspaceStore = useWorkspaceStore();
 const currentWorkspace = computed(() => workspaceStore.getWorkspace(props.workspaceId));
 const spinUp = useSpinUp();
+
+const rootRef = ref(null);
+const narrow = useNarrowLayout(rootRef);
+
+function onSwipeAction(key, event, task) {
+  if (key === 'up' || key === 'down') reorderTask(task, key === 'up' ? -1 : 1);
+  else if (key === 'spinUp') openSpinUp(event, task);
+  else if (key === 'move') triggerMove(task);
+  else if (key === 'edit') triggerEdit(task);
+  else triggerDelete(task);
+}
 
 function openSpinUp(event, task) {
   const rect = event.currentTarget.getBoundingClientRect();
