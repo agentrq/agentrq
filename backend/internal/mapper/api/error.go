@@ -41,6 +41,7 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	var presetErr *entity.PresetError
 	var settingsErr *entity.AccountSettingsError
 	var a2uiErr *entity.A2uiActionError
+	var handOffErr *entity.HandOffError
 	var exportErr *entity.AccountExportThrottled
 	if errors.Is(err, base.ErrNotFound) {
 		code = http.StatusNotFound
@@ -86,6 +87,12 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 			code = http.StatusConflict
 		}
 		msg = a2uiErr.Message
+	} else if errors.As(err, &handOffErr) {
+		code = http.StatusUnprocessableEntity
+		if handOffErr.Conflict {
+			code = http.StatusConflict
+		}
+		msg = handOffErr.Message
 	} else if errors.As(err, &exportErr) {
 		code = http.StatusTooManyRequests
 		msg = exportErr.Error()

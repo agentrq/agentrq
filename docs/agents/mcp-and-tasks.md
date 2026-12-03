@@ -209,6 +209,12 @@ reply's own events name them (`MessageWriters`). The page keeps a reply's
 names when a payload has none (`keepWriters`), so a publisher that skips the
 lookup blanks nothing.
 
+**A handoff makes the task new to the next agent** (`HandOffTask`): it names
+the agent, puts the task back to `notstarted` and forgets the kept session,
+so the agent gets the ordinary not started hand-off and reads the thread with
+`task get`. Never resume or pass a transcript: another agent cannot take the
+session up, and the one handed back to starts afresh.
+
 **Ask the database the question you actually have.** Both push paths used to
 list the workspace unfiltered to look at one or two statuses, which fetches a
 hundred whole tasks — bodies, responses, a JSON unmarshal of every attachment —

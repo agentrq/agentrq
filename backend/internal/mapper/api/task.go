@@ -511,6 +511,31 @@ func FromUpdateTaskAssigneeResponseEntityToHTTPResponse(rs *entity.UpdateTaskAss
 	return payload
 }
 
+func FromHTTPRequestToHandOffTaskRequestEntity(c fiber.Ctx) *entity.HandOffTaskRequest {
+	var payload view.HandOffTaskRequest
+	if err := json.Unmarshal(c.BodyRaw(), &payload); err != nil {
+		return nil
+	}
+	workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
+	taskID := monoflake.IDFromBase62(c.Params("taskID")).Int64()
+	if workspaceID == 0 || taskID == 0 {
+		return nil
+	}
+	return &entity.HandOffTaskRequest{
+		WorkspaceID: workspaceID,
+		TaskID:      taskID,
+		Agent:       payload.Agent,
+		Model:       payload.Model,
+		Effort:      payload.Effort,
+		Text:        payload.Text,
+	}
+}
+
+func FromHandOffTaskResponseEntityToHTTPResponse(rs *entity.HandOffTaskResponse) []byte {
+	payload, _ := json.Marshal(view.HandOffTaskResponse{Task: FromEntityTaskToView(rs.Task)})
+	return payload
+}
+
 func FromHTTPRequestToUpdateTaskTitleRequestEntity(c fiber.Ctx) *entity.UpdateTaskTitleRequest {
 	var payload view.UpdateTaskTitleRequest
 	if err := json.Unmarshal(c.BodyRaw(), &payload); err != nil {

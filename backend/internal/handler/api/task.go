@@ -45,6 +45,7 @@ const (
 	_routePathElicitation = "/workspaces/:id/tasks/:taskID/elicitation"
 	_routePathA2uiAction  = "/workspaces/:id/tasks/:taskID/a2ui/actions"
 	_routePathStop        = "/workspaces/:id/tasks/:taskID/stop"
+	_routePathHandOff     = "/workspaces/:id/tasks/:taskID/handoff"
 	_routePathEvents      = "/workspaces/:id/events"
 	_routePathAttachment  = "/workspaces/:id/tasks/:taskID/attachments/:attachmentID"
 	_routePathCounts      = "/workspaces/:id/tasks/counts"
@@ -76,6 +77,7 @@ func (h *handler) registerTaskRoutes() error {
 	h.router.Post(_routePathElicitation, h.respondToElicitation())
 	h.router.Post(_routePathA2uiAction, h.sendA2uiAction())
 	h.router.Post(_routePathStop, h.stopTask())
+	h.router.Post(_routePathHandOff, h.handOffTask())
 	h.router.Delete(_routePathTask, h.deleteTask())
 	h.router.Get(_routePathEvents, h.sseEvents())
 	h.router.Get(_routePathAttachment, h.getAttachment())
@@ -699,6 +701,37 @@ func (h *handler) updateTaskAssignee() fiber.Handler {
 
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromUpdateTaskAssigneeResponseEntityToHTTPResponse(rs))
+	}
+}
+
+// handOffTask gives a task to another agent: the turn the old one is on is
+// stopped, and the task is offered to the new one at once when it has room,
+// as a new task is, or by the poller once it attaches.
+func (h *handler) handOffTask() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		rq := mapper.FromHTTPRequestToHandOffTaskRequestEntity(c)
+		if rq == nil {
+			c.Status(http.StatusUnprocessableEntity)
+			return c.Send(_invalidPayload)
+		}
+		rq.UserID = c.Locals("user_id").(string)
+		ctx, cancel := newContext(c)
+		defer cancel()
+		rs, err := h.crud.HandOffTask(ctx, *rq)
+		if err != nil {
+			e, status := mapper.FromErrorToHTTPResponse(err)
+			c.Status(status)
+			return c.Send(e)
+		}
+		if srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID); srv != nil {
+			srv.SendCancelNotification(ctx, rq.TaskID)
+			if h.agentHasRoom(ctx, rq.WorkspaceID, rq.UserID, rq.TaskID) {
+				h.pushTaskToAgent(ctx, rq.UserID, rs.Task)
+			}
+		}
+		c.Status(http.StatusOK)
+		return c.Send(mapper.FromHandOffTaskResponseEntityToHTTPResponse(rs))
 	}
 }
 

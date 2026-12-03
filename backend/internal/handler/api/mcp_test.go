@@ -92,6 +92,8 @@ type fakeWorkspaceServer struct {
 	effortErr   error
 
 	stopOutcome mcpctrl.StopOutcome
+	// cancelled records each task SendCancelNotification was asked to stop.
+	cancelled []int64
 
 	// elicitErr is RespondToElicitation's answer: nobody waiting, when set.
 	elicitErr error
@@ -142,6 +144,7 @@ func (f *fakeWorkspaceServer) SetAgentEffort(ctx context.Context, agent, effort 
 }
 
 func (f *fakeWorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) mcpctrl.StopOutcome {
+	f.cancelled = append(f.cancelled, taskID)
 	return f.stopOutcome
 }
 

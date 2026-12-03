@@ -1040,6 +1040,24 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         api.moveTask(workspaceId, taskId, destinationWorkspaceId),
     }),
     tool({
+      name: 'handOffTask',
+      description:
+        'Hand a task to another agent of the workspace: it starts the task over, reading the ' +
+        'thread, and the agent that had it stops. Handing it back later starts afresh too.',
+      properties: {
+        workspaceId: WORKSPACE_ID,
+        taskId: TASK_ID,
+        agent: str('The agent to hand it to, by the id it is started as (e.g. codex-acp, claude-code).'),
+        model: str('The model it is to run on; omit for its default.'),
+        effort: str('The reasoning level it is to run at; omit for its default.'),
+        text: str('What the new agent reads first, if anything.'),
+      },
+      required: ['workspaceId', 'taskId', 'agent'],
+      screen: before(taskPage),
+      run: ({ workspaceId, taskId, agent, model, effort, text }) =>
+        api.handOffTask(workspaceId, taskId, { agent, model, effort, text }),
+    }),
+    tool({
       name: 'updateTaskAllowAllCommands',
       description:
         'Turn off (or back on) the per-command permission prompts for one task. Turning it on ' +
