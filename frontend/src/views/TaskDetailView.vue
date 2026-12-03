@@ -118,6 +118,26 @@
               </template>
             </SegmentedControl>
 
+            <!-- What the chat shows of the agent's tool calls, kept in this browser. -->
+            <div v-if="activeView === 'chat' && toolCallTotal > 0" class="relative self-stretch shrink-0 flex">
+              <button type="button" data-test="tool-visibility-toggle" @click.stop="tooltipStore.hide(); toolMenuOpen = !toolMenuOpen"
+                      aria-label="Tool activity in the chat" :aria-expanded="toolMenuOpen"
+                      @mouseenter="tooltipStore.show($event, 'Tool activity in the chat', 'bottom')"
+                      @mouseleave="tooltipStore.hide()"
+                      class="w-[26px] @min-[40rem]:w-[29px] rounded-lg border border-gray-200 dark:border-zinc-700/50 bg-gray-100 dark:bg-zinc-800 transition-all flex items-center justify-center"
+                      :class="activityVisibility === 'all' ? 'text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300' : 'text-gray-700 dark:text-zinc-200'">
+                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z" />
+                  <path v-if="activityVisibility === 'hideAll'" d="M3 3l18 18" />
+                </svg>
+              </button>
+              <div v-if="toolMenuOpen" v-click-outside="() => toolMenuOpen = false" data-test="tool-visibility-menu"
+                   class="absolute right-0 top-full mt-2 z-50 p-2 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-xl shadow-xl flex flex-col gap-1.5 animate-in fade-in slide-in-from-top-2">
+                <span class="text-[9px] font-semibold text-gray-500 dark:text-zinc-500 whitespace-nowrap">Tool activity in the chat</span>
+                <SegmentedControl chat v-model="activityVisibility" :options="VISIBILITY_OPTIONS" aria-label="Tool activity in the chat" />
+              </div>
+            </div>
+
             <!-- Beside a board or a doc: opens the task on its own page. -->
             <button v-if="taskPage" type="button" data-test="task-expand" @click.stop="tooltipStore.hide(); router.push(taskPage)"
                     aria-label="Open full task"
@@ -265,6 +285,10 @@
           </div>
         </div>
       </div>
+
+      <!-- The tool calls made before anybody spoke, then each turn's under the message that started it. -->
+      <ToolActivityGroup v-if="activityGroups.has('start')" :key="'tools-start'" :group="activityGroups.get('start')" :live="liveActivity"
+                         :visibility="activityVisibility" :now="busyClock" @inspect="recordUiAction(TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, route)" />
 
       <!-- Messages -->
       <template v-for="m in drawnThread" :key="m.id">
@@ -796,6 +820,9 @@
           </div>
         </div>
 
+        <ToolActivityGroup v-if="m.sender !== 'agent' && activityGroups.has(String(m.id))" :group="activityGroups.get(String(m.id))" :live="liveActivity"
+                           :visibility="activityVisibility" :now="busyClock" @inspect="recordUiAction(TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, route)" />
+
       </template>
 
       <!-- Agent is working: shown even before there is anything to read in the
@@ -812,21 +839,6 @@
         <!-- The first sentence of what it is thinking now. -->
         <span v-if="agentDraft?.thought" data-testid="agent-working-thought" class="min-w-0 truncate font-normal italic text-gray-400 dark:text-zinc-500">{{ agentDraft.thought }}</span>
       </div>
-      <ul v-if="agentBusy && busyToolCalls.length" data-testid="agent-working-tools"
-          class="flex flex-col gap-1.5 -mt-3 ml-1 pl-3 border-l-2 border-gray-200 dark:border-zinc-700 min-w-0">
-        <li v-for="(call, i) in busyToolCalls" :key="call.id"
-            class="flex items-center gap-2 min-w-0 text-[11px] text-gray-500 dark:text-zinc-400"
-            :class="i < busyToolCalls.length - 1 ? 'opacity-70' : ''">
-          <svg class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path v-if="call.kind === 'run'" d="M4 17l6-6-6-6M12 19h8" />
-            <g v-else-if="call.kind === 'search'"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></g>
-            <g v-else-if="call.kind === 'read'"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z" /><path d="M14 3v5h5" /></g>
-            <path v-else-if="call.kind === 'edit'" d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" />
-            <path v-else d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z" />
-          </svg>
-          <span class="truncate">{{ call.text }}</span>
-        </li>
-      </ul>
     </div>
     <ChatMinimap v-if="minimapShown" class="flex shrink-0" :entries="minimapDots" :active-id="minimapActiveId" :paused="autoscrollPaused" @jump="jumpToMessageAndPause" @toggle-autoscroll="toggleAutoscroll" />
     <TaskLinksPanel pinned class="hidden @min-[48rem]:flex absolute top-0 z-10 max-h-[calc(100%-0.5rem)] shadow-lg" :class="minimapShown ? 'right-10' : 'right-4'" :task="task" :task-id="taskId" :pano-docs="panoDocs" @follow="recordUiAction(TELEMETRY_UI_TASK_LINK_OPEN, route)" />
@@ -1038,7 +1050,7 @@ import { isInlineImage } from '../composables/useAttachmentDownload';
 import AttachmentPreview from '../components/AttachmentPreview.vue';
 import LoadingState from '../components/LoadingState.vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, updateTaskAssignee, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY } from '../api';
+import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, updateTaskAssignee, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY, TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY } from '../api';
 import { useTooltipStore } from '../stores/tooltipStore';
 import { useToasts } from '../composables/useToasts';
 import { useViewport } from '../composables/useViewport';
@@ -1061,8 +1073,9 @@ import {
   planProgress,
   telemetryText,
 } from '../composables/useAgentTelemetry';
-import { belongsInThread, messagesSince, recentToolCalls } from '../composables/useTrajectory';
-import { agentIsWorking, agentIsBusy, turnStartedAt, NOTHING_TO_STOP, activitySince, formatElapsed, workDurations, workingPlaceholder } from '../composables/useAgentTurn';
+import { belongsInThread, messagesSince } from '../composables/useTrajectory';
+import { groupTurns, useActivityVisibility, VISIBILITY_OPTIONS } from '../composables/useToolActivity';
+import { agentIsWorking, agentIsBusy, turnStartedAt, NOTHING_TO_STOP, formatElapsed, workDurations, workingPlaceholder } from '../composables/useAgentTurn';
 import { recordUiAction } from '../composables/useUiTelemetry';
 import { writeClipboard } from '../composables/useMarkdownLinks';
 import { mergeTaskUpdate, upsertToolCall } from '../composables/useTaskEvents';
@@ -1103,6 +1116,7 @@ import { insertAtCursor } from '../utils/insertAtCursor';
 import { useSelectionQuote, lineEnding, quoteText, appendQuote } from '../composables/useSelectionQuote';
 import { pasteFiles } from '../utils/pasteFiles';
 import TrajectoryPanel from '../components/TrajectoryPanel.vue';
+import ToolActivityGroup from '../components/ToolActivityGroup.vue';
 import TaskTimeline from '../components/TaskTimeline.vue';
 import {
   SHORTCUTS,
@@ -1592,9 +1606,22 @@ watch(agentBusy, (busy) => {
 });
 const busyClockTimer = setInterval(() => { busyClock.value = Date.now(); }, 1000);
 onUnmounted(() => clearInterval(busyClockTimer));
-// What it is doing, in words: its last three tool calls since the turn began or
-// the agent last spoke, newest at the foot. The trajectory has them all, filterable; this is the glance.
-const busyToolCalls = computed(() => recentToolCalls(sortedToolCalls.value, activitySince(sortedMessages.value), 3));
+// Each turn's tool calls, under the message that started it; the last one runs
+// while the agent works. What a call shows as it runs comes only on the stream.
+const activityGroups = computed(() => {
+  const groups = groupTurns(shownThread.value.thread, sortedToolCalls.value);
+  for (const group of groups.values()) group.running = group.last && agentBusy.value;
+  return groups;
+});
+const liveActivity = ref({});
+const toolMenuOpen = ref(false);
+const activityVisibility = useActivityVisibility();
+watch(activityVisibility, () => recordUiAction(TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY, route));
+watch(taskId, () => { liveActivity.value = {}; });
+onEvent((event) => {
+  const a = event?.type === 'toolCall.activity' ? event.payload : null;
+  if (a && a.taskId === taskId.value && !isTeamMode.value) liveActivity.value = { ...liveActivity.value, [a.toolCallId]: a };
+});
 // The turn began at the later of the last message a person sent and the last
 // time the task went ongoing; counting from when this view mounted restarted
 // the clock on every visit.

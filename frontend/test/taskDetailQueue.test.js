@@ -30,7 +30,7 @@ vi.mock('vue-router', () => ({
 // and a real EventSource in jsdom is a connection that never resolves.
 const events = ref([])
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent() {}, events, isConnected: ref(false) }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events, isConnected: ref(false) }),
 }))
 
 // Transformers.js behind the mic is a model download, and nothing here is
@@ -345,13 +345,15 @@ describe('the working indicator', () => {
     expect(el.querySelector('[data-testid="agent-working"]')).not.toBeNull()
   })
 
-  it('lists the last three tool calls in words while the agent works', async () => {
+  it('shows the turn\'s tool calls as one group under the message, with the running call live', async () => {
     toolCalls = Array.from({ length: 6 }, (_, i) => ({
-      id: `c${i}`, toolName: 'Bash', inputPreview: `{"command":"step ${i}"}`, createdAt: `2026-09-22T07:0${i}:00Z`,
+      id: `c${i}`, toolName: 'Bash', inputPreview: `{"command":"sh -c 'step ${i}'"}`, createdAt: `2026-09-22T07:0${i}:00Z`,
+      status: i === 5 ? 'running' : 'completed',
     }))
     const { el } = await mount()
-    const rows = [...el.querySelectorAll('[data-testid="agent-working-tools"] li')].map((li) => li.textContent)
-    expect(rows).toEqual(['Ran step 3', 'Ran step 4', 'Ran step 5'])
+    const group = el.querySelector('[data-test="tool-activity-group"]')
+    expect(group.querySelector('[data-test="tool-activity-title"]').textContent).toMatch(/^Worked for .+ · Ran 6 commands$/)
+    expect(group.querySelector('[data-test="tool-activity-live"]').textContent.trim()).toBe('Running step 5')
   })
 })
 

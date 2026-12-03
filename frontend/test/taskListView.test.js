@@ -24,7 +24,7 @@ vi.mock('vue-router', () => ({
 
 const busEvents = ref([])
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, events: busEvents }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events: busEvents }),
 }))
 
 vi.mock('../src/composables/useCachedTasks', () => ({

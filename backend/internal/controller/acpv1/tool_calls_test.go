@@ -163,29 +163,55 @@ func TestToolCallRows(t *testing.T) {
 	})
 }
 
-func TestFailureOutput(t *testing.T) {
-	failed, completed := "failed", "completed"
+func TestOutputOf(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		u    toolCallUpdate
+		call toolCall
 		want string
 	}{
-		{"a call that did not fail says nothing", toolCallUpdate{Status: &completed, RawOutput: json.RawMessage(`"fine"`)}, ""},
-		{"text content, joined", toolCallUpdate{Status: &failed, RawOutput: json.RawMessage(`"ignored"`), Content: []toolContent{
+		{"text content, joined, before the raw output", toolCall{rawOutput: json.RawMessage(`"ignored"`), content: []toolContent{
 			{Type: "content", Content: contentBlock{Type: "text", Text: "first"}},
 			{Type: "content", Content: contentBlock{Type: "text", Text: "  "}},
-			{Type: "diff"},
+			{Type: "diff", Path: "a.go", NewText: "x"},
 			{Type: "content", Content: contentBlock{Type: "image"}},
+			{Type: "terminal", TerminalID: "t1"},
 			{Type: "content", Content: contentBlock{Type: "text", Text: "second"}},
 		}}, "first\nsecond"},
-		{"a raw output string", toolCallUpdate{Status: &failed, RawOutput: json.RawMessage(`"boom"`)}, "boom"},
-		{"a raw output object", toolCallUpdate{Status: &failed, RawOutput: json.RawMessage(`{"code":2}`)}, `{"code":2}`},
-		{"a null raw output", toolCallUpdate{Status: &failed, RawOutput: json.RawMessage(`null`)}, ""},
-		{"nothing at all", toolCallUpdate{Status: &failed}, ""},
+		{"a raw output string", toolCall{rawOutput: json.RawMessage(`"boom"`)}, "boom"},
+		{"a raw output object without text, as it came", toolCall{rawOutput: json.RawMessage(`{"code":2,"output":7}`)}, `{"code":2,"output":7}`},
+		{"a command's output object, by its text", toolCall{rawOutput: json.RawMessage(
+			`{"commandLine":"npm test","workingDir":"/w","exitCode":0,"combinedOutput":"> node --test\n✔ 3 pass\n"}`)}, "> node --test\n✔ 3 pass\n"},
+		{"an empty text field passed over", toolCall{rawOutput: json.RawMessage(`{"stdout":" ","stderr":"no such file"}`)}, "no such file"},
+		{"a raw output array, as it came", toolCall{rawOutput: json.RawMessage(`["a"]`)}, `["a"]`},
+		{"a null raw output", toolCall{rawOutput: json.RawMessage(`null`)}, ""},
+		{"a terminal with nothing else", toolCall{content: []toolContent{{Type: "terminal", TerminalID: "t1"}}}, terminalOutput},
+		{"a terminal beside raw output", toolCall{rawOutput: json.RawMessage(`"exit 0"`), content: []toolContent{{Type: "terminal"}}}, "exit 0"},
+		{"nothing at all", toolCall{}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := failureOutput(tc.u); got != tc.want {
-				t.Errorf("failureOutput = %q, want %q", got, tc.want)
+			if got := outputOf(tc.call); got != tc.want {
+				t.Errorf("outputOf = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestClip(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		text  string
+		limit int
+		lines bool
+		want  string
+	}{
+		{"within the cap, unchanged", "abc", 3, false, "abc"},
+		{"past it, at a whole character", "aé", 2, false, "a\n[truncated]"},
+		{"past it, at a whole line", "one\ntwo\nthree\n", 10, true, "one\ntwo\n\n[truncated]"},
+		{"a first line past the cap is cut in it", "abcdef\n", 3, true, "abc\n[truncated]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := clip(tc.text, tc.limit, tc.lines); got != tc.want {
+				t.Errorf("clip = %q, want %q", got, tc.want)
 			}
 		})
 	}

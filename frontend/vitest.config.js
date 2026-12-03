@@ -256,6 +256,11 @@ export default defineConfig({
         'src/webmcp/*.js',
         'src/a2ui/*.js',
         'src/components/a2ui/*.vue',
+        'src/composables/useToolActivity.js',
+        'src/utils/unifiedDiff.js',
+        'src/components/ToolActivityGroup.vue',
+        'src/components/ToolCallInspector.vue',
+        'src/components/DiffView.vue',
       ],
       reporter: ['text', 'lcov'],
       thresholds: {

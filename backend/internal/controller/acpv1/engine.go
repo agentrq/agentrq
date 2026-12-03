@@ -67,13 +67,14 @@ type update struct {
 // taken when it is created, so that a test shrinking one never races an
 // older connection.
 type engineLimits struct {
-	initialize, idleSession, call, permission, cancelSettle, draft time.Duration
-	sessions, reply, thought, tool, early                          int
+	initialize, idleSession, call, permission, cancelSettle, draft, activity time.Duration
+	sessions, reply, thought, tool, early                                    int
 }
 
 func currentLimits() engineLimits {
 	return engineLimits{initialize: initializeTimeout, idleSession: idleSessionWait, call: callTimeout, permission: defaultPermissionWait,
-		cancelSettle: cancelSettleWait, draft: draftEvery, sessions: maxSessions, reply: maxReplyBytes, thought: maxThoughtBytes, tool: maxToolCallsKept, early: maxEarlyUpdates}
+		cancelSettle: cancelSettleWait, draft: draftEvery, activity: toolActivityEvery,
+		sessions: maxSessions, reply: maxReplyBytes, thought: maxThoughtBytes, tool: maxToolCallsKept, early: maxEarlyUpdates}
 }
 
 // engineV1 is the ACP client for one bridge connection: the agent behind it,

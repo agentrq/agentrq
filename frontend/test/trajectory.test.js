@@ -8,7 +8,6 @@ import {
   TRAJECTORY_LANES,
   belongsInThread,
   describeToolCall,
-  recentToolCalls,
   toolCallKind,
   buildTrajectory,
   defaultDetailTab,
@@ -507,25 +506,6 @@ describe('describeToolCall', () => {
   it('has a fallback when there is no tool name', () => {
     expect(describeToolCall({})).toBe('Used a tool')
     expect(describeToolCall()).toBe('Used a tool')
-  })
-})
-
-describe('recentToolCalls', () => {
-  const call = (id, time) => ({ id, toolName: 'Bash', inputPreview: `{"command":"c${id}"}`, createdAt: `2026-10-11T10:${time}Z` })
-
-  it('keeps the last five of the turn by default, oldest first', () => {
-    const calls = Array.from({ length: 7 }, (_, i) => call(`t${i}`, `0${i}:00`))
-    expect(recentToolCalls(calls).map((c) => c.id)).toEqual(['t2', 't3', 't4', 't5', 't6'])
-    expect(recentToolCalls(calls)[0].text).toBe('Ran ct2')
-  })
-
-  it('leaves out calls from before the turn began', () => {
-    const calls = [call('old', '00:00'), call('new', '05:00')]
-    expect(recentToolCalls(calls, Date.parse('2026-10-11T10:03:00Z')).map((c) => c.id)).toEqual(['new'])
-  })
-
-  it('is empty without calls', () => {
-    expect(recentToolCalls()).toEqual([])
   })
 })
 

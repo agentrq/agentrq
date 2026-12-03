@@ -50,6 +50,7 @@ type recorder struct {
 	closed      []string // permission requests closed
 	toolCalls   []recordedCall
 	callStatus  []string // "row|status"
+	activity    []streamedActivity
 	questions   []askedQuestion
 	humanTasks  []string // "title|body"
 	ask         func(ctx context.Context, q agentlink.Question) (agentlink.Answer, error)
@@ -175,6 +176,18 @@ func (r *recorder) SetToolCallStatus(_ context.Context, id int64, status, output
 		entry += "|" + output
 	}
 	r.callStatus = append(r.callStatus, entry)
+}
+
+// streamedActivity is one toolCall.activity the engine streamed.
+type streamedActivity struct {
+	taskID, row int64
+	a           agentlink.ToolActivity
+}
+
+func (r *recorder) StreamToolCall(_ context.Context, taskID, id int64, a agentlink.ToolActivity) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.activity = append(r.activity, streamedActivity{taskID, id, a})
 }
 
 func (r *recorder) PostAgentReply(_ context.Context, _ string, taskID int64, text string) (int64, error) {

@@ -371,6 +371,8 @@ type contentChunk struct {
 	Content contentBlock `json:"content"`
 }
 
+// toolCallUpdate is a tool_call or tool_call_update. A field left out keeps
+// what an earlier update said; content and locations given replace theirs.
 type toolCallUpdate struct {
 	ToolCallID string          `json:"toolCallId"`
 	Title      *string         `json:"title"`
@@ -379,14 +381,26 @@ type toolCallUpdate struct {
 	Status     *string         `json:"status"`
 	RawInput   json.RawMessage `json:"rawInput"`
 	Content    []toolContent   `json:"content"`
+	Locations  []toolLocation  `json:"locations"`
 	RawOutput  json.RawMessage `json:"rawOutput"`
 }
 
-// toolContent is one item of what a call produced; only a "content" item's
-// text block is read.
+// toolContent is one item of what a call produced: a "content" item's text
+// block, a "diff" of one file, or a "terminal", whose output stays in the
+// agent's terminal since AgentRQ claims none.
 type toolContent struct {
-	Type    string       `json:"type"`
-	Content contentBlock `json:"content"`
+	Type       string       `json:"type"`
+	Content    contentBlock `json:"content"`
+	Path       string       `json:"path"`
+	OldText    *string      `json:"oldText"`
+	NewText    string       `json:"newText"`
+	TerminalID string       `json:"terminalId"`
+}
+
+// toolLocation is a file a call touches.
+type toolLocation struct {
+	Path string `json:"path"`
+	Line *int   `json:"line"`
 }
 
 type planEntry struct {

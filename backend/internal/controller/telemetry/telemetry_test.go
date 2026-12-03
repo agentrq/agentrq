@@ -593,6 +593,8 @@ func TestUIActionsPersistWithDistinctIDs(t *testing.T) {
 		{entity.ActionUISelectionQuote, model.ActionIDUISelectionQuote, "ui selection quote"},
 		{entity.ActionUISelectionCopy, model.ActionIDUISelectionCopy, "ui selection copy"},
 		{entity.ActionUISessionRestart, model.ActionIDUISessionRestart, "ui session restart"},
+		{entity.ActionUIToolActivityInspect, model.ActionIDUIToolActivityInspect, "ui tool activity inspect"},
+		{entity.ActionUIToolActivityVisibility, model.ActionIDUIToolActivityVisibility, "ui tool activity visibility"},
 		{entity.ActionTeamWorkspaceTextsSave, model.ActionIDTeamWorkspaceTextsSave, "team workspace texts save"},
 		{entity.ActionGitSyncSave, model.ActionIDGitSyncSave, "git sync save"},
 		{entity.ActionGitSyncPush, model.ActionIDGitSyncPush, "git sync push"},

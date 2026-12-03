@@ -1,0 +1,280 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+import { describe, it, expect, vi } from 'vitest'
+import { nextTick } from 'vue'
+import {
+  VISIBILITY_KEY, useActivityVisibility, activityKind, unwrapCommand, commandOf, filesOf, liveLabel, rowLabel, shortPath,
+  isUnsettled, isRunning, visibleCalls, groupTurns, summarize, groupTitle, plainOutput,
+} from '../src/composables/useToolActivity'
+import { parseUnifiedDiff, splitRows } from '../src/utils/unifiedDiff'
+
+const at = (min) => `2026-12-03T10:${String(min).padStart(2, '0')}:00Z`
+const bash = (command, extra = {}) => ({ id: command, toolName: 'Bash', inputPreview: JSON.stringify({ command }), ...extra })
+
+function memoryStorage(initial = {}) {
+  const data = { ...initial }
+  return { getItem: (k) => data[k] ?? null, setItem: (k, v) => { data[k] = v }, data }
+}
+
+describe('useActivityVisibility', () => {
+  it('reads the setting kept in this browser, and keeps each change', async () => {
+    const storage = memoryStorage({ [VISIBILITY_KEY]: 'hideSuccessful' })
+    const visibility = useActivityVisibility(storage)
+    expect(visibility.value).toBe('hideSuccessful')
+    visibility.value = 'hideAll'
+    await nextTick()
+    expect(storage.data[VISIBILITY_KEY]).toBe('hideAll')
+  })
+
+  it('shows all for a value it does not know, or no storage at all', () => {
+    expect(useActivityVisibility(memoryStorage({ [VISIBILITY_KEY]: 'zen' })).value).toBe('all')
+    expect(useActivityVisibility(null).value).toBe('all')
+  })
+
+  it('takes the default from the browser', () => {
+    globalThis.localStorage.setItem(VISIBILITY_KEY, 'hideAll')
+    expect(useActivityVisibility().value).toBe('hideAll')
+    globalThis.localStorage.removeItem(VISIBILITY_KEY)
+  })
+
+  it('works on for this page when storage refuses', async () => {
+    const refusing = { getItem: () => { throw new Error('denied') }, setItem: vi.fn(() => { throw new Error('denied') }) }
+    const visibility = useActivityVisibility(refusing)
+    expect(visibility.value).toBe('all')
+    visibility.value = 'hideAll'
+    await nextTick()
+    expect(refusing.setItem).toHaveBeenCalled()
+    expect(visibility.value).toBe('hideAll')
+  })
+
+  it('has no storage where the browser has none', async () => {
+    vi.stubGlobal('localStorage', undefined)
+    try {
+      expect(useActivityVisibility().value).toBe('all')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('activityKind', () => {
+  it('takes the kind the agent said, as the icons the chat has', () => {
+    expect(activityKind({}, { kind: 'execute' })).toBe('run')
+    expect(activityKind({}, { kind: 'fetch' })).toBe('read')
+    expect(activityKind({}, { kind: 'move' })).toBe('edit')
+    expect(activityKind({}, { kind: 'search' })).toBe('search')
+    expect(activityKind({}, { kind: 'think' })).toBe('tool')
+  })
+
+  it('guesses from the tool name without one', () => {
+    expect(activityKind({ toolName: 'Read' }, null)).toBe('read')
+    expect(activityKind({ toolName: 'Bash' }, {})).toBe('run')
+  })
+
+  // An ACP agent's stored name is its title, "Running view_file", and a page
+  // opened after the call has no kind from the stream.
+  it('guesses an ACP title by the tool it names, else by a command in its input', () => {
+    expect(activityKind({ toolName: 'Running view_file' }, null)).toBe('read')
+    expect(activityKind({ toolName: 'Run edit_file?' }, null)).toBe('edit')
+    expect(activityKind({ toolName: 'npm test', inputPreview: '{"CommandLine":"npm test"}' }, null)).toBe('run')
+    expect(activityKind({ toolName: 'x', inputPreview: '{"command":["ls"]}' }, null)).toBe('run')
+    expect(activityKind({ toolName: 'agentrq_task', inputPreview: '{"action":"get"}' }, null)).toBe('tool')
+    expect(activityKind(undefined, null)).toBe('tool')
+  })
+})
+
+describe('unwrapCommand', () => {
+  it.each([
+    ["sh -c 'npm test'", 'npm test'],
+    ['/bin/bash -lc "sudo -E make build"', 'make build'],
+    ['zsh -c go test ./...', 'go test ./...'],
+    ['env -i FOO=1 BAR=2 node app.js', 'node app.js'],
+    ['timeout 30 nohup python run.py', 'python run.py'],
+    ['cd backend && go vet ./...', 'go vet ./...'],
+    ['ls -la', 'ls -la'],
+  ])('%s → %s', (command, want) => {
+    expect(unwrapCommand(command)).toBe(want)
+  })
+
+  it('reads nothing as nothing', () => {
+    expect(unwrapCommand(undefined)).toBe('')
+  })
+})
+
+describe('commandOf, filesOf', () => {
+  it('reads the command from the input, a string or an argv', () => {
+    expect(commandOf(bash("sh -c 'ls'"))).toBe('ls')
+    expect(commandOf({ inputPreview: '{"cmd":["git","status"]}' })).toBe('git status')
+    expect(commandOf({ inputPreview: '{"CommandLine":"npm test","Cwd":"/x"}' })).toBe('npm test')
+    expect(commandOf({ inputPreview: '{"path":"a"}' })).toBe('')
+    expect(commandOf({ inputPreview: 'not json' })).toBe('')
+    expect(commandOf({ inputPreview: '"just a string"' })).toBe('')
+    expect(commandOf(undefined)).toBe('')
+  })
+
+  it('takes the files the agent named, once each, else the input\'s path', () => {
+    expect(filesOf({}, { locations: [{ path: 'a.go' }, { path: 'a.go', line: 3 }, { path: '' }] })).toEqual(['a.go'])
+    expect(filesOf({ inputPreview: '{"file_path":"b.go"}' }, null)).toEqual(['b.go'])
+    expect(filesOf({ inputPreview: '{"path":""}' }, { locations: [] })).toEqual([])
+    expect(filesOf({ inputPreview: '{"TargetFile":"/r/src/cart.js"}' }, null)).toEqual(['/r/src/cart.js'])
+  })
+
+  it('names an absolute path by its last two parts', () => {
+    expect(shortPath('/tmp/work/shop/src/cart.js')).toBe('src/cart.js')
+    expect(shortPath('/etc/hosts')).toBe('/etc/hosts')
+    expect(shortPath('lib/a/b.js')).toBe('lib/a/b.js')
+  })
+})
+
+describe('liveLabel, rowLabel', () => {
+  it('says what a running call is doing', () => {
+    expect(liveLabel(bash("bash -c 'npm test'"), null)).toBe('Running npm test')
+    expect(liveLabel({ toolName: 'Terminal', inputPreview: '{}' }, { kind: 'execute' })).toBe('Running Terminal')
+    expect(liveLabel({ toolName: 'Read a.go' }, { kind: 'read', locations: [{ path: 'a.go' }] })).toBe('Reading a.go')
+    expect(liveLabel({ toolName: 'Edit' }, { kind: 'edit', locations: [{ path: 'b.go' }] })).toBe('Editing b.go')
+    expect(liveLabel({ toolName: 'Running view_file', inputPreview: '{"file_path":"/w/x/src/a.js"}' }, null)).toBe('Reading src/a.js')
+    expect(liveLabel({ toolName: 'Read' }, { kind: 'read' })).toBe('Read')
+    expect(liveLabel({ toolName: 'Grep', inputPreview: '{"pattern":"x"}' }, null)).toBe('Searched for x')
+  })
+
+  it('names a row by its command, else as the trajectory does', () => {
+    expect(rowLabel(bash('sudo ls'), null)).toBe('ls')
+    expect(rowLabel({ toolName: 'Bash', inputPreview: '{}' }, null)).toBe('Ran')
+    expect(rowLabel({ toolName: 'Read', inputPreview: '{"file_path":"a.go"}' }, null)).toBe('Read a.go')
+  })
+
+  it('names an ACP agent\'s rows by what they did, not by their titles', () => {
+    expect(rowLabel({ toolName: 'npm test', inputPreview: '{"CommandLine":"npm test"}' }, { kind: 'execute' })).toBe('npm test')
+    expect(rowLabel({ toolName: 'Running view_file', inputPreview: '{"file_path":"/w/x/src/a.js"}' }, { kind: 'read' })).toBe('Read src/a.js')
+    expect(rowLabel({ toolName: 'Run edit_file?', inputPreview: '{"TargetFile":"/w/x/src/a.js"}' }, null)).toBe('Edit src/a.js')
+    expect(rowLabel({ toolName: 'Run edit_file?' }, { kind: 'edit', locations: [{ path: 'b.go' }] })).toBe('Edit b.go')
+  })
+})
+
+describe('statuses and visibility', () => {
+  const calls = ['completed', 'failed', 'running', 'allowed', 'denied', 'pending', 'cancelled'].map((status) => ({ id: status, status }))
+
+  it('knows which calls hold a group open, and which run', () => {
+    expect(calls.filter(isUnsettled).map((c) => c.id)).toEqual(['failed', 'denied', 'pending', 'cancelled'])
+    expect(isRunning(calls[2])).toBe(true)
+    expect(isRunning(undefined)).toBe(false)
+  })
+
+  it('takes whether a call asked about runs from the stream, as its status keeps the verdict', () => {
+    const asked = { status: 'auto_allowed' }
+    expect(isRunning(asked, { status: 'running' })).toBe(true)
+    expect(isRunning(asked, { status: 'completed' })).toBe(false)
+    expect(isRunning(asked, null)).toBe(false)
+    expect(isRunning({ status: 'pending' }, { status: 'running' })).toBe(false)
+    expect(isRunning({ status: 'completed' }, { status: 'running' })).toBe(false)
+    expect(isUnsettled(undefined)).toBe(false)
+  })
+
+  it('hides what went as asked, or everything', () => {
+    expect(visibleCalls(calls, 'all')).toBe(calls)
+    expect(visibleCalls(calls, 'hideSuccessful').map((c) => c.id)).toEqual(['failed', 'running', 'denied', 'pending', 'cancelled'])
+    expect(visibleCalls(calls, 'hideAll')).toEqual([])
+  })
+})
+
+describe('groupTurns', () => {
+  const human = (id, min, extra = {}) => ({ id, sender: 'human', createdAt: at(min), ...extra })
+  const agent = (id, min) => ({ id, sender: 'agent', createdAt: at(min) })
+  const call = (id, min) => ({ id, createdAt: at(min) })
+
+  it('puts each call under the message that started its turn, and ends a turn at its last word', () => {
+    const messages = [human('h1', 1), agent('a1', 9), human('h2', 10), human('q', 11, { _queued: true }), agent('a2', 12)]
+    const groups = groupTurns(messages, [call('c0', 0), call('c1', 2), call('c2', 3), call('c3', 11)])
+    expect([...groups.keys()]).toEqual(['start', 'h1', 'h2'])
+    expect(groups.get('start')).toMatchObject({ startedAt: Date.parse(at(0)), endedAt: Date.parse(at(0)), last: false })
+    expect(groups.get('h1')).toMatchObject({ startedAt: Date.parse(at(1)), endedAt: Date.parse(at(9)), last: false })
+    expect(groups.get('h1').calls.map((c) => c.id)).toEqual(['c1', 'c2'])
+    expect(groups.get('h2')).toMatchObject({ endedAt: Date.parse(at(12)), last: true })
+  })
+
+  it('ends a turn before the next message, even one whose turn made no call yet', () => {
+    const groups = groupTurns([human('h1', 1), agent('a1', 3), human('h2', 5), agent('a2', 8)], [call('c', 2)])
+    expect(groups.get('h1')).toMatchObject({ endedAt: Date.parse(at(3)), last: true })
+  })
+
+  it('groups calls with no thread under the start', () => {
+    expect(groupTurns(undefined, [call('c', 2)]).get('start').calls).toHaveLength(1)
+  })
+
+  it('has nothing to group without calls', () => {
+    expect(groupTurns([human('h', 1)], []).size).toBe(0)
+    expect(groupTurns(undefined, undefined).size).toBe(0)
+  })
+
+  it('ends the last turn of a thread with no later message at the agent\'s word', () => {
+    const groups = groupTurns([human('h', 1), agent('a', 5)], [call('c', 2)])
+    expect(groups.get('h').endedAt).toBe(Date.parse(at(5)))
+  })
+})
+
+describe('summarize, groupTitle', () => {
+  it('counts files once, and commands, searches and other tools by call', () => {
+    const calls = [
+      { id: 'r1', toolName: 'Read', inputPreview: '{"file_path":"a.go"}' },
+      { id: 'r2', toolName: 'Read', inputPreview: '{"file_path":"a.go"}' },
+      { id: 'r3', toolName: 'Read' },
+      { id: 'e1', toolName: 'Edit' },
+      bash('npm test'),
+      { id: 'g', toolName: 'Grep' },
+      { id: 'g2', toolName: 'Glob' },
+      { id: 't', toolName: 'mcp__x__y' },
+    ]
+    expect(summarize(calls, { e1: { kind: 'edit', locations: [{ path: 'b.go' }] } }))
+      .toBe('Read 1 file, changed 1 file, ran 1 command, searched 2 times, used 1 tool')
+    expect(summarize([{ id: 'r', toolName: 'Read' }, { id: 'e', toolName: 'Write' }, { id: 'e2', toolName: 'Edit' }]))
+      .toBe('Read 1 file, changed 2 files')
+    expect(summarize([bash('a'), bash('b')])).toBe('Ran 2 commands')
+  })
+
+  it('says how long it worked: to its end, or to now while it runs', () => {
+    const group = { calls: [bash('ls')], startedAt: 0, endedAt: 72_000, running: false }
+    expect(groupTitle(group, {}, 99_999)).toBe('Worked for 1m 12s · Ran 1 command')
+    expect(groupTitle({ ...group, running: true }, {}, 5_000)).toBe('Worked for 5s · Ran 1 command')
+  })
+})
+
+describe('plainOutput', () => {
+  it('drops a terminal\'s colour codes', () => {
+    expect(plainOutput('\u001b[31mred\u001b[0m ok')).toBe('red ok')
+    expect(plainOutput(undefined)).toBe('')
+  })
+})
+
+describe('parseUnifiedDiff, splitRows', () => {
+  const diff = [
+    '--- /dev/null', '+++ new.go', '@@ -0,0 +1,2 @@', '+package a', '+',
+    '--- a.go', '+++ a.go', '@@ -3,3 +3,3 @@', ' x', '-old', '--- not a header', '+new', ' y', '\\ No newline at end of file',
+    '', '[truncated]', '--- dangling',
+  ].join('\n')
+
+  it('reads files, hunks and each line\'s numbers', () => {
+    const files = parseUnifiedDiff(diff)
+    expect(files.map((f) => f.path)).toEqual(['new.go', 'a.go'])
+    expect(files[0].hunks[0].lines).toEqual([
+      { type: '+', text: 'package a', old: null, new: 1 },
+      { type: '+', text: '', old: null, new: 2 },
+    ])
+    expect(files[1].hunks[0].header).toBe('@@ -3,3 +3,3 @@')
+    expect(files[1].hunks[0].lines.map((l) => [l.type, l.old, l.new])).toEqual([
+      [' ', 3, 3], ['-', 4, null], ['-', 5, null], ['+', null, 4], [' ', 6, 5], ['-', 7, null],
+    ])
+  })
+
+  it('reads nothing from nothing, and no hunk outside a file', () => {
+    expect(parseUnifiedDiff(undefined)).toEqual([])
+    expect(parseUnifiedDiff('@@ -1 +1 @@\n+x')).toEqual([])
+  })
+
+  it('pairs removed lines with the added ones after them', () => {
+    const lines = parseUnifiedDiff(diff)[1].hunks[0].lines
+    const rows = splitRows(lines).map((r) => [r.left?.text ?? null, r.right?.text ?? null])
+    expect(rows).toEqual([['x', 'x'], ['old', 'new'], ['-- not a header', null], ['y', 'y'], ['-- dangling', null]])
+  })
+})

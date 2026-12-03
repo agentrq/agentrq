@@ -20,7 +20,7 @@ vi.mock('vue-router', () => ({
 
 vi.mock('../src/useEventBus', async () => {
   const { ref } = await import('vue')
-  return { useEventBus: () => ({ connect() {}, disconnect() {}, events: ref([]), isConnected: ref(true) }) }
+  return { useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events: ref([]), isConnected: ref(true) }) }
 })
 
 let workspace = { id: 'ws1', name: 'Ops' }
