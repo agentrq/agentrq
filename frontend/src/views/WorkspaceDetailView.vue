@@ -188,7 +188,19 @@
       <!-- Empty state when no task is selected -->
       <div v-else class="flex-1 min-h-0 overflow-y-auto custom-scrollbar flex flex-col items-center justify-center-safe m-4 p-8 text-center h-full bg-gray-50 dark:bg-zinc-900/50 rounded-sm border border-dashed border-gray-200 dark:border-zinc-800 animate-in fade-in zoom-in-95 duration-500">
         
-        <template v-if="!isAgentConnected">
+        <template v-if="awaitingSignIn && !isAgentConnected">
+          <div data-test="awaiting-sign-in" class="w-16 h-16 bg-white dark:bg-zinc-800 rounded-sm border border-gray-100 dark:border-zinc-700 flex items-center justify-center mb-5 shadow-sm">
+            <svg class="w-8 h-8 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+            </svg>
+          </div>
+          <h3 class="text-xl font-black text-gray-800 dark:text-zinc-100 tracking-tight">Waiting for you to sign in</h3>
+          <p class="text-sm text-gray-500 dark:text-zinc-400 mt-2 max-w-[420px] leading-relaxed font-medium">
+            The agent has started, and goes on once you sign in at the link above.
+          </p>
+        </template>
+
+        <template v-else-if="!isAgentConnected">
           <!-- Folded away while the start form is open: its own heading
                says the same, and the form needs the room. -->
           <template v-if="!startFormOpen">
@@ -277,6 +289,7 @@ import TaskFeed from '../components/TaskFeed.vue';
 import LoadingState from '../components/LoadingState.vue';
 import StartAgentPanel from '../components/StartAgentPanel.vue';
 import AgentSignInCard from '../components/AgentSignInCard.vue';
+import { signInShown } from '../composables/useAgentSignIn';
 
 const { toKebabCase } = useFormat();
 
@@ -347,6 +360,9 @@ const pendingInputCount = computed(() => tasks.value.filter(t => t.createdBy ===
 // Derived, not stored. A ref set at load time is exactly what made this header
 // dot lie until the page was reloaded.
 const isAgentConnected = computed(() => workspace.value?.agentConnected === true);
+// An agent waiting on the sign-in card is running, though not yet connected:
+// offering to start one would be refused.
+const awaitingSignIn = computed(() => signInShown(workspace.value?.agentSignIn));
 // The sidebar's dot for this workspace, from the shell's task counts.
 const taskOverview = inject('taskOverview', ref(new Map()));
 const statusDot = computed(() => workspaceDot(taskOverview.value.get(workspaceId.value)?.counts, isAgentConnected.value, terminalWaiting.value));
