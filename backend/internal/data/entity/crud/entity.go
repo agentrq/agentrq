@@ -412,6 +412,17 @@ type (
 		// PanoDocs are the Pano docs linked to the task, with only their id
 		// and title.
 		PanoDocs []PanoDoc
+		// AgentDraft is the answer the agent is still writing, live state
+		// absent between turns.
+		AgentDraft *AgentDraft
+	}
+
+	// AgentDraft is a running turn's answer so far, and a line of its
+	// latest reasoning.
+	AgentDraft struct {
+		Turn    int64
+		Text    string
+		Thought string
 	}
 
 	// ListTaskToolCallsRequest pages a task's tool calls: up to Limit made
@@ -2039,6 +2050,9 @@ const (
 	// A native ACP v1 task's session restarted onto a model or reasoning
 	// level the agent would not switch it to live. Emitted by the backend.
 	ActionACPV1SessionRestart Action = 166
+	// A native ACP v1 turn whose answer or reasoning was shown while the
+	// agent wrote it. Emitted by the backend.
+	ActionACPV1TurnStreamed Action = 167
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2406,6 +2420,8 @@ func (a Action) String() string {
 		return "acp_v1_session_restore_fail"
 	case ActionACPV1SessionRestart:
 		return "acp_v1_session_restart"
+	case ActionACPV1TurnStreamed:
+		return "acp_v1_turn_streamed"
 	}
 	return "unknown"
 }
@@ -2671,9 +2687,10 @@ type (
 	}
 
 	// RecordACPV1Request counts a native ACP v1 connection coming up, (Turn)
-	// one turn it ran, (Logout) the agent logging out, or a task's session
-	// (Restore) taken up again or (RestoreFail) not, or (Restart) restarted
-	// onto a new model or level.
+	// one turn it ran, (Logout) the agent logging out, a task's session
+	// (Restore) taken up again or (RestoreFail) not, (Restart) restarted
+	// onto a new model or level, or (Streamed) a turn shown while the agent
+	// wrote it.
 	RecordACPV1Request struct {
 		UserID      int64
 		WorkspaceID int64
@@ -2682,6 +2699,7 @@ type (
 		Restore     bool
 		RestoreFail bool
 		Restart     bool
+		Streamed    bool
 	}
 
 	// RecordSiteShareRequest counts a site shared into (Shared) or withdrawn

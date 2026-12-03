@@ -269,6 +269,9 @@ func (h *handler) getTask() fiber.Handler {
 			c.Status(status)
 			return c.Send(e)
 		}
+		if d := h.mcpManager.AgentDraft(rq.WorkspaceID, rq.TaskID); d != nil {
+			rs.AgentDraft = &entity.AgentDraft{Turn: d.Turn, Text: d.Text, Thought: d.Thought}
+		}
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromGetTaskResponseEntityToHTTPResponse(rs))
 	}

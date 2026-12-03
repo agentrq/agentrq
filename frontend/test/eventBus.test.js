@@ -206,6 +206,20 @@ describe('useEventBus', () => {
       expect(handler).toHaveBeenCalledOnce()
     })
 
+    // A draft frame comes several times a second while an agent writes:
+    // buffered, it would grow the list every task view deep-watches.
+    it('leaves out the agent\'s draft frames, which go to onEvent only', () => {
+      const bus = useEventBus()
+      const handler = vi.fn()
+      bus.onEvent(handler)
+      bus.connect()
+
+      FakeEventSource.last().send({ type: 'agent.draft', payload: { taskId: 't1', text: 'Hi', full: true } })
+
+      expect(bus.events.value).toEqual([])
+      expect(handler).toHaveBeenCalledOnce()
+    })
+
     it('starts clean on a reconnect, so nothing is replayed as new', () => {
       const bus = useEventBus()
       bus.connect()

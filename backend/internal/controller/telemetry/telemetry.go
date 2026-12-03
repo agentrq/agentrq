@@ -568,6 +568,8 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDACPV1SessionRestoreFail
 	case entity.ActionACPV1SessionRestart:
 		action = model.ActionIDACPV1SessionRestart
+	case entity.ActionACPV1TurnStreamed:
+		action = model.ActionIDACPV1TurnStreamed
 	default:
 		return 0, false
 	}

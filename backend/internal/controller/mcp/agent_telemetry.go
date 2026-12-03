@@ -67,6 +67,7 @@ func (ps *WorkspaceServer) HandleAgentTelemetry(ctx context.Context, sessionID s
 		if msgID := ps.reviseAgentTelemetryMessage(ctx, taskID, p, MessageTypeAgentUsage); msgID != 0 {
 			ps.rememberUsageMessage(sessionID, taskID, msgID)
 		}
+		ps.dropAgentDraft(taskID) // the footer ends the turn, and with it the draft
 	default:
 		zlog.Debug().Str("kind", p.Kind).Int64("task_id", taskID).
 			Msg("ignoring agent telemetry of an unrecognised kind")

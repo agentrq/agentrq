@@ -267,12 +267,26 @@
       </div>
 
       <!-- Messages -->
-      <template v-for="m in shownThread.thread" :key="m.id">
+      <template v-for="m in drawnThread" :key="m.id">
+
+        <!-- The answer the agent is still writing, drawn as its reply will be
+             and where it will land; the reply takes its place, unanimated. -->
+        <div v-if="m._draft" data-testid="agent-draft" class="flex w-full">
+          <div class="flex flex-col items-stretch flex-1 min-w-0 max-w-full">
+            <div class="flex items-center gap-1.5 mb-1.5 text-gray-500 dark:text-zinc-400">
+              <span class="text-gray-400 dark:text-zinc-500" title="Agent"><svg class="w-3 h-3" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg></span>
+              <span class="text-[9px] font-semibold">Agent · writing…</span>
+            </div>
+            <AgentDraftBody :text="m.text" class="text-[13px] text-gray-800 dark:text-zinc-200" />
+            <!-- The height of the actions under a message, which the reply brings. -->
+            <div class="h-[18px] mt-1" aria-hidden="true"></div>
+          </div>
+        </div>
 
         <!-- The agent's plan, indented under its avatar. The rest of the
              telemetry is not in the conversation but about it, and is read in
              the trajectory instead — see belongsInThread. -->
-        <div v-if="isThreadTelemetry(m)" class="flex animate-in fade-in slide-in-from-bottom-2 duration-300 w-full">
+        <div v-else-if="isThreadTelemetry(m)" class="flex animate-in fade-in slide-in-from-bottom-2 duration-300 w-full">
           <div class="flex flex-col items-start min-w-0 w-full">
 
             <!-- Plan: one card per plan, rewritten in place as the agent works -->
@@ -312,7 +326,7 @@
         </div>
 
         <!-- Agent message — left aligned -->
-        <div v-else-if="m.sender === 'agent'" class="group flex animate-in fade-in slide-in-from-bottom-2 duration-300 w-full">
+        <div v-else-if="m.sender === 'agent'" class="group flex w-full" :class="draftSwapped.includes(m.id) ? '' : 'animate-in fade-in slide-in-from-bottom-2 duration-300'">
           <div class="flex flex-col items-stretch flex-1 min-w-0 max-w-full">
              <div class="min-w-0 max-w-full">
                <div class="flex items-center gap-1.5 mb-1.5 text-gray-500 dark:text-zinc-400">
@@ -793,8 +807,10 @@
           <span class="w-1 h-1 rounded-full bg-gray-400 dark:bg-zinc-500 animate-bounce [animation-delay:-0.15s]"></span>
           <span class="w-1 h-1 rounded-full bg-gray-400 dark:bg-zinc-500 animate-bounce"></span>
         </span>
-        <span v-if="sessionResuming" data-testid="agent-resuming">Resuming session…</span>
-        <span v-else>Agent is working · {{ busyElapsed }}</span>
+        <span v-if="sessionResuming" data-testid="agent-resuming" class="shrink-0">Resuming session…</span>
+        <span v-else class="shrink-0">Agent is working · {{ busyElapsed }}</span>
+        <!-- The first sentence of what it is thinking now. -->
+        <span v-if="agentDraft?.thought" data-testid="agent-working-thought" class="min-w-0 truncate font-normal italic text-gray-400 dark:text-zinc-500">{{ agentDraft.thought }}</span>
       </div>
       <ul v-if="agentBusy && busyToolCalls.length" data-testid="agent-working-tools"
           class="flex flex-col gap-1.5 -mt-3 ml-1 pl-3 border-l-2 border-gray-200 dark:border-zinc-700 min-w-0">
@@ -1063,6 +1079,8 @@ import { elicitOutcome, elicitRows, isElicitExpired } from '../composables/useEl
 import { withRequestAnswered } from '../composables/useRequestAnswer';
 import { cardReadOnly as cardReadOnlyFor, useCardActions } from '../composables/useCardActions';
 import MarkdownBody from '../components/MarkdownBody.vue';
+import AgentDraftBody from '../components/AgentDraftBody.vue';
+import { draftReplacedBy, useAgentDraft, withDraft } from '../composables/useAgentDraft';
 import A2uiSurface from '../components/a2ui/A2uiSurface.vue';
 import A2uiPinnedCard from '../components/a2ui/A2uiPinnedCard.vue';
 import { FOLDED_CARD, PIN_ICON, isProgressCard, useCardPins } from '../composables/useCardPins';
@@ -1504,7 +1522,8 @@ const { isMobile } = useViewport();
 const showHeader = ref(true);
 
 // A teammate's task's events come on your account stream, as team.<type>.
-const { connect, disconnect, events, isConnected } = useEventBus(computed(() => (isTeamMode.value ? '' : workspaceId.value)));
+const { connect, disconnect, events, isConnected, onEvent } = useEventBus(computed(() => (isTeamMode.value ? '' : workspaceId.value)));
+const { draft: agentDraft, seed: seedAgentDraft } = useAgentDraft(taskId, onEvent);
 
 // The stream reopening (a drop, or the app back from the background) means
 // events may have been missed, and nothing replays them: re-read the task. Not
@@ -1625,6 +1644,18 @@ const displayMessages = computed(() => {
 // badge on the message it answers rather than as a bubble. The plan card is
 // not something said, so it is never what a reaction answers.
 const shownThread = computed(() => foldReactions(displayMessages.value, (m) => !isThreadTelemetry(m)));
+
+// The agent's answer as it writes it, until the message that stands for it
+// arrives: that message takes its place in the same render, without the
+// entrance animation, so nothing moves.
+const draftReply = computed(() => (agentDraft.value
+  ? draftReplacedBy(agentDraft.value, threadMessages.value, turnStartedAt(sortedMessages.value)) : null));
+const shownDraft = computed(() => (agentBusy.value && agentDraft.value && agentDraft.value.text.trim() && !draftReply.value
+  ? agentDraft.value : null));
+const draftSwapped = ref([]);
+watch(draftReply, (id) => { if (id) draftSwapped.value.push(id); });
+watch(taskId, () => { draftSwapped.value = []; });
+const drawnThread = computed(() => withDraft(shownThread.value.thread, shownDraft.value));
 
 // The person's own messages, as dots down the side of the chat to jump between.
 const minimap = computed(() => minimapEntries(shownThread.value.thread));
@@ -1870,6 +1901,7 @@ async function load() {
     isDescriptionCollapsed.value = !tRes.task.body || !!tRes.task.messages?.length;
     stateTransitions.value = tRes.stateTransitions || [];
     panoDocs.value = tRes.panoDocs || [];
+    seedAgentDraft(tRes.agentDraft);
     cacheTask(sharedCache(), tRes.task);
     loadTaskPlan(workspaceId.value, taskId.value);
     connect();

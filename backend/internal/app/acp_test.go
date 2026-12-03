@@ -164,8 +164,10 @@ func TestCountACPV1(t *testing.T) {
 	countACPV1(rec, entity.RecordACPV1Request{Restore: true})(context.Background(), 73, monoflake.ID(7).String())
 	countACPV1(rec, entity.RecordACPV1Request{RestoreFail: true})(context.Background(), 74, monoflake.ID(7).String())
 	countACPV1(rec, entity.RecordACPV1Request{Restart: true})(context.Background(), 75, monoflake.ID(7).String())
+	countACPV1(rec, entity.RecordACPV1Request{Streamed: true})(context.Background(), 76, monoflake.ID(7).String())
 	want := []entity.RecordACPV1Request{{UserID: 7, WorkspaceID: 70}, {UserID: 7, WorkspaceID: 71, Turn: true}, {UserID: 7, WorkspaceID: 72, Logout: true},
-		{UserID: 7, WorkspaceID: 73, Restore: true}, {UserID: 7, WorkspaceID: 74, RestoreFail: true}, {UserID: 7, WorkspaceID: 75, Restart: true}}
+		{UserID: 7, WorkspaceID: 73, Restore: true}, {UserID: 7, WorkspaceID: 74, RestoreFail: true}, {UserID: 7, WorkspaceID: 75, Restart: true},
+		{UserID: 7, WorkspaceID: 76, Streamed: true}}
 	if !slices.Equal(rec.got, want) {
 		t.Fatalf("counted %+v, want %+v", rec.got, want)
 	}

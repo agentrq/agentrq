@@ -34,6 +34,7 @@ type fakeMCPManager struct {
 	models      *agentlink.ModelsSnapshot
 	effort      *agentlink.EffortSnapshot
 	commands    *agentlink.CommandsSnapshot
+	draft       *agentlink.DraftSnapshot
 	client      *agentlink.ClientInfo
 	connected   bool
 	supportStop bool
@@ -57,6 +58,10 @@ func (f *fakeMCPManager) AgentEffort(workspaceID int64) *agentlink.EffortSnapsho
 
 func (f *fakeMCPManager) AgentCommands(workspaceID int64) *agentlink.CommandsSnapshot {
 	return f.commands
+}
+
+func (f *fakeMCPManager) AgentDraft(workspaceID, taskID int64) *agentlink.DraftSnapshot {
+	return f.draft
 }
 
 func (f *fakeMCPManager) AgentClient(workspaceID int64) *agentlink.ClientInfo { return f.client }

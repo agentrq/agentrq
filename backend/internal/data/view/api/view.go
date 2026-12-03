@@ -345,6 +345,15 @@ type (
 		StateTransitions []TaskStateTransition `json:"stateTransitions"`
 		Timing           TaskTiming            `json:"timing"`
 		PanoDocs         []TaskPanoDoc         `json:"panoDocs,omitempty"`
+		AgentDraft       *AgentDraft           `json:"agentDraft,omitempty"`
+	}
+
+	// AgentDraft is the answer a native agent is still writing, so a page
+	// opened mid-turn shows it; absent between turns.
+	AgentDraft struct {
+		Turn    int64  `json:"turn"`
+		Text    string `json:"text"`
+		Thought string `json:"thought,omitempty"`
 	}
 
 	// TaskPanoDoc is a Pano doc linked to a task.

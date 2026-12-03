@@ -47,6 +47,7 @@ type (
 		AgentModels(workspaceID int64) *agentlink.ModelsSnapshot
 		AgentEffort(workspaceID int64) *agentlink.EffortSnapshot
 		AgentCommands(workspaceID int64) *agentlink.CommandsSnapshot
+		AgentDraft(workspaceID, taskID int64) *agentlink.DraftSnapshot
 		AgentClient(workspaceID int64) *agentlink.ClientInfo
 		ConnectionsByUser() map[string]int
 	}

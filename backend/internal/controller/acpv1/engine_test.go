@@ -60,6 +60,13 @@ type recorder struct {
 	turnMarks   []string // "taskID|running", as turns were marked
 	cut         []int64  // the tasks CutAgentTurns answers with
 	cutAsked    string   // the agent CutAgentTurns was asked about
+	drafts      []draftFrame
+}
+
+// draftFrame is one StreamAgentDraft.
+type draftFrame struct {
+	taskID int64
+	d      agentlink.Draft
 }
 
 // recordedCall is one RecordToolCall, with the row it was given.
@@ -179,6 +186,12 @@ func (r *recorder) PostAgentReply(_ context.Context, _ string, taskID int64, tex
 	r.replies = append(r.replies, fmt.Sprintf("%d|%s", taskID, text))
 	r.log = append(r.log, "reply:"+text)
 	return int64(len(r.replies)), nil
+}
+
+func (r *recorder) StreamAgentDraft(_ context.Context, _ string, taskID int64, d agentlink.Draft) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.drafts = append(r.drafts, draftFrame{taskID, d})
 }
 
 func (r *recorder) AskHuman(ctx context.Context, taskID int64, q agentlink.Question) (agentlink.Answer, error) {

@@ -1013,6 +1013,9 @@ const (
 	// A native ACP v1 task's session restarted onto a new model or level;
 	// emitted by the backend.
 	ActionIDACPV1SessionRestart
+	// A native ACP v1 turn shown while the agent wrote it; emitted by the
+	// backend.
+	ActionIDACPV1TurnStreamed
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,
