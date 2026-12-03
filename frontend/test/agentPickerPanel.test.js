@@ -262,4 +262,43 @@ describe('AgentPickerPanel', () => {
     expect(tooltip.text).toBe('Claude Code · in a terminal')
     await nextTick()
   })
+
+  // A running agent's own lists, as AgentPickerChip opens it: no other agent is on offer.
+  const RUNNING = [{ id: 'codex-acp', kind: 'acp', name: 'Codex' }]
+  const ON_RUNNING = { selection: { agent: 'codex-acp', model: 'gpt-5', effort: 'low', autocompact: '' } }
+
+  it('without a rail, names the one agent in the header and draws the lists it reports', async () => {
+    const done = []
+    const { q, click } = mount({
+      rail: false,
+      agents: RUNNING,
+      models: [{ id: 'gpt-5' }, { id: 'gpt-5-mini', name: 'GPT-5 mini' }],
+      efforts: [{ id: 'low' }, { id: 'high', name: 'High', description: 'Thinks longer' }],
+      onDone: () => done.push(true),
+    }, ON_RUNNING)
+    await settle()
+    expect(q('[data-agent]')).toBeNull()
+    const head = q('[aria-label=Model]').previousElementSibling
+    expect(head.querySelector('[data-test=agent-logo]')).toBeTruthy()
+    expect(head.textContent).toContain('Codex')
+    // An agent's list may name nothing: its ids stand in.
+    expect(q('[data-model=gpt-5]').textContent.trim()).toBe('gpt-5')
+    expect(q('[data-effort=low]').textContent.trim()).toBe('low')
+    expect(q('[data-effort=high]').getAttribute('title')).toBe('Thinks longer')
+    expect(q('[data-effort=low]').hasAttribute('title')).toBe(false)
+    // The last column answered: a popover may close.
+    await click('[data-effort=high]')
+    expect(done).toEqual([true])
+  })
+
+  it('draws only the columns the agent offers', async () => {
+    const { q, live } = mount({ rail: false, agents: RUNNING, models: [], efforts: [{ id: 'low', name: 'Low' }] }, ON_RUNNING)
+    await settle()
+    expect(q('[aria-label=Model]')).toBeNull()
+    expect(q('[aria-label=Effort]').parentElement.className).toContain('flex-1')
+    live.value = { ...live.value, models: [{ id: 'm', name: 'M' }], efforts: [] }
+    await settle()
+    expect(q('[aria-label=Effort]')).toBeNull()
+    expect(q('[data-model=m]')).toBeTruthy()
+  })
 })

@@ -1,0 +1,312 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/**
+ * The running agent's model and effort, as one chip in a task's reply box and
+ * the New Task form. It asks the agent as AgentModelPicker and
+ * AgentEffortPicker do, and shows "…" until the agent's own report says so;
+ * its popover stays inside the box it is typed in; on a phone it is the
+ * agent's icon alone, centred.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp, h, nextTick, ref } from 'vue'
+import { createPinia } from 'pinia'
+
+const api = vi.hoisted(() => ({ setAgentModel: vi.fn(), setAgentEffort: vi.fn() }))
+vi.mock('../src/api', () => api)
+
+const { default: AgentPickerChip } = await import('../src/components/AgentPickerChip.vue')
+const { default: ComposerBox } = await import('../src/components/ComposerBox.vue')
+const { useToasts } = await import('../src/composables/useToasts')
+const { useTooltipStore } = await import('../src/stores/tooltipStore')
+
+const MODELS = { configId: 'model', currentModel: 'gpt-5', canSet: true, models: [{ id: 'gpt-5', name: 'GPT-5' }, { id: 'gpt-5-mini', name: 'GPT-5 mini' }, null] }
+const EFFORT = { canSet: true, currentEffort: 'medium', efforts: [{ id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }, { id: 'high', name: 'High', description: 'Thinks longer' }] }
+const WORKSPACE = { id: 'ws1', agentConnected: true, agentClient: { name: 'codex-acp', title: 'Codex' }, agentModels: MODELS, agentEffort: EFFORT }
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+const apps = []
+
+/** The chip, in the reply box as the task page has it, or on its own. */
+function mount({ workspace = WORKSPACE, variant = 'composer', inReplyBox = false, pinia = null } = {}) {
+  const ws = ref(workspace)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const chip = () => h(AgentPickerChip, { workspace: ws.value, variant })
+  const app = createApp({ render: () => (inReplyBox ? h(ComposerBox, null, { tools: chip }) : chip()) })
+  if (pinia) app.use(pinia)
+  app.mount(host)
+  apps.push(app)
+  const q = (s) => document.body.querySelector(s)
+  return { host, ws, q, chip: () => host.querySelector('[data-test="agent-picker-chip"]') }
+}
+
+const press = async (node, type = 'click') => {
+  node.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }))
+  await settle()
+}
+const key = async (k) => {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }))
+  await settle()
+}
+const label = (chip) => chip.querySelector('[data-test="agent-picker-chip-label"]').textContent.trim()
+
+beforeEach(() => {
+  api.setAgentModel.mockReset().mockResolvedValue({})
+  api.setAgentEffort.mockReset().mockResolvedValue({})
+})
+
+afterEach(() => {
+  while (apps.length) apps.pop().unmount()
+  document.body.innerHTML = ''
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+describe('the agent picker chip', () => {
+  it('shows nothing unless the running agent offers a choice it will act on', () => {
+    for (const workspace of [null, { ...WORKSPACE, agentConnected: false }, { id: 'ws1', agentConnected: true, agentClient: { name: 'claude-code' } }]) {
+      expect(mount({ workspace }).chip()).toBeNull()
+    }
+  })
+
+  it('names the running agent, its model and its effort', () => {
+    const { chip } = mount()
+    expect(label(chip())).toBe('GPT-5 · Medium')
+    expect(chip().getAttribute('aria-label')).toBe('Agent: Codex · GPT-5 · Medium')
+    expect(chip().querySelector('[data-test="agent-logo"]')).toBeTruthy()
+  })
+
+  it('says only what the agent offers, and what is not yet chosen', () => {
+    expect(label(mount({ workspace: { ...WORKSPACE, agentEffort: null } }).chip())).toBe('GPT-5')
+    expect(label(mount({ workspace: { ...WORKSPACE, agentModels: null } }).chip())).toBe('Medium')
+    const unset = { ...WORKSPACE, agentModels: { ...MODELS, currentModel: '' }, agentEffort: { ...EFFORT, currentEffort: '' } }
+    expect(label(mount({ workspace: unset }).chip())).toBe('Model · Effort')
+    // An agent that names itself without a title, or not at all.
+    expect(mount({ workspace: { ...WORKSPACE, agentClient: { name: 'goose' } } }).chip().getAttribute('aria-label')).toBe('Agent: goose · GPT-5 · Medium')
+    expect(mount({ workspace: { ...WORKSPACE, agentClient: undefined } }).chip().getAttribute('aria-label')).toBe('Agent: Agent · GPT-5 · Medium')
+  })
+
+  it('opens on that agent alone, and asks for what changed as it closes', async () => {
+    const { chip, q } = mount()
+    await press(chip())
+    expect(chip().getAttribute('aria-expanded')).toBe('true')
+    // No other agent is offered while one runs: no rail, the agent in the header.
+    expect(document.body.querySelector('[data-agent]')).toBeNull()
+    expect(q('[aria-label=Model]').previousElementSibling.textContent).toContain('Codex')
+    expect(q('[data-effort=high]').getAttribute('title')).toBe('Thinks longer')
+
+    await press(q('[data-model=gpt-5-mini]'))
+    expect(q('[role=dialog]')).toBeTruthy()
+    expect(api.setAgentModel).not.toHaveBeenCalled()
+    // The last column answered closes it, and both changes are asked for.
+    await press(q('[data-effort=high]'))
+    expect(q('[role=dialog]')).toBeNull()
+    expect(api.setAgentModel).toHaveBeenCalledWith('ws1', 'gpt-5-mini')
+    expect(api.setAgentEffort).toHaveBeenCalledWith('ws1', 'high')
+    expect(chip().querySelector('[aria-label="waiting for the agent"]').textContent).toBe('…')
+    expect(label(chip())).toBe('GPT-5 mini · High')
+  })
+
+  it('is as tall as its longer column, and stops at the launch picker\'s height', async () => {
+    const short = mount()
+    await press(short.chip())
+    // Two models, three efforts: three rows under a 40px header.
+    expect(short.q('[data-test=agent-picker]').style.height).toBe(`${52 + 29 * 3}px`)
+    await key('Escape')
+    const many = Array.from({ length: 12 }, (_, i) => ({ id: `m${i}`, name: `M${i}`, group: i < 6 ? 'A' : 'B' }))
+    const long = mount({ workspace: { ...WORKSPACE, agentModels: { ...MODELS, models: many } } })
+    await press(long.chip())
+    expect(document.body.querySelectorAll('[data-test=agent-picker]')[0].style.height).toBe('296px')
+  })
+
+  it('opens on only what the agent offers: its models, or its efforts', async () => {
+    const modelsOnly = mount({ workspace: { ...WORKSPACE, agentEffort: null } })
+    await press(modelsOnly.chip())
+    expect(modelsOnly.q('[aria-label=Model]')).toBeTruthy()
+    expect(modelsOnly.q('[aria-label=Effort]')).toBeNull()
+    await key('Escape')
+    const effortsOnly = mount({ workspace: { ...WORKSPACE, agentModels: null } })
+    await press(effortsOnly.chip())
+    expect(effortsOnly.q('[aria-label=Model]')).toBeNull()
+    expect(effortsOnly.q('[aria-label=Effort]')).toBeTruthy()
+  })
+
+  it('stops waiting when the agent reports the change', async () => {
+    const { chip, q, ws } = mount()
+    await press(chip())
+    await press(q('[data-effort=high]'))
+    expect(chip().querySelector('[aria-label="waiting for the agent"]')).toBeTruthy()
+    ws.value = { ...WORKSPACE, agentEffort: { ...EFFORT, currentEffort: 'high' } }
+    await settle()
+    expect(chip().querySelector('[aria-label="waiting for the agent"]')).toBeNull()
+    expect(label(chip())).toBe('GPT-5 · High')
+  })
+
+  it('asks for nothing when nothing changed, or when Escape closes it', async () => {
+    const { chip, q } = mount()
+    await press(chip())
+    await press(chip(), 'mousedown')
+    await press(chip())
+    expect(q('[role=dialog]')).toBeNull()
+    await press(chip())
+    await press(q('[data-model=gpt-5-mini]'))
+    await key('Escape')
+    expect(q('[role=dialog]')).toBeNull()
+    expect(document.activeElement).toBe(chip())
+    expect(api.setAgentModel).not.toHaveBeenCalled()
+    expect(api.setAgentEffort).not.toHaveBeenCalled()
+    // Escape with nothing open, and another key while open, do nothing.
+    await key('Escape')
+    await press(chip())
+    await key('Enter')
+    expect(q('[role=dialog]')).toBeTruthy()
+  })
+
+  it('closes on a click outside, never on one inside', async () => {
+    const { chip, q } = mount()
+    await press(document.body, 'mousedown')
+    await press(chip())
+    await press(q('[data-model=gpt-5-mini]'))
+    await press(q('[role=dialog]'), 'mousedown')
+    expect(q('[role=dialog]')).toBeTruthy()
+    await press(document.body, 'mousedown')
+    expect(q('[role=dialog]')).toBeNull()
+    expect(api.setAgentModel).toHaveBeenCalledWith('ws1', 'gpt-5-mini')
+  })
+
+  it('says a refusal and a silence, having gone back to what is true', async () => {
+    // The chip's clock and the time it reads, moved by hand; the rest runs.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    const { toasts } = useToasts()
+    api.setAgentModel.mockRejectedValueOnce(new Error('The agent is busy'))
+    const { chip, q } = mount()
+    await press(chip())
+    await press(q('[data-model=gpt-5-mini]'))
+    await press(document.body, 'mousedown')
+    expect(toasts.value.at(-1)).toMatchObject({ type: 'error', message: 'The agent is busy' })
+    expect(label(chip())).toBe('GPT-5 · Medium')
+
+    await press(chip())
+    await press(q('[data-effort=low]'))
+    expect(chip().querySelector('[aria-label="waiting for the agent"]')).toBeTruthy()
+    vi.advanceTimersByTime(31_000)
+    await settle()
+    expect(toasts.value.at(-1)).toMatchObject({ type: 'error', message: 'The agent did not confirm the change' })
+    expect(chip().querySelector('[aria-label="waiting for the agent"]')).toBeNull()
+  })
+
+  it('cannot be pressed again while a change is being sent', async () => {
+    let release
+    api.setAgentModel.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)))
+    const { chip, q } = mount()
+    await press(chip())
+    await press(q('[data-model=gpt-5-mini]'))
+    await press(document.body, 'mousedown')
+    expect(chip().disabled).toBe(true)
+    release({})
+    await settle()
+    expect(chip().disabled).toBe(false)
+  })
+
+  it('names itself on hover, but not over its own open picker', async () => {
+    const pinia = createPinia()
+    const { chip } = mount({ pinia })
+    const tooltip = useTooltipStore(pinia)
+    await press(chip(), 'mouseenter')
+    expect(tooltip.text).toBe('Codex · GPT-5 · Medium')
+    await press(chip(), 'mouseleave')
+    expect(tooltip.visible).toBe(false)
+    await press(chip(), 'mouseenter')
+    await press(chip())
+    expect(tooltip.visible).toBe(false)
+    tooltip.text = ''
+    await press(chip(), 'mouseenter')
+    expect(tooltip.text).toBe('')
+    await press(chip(), 'mouseleave')
+    await nextTick()
+  })
+})
+
+const rect = ({ left = 0, right = 0, top = 0, bottom = 0 }) => ({ left, right, top, bottom, x: left, y: top, width: right - left, height: bottom - top })
+
+/** Lays the page out as a browser would: the popover 420px wide unless held narrower, 298px tall. */
+function layout({ screen, box = null, chip }) {
+  vi.stubGlobal('innerWidth', screen.width)
+  vi.stubGlobal('innerHeight', screen.height)
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function () {
+    if (box && this.matches('[data-input-box]')) return rect(box)
+    if (this.matches('[data-test="agent-picker-chip"]')) return rect(chip)
+    if (this.matches('[role="dialog"]')) return rect({ right: Math.min(420, parseFloat(this.style.maxWidth) || 420), bottom: 298 })
+    return rect({})
+  })
+}
+
+async function opened(host) {
+  await press(host.querySelector('[data-test="agent-picker-chip"]'))
+  const menu = document.body.querySelector('[role="dialog"]')
+  return { left: menu.style.left, top: menu.style.top, maxWidth: menu.style.maxWidth }
+}
+
+describe('the agent picker popover', () => {
+  it('on a phone is as wide as the reply box, and lines up with its edges', async () => {
+    layout({ screen: { width: 390, height: 844 }, box: { left: 12, right: 378, top: 728, bottom: 812 }, chip: { left: 134, right: 158, top: 779, bottom: 803 } })
+    expect(await opened(mount({ inReplyBox: true }).host)).toEqual({ left: '12px', top: '473px', maxWidth: '366px' })
+  })
+
+  it('on a wide screen opens from the chip, its left edge on the chip’s', async () => {
+    layout({ screen: { width: 1400, height: 900 }, box: { left: 481, right: 1351, top: 783, bottom: 867 }, chip: { left: 603, right: 708, top: 834, bottom: 858 } })
+    expect(await opened(mount({ inReplyBox: true }).host)).toEqual({ left: '603px', top: '528px', maxWidth: '870px' })
+  })
+
+  it('moves left rather than reach past the box’s right edge', async () => {
+    layout({ screen: { width: 1400, height: 900 }, box: { left: 481, right: 1351, top: 783, bottom: 867 }, chip: { left: 1200, right: 1305, top: 834, bottom: 858 } })
+    expect((await opened(mount({ inReplyBox: true }).host)).left).toBe(`${1351 - 420}px`)
+  })
+
+  it('opens below when there is no room above, and keeps 8px from the screen’s edges with no box around it', async () => {
+    layout({ screen: { width: 390, height: 844 }, chip: { left: 134, right: 239, top: 100, bottom: 124 } })
+    expect(await opened(mount().host)).toEqual({ left: '8px', top: '132px', maxWidth: '374px' })
+  })
+
+  it('follows the window as it is resized while open, and ignores it while closed', async () => {
+    layout({ screen: { width: 1400, height: 900 }, chip: { left: 603, right: 708, top: 834, bottom: 858 } })
+    const { host } = mount()
+    window.dispatchEvent(new Event('resize'))
+    await opened(host)
+    vi.stubGlobal('innerWidth', 1000)
+    window.dispatchEvent(new Event('resize'))
+    await settle()
+    expect(document.body.querySelector('[role="dialog"]').style.maxWidth).toBe('984px')
+  })
+})
+
+// On a phone the chip is the agent's icon alone, so Send keeps its row. Its
+// padding is wider on the left beside a label; left like that around the icon
+// alone, the icon sat 1px right of centre.
+describe('the agent picker chip on a phone', () => {
+  const phonePadding = (classes, side) => classes.split(/\s+/).find((c) => c.startsWith(`max-sm:p${side}-`))?.slice(`max-sm:p${side}-`.length)
+
+  for (const variant of ['composer', 'form']) {
+    it(`centres the icon in the ${variant}'s chip: the same padding each side`, () => {
+      const chip = mount({ variant }).chip()
+      const left = phonePadding(chip.className, 'l')
+      expect(left).toBeTruthy()
+      expect(phonePadding(chip.className, 'r')).toBe(left)
+      // The label and chevron go; the icon stays.
+      expect(chip.querySelector('[data-test="agent-picker-chip-label"]').className).toContain('max-sm:hidden')
+      expect(chip.querySelector('svg.transition-transform').getAttribute('class')).toContain('max-sm:hidden')
+      expect(chip.querySelector('[data-test="agent-logo"]').className).not.toContain('max-sm:hidden')
+    })
+  }
+
+  it('keeps the waiting mark beside the icon', async () => {
+    const { chip, q } = mount()
+    await press(chip())
+    await press(q('[data-effort=high]'))
+    expect(chip().querySelector('[aria-label="waiting for the agent"]').className).not.toContain('max-sm:hidden')
+  })
+})
