@@ -194,6 +194,13 @@ link or MCP client matching by the id it was started as or the name it gave
 than hand it to another. Taking up a task that names none names the agent that
 took it (`nameTaskAgent`), so its follow-ups go back there.
 
+**Each agent is a lane of its own, and the poller, REST create and fork ask
+one rule** (`roomFor`, `HasRoomFor`): an agent is busy while a task naming it
+is ongoing, and an ongoing task naming none is held against every agent. With
+several agents attached, a task naming none is named to one free agent as it
+is pushed (`claimUnnamed`); offered to all, two would start it. With one
+agent the workspace is one lane, as before.
+
 **Ask the database the question you actually have.** Both push paths used to
 list the workspace unfiltered to look at one or two statuses, which fetches a
 hundred whole tasks — bodies, responses, a JSON unmarshal of every attachment —

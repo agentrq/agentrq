@@ -60,8 +60,8 @@ pseudo-terminals, and streams them to the browser.
   whatever types into a workspace or stops it lists every live session with
   `ActiveSessionsForWorkspace`. "The newest session" is not Claude Code's when
   another agent runs beside it, and stopping only it leaves the others running.
-  `entity.SeveralAgents` keeps the launch gate at one agent per workspace until
-  tasks are routed to an agent; turned on alone, two agents race for every task.
+  `entity.SeveralAgents` (on) gates a launch on its own agent only. It rests on
+  tasks going each to their own agent; without that, two agents race for every task.
 - **Merging a workspace fork kills its agents first, and waits for the rows to
   say so** (`forkmerge.Merger`, shared by REST and CoreMCP). Merging past a
   live one leaves it working, token on disk, for a workspace that is gone; so an offline machine refuses the

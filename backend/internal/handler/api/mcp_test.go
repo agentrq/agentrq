@@ -119,6 +119,14 @@ type fakeWorkspaceServer struct {
 	archivedAtCalls int
 	// switchAgent is the agent the last model or effort switch named.
 	switchAgent string
+	// room is what HasRoomFor answers; roomAsked, the task it was asked for.
+	room      bool
+	roomAsked []int64
+}
+
+func (f *fakeWorkspaceServer) HasRoomFor(ctx context.Context, taskID int64) bool {
+	f.roomAsked = append(f.roomAsked, taskID)
+	return f.room
 }
 
 func (f *fakeWorkspaceServer) SetAgentModel(ctx context.Context, agent, modelID string) error {

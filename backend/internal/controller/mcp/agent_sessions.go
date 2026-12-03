@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -154,4 +155,91 @@ func (ps *WorkspaceServer) nameTaskAgent(ctx context.Context, taskID int64, agen
 	if err := ps.agentSessions.NameTaskAgent(ctx, taskID, agent); err != nil {
 		zlog.Warn().Err(err).Int64("task_id", taskID).Str("agent", agent).Msg("could not record the agent that took up the task")
 	}
+}
+
+// roomFor finds the agent a task can go to now, given the tasks ongoing: the
+// agent it names, or for one naming none the first attached, while that agent
+// has no task of its own ongoing. An ongoing task naming no agent is held
+// against every one. With fewer than two agents attached the workspace is one
+// lane, as it always was: room only while nothing is ongoing.
+func (ps *WorkspaceServer) roomFor(taskAgentID int64, ongoing []model.Task) (agentlink.ClientInfo, bool) {
+	agents := ps.Agents()
+	if len(agents) < 2 {
+		if len(ongoing) > 0 || !ps.agentAttached(taskAgentID) {
+			return agentlink.ClientInfo{}, false
+		}
+		if len(agents) == 1 {
+			return agents[0].ClientInfo, true
+		}
+		return agentlink.ClientInfo{}, true
+	}
+	for _, a := range agents {
+		if !ps.runsAgent(&a.ClientInfo, taskAgentID) {
+			continue
+		}
+		if !slices.ContainsFunc(ongoing, func(t model.Task) bool { return t.AgentID == 0 || ps.runsAgent(&a.ClientInfo, t.AgentID) }) {
+			return a.ClientInfo, true
+		}
+	}
+	return agentlink.ClientInfo{}, false
+}
+
+// ongoingTasks lists the workspace's ongoing tasks but skipID.
+func (ps *WorkspaceServer) ongoingTasks(ctx context.Context, skipID int64) ([]model.Task, error) {
+	ongoing, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing"}})
+	return slices.DeleteFunc(ongoing, func(t model.Task) bool { return t.ID == skipID }), err
+}
+
+// HasRoomFor reports whether the agent a task would go to is free now, the
+// rule the queue offers by. A listing that fails counts as room: a task
+// withheld is never re-offered, one pushed too early is.
+func (ps *WorkspaceServer) HasRoomFor(ctx context.Context, taskID int64) bool {
+	if ps.listTasks == nil {
+		return true
+	}
+	ongoing, err := ps.ongoingTasks(ctx, taskID)
+	if err != nil {
+		return true
+	}
+	_, ok := ps.roomFor(ps.taskAgentID(ctx, taskID), ongoing)
+	return ok
+}
+
+// claimUnnamed gives a task that names no agent to one free agent, when
+// several are attached, and names it on the task: offered to all of them, two
+// would start it. 0, and the push goes out as before, with one agent attached,
+// none free, the task already in an agent's hands, or nothing to read the
+// workspace with.
+func (ps *WorkspaceServer) claimUnnamed(ctx context.Context, taskID int64) int64 {
+	if ps.agentSessions == nil || ps.listTasks == nil || len(ps.Agents()) < 2 || ps.held(taskID) {
+		return 0
+	}
+	ongoing, err := ps.ongoingTasks(ctx, taskID)
+	if err != nil {
+		return 0
+	}
+	agent, ok := ps.roomFor(0, ongoing)
+	if !ok {
+		return 0
+	}
+	ps.nameTaskAgent(ctx, taskID, agent.Name)
+	return ps.agentSessions.AgentID(agent.Name)
+}
+
+// held reports whether an agent already has the task: a link holding a
+// session for it, or an MCP session working on it.
+func (ps *WorkspaceServer) held(taskID int64) bool {
+	for _, l := range ps.agentLinks() {
+		if owns, _ := l.Dispatch(taskID); owns {
+			return true
+		}
+	}
+	ps.sessionTasksMu.RLock()
+	defer ps.sessionTasksMu.RUnlock()
+	for _, id := range ps.sessionTasks {
+		if id == taskID {
+			return true
+		}
+	}
+	return false
 }
