@@ -269,6 +269,7 @@ func (e *engineV1) attach() {
 	if e.deps.OnConnect != nil {
 		e.deps.OnConnect(e.ctx, e.c.WorkspaceID(), e.c.UserID())
 	}
+	e.carryOn()
 	if e.q.free() {
 		e.askForWork()
 	}

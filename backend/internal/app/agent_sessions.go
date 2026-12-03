@@ -67,3 +67,19 @@ func (s agentSessionStore) Save(ctx context.Context, taskID int64, a agentlink.S
 		AgentID: named.ID, SessionID: a.SessionID, ModelID: named.ModelID, EffortID: s.names.RegisterEffort(ctx, a.Effort)},
 		s.workspaceID, monoflake.IDFromBase62(s.owner).Int64())
 }
+
+// SetTurn marks a turn started on a task's session, or ended.
+func (s agentSessionStore) SetTurn(ctx context.Context, taskID int64, running bool) error {
+	var startedAt *time.Time
+	if running {
+		now := time.Now().UTC()
+		startedAt = &now
+	}
+	return s.repo.SetTaskAgentTurn(ctx, taskID, s.workspaceID, monoflake.IDFromBase62(s.owner).Int64(), startedAt)
+}
+
+// CutTurns lists the ongoing tasks whose turn on agent's session was cut off
+// before it could end, the longest cut first.
+func (s agentSessionStore) CutTurns(ctx context.Context, agent string) ([]int64, error) {
+	return s.repo.ListCutTaskAgentTurns(ctx, s.workspaceID, monoflake.IDFromBase62(s.owner).Int64(), s.names.AgentID(agent))
+}

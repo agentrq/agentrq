@@ -31,6 +31,11 @@ const (
 // take its session up again, and the task goes on in a new one.
 const noticeContextLost = "The agent's earlier context could not be restored"
 
+// carryOnPrompt is what the agent is sent, with the task's id, to carry on
+// with a task whose turn was cut off. It is the agent's alone: the person
+// already has the note saying the agent stopped.
+const carryOnPrompt = "[Reply to task %s] The connection to AgentRQ was lost while you were working on this task. Carry on from where you stopped."
+
 // maxNoteErrorRunes is how much of an agent's error message a note quotes.
 const maxNoteErrorRunes = 200
 

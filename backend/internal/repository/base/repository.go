@@ -348,6 +348,8 @@ type Repository interface {
 	GetTaskPlan(ctx context.Context, taskID int64) (model.TaskPlan, error)
 	SaveTaskAgentSession(ctx context.Context, s model.TaskAgentSession, workspaceID, userID int64) error
 	GetTaskAgentSession(ctx context.Context, taskID, workspaceID, userID int64) (model.TaskAgentSession, error)
+	SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt *time.Time) error
+	ListCutTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]int64, error)
 	ListTaskStateTransitions(ctx context.Context, taskID int64) ([]model.TaskStateTransition, error)
 	ListLastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]int64, error)
 	ListTaskHistories(ctx context.Context, taskIDs []int64) (map[int64][]model.TaskStateTransition, error)
@@ -1497,6 +1499,25 @@ func (r *repository) GetTaskAgentSession(ctx context.Context, taskID, workspaceI
 		return model.TaskAgentSession{}, ErrNotFound
 	}
 	return ss[0], nil
+}
+
+// SetTaskAgentTurn marks a turn started on the agent session of a task of
+// workspaceID that userID owns, or with nil ended. A task with no session
+// kept is left as it is.
+func (r *repository) SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt *time.Time) error {
+	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID)
+	return r.conn(ctx).Model(&model.TaskAgentSession{}).Where("id IN (?)", task).Update("turn_started_at", startedAt).Error
+}
+
+// ListCutTaskAgentTurns lists the ongoing tasks of workspaceID that userID
+// owns whose agent session, agentID's, still has a turn marked started: a
+// turn that was cut off before it could end.
+func (r *repository) ListCutTaskAgentTurns(ctx context.Context, workspaceID, userID, agentID int64) ([]int64, error) {
+	tasks := r.conn(ctx).Model(&model.Task{}).Select("id").Where("workspace_id = ? AND user_id = ? AND status = ?", workspaceID, userID, "ongoing")
+	var ids []int64
+	err := r.conn(ctx).Model(&model.TaskAgentSession{}).Where("turn_started_at IS NOT NULL AND agent_id = ? AND id IN (?)", agentID, tasks).
+		Order("turn_started_at").Pluck("id", &ids).Error
+	return ids, err
 }
 
 // GetWorkspaceAttachments lists the attachments of every task in a workspace

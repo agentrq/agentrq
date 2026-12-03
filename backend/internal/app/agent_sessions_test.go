@@ -87,3 +87,28 @@ func TestAgentSessionStoreGetMisses(t *testing.T) {
 		}
 	}
 }
+
+// A turn is marked with the time it started, and ended with none; cut turns
+// are asked for by the agent's ID.
+func TestAgentSessionStoreTurns(t *testing.T) {
+	s, repo, names := newAgentSessionStore(t)
+	ctx := context.Background()
+	repo.EXPECT().SetTaskAgentTurn(ctx, int64(101), memParent, memUser, gomock.Any()).DoAndReturn(
+		func(_ context.Context, _, _, _ int64, at *time.Time) error {
+			if at == nil || time.Since(*at) > time.Minute {
+				t.Errorf("started at %v, want now", at)
+			}
+			return nil
+		})
+	repo.EXPECT().SetTaskAgentTurn(ctx, int64(101), memParent, memUser, (*time.Time)(nil)).Return(nil)
+	if err := s.SetTurn(ctx, 101, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTurn(ctx, 101, false); err != nil {
+		t.Fatal(err)
+	}
+	repo.EXPECT().ListCutTaskAgentTurns(ctx, memParent, memUser, names.AgentID("claude-acp")).Return([]int64{101}, nil)
+	if ids, err := s.CutTurns(ctx, "claude-acp"); err != nil || len(ids) != 1 || ids[0] != 101 {
+		t.Fatalf("CutTurns = %v, %v; want [101]", ids, err)
+	}
+}

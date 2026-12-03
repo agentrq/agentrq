@@ -140,4 +140,78 @@ func TestTaskAgentSession_Failures(t *testing.T) {
 	if _, err := repo.GetTaskAgentSession(ctx, dtTaskID, dtWorkspaceID, dtUserID); err == nil || errors.Is(err, ErrNotFound) {
 		t.Errorf("read with no table: err = %v, want the database's error", err)
 	}
+	if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, nil); err == nil {
+		t.Error("marking a turn with no table: no error, want the database's")
+	}
+	if _, err := repo.ListCutTaskAgentTurns(ctx, dtWorkspaceID, dtUserID, 1); err == nil {
+		t.Error("listing cut turns with no table: no error, want the database's")
+	}
+}
+
+// A turn marked started is listed as cut until it is marked ended, for its
+// own agent and only while its task is ongoing; saving the session again
+// keeps the mark.
+func TestTaskAgentTurns(t *testing.T) {
+	for _, d := range historyDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := New(&mockDB{db: d.db})
+			seedPlanTask(t, repo) // ongoing
+			s := model.TaskAgentSession{ID: dtTaskID, UpdatedAt: time.Now().UTC(), AgentID: 11, SessionID: "s-1"}
+			if err := repo.SaveTaskAgentSession(ctx, s, dtWorkspaceID, dtUserID); err != nil {
+				t.Fatal(err)
+			}
+			cut := func(workspaceID, userID, agentID int64) []int64 {
+				t.Helper()
+				ids, err := repo.ListCutTaskAgentTurns(ctx, workspaceID, userID, agentID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return ids
+			}
+			if ids := cut(dtWorkspaceID, dtUserID, 11); len(ids) != 0 {
+				t.Fatalf("cut before any turn: %v, want none", ids)
+			}
+			now := time.Now().UTC()
+			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID+1, &now); err != nil {
+				t.Fatal(err)
+			}
+			if ids := cut(dtWorkspaceID, dtUserID, 11); len(ids) != 0 {
+				t.Fatalf("another user marked the turn: %v", ids)
+			}
+			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, &now); err != nil {
+				t.Fatal(err)
+			}
+			if err := repo.SaveTaskAgentSession(ctx, s, dtWorkspaceID, dtUserID); err != nil {
+				t.Fatal(err)
+			}
+			if ids := cut(dtWorkspaceID, dtUserID, 11); len(ids) != 1 || ids[0] != dtTaskID {
+				t.Fatalf("cut = %v, want the task", ids)
+			}
+			for name, ids := range map[string][3]int64{
+				"another agent":     {dtWorkspaceID, dtUserID, 12},
+				"another workspace": {dtWorkspaceID + 1, dtUserID, 11},
+				"another user":      {dtWorkspaceID, dtUserID + 1, 11},
+			} {
+				if got := cut(ids[0], ids[1], ids[2]); len(got) != 0 {
+					t.Errorf("%s: cut = %v, want none", name, got)
+				}
+			}
+			if err := d.db.Model(&model.Task{}).Where("id = ?", dtTaskID).Update("status", "completed").Error; err != nil {
+				t.Fatal(err)
+			}
+			if ids := cut(dtWorkspaceID, dtUserID, 11); len(ids) != 0 {
+				t.Fatalf("a completed task is carried on: %v", ids)
+			}
+			if err := d.db.Model(&model.Task{}).Where("id = ?", dtTaskID).Update("status", "ongoing").Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := repo.SetTaskAgentTurn(ctx, dtTaskID, dtWorkspaceID, dtUserID, nil); err != nil {
+				t.Fatal(err)
+			}
+			if ids := cut(dtWorkspaceID, dtUserID, 11); len(ids) != 0 {
+				t.Fatalf("an ended turn is still cut: %v", ids)
+			}
+		})
+	}
 }
