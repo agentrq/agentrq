@@ -797,7 +797,7 @@ func (h *handler) setAgentModel() fiber.Handler {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "mcp server not found"})
 		}
 
-		switch err := srv.SetAgentModel(c.RequestCtx(), rq.ModelID); {
+		switch err := srv.SetAgentModel(c.RequestCtx(), strings.TrimSpace(rq.Agent), rq.ModelID); {
 		case errors.Is(err, mcpctrl.ErrModelSelectUnsupported):
 			// An agent that cannot switch itself may be Claude Code in a
 			// terminal, which switches when /model is typed into it.
@@ -882,7 +882,7 @@ func (h *handler) setAgentEffort() fiber.Handler {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "mcp server not found"})
 		}
 
-		switch err := srv.SetAgentEffort(c.RequestCtx(), rq.Effort); {
+		switch err := srv.SetAgentEffort(c.RequestCtx(), strings.TrimSpace(rq.Agent), rq.Effort); {
 		case errors.Is(err, mcpctrl.ErrEffortSelectUnsupported):
 			// Likewise Claude Code in a terminal, which takes /effort.
 			if answered, err := h.switchClaudeInTerminal(ctx, c, err, agentlaunch.ClaudeOptionRequest{
@@ -1648,14 +1648,18 @@ func agentClientEntity(c *agentlink.ClientInfo) *entity.AgentClient {
 	return &entity.AgentClient{Agent: c.Agent, Name: c.Name, Title: c.Title, Version: c.Version}
 }
 
-// agentClientEntities converts every agent attached to a workspace.
-func agentClientEntities(cs []agentlink.ClientInfo) []entity.AgentClient {
+// agentClientEntities converts every agent attached to a workspace, each with
+// what its own session offers.
+func agentClientEntities(cs []agentlink.AgentState) []entity.AgentClient {
 	if len(cs) == 0 {
 		return nil
 	}
 	out := make([]entity.AgentClient, len(cs))
 	for i := range cs {
-		out[i] = *agentClientEntity(&cs[i])
+		out[i] = *agentClientEntity(&cs[i].ClientInfo)
+		out[i].Models = agentModelsEntity(cs[i].Models)
+		out[i].Effort = agentEffortEntity(cs[i].Effort)
+		out[i].Commands = agentCommandsEntity(cs[i].Commands)
 	}
 	return out
 }

@@ -33,6 +33,7 @@ func TestSetAgentEffort(t *testing.T) {
 		wantBody    string
 		wantAsked   bool
 		wantCounted bool
+		wantAgent   string
 	}{
 		{name: "a body that is not JSON", body: `not json`, access: true, want: http.StatusBadRequest, wantBody: "invalid request payload"},
 		{name: "no level named", body: `{"effort":"  "}`, access: true, want: http.StatusBadRequest, wantBody: "effort is required"},
@@ -44,7 +45,7 @@ func TestSetAgentEffort(t *testing.T) {
 		{name: "the agent went away", body: `{"effort":"low"}`, access: true, err: mcpctrl.ErrEffortSetNotDelivered, want: http.StatusConflict, wantAsked: true},
 		{name: "anything else", body: `{"effort":"low"}`, access: true, err: errors.New("unexpected effort switch failure"), want: http.StatusInternalServerError,
 			wantBody: "failed to select the reasoning level", wantAsked: true},
-		{name: "asked and counted", body: `{"effort":"low"}`, access: true, want: http.StatusAccepted, wantBody: `{"requested":"low"}`, wantAsked: true, wantCounted: true},
+		{name: "asked and counted", body: `{"effort":"low","agent":" codex-acp "}`, access: true, want: http.StatusAccepted, wantBody: `{"requested":"low"}`, wantAsked: true, wantCounted: true, wantAgent: "codex-acp"},
 		{name: "asked though the count failed", body: `{"effort":"low"}`, access: true, countErr: errors.New("database unavailable"), want: http.StatusAccepted, wantAsked: true, wantCounted: true},
 	}
 
@@ -85,6 +86,9 @@ func TestSetAgentEffort(t *testing.T) {
 			}
 			if tc.wantAsked && !strings.Contains(tc.body, `"`+srv.effort+`"`) {
 				t.Fatalf("asked for %q", srv.effort)
+			}
+			if srv.switchAgent != tc.wantAgent {
+				t.Fatalf("switched agent %q, want %q", srv.switchAgent, tc.wantAgent)
 			}
 			if got := len(counted) == 1 && counted[0] == entity.ActionAgentEffortSelect; got != tc.wantCounted {
 				t.Fatalf("counted %v, want counted=%v", counted, tc.wantCounted)
@@ -159,7 +163,7 @@ func (effortWorkspaceCrud) UpdateWorkspace(context.Context, entity.UpdateWorkspa
 func TestWorkspacePayloadCarriesItsAgents(t *testing.T) {
 	h := &handler{crud: effortWorkspaceCrud{}, mcpManager: &fakeMCPManager{
 		client: &agentlink.ClientInfo{Agent: "claude-code", Name: "claude-code"},
-		agents: []agentlink.ClientInfo{{Agent: "claude-code", Name: "claude-code"}, {Agent: "codex-acp", Name: "codex", Title: "Codex"}},
+		agents: []agentlink.AgentState{{ClientInfo: agentlink.ClientInfo{Agent: "claude-code", Name: "claude-code"}}, {ClientInfo: agentlink.ClientInfo{Agent: "codex-acp", Name: "codex", Title: "Codex"}}},
 	}}
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error { c.Locals("user_id", monoflake.ID(100).String()); return c.Next() })

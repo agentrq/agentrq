@@ -38,3 +38,12 @@ type ClientInfo struct {
 	// Version is what it reported, when it reported one.
 	Version string
 }
+
+// AgentState is one agent attached to a workspace, with the models, reasoning
+// levels and commands its own session last offered; nil where it offered none.
+type AgentState struct {
+	ClientInfo
+	Models   *ModelsSnapshot
+	Effort   *EffortSnapshot
+	Commands *CommandsSnapshot
+}

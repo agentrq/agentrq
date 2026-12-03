@@ -169,6 +169,10 @@ type (
 		Name    string `json:"name"`
 		Title   string `json:"title,omitempty"`
 		Version string `json:"version,omitempty"`
+		// What this agent's own session offers, on an entry of agents.
+		Models   *AgentModels   `json:"models,omitempty"`
+		Effort   *AgentEffort   `json:"effort,omitempty"`
+		Commands *AgentCommands `json:"commands,omitempty"`
 	}
 
 	SlackConfig struct {
@@ -692,14 +696,19 @@ type (
 	// model. Only the model is named: which session and which config option to
 	// write it to are the server's business, resolved from what the agent
 	// itself reported, and are deliberately not the browser's to choose.
+	//
+	// Agent, when given, names the agent to switch by its id in agents: with
+	// several attached, the one the person is looking at.
 	SetAgentModelRequest struct {
 		ModelID string `json:"modelId"`
+		Agent   string `json:"agent,omitempty"`
 	}
 
 	// SetAgentEffortRequest asks the workspace's connected agent to switch
-	// reasoning level, one of the levels it offers.
+	// reasoning level, one of the levels it offers; Agent as for a model.
 	SetAgentEffortRequest struct {
 		Effort string `json:"effort"`
+		Agent  string `json:"agent,omitempty"`
 	}
 
 	// A2uiActionRequest is a click on a Button of an agent's card, sent as

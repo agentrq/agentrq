@@ -989,9 +989,26 @@ func TestAgentClientEntities(t *testing.T) {
 	if got := agentClientEntities(nil); got != nil {
 		t.Errorf("got %+v, want nil", got)
 	}
-	got := agentClientEntities([]agentlink.ClientInfo{{Agent: "codex-acp", Name: "codex"}, {Agent: "gemini", Name: "gemini"}})
+	got := agentClientEntities([]agentlink.AgentState{
+		{
+			ClientInfo: agentlink.ClientInfo{Agent: "codex-acp", Name: "codex"},
+			Models:     &agentlink.ModelsSnapshot{ConfigID: "model", CurrentModel: "gpt", CanSet: true, Models: []agentlink.Model{{ID: "gpt", Name: "GPT"}}},
+			Effort:     &agentlink.EffortSnapshot{ConfigID: "effort", CurrentEffort: "high", Efforts: []agentlink.Effort{{ID: "high", Name: "High"}}},
+			Commands:   &agentlink.CommandsSnapshot{Commands: []agentlink.Command{{Name: "review"}}},
+		},
+		{ClientInfo: agentlink.ClientInfo{Agent: "gemini", Name: "gemini"}},
+	})
 	if len(got) != 2 || got[0].Agent != "codex-acp" || got[0].Name != "codex" || got[1].Agent != "gemini" {
 		t.Errorf("got %+v, want both agents in order", got)
+	}
+	// Each carries what its own session offers, and nothing it did not.
+	if got[0].Models == nil || !got[0].Models.CanSet || got[0].Models.CurrentModel != "gpt" ||
+		got[0].Effort == nil || got[0].Effort.CurrentEffort != "high" ||
+		got[0].Commands == nil || got[0].Commands.Commands[0].Name != "review" {
+		t.Errorf("codex = %+v, want its models, effort and commands", got[0])
+	}
+	if got[1].Models != nil || got[1].Effort != nil || got[1].Commands != nil {
+		t.Errorf("gemini = %+v, want nothing it did not offer", got[1])
 	}
 }
 
@@ -1149,13 +1166,17 @@ func TestSetAgentModel_AsksTheConnectedAgent(t *testing.T) {
 	req := httptest.NewRequest(
 		http.MethodPost,
 		"/api/v1/workspaces/"+monoflake.ID(1).String()+"/agent/model",
-		strings.NewReader(`{"modelId":"gemini-2.5-pro"}`),
+		strings.NewReader(`{"modelId":"gemini-2.5-pro","agent":" gemini "}`),
 	)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := app.Test(req)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	// The agent the person was looking at, as they named it.
+	if srv.switchAgent != "gemini" {
+		t.Errorf("switched agent %q, want gemini", srv.switchAgent)
 	}
 	// Accepted, not OK: the agent has been asked, and only its own next models
 	// notification says whether it switched.

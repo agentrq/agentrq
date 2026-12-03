@@ -149,21 +149,26 @@ func (ps *WorkspaceServer) publishAgentModels(reported agentlink.ModelsSnapshot)
 	// one: the REST API only ever names a workspace that way (see view.Workspace),
 	// so a raw int64 here would match nothing the frontend holds and the picker
 	// would never move off whatever the last page load fetched.
-	ps.bus.Publish(ps.workspaceID, ps.userID, eventbus.Event{
-		Type: "agent.models",
-		Payload: map[string]any{
-			"configId":     published.ConfigID,
-			"currentModel": published.CurrentModel,
-			// Selectable(), not the raw field, so this agrees with the REST
-			// payload. A gateway willing to switch but naming no config option
-			// to switch through would otherwise light up a picker here that the
-			// workspace payload says does not exist — appearing on an event,
-			// failing on use, and vanishing on the next reload.
-			"canSet":      published.Selectable(),
-			"models":      models,
-			"workspaceId": monoflake.ID(ps.workspaceID).String(),
-		},
-	})
+	payload := modelsPayload(published)
+	payload["models"] = models
+	payload["workspaceId"] = monoflake.ID(ps.workspaceID).String()
+	payload["agents"] = ps.agentsPayload()
+	ps.bus.Publish(ps.workspaceID, ps.userID, eventbus.Event{Type: "agent.models", Payload: payload})
+}
+
+// modelsPayload is a models snapshot as a page reads it.
+func modelsPayload(s agentlink.ModelsSnapshot) map[string]any {
+	return map[string]any{
+		"configId":     s.ConfigID,
+		"currentModel": s.CurrentModel,
+		// Selectable(), not the raw field, so this agrees with the REST
+		// payload. A gateway willing to switch but naming no config option to
+		// switch through would otherwise light up a picker here that the
+		// workspace payload says does not exist — appearing on an event,
+		// failing on use, and vanishing on the next reload.
+		"canSet": s.Selectable(),
+		"models": s.Models,
+	}
 }
 
 // AgentModels reports what the connected agent can switch between, or nil when
@@ -262,9 +267,13 @@ func pickAgentModelsSession(snapshots map[string]agentlink.ModelsSnapshot, live 
 // here is what keeps a stale picker honest: a tab that loaded before the agent
 // narrowed its list would otherwise write an ID the agent no longer accepts,
 // and the failure would surface as silence rather than as a message.
-func (ps *WorkspaceServer) SetAgentModel(ctx context.Context, modelID string) error {
+//
+// agent, when named, is the registry id of the agent to switch: with several
+// attached, the one the human is looking at, not whichever offered first.
+func (ps *WorkspaceServer) SetAgentModel(ctx context.Context, agent, modelID string) error {
+	live := ps.agentSessionIDs(agent)
 	ps.agentModelsMu.RLock()
-	sessID, snapshot := pickAgentModelsSession(ps.agentModels, ps.streamingSessionIDs())
+	sessID, snapshot := pickAgentModelsSession(ps.agentModels, live)
 	ps.agentModelsMu.RUnlock()
 
 	if snapshot == nil || !snapshot.Selectable() {

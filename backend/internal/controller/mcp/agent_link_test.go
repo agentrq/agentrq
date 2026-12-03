@@ -390,7 +390,7 @@ func TestAgentLinks(t *testing.T) {
 			Models: []agentlink.Model{{ID: "m1", Name: "Model one"}, {ID: "m2", Name: "Model two"}},
 		})
 
-		if err := ps.SetAgentModel(context.Background(), "m2"); err != nil {
+		if err := ps.SetAgentModel(context.Background(), "", "m2"); err != nil {
 			t.Fatalf("SetAgentModel returned %v, want nil", err)
 		}
 		if len(link.models) != 1 || link.models[0] != "s1/model/m2" {
@@ -482,7 +482,7 @@ func TestSetAgentReachesALinkByItsOwnCall(t *testing.T) {
 			Models: []agentlink.Model{{ID: "a"}, {ID: "b"}},
 		})
 
-		if err := ps.SetAgentModel(context.Background(), "b"); err != nil {
+		if err := ps.SetAgentModel(context.Background(), "", "b"); err != nil {
 			t.Fatalf("SetAgentModel() = %v, want nil", err)
 		}
 		if len(link.models) != 1 || link.models[0] != "s1/model/b" {

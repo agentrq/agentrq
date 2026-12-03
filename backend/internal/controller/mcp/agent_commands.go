@@ -101,6 +101,7 @@ func (ps *WorkspaceServer) publishAgentCommands(reported agentlink.CommandsSnaps
 		Payload: map[string]any{
 			"commands":    commands,
 			"workspaceId": monoflake.ID(ps.workspaceID).String(),
+			"agents":      ps.agentsPayload(),
 		},
 	})
 }

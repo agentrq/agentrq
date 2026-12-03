@@ -630,7 +630,7 @@ func TestSetAgentModel(t *testing.T) {
 	t.Run("refuses when nothing has reported any models", func(t *testing.T) {
 		ps, _, _ := connectedModelsServer(t)
 
-		if err := ps.SetAgentModel(context.Background(), "a"); !errors.Is(err, ErrModelSelectUnsupported) {
+		if err := ps.SetAgentModel(context.Background(), "", "a"); !errors.Is(err, ErrModelSelectUnsupported) {
 			t.Errorf("err = %v, want ErrModelSelectUnsupported", err)
 		}
 	})
@@ -645,7 +645,7 @@ func TestSetAgentModel(t *testing.T) {
 		params.CanSet = false
 		ps.HandleAgentModels(context.Background(), sessionID, params)
 
-		if err := ps.SetAgentModel(context.Background(), "a"); !errors.Is(err, ErrModelSelectUnsupported) {
+		if err := ps.SetAgentModel(context.Background(), "", "a"); !errors.Is(err, ErrModelSelectUnsupported) {
 			t.Errorf("err = %v, want ErrModelSelectUnsupported", err)
 		}
 	})
@@ -658,7 +658,7 @@ func TestSetAgentModel(t *testing.T) {
 		params.ConfigID = ""
 		ps.HandleAgentModels(context.Background(), sessionID, params)
 
-		if err := ps.SetAgentModel(context.Background(), "a"); !errors.Is(err, ErrModelSelectUnsupported) {
+		if err := ps.SetAgentModel(context.Background(), "", "a"); !errors.Is(err, ErrModelSelectUnsupported) {
 			t.Errorf("err = %v, want ErrModelSelectUnsupported", err)
 		}
 	})
@@ -670,7 +670,7 @@ func TestSetAgentModel(t *testing.T) {
 		ps, sessionID, _ := connectedModelsServer(t)
 		ps.HandleAgentModels(context.Background(), sessionID, selectable)
 
-		if err := ps.SetAgentModel(context.Background(), "not-offered"); !errors.Is(err, ErrModelNotOffered) {
+		if err := ps.SetAgentModel(context.Background(), "", "not-offered"); !errors.Is(err, ErrModelNotOffered) {
 			t.Errorf("err = %v, want ErrModelNotOffered", err)
 		}
 	})
@@ -679,7 +679,7 @@ func TestSetAgentModel(t *testing.T) {
 		ps, sessionID, _ := connectedModelsServer(t)
 		ps.HandleAgentModels(context.Background(), sessionID, selectable)
 
-		if err := ps.SetAgentModel(context.Background(), "b"); err != nil {
+		if err := ps.SetAgentModel(context.Background(), "", "b"); err != nil {
 			t.Fatalf("SetAgentModel() = %v, want nil", err)
 		}
 	})
@@ -692,7 +692,7 @@ func TestSetAgentModel(t *testing.T) {
 		ps, sessionID, _ := connectedModelsServer(t)
 		ps.HandleAgentModels(context.Background(), sessionID, selectable)
 
-		if err := ps.SetAgentModel(context.Background(), "b"); err != nil {
+		if err := ps.SetAgentModel(context.Background(), "", "b"); err != nil {
 			t.Fatalf("SetAgentModel() = %v", err)
 		}
 
@@ -706,7 +706,7 @@ func TestSetAgentModel(t *testing.T) {
 		ps.HandleAgentModels(context.Background(), sessionID, selectable)
 		ps.DetachAgentLink(context.Background(), sessionID)
 
-		if err := ps.SetAgentModel(context.Background(), "b"); !errors.Is(err, ErrModelSelectUnsupported) {
+		if err := ps.SetAgentModel(context.Background(), "", "b"); !errors.Is(err, ErrModelSelectUnsupported) {
 			t.Errorf("err = %v, want ErrModelSelectUnsupported", err)
 		}
 	})
@@ -853,7 +853,7 @@ func TestSendSetModelReachesTheCapableGatewayOfTwo(t *testing.T) {
 
 	// "newer" exists only on the capable gateway, so a refusal here would mean
 	// the read-only one was consulted.
-	if err := ps.SetAgentModel(context.Background(), "newer"); err != nil {
+	if err := ps.SetAgentModel(context.Background(), "", "newer"); err != nil {
 		t.Errorf("SetAgentModel() = %v, want it to reach the capable gateway", err)
 	}
 }

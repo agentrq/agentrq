@@ -144,6 +144,11 @@ type (
 		Name    string
 		Title   string
 		Version string
+		// What this agent's own session offers, in the workspace's agents
+		// list; nil where it offers none, and always on agentClient.
+		Models   *AgentModels
+		Effort   *AgentEffort
+		Commands *AgentCommands
 	}
 
 	SlackConfig struct {

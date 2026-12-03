@@ -37,7 +37,7 @@ type fakeMCPManager struct {
 	commands    *agentlink.CommandsSnapshot
 	draft       *agentlink.DraftSnapshot
 	client      *agentlink.ClientInfo
-	agents      []agentlink.ClientInfo
+	agents      []agentlink.AgentState
 	connected   bool
 	supportStop bool
 	connections map[string]int
@@ -50,7 +50,7 @@ func (f *fakeMCPManager) Remove(workspaceID int64)                             {
 func (f *fakeMCPManager) IsAgentConnected(workspaceID int64) bool              { return f.connected }
 func (f *fakeMCPManager) SupportsStop(workspaceID int64) bool                  { return f.supportStop }
 func (f *fakeMCPManager) IsAgentConnectedAs(_ int64, agent string) bool {
-	return slices.ContainsFunc(f.agents, func(a agentlink.ClientInfo) bool { return a.Agent == agent })
+	return slices.ContainsFunc(f.agents, func(a agentlink.AgentState) bool { return a.Agent == agent })
 }
 
 func (f *fakeMCPManager) AgentModels(workspaceID int64) *agentlink.ModelsSnapshot {
@@ -71,7 +71,7 @@ func (f *fakeMCPManager) AgentDraft(workspaceID, taskID int64) *agentlink.DraftS
 
 func (f *fakeMCPManager) AgentClient(workspaceID int64) *agentlink.ClientInfo { return f.client }
 
-func (f *fakeMCPManager) Agents(workspaceID int64) []agentlink.ClientInfo { return f.agents }
+func (f *fakeMCPManager) Agents(workspaceID int64) []agentlink.AgentState { return f.agents }
 
 func (f *fakeMCPManager) ConnectionsByUser() map[string]int { return f.connections }
 
@@ -117,17 +117,19 @@ type fakeWorkspaceServer struct {
 	// archivedAt is the last UpdateArchivedAt value; archivedAtCalls counts them.
 	archivedAt      *time.Time
 	archivedAtCalls int
+	// switchAgent is the agent the last model or effort switch named.
+	switchAgent string
 }
 
-func (f *fakeWorkspaceServer) SetAgentModel(ctx context.Context, modelID string) error {
+func (f *fakeWorkspaceServer) SetAgentModel(ctx context.Context, agent, modelID string) error {
 	f.modelCalls++
-	f.modelID = modelID
+	f.modelID, f.switchAgent = modelID, agent
 	return f.modelErr
 }
 
-func (f *fakeWorkspaceServer) SetAgentEffort(ctx context.Context, effort string) error {
+func (f *fakeWorkspaceServer) SetAgentEffort(ctx context.Context, agent, effort string) error {
 	f.effortCalls++
-	f.effort = effort
+	f.effort, f.switchAgent = effort, agent
 	return f.effortErr
 }
 

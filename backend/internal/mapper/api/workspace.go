@@ -357,7 +357,12 @@ func fromEntityAgentClientToView(c *entity.AgentClient) *view.AgentClient {
 	if c == nil {
 		return nil
 	}
-	return &view.AgentClient{Agent: c.Agent, Name: c.Name, Title: c.Title, Version: c.Version}
+	return &view.AgentClient{
+		Agent: c.Agent, Name: c.Name, Title: c.Title, Version: c.Version,
+		Models:   fromEntityAgentModelsToView(c.Models),
+		Effort:   fromEntityAgentEffortToView(c.Effort),
+		Commands: fromEntityAgentCommandsToView(c.Commands),
+	}
 }
 
 // fromEntityAgentClientsToViews lists the agents attached to the workspace,
