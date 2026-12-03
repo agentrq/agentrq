@@ -874,8 +874,9 @@ func TestEngine(t *testing.T) {
 			t.Fatalf("socket closed with %d, want 4003", code)
 		}
 		ctl := a.controlOf("error")
-		if ctl.Error != "auth_required" || !strings.Contains(ctl.Message, "npx -y @agentrq/acp-gateway@latest --login --agent example-agent") {
-			t.Fatalf("got %+v, want auth_required naming the login command", ctl)
+		if ctl.Error != "auth_required" || !strings.Contains(ctl.Message, "press Sign in…") ||
+			!strings.Contains(ctl.Message, "npx -y @agentrq/acp-gateway@latest --login --agent example-agent") {
+			t.Fatalf("got %+v, want auth_required naming Sign in and the login command", ctl)
 		}
 	})
 

@@ -175,12 +175,17 @@ func TestAskToSignIn(t *testing.T) {
 		}
 	})
 
-	t.Run("only a url with its message and link is shown", func(t *testing.T) {
+	t.Run("only a url with its message and a web link is shown", func(t *testing.T) {
 		ps, events := signInServer(t)
 		for name, q := range map[string]agentlink.Question{
 			"a form":     {Mode: "form", Message: "?", URL: "https://auth.example"},
 			"no message": {Mode: "url", URL: "https://auth.example"},
 			"no link":    {Mode: "url", Message: "?"},
+			"a script":   {Mode: "url", Message: "?", URL: "javascript:alert(1)"},
+			"a file":     {Mode: "url", Message: "?", URL: "file:///etc/passwd"},
+			"no host":    {Mode: "url", Message: "?", URL: "https:///device"},
+			"a relative": {Mode: "url", Message: "?", URL: "/device"},
+			"not a url":  {Mode: "url", Message: "?", URL: "https://auth.example/%zz"},
 		} {
 			if _, err := ps.AskToSignIn(ctx, q); !errors.Is(err, ErrBadQuestion) {
 				t.Errorf("%s: AskToSignIn returned %v, want ErrBadQuestion", name, err)

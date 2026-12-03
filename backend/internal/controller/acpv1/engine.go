@@ -240,7 +240,8 @@ func (e *engineV1) openIdleSession() error {
 }
 
 func (e *engineV1) loginInstructions() string {
-	return "the agent needs a terminal login: run " + e.loginCommand() + " on this machine, then start it again"
+	return "the agent needs you to sign in: press Sign in… where you start it in AgentRQ, or run " + e.loginCommand() +
+		" on this machine, then start it again"
 }
 
 // loginCommand signs the agent in on its machine.

@@ -7,6 +7,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"net/url"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -32,7 +33,7 @@ func (ps *WorkspaceServer) PostSignInRequired(ctx context.Context, linkID string
 // any task existed, on the workspace, and waits for Done or Cancel. A second
 // one replaces the first, which is cancelled: the page shows one.
 func (ps *WorkspaceServer) AskToSignIn(ctx context.Context, q agentlink.Question) (agentlink.Answer, error) {
-	if q.Mode != "url" || q.Message == "" || q.URL == "" {
+	if q.Mode != "url" || q.Message == "" || !webLink(q.URL) {
 		return agentlink.Answer{}, ErrBadQuestion
 	}
 	timeout := questionTimeout(q.Timeout)
@@ -88,6 +89,14 @@ func (ps *WorkspaceServer) AskToSignIn(ctx context.Context, q agentlink.Question
 		}
 		return agentlink.Answer{}, errAskCancelled
 	}
+}
+
+// webLink is a link the page may open: http or https, with a host. The agent
+// wrote it, and a javascript: or file: link would run in the page or reach
+// the person's own machine.
+func webLink(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 }
 
 // AgentSignIn is the sign-in shown on the workspace, nil for none.
