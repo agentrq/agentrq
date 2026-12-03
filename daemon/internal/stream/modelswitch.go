@@ -1,0 +1,26 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: Apache-2.0
+
+package stream
+
+import "strings"
+
+// ModelSwitchPrompt reports whether Claude Code's "Switch model?" question is
+// on screen with its first choice, "Yes, switch to …", selected. Claude Code
+// asks it after /model when the conversation is cached for the model it runs.
+func (s *Screen) ModelSwitchPrompt() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	asked := false
+	for _, line := range s.linesLocked() {
+		line = strings.TrimSpace(line)
+		switch {
+		case !asked:
+			asked = strings.HasPrefix(line, "Switch model?")
+		case strings.HasPrefix(line, "❯") && strings.Contains(line, "Yes, switch to"):
+			return true
+		}
+	}
+	return false
+}

@@ -299,6 +299,7 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 		if f.Type == wire.TypeResize {
 			l.resizeScreen(f)
 		}
+		l.watchModelSwitch(f)
 		if err := l.Supervisor.HandleFrame(l.Profile, f); err != nil {
 			l.Log.Warn("could not deliver a frame to its session",
 				"type", f.Type.String(), "session", f.SessionID, "error", err)
