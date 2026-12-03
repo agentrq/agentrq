@@ -168,6 +168,10 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 	if workspaceID == 0 || machineID == 0 {
 		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "name a workspace and a machine to launch an agent")
 	}
+	// Launched, a sign-in would name no login method to run: SignIn starts it.
+	if rq.Kind == model.SessionKindACPLogin {
+		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "start a sign-in from the agent's sign-in methods")
+	}
 
 	// Access first: everything below leaks something about the workspace.
 	ws, err := l.Crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: rq.UserID})

@@ -14,6 +14,7 @@ import (
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/daemon/wire"
 	"github.com/mustafaturan/monoflake"
 )
@@ -467,6 +468,8 @@ func TestLaunch_Refusals(t *testing.T) {
 			entity.ErrLaunchInvalid, "name a workspace and a machine to launch an agent"},
 		{"no machine", nil, func(_ *Launcher, _ *fakeCrud, rq *Request) { rq.MachineID = "" },
 			entity.ErrLaunchInvalid, "name a workspace and a machine to launch an agent"},
+		{"a sign-in", nil, func(_ *Launcher, _ *fakeCrud, rq *Request) { rq.Kind = model.SessionKindACPLogin },
+			entity.ErrLaunchInvalid, "start a sign-in from the agent's sign-in methods"},
 		{"an agent is connected", nil, func(l *Launcher, _ *fakeCrud, _ *Request) { l.Agents = fakeAgents{connected: true} },
 			entity.ErrLaunchBusy, "this workspace already has an agent connected"},
 		{"an agent is starting", nil, func(_ *Launcher, f *fakeCrud, _ *Request) { f.active = &entity.SessionView{Status: "starting"} },
