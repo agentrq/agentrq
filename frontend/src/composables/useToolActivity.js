@@ -16,36 +16,31 @@ import { ref, watch } from 'vue';
 import { toolCallKind, describeToolCall } from './useTrajectory';
 import { formatElapsed } from './useAgentTurn';
 
-/** The chat's tool activity setting, kept in this browser. */
-export const VISIBILITY_KEY = 'agentrq.toolActivity.visibility';
-export const VISIBILITY = ['all', 'hideSuccessful', 'hideAll'];
-export const VISIBILITY_OPTIONS = [
-  { value: 'all', label: 'All', test: 'tool-visibility-all' },
-  { value: 'hideSuccessful', label: 'Hide successful', test: 'tool-visibility-hide-successful' },
-  { value: 'hideAll', label: 'Hide all', test: 'tool-visibility-hide-all' },
-];
+/** Whether the chat shows the agent's tool calls, kept in this browser. */
+export const ACTIVITY_SHOWN_KEY = 'agentrq.toolActivity.shown';
 
 /**
- * The visibility setting as a ref, read from and written back to storage.
+ * The setting as a ref, read from and written back to storage: on unless
+ * turned off.
  *
  * @param {Storage|null} [storage]
  */
-export function useActivityVisibility(storage = globalThis.localStorage ?? null) {
+export function useActivityShown(storage = globalThis.localStorage ?? null) {
   let held = null;
   try {
-    held = storage?.getItem(VISIBILITY_KEY);
+    held = storage?.getItem(ACTIVITY_SHOWN_KEY);
   } catch {
     // Storage refused (a private window): the default, for this page.
   }
-  const visibility = ref(VISIBILITY.includes(held) ? held : 'all');
-  watch(visibility, (v) => {
+  const shown = ref(held !== 'off');
+  watch(shown, (v) => {
     try {
-      storage?.setItem(VISIBILITY_KEY, v);
+      storage?.setItem(ACTIVITY_SHOWN_KEY, v ? 'on' : 'off');
     } catch {
       // Kept for this page only.
     }
   });
-  return visibility;
+  return shown;
 }
 
 // ACP's kinds, as the icons the chat has.
@@ -157,8 +152,6 @@ export function rowLabel(call, live) {
 
 // A call that ended badly, or waits on a person: its group never folds.
 const UNSETTLED = new Set(['failed', 'denied', 'cancelled', 'pending']);
-// A call that went as asked: what "Hide successful" hides.
-const SUCCESSFUL = new Set(['completed', 'allowed', 'allow', 'allow_always', 'auto_allowed']);
 
 export const isUnsettled = (call) => UNSETTLED.has(call?.status);
 
@@ -170,13 +163,6 @@ export const isUnsettled = (call) => UNSETTLED.has(call?.status);
 export function isRunning(call, live) {
   if (call?.status === 'completed' || isUnsettled(call)) return false;
   return (live?.status ?? call?.status) === 'running';
-}
-
-/** The calls a group lists under a visibility setting. */
-export function visibleCalls(calls, visibility) {
-  if (visibility === 'hideAll') return [];
-  if (visibility === 'hideSuccessful') return calls.filter((c) => !SUCCESSFUL.has(c.status));
-  return calls;
 }
 
 const ms = (t) => new Date(t).getTime();

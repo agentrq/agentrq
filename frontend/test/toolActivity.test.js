@@ -5,8 +5,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import { nextTick } from 'vue'
 import {
-  VISIBILITY_KEY, useActivityVisibility, activityKind, unwrapCommand, commandOf, filesOf, liveLabel, rowLabel, shortPath,
-  isUnsettled, isRunning, visibleCalls, groupTurns, summarize, groupTitle, plainOutput,
+  ACTIVITY_SHOWN_KEY, useActivityShown, activityKind, unwrapCommand, commandOf, filesOf, liveLabel, rowLabel, shortPath,
+  isUnsettled, isRunning, groupTurns, summarize, groupTitle, plainOutput,
 } from '../src/composables/useToolActivity'
 import { parseUnifiedDiff, splitRows } from '../src/utils/unifiedDiff'
 
@@ -18,41 +18,44 @@ function memoryStorage(initial = {}) {
   return { getItem: (k) => data[k] ?? null, setItem: (k, v) => { data[k] = v }, data }
 }
 
-describe('useActivityVisibility', () => {
+describe('useActivityShown', () => {
   it('reads the setting kept in this browser, and keeps each change', async () => {
-    const storage = memoryStorage({ [VISIBILITY_KEY]: 'hideSuccessful' })
-    const visibility = useActivityVisibility(storage)
-    expect(visibility.value).toBe('hideSuccessful')
-    visibility.value = 'hideAll'
+    const storage = memoryStorage({ [ACTIVITY_SHOWN_KEY]: 'off' })
+    const shown = useActivityShown(storage)
+    expect(shown.value).toBe(false)
+    shown.value = true
     await nextTick()
-    expect(storage.data[VISIBILITY_KEY]).toBe('hideAll')
+    expect(storage.data[ACTIVITY_SHOWN_KEY]).toBe('on')
+    shown.value = false
+    await nextTick()
+    expect(storage.data[ACTIVITY_SHOWN_KEY]).toBe('off')
   })
 
-  it('shows all for a value it does not know, or no storage at all', () => {
-    expect(useActivityVisibility(memoryStorage({ [VISIBILITY_KEY]: 'zen' })).value).toBe('all')
-    expect(useActivityVisibility(null).value).toBe('all')
+  it('shows them for a value it does not know, or no storage at all', () => {
+    expect(useActivityShown(memoryStorage({ [ACTIVITY_SHOWN_KEY]: 'zen' })).value).toBe(true)
+    expect(useActivityShown(null).value).toBe(true)
   })
 
   it('takes the default from the browser', () => {
-    globalThis.localStorage.setItem(VISIBILITY_KEY, 'hideAll')
-    expect(useActivityVisibility().value).toBe('hideAll')
-    globalThis.localStorage.removeItem(VISIBILITY_KEY)
+    globalThis.localStorage.setItem(ACTIVITY_SHOWN_KEY, 'off')
+    expect(useActivityShown().value).toBe(false)
+    globalThis.localStorage.removeItem(ACTIVITY_SHOWN_KEY)
   })
 
   it('works on for this page when storage refuses', async () => {
     const refusing = { getItem: () => { throw new Error('denied') }, setItem: vi.fn(() => { throw new Error('denied') }) }
-    const visibility = useActivityVisibility(refusing)
-    expect(visibility.value).toBe('all')
-    visibility.value = 'hideAll'
+    const shown = useActivityShown(refusing)
+    expect(shown.value).toBe(true)
+    shown.value = false
     await nextTick()
     expect(refusing.setItem).toHaveBeenCalled()
-    expect(visibility.value).toBe('hideAll')
+    expect(shown.value).toBe(false)
   })
 
   it('has no storage where the browser has none', async () => {
     vi.stubGlobal('localStorage', undefined)
     try {
-      expect(useActivityVisibility().value).toBe('all')
+      expect(useActivityShown().value).toBe(true)
     } finally {
       vi.unstubAllGlobals()
     }
@@ -153,7 +156,7 @@ describe('liveLabel, rowLabel', () => {
   })
 })
 
-describe('statuses and visibility', () => {
+describe('statuses', () => {
   const calls = ['completed', 'failed', 'running', 'allowed', 'denied', 'pending', 'cancelled'].map((status) => ({ id: status, status }))
 
   it('knows which calls hold a group open, and which run', () => {
@@ -170,12 +173,6 @@ describe('statuses and visibility', () => {
     expect(isRunning({ status: 'pending' }, { status: 'running' })).toBe(false)
     expect(isRunning({ status: 'completed' }, { status: 'running' })).toBe(false)
     expect(isUnsettled(undefined)).toBe(false)
-  })
-
-  it('hides what went as asked, or everything', () => {
-    expect(visibleCalls(calls, 'all')).toBe(calls)
-    expect(visibleCalls(calls, 'hideSuccessful').map((c) => c.id)).toEqual(['failed', 'running', 'denied', 'pending', 'cancelled'])
-    expect(visibleCalls(calls, 'hideAll')).toEqual([])
   })
 })
 

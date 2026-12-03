@@ -86,24 +86,6 @@ describe('ToolActivityGroup', () => {
     expect(q(el, 'tool-activity-counts').textContent.replace(/\s+/g, '')).toBe('+0−0')
   })
 
-  it('hides what went as asked, says how many, and hides everything when asked', async () => {
-    const group = {
-      calls: [
-        { id: 'ok', toolName: 'Glob', status: 'completed' },
-        { id: 'no', toolName: 'Grep', status: 'denied' },
-        { id: 'tool', toolName: 'mcp__x__y', status: 'pending' },
-      ],
-      startedAt: 0, endedAt: 0,
-    }
-    const { el, state } = mount(ToolActivityGroup, { group, visibility: 'hideSuccessful' })
-    expect(qa(el, 'tool-activity-row')).toHaveLength(2)
-    expect(qa(el, 'tool-activity-status').map((s) => s.textContent)).toEqual(['Denied', 'Waiting for you'])
-    expect(q(el, 'tool-activity-hidden').textContent.trim()).toBe('1 successful hidden')
-    state.visibility = 'hideAll'
-    await nextTick()
-    expect(q(el, 'tool-activity-group')).toBeNull()
-  })
-
   it('draws each kind\'s icon', async () => {
     const group = {
       calls: ['execute', 'search', 'read', 'edit', 'think'].map((kind) => ({ id: kind, toolName: kind, status: 'cancelled' })),

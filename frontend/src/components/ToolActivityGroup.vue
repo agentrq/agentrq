@@ -13,14 +13,13 @@
  */
 import { computed, ref } from 'vue'
 import ToolCallInspector from './ToolCallInspector.vue'
-import { groupTitle, isRunning, isUnsettled, liveLabel, rowLabel, activityKind, filesOf, visibleCalls } from '../composables/useToolActivity'
+import { groupTitle, isRunning, isUnsettled, liveLabel, rowLabel, activityKind, filesOf } from '../composables/useToolActivity'
 
 const props = defineProps({
   // { key, calls, startedAt, endedAt, running }
   group: { type: Object, required: true },
   // The streamed activity, by call id.
   live: { type: Object, default: () => ({}) },
-  visibility: { type: String, default: 'all' },
   now: { type: Number, default: () => Date.now() },
 })
 const emit = defineEmits(['inspect'])
@@ -30,7 +29,6 @@ const chosen = ref(null)
 const unsettled = computed(() => props.group.calls.some(isUnsettled))
 const open = computed(() => chosen.value ?? unsettled.value)
 const title = computed(() => groupTitle(props.group, props.live, props.now))
-const rows = computed(() => visibleCalls(props.group.calls, props.visibility))
 const current = computed(() => (props.group.running ? props.group.calls.findLast((c) => isRunning(c, props.live[c.id])) : null))
 const inspected = ref(null)
 
@@ -56,7 +54,7 @@ const counts = (call) => props.live[call.id]?.diff ? props.live[call.id] : null
 </script>
 
 <template>
-  <div v-if="visibility !== 'hideAll'" class="w-full min-w-0 ml-1 pl-3 border-l-2 border-gray-200 dark:border-zinc-700" data-test="tool-activity-group">
+  <div class="w-full min-w-0 ml-1 pl-3 border-l-2 border-gray-200 dark:border-zinc-700" data-test="tool-activity-group">
     <button type="button" @click="toggle" :aria-expanded="open" data-test="tool-activity-toggle"
             class="flex items-center gap-1.5 w-full min-w-0 text-left text-[11px] font-medium text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200 transition-colors">
       <svg class="w-3 h-3 shrink-0 transition-transform" :class="open ? 'rotate-90' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" /></svg>
@@ -69,7 +67,7 @@ const counts = (call) => props.live[call.id]?.diff ? props.live[call.id] : null
     </div>
 
     <ul v-if="open" class="mt-1.5 flex flex-col gap-0.5 min-w-0">
-      <li v-for="call in rows" :key="call.id" class="min-w-0" data-test="tool-activity-row">
+      <li v-for="call in group.calls" :key="call.id" class="min-w-0" data-test="tool-activity-row">
         <button type="button" @click="inspect(call)" :aria-expanded="inspected === call.id"
                 class="flex items-center gap-2 w-full min-w-0 px-1 py-0.5 rounded-sm text-left text-[11px] text-gray-600 dark:text-zinc-300 hover:bg-gray-50 dark:hover:bg-zinc-800/60 transition-colors">
           <svg class="w-3 h-3 shrink-0 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -87,9 +85,6 @@ const counts = (call) => props.live[call.id]?.diff ? props.live[call.id] : null
           <span v-if="status(call)" class="shrink-0 text-[9px] font-semibold" :class="status(call)[1]" data-test="tool-activity-status">{{ status(call)[0] }}</span>
         </button>
         <ToolCallInspector v-if="inspected === call.id" :call="call" :live="live[call.id] ?? null" />
-      </li>
-      <li v-if="rows.length < group.calls.length" class="px-1 text-[10px] text-gray-400 dark:text-zinc-500" data-test="tool-activity-hidden">
-        {{ group.calls.length - rows.length }} successful hidden
       </li>
     </ul>
   </div>

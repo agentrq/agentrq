@@ -81,6 +81,7 @@ const workingTask = () => ({
 const respondToTask = vi.fn(() => Promise.resolve({ task: workingTask() }))
 const stopTask = vi.fn(() => Promise.resolve({ stopped: true }))
 
+const recordTelemetry = vi.fn(() => Promise.resolve())
 vi.mock('../src/api', () => ({
   getWorkspace: () => Promise.resolve({ workspace: WORKSPACE }),
   getTask: () => Promise.resolve({ task: workingTask() }),
@@ -101,6 +102,8 @@ vi.mock('../src/api', () => ({
   TELEMETRY_UI_COPY_MARKDOWN: 'ui.copy_markdown',
   TELEMETRY_UI_SHORTCUT_USE: 'ui.shortcut_use',
   TELEMETRY_UI_TRAJECTORY_VIEW: 'ui.trajectory_view',
+  TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY: 'ui.tool_activity_visibility',
+  recordTelemetry: (...args) => recordTelemetry(...args),
   API_BASE_URL: '/api/v1',
 }))
 
@@ -354,6 +357,26 @@ describe('the working indicator', () => {
     const group = el.querySelector('[data-test="tool-activity-group"]')
     expect(group.querySelector('[data-test="tool-activity-title"]').textContent).toMatch(/^Worked for .+ · Ran 6 commands$/)
     expect(group.querySelector('[data-test="tool-activity-live"]').textContent.trim()).toBe('Running step 5')
+  })
+
+  it('turns the tool calls in the chat off and on with one button, kept in this browser', async () => {
+    toolCalls = [{ id: 'c0', toolName: 'Bash', inputPreview: '{"command":"ls"}', createdAt: '2026-09-22T07:00:00Z', status: 'running' }]
+    const { el } = await mount()
+    const toggle = el.querySelector('[data-test="tool-activity-shown"]')
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(el.querySelector('[data-test="tool-activity-group"]')).not.toBeNull()
+
+    toggle.click()
+    await settle()
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    expect(toggle.getAttribute('aria-label')).toBe('Show tool calls in the chat')
+    expect(el.querySelector('[data-test="tool-activity-group"]')).toBeNull()
+    expect(localStorage.getItem('agentrq.toolActivity.shown')).toBe('off')
+
+    toggle.click()
+    await settle()
+    expect(el.querySelector('[data-test="tool-activity-group"]')).not.toBeNull()
+    localStorage.removeItem('agentrq.toolActivity.shown')
   })
 })
 
