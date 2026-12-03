@@ -200,6 +200,16 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return resumingTasks.value.has(taskId);
   }
 
+  /**
+   * Record the link a workspace's agent waits for the person to sign in at,
+   * or clear it with null. The workspace page and the terminal show it.
+   */
+  function updateAgentSignIn(workspaceId, signIn) {
+    const idx = findIndex(workspaceId);
+    if (idx === -1) return;
+    workspaces.value[idx] = { ...workspaces.value[idx], agentSignIn: signIn?.requestId ? signIn : undefined };
+  }
+
   /** The workspace with this ID, or undefined. */
   function getWorkspace(workspaceId) {
     const idx = findIndex(workspaceId);
@@ -238,6 +248,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     clearAgentSessions,
     isResuming,
     updateAgentAsking,
+    updateAgentSignIn,
     getWorkspace,
     forksOf,
     isAgentConnected

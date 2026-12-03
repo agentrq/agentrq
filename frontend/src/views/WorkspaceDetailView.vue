@@ -154,6 +154,10 @@
         </div>
       </div>
 
+      <!-- The agent waits for the person to sign in at a link: above the
+           work, since nothing moves until it is answered. -->
+      <AgentSignInCard v-if="workspace?.agentSignIn" class="shrink-0 mx-4 mb-3" :workspace-id="String(workspaceId)" :sign-in="workspace.agentSignIn" />
+
       <!-- Content Area (Split Pane) -->
       <div class="flex flex-col @min-[48rem]:flex-row flex-1 min-h-0 w-full bg-transparent">
         <!-- Tasks Sidebar (Left Pane) -->
@@ -272,6 +276,7 @@ import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
 import TaskFeed from '../components/TaskFeed.vue';
 import LoadingState from '../components/LoadingState.vue';
 import StartAgentPanel from '../components/StartAgentPanel.vue';
+import AgentSignInCard from '../components/AgentSignInCard.vue';
 
 const { toKebabCase } = useFormat();
 

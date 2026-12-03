@@ -23,6 +23,7 @@ import { useWorkspaceAgentLaunch } from '../composables/useWorkspaceAgentLaunch'
 import AgentPickerPanel from './AgentPickerPanel.vue'
 import SegmentedControl from './SegmentedControl.vue'
 import UnverifiedAgentConsent from './UnverifiedAgentConsent.vue'
+import AgentSignIn from './AgentSignIn.vue'
 import { MACHINE_ICON } from '../composables/useTeamMode'
 import { terminalPath } from '../composables/useTerminalView'
 import { launchFolderNote } from '../composables/useAgentLaunch'
@@ -205,6 +206,9 @@ async function start() {
         />
       </div>
       <UnverifiedAgentConsent v-if="unverifiedAgent" v-model="params.allowUnverified" id-prefix="start-agent" :agent="params.agent" />
+      <!-- How a gateway agent signs in on this machine, folded until asked. -->
+      <AgentSignIn v-if="machineId && selection.agent !== 'claude-code'" id-prefix="start-agent" :machine-id="machineId"
+                   :workspace-id="workspace?.id ?? ''" :agent="params.agent ?? ''" :allow-unverified="!!params.allowUnverified" />
 
       <!-- Said before the button rather than after it is pressed. -->
       <ul v-if="blockers.length" class="space-y-1">

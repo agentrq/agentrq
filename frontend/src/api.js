@@ -516,6 +516,64 @@ export async function fetchAcpModels(workspaceId, machineId, agent) {
 }
 
 /**
+ * How an agent signs in on a machine: each method, of type `agent` (the agent
+ * runs its own login), `terminal` or `env_var` (an API key, whose `vars` say
+ * which already hold a value there as `set`). `listed` false is a machine
+ * that could not say. Throws the server's reason for a machine that is not
+ * connected, or whose agentrqd is too old to sign an agent in.
+ */
+export async function fetchAcpAuthMethods(machineId, agent) {
+  const params = new URLSearchParams({ agent });
+  const res = await apiFetch(`${API_BASE_URL}/machines/${machineId}/acp-auth-methods?${params}`);
+  if (!res.ok) throw await responseError(res, 'Could not ask the machine how the agent signs in');
+  return res.json();
+}
+
+/**
+ * Save the values an agent's API key sign-in reads, on the machine:
+ * `values` is `[{ name, value }]`, and an empty value removes one. The server
+ * passes them on and keeps nothing.
+ */
+export async function saveAcpAgentKeys(machineId, { agent, method, values }) {
+  const res = await apiFetch(`${API_BASE_URL}/machines/${machineId}/acp-agent-keys`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ agent, method, values })
+  });
+  if (!res.ok) throw await responseError(res, 'Failed to save the keys');
+  return true;
+}
+
+/**
+ * Run one of an agent's sign-in methods in a terminal on a machine: the one
+ * running the workspace's agent when `machineId` is blank. Answers 202 with
+ * the session, whose terminal the person signs in at.
+ */
+export async function startAgentSignIn(workspaceId, { machineId = '', agent, method, methodType = '', allowUnverified = false, cols = 0, rows = 0 }) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/agent/sign-in`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ machineId, agent, method, methodType, allowUnverified, cols, rows })
+  });
+  if (!res.ok) throw await responseError(res, 'Failed to start the sign-in');
+  return res.json();
+}
+
+/**
+ * Close the sign-in link the workspace's agent waits on: 'accept' once the
+ * person signed in, 'cancel' to give up. Throws when it no longer waits.
+ */
+export async function answerAgentSignIn(workspaceId, requestId, action) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/agent/sign-in/answer`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestId, action })
+  });
+  if (!res.ok) throw await responseError(res, 'The agent is no longer waiting for this sign-in');
+  return true;
+}
+
+/**
  * Ask the daemon to end a session.
  *
  * Answers 202 for the same reason as launching: the daemon reports what

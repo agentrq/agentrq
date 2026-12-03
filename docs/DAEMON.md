@@ -298,16 +298,22 @@ The gateway always runs in ACP v1, where it only bridges the agent and AgentRQ
 speaks ACP itself. It needs an agentrqd newer than 0.10.3; a launch on an older
 one is refused.
 
-**Signing an ACP agent in.** The launch forms list how the chosen agent signs
-in, and **Sign in** opens the agent's own login in a terminal on the machine:
-the agent keeps the credentials it gets, where it always does. An agent that
-signs in with an API key asks for it by name instead. The key goes from your
-browser through the server, which neither keeps nor logs it, to agentrqd. The
-daemon keeps it in `agent-keys/<profile>.json` in its config folder, readable
-only by you, and gives it only to that agent when it starts. It takes only the
-variables the agent itself declares for that sign-in, so the server cannot set
-`PATH` or anything else an agent starts with. Signing in needs agentrqd 0.20.2
-or newer.
+**Signing an ACP agent in.** Under the agent, the launch forms offer **Sign
+in…**, which lists how the chosen agent signs in. **Sign in** opens the
+agent's own login in a terminal on the machine: the agent keeps the
+credentials it gets, where it always does. An agent that signs in with an API
+key asks for it by name instead. The key goes from your browser through the
+server, which neither keeps nor logs it, to agentrqd. The daemon keeps it in
+`agent-keys/<profile>.json` in its config folder, readable only by you, and
+gives it only to that agent when it starts, so an agent already running is
+restarted to use it. It takes only the variables the agent itself declares
+for that sign-in, so the server cannot set `PATH` or anything else an agent
+starts with. Signing in needs agentrqd 0.20.2 or newer.
+
+A turn the agent refuses for want of a sign-in ends with a note that offers
+**Sign in** for the machine running it. An agent that asks you to sign in at a
+link as it starts, as for a device code, shows the link on its workspace and
+its terminal: open it, sign in, then press **Done**.
 
 It will not run a shell, and it will not run a command the server sends it. The
 control panel asks for a *kind* — one of those three names — and the daemon

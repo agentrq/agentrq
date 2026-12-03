@@ -10,6 +10,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, h } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 
 const push = vi.fn()
 vi.mock('vue-router', () => ({
@@ -45,6 +46,7 @@ vi.mock('../src/api', () => ({
 
 const { default: SessionTerminalView } = await import('../src/views/SessionTerminalView.vue')
 const { useToasts } = await import('../src/composables/useToasts')
+const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 const button = (label) => [...document.body.querySelectorAll('button')].find((b) => b.textContent.trim() === label)
@@ -60,6 +62,7 @@ async function mount() {
 }
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   localStorage.clear()
   session = { id: 'sess-1', machineId: 'm1', kind: 'claude-code', status: 'running', workspaceId: 'ws1', workspaceName: 'Billing' }
   push.mockReset()
@@ -136,5 +139,26 @@ describe('SessionTerminalView: restarting the session', () => {
     session = { ...session, workspaceId: 'ws1', status: 'exited' }
     await mount()
     expect(button('Restart')).toBeFalsy()
+  })
+})
+
+// An agent that asks for a sign-in as it starts asks while its terminal is on
+// screen, so the link shows there as well as on the workspace.
+describe('SessionTerminalView: an agent waiting for a sign-in', () => {
+  it('shows the link above the terminal, and only for its own workspace', async () => {
+    const store = useWorkspaceStore()
+    const signIn = { requestId: 'r1', message: 'Enter code ABCD-1234', url: 'https://auth.example/device', expiresAt: '2999-01-01T00:00:00Z' }
+    store.workspaces = [{ id: 'ws1', agentSignIn: signIn }, { id: 'ws2' }]
+    const el = await mount()
+    expect(el.querySelector('[data-test="agent-sign-in-message"]').textContent).toBe('Enter code ABCD-1234')
+
+    app.unmount()
+    store.workspaces = [{ id: 'ws1' }, { id: 'ws2', agentSignIn: signIn }]
+    expect((await mount()).querySelector('[data-test="agent-sign-in-card"]')).toBeNull()
+  })
+
+  it('shows none for a session that names no workspace', async () => {
+    session = { ...session, workspaceId: '' }
+    expect((await mount()).querySelector('[data-test="agent-sign-in-card"]')).toBeNull()
   })
 })

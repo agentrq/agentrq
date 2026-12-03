@@ -27,6 +27,8 @@ import { useEventBus } from '../useEventBus'
 import { useToasts } from '../composables/useToasts'
 import { killSession } from '../api'
 import { useSessionRestart, canRestart, restartLabel } from '../composables/useSessionRestart'
+import AgentSignInCard from '../components/AgentSignInCard.vue'
+import { useWorkspaceStore } from '../stores/workspaceStore'
 
 const route = useRoute()
 const router = useRouter()
@@ -67,6 +69,13 @@ const machineHref = computed(() =>
  */
 const workspaceHref = computed(() =>
   session.value?.workspaceId ? `/workspaces/${session.value.workspaceId}` : ''
+)
+
+// An agent that asks for a sign-in as it starts asks while its terminal is
+// what is on screen.
+const workspaceStore = useWorkspaceStore()
+const agentSignIn = computed(() =>
+  session.value?.workspaceId ? workspaceStore.getWorkspace(session.value.workspaceId)?.agentSignIn : null
 )
 
 onMounted(() => {
@@ -173,6 +182,8 @@ async function restart() {
         </button>
       </div>
     </div>
+
+    <AgentSignInCard v-if="agentSignIn" class="shrink-0 mx-4" :workspace-id="session.workspaceId" :sign-in="agentSignIn" />
 
     <!-- A terminal that has ended says so. A blank rectangle is the worst
          version of this: it looks exactly like one that is simply quiet. -->

@@ -280,6 +280,12 @@ describe('parity with the interface', () => {
     fetchAdminConfigurations: 'needs the operator session above; the same non-grant',
     updateAdminConfiguration: 'needs the operator session above; the same non-grant',
     uploadAdminLoginIcon: 'needs the operator session above; the same non-grant',
+    // Signing an agent in is the person's own: their account, their key.
+    // An agent must not consent for them, as with allowUnverified.
+    fetchAcpAuthMethods: 'lists how the person signs an agent in; only the person acts on it',
+    saveAcpAgentKeys: 'carries the person\'s API key, which an agent must never hold',
+    startAgentSignIn: 'starts a login the person finishes at the machine\'s terminal',
+    answerAgentSignIn: 'says the person signed in at the agent\'s link, which only they know',
   };
 
   const apiFunctions = Object.entries(api)

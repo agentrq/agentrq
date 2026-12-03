@@ -43,6 +43,7 @@ import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import DeleteModal from '../components/DeleteModal.vue'
 import AgentPickerPanel from '../components/AgentPickerPanel.vue'
 import UnverifiedAgentConsent from '../components/UnverifiedAgentConsent.vue'
+import AgentSignIn from '../components/AgentSignIn.vue'
 import LaunchTargetInput from '../components/LaunchTargetInput.vue'
 import { WORKSPACE_ICON } from '../composables/useTeamMode'
 import MachineUsageTiles from '../components/MachineUsageTiles.vue'
@@ -591,6 +592,8 @@ async function restartSession(s) {
               />
             </div>
             <UnverifiedAgentConsent v-if="launchUnverifiedAgent" v-model="launchParams.allowUnverified" class="mt-3" id-prefix="launch" :agent="launchParams.agent" />
+            <AgentSignIn v-if="machineId && launchSelection.agent !== 'claude-code'" class="mt-3" id-prefix="launch" :machine-id="machineId"
+                         :workspace-id="launchWorkspace" :agent="launchParams.agent ?? ''" :allow-unverified="!!launchParams.allowUnverified" />
           </div>
 
           <!-- Said before the button rather than after it is pressed, beside

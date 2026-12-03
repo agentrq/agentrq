@@ -129,6 +129,14 @@ describe('endedReason', () => {
   it('explains a session that is not there at all', () => {
     expect(endedReason(null)).toContain('no longer on the machine')
   })
+  it('says of a sign-in that the login ended, not an agent', () => {
+    const signIn = { kind: 'acp-login' }
+    expect(endedReason({ ...signIn, status: 'failed', error: 'no such folder' })).toBe('The sign-in failed to start: no such folder')
+    expect(endedReason({ ...signIn, status: 'failed' })).toBe('The sign-in failed to start.')
+    expect(endedReason({ ...signIn, status: 'exited', exitCode: 1 })).toBe('The sign-in ended with code 1.')
+    expect(endedReason({ ...signIn, status: 'exited', exitCode: 0 })).toBe('The sign-in has finished.')
+    expect(endedReason({ ...signIn, status: 'killed' })).toBe('This session was stopped.')
+  })
 })
 
 describe('loading the session', () => {

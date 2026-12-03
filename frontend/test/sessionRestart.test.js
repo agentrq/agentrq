@@ -81,6 +81,9 @@ describe('canRestart', () => {
       expect(canRestart({ ...SESSION, [field]: '' })).toBe(false)
     }
   })
+  it('leaves a sign-in alone: a launch cannot name its login', () => {
+    expect(canRestart({ ...SESSION, kind: 'acp-login' })).toBe(false)
+  })
 })
 
 describe('restartLabel', () => {

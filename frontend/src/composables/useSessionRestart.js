@@ -24,7 +24,8 @@ const second = () => new Promise((resolve) => setTimeout(resolve, 1000))
 
 /** Whether a session names everything a restart needs to start it again. */
 export function canRestart(session) {
-  return Boolean(session?.id && session.workspaceId && session.machineId && session.kind)
+  // A sign-in starts again from the agent's sign-in methods, which name the login.
+  return Boolean(session?.id && session.workspaceId && session.machineId && session.kind && session.kind !== 'acp-login')
 }
 
 /**

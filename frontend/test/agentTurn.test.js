@@ -299,6 +299,15 @@ describe('agentIsBusy', () => {
     }
   })
 
+  // Typed only so the page can offer Sign in for the agent it names.
+  it('ends at the note asking the person to sign in', () => {
+    const note = {
+      id: 'n1', sender: 'agent', text: '⚠️ The agent needs you to sign in: press Sign in on this task.',
+      metadata: { type: 'sign_in_required', agent: 'example-agent' },
+    }
+    expect(agentIsBusy({ task: ongoing, workspace: gateway, messages: [fromHuman(), note] })).toBe(false)
+  })
+
   it('ends at a turn\'s stop-reason note where the agent can be stopped', () => {
     const note = { id: 'n1', sender: 'agent', text: '⚠️ The turn was cancelled before the agent finished.' }
     expect(agentIsBusy({ task: ongoing, workspace: gateway, messages: [fromHuman(), fromAgent(), note] })).toBe(false)
