@@ -41,7 +41,10 @@ import { useEventBus } from '../useEventBus'
 import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import DeleteModal from '../components/DeleteModal.vue'
-import AgentLaunchOptions from '../components/AgentLaunchOptions.vue'
+// PROTOTYPE: the one agent picker, as in Start agent.
+import AgentPickerPanel from '../components/AgentPickerPanel.vue'
+import UnverifiedAgentConsent from '../components/UnverifiedAgentConsent.vue'
+import { useLaunchPicker } from '../composables/useAgentPicker'
 import MachineUsageTiles from '../components/MachineUsageTiles.vue'
 import LaunchTargetInput from '../components/LaunchTargetInput.vue'
 import { WORKSPACE_ICON } from '../composables/useTeamMode'
@@ -79,12 +82,24 @@ const {
   canLaunch,
   launching,
   error: launchError,
-  acpAgents: launchAcpAgents,
   acpModels: launchAcpModels,
   claudeModels: launchClaudeModels,
-  pickAcpAgent: pickLaunchAcpAgent,
   unverifiedAgent: launchUnverifiedAgent,
 } = launcher
+const {
+  pick: launchPick,
+  agents: launchPickerAgents,
+  picked: launchPicked,
+  addAgent: addLaunchAgent,
+  recall: recallLaunchAgent,
+  remember: rememberLaunchPick,
+} = useLaunchPicker({
+  kind: launchKind,
+  params: launchParams,
+  claudeModels: launchClaudeModels,
+  acpModels: launchAcpModels,
+  workspaceId: () => launchWorkspace.value,
+})
 
 const liveCount = computed(() => liveSessions.value.length)
 const updateText = computed(() => updateConsequence(liveCount.value))
@@ -256,6 +271,7 @@ async function startAgent() {
     notifyError(launchError.value)
     return
   }
+  rememberLaunchPick()
   // Asked, not running: the daemon reports its own state over the event
   // stream, and the session list is already listening for it.
   notifySuccess('Asked the machine to start the agent')
@@ -559,16 +575,12 @@ async function restartSession(s) {
             />
           </div>
 
-          <AgentLaunchOptions
-            id-prefix="launch"
-            v-model:kind="launchKind"
-            v-model:params="launchParams"
-            :claude-models="launchClaudeModels"
-            :acp-models="launchAcpModels"
-            :acp-agents="launchAcpAgents"
-            :unverified-agent="launchUnverifiedAgent"
-            @pick="pickLaunchAcpAgent"
-          />
+          <!-- PROTOTYPE: the picker Start agent and the task composer use. The
+               machine is this one, so only the workspace is asked above. -->
+          <div class="border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden" data-test="launch-picker">
+            <AgentPickerPanel v-model="launchPick" :agents="launchPickerAgents" launch :height="296" :recall="recallLaunchAgent" @add="addLaunchAgent" />
+          </div>
+          <UnverifiedAgentConsent v-if="launchUnverifiedAgent" v-model="launchParams.allowUnverified" id-prefix="launch" :agent="launchParams.agent" />
 
           <!-- Said before the button rather than after it is pressed. -->
           <ul v-if="launchBlockers.length" class="space-y-1">
@@ -590,7 +602,7 @@ async function restartSession(s) {
               @click="startAgent"
               :class="PRIMARY_BUTTON"
             >
-              {{ launching ? 'Starting…' : 'Start agent' }}
+              {{ launching ? 'Starting…' : `Start ${launchPicked?.name ?? 'agent'}` }}
             </button>
           </div>
         </div>

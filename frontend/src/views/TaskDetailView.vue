@@ -919,7 +919,7 @@
                 <div class="w-px h-4 bg-gray-200 dark:bg-zinc-700 mx-0.5"></div>
                 <AgentPickerChip :agents="agentPicker.agents.value" :selection="agentPicker.shown.value"
                                  :running="agentPicker.running.value?.agentId" :pending="agentPickerPending"
-                                 :disabled="offline" @pick="onAgentPick" @add="agentPicker.addAgent" />
+                                 :recall="agentPicker.recall" :disabled="offline" @pick="onAgentPick" @add="agentPicker.addAgent" />
               </template>
               <!-- YOLO Toggle -->
               <button type="button" @click.stop="toggleYOLO"
