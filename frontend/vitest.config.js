@@ -130,6 +130,7 @@ export default defineConfig({
         'src/composables/useTaskLinks.js',
         'src/components/TaskLinksPanel.vue',
         'src/components/ChatMinimap.vue',
+        'src/components/TaskSwipeRow.vue',
         'src/components/TaskAttachmentChips.vue',
         'src/components/AttachmentPreview.vue',
         'src/components/TaskOptionsTools.vue',

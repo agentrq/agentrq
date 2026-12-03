@@ -10,7 +10,7 @@
  * blanked the list while the next page loaded.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, h, reactive, ref } from 'vue'
 import { createPinia } from 'pinia'
 
@@ -81,6 +81,7 @@ vi.mock('../src/api', async (importOriginal) => ({
 const { default: TaskListView } = await import('../src/views/TaskListView.vue')
 const { default: TaskFeed } = await import('../src/components/TaskFeed.vue')
 const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
+const { openRow } = await import('../src/components/TaskSwipeRow.vue')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 let apps = []
@@ -490,6 +491,87 @@ describe('Move Up and Move Down', () => {
         rowOf(el, 'task c').querySelector('[title="Move Up"]').click()
         await settle()
         expect(useToasts().toasts.value.at(-1).message).toBe('Reorder Error: database unavailable')
+      })
+    })
+  }
+})
+
+// On a phone the hover row's buttons sit behind the row, a swipe left away.
+describe('on a phone', () => {
+  const ordered = () => [
+    { ...task('a'), sortOrder: 10 },
+    { ...task('b'), sortOrder: 20 },
+    { ...task('c'), sortOrder: 30 },
+  ]
+  const width = window.innerWidth
+  const Observer = globalThis.ResizeObserver
+  beforeEach(() => {
+    openRow.value = null
+    window.innerWidth = 390
+    globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb } observe() { this.cb([{ contentRect: { width: 390 } }]) } disconnect() {} }
+  })
+  afterEach(() => {
+    window.innerWidth = width
+    globalThis.ResizeObserver = Observer
+  })
+
+  const swipeOpen = async (el, title) => {
+    const slider = rowOf(el, title).parentElement
+    const fire = (type, x) => slider.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: 100 }))
+    fire('pointerdown', 380)
+    fire('pointermove', 300)
+    fire('pointermove', 40)
+    fire('pointerup', 40)
+    await settle()
+    return slider.closest('[data-test=swipe-row]').querySelector('[data-test=swipe-tray]')
+  }
+
+  const lists = {
+    'the sidebar task list': async () => {
+      pages = [ordered()]
+      return mount(TaskListView)
+    },
+    'a workspace task list': async () => {
+      fetchTasksPages = [ordered(), ordered()]
+      return mount(TaskFeed, { workspaceId: 'w1', filter: 'notstarted' })
+    },
+  }
+
+  for (const [name, open] of Object.entries(lists)) {
+    describe(name, () => {
+      it('hides the hover buttons and swipes them out instead', async () => {
+        const el = await open()
+        expect(rowOf(el, 'task b').querySelector('button[title]')).toBeNull()
+        const tray = await swipeOpen(el, 'task b')
+        expect([...tray.querySelectorAll('button')].map((b) => b.title)).toEqual(['Up', 'Down', 'Move', 'Edit', 'Delete'])
+      })
+
+      it('moves a task up and down from the tray', async () => {
+        const el = await open()
+        ;(await swipeOpen(el, 'task c')).querySelector('[data-test=swipe-up]').click()
+        await settle()
+        expect(updateTaskOrder).toHaveBeenLastCalledWith('w1', 'c', 15)
+        ;(await swipeOpen(el, 'task a')).querySelector('[data-test=swipe-down]').click()
+        await settle()
+        expect(updateTaskOrder).toHaveBeenLastCalledWith('w1', 'a', 25)
+      })
+
+      it('edits, moves and deletes from the tray', async () => {
+        const el = await open()
+        ;(await swipeOpen(el, 'task a')).querySelector('[data-test=swipe-edit]').click()
+        expect(push).toHaveBeenLastCalledWith('/workspaces/w1/tasks/a/edit')
+
+        ;(await swipeOpen(el, 'task a')).querySelector('[data-test=swipe-move]').click()
+        await settle()
+        button(el, 'Billing').click()
+        await settle()
+        button(el, 'Move').click()
+        await settle()
+        expect(moveTask).toHaveBeenCalledWith('w1', 'a', 'w3')
+
+        ;(await swipeOpen(el, 'task b')).querySelector('[data-test=swipe-delete]').click()
+        await settle()
+        expect(document.body.textContent).toContain('Delete Task')
       })
     })
   }

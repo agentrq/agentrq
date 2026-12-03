@@ -120,6 +120,27 @@ describe('Spin up on a task row', () => {
     expect(row('Fix login')).toBeUndefined()
   })
 
+  it('is in the swipe tray on a phone, and hands the task off from there', async () => {
+    const Observer = globalThis.ResizeObserver
+    globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb } observe() { this.cb([{ contentRect: { width: 390 } }]) } disconnect() {} }
+    try {
+      const { row } = await mount(PARENT)
+      expect(row('Fix login').querySelector('[title="Spin up in a fork"]')).toBe(null)
+      const slider = row('Fix login').parentElement
+      for (const [type, x] of [['pointerdown', 380], ['pointermove', 300], ['pointermove', 20], ['pointerup', 20]]) {
+        slider.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: 100 }))
+      }
+      await settle()
+      slider.parentElement.querySelector('[data-test=swipe-spinUp]').click()
+      await settle()
+      ;[...document.body.querySelectorAll('[data-test=spin-up] button')].find((b) => b.textContent.trim() === 'Spin up').click()
+      await settle()
+      expect(moveTask).toHaveBeenCalledWith('p1', 't1', 'f1')
+    } finally {
+      globalThis.ResizeObserver = Observer
+    }
+  })
+
   it('asks Claude Code\'s model and effort on sliders in the popover and sends them', async () => {
     const { row } = await mount(PARENT)
     row('Fix login').querySelector('[title="Spin up in a fork"]').click()
