@@ -169,6 +169,11 @@ func TestAKeyThatCannotBeSavedIsAnError(t *testing.T) {
 	if err := (&AgentKeys{Dir: locked}).Set("work", "glm-acp-agent", map[string]string{"K": "v"}); err == nil {
 		t.Error("Set succeeded in a folder it cannot write to")
 	}
+	// A first save, so nothing to read yet, under a folder it cannot write to:
+	// its own folder cannot be made.
+	if err := (&AgentKeys{Dir: filepath.Join(locked, "keys")}).Set("work", "glm-acp-agent", map[string]string{"K": "v"}); err == nil || !strings.Contains(err.Error(), "save keys") {
+		t.Errorf("Set = %v, want its folder refused", err)
+	}
 
 	k := &AgentKeys{Dir: t.TempDir()}
 	// The rename fails onto a folder with something in it, and leaves nothing.

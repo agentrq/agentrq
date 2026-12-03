@@ -604,6 +604,8 @@ func TestUIActionsPersistWithDistinctIDs(t *testing.T) {
 		{entity.ActionACPV1SessionRestoreFail, model.ActionIDACPV1SessionRestoreFail, "acp v1 session restore fail"},
 		{entity.ActionACPV1SessionRestart, model.ActionIDACPV1SessionRestart, "acp v1 session restart"},
 		{entity.ActionACPV1TurnStreamed, model.ActionIDACPV1TurnStreamed, "acp v1 turn streamed"},
+		{entity.ActionAgentSignIn, model.ActionIDAgentSignIn, "agent sign in"},
+		{entity.ActionAgentKeySave, model.ActionIDAgentKeySave, "agent key save"},
 		{entity.ActionTeamInviteEmailSent, model.ActionIDTeamInviteEmailSent, "team invite email sent"},
 		{entity.ActionTeamInviteEmailFailed, model.ActionIDTeamInviteEmailFailed, "team invite email failed"},
 		{entity.ActionTeamInviteRevoke, model.ActionIDTeamInviteRevoke, "team invite revoke"},
