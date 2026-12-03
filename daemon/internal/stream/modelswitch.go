@@ -29,8 +29,9 @@ func (s *Screen) ModelSwitchPrompt() bool {
 }
 
 // choiceSelected is one of Claude Code's numbered choices with its marker on it:
-// "❯ 1. Yes", a question waiting for a person.
-var choiceSelected = regexp.MustCompile(`^❯\s*\d+\.\s`)
+// "❯ 1. Yes", a question waiting for a person. A terminal UI may space it with
+// a non-breaking space, which \s does not match.
+var choiceSelected = regexp.MustCompile(`^❯[\s\x{00A0}]*\d+\.[\s\x{00A0}]`)
 
 // Asking reports whether Claude Code shows a question waiting for a person:
 // one of its numbered choices selected, as a permission or a switch asks.

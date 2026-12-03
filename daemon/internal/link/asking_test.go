@@ -5,7 +5,10 @@
 package link
 
 import (
+	"context"
 	"encoding/json"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,4 +75,31 @@ func TestASessionThatEndsAskingIsToldToHaveStopped(t *testing.T) {
 	if got := asked(t, b); got[1] {
 		t.Errorf("told %v, want it to have stopped asking", got)
 	}
+}
+
+// discard is a stream's sender that drops what it is sent.
+type discard struct{}
+
+func (discard) Send(wire.Frame) error { return nil }
+
+// A question the backend cannot be told of is logged, and the watch goes on.
+func TestAQuestionThatCannotBeToldIsLogged(t *testing.T) {
+	quickQuestions(t)
+	var logged syncBuffer
+	l := &Link{streams: newStreams(), Log: slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	p := l.streams.open(9, 120, 30, discard{})
+	if _, err := p.Screen.Write(switchQuestion(false)); err != nil {
+		t.Fatal(err)
+	}
+	closed := &Conn{out: make(chan []byte, 1), done: make(chan struct{})}
+	close(closed.done)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		l.watchQuestions(ctx, closed)
+		close(stopped)
+	}()
+	waitFor(t, func() bool { return strings.Contains(logged.String(), "could not say whether a session is asking") }, "a question that could not be told was not logged")
+	cancel()
+	<-stopped
 }

@@ -63,6 +63,7 @@ func TestAsking(t *testing.T) {
 		{"nothing printed", nil, false},
 		{"a question with a choice selected", modelSwitchPrompt("no"), true},
 		{"a permission question", []byte("Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No"), true},
+		{"a choice spaced with non-breaking spaces", []byte("Do you want to proceed?\r\n ❯\u00a01.\u00a0Yes\r\n   2. No"), true},
 		{"the choices with none selected", modelSwitchPrompt(""), false},
 		{"a marker on something that is not a choice", []byte("❯ fix the failing test"), false},
 	} {
