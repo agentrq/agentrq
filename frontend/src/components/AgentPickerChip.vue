@@ -11,7 +11,8 @@
   AgentEffortPicker do: "…" until the agent's own report confirms the change,
   and back to what is true if it never does.
 
-  A pick is sent when the popover closes, so a model and an effort chosen
+  A pick is sent when the person closes the popover (a click outside, or the
+  chip again), never on the pick itself, so a model and an effort chosen
   together are one visit, not two. Nothing shows unless the agent offers a
   choice it will act on: Claude Code in a terminal takes its model at launch.
 -->
@@ -214,7 +215,7 @@ const CHIP = {
            class="fixed z-50 w-[420px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl overflow-hidden"
            :class="!placed && 'invisible'"
            :style="{ top: `${position.top}px`, left: `${position.left}px`, maxWidth: `${position.maxWidth}px` }" @click.stop>
-        <AgentPickerPanel v-model="draft" :agents="[agent]" :rail="false" :models="modelList" :efforts="effortList" :height="panelHeight" @done="close" />
+        <AgentPickerPanel v-model="draft" :agents="[agent]" :rail="false" :models="modelList" :efforts="effortList" :height="panelHeight" />
         <!-- What typing into Claude Code means, said before it is done. -->
         <p v-if="viaTerminal" data-test="agent-picker-chip-terminal-note"
            class="px-3.5 py-2.5 border-t border-gray-100 dark:border-zinc-800 text-[10px] leading-4 text-gray-500 dark:text-zinc-400">

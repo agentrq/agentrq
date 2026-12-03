@@ -48,9 +48,9 @@ const props = defineProps({
   /** In pixels; 0 leaves it to the parent, which sizes the box. */
   height: { type: Number, default: 296 },
 })
+// A pick only changes the selection: a popover around this closes when the
+// person closes it, never on a pick, so nothing is sent before they are done.
 const selection = defineModel({ type: Object, required: true })
-// The last column was answered: a popover may close.
-const emit = defineEmits(['done'])
 
 // The store is reached only once a tip is shown, as SegmentedControl does,
 // so a click works where no store is set up.
@@ -167,7 +167,6 @@ async function toggleAdding() {
 // ── Effort ───────────────────────────────────────────────────────────────
 function pickEffort(id) {
   selection.value = { ...selection.value, effort: id }
-  emit('done')
 }
 
 function pickAutocompact(id) {
