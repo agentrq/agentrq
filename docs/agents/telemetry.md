@@ -15,8 +15,10 @@ makes them self-evidently true. A few happen entirely in the browser and are
 - **`notStored` in `controller/telemetry` lists the actions counted on
   Prometheus only**, never written to the database: `hook_receive`, one per
   provider request. Add one there, not a counter of its own. A CRUD action's
-  `sub_action` comes only from `crudSubActions` (a hook request's outcome),
-  each primed at 0; any other value counts as `unknown`.
+  `sub_action` comes only from `crudSubActions` (a hook request's outcome, a
+  Git Sync push's `success`/`failed`), each primed at 0; any other value
+  counts as `unknown`. A `crudSubAction` key there skips storage for that
+  outcome alone: a failed push is never stored, so a stored push happened.
 - **A hook action's `hook` label comes from memory, never a query** on the
   emit path: a built-in's own name, `custom` for an account's own hook (its
   owner picks the name, which would grow the label set), `unknown` for a

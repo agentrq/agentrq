@@ -107,7 +107,13 @@ func New(p Params) Controller {
 func (c *controller) primeActions() {
 	for id := 0; id < 256; id++ {
 		if _, ok := crudActionID(entity.Action(id)); ok && !slices.Contains(entity.HookActions, entity.Action(id)) {
-			c.actions.WithLabelValues(entity.Action(id).String(), "", "")
+			subs, ok := crudSubActions[entity.Action(id)]
+			if !ok {
+				subs = []string{""}
+			}
+			for _, sub := range subs {
+				c.actions.WithLabelValues(entity.Action(id).String(), sub, "")
+			}
 		}
 		action := mcpAction(id)
 		switch {
@@ -145,15 +151,20 @@ func (c *controller) primeHook(hook string) {
 }
 
 // notStored are the actions counted on Prometheus only, never written to the
-// database: ones so frequent that a row each would outgrow what they tell.
+// database: ones so frequent that a row each would outgrow what they tell,
+// and a failed git sync push, so a stored push is always one that happened.
 var notStored = map[fmt.Stringer]struct{}{
 	entity.ActionHookReceive: {},
+	crudSubAction{entity.ActionGitSyncPush, entity.GitSyncPushFailed}:     {},
+	crudSubAction{entity.ActionTeamGitSyncPush, entity.GitSyncPushFailed}: {},
 }
 
 // crudSubActions are the sub-action labels a CRUD action may be counted
 // under; any other is "unknown", so a caller cannot grow the label set.
 var crudSubActions = map[entity.Action][]string{
-	entity.ActionHookReceive: entity.HookReceiveOutcomes,
+	entity.ActionHookReceive:     entity.HookReceiveOutcomes,
+	entity.ActionGitSyncPush:     entity.GitSyncPushOutcomes,
+	entity.ActionTeamGitSyncPush: entity.GitSyncPushOutcomes,
 }
 
 // crudSubAction is the label a CRUD event's sub-action is counted under.
@@ -184,7 +195,9 @@ func (c *controller) enqueueHook(t model.Telemetry, action, tool fmt.Stringer, h
 		}
 		c.actions.WithLabelValues(action.String(), tool.String(), hook).Inc()
 	}
-	if _, skip := notStored[action]; c.skipStorage || skip {
+	_, skip := notStored[action]
+	_, skipSub := notStored[tool]
+	if c.skipStorage || skip || skipSub {
 		return
 	}
 	c.queue <- t

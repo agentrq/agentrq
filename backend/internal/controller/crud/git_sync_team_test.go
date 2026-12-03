@@ -6,6 +6,7 @@ package crud
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -91,6 +92,9 @@ func TestGitSync_TeamWorkspace(t *testing.T) {
 	rs, _ = e.c.GetTeamGitSync(e.ctx, teamSyncReq(skOther, 0))
 	if !strings.Contains(rs.LastError, "no longer in the team") {
 		t.Fatalf("after leaving the sync reads %+v", rs)
+	}
+	if got := e.events.pushOutcomes(); !slices.Equal(got, []string{entity.GitSyncPushSuccess, entity.GitSyncPushSuccess, entity.GitSyncPushFailed}) || e.events.actions[len(e.events.actions)-1] != entity.ActionTeamGitSyncPush {
+		t.Fatalf("push outcomes %v, events %v", got, e.events.actions)
 	}
 
 	// A teammate saves it again, and stops it.

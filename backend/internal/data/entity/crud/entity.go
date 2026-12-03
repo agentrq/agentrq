@@ -2023,11 +2023,12 @@ const (
 	// a member's workspace. Emitted by the backend; no workspace.
 	ActionTeamWorkspaceTextsSave Action = 159
 	// A workspace's git sync set up or changed, and a push of its skills
-	// and memory that made a commit. Emitted by the backend.
+	// and memory, under its outcome (GitSyncPushOutcomes): one that made a
+	// commit, or one that failed. Emitted by the backend.
 	ActionGitSyncSave Action = 160
 	ActionGitSyncPush Action = 161
 	// A team workspace's git sync set up or changed by a member, and a push
-	// of its skills that made a commit. Emitted by the backend; no
+	// of its skills, under its outcome as above. Emitted by the backend; no
 	// workspace.
 	ActionTeamGitSyncSave Action = 162
 	ActionTeamGitSyncPush Action = 163
@@ -2036,6 +2037,16 @@ const (
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
 // ActionHookReceive is counted under, named as its delivery's status.
 var HookReceiveOutcomes = []string{"published", "rejected", "ignored", "duplicate", "failed"}
+
+// How a git sync push ends: the sub-actions ActionGitSyncPush and
+// ActionTeamGitSyncPush are counted under.
+const (
+	GitSyncPushSuccess = "success"
+	GitSyncPushFailed  = "failed"
+)
+
+// GitSyncPushOutcomes are every outcome a git sync push is counted under.
+var GitSyncPushOutcomes = []string{GitSyncPushSuccess, GitSyncPushFailed}
 
 // The hook label of a hook action that is not a built-in hook's name: an
 // account's own hook, whose name is its owner's to choose, and a
