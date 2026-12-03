@@ -2747,16 +2747,20 @@ type (
 		// Carried beside the id because the id is not an answer to anybody:
 		// a machine runs agents for several workspaces at once, and a list of
 		// sessions that says only "claude-code" three times cannot be read.
-		WorkspaceName string     `json:"workspaceName,omitempty"`
-		Kind          string     `json:"kind"`
-		Status        string     `json:"status"`
-		ExitCode      *int       `json:"exitCode,omitempty"`
-		Restored      bool       `json:"restored,omitempty"`
-		Cols          int        `json:"cols,omitempty"`
-		Rows          int        `json:"rows,omitempty"`
-		StartedAt     *time.Time `json:"startedAt,omitempty"`
-		EndedAt       *time.Time `json:"endedAt,omitempty"`
-		CreatedAt     time.Time  `json:"createdAt"`
+		WorkspaceName string `json:"workspaceName,omitempty"`
+		Kind          string `json:"kind"`
+		// Model and Effort are what the launch asked for, blank for the
+		// agent's default: Claude Code in a terminal reports neither.
+		Model     string     `json:"model,omitempty"`
+		Effort    string     `json:"effort,omitempty"`
+		Status    string     `json:"status"`
+		ExitCode  *int       `json:"exitCode,omitempty"`
+		Restored  bool       `json:"restored,omitempty"`
+		Cols      int        `json:"cols,omitempty"`
+		Rows      int        `json:"rows,omitempty"`
+		StartedAt *time.Time `json:"startedAt,omitempty"`
+		EndedAt   *time.Time `json:"endedAt,omitempty"`
+		CreatedAt time.Time  `json:"createdAt"`
 	}
 
 	CreateSessionRequest struct {
@@ -2765,8 +2769,18 @@ type (
 		WorkspaceID string
 		Kind        string
 		Model       string
+		Effort      string
 		Cols        uint16
 		Rows        uint16
+	}
+
+	// RecordSessionOptionsRequest is the model or effort last asked of a
+	// running session's agent, blank for unchanged. IDs are base62.
+	RecordSessionOptionsRequest struct {
+		UserID    string
+		SessionID string
+		Model     string
+		Effort    string
 	}
 
 	// RecordSessionActivityRequest is what a heartbeat said of each session's

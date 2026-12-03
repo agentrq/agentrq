@@ -121,7 +121,7 @@ func TestGetSessionNamesTheWorkspace(t *testing.T) {
 	uid := monoflake.IDFromBase62(testUserBase62).Int64()
 
 	env.repo.EXPECT().GetSession(gomock.Any(), int64(9), uid).
-		Return(model.Session{ID: 9, MachineID: 3, WorkspaceID: 7, Kind: "claude-code"}, nil)
+		Return(model.Session{ID: 9, MachineID: 3, WorkspaceID: 7, Kind: "claude-code", Model: "opus", Effort: "high"}, nil)
 	env.repo.EXPECT().WorkspaceNamesByID(gomock.Any(), []int64{7}, uid).
 		Return(map[int64]string{7: "Q3 migration"}, nil)
 	env.repo.EXPECT().GetMachine(gomock.Any(), int64(3), uid).
@@ -135,6 +135,11 @@ func TestGetSessionNamesTheWorkspace(t *testing.T) {
 	}
 	if rs.Session.WorkspaceName != "Q3 migration" {
 		t.Errorf("name = %q", rs.Session.WorkspaceName)
+	}
+	// What the launch asked for, which is all a task's chip can say of
+	// Claude Code in a terminal.
+	if rs.Session.Model != "opus" || rs.Session.Effort != "high" {
+		t.Errorf("model, effort = %q, %q", rs.Session.Model, rs.Session.Effort)
 	}
 }
 

@@ -293,6 +293,19 @@ func (r *repository) RecordSessionActivity(ctx context.Context, machineID int64,
 	return nil
 }
 
+// RecordSessionOptions keeps the model or effort last asked of a running
+// session's agent; a blank one is left as it was.
+func (r *repository) RecordSessionOptions(ctx context.Context, id, userID int64, modelID, effort string) error {
+	fields := map[string]any{"updated_at": time.Now()}
+	if modelID != "" {
+		fields["model"] = modelID
+	}
+	if effort != "" {
+		fields["effort"] = effort
+	}
+	return r.conn(ctx).Model(&model.Session{}).Where("id = ? AND user_id = ?", id, userID).Updates(fields).Error
+}
+
 // ListLiveSessionsByUser returns the sessions still starting or running on
 // any of a user's machines.
 func (r *repository) ListLiveSessionsByUser(ctx context.Context, userID int64) ([]model.Session, error) {

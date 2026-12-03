@@ -104,6 +104,7 @@ type (
 	// share.
 	agentLauncher interface {
 		Launch(ctx context.Context, rq agentlaunch.Request) (*entity.CreateSessionResponse, error)
+		SetClaudeOption(ctx context.Context, rq agentlaunch.ClaudeOptionRequest) (*entity.SessionView, error)
 	}
 
 	// forkMerger is forkmerge.Merger, the one merge REST and CoreMCP share.
@@ -798,7 +799,13 @@ func (h *handler) setAgentModel() fiber.Handler {
 
 		switch err := srv.SetAgentModel(c.RequestCtx(), rq.ModelID); {
 		case errors.Is(err, mcpctrl.ErrModelSelectUnsupported):
-			return c.Status(http.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+			// An agent that cannot switch itself may be Claude Code in a
+			// terminal, which switches when /model is typed into it.
+			if answered, err := h.switchClaudeInTerminal(ctx, c, agentlaunch.ClaudeOptionRequest{
+				UserID: userID, WorkspaceID: c.Params("id"), Model: rq.ModelID,
+			}); answered {
+				return err
+			}
 		case errors.Is(err, mcpctrl.ErrModelNotOffered):
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 		case errors.Is(err, mcpctrl.ErrModelSetNotDelivered):
@@ -832,6 +839,19 @@ func (h *handler) setAgentModel() fiber.Handler {
 	}
 }
 
+// switchClaudeInTerminal types a switch into the workspace's Claude Code
+// terminal, for an agent that cannot switch itself. answered is false only when
+// the switch was typed, and the caller goes on to accept it.
+func (h *handler) switchClaudeInTerminal(ctx context.Context, c fiber.Ctx, rq agentlaunch.ClaudeOptionRequest) (answered bool, err error) {
+	switch _, serr := h.launcher.SetClaudeOption(ctx, rq); {
+	case errors.Is(serr, agentlaunch.ErrNoClaudeTerminal):
+		return true, c.Status(http.StatusConflict).JSON(fiber.Map{"error": "the connected agent cannot be told to switch, and no Claude Code runs in a terminal here"})
+	case serr != nil:
+		return true, sendError(c, serr)
+	}
+	return false, nil
+}
+
 // setAgentEffort asks the workspace's connected agent to switch reasoning
 // level, refusing with the same reasons setAgentModel gives.
 func (h *handler) setAgentEffort() fiber.Handler {
@@ -859,7 +879,14 @@ func (h *handler) setAgentEffort() fiber.Handler {
 		}
 
 		switch err := srv.SetAgentEffort(c.RequestCtx(), rq.Effort); {
-		case errors.Is(err, mcpctrl.ErrEffortSelectUnsupported), errors.Is(err, mcpctrl.ErrEffortSetNotDelivered):
+		case errors.Is(err, mcpctrl.ErrEffortSelectUnsupported):
+			// Likewise Claude Code in a terminal, which takes /effort.
+			if answered, err := h.switchClaudeInTerminal(ctx, c, agentlaunch.ClaudeOptionRequest{
+				UserID: userID, WorkspaceID: c.Params("id"), Effort: rq.Effort,
+			}); answered {
+				return err
+			}
+		case errors.Is(err, mcpctrl.ErrEffortSetNotDelivered):
 			return c.Status(http.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 		case errors.Is(err, mcpctrl.ErrEffortNotOffered):
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})

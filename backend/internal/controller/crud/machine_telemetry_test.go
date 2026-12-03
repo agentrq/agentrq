@@ -267,17 +267,23 @@ func TestUpdateMachineCountsTheKillSwitchTransition(t *testing.T) {
 func TestCreateSessionCountsItAgainstItsWorkspace(t *testing.T) {
 	env := newMachineTelemetryEnv(t)
 	env.idgen.EXPECT().NextID().Return(int64(500))
+	var stored model.Session
 	env.repo.EXPECT().CreateSession(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ context.Context, s model.Session) (model.Session, error) { return s, nil })
+		DoAndReturn(func(_ context.Context, s model.Session) (model.Session, error) { stored = s; return s, nil })
 
 	_, err := env.controller.CreateSession(t.Context(), entity.CreateSessionRequest{
 		UserID:      testUserIDStr,
 		MachineID:   monoflake.ID(9).String(),
 		WorkspaceID: monoflake.ID(testWorkspaceID).String(),
 		Kind:        "claude-code",
+		Model:       "opus",
+		Effort:      "high",
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if stored.Model != "opus" || stored.Effort != "high" {
+		t.Errorf("stored model, effort = %q, %q", stored.Model, stored.Effort)
 	}
 
 	ev := env.only(t)

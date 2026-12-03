@@ -19,6 +19,17 @@ func (c *controller) RecordSessionActivity(ctx context.Context, req entity.Recor
 	return c.repository.RecordSessionActivity(ctx, req.MachineID, req.Sessions)
 }
 
+// RecordSessionOptions keeps the model or effort last asked of a session's
+// agent, which Claude Code in a terminal never reports itself.
+func (c *controller) RecordSessionOptions(ctx context.Context, req entity.RecordSessionOptionsRequest) error {
+	uid := monoflake.IDFromBase62(req.UserID).Int64()
+	id := monoflake.IDFromBase62(req.SessionID).Int64()
+	if uid == 0 || id == 0 {
+		return fmt.Errorf("invalid session")
+	}
+	return c.repository.RecordSessionOptions(ctx, id, uid, req.Model, req.Effort)
+}
+
 // ListAgentActivity is what the database knows of each workspace's agent: its
 // live session, newest first if there are several, and its latest ongoing
 // task. Whether it is connected is the MCP server's to say, not this.

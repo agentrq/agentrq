@@ -664,8 +664,10 @@ type (
 		StartedAt *time.Time
 		EndedAt   *time.Time
 
-		// Model is what the launch asked for, empty for the agent's default.
-		Model string `gorm:"type:varchar(128)"`
+		// Model is what the launch asked for, empty for the agent's default,
+		// and Effort likewise: what the task's chip shows for Claude Code.
+		Model  string `gorm:"type:varchar(128)"`
+		Effort string `gorm:"type:varchar(16)"`
 		// What the daemon's heartbeat last said of the terminal: when it last
 		// printed, and whether a usage-limit notice is on it, until when.
 		LastOutputAt  *time.Time
