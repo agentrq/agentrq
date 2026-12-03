@@ -698,6 +698,10 @@ type (
 		// and Effort likewise: what the task's chip shows for Claude Code.
 		Model  string `gorm:"type:varchar(128)"`
 		Effort string `gorm:"type:varchar(16)"`
+		// Agent is the agent the session runs, as a launch names it
+		// (entity.SessionAgent): claude-code, or an ACP agent's registry id.
+		// Empty on a row from before it was kept.
+		Agent string `gorm:"type:varchar(128)"`
 		// Asking is the agent's question waiting on its terminal for a person,
 		// as its daemon last said.
 		Asking bool `gorm:"default:false"`

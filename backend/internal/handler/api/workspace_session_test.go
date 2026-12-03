@@ -23,15 +23,28 @@ import (
 type sessionCrud struct {
 	crud.Controller
 	active func(ctx context.Context, req entity.ActiveSessionRequest) (*entity.SessionView, error)
+	// list, when set, is every session running, in place of active.
+	list []entity.SessionView
 	// What the handler asked for, so the test can check the request was
 	// assembled from the path and the session rather than from anything a
 	// caller could choose.
 	saw entity.ActiveSessionRequest
 }
 
-func (s *sessionCrud) ActiveSessionForWorkspace(ctx context.Context, req entity.ActiveSessionRequest) (*entity.SessionView, error) {
+func (s *sessionCrud) ActiveSessionsForWorkspace(ctx context.Context, req entity.ActiveSessionRequest) (*entity.ActiveSessionsResponse, error) {
 	s.saw = req
-	return s.active(ctx, req)
+	if s.list != nil {
+		return &entity.ActiveSessionsResponse{Sessions: s.list}, nil
+	}
+	v, err := s.active(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	rs := &entity.ActiveSessionsResponse{Sessions: []entity.SessionView{}}
+	if v != nil {
+		rs.Sessions = append(rs.Sessions, *v)
+	}
+	return rs, nil
 }
 
 var testSessionWorkspaceID = monoflake.ID(4242).String()
@@ -127,6 +140,35 @@ func TestWorkspaceSessionSaysNullWhenNothingIsRunning(t *testing.T) {
 	}
 	if string(body) != "null" {
 		t.Errorf("session = %s, want null", body)
+	}
+	if string(raw["sessions"]) != "[]" {
+		t.Errorf("sessions = %s, want an empty list", raw["sessions"])
+	}
+}
+
+// Every agent the workspace runs is listed, newest first, and session stays
+// the newest of them for the callers that know only one.
+func TestWorkspaceSessionListsEveryAgent(t *testing.T) {
+	c := &sessionCrud{}
+	c.list = []entity.SessionView{
+		{ID: monoflake.ID(78).String(), Kind: "acp-gateway", Agent: "codex-acp", Status: "running"},
+		{ID: monoflake.ID(77).String(), Kind: "claude-code", Agent: "claude-code", Status: "running"},
+	}
+	res, _ := workspaceSessionApp(c).Test(
+		httptest.NewRequest(http.MethodGet, "/workspaces/"+testSessionWorkspaceID+"/session", nil))
+
+	var body struct {
+		Session  map[string]any   `json:"session"`
+		Sessions []map[string]any `json:"sessions"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(body.Sessions) != 2 || body.Sessions[0]["agent"] != "codex-acp" || body.Sessions[1]["agent"] != "claude-code" {
+		t.Errorf("sessions = %v", body.Sessions)
+	}
+	if body.Session["id"] != monoflake.ID(78).String() {
+		t.Errorf("session = %v, want the newest", body.Session)
 	}
 }
 

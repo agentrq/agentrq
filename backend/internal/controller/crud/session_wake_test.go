@@ -46,8 +46,13 @@ func TestReconcileSessionsDecidesWhatAWokenMachineKeeps(t *testing.T) {
 	for ws, err := range map[int64]error{102: nil, 105: base.ErrNotFound, 106: nil, 107: broken, 108: nil, 109: nil, 110: nil} {
 		env.repo.EXPECT().GetWorkspace(gomock.Any(), ws, owner).Return(model.Workspace{ID: ws}, err)
 	}
-	for ws, err := range map[int64]error{102: base.ErrNotFound, 106: nil, 108: broken, 109: base.ErrNotFound, 110: base.ErrNotFound} {
-		env.repo.EXPECT().ActiveSessionForWorkspace(gomock.Any(), ws, owner).Return(model.Session{ID: 99}, err)
+	// 106 runs another agent; the rest run none, or cannot be read.
+	for ws, rows := range map[int64][]model.Session{102: nil, 106: {{ID: 99, Kind: "claude-code"}}, 108: nil, 109: nil, 110: nil} {
+		var err error
+		if ws == 108 {
+			err = broken
+		}
+		env.repo.EXPECT().ActiveSessionsForWorkspace(gomock.Any(), ws, owner).Return(rows, err)
 	}
 	env.repo.EXPECT().ResumeSession(gomock.Any(), int64(2), machineID).Return(true, nil)
 	env.repo.EXPECT().ResumeSession(gomock.Any(), int64(9), machineID).Return(false, nil)
@@ -79,6 +84,40 @@ func TestReconcileSessionsDecidesWhatAWokenMachineKeeps(t *testing.T) {
 	}
 	if ev := (*env.events)[3]; ev.ResourceID != 6 || ev.WorkspaceID != 106 || ev.UserID != owner {
 		t.Errorf("refusal = %+v", ev)
+	}
+}
+
+// With several agents allowed, an away session comes back beside another
+// agent, but not beside a second copy of its own; a row naming itself is not
+// another agent.
+func TestMayResumeBesideOtherAgents(t *testing.T) {
+	claude := model.Session{ID: 2, UserID: 77, WorkspaceID: 102, Kind: "claude-code", Agent: "claude-code", Status: "away"}
+	codex := model.Session{ID: 3, Kind: "acp-gateway", Agent: "codex-acp", Status: "running"}
+	another := model.Session{ID: 4, Kind: "claude-code", Agent: "claude-code", Status: "running"}
+	for _, tc := range []struct {
+		name    string
+		several bool
+		active  []model.Session
+		want    bool
+	}{
+		{"one agent a workspace: any other refuses", false, []model.Session{codex}, false},
+		{"several: beside another agent", true, []model.Session{codex}, true},
+		{"several: beside its own agent", true, []model.Session{codex, another}, false},
+		{"its own row", false, []model.Session{claude}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			was := entity.SeveralAgents
+			entity.SeveralAgents = tc.several
+			t.Cleanup(func() { entity.SeveralAgents = was })
+
+			env := newMachineTelemetryEnv(t)
+			env.repo.EXPECT().GetWorkspace(gomock.Any(), int64(102), int64(77)).Return(model.Workspace{ID: 102}, nil)
+			env.repo.EXPECT().ActiveSessionsForWorkspace(gomock.Any(), int64(102), int64(77)).Return(tc.active, nil)
+			got, err := env.controller.(*controller).mayResume(t.Context(), claude)
+			if err != nil || got != tc.want {
+				t.Errorf("mayResume = %v, %v; want %v", got, err, tc.want)
+			}
+		})
 	}
 }
 

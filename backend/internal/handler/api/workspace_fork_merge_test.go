@@ -54,11 +54,15 @@ func (m *mergeCrud) CheckForkMerge(_ context.Context, req entity.MergeForkReques
 	return m.checkErr
 }
 
-func (m *mergeCrud) ActiveSessionForWorkspace(_ context.Context, req entity.ActiveSessionRequest) (*entity.SessionView, error) {
+func (m *mergeCrud) ActiveSessionsForWorkspace(_ context.Context, req entity.ActiveSessionRequest) (*entity.ActiveSessionsResponse, error) {
 	if req.WorkspaceID != monoflake.ID(wfForkID).String() || req.UserID != monoflake.ID(100).String() {
 		return nil, errors.New("asked about the wrong workspace")
 	}
-	return m.session, nil
+	rs := &entity.ActiveSessionsResponse{}
+	if m.session != nil {
+		rs.Sessions = append(rs.Sessions, *m.session)
+	}
+	return rs, nil
 }
 
 func (m *mergeCrud) ForkFolderMachines(context.Context, entity.ActiveSessionRequest) ([]string, error) {

@@ -64,6 +64,9 @@ func TestManager_AgentSnapshots(t *testing.T) {
 	if got := m.Agents(1); len(got) != 1 || got[0].Agent != "codex-acp" {
 		t.Errorf("Agents = %+v, want the server's codex-acp", got)
 	}
+	if !m.IsAgentConnectedAs(1, "codex-acp") || m.IsAgentConnectedAs(1, "claude-code") {
+		t.Error("IsAgentConnectedAs should name codex-acp alone")
+	}
 }
 
 func TestAction_String(t *testing.T) {

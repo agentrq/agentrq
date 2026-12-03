@@ -2668,6 +2668,15 @@ type (
 	ActiveSessionRequest struct {
 		UserID      string
 		WorkspaceID string
+		// Agent narrows it to one agent's session (SessionAgent); blank asks
+		// for any agent's.
+		Agent string
+	}
+
+	// ActiveSessionsResponse is every agent running for a workspace, the
+	// newest first.
+	ActiveSessionsResponse struct {
+		Sessions []SessionView
 	}
 
 	// RecordSessionKillRequest counts a person stopping an agent.
@@ -2751,8 +2760,12 @@ type (
 	// SessionView full of zero values. An empty struct would arrive at the
 	// interface as a session with no id, which reads as a session right up to
 	// the point something tries to open it.
+	//
+	// Sessions is every agent running there, newest first; Session is the
+	// newest of them, for the callers that know only one.
 	WorkspaceSessionResponse struct {
-		Session *SessionView `json:"session"`
+		Session  *SessionView  `json:"session"`
+		Sessions []SessionView `json:"sessions"`
 	}
 
 	ListMachinesRequest struct {
@@ -2811,6 +2824,9 @@ type (
 		// sessions that says only "claude-code" three times cannot be read.
 		WorkspaceName string `json:"workspaceName,omitempty"`
 		Kind          string `json:"kind"`
+		// Agent is the agent it runs, as a launch names it: claude-code, or
+		// an ACP agent's registry id. Blank on a session from before.
+		Agent string `json:"agent,omitempty"`
 		// Model and Effort are what the launch asked for, blank for the
 		// agent's default: Claude Code in a terminal reports neither.
 		Model  string `json:"model,omitempty"`
@@ -2832,6 +2848,7 @@ type (
 		MachineID   string
 		WorkspaceID string
 		Kind        string
+		Agent       string
 		Model       string
 		Effort      string
 		Cols        uint16
@@ -3063,3 +3080,43 @@ func NewForkError(kind error, message string) error {
 // completed task back to ongoing: the status changed silently, and an agent
 // that acted on the reply left the task ongoing.
 const TaskReopenedNotice = "This reply reopened the task (now ongoing); mark it completed again when done."
+
+// ClaudeCodeKind is the session kind that runs Claude Code in a terminal.
+const ClaudeCodeKind = "claude-code"
+
+// SeveralAgents lets a workspace run several agents at once, one of each, in
+// place of one agent in all. Off until each task is delivered to its own
+// agent: two agents in one workspace would both be pushed the same task.
+var SeveralAgents = false
+
+// SessionAgent is the agent a session runs, as a launch, the picker and a task
+// name it: Claude Code by its kind, any other by the agent it was started
+// with, else by its kind.
+func SessionAgent(kind, agent string) string {
+	if kind == ClaudeCodeKind || agent == "" {
+		return kind
+	}
+	return agent
+}
+
+// RunsAgent reports whether a session runs the agent named. A session from
+// before sessions kept their agent stands for every ACP agent, since which
+// one it runs is unknown: a launch it lets through could be its twin.
+func (v SessionView) RunsAgent(agent string) bool {
+	if v.Agent != "" {
+		return v.Agent == agent
+	}
+	if v.Kind == ClaudeCodeKind {
+		return agent == ClaudeCodeKind
+	}
+	return agent != ClaudeCodeKind
+}
+
+// SharesAgent reports whether v and o could be running the same agent: one
+// session from before sessions kept their agent stands for every ACP agent.
+func (v SessionView) SharesAgent(o SessionView) bool {
+	if v.Agent == "" && v.Kind != ClaudeCodeKind {
+		return o.Kind != ClaudeCodeKind
+	}
+	return o.RunsAgent(SessionAgent(v.Kind, v.Agent))
+}

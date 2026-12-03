@@ -32,7 +32,9 @@ type fakeCrud struct {
 	parent       entity.Workspace
 	parentErr    error
 	active       *entity.SessionView
+	others       []entity.SessionView // more agents running beside active
 	activeErr    error
+	asked        []entity.ActiveSessionRequest
 	machine      entity.MachineView
 	machineErr   error
 	createErr    error
@@ -59,8 +61,41 @@ func (f *fakeCrud) GetWorkspace(_ context.Context, req entity.GetWorkspaceReques
 	return &entity.GetWorkspaceResponse{Workspace: f.workspace}, f.workspaceErr
 }
 
-func (f *fakeCrud) ActiveSessionForWorkspace(context.Context, entity.ActiveSessionRequest) (*entity.SessionView, error) {
-	return f.active, f.activeErr
+// ActiveSessionForWorkspace answers active, or with an agent named the first
+// session running it, as the controller does.
+func (f *fakeCrud) ActiveSessionForWorkspace(_ context.Context, req entity.ActiveSessionRequest) (*entity.SessionView, error) {
+	f.asked = append(f.asked, req)
+	if req.Agent == "" || f.activeErr != nil {
+		return f.active, f.activeErr
+	}
+	if running := f.running(req.Agent); len(running) > 0 {
+		return &running[0], nil
+	}
+	return nil, nil
+}
+
+// ActiveSessionsForWorkspace answers active and the others, those running
+// req.Agent when it names one, as the controller does.
+func (f *fakeCrud) ActiveSessionsForWorkspace(_ context.Context, req entity.ActiveSessionRequest) (*entity.ActiveSessionsResponse, error) {
+	f.asked = append(f.asked, req)
+	if f.activeErr != nil {
+		return nil, f.activeErr
+	}
+	return &entity.ActiveSessionsResponse{Sessions: f.running(req.Agent)}, nil
+}
+
+func (f *fakeCrud) running(agent string) []entity.SessionView {
+	all := f.others
+	if f.active != nil {
+		all = append([]entity.SessionView{*f.active}, all...)
+	}
+	var out []entity.SessionView
+	for _, s := range all {
+		if agent == "" || s.RunsAgent(agent) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (f *fakeCrud) GetMachine(context.Context, entity.GetMachineRequest) (*entity.GetMachineResponse, error) {
@@ -89,9 +124,17 @@ func (f *fakeCrud) RecordSessionKill(_ context.Context, req entity.RecordSession
 	f.killed = append(f.killed, req)
 }
 
-type fakeAgents struct{ connected bool }
+// fakeAgents is a workspace with an agent connected, or with the named ones.
+type fakeAgents struct {
+	connected bool
+	as        []string
+}
 
-func (a fakeAgents) IsAgentConnected(int64) bool { return a.connected }
+func (a fakeAgents) IsAgentConnected(int64) bool { return a.connected || len(a.as) > 0 }
+
+func (a fakeAgents) IsAgentConnectedAs(_ int64, agent string) bool {
+	return slices.Contains(a.as, agent)
+}
 
 type fakeTokens struct{ err, supervisorErr error }
 
@@ -540,7 +583,7 @@ func TestStop_KillsTheRunningSessionAndCountsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if session != crud.active {
+	if *session != *crud.active {
 		t.Errorf("session = %+v", session)
 	}
 	if len(c.sent) != 1 || c.sent[0].Op != wire.OpKillSession {
@@ -647,7 +690,7 @@ func TestURLsFollowTheDeployment(t *testing.T) {
 // is refused, and the workspace is free again once the first returns.
 func TestLaunch_OneAtATimePerWorkspace(t *testing.T) {
 	l, crud, c := launcher()
-	if !l.claim(1) {
+	if !l.claim(launchKey{workspaceID: 1}) {
 		t.Fatal("a free workspace could not be claimed")
 	}
 	_, err := l.Launch(context.Background(), request("claude-code"))
@@ -656,13 +699,13 @@ func TestLaunch_OneAtATimePerWorkspace(t *testing.T) {
 		t.Errorf("a refused launch left created=%v sent=%v", crud.created, c.sent)
 	}
 
-	l.release(1)
+	l.release(launchKey{workspaceID: 1})
 	for range 2 {
 		if _, err := l.Launch(context.Background(), request("claude-code")); err != nil {
 			t.Fatalf("after release: %v", err)
 		}
 	}
-	if !l.claim(1) {
+	if !l.claim(launchKey{workspaceID: 1}) {
 		t.Error("a finished launch kept the workspace claimed")
 	}
 }

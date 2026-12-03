@@ -228,3 +228,72 @@ func TestForkFolderMachinesFailures(t *testing.T) {
 		t.Error("a failed query was swallowed")
 	}
 }
+
+// Every agent a workspace runs, or those running the one asked for, newest
+// first as the repository orders them.
+func TestActiveSessionsForWorkspace(t *testing.T) {
+	uid := monoflake.IDFromBase62(testUserBase62).Int64()
+	rows := []model.Session{
+		{ID: 9, WorkspaceID: 7, Kind: "acp-gateway", Agent: "codex-acp", Status: "running"},
+		{ID: 8, WorkspaceID: 7, Kind: "claude-code", Agent: "claude-code", Status: "running"},
+	}
+	for _, tc := range []struct {
+		agent string
+		want  []string
+	}{
+		{"", []string{"codex-acp", "claude-code"}},
+		{"claude-code", []string{"claude-code"}},
+		{"gemini", nil},
+	} {
+		env := newTestController(t)
+		env.repo.EXPECT().ActiveSessionsForWorkspace(gomock.Any(), int64(7), uid).Return(rows, nil)
+		rs, err := env.controller.ActiveSessionsForWorkspace(t.Context(), entity.ActiveSessionRequest{
+			UserID: testUserBase62, WorkspaceID: monoflake.ID(7).String(), Agent: tc.agent,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, s := range rs.Sessions {
+			got = append(got, s.Agent)
+		}
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("agent %q: sessions %v, want %v", tc.agent, got, tc.want)
+		}
+	}
+}
+
+func TestActiveSessionsForWorkspaceFailures(t *testing.T) {
+	env := newTestController(t)
+	if _, err := env.controller.ActiveSessionsForWorkspace(t.Context(), entity.ActiveSessionRequest{}); err == nil {
+		t.Error("an empty request was accepted")
+	}
+	down := errors.New("database is down")
+	env.repo.EXPECT().ActiveSessionsForWorkspace(gomock.Any(), int64(7), gomock.Any()).Return(nil, down)
+	if _, err := env.controller.ActiveSessionsForWorkspace(t.Context(), entity.ActiveSessionRequest{
+		UserID: testUserBase62, WorkspaceID: monoflake.ID(7).String(),
+	}); !errors.Is(err, down) {
+		t.Errorf("err = %v, want the read's", err)
+	}
+}
+
+// Asked for one agent, the newest session running it, or none.
+func TestActiveSessionForOneAgent(t *testing.T) {
+	uid := monoflake.IDFromBase62(testUserBase62).Int64()
+	rq := entity.ActiveSessionRequest{UserID: testUserBase62, WorkspaceID: monoflake.ID(7).String(), Agent: "claude-code"}
+
+	env := newTestController(t)
+	env.repo.EXPECT().ActiveSessionsForWorkspace(gomock.Any(), int64(7), uid).Return([]model.Session{
+		{ID: 9, Kind: "acp-gateway", Agent: "codex-acp"},
+		{ID: 8, Kind: "claude-code", Agent: "claude-code"},
+	}, nil)
+	if got, err := env.controller.ActiveSessionForWorkspace(t.Context(), rq); err != nil || got == nil || got.ID != monoflake.ID(8).String() {
+		t.Errorf("got %+v, %v; want session 8", got, err)
+	}
+
+	env = newTestController(t)
+	env.repo.EXPECT().ActiveSessionsForWorkspace(gomock.Any(), int64(7), uid).Return([]model.Session{{ID: 9, Kind: "acp-gateway", Agent: "codex-acp"}}, nil)
+	if got, err := env.controller.ActiveSessionForWorkspace(t.Context(), rq); err != nil || got != nil {
+		t.Errorf("got %+v, %v; want none", got, err)
+	}
+}

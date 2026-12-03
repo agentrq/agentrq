@@ -47,6 +47,7 @@ type (
 	Crud interface {
 		GetWorkspace(ctx context.Context, req entity.GetWorkspaceRequest) (*entity.GetWorkspaceResponse, error)
 		ActiveSessionForWorkspace(ctx context.Context, req entity.ActiveSessionRequest) (*entity.SessionView, error)
+		ActiveSessionsForWorkspace(ctx context.Context, req entity.ActiveSessionRequest) (*entity.ActiveSessionsResponse, error)
 		GetMachine(ctx context.Context, req entity.GetMachineRequest) (*entity.GetMachineResponse, error)
 		CreateSession(ctx context.Context, req entity.CreateSessionRequest) (*entity.CreateSessionResponse, error)
 		UpdateSessionState(ctx context.Context, req entity.UpdateSessionStateRequest) error
@@ -55,9 +56,11 @@ type (
 		RecordSessionOptions(ctx context.Context, req entity.RecordSessionOptionsRequest) error
 	}
 
-	// Agents answers whether an agent is talking to a workspace right now.
+	// Agents answers whether an agent is talking to a workspace right now:
+	// any agent, or one named as a launch names it.
 	Agents interface {
 		IsAgentConnected(workspaceID int64) bool
+		IsAgentConnectedAs(workspaceID int64, agent string) bool
 	}
 
 	// Tokens mints the credentials the agent connects with: the workspace's,
@@ -79,10 +82,18 @@ type (
 		// ("1"). Nil offers none.
 		ACPEnabled func(version string) bool
 
-		// launching holds the workspaces with a launch between its checks and
-		// its session row, on this instance.
+		// launching holds the workspaces, and with several agents allowed the
+		// agents, with a launch between its checks and its session row, on
+		// this instance.
 		mu        sync.Mutex
-		launching map[int64]struct{}
+		launching map[launchKey]struct{}
+	}
+
+	// launchKey is what one launch at a time holds: a workspace, and the
+	// agent when a workspace may run several.
+	launchKey struct {
+		workspaceID int64
+		agent       string
 	}
 
 	// Request is one launch: which agent, in which workspace, on which
@@ -106,10 +117,12 @@ type (
 		Rows       uint16
 	}
 
-	// StopRequest names the workspace whose agent to stop. IDs are base62.
+	// StopRequest names the workspace whose agent to stop, and which agent
+	// (entity.SessionAgent); blank stops every one. IDs are base62.
 	StopRequest struct {
 		UserID      string
 		WorkspaceID string
+		Agent       string
 	}
 
 	// URLs builds the MCP server addresses an agent is given, for the
@@ -145,14 +158,22 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 		return nil, err
 	}
 
+	// Which agent, as a launch, the picker and a task name it. With several
+	// agents allowed, every check below is about this one; else about any.
+	agent := entity.SessionAgent(rq.Kind, rq.Agent)
+	key := launchKey{workspaceID: workspaceID}
+	if entity.SeveralAgents {
+		key.agent = agent
+	}
+
 	// The checks below and the session row are separate steps, so two
 	// launches at once would both pass them. A supervisor can send parallel
-	// calls, which makes that easy to hit. Held per workspace on this
-	// instance; a launch on another instance still relies on the row.
-	if !l.claim(workspaceID) {
-		return nil, busy("this workspace already has an agent starting")
+	// calls, which makes that easy to hit. Held per workspace (and agent) on
+	// this instance; a launch on another instance still relies on the row.
+	if !l.claim(key) {
+		return nil, busy("this workspace already has " + agentWord(key.agent) + " starting")
 	}
-	defer l.release(workspaceID)
+	defer l.release(key)
 
 	// The gate, and it is two questions rather than one.
 	//
@@ -167,18 +188,23 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 	// up sharing one .mcp.json and racing each other for the same tasks.
 	// The session row answers that half, and survives a backend restart
 	// into the bargain.
-	if l.Agents.IsAgentConnected(workspaceID) {
-		return nil, busy("this workspace already has an agent connected")
+	connected := l.Agents.IsAgentConnected(workspaceID)
+	if key.agent != "" {
+		connected = l.Agents.IsAgentConnectedAs(workspaceID, key.agent)
+	}
+	if connected {
+		return nil, busy("this workspace already has " + agentWord(key.agent) + " connected")
 	}
 	active, err := l.Crud.ActiveSessionForWorkspace(ctx, entity.ActiveSessionRequest{
 		UserID:      rq.UserID,
 		WorkspaceID: rq.WorkspaceID,
+		Agent:       key.agent,
 	})
 	if err != nil {
 		return nil, err
 	}
 	if active != nil {
-		return nil, busy("this workspace already has an agent " + active.Status + " on a machine")
+		return nil, busy("this workspace already has " + agentWord(key.agent) + " " + active.Status + " on a machine")
 	}
 
 	// The folder. Empty means the person has to choose one — never guessed,
@@ -314,6 +340,7 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 		MachineID:   rq.MachineID,
 		WorkspaceID: rq.WorkspaceID,
 		Kind:        rq.Kind,
+		Agent:       agent,
 		Model:       rq.Model,
 		Effort:      rq.Effort,
 		Cols:        rq.Cols,
@@ -353,64 +380,83 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 	return session, nil
 }
 
-// claim reports whether this call may launch into the workspace, and marks it
-// taken until release.
-func (l *Launcher) claim(workspaceID int64) bool {
+// agentWord names the agent a refusal is about: the one asked for, or any.
+func agentWord(agent string) string {
+	if agent == "" {
+		return "an agent"
+	}
+	return agent
+}
+
+// claim reports whether this call may launch, and marks the key taken until
+// release.
+func (l *Launcher) claim(key launchKey) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, taken := l.launching[workspaceID]; taken {
+	if _, taken := l.launching[key]; taken {
 		return false
 	}
 	if l.launching == nil {
-		l.launching = map[int64]struct{}{}
+		l.launching = map[launchKey]struct{}{}
 	}
-	l.launching[workspaceID] = struct{}{}
+	l.launching[key] = struct{}{}
 	return true
 }
 
-func (l *Launcher) release(workspaceID int64) {
+func (l *Launcher) release(key launchKey) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.launching, workspaceID)
+	delete(l.launching, key)
 }
 
-// Stop asks the machine running a workspace's agent to stop it, and answers
-// the session it stopped, or nil when none was running on a machine. It
-// returns once the request is on its way: the daemon reports the end on the
-// session row.
+// Stop asks the machines running a workspace's agents to stop them: the one
+// rq.Agent names, else every one. It answers the newest session it stopped,
+// or nil when none was running on a machine. It returns once the requests are
+// on their way: the daemon reports each end on the session row.
 func (l *Launcher) Stop(ctx context.Context, rq StopRequest) (*entity.SessionView, error) {
 	if monoflake.IDFromBase62(rq.WorkspaceID).Int64() == 0 {
 		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "name a workspace to stop its agent")
 	}
 	// Scoped to the caller, so another account's workspace reads as nothing
 	// running rather than as a refusal that says it exists.
-	session, err := l.Crud.ActiveSessionForWorkspace(ctx, entity.ActiveSessionRequest{
+	active, err := l.Crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{
 		UserID:      rq.UserID,
 		WorkspaceID: rq.WorkspaceID,
+		Agent:       rq.Agent,
 	})
-	if err != nil || session == nil {
+	if err != nil || len(active.Sessions) == 0 {
 		return nil, err
 	}
+	for i := range active.Sessions {
+		if err := l.stopSession(ctx, rq.UserID, &active.Sessions[i]); err != nil {
+			return nil, err
+		}
+	}
+	return &active.Sessions[0], nil
+}
 
+// stopSession asks the machine running one session to stop it, and counts
+// the stop once the request is on its way.
+func (l *Launcher) stopSession(ctx context.Context, userID string, session *entity.SessionView) error {
 	machineID := monoflake.IDFromBase62(session.MachineID).Int64()
 	if err := machinectrl.KillSession(l.Machines, machineID, session.ID); err != nil {
 		switch {
 		case errors.Is(err, machinectrl.ErrNoConnections):
-			return nil, entity.NewLaunchError(entity.ErrLaunchUnavailable,
+			return entity.NewLaunchError(entity.ErrLaunchUnavailable,
 				"machine connections are not available on this server")
 		case errors.Is(err, machinectrl.ErrNotConnected):
-			return nil, busy("that machine is not connected")
+			return busy("that machine is not connected")
 		}
-		return nil, entity.NewLaunchError(entity.ErrLaunchUnreachable, "could not reach that machine")
+		return entity.NewLaunchError(entity.ErrLaunchUnreachable, "could not reach that machine")
 	}
 
 	// Counted only once the request is on its way, as the web's stop is.
 	l.Crud.RecordSessionKill(ctx, entity.RecordSessionKillRequest{
-		UserID:      rq.UserID,
+		UserID:      userID,
 		WorkspaceID: session.WorkspaceID,
 		SessionID:   session.ID,
 	})
-	return session, nil
+	return nil
 }
 
 // Kinds are the agents this server knows how to launch and count. The daemon
@@ -467,7 +513,10 @@ func (l *Launcher) SetClaudeOption(ctx context.Context, rq ClaudeOptionRequest) 
 	default:
 		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "name one model or one effort Claude Code takes")
 	}
-	session, err := l.Crud.ActiveSessionForWorkspace(ctx, entity.ActiveSessionRequest{UserID: rq.UserID, WorkspaceID: rq.WorkspaceID})
+	// Claude Code's own session: another agent may be running beside it.
+	session, err := l.Crud.ActiveSessionForWorkspace(ctx, entity.ActiveSessionRequest{
+		UserID: rq.UserID, WorkspaceID: rq.WorkspaceID, Agent: entity.ClaudeCodeKind,
+	})
 	if err != nil {
 		return nil, err
 	}
