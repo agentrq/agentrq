@@ -149,6 +149,7 @@ type WorkspaceServer struct {
 	recordToolCall        RecordToolCallFunc
 	updateToolCallStatus  UpdateToolCallStatusFunc
 	plans                 TaskPlanStore
+	agentSessions         AgentSessionStore
 	bus                   *eventbus.Bus
 	idgen                 idgen.Service
 	storage               storage.Service

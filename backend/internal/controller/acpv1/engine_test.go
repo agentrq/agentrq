@@ -54,6 +54,8 @@ type recorder struct {
 	humanTasks  []string // "title|body"
 	ask         func(ctx context.Context, q agentlink.Question) (agentlink.Answer, error)
 	failCreate  error
+	kept        map[int64]agentlink.Session // the session each task last ran on
+	keptReads   int
 }
 
 // recordedCall is one RecordToolCall, with the row it was given.
@@ -208,6 +210,23 @@ func (r *recorder) OfferNextTask(context.Context) int64 {
 	defer r.mu.Unlock()
 	r.offers++
 	return 0
+}
+
+func (r *recorder) AgentSession(_ context.Context, taskID int64, agent string) (agentlink.Session, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.keptReads++
+	k, ok := r.kept[taskID]
+	return k, ok && k.Agent == agent
+}
+
+func (r *recorder) SaveAgentSession(_ context.Context, taskID int64, k agentlink.Session) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.kept == nil {
+		r.kept = map[int64]agentlink.Session{}
+	}
+	r.kept[taskID] = k
 }
 
 func (r *recorder) ToolNames() map[string]struct{} {
@@ -1650,7 +1669,10 @@ func TestEngine(t *testing.T) {
 		shrink(t, &maxSessions, 2)
 		rec := &recorder{}
 		a := startAgent(t, rec)
-		l := a.ready(rec, `{"sessionId":"s-1"}`)
+		a.answer(a.expect("initialize"), `{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"close":{}}}}`)
+		a.answer(a.expect("session/new"), `{"sessionId":"s-1"}`)
+		l := rec.link(t)
+		rec.wait(t, func() bool { return rec.offers == 1 })
 		a.turn(rec, l, 1, "s-1", "end_turn")
 		l.DeliverTask(context.Background(), 2, "go")
 		a.answer(a.expect("session/new"), `{"sessionId":"s-2"}`)

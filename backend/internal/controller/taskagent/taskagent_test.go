@@ -60,8 +60,12 @@ func TestStart(t *testing.T) {
 		c, repo, store := newController(t)
 		repo.EXPECT().ListAgents(ctx, nil).Return([]model.Agent{{ID: 1, Name: "claude-code"}}, nil)
 		repo.EXPECT().ListAgentModels(ctx, nil).Return([]model.AgentModel{{ID: 2, Name: "Opus"}}, nil)
+		repo.EXPECT().ListAgentEfforts(ctx, nil).Return([]model.AgentEffort{{ID: 3, Name: "high"}}, nil)
 		if err := c.Start(ctx); err != nil {
 			t.Fatalf("Start: %v", err)
+		}
+		if name, _ := store.Get(ctx, "agent_effort:3"); name != "high" {
+			t.Errorf("kv agent_effort:3 = %q, want high", name)
 		}
 		if name, _ := store.Get(ctx, "agent:1"); name != "claude-code" {
 			t.Errorf("kv agent:1 = %q, want claude-code", name)
@@ -76,7 +80,7 @@ func TestStart(t *testing.T) {
 		c.Close() // a second Close must not panic or write again
 	})
 
-	t.Run("fails when either table cannot be read", func(t *testing.T) {
+	t.Run("fails when any table cannot be read", func(t *testing.T) {
 		c, repo, _ := newController(t)
 		repo.EXPECT().ListAgents(ctx, nil).Return(nil, errDB)
 		if err := c.Start(ctx); !errors.Is(err, errDB) {
@@ -89,6 +93,14 @@ func TestStart(t *testing.T) {
 		if err := c.Start(ctx); !errors.Is(err, errDB) {
 			t.Errorf("Start = %v, want the agent_models table's error", err)
 		}
+
+		c, repo, _ = newController(t)
+		repo.EXPECT().ListAgents(ctx, nil).Return(nil, nil)
+		repo.EXPECT().ListAgentModels(ctx, nil).Return(nil, nil)
+		repo.EXPECT().ListAgentEfforts(ctx, nil).Return(nil, errDB)
+		if err := c.Start(ctx); !errors.Is(err, errDB) {
+			t.Errorf("Start = %v, want the agent_efforts table's error", err)
+		}
 	})
 }
 
@@ -97,6 +109,7 @@ func TestWorker_WritesPendingNamesOnEachTick(t *testing.T) {
 	c := New(Params{Repository: repo, KV: kv.New(), Interval: 10 * time.Millisecond}).(*controller)
 	repo.EXPECT().ListAgents(gomock.Any(), nil).Return(nil, nil)
 	repo.EXPECT().ListAgentModels(gomock.Any(), nil).Return(nil, nil)
+	repo.EXPECT().ListAgentEfforts(gomock.Any(), nil).Return(nil, nil)
 	if err := c.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -230,4 +243,74 @@ func TestNames(t *testing.T) {
 			t.Errorf("Names = %v, want the agent_models table's error", err)
 		}
 	})
+}
+
+func TestEfforts(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("a level is filed once, in kv at once and its table with the next batch", func(t *testing.T) {
+		c, repo, store := newController(t)
+		for range 2 {
+			if id := c.RegisterEffort(ctx, " high "); id != hashOf("high") {
+				t.Fatalf("RegisterEffort = %d, want the hash of high", id)
+			}
+		}
+		if name, _ := store.Get(ctx, effortKey(hashOf("high"))); name != "high" {
+			t.Errorf("kv level = %q, want high", name)
+		}
+		repo.EXPECT().CreateAgentEfforts(gomock.Any(), []model.AgentEffort{{ID: hashOf("high"), Name: "high"}}).Return(nil)
+		c.writePending()
+		c.writePending() // nothing is pending any more, so this must not write
+	})
+
+	t.Run("no level is no ID, and is not filed", func(t *testing.T) {
+		c, _, _ := newController(t)
+		if id := c.RegisterEffort(ctx, " "); id != 0 {
+			t.Errorf("RegisterEffort = %d, want 0", id)
+		}
+		c.writePending() // the mock fails the test on any write
+	})
+
+	t.Run("a batch of levels that fails to write is dropped, not retried", func(t *testing.T) {
+		c, repo, _ := newController(t)
+		c.RegisterEffort(ctx, "low")
+		repo.EXPECT().CreateAgentEfforts(gomock.Any(), gomock.Any()).Return(errDB)
+		c.writePending()
+		c.writePending()
+	})
+
+	t.Run("reads kv first, the table only for what kv lacks, then keeps those in kv", func(t *testing.T) {
+		c, repo, store := newController(t)
+		store.Set(ctx, effortKey(1), "low")
+		repo.EXPECT().ListAgentEfforts(ctx, []int64{2}).Return([]model.AgentEffort{{ID: 2, Name: "high"}}, nil)
+		got, err := c.Efforts(ctx, []int64{1, 2, 0})
+		if err != nil || len(got) != 2 || got[1] != "low" || got[2] != "high" {
+			t.Fatalf("Efforts = %v, %v; want low and high", got, err)
+		}
+		if got, err = c.Efforts(ctx, []int64{2}); err != nil || got[2] != "high" {
+			t.Errorf("Efforts = %v, %v; want high from kv", got, err)
+		}
+	})
+
+	t.Run("fails when the table cannot be read", func(t *testing.T) {
+		c, repo, _ := newController(t)
+		repo.EXPECT().ListAgentEfforts(ctx, []int64{1}).Return(nil, errDB)
+		if _, err := c.Efforts(ctx, []int64{1}); !errors.Is(err, errDB) {
+			t.Errorf("Efforts = %v, want the agent_efforts table's error", err)
+		}
+	})
+}
+
+func TestAgentID(t *testing.T) {
+	c, _, _ := newController(t)
+	if id := c.AgentID(" claude-acp "); id != c.Register(context.Background(), entity.TaskAgent{Name: "claude-acp"}).ID {
+		t.Errorf("AgentID = %d, want the ID Register files the agent under", id)
+	}
+	long := strings.Repeat("a", maxAgentName+5)
+	if c.AgentID(long) != hashOf(long[:maxAgentName]) {
+		t.Error("AgentID did not cut a long name as Register does")
+	}
+	if id := c.AgentID(""); id != 0 {
+		t.Errorf("AgentID(\"\") = %d, want 0", id)
+	}
 }

@@ -346,6 +346,8 @@ type Repository interface {
 	SaveTaskPlan(ctx context.Context, p model.TaskPlan, workspaceID, userID int64) (model.TaskPlan, error)
 	DeleteTaskPlan(ctx context.Context, taskID, workspaceID, userID int64) error
 	GetTaskPlan(ctx context.Context, taskID int64) (model.TaskPlan, error)
+	SaveTaskAgentSession(ctx context.Context, s model.TaskAgentSession, workspaceID, userID int64) error
+	GetTaskAgentSession(ctx context.Context, taskID, workspaceID, userID int64) (model.TaskAgentSession, error)
 	ListTaskStateTransitions(ctx context.Context, taskID int64) ([]model.TaskStateTransition, error)
 	ListLastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]int64, error)
 	ListTaskHistories(ctx context.Context, taskIDs []int64) (map[int64][]model.TaskStateTransition, error)
@@ -357,6 +359,8 @@ type Repository interface {
 	GetAgentNote(ctx context.Context, id int64) (model.AgentNote, error)
 	ListAgents(ctx context.Context, ids []int64) ([]model.Agent, error)
 	ListAgentModels(ctx context.Context, ids []int64) ([]model.AgentModel, error)
+	CreateAgentEfforts(ctx context.Context, efforts []model.AgentEffort) error
+	ListAgentEfforts(ctx context.Context, ids []int64) ([]model.AgentEffort, error)
 
 	SystemGetWorkspace(ctx context.Context, id int64) (model.Workspace, error)
 	SystemGetTask(ctx context.Context, id int64) (model.Task, error)
@@ -697,6 +701,9 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 		return err
 	}
 	if err := tx.Where("id IN (?)", taskIDs).Delete(&model.TaskPlan{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("id IN (?)", taskIDs).Delete(&model.TaskAgentSession{}).Error; err != nil {
 		return err
 	}
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.SlackTaskThread{}).Error; err != nil {
@@ -1228,6 +1235,9 @@ func (r *repository) DeleteTask(ctx context.Context, workspaceID, taskID int64, 
 		if err := tx.Where("id = ?", taskID).Delete(&model.TaskPlan{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("id = ?", taskID).Delete(&model.TaskAgentSession{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("task_id = ?", taskID).Delete(&model.SlackTaskThread{}).Error; err != nil {
 			return err
 		}
@@ -1454,6 +1464,39 @@ func (r *repository) GetTaskPlan(ctx context.Context, taskID int64) (model.TaskP
 		return model.TaskPlan{}, ErrNotFound
 	}
 	return ps[0], nil
+}
+
+// SaveTaskAgentSession writes or replaces the agent session of a task of
+// workspaceID that userID owns, in one statement; ErrNotFound for any other
+// task.
+func (r *repository) SaveTaskAgentSession(ctx context.Context, s model.TaskAgentSession, workspaceID, userID int64) error {
+	res := r.conn(ctx).Exec(`INSERT INTO task_agent_sessions (id, updated_at, agent_id, session_id, model_id, effort_id)
+		SELECT id, ?, ?, ?, ?, ? FROM tasks WHERE id = ? AND workspace_id = ? AND user_id = ?
+		ON CONFLICT (id) DO UPDATE SET updated_at = excluded.updated_at, agent_id = excluded.agent_id,
+			session_id = excluded.session_id, model_id = excluded.model_id, effort_id = excluded.effort_id`,
+		s.UpdatedAt, s.AgentID, s.SessionID, s.ModelID, s.EffortID, s.ID, workspaceID, userID)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// GetTaskAgentSession returns the agent session of a task of workspaceID that
+// userID owns, ErrNotFound when it has none.
+func (r *repository) GetTaskAgentSession(ctx context.Context, taskID, workspaceID, userID int64) (model.TaskAgentSession, error) {
+	task := r.conn(ctx).Model(&model.Task{}).Select("id").Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID)
+	// Find, not Take: a miss is ordinary, and Take logs every one.
+	var ss []model.TaskAgentSession
+	if err := r.conn(ctx).Where("id IN (?)", task).Limit(1).Find(&ss).Error; err != nil {
+		return model.TaskAgentSession{}, err
+	}
+	if len(ss) == 0 {
+		return model.TaskAgentSession{}, ErrNotFound
+	}
+	return ss[0], nil
 }
 
 // GetWorkspaceAttachments lists the attachments of every task in a workspace

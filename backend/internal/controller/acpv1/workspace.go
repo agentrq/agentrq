@@ -43,5 +43,7 @@ type Workspace interface {
 	CreateHumanTask(ctx context.Context, title, body string) (int64, error)
 	MarkTaskOngoing(ctx context.Context, linkID string, taskID int64) error
 	OfferNextTask(ctx context.Context) int64
+	AgentSession(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool)
+	SaveAgentSession(ctx context.Context, taskID int64, s agentlink.Session)
 	ToolNames() map[string]struct{}
 }

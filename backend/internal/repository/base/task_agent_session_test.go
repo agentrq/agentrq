@@ -1,0 +1,143 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package base
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+// A task's agent session is written once and then replaced whole.
+func TestSaveTaskAgentSession(t *testing.T) {
+	for _, d := range historyDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := New(&mockDB{db: d.db})
+			seedPlanTask(t, repo)
+
+			first := model.TaskAgentSession{ID: dtTaskID, UpdatedAt: time.Now().UTC(), AgentID: 11, SessionID: "s-1", ModelID: 21, EffortID: 31}
+			if err := repo.SaveTaskAgentSession(ctx, first, dtWorkspaceID, dtUserID); err != nil {
+				t.Fatal(err)
+			}
+			second := model.TaskAgentSession{ID: dtTaskID, UpdatedAt: time.Now().UTC(), AgentID: 11, SessionID: "s-2", ModelID: -22, EffortID: 32}
+			if err := repo.SaveTaskAgentSession(ctx, second, dtWorkspaceID, dtUserID); err != nil {
+				t.Fatal(err)
+			}
+			got, err := repo.GetTaskAgentSession(ctx, dtTaskID, dtWorkspaceID, dtUserID)
+			if err != nil || got.AgentID != 11 || got.SessionID != "s-2" || got.ModelID != -22 || got.EffortID != 32 {
+				t.Fatalf("GetTaskAgentSession = %+v, %v; want the second save", got, err)
+			}
+		})
+	}
+}
+
+// Only the owner's task, in its own workspace, has a session saved or read.
+func TestTaskAgentSession_OtherTasksAreRefused(t *testing.T) {
+	for _, d := range historyDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := New(&mockDB{db: d.db})
+			seedPlanTask(t, repo)
+			s := model.TaskAgentSession{ID: dtTaskID, UpdatedAt: time.Now().UTC(), AgentID: 1, SessionID: "s-1"}
+			for name, ids := range map[string][2]int64{
+				"another workspace": {dtWorkspaceID + 1, dtUserID},
+				"another user":      {dtWorkspaceID, dtUserID + 1},
+			} {
+				if err := repo.SaveTaskAgentSession(ctx, s, ids[0], ids[1]); !errors.Is(err, ErrNotFound) {
+					t.Errorf("save from %s: err = %v, want ErrNotFound", name, err)
+				}
+			}
+			if _, err := repo.GetTaskAgentSession(ctx, dtTaskID, dtWorkspaceID, dtUserID); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("read after refused saves: err = %v, want ErrNotFound", err)
+			}
+			if err := repo.SaveTaskAgentSession(ctx, s, dtWorkspaceID, dtUserID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := repo.GetTaskAgentSession(ctx, dtTaskID, dtWorkspaceID, dtUserID+1); !errors.Is(err, ErrNotFound) {
+				t.Errorf("another user's read: err = %v, want ErrNotFound", err)
+			}
+		})
+	}
+}
+
+// A task's session goes with its task, and with its task's workspace.
+func TestTaskAgentSession_DeletedWithItsTask(t *testing.T) {
+	for _, d := range historyDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := New(&mockDB{db: d.db})
+			seedPlanTask(t, repo)
+			if err := repo.SaveTaskAgentSession(ctx, model.TaskAgentSession{ID: dtTaskID, SessionID: "s-1"}, dtWorkspaceID, dtUserID); err != nil {
+				t.Fatal(err)
+			}
+			if err := repo.DeleteTask(ctx, dtWorkspaceID, dtTaskID, dtUserID); err != nil {
+				t.Fatal(err)
+			}
+			var n int64
+			if err := d.db.Model(&model.TaskAgentSession{}).Count(&n).Error; err != nil || n != 0 {
+				t.Fatalf("after DeleteTask: %d rows, %v; want none", n, err)
+			}
+		})
+	}
+
+	db, repo := forkDB(t)
+	ctx := context.Background()
+	seedForkTask(t, db, wfParent, 200, "ongoing")
+	if err := repo.SaveTaskAgentSession(ctx, model.TaskAgentSession{ID: 200, SessionID: "s-1"}, wfParent, wfUser); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err != nil {
+		t.Fatal(err)
+	}
+	var n int64
+	if err := db.Model(&model.TaskAgentSession{}).Count(&n).Error; err != nil || n != 0 {
+		t.Fatalf("after DeleteWorkspace: %d rows, %v; want none", n, err)
+	}
+}
+
+// A session that cannot be deleted keeps its task, and its workspace.
+func TestTaskAgentSession_DeleteFailureRollsBack(t *testing.T) {
+	db, repo := forkDB(t)
+	ctx := context.Background()
+	seedForkTask(t, db, wfParent, 200, "ongoing")
+	if err := db.Callback().Delete().Before("gorm:delete").Register("fail", func(tx *gorm.DB) {
+		if tx.Statement.Table == "task_agent_sessions" {
+			_ = tx.AddError(errors.New("delete failed"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteTask(ctx, wfParent, 200, wfUser); err == nil || err.Error() != "delete failed" {
+		t.Errorf("DeleteTask = %v, want \"delete failed\"", err)
+	}
+	if err := repo.DeleteWorkspace(ctx, wfParent, wfUser); err == nil || err.Error() != "delete failed" {
+		t.Errorf("DeleteWorkspace = %v, want \"delete failed\"", err)
+	}
+	if _, err := repo.GetTaskRow(ctx, wfParent, 200, wfUser); err != nil {
+		t.Errorf("the task is gone after a failed delete: %v", err)
+	}
+}
+
+func TestTaskAgentSession_Failures(t *testing.T) {
+	db := openHistoryDB(t, sqlite.Open("file::memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	ctx := context.Background()
+	repo := New(&mockDB{db: db})
+	if err := db.Migrator().DropTable(&model.TaskAgentSession{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveTaskAgentSession(ctx, model.TaskAgentSession{ID: dtTaskID}, dtWorkspaceID, dtUserID); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("save with no table: err = %v, want the database's error", err)
+	}
+	if _, err := repo.GetTaskAgentSession(ctx, dtTaskID, dtWorkspaceID, dtUserID); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("read with no table: err = %v, want the database's error", err)
+	}
+}

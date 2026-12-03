@@ -439,7 +439,11 @@ func (e *engineV1) applyUpdate(n sessionNotification) {
 		e.holdEarly(n)
 		return
 	}
-	switch kindOf(n.Update) {
+	kind := kindOf(n.Update)
+	if e.replayed(s, kind) {
+		return
+	}
+	switch kind {
 	case "agent_message_chunk":
 		var c contentChunk
 		if lenient(n.Update, &c) && c.Content.Type == "text" {

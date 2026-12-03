@@ -94,6 +94,20 @@ func (r *repository) ListAgentModels(ctx context.Context, ids []int64) ([]model.
 	return rows, err
 }
 
+// CreateAgentEfforts files reasoning levels' names, as CreateAgents files
+// agents'.
+func (r *repository) CreateAgentEfforts(ctx context.Context, efforts []model.AgentEffort) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&efforts).Error
+}
+
+// ListAgentEfforts returns the reasoning levels with the given IDs, or every
+// level for nil.
+func (r *repository) ListAgentEfforts(ctx context.Context, ids []int64) ([]model.AgentEffort, error) {
+	var rows []model.AgentEffort
+	err := byIDs(r.conn(ctx), ids).Find(&rows).Error
+	return rows, err
+}
+
 func byIDs(db *gorm.DB, ids []int64) *gorm.DB {
 	if ids == nil {
 		return db

@@ -133,6 +133,21 @@ type (
 		Version   int64
 	}
 
+	// TaskAgentSession is the native agent session a task last ran on, so the
+	// agent can take its conversation up again after a reconnect or a
+	// restart: at most one per task, so its ID is the task's. The agent is
+	// kept since another agent cannot restore it; the agent, model and
+	// reasoning level are IDs in Agent, AgentModel and AgentEffort, 0 for
+	// none.
+	TaskAgentSession struct {
+		ID        int64 `gorm:"primaryKey;autoIncrement:false"`
+		UpdatedAt time.Time
+		AgentID   int64
+		SessionID string `gorm:"type:varchar(255)"`
+		ModelID   int64
+		EffortID  int64
+	}
+
 	// Event defines a named event that agents can publish after completing a task.
 	// Other workspaces can subscribe to it via EventTrigger.
 	Event struct {
@@ -529,17 +544,23 @@ type (
 		CreatedAt time.Time
 	}
 
-	// Agent and AgentModel are lookup tables of the agents that changed a
-	// task's status, as they named themselves, and the models they reported
-	// running, keyed by xxhash64(name) reinterpreted as int64, so
-	// TaskStateTransition.AgentID and AgentModelID name one without repeating
-	// it on every row.
+	// Agent, AgentModel and AgentEffort are lookup tables of the agents that
+	// changed a task's status or ran its session, as they named themselves,
+	// and the models and reasoning levels they ran, keyed by xxhash64(name)
+	// reinterpreted as int64, so TaskStateTransition and TaskAgentSession
+	// name one without repeating it on every row. A model is wide enough to
+	// be read back whole and sent to the agent again.
 	Agent struct {
 		ID        int64  `gorm:"primaryKey;autoIncrement:false"`
 		Name      string `gorm:"type:varchar(32)"`
 		CreatedAt time.Time
 	}
 	AgentModel struct {
+		ID        int64  `gorm:"primaryKey;autoIncrement:false"`
+		Name      string `gorm:"type:varchar(255)"`
+		CreatedAt time.Time
+	}
+	AgentEffort struct {
 		ID        int64  `gorm:"primaryKey;autoIncrement:false"`
 		Name      string `gorm:"type:varchar(32)"`
 		CreatedAt time.Time
@@ -983,6 +1004,10 @@ const (
 	// emitted by the backend.
 	ActionIDTeamGitSyncSave
 	ActionIDTeamGitSyncPush
+	// A native ACP v1 agent taking a task's session up again, and one it
+	// could not; emitted by the backend.
+	ActionIDACPV1SessionRestore
+	ActionIDACPV1SessionRestoreFail
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,
