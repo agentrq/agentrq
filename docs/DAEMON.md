@@ -232,6 +232,14 @@ service and not a LaunchDaemon — for the reason above. Under either, the daemo
 exits with status 75 and lets the service manager start it again when it is
 restarted or updated from the panel; run by hand, it re-executes. Both work.
 
+A service manager does not load your shell profile, so under either one the
+daemon reads your login shell's environment once (`$SHELL -l -i`) as it starts.
+Agents get the variables it is missing, and your profile's PATH. That is how
+npx is found when nvm or Homebrew installed it, and how it sees an `NPM_TOKEN`
+or a private registry exported in `~/.zshrc` or `~/.profile`. A variable set
+for the service itself keeps its value. Restart the daemon after you change
+your profile.
+
 `INSTALL.md` in the archive is the same instructions, for when you have the
 archive and not this page.
 

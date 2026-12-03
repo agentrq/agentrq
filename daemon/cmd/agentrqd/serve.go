@@ -153,6 +153,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
+	supervisor.LoadProfileEnv(log)
 	sup := supervisor.New(pty.Start, perProfile, perMachine)
 	sup.Log = log
 	sup.ForksDir = forks

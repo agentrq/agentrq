@@ -51,7 +51,11 @@ type jsonModels struct {
 func ListAcpAgents(ctx context.Context) []wire.AcpAgent {
 	ctx, cancel := context.WithTimeout(ctx, listAgentsTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "npx", "-y", "@agentrq/acp-gateway@latest", "--list-agents", "--json").Output()
+	// npx, and the registry and token it reads, may be the login shell's.
+	env := gitEnv()
+	cmd := exec.CommandContext(ctx, commandIn(env, "npx"), "-y", "@agentrq/acp-gateway@latest", "--list-agents", "--json")
+	cmd.Env = env
+	out, err := cmd.Output()
 	if err != nil {
 		return nil
 	}
@@ -87,11 +91,13 @@ func ListAcpModels(ctx context.Context, dir, agent string) []wire.AcpModel {
 	}
 	ctx, cancel := context.WithTimeout(ctx, listModelsTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "npx", "-y", "@agentrq/acp-gateway@latest", "--list-models", "--agent", agent, "--json")
+	env := gitEnv()
+	cmd := exec.CommandContext(ctx, commandIn(env, "npx"), "-y", "@agentrq/acp-gateway@latest", "--list-models", "--agent", agent, "--json")
 	if home, err := os.UserHomeDir(); err == nil {
 		dir = expandTilde(dir, home)
 	}
 	cmd.Dir = dir
+	cmd.Env = env
 	out, err := cmd.Output()
 	if err != nil {
 		return nil

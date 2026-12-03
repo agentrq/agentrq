@@ -377,6 +377,10 @@ with a token in it.
 
 On Windows go-pty looks for a bare `npx` in the working directory, never on PATH, so `pty.Start` resolves it first; drop that and every Windows launch fails as `<repo>\npx` (#1342).
 
+## Agents start with the login shell's environment
+
+Started by systemd or launchd, the daemon never saw the shell profile. So `profileEnv` reads `$SHELL -l -i` once, before the links connect, and `gitEnv` adds the variables the daemon lacks plus the profile's PATH. Agents and the gateway lookups use `gitEnv`, and find npx with `commandIn`, because os/exec and the pty search only the daemon's own PATH. Without this, npx fetches acp-gateway from a private registry with no `NPM_TOKEN` and gets a 401. Never read the profile on a launch: the frame loop would wait for it.
+
 ## A fork runs in a folder the daemon makes, and only a daemon that says so
 
 A fork's folder is `~/.agentrq/forks/<id>` (or `<serve --forks-dir>/<id>`), a worktree when the parent's folder is in a repository and a copy (no `.mcp.json`) otherwise — never the parent's own folder, or its `.mcp.json` entry would connect the fork as the parent. An agentrqd that predates this ignores `StartSession.Fork` and does exactly that, so the backend refuses a fork launch unless the hello listed `wire.CapabilityFork`, and the daemon refuses one whose folder already names the workspace server. A merge sends only the fork's id, so making and removing the folder must both read the supervisor's one forks root (`Supervisor.forks`), never their own.
