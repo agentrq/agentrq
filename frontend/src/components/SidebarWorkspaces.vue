@@ -38,7 +38,7 @@ const workspaceStore = useWorkspaceStore()
 const { toKebabCase } = useFormat()
 const workspaces = computed(() => props.workspaces)
 const activityOf = (ws) => sidebarActivity(props.overview.get(ws.id)?.counts, ws.agentConnected)
-const dotOf = (ws) => workspaceDot(props.overview.get(ws.id)?.counts, ws.agentConnected)
+const dotOf = (ws) => workspaceDot(props.overview.get(ws.id)?.counts, ws.agentConnected, ws.agentAsking === true)
 
 // Forks nested under their parent, and which parents have them folded away.
 // The fold is a per-browser convenience, remembered like the sidebar's width.

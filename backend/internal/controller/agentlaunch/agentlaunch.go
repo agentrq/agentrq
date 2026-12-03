@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,6 +52,7 @@ type (
 		UpdateSessionState(ctx context.Context, req entity.UpdateSessionStateRequest) error
 		RecordTelemetry(ctx context.Context, rq entity.RecordTelemetryRequest) error
 		RecordSessionKill(ctx context.Context, req entity.RecordSessionKillRequest)
+		RecordSessionOptions(ctx context.Context, req entity.RecordSessionOptionsRequest) error
 	}
 
 	// Agents answers whether an agent is talking to a workspace right now.
@@ -313,6 +315,7 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 		WorkspaceID: rq.WorkspaceID,
 		Kind:        rq.Kind,
 		Model:       rq.Model,
+		Effort:      rq.Effort,
 		Cols:        rq.Cols,
 		Rows:        rq.Rows,
 	})
@@ -427,6 +430,70 @@ func launchAction(kind string) (entity.Action, bool) {
 		return entity.ActionAgentLaunchACPNativeV1, true
 	}
 	return 0, false
+}
+
+// ErrNoClaudeTerminal is a workspace with no Claude Code running in a terminal
+// to type a switch into.
+var ErrNoClaudeTerminal = errors.New("no Claude Code is running in a terminal for this workspace")
+
+// claudeModelID is what Claude Code's /model takes: an alias or a model id,
+// with a context suffix such as [1m]. It is typed into a terminal, so nothing
+// that could end the line or start another command passes.
+var claudeModelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,120}(\[[0-9a-z]{1,8}\])?$`)
+
+// claudeEfforts are the levels Claude Code's /effort takes, as agentrqd's launch does.
+var claudeEfforts = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+
+// ClaudeOptionRequest is one model or one effort for the Claude Code running in
+// a workspace's terminal. IDs are base62.
+type ClaudeOptionRequest struct {
+	UserID      string
+	WorkspaceID string
+	Model       string
+	Effort      string
+}
+
+// SetClaudeOption switches the Claude Code running in a workspace's terminal to
+// another model or effort by typing /model or /effort into it, as AgentRQ types
+// /clear: Claude Code's own way to switch mid-session, which it also saves as
+// its default. It reports neither back, so the session keeps what was typed.
+func (l *Launcher) SetClaudeOption(ctx context.Context, rq ClaudeOptionRequest) (*entity.SessionView, error) {
+	var command string
+	switch {
+	case rq.Model != "" && rq.Effort == "" && claudeModelID.MatchString(rq.Model):
+		command = "/model " + rq.Model
+	case rq.Effort != "" && rq.Model == "" && claudeEfforts[rq.Effort]:
+		command = "/effort " + rq.Effort
+	default:
+		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "name one model or one effort Claude Code takes")
+	}
+	session, err := l.Crud.ActiveSessionForWorkspace(ctx, entity.ActiveSessionRequest{UserID: rq.UserID, WorkspaceID: rq.WorkspaceID})
+	if err != nil {
+		return nil, err
+	}
+	if session == nil || session.Kind != "claude-code" || session.Status != machinectrl.SessionRunning {
+		return nil, ErrNoClaudeTerminal
+	}
+	// Carriage return, as Enter sends it: a newline would leave it unsent.
+	frame, err := wire.SessionFrame(wire.TypeInput, uint64(monoflake.IDFromBase62(session.ID).Int64()), []byte(command+"\r"))
+	if err != nil {
+		return nil, err
+	}
+	if err := l.Machines.Send(monoflake.IDFromBase62(session.MachineID).Int64(), frame); err != nil {
+		return nil, entity.NewLaunchError(entity.ErrLaunchUnreachable, "that machine is not connected")
+	}
+	// Typed already, so the switch stands even if keeping it fails.
+	if err := l.Crud.RecordSessionOptions(ctx, entity.RecordSessionOptionsRequest{
+		UserID: rq.UserID, SessionID: session.ID, Model: rq.Model, Effort: rq.Effort,
+	}); err != nil {
+		zlog.Warn().Err(err).Str("session", session.ID).Msg("[launch] typed a switch into Claude Code but could not record it")
+	}
+	if rq.Model != "" {
+		session.Model = rq.Model
+	} else {
+		session.Effort = rq.Effort
+	}
+	return session, nil
 }
 
 // sendStart delivers the start request to the daemon.

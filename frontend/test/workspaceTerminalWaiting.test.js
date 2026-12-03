@@ -1,0 +1,97 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/**
+ * A question of the agent's waiting in its terminal turns the workspace's
+ * terminal icon and its dot yellow, as the sidebar's does: from the session as
+ * the page loads, then as the event stream says.
+ */
+
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { createApp, h, nextTick } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ params: { id: 'ws1' }, path: '/workspaces/ws1', query: {} }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  RouterView: { render: () => null },
+}))
+vi.mock('../src/useEventBus', async () => {
+  const { ref } = await import('vue')
+  return { useEventBus: () => ({ connect() {}, disconnect() {}, events: ref([]), isConnected: ref(true) }) }
+})
+const session = vi.hoisted(() => ({ current: null }))
+vi.mock('../src/api', async (importOriginal) => ({
+  ...await importOriginal(),
+  getWorkspace: () => Promise.resolve({ workspace: { id: 'ws1', name: 'Ops', agentConnected: true } }),
+  fetchTasks: () => Promise.resolve({ tasks: [] }),
+  fetchWorkspaceSession: () => Promise.resolve(session.current),
+}))
+const stub = { render: () => null }
+vi.mock('../src/components/TaskFeed.vue', () => ({ default: stub }))
+vi.mock('../src/components/StartAgentPanel.vue', () => ({ default: stub }))
+
+const { default: WorkspaceDetailView } = await import('../src/views/WorkspaceDetailView.vue')
+const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
+const { workspaceDot } = await import('../src/composables/useWorkspaceOverview')
+
+let app
+let el
+afterEach(() => {
+  app?.unmount()
+  el?.remove()
+  app = null
+})
+
+async function mount(asking) {
+  session.current = { id: 's1', machineId: 'm1', workspaceId: 'ws1', kind: 'claude-code', status: 'running', asking }
+  el = document.createElement('div')
+  document.body.appendChild(el)
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  app = createApp({ render: () => h(WorkspaceDetailView) })
+  app.use(pinia)
+  app.component('RouterView', stub)
+  app.directive('click-outside', {})
+  app.mount(el)
+  await new Promise((r) => setTimeout(r, 30))
+}
+const terminal = () => el.querySelector('[data-test="workspace-terminal"]')
+const dot = () => el.querySelector('[data-test="workspace-status-dot"]')
+
+describe('a question waiting in the agent\'s terminal', () => {
+  it('is shown as the page loads, from the session', async () => {
+    await mount(true)
+    expect(terminal().className).toContain('text-yellow-500')
+    expect(terminal().getAttribute('title')).toBe('Claude Code is waiting for you in its terminal')
+    expect(dot().className).toContain('bg-yellow-400')
+  })
+
+  it('follows the event stream once it speaks, and goes when answered', async () => {
+    await mount(false)
+    expect(terminal().className).toContain('text-emerald-600')
+    expect(terminal().getAttribute('title')).toBe('Agent terminal')
+    const store = useWorkspaceStore()
+    store.workspaces = [{ id: 'ws1', name: 'Ops', agentConnected: true }]
+    store.updateAgentAsking('ws1', true)
+    await nextTick()
+    expect(terminal().className).toContain('text-yellow-500')
+    store.updateAgentAsking('ws1', false)
+    await nextTick()
+    expect(terminal().className).toContain('text-emerald-600')
+    // A workspace the store does not hold is left alone.
+    store.updateAgentAsking('ws9', true)
+    expect(store.workspaces.find((w) => w.id === 'ws9')).toBeUndefined()
+  })
+})
+
+describe('workspaceDot', () => {
+  it('puts a waiting question before everything else', () => {
+    expect(workspaceDot({ ongoing: 2, pending: 1 }, true, true)).toEqual({
+      dot: expect.stringContaining('bg-yellow-400'),
+      label: 'Waiting for you in its terminal',
+    })
+    expect(workspaceDot({}, true).label).toBe('Agent Online')
+  })
+})

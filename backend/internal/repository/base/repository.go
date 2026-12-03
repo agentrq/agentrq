@@ -333,6 +333,8 @@ type Repository interface {
 	WorkspaceNamesByID(ctx context.Context, ids []int64, userID int64) (map[int64]string, error)
 	UpdateSessionState(ctx context.Context, id, machineID int64, status string, exitCode *int, endedAt *time.Time, restored bool) error
 	RecordSessionActivity(ctx context.Context, machineID int64, sessions []entity.SessionActivity) error
+	RecordSessionOptions(ctx context.Context, id, userID int64, modelID, effort string) error
+	RecordSessionAsking(ctx context.Context, id, machineID int64, asking bool) (model.Session, error)
 	ListLiveSessionsByUser(ctx context.Context, userID int64) ([]model.Session, error)
 	LatestOngoingAgentTasks(ctx context.Context, userID int64) (map[int64]int64, error)
 

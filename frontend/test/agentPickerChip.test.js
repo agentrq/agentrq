@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, ref } from 'vue'
 import { createPinia } from 'pinia'
 
-const api = vi.hoisted(() => ({ setAgentModel: vi.fn(), setAgentEffort: vi.fn() }))
+const api = vi.hoisted(() => ({ setAgentModel: vi.fn(), setAgentEffort: vi.fn(), fetchWorkspaceSession: vi.fn(), fetchAcpModels: vi.fn() }))
 vi.mock('../src/api', () => api)
 
 const { default: AgentPickerChip } = await import('../src/components/AgentPickerChip.vue')
@@ -37,6 +37,7 @@ function mount({ workspace = WORKSPACE, variant = 'composer', inReplyBox = false
   const chip = () => h(AgentPickerChip, { workspace: ws.value, variant })
   const app = createApp({ render: () => (inReplyBox ? h(ComposerBox, null, { tools: chip }) : chip()) })
   if (pinia) app.use(pinia)
+  app.component('router-link', { props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) })
   app.mount(host)
   apps.push(app)
   const q = (s) => document.body.querySelector(s)
@@ -56,6 +57,9 @@ const label = (chip) => chip.querySelector('[data-test="agent-picker-chip-label"
 beforeEach(() => {
   api.setAgentModel.mockReset().mockResolvedValue({})
   api.setAgentEffort.mockReset().mockResolvedValue({})
+  // No Claude Code in a terminal unless a test says so.
+  api.fetchWorkspaceSession.mockReset().mockResolvedValue(null)
+  api.fetchAcpModels.mockReset().mockResolvedValue(null)
 })
 
 afterEach(() => {
@@ -109,6 +113,19 @@ describe('the agent picker chip', () => {
     expect(api.setAgentEffort).toHaveBeenCalledWith('ws1', 'high')
     expect(chip().querySelector('[aria-label="waiting for the agent"]').textContent).toBe('…')
     expect(label(chip())).toBe('GPT-5 mini · High')
+  })
+
+  // Drawn first where it has no place yet, it would be seen travelling from the
+  // screen's corner: it shows once placed, and does not slide in.
+  it('appears where it opens, without travelling there', async () => {
+    const { chip, q } = mount()
+    chip().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(q('[role=dialog]').className).toContain('invisible')
+    await settle()
+    const dialog = q('[role=dialog]')
+    expect(dialog.className).not.toContain('invisible')
+    expect(dialog.className).not.toMatch(/animate-in|slide-in|fade-in/)
   })
 
   it('is as tall as its longer column, and stops at the launch picker\'s height', async () => {
@@ -308,5 +325,64 @@ describe('the agent picker chip on a phone', () => {
     await press(chip())
     await press(q('[data-effort=high]'))
     expect(chip().querySelector('[aria-label="waiting for the agent"]').className).not.toContain('max-sm:hidden')
+  })
+})
+
+// Claude Code in a terminal reports neither model nor effort: the chip reads
+// them from its session, and a switch is typed into its terminal by the server.
+const CLAUDE_WS = { id: 'ws1', agentConnected: true, agentClient: { name: 'claude-code', title: 'Claude Code' } }
+const CLAUDE_SESSION = { id: 's7', machineId: 'm1', workspaceId: 'ws1', kind: 'claude-code', status: 'running', model: 'opus', effort: 'high' }
+
+describe('the agent picker chip for Claude Code in a terminal', () => {
+  it('shows the model and effort its session runs on', async () => {
+    api.fetchWorkspaceSession.mockResolvedValue(CLAUDE_SESSION)
+    const { chip } = mount({ workspace: CLAUDE_WS })
+    await settle()
+    await settle()
+    expect(label(chip())).toBe('Opus · High')
+    expect(chip().getAttribute('aria-label')).toBe('Agent: Claude Code · Opus · High')
+    expect(api.fetchWorkspaceSession).toHaveBeenCalledWith('ws1')
+    expect(api.fetchAcpModels).toHaveBeenCalledWith('ws1', 'm1', 'claude-acp')
+  })
+
+  it('switches by having it typed, says what that means, and shows the switch at once', async () => {
+    api.fetchWorkspaceSession.mockResolvedValue(CLAUDE_SESSION)
+    const { chip, q } = mount({ workspace: CLAUDE_WS })
+    await settle()
+    await settle()
+    await press(chip())
+    expect(q('[aria-label=Model]').previousElementSibling.textContent).toContain('Claude Code')
+    const note = q('[data-test="agent-picker-chip-terminal-note"]')
+    expect(note.textContent).toContain('which it also saves as its default')
+    expect(note.textContent).toContain('Mid-turn it may ask you to confirm there')
+    expect(q('[data-test="agent-picker-chip-terminal"]').getAttribute('href')).toBe('/sessions/s7')
+
+    await press(q('[data-model=sonnet]'))
+    await press(q('[data-effort=max]'))
+    expect(api.setAgentModel).toHaveBeenCalledWith('ws1', 'sonnet')
+    expect(api.setAgentEffort).toHaveBeenCalledWith('ws1', 'max')
+    // Typed is done: nothing to wait for.
+    expect(chip().querySelector('[aria-label="waiting for the agent"]')).toBeNull()
+    expect(label(chip())).toBe('Sonnet · Max')
+  })
+
+  it('closes on the way to its terminal', async () => {
+    api.fetchWorkspaceSession.mockResolvedValue(CLAUDE_SESSION)
+    const { chip, q } = mount({ workspace: CLAUDE_WS })
+    await settle()
+    await settle()
+    await press(chip())
+    await press(q('[data-test="agent-picker-chip-terminal"]'))
+    expect(q('[role=dialog]')).toBeNull()
+  })
+
+  it('leaves an agent that switches itself to its own reports', async () => {
+    api.fetchWorkspaceSession.mockResolvedValue(CLAUDE_SESSION)
+    const { chip, q } = mount()
+    await settle()
+    await settle()
+    expect(label(chip())).toBe('GPT-5 · Medium')
+    await press(chip())
+    expect(q('[data-test="agent-picker-chip-terminal-note"]')).toBeNull()
   })
 })

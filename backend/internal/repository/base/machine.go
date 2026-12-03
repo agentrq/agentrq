@@ -293,6 +293,31 @@ func (r *repository) RecordSessionActivity(ctx context.Context, machineID int64,
 	return nil
 }
 
+// RecordSessionOptions keeps the model or effort last asked of a running
+// session's agent; a blank one is left as it was.
+func (r *repository) RecordSessionOptions(ctx context.Context, id, userID int64, modelID, effort string) error {
+	fields := map[string]any{"updated_at": time.Now()}
+	if modelID != "" {
+		fields["model"] = modelID
+	}
+	if effort != "" {
+		fields["effort"] = effort
+	}
+	return r.conn(ctx).Model(&model.Session{}).Where("id = ? AND user_id = ?", id, userID).Updates(fields).Error
+}
+
+// RecordSessionAsking keeps whether a session's agent has a question waiting,
+// as the machine running it said, and answers the session.
+func (r *repository) RecordSessionAsking(ctx context.Context, id, machineID int64, asking bool) (model.Session, error) {
+	var s model.Session
+	q := r.conn(ctx).Model(&model.Session{}).Where("id = ? AND machine_id = ?", id, machineID)
+	if err := q.Update("asking", asking).Error; err != nil {
+		return s, err
+	}
+	err := r.conn(ctx).Where("id = ? AND machine_id = ?", id, machineID).First(&s).Error
+	return s, err
+}
+
 // ListLiveSessionsByUser returns the sessions still starting or running on
 // any of a user's machines.
 func (r *repository) ListLiveSessionsByUser(ctx context.Context, userID int64) ([]model.Session, error) {

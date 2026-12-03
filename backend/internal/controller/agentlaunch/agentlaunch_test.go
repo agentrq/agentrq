@@ -38,11 +38,18 @@ type fakeCrud struct {
 	createErr    error
 	telemetryErr error
 
-	created   []entity.CreateSessionRequest
-	failed    []entity.UpdateSessionStateRequest
-	updateErr error
-	counted   []entity.RecordTelemetryRequest
-	killed    []entity.RecordSessionKillRequest
+	created    []entity.CreateSessionRequest
+	failed     []entity.UpdateSessionStateRequest
+	updateErr  error
+	counted    []entity.RecordTelemetryRequest
+	killed     []entity.RecordSessionKillRequest
+	options    []entity.RecordSessionOptionsRequest
+	optionsErr error
+}
+
+func (f *fakeCrud) RecordSessionOptions(_ context.Context, req entity.RecordSessionOptionsRequest) error {
+	f.options = append(f.options, req)
+	return f.optionsErr
 }
 
 func (f *fakeCrud) GetWorkspace(_ context.Context, req entity.GetWorkspaceRequest) (*entity.GetWorkspaceResponse, error) {
@@ -100,11 +107,17 @@ func (t fakeTokens) CreateSupervisorLaunchToken(userID, workspaceID string) (str
 type conn struct {
 	sendErr error
 	sent    []wire.Control
+	// frames is everything sent, a session's input as well as control.
+	frames []wire.Frame
 }
 
 func (c *conn) Send(f wire.Frame) error {
 	if c.sendErr != nil {
 		return c.sendErr
+	}
+	c.frames = append(c.frames, f)
+	if f.Type != wire.TypeControl {
+		return nil
 	}
 	ctl, err := wire.ParseControl(f)
 	if err != nil {
@@ -277,6 +290,20 @@ func TestLaunch_ClaudeCodeCarriesItsModelAndEffort(t *testing.T) {
 	}
 	if start := c.start(t); start.Model != "opus" || start.Effort != "high" {
 		t.Errorf("start = %+v", start)
+	}
+}
+
+// The session keeps the effort it was launched with: Claude Code in a
+// terminal reports neither model nor effort, so the task's chip reads them here.
+func TestLaunch_ClaudeCodeSessionKeepsItsModelAndEffort(t *testing.T) {
+	l, f, _ := launcher(wire.CapabilityClaudeOptions)
+	rq := request("claude-code")
+	rq.Model, rq.Effort = "sonnet", "high"
+	if _, err := l.Launch(context.Background(), rq); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.created) != 1 || f.created[0].Model != "sonnet" || f.created[0].Effort != "high" {
+		t.Errorf("created = %+v", f.created)
 	}
 }
 
@@ -637,5 +664,95 @@ func TestLaunch_OneAtATimePerWorkspace(t *testing.T) {
 	}
 	if !l.claim(1) {
 		t.Error("a finished launch kept the workspace claimed")
+	}
+}
+
+// runningClaude is Claude Code running in workspace 1's terminal, as session 77
+// on machine 5, launched on Opus at high effort.
+func runningClaude() *entity.SessionView {
+	return &entity.SessionView{ID: monoflake.ID(77).String(), MachineID: machine5, Kind: "claude-code", Status: "running", Model: "opus", Effort: "high"}
+}
+
+// Claude Code in a terminal switches when /model or /effort is typed into it,
+// and the session keeps what was typed, since Claude Code reports neither.
+func TestSetClaudeOption_TypesTheSwitchIntoClaudeCode(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		rq            ClaudeOptionRequest
+		typed         string
+		model, effort string
+	}{
+		{"a model", ClaudeOptionRequest{Model: "sonnet[1m]"}, "/model sonnet[1m]\r", "sonnet[1m]", "high"},
+		{"an effort", ClaudeOptionRequest{Effort: "max"}, "/effort max\r", "opus", "max"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l, f, c := launcher()
+			f.active = runningClaude()
+			tc.rq.UserID, tc.rq.WorkspaceID = "user-1", workspace1
+			got, err := l.SetClaudeOption(context.Background(), tc.rq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(c.frames) != 1 || c.frames[0].Type != wire.TypeInput || c.frames[0].SessionID != 77 || string(c.frames[0].Payload) != tc.typed {
+				t.Errorf("frames = %+v, want %q typed into session 77", c.frames, tc.typed)
+			}
+			want := entity.RecordSessionOptionsRequest{UserID: "user-1", SessionID: monoflake.ID(77).String(), Model: tc.rq.Model, Effort: tc.rq.Effort}
+			if len(f.options) != 1 || f.options[0] != want {
+				t.Errorf("recorded %+v, want %+v", f.options, want)
+			}
+			if got.Model != tc.model || got.Effort != tc.effort {
+				t.Errorf("session says %q at %q, want %q at %q", got.Model, got.Effort, tc.model, tc.effort)
+			}
+		})
+	}
+}
+
+// A switch typed but not kept still stands: Claude Code already switched.
+func TestSetClaudeOption_KeepsATypedSwitchItCouldNotRecord(t *testing.T) {
+	l, f, c := launcher()
+	f.active, f.optionsErr = runningClaude(), errors.New("database is down")
+	if _, err := l.SetClaudeOption(context.Background(), ClaudeOptionRequest{UserID: "user-1", WorkspaceID: workspace1, Model: "sonnet"}); err != nil {
+		t.Fatalf("err = %v, want the switch to stand", err)
+	}
+	if len(c.frames) != 1 {
+		t.Errorf("frames = %+v", c.frames)
+	}
+}
+
+// Nothing is typed that is not one switch Claude Code takes, nor into anything
+// but a Claude Code running in a terminal.
+func TestSetClaudeOption_TypesNothingItShouldNot(t *testing.T) {
+	lookupErr := errors.New("database is down")
+	for _, tc := range []struct {
+		name    string
+		rq      ClaudeOptionRequest
+		active  *entity.SessionView
+		lookErr error
+		sendErr error
+		want    error
+	}{
+		{"neither a model nor an effort", ClaudeOptionRequest{}, runningClaude(), nil, nil, entity.ErrLaunchInvalid},
+		{"both at once", ClaudeOptionRequest{Model: "opus", Effort: "high"}, runningClaude(), nil, nil, entity.ErrLaunchInvalid},
+		{"a model that would run another command", ClaudeOptionRequest{Model: "opus\r/exit"}, runningClaude(), nil, nil, entity.ErrLaunchInvalid},
+		{"a model that reads as a flag", ClaudeOptionRequest{Model: "-p"}, runningClaude(), nil, nil, entity.ErrLaunchInvalid},
+		{"an effort Claude Code does not take", ClaudeOptionRequest{Effort: "ultra"}, runningClaude(), nil, nil, entity.ErrLaunchInvalid},
+		{"no session", ClaudeOptionRequest{Model: "opus"}, nil, nil, nil, ErrNoClaudeTerminal},
+		{"a gateway", ClaudeOptionRequest{Model: "opus"}, &entity.SessionView{ID: monoflake.ID(77).String(), MachineID: machine5, Kind: "acp-gateway", Status: "running"}, nil, nil, ErrNoClaudeTerminal},
+		{"Claude Code still starting", ClaudeOptionRequest{Model: "opus"}, &entity.SessionView{ID: monoflake.ID(77).String(), MachineID: machine5, Kind: "claude-code", Status: "starting"}, nil, nil, ErrNoClaudeTerminal},
+		{"a lookup that failed", ClaudeOptionRequest{Model: "opus"}, nil, lookupErr, nil, lookupErr},
+		{"a session with no id", ClaudeOptionRequest{Model: "opus"}, &entity.SessionView{MachineID: machine5, Kind: "claude-code", Status: "running"}, nil, nil, wire.ErrNoSession},
+		{"a machine that is gone", ClaudeOptionRequest{Model: "opus"}, runningClaude(), nil, errors.New("closed"), entity.ErrLaunchUnreachable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l, f, c := launcher()
+			f.active, f.activeErr, c.sendErr = tc.active, tc.lookErr, tc.sendErr
+			tc.rq.UserID, tc.rq.WorkspaceID = "user-1", workspace1
+			if _, err := l.SetClaudeOption(context.Background(), tc.rq); !errors.Is(err, tc.want) {
+				t.Errorf("err = %v, want %v", err, tc.want)
+			}
+			if len(c.frames) != 0 || len(f.options) != 0 {
+				t.Errorf("typed %+v and recorded %+v, want nothing", c.frames, f.options)
+			}
+		})
 	}
 }

@@ -1096,6 +1096,10 @@ onEvent((event) => {
     workspaceStore.updateAgentEffort(workspaceId, { configId, currentEffort, canSet, efforts })
   }
 
+  if (event.type === 'agent.asking') {
+    workspaceStore.updateAgentAsking(event.payload.workspaceId, event.payload.asking)
+  }
+
   // Handle workspace metadata updates
   if (event.type === 'workspace.updated') {
     workspaceStore.updateWorkspaceMetadata(event.payload)

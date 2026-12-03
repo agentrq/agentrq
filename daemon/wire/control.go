@@ -33,6 +33,9 @@ const (
 	OpAcpAgents       Op = "acpAgents"       // daemon → backend, reply
 	OpListAcpModels   Op = "listAcpModels"   // backend → daemon, correlated by ID
 	OpAcpModels       Op = "acpModels"       // daemon → backend, reply
+	// OpSessionAsking says a session's agent has shown a question waiting for a
+	// person for a while, or no longer does. An older backend ignores it.
+	OpSessionAsking Op = "sessionAsking" // daemon → backend
 )
 
 // Control is the envelope every control message shares.
@@ -190,6 +193,12 @@ type SessionActivity struct {
 	// and ResetsAt when it said the limit lifts, nil when it did not say.
 	UsageLimited bool       `json:"usageLimited,omitempty"`
 	ResetsAt     *time.Time `json:"resetsAt,omitempty"`
+}
+
+// SessionAsking is the payload of [OpSessionAsking].
+type SessionAsking struct {
+	SessionID uint64 `json:"sessionId"`
+	Asking    bool   `json:"asking"`
 }
 
 // Presence names everyone attached to a session.

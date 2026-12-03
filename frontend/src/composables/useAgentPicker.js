@@ -23,7 +23,7 @@ export const CLAUDE_CODE = Object.freeze({ id: 'claude-code', kind: 'terminal', 
  * The ACP agents the rail offers first, after Claude Code, where the registry
  * or the machine has them. Those launched before follow, and + has the rest.
  */
-export const RAIL_FIRST = ['claude-acp', 'codex-acp', 'gemini', 'kilo', 'opencode']
+export const RAIL_FIRST = ['claude-acp', 'codex-acp', 'antigravity-acp', 'kilo', 'opencode']
 
 /** How many agents launched before the rail adds after RAIL_FIRST. */
 export const RAIL_USED = 4

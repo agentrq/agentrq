@@ -35,6 +35,9 @@ describe('railAgents', () => {
     expect(rail[0]).toBe(CLAUDE_CODE)
     expect(rail[1]).toEqual({ id: 'codex-acp', kind: 'acp', name: 'Codex', unverified: false })
     expect(RAIL_FIRST).toContain('codex-acp')
+    // Google's agent for subscribers since June 2026, in place of Gemini CLI.
+    expect(RAIL_FIRST).toContain('antigravity-acp')
+    expect(RAIL_FIRST).not.toContain('gemini')
   })
 
   it('adds those used before, a few of them, and those picked, each once', () => {

@@ -139,9 +139,12 @@ export function sidebarActivity(counts = {}, agentConnected = true) {
  *
  * @param {Record<string, number>} counts  a workspace's overview counts
  * @param {boolean} agentConnected  whether the workspace's agent is online
+ * @param {boolean} [asking]  whether its agent's question waits in its terminal
  * @returns {{ dot: string, label: string }}
  */
-export function workspaceDot(counts, agentConnected) {
+export function workspaceDot(counts, agentConnected, asking = false) {
+  // A question waiting in the agent's terminal needs the person before anything.
+  if (asking) return { dot: taskDotClass('pending'), label: 'Waiting for you in its terminal' };
   const activity = sidebarActivity(counts, agentConnected);
   if (activity.tone) return { dot: activity.dot, label: activity.label };
   return agentConnected

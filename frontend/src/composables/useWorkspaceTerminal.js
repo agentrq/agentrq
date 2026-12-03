@@ -68,6 +68,9 @@ export function useWorkspaceTerminal(deps = {}) {
   /** Whether to draw the button at all. */
   const offered = computed(() => isWatchable(session.value))
 
+  /** Whether its agent had a question waiting in the terminal when it was asked for. */
+  const asking = computed(() => session.value?.asking === true)
+
   /**
    * Where it goes. Empty when there is nothing to go to.
    *
@@ -138,5 +141,5 @@ export function useWorkspaceTerminal(deps = {}) {
     { immediate: true }
   )
 
-  return { session, loading, offered, to, label, load }
+  return { session, loading, offered, to, label, load, asking }
 }
