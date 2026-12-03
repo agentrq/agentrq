@@ -139,7 +139,7 @@ func TestWatchingForTheModelSwitchStops(t *testing.T) {
 	sess := restoreClaudeCode(t, h, "agentrq-workspace")
 	blank := stream.NewScreen(100, 30)
 
-	h.link.confirmModelSwitch(sess, blank, 5*time.Millisecond) // returns: no question in time
+	h.link.confirmModelSwitch(sess, blank, 3*modelSwitchPoll) // looks a few times, then returns: no question in time
 
 	_ = h.tty.Close()
 	<-sess.Ended()
