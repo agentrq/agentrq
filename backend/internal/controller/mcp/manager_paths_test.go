@@ -6,6 +6,8 @@ package mcp
 
 import (
 	"context"
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"strings"
 	"testing"
 
@@ -44,7 +46,7 @@ func TestManager_AgentSnapshots(t *testing.T) {
 	m := NewManager(func(workspaceID int64, userID string) *WorkspaceServer {
 		return &WorkspaceServer{workspaceID: workspaceID, userID: userID}
 	})
-	if m.AgentModels(1) != nil || m.AgentClient(1) != nil {
+	if m.AgentModels(1) != nil || m.AgentClient(1) != nil || m.Agents(1) != nil {
 		t.Fatal("a workspace with no server reported an agent")
 	}
 
@@ -55,6 +57,12 @@ func TestManager_AgentSnapshots(t *testing.T) {
 	}
 	if got := m.AgentClient(1); got != ps.AgentClient() {
 		t.Errorf("AgentClient = %+v, want the server's %+v", got, ps.AgentClient())
+	}
+	ps.bus = eventbus.New()
+	ps.agentIdentities = map[string]agentlink.ClientInfo{"acp1:a": {Agent: "codex-acp", Name: "codex"}}
+	ps.AttachAgentLink(&fakeLink{id: "acp1:a"})
+	if got := m.Agents(1); len(got) != 1 || got[0].Agent != "codex-acp" {
+		t.Errorf("Agents = %+v, want the server's codex-acp", got)
 	}
 }
 

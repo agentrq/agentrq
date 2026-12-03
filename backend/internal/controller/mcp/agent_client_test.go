@@ -107,8 +107,8 @@ func TestClientInfoFrom(t *testing.T) {
 		got := clientInfoFrom(&mcp.InitializeParams{
 			ClientInfo: &mcp.Implementation{Name: "  claude-code  ", Version: " 1.2.3 "},
 		})
-		if got == nil || got.Name != "claude-code" || got.Version != "1.2.3" {
-			t.Errorf("got %+v, want the trimmed name and version", got)
+		if got == nil || got.Agent != "claude-code" || got.Name != "claude-code" || got.Version != "1.2.3" {
+			t.Errorf("got %+v, want the trimmed name, as its agent too, and version", got)
 		}
 	})
 
@@ -139,6 +139,20 @@ func TestHandleAgentIdentity(t *testing.T) {
 		got := ps.agentIdentities["sess-1"]
 		if got.Name != "gemini" || got.Title != "Gemini CLI" || got.Version != "2.0" {
 			t.Errorf("recorded = %+v", got)
+		}
+	})
+
+	t.Run("keeps the id the agent was started as beside its own name", func(t *testing.T) {
+		ps := &WorkspaceServer{agentIdentities: make(map[string]agentlink.ClientInfo)}
+		ps.HandleAgentIdentity(context.Background(), "sess-1", agentlink.IdentityReport{Agent: " codex-acp ", Name: "codex"})
+		ps.HandleAgentIdentity(context.Background(), "sess-2", agentlink.IdentityReport{Name: "gemini"})
+
+		if got := ps.agentIdentities["sess-1"]; got.Agent != "codex-acp" || got.Name != "codex" {
+			t.Errorf("recorded = %+v, want agent codex-acp named codex", got)
+		}
+		// Started with no id to give: its own name is what it goes by.
+		if got := ps.agentIdentities["sess-2"].Agent; got != "gemini" {
+			t.Errorf("Agent = %q, want its name", got)
 		}
 	})
 
@@ -214,4 +228,68 @@ func TestStreamingSessionCounting(t *testing.T) {
 	if ps.isStreaming("never-seen") {
 		t.Error("a session nobody opened is not streaming")
 	}
+}
+
+// Several agents can be attached at once; Agents names each, where
+// AgentClient names only the first.
+func TestAgents(t *testing.T) {
+	t.Run("lists an MCP client, then each link that named its agent", func(t *testing.T) {
+		replies := 0
+		ps := permissionServer(t, &replies)
+		ps.bus = eventbus.New()
+		ps.agentIdentities = make(map[string]agentlink.ClientInfo)
+		streamFor(ps, connectedServer(t, ps, "claude-code"))
+		attachLink(ps, "acp1:a")
+		attachLink(ps, "acp1:b") // has not said who it is yet
+		attachLink(ps, "acp1:c")
+		ps.HandleAgentIdentity(context.Background(), "acp1:a", agentlink.IdentityReport{Agent: "codex-acp", Name: "codex", Title: "Codex"})
+		ps.HandleAgentIdentity(context.Background(), "acp1:c", agentlink.IdentityReport{Agent: "gemini", Name: "gemini-cli"})
+
+		got := ps.Agents()
+		want := []string{"claude-code", "codex-acp", "gemini"}
+		if len(got) != len(want) {
+			t.Fatalf("Agents() = %+v, want %v", got, want)
+		}
+		for i, a := range got {
+			if a.Agent != want[i] {
+				t.Errorf("Agents()[%d].Agent = %q, want %q", i, a.Agent, want[i])
+			}
+		}
+		if got[1].Title != "Codex" || got[2].Name != "gemini-cli" {
+			t.Errorf("Agents() = %+v, want each as it named itself", got)
+		}
+	})
+
+	t.Run("passes over a client whose stream has gone, or that named nobody", func(t *testing.T) {
+		replies := 0
+		ps := permissionServer(t, &replies)
+		ps.bus = eventbus.New()
+		ps.agentIdentities = make(map[string]agentlink.ClientInfo)
+		drop := streamFor(ps, connectedServer(t, ps, "claude-code"))
+		drop() // the stream goes; the session lingers
+		if got := ps.Agents(); len(got) != 0 {
+			t.Errorf("Agents() = %+v after the stream went, want none", got)
+		}
+
+		// In-memory sessions share one id, so a second server stands in for
+		// a client that named nobody.
+		replies2 := 0
+		ps2 := permissionServer(t, &replies2)
+		ps2.bus = eventbus.New()
+		ps2.agentIdentities = make(map[string]agentlink.ClientInfo)
+		streamFor(ps2, connectedServer(t, ps2, ""))
+		if got := ps2.Agents(); len(got) != 0 {
+			t.Errorf("Agents() = %+v for a nameless client, want none", got)
+		}
+	})
+
+	t.Run("lists only links with no MCP server", func(t *testing.T) {
+		ps := &WorkspaceServer{bus: eventbus.New(), agentIdentities: make(map[string]agentlink.ClientInfo)}
+		attachLink(ps, "acp1:a")
+		ps.HandleAgentIdentity(context.Background(), "acp1:a", agentlink.IdentityReport{Agent: "opencode", Name: "opencode"})
+
+		if got := ps.Agents(); len(got) != 1 || got[0].Agent != "opencode" {
+			t.Errorf("Agents() = %+v, want opencode", got)
+		}
+	})
 }

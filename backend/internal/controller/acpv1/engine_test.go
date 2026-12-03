@@ -771,8 +771,21 @@ func TestEngine(t *testing.T) {
 		b.answer(b.expect("session/new"), `{"sessionId":"idle-1"}`)
 		rec2.wait(t, func() bool { return len(rec2.identity) == 1 })
 		rec2.read(func() {
-			if got := rec2.identity[0]; got != (agentlink.IdentityReport{Name: "other-agent"}) {
+			if got := rec2.identity[0]; got != (agentlink.IdentityReport{Agent: "other-agent", Name: "other-agent"}) {
 				t.Fatalf("identity was %+v, want the bridge's agent header", got)
+			}
+		})
+
+		// The header is the id it was started as, kept beside the name the
+		// agent gives itself.
+		rec3 := &recorder{}
+		c := startAgentWith(t, rec3, agentOpts{header: map[string]string{"X-AgentRQ-Agent": "codex-acp"}})
+		c.answer(c.expect("initialize"), `{"protocolVersion":1,"agentInfo":{"name":"codex","title":"Codex","version":"1"}}`)
+		c.answer(c.expect("session/new"), `{"sessionId":"idle-1"}`)
+		rec3.wait(t, func() bool { return len(rec3.identity) == 1 })
+		rec3.read(func() {
+			if got := rec3.identity[0]; got != (agentlink.IdentityReport{Agent: "codex-acp", Name: "codex", Title: "Codex", Version: "1"}) {
+				t.Fatalf("identity was %+v, want the header's id beside the agentInfo", got)
 			}
 		})
 	})

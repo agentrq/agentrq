@@ -8,9 +8,13 @@ package agentlink
 type IdentityReport struct {
 	TaskID    string
 	SessionID string
-	Name      string
-	Title     string
-	Version   string
+	// Agent is the registry id the agent was started as (`codex-acp`), which
+	// is what a launch, the picker and a task name it by; empty when the
+	// connection did not say. Name is what the agent calls itself.
+	Agent   string
+	Name    string
+	Title   string
+	Version string
 }
 
 // ClientInfo is what the client attached to a workspace said it was when
@@ -23,6 +27,9 @@ type IdentityReport struct {
 // go on naming a client that had already left. AgentClient checks the same
 // signal the workspace uses to say an agent is live.
 type ClientInfo struct {
+	// Agent is the id a launch names the agent by: a native link's registry
+	// id, else its Name; an MCP client's own name ("claude-code").
+	Agent string
 	// Name is the agent a native link said it is driving, or an MCP client's
 	// own name for itself: "claude-code" for Claude Code attached directly.
 	Name string

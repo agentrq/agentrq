@@ -43,6 +43,7 @@ type (
 		AgentEffort           *AgentEffort
 		AgentCommands         *AgentCommands
 		AgentClient           *AgentClient
+		Agents                []AgentClient
 		AutoAllowedTools      []string
 		AllowAllCommands      bool
 		ClearContextDefault   bool
@@ -139,6 +140,7 @@ type (
 	// Live state read off the MCP session, so it is absent whenever nothing is
 	// connected.
 	AgentClient struct {
+		Agent   string
 		Name    string
 		Title   string
 		Version string

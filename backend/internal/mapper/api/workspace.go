@@ -213,6 +213,7 @@ func fromEntityWorkspaceToView(p entity.Workspace, mcpURL string) view.Workspace
 		AgentEffort:           fromEntityAgentEffortToView(p.AgentEffort),
 		AgentCommands:         fromEntityAgentCommandsToView(p.AgentCommands),
 		AgentClient:           fromEntityAgentClientToView(p.AgentClient),
+		Agents:                fromEntityAgentClientsToViews(p.Agents),
 		MCPURL:                mcpURL,
 		AutoAllowedTools:      p.AutoAllowedTools,
 		AllowAllCommands:      p.AllowAllCommands,
@@ -356,7 +357,20 @@ func fromEntityAgentClientToView(c *entity.AgentClient) *view.AgentClient {
 	if c == nil {
 		return nil
 	}
-	return &view.AgentClient{Name: c.Name, Title: c.Title, Version: c.Version}
+	return &view.AgentClient{Agent: c.Agent, Name: c.Name, Title: c.Title, Version: c.Version}
+}
+
+// fromEntityAgentClientsToViews lists the agents attached to the workspace,
+// nil for none so the field is left out.
+func fromEntityAgentClientsToViews(cs []entity.AgentClient) []view.AgentClient {
+	if len(cs) == 0 {
+		return nil
+	}
+	out := make([]view.AgentClient, len(cs))
+	for i, c := range cs {
+		out[i] = *fromEntityAgentClientToView(&c)
+	}
+	return out
 }
 
 // FromHTTPRequestToForkWorkspaceRequestEntity reads a fork request; the body

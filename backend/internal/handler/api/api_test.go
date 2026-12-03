@@ -978,11 +978,21 @@ func TestAgentClientEntity(t *testing.T) {
 	})
 
 	t.Run("carries the live identity into the API layer's own shape", func(t *testing.T) {
-		got := agentClientEntity(&agentlink.ClientInfo{Name: "claude-code", Version: "2.0.1"})
-		if got == nil || got.Name != "claude-code" || got.Version != "2.0.1" {
+		got := agentClientEntity(&agentlink.ClientInfo{Agent: "claude-code", Name: "claude-code", Version: "2.0.1"})
+		if got == nil || got.Agent != "claude-code" || got.Name != "claude-code" || got.Version != "2.0.1" {
 			t.Errorf("agentClientEntity returned %+v, want claude-code 2.0.1", got)
 		}
 	})
+}
+
+func TestAgentClientEntities(t *testing.T) {
+	if got := agentClientEntities(nil); got != nil {
+		t.Errorf("got %+v, want nil", got)
+	}
+	got := agentClientEntities([]agentlink.ClientInfo{{Agent: "codex-acp", Name: "codex"}, {Agent: "gemini", Name: "gemini"}})
+	if len(got) != 2 || got[0].Agent != "codex-acp" || got[0].Name != "codex" || got[1].Agent != "gemini" {
+		t.Errorf("got %+v, want both agents in order", got)
+	}
 }
 
 // Choosing a model is refused with a reason worth reading, and refused before

@@ -418,7 +418,7 @@ func TestAgentLinks(t *testing.T) {
 		ps.HandleAgentIdentity(context.Background(), "acp1:a", agentlink.IdentityReport{Name: "codex-acp", Version: "0.9"})
 
 		got := ps.AgentClient()
-		if got == nil || *got != (agentlink.ClientInfo{Name: "codex-acp", Version: "0.9"}) {
+		if got == nil || *got != (agentlink.ClientInfo{Agent: "codex-acp", Name: "codex-acp", Version: "0.9"}) {
 			t.Fatalf("AgentClient returned %+v, want codex-acp 0.9", got)
 		}
 	})
