@@ -200,6 +200,31 @@ func TestRecordMachineMetrics(t *testing.T) {
 	}
 }
 
+// A workspace's live sessions are every agent it runs, newest first, and
+// only its owner's.
+func TestActiveSessionsForWorkspace(t *testing.T) {
+	_, repo := machineDB(t)
+	ctx := context.Background()
+	now := time.Now()
+	for _, s := range []model.Session{
+		{ID: 20, MachineID: 1, UserID: memUserID, WorkspaceID: 7, Kind: "claude-code", Agent: "claude-code", Status: "running", CreatedAt: now},
+		{ID: 21, MachineID: 1, UserID: memUserID, WorkspaceID: 7, Kind: "acp-gateway", Agent: "codex-acp", Status: "starting", CreatedAt: now.Add(time.Minute)},
+		{ID: 22, MachineID: 1, UserID: memUserID, WorkspaceID: 7, Status: "exited", CreatedAt: now.Add(time.Hour)},
+		{ID: 23, MachineID: 1, UserID: memOtherUserID, WorkspaceID: 7, Status: "running", CreatedAt: now},
+	} {
+		if _, err := repo.CreateSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := repo.ActiveSessionsForWorkspace(ctx, 7, memUserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != 21 || got[0].Agent != "codex-acp" || got[1].ID != 20 {
+		t.Errorf("workspace 7's live sessions = %+v, want 21 then 20", got)
+	}
+}
+
 // A session is read within its own account, listed per machine newest first,
 // and is the workspace's active one only while it is starting or running.
 func TestSessionReads(t *testing.T) {
@@ -392,6 +417,7 @@ func TestMachineRepositoryPassesOnFailures(t *testing.T) {
 	_, checks["CreateSession"] = repo.CreateSession(ctx, model.Session{ID: 1})
 	_, checks["GetSession"] = repo.GetSession(ctx, 1, 2)
 	_, checks["ActiveSessionForWorkspace"] = repo.ActiveSessionForWorkspace(ctx, 1, 2)
+	_, checks["ActiveSessionsForWorkspace"] = repo.ActiveSessionsForWorkspace(ctx, 1, 2)
 	_, checks["CountLiveSessionsByUser"] = repo.CountLiveSessionsByUser(ctx, 1)
 	_, checks["SessionsOnMachine"] = repo.SessionsOnMachine(ctx, 1, []int64{2})
 	_, checks["ResumeSession"] = repo.ResumeSession(ctx, 1, 2)

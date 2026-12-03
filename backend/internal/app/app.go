@@ -642,20 +642,7 @@ func New(cfg Config) (*App, error) {
 			// type into right now, which is why they are errors only so the
 			// caller can log one — the task is pushed either way.
 			func(ctx context.Context) error {
-				sess, err := repo.ActiveSessionForWorkspace(ctx, workspace.ID, workspace.UserID)
-				if err != nil {
-					return fmt.Errorf("no running session for this workspace: %w", err)
-				}
-				// Only Claude Code is asked. /clear is its command, and typing
-				// it at another agent would be putting five stray characters
-				// into whatever that agent is doing.
-				if sess.Kind != machineKindClaudeCode {
-					return fmt.Errorf("session kind %q has no /clear", sess.Kind)
-				}
-				if sess.Status != "running" {
-					return fmt.Errorf("session is %s, not running", sess.Status)
-				}
-				return machineRelay.SendInput(sess.MachineID, uint64(sess.ID), []byte(clearCommand))
+				return clearClaudeCode(ctx, repo, machineRelay, workspace.ID, workspace.UserID)
 			},
 			func(ctx context.Context, eventName string, payload string, faq []entity.EventFAQ, run mcp.WorkflowRunContext) error {
 				uid := monoflake.IDFromBase62(workspaceOwner).Int64()

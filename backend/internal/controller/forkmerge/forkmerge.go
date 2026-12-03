@@ -31,7 +31,7 @@ type (
 	// Crud is the part of crud.Controller a merge uses.
 	Crud interface {
 		CheckForkMerge(ctx context.Context, req entity.MergeForkRequest) error
-		ActiveSessionForWorkspace(ctx context.Context, req entity.ActiveSessionRequest) (*entity.SessionView, error)
+		ActiveSessionsForWorkspace(ctx context.Context, req entity.ActiveSessionRequest) (*entity.ActiveSessionsResponse, error)
 		ForkFolderMachines(ctx context.Context, req entity.ActiveSessionRequest) ([]string, error)
 		GetMachine(ctx context.Context, req entity.GetMachineRequest) (*entity.GetMachineResponse, error)
 		GetSession(ctx context.Context, req entity.GetSessionRequest) (*entity.GetSessionResponse, error)
@@ -128,17 +128,27 @@ func (m *Merger) folderMachines(ctx context.Context, rq entity.MergeForkRequest)
 	return out, nil
 }
 
-// stopAgent kills the fork's running agent, if it has one, and waits for the
-// daemon to say it is dead. Merging with it alive would leave it working, with
-// its token on disk, for a workspace that no longer exists.
+// stopAgent kills every agent the fork has running and waits for the daemon
+// to say each is dead. Merging with one alive would leave it working, with its
+// token on disk, for a workspace that no longer exists.
 func (m *Merger) stopAgent(ctx context.Context, rq entity.MergeForkRequest) error {
-	s, err := m.Crud.ActiveSessionForWorkspace(ctx, entity.ActiveSessionRequest{
+	active, err := m.Crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{
 		UserID:      rq.UserID,
 		WorkspaceID: monoflake.ID(rq.WorkspaceID).String(),
 	})
-	if err != nil || s == nil {
+	if err != nil {
 		return err
 	}
+	for i := range active.Sessions {
+		if err := m.stopSession(ctx, rq, &active.Sessions[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// stopSession kills one of the fork's agents and waits for it to die.
+func (m *Merger) stopSession(ctx context.Context, rq entity.MergeForkRequest, s *entity.SessionView) error {
 	machine := "its machine"
 	if mr, err := m.Crud.GetMachine(ctx, entity.GetMachineRequest{UserID: rq.UserID, MachineID: s.MachineID}); err == nil && mr.Machine.Name != "" {
 		machine = mr.Machine.Name

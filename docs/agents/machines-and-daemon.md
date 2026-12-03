@@ -56,7 +56,13 @@ pseudo-terminals, and streams them to the browser.
 - **Agents, and the daemon's own git, run with `GIT_TERMINAL_PROMPT=0`**
   (`gitEnv`). Nobody can answer git's credential prompt in an agent's pty, so
   without it a push hung until the context expired (#1414).
-- **Merging a workspace fork kills its agent first, and waits for the row to
+- **A session row names its agent** (`Agent`, by `entity.SessionAgent`), and
+  whatever types into a workspace or stops it lists every live session with
+  `ActiveSessionsForWorkspace`. "The newest session" is not Claude Code's when
+  another agent runs beside it, and stopping only it leaves the others running.
+  `entity.SeveralAgents` keeps the launch gate at one agent per workspace until
+  tasks are routed to an agent; turned on alone, two agents race for every task.
+- **Merging a workspace fork kills its agents first, and waits for the rows to
   say so** (`forkmerge.Merger`, shared by REST and CoreMCP). Merging past a
   live one leaves it working, token on disk, for a workspace that is gone; so an offline machine refuses the
   merge, and the unfinished-task check runs before the kill.

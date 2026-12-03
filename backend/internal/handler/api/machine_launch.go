@@ -232,7 +232,7 @@ func (h *handler) workspaceSession() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 
-		session, err := h.crud.ActiveSessionForWorkspace(ctx, entity.ActiveSessionRequest{
+		active, err := h.crud.ActiveSessionsForWorkspace(ctx, entity.ActiveSessionRequest{
 			UserID:      c.Locals("user_id").(string),
 			WorkspaceID: c.Params("id"),
 		})
@@ -241,7 +241,11 @@ func (h *handler) workspaceSession() fiber.Handler {
 			c.Status(status)
 			return c.Send(e)
 		}
-		return c.JSON(entity.WorkspaceSessionResponse{Session: session})
+		rs := entity.WorkspaceSessionResponse{Sessions: active.Sessions}
+		if len(active.Sessions) > 0 {
+			rs.Session = &active.Sessions[0]
+		}
+		return c.JSON(rs)
 	}
 }
 

@@ -416,6 +416,10 @@ func (f *fakeLaunchCrud) ActiveSessionForWorkspace(ctx context.Context, req enti
 	return nil, nil
 }
 
+func (f *fakeLaunchCrud) ActiveSessionsForWorkspace(ctx context.Context, req entity.ActiveSessionRequest) (*entity.ActiveSessionsResponse, error) {
+	return &entity.ActiveSessionsResponse{}, nil
+}
+
 func (f *fakeLaunchCrud) GetMachine(ctx context.Context, req entity.GetMachineRequest) (*entity.GetMachineResponse, error) {
 	return &entity.GetMachineResponse{Machine: f.machine}, nil
 }

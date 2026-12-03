@@ -29,6 +29,7 @@ type SessionController interface {
 	DeleteExpiredAwaySessions(ctx context.Context) (int64, error)
 	DeleteFinishedSessions(ctx context.Context) (int64, error)
 	ActiveSessionForWorkspace(ctx context.Context, req entity.ActiveSessionRequest) (*entity.SessionView, error)
+	ActiveSessionsForWorkspace(ctx context.Context, req entity.ActiveSessionRequest) (*entity.ActiveSessionsResponse, error)
 	ForkFolderMachines(ctx context.Context, req entity.ActiveSessionRequest) ([]string, error)
 	RecordTerminalView(ctx context.Context, req entity.RecordTerminalViewRequest)
 	RecordSessionKill(ctx context.Context, req entity.RecordSessionKillRequest)
@@ -43,6 +44,7 @@ func toSessionView(s model.Session) entity.SessionView {
 		ID:        monoflake.ID(s.ID).String(),
 		MachineID: monoflake.ID(s.MachineID).String(),
 		Kind:      s.Kind,
+		Agent:     s.Agent,
 		Model:     s.Model,
 		Effort:    s.Effort,
 		Asking:    s.Asking,
@@ -83,6 +85,7 @@ func (c *controller) CreateSession(ctx context.Context, req entity.CreateSession
 		UserID:      uid,
 		WorkspaceID: monoflake.IDFromBase62(req.WorkspaceID).Int64(),
 		Kind:        req.Kind,
+		Agent:       req.Agent,
 		Model:       req.Model,
 		Effort:      req.Effort,
 		Status:      machinerules.SessionStarting,
@@ -254,6 +257,14 @@ func (c *controller) ListSessions(ctx context.Context, req entity.ListSessionsRe
 // invisible to the connection check, and that window is exactly long enough
 // for somebody to press the button twice.
 func (c *controller) ActiveSessionForWorkspace(ctx context.Context, req entity.ActiveSessionRequest) (*entity.SessionView, error) {
+	if req.Agent != "" {
+		// One agent's: the newest of the workspace's that runs it.
+		rs, err := c.ActiveSessionsForWorkspace(ctx, req)
+		if err != nil || len(rs.Sessions) == 0 {
+			return nil, err
+		}
+		return &rs.Sessions[0], nil
+	}
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	wid := monoflake.IDFromBase62(req.WorkspaceID).Int64()
 	if uid == 0 || wid == 0 {
@@ -270,6 +281,29 @@ func (c *controller) ActiveSessionForWorkspace(ctx context.Context, req entity.A
 	}
 	v := toSessionView(s)
 	return &v, nil
+}
+
+// ActiveSessionsForWorkspace lists every agent running for a workspace, the
+// newest first, or only those running req.Agent when it names one. A
+// workspace may run several agents at once, one of each: what stops or
+// merges a workspace has to reach every one, not the newest alone.
+func (c *controller) ActiveSessionsForWorkspace(ctx context.Context, req entity.ActiveSessionRequest) (*entity.ActiveSessionsResponse, error) {
+	uid := monoflake.IDFromBase62(req.UserID).Int64()
+	wid := monoflake.IDFromBase62(req.WorkspaceID).Int64()
+	if uid == 0 || wid == 0 {
+		return nil, fmt.Errorf("invalid id")
+	}
+	rows, err := c.repository.ActiveSessionsForWorkspace(ctx, wid, uid)
+	if err != nil {
+		return nil, err
+	}
+	out := &entity.ActiveSessionsResponse{Sessions: []entity.SessionView{}}
+	for _, s := range rows {
+		if v := toSessionView(s); req.Agent == "" || v.RunsAgent(req.Agent) {
+			out.Sessions = append(out.Sessions, v)
+		}
+	}
+	return out, nil
 }
 
 // ForkFolderMachines names the machines holding a fork's folder, as base62
@@ -372,7 +406,7 @@ func (c *controller) ReconcileSessions(ctx context.Context, req entity.Reconcile
 }
 
 // mayResume reports whether an away session may run again: its workspace is
-// still its owner's, and has no other agent.
+// still its owner's, and runs no other session of its agent.
 func (c *controller) mayResume(ctx context.Context, s model.Session) (bool, error) {
 	if s.WorkspaceID == 0 {
 		return false, nil
@@ -383,14 +417,16 @@ func (c *controller) mayResume(ctx context.Context, s model.Session) (bool, erro
 		}
 		return false, err
 	}
-	_, err := c.repository.ActiveSessionForWorkspace(ctx, s.WorkspaceID, s.UserID)
-	if err == nil {
-		return false, nil
+	active, err := c.repository.ActiveSessionsForWorkspace(ctx, s.WorkspaceID, s.UserID)
+	if err != nil {
+		return false, err
 	}
-	if errors.Is(err, base.ErrNotFound) {
-		return true, nil
+	for _, other := range active {
+		if other.ID != s.ID && (!entity.SeveralAgents || toSessionView(s).SharesAgent(toSessionView(other))) {
+			return false, nil
+		}
 	}
-	return false, err
+	return true, nil
 }
 
 // emitSessionWake counts a woken machine's session resumed or refused.

@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -48,6 +49,9 @@ func (f *fakeMCPManager) Get(workspaceID int64, userID string) workspaceServer {
 func (f *fakeMCPManager) Remove(workspaceID int64)                             { f.removed = append(f.removed, workspaceID) }
 func (f *fakeMCPManager) IsAgentConnected(workspaceID int64) bool              { return f.connected }
 func (f *fakeMCPManager) SupportsStop(workspaceID int64) bool                  { return f.supportStop }
+func (f *fakeMCPManager) IsAgentConnectedAs(_ int64, agent string) bool {
+	return slices.ContainsFunc(f.agents, func(a agentlink.ClientInfo) bool { return a.Agent == agent })
+}
 
 func (f *fakeMCPManager) AgentModels(workspaceID int64) *agentlink.ModelsSnapshot {
 	return f.models

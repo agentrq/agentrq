@@ -65,8 +65,8 @@ func (m *mockCrudWorkspaceFork) CheckForkMerge(context.Context, entity.MergeFork
 	return nil
 }
 
-func (m *mockCrudWorkspaceFork) ActiveSessionForWorkspace(context.Context, entity.ActiveSessionRequest) (*entity.SessionView, error) {
-	return nil, nil
+func (m *mockCrudWorkspaceFork) ActiveSessionsForWorkspace(context.Context, entity.ActiveSessionRequest) (*entity.ActiveSessionsResponse, error) {
+	return &entity.ActiveSessionsResponse{}, nil
 }
 
 func (m *mockCrudWorkspaceFork) ListWorkspaces(context.Context, entity.ListWorkspacesRequest) (*entity.ListWorkspacesResponse, error) {

@@ -327,6 +327,7 @@ type Repository interface {
 	DeleteFinishedSessions(ctx context.Context) (int64, error)
 	ListSessionsByMachine(ctx context.Context, machineID, userID int64) ([]model.Session, error)
 	ActiveSessionForWorkspace(ctx context.Context, workspaceID, userID int64) (model.Session, error)
+	ActiveSessionsForWorkspace(ctx context.Context, workspaceID, userID int64) ([]model.Session, error)
 	RecordForkFolder(ctx context.Context, workspaceID, machineID, userID int64) error
 	ForkFolderMachines(ctx context.Context, workspaceID, userID int64) ([]int64, error)
 	ListRevokedWorkspaceIDs(ctx context.Context, since time.Time) ([]int64, error)

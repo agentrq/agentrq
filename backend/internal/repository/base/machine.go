@@ -247,6 +247,16 @@ func (r *repository) ActiveSessionForWorkspace(ctx context.Context, workspaceID,
 	return s, nil
 }
 
+// ActiveSessionsForWorkspace lists every session of a workspace that has not
+// finished, the newest first: a workspace may run one of each agent.
+func (r *repository) ActiveSessionsForWorkspace(ctx context.Context, workspaceID, userID int64) ([]model.Session, error) {
+	var out []model.Session
+	err := r.conn(ctx).
+		Where("workspace_id = ? AND user_id = ? AND status IN ?", workspaceID, userID, []string{"starting", "running"}).
+		Order("created_at DESC").Find(&out).Error
+	return out, err
+}
+
 // RecordForkFolder records that a machine holds a fork's folder. Recording
 // it again is a no-op.
 func (r *repository) RecordForkFolder(ctx context.Context, workspaceID, machineID, userID int64) error {

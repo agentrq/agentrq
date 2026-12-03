@@ -173,6 +173,17 @@ func (m *Manager) AgentClient(workspaceID int64) *agentlink.ClientInfo {
 	return srv.AgentClient()
 }
 
+// IsAgentConnectedAs reports whether an agent attached to the workspace is the
+// one named, as a launch names it.
+func (m *Manager) IsAgentConnectedAs(workspaceID int64, agent string) bool {
+	for _, a := range m.Agents(workspaceID) {
+		if a.Agent == agent {
+			return true
+		}
+	}
+	return false
+}
+
 // Agents lists every agent attached to the workspace, none when no server
 // runs for it.
 func (m *Manager) Agents(workspaceID int64) []agentlink.ClientInfo {

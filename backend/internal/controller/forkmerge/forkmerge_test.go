@@ -35,6 +35,8 @@ type fakeCrud struct {
 	mu        sync.Mutex
 	checkErr  error
 	session   *entity.SessionView
+	others    []entity.SessionView // more agents running beside session
+	activeErr error
 	status    string // what the session row says now
 	gone      bool   // the session row has been deleted
 	sessErr   error
@@ -62,11 +64,19 @@ func (f *fakeCrud) CheckForkMerge(context.Context, entity.MergeForkRequest) erro
 	return f.checkErr
 }
 
-func (f *fakeCrud) ActiveSessionForWorkspace(_ context.Context, req entity.ActiveSessionRequest) (*entity.SessionView, error) {
+func (f *fakeCrud) ActiveSessionsForWorkspace(_ context.Context, req entity.ActiveSessionRequest) (*entity.ActiveSessionsResponse, error) {
 	if req.WorkspaceID != monoflake.ID(forkID).String() || req.UserID != userID {
 		return nil, errors.New("asked about the wrong workspace")
 	}
-	return f.session, nil
+	if f.activeErr != nil {
+		return nil, f.activeErr
+	}
+	rs := &entity.ActiveSessionsResponse{}
+	if f.session != nil {
+		rs.Sessions = append(rs.Sessions, *f.session)
+	}
+	rs.Sessions = append(rs.Sessions, f.others...)
+	return rs, nil
 }
 
 func (f *fakeCrud) ForkFolderMachines(_ context.Context, req entity.ActiveSessionRequest) ([]string, error) {
@@ -212,6 +222,36 @@ func TestMerge_SessionRowDeleted(t *testing.T) {
 	}
 	if got := c.got(); got != "check,kill,merge" {
 		t.Errorf("steps = %s", got)
+	}
+}
+
+// Every agent the fork runs is killed before anything moves, not only the
+// newest.
+func TestMerge_KillsEveryAgent(t *testing.T) {
+	second := *forkSession()
+	second.ID = monoflake.ID(sessionID + 1).String()
+	second.Agent = "codex-acp"
+	c := &fakeCrud{session: forkSession(), others: []entity.SessionView{second}, status: machinectrl.SessionRunning, machineOK: true}
+	d := &killingDaemon{crud: c, report: machinectrl.SessionKilled}
+	reg := machinectrl.NewRegistry("pod-a")
+	reg.Add(machineID, d)
+
+	if _, err := merger(c, reg, &servers{}, time.Second).Merge(context.Background(), request()); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.got(); got != "check,kill,kill,merge" {
+		t.Errorf("steps = %s, want both agents killed before the merge", got)
+	}
+	if len(d.frames) != 2 || !strings.Contains(string(d.frames[1].Body), `501`) {
+		t.Errorf("frames = %+v, want kills of sessions 500 and 501", d.frames)
+	}
+}
+
+// The fork's agents cannot be listed: nothing is killed and nothing moves.
+func TestMerge_AgentsUnreadable(t *testing.T) {
+	c := &fakeCrud{activeErr: errors.New("database unavailable")}
+	if _, err := merger(c, nil, &servers{}, 0).Merge(context.Background(), request()); err == nil || c.got() != "check" {
+		t.Errorf("err %v, steps %v", err, c.steps)
 	}
 }
 
