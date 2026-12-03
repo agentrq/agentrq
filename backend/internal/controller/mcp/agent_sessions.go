@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"slices"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
@@ -74,8 +75,10 @@ func (ps *WorkspaceServer) MarkAgentTurn(ctx context.Context, taskID int64, runn
 }
 
 // CutAgentTurns lists the ongoing tasks whose turn on agent's sessions was cut
-// off before it could end, for the agent to carry on with.
-func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, agent string) []int64 {
+// off before it could end, for the link linkID to carry on with. A task
+// another attached link holds is still running there, not cut: a second
+// gateway, or the old connection in its grace window, keeps it.
+func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, linkID, agent string) []int64 {
 	if ps.agentSessions == nil {
 		return nil
 	}
@@ -83,5 +86,13 @@ func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, agent string) []in
 	if err != nil {
 		zlog.Warn().Err(err).Msg("could not list the agent's cut turns")
 	}
-	return ids
+	links := ps.agentLinks()
+	return slices.DeleteFunc(ids, func(taskID int64) bool {
+		for _, l := range links {
+			if owns, _ := l.Dispatch(taskID); owns && l.ID() != linkID {
+				return true
+			}
+		}
+		return false
+	})
 }

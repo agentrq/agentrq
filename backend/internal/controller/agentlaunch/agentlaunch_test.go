@@ -742,6 +742,7 @@ func TestSetClaudeOption_TypesNothingItShouldNot(t *testing.T) {
 		{"a lookup that failed", ClaudeOptionRequest{Model: "opus"}, nil, lookupErr, nil, lookupErr},
 		{"a session with no id", ClaudeOptionRequest{Model: "opus"}, &entity.SessionView{MachineID: machine5, Kind: "claude-code", Status: "running"}, nil, nil, wire.ErrNoSession},
 		{"a machine that is gone", ClaudeOptionRequest{Model: "opus"}, runningClaude(), nil, errors.New("closed"), entity.ErrLaunchUnreachable},
+		{"a question open in the terminal", ClaudeOptionRequest{Model: "opus"}, func() *entity.SessionView { s := runningClaude(); s.Asking = true; return s }(), nil, nil, entity.ErrLaunchBusy},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l, f, c := launcher()

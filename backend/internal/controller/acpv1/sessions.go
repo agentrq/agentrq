@@ -36,6 +36,8 @@ type session struct {
 	stopTurn    context.CancelFunc // gives up on the running turn's prompt; nil between turns
 	replaying   bool               // a load is replaying the conversation, which the task already has
 	restarting  bool               // busy being restarted between turns: no turn of the person's runs on it
+	pickModel   string             // the model the human last picked for it, which a restart puts it on
+	pickEffort  string             // the same for its reasoning level
 }
 
 // sessionSet finds a session by its id or its task in O(1), and keeps them in
@@ -456,7 +458,9 @@ func (e *engineV1) restartSession(taskID int64) {
 		e.mu.Unlock()
 		return // gone already: its next turn takes it up on the new pick
 	}
-	k := agentlink.Session{Agent: e.agent.Name, SessionID: s.id, Model: e.preferredModel, Effort: e.preferredEffort}
+	// This session's own picks: the engine's preferred ones may be another
+	// task's.
+	k := agentlink.Session{Agent: e.agent.Name, SessionID: s.id, Model: s.pickModel, Effort: s.pickEffort}
 	if k.Model == "" {
 		k.Model = s.current
 	}
@@ -644,6 +648,9 @@ func (e *engineV1) setEffort(acpSessionID, effort string) bool {
 	e.mu.Lock()
 	e.preferredEffort = effort
 	s := e.sessions.byID[acpSessionID]
+	if s != nil {
+		s.pickEffort = effort
+	}
 	e.mu.Unlock()
 	if s != nil {
 		go func() { e.switched(s, e.applyEffort(e.ctx, s, effort)) }()
@@ -671,6 +678,9 @@ func (e *engineV1) setModel(acpSessionID, modelID string) bool {
 	e.mu.Lock()
 	e.preferredModel = modelID
 	s := e.sessions.byID[acpSessionID]
+	if s != nil {
+		s.pickModel = modelID
+	}
 	e.mu.Unlock()
 	if s != nil {
 		go func() { e.switched(s, e.applyModel(e.ctx, s, modelID)) }()

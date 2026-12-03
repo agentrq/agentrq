@@ -281,7 +281,9 @@ func (e *engineV1) runTurn(d delivery) {
 	if err := e.ws.MarkTaskOngoing(e.ctx, e.linkID, d.taskID); err != nil {
 		zlog.Warn().Err(err).Int64("task_id", d.taskID).Msg("acp v1: could not mark the task ongoing; prompting anyway")
 	}
-	e.markTurn(d.taskID, true)
+	if !d.carryOn {
+		e.markTurn(d.taskID, true)
+	}
 	var resp promptResponse
 	turnCtx, stopTurn := context.WithCancel(e.ctx)
 	defer stopTurn()
@@ -321,14 +323,18 @@ func (e *engineV1) markTurn(taskID int64, running bool) {
 }
 
 // carryOn hands the agent back the ongoing tasks whose turn was cut off
-// before it could end. Taken up again, the session has what the agent was
-// doing, so a word to go on is all it needs; nothing is posted in the chat.
+// before it could end, and that no other link is running. Taken up again, the
+// session has what the agent was doing, so a word to go on is all it needs;
+// nothing is posted in the chat. It is tried once: the mark is cleared first,
+// and a carrying-on turn sets none, so a task that cuts the agent off again is
+// left to the person, not handed back on every reconnect.
 func (e *engineV1) carryOn() {
 	if e.restoreMethod() == "" {
 		return
 	}
-	for _, taskID := range e.ws.CutAgentTurns(e.ctx, e.agent.Name) {
-		e.q.deliver(taskID, fmt.Sprintf(carryOnPrompt, b62(taskID)))
+	for _, taskID := range e.ws.CutAgentTurns(e.ctx, e.linkID, e.agent.Name) {
+		e.ws.MarkAgentTurn(e.ctx, taskID, false)
+		e.q.carryOn(taskID, fmt.Sprintf(carryOnPrompt, b62(taskID)))
 	}
 }
 
