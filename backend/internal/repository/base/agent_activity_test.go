@@ -125,3 +125,35 @@ func TestLatestOngoingAgentTasks_Fails(t *testing.T) {
 		t.Error("no error with no tasks table")
 	}
 }
+
+// The model or effort last asked of a session's agent is kept, the other left
+// as it was, and only on the person's own session.
+func TestRecordSessionOptions(t *testing.T) {
+	db := agentActivityDB(t, &model.Session{})
+	now := time.Now().UTC().Truncate(time.Second)
+	seed(t, db,
+		&model.Session{ID: 1, MachineID: 3, UserID: memUserID, WorkspaceID: 7, Status: "running", Model: "opus", Effort: "high", CreatedAt: now},
+		&model.Session{ID: 2, MachineID: 3, UserID: memUserID + 1, WorkspaceID: 8, Status: "running", Model: "opus", CreatedAt: now},
+	)
+	repo := New(&mockDB{db: db})
+	ctx := context.Background()
+
+	if err := repo.RecordSessionOptions(ctx, 1, memUserID, "sonnet", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.RecordSessionOptions(ctx, 1, memUserID, "", "max"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.RecordSessionOptions(ctx, 2, memUserID, "haiku", "low"); err != nil {
+		t.Fatal(err)
+	}
+	var mine, theirs model.Session
+	db.First(&mine, 1)
+	db.First(&theirs, 2)
+	if mine.Model != "sonnet" || mine.Effort != "max" {
+		t.Errorf("session 1 runs %q at %q, want sonnet at max", mine.Model, mine.Effort)
+	}
+	if theirs.Model != "opus" || theirs.Effort != "" {
+		t.Errorf("another person's session was written: %q at %q", theirs.Model, theirs.Effort)
+	}
+}
