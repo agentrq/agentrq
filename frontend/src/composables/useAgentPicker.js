@@ -13,7 +13,7 @@
  * what the machine's gateway reports for it once it is picked.
  */
 
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { CLAUDE_CODE_AUTOCOMPACTS, CLAUDE_CODE_EFFORTS, lastAgentParams, usedAcpAgents } from './useAgentLaunch'
 
 /** Claude Code, which the daemon runs in a terminal rather than over ACP. */
@@ -122,7 +122,7 @@ export function useLaunchPicker(launcher, getWorkspaceId) {
 
   const selection = computed({
     get() {
-      const p = params.value ?? {}
+      const p = params.value
       if (kind.value !== 'acp-gateway') {
         return { agent: CLAUDE_CODE.id, model: p.model ?? '', effort: p.effort ?? '', autocompact: p.autocompact ?? '' }
       }
@@ -158,8 +158,14 @@ export function useLaunchPicker(launcher, getWorkspaceId) {
     return getWorkspaceId() ? 'This machine listed no models for it yet. Type one, or start on its default.' : `Pick a workspace to list ${agent.value.name}'s models.`
   })
 
-  /** An agent's own last model and effort in this workspace, for the picker to bring back. */
-  const recall = (id) => lastAgentParams(getWorkspaceId(), id)
+  // What each agent was given in this form, so picking it again brings that
+  // back before the workspace's stored launch; another workspace starts over.
+  const session = new Map()
+  watch(getWorkspaceId, () => session.clear(), { flush: 'sync' })
+  watch(selection, (sel) => session.set(sel.agent, { model: sel.model, effort: sel.effort, autocompact: sel.autocompact }), { immediate: true })
+
+  /** An agent's own last model and effort here, for the picker to bring back. */
+  const recall = (id) => session.get(id) ?? lastAgentParams(getWorkspaceId(), id)
 
   const label = computed(() => pickLabel(models.value, selection.value))
 

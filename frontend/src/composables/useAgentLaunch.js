@@ -662,22 +662,25 @@ export function useAcpGatewaySuggestions({
   recordTelemetry = (...args) => api.recordTelemetry(...args),
 }) {
   const machineAgents = ref([])
-  // False while the machine's own list is on its way: until it arrives, an
-  // agent that needs checksum consent looks as if it does not.
-  const agentsLoaded = ref(true)
+  const listLoaded = ref(true)
+  // False while the machine's own list is on its way and a gateway agent is
+  // picked: until it arrives, an agent that needs checksum consent looks as
+  // if it does not. Claude Code needs no consent, so it never waits for it.
+  const agentsLoaded = computed(() => kind.value !== 'acp-gateway' || listLoaded.value)
   const acpModels = ref([])
   // True while the machine is asked for the chosen agent's models, which
   // starts the agent and can take seconds: the picker says so meanwhile.
   const modelsLoading = ref(false)
   const claudeReported = ref([])
 
+  // Asked whatever the kind: the picker lists every agent at once.
   let agentsAsked = 0
   watch(
-    () => (kind.value === 'acp-gateway' ? getMachineId() : ''),
+    getMachineId,
     async (machineId) => {
       const asked = ++agentsAsked
       machineAgents.value = []
-      agentsLoaded.value = !machineId
+      listLoaded.value = !machineId
       if (!machineId) return
       let agents = []
       try {
@@ -688,7 +691,7 @@ export function useAcpGatewaySuggestions({
       }
       if (asked !== agentsAsked) return
       machineAgents.value = agents
-      agentsLoaded.value = true
+      listLoaded.value = true
     },
     { immediate: true }
   )
@@ -720,7 +723,7 @@ export function useAcpGatewaySuggestions({
       acpModels.value = []
       modelsLoading.value = false
       // Consent is to one agent, never carried over to the next.
-      if (agent !== prev?.split('\n')[0] && params.value.allowUnverified) params.value.allowUnverified = false
+      if (agent !== prev.split('\n')[0] && params.value.allowUnverified) params.value.allowUnverified = false
       if (!agent || !machineId || !workspaceId) return
       modelsLoading.value = true
       let models = []

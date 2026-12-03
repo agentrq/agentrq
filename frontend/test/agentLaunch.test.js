@@ -35,6 +35,8 @@ import {
   mergeAcpAgents,
   filterAcpAgents,
   isUnverifiedAgent,
+  lastAgentParams,
+  usedAcpAgents,
 } from '../src/composables/useAgentLaunch.js'
 
 const READY_WORKSPACE = {
@@ -615,10 +617,12 @@ describe('acp-gateway suggestions', () => {
     expect(h.l.acpAgents.value).toEqual([{ id: 'codex-acp', name: 'Codex' }])
   })
 
-  it('never asks while the kind is claude-code', async () => {
+  // The picker lists every agent whatever is picked, so the machine's own
+  // are asked for as soon as there is a machine.
+  it('asks while the kind is claude-code too', async () => {
     const h = harness()
     await flush()
-    expect(h.deps.fetchAcpAgents).not.toHaveBeenCalled()
+    expect(h.deps.fetchAcpAgents).toHaveBeenCalledWith('m1')
   })
 
   it('asks for model suggestions once an agent is typed, with the workspace and machine', async () => {
@@ -1195,5 +1199,117 @@ describe('choosing Claude Code\'s model and effort', () => {
     expect(h.deps.launchAgent.mock.calls[0][1]).not.toHaveProperty('model')
     expect(h.deps.launchAgent.mock.calls[0][1]).not.toHaveProperty('effort')
     expect(lastClaudeCodeChoice()).toEqual({ model: '', effort: '', autocompact: '' })
+  })
+})
+
+// The picker brings an agent's own model and effort back when it is picked
+// again, so a launch keeps them per agent as well as per kind.
+describe("each agent's own last launch, per workspace", () => {
+  afterEach(() => localStorage.clear())
+
+  it('remembers the agent a launch ran, beside its kind', () => {
+    rememberLaunchChoice('ws1', { machineId: 'm1', kind: 'acp-gateway', params: { agent: 'codex-acp', model: 'gpt-5', effort: 'high' } }, 5)
+    rememberLaunchChoice('ws1', { machineId: 'm1', kind: 'claude-code', params: { model: 'opus', autocompact: '600k' } }, 6)
+    expect(JSON.parse(localStorage.getItem('agentrq:lastLaunch')).ws1.agents).toEqual({
+      'codex-acp': { model: 'gpt-5', effort: 'high', autocompact: '', at: 5 },
+      'claude-code': { model: 'opus', effort: '', autocompact: '600k', at: 6 },
+    })
+    // A launch with nothing to remember keeps what is there.
+    rememberLaunchChoice('ws1', { machineId: 'm2', kind: 'claude-code' })
+    rememberLaunchChoice('ws1', { machineId: 'm2', kind: 'acp-gateway', params: { agent: '' } })
+    expect(JSON.parse(localStorage.getItem('agentrq:lastLaunch')).ws1.agents['codex-acp'].at).toBe(5)
+  })
+
+  it("reads an agent's own back through the same checks as a kind's", () => {
+    localStorage.setItem(
+      'agentrq:lastLaunch',
+      JSON.stringify({
+        ws1: {
+          machineId: 'm1',
+          kind: 'claude-code',
+          agents: {
+            'claude-code': { model: 'nonsense', effort: 'high', autocompact: '600k' },
+            'codex-acp': { model: 42, effort: 'turbo' },
+            goose: { model: 'g-1', effort: 'low' },
+            junie: 'not an object',
+          },
+        },
+      })
+    )
+    expect(lastAgentParams('ws1', 'claude-code')).toEqual({ model: '', effort: 'high', autocompact: '600k' })
+    expect(lastAgentParams('ws1', 'codex-acp')).toEqual({ model: '', effort: '', autocompact: '' })
+    expect(lastAgentParams('ws1', 'goose')).toEqual({ model: 'g-1', effort: 'low', autocompact: '' })
+    expect(lastAgentParams('ws1', 'junie')).toBeNull()
+    expect(lastAgentParams('ws1', 'cline')).toBeNull()
+    expect(lastAgentParams('ws9', 'cline')).toBeNull()
+    expect(lastAgentParams('', 'codex-acp')).toBeNull()
+    expect(lastAgentParams('ws1', '')).toBeNull()
+  })
+
+  it('lists the gateway agents launched from this browser, the latest first', () => {
+    localStorage.setItem(
+      'agentrq:lastLaunch',
+      JSON.stringify({
+        ws1: { agents: { 'claude-code': { at: 9 }, goose: { at: 3 }, 'codex-acp': { at: 1 } } },
+        ws2: { agents: { 'codex-acp': { at: 7 }, cline: {}, junie: null, goose: { at: 2 } } },
+        ws3: { agents: 'broken' },
+        ws4: null,
+      })
+    )
+    expect(usedAcpAgents()).toEqual(['codex-acp', 'goose', 'cline', 'junie'])
+    localStorage.clear()
+    expect(usedAcpAgents()).toEqual([])
+  })
+})
+
+describe('the models the machine lists for the picked agent', () => {
+  afterEach(() => localStorage.clear())
+
+  it('says it is asking, and drops an answer for an agent no longer picked', async () => {
+    const answers = {}
+    const fetchAcpModels = vi.fn((ws, m, agent) => new Promise((resolve) => (answers[agent] = resolve)))
+    const h = harness({ deps: { fetchAcpModels } })
+    h.l.workspaceId.value = 'ws1'
+    h.l.kind.value = 'acp-gateway'
+    h.l.params.value = { ...h.l.params.value, agent: 'slow', allowUnverified: true }
+    await flush()
+    expect(h.l.modelsLoading.value).toBe(true)
+    // Consent is to one agent, never carried to the next.
+    expect(h.l.params.value.allowUnverified).toBe(false)
+
+    h.l.params.value = { ...h.l.params.value, agent: 'fast' }
+    await flush()
+    answers.fast({ models: [{ id: 'f1' }] })
+    await flush()
+    answers.slow({ models: [{ id: 's1' }] })
+    await flush()
+    expect(h.l.acpModels.value).toEqual([{ id: 'f1' }])
+    expect(h.l.modelsLoading.value).toBe(false)
+  })
+
+  it('asks again for another workspace, keeping the consent to the same agent', async () => {
+    const fetchAcpModels = vi.fn().mockResolvedValue({ models: [{ id: 'g1' }] })
+    const h = harness({ deps: { fetchAcpModels } })
+    h.l.workspaceId.value = 'ws1'
+    h.l.kind.value = 'acp-gateway'
+    h.l.params.value = { ...h.l.params.value, agent: 'goose' }
+    await flush()
+    h.l.params.value.allowUnverified = true
+    h.l.workspaceId.value = 'ws2'
+    await flush()
+    expect(fetchAcpModels).toHaveBeenLastCalledWith('ws2', 'm1', 'goose')
+    expect(h.l.params.value.allowUnverified).toBe(true)
+  })
+
+  it("never makes Claude Code wait for the machine's agent list", async () => {
+    let release
+    const fetchAcpAgents = vi.fn(() => new Promise((resolve) => (release = resolve)))
+    const h = harness({ deps: { fetchAcpAgents } })
+    await flush()
+    expect(h.l.kind.value).toBe('claude-code')
+    expect(fetchAcpAgents).toHaveBeenCalledWith('m1')
+    release({ agents: [{ id: 'crow-cli', unverified: true }] })
+    await flush()
+    expect(h.l.acpAgents.value.map((a) => a.id)).toContain('crow-cli')
   })
 })

@@ -23,7 +23,7 @@ import { SEARCH_THRESHOLD } from '../composables/usePicker'
 import { useTooltipStore } from '../stores/tooltipStore'
 
 const props = defineProps({
-  /** The rail: `{ id, kind, name }`, kind `terminal` or `acp`. */
+  /** The rail: `{ id, kind, name }`, kind `terminal` or `acp`; never empty. */
   agents: { type: Array, required: true },
   /** Every ACP agent there is to add from +. */
   catalogue: { type: Array, default: () => [] },
@@ -39,22 +39,27 @@ const props = defineProps({
   recall: { type: Function, default: null },
   /** A launch: an ACP agent takes a model id typed in, as the gateway does. */
   launch: { type: Boolean, default: false },
-  /** The agent running now, marked with the live dot. */
-  running: { type: String, default: '' },
   /** In pixels; 0 leaves it to the parent, which sizes the box. */
   height: { type: Number, default: 296 },
 })
 const selection = defineModel({ type: Object, required: true })
-// `done`: the last column was answered. `add`: an agent from + was picked.
-const emit = defineEmits(['done', 'add'])
 
-// Asked for when a tip is shown, as SegmentedControl does, so this mounts
-// where no store is set up.
-const tips = { show: (...args) => useTooltipStore().show(...args), hide: () => useTooltipStore().hide() }
+// The store is reached only once a tip is shown, as SegmentedControl does,
+// so a click works where no store is set up.
+let tipShown = false
+const tips = {
+  show: (...args) => {
+    tipShown = true
+    useTooltipStore().show(...args)
+  },
+  hide: () => {
+    if (tipShown) useTooltipStore().hide()
+    tipShown = false
+  },
+}
 
 const agent = computed(() => props.agents.find((a) => a.id === selection.value.agent) ?? props.agents[0])
-const acp = computed(() => agent.value?.kind === 'acp')
-const kindLabel = computed(() => (acp.value ? 'ACP' : 'Terminal'))
+const acp = computed(() => agent.value.kind === 'acp')
 const kindTip = (a) => `${a.name} · ${a.kind === 'acp' ? 'over ACP' : 'in a terminal'}`
 
 // ── Models ───────────────────────────────────────────────────────────────
@@ -87,31 +92,33 @@ function pickFirstModel() {
 }
 
 /** The chosen model scrolled into view inside the list, never the page. */
-async function showChosen(focus = false) {
+async function showChosen() {
   modelQuery.value = ''
   await nextTick()
   const on = modelList.value?.querySelector('[aria-checked="true"]')
   if (on) modelList.value.scrollTop = on.offsetTop - modelList.value.clientHeight / 2 + on.clientHeight / 2
-  if (focus) modelSearch.value?.focus({ preventScroll: true })
 }
 
 onMounted(() => showChosen())
+// Another agent, picked here or restored by the form, brings its chosen model into view.
+watch(() => selection.value.agent, () => showChosen())
 
 // ── Agents ───────────────────────────────────────────────────────────────
 const adding = ref(false)
 const agentQuery = ref('')
 const agentSearch = ref(null)
+const onRail = (id) => props.agents.some((a) => a.id === id)
 const candidates = computed(() => {
   const q = agentQuery.value.trim().toLowerCase()
   return props.catalogue
-    .filter((a) => a?.id && !props.agents.some((b) => b.id === a.id))
+    .filter((a) => !onRail(a.id))
     .filter((a) => !q || [a.id, a.name, a.description].some((s) => (s ?? '').toLowerCase().includes(q)))
     .map(acpAgent)
 })
 // An agent id nothing lists, still sent as typed: one only some machine knows.
 const typedAgent = computed(() => {
   const q = agentQuery.value.trim()
-  if (!q || !safeShape('agent', q) || props.catalogue.some((a) => a?.id === q) || props.agents.some((a) => a.id === q)) return ''
+  if (!q || !safeShape('agent', q) || onRail(q) || props.catalogue.some((a) => a.id === q)) return ''
   return q
 })
 
@@ -120,7 +127,6 @@ async function pickAgent(a) {
   tips.hide()
   adding.value = false
   if (a.id === selection.value.agent) return
-  if (!props.agents.some((b) => b.id === a.id)) emit('add', a)
   const own = props.recall?.(a.id) ?? null
   selection.value = {
     agent: a.id,
@@ -128,7 +134,10 @@ async function pickAgent(a) {
     effort: own ? own.effort : selection.value.effort,
     autocompact: a.kind === 'acp' ? '' : own?.autocompact ?? '',
   }
-  await showChosen(searchable.value)
+  // A list long enough to search, or an ACP agent's, which takes an id
+  // typed in, is ready to type into.
+  await nextTick()
+  if (searchable.value) modelSearch.value.focus({ preventScroll: true })
 }
 
 function pickFirstAgent() {
@@ -143,23 +152,18 @@ async function toggleAdding() {
   agentQuery.value = ''
   if (adding.value) {
     await nextTick()
-    agentSearch.value?.focus()
+    agentSearch.value.focus()
   }
 }
 
 // ── Effort ───────────────────────────────────────────────────────────────
 function pickEffort(id) {
   selection.value = { ...selection.value, effort: id }
-  emit('done')
 }
 
 function pickAutocompact(id) {
   selection.value = { ...selection.value, autocompact: id }
 }
-
-// Another agent picked elsewhere (a workspace's own last launch) brings its
-// chosen model into view.
-watch(() => selection.value.agent, () => showChosen())
 
 const ROW = 'min-h-7 shrink-0 px-2 py-1.5 rounded-md flex items-center gap-2 text-left text-[11px] leading-4 font-semibold transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-gray-400 dark:focus-visible:ring-zinc-500'
 const ROW_ON = 'bg-gray-100 dark:bg-zinc-800 text-gray-900 dark:text-white'
@@ -187,7 +191,7 @@ const CHECK_ICON = 'M5 13l4 4L19 7'
               class="relative w-full aspect-square shrink-0 rounded-md flex items-center justify-center transition-colors outline-none focus-visible:ring-1 focus-visible:ring-gray-400"
               :class="a.id === selection.agent && !adding ? RAIL_ON : RAIL_OFF">
         <span v-if="a.id === selection.agent && !adding" class="absolute -left-1 top-1/2 -translate-y-1/2 h-5 w-[3px] rounded-r-full bg-gray-900 dark:bg-white"></span>
-        <AgentLogo :name="`${a.id} ${a.name}`" :size="20" :terminal="a.kind === 'terminal'" :running="a.id === running"
+        <AgentLogo :name="`${a.id} ${a.name}`" :size="20" :terminal="a.kind === 'terminal'"
                    :ring="a.id === selection.agent && !adding ? 'ring-white dark:ring-zinc-800' : 'ring-gray-50 dark:ring-zinc-950'" />
       </button>
       <button type="button" aria-label="Add an agent" :aria-expanded="adding" data-agent="add" @click="toggleAdding"
@@ -195,14 +199,14 @@ const CHECK_ICON = 'M5 13l4 4L19 7'
               class="relative w-full aspect-square shrink-0 rounded-md flex items-center justify-center transition-colors outline-none focus-visible:ring-1 focus-visible:ring-gray-400"
               :class="adding ? [RAIL_ON, 'text-gray-900 dark:text-white'] : [RAIL_OFF, 'text-gray-400 dark:text-zinc-500 hover:text-gray-900 dark:hover:text-zinc-100']">
         <span v-if="adding" class="absolute -left-1 top-1/2 -translate-y-1/2 h-5 w-[3px] rounded-r-full bg-gray-900 dark:bg-white"></span>
-        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" /></svg>
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14M5 12h14" /></svg>
       </button>
     </div>
 
     <!-- Adding: every other agent, searched, across both columns. -->
     <div v-if="adding" class="flex-1 min-w-0 flex flex-col bg-white dark:bg-zinc-900" data-test="agent-picker-add">
       <label :class="[HEAD, 'cursor-text']">
-        <svg class="w-3.5 h-3.5 shrink-0 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" :d="SEARCH_ICON" /></svg>
+        <svg class="w-3.5 h-3.5 shrink-0 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" :d="SEARCH_ICON" /></svg>
         <input ref="agentSearch" v-model="agentQuery" type="text" placeholder="Search agents" aria-label="Search agents" autocomplete="off" spellcheck="false"
                :class="SEARCH" @keydown.enter.prevent="pickFirstAgent" @keydown.esc.stop.prevent="toggleAdding" />
       </label>
@@ -223,28 +227,29 @@ const CHECK_ICON = 'M5 13l4 4L19 7'
     <template v-else>
       <!-- The chosen agent's models: searched past the app's threshold, in
            the agent's own groups (by provider, for a router's), and wrapped
-           rather than cut, since a suffix is often what tells two apart. A
-           wide column lays each group out in two or three columns, so a
-           long list is scanned across rather than scrolled down. -->
+           rather than cut, since a suffix is often what tells two apart. In
+           a wide column a long list lays each group out in two or three
+           columns, scanned across rather than scrolled down; a short one
+           stays one column, read straight down. -->
       <div class="@container/models flex-1 min-w-0 flex flex-col bg-white dark:bg-zinc-900">
         <label v-if="searchable" :class="[HEAD, 'cursor-text']">
-          <svg class="w-3.5 h-3.5 shrink-0 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" :d="SEARCH_ICON" /></svg>
+          <svg class="w-3.5 h-3.5 shrink-0 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" :d="SEARCH_ICON" /></svg>
           <input ref="modelSearch" v-model="modelQuery" type="text" :placeholder="modelPlaceholder" :aria-label="modelPlaceholder"
                  autocomplete="off" spellcheck="false" :class="SEARCH" @keydown.enter.prevent="pickFirstModel" />
-          <span :class="KIND">{{ kindLabel }}</span>
+          <span :class="KIND">{{ acp ? 'ACP' : 'Terminal' }}</span>
         </label>
         <div v-else :class="HEAD">
           <span class="min-w-0 truncate text-gray-900 dark:text-zinc-100">{{ agent.name }}</span>
-          <span :class="[KIND, 'ml-auto']">{{ kindLabel }}</span>
+          <span :class="[KIND, 'ml-auto']">{{ acp ? 'ACP' : 'Terminal' }}</span>
         </div>
         <div ref="modelList" role="radiogroup" aria-label="Model" class="relative flex-1 min-h-0 overflow-y-auto overscroll-contain p-1.5 flex flex-col gap-px custom-scrollbar">
           <template v-for="g in shownGroups" :key="g.name">
             <p v-if="g.name" class="px-2 pt-2.5 pb-1 text-[9px] font-bold uppercase tracking-wider text-gray-400 dark:text-zinc-500">{{ g.name }}</p>
-            <div class="grid gap-px @lg/models:grid-cols-2 @3xl/models:grid-cols-3">
+            <div class="grid gap-px" :class="models.length > SEARCH_THRESHOLD && '@lg/models:grid-cols-2 @3xl/models:grid-cols-3'">
               <button v-for="m in g.models" :key="m.id" type="button" role="radio" :aria-checked="m.id === selection.model"
                       :data-model="m.id || 'default'" @click="pickModel(m.id)" :class="[ROW, m.id === selection.model ? ROW_ON : ROW_OFF]">
                 <span class="grow min-w-0 wrap-anywhere">{{ m.name }}</span>
-                <svg v-if="m.id === selection.model" class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" :d="CHECK_ICON" /></svg>
+                <svg v-if="m.id === selection.model" class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="CHECK_ICON" /></svg>
               </button>
             </div>
           </template>
@@ -266,7 +271,7 @@ const CHECK_ICON = 'M5 13l4 4L19 7'
           <button v-for="e in CLAUDE_CODE_EFFORTS" :key="e.id" type="button" role="radio" :aria-checked="e.id === selection.effort"
                   :data-effort="e.id || 'default'" @click="pickEffort(e.id)" :class="[ROW, e.id === selection.effort ? ROW_ON : ROW_OFF]">
             <span class="min-w-0 truncate">{{ e.name }}</span>
-            <svg v-if="e.id === selection.effort" class="ml-auto w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" :d="CHECK_ICON" /></svg>
+            <svg v-if="e.id === selection.effort" class="ml-auto w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="CHECK_ICON" /></svg>
           </button>
         </div>
         <!-- Claude Code's compaction window is set as it starts, so only a

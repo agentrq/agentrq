@@ -43,7 +43,8 @@ import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import DeleteModal from '../components/DeleteModal.vue'
 import AgentPickerPanel from '../components/AgentPickerPanel.vue'
 import UnverifiedAgentConsent from '../components/UnverifiedAgentConsent.vue'
-import LaunchWorkspaceList from '../components/LaunchWorkspaceList.vue'
+import LaunchTargetInput from '../components/LaunchTargetInput.vue'
+import { WORKSPACE_ICON } from '../composables/useTeamMode'
 import MachineUsageTiles from '../components/MachineUsageTiles.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { useAgentLaunch } from '../composables/useAgentLaunch'
@@ -94,8 +95,11 @@ const {
   modelsNote: launchModelsNote,
   recall: recallLaunchAgent,
 } = picker
-// The launch box's height in rows: its longest list's.
-const launchRows = computed(() => Math.max(launchChoices.value.length, launchModels.value.length))
+// The picker's height in rows: its model list's, which the screen may cap.
+const launchRows = computed(() => launchModels.value.length)
+// The launch form's two labels, on a wide screen only: on a phone the rows
+// speak for themselves, and the room is the lists'.
+const FORM_LABEL = 'hidden md:block mb-1.5 text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500'
 
 const liveCount = computed(() => liveSessions.value.length)
 const updateText = computed(() => updateConsequence(liveCount.value))
@@ -531,11 +535,10 @@ async function restartSession(s) {
              five of them, and a form that fired and reported whichever it hit
              would make you press the button to find out whether you could
              press the button. -->
-        <!-- The whole panel's width: on a wide screen the workspaces are a
-             column of the picker's grid, so both choices are on screen at
-             once; narrower, the column sits above it. The picker is Start
-             agent's, so the two launches still read as one form (#1425). -->
-        <div v-if="activeTab === 'new-session'" class="@container space-y-4">
+        <!-- The whole panel's width, in two rows set well apart: the
+             workspace, then the agent. The picker is Start agent's, so the
+             two launches still read as one form (#1425). -->
+        <div v-if="activeTab === 'new-session'" class="@container space-y-6">
           <div>
             <h2 class="text-sm font-bold text-gray-800 dark:text-zinc-200">Run an agent here</h2>
             <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-0.5">
@@ -545,32 +548,50 @@ async function restartSession(s) {
             </p>
           </div>
 
-          <!-- One workspace is not a choice, so the line above names it and
-               the picker takes the whole box. Side by side, the box is as
-               tall as its longest list, up to the room the screen has. -->
-          <div class="flex flex-col @3xl:flex-row @3xl:h-[clamp(320px,min(calc(52px_+_29px_*_var(--launch-rows)),calc(100dvh_-_380px)),640px)] border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden"
-               :style="{ '--launch-rows': launchRows }" data-test="launch-box">
-            <LaunchWorkspaceList
-              v-if="!onlyWorkspace"
+          <!-- Picked as Git Sync's repository is: a field that searches, so
+               a long list of workspaces is a few letters away. Each row says,
+               before it is picked, why a workspace cannot take an agent. One
+               workspace is not a choice, so the line above names it instead. -->
+          <div v-if="!onlyWorkspace">
+            <p id="launch-workspace-label" :class="FORM_LABEL">Workspace</p>
+            <p v-if="!launchChoices.length" class="text-[11px] text-gray-500 dark:text-zinc-400">
+              No workspaces yet.
+            </p>
+            <LaunchTargetInput
+              v-else
               v-model="launchWorkspace"
               :items="launchChoices"
-              class="h-[180px] @3xl:h-auto @3xl:w-[38%] @3xl:max-w-[440px] shrink-0 border-b @3xl:border-b-0 @3xl:border-r border-gray-100 dark:border-zinc-800"
-            />
-            <AgentPickerPanel
-              v-model="launchSelection"
-              class="flex-1 h-[320px] @3xl:h-auto"
-              :agents="launchRail"
-              :catalogue="launchAcpAgents"
-              :models="launchModels"
-              :loading="launchModelsLoading"
-              :note="launchModelsNote"
-              :autocompacts="launchAutocompacts"
-              :recall="recallLaunchAgent"
-              :height="0"
-              launch
+              :icon="WORKSPACE_ICON"
+              id-prefix="launch-workspace"
+              labelled-by="launch-workspace-label"
+              list-label="Workspaces"
+              placeholder="Search workspaces"
+              data-test="launch-workspace"
             />
           </div>
-          <UnverifiedAgentConsent v-if="launchUnverifiedAgent" v-model="launchParams.allowUnverified" id-prefix="launch" :agent="launchParams.agent" />
+
+          <!-- As tall as its model list, up to the room the screen has, so a
+               long one shows more and a short one leaves no empty box. -->
+          <div>
+            <p id="launch-agent-label" :class="FORM_LABEL">Agent</p>
+            <div role="group" aria-labelledby="launch-agent-label" :style="{ '--launch-rows': launchRows }" data-test="launch-box"
+                 class="h-[296px] md:h-[clamp(296px,min(calc(52px_+_29px_*_var(--launch-rows)),calc(100dvh_-_480px)),640px)] border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+              <AgentPickerPanel
+                v-model="launchSelection"
+                class="h-full"
+                :agents="launchRail"
+                :catalogue="launchAcpAgents"
+                :models="launchModels"
+                :loading="launchModelsLoading"
+                :note="launchModelsNote"
+                :autocompacts="launchAutocompacts"
+                :recall="recallLaunchAgent"
+                :height="0"
+                launch
+              />
+            </div>
+            <UnverifiedAgentConsent v-if="launchUnverifiedAgent" v-model="launchParams.allowUnverified" class="mt-3" id-prefix="launch" :agent="launchParams.agent" />
+          </div>
 
           <!-- Said before the button rather than after it is pressed, beside
                it, and the button names what it starts. -->

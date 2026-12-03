@@ -23,9 +23,6 @@ import AgentEffortPicker from './AgentEffortPicker.vue'
 import ClockInput from './ClockInput.vue'
 import DateTimeInput from './DateTimeInput.vue'
 import SegmentedControl from './SegmentedControl.vue'
-// PROTOTYPE: the one agent picker (design: Pano 0mz71gOQbjY, section 9).
-import AgentPickerChip from './AgentPickerChip.vue'
-import { PICKER_AGENTS, agentEntry, agentIdOfClient, lastPick, recallPick, rememberPick } from '../prototype/taskAgentPicker'
 
 const props = defineProps({
   /** The `useTaskOptions` this row edits. */
@@ -45,20 +42,6 @@ const text = defineModel('text', { type: String, default: '' })
 
 const tooltipStore = useTooltipStore()
 const fileInput = ref(null)
-
-// PROTOTYPE: which agent the new task is for, on what model and effort:
-// the agent running here now, until another is picked.
-const pickerAgents = ref([...PICKER_AGENTS])
-// Opens on what was last used in the workspace, and remembers what is picked.
-const agentPick = ref(lastPick(props.workspace?.id) ?? { agentId: agentIdOfClient(props.workspace) ?? 'claude-code', modelId: 'opus', effort: 'high' })
-const recallAgent = (agentId) => recallPick(props.workspace?.id, agentId)
-function onAgentPick(sel) {
-  agentPick.value = sel
-  rememberPick(props.workspace?.id, sel)
-}
-function addPickerAgent(a) {
-  if (!pickerAgents.value.some((b) => b.id === a.id)) pickerAgents.value.push(agentEntry(a))
-}
 const showScheduleMenu = ref(false)
 const showEventMenu = ref(false)
 
@@ -279,6 +262,6 @@ function handleFileUpload(event) {
                      run it and the choice would decide nothing. Guarded exactly
                      as the YOLO toggle beside it is, so the two agree about
                      what an agent task means. -->
-                <AgentPickerChip v-if="assignee === 'agent'" variant="form" :agents="pickerAgents" :selection="agentPick"
-                                 :running="agentIdOfClient(workspace) ?? ''" :recall="recallAgent" @pick="onAgentPick" @add="addPickerAgent" />
+                <AgentModelPicker v-if="assignee === 'agent'" :workspace="workspace" />
+                <AgentEffortPicker v-if="assignee === 'agent'" :workspace="workspace" />
 </template>

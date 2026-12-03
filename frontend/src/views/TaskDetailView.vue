@@ -267,15 +267,12 @@
       </div>
 
       <!-- Messages -->
-      <template v-for="m in threadWithSwitches" :key="m.id">
-
-        <!-- PROTOTYPE: a model switch or a handoff, where it happened. -->
-        <AgentSwitchDivider v-if="m.switchEvent" :event="m.switchEvent" :agents="agentPicker.agents.value" />
+      <template v-for="m in shownThread.thread" :key="m.id">
 
         <!-- The agent's plan, indented under its avatar. The rest of the
              telemetry is not in the conversation but about it, and is read in
              the trajectory instead — see belongsInThread. -->
-        <div v-else-if="isThreadTelemetry(m)" class="flex animate-in fade-in slide-in-from-bottom-2 duration-300 w-full">
+        <div v-if="isThreadTelemetry(m)" class="flex animate-in fade-in slide-in-from-bottom-2 duration-300 w-full">
           <div class="flex flex-col items-start min-w-0 w-full">
 
             <!-- Plan: one card per plan, rewritten in place as the agent works -->
@@ -319,10 +316,8 @@
           <div class="flex flex-col items-stretch flex-1 min-w-0 max-w-full">
              <div class="min-w-0 max-w-full">
                <div class="flex items-center gap-1.5 mb-1.5 text-gray-500 dark:text-zinc-400">
-                 <!-- PROTOTYPE: the agent's own icon and name, since a task can change hands. -->
-                 <AgentLogo v-if="messageAgents[m.id]" :name="messageAgents[m.id].id" :size="12" />
-                 <span v-else class="text-gray-400 dark:text-zinc-500" title="Agent"><svg class="w-3 h-3" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg></span>
-                 <span class="text-[9px] font-semibold">{{ messageAgents[m.id]?.name ?? 'Agent' }} · {{ formatDateTime(m.createdAt) }}</span>
+                 <span class="text-gray-400 dark:text-zinc-500" title="Agent"><svg class="w-3 h-3" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg></span>
+                 <span class="text-[9px] font-semibold">Agent · {{ formatDateTime(m.createdAt) }}</span>
                  <!-- How long the agent took over what it is answering; room for it on a wide screen only. -->
                  <span v-if="workedFor[m.id]" class="hidden @min-[40rem]:inline text-[9px] font-semibold text-gray-400 dark:text-zinc-500" title="Time since the message this answers">· worked for {{ workedFor[m.id] }}</span>
                  <!-- A progress card folds to its top: the title and bar. -->
@@ -798,8 +793,7 @@
           <span class="w-1 h-1 rounded-full bg-gray-400 dark:bg-zinc-500 animate-bounce [animation-delay:-0.15s]"></span>
           <span class="w-1 h-1 rounded-full bg-gray-400 dark:bg-zinc-500 animate-bounce"></span>
         </span>
-        <!-- PROTOTYPE: named, as each message is, so a handoff shows who took over. -->
-        <span>{{ agentPicker.runningAgent.value?.name ?? 'Agent' }} is working · {{ busyElapsed }}</span>
+        <span>Agent is working · {{ busyElapsed }}</span>
       </div>
       <ul v-if="agentBusy && busyToolCalls.length" data-testid="agent-working-tools"
           class="flex flex-col gap-1.5 -mt-3 ml-1 pl-3 border-l-2 border-gray-200 dark:border-zinc-700 min-w-0">
@@ -865,7 +859,7 @@
           @keydown="onComposerKeydown"
           @paste="pasteFiles($event, processFiles)"
           :disabled="offline || (!workspace.agentConnected && task.assignee !== 'human' && task.status !== 'pending')"
-          :placeholder="offline ? 'Offline — reconnect to reply' : agentWorking ? workingPlaceholder() : ((!workspace.agentConnected && task.assignee !== 'human' && task.status !== 'pending') ? 'Waiting for agent...' : agentPicker.stagedAgent.value ? `Hand this task to ${agentPicker.stagedAgent.value.name}… (Cmd ⌘ + Enter to send)` : 'Type instructions... (Cmd ⌘ + Enter to send)')"
+          :placeholder="offline ? 'Offline — reconnect to reply' : agentWorking ? workingPlaceholder() : ((!workspace.agentConnected && task.assignee !== 'human' && task.status !== 'pending') ? 'Waiting for agent...' : 'Type instructions... (Cmd ⌘ + Enter to send)')"
           :send-title="agentWorking ? 'Queue this message until the agent finishes' : 'Send Message'"
           :send-disabled="(!replyText.trim() && replyAttachments.length === 0) || (task.assignee !== 'human' && (!workspace.agentConnected || task.status === 'notstarted' || task.status === 'pending'))">
             <!-- Left actions (Attachment paperclip & Mode info badge). The
@@ -914,13 +908,6 @@
                 <EmojiPicker v-if="composerPickerOpen" show-more class="left-0 bottom-full mb-2"
                              @pick="insertEmoji" @more="openSystemEmoji" @close="composerPickerOpen = false" />
               </div>
-              <!-- PROTOTYPE: who answers this task, on what model and effort. -->
-              <template v-if="task.assignee !== 'human' && agentPicker.shown.value">
-                <div class="w-px h-4 bg-gray-200 dark:bg-zinc-700 mx-0.5"></div>
-                <AgentPickerChip :agents="agentPicker.agents.value" :selection="agentPicker.shown.value"
-                                 :running="agentPicker.running.value?.agentId" :pending="agentPickerPending"
-                                 :recall="agentPicker.recall" :disabled="offline" @pick="onAgentPick" @add="agentPicker.addAgent" />
-              </template>
               <!-- YOLO Toggle -->
               <button type="button" @click.stop="toggleYOLO"
                       @mouseenter="tooltipStore.show($event, task.allowAllCommands ? 'YOLO Active: Agent will execute all commands without approval' : 'YOLO Mode: Skip approval for sensitive commands', 'top')"
@@ -1092,11 +1079,6 @@ import { insertAtCursor } from '../utils/insertAtCursor';
 import { useSelectionQuote, lineEnding, quoteText, appendQuote } from '../composables/useSelectionQuote';
 import { pasteFiles } from '../utils/pasteFiles';
 import TrajectoryPanel from '../components/TrajectoryPanel.vue';
-// PROTOTYPE: the one agent picker (design: Pano 0mz71gOQbjY, section 9).
-import AgentLogo from '../components/AgentLogo.vue';
-import AgentPickerChip from '../components/AgentPickerChip.vue';
-import AgentSwitchDivider from '../components/AgentSwitchDivider.vue';
-import { useTaskAgentPicker } from '../prototype/taskAgentPicker';
 import TaskTimeline from '../components/TaskTimeline.vue';
 import {
   SHORTCUTS,
@@ -1636,34 +1618,6 @@ const displayMessages = computed(() => {
 // not something said, so it is never what a reaction answers.
 const shownThread = computed(() => foldReactions(displayMessages.value, (m) => !isThreadTelemetry(m)));
 
-// PROTOTYPE: who runs this task, a different agent picked for the next
-// message, and the switches so far, drawn as dividers in the thread.
-const agentPicker = useTaskAgentPicker({ taskId, workspace });
-const agentPickerPending = ref(false);
-function onAgentPick(sel) {
-  const sameAgent = sel.agentId === agentPicker.running.value?.agentId;
-  agentPicker.pick(sel);
-  if (!sameAgent) return;
-  // Said, not implied, until the agent confirms: the same "…" AgentModelPicker shows.
-  agentPickerPending.value = true;
-  setTimeout(() => { agentPickerPending.value = false; }, 1200);
-}
-const threadWithSwitches = computed(() => {
-  const thread = shownThread.value.thread;
-  const events = [...agentPicker.events.value].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  if (!events.length) return thread;
-  const out = [];
-  let i = 0;
-  for (const m of thread) {
-    while (i < events.length && Date.parse(events[i].at) <= Date.parse(m.createdAt)) out.push({ id: events[i].id, switchEvent: events[i++] });
-    out.push(m);
-  }
-  while (i < events.length) out.push({ id: events[i].id, switchEvent: events[i++] });
-  return out;
-});
-const messageAgents = computed(() => Object.fromEntries(shownThread.value.thread
-  .filter((m) => m.sender === 'agent').map((m) => [m.id, agentPicker.agentAt(m.createdAt)])));
-
 // The person's own messages, as dots down the side of the chat to jump between.
 const minimap = computed(() => minimapEntries(shownThread.value.thread));
 const { activeId: minimapActiveId, shown: minimapShown, jumpTo: jumpToMessage } = useChatMinimap(scrollContainer, minimap);
@@ -2151,8 +2105,6 @@ async function submitReply() {
   const atts = [...replyAttachments.value];
   replyText.value = '';
   replyAttachments.value = [];
-  // PROTOTYPE: an agent picked for this message takes the task over with it.
-  agentPicker.beforeSend();
   await dispatchReply(text, atts);
 }
 
