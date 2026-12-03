@@ -120,10 +120,13 @@
                  than any one task's. Drawn only when there is a live session
                  to open and only for Claude Code, which is the kind this page
                  offers no other way to reach. -->
+            <!-- Yellow while its agent's question waits there for the person. -->
             <button v-if="terminalOffered"
                     @click="router.push(terminalPath)"
-                    class="h-8 w-8 text-emerald-600 dark:text-emerald-400 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center"
-                    :title="terminalLabel">
+                    data-test="workspace-terminal"
+                    class="h-8 w-8 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border rounded-lg transition-all shadow-sm flex items-center justify-center"
+                    :class="terminalWaiting ? 'text-yellow-500 dark:text-yellow-400 border-yellow-300 dark:border-yellow-500/50' : 'text-emerald-600 dark:text-emerald-400 border-gray-100 dark:border-zinc-800'"
+                    :title="terminalWaiting ? 'Claude Code is waiting for you in its terminal' : terminalLabel">
               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0021 18V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v12a2.25 2.25 0 002.25 2.25z" /></svg>
             </button>
             <button v-if="!workspace?.archivedAt" @click="router.push(`/workspaces/${workspaceId}/settings`)" class="h-8 w-8 text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center" title="Workspace Settings">
@@ -347,7 +350,7 @@ const pendingInputCount = computed(() => tasks.value.filter(t => t.createdBy ===
 const isAgentConnected = computed(() => workspace.value?.agentConnected === true);
 // The sidebar's dot for this workspace, from the shell's task counts.
 const taskOverview = inject('taskOverview', ref(new Map()));
-const statusDot = computed(() => workspaceDot(taskOverview.value.get(workspaceId.value)?.counts, isAgentConnected.value));
+const statusDot = computed(() => workspaceDot(taskOverview.value.get(workspaceId.value)?.counts, isAgentConnected.value, terminalWaiting.value));
 
 // Which session is running here, so the header can offer a way into its
 // terminal. Handed the connected flag as well as the id: it re-asks when an
@@ -357,7 +360,11 @@ const {
   offered: terminalOffered,
   to: terminalPath,
   label: terminalLabel,
+  asking: terminalSessionAsking,
 } = useWorkspaceTerminal({ workspaceId, agentConnected: isAgentConnected });
+// Whether its agent's question waits in the terminal: what the event stream
+// last said, else what the session said when the page loaded.
+const terminalWaiting = computed(() => workspace.value?.agentAsking ?? terminalSessionAsking.value);
 
 // Reported by the panel, which is the thing that knows whether any machine is
 // online. It decides which of the two actions in the offline state is primary.

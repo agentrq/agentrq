@@ -122,7 +122,7 @@ const { getNextRunLabel } = useCron();
 const counts = computed(() => props.overview?.counts ?? {});
 const shown = computed(() => (props.overview?.tasks ?? []).slice(0, props.narrow ? OVERVIEW_TASKS_NARROW : OVERVIEW_TASKS));
 const chips = computed(() => countChips(counts.value));
-const statusDot = computed(() => workspaceDot(counts.value, props.workspace.agentConnected === true));
+const statusDot = computed(() => workspaceDot(counts.value, props.workspace.agentConnected === true, props.workspace.agentAsking === true));
 
 // A scheduled task is about when it runs next; anything else, when it last moved.
 function when(t) {

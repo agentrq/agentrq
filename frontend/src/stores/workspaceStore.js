@@ -123,6 +123,13 @@ export const useWorkspaceStore = defineStore('workspace', () => {
    * Record the reasoning levels a workspace's agent offers. An empty list
    * clears the field, which is how a model without levels hides the picker.
    */
+  /** Whether the workspace's agent has a question waiting in its terminal. */
+  function updateAgentAsking(workspaceId, asking) {
+    const idx = findIndex(workspaceId);
+    if (idx === -1) return;
+    workspaces.value[idx] = { ...workspaces.value[idx], agentAsking: asking === true };
+  }
+
   function updateAgentEffort(workspaceId, effort) {
     const idx = findIndex(workspaceId);
     if (idx === -1) return;
@@ -166,6 +173,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     updateAgentCommands,
     updateAgentModels,
     updateAgentEffort,
+    updateAgentAsking,
     getWorkspace,
     forksOf,
     isAgentConnected
