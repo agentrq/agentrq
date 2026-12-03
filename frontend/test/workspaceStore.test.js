@@ -6,7 +6,11 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
 const fetchWorkspaces = vi.fn()
-vi.mock('../src/api', () => ({ fetchWorkspaces: (...args) => fetchWorkspaces(...args) }))
+const getWorkspace = vi.fn()
+vi.mock('../src/api', () => ({
+  fetchWorkspaces: (...args) => fetchWorkspaces(...args),
+  getWorkspace: (...args) => getWorkspace(...args),
+}))
 
 const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
 
@@ -16,6 +20,7 @@ describe('workspaceStore', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     fetchWorkspaces.mockReset()
+    getWorkspace.mockReset().mockResolvedValue({ workspace: {} })
   })
 
   describe('fetchWorkspaces', () => {
@@ -376,6 +381,71 @@ describe('workspaceStore', () => {
       store.updateAgentModels(undefined, twoModels)
 
       expect(store.workspaces.some((w) => w.agentModels)).toBe(false)
+    })
+  })
+
+  describe('the agent\'s name, read once it reports what it offers', () => {
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+    const models = { configId: 'model', currentModel: 'a', canSet: true, models: [{ id: 'a' }] }
+    const levels = { configId: 'effort', currentEffort: 'high', canSet: true, efforts: [{ id: 'high' }] }
+    const client = { name: 'antigravity-acp', title: 'Google Antigravity' }
+
+    beforeEach(async () => {
+      fetchWorkspaces.mockResolvedValue({ workspaces: [ws('0ZzhYQG2qtl', 'alpha'), ws('0iAx25vra8v', 'beta', { agentClient: { name: 'codex-acp' } })] })
+      await useWorkspaceStore().fetchWorkspaces()
+    })
+
+    it('reads it once for models and effort arriving together, for that workspace only', async () => {
+      getWorkspace.mockResolvedValue({ workspace: { id: '0ZzhYQG2qtl', agentClient: client } })
+      const store = useWorkspaceStore()
+
+      store.updateAgentModels('0ZzhYQG2qtl', models)
+      store.updateAgentEffort('0ZzhYQG2qtl', levels)
+      await settle()
+
+      expect(getWorkspace).toHaveBeenCalledTimes(1)
+      expect(getWorkspace).toHaveBeenCalledWith('0ZzhYQG2qtl')
+      expect(store.getWorkspace('0ZzhYQG2qtl').agentClient).toEqual(client)
+      expect(store.getWorkspace('0ZzhYQG2qtl').agentModels.currentModel).toBe('a')
+    })
+
+    it('does not read a name it already has, nor for a report that offers nothing', async () => {
+      const store = useWorkspaceStore()
+
+      store.updateAgentModels('0iAx25vra8v', models)
+      store.updateAgentModels('0ZzhYQG2qtl', { models: [] })
+      store.updateAgentEffort('0ZzhYQG2qtl', { efforts: [] })
+      await settle()
+
+      expect(getWorkspace).not.toHaveBeenCalled()
+    })
+
+    it('reads again on the next report when the last read found no name or failed', async () => {
+      const store = useWorkspaceStore()
+      getWorkspace.mockResolvedValueOnce({ workspace: {} }).mockRejectedValueOnce(new Error('database unavailable'))
+
+      store.updateAgentModels('0ZzhYQG2qtl', models)
+      await settle()
+      store.updateAgentModels('0ZzhYQG2qtl', models)
+      await settle()
+
+      expect(getWorkspace).toHaveBeenCalledTimes(2)
+      expect(store.getWorkspace('0ZzhYQG2qtl').agentClient).toBeUndefined()
+    })
+
+    it('drops a name that arrives after its workspace has gone', async () => {
+      let answer
+      getWorkspace.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+      const store = useWorkspaceStore()
+
+      store.updateAgentModels('0ZzhYQG2qtl', models)
+      await settle()
+      fetchWorkspaces.mockResolvedValue({ workspaces: [ws('0iAx25vra8v', 'beta')] })
+      await store.fetchWorkspaces()
+      answer({ workspace: { agentClient: client } })
+      await settle()
+
+      expect(store.workspaces.map((w) => w.id)).toEqual(['0iAx25vra8v'])
     })
   })
 
