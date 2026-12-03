@@ -125,4 +125,27 @@ func TestHandleUpdateTaskStatus_RecordsTheCallingAgent(t *testing.T) {
 			}
 		}
 	})
+
+	// A session that reported who it is is named by the id it was started
+	// as, which a launch can start again, not by the name it gave.
+	t.Run("names a reporting session by the id it was started as", func(t *testing.T) {
+		ps, sessionID, _ := connectedIdentityServer(t, "acp-bridge")
+		store := &fakeSessions{}
+		ps.SetAgentSessions(store)
+		ps.HandleAgentIdentity(context.Background(), sessionID, agentlink.IdentityReport{Agent: "claude-acp", Name: "claude"})
+		ps.updateStatus = func(_ context.Context, taskID int64, s string) (model.Task, error) {
+			return model.Task{ID: taskID, Status: s}, nil
+		}
+		if _, _, err := ps.handleUpdateTaskStatus(context.Background(), toolCallOn(t, ps, sessionID), UpdateTaskStatusParams{
+			TaskID: monoflake.ID(42).String(), Status: "ongoing",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := store.named[42]; got != "claude-acp" {
+			t.Errorf("named %q, want claude-acp", got)
+		}
+		if ps.callerInfo(nil) != nil || launchName(nil) != "" {
+			t.Error("no call named an agent")
+		}
+	})
 }

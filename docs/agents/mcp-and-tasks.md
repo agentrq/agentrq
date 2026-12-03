@@ -192,7 +192,9 @@ repeat.
 link or MCP client matching by the id it was started as or the name it gave
 (`runsAgent`); the poller passes over it while that agent is absent rather
 than hand it to another. Taking up a task that names none names the agent that
-took it (`nameTaskAgent`), so its follow-ups go back there.
+took it (`nameTaskAgent`), so its follow-ups go back there, by the id it was
+started as (`launchName`): the page starts a stopped task agent by that name,
+and a self-reported name is nothing a launch can start.
 
 **Each agent is a lane of its own, and the poller, REST create and fork ask
 one rule** (`roomFor`, `HasRoomFor`): an agent is busy while a task naming it

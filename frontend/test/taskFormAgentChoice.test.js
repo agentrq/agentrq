@@ -29,6 +29,7 @@ const WORKSPACE = {
 }
 const api = vi.hoisted(() => ({
   createTask: vi.fn(), updateScheduledTask: vi.fn(), getTask: vi.fn(), setAgentModel: vi.fn(), setAgentEffort: vi.fn(),
+  fetchWorkspaceSessions: vi.fn(), fetchMachines: vi.fn(), launchAgent: vi.fn(),
 }))
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -41,9 +42,13 @@ vi.mock('../src/api', async (importOriginal) => ({
   getTask: (...a) => api.getTask(...a),
   setAgentModel: (...a) => api.setAgentModel(...a),
   setAgentEffort: (...a) => api.setAgentEffort(...a),
+  fetchWorkspaceSessions: (...a) => api.fetchWorkspaceSessions(...a),
+  fetchMachines: (...a) => api.fetchMachines(...a),
+  launchAgent: (...a) => api.launchAgent(...a),
 }))
 
 const { default: TaskFormView } = await import('../src/views/TaskFormView.vue')
+const { useToasts } = await import('../src/composables/useToasts')
 
 const settle = () => new Promise((r) => setTimeout(r, 30))
 const press = async (node) => {
@@ -124,6 +129,31 @@ describe('the New Task form\'s model and effort', () => {
     el.querySelector('#taskForm').dispatchEvent(new Event('submit', { cancelable: true }))
     await settle()
     expect(api.updateScheduledTask.mock.calls[0].at(-1)).toBe(null)
+  })
+
+  it('for an agent not running start it, or say how it can be started', async () => {
+    api.fetchWorkspaceSessions.mockResolvedValue([{ agent: 'codex-acp', status: 'running', machineId: 'm1' }])
+    api.fetchMachines.mockResolvedValue({ machines: [{ id: 'm1', name: 'm1', enabled: true, online: true }] })
+    api.launchAgent.mockResolvedValue({ session: { id: 's2' } })
+    const el = await mount({ id: 'ws1' })
+    await press(chip())
+    await press(document.querySelector('[data-agent="claude-code"]'))
+    await press(chip())
+    await submit(el, 'Fix the login page')
+    await settle()
+    expect(api.createTask.mock.calls[0].at(-1)).toEqual({ agent: 'claude-code', model: '', effort: '' })
+    expect(api.launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ machineId: 'm1', kind: 'claude-code' }))
+
+    // With no machine to start it on, the person is told.
+    api.fetchMachines.mockResolvedValue({ machines: [] })
+    app.unmount()
+    const again = await mount({ id: 'ws1' })
+    await press(chip())
+    await press(document.querySelector('[data-agent="claude-code"]'))
+    await press(chip())
+    await submit(again, 'Fix the login page')
+    await settle()
+    expect(useToasts().toasts.value.map((t) => t.message)).toContain('Pick a machine to start Claude Code on.')
   })
 
   it('are not sent for a person\'s task', async () => {

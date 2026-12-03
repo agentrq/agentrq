@@ -1241,6 +1241,14 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       run: ({ workspaceId }) => api.fetchWorkspaceSession(workspaceId),
     }),
     tool({
+      name: 'listWorkspaceSessions',
+      description: 'Every agent session live for a workspace, one per agent, newest first: which agents run here, and on which machines.',
+      properties: { workspaceId: WORKSPACE_ID },
+      required: ['workspaceId'],
+      readOnly: true,
+      run: ({ workspaceId }) => api.fetchWorkspaceSessions(workspaceId),
+    }),
+    tool({
       name: 'renameMachine',
       description: 'Rename a machine. The name is what the machines list and the launcher show.',
       properties: { machineId: MACHINE_ID, name: str('The new name.') },

@@ -424,6 +424,14 @@ export async function fetchWorkspaceSession(workspaceId) {
   return body?.session ?? null;
 }
 
+/** Every agent session live for a workspace, one per agent, newest first. */
+export async function fetchWorkspaceSessions(workspaceId) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/session`);
+  if (!res.ok) throw new Error('Failed to fetch the workspace sessions');
+  const body = await res.json();
+  return body?.sessions ?? [];
+}
+
 /**
  * Start an agent for a workspace on a chosen machine.
  *
