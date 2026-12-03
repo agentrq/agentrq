@@ -23,6 +23,9 @@ import AgentEffortPicker from './AgentEffortPicker.vue'
 import ClockInput from './ClockInput.vue'
 import DateTimeInput from './DateTimeInput.vue'
 import SegmentedControl from './SegmentedControl.vue'
+// PROTOTYPE: the one agent picker (design: Pano 0mz71gOQbjY, section 9).
+import AgentPickerChip from './AgentPickerChip.vue'
+import { PICKER_AGENTS, agentIdOfClient } from '../composables/useAgentPicker'
 
 const props = defineProps({
   /** The `useTaskOptions` this row edits. */
@@ -42,6 +45,14 @@ const text = defineModel('text', { type: String, default: '' })
 
 const tooltipStore = useTooltipStore()
 const fileInput = ref(null)
+
+// PROTOTYPE: which agent the new task is for, on what model and effort:
+// the agent running here now, until another is picked.
+const pickerAgents = ref([...PICKER_AGENTS])
+const agentPick = ref({ agentId: agentIdOfClient(props.workspace) ?? 'claude-code', modelId: 'opus', effort: 'high' })
+function addPickerAgent(a) {
+  if (!pickerAgents.value.some((b) => b.id === a.id)) pickerAgents.value.push(a)
+}
 const showScheduleMenu = ref(false)
 const showEventMenu = ref(false)
 
@@ -262,6 +273,6 @@ function handleFileUpload(event) {
                      run it and the choice would decide nothing. Guarded exactly
                      as the YOLO toggle beside it is, so the two agree about
                      what an agent task means. -->
-                <AgentModelPicker v-if="assignee === 'agent'" :workspace="workspace" />
-                <AgentEffortPicker v-if="assignee === 'agent'" :workspace="workspace" />
+                <AgentPickerChip v-if="assignee === 'agent'" variant="form" :agents="pickerAgents" :selection="agentPick"
+                                 :running="agentIdOfClient(workspace) ?? ''" @pick="agentPick = $event" @add="addPickerAgent" />
 </template>
