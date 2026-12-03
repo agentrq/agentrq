@@ -81,6 +81,9 @@ const trigger = ref(null)
 const menu = ref(null)
 const draft = ref(null)
 const position = ref({ top: 0, left: 0, maxWidth: null })
+// Hidden until placed: drawn first where it has no place yet, it would be
+// seen travelling from the screen's corner to the chip.
+const placed = ref(false)
 
 // The store is reached only once a tip is shown, so a click works where no
 // store is set up, as in the picker itself.
@@ -131,8 +134,10 @@ async function toggle() {
   if (open.value) return close()
   opened = { agent: agent.value.id, model: models.selectedId.value, effort: efforts.selectedId.value, autocompact: '' }
   draft.value = { ...opened }
+  placed.value = false
   open.value = true
   await place()
+  placed.value = true
 }
 
 /** Closes, asking the agent for what changed: its model first, then its effort. */
@@ -206,7 +211,8 @@ const CHIP = {
     <!-- In <body>, as AgentModelPicker's menu is, so no scrolling container clips it. -->
     <Teleport to="body">
       <div v-if="open" ref="menu" role="dialog" aria-label="Model and effort"
-           class="fixed z-50 w-[420px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl overflow-hidden animate-in fade-in slide-in-from-bottom-1 duration-150"
+           class="fixed z-50 w-[420px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl overflow-hidden"
+           :class="!placed && 'invisible'"
            :style="{ top: `${position.top}px`, left: `${position.left}px`, maxWidth: `${position.maxWidth}px` }" @click.stop>
         <AgentPickerPanel v-model="draft" :agents="[agent]" :rail="false" :models="modelList" :efforts="effortList" :height="panelHeight" @done="close" />
         <!-- What typing into Claude Code means, said before it is done. -->

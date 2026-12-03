@@ -115,6 +115,19 @@ describe('the agent picker chip', () => {
     expect(label(chip())).toBe('GPT-5 mini · High')
   })
 
+  // Drawn first where it has no place yet, it would be seen travelling from the
+  // screen's corner: it shows once placed, and does not slide in.
+  it('appears where it opens, without travelling there', async () => {
+    const { chip, q } = mount()
+    chip().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    await nextTick()
+    expect(q('[role=dialog]').className).toContain('invisible')
+    await settle()
+    const dialog = q('[role=dialog]')
+    expect(dialog.className).not.toContain('invisible')
+    expect(dialog.className).not.toMatch(/animate-in|slide-in|fade-in/)
+  })
+
   it('is as tall as its longer column, and stops at the launch picker\'s height', async () => {
     const short = mount()
     await press(short.chip())
