@@ -15,24 +15,26 @@
 import { ref, watch } from 'vue';
 import { toolCallKind, describeToolCall } from './useTrajectory';
 import { formatElapsed } from './useAgentTurn';
+import { isMobileDevice } from './useNativeDictation';
 
 /** Whether the chat shows the agent's tool calls, kept in this browser. */
 export const ACTIVITY_SHOWN_KEY = 'agentrq.toolActivity.shown';
 
 /**
- * The setting as a ref, read from and written back to storage: on unless
- * turned off.
+ * The setting as a ref, read from and written back to storage. Until it is
+ * turned off or on, it is off on a phone or tablet and on elsewhere.
  *
  * @param {Storage|null} [storage]
+ * @param {boolean} [mobile]
  */
-export function useActivityShown(storage = globalThis.localStorage ?? null) {
+export function useActivityShown(storage = globalThis.localStorage ?? null, mobile = isMobileDevice()) {
   let held = null;
   try {
     held = storage?.getItem(ACTIVITY_SHOWN_KEY);
   } catch {
     // Storage refused (a private window): the default, for this page.
   }
-  const shown = ref(held !== 'off');
+  const shown = ref(held === 'on' || (held !== 'off' && !mobile));
   watch(shown, (v) => {
     try {
       storage?.setItem(ACTIVITY_SHOWN_KEY, v ? 'on' : 'off');

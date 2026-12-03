@@ -32,8 +32,24 @@ describe('useActivityShown', () => {
   })
 
   it('shows them for a value it does not know, or no storage at all', () => {
-    expect(useActivityShown(memoryStorage({ [ACTIVITY_SHOWN_KEY]: 'zen' })).value).toBe(true)
-    expect(useActivityShown(null).value).toBe(true)
+    expect(useActivityShown(memoryStorage({ [ACTIVITY_SHOWN_KEY]: 'zen' }), false).value).toBe(true)
+    expect(useActivityShown(null, false).value).toBe(true)
+  })
+
+  it('starts off on a phone or tablet, until turned on there', () => {
+    expect(useActivityShown(memoryStorage(), true).value).toBe(false)
+    expect(useActivityShown(null, true).value).toBe(false)
+    expect(useActivityShown(memoryStorage({ [ACTIVITY_SHOWN_KEY]: 'on' }), true).value).toBe(true)
+    expect(useActivityShown(memoryStorage({ [ACTIVITY_SHOWN_KEY]: 'off' }), false).value).toBe(false)
+  })
+
+  it('knows a phone by its browser', () => {
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' })
+    try {
+      expect(useActivityShown(null).value).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('takes the default from the browser', () => {

@@ -98,6 +98,20 @@
             </div>
             </template>
 
+            <!-- Whether the chat shows the agent's tool calls, kept in this browser. -->
+            <button v-if="activeView === 'chat' && toolCallTotal > 0" type="button" data-test="tool-activity-shown"
+                    @click.stop="tooltipStore.hide(); activityShown = !activityShown"
+                    :aria-label="activityShown ? 'Hide tool calls in the chat' : 'Show tool calls in the chat'" :aria-pressed="activityShown"
+                    @mouseenter="tooltipStore.show($event, activityShown ? 'Hide tool calls in the chat' : 'Show tool calls in the chat', 'bottom')"
+                    @mouseleave="tooltipStore.hide()"
+                    class="self-stretch shrink-0 w-[26px] @min-[40rem]:w-[29px] rounded-lg border border-gray-200 dark:border-zinc-700/50 bg-gray-100 dark:bg-zinc-800 transition-all flex items-center justify-center"
+                    :class="activityShown ? 'text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300' : 'text-gray-700 dark:text-zinc-200'">
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 2l1.88 1.88M14.12 3.88L16 2M9 7.13v-1a3 3 0 116 0v1M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 014-4h4a4 4 0 014 4v3c0 3.3-2.7 6-6 6M12 20v-9M6.53 9C4.6 8.8 3 7.1 3 5M6 13H2M3 21c0-2.1 1.7-3.9 3.8-4M20.97 5c0 2.1-1.6 3.8-3.5 4M22 13h-4M17.2 17c2.1.1 3.8 1.9 3.8 4" />
+                <path v-if="!activityShown" d="M3 3l18 18" />
+              </svg>
+            </button>
+
             <!-- Chat / Trajectory view toggle -->
             <SegmentedControl chat :options="VIEWS" :model-value="activeView" @update:model-value="(v) => v === 'chat' ? (activeView = 'chat') : showTrajectory()" @click.stop>
               <template #default="{ option }">
@@ -111,20 +125,6 @@
                 </span>
               </template>
             </SegmentedControl>
-
-            <!-- Whether the chat shows the agent's tool calls, kept in this browser. -->
-            <button v-if="activeView === 'chat' && toolCallTotal > 0" type="button" data-test="tool-activity-shown"
-                    @click.stop="tooltipStore.hide(); activityShown = !activityShown"
-                    :aria-label="activityShown ? 'Hide tool calls in the chat' : 'Show tool calls in the chat'" :aria-pressed="activityShown"
-                    @mouseenter="tooltipStore.show($event, activityShown ? 'Hide tool calls in the chat' : 'Show tool calls in the chat', 'bottom')"
-                    @mouseleave="tooltipStore.hide()"
-                    class="self-stretch shrink-0 w-[26px] @min-[40rem]:w-[29px] rounded-lg border border-gray-200 dark:border-zinc-700/50 bg-gray-100 dark:bg-zinc-800 transition-all flex items-center justify-center"
-                    :class="activityShown ? 'text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300' : 'text-gray-700 dark:text-zinc-200'">
-              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z" />
-                <path v-if="!activityShown" d="M3 3l18 18" />
-              </svg>
-            </button>
 
             <!-- Beside a board or a doc: opens the task on its own page. -->
             <button v-if="taskPage" type="button" data-test="task-expand" @click.stop="tooltipStore.hide(); router.push(taskPage)"
