@@ -158,6 +158,23 @@ func TestRegister(t *testing.T) {
 		c.writePending() // nothing is pending any more, so this must not write
 	})
 
+	t.Run("a reasoning level is filed with its agent", func(t *testing.T) {
+		c, repo, store := newController(t)
+		got := c.Register(ctx, entity.TaskAgent{Name: "codex-acp", Effort: " High "})
+		if got.Effort != "High" || got.EffortID != hashOf("High") {
+			t.Fatalf("Register = %+v, want High filed under its hash", got)
+		}
+		if name, _ := store.Get(ctx, effortKey(got.EffortID)); name != "High" {
+			t.Errorf("kv effort name = %q, want High", name)
+		}
+		if none := c.Register(ctx, entity.TaskAgent{Name: "codex-acp"}); none.Effort != "" || none.EffortID != 0 {
+			t.Errorf("Register with no level = %+v, want none", none)
+		}
+		repo.EXPECT().CreateAgents(gomock.Any(), gomock.Any()).Return(nil)
+		repo.EXPECT().CreateAgentEfforts(gomock.Any(), []model.AgentEffort{{ID: got.EffortID, Name: "High"}}).Return(nil)
+		c.writePending()
+	})
+
 	t.Run("a name kv already has is not written again", func(t *testing.T) {
 		c, _, store := newController(t)
 		store.Set(ctx, agentKey(hashOf("claude-code")), "claude-code")

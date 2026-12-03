@@ -54,3 +54,12 @@ func TestTelemetryReport(t *testing.T) {
 		t.Error("Removed() = true with no data, want false")
 	}
 }
+
+func TestCurrentEffortName(t *testing.T) {
+	efforts := []Effort{{ID: "high", Name: " High "}, {ID: "low", Name: " "}}
+	for _, tc := range []struct{ current, want string }{{"", ""}, {"high", "High"}, {"low", "low"}, {"gone", "gone"}} {
+		if got := (EffortSnapshot{CurrentEffort: tc.current, Efforts: efforts}).CurrentEffortName(); got != tc.want {
+			t.Errorf("CurrentEffortName() for %q = %q, want %q", tc.current, got, tc.want)
+		}
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
@@ -31,6 +32,16 @@ type agentTasks struct {
 	ids         idgen.Service
 	workspaceID int64
 	owner       string
+	// agents names the agent behind each reply in the task the page is
+	// sent; nil leaves them unnamed.
+	agents lastTaskAgents
+}
+
+// taskView is the task as the page is sent it, each reply named.
+func (a agentTasks) taskView(ctx context.Context, t model.Task) view.Task {
+	v := mapper.FromModelTaskToView(t)
+	nameMessages(ctx, a.agents, t.Messages, v.Messages)
+	return v
 }
 
 // reply posts the agent's message to a task, starting a task that had not.
@@ -104,7 +115,7 @@ func (a agentTasks) reply(ctx context.Context, chatID string, text string, attac
 	if err == nil {
 		a.bus.Publish(a.workspaceID, a.owner, eventbus.Event{
 			Type:    "task.updated",
-			Payload: mapper.FromModelTaskToView(latest),
+			Payload: a.taskView(ctx, latest),
 		})
 	}
 	return msgID, nil
@@ -124,7 +135,7 @@ func (a agentTasks) editMessage(ctx context.Context, taskID, messageID int64, ed
 	if err == nil {
 		a.bus.Publish(a.workspaceID, a.owner, eventbus.Event{
 			Type:    "task.updated",
-			Payload: mapper.FromModelTaskToView(latest),
+			Payload: a.taskView(ctx, latest),
 		})
 	}
 	return nil

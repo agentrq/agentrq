@@ -234,6 +234,12 @@ type (
 		Text        string       `json:"text"`
 		Attachments []Attachment `json:"attachments,omitempty"`
 		Metadata    any          `json:"metadata,omitempty"`
+		// Agent, AgentModel and AgentEffort name the agent that wrote the
+		// message, the model it ran and its reasoning level, as far as it
+		// said.
+		Agent       string `json:"agent,omitempty"`
+		AgentModel  string `json:"agentModel,omitempty"`
+		AgentEffort string `json:"agentEffort,omitempty"`
 	}
 
 	// Status: "auto_allowed" | "pending" | "allowed" | "denied" | "running" |

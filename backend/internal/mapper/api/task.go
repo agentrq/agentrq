@@ -745,6 +745,9 @@ func fromEntityMessagesToView(msgs []entity.Message) []view.Message {
 			Text:        m.Text,
 			Attachments: fromEntityAttachmentsToView(m.Attachments),
 			Metadata:    m.Metadata,
+			Agent:       m.Agent,
+			AgentModel:  m.AgentModel,
+			AgentEffort: m.AgentEffort,
 		}
 	}
 	return res

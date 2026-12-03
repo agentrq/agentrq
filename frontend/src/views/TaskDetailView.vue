@@ -287,7 +287,7 @@
           <div class="flex flex-col items-stretch flex-1 min-w-0 max-w-full">
             <div class="flex items-center gap-1.5 mb-1.5 text-gray-500 dark:text-zinc-400">
               <span class="text-gray-400 dark:text-zinc-500" title="Agent"><svg class="w-3 h-3" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg></span>
-              <span class="text-[9px] font-semibold">Agent · writing…</span>
+              <span class="text-[9px] font-semibold">{{ workingAgent }} · writing…</span>
             </div>
             <AgentDraftBody :text="m.text" class="text-[13px] text-gray-800 dark:text-zinc-200" />
             <!-- The height of the actions under a message, which the reply brings: 16px, measured. -->
@@ -343,7 +343,8 @@
              <div class="min-w-0 max-w-full">
                <div class="flex items-center gap-1.5 mb-1.5 text-gray-500 dark:text-zinc-400">
                  <span class="text-gray-400 dark:text-zinc-500" title="Agent"><svg class="w-3 h-3" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg></span>
-                 <span class="text-[9px] font-semibold">Agent · {{ formatDateTime(m.createdAt) }}</span>
+                 <!-- One span pair, no gap: the writer may be cut short, the time never. -->
+                 <span class="flex min-w-0 text-[9px] font-semibold whitespace-pre"><span class="truncate" data-test="message-writer">{{ messageWriter(workspace, m) }}</span><span class="shrink-0"> · {{ formatDateTime(m.createdAt) }}</span></span>
                  <!-- How long the agent took over what it is answering; room for it on a wide screen only. -->
                  <span v-if="workedFor[m.id]" class="hidden @min-[40rem]:inline text-[9px] font-semibold text-gray-400 dark:text-zinc-500" title="Time since the message this answers">· worked for {{ workedFor[m.id] }}</span>
                  <!-- A progress card folds to its top: the title and bar. -->
@@ -834,7 +835,7 @@
           <span class="w-1 h-1 rounded-full bg-gray-400 dark:bg-zinc-500 animate-bounce"></span>
         </span>
         <span v-if="sessionResuming" data-testid="agent-resuming" class="shrink-0">Resuming session…</span>
-        <span v-else class="shrink-0">Agent is working · {{ busyElapsed }}</span>
+        <span v-else class="shrink-0">{{ workingAgent }} is working · {{ busyElapsed }}</span>
         <!-- The first sentence of what it is thinking now. -->
         <span v-if="agentDraft?.thought" data-testid="agent-working-thought" class="min-w-0 truncate font-normal italic text-gray-400 dark:text-zinc-500">{{ agentDraft.thought }}</span>
       </div>
@@ -1093,6 +1094,7 @@ import {
 import { belongsInThread, messagesSince, recentToolCalls } from '../composables/useTrajectory';
 import { groupTurns, useActivityShown } from '../composables/useToolActivity';
 import { agentIsWorking, agentIsBusy, turnStartedAt, NOTHING_TO_STOP, activitySince, formatElapsed, workDurations, workingPlaceholder } from '../composables/useAgentTurn';
+import { agentDisplayName, messageWriter } from '../composables/useAgentPicker';
 import { recordUiAction } from '../composables/useUiTelemetry';
 import { writeClipboard } from '../composables/useMarkdownLinks';
 import { mergeTaskUpdate, upsertToolCall } from '../composables/useTaskEvents';
@@ -1593,6 +1595,8 @@ const knownIdle = computed(() => {
   const idle = nothingRunningFor.value;
   return !!idle && idle.taskId === taskId.value && idle.at === turnStartedAt(sortedMessages.value);
 });
+// The agent the working line names: the task's own, as people know it.
+const workingAgent = computed(() => agentDisplayName(workspace.value, task.value?.chosenAgent));
 const agentWorking = computed(() => {
   if (knownIdle.value) return false;
   return agentIsWorking({

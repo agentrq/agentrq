@@ -325,6 +325,14 @@ type (
 		Text        string
 		Attachments []Attachment
 		Metadata    any
+		// Agent, AgentModel and AgentEffort name what wrote an agent's
+		// message, as AgentID, AgentModelID and AgentEffortID file them.
+		AgentID       int64
+		AgentModelID  int64
+		AgentEffortID int64
+		Agent         string
+		AgentModel    string
+		AgentEffort   string
 	}
 
 	// ToolCall entity
@@ -1690,10 +1698,12 @@ func GetOrigin(ctx context.Context) Origin {
 // it was running. ID and ModelID are their rows once registered; a status
 // change made under it records those.
 type TaskAgent struct {
-	Name    string
-	Model   string
-	ID      int64
-	ModelID int64
+	Name     string
+	Model    string
+	Effort   string
+	ID       int64
+	ModelID  int64
+	EffortID int64
 }
 
 const TaskAgentContextKey contextKey = "task_agent"

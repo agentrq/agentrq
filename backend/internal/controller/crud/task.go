@@ -301,6 +301,11 @@ func (c *controller) GetTask(ctx context.Context, req entity.GetTaskRequest) (*e
 		return nil, err
 	}
 	task := named[0]
+	writers, err := c.MessageWriters(ctx, m.Messages)
+	if err != nil {
+		return nil, err
+	}
+	nameMessageWriters(task.Messages, writers)
 	// A note that cannot be read leaves the task without one, as a task
 	// handed over before notes were recorded is: the page still opens.
 	if m.AgentNoteID != 0 {
@@ -1086,14 +1091,17 @@ func fromModelMessageToEntity(msg model.Message) entity.Message {
 		_ = json.Unmarshal(msg.Metadata, &metadata)
 	}
 	return entity.Message{
-		ID:          msg.ID,
-		CreatedAt:   msg.CreatedAt,
-		TaskID:      msg.TaskID,
-		UserID:      msg.UserID,
-		Sender:      msg.Sender,
-		Text:        msg.Text,
-		Attachments: msgAtts,
-		Metadata:    metadata,
+		ID:            msg.ID,
+		CreatedAt:     msg.CreatedAt,
+		TaskID:        msg.TaskID,
+		UserID:        msg.UserID,
+		Sender:        msg.Sender,
+		Text:          msg.Text,
+		Attachments:   msgAtts,
+		Metadata:      metadata,
+		AgentID:       msg.AgentID,
+		AgentModelID:  msg.AgentModelID,
+		AgentEffortID: msg.AgentEffortID,
 	}
 }
 

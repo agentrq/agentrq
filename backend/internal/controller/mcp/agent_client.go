@@ -224,8 +224,8 @@ func (ps *WorkspaceServer) callerInfo(req *mcp.CallToolRequest) *agentlink.Clien
 	return clientInfoFrom(req.Session.InitializeParams())
 }
 
-// sessionAgent names the agent behind one session and the model it last said
-// it was running: what a native link reported, else an MCP client's own name.
+// sessionAgent names the agent behind one session, and the model and
+// reasoning level it last said it was running: what a native link reported, else an MCP client's own name.
 // info is nil for a native link, which has no handshake.
 func (ps *WorkspaceServer) sessionAgent(id string, info *agentlink.ClientInfo) entity.TaskAgent {
 	var agent entity.TaskAgent
@@ -243,6 +243,12 @@ func (ps *WorkspaceServer) sessionAgent(id string, info *agentlink.ClientInfo) e
 	ps.agentModelsMu.RUnlock()
 	if ok {
 		agent.Model = snapshot.CurrentModelName()
+	}
+	ps.agentEffortMu.RLock()
+	effort, ok := ps.agentEffort[id]
+	ps.agentEffortMu.RUnlock()
+	if ok {
+		agent.Effort = effort.CurrentEffortName()
 	}
 	return agent
 }

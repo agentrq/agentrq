@@ -47,7 +47,8 @@ function unionToolCalls(held, arriving) {
  *
  * Scalar fields always come from the event — status, title and the rest are
  * exactly what it is reporting. Messages come from the event too, unless it
- * carries none and the current task does; tool calls are the union of both,
+ * carries none and the current task does, each keeping the writer the view
+ * named it with; tool calls are the union of both,
  * and toolCallCount the larger count. agentNote, which only the single-task
  * read carries, is kept when the event has none.
  *
@@ -67,7 +68,7 @@ export function mergeTaskUpdate(current, incoming) {
       merged[relation] = current[relation];
     }
   }
-  const messages = keepNewerMessages(current.messages, merged.messages);
+  const messages = keepWriters(current.messages, keepNewerMessages(current.messages, merged.messages));
   if (messages !== merged.messages) merged.messages = messages;
   if (merged.agentNote === undefined && current.agentNote !== undefined) merged.agentNote = current.agentNote;
   const toolCalls = unionToolCalls(current.toolCalls, incoming.toolCalls);
@@ -75,6 +76,24 @@ export function mergeTaskUpdate(current, incoming) {
   const count = Math.max(current.toolCallCount || 0, incoming.toolCallCount || 0, toolCalls?.length || 0);
   if (count) merged.toolCallCount = count;
   return merged;
+}
+
+/**
+ * The messages, each keeping the writer the view already had for it. Not every
+ * payload names a reply's agent, model and reasoning level, and a reply's
+ * writer never changes, so a copy that names none has only not looked it up.
+ */
+function keepWriters(current, incoming) {
+  if (!Array.isArray(current) || !Array.isArray(incoming)) return incoming;
+  const named = new Map(current.filter((m) => m.agent).map((m) => [m.id, m]));
+  let kept = false;
+  const out = incoming.map((m) => {
+    const held = named.get(m.id);
+    if (!held || m.agent) return m;
+    kept = true;
+    return { ...m, agent: held.agent, agentModel: held.agentModel, agentEffort: held.agentEffort };
+  });
+  return kept ? out : incoming;
 }
 
 /** When a usage footer was last revised, or null for any other message. */

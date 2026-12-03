@@ -1610,7 +1610,7 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 		metadata = card
 	}
 
-	msgID, err := ps.reply(ctx, params.TaskID, params.Text, atts, metadata)
+	msgID, err := ps.reply(ps.withTaskAgent(ctx, req), params.TaskID, params.Text, atts, metadata)
 	if err != nil {
 		unsave()
 		return &mcp.CallToolResult{

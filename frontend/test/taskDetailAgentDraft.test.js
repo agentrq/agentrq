@@ -46,12 +46,13 @@ const reply = { id: 'a1', sender: 'agent', text: 'Found it.\n\nThe fix is in, an
 const footer = { id: 'u1', sender: 'agent', text: '', metadata: { type: 'agent_usage' }, createdAt: '2026-12-03T09:01:01Z' }
 
 const task = (messages, status = taskStatus) => ({
-  id: 't1', title: 'Fix', status, assignee: 'agent', body: taskBody, messages, toolCalls: [],
+  id: 't1', title: 'Fix', status, assignee: 'agent', body: taskBody, messages, toolCalls: [], chosenAgent: chosen,
 })
 
 let snapshot = null
 let taskStatus = 'ongoing'
 let taskBody = ''
+let chosen = ''
 let opened = [fromHuman]
 
 vi.mock('../src/api', () => ({
@@ -115,6 +116,7 @@ beforeEach(() => {
   snapshot = null
   taskStatus = 'ongoing'
   taskBody = ''
+  chosen = ''
   opened = [fromHuman]
 })
 
@@ -126,6 +128,15 @@ describe('the agent\'s draft in the task view', () => {
     expect(page.draft().textContent).toContain('Agent · writing…')
     expect(page.thought().textContent).toBe('Reading the handler.')
     expect(page.working().contains(page.thought())).toBe(true)
+  })
+
+  // A task that names its agent says which one is at work.
+  it("names the task's own agent on the working row and the draft", async () => {
+    chosen = 'claude-code'
+    snapshot = { turn: 7, text: 'Found it.' }
+    const page = await mount()
+    expect(page.draft().textContent).toContain('Claude Code · writing…')
+    expect(page.working().textContent).toContain('Claude Code is working')
   })
 
   it('grows as frames arrive, and never ends the turn', async () => {

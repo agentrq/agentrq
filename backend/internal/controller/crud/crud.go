@@ -11,6 +11,7 @@ import (
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/avatar"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
@@ -237,6 +238,10 @@ type TaskController interface {
 	// LastTaskAgents names, by task ID, the agent behind each task's latest
 	// status change made by an agent. A task no agent has changed is left out.
 	LastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]string, error)
+	// MessageWriters names, by message ID, the agent, model and reasoning
+	// level that wrote each agent's message. A message no agent is recorded
+	// on is left out.
+	MessageWriters(ctx context.Context, msgs []model.Message) (map[int64]entity.TaskAgent, error)
 	RespondToTask(ctx context.Context, req entity.RespondToTaskRequest) (*entity.RespondToTaskResponse, error)
 	ForkTask(ctx context.Context, req entity.ForkTaskRequest) (*entity.ForkTaskResponse, error)
 	UpdateTaskStatus(ctx context.Context, req entity.UpdateTaskStatusRequest) (*entity.UpdateTaskStatusResponse, error)
