@@ -41,12 +41,14 @@ import { useEventBus } from '../useEventBus'
 import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import DeleteModal from '../components/DeleteModal.vue'
-import AgentLaunchOptions from '../components/AgentLaunchOptions.vue'
-import MachineUsageTiles from '../components/MachineUsageTiles.vue'
+import AgentPickerPanel from '../components/AgentPickerPanel.vue'
+import UnverifiedAgentConsent from '../components/UnverifiedAgentConsent.vue'
 import LaunchTargetInput from '../components/LaunchTargetInput.vue'
 import { WORKSPACE_ICON } from '../composables/useTeamMode'
+import MachineUsageTiles from '../components/MachineUsageTiles.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { useAgentLaunch } from '../composables/useAgentLaunch'
+import { useLaunchPicker } from '../composables/useAgentPicker'
 import { terminalPath } from '../composables/useTerminalView'
 import { useSessionRestart, canRestart, restartLabel } from '../composables/useSessionRestart'
 
@@ -73,18 +75,31 @@ const {
   choices: launchChoices,
   onlyChoice: onlyWorkspace,
   workspaceId: launchWorkspace,
-  kind: launchKind,
   params: launchParams,
   blockers: launchBlockers,
   canLaunch,
   launching,
   error: launchError,
   acpAgents: launchAcpAgents,
-  acpModels: launchAcpModels,
-  claudeModels: launchClaudeModels,
-  pickAcpAgent: pickLaunchAcpAgent,
   unverifiedAgent: launchUnverifiedAgent,
 } = launcher
+// The picker Start agent uses, over this launch's own kind and parameters.
+const picker = useLaunchPicker(launcher, () => launchWorkspace.value)
+const {
+  selection: launchSelection,
+  agents: launchRail,
+  agent: launchPicked,
+  models: launchModels,
+  autocompacts: launchAutocompacts,
+  loading: launchModelsLoading,
+  modelsNote: launchModelsNote,
+  recall: recallLaunchAgent,
+} = picker
+// The picker's height in rows: its model list's, which the screen may cap.
+const launchRows = computed(() => launchModels.value.length)
+// The launch form's two labels, on a wide screen only: on a phone the rows
+// speak for themselves, and the room is the lists'.
+const FORM_LABEL = 'hidden md:block mb-1.5 text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500'
 
 const liveCount = computed(() => liveSessions.value.length)
 const updateText = computed(() => updateConsequence(liveCount.value))
@@ -520,9 +535,10 @@ async function restartSession(s) {
              five of them, and a form that fired and reported whichever it hit
              would make you press the button to find out whether you could
              press the button. -->
-        <!-- `max-w-2xl`, the width of the workspace's own form: the same
-             launch at the same width reads as the same form (#1425). -->
-        <div v-if="activeTab === 'new-session'" class="space-y-4 max-w-2xl">
+        <!-- The whole panel's width, in two rows set well apart: the
+             workspace, then the agent. The picker is Start agent's, so the
+             two launches still read as one form (#1425). -->
+        <div v-if="activeTab === 'new-session'" class="@container space-y-6">
           <div>
             <h2 class="text-sm font-bold text-gray-800 dark:text-zinc-200">Run an agent here</h2>
             <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-0.5">
@@ -537,12 +553,7 @@ async function restartSession(s) {
                before it is picked, why a workspace cannot take an agent. One
                workspace is not a choice, so the line above names it instead. -->
           <div v-if="!onlyWorkspace">
-            <p
-              id="launch-workspace-label"
-              class="block text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 mb-1"
-            >
-              Workspace
-            </p>
+            <p id="launch-workspace-label" :class="FORM_LABEL">Workspace</p>
             <p v-if="!launchChoices.length" class="text-[11px] text-gray-500 dark:text-zinc-400">
               No workspaces yet.
             </p>
@@ -559,38 +570,50 @@ async function restartSession(s) {
             />
           </div>
 
-          <AgentLaunchOptions
-            id-prefix="launch"
-            v-model:kind="launchKind"
-            v-model:params="launchParams"
-            :claude-models="launchClaudeModels"
-            :acp-models="launchAcpModels"
-            :acp-agents="launchAcpAgents"
-            :unverified-agent="launchUnverifiedAgent"
-            @pick="pickLaunchAcpAgent"
-          />
+          <!-- As tall as its model list, up to the room the screen has, so a
+               long one shows more and a short one leaves no empty box. -->
+          <div>
+            <p id="launch-agent-label" :class="FORM_LABEL">Agent</p>
+            <div role="group" aria-labelledby="launch-agent-label" :style="{ '--launch-rows': launchRows }" data-test="launch-box"
+                 class="h-[296px] md:h-[clamp(296px,min(calc(52px_+_29px_*_var(--launch-rows)),calc(100dvh_-_480px)),640px)] border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+              <AgentPickerPanel
+                v-model="launchSelection"
+                class="h-full"
+                :agents="launchRail"
+                :catalogue="launchAcpAgents"
+                :models="launchModels"
+                :loading="launchModelsLoading"
+                :note="launchModelsNote"
+                :autocompacts="launchAutocompacts"
+                :recall="recallLaunchAgent"
+                :height="0"
+                launch
+              />
+            </div>
+            <UnverifiedAgentConsent v-if="launchUnverifiedAgent" v-model="launchParams.allowUnverified" class="mt-3" id-prefix="launch" :agent="launchParams.agent" />
+          </div>
 
-          <!-- Said before the button rather than after it is pressed. -->
-          <ul v-if="launchBlockers.length" class="space-y-1">
-            <li
-              v-for="b in launchBlockers"
-              :key="b.reason"
-              class="text-[11px] text-gray-500 dark:text-zinc-400"
-            >
-              {{ b.reason }}
-              <router-link v-if="b.fix" :to="b.fix.to" class="underline">{{ b.fix.label }}</router-link>
-            </li>
-          </ul>
-
-          <!-- Set apart and to the right, as in the workspace's start form. -->
-          <div class="flex justify-end border-t border-gray-100 dark:border-zinc-800 pt-4">
+          <!-- Said before the button rather than after it is pressed, beside
+               it, and the button names what it starts. -->
+          <div class="flex flex-wrap items-center justify-end gap-x-6 gap-y-3">
+            <ul v-if="launchBlockers.length" class="mr-auto min-w-0 space-y-1">
+              <li
+                v-for="b in launchBlockers"
+                :key="b.reason"
+                class="text-[11px] text-gray-500 dark:text-zinc-400"
+              >
+                {{ b.reason }}
+                <router-link v-if="b.fix" :to="b.fix.to" class="underline">{{ b.fix.label }}</router-link>
+              </li>
+            </ul>
+            <!-- Full width on a phone, as the folded Start agent is. -->
             <button
               data-test="launch-start"
               :disabled="!canLaunch"
               @click="startAgent"
-              :class="PRIMARY_BUTTON"
+              :class="[PRIMARY_BUTTON, 'w-full @lg:w-auto']"
             >
-              {{ launching ? 'Starting…' : 'Start agent' }}
+              {{ launching ? 'Starting…' : `Start ${launchPicked.name}` }}
             </button>
           </div>
         </div>

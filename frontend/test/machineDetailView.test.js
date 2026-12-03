@@ -99,24 +99,22 @@ async function mount() {
   await settle()
 
   // A workspace is picked from the list its search field opens, pressed as
-  // a mouse does (the list keeps the field focused); the kind is a segmented
-  // control, clicked.
+  // a mouse does (the list keeps the field focused); anything else is a row
+  // of the agent picker, clicked.
   const choose = async (id) => {
     if (id.startsWith('launch-workspace-')) {
       el.querySelector('[data-test=launch-workspace]').focus()
       await settle()
       el.querySelector(`#${id}`).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
     } else {
-      el.querySelector(`#${id}`).click()
+      el.querySelector(id).click()
     }
     await settle()
   }
 
+  // The button names what it starts.
   const clickStart = async () => {
-    const button = [...el.querySelectorAll('button')].find(
-      (b) => b.textContent.trim() === 'Start agent'
-    )
-    button.click()
+    el.querySelector('[data-test=launch-start]').click()
     await settle()
   }
 
@@ -138,28 +136,33 @@ describe('MachineDetailView: starting an agent', () => {
   })
 
   it('opens the terminal of the Claude Code session it just started', async () => {
-    const { choose, clickStart, clickTab } = await mount()
+    const { el, choose, clickStart, clickTab } = await mount()
     await clickTab('New Session')
     await choose('launch-workspace-ws1')
+    expect(el.querySelector('[data-test=launch-start]').textContent.trim()).toBe('Start Claude Code')
     await clickStart()
 
     expect(launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ kind: 'claude-code' }))
     expect(push).toHaveBeenCalledWith('/sessions/sess-9')
   })
 
-  it('lists the gateway agents the machine knows, and a click fills in Agent', async () => {
+  it('lists the gateway agents the machine knows, and a click picks one', async () => {
     launchResult = { session: { id: 'sess-10', kind: 'acp-gateway', status: 'starting' } }
     const { el, choose, clickStart, clickTab } = await mount()
     await clickTab('New Session')
     await choose('launch-workspace-ws1')
-    await choose('launch-kind-acp-gateway')
 
-    el.querySelector('[data-test=launch-acp-agents] li button').click()
-    await new Promise((resolve) => setTimeout(resolve, 30))
-    expect(el.querySelector('#launch-agent').value).toBe('codex-acp')
+    // Codex is on the rail; the agent only this machine lists is under +.
+    await choose('[data-agent=add]')
+    expect([...el.querySelectorAll('[data-add]')].map((b) => b.dataset.add)).toEqual(['crow-cli'])
+    await choose('[data-agent=add]')
+    await choose('[data-agent=codex-acp]')
+    expect(el.querySelector('[data-agent=codex-acp]').getAttribute('aria-checked')).toBe('true')
     expect(recordTelemetry).toHaveBeenCalledWith('ui_acp_agent_pick', 'ws1')
+    expect(el.querySelector('[data-test=launch-start]').textContent.trim()).toBe('Start Codex')
     await clickStart()
     expect(launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ kind: 'acp-gateway', agent: 'codex-acp' }))
+    localStorage.clear()
   })
 
   // The gateway refuses to install an agent with no checksum unless told to.
@@ -168,10 +171,9 @@ describe('MachineDetailView: starting an agent', () => {
     const { el, choose, clickStart, clickTab } = await mount()
     await clickTab('New Session')
     await choose('launch-workspace-ws1')
-    await choose('launch-kind-acp-gateway')
+    await choose('[data-agent=add]')
+    await choose('[data-add=crow-cli]')
 
-    ;[...el.querySelectorAll('[data-test=launch-acp-agents] li button')].find((b) => b.textContent.includes('crow-cli')).click()
-    await new Promise((resolve) => setTimeout(resolve, 30))
     const consent = el.querySelector('#launch-allow-unverified')
     expect(consent.checked).toBe(false)
     await clickStart()
@@ -189,11 +191,12 @@ describe('MachineDetailView: starting an agent', () => {
     const { choose, clickStart, clickTab } = await mount()
     await clickTab('New Session')
     await choose('launch-workspace-ws1')
-    await choose('launch-kind-acp-gateway')
+    await choose('[data-agent=codex-acp]')
     await clickStart()
 
     expect(launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ kind: 'acp-gateway' }))
     expect(push).toHaveBeenCalledWith('/sessions/sess-10')
+    localStorage.clear()
   })
 
   it('the ACP gateway form offers an effort and no protocol, and a launch sends the effort', async () => {
@@ -202,28 +205,22 @@ describe('MachineDetailView: starting an agent', () => {
     const { el, choose, clickStart, clickTab } = await mount()
     await clickTab('New Session')
     await choose('launch-workspace-ws1')
-    expect(el.querySelector('#launch-acp-effort')).toBeNull()
-    await choose('launch-kind-acp-gateway')
+    await choose('[data-agent=codex-acp]')
     expect(el.querySelector('#launch-acp-version')).toBeNull()
-    ;[...el.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Max').click()
-    await settle()
+    await choose('[data-effort=max]')
     await clickStart()
 
     expect(launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ kind: 'acp-gateway', effort: 'max' }))
     localStorage.clear()
   })
 
-  it('sends the model and effort chosen on the sliders for Claude Code', async () => {
+  it('sends the model and effort chosen in the picker for Claude Code', async () => {
     localStorage.clear()
-    const { el, choose, clickStart, clickTab } = await mount()
+    const { choose, clickStart, clickTab } = await mount()
     await clickTab('New Session')
     await choose('launch-workspace-ws1')
-    const haiku = [...el.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Haiku')
-    haiku.click()
-    const effort = el.querySelector('#launch-effort')
-    effort.value = '1'
-    effort.dispatchEvent(new Event('input'))
-    await settle()
+    await choose('[data-model=haiku]')
+    await choose('[data-effort=low]')
     await clickStart()
 
     expect(launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ kind: 'claude-code', model: 'haiku', effort: 'low' }))
