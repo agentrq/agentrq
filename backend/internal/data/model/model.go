@@ -103,6 +103,13 @@ type (
 		// AgentNoteID is the AgentNote the agent was last handed this task
 		// with, zero when no hand-off has been recorded.
 		AgentNoteID int64
+		// AgentID, AgentModelID and AgentEffortID are the agent, model and
+		// reasoning level the task was created to run on, filed under their
+		// names' hashes in agents, agent_models and agent_efforts; zero for
+		// no choice.
+		AgentID       int64
+		AgentModelID  int64
+		AgentEffortID int64
 	}
 
 	// ToolCall records a single tool-call permission decision for a task: either

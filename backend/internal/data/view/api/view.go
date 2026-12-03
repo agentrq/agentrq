@@ -335,6 +335,11 @@ type (
 		// Agent is the agent that last changed the task's status, as it
 		// named itself: the one working on it, or the one that did.
 		Agent string `json:"agent,omitempty"`
+		// ChosenAgent, ChosenModel and ChosenEffort are the agent, model and
+		// reasoning level the task was created to run on; empty for none.
+		ChosenAgent  string `json:"chosenAgent,omitempty"`
+		ChosenModel  string `json:"chosenModel,omitempty"`
+		ChosenEffort string `json:"chosenEffort,omitempty"`
 		// Timing is what the task's card shows, in a task list only.
 		Timing *TaskListTiming `json:"timing,omitempty"`
 		// AgentNote is the workspace's note the agent was last handed the

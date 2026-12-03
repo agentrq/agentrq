@@ -62,6 +62,14 @@ type recorder struct {
 	cut         []int64  // the tasks CutAgentTurns answers with
 	cutAsked    string   // the agent CutAgentTurns was asked about
 	drafts      []draftFrame
+	chosen      map[int64]chosenFor // what each task was created to run on
+	choiceReads int
+}
+
+// chosenFor is a task's choice, and the agent it was made for.
+type chosenFor struct {
+	agent  string
+	choice agentlink.Choice
 }
 
 // draftFrame is one StreamAgentDraft.
@@ -248,6 +256,14 @@ func (r *recorder) AgentSession(_ context.Context, taskID int64, agent string) (
 	r.keptReads++
 	k, ok := r.kept[taskID]
 	return k, ok && k.Agent == agent
+}
+
+func (r *recorder) AgentChoice(_ context.Context, taskID int64, agent string) (agentlink.Choice, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.choiceReads++
+	c, ok := r.chosen[taskID]
+	return c.choice, ok && c.agent == agent
 }
 
 func (r *recorder) SaveAgentSession(_ context.Context, taskID int64, k agentlink.Session) {
@@ -1909,7 +1925,7 @@ func TestEngineEdges(t *testing.T) {
 	t.Run("a session answered after the engine stopped is not registered", func(t *testing.T) {
 		e := bare(t, 0, `{"sessionId":"late"}`)
 		e.stop()
-		if _, err := e.newSession(context.Background(), 1); !errors.Is(err, errPeerClosed) {
+		if _, err := e.newSession(context.Background(), 1, agentlink.Choice{}); !errors.Is(err, errPeerClosed) {
 			t.Fatalf("newSession returned %v, want %v", err, errPeerClosed)
 		}
 	})
@@ -1920,7 +1936,7 @@ func TestEngineEdges(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 			e.stop()
 		}()
-		if _, err := e.newSession(context.Background(), 1); !errors.Is(err, errPeerClosed) {
+		if _, err := e.newSession(context.Background(), 1, agentlink.Choice{}); !errors.Is(err, errPeerClosed) {
 			t.Fatalf("newSession returned %v, want %v", err, errPeerClosed)
 		}
 	})

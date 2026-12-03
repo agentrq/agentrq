@@ -8,7 +8,8 @@ import { useCron } from './useCron'
 /**
  * What a new task carries besides its words: who it is for, whether the agent
  * may run every command, whether it starts on a clean context, when it runs,
- * what it fires on completion, and its attachments. The New Task form and the
+ * what it fires on completion, the agent's model and effort it runs on, and its
+ * attachments. The New Task form and the
  * Pano's chat box both draw these as `TaskOptionsTools` and send them to
  * `createTask`, so a control means the same thing in both.
  */
@@ -20,6 +21,12 @@ export function useTaskOptions() {
   const clearContext = ref(false)
   const cronSchedule = ref('')
   const attachments = ref([])
+  // The { agent, model, effort } picked for this task alone, null until one
+  // is: the running agent's own then apply. Never sent to the live agent.
+  const agentChoice = ref(null)
+
+  /** The pick the task is sent with: an agent's task's only. */
+  const chosen = () => (assignee.value === 'agent' ? agentChoice.value : null)
 
   // What fires when the task completes: a single event, or a whole workflow.
   // Mutually exclusive by construction — picking one clears the other.
@@ -195,11 +202,12 @@ export function useTaskOptions() {
     selectedEventId.value = ''
     selectedWorkflowId.value = ''
     completionKind.value = 'event'
+    agentChoice.value = null
     applyWorkspaceDefaults(workspace)
   }
 
   return {
-    assignee, allowAllCommands, clearContext, cronSchedule, attachments,
+    assignee, allowAllCommands, clearContext, cronSchedule, attachments, agentChoice, chosen,
     events, workflows, selectedEventId, selectedWorkflowId, completionKind, completionTriggerLabel,
     scheduleType, oneTimeDate, repeatPreset, repeatTime, selectedDays, daysOptions, nextRunPreview,
     toggleDay, parseCronToUI, applyWorkspaceDefaults, processFiles, reset,

@@ -45,7 +45,7 @@ const showScheduleMenu = ref(false)
 const showEventMenu = ref(false)
 
 const {
-  assignee, allowAllCommands, clearContext, cronSchedule, events, workflows,
+  assignee, allowAllCommands, clearContext, cronSchedule, agentChoice, events, workflows,
   selectedEventId, selectedWorkflowId, completionKind, completionTriggerLabel,
   scheduleType, oneTimeDate, repeatPreset, repeatTime, selectedDays, daysOptions, nextRunPreview,
   toggleDay, processFiles,
@@ -261,5 +261,5 @@ function handleFileUpload(event) {
                      agent will run it and the choice would decide nothing.
                      Guarded exactly as the YOLO toggle beside it is, so the two
                      agree about what an agent task means. -->
-                <AgentPickerChip v-if="assignee === 'agent'" variant="form" :workspace="workspace" />
+                <AgentPickerChip v-if="assignee === 'agent'" variant="form" :workspace="workspace" v-model:choice="agentChoice" />
 </template>

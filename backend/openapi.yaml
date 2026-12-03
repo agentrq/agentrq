@@ -5675,6 +5675,19 @@ components:
             The workspace's self-learning note the agent was last handed
             the task with. Only on the single-task read; absent when no
             hand-off has been recorded.
+        chosenAgent:
+          type: string
+          description: |
+            The agent the task was created to run on, as it names itself.
+            When that agent runs over native ACP, the task's first session
+            goes on `chosenModel` and `chosenEffort`; another agent ignores
+            them. Absent for no choice; the live stream leaves all three out.
+        chosenModel:
+          type: string
+          description: The model of `chosenAgent` the task was created to run on.
+        chosenEffort:
+          type: string
+          description: The reasoning level of `chosenAgent` the task was created to run on.
 
     TaskEnvelope:
       type: object

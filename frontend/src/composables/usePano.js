@@ -916,6 +916,7 @@ export function usePanoChat({ api, store }) {
         opts.selectedEventId.value, opts.selectedWorkflowId.value,
         clear.offered.value && opts.clearContext.value,
         doc.value?.id || '',
+        opts.chosen(),
       )
       message.value = ''
       doc.value = null

@@ -89,6 +89,9 @@ func (c *controller) ForkTask(ctx context.Context, req entity.ForkTaskRequest) (
 		SortOrder:        float64(now.UnixMilli()) / 1000.0,
 		AllowAllCommands: src.AllowAllCommands,
 		ClearContext:     src.ClearContext,
+		AgentID:          src.AgentID,
+		AgentModelID:     src.AgentModelID,
+		AgentEffortID:    src.AgentEffortID,
 	}
 	copies := make([]model.Message, len(msgs))
 	for i, m := range msgs {

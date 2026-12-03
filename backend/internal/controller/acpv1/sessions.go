@@ -149,8 +149,9 @@ func pickAuthMethod(methods []authMethod, preferred string) (string, bool) {
 }
 
 // newSession opens a session for a task (0 for the idle one), registers it,
-// puts it on the preferred model and into a mode that asks the human.
-func (e *engineV1) newSession(ctx context.Context, taskID int64) (*session, error) {
+// puts it on the model and reasoning level chosen for the task, else the
+// preferred ones, and into a mode that asks the human.
+func (e *engineV1) newSession(ctx context.Context, taskID int64, chosen agentlink.Choice) (*session, error) {
 	resp, err := e.openSession(ctx)
 	if err != nil {
 		return nil, err
@@ -167,7 +168,14 @@ func (e *engineV1) newSession(ctx context.Context, taskID int64) (*session, erro
 	}
 	e.mu.Lock()
 	model, effort := e.preferredModel, e.preferredEffort
+	s.pickModel, s.pickEffort = chosen.Model, chosen.Effort // a later restart puts it back on them
 	e.mu.Unlock()
+	if chosen.Model != "" {
+		model = chosen.Model
+	}
+	if chosen.Effort != "" {
+		effort = chosen.Effort
+	}
 	e.settle(ctx, s, model, effort)
 	return s, nil
 }
@@ -437,21 +445,35 @@ func (e *engineV1) openFor(ctx context.Context, taskID int64, lost error) (*sess
 	if lost != nil {
 		zlog.Info().Str("link", e.linkID).Err(lost).Int64("task_id", taskID).Msg("acp v1: could not take the task's session up again; opening a new one")
 	}
+	// The task's first session goes on what the task was created to run on
+	// with this agent. One that lost its session keeps to the picks made on
+	// it since, which the engine's preferred ones are closer to.
+	var chosen agentlink.Choice
+	hasChoice := false
+	if lost == nil {
+		chosen, hasChoice = e.ws.AgentChoice(ctx, taskID, e.agent.Name)
+	}
 	e.mu.Lock()
 	s := e.idle
 	if s != nil {
 		e.idle = nil
 		s.taskID, s.busy = taskID, true
+		if hasChoice {
+			s.pickModel, s.pickEffort = chosen.Model, chosen.Effort
+		}
 		e.sessions.byTask[taskID] = s
 		e.sessions.touch(s)
 	}
 	e.mu.Unlock()
-	if s != nil {
+	switch {
+	case s != nil && hasChoice:
+		e.settle(ctx, s, chosen.Model, chosen.Effort) // reports what it is on, now the task's
+	case s != nil:
 		e.reportModels(s) // now the task's
 		e.reportEffort(s)
-	} else {
+	default:
 		var err error
-		if s, err = e.newSession(ctx, taskID); err != nil { // registered busy
+		if s, err = e.newSession(ctx, taskID, chosen); err != nil { // registered busy
 			return nil, err
 		}
 	}

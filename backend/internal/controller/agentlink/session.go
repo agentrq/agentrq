@@ -14,6 +14,13 @@ type Session struct {
 	Effort    string
 }
 
+// Choice is the model and reasoning level a task was created to run on, ""
+// for no choice of one.
+type Choice struct {
+	Model  string
+	Effort string
+}
+
 // The states a task's session reports while it is being taken up again: by a
 // restore after a reconnect, or by a restart onto a new model or level.
 const (

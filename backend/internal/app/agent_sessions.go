@@ -68,6 +68,30 @@ func (s agentSessionStore) Save(ctx context.Context, taskID int64, a agentlink.S
 		s.workspaceID, monoflake.IDFromBase62(s.owner).Int64())
 }
 
+// Choice reads the model and reasoning level a task was created to run on,
+// when it was created for agent; false when it was not, or could not be read.
+// A model or level whose name is no longer known comes back empty.
+func (s agentSessionStore) Choice(ctx context.Context, taskID int64, agent string) (agentlink.Choice, bool) {
+	m, err := s.repo.GetTaskRow(ctx, s.workspaceID, taskID, monoflake.IDFromBase62(s.owner).Int64())
+	if err != nil {
+		if !errors.Is(err, base.ErrNotFound) {
+			zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not read the task's chosen model")
+		}
+		return agentlink.Choice{}, false
+	}
+	if m.AgentID == 0 || m.AgentID != s.names.AgentID(agent) {
+		return agentlink.Choice{}, false
+	}
+	var c agentlink.Choice
+	if _, models, err := s.names.Names(ctx, nil, []int64{m.AgentModelID}); err == nil {
+		c.Model = models[m.AgentModelID]
+	}
+	if efforts, err := s.names.Efforts(ctx, []int64{m.AgentEffortID}); err == nil {
+		c.Effort = efforts[m.AgentEffortID]
+	}
+	return c, true
+}
+
 // SetTurn marks a turn started on a task's session, or ended.
 func (s agentSessionStore) SetTurn(ctx context.Context, taskID int64, running bool) error {
 	var startedAt *time.Time

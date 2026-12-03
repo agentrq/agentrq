@@ -15,6 +15,10 @@
   chip again), never on the pick itself, so a model and an effort chosen
   together are one visit, not two. Nothing shows unless the agent offers a
   choice it will act on: Claude Code in a terminal takes its model at launch.
+
+  In the form a pick is the new task's alone: it goes into `choice` and is sent
+  with the task, never to the running agent, whose other tasks it would move.
+  The form offers nothing for Claude Code in a terminal: it has one session.
 -->
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -35,6 +39,9 @@ const props = defineProps({
   /** composer: a task's reply box; form: the New Task form's row of controls. */
   variant: { type: String, default: 'composer' },
 })
+/** form: the { agent, model, effort } picked for the new task, null until one is. */
+const choice = defineModel('choice', { type: Object, default: null })
+const forTask = computed(() => props.variant === 'form')
 
 const agentModels = useAgentModelPicker({ workspace: () => props.workspace, selectModel: (id) => setAgentModel(props.workspace.id, id) })
 const agentEfforts = useAgentEffortPicker({ workspace: () => props.workspace, selectEffort: (id) => setAgentEffort(props.workspace.id, id) })
@@ -49,7 +56,7 @@ const efforts = {
 }
 const { addToast } = useToasts()
 
-const available = computed(() => models.available.value || efforts.available.value)
+const available = computed(() => (models.available.value || efforts.available.value) && !(forTask.value && viaTerminal.value))
 const pending = computed(() => models.isPending.value || efforts.isPending.value)
 const sending = computed(() => models.sending.value || efforts.sending.value)
 
@@ -64,6 +71,13 @@ const modelList = computed(() => {
   return viaTerminal.value ? claude.modelList.value : props.workspace.agentModels.models.filter((m) => m?.id)
 })
 const effortList = computed(() => (efforts.available.value ? efforts.efforts.value : []))
+// The new task's pick, while it is the running agent's; else what the agent is on.
+const picked = computed(() => (forTask.value && choice.value?.agent === agent.value.id ? choice.value : null))
+const modelId = computed(() => (picked.value ? picked.value.model : models.selectedId.value))
+const effortId = computed(() => (picked.value ? picked.value.effort : efforts.selectedId.value))
+const nameIn = (list, id) => list.find((item) => item.id === id)?.name || id
+const modelName = computed(() => (picked.value ? nameIn(modelList.value, picked.value.model) : models.selectedName.value))
+const effortName = computed(() => (picked.value ? nameIn(effortList.value, picked.value.effort) : efforts.selectedName.value))
 // As tall as its longer column, 40px of header and 29px a row, its group
 // headings counted; a long list stops at the launch picker's height and scrolls.
 const panelHeight = computed(() => {
@@ -71,7 +85,7 @@ const panelHeight = computed(() => {
   return Math.min(296, 52 + 29 * Math.max(modelList.value.length + groups, effortList.value.length))
 })
 const label = computed(() =>
-  [models.available.value && (models.selectedName.value || 'Model'), efforts.available.value && (efforts.selectedName.value || 'Effort')]
+  [models.available.value && (modelName.value || 'Model'), efforts.available.value && (effortName.value || 'Effort')]
     .filter(Boolean)
     .join(' · '),
 )
@@ -133,7 +147,7 @@ let opened = null
 async function toggle() {
   hideTip()
   if (open.value) return close()
-  opened = { agent: agent.value.id, model: models.selectedId.value, effort: efforts.selectedId.value, autocompact: '' }
+  opened = { agent: agent.value.id, model: modelId.value, effort: effortId.value, autocompact: '' }
   draft.value = { ...opened }
   placed.value = false
   open.value = true
@@ -141,9 +155,17 @@ async function toggle() {
   placed.value = true
 }
 
-/** Closes, asking the agent for what changed: its model first, then its effort. */
+/**
+ * Closes, asking the agent for what changed: its model first, then its effort.
+ * The form keeps what changed for the new task instead.
+ */
 function close() {
   open.value = false
+  if (forTask.value) {
+    const { model, effort } = draft.value
+    if (model !== opened.model || effort !== opened.effort) choice.value = { agent: opened.agent, model, effort }
+    return
+  }
   if (draft.value.model !== opened.model) models.choose(draft.value.model)
   if (draft.value.effort !== opened.effort) efforts.choose(draft.value.effort)
 }

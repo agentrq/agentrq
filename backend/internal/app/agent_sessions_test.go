@@ -112,3 +112,43 @@ func TestAgentSessionStoreTurns(t *testing.T) {
 		t.Fatalf("CutTurns = %v, %v; want [101]", ids, err)
 	}
 }
+
+// A task's choice is read for the agent it was made for, its model and level
+// named; for any other agent, a task with none, or one not found, there is none.
+func TestAgentSessionStoreChoice(t *testing.T) {
+	s, repo, names := newAgentSessionStore(t)
+	ctx := context.Background()
+	named := names.Register(ctx, entity.TaskAgent{Name: "claude-acp", Model: "opus"})
+	chosen := model.Task{ID: 101, AgentID: named.ID, AgentModelID: named.ModelID, AgentEffortID: names.RegisterEffort(ctx, "high")}
+	repo.EXPECT().GetTaskRow(ctx, memParent, int64(101), memUser).Return(chosen, nil).Times(2)
+	got, ok := s.Choice(ctx, 101, "claude-acp")
+	if want := (agentlink.Choice{Model: "opus", Effort: "high"}); !ok || got != want {
+		t.Fatalf("Choice = %+v, %v; want %+v", got, ok, want)
+	}
+	if _, ok := s.Choice(ctx, 101, "gemini"); ok {
+		t.Fatal("another agent was handed the choice")
+	}
+
+	repo.EXPECT().GetTaskRow(ctx, memParent, int64(102), memUser).Return(model.Task{ID: 102}, nil)
+	repo.EXPECT().GetTaskRow(ctx, memParent, int64(103), memUser).Return(model.Task{}, base.ErrNotFound)
+	repo.EXPECT().GetTaskRow(ctx, memParent, int64(104), memUser).Return(model.Task{}, errors.New("database unavailable"))
+	for _, id := range []int64{102, 103, 104} {
+		if _, ok := s.Choice(ctx, id, ""); ok {
+			t.Errorf("task %d: found a choice, want none", id)
+		}
+	}
+}
+
+// A model or level whose name cannot be read leaves it empty: the agent is
+// still the task's choice.
+func TestAgentSessionStoreChoiceWithoutNames(t *testing.T) {
+	s, repo, names := newAgentSessionStore(t)
+	ctx := context.Background()
+	repo.EXPECT().GetTaskRow(ctx, memParent, int64(101), memUser).Return(
+		model.Task{ID: 101, AgentID: names.AgentID("claude-acp"), AgentModelID: 7, AgentEffortID: 8}, nil)
+	repo.EXPECT().ListAgentModels(ctx, []int64{7}).Return(nil, errors.New("database unavailable"))
+	repo.EXPECT().ListAgentEfforts(ctx, []int64{8}).Return(nil, errors.New("database unavailable"))
+	if got, ok := s.Choice(ctx, 101, "claude-acp"); !ok || got != (agentlink.Choice{}) {
+		t.Fatalf("Choice = %+v, %v; want the agent's, unnamed", got, ok)
+	}
+}

@@ -535,14 +535,14 @@ describe('the chat box\'s task options', () => {
     expect($(el, 'task-clear-context')).toBeNull();
     await send(el);
     expect(sent().slice(0, 1)).toEqual(['sup']);
-    expect(sent().slice(3)).toEqual(['agent', [], 'notstarted', '', false, '', '', false, '']);
+    expect(sent().slice(3)).toEqual(['agent', [], 'notstarted', '', false, '', '', false, '', null]);
   });
 
   it('start from the supervisor\'s own settings', async () => {
     api.fetchWorkspaceSession.mockResolvedValue({ id: 'sess', kind: 'claude-code', status: 'running' });
     const { el } = await mount('/pano', [...WORKSPACES, { ...SUP, allowAllCommands: true, clearContextDefault: true }]);
     await send(el);
-    expect(sent().slice(3)).toEqual(['agent', [], 'notstarted', '', true, '', '', true, '']);
+    expect(sent().slice(3)).toEqual(['agent', [], 'notstarted', '', true, '', '', true, '', null]);
   });
 
   it('take what voice input dictates into the message', async () => {

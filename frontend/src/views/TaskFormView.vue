@@ -314,6 +314,7 @@ onMounted(async () => {
       opts.assignee.value = t.assignee;
       opts.allowAllCommands.value = t.allowAllCommands || false;
       opts.clearContext.value = t.clearContext || false;
+      opts.agentChoice.value = t.chosenAgent ? { agent: t.chosenAgent, model: t.chosenModel || '', effort: t.chosenEffort || '' } : null;
       markOverridden(); // Assume edited tasks shouldn't auto-title
 
       if (t.cronSchedule) {
@@ -342,7 +343,8 @@ async function submitHumanTask() {
       opts.selectedEventId.value, opts.selectedWorkflowId.value,
       // Only ever true when the icon was there to be pressed: the option is
       // hidden when nothing could act on it.
-      clearContextOffered.value && opts.clearContext.value
+      clearContextOffered.value && opts.clearContext.value,
+      '', opts.chosen()
     );
     if (!title) nameUntitledTask(workspaceId, res?.task?.id, newTask.value.body);
     notifySuccess('Task Created successfully');
@@ -362,7 +364,8 @@ async function submitEditProtocol() {
       // Sent on edit as well as create, so the icon is not a control that
       // looks like it saved and did not. Still only offered where there is a
       // terminal to act on it.
-      clearContextOffered.value && opts.clearContext.value
+      clearContextOffered.value && opts.clearContext.value,
+      opts.chosen()
     );
     notifySuccess('Task Updated');
     goBack(opts.cronSchedule.value !== '');

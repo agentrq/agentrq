@@ -21,6 +21,7 @@ type AgentSessionStore interface {
 	Save(ctx context.Context, taskID int64, s agentlink.Session) error
 	SetTurn(ctx context.Context, taskID int64, running bool) error
 	CutTurns(ctx context.Context, agent string) ([]int64, error)
+	Choice(ctx context.Context, taskID int64, agent string) (agentlink.Choice, bool)
 }
 
 // SetAgentSessions gives the server where a native agent's sessions are
@@ -36,6 +37,15 @@ func (ps *WorkspaceServer) AgentSession(ctx context.Context, taskID int64, agent
 		return agentlink.Session{}, false
 	}
 	return ps.agentSessions.Get(ctx, taskID, agent)
+}
+
+// AgentChoice is the model and reasoning level a task was created to run on
+// with agent, false when it was created with no choice, or for another agent.
+func (ps *WorkspaceServer) AgentChoice(ctx context.Context, taskID int64, agent string) (agentlink.Choice, bool) {
+	if ps.agentSessions == nil {
+		return agentlink.Choice{}, false
+	}
+	return ps.agentSessions.Choice(ctx, taskID, agent)
 }
 
 // SaveAgentSession keeps the session a task runs on. Best-effort: a session

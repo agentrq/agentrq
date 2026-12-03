@@ -28,6 +28,12 @@ func (f *stubAgentNamer) Names(_ context.Context, agentIDs, modelIDs []int64) (m
 	return f.agents, f.models, f.err
 }
 
+func (f *stubAgentNamer) Register(context.Context, entity.TaskAgent) entity.TaskAgent {
+	return entity.TaskAgent{}
+}
+func (f *stubAgentNamer) RegisterEffort(context.Context, string) int64               { return 0 }
+func (f *stubAgentNamer) Efforts(context.Context, []int64) (map[int64]string, error) { return nil, nil }
+
 // useAgentNamer rebuilds the test controller so that it names agents through
 // namer.
 func useAgentNamer(e *testEnv, namer TaskAgentNames) {

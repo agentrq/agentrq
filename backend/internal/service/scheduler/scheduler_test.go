@@ -81,13 +81,20 @@ func TestScheduler(t *testing.T) {
 			CronSchedule: "* * * * *",
 			WorkspaceID:  10,
 			UserID:       1,
+			// A run is to run on the template's agent, model and level.
+			AgentID: 5, AgentModelID: 7, AgentEffortID: 8,
 		}
 		mockRepo.EXPECT().SystemListTasksByStatus(gomock.Any(), "cron").Return([]model.Task{task}, nil)
 
 		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), "notstarted").Return(false, nil).AnyTimes()
 		mockRepo.EXPECT().SystemCheckTaskExists(gomock.Any(), int64(10), int64(1), "ongoing").Return(false, nil).AnyTimes()
 		mockIdgen.EXPECT().NextID().Return(int64(2)).AnyTimes()
-		mockRepo.EXPECT().SystemCreateCronRun(gomock.Any(), gomock.Any()).Return(true, nil).AnyTimes()
+		mockRepo.EXPECT().SystemCreateCronRun(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, run model.Task) (bool, error) {
+			if run.AgentID != 5 || run.AgentModelID != 7 || run.AgentEffortID != 8 {
+				t.Errorf("the run is on %d/%d/%d, want the template's 5/7/8", run.AgentID, run.AgentModelID, run.AgentEffortID)
+			}
+			return true, nil
+		}).AnyTimes()
 		mockPubSub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).AnyTimes()
 
 		s.(*scheduler).tick(context.Background())

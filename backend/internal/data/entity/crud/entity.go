@@ -369,6 +369,15 @@ type (
 		// GetTask.
 		AgentNoteID int64
 		AgentNote   *string
+		// ChosenAgent, ChosenModel and ChosenEffort are the agent, model and
+		// reasoning level the task was created to run on, "" for no choice:
+		// given by a create, and named by a read from the IDs the row keeps.
+		ChosenAgent    string
+		ChosenModel    string
+		ChosenEffort   string
+		ChosenAgentID  int64
+		ChosenModelID  int64
+		ChosenEffortID int64
 		// Agent names the agent behind the task's latest status change made
 		// by one; filled only when the listing asks for it.
 		Agent string
@@ -790,6 +799,9 @@ type (
 		CronSchedule     string
 		AllowAllCommands bool
 		ClearContext     bool
+		ChosenAgent      string
+		ChosenModel      string
+		ChosenEffort     string
 		UserID           string
 	}
 

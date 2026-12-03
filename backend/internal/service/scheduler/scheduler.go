@@ -135,6 +135,9 @@ func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) 
 		Attachments:      parent.Attachments,
 		ParentID:         parent.ID,
 		AllowAllCommands: parent.AllowAllCommands,
+		AgentID:          parent.AgentID,
+		AgentModelID:     parent.AgentModelID,
+		AgentEffortID:    parent.AgentEffortID,
 		EventID:          parent.EventID,
 		// The template carries the whole completion choice, not just the event:
 		// WorkflowID is what routes the publish through that workflow's steps
