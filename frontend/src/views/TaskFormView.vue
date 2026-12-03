@@ -45,7 +45,7 @@
            <p class="text-xl font-black text-gray-700 dark:text-zinc-300">Drop files to attach</p>
         </div>
 
-        <form id="taskForm" @submit.prevent="isEditMode ? submitEditProtocol() : submitHumanTask()" 
+        <form id="taskForm" data-input-box @submit.prevent="isEditMode ? submitEditProtocol() : submitHumanTask()"
               class="flex flex-col bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-xl focus-within:border-gray-900 dark:focus-within:border-white focus-within:ring-0 transition-all shadow-xl relative overflow-visible z-10">
 
           <!-- Its edges widen the form only when dragged, both sides at once so

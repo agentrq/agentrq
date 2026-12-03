@@ -14,6 +14,9 @@
  * Attributes go to the text area, not the box (`placeholder`, `disabled`,
  * `@keydown` …), and `inputRef` hands the caller the element itself. Send is a
  * submit button: the caller wraps the box in its form.
+ *
+ * The box is marked `data-input-box`: a popover opened from its toolbar stays
+ * inside its edges (AgentPickerChip), which on a phone are the screen's.
  */
 import { nextTick, ref, watch } from 'vue'
 
@@ -52,7 +55,7 @@ watch(model, () => nextTick(fit))
 </script>
 
 <template>
-  <div class="flex flex-col bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-sm focus-within:border-gray-900 dark:focus-within:border-white focus-within:ring-0 transition-all group relative min-w-0 shadow-sm">
+  <div data-input-box class="flex flex-col bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-sm focus-within:border-gray-900 dark:focus-within:border-white focus-within:ring-0 transition-all group relative min-w-0 shadow-sm">
     <textarea :ref="setInput" v-model="model" rows="1" v-bind="$attrs"
       class="w-full px-3.5 pt-3 pb-1.5 text-[13px] font-medium text-gray-800 dark:text-zinc-200 bg-transparent outline-none border-none focus:outline-none focus:ring-0 disabled:opacity-50 resize-none min-h-[46px] max-h-[150px] custom-scrollbar"></textarea>
 
