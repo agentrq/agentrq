@@ -12,12 +12,15 @@ import (
 )
 
 // delivery is one message for a task, stamped with where it fell in the
-// stream of events so a cancel only stops what was queued before it.
+// stream of events so a cancel only stops what was queued before it; or a
+// restart of the task's session, which takes a turn's place so it never runs
+// during one.
 type delivery struct {
 	taskID      int64
 	content     string
 	attachments []agentlink.Attachment
 	seq         uint64
+	restart     bool
 }
 
 // chain is a task's turns: one running or waiting for the slot, the rest
@@ -27,9 +30,10 @@ type delivery struct {
 // only matter while the task has a turn queued or running, so nothing about a
 // finished task is kept.
 type chain struct {
-	parked    []delivery
-	last      string // the content of the task's last delivery
-	cancelled uint64 // seq of the task's last cancel, 0 for none
+	parked     []delivery
+	last       string // the content of the task's last delivery
+	cancelled  uint64 // seq of the task's last cancel, 0 for none
+	restarting bool   // a restart is queued and has not started
 }
 
 // turnQueue decides which turn runs when: one at a time, since a workspace's
@@ -69,6 +73,31 @@ func (q *turnQueue) deliver(taskID int64, content string, attachments ...agentli
 		return
 	}
 	q.chains[taskID] = &chain{last: content}
+	q.waiting.PushBack(d)
+	toStart := q.fillLocked()
+	q.mu.Unlock()
+	q.launch(toStart)
+}
+
+// restartAfter queues a restart of a task's session behind whatever the task
+// has running or waiting. One restart not yet started covers any number of
+// switches: it puts the session on what was picked last.
+func (q *turnQueue) restartAfter(taskID int64) {
+	q.mu.Lock()
+	ch := q.chains[taskID]
+	if ch != nil && ch.restarting {
+		q.mu.Unlock()
+		return
+	}
+	q.seq++
+	d := delivery{taskID: taskID, seq: q.seq, restart: true}
+	if ch != nil {
+		ch.restarting = true
+		ch.parked = append(ch.parked, d)
+		q.mu.Unlock()
+		return
+	}
+	q.chains[taskID] = &chain{restarting: true}
 	q.waiting.PushBack(d)
 	toStart := q.fillLocked()
 	q.mu.Unlock()
@@ -138,6 +167,9 @@ func (q *turnQueue) fillLocked() []delivery {
 	var out []delivery
 	for q.active == 0 && q.waiting.Len() > 0 {
 		d := q.waiting.Remove(q.waiting.Front()).(delivery)
+		if ch := q.chains[d.taskID]; d.restart && ch != nil {
+			ch.restarting = false // a switch from now on needs a restart of its own
+		}
 		q.active++
 		out = append(out, d)
 	}

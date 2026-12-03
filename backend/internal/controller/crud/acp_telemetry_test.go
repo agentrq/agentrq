@@ -21,6 +21,7 @@ func TestRecordACPV1(t *testing.T) {
 		{entity.RecordACPV1Request{Logout: true}, entity.ActionACPV1Logout},
 		{entity.RecordACPV1Request{Restore: true}, entity.ActionACPV1SessionRestore},
 		{entity.RecordACPV1Request{RestoreFail: true}, entity.ActionACPV1SessionRestoreFail},
+		{entity.RecordACPV1Request{Restart: true}, entity.ActionACPV1SessionRestart},
 	} {
 		env := newMachineTelemetryEnv(t)
 		req := tc.kind

@@ -42,6 +42,9 @@ type EngineDeps struct {
 	// that could not be, whose task went on in a new session.
 	OnRestore     func(ctx context.Context, workspaceID int64, userID string)
 	OnRestoreFail func(ctx context.Context, workspaceID int64, userID string)
+	// OnRestart counts a task's session restarted onto a model or level the
+	// agent would not switch it to live.
+	OnRestart func(ctx context.Context, workspaceID int64, userID string)
 }
 
 // update is one item of the ordered update queue: a notification; a barrier
@@ -330,7 +333,7 @@ func (e *engineV1) teardown() {
 	cause, attached := e.cause, e.attached
 	cut := map[int64]*session{}
 	for _, s := range e.sessions.byID {
-		if s.busy {
+		if s.busy && !s.restarting {
 			cut[s.taskID] = s
 		}
 	}

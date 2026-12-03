@@ -2036,6 +2036,9 @@ const (
 	// could not, whose task went on in a new session. Emitted by the backend.
 	ActionACPV1SessionRestore     Action = 164
 	ActionACPV1SessionRestoreFail Action = 165
+	// A native ACP v1 task's session restarted onto a model or reasoning
+	// level the agent would not switch it to live. Emitted by the backend.
+	ActionACPV1SessionRestart Action = 166
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2401,6 +2404,8 @@ func (a Action) String() string {
 		return "acp_v1_session_restore"
 	case ActionACPV1SessionRestoreFail:
 		return "acp_v1_session_restore_fail"
+	case ActionACPV1SessionRestart:
+		return "acp_v1_session_restart"
 	}
 	return "unknown"
 }
@@ -2667,7 +2672,8 @@ type (
 
 	// RecordACPV1Request counts a native ACP v1 connection coming up, (Turn)
 	// one turn it ran, (Logout) the agent logging out, or a task's session
-	// (Restore) taken up again or (RestoreFail) not.
+	// (Restore) taken up again or (RestoreFail) not, or (Restart) restarted
+	// onto a new model or level.
 	RecordACPV1Request struct {
 		UserID      int64
 		WorkspaceID int64
@@ -2675,6 +2681,7 @@ type (
 		Logout      bool
 		Restore     bool
 		RestoreFail bool
+		Restart     bool
 	}
 
 	// RecordSiteShareRequest counts a site shared into (Shared) or withdrawn

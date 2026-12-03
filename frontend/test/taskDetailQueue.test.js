@@ -315,6 +315,24 @@ describe('the working indicator', () => {
     expect(indicator()).toBeNull()
   })
 
+  // The session being taken up again, by a restore or a restart onto a new
+  // model, says so in its place, and between turns too.
+  it('says the session is resuming while it is, mid-turn or not', async () => {
+    const { el, endTheTurn } = await mount()
+    const indicator = () => el.querySelector('[data-testid="agent-working"]')
+    const store = (await import('../src/stores/workspaceStore')).useWorkspaceStore()
+    store.updateAgentSession('t1', 'resuming')
+    await settle()
+    expect(indicator()?.textContent.trim()).toBe('Resuming session…')
+
+    await endTheTurn()
+    expect(indicator()?.textContent.trim()).toBe('Resuming session…')
+
+    store.updateAgentSession('t1', 'ready')
+    await settle()
+    expect(indicator()).toBeNull()
+  })
+
   it('stays while the agent sends a message mid-turn', async () => {
     const { el } = await mount()
     const progress = { id: 'p1', sender: 'agent', text: 'still on it', createdAt: '2026-09-22T07:02:00Z' }

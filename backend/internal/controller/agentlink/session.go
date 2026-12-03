@@ -13,3 +13,10 @@ type Session struct {
 	Model     string
 	Effort    string
 }
+
+// The states a task's session reports while it is being taken up again: by a
+// restore after a reconnect, or by a restart onto a new model or level.
+const (
+	SessionResuming = "resuming"
+	SessionReady    = "ready"
+)

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/mustafaturan/monoflake"
+
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 )
 
@@ -64,4 +66,14 @@ func TestAgentSessions(t *testing.T) {
 			t.Fatalf("kept %+v, want nothing", store.kept)
 		}
 	})
+}
+
+func TestAgentSessionStateIsPublished(t *testing.T) {
+	ps, sub := newLinkServer(t)
+	ps.HandleAgentSessionState(context.Background(), "acp1:A", 42, agentlink.SessionResuming)
+	evt := readEvent(t, sub)
+	if evt.Type != "agent.session" || evt.Payload["taskId"] != monoflake.ID(42).String() ||
+		evt.Payload["workspaceId"] != monoflake.ID(100).String() || evt.Payload["state"] != "resuming" {
+		t.Fatalf("published %+v, want task 42's session resuming", evt)
+	}
 }

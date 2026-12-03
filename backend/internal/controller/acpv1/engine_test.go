@@ -56,6 +56,7 @@ type recorder struct {
 	failCreate  error
 	kept        map[int64]agentlink.Session // the session each task last ran on
 	keptReads   int
+	states      []string // "taskID|state", as the session reported them
 }
 
 // recordedCall is one RecordToolCall, with the row it was given.
@@ -227,6 +228,12 @@ func (r *recorder) SaveAgentSession(_ context.Context, taskID int64, k agentlink
 		r.kept = map[int64]agentlink.Session{}
 	}
 	r.kept[taskID] = k
+}
+
+func (r *recorder) HandleAgentSessionState(_ context.Context, _ string, taskID int64, state string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.states = append(r.states, fmt.Sprintf("%d|%s", taskID, state))
 }
 
 func (r *recorder) ToolNames() map[string]struct{} {
