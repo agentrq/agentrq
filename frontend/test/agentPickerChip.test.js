@@ -30,11 +30,11 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const apps = []
 
 /** The chip, in the reply box as the task page has it, or on its own. */
-function mount({ workspace = WORKSPACE, variant = 'composer', inReplyBox = false, pinia = null, choice = null } = {}) {
+function mount({ workspace = WORKSPACE, variant = 'composer', inReplyBox = false, pinia = null, choice = null, taskAgent = '' } = {}) {
   const ws = ref(workspace)
   const host = document.createElement('div')
   document.body.append(host)
-  const chip = () => h(AgentPickerChip, { workspace: ws.value, variant, ...(choice && { choice: choice.value, 'onUpdate:choice': (v) => { choice.value = v } }) })
+  const chip = () => h(AgentPickerChip, { workspace: ws.value, variant, taskAgent, ...(choice && { choice: choice.value, 'onUpdate:choice': (v) => { choice.value = v } }) })
   const app = createApp({ render: () => (inReplyBox ? h(ComposerBox, null, { tools: chip }) : chip()) })
   if (pinia) app.use(pinia)
   app.component('router-link', { props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) })
@@ -113,8 +113,8 @@ describe('the agent picker chip', () => {
     // Closed with the chip, both changes are asked for.
     await press(chip())
     expect(q('[role=dialog]')).toBeNull()
-    expect(api.setAgentModel).toHaveBeenCalledWith('ws1', 'gpt-5-mini')
-    expect(api.setAgentEffort).toHaveBeenCalledWith('ws1', 'high')
+    expect(api.setAgentModel).toHaveBeenCalledWith('ws1', 'gpt-5-mini', undefined)
+    expect(api.setAgentEffort).toHaveBeenCalledWith('ws1', 'high', undefined)
     expect(chip().querySelector('[aria-label="waiting for the agent"]').textContent).toBe('…')
     expect(label(chip())).toBe('GPT-5 mini · High')
   })
@@ -154,6 +154,34 @@ describe('the agent picker chip', () => {
     await press(effortsOnly.chip())
     expect(effortsOnly.q('[aria-label=Model]')).toBeNull()
     expect(effortsOnly.q('[aria-label=Effort]')).toBeTruthy()
+  })
+
+  it('shows the task\'s own agent, and asks that agent alone to switch', async () => {
+    const gemini = {
+      agent: 'gemini', name: 'gemini-cli', title: 'Gemini',
+      models: { configId: 'model', currentModel: 'pro', canSet: true, models: [{ id: 'pro', name: 'Pro' }, { id: 'flash', name: 'Flash' }] },
+      effort: { canSet: true, currentEffort: 'low', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] },
+    }
+    const workspace = { ...WORKSPACE, agents: [{ agent: 'codex-acp', name: 'codex-acp', models: MODELS, effort: EFFORT }, gemini] }
+    // Named by the id it was started as, or by the name it gave.
+    for (const taskAgent of ['gemini', 'gemini-cli']) {
+      const { chip, q } = mount({ workspace, taskAgent })
+      expect(label(chip())).toBe('Pro · Low')
+      expect(chip().getAttribute('aria-label')).toBe('Agent: Gemini · Pro · Low')
+      await press(chip())
+      await press(q('[data-model=flash]'))
+      await press(q('[data-effort=high]'))
+      await press(document.body, 'mousedown')
+      expect(api.setAgentModel).toHaveBeenLastCalledWith('ws1', 'flash', 'gemini')
+      expect(api.setAgentEffort).toHaveBeenLastCalledWith('ws1', 'high', 'gemini')
+    }
+  })
+
+  it('shows the workspace\'s agent while the task\'s is not attached, and none of another\'s', () => {
+    expect(label(mount({ taskAgent: 'gemini' }).chip())).toBe('GPT-5 · Medium')
+    // The task's agent is attached but offers nothing: no other agent's choice stands in.
+    const quiet = { ...WORKSPACE, agents: [{ agent: 'gemini', name: 'gemini-cli' }] }
+    expect(mount({ workspace: quiet, taskAgent: 'gemini' }).chip()).toBeNull()
   })
 
   it('stops waiting when the agent reports the change', async () => {
@@ -197,7 +225,7 @@ describe('the agent picker chip', () => {
     expect(q('[role=dialog]')).toBeTruthy()
     await press(document.body, 'mousedown')
     expect(q('[role=dialog]')).toBeNull()
-    expect(api.setAgentModel).toHaveBeenCalledWith('ws1', 'gpt-5-mini')
+    expect(api.setAgentModel).toHaveBeenCalledWith('ws1', 'gpt-5-mini', undefined)
   })
 
   it('says a refusal and a silence, having gone back to what is true', async () => {

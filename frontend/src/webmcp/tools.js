@@ -1071,10 +1071,11 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       properties: {
         workspaceId: WORKSPACE_ID,
         modelId: str('The id of a model the agent listed as available.'),
+        agent: str('With several agents attached, the `agent` id of the one to switch, from the workspace\'s agents.'),
       },
       required: ['workspaceId', 'modelId'],
       screen: before(settingsPage()),
-      run: ({ workspaceId, modelId }) => api.setAgentModel(workspaceId, modelId),
+      run: ({ workspaceId, modelId, agent }) => api.setAgentModel(workspaceId, modelId, agent),
     }),
     tool({
       name: 'setAgentEffort',
@@ -1085,10 +1086,11 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       properties: {
         workspaceId: WORKSPACE_ID,
         effort: str('The id of a reasoning level the agent listed as available.'),
+        agent: str('With several agents attached, the `agent` id of the one to switch, from the workspace\'s agents.'),
       },
       required: ['workspaceId', 'effort'],
       screen: before(settingsPage()),
-      run: ({ workspaceId, effort }) => api.setAgentEffort(workspaceId, effort),
+      run: ({ workspaceId, effort, agent }) => api.setAgentEffort(workspaceId, effort, agent),
     }),
     tool({
       name: 'deleteTask',

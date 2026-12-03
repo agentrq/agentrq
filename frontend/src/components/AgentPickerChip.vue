@@ -38,16 +38,33 @@ const props = defineProps({
   workspace: { type: Object, default: null },
   /** composer: a task's reply box; form: the New Task form's row of controls. */
   variant: { type: String, default: 'composer' },
+  /** The agent the task names (its chosenAgent), when it names one. */
+  taskAgent: { type: String, default: '' },
 })
 /** form: the { agent, model, effort } picked for the new task, null until one is. */
 const choice = defineModel('choice', { type: Object, default: null })
 const forTask = computed(() => props.variant === 'form')
 
-const agentModels = useAgentModelPicker({ workspace: () => props.workspace, selectModel: (id) => setAgentModel(props.workspace.id, id) })
-const agentEfforts = useAgentEffortPicker({ workspace: () => props.workspace, selectEffort: (id) => setAgentEffort(props.workspace.id, id) })
+// The task's own agent among those attached, by the id it was started as or
+// the name it gave: the chip shows and switches that one, never another
+// agent's models.
+const taskEntry = computed(() =>
+  props.taskAgent ? (props.workspace?.agents ?? []).find((a) => a.agent === props.taskAgent || a.name === props.taskAgent) ?? null : null,
+)
+// The workspace as seen from that agent: what it offers in place of the
+// workspace's pick.
+const scoped = computed(() => {
+  const entry = taskEntry.value
+  if (!entry) return props.workspace
+  return { ...props.workspace, agentClient: entry, agentModels: entry.models, agentEffort: entry.effort }
+})
+const switchTo = () => taskEntry.value?.agent
+
+const agentModels = useAgentModelPicker({ workspace: () => scoped.value, selectModel: (id) => setAgentModel(props.workspace.id, id, switchTo()) })
+const agentEfforts = useAgentEffortPicker({ workspace: () => scoped.value, selectEffort: (id) => setAgentEffort(props.workspace.id, id, switchTo()) })
 // Claude Code in a terminal reports nothing and is switched by typing into it,
 // so it is offered only where no agent switches itself.
-const claude = useClaudeCodeOptions({ workspace: () => props.workspace })
+const claude = useClaudeCodeOptions({ workspace: () => scoped.value })
 const viaTerminal = computed(() => !agentModels.available.value && !agentEfforts.available.value && claude.available.value)
 const models = eitherOption(viaTerminal, claude.models, agentModels)
 const efforts = {
@@ -63,12 +80,12 @@ const sending = computed(() => models.sending.value || efforts.sending.value)
 /** The running agent, as the picker names it: the only one on offer here. */
 const agent = computed(() => {
   if (viaTerminal.value) return CLAUDE_CODE_TERMINAL
-  const client = props.workspace.agentClient ?? {}
+  const client = scoped.value.agentClient ?? {}
   return { id: client.name || 'agent', kind: 'acp', name: client.title || client.name || 'Agent' }
 })
 const modelList = computed(() => {
   if (!models.available.value) return []
-  return viaTerminal.value ? claude.modelList.value : props.workspace.agentModels.models.filter((m) => m?.id)
+  return viaTerminal.value ? claude.modelList.value : scoped.value.agentModels.models.filter((m) => m?.id)
 })
 const effortList = computed(() => (efforts.available.value ? efforts.efforts.value : []))
 // The new task's pick, while it is the running agent's; else what the agent is on.
