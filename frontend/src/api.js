@@ -183,9 +183,10 @@ export async function getTaskPlan(workspaceId, taskId) {
 
 // The trailing eventId/workflowId are mutually exclusive: they are the two
 // forms of "what fires when this completes", and the form only lets one be set.
-// panoDocId links the task to a Pano doc as it is created.
-export async function createTask(workspaceId, title, body, assignee = 'agent', attachments = [], status = 'notstarted', cronSchedule = '', allowAllCommands = false, eventId = '', workflowId = '', clearContext = false, panoDocId = '') {
-  const task = { title, body, createdBy: 'human', assignee, attachments, status, cronSchedule, allowAllCommands, clearContext };
+// panoDocId links the task to a Pano doc as it is created. choice, when
+// given, is the { agent, model, effort } the task is to run on.
+export async function createTask(workspaceId, title, body, assignee = 'agent', attachments = [], status = 'notstarted', cronSchedule = '', allowAllCommands = false, eventId = '', workflowId = '', clearContext = false, panoDocId = '', choice = null) {
+  const task = { title, body, createdBy: 'human', assignee, attachments, status, cronSchedule, allowAllCommands, clearContext, ...chosenFields(choice) };
   if (eventId) task.eventId = eventId;
   if (workflowId) task.workflowId = workflowId;
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks`, {
@@ -711,7 +712,14 @@ export async function sendA2uiAction(workspaceId, taskId, action) {
   }
   return res.json();
 }
-export async function updateScheduledTask(workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands, clearContext = false) {
+/** A task's chosen agent, model and effort as the API names them; none for no choice. */
+function chosenFields(choice) {
+  if (!choice?.agent) return {};
+  return { chosenAgent: choice.agent, chosenModel: choice.model || '', chosenEffort: choice.effort || '' };
+}
+
+// choice replaces the { agent, model, effort } the task's runs are on; none clears it.
+export async function updateScheduledTask(workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands, clearContext = false, choice = null) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/scheduled`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -722,7 +730,8 @@ export async function updateScheduledTask(workspaceId, taskId, title, body, assi
         assignee,
         cronSchedule,
         allowAllCommands,
-        clearContext
+        clearContext,
+        ...chosenFields(choice)
       }
     })
   });

@@ -42,6 +42,7 @@ func forkSource(t *testing.T) model.Task {
 	return model.Task{
 		ID: 100, WorkspaceID: 1, UserID: testUserID, Assignee: "agent", Status: "ongoing",
 		Title: "Build it", Body: "Do the thing", AllowAllCommands: true, ClearContext: true,
+		AgentID: 5, AgentModelID: 7, AgentEffortID: 8,
 		Attachments: attJSON(t, entity.Attachment{ID: "src-task-att", Filename: "spec.md", MimeType: "text/markdown"}),
 		Messages: []model.Message{
 			{ID: 3, TaskID: 100, Sender: "agent", Text: "third", CreatedAt: base.Add(2 * time.Minute)},
@@ -93,7 +94,8 @@ func TestForkTask_CopiesConversationUpToTheMessage(t *testing.T) {
 	if !strings.HasPrefix(gotTask.Body, "Do the thing\n\nForked from task "+monoflake.ID(100).String()) {
 		t.Errorf("body = %q", gotTask.Body)
 	}
-	if !gotTask.AllowAllCommands || !gotTask.ClearContext || gotTask.ParentID != 0 {
+	if !gotTask.AllowAllCommands || !gotTask.ClearContext || gotTask.ParentID != 0 ||
+		gotTask.AgentID != 5 || gotTask.AgentModelID != 7 || gotTask.AgentEffortID != 8 {
 		t.Errorf("settings not carried over as expected: %+v", gotTask)
 	}
 

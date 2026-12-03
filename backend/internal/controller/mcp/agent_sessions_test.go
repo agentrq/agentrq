@@ -23,6 +23,13 @@ type fakeSessions struct {
 	asked string   // the agent the last Get or CutTurns asked for
 	turns []string // "taskID|running", as SetTurn marked them
 	cut   []int64
+	chose map[int64]agentlink.Choice // the choice each task was created with, for "claude-acp"
+}
+
+func (f *fakeSessions) Choice(_ context.Context, taskID int64, agent string) (agentlink.Choice, bool) {
+	f.asked = agent
+	c, ok := f.chose[taskID]
+	return c, ok && agent == "claude-acp"
 }
 
 func (f *fakeSessions) Get(_ context.Context, taskID int64, agent string) (agentlink.Session, bool) {
@@ -71,6 +78,22 @@ func TestAgentSessions(t *testing.T) {
 		ps.SaveAgentSession(ctx, 1, want)
 		if got, ok := ps.AgentSession(ctx, 1, "claude-acp"); !ok || got != want || store.asked != "claude-acp" {
 			t.Fatalf("AgentSession = %+v, %v for %q; want %+v for claude-acp", got, ok, store.asked, want)
+		}
+	})
+
+	t.Run("a task's choice is read from the store for its agent", func(t *testing.T) {
+		ps := &WorkspaceServer{}
+		if _, ok := ps.AgentChoice(ctx, 1, "claude-acp"); ok {
+			t.Fatal("a server with no store found a choice")
+		}
+		want := agentlink.Choice{Model: "opus", Effort: "high"}
+		store := &fakeSessions{chose: map[int64]agentlink.Choice{1: want}}
+		ps.SetAgentSessions(store)
+		if got, ok := ps.AgentChoice(ctx, 1, "claude-acp"); !ok || got != want || store.asked != "claude-acp" {
+			t.Fatalf("AgentChoice = %+v, %v for %q; want %+v for claude-acp", got, ok, store.asked, want)
+		}
+		if _, ok := ps.AgentChoice(ctx, 1, "gemini"); ok {
+			t.Fatal("another agent was handed the choice")
 		}
 	})
 

@@ -212,7 +212,7 @@ func (e *engineV1) openIdleSession() error {
 	e.mu.Unlock()
 	result := make(chan error, 1)
 	go func() {
-		s, err := e.newSession(e.ctx, 0)
+		s, err := e.newSession(e.ctx, 0, agentlink.Choice{})
 		e.mu.Lock()
 		if err == nil {
 			e.idle = s

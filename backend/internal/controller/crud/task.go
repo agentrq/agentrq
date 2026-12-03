@@ -150,6 +150,7 @@ func (c *controller) CreateTask(ctx context.Context, req entity.CreateTaskReques
 		completionTrigger = entity.CompletionTriggerEvent
 	}
 
+	c.fileTaskChoice(ctx, &req.Task)
 	m := model.Task{
 		ID:                    taskID,
 		CreatedAt:             now,
@@ -172,6 +173,7 @@ func (c *controller) CreateTask(ctx context.Context, req entity.CreateTaskReques
 		CompletionTriggerType: completionTrigger,
 		CreatedByWorkspaceID:  createdByWorkspaceID,
 	}
+	putTaskChoice(&m, req.Task)
 	var created model.Task
 	if req.PanoDocID != 0 {
 		link := model.PanoDocTask{ID: c.idgen.NextID(), CreatedAt: now, UserID: userID, DocID: req.PanoDocID, TaskID: taskID, WorkspaceID: m.WorkspaceID}
@@ -198,7 +200,9 @@ func (c *controller) CreateTask(ctx context.Context, req entity.CreateTaskReques
 		c.emitPanoEvent(ctx, entity.ActionPanoLink, userID, 0, req.PanoDocID)
 	}
 
-	return &entity.CreateTaskResponse{Task: c.fromModelTaskToEntity(created)}, nil
+	task := c.fromModelTaskToEntity(created)
+	takeTaskChoice(&task, req.Task)
+	return &entity.CreateTaskResponse{Task: task}, nil
 }
 
 // maxToolCallsPage caps a page of ListTaskToolCalls.
@@ -292,7 +296,11 @@ func (c *controller) GetTask(ctx context.Context, req entity.GetTaskRequest) (*e
 	for i, d := range docs {
 		panoDocs[i] = entity.PanoDoc{ID: d.ID, Title: d.Title}
 	}
-	task := c.fromModelTaskToEntity(m)
+	named := []entity.Task{c.fromModelTaskToEntity(m)}
+	if err := c.nameTaskChoices(ctx, named); err != nil {
+		return nil, err
+	}
+	task := named[0]
 	// A note that cannot be read leaves the task without one, as a task
 	// handed over before notes were recorded is: the page still opens.
 	if m.AgentNoteID != 0 {
@@ -361,6 +369,9 @@ func (c *controller) taskListResponse(ctx context.Context, ms []model.Task, forC
 	tasks := make([]entity.Task, len(ms))
 	for i, m := range ms {
 		tasks[i] = c.fromModelTaskToEntity(m)
+	}
+	if err := c.nameTaskChoices(ctx, tasks); err != nil {
+		return nil, err
 	}
 	if !forCards || len(tasks) == 0 {
 		return &entity.ListTasksResponse{Tasks: tasks}, nil
@@ -1125,6 +1136,9 @@ func (c *controller) fromModelTaskToEntity(m model.Task) entity.Task {
 		CompletionTriggerType: m.CompletionTriggerType,
 		CreatedByWorkspaceID:  m.CreatedByWorkspaceID,
 		AgentNoteID:           m.AgentNoteID,
+		ChosenAgentID:         m.AgentID,
+		ChosenModelID:         m.AgentModelID,
+		ChosenEffortID:        m.AgentEffortID,
 	}
 }
 
@@ -1221,9 +1235,13 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	m.Assignee = req.Assignee
 	m.AllowAllCommands = req.AllowAllCommands
 	m.ClearContext = req.ClearContext
+	choice := entity.Task{ChosenAgent: req.ChosenAgent, ChosenModel: req.ChosenModel, ChosenEffort: req.ChosenEffort}
+	c.fileTaskChoice(ctx, &choice)
+	putTaskChoice(&m, choice)
 	m.UpdatedAt = time.Now()
 
-	updated, err := c.repository.UpdateTask(ctx, m, "Status", "CronSchedule", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext")
+	updated, err := c.repository.UpdateTask(ctx, m, "Status", "CronSchedule", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext",
+		"AgentID", "AgentModelID", "AgentEffortID")
 	if err != nil {
 		return nil, err
 	}
@@ -1235,7 +1253,9 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 		ResourceID:   updated.ID,
 		Actor:        entity.ActorHuman,
 	})
-	return &entity.UpdateScheduledTaskResponse{Task: c.fromModelTaskToEntity(updated)}, nil
+	task := c.fromModelTaskToEntity(updated)
+	takeTaskChoice(&task, choice)
+	return &entity.UpdateScheduledTaskResponse{Task: task}, nil
 }
 
 // ValidTaskStatuses is every status a task may be moved to.

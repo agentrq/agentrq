@@ -30,11 +30,11 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const apps = []
 
 /** The chip, in the reply box as the task page has it, or on its own. */
-function mount({ workspace = WORKSPACE, variant = 'composer', inReplyBox = false, pinia = null } = {}) {
+function mount({ workspace = WORKSPACE, variant = 'composer', inReplyBox = false, pinia = null, choice = null } = {}) {
   const ws = ref(workspace)
   const host = document.createElement('div')
   document.body.append(host)
-  const chip = () => h(AgentPickerChip, { workspace: ws.value, variant })
+  const chip = () => h(AgentPickerChip, { workspace: ws.value, variant, ...(choice && { choice: choice.value, 'onUpdate:choice': (v) => { choice.value = v } }) })
   const app = createApp({ render: () => (inReplyBox ? h(ComposerBox, null, { tools: chip }) : chip()) })
   if (pinia) app.use(pinia)
   app.component('router-link', { props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) })
@@ -392,5 +392,57 @@ describe('the agent picker chip for Claude Code in a terminal', () => {
     expect(label(chip())).toBe('GPT-5 · Medium')
     await press(chip())
     expect(q('[data-test="agent-picker-chip-terminal-note"]')).toBeNull()
+  })
+})
+
+// In the New Task form a pick is the new task's alone: the running agent, and
+// every task it runs, is left as it is.
+describe('the agent picker chip in the New Task form', () => {
+  it('keeps the pick for the task, asking the running agent for nothing', async () => {
+    const choice = ref(null)
+    const { chip, q } = mount({ variant: 'form', choice })
+    expect(label(chip())).toBe('GPT-5 · Medium')
+    await press(chip())
+    await press(q('[data-model=gpt-5-mini]'))
+    await press(q('[data-effort=high]'))
+    expect(choice.value).toBe(null)
+    // Kept as the person closes it, as a live switch is sent then.
+    await press(chip())
+    expect(api.setAgentModel).not.toHaveBeenCalled()
+    expect(api.setAgentEffort).not.toHaveBeenCalled()
+    expect(choice.value).toEqual({ agent: 'codex-acp', model: 'gpt-5-mini', effort: 'high' })
+    expect(chip().querySelector('[aria-label="waiting for the agent"]')).toBeNull()
+    expect(label(chip())).toBe('GPT-5 mini · High')
+  })
+
+  it('opens on the pick, and keeps none when nothing changed', async () => {
+    const choice = ref({ agent: 'codex-acp', model: 'gpt-5-mini', effort: 'low' })
+    const { chip, q } = mount({ variant: 'form', choice })
+    expect(label(chip())).toBe('GPT-5 mini · Low')
+    await press(chip())
+    expect(q('[data-model=gpt-5-mini]').getAttribute('aria-checked')).toBe('true')
+    await key('Escape')
+    await press(chip())
+    await press(chip())
+    expect(choice.value).toEqual({ agent: 'codex-acp', model: 'gpt-5-mini', effort: 'low' })
+
+    // A pick the agent no longer lists is still named, by its id.
+    const gone = ref({ agent: 'codex-acp', model: 'gpt-6', effort: 'max' })
+    expect(label(mount({ variant: 'form', choice: gone }).chip())).toBe('gpt-6 · max')
+  })
+
+  it('shows what the agent is on when the pick was another agent\'s', () => {
+    const choice = ref({ agent: 'claude-acp', model: 'opus', effort: 'high' })
+    expect(label(mount({ variant: 'form', choice }).chip())).toBe('GPT-5 · Medium')
+  })
+
+  it('is not offered for Claude Code in a terminal, which runs one session', async () => {
+    api.fetchWorkspaceSession.mockResolvedValue(CLAUDE_SESSION)
+    const form = mount({ workspace: CLAUDE_WS, variant: 'form' })
+    const composer = mount({ workspace: CLAUDE_WS })
+    await settle()
+    await settle()
+    expect(composer.chip()).toBeTruthy()
+    expect(form.chip()).toBeNull()
   })
 })

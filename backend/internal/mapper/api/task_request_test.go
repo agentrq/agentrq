@@ -29,10 +29,12 @@ func TestFromHTTPRequestToCreateTaskRequestEntity(t *testing.T) {
 	checkRequest(t, "/workspaces/:id/tasks", FromHTTPRequestToCreateTaskRequestEntity, []requestCase[entity.CreateTaskRequest]{
 		{"every field", tasks,
 			`{"task":{"createdBy":"human","assignee":"agent","title":"Ship","body":"b","status":"cron","cronSchedule":"@daily","sortOrder":1.5,` +
-				`"allowAllCommands":true,"clearContext":true,"eventId":"` + b62(10) + `","workflowId":"` + b62(5) + `",` +
+				`"allowAllCommands":true,"clearContext":true,"chosenAgent":"claude-acp","chosenModel":"opus","chosenEffort":"high",` +
+				`"eventId":"` + b62(10) + `","workflowId":"` + b62(5) + `",` +
 				`"attachments":[{"id":"ignored","filename":"a.png","mimeType":"image/png","data":"AA=="}]},"panoDocId":"` + b62(40) + `"}`,
 			&entity.CreateTaskRequest{Task: entity.Task{WorkspaceID: 20, CreatedBy: "human", Assignee: "agent", Title: "Ship", Body: "b",
 				Status: "cron", CronSchedule: "@daily", SortOrder: 1.5, AllowAllCommands: true, ClearContext: true, EventID: 10, WorkflowID: 5,
+				ChosenAgent: "claude-acp", ChosenModel: "opus", ChosenEffort: "high",
 				Attachments: []entity.Attachment{{Filename: "a.png", MimeType: "image/png", Data: "AA=="}}}, PanoDocID: 40}},
 		// No title is fine: the controller calls the task Untitled.
 		{"who made it, and nothing else", tasks, `{"task":{"createdBy":"human"}}`,
@@ -168,9 +170,10 @@ func TestFromHTTPRequestToUpdateTaskFieldRequestEntities(t *testing.T) {
 		{"not JSON", taskPath, `{`, nil},
 	})
 	checkRequest(t, taskRoute, FromHTTPRequestToUpdateScheduledTaskRequestEntity, []requestCase[entity.UpdateScheduledTaskRequest]{
-		{"every field", taskPath, `{"task":{"title":"Daily","body":"b","assignee":"agent","cronSchedule":"@daily","allowAllCommands":true,"clearContext":true}}`,
+		{"every field", taskPath, `{"task":{"title":"Daily","body":"b","assignee":"agent","cronSchedule":"@daily","allowAllCommands":true,"clearContext":true,` +
+			`"chosenAgent":"claude-acp","chosenModel":"opus","chosenEffort":"high"}}`,
 			&entity.UpdateScheduledTaskRequest{WorkspaceID: 20, TaskID: 101, Title: "Daily", Body: "b", Assignee: "agent", CronSchedule: "@daily",
-				AllowAllCommands: true, ClearContext: true}},
+				AllowAllCommands: true, ClearContext: true, ChosenAgent: "claude-acp", ChosenModel: "opus", ChosenEffort: "high"}},
 		{"no title", taskPath, `{"task":{"cronSchedule":"@daily"}}`, nil},
 		{"workspace 0", noWsPath, `{"task":{"title":"Daily"}}`, nil},
 		{"task 0", noTaskPath, `{"task":{"title":"Daily"}}`, nil},
@@ -188,7 +191,8 @@ var (
 			Metadata:    map[string]any{"kind": "permission"}}},
 		ToolCalls:     []entity.ToolCall{{ID: 5, CreatedAt: at, TaskID: 101, WorkspaceID: 20, ToolName: "Bash", Description: "list", InputPreview: "ls", Status: "allowed"}},
 		ToolCallCount: 3, CronSchedule: "@daily", ParentID: 100, SortOrder: 1.5, AllowAllCommands: true, ClearContext: true,
-		EventID: 10, WorkflowID: 5, WorkflowDepth: 2, CompletionTriggerType: 2, CreatedByWorkspaceID: 30}
+		EventID: 10, WorkflowID: 5, WorkflowDepth: 2, CompletionTriggerType: 2, CreatedByWorkspaceID: 30,
+		ChosenAgent: "claude-acp", ChosenModel: "opus", ChosenEffort: "high", ChosenAgentID: 1, ChosenModelID: 2, ChosenEffortID: 3}
 	fullTaskView = view.Task{ID: b62(101), CreatedAt: at, UpdatedAt: at.Add(1), WorkspaceID: b62(20), CreatedBy: "human", Assignee: "agent",
 		Status: "ongoing", Title: "Ship", Body: "b", Response: "allow", ReplyText: "ok",
 		Attachments: []view.Attachment{{ID: "a1", Filename: "a.png", MimeType: "image/png", URL: "https://cdn/a1"}},
@@ -197,7 +201,8 @@ var (
 			Metadata:    map[string]any{"kind": "permission"}}},
 		ToolCalls:     []view.ToolCall{{ID: b62(5), CreatedAt: at, TaskID: b62(101), ToolName: "Bash", Description: "list", InputPreview: "ls", Status: "allowed"}},
 		ToolCallCount: 3, CronSchedule: "@daily", ParentID: b62(100), SortOrder: 1.5, AllowAllCommands: true, ClearContext: true,
-		EventID: b62(10), WorkflowID: b62(5), CompletionTriggerType: 2, CreatedByWorkspaceID: b62(30)}
+		EventID: b62(10), WorkflowID: b62(5), CompletionTriggerType: 2, CreatedByWorkspaceID: b62(30),
+		ChosenAgent: "claude-acp", ChosenModel: "opus", ChosenEffort: "high"}
 	// bareTask has only an id; the view leaves out every optional field.
 	bareTask     = entity.Task{ID: 102}
 	bareTaskView = view.Task{ID: b62(102)}
@@ -331,6 +336,8 @@ func TestFromModelTaskToView(t *testing.T) {
 		ToolCallCount: 3, CronSchedule: "@daily", ParentID: 100, SortOrder: 1.5, AllowAllCommands: true, ClearContext: true,
 		EventID: 10, WorkflowID: 5, CompletionTriggerType: 2, CreatedByWorkspaceID: 30}
 	want := fullTaskView
+	// A live update names no choice: the row has only its IDs.
+	want.ChosenAgent, want.ChosenModel, want.ChosenEffort = "", "", ""
 	want.Messages = []view.Message{
 		{ID: b62(77), CreatedAt: at, TaskID: b62(101), UserID: b62(9), Sender: "agent", Text: "On it",
 			Attachments: []view.Attachment{{ID: "a2", Filename: "b.txt", MimeType: "text/plain", Data: "AA=="}},

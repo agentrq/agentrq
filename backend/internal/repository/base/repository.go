@@ -1158,6 +1158,7 @@ func (r *repository) GetNextTask(ctx context.Context, workspaceID int64, userID 
 var taskColumns = map[string]bool{
 	"Status": true, "SortOrder": true, "Assignee": true, "Body": true, "Title": true,
 	"WorkspaceID": true, "AllowAllCommands": true, "CronSchedule": true, "ClearContext": true,
+	"AgentID": true, "AgentModelID": true, "AgentEffortID": true,
 }
 
 // UpdateTask writes the columns of t it names, and UpdatedAt, and returns the

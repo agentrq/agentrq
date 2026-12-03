@@ -68,9 +68,12 @@ type (
 	}
 
 	// TaskAgentNames is the part of the taskagent controller a task's
-	// history reads.
+	// history reads, and its chosen agent, model and level are filed with.
 	TaskAgentNames interface {
 		Names(ctx context.Context, agentIDs, modelIDs []int64) (agents, models map[int64]string, err error)
+		Register(ctx context.Context, a entity.TaskAgent) entity.TaskAgent
+		RegisterEffort(ctx context.Context, name string) int64
+		Efforts(ctx context.Context, ids []int64) (map[int64]string, error)
 	}
 
 	Controller interface {
