@@ -319,10 +319,10 @@ func (e *engineV1) replayed(s *session, kind string) bool {
 
 // closeSession tells the agent an evicted session is over, when it can be
 // told: an agent without session/close just keeps it. A session the agent
-// can restore stays open: its task keeps its id, and the next message takes
-// it up again.
+// can restore is closed too, or the agent would hold every session ever
+// evicted: its task keeps its id, and the next message takes it up again.
 func (e *engineV1) closeSession(s *session) {
-	if !supported(e.caps.SessionCapabilities.Close) || e.keepsSessions() {
+	if !supported(e.caps.SessionCapabilities.Close) {
 		return
 	}
 	go func() {

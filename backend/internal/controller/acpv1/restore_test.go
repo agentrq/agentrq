@@ -178,7 +178,7 @@ func TestRestore(t *testing.T) {
 		})
 	})
 
-	t.Run("an evicted session the agent can restore stays open, and its task takes it up again", func(t *testing.T) {
+	t.Run("an evicted session the agent can restore is closed, and its task takes it up again", func(t *testing.T) {
 		shrink(t, &maxSessions, 2)
 		rec := &recorder{}
 		a := startAgent(t, rec)
@@ -190,11 +190,14 @@ func TestRestore(t *testing.T) {
 		rec.wait(t, func() bool { return rec.ends(2) == 1 })
 		l.DeliverTask(context.Background(), 3, "go")
 		a.answer(a.expect("session/new"), `{"sessionId":"s-3"}`) // evicts s-1
+		a.answer(a.expectParams("session/close", `{"sessionId":"s-1"}`), `{}`)
 		a.answer(a.expectParams("session/prompt", `{"sessionId":"s-3","prompt":[{"type":"text","text":"go"}]}`), `{"stopReason":"end_turn"}`)
 		rec.wait(t, func() bool { return rec.ends(3) == 1 })
-		if len(a.backlog) != 0 {
-			t.Fatalf("frames %+v arrived, want no session/close", a.backlog)
-		}
+		rec.read(func() {
+			if rec.kept[1].SessionID != "s-1" {
+				t.Fatalf("kept %+v for the evicted task, want s-1 still kept", rec.kept[1])
+			}
+		})
 		l.DeliverTask(context.Background(), 1, "again")
 		a.answer(a.expectParams("session/resume", `{"sessionId":"s-1","mcpServers":`+workspaceServers+`}`), `{}`)
 		a.expectParams("session/prompt", `{"sessionId":"s-1","prompt":[{"type":"text","text":"again"}]}`)
