@@ -4,7 +4,7 @@
 
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import { fetchWorkspaces as apiFetchWorkspaces } from '../api';
+import { fetchWorkspaces as apiFetchWorkspaces, getWorkspace as apiGetWorkspace } from '../api';
 
 /**
  * The one copy of the workspace list every view reads.
@@ -116,7 +116,33 @@ export const useWorkspaceStore = defineStore('workspace', () => {
           }
         : undefined;
       workspaces.value[idx] = { ...workspaces.value[idx], agentModels };
+      if (agentModels) learnAgentClient(workspaceId);
     }
+  }
+
+  /**
+   * Read the name of a workspace's agent once it reports what it offers.
+   *
+   * A native agent's models and effort come live, but its name only with the
+   * workspace: a page loaded before it came up would draw its picker with an
+   * initial for an icon until the next read. It has named itself by the time
+   * it reports them, so one read finds it; the two reports arriving together
+   * share it.
+   */
+  const clientReads = new Map();
+  function learnAgentClient(workspaceId) {
+    const key = String(workspaceId);
+    if (getWorkspace(key)?.agentClient || clientReads.has(key)) return;
+    const read = Promise.resolve()
+      .then(() => apiGetWorkspace(key))
+      .then((res) => {
+        const agentClient = res?.workspace?.agentClient;
+        const idx = findIndex(key);
+        if (agentClient && idx !== -1) workspaces.value[idx] = { ...workspaces.value[idx], agentClient };
+      })
+      .catch(() => {})
+      .finally(() => clientReads.delete(key));
+    clientReads.set(key, read);
   }
 
   /**
@@ -138,6 +164,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       ? { configId: effort.configId, currentEffort: effort.currentEffort, canSet: effort.canSet === true, efforts: list }
       : undefined;
     workspaces.value[idx] = { ...workspaces.value[idx], agentEffort };
+    if (agentEffort) learnAgentClient(workspaceId);
   }
 
   // Tasks whose agent session is being taken up again, after a reconnect or
