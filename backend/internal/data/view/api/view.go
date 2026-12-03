@@ -637,6 +637,19 @@ type (
 		Assignee TaskAssigneeUpdate `json:"assignee"`
 	}
 
+	// HandOffTaskRequest hands a task to another agent, to run on model at
+	// effort, with text, if any, for it to read first.
+	HandOffTaskRequest struct {
+		Agent  string `json:"agent"`
+		Model  string `json:"model,omitempty"`
+		Effort string `json:"effort,omitempty"`
+		Text   string `json:"text,omitempty"`
+	}
+
+	HandOffTaskResponse struct {
+		Task Task `json:"task"`
+	}
+
 	TaskAssigneeUpdate struct {
 		Value string `json:"value"` // "human" | "agent"
 	}

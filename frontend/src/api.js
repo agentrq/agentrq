@@ -273,6 +273,19 @@ export async function moveTask(workspaceId, taskId, destinationWorkspaceId) {
   return res.json();
 }
 
+// Hands a task to another agent, to run on model at effort, with text for it
+// to read first: the task starts over as not started, and the agent reads the
+// thread. The server refuses with a sentence saying why.
+export async function handOffTask(workspaceId, taskId, { agent, model = '', effort = '', text = '' }) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/handoff`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ agent, model, effort, text })
+  });
+  if (!res.ok) throw await refusal(res, 'Failed to hand the task off');
+  return res.json();
+}
+
 export async function updateTaskAllowAllCommands(workspaceId, taskId, value) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}/allow_all`, {
     method: 'PATCH',

@@ -2359,6 +2359,44 @@ paths:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
+  /workspaces/{id}/tasks/{taskID}/handoff:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+      - $ref: '#/components/parameters/TaskId'
+    post:
+      tags: [Tasks]
+      summary: Hand a task to another agent
+      description: >-
+        Names the agent, model and reasoning level on the task, posts a divider
+        and the text, if any, as a follow-up, forgets the session the task last
+        ran on and puts it back to notstarted. The turn the old agent is on is
+        stopped, and the new agent is handed the task as a new one, reading the
+        thread.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [agent]
+              properties:
+                agent: { type: string, description: The agent, by the id it is started as. }
+                model: { type: string }
+                effort: { type: string }
+                text: { type: string, description: What the new agent reads first. }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskEnvelope' }
+        '409':
+          description: The task is already that agent's.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { $ref: '#/components/responses/InvalidPayload' }
+
   /workspaces/{id}/tasks/{taskID}/allow_all:
     parameters:
       - $ref: '#/components/parameters/WorkspaceId'
@@ -5823,6 +5861,9 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Attachment' }
         metadata: {}
+        agent: { type: string, description: "The agent that wrote an agent's message." }
+        agentModel: { type: string }
+        agentEffort: { type: string }
 
     ToolCall:
       type: object
