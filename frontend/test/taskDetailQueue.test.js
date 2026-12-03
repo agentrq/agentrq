@@ -138,7 +138,7 @@ async function mount() {
 
   const composer = () => el.querySelector('textarea')
   const buttonsSaying = (label) =>
-    [...el.querySelectorAll('button')].filter((b) => b.textContent.trim() === label)
+    [...el.querySelectorAll('button')].filter((b) => (b.textContent.trim() || b.getAttribute('aria-label')) === label)
 
   /** Type into the composer and submit, the way the send button does. */
   const send = async (text) => {
@@ -297,10 +297,14 @@ describe('changing a queued message', () => {
     expect(text()).toContain('revised second')
   })
 
-  it('drops the one deleted and keeps the rest', async () => {
-    const { send, click, text } = await mount()
+  it('drops the one deleted with its icon chip, and keeps the rest', async () => {
+    const { el, send, click, text } = await mount()
     await send('first thought')
     await send('second thought')
+    // Edit and Delete are icon chips, named for a screen reader.
+    for (const chip of ['queued-delete', 'queued-edit']) {
+      expect([...el.querySelectorAll(`[data-test="${chip}"]`)].map((b) => b.textContent.trim())).toEqual(['', ''])
+    }
     await click('Delete', 0)
 
     expect(text()).not.toContain('first thought')
