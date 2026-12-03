@@ -760,8 +760,11 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	zlog.Debug().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Msg("send MCP channel notification")
 
 	// A task that names its agent goes to that agent alone, never to another
-	// that happens to be free.
+	// that happens to be free; one naming none, with several attached, to one.
 	agentID := ps.taskAgentID(ctx, taskID)
+	if agentID == 0 {
+		agentID = ps.claimUnnamed(ctx, taskID)
+	}
 
 	// One native link is offered the task, independently of the MCP
 	// broadcast below: links are this process's own connections and need no
@@ -1203,21 +1206,30 @@ func (ps *WorkspaceServer) pollOnce(repo taskLister) int64 {
 		return 0
 	}
 
-	// The agent works on one task at a time: full while one is ongoing.
+	// Each agent works on one task at a time: full while one is ongoing.
+	var ongoing []model.Task
 	if ongoingCount > 0 {
 		// The one case that does need an actual row: naming the task in the
 		// hourly status-check message. Asked for here, not above, because
 		// this branch is rare — most ticks return before ever needing it.
 		if time.Since(ps.lastUpdateCheckAt) > time.Hour {
-			ongoingReq.Limit = 1
-			if rows, err := repo.ListTasks(context.Background(), ongoingReq, uid); err == nil && len(rows) > 0 {
+			checkReq := ongoingReq
+			checkReq.Limit = 1
+			if rows, err := repo.ListTasks(context.Background(), checkReq, uid); err == nil && len(rows) > 0 {
 				ongoingTask := rows[0]
 				msg := statusCheckMessage(ongoingTask)
 				ps.SendChannelNotification(context.Background(), ongoingTask.ID, msg)
 				ps.lastUpdateCheckAt = time.Now()
 			}
 		}
-		return 0
+		// One agent is one lane, full now. Several have one lane each, so
+		// which agents the ongoing tasks are on decides who has room.
+		if len(ps.Agents()) < 2 {
+			return 0
+		}
+		if ongoing, err = repo.ListTasks(context.Background(), ongoingReq, uid); err != nil {
+			return 0
+		}
 	}
 
 	// Idle: look at the agent's own pending backlog. Kept as a
@@ -1243,8 +1255,12 @@ func (ps *WorkspaceServer) pollOnce(repo taskLister) int64 {
 	}
 	ps.reconcileClearedTaskIDs(notStartedIDs)
 
-	// A task waits for the agent it names rather than go to another.
-	pendingTasks = slices.DeleteFunc(pendingTasks, func(t model.Task) bool { return !ps.agentAttached(t.AgentID) })
+	// A task waits for the agent it names rather than go to another, and for
+	// a free lane.
+	pendingTasks = slices.DeleteFunc(pendingTasks, func(t model.Task) bool {
+		_, ok := ps.roomFor(t.AgentID, ongoing)
+		return !ok
+	})
 
 	if len(pendingTasks) > 0 {
 		sort.Slice(pendingTasks, func(i, j int) bool {

@@ -3090,9 +3090,9 @@ const TaskReopenedNotice = "This reply reopened the task (now ongoing); mark it 
 const ClaudeCodeKind = "claude-code"
 
 // SeveralAgents lets a workspace run several agents at once, one of each, in
-// place of one agent in all. Off until each task is delivered to its own
-// agent: two agents in one workspace would both be pushed the same task.
-var SeveralAgents = false
+// place of one agent in all. On since each task goes to its own agent and
+// each agent has a lane of its own; a var so a test can take the old gate.
+var SeveralAgents = true
 
 // SessionAgent is the agent a session runs, as a launch, the picker and a task
 // name it: Claude Code by its kind, any other by the agent it was started

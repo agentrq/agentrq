@@ -61,6 +61,9 @@ type (
 		SetAgentModel(ctx context.Context, agent, modelID string) error
 		SetAgentEffort(ctx context.Context, agent, effort string) error
 		SendChannelNotification(ctx context.Context, taskID int64, content string, attachments ...entity.Attachment)
+		// HasRoomFor reports whether the agent the task would go to is
+		// free, while another task is ongoing.
+		HasRoomFor(ctx context.Context, taskID int64) bool
 		// AgentTaskBody is a task's body with the workspace's notes, which
 		// go with the task only when it is handed to the agent, and records
 		// which notes those were.

@@ -123,8 +123,10 @@ func (h *handler) offerHumanTask(ctx context.Context, userID string, t entity.Ta
 	}
 }
 
-// agentHasRoom reports whether the workspace's agent is idle: it works on one
-// task at a time, so it has room only while no task but skipID is ongoing.
+// agentHasRoom reports whether the agent a task would go to is idle: each
+// agent works on one task at a time, so with nothing but skipID ongoing every
+// agent has room, and otherwise the workspace's server decides which agents
+// the ongoing tasks are on.
 func (h *handler) agentHasRoom(ctx context.Context, workspaceID int64, userID string, skipID int64) bool {
 	// Held back only while the agent is actually working. A task
 	// already waiting in the queue is not a reason to withhold this
@@ -169,7 +171,11 @@ func (h *handler) agentHasRoom(ctx context.Context, workspaceID int64, userID st
 	// not be taken is the worse of the two mistakes: the poller
 	// re-offers a task the agent was not ready for, and nothing
 	// re-offers one that was never sent.
-	return ongoing == 0
+	if ongoing == 0 {
+		return true
+	}
+	srv := h.mcpManager.Get(workspaceID, userID)
+	return srv != nil && srv.HasRoomFor(ctx, skipID)
 }
 
 // taskPushContent is the line an agent is handed a task with: its ID and body.

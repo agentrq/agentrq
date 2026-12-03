@@ -15,10 +15,16 @@ import (
 )
 
 // severalAgents lets a workspace run several agents for one test.
-func severalAgents(t *testing.T) {
+func severalAgents(t *testing.T) { agentGate(t, true) }
+
+// oneAgent holds a workspace to one agent in all for one test, the gate as
+// it was before tasks went each to their own agent.
+func oneAgent(t *testing.T) { agentGate(t, false) }
+
+func agentGate(t *testing.T, several bool) {
 	t.Helper()
 	was := entity.SeveralAgents
-	entity.SeveralAgents = true
+	entity.SeveralAgents = several
 	t.Cleanup(func() { entity.SeveralAgents = was })
 }
 
@@ -51,6 +57,7 @@ func TestLaunch_TheSessionNamesItsAgent(t *testing.T) {
 // With the gate off, which agent is asked for does not matter: one agent of
 // any kind fills the workspace.
 func TestLaunch_OneAgentPerWorkspaceWhileTheGateIsOff(t *testing.T) {
+	oneAgent(t)
 	l, crud, _ := launcher()
 	l.Agents = fakeAgents{as: []string{"codex-acp"}}
 	_, err := l.Launch(context.Background(), request("claude-code"))

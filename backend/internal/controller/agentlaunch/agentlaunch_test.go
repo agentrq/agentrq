@@ -450,6 +450,7 @@ func TestLaunch_NativeACPRefusals(t *testing.T) {
 // Every refusal comes before a session row or a frame, so it leaves nothing
 // behind.
 func TestLaunch_Refusals(t *testing.T) {
+	oneAgent(t) // the busy cases are any agent's; one agent's own are in agentlaunch_agents_test.go
 	cases := []struct {
 		name    string
 		caps    []string
@@ -689,6 +690,7 @@ func TestURLsFollowTheDeployment(t *testing.T) {
 // A second launch while the first is between its checks and its session row
 // is refused, and the workspace is free again once the first returns.
 func TestLaunch_OneAtATimePerWorkspace(t *testing.T) {
+	oneAgent(t)
 	l, crud, c := launcher()
 	if !l.claim(launchKey{workspaceID: 1}) {
 		t.Fatal("a free workspace could not be claimed")
