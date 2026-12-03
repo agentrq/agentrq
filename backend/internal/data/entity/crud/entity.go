@@ -2053,6 +2053,10 @@ const (
 	// A native ACP v1 turn whose answer or reasoning was shown while the
 	// agent wrote it. Emitted by the backend.
 	ActionACPV1TurnStreamed Action = 167
+	// A tool call opened in the chat's activity group, and the group's
+	// visibility setting changed; browser-reported.
+	ActionUIToolActivityInspect    Action = 168
+	ActionUIToolActivityVisibility Action = 169
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2136,6 +2140,10 @@ func ClientReportableAction(name string) (Action, bool) {
 		return ActionUISelectionCopy, true
 	case "ui_session_restart":
 		return ActionUISessionRestart, true
+	case "ui_tool_activity_inspect":
+		return ActionUIToolActivityInspect, true
+	case "ui_tool_activity_visibility":
+		return ActionUIToolActivityVisibility, true
 	}
 	return 0, false
 }
@@ -2422,6 +2430,10 @@ func (a Action) String() string {
 		return "acp_v1_session_restart"
 	case ActionACPV1TurnStreamed:
 		return "acp_v1_turn_streamed"
+	case ActionUIToolActivityInspect:
+		return "ui_tool_activity_inspect"
+	case ActionUIToolActivityVisibility:
+		return "ui_tool_activity_visibility"
 	}
 	return "unknown"
 }

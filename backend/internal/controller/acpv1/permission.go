@@ -58,6 +58,11 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 			ToolName: title, Description: title, InputPreview: inputPreview(rawInput), Status: "pending"})
 		s.proj.setRow(req.ToolCall.ToolCallID, row)
 	}
+	// What the request says of the call (its kind, files, a diff to approve)
+	// goes with the card; its status is the request's to decide.
+	shown := req.ToolCall
+	shown.Status = nil
+	e.streamActivity(s, s.proj.rememberCall(shown), false)
 	s.proj.rows.Unlock()
 
 	requestID := e.linkID + ":" + req.SessionID + ":" + req.ToolCall.ToolCallID

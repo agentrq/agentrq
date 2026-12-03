@@ -1556,6 +1556,10 @@ export const TELEMETRY_UI_ACP_AGENT_PICK = 'ui_acp_agent_pick';
 // An agent's session restarted from its terminal or its machine's page. The
 // server sees a stop and a launch; only the browser knows they were one.
 export const TELEMETRY_UI_SESSION_RESTART = 'ui_session_restart';
+// A tool call opened in the chat's activity group, and that group's visibility
+// changed: both happen only in the browser.
+export const TELEMETRY_UI_TOOL_ACTIVITY_INSPECT = 'ui_tool_activity_inspect';
+export const TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY = 'ui_tool_activity_visibility';
 
 // Records one local-AI feature use. Never throws and never blocks the caller:
 // a metric is not worth failing a user's click over, so a rejected or

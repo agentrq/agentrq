@@ -22,7 +22,7 @@ vi.mock('vue-router', () => ({
 
 vi.mock('../src/useEventBus', async () => {
   const { ref } = await import('vue')
-  return { useEventBus: () => ({ connect() {}, disconnect() {}, events: ref([]), isConnected: ref(true) }) }
+  return { useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events: ref([]), isConnected: ref(true) }) }
 })
 
 vi.mock('../src/api', async (importOriginal) => ({

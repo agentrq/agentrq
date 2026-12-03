@@ -1016,6 +1016,10 @@ const (
 	// A native ACP v1 turn shown while the agent wrote it; emitted by the
 	// backend.
 	ActionIDACPV1TurnStreamed
+	// A tool call opened in the chat's activity group; browser-reported.
+	ActionIDUIToolActivityInspect
+	// The chat's tool activity visibility changed; browser-reported.
+	ActionIDUIToolActivityVisibility
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

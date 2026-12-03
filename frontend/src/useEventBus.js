@@ -53,6 +53,9 @@ async function checkAuth() {
  * @param {string | import('vue').Ref<string>} [workspaceId]  scope to one workspace; omit for the user-wide stream
  * @param {{ buffer?: boolean, isPublicPage?: () => boolean }} [options]
  */
+// Frames that go to onEvent's handlers only, never into events.
+const STREAMED_ONLY = new Set(['agent.draft', 'toolCall.activity']);
+
 export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => false } = {}) {
   const events = ref([]);
   const isConnected = ref(false);
@@ -158,9 +161,10 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
         console.error('Error parsing SSE data', err, e.data);
         return;
       }
-      // A draft frame comes several times a second while an agent writes, and
-      // is read through onEvent; buffered, it would grow the list views watch.
-      if (buffer && payload.type !== 'agent.draft') events.value.push(payload);
+      // A draft frame, and a call's activity, come several times a second while
+      // an agent works, and only their handlers read them: buffered, every
+      // partial would grow the list views watch.
+      if (buffer && !STREAMED_ONLY.has(payload?.type)) events.value.push(payload);
       // One bad handler must not stop the others from seeing the event.
       for (const fn of handlers) {
         try {

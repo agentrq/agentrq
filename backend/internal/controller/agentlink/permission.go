@@ -26,3 +26,21 @@ type ToolCall struct {
 	Status       string
 	Output       string // what a failed call said
 }
+
+// ToolActivity is what a recorded tool call shows as it runs and when it
+// ends: streamed to the pages open on its task, never stored.
+type ToolActivity struct {
+	Kind      string // read, edit, execute, ...: the agent's kind of call
+	Status    string // running, completed or failed
+	Locations []Location
+	Output    string // what the call said so far
+	// Diff is the unified diff of the files the call changed, and its counts.
+	Diff           string
+	Added, Removed int
+}
+
+// Location is a file a tool call touches, and the line when it names one.
+type Location struct {
+	Path string `json:"path"`
+	Line *int   `json:"line,omitempty"`
+}

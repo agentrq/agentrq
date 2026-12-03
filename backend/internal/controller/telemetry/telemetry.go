@@ -570,6 +570,10 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDACPV1SessionRestart
 	case entity.ActionACPV1TurnStreamed:
 		action = model.ActionIDACPV1TurnStreamed
+	case entity.ActionUIToolActivityInspect:
+		action = model.ActionIDUIToolActivityInspect
+	case entity.ActionUIToolActivityVisibility:
+		action = model.ActionIDUIToolActivityVisibility
 	default:
 		return 0, false
 	}

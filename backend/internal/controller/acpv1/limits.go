@@ -20,6 +20,15 @@ const (
 	maxPendingCalls   = 256      // our requests waiting for an answer
 	maxServedRequests = 64       // the agent's requests we are still answering
 	ackEveryFrames    = 64       // acknowledge after this many frames at most
+
+	// A recorded call's activity is streamed at most once a toolActivityEvery,
+	// unless its content grew toolActivityGrowth bytes or toolActivityUpdates
+	// updates came since; its end is streamed at once.
+	toolActivityGrowth  = 256
+	toolActivityUpdates = 10
+	maxToolOutputBytes  = 16 << 10 // a call's output, as streamed
+	maxToolDiffBytes    = 64 << 10 // a call's diff, as streamed
+	maxToolLocations    = 50
 )
 
 var (
@@ -34,6 +43,7 @@ var (
 	cancelSettleWait      = 5 * time.Second        // a cancelled turn's answer
 	defaultPermissionWait = 30 * time.Minute       // unless the bridge's X-AgentRQ-Permission-Timeout says otherwise
 	draftEvery            = 150 * time.Millisecond // one session's draft, at most this often
+	toolActivityEvery     = 500 * time.Millisecond // see toolActivityGrowth
 
 	maxSessions      = 32        // ACP sessions per connection before LRU eviction
 	maxReplyBytes    = 1 << 20   // one turn's answer, cut with a marker past it

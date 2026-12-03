@@ -75,7 +75,7 @@ func TestClientReportableAction(t *testing.T) {
 		ActionUICopyLink, ActionUICopyMarkdown, ActionUITrajectoryView, ActionUICopyCode, ActionUIDictationEnd,
 		ActionUISpinUp, ActionUISidePanelOpen, ActionUISidePanelLink, ActionUIMessageReact, ActionUIAcpAgentPick,
 		ActionUIPlanComment, ActionUITaskLinkOpen, ActionUIOverviewTaskOpen, ActionUIPresetInsert, ActionUIAutoscrollPause,
-		ActionUISelectionQuote, ActionUISelectionCopy, ActionUISessionRestart,
+		ActionUISelectionQuote, ActionUISelectionCopy, ActionUISessionRestart, ActionUIToolActivityInspect, ActionUIToolActivityVisibility,
 	}
 	for _, want := range allowed {
 		name := want.String()

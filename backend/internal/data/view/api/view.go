@@ -247,6 +247,29 @@ type (
 		ToolCall    ToolCall `json:"toolCall"`
 	}
 
+	// ToolCallActivity is a toolCall.activity stream event: what one recorded
+	// tool call of a native agent shows as it runs and when it ends. It is
+	// streamed only, never stored, so a page opened later never sees it.
+	ToolCallActivity struct {
+		WorkspaceID string             `json:"workspaceId"`
+		TaskID      string             `json:"taskId"`
+		ToolCallID  string             `json:"toolCallId"`
+		Kind        string             `json:"kind,omitempty"`
+		Status      string             `json:"status"`
+		Locations   []ToolCallLocation `json:"locations,omitempty"`
+		Output      string             `json:"output,omitempty"`
+		Diff        string             `json:"diff,omitempty"`
+		Added       int                `json:"added,omitempty"`
+		Removed     int                `json:"removed,omitempty"`
+	}
+
+	// ToolCallLocation is a file a tool call touches, and the line when it
+	// names one.
+	ToolCallLocation struct {
+		Path string `json:"path"`
+		Line *int   `json:"line,omitempty"`
+	}
+
 	// TaskPlan is the plan a task's agent works to, as markdown. Its id is
 	// the task's; version counts the agent's updates.
 	TaskPlan struct {

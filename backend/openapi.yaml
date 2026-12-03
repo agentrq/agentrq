@@ -3439,7 +3439,11 @@ paths:
 
         Event types: `task.created`, `task.updated`, `task.deleted`,
         `status.updated`, `reply.received`, `respond.ack`, `agent.connected`,
-        `toolCall.updated` (one tool call, `{workspaceId, toolCall}`).
+        `toolCall.updated` (one tool call, `{workspaceId, toolCall}`),
+        `toolCall.activity` (what one recorded call of a native agent shows as
+        it runs: `{workspaceId, taskId, toolCallId, kind, status, locations,
+        output, diff, added, removed}`, status being running, completed or
+        failed; streamed only, never stored).
 
         It also carries the task events of the workspaces shared with your
         teams, as `team.task.created`, `team.task.updated`,

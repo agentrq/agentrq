@@ -220,6 +220,20 @@ describe('useEventBus', () => {
       expect(handler).toHaveBeenCalledOnce()
     })
 
+    // A call's activity streams a few times a second; only its handler reads it.
+    it('leaves a tool call\'s activity to the handlers', () => {
+      const bus = useEventBus()
+      const handler = vi.fn()
+      bus.onEvent(handler)
+      bus.connect()
+
+      const activity = { type: 'toolCall.activity', payload: { toolCallId: 'c1', output: 'ok' } }
+      FakeEventSource.last().send(activity)
+
+      expect(bus.events.value).toEqual([])
+      expect(handler).toHaveBeenCalledWith(activity)
+    })
+
     it('starts clean on a reconnect, so nothing is replayed as new', () => {
       const bus = useEventBus()
       bus.connect()

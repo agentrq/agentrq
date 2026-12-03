@@ -13,6 +13,8 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -63,6 +65,25 @@ func (ps *WorkspaceServer) SetToolCallStatus(ctx context.Context, id int64, stat
 	if err := ps.updateToolCallStatus(ctx, id, status, output); err != nil {
 		zlog.Error().Err(err).Int64("tool_call_id", id).Str("status", status).Msg("failed to update tool call status")
 	}
+}
+
+// toolCallActivityEvent carries what one recorded call shows as it runs.
+const toolCallActivityEvent = "toolCall.activity"
+
+// StreamToolCall puts what a native agent's recorded call shows on the
+// workspace's stream: never stored, so only the pages open on its task see it.
+func (ps *WorkspaceServer) StreamToolCall(_ context.Context, taskID, id int64, a agentlink.ToolActivity) {
+	locations := make([]view.ToolCallLocation, len(a.Locations))
+	for i, l := range a.Locations {
+		locations[i] = view.ToolCallLocation{Path: l.Path, Line: l.Line}
+	}
+	ps.bus.Publish(ps.workspaceID, ps.userID, eventbus.Event{
+		Type: toolCallActivityEvent,
+		Payload: view.ToolCallActivity{
+			WorkspaceID: monoflake.ID(ps.workspaceID).String(), TaskID: monoflake.ID(taskID).String(), ToolCallID: monoflake.ID(id).String(),
+			Kind: a.Kind, Status: a.Status, Locations: locations, Output: a.Output, Diff: a.Diff, Added: a.Added, Removed: a.Removed,
+		},
+	})
 }
 
 // countAgentToolFailure counts a call of the agent's own tools that ended

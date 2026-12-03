@@ -30,7 +30,7 @@ vi.mock('vue-router', () => ({
 // and a real EventSource in jsdom is a connection that never resolves.
 const events = ref([])
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent() {}, events, isConnected: ref(false) }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events, isConnected: ref(false) }),
 }))
 
 // Transformers.js behind the mic is a model download, and nothing here is
@@ -81,6 +81,7 @@ const workingTask = () => ({
 const respondToTask = vi.fn(() => Promise.resolve({ task: workingTask() }))
 const stopTask = vi.fn(() => Promise.resolve({ stopped: true }))
 
+const recordTelemetry = vi.fn(() => Promise.resolve())
 vi.mock('../src/api', () => ({
   getWorkspace: () => Promise.resolve({ workspace: WORKSPACE }),
   getTask: () => Promise.resolve({ task: workingTask() }),
@@ -101,6 +102,8 @@ vi.mock('../src/api', () => ({
   TELEMETRY_UI_COPY_MARKDOWN: 'ui.copy_markdown',
   TELEMETRY_UI_SHORTCUT_USE: 'ui.shortcut_use',
   TELEMETRY_UI_TRAJECTORY_VIEW: 'ui.trajectory_view',
+  TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY: 'ui.tool_activity_visibility',
+  recordTelemetry: (...args) => recordTelemetry(...args),
   API_BASE_URL: '/api/v1',
 }))
 
@@ -135,7 +138,7 @@ async function mount() {
 
   const composer = () => el.querySelector('textarea')
   const buttonsSaying = (label) =>
-    [...el.querySelectorAll('button')].filter((b) => b.textContent.trim() === label)
+    [...el.querySelectorAll('button')].filter((b) => (b.textContent.trim() || b.getAttribute('aria-label')) === label)
 
   /** Type into the composer and submit, the way the send button does. */
   const send = async (text) => {
@@ -294,10 +297,14 @@ describe('changing a queued message', () => {
     expect(text()).toContain('revised second')
   })
 
-  it('drops the one deleted and keeps the rest', async () => {
-    const { send, click, text } = await mount()
+  it('drops the one deleted with its icon chip, and keeps the rest', async () => {
+    const { el, send, click, text } = await mount()
     await send('first thought')
     await send('second thought')
+    // Edit and Delete are icon chips, named for a screen reader.
+    for (const chip of ['queued-delete', 'queued-edit']) {
+      expect([...el.querySelectorAll(`[data-test="${chip}"]`)].map((b) => b.textContent.trim())).toEqual(['', ''])
+    }
     await click('Delete', 0)
 
     expect(text()).not.toContain('first thought')
@@ -345,13 +352,55 @@ describe('the working indicator', () => {
     expect(el.querySelector('[data-testid="agent-working"]')).not.toBeNull()
   })
 
-  it('lists the last three tool calls in words while the agent works', async () => {
+  it('shows the turn\'s tool calls as one group under the message, with the running call live', async () => {
+    toolCalls = Array.from({ length: 6 }, (_, i) => ({
+      id: `c${i}`, toolName: 'Bash', inputPreview: `{"command":"sh -c 'step ${i}'"}`, createdAt: `2026-09-22T07:0${i}:00Z`,
+      status: i === 5 ? 'running' : 'completed',
+    }))
+    const { el } = await mount()
+    const group = el.querySelector('[data-test="tool-activity-group"]')
+    expect(group.querySelector('[data-test="tool-activity-title"]').textContent).toMatch(/^Worked for .+ · Ran 6 commands$/)
+    expect(group.querySelector('[data-test="tool-activity-live"]').textContent.trim()).toBe('Running step 5')
+  })
+
+  it('lists the last three tool calls in words while the agent works, when tool calls are off in the chat', async () => {
+    localStorage.setItem('agentrq.toolActivity.shown', 'off')
     toolCalls = Array.from({ length: 6 }, (_, i) => ({
       id: `c${i}`, toolName: 'Bash', inputPreview: `{"command":"step ${i}"}`, createdAt: `2026-09-22T07:0${i}:00Z`,
     }))
+    try {
+      const { el } = await mount()
+      const rows = [...el.querySelectorAll('[data-testid="agent-working-tools"] li')].map((li) => li.textContent)
+      expect(rows).toEqual(['Ran step 3', 'Ran step 4', 'Ran step 5'])
+      expect(el.querySelector('[data-test="tool-activity-group"]')).toBeNull()
+
+      el.querySelector('[data-test="tool-activity-shown"]').click()
+      await settle()
+      expect(el.querySelector('[data-testid="agent-working-tools"]')).toBeNull()
+      expect(el.querySelector('[data-test="tool-activity-group"]')).not.toBeNull()
+    } finally {
+      localStorage.removeItem('agentrq.toolActivity.shown')
+    }
+  })
+
+  it('turns the tool calls in the chat off and on with one button, kept in this browser', async () => {
+    toolCalls = [{ id: 'c0', toolName: 'Bash', inputPreview: '{"command":"ls"}', createdAt: '2026-09-22T07:00:00Z', status: 'running' }]
     const { el } = await mount()
-    const rows = [...el.querySelectorAll('[data-testid="agent-working-tools"] li')].map((li) => li.textContent)
-    expect(rows).toEqual(['Ran step 3', 'Ran step 4', 'Ran step 5'])
+    const toggle = el.querySelector('[data-test="tool-activity-shown"]')
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(el.querySelector('[data-test="tool-activity-group"]')).not.toBeNull()
+
+    toggle.click()
+    await settle()
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    expect(toggle.getAttribute('aria-label')).toBe('Show tool calls in the chat')
+    expect(el.querySelector('[data-test="tool-activity-group"]')).toBeNull()
+    expect(localStorage.getItem('agentrq.toolActivity.shown')).toBe('off')
+
+    toggle.click()
+    await settle()
+    expect(el.querySelector('[data-test="tool-activity-group"]')).not.toBeNull()
+    localStorage.removeItem('agentrq.toolActivity.shown')
   })
 })
 

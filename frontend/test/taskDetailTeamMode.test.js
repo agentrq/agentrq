@@ -27,7 +27,7 @@ let streamOf = null
 vi.mock('../src/useEventBus', () => ({
   useEventBus: (workspaceId) => {
     streamOf = workspaceId
-    return { connect, disconnect() {}, onEvent() {}, events }
+    return { connect, disconnect() {}, onEvent: () => () => {}, events }
   },
 }))
 

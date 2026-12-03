@@ -126,6 +126,8 @@ func TestActionString(t *testing.T) {
 		{ActionUISelectionQuote, "ui_selection_quote"},
 		{ActionUISelectionCopy, "ui_selection_copy"},
 		{ActionUISessionRestart, "ui_session_restart"},
+		{ActionUIToolActivityInspect, "ui_tool_activity_inspect"},
+		{ActionUIToolActivityVisibility, "ui_tool_activity_visibility"},
 		{ActionTeamWorkspaceTextsSave, "team_workspace_texts_save"},
 		{ActionGitSyncSave, "git_sync_save"},
 		{ActionGitSyncPush, "git_sync_push"},

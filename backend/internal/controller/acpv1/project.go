@@ -16,11 +16,16 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/service/unidiff"
 	zlog "github.com/rs/zerolog/log"
 )
 
 // truncatedMarker ends a reply or thought cut at its cap.
 const truncatedMarker = "\n\n[truncated]"
+
+// terminalOutput is the output of a call whose output went to a terminal:
+// AgentRQ claims none, so it stayed in the agent's own.
+const terminalOutput = "Output stayed in the agent's terminal."
 
 // toolCall is what is remembered of a call the agent has not finished, for a
 // permission request that names it only by id, and for its tool_calls row.
@@ -30,6 +35,30 @@ type toolCall struct {
 	row             int64 // the tool_calls row recorded for it, 0 for none yet
 	gated           bool  // a permission request asked about it, and owns its row
 	allowed         bool  // that request was answered with an allow option
+	kind            string
+	status          string // its last ACP status
+	locations       []toolLocation
+	content         []toolContent
+	rawOutput       json.RawMessage
+	activity        *activityStream // shared by every copy of the call
+}
+
+// activityStream is what was streamed of a call's activity, and what waits.
+// s.proj.rows guards it.
+type activityStream struct {
+	sentAt   time.Time
+	sentSize int         // the call's contentSize when it was last streamed
+	unsent   int         // updates since
+	timer    *time.Timer // streams what waits once the window ends; nil when nothing does
+}
+
+// contentSize is how much a call has said, to tell when enough more is new.
+func (tc toolCall) contentSize() int {
+	n := len(tc.rawOutput)
+	for _, c := range tc.content {
+		n += len(c.Content.Text) + len(c.Path) + len(deref(c.OldText)) + len(c.NewText)
+	}
+	return n
 }
 
 // label names a call the way its permission card would.
@@ -193,7 +222,25 @@ func (p *projector) rememberCall(u toolCallUpdate) toolCall {
 	if len(u.RawInput) > 0 && string(u.RawInput) != "null" {
 		tc.rawInput = u.RawInput
 	}
-	finished := u.Status != nil && (*u.Status == "completed" || *u.Status == "failed")
+	if u.Kind != nil {
+		tc.kind = *u.Kind
+	}
+	if u.Status != nil {
+		tc.status = *u.Status
+	}
+	if u.Locations != nil {
+		tc.locations = u.Locations
+	}
+	if u.Content != nil {
+		tc.content = u.Content
+	}
+	if len(u.RawOutput) > 0 && string(u.RawOutput) != "null" {
+		tc.rawOutput = u.RawOutput
+	}
+	if tc.activity == nil {
+		tc.activity = &activityStream{}
+	}
+	finished := isFinished(u.Status)
 	switch {
 	case finished && el != nil:
 		p.callOrder.Remove(el)
@@ -224,7 +271,7 @@ func (p *projector) gate(id string) int64 {
 	defer p.mu.Unlock()
 	el := p.calls[id]
 	if el == nil {
-		p.keep(&toolCall{id: id, gated: true})
+		p.keep(&toolCall{id: id, gated: true, activity: &activityStream{}})
 		return 0
 	}
 	tc := el.Value.(*toolCall)
@@ -591,7 +638,8 @@ func (e *engineV1) toolCallUpdate(s *session, raw json.RawMessage) {
 	tc := s.proj.rememberCall(u)
 	tool, ours := workspaceTool(tc.title, tc.name, e.ownServers(), e.ws.ToolNames())
 	if !ours {
-		e.recordCall(s, tc, rowStatus(u.Status), failureOutput(u))
+		tc.row = e.recordCall(s, tc, rowStatus(u.Status))
+		e.streamActivity(s, tc, isFinished(u.Status))
 	}
 	s.proj.rows.Unlock()
 	if !ours || u.Status == nil || *u.Status != "completed" {
@@ -600,6 +648,11 @@ func (e *engineV1) toolCallUpdate(s *session, raw json.RawMessage) {
 	if taskID, text, ok := agentReply(tool, tc.rawInput); ok && taskID == b62(e.taskOf(s)) {
 		s.proj.recordToolReply(text)
 	}
+}
+
+// isFinished is whether an ACP status ends its call.
+func isFinished(status *string) bool {
+	return deref(status) == "completed" || deref(status) == "failed"
 }
 
 // rowStatus is what a call's row shows for its ACP status: "" until it runs.
@@ -615,12 +668,17 @@ func rowStatus(status *string) string {
 }
 
 // recordCall writes a call the agent runs without asking as its task's
-// tool_calls row once it starts, and moves the row on as it finishes. A call
-// a permission request asked about is left to that request's row, whose
-// verdict says more than how it ended, unless it was allowed and then failed.
-// output is what a failed call said. s.proj.rows is held.
-func (e *engineV1) recordCall(s *session, tc toolCall, status, output string) {
+// tool_calls row once it starts, and moves the row on as it finishes, and
+// returns the call's row. A call a permission request asked about is left to
+// that request's row, whose verdict says more than how it ended, unless it
+// was allowed and then failed. Only a failed call's row keeps what it said.
+// s.proj.rows is held.
+func (e *engineV1) recordCall(s *session, tc toolCall, status string) int64 {
 	taskID := e.taskOf(s)
+	var output string
+	if status == "failed" {
+		output = outputOf(tc)
+	}
 	switch {
 	case tc.gated:
 		if tc.allowed && tc.row != 0 && status == "failed" {
@@ -631,34 +689,154 @@ func (e *engineV1) recordCall(s *session, tc toolCall, status, output string) {
 		row := e.ws.RecordToolCall(e.ctx, taskID, agentlink.ToolCall{
 			ToolName: tc.label(), Description: tc.label(), InputPreview: inputPreview(tc.rawInput), Status: status, Output: output})
 		s.proj.setRow(tc.id, row)
+		return row
 	case status != "running":
 		e.ws.SetToolCallStatus(e.ctx, tc.row, status, output)
 	}
+	return tc.row
 }
 
-// failureOutput is what a failed call said: the text of its content, else its
-// raw output; "" for a call that did not fail.
-func failureOutput(u toolCallUpdate) string {
-	if deref(u.Status) != "failed" {
-		return ""
+// streamActivity streams what a recorded call shows to the pages open on its
+// task: at most once a lim.activity, unless its content grew
+// toolActivityGrowth bytes or toolActivityUpdates updates came since. Its end
+// goes at once, and what waits goes when the window ends. s.proj.rows is held.
+func (e *engineV1) streamActivity(s *session, tc toolCall, final bool) {
+	a := tc.activity
+	if tc.row == 0 || a == nil {
+		return
 	}
-	var texts []string
-	for _, c := range u.Content {
-		if c.Type == "content" && c.Content.Type == "text" && strings.TrimSpace(c.Content.Text) != "" {
-			texts = append(texts, c.Content.Text)
+	a.unsent++
+	since := time.Since(a.sentAt)
+	if !final && !a.sentAt.IsZero() && since < e.lim.activity &&
+		tc.contentSize()-a.sentSize < toolActivityGrowth && a.unsent < toolActivityUpdates {
+		if a.timer == nil {
+			id := tc.id
+			a.timer = time.AfterFunc(e.lim.activity-since, func() { e.flushActivity(s, id) })
+		}
+		return
+	}
+	e.sendActivity(s, tc)
+}
+
+// flushActivity streams the activity of a call still waiting when its window
+// ends; a call that ended, or was streamed since, has nothing waiting.
+func (e *engineV1) flushActivity(s *session, id string) {
+	s.proj.rows.Lock()
+	defer s.proj.rows.Unlock()
+	if tc := s.proj.toolCall(id); tc.activity != nil && tc.activity.timer != nil && e.ctx.Err() == nil {
+		e.sendActivity(s, tc)
+	}
+}
+
+// sendActivity streams a call's activity now. s.proj.rows is held.
+func (e *engineV1) sendActivity(s *session, tc toolCall) {
+	a := tc.activity
+	if a.timer != nil {
+		a.timer.Stop()
+		a.timer = nil
+	}
+	a.sentAt, a.sentSize, a.unsent = time.Now(), tc.contentSize(), 0
+	act := activityOf(tc)
+	taskID := e.taskOf(s)
+	if taskID == 0 {
+		return
+	}
+	e.ws.StreamToolCall(e.ctx, taskID, tc.row, act)
+}
+
+// activityOf is what a call shows: its kind, whether it still runs, the
+// files it touches, what it said, and the diff of the files it changed, each
+// cut at its cap. A gated call's row keeps its verdict, so only this says it
+// runs.
+func activityOf(tc toolCall) agentlink.ToolActivity {
+	status := "running"
+	if isFinished(&tc.status) {
+		status = tc.status
+	}
+	a := agentlink.ToolActivity{Kind: tc.kind, Status: status, Output: outputOf(tc)}
+	for _, l := range tc.locations {
+		if l.Path != "" && len(a.Locations) < maxToolLocations {
+			a.Locations = append(a.Locations, agentlink.Location{Path: l.Path, Line: l.Line})
 		}
 	}
-	if len(texts) > 0 {
-		return strings.Join(texts, "\n")
+	var diff strings.Builder
+	for _, c := range tc.content {
+		if c.Type != "diff" || c.Path == "" {
+			continue
+		}
+		d, added, removed := unidiff.Unified(c.Path, c.OldText, c.NewText)
+		diff.WriteString(d)
+		a.Added += added
+		a.Removed += removed
 	}
+	a.Diff = clip(diff.String(), maxToolDiffBytes, true)
+	return a
+}
+
+// outputTexts are the fields an agent's raw output object keeps its text in,
+// most telling first: a command's object carries its line, its folder and its
+// exit code too, which say nothing a person reads it for.
+var outputTexts = []string{"combinedOutput", "output", "stdout", "stderr", "formattedOutput", "formatted_output", "result", "text"}
+
+// rawOutputText is a call's raw output as text: a JSON string as it is, an
+// object by its first text field, else the JSON itself.
+func rawOutputText(raw json.RawMessage) string {
 	var text string
-	if json.Unmarshal(u.RawOutput, &text) == nil {
+	if json.Unmarshal(raw, &text) == nil {
 		return text
 	}
-	if len(u.RawOutput) == 0 || string(u.RawOutput) == "null" {
-		return ""
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) == nil {
+		for _, key := range outputTexts {
+			if json.Unmarshal(fields[key], &text) == nil && strings.TrimSpace(text) != "" {
+				return text
+			}
+		}
 	}
-	return string(u.RawOutput)
+	return string(raw)
+}
+
+// outputOf is what a call said: the text of its content, else its raw
+// output, else that its output stayed in the agent's terminal; cut at
+// maxToolOutputBytes.
+func outputOf(tc toolCall) string {
+	var texts []string
+	terminal := false
+	for _, c := range tc.content {
+		switch {
+		case c.Type == "content" && c.Content.Type == "text" && strings.TrimSpace(c.Content.Text) != "":
+			texts = append(texts, c.Content.Text)
+		case c.Type == "terminal":
+			terminal = true
+		}
+	}
+	var text string
+	switch {
+	case len(texts) > 0:
+		text = strings.Join(texts, "\n")
+	case len(tc.rawOutput) > 0:
+		text = rawOutputText(tc.rawOutput)
+	}
+	if text == "" && terminal {
+		return terminalOutput
+	}
+	return clip(text, maxToolOutputBytes, false)
+}
+
+// clip cuts text past limit bytes, at a whole line when lines is set, else at
+// a whole character, and marks the cut.
+func clip(text string, limit int, lines bool) string {
+	if len(text) <= limit {
+		return text
+	}
+	cut := limit
+	if i := strings.LastIndexByte(text[:limit], '\n'); lines && i >= 0 {
+		cut = i + 1
+	}
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + strings.TrimPrefix(truncatedMarker, "\n")
 }
 
 // normalizeCommands is the gateway's: names trimmed, nameless commands
