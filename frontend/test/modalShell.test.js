@@ -139,7 +139,7 @@ function vueFiles(dir) {
 // Not dialogs with a title and buttons: pickers and popovers that list and
 // filter, the native <dialog> A2UI renders, and the sign-in screens.
 const NOT_A_MODAL = [
-  'components/CommandPalette.vue', 'components/MachineSwitcher.vue', 'components/SpinUpPopover.vue',
+  'components/AgentPickerChip.vue', 'components/CommandPalette.vue', 'components/MachineSwitcher.vue', 'components/SpinUpPopover.vue',
   'components/WorkspaceSwitcher.vue', 'components/a2ui/A2uiModal.vue', 'desktop/ConnectionView.vue', 'views/LoginView.vue',
 ]
 

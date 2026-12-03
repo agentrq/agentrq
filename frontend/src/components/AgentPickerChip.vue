@@ -1,0 +1,200 @@
+<!--
+  Copyright 2026 Contextual, Inc. https://agentrq.com
+  This notice may not be modified or removed.
+  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+-->
+
+<!--
+  The running agent's model and effort, as one chip: in a task's reply box and
+  the New Task form. It opens the picker on that agent alone (no other agent
+  is offered while one runs), and asks it to switch as AgentModelPicker and
+  AgentEffortPicker do: "…" until the agent's own report confirms the change,
+  and back to what is true if it never does.
+
+  A pick is sent when the popover closes, so a model and an effort chosen
+  together are one visit, not two. Nothing shows unless the agent offers a
+  choice it will act on: Claude Code in a terminal takes its model at launch.
+-->
+<script setup>
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import AgentLogo from './AgentLogo.vue'
+import AgentPickerPanel from './AgentPickerPanel.vue'
+import { pickerModelGroups } from '../composables/useAgentPicker'
+import { useAgentModelPicker } from '../composables/useAgentModelPicker'
+import { useAgentEffortPicker } from '../composables/useAgentEffortPicker'
+import { useToasts } from '../composables/useToasts'
+import { useTooltipStore } from '../stores/tooltipStore'
+import { setAgentEffort, setAgentModel } from '../api'
+
+const props = defineProps({
+  /** The workspace whose agent is asked: read live, never copied. */
+  workspace: { type: Object, default: null },
+  /** composer: a task's reply box; form: the New Task form's row of controls. */
+  variant: { type: String, default: 'composer' },
+})
+
+const models = useAgentModelPicker({ workspace: () => props.workspace, selectModel: (id) => setAgentModel(props.workspace.id, id) })
+const efforts = useAgentEffortPicker({ workspace: () => props.workspace, selectEffort: (id) => setAgentEffort(props.workspace.id, id) })
+const { addToast } = useToasts()
+
+const available = computed(() => models.available.value || efforts.available.value)
+const pending = computed(() => models.isPending.value || efforts.isPending.value)
+const sending = computed(() => models.sending.value || efforts.sending.value)
+
+/** The running agent, as the picker names it: the only one on offer here. */
+const agent = computed(() => {
+  const client = props.workspace.agentClient ?? {}
+  return { id: client.name || 'agent', kind: 'acp', name: client.title || client.name || 'Agent' }
+})
+const modelList = computed(() => (models.available.value ? props.workspace.agentModels.models.filter((m) => m?.id) : []))
+const effortList = computed(() => (efforts.available.value ? efforts.efforts.value : []))
+// As tall as its longer column, 40px of header and 29px a row, its group
+// headings counted; a long list stops at the launch picker's height and scrolls.
+const panelHeight = computed(() => {
+  const groups = pickerModelGroups(modelList.value).filter((g) => g.name).length
+  return Math.min(296, 52 + 29 * Math.max(modelList.value.length + groups, effortList.value.length))
+})
+const label = computed(() =>
+  [models.available.value && (models.selectedName.value || 'Model'), efforts.available.value && (efforts.selectedName.value || 'Effort')]
+    .filter(Boolean)
+    .join(' · '),
+)
+const title = computed(() => `${agent.value.name} · ${label.value}`)
+
+const open = ref(false)
+const trigger = ref(null)
+const menu = ref(null)
+const draft = ref(null)
+const position = ref({ top: 0, left: 0, maxWidth: null })
+
+// The store is reached only once a tip is shown, so a click works where no
+// store is set up, as in the picker itself.
+let tipShown = false
+function showTip(event) {
+  if (open.value) return
+  tipShown = true
+  useTooltipStore().show(event, title.value, 'top')
+}
+function hideTip() {
+  if (tipShown) useTooltipStore().hide()
+  tipShown = false
+}
+
+const GAP = 8
+const MARGIN = 8
+
+/**
+ * The edges the popover keeps inside: those of the box the chip is typed in
+ * (`data-input-box`: the reply box, the New Task form), so on a phone it is no
+ * wider than that box and lines up with it, rather than reaching past it.
+ */
+function bounds() {
+  const box = trigger.value.closest('[data-input-box]')?.getBoundingClientRect()
+  return { min: Math.max(MARGIN, box?.left ?? 0), max: Math.min(window.innerWidth - MARGIN, box?.right ?? Infinity) }
+}
+
+/** Above the chip while it fits there, left edges aligned, kept inside its bounds. */
+async function place() {
+  if (!open.value) return
+  const anchor = trigger.value.getBoundingClientRect()
+  const { min, max } = bounds()
+  position.value = { ...position.value, maxWidth: max - min }
+  await nextTick()
+  const box = menu.value.getBoundingClientRect()
+  const above = anchor.top - GAP - box.height >= MARGIN
+  const top = above ? anchor.top - GAP - box.height : Math.min(anchor.bottom + GAP, window.innerHeight - box.height - MARGIN)
+  const left = Math.min(Math.max(anchor.left, min), Math.max(min, max - box.width))
+  position.value = { top: Math.max(MARGIN, top), left, maxWidth: max - min }
+}
+
+// What the popover opened on, so only what the person changed is asked for:
+// a report that lands while it is open is not undone on close.
+let opened = null
+
+async function toggle() {
+  hideTip()
+  if (open.value) return close()
+  opened = { agent: agent.value.id, model: models.selectedId.value, effort: efforts.selectedId.value, autocompact: '' }
+  draft.value = { ...opened }
+  open.value = true
+  await place()
+}
+
+/** Closes, asking the agent for what changed: its model first, then its effort. */
+function close() {
+  open.value = false
+  if (draft.value.model !== opened.model) models.choose(draft.value.model)
+  if (draft.value.effort !== opened.effort) efforts.choose(draft.value.effort)
+}
+
+function onDocumentPointer(event) {
+  if (!open.value || trigger.value.contains(event.target) || menu.value.contains(event.target)) return
+  close()
+}
+
+// Escape closes without asking for anything.
+function onKeydown(event) {
+  if (!open.value || event.key !== 'Escape') return
+  event.preventDefault()
+  open.value = false
+  trigger.value.focus()
+}
+
+// A refusal, or an agent that never answered, is said: the picker has already
+// gone back to what is true.
+watch(models.error, (message) => message && addToast(message, 'error'))
+watch(efforts.error, (message) => message && addToast(message, 'error'))
+
+// The wait is bounded by a clock, not the request: the agent's report arrives,
+// or does not, long after the request resolved.
+let tick
+onMounted(() => {
+  tick = setInterval(() => {
+    models.expirePending()
+    efforts.expirePending()
+  }, 1000)
+  document.addEventListener('mousedown', onDocumentPointer)
+  document.addEventListener('keydown', onKeydown)
+  window.addEventListener('resize', place)
+})
+onBeforeUnmount(() => {
+  clearInterval(tick)
+  document.removeEventListener('mousedown', onDocumentPointer)
+  document.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('resize', place)
+})
+
+// Wider on the left beside a label and chevron; on a phone, where only the
+// icon shows, the same padding each side, so the chip is a square around it.
+const CHIP = {
+  composer: 'h-6 pl-1.5 pr-1 max-sm:pl-[5px] max-sm:pr-[5px] gap-1.5 rounded-sm bg-gray-100 dark:bg-zinc-700/50',
+  form: 'h-7 pl-2 pr-1.5 max-sm:pl-1.5 max-sm:pr-1.5 gap-1.5 rounded-md bg-gray-100 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700',
+}
+</script>
+
+<template>
+  <template v-if="available">
+    <button ref="trigger" type="button" data-test="agent-picker-chip" :disabled="sending"
+            :aria-expanded="open" aria-haspopup="dialog" :aria-label="`Agent: ${title}`"
+            @click.stop="toggle" @mouseenter="showTip" @mouseleave="hideTip"
+            :class="[CHIP[variant], open ? 'text-gray-900 dark:text-zinc-50 bg-gray-200 dark:bg-zinc-700' : 'text-gray-600 dark:text-zinc-300 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-200 dark:hover:bg-zinc-700']"
+            class="flex items-center min-w-0 max-w-[220px] text-[10px] font-semibold transition-colors disabled:opacity-40">
+      <AgentLogo :name="`${agent.id} ${agent.name}`" :size="14" />
+      <!-- On a phone the agent's icon alone, so Send keeps its row: the model
+           and effort are read in the picker it opens. -->
+      <span class="truncate max-sm:hidden" data-test="agent-picker-chip-label">{{ label }}</span>
+      <!-- Asked for, not yet confirmed: said at every width. -->
+      <span v-if="pending" class="shrink-0 opacity-60" aria-label="waiting for the agent">…</span>
+      <svg class="w-3 h-3 shrink-0 opacity-60 transition-transform max-sm:hidden" :class="open && 'rotate-180'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+    </button>
+
+    <!-- In <body>, as AgentModelPicker's menu is, so no scrolling container clips it. -->
+    <Teleport to="body">
+      <div v-if="open" ref="menu" role="dialog" aria-label="Model and effort"
+           class="fixed z-50 w-[420px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl overflow-hidden animate-in fade-in slide-in-from-bottom-1 duration-150"
+           :style="{ top: `${position.top}px`, left: `${position.left}px`, maxWidth: `${position.maxWidth}px` }" @click.stop>
+        <AgentPickerPanel v-model="draft" :agents="[agent]" :rail="false" :models="modelList" :efforts="effortList" :height="panelHeight" @done="close" />
+      </div>
+    </Teleport>
+  </template>
+</template>

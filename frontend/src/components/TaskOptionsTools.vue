@@ -8,7 +8,7 @@
 /**
  * The controls of a new task, as a row of buttons: attach, voice, who it is
  * for, clear context, YOLO, schedule, what fires on completion, and the
- * agent's model. The New Task form and the Pano's chat box both draw it, over
+ * agent's model and effort. The New Task form and the Pano's chat box both draw it, over
  * the state of one `useTaskOptions`, so a control behaves the same in both.
  *
  * It asks no breakpoint of the window: it is laid out by the width of the
@@ -18,8 +18,7 @@ import { ref, toRef } from 'vue'
 import { useTooltipStore } from '../stores/tooltipStore'
 import { useSpeechToText } from '../composables/useSpeechToText'
 import { clearContextTooltip } from '../composables/useClearContext'
-import AgentModelPicker from './AgentModelPicker.vue'
-import AgentEffortPicker from './AgentEffortPicker.vue'
+import AgentPickerChip from './AgentPickerChip.vue'
 import ClockInput from './ClockInput.vue'
 import DateTimeInput from './DateTimeInput.vue'
 import SegmentedControl from './SegmentedControl.vue'
@@ -255,13 +254,12 @@ function handleFileUpload(event) {
                    </div>
                 </div>
 
-                <!-- Which model the agent will use, chosen before the task is
-                     written rather than after it has started. Absent unless the
-                     connected agent offers a choice and will act on it — and
-                     absent for a task assigned to a person, where no agent will
-                     run it and the choice would decide nothing. Guarded exactly
-                     as the YOLO toggle beside it is, so the two agree about
-                     what an agent task means. -->
-                <AgentModelPicker v-if="assignee === 'agent'" :workspace="workspace" />
-                <AgentEffortPicker v-if="assignee === 'agent'" :workspace="workspace" />
+                <!-- Which model and effort the agent will use, chosen before the
+                     task is written rather than after it has started. Absent
+                     unless the connected agent offers a choice and will act on
+                     it — and absent for a task assigned to a person, where no
+                     agent will run it and the choice would decide nothing.
+                     Guarded exactly as the YOLO toggle beside it is, so the two
+                     agree about what an agent task means. -->
+                <AgentPickerChip v-if="assignee === 'agent'" variant="form" :workspace="workspace" />
 </template>

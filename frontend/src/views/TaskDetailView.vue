@@ -908,6 +908,9 @@
                 <EmojiPicker v-if="composerPickerOpen" show-more class="left-0 bottom-full mb-2"
                              @pick="insertEmoji" @more="openSystemEmoji" @close="composerPickerOpen = false" />
               </div>
+              <!-- The running agent's model and effort, switched in place;
+                   nothing unless it offers a choice it will act on. -->
+              <AgentPickerChip v-if="task.assignee !== 'human'" :workspace="workspace" />
               <!-- YOLO Toggle -->
               <button type="button" @click.stop="toggleYOLO"
                       @mouseenter="tooltipStore.show($event, task.allowAllCommands ? 'YOLO Active: Agent will execute all commands without approval' : 'YOLO Mode: Skip approval for sensitive commands', 'top')"
@@ -1073,6 +1076,7 @@ import { minimapEntries, minimapWindow, useChatMinimap, useAutoscrollPause } fro
 import { useTaskPlan, planCommentText } from '../composables/useTaskPlan';
 import EmojiPicker from '../components/EmojiPicker.vue';
 import ComposerBox from '../components/ComposerBox.vue';
+import AgentPickerChip from '../components/AgentPickerChip.vue';
 import ComposerNotice from '../components/ComposerNotice.vue';
 import { foldReactions, summarizeReactions, emojiKeyboardHint, openEmojiKeyboard } from '../composables/useEmojiReactions';
 import { insertAtCursor } from '../utils/insertAtCursor';

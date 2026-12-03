@@ -10,8 +10,10 @@
   header row with one rule under it, 28px rows from the same top, a check on
   the chosen row of each.
 
-  The lists are the caller's (`useLaunchPicker`), so this only draws them.
-  The rail's + searches every other agent the registry and the machine know.
+  The lists are the caller's (a launch form's `useLaunchPicker`, or the
+  running agent's own report in AgentPickerChip), so this only draws them.
+  The rail's + searches every other agent the registry and the machine know;
+  with no rail, the one agent named in the header is all there is.
 -->
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
@@ -25,10 +27,14 @@ import { useTooltipStore } from '../stores/tooltipStore'
 const props = defineProps({
   /** The rail: `{ id, kind, name }`, kind `terminal` or `acp`; never empty. */
   agents: { type: Array, required: true },
+  /** Drawn only where another agent may be chosen; a running one is named in the header instead. */
+  rail: { type: Boolean, default: true },
   /** Every ACP agent there is to add from +. */
   catalogue: { type: Array, default: () => [] },
-  /** The chosen agent's models, `{ id, name, group? }`, its default first. */
+  /** The chosen agent's models, `{ id, name?, group? }`; none, no column. */
   models: { type: Array, default: () => [] },
+  /** Its effort levels, `{ id, name?, description? }`: a launch's, or those a running agent reports; none, no column. */
+  efforts: { type: Array, default: () => CLAUDE_CODE_EFFORTS },
   /** The chosen agent's models are still being asked for. */
   loading: { type: Boolean, default: false },
   /** Why the list holds only the default, said under it. */
@@ -43,6 +49,8 @@ const props = defineProps({
   height: { type: Number, default: 296 },
 })
 const selection = defineModel({ type: Object, required: true })
+// The last column was answered: a popover may close.
+const emit = defineEmits(['done'])
 
 // The store is reached only once a tip is shown, as SegmentedControl does,
 // so a click works where no store is set up.
@@ -159,6 +167,7 @@ async function toggleAdding() {
 // ── Effort ───────────────────────────────────────────────────────────────
 function pickEffort(id) {
   selection.value = { ...selection.value, effort: id }
+  emit('done')
 }
 
 function pickAutocompact(id) {
@@ -183,7 +192,7 @@ const CHECK_ICON = 'M5 13l4 4L19 7'
   <div class="@container flex min-w-0 min-h-0 overflow-hidden" :style="height ? { height: `${height}px` } : null" data-test="agent-picker">
     <!-- The rail: the chosen agent on a flat tile, marked by the bar the
          task list marks the open task with. -->
-    <div role="radiogroup" aria-label="Agent"
+    <div v-if="rail" role="radiogroup" aria-label="Agent"
          class="w-11 shrink-0 flex flex-col gap-1 p-1 bg-gray-50 dark:bg-zinc-950/60 border-r border-gray-100 dark:border-zinc-800 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       <button v-for="a in agents" :key="a.id" type="button" role="radio" :aria-checked="a.id === selection.agent"
               :aria-label="kindTip(a)" :data-agent="a.id"
@@ -231,7 +240,7 @@ const CHECK_ICON = 'M5 13l4 4L19 7'
            a wide column a long list lays each group out in two or three
            columns, scanned across rather than scrolled down; a short one
            stays one column, read straight down. -->
-      <div class="@container/models flex-1 min-w-0 flex flex-col bg-white dark:bg-zinc-900">
+      <div v-if="models.length" class="@container/models flex-1 min-w-0 flex flex-col bg-white dark:bg-zinc-900">
         <label v-if="searchable" :class="[HEAD, 'cursor-text']">
           <svg class="w-3.5 h-3.5 shrink-0 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" :d="SEARCH_ICON" /></svg>
           <input ref="modelSearch" v-model="modelQuery" type="text" :placeholder="modelPlaceholder" :aria-label="modelPlaceholder"
@@ -239,6 +248,7 @@ const CHECK_ICON = 'M5 13l4 4L19 7'
           <span :class="KIND">{{ acp ? 'ACP' : 'Terminal' }}</span>
         </label>
         <div v-else :class="HEAD">
+          <AgentLogo v-if="!rail" :name="`${agent.id} ${agent.name}`" :size="16" />
           <span class="min-w-0 truncate text-gray-900 dark:text-zinc-100">{{ agent.name }}</span>
           <span :class="[KIND, 'ml-auto']">{{ acp ? 'ACP' : 'Terminal' }}</span>
         </div>
@@ -248,7 +258,7 @@ const CHECK_ICON = 'M5 13l4 4L19 7'
             <div class="grid gap-px" :class="models.length > SEARCH_THRESHOLD && '@lg/models:grid-cols-2 @3xl/models:grid-cols-3'">
               <button v-for="m in g.models" :key="m.id" type="button" role="radio" :aria-checked="m.id === selection.model"
                       :data-model="m.id || 'default'" @click="pickModel(m.id)" :class="[ROW, m.id === selection.model ? ROW_ON : ROW_OFF]">
-                <span class="grow min-w-0 wrap-anywhere">{{ m.name }}</span>
+                <span class="grow min-w-0 wrap-anywhere">{{ m.name || m.id }}</span>
                 <svg v-if="m.id === selection.model" class="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="CHECK_ICON" /></svg>
               </button>
             </div>
@@ -262,15 +272,17 @@ const CHECK_ICON = 'M5 13l4 4L19 7'
         </div>
       </div>
 
-      <!-- Its effort levels, on the same rows. -->
-      <div class="w-[128px] @md:w-[148px] shrink-0 flex flex-col border-l border-gray-100 dark:border-zinc-800 bg-gray-50/60 dark:bg-zinc-950/30">
+      <!-- Its effort levels, on the same rows; the whole width when the
+           agent offers efforts and no model choice. -->
+      <div v-if="efforts.length" class="shrink-0 flex flex-col bg-gray-50/60 dark:bg-zinc-950/30"
+           :class="models.length ? 'w-[128px] @md:w-[148px] border-l border-gray-100 dark:border-zinc-800' : 'flex-1'">
         <div :class="HEAD">
           <span class="text-gray-900 dark:text-zinc-100">Effort</span>
         </div>
         <div role="radiogroup" aria-label="Effort" class="min-h-0 overflow-y-auto p-1.5 flex flex-col gap-px">
-          <button v-for="e in CLAUDE_CODE_EFFORTS" :key="e.id" type="button" role="radio" :aria-checked="e.id === selection.effort"
+          <button v-for="e in efforts" :key="e.id" type="button" role="radio" :aria-checked="e.id === selection.effort" :title="e.description"
                   :data-effort="e.id || 'default'" @click="pickEffort(e.id)" :class="[ROW, e.id === selection.effort ? ROW_ON : ROW_OFF]">
-            <span class="min-w-0 truncate">{{ e.name }}</span>
+            <span class="min-w-0 truncate">{{ e.name || e.id }}</span>
             <svg v-if="e.id === selection.effort" class="ml-auto w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="CHECK_ICON" /></svg>
           </button>
         </div>
