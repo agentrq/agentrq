@@ -107,11 +107,19 @@ describe('the catalogue as a whole', () => {
   // (backend/internal/controller/sitetools/limits.go), so one long description
   // silently unshares the app from every workspace.
   it('stays within the limits the server accepts from a shared site', () => {
-    expect(catalogue.length).toBeLessThanOrEqual(128);
+    expect(catalogue.length).toBeLessThanOrEqual(256);
     for (const t of catalogue) {
       expect(new TextEncoder().encode(t.description).length, `${t.name} description bytes`).toBeLessThanOrEqual(1024);
       expect(JSON.stringify(t.inputSchema).length, `${t.name} schema bytes`).toBeLessThanOrEqual(32 * 1024);
     }
+  });
+
+  // The whole list goes in one socket frame, which the server reads up to a
+  // result's 256 KiB plus 64 KiB of envelope (sitetools/socket.go). Over it the
+  // browser's connection is dropped, and every site it shares with it.
+  it('announces the whole catalogue in one frame the server reads', () => {
+    const announced = catalogue.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations }));
+    expect(new TextEncoder().encode(JSON.stringify(announced)).length).toBeLessThanOrEqual(256 * 1024);
   });
 
   it('gives every tool an object schema listing its required fields', () => {
@@ -264,11 +272,10 @@ describe('parity with the interface', () => {
     uploadAdminHook: 'needs the operator session above; the same non-grant',
     setAdminHookEnabled: 'needs the operator session above; the same non-grant',
     deleteAdminHook: 'needs the operator session above; the same non-grant',
-    // The catalogue is at the 128 tools a shared site may announce, and
     // updateAccountSettings answers every setting, as this does.
-    fetchAccountSettings: 'what updateAccountSettings answers; no room for a tool of its own',
+    fetchAccountSettings: 'what updateAccountSettings answers',
     // A file saved to the person's own disk; an agent reads the same data
-    // through the tools that already list it, and the catalogue is full.
+    // through the tools that already list it.
     exportAccountData: 'saves a file to the person\'s disk; its data is read through other tools',
     fetchAdminConfigurations: 'needs the operator session above; the same non-grant',
     updateAdminConfiguration: 'needs the operator session above; the same non-grant',

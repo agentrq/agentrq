@@ -17,7 +17,7 @@ import (
 // refused, never truncated: a cut tool list or schema would let an agent call
 // a tool it was not shown in full.
 const (
-	MaxTools       = 128
+	MaxTools       = 256
 	MaxDescription = 1 << 10
 	MaxSchema      = 32 << 10
 	MaxResult      = 256 << 10

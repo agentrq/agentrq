@@ -14,9 +14,10 @@ tool is added; don't trust it, count `createToolCatalogue(...)`'s length.
   `frontend/test/webmcpTools.test.js` enforces it: add an API function without a
   tool and it fails. Exemptions live in that test with a reason.
 - **Every tool must fit the limits a shared site is held to** (description
-  ≤1 KiB, schema ≤32 KiB, ≤128 tools; `sitetools/limits.go`). Over any one, the
-  server refuses the whole announcement and the app cannot be shared, while the
-  popup still says "Shared". The catalogue test checks them.
+  ≤1 KiB, schema ≤32 KiB, ≤256 tools; `sitetools/limits.go`), and the whole
+  list one socket frame. Over a limit the server refuses the whole announcement
+  and the app cannot be shared, while the popup still says "Shared"; over the
+  frame it drops the browser. The catalogue test checks them.
 - **Every write tool declares the page it acts on** (`screen: before(...)` or
   `after(...)` in `tools.js`); `withScreen` moves the person there and toasts.
   `after` is only for a page the result creates. A draft in any text field holds

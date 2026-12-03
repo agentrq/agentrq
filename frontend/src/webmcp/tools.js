@@ -107,7 +107,7 @@ const PANO_DOC = {
 
 // ---- Teams --------------------------------------------------------------
 // Grouped by action rather than a tool per call: the catalogue must stay
-// under the 128 tools a shared site may announce, and teams alone are ~30
+// under the 256 tools a shared site may announce, and teams alone are ~30
 // calls. Each action is one `api.js` function; `run` picks it.
 const TEAM_ID = str('The team ID, as listTeams reports it.')
 // A team is managed on its settings page, open on one tab.
@@ -126,7 +126,7 @@ const TEAM_FIELDS = {
 }
 
 // ---- Git connections and git syncs ---------------------------------------
-// Grouped, as teams are, to stay under the 128 tools: the GitHub and GitLab
+// Grouped, as teams are, to stay under the 256 tools: the GitHub and GitLab
 // connections, and where a workspace's skills and memory, or a team
 // workspace's skills, are pushed.
 const GIT_READS = (api) => ({
