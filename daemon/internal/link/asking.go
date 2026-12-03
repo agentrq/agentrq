@@ -19,6 +19,13 @@ var (
 	askingPoll  = time.Second
 )
 
+// knownAs reports whether the backend was told on this connection that a
+// session is asking, or that it is not, as asking says.
+func knownAs(told map[uint64]bool, id uint64, asking bool) bool {
+	was, ok := told[id]
+	return ok && was == asking
+}
+
 // watchQuestions tells the backend when a session's agent has shown a question
 // waiting for a person for askingAfter, and again when it no longer does, so a
 // page can point the person at the terminal. A session that ends while asking
@@ -50,8 +57,10 @@ func (l *Link) watchQuestions(ctx context.Context, conn *Conn) {
 			} else if _, ok := since[id]; !ok {
 				since[id] = now
 			}
+			// Told once on each connection, unknown before: the backend may
+			// still hold what the last one said.
 			start, ok := since[id]
-			if asking := ok && now.Sub(start) >= askingAfter; asking != told[id] {
+			if asking := ok && now.Sub(start) >= askingAfter; !knownAs(told, id, asking) {
 				tell(id, asking)
 			}
 		}

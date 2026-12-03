@@ -1153,8 +1153,12 @@ onEvent((event) => {
 // `agent.connected` is invisible — the dot simply keeps showing the state from
 // before the drop, forever. Re-reading the list on every reconnect is what
 // bounds how long the indicator can be wrong to the length of the outage.
+// A dropped `agent.session` "ready" would leave a task "Resuming session…"
+// for good, and no list holds it to re-read: better to lose the word for a
+// resume still running than to keep it on one long done.
 watch(isConnected, (now, before) => {
   if (now && before === false) {
+    workspaceStore.clearAgentSessions()
     workspaceStore.fetchWorkspaces()
     loadTaskOverview()
   }

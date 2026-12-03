@@ -49,13 +49,13 @@ func TestAQuestionThatWaitsIsToldAndItsAnswerToo(t *testing.T) {
 	if _, err := h.tty.outW.Write(switchQuestion(false)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return len(asked(t, b)) == 1 }, "a waiting question was never told")
+	waitFor(t, func() bool { return len(asked(t, b)) == 2 }, "a waiting question was never told")
 	if _, err := h.tty.outW.Write([]byte("\x1b[2J")); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return len(asked(t, b)) == 2 }, "an answered question was never told")
-	if got := asked(t, b); !got[0] || got[1] {
-		t.Errorf("told %v, want asking, then not", got)
+	waitFor(t, func() bool { return len(asked(t, b)) == 3 }, "an answered question was never told")
+	if got := asked(t, b); got[0] || !got[1] || got[2] {
+		t.Errorf("told %v, want not asking on connecting, then asking, then not", got)
 	}
 }
 
@@ -68,12 +68,26 @@ func TestASessionThatEndsAskingIsToldToHaveStopped(t *testing.T) {
 	if _, err := h.tty.outW.Write(switchQuestion(false)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return len(asked(t, b)) == 1 }, "a waiting question was never told")
+	waitFor(t, func() bool { return len(asked(t, b)) == 2 }, "a waiting question was never told")
 	_ = h.tty.Close()
 	<-sess.Ended()
-	waitFor(t, func() bool { return len(asked(t, b)) == 2 }, "a session that ended was never told to have stopped")
-	if got := asked(t, b); got[1] {
+	waitFor(t, func() bool { return len(asked(t, b)) == 3 }, "a session that ended was never told to have stopped")
+	if got := asked(t, b); got[2] {
 		t.Errorf("told %v, want it to have stopped asking", got)
+	}
+}
+
+// The issue: the backend may still hold "asking" from before a reconnect, for
+// a question gone since. Each connection tells it once, asking or not.
+func TestEachConnectionTellsWhetherASessionIsAsking(t *testing.T) {
+	quickQuestions(t)
+	b := newBackend(t)
+	h := start(t, b)
+	restoreClaudeCode(t, h, "agentrq-workspace")
+	waitFor(t, func() bool { return len(asked(t, b)) == 1 }, "a session not asking was never told on connecting")
+	time.Sleep(3 * askingAfter)
+	if got := asked(t, b); len(got) != 1 || got[0] {
+		t.Errorf("told %v, want not asking, once", got)
 	}
 }
 

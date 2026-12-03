@@ -142,7 +142,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   // Tasks whose agent session is being taken up again, after a reconnect or
   // to put it on a newly picked model, by task ID. Only ever live: the
-  // agent.session event says when it starts and when it is ready.
+  // agent.session event says when it starts and when it is ready, and a
+  // stream that drops loses the ready, so it forgets them all.
   const resumingTasks = ref(new Set());
 
   function updateAgentSession(taskId, state) {
@@ -150,6 +151,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (state === 'resuming') next.add(taskId);
     else next.delete(taskId);
     resumingTasks.value = next;
+  }
+
+  /** Forget every resuming task: the stream they were told on has dropped. */
+  function clearAgentSessions() {
+    if (resumingTasks.value.size > 0) resumingTasks.value = new Set();
   }
 
   /** Whether the task's agent session is being taken up again. */
@@ -191,6 +197,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     updateAgentModels,
     updateAgentEffort,
     updateAgentSession,
+    clearAgentSessions,
     isResuming,
     updateAgentAsking,
     getWorkspace,

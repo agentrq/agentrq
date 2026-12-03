@@ -268,6 +268,17 @@ describe('workspaceStore', () => {
       expect(store.isResuming('0n0SiTNzM6O')).toBe(false)
       expect(store.isResuming('0mz1wgvc5q0')).toBe(true)
     })
+
+    it('forgets every resuming task when told the stream dropped', () => {
+      const store = useWorkspaceStore()
+      store.clearAgentSessions()
+      expect(store.isResuming('0n0SiTNzM6O')).toBe(false)
+      store.updateAgentSession('0n0SiTNzM6O', 'resuming')
+      store.updateAgentSession('0mz1wgvc5q0', 'resuming')
+      store.clearAgentSessions()
+      expect(store.isResuming('0n0SiTNzM6O')).toBe(false)
+      expect(store.isResuming('0mz1wgvc5q0')).toBe(false)
+    })
   })
 
   describe('updateAgentModels', () => {
