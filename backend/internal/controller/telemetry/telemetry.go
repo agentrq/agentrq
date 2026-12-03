@@ -165,6 +165,7 @@ var crudSubActions = map[entity.Action][]string{
 	entity.ActionHookReceive:     entity.HookReceiveOutcomes,
 	entity.ActionGitSyncPush:     entity.GitSyncPushOutcomes,
 	entity.ActionTeamGitSyncPush: entity.GitSyncPushOutcomes,
+	entity.ActionAgentSignIn:     entity.AgentSignInTypes,
 }
 
 // crudSubAction is the label a CRUD event's sub-action is counted under.
@@ -574,6 +575,10 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDUIToolActivityInspect
 	case entity.ActionUIToolActivityVisibility:
 		action = model.ActionIDUIToolActivityVisibility
+	case entity.ActionAgentSignIn:
+		action = model.ActionIDAgentSignIn
+	case entity.ActionAgentKeySave:
+		action = model.ActionIDAgentKeySave
 	default:
 		return 0, false
 	}

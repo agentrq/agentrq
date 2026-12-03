@@ -55,6 +55,8 @@ type recorder struct {
 	humanTasks  []string // "title|body"
 	ask         func(ctx context.Context, q agentlink.Question) (agentlink.Answer, error)
 	failCreate  error
+	signIns     []agentlink.Question        // AskToSignIn, which answers through ask too
+	signInFor   []string                    // the agent each sign-in note named
 	kept        map[int64]agentlink.Session // the session each task last ran on
 	keptReads   int
 	states      []string // "taskID|state", as the session reported them
@@ -224,6 +226,24 @@ func (r *recorder) AskHuman(ctx context.Context, taskID int64, q agentlink.Quest
 		return agentlink.Answer{Action: "cancel"}, nil
 	}
 	return ask(ctx, q)
+}
+
+func (r *recorder) AskToSignIn(ctx context.Context, q agentlink.Question) (agentlink.Answer, error) {
+	r.mu.Lock()
+	r.signIns = append(r.signIns, q)
+	ask := r.ask
+	r.mu.Unlock()
+	if ask == nil {
+		return agentlink.Answer{Action: "cancel"}, nil
+	}
+	return ask(ctx, q)
+}
+
+func (r *recorder) PostSignInRequired(ctx context.Context, linkID string, taskID int64, text, agent string) (int64, error) {
+	r.mu.Lock()
+	r.signInFor = append(r.signInFor, agent)
+	r.mu.Unlock()
+	return r.PostAgentReply(ctx, linkID, taskID, text)
 }
 
 func (r *recorder) CreateHumanTask(_ context.Context, title, body string) (int64, error) {
@@ -722,18 +742,39 @@ func TestEngine(t *testing.T) {
 			`{"type":"resource_link","uri":"https://example.com/storage/artifacts/w-1/2/3","name":"spec.pdf","mimeType":"application/pdf"}]}`)
 	})
 
-	t.Run("a task whose session needs a terminal login is told the command", func(t *testing.T) {
-		rec := &recorder{}
-		a := startAgentWith(t, rec, agentOpts{header: map[string]string{"X-AgentRQ-Agent": "example-agent"}})
+	for _, method := range []string{"terminal", "env_var"} {
+		t.Run("a task whose agent needs a "+method+" sign-in gets the sign-in note", func(t *testing.T) {
+			rec := &recorder{}
+			a := startAgentWith(t, rec, agentOpts{header: map[string]string{"X-AgentRQ-Agent": "example-agent"}})
+			a.answer(a.expect("initialize"), `{"protocolVersion":1,"authMethods":[{"id":"api-key","name":"API key","type":"`+method+`"}]}`)
+			a.fail(a.expect("session/new"), codeInternalError, "busy")
+			l := rec.link(t)
+			l.DeliverTask(context.Background(), 42, "go")
+			a.fail(a.expect("session/new"), codeAuthRequired, "auth required")
+			rec.wait(t, func() bool { return len(rec.replies) == 1 })
+			rec.read(func() {
+				if !strings.Contains(rec.replies[0], "--login --agent example-agent") || !strings.HasPrefix(rec.replies[0], "42|"+noteSignInPrefix) {
+					t.Fatalf("reply was %q, want the sign-in note naming the login command", rec.replies[0])
+				}
+				if !slices.Equal(rec.signInFor, []string{"example-agent"}) {
+					t.Fatalf("the note named %v, want the agent so the page can offer its sign-in", rec.signInFor)
+				}
+			})
+		})
+	}
+
+	t.Run("a sign-in note that cannot be posted is only logged", func(t *testing.T) {
+		rec := &recorder{failReply: errors.New("database unavailable")}
+		a := startAgent(t, rec)
 		a.answer(a.expect("initialize"), `{"protocolVersion":1,"authMethods":[{"id":"api-key","name":"API key","type":"terminal"}]}`)
 		a.fail(a.expect("session/new"), codeInternalError, "busy")
 		l := rec.link(t)
 		l.DeliverTask(context.Background(), 42, "go")
 		a.fail(a.expect("session/new"), codeAuthRequired, "auth required")
-		rec.wait(t, func() bool { return len(rec.replies) == 1 })
+		rec.wait(t, func() bool { return len(rec.signInFor) == 1 })
 		rec.read(func() {
-			if !strings.Contains(rec.replies[0], "--login --agent example-agent") || !strings.HasPrefix(rec.replies[0], "42|"+noteErrorPrefix) {
-				t.Fatalf("reply was %q, want the error note naming the login command", rec.replies[0])
+			if rec.signInFor[0] != "" || len(rec.replies) != 0 {
+				t.Fatalf("sign-in notes %v and replies %v, want one unnamed attempt and nothing posted", rec.signInFor, rec.replies)
 			}
 		})
 	})

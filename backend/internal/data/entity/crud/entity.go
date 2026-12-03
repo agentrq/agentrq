@@ -44,6 +44,7 @@ type (
 		AgentCommands         *AgentCommands
 		AgentClient           *AgentClient
 		Agents                []AgentClient
+		AgentSignIn           *AgentSignIn
 		AutoAllowedTools      []string
 		AllowAllCommands      bool
 		ClearContextDefault   bool
@@ -149,6 +150,15 @@ type (
 		Models   *AgentModels
 		Effort   *AgentEffort
 		Commands *AgentCommands
+	}
+
+	// AgentSignIn is a link the workspace's agent asked the human to sign in
+	// at before it had a task to ask in. Live state, absent when none waits.
+	AgentSignIn struct {
+		RequestID string
+		Message   string
+		URL       string
+		ExpiresAt time.Time
 	}
 
 	SlackConfig struct {
@@ -2086,7 +2096,17 @@ const (
 	// visibility setting changed; browser-reported.
 	ActionUIToolActivityInspect    Action = 168
 	ActionUIToolActivityVisibility Action = 169
+	// An ACP agent's sign-in started in a terminal on a machine, under its
+	// method's type (AgentSignInTypes), and an API key saved on a machine for
+	// one; workspace 0 for the key, which is the machine's. Emitted by the
+	// backend.
+	ActionAgentSignIn  Action = 170
+	ActionAgentKeySave Action = 171
 )
+
+// AgentSignInTypes are the method types ActionAgentSignIn is counted under:
+// a login run in a terminal, and one the agent runs itself.
+var AgentSignInTypes = []string{"terminal", "agent"}
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
 // ActionHookReceive is counted under, named as its delivery's status.
@@ -2463,6 +2483,10 @@ func (a Action) String() string {
 		return "ui_tool_activity_inspect"
 	case ActionUIToolActivityVisibility:
 		return "ui_tool_activity_visibility"
+	case ActionAgentSignIn:
+		return "agent_sign_in"
+	case ActionAgentKeySave:
+		return "agent_key_save"
 	}
 	return "unknown"
 }
@@ -2702,6 +2726,17 @@ type (
 		UserID      string
 		WorkspaceID string
 		SessionID   string
+	}
+
+	// RecordAgentSignInRequest counts a sign-in started, under its method's
+	// type, or with KeySaved an API key saved on MachineID. IDs are base62.
+	RecordAgentSignInRequest struct {
+		UserID      string
+		WorkspaceID string
+		SessionID   string
+		MachineID   string
+		MethodType  string
+		KeySaved    bool
 	}
 
 	// RecordTerminalViewRequest counts a person watching a session's terminal.

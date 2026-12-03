@@ -13,9 +13,10 @@ import (
 )
 
 // createElicitation puts the agent's question to the human. A question tied to
-// a session with a task goes to that task; one asked before any task existed
-// — a login's device code — gets a task of its own, as the gateway does, so it
-// shows up as an active task rather than nowhere.
+// a session with a task goes to that task. A link asked for before any task
+// existed — a login's device code — is shown on the workspace, where the agent
+// is started; a form gets a task of its own, as the gateway does, so it shows
+// up as an active task rather than nowhere.
 func (e *engineV1) createElicitation(ctx context.Context, params json.RawMessage) (any, *rpcError) {
 	var req createElicitationRequest
 	if err := json.Unmarshal(params, &req); err != nil {
@@ -51,6 +52,13 @@ func (e *engineV1) createElicitation(ctx context.Context, params json.RawMessage
 	var taskID int64
 	if s := e.sessionByID(req.SessionID); s != nil {
 		taskID = e.taskOf(s)
+	}
+	if taskID == 0 && req.Mode == "url" {
+		ans, err := e.ws.AskToSignIn(ctx, agentlink.Question{Mode: req.Mode, Message: req.Message, URL: req.URL})
+		if err != nil {
+			return cancel, nil
+		}
+		return createElicitationResponse{Action: ans.Action}, nil
 	}
 	if taskID == 0 {
 		id, err := e.ws.CreateHumanTask(ctx, req.Message, req.Message)

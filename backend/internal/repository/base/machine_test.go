@@ -279,6 +279,29 @@ func TestSessionReads(t *testing.T) {
 	}
 }
 
+// An agent's sign-in runs in a session of its own, which is no agent: it is
+// never the workspace's active one.
+func TestActiveSessionForWorkspaceLeavesOutASignIn(t *testing.T) {
+	_, repo := machineDB(t)
+	ctx := context.Background()
+	now := time.Now()
+	for _, s := range []model.Session{
+		{ID: 20, MachineID: 1, UserID: memUserID, WorkspaceID: 7, Status: "running", CreatedAt: now},
+		{ID: 21, MachineID: 1, UserID: memUserID, WorkspaceID: 7, Kind: model.SessionKindACPLogin, Status: "running", CreatedAt: now.Add(time.Minute)},
+		{ID: 22, MachineID: 1, UserID: memUserID, WorkspaceID: 8, Kind: model.SessionKindACPLogin, Status: "starting", CreatedAt: now},
+	} {
+		if _, err := repo.CreateSession(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, err := repo.ActiveSessionForWorkspace(ctx, 7, memUserID); err != nil || s.ID != 20 {
+		t.Errorf("workspace 7's active session = %d, %v; want the agent's, 20", s.ID, err)
+	}
+	if _, err := repo.ActiveSessionForWorkspace(ctx, 8, memUserID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a workspace with only a sign-in gave %v, want ErrNotFound", err)
+	}
+}
+
 // A state report writes the exit and end only when given, and sets restored
 // without ever clearing it.
 func TestUpdateSessionState(t *testing.T) {

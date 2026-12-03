@@ -232,11 +232,13 @@ func (r *repository) WorkspaceNamesByID(ctx context.Context, ids []int64, userID
 //
 // Used to answer "does this workspace already have an agent?" from the
 // database, which is the half of that question that survives a backend
-// restart. The live socket answers the other half.
+// restart. The live socket answers the other half. An agent's sign-in is no
+// agent: it is left out.
 func (r *repository) ActiveSessionForWorkspace(ctx context.Context, workspaceID, userID int64) (model.Session, error) {
 	var s model.Session
 	err := r.conn(ctx).
-		Where("workspace_id = ? AND user_id = ? AND status IN ?", workspaceID, userID, []string{"starting", "running"}).
+		Where("workspace_id = ? AND user_id = ? AND status IN ? AND kind <> ?", workspaceID, userID,
+			[]string{"starting", "running"}, model.SessionKindACPLogin).
 		Order("created_at DESC").First(&s).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

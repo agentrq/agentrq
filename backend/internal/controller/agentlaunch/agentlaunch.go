@@ -20,6 +20,7 @@ import (
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/daemon/wire"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -54,6 +55,7 @@ type (
 		RecordTelemetry(ctx context.Context, rq entity.RecordTelemetryRequest) error
 		RecordSessionKill(ctx context.Context, req entity.RecordSessionKillRequest)
 		RecordSessionOptions(ctx context.Context, req entity.RecordSessionOptionsRequest) error
+		RecordAgentSignIn(ctx context.Context, req entity.RecordAgentSignInRequest)
 	}
 
 	// Agents answers whether an agent is talking to a workspace right now:
@@ -115,6 +117,21 @@ type (
 		ACPVersion string
 		Cols       uint16
 		Rows       uint16
+	}
+
+	// SignInRequest signs an ACP agent in on a machine with one of its login
+	// methods. A blank MachineID is the machine running the workspace's
+	// agent; MethodType is the method's type, for counting. IDs are base62.
+	SignInRequest struct {
+		UserID          string
+		WorkspaceID     string
+		MachineID       string
+		Agent           string
+		Method          string
+		MethodType      string
+		AllowUnverified bool
+		Cols            uint16
+		Rows            uint16
 	}
 
 	// StopRequest names the workspace whose agent to stop, and which agent
@@ -207,50 +224,13 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 		return nil, busy("this workspace already has " + agentWord(key.agent) + " " + active.Status + " on a machine")
 	}
 
-	// The folder. Empty means the person has to choose one — never guessed,
-	// and never defaulted to wherever the daemon happens to live.
-	//
-	// A fork runs in a folder the daemon makes from its parent's, so it is
-	// the parent's that has to be set.
-	dir := ws.Workspace.WorkingDirectory
-	var fork *wire.ForkSpec
-	if ws.Workspace.ForkOfID != 0 {
-		parent, err := l.Crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: ws.Workspace.ForkOfID, UserID: rq.UserID})
-		if err != nil {
-			return nil, err
-		}
-		if parent.Workspace.WorkingDirectory == "" {
-			return nil, entity.NewLaunchError(entity.ErrLaunchNoFolder,
-				"set "+parent.Workspace.Name+"'s working directory before launching an agent in its fork")
-		}
-		dir = parent.Workspace.WorkingDirectory
-		fork = &wire.ForkSpec{ID: monoflake.ID(ws.Workspace.ID).String(), From: dir}
-	} else if dir == "" {
-		return nil, entity.NewLaunchError(entity.ErrLaunchNoFolder,
-			"set this workspace's working directory before launching an agent")
-	}
-
-	machine, err := l.Crud.GetMachine(ctx, entity.GetMachineRequest{UserID: rq.UserID, MachineID: rq.MachineID})
+	dir, fork, err := l.folder(ctx, ws, rq.UserID)
 	if err != nil {
 		return nil, err
 	}
-	if !machine.Machine.Enabled {
-		return nil, busy("that machine is disabled")
-	}
-	// The same words as agentrqd's own refusal, which still stands behind
-	// this one with its own --max-per-profile.
-	if limit := machine.Machine.SessionLimit; limit > 0 && machine.Machine.Sessions >= limit {
-		return nil, busy(fmt.Sprintf("%d agents already running on this machine, and the limit is %d",
-			machine.Machine.Sessions, limit))
-	}
-	// Refused here rather than sent and silently dropped: a launch that
-	// goes nowhere and reports success is worse than one that fails.
-	if l.Machines == nil {
-		return nil, entity.NewLaunchError(entity.ErrLaunchUnavailable,
-			"machine connections are not available on this server")
-	}
-	if _, err := l.Machines.Get(machineID); err != nil {
-		return nil, busy("that machine is not connected")
+	machine, err := l.machine(ctx, rq.UserID, rq.MachineID, machineID)
+	if err != nil {
+		return nil, err
 	}
 	// An agentrqd that predates forks ignores the fork field: the agent
 	// would run in the parent's folder and connect as the parent. The
@@ -386,6 +366,150 @@ func agentWord(agent string) string {
 		return "an agent"
 	}
 	return agent
+}
+
+// folder is where a workspace's agent runs. Empty means the person has to
+// choose one — never guessed, and never defaulted to wherever the daemon
+// happens to live.
+//
+// A fork runs in a folder the daemon makes from its parent's, so it is the
+// parent's that has to be set; fork names the folder to make.
+func (l *Launcher) folder(ctx context.Context, ws *entity.GetWorkspaceResponse, userID string) (string, *wire.ForkSpec, error) {
+	dir := ws.Workspace.WorkingDirectory
+	if ws.Workspace.ForkOfID != 0 {
+		parent, err := l.Crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: ws.Workspace.ForkOfID, UserID: userID})
+		if err != nil {
+			return "", nil, err
+		}
+		if parent.Workspace.WorkingDirectory == "" {
+			return "", nil, entity.NewLaunchError(entity.ErrLaunchNoFolder,
+				"set "+parent.Workspace.Name+"'s working directory before launching an agent in its fork")
+		}
+		dir = parent.Workspace.WorkingDirectory
+		return dir, &wire.ForkSpec{ID: monoflake.ID(ws.Workspace.ID).String(), From: dir}, nil
+	}
+	if dir == "" {
+		return "", nil, entity.NewLaunchError(entity.ErrLaunchNoFolder,
+			"set this workspace's working directory before launching an agent")
+	}
+	return dir, nil, nil
+}
+
+// machine is the caller's machine, if it can take another session: enabled,
+// under its cap and connected.
+func (l *Launcher) machine(ctx context.Context, userID, machineB62 string, machineID int64) (*entity.GetMachineResponse, error) {
+	machine, err := l.Crud.GetMachine(ctx, entity.GetMachineRequest{UserID: userID, MachineID: machineB62})
+	if err != nil {
+		return nil, err
+	}
+	if !machine.Machine.Enabled {
+		return nil, busy("that machine is disabled")
+	}
+	// The same words as agentrqd's own refusal, which still stands behind
+	// this one with its own --max-per-profile.
+	if limit := machine.Machine.SessionLimit; limit > 0 && machine.Machine.Sessions >= limit {
+		return nil, busy(fmt.Sprintf("%d agents already running on this machine, and the limit is %d",
+			machine.Machine.Sessions, limit))
+	}
+	// Refused here rather than sent and silently dropped: a launch that
+	// goes nowhere and reports success is worse than one that fails.
+	if l.Machines == nil {
+		return nil, entity.NewLaunchError(entity.ErrLaunchUnavailable,
+			"machine connections are not available on this server")
+	}
+	if _, err := l.Machines.Get(machineID); err != nil {
+		return nil, busy("that machine is not connected")
+	}
+	return machine, nil
+}
+
+// SignInReady refuses a machine an agent cannot be signed in on from here:
+// one this server holds no connection to, or whose agentrqd predates sign-in.
+func (l *Launcher) SignInReady(machineID int64) error {
+	if l.Machines == nil {
+		return entity.NewLaunchError(entity.ErrLaunchUnavailable,
+			"machine connections are not available on this server")
+	}
+	if _, err := l.Machines.Get(machineID); err != nil {
+		return busy("that machine is not connected")
+	}
+	if !l.Machines.HasCapability(machineID, wire.CapabilityAcpSignIn) {
+		return busy("update agentrqd on this machine to sign an agent in from AgentRQ")
+	}
+	return nil
+}
+
+// SignIn starts an ACP agent's login in a terminal on a machine: the
+// acp-login kind, which runs the gateway's login and nothing else. It is no
+// agent, so one connected or running does not refuse it, and it mints no
+// token: a login never reads the workspace.
+func (l *Launcher) SignIn(ctx context.Context, rq SignInRequest) (*entity.CreateSessionResponse, error) {
+	workspaceID := monoflake.IDFromBase62(rq.WorkspaceID).Int64()
+	if workspaceID == 0 || rq.Agent == "" || rq.Method == "" {
+		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "name a workspace, an agent and how it signs in")
+	}
+	ws, err := l.Crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: rq.UserID})
+	if err != nil {
+		return nil, err
+	}
+	if rq.MachineID == "" {
+		active, err := l.Crud.ActiveSessionForWorkspace(ctx, entity.ActiveSessionRequest{
+			UserID:      rq.UserID,
+			WorkspaceID: rq.WorkspaceID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if active == nil {
+			return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "choose a machine to sign the agent in on")
+		}
+		rq.MachineID = active.MachineID
+	}
+	machineID := monoflake.IDFromBase62(rq.MachineID).Int64()
+	dir, _, err := l.folder(ctx, ws, rq.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := l.machine(ctx, rq.UserID, rq.MachineID, machineID); err != nil {
+		return nil, err
+	}
+	if err := l.SignInReady(machineID); err != nil {
+		return nil, err
+	}
+
+	session, err := l.Crud.CreateSession(ctx, entity.CreateSessionRequest{
+		UserID:      rq.UserID,
+		MachineID:   rq.MachineID,
+		WorkspaceID: rq.WorkspaceID,
+		Kind:        model.SessionKindACPLogin,
+		Cols:        rq.Cols,
+		Rows:        rq.Rows,
+	})
+	if err != nil {
+		return nil, err
+	}
+	start := wire.StartSession{
+		SessionID:       uint64(monoflake.IDFromBase62(session.Session.ID).Int64()),
+		Kind:            model.SessionKindACPLogin,
+		Dir:             dir,
+		Agent:           rq.Agent,
+		AuthMethod:      rq.Method,
+		AllowUnverified: rq.AllowUnverified,
+		Cols:            rq.Cols,
+		Rows:            rq.Rows,
+	}
+	if err := l.sendStart(machineID, start); err != nil {
+		l.markSessionFailed(machineID, session.Session.ID, err.Error())
+		zlog.Error().Err(err).Interface("start", start.Redacted()).Msg("[launch] could not reach the machine")
+		return nil, entity.NewLaunchError(entity.ErrLaunchUnreachable, "could not reach that machine")
+	}
+	l.Crud.RecordAgentSignIn(ctx, entity.RecordAgentSignInRequest{
+		UserID:      rq.UserID,
+		WorkspaceID: rq.WorkspaceID,
+		SessionID:   session.Session.ID,
+		MethodType:  rq.MethodType,
+	})
+	return session, nil
 }
 
 // claim reports whether this call may launch, and marks the key taken until

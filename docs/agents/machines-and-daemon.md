@@ -53,6 +53,13 @@ pseudo-terminals, and streams them to the browser.
   marks one `unverified`, and the consent resets with every new agent. CoreMCP
   and WebMCP's `launchAgent` leave it out on purpose: an agent must not be able
   to consent for the person.
+- **An `acp-login` session is no agent.** It runs the gateway's `--login` and
+  exits, so `ActiveSessionForWorkspace` and a handover's restore both leave it
+  out; counting it would refuse the launch it signs in for, or rerun the login.
+- **An agent's API keys stay on the machine** (`supervisor.AgentKeys`, one
+  0600 file per profile). The server passes them on and never stores or logs
+  them. The daemon takes only the variables the agent declares itself, and sets
+  them only in that agent's `acp-gateway` sessions.
 - **Agents, and the daemon's own git, run with `GIT_TERMINAL_PROMPT=0`**
   (`gitEnv`). Nobody can answer git's credential prompt in an agent's pty, so
   without it a push hung until the context expired (#1414).

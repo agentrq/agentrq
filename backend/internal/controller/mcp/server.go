@@ -220,6 +220,8 @@ type WorkspaceServer struct {
 	streaming         map[string]int // sessionID -> how many streams it currently holds
 	elicitationsMu    sync.Mutex
 	elicitations      map[string]chan elicitationResponse // requestID -> channel the waiting elicit tool call blocks on
+	signInMu          sync.Mutex
+	signIn            *agentlink.SignInRequest // the sign-in shown on the workspace, nil for none
 	metadataMu        sync.RWMutex
 	icon              string
 	name              string

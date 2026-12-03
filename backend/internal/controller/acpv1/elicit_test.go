@@ -47,18 +47,47 @@ func TestElicitation(t *testing.T) {
 		})
 	})
 
-	t.Run("a url question during login opens a human task named after the message", func(t *testing.T) {
+	t.Run("a url question with no task is shown on the workspace as a sign-in", func(t *testing.T) {
 		rec, a, _ := midTurn(t, agentOpts{})
+		rec.read(func() { rec.ask = answers(agentlink.Answer{Action: "accept"}, nil) })
 		a.request(5, methodElicitationCreate, string(fixture(t, "elicitation_create.url.request.json")))
+		if got := a.answerTo(5); string(got.Result) != `{"action":"accept"}` {
+			t.Fatalf("the agent was answered %s, want the human's accept", got.Result)
+		}
+		rec.read(func() {
+			want := agentlink.Question{Mode: "url", Message: "Enter code ABCD-1234", URL: "https://auth.example/device"}
+			if len(rec.signIns) != 1 || rec.signIns[0].Mode != want.Mode || rec.signIns[0].Message != want.Message || rec.signIns[0].URL != want.URL {
+				t.Fatalf("sign-ins were %+v, want the agent's link", rec.signIns)
+			}
+			if len(rec.humanTasks) != 0 || len(rec.questions) != 0 {
+				t.Fatalf("human tasks %v and questions %+v, want no task for a sign-in", rec.humanTasks, rec.questions)
+			}
+		})
+	})
+
+	t.Run("a sign-in the workspace cannot show is answered cancel", func(t *testing.T) {
+		rec, a, _ := midTurn(t, agentOpts{})
+		rec.read(func() { rec.ask = answers(agentlink.Answer{}, errors.New("workspace is archived")) })
+		a.request(5, methodElicitationCreate, string(fixture(t, "elicitation_create.url.request.json")))
+		if got := a.answerTo(5); string(got.Result) != `{"action":"cancel"}` {
+			t.Fatalf("the agent was answered %s, want cancel", got.Result)
+		}
+	})
+
+	formWithNoTask := `{"mode":"form","message":"Which branch?","requestedSchema":{"type":"object","properties":{"branch":{"type":"string"}}}}`
+
+	t.Run("a form question with no task opens a human task named after the message", func(t *testing.T) {
+		rec, a, _ := midTurn(t, agentOpts{})
+		a.request(5, methodElicitationCreate, formWithNoTask)
 		if got := a.answerTo(5); string(got.Result) != `{"action":"cancel"}` {
 			t.Fatalf("the agent was answered %s, want the recorder's cancel", got.Result)
 		}
 		rec.read(func() {
-			if !slices.Equal(rec.humanTasks, []string{"Enter code ABCD-1234|Enter code ABCD-1234"}) {
+			if !slices.Equal(rec.humanTasks, []string{"Which branch?|Which branch?"}) {
 				t.Fatalf("human tasks were %v, want one named after the message", rec.humanTasks)
 			}
-			if q := rec.questions[0]; q.taskID != 77 || q.q.Mode != "url" || q.q.URL != "https://auth.example/device" {
-				t.Fatalf("the human was asked %+v, want the url in the new task 77", q)
+			if q := rec.questions[0]; q.taskID != 77 || q.q.Mode != "form" || len(rec.signIns) != 0 {
+				t.Fatalf("the human was asked %+v and sign-ins %+v, want the form in the new task 77", q, rec.signIns)
 			}
 		})
 	})
@@ -66,7 +95,7 @@ func TestElicitation(t *testing.T) {
 	t.Run("a question whose task cannot be created is answered cancel", func(t *testing.T) {
 		rec, a, _ := midTurn(t, agentOpts{})
 		rec.read(func() { rec.failCreate = errors.New("database unavailable") })
-		a.request(5, methodElicitationCreate, string(fixture(t, "elicitation_create.url.request.json")))
+		a.request(5, methodElicitationCreate, formWithNoTask)
 		if got := a.answerTo(5); string(got.Result) != `{"action":"cancel"}` {
 			t.Fatalf("the agent was answered %s, want cancel", got.Result)
 		}
@@ -134,8 +163,8 @@ func TestElicitation(t *testing.T) {
 			t.Fatalf("the first question was answered %s, want accept", got.Result)
 		}
 		rec.read(func() {
-			if len(rec.humanTasks) != 1 || len(rec.questions) != 1 {
-				t.Fatalf("human tasks were %v and questions %+v, want one of each", rec.humanTasks, rec.questions)
+			if len(rec.signIns) != 1 || len(rec.humanTasks) != 0 {
+				t.Fatalf("sign-ins were %+v and human tasks %v, want the one sign-in", rec.signIns, rec.humanTasks)
 			}
 		})
 	})

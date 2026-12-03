@@ -47,6 +47,7 @@ type fakeCrud struct {
 	killed     []entity.RecordSessionKillRequest
 	options    []entity.RecordSessionOptionsRequest
 	optionsErr error
+	signIns    []entity.RecordAgentSignInRequest
 }
 
 func (f *fakeCrud) RecordSessionOptions(_ context.Context, req entity.RecordSessionOptionsRequest) error {
@@ -122,6 +123,10 @@ func (f *fakeCrud) RecordTelemetry(_ context.Context, rq entity.RecordTelemetryR
 
 func (f *fakeCrud) RecordSessionKill(_ context.Context, req entity.RecordSessionKillRequest) {
 	f.killed = append(f.killed, req)
+}
+
+func (f *fakeCrud) RecordAgentSignIn(_ context.Context, req entity.RecordAgentSignInRequest) {
+	f.signIns = append(f.signIns, req)
 }
 
 // fakeAgents is a workspace with an agent connected, or with the named ones.

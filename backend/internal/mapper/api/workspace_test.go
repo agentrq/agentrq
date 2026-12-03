@@ -5,7 +5,9 @@
 package api
 
 import (
+	"encoding/json"
 	"testing"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
@@ -77,6 +79,18 @@ func TestFromEntityAgentClientsToViews(t *testing.T) {
 	if got[0].Models != nil || got[1].Models == nil || got[1].Models.CurrentModel != "gpt" ||
 		got[1].Effort == nil || got[1].Effort.CurrentEffort != "high" || got[1].Commands == nil {
 		t.Errorf("got %+v, want Codex's own models, effort and commands", got)
+	}
+}
+
+func TestFromEntityAgentSignInToView(t *testing.T) {
+	if fromEntityAgentSignInToView(nil) != nil {
+		t.Fatal("nil did not stay nil")
+	}
+	at := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	got := fromEntityAgentSignInToView(&entity.AgentSignIn{RequestID: "r-1", Message: "Enter code ABCD-1234", URL: "https://auth.example/device", ExpiresAt: at})
+	b, _ := json.Marshal(got)
+	if want := `{"requestId":"r-1","message":"Enter code ABCD-1234","url":"https://auth.example/device","expiresAt":"2026-12-03T10:00:00Z"}`; string(b) != want {
+		t.Fatalf("got %s, want %s", b, want)
 	}
 }
 

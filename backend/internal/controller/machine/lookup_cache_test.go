@@ -264,3 +264,68 @@ func TestNilLookupCacheFetchesEveryTime(t *testing.T) {
 		t.Errorf("fetched %d times, want 2", n.Load())
 	}
 }
+
+func TestLookupCacheForgetAsksAgain(t *testing.T) {
+	c, clock := cacheAt(10 * time.Minute)
+	var n atomic.Int32
+	other := LookupKey{MachineID: 12, Op: wire.OpListAcpAgents}
+	for _, key := range []LookupKey{agentsOn11, other} {
+		if _, err := c.Load(context.Background(), key, counting(&n, "a")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	clock.advance(time.Minute)
+	c.Forget(agentsOn11)
+	if body, err := c.Load(context.Background(), agentsOn11, counting(&n, "b")); err != nil || string(body) != "b" {
+		t.Fatalf("Load after Forget = %q, %v, want a fresh answer", body, err)
+	}
+	if body, _ := c.Load(context.Background(), other, counting(&n, "c")); string(body) != "a" {
+		t.Errorf("another key answered %q, want its kept answer", body)
+	}
+	if n.Load() != 3 {
+		t.Errorf("fetched %d times, want 3", n.Load())
+	}
+	// The forgotten key's first expiry passes without taking the new answer.
+	clock.advance(9 * time.Minute)
+	c.mu.Lock()
+	c.store(other, []byte("d"))
+	_, kept := c.entries[agentsOn11]
+	c.mu.Unlock()
+	if !kept {
+		t.Error("the answer stored after Forget went with the expiry of the one before")
+	}
+}
+
+// A lookup under way when its key is forgotten may have asked before the
+// change: its callers get its answer, but it is not kept.
+func TestLookupCacheForgetDropsALookupUnderWay(t *testing.T) {
+	c, _ := cacheAt(10 * time.Minute)
+	started, release := make(chan struct{}), make(chan struct{})
+	slow := func(context.Context) ([]byte, bool, error) {
+		close(started)
+		<-release
+		return []byte("stale"), true, nil
+	}
+	got := make(chan string, 1)
+	go func() {
+		body, _ := c.Load(context.Background(), agentsOn11, slow)
+		got <- string(body)
+	}()
+	<-started
+	c.Forget(agentsOn11)
+	close(release)
+	if body := <-got; body != "stale" {
+		t.Fatalf("the waiting caller got %q, want the lookup's answer", body)
+	}
+
+	var n atomic.Int32
+	if body, _ := c.Load(context.Background(), agentsOn11, counting(&n, "fresh")); string(body) != "fresh" || n.Load() != 1 {
+		t.Errorf("Load = %q after %d fetches, want a fresh ask", body, n.Load())
+	}
+}
+
+func TestNilLookupCacheForgetsNothing(t *testing.T) {
+	var c *LookupCache
+	c.Forget(agentsOn11)
+}

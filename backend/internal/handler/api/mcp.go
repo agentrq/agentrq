@@ -51,6 +51,7 @@ type (
 		AgentDraft(workspaceID, taskID int64) *agentlink.DraftSnapshot
 		AgentClient(workspaceID int64) *agentlink.ClientInfo
 		Agents(workspaceID int64) []agentlink.AgentState
+		AgentSignIn(workspaceID int64) *agentlink.SignInRequest
 		ConnectionsByUser() map[string]int
 	}
 

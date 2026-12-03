@@ -338,7 +338,8 @@ func (e *engineV1) runTurn(d delivery) {
 			return // the person has the note from when the turn was cut
 		}
 		if errors.Is(err, errAuthUnavailable) {
-			err = errors.New(e.loginInstructions())
+			e.signInNote(d.taskID)
+			return
 		}
 		e.note(d.taskID, noteAnsweredWithError(errorText(err)))
 		return
