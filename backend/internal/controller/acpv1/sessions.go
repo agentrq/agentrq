@@ -38,6 +38,7 @@ type session struct {
 	restarting  bool               // busy being restarted between turns: no turn of the person's runs on it
 	pickModel   string             // the model the human last picked for it, which a restart puts it on
 	pickEffort  string             // the same for its reasoning level
+	draft       draft              // what of the running turn's answer the pages were sent
 }
 
 // sessionSet finds a session by its id or its task in O(1), and keeps them in

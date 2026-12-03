@@ -194,12 +194,15 @@ type WorkspaceServer struct {
 	// What each connected session says it can switch between. Cached because it
 	// only ever arrives by notification, and read back filtered to live
 	// sessions so a disconnected agent stops advertising its models.
-	agentModelsMu     sync.RWMutex
-	agentModels       map[string]agentlink.ModelsSnapshot // sessionID -> models last reported
-	agentEffortMu     sync.RWMutex
-	agentEffort       map[string]agentlink.EffortSnapshot // sessionID -> reasoning level last reported
-	agentCommandsMu   sync.RWMutex
-	agentCommands     map[string]agentlink.CommandsSnapshot // sessionID -> slash commands last reported
+	agentModelsMu   sync.RWMutex
+	agentModels     map[string]agentlink.ModelsSnapshot // sessionID -> models last reported
+	agentEffortMu   sync.RWMutex
+	agentEffort     map[string]agentlink.EffortSnapshot // sessionID -> reasoning level last reported
+	agentCommandsMu sync.RWMutex
+	agentCommands   map[string]agentlink.CommandsSnapshot // sessionID -> slash commands last reported
+	// The answer each running turn has written so far, until its footer.
+	agentDraftsMu     sync.Mutex
+	agentDrafts       map[int64]agentlink.DraftSnapshot // taskID -> draft
 	agentIdentitiesMu sync.RWMutex
 	agentIdentities   map[string]agentlink.ClientInfo // sessionID -> the agent a gateway says it drives
 	streamingMu       sync.RWMutex
@@ -540,6 +543,7 @@ func NewWorkspaceServer(
 		agentModels:            make(map[string]agentlink.ModelsSnapshot),
 		agentEffort:            make(map[string]agentlink.EffortSnapshot),
 		agentCommands:          make(map[string]agentlink.CommandsSnapshot),
+		agentDrafts:            make(map[int64]agentlink.DraftSnapshot),
 		agentIdentities:        make(map[string]agentlink.ClientInfo),
 		streaming:              make(map[string]int),
 		elicitations:           make(map[string]chan elicitationResponse),

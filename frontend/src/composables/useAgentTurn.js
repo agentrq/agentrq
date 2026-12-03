@@ -142,7 +142,7 @@ export function agentIsWorking({ task, workspace, messages } = {}) {
  * task and revises it in place, so its position in the list says when it was
  * first written, not when it last spoke.
  */
-function footerReportedAt(message) {
+export function footerReportedAt(message) {
   if (!isUsageFooter(message)) return null
   const at = Date.parse(message.metadata.reportedAt ?? '')
   return Number.isFinite(at) ? at : null

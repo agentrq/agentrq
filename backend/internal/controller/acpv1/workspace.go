@@ -39,6 +39,7 @@ type Workspace interface {
 	RecordToolCall(ctx context.Context, taskID int64, c agentlink.ToolCall) int64
 	SetToolCallStatus(ctx context.Context, id int64, status, output string)
 	PostAgentReply(ctx context.Context, linkID string, taskID int64, text string) (int64, error)
+	StreamAgentDraft(ctx context.Context, linkID string, taskID int64, d agentlink.Draft)
 	AskHuman(ctx context.Context, taskID int64, q agentlink.Question) (agentlink.Answer, error)
 	CreateHumanTask(ctx context.Context, title, body string) (int64, error)
 	MarkTaskOngoing(ctx context.Context, linkID string, taskID int64) error

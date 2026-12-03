@@ -136,6 +136,18 @@ func (m *Manager) AgentEffort(workspaceID int64) *agentlink.EffortSnapshot {
 	return srv.AgentEffort()
 }
 
+// AgentDraft reports the answer the workspace's agent is writing for a task,
+// or nil when there is no server running for it or no turn is writing one.
+func (m *Manager) AgentDraft(workspaceID, taskID int64) *agentlink.DraftSnapshot {
+	m.mu.RLock()
+	srv, ok := m.servers[workspaceID]
+	m.mu.RUnlock()
+	if !ok || srv == nil {
+		return nil
+	}
+	return srv.AgentDraft(taskID)
+}
+
 // AgentCommands reports the slash commands the workspace's connected agent
 // offers, or nil when there is no server running for it or nothing has reported
 // any.

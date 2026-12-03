@@ -16,8 +16,8 @@ type ACPController interface {
 }
 
 // RecordACPV1 counts a native ACP v1 connection coming up, a turn it ran, the
-// agent logging out, or a task's session taken up again, or not, or
-// restarted onto a new model or level.
+// agent logging out, a task's session taken up again or not, or restarted
+// onto a new model or level, or a turn shown while the agent wrote it.
 func (c *controller) RecordACPV1(ctx context.Context, req entity.RecordACPV1Request) {
 	if req.UserID == 0 {
 		return
@@ -34,6 +34,8 @@ func (c *controller) RecordACPV1(ctx context.Context, req entity.RecordACPV1Requ
 		action = entity.ActionACPV1SessionRestoreFail
 	case req.Restart:
 		action = entity.ActionACPV1SessionRestart
+	case req.Streamed:
+		action = entity.ActionACPV1TurnStreamed
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       action,

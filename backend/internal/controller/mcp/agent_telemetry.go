@@ -46,6 +46,11 @@ func agentTelemetryMessageKey(taskID int64, kind string) string {
 // time a token counter moves buries the conversation. A plan replaces the
 // task's plan.
 func (ps *WorkspaceServer) HandleAgentTelemetry(ctx context.Context, sessionID string, p agentlink.TelemetryReport) {
+	if p.Kind == agentTelemetryKindUsage {
+		// The footer ends the turn, and with it the draft: the draft of the task
+		// it names, even one deleted meanwhile, never one a fallback below picks.
+		defer ps.dropAgentDraft(monoflake.IDFromBase62(p.TaskID).Int64())
+	}
 	taskID, ok := ps.resolveTaskID(ctx, sessionID, p.TaskID)
 	if !ok {
 		zlog.Warn().Str("session_id", sessionID).Str("kind", p.Kind).

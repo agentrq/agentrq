@@ -45,6 +45,9 @@ type EngineDeps struct {
 	// OnRestart counts a task's session restarted onto a model or level the
 	// agent would not switch it to live.
 	OnRestart func(ctx context.Context, workspaceID int64, userID string)
+	// OnStreamed counts a turn whose answer or reasoning was shown as the
+	// agent wrote it.
+	OnStreamed func(ctx context.Context, workspaceID int64, userID string)
 }
 
 // update is one item of the ordered update queue: a notification; a barrier
@@ -61,13 +64,13 @@ type update struct {
 // taken when it is created, so that a test shrinking one never races an
 // older connection.
 type engineLimits struct {
-	initialize, idleSession, call, permission, cancelSettle time.Duration
-	sessions, reply, thought, tool, early                   int
+	initialize, idleSession, call, permission, cancelSettle, draft time.Duration
+	sessions, reply, thought, tool, early                          int
 }
 
 func currentLimits() engineLimits {
 	return engineLimits{initialize: initializeTimeout, idleSession: idleSessionWait, call: callTimeout, permission: defaultPermissionWait,
-		cancelSettle: cancelSettleWait, sessions: maxSessions, reply: maxReplyBytes, thought: maxThoughtBytes, tool: maxToolCallsKept, early: maxEarlyUpdates}
+		cancelSettle: cancelSettleWait, draft: draftEvery, sessions: maxSessions, reply: maxReplyBytes, thought: maxThoughtBytes, tool: maxToolCallsKept, early: maxEarlyUpdates}
 }
 
 // engineV1 is the ACP client for one bridge connection: the agent behind it,
@@ -347,6 +350,7 @@ func (e *engineV1) teardown() {
 		note = noteGatewayShutDown
 	}
 	for taskID, s := range cut {
+		e.endDraft(s)
 		e.note(taskID, note)
 		e.postTurnEnd(taskID, s)
 	}

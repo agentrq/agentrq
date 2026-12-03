@@ -30,9 +30,10 @@ var (
 	graceWindow           = 120 * time.Second
 	initializeTimeout     = 60 * time.Second // then the bridge is asked to restart the agent
 	idleSessionWait       = 5 * time.Minute
-	callTimeout           = 60 * time.Second // our requests other than session/prompt
-	cancelSettleWait      = 5 * time.Second  // a cancelled turn's answer
-	defaultPermissionWait = 30 * time.Minute // unless the bridge's X-AgentRQ-Permission-Timeout says otherwise
+	callTimeout           = 60 * time.Second       // our requests other than session/prompt
+	cancelSettleWait      = 5 * time.Second        // a cancelled turn's answer
+	defaultPermissionWait = 30 * time.Minute       // unless the bridge's X-AgentRQ-Permission-Timeout says otherwise
+	draftEvery            = 150 * time.Millisecond // one session's draft, at most this often
 
 	maxSessions      = 32        // ACP sessions per connection before LRU eviction
 	maxReplyBytes    = 1 << 20   // one turn's answer, cut with a marker past it

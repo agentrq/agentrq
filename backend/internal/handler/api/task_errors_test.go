@@ -195,6 +195,9 @@ func errPathTaskApp(h *handler) *fiber.App {
 		return c.Next()
 	})
 	h.router = app
+	if h.mcpManager == nil {
+		h.mcpManager = &fakeMCPManager{} // no server, as in production when nothing is connected
+	}
 	if err := h.registerTaskRoutes(); err != nil {
 		panic(err)
 	}

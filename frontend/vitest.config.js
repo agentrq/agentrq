@@ -156,6 +156,8 @@ export default defineConfig({
         'src/composables/useWebMCPScreen.js',
         'src/composables/useAgentSummary.js',
         'src/composables/useAgentTurn.js',
+        'src/composables/useAgentDraft.js',
+        'src/components/AgentDraftBody.vue',
         'src/composables/useSlashCommands.js',
         'src/composables/usePresets.js',
         'src/components/WorkspacePresetsPanel.vue',

@@ -94,6 +94,17 @@ func (b *Bus) Unsubscribe(workspaceID int64, userID string, ch chan []byte) {
 
 // Publish sends an event to all subscribers of the given workspace and the specific user's global stream.
 func (b *Bus) Publish(workspaceID int64, userID string, evt Event) {
+	b.publish(workspaceID, userID, evt, false)
+}
+
+// PublishTransient publishes an event the next one makes stale, like an
+// answer still being written: it skips a subscriber whose channel is already
+// half full, so a burst of them never takes the room a stored event needs.
+func (b *Bus) PublishTransient(workspaceID int64, userID string, evt Event) {
+	b.publish(workspaceID, userID, evt, true)
+}
+
+func (b *Bus) publish(workspaceID int64, userID string, evt Event, transient bool) {
 	data, err := json.Marshal(evt)
 	if err != nil {
 		return
@@ -107,22 +118,25 @@ func (b *Bus) Publish(workspaceID int64, userID string, evt Event) {
 	// Send to specific workspace subscribers
 	if workspaceID != 0 {
 		for _, ch := range b.workspaceSubs[workspaceID] {
-			select {
-			case ch <- line:
-			default:
-				// drop if slow consumer
-			}
+			send(ch, line, transient)
 		}
 	}
 
 	// Also send to global subscribers for this user
 	if userID != "" {
 		for _, ch := range b.userSubs[userID] {
-			select {
-			case ch <- line:
-			default:
-				// drop if slow consumer
-			}
+			send(ch, line, transient)
 		}
+	}
+}
+
+// send never blocks: a slow consumer misses the event.
+func send(ch chan []byte, line []byte, transient bool) {
+	if transient && len(ch) >= cap(ch)/2 {
+		return
+	}
+	select {
+	case ch <- line:
+	default:
 	}
 }

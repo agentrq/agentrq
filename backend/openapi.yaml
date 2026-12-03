@@ -5694,6 +5694,18 @@ components:
             properties:
               id: { type: string }
               title: { type: string }
+        agentDraft:
+          type: object
+          readOnly: true
+          description: |
+            The answer a native ACP agent is still writing for the task, so a
+            page opened mid-turn shows it; absent between turns. Live state,
+            never stored: the turn's reply is a message once it ends. The
+            agent.draft event carries the frames that follow.
+          properties:
+            turn: { type: integer, format: int64, description: Which turn the draft is of. }
+            text: { type: string, description: The answer so far. }
+            thought: { type: string, description: The first sentence of the agent's latest reasoning. }
 
     TaskStateTransition:
       type: object

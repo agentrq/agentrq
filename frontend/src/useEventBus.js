@@ -158,7 +158,9 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
         console.error('Error parsing SSE data', err, e.data);
         return;
       }
-      if (buffer) events.value.push(payload);
+      // A draft frame comes several times a second while an agent writes, and
+      // is read through onEvent; buffered, it would grow the list views watch.
+      if (buffer && payload.type !== 'agent.draft') events.value.push(payload);
       // One bad handler must not stop the others from seeing the event.
       for (const fn of handlers) {
         try {

@@ -19,7 +19,7 @@ vi.mock('vue-router', () => ({
 const events = ref([])
 const isConnected = ref(false)
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, events, isConnected }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent() {}, events, isConnected }),
 }))
 
 vi.mock('../src/composables/useSpeechToText', () => ({

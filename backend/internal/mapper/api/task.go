@@ -206,10 +206,15 @@ func fromGetTaskResponseEntityToView(rs *entity.GetTaskResponse) view.GetTaskRes
 	for _, d := range rs.PanoDocs {
 		docs = append(docs, view.TaskPanoDoc{ID: monoflake.ID(d.ID).String(), Title: d.Title})
 	}
+	var draft *view.AgentDraft
+	if d := rs.AgentDraft; d != nil {
+		draft = &view.AgentDraft{Turn: d.Turn, Text: d.Text, Thought: d.Thought}
+	}
 	return view.GetTaskResponse{
 		Task:             FromEntityTaskToView(rs.Task),
 		StateTransitions: transitions,
 		PanoDocs:         docs,
+		AgentDraft:       draft,
 		Timing: view.TaskTiming{
 			StartedAt:           rs.Timing.StartedAt,
 			ClosedAt:            rs.Timing.ClosedAt,

@@ -120,6 +120,28 @@ func (p *projector) takeReply() (reply string, duplicate, toolReplied bool) {
 	return reply, duplicate, toolReplied
 }
 
+// replySoFar is the turn's answer as it stands.
+func (p *projector) replySoFar() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.reply.b.String()
+}
+
+// thoughtSoFar is the start of the reasoning being written, at most limit
+// bytes of it.
+func (p *projector) thoughtSoFar(limit int) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := p.thought.b.String()
+	if len(s) > limit {
+		for !utf8.RuneStart(s[limit]) {
+			limit--
+		}
+		s = s[:limit]
+	}
+	return s
+}
+
 func (p *projector) takeThought() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -290,6 +312,7 @@ func (e *engineV1) runTurn(d delivery) {
 	e.mu.Lock()
 	s.stopTurn = stopTurn
 	e.mu.Unlock()
+	e.openDraft(s)
 	err = e.peer.call(turnCtx, methodSessionPrompt, promptRequest{
 		SessionID: s.id,
 		Prompt:    promptOf(d),
@@ -376,6 +399,9 @@ func (e *engineV1) setIdle(s *session) {
 // reasoning, the answer, the usage footer, then why the turn ended early. A
 // turn the connection's end cut off posts nothing: teardown notes it.
 func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err error) {
+	if e.endDraft(s) {
+		e.counted(e.deps.OnStreamed)
+	}
 	e.mu.Lock()
 	ending := e.cause != nil
 	if !ending {
@@ -483,11 +509,13 @@ func (e *engineV1) applyUpdate(n sessionNotification) {
 		if lenient(n.Update, &c) && c.Content.Type == "text" {
 			e.flushThought(s) // the agent has stopped thinking and started answering
 			s.proj.appendReply(c.Content.Text)
+			e.scheduleDraft(s)
 		}
 	case "agent_thought_chunk":
 		var c contentChunk
 		if lenient(n.Update, &c) && c.Content.Type == "text" {
 			s.proj.appendThought(c.Content.Text)
+			e.draftThought(s)
 		}
 	case "tool_call":
 		e.flushThought(s) // reasoning that explains a call belongs in front of it
