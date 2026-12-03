@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -237,14 +238,15 @@ func runGitTo(ctx context.Context, dir string, out io.Writer, args ...string) (s
 	return text.String(), err
 }
 
-// gitEnv is the daemon's environment with git's credential prompt turned off,
-// for git the daemon runs and for every agent it starts (#1414). Nobody is at
+// gitEnv is the daemon's environment, with what the login shell exports
+// ([profileEnv]) and git's credential prompt turned off, for git the daemon
+// runs, every agent it starts and the gateway lookups (#1414). Nobody is at
 // the terminal git would ask in, so the prompt waited until the context ran
 // out; now a push that needs credentials fails at once, saying so. A value the
 // person set themselves is kept.
 func gitEnv() []string {
-	env := os.Environ()
-	if _, ok := os.LookupEnv("GIT_TERMINAL_PROMPT"); !ok {
+	env := withVars(os.Environ(), profileEnv())
+	if !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "GIT_TERMINAL_PROMPT=") }) {
 		env = append(env, "GIT_TERMINAL_PROMPT=0")
 	}
 	return env

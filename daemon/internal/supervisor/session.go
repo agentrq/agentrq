@@ -508,10 +508,12 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 	// The command itself, last, so the terminal says what is about to run in
 	// it. No argument carries a credential: the token is in the MCP config.
 	sess.addNotice(CommandLine(req.Dir, argv))
+	// npx may be on the login shell's PATH only: it is looked up there.
+	env := gitEnv()
 	tty, err := s.start(context.WithoutCancel(ctx), pty.Spec{
-		Argv: argv,
+		Argv: slices.Concat([]string{commandIn(env, argv[0])}, argv[1:]),
 		Dir:  req.Dir,
-		Env:  gitEnv(),
+		Env:  env,
 		Cols: req.Cols,
 		Rows: req.Rows,
 	})
