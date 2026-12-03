@@ -141,9 +141,11 @@ const CHIP = {
           :class="[CHIP[variant] ?? CHIP.composer, open ? 'text-gray-900 dark:text-zinc-50 bg-gray-200 dark:bg-zinc-700' : 'text-gray-600 dark:text-zinc-300 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-200 dark:hover:bg-zinc-700']"
           class="flex items-center min-w-0 max-w-[220px] font-semibold transition-colors disabled:opacity-30">
     <AgentLogo v-if="agent" :name="agent.id" :size="14" />
-    <span class="truncate">{{ label }}</span>
+    <!-- On a phone the agent's icon alone, so Send keeps its row: the model
+         and effort are read in the picker it opens. -->
+    <span class="truncate max-sm:hidden" data-test="agent-picker-chip-label">{{ label }}</span>
     <span v-if="pending" class="shrink-0 opacity-60" aria-label="waiting for the agent">…</span>
-    <svg class="w-3 h-3 shrink-0 opacity-60 transition-transform" :class="open && 'rotate-180'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+    <svg class="w-3 h-3 shrink-0 opacity-60 transition-transform max-sm:hidden" :class="open && 'rotate-180'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
   </button>
 
   <Teleport to="body">
