@@ -801,7 +801,7 @@ func (h *handler) setAgentModel() fiber.Handler {
 		case errors.Is(err, mcpctrl.ErrModelSelectUnsupported):
 			// An agent that cannot switch itself may be Claude Code in a
 			// terminal, which switches when /model is typed into it.
-			if answered, err := h.switchClaudeInTerminal(ctx, c, agentlaunch.ClaudeOptionRequest{
+			if answered, err := h.switchClaudeInTerminal(ctx, c, err, agentlaunch.ClaudeOptionRequest{
 				UserID: userID, WorkspaceID: c.Params("id"), Model: rq.ModelID,
 			}); answered {
 				return err
@@ -840,12 +840,16 @@ func (h *handler) setAgentModel() fiber.Handler {
 }
 
 // switchClaudeInTerminal types a switch into the workspace's Claude Code
-// terminal, for an agent that cannot switch itself. answered is false only when
-// the switch was typed, and the caller goes on to accept it.
-func (h *handler) switchClaudeInTerminal(ctx context.Context, c fiber.Ctx, rq agentlaunch.ClaudeOptionRequest) (answered bool, err error) {
+// terminal, for an agent that cannot switch itself. With none running, the
+// agent's own refusal stands. answered is false only when the switch was
+// typed, and the caller goes on to accept it.
+func (h *handler) switchClaudeInTerminal(ctx context.Context, c fiber.Ctx, refusal error, rq agentlaunch.ClaudeOptionRequest) (answered bool, err error) {
+	if h.launcher == nil {
+		return true, c.Status(http.StatusConflict).JSON(fiber.Map{"error": refusal.Error()})
+	}
 	switch _, serr := h.launcher.SetClaudeOption(ctx, rq); {
 	case errors.Is(serr, agentlaunch.ErrNoClaudeTerminal):
-		return true, c.Status(http.StatusConflict).JSON(fiber.Map{"error": "the connected agent cannot be told to switch, and no Claude Code runs in a terminal here"})
+		return true, c.Status(http.StatusConflict).JSON(fiber.Map{"error": refusal.Error()})
 	case serr != nil:
 		return true, sendError(c, serr)
 	}
@@ -881,7 +885,7 @@ func (h *handler) setAgentEffort() fiber.Handler {
 		switch err := srv.SetAgentEffort(c.RequestCtx(), rq.Effort); {
 		case errors.Is(err, mcpctrl.ErrEffortSelectUnsupported):
 			// Likewise Claude Code in a terminal, which takes /effort.
-			if answered, err := h.switchClaudeInTerminal(ctx, c, agentlaunch.ClaudeOptionRequest{
+			if answered, err := h.switchClaudeInTerminal(ctx, c, err, agentlaunch.ClaudeOptionRequest{
 				UserID: userID, WorkspaceID: c.Params("id"), Effort: rq.Effort,
 			}); answered {
 				return err

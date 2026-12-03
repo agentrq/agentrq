@@ -22,6 +22,8 @@ import AgentPickerPanel from './AgentPickerPanel.vue'
 import { pickerModelGroups } from '../composables/useAgentPicker'
 import { useAgentModelPicker } from '../composables/useAgentModelPicker'
 import { useAgentEffortPicker } from '../composables/useAgentEffortPicker'
+import { CLAUDE_CODE_TERMINAL, eitherOption, useClaudeCodeOptions } from '../composables/useClaudeCodeOptions'
+import { terminalPath } from '../composables/useTerminalView'
 import { useToasts } from '../composables/useToasts'
 import { useTooltipStore } from '../stores/tooltipStore'
 import { setAgentEffort, setAgentModel } from '../api'
@@ -33,8 +35,17 @@ const props = defineProps({
   variant: { type: String, default: 'composer' },
 })
 
-const models = useAgentModelPicker({ workspace: () => props.workspace, selectModel: (id) => setAgentModel(props.workspace.id, id) })
-const efforts = useAgentEffortPicker({ workspace: () => props.workspace, selectEffort: (id) => setAgentEffort(props.workspace.id, id) })
+const agentModels = useAgentModelPicker({ workspace: () => props.workspace, selectModel: (id) => setAgentModel(props.workspace.id, id) })
+const agentEfforts = useAgentEffortPicker({ workspace: () => props.workspace, selectEffort: (id) => setAgentEffort(props.workspace.id, id) })
+// Claude Code in a terminal reports nothing and is switched by typing into it,
+// so it is offered only where no agent switches itself.
+const claude = useClaudeCodeOptions({ workspace: () => props.workspace })
+const viaTerminal = computed(() => !agentModels.available.value && !agentEfforts.available.value && claude.available.value)
+const models = eitherOption(viaTerminal, claude.models, agentModels)
+const efforts = {
+  ...eitherOption(viaTerminal, claude.efforts, agentEfforts),
+  efforts: computed(() => (viaTerminal.value ? claude.efforts.efforts.value : agentEfforts.efforts.value)),
+}
 const { addToast } = useToasts()
 
 const available = computed(() => models.available.value || efforts.available.value)
@@ -43,10 +54,14 @@ const sending = computed(() => models.sending.value || efforts.sending.value)
 
 /** The running agent, as the picker names it: the only one on offer here. */
 const agent = computed(() => {
+  if (viaTerminal.value) return CLAUDE_CODE_TERMINAL
   const client = props.workspace.agentClient ?? {}
   return { id: client.name || 'agent', kind: 'acp', name: client.title || client.name || 'Agent' }
 })
-const modelList = computed(() => (models.available.value ? props.workspace.agentModels.models.filter((m) => m?.id) : []))
+const modelList = computed(() => {
+  if (!models.available.value) return []
+  return viaTerminal.value ? claude.modelList.value : props.workspace.agentModels.models.filter((m) => m?.id)
+})
 const effortList = computed(() => (efforts.available.value ? efforts.efforts.value : []))
 // As tall as its longer column, 40px of header and 29px a row, its group
 // headings counted; a long list stops at the launch picker's height and scrolls.
@@ -194,6 +209,14 @@ const CHIP = {
            class="fixed z-50 w-[420px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl overflow-hidden animate-in fade-in slide-in-from-bottom-1 duration-150"
            :style="{ top: `${position.top}px`, left: `${position.left}px`, maxWidth: `${position.maxWidth}px` }" @click.stop>
         <AgentPickerPanel v-model="draft" :agents="[agent]" :rail="false" :models="modelList" :efforts="effortList" :height="panelHeight" @done="close" />
+        <!-- What typing into Claude Code means, said before it is done. -->
+        <p v-if="viaTerminal" data-test="agent-picker-chip-terminal-note"
+           class="px-3.5 py-2.5 border-t border-gray-100 dark:border-zinc-800 text-[10px] leading-4 text-gray-500 dark:text-zinc-400">
+          Typed into Claude Code's terminal as /model or /effort, which it also saves as its default. Mid-turn it may ask you to
+          confirm there:
+          <router-link :to="terminalPath(claude.session.value)" class="font-semibold underline text-gray-700 dark:text-zinc-200"
+                       data-test="agent-picker-chip-terminal" @click="open = false">open its terminal</router-link>.
+        </p>
       </div>
     </Teleport>
   </template>
