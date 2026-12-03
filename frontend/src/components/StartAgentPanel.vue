@@ -20,12 +20,15 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles'
 import { useRouter } from 'vue-router'
 import { useWorkspaceAgentLaunch } from '../composables/useWorkspaceAgentLaunch'
-import AgentLaunchOptions from './AgentLaunchOptions.vue'
-import LaunchTargetInput from './LaunchTargetInput.vue'
 import { MACHINE_ICON } from '../composables/useTeamMode'
 import { terminalPath } from '../composables/useTerminalView'
 import { launchFolderNote } from '../composables/useAgentLaunch'
 import { useWorkspaceStore } from '../stores/workspaceStore'
+// PROTOTYPE: the one agent picker (design: Pano 0mz71gOQbjY, section 9).
+import AgentPickerPanel from './AgentPickerPanel.vue'
+import UnverifiedAgentConsent from './UnverifiedAgentConsent.vue'
+import SegmentedControl from './SegmentedControl.vue'
+import { PICKER_AGENTS, findAgent, sameSelection, selectionLabel } from '../composables/useAgentPicker'
 
 const props = defineProps({
   workspace: { type: Object, default: null },
@@ -72,6 +75,52 @@ const {
 const open = ref(props.variant === 'card')
 const started = ref(null)
 
+// PROTOTYPE: the picker's choice and the launch's kind and fields, kept in
+// step both ways. The launcher restores the last launch after this is set up,
+// and the button must name, and start, that one.
+const pickerAgents = ref([...PICKER_AGENTS])
+function pickOfLaunch() {
+  const p = params.value ?? {}
+  return kind.value === 'acp-gateway'
+    ? { agentId: p.agent || 'codex-acp', modelId: p.model ?? '', effort: p.effort ?? '', autocompact: '' }
+    : { agentId: 'claude-code', modelId: p.model ?? '', effort: p.effort ?? '', autocompact: p.autocompact ?? '' }
+}
+const pick = ref(pickOfLaunch())
+watch([kind, params], () => {
+  const next = pickOfLaunch()
+  if (sameSelection(next, pick.value)) return
+  const agent = findAgent(pickerAgents.value, next.agentId)
+  if (agent && !pickerAgents.value.includes(agent)) pickerAgents.value.push(agent)
+  pick.value = next
+}, { deep: true })
+watch(pick, (sel) => {
+  if (sameSelection(sel, pickOfLaunch())) return
+  if (sel.agentId === 'claude-code') {
+    kind.value = 'claude-code'
+    params.value = { ...params.value, model: sel.modelId, effort: sel.effort, autocompact: sel.autocompact }
+  } else {
+    kind.value = 'acp-gateway'
+    params.value = { ...params.value, agent: sel.agentId, model: sel.modelId, effort: sel.effort }
+  }
+}, { deep: true })
+// The machine's own answers wherever it has given them: Claude Code's models
+// as its Claude reported them (the fixed list until then), and the chosen ACP
+// agent's as the gateway did.
+const shownAgents = computed(() => pickerAgents.value.map((a) => {
+  if (a.id === 'claude-code') return { ...a, models: claudeModels.value }
+  if (a.id !== pick.value.agentId || a.kind !== 'acp' || !acpModels.value.length) return a
+  const reported = acpModels.value.filter((m) => m?.id).map((m) => ({ id: m.id, name: m.name || m.id, group: m.group }))
+  return { ...a, models: [{ id: '', name: 'Default' }, ...reported] }
+}))
+const pickedAgent = computed(() => findAgent(shownAgents.value, pick.value.agentId))
+// The folded line's words for it, as main has them: "default model" when
+// nothing is picked.
+const pickLabel = computed(() => selectionLabel(pickedAgent.value, pick.value).replace(/^Default model/, 'default model'))
+const machineOptions = computed(() => available.value.map((m) => ({ value: m.id, label: m.name, test: `start-agent-machine-${m.name}` })))
+function addPickerAgent(a) {
+  if (!pickerAgents.value.some((b) => b.id === a.id)) pickerAgents.value.push(a)
+}
+
 onMounted(launcher.load)
 
 // The page outside needs this: when there is a machine to run on, starting an
@@ -102,10 +151,9 @@ const primaryLabel = computed(() => {
 const agentLabel = computed(() => {
   if (kind.value !== 'acp-gateway') return 'Claude Code'
   const id = (params.value?.agent ?? '').trim()
-  return acpAgents.value.find((a) => a.id === id)?.name || id
+  return pickedAgent.value?.name || acpAgents.value.find((a) => a.id === id)?.name || id
 })
 
-const modelLabel = computed(() => (params.value?.model ?? '').trim() || 'default model')
 
 const quickLabel = computed(() => {
   if (launching.value || started.value) return 'Starting…'
@@ -162,7 +210,7 @@ async function start() {
       </button>
       <p class="mt-2 text-[11px] text-gray-500 dark:text-zinc-400 font-medium text-center">
         <template v-if="canQuickLaunch">
-          on {{ selected?.name }} · {{ modelLabel }} ·
+          on {{ selected?.name }} · {{ pickLabel }} ·
           <button
             type="button"
             data-test="start-agent-change"
@@ -175,66 +223,31 @@ async function start() {
       <p v-if="error" class="mt-2 text-[11px] text-red-600 dark:text-red-400 font-medium text-center">{{ error }}</p>
     </template>
 
+    <!-- PROTOTYPE: the composer's picker, drawn in place. The machine is a
+         choice only when there is more than one online; with one, its name
+         is all there is to say. -->
     <div
       v-if="open"
-      class="border border-gray-100 dark:border-zinc-800 rounded-xl p-5 bg-white dark:bg-zinc-900 space-y-4 text-left animate-in fade-in slide-in-from-bottom-2 duration-300"
+      class="border border-gray-100 dark:border-zinc-800 rounded-xl bg-white dark:bg-zinc-900 text-left animate-in fade-in slide-in-from-bottom-2 duration-300"
+      data-test="start-agent-form"
     >
-      <div>
+      <div class="h-12 px-5 flex items-center gap-2">
         <h2 class="text-sm font-bold text-gray-800 dark:text-zinc-200">Start an agent</h2>
-        <!-- Says where it will run and on what. With one machine there is
-             nothing to pick, so naming it here is the whole answer; with
-             several, the picker below is. `break-all` because a path has no
-             spaces to wrap at, so a long one otherwise overflows the card. -->
-        <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-0.5">
-          <template v-if="workspace?.workingDirectory">
-            Runs in
-            <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white break-all">{{
-              workspace.workingDirectory
-            }}</code>
-          </template>
-          <template v-else-if="workspace?.forkOfId">
-            <span data-test="fork-folder-note">Runs in a folder of its own — {{ folderNote }}</span>
-          </template>
-          <template v-else>Runs in the workspace's folder</template>
-          <template v-if="onlyMachine"> on {{ onlyMachine.name }}, your only machine that is online.</template>
-          <template v-else> on the machine you pick.</template>
-        </p>
+        <span v-if="onlyMachine" class="ml-auto flex items-center gap-1.5 text-[11px] font-semibold text-gray-400 dark:text-zinc-500" data-test="start-agent-only-machine">
+          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" :d="MACHINE_ICON" /></svg>
+          {{ onlyMachine.name }}
+        </span>
       </div>
-
-      <!-- One machine is not a choice, so it is stated in the line above rather
-           than asked for here. -->
-      <div v-if="available.length > 1">
-        <p
-          id="start-agent-machine-label"
-          class="block text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 mb-1"
-        >
-          Machine
-        </p>
-        <!-- The machine page's workspace picker, so the two launch forms look
-             alike. -->
-        <LaunchTargetInput
-          v-model="machineId"
-          :items="available"
-          :icon="MACHINE_ICON"
-          id-prefix="start-agent-machine"
-          labelled-by="start-agent-machine-label"
-          list-label="Machines"
-          placeholder="Pick a machine"
-          data-test="start-agent-machine"
-        />
+      <!-- A fork's folder is not a choice, but it is not the parent's either:
+           said, only on a fork, so a start there is no surprise. -->
+      <p v-if="workspace?.forkOfId && !workspace?.workingDirectory" data-test="fork-folder-note" class="px-5 -mt-1 mb-3 text-[11px] text-gray-500 dark:text-zinc-400">Runs in a folder of its own — {{ folderNote }}</p>
+      <div class="mx-5 border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+        <AgentPickerPanel v-model="pick" :agents="shownAgents" launch :height="296" @add="addPickerAgent" />
       </div>
-
-      <AgentLaunchOptions
-        id-prefix="start-agent"
-        v-model:kind="kind"
-        v-model:params="params"
-        :claude-models="claudeModels"
-        :acp-models="acpModels"
-        :acp-agents="acpAgents"
-        :unverified-agent="unverifiedAgent"
-        @pick="pickAcpAgent"
-      />
-
+      <!-- Kept from the form this replaces: consent to an install with no
+           checksum, asked of that one agent. -->
+      <UnverifiedAgentConsent v-if="unverifiedAgent" v-model="params.allowUnverified" class="mx-5 mt-3" id-prefix="start-agent" :agent="params.agent" />
+      <div class="px-5 pt-3 space-y-1" v-if="blockers.length || error">
       <!-- Said before the button rather than after it is pressed. -->
       <ul v-if="blockers.length" class="space-y-1">
         <li
@@ -250,10 +263,12 @@ async function start() {
       </ul>
 
       <p v-if="error" class="text-[11px] text-red-600 dark:text-red-400 font-medium">{{ error }}</p>
+      </div>
 
       <!-- Set apart and to the right, as on the machine page; Cancel sits
            before Start so the primary action ends the row. -->
-      <div class="flex items-center justify-end gap-2 border-t border-gray-100 dark:border-zinc-800 pt-4">
+      <div class="flex items-center justify-end gap-2 px-5 py-4">
+        <SegmentedControl v-if="available.length > 1" :options="machineOptions" v-model="machineId" class="mr-auto" data-test="start-agent-machine" />
         <button
           v-if="variant === 'hero'"
           type="button"
@@ -269,7 +284,7 @@ async function start() {
           @click="start"
           :class="PRIMARY_BUTTON"
         >
-          {{ primaryLabel }}
+          {{ launching || started ? 'Starting…' : `Start ${pickedAgent?.name ?? 'an agent'}` }}
         </button>
       </div>
     </div>
