@@ -36,6 +36,7 @@ type fakeMCPManager struct {
 	commands    *agentlink.CommandsSnapshot
 	draft       *agentlink.DraftSnapshot
 	client      *agentlink.ClientInfo
+	agents      []agentlink.ClientInfo
 	connected   bool
 	supportStop bool
 	connections map[string]int
@@ -65,6 +66,8 @@ func (f *fakeMCPManager) AgentDraft(workspaceID, taskID int64) *agentlink.DraftS
 }
 
 func (f *fakeMCPManager) AgentClient(workspaceID int64) *agentlink.ClientInfo { return f.client }
+
+func (f *fakeMCPManager) Agents(workspaceID int64) []agentlink.ClientInfo { return f.agents }
 
 func (f *fakeMCPManager) ConnectionsByUser() map[string]int { return f.connections }
 

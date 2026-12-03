@@ -145,3 +145,63 @@ func TestWorkspacePayloadCarriesTheAgentEffort(t *testing.T) {
 		}
 	}
 }
+
+func (effortWorkspaceCrud) ListWorkspaces(context.Context, entity.ListWorkspacesRequest) (*entity.ListWorkspacesResponse, error) {
+	return &entity.ListWorkspacesResponse{Workspaces: []entity.Workspace{{ID: 1, Name: "ws"}}}, nil
+}
+
+func (effortWorkspaceCrud) UpdateWorkspace(context.Context, entity.UpdateWorkspaceRequest) (*entity.UpdateWorkspaceResponse, error) {
+	return &entity.UpdateWorkspaceResponse{Workspace: entity.Workspace{ID: 1, Name: "ws"}}, nil
+}
+
+// Every workspace payload lists each agent attached, by the id a launch
+// names it with, beside the first one's agentClient.
+func TestWorkspacePayloadCarriesItsAgents(t *testing.T) {
+	h := &handler{crud: effortWorkspaceCrud{}, mcpManager: &fakeMCPManager{
+		client: &agentlink.ClientInfo{Agent: "claude-code", Name: "claude-code"},
+		agents: []agentlink.ClientInfo{{Agent: "claude-code", Name: "claude-code"}, {Agent: "codex-acp", Name: "codex", Title: "Codex"}},
+	}}
+	app := fiber.New()
+	app.Use(func(c fiber.Ctx) error { c.Locals("user_id", monoflake.ID(100).String()); return c.Next() })
+	app.Get("/workspaces/:id", h.getWorkspace())
+	app.Get("/workspaces", h.listWorkspaces())
+	app.Post("/workspaces", h.createWorkspace())
+	app.Put("/workspaces/:id", h.updateWorkspace())
+
+	for _, req := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/workspaces/"+monoflake.ID(1).String(), nil),
+		httptest.NewRequest(http.MethodGet, "/workspaces", nil),
+		httptest.NewRequest(http.MethodPost, "/workspaces", strings.NewReader(`{"workspace":{"name":"ws"}}`)),
+		httptest.NewRequest(http.MethodPut, "/workspaces/"+monoflake.ID(1).String(), strings.NewReader(`{"workspace":{"name":"ws"}}`)),
+	} {
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		for _, want := range []string{
+			`"agentClient":{"agent":"claude-code","name":"claude-code"}`,
+			`"agents":[{"agent":"claude-code","name":"claude-code"},{"agent":"codex-acp","name":"codex","title":"Codex"}]`,
+		} {
+			if !strings.Contains(string(body), want) {
+				t.Fatalf("%s %s answered %d %s, want it to carry %s", req.Method, req.URL.Path, resp.StatusCode, body, want)
+			}
+		}
+	}
+}
+
+// With nothing attached the list is left out, as agentClient is.
+func TestWorkspacePayloadLeavesOutAnEmptyAgentList(t *testing.T) {
+	h := &handler{crud: effortWorkspaceCrud{}, mcpManager: &fakeMCPManager{}}
+	app := fiber.New()
+	app.Use(func(c fiber.Ctx) error { c.Locals("user_id", monoflake.ID(100).String()); return c.Next() })
+	app.Get("/workspaces/:id", h.getWorkspace())
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/workspaces/"+monoflake.ID(1).String(), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if strings.Contains(string(body), `"agents"`) {
+		t.Fatalf("answered %s, want no agents field", body)
+	}
+}

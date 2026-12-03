@@ -184,9 +184,10 @@ func (e *engineV1) handshake() error {
 		return errVersion
 	}
 	e.caps, e.authMethods = r.AgentCapabilities, r.AuthMethods
-	e.agent = agentlink.IdentityReport{Name: e.c.Meta().Agent}
+	launchedAs := e.c.Meta().Agent
+	e.agent = agentlink.IdentityReport{Agent: launchedAs, Name: launchedAs}
 	if r.AgentInfo != nil {
-		e.agent = agentlink.IdentityReport{Name: r.AgentInfo.Name, Title: r.AgentInfo.Title, Version: r.AgentInfo.Version}
+		e.agent = agentlink.IdentityReport{Agent: launchedAs, Name: r.AgentInfo.Name, Title: r.AgentInfo.Title, Version: r.AgentInfo.Version}
 		if e.agent.Title == e.agent.Name {
 			e.agent.Title = ""
 		}

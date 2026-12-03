@@ -53,12 +53,22 @@ func TestFromEntityAgentClientToView(t *testing.T) {
 		}
 	})
 
-	t.Run("carries the name and version across", func(t *testing.T) {
-		got := fromEntityAgentClientToView(&entity.AgentClient{Name: "acp-gateway", Version: "0.2.13"})
-		if got == nil || got.Name != "acp-gateway" || got.Version != "0.2.13" {
+	t.Run("carries the agent, name and version across", func(t *testing.T) {
+		got := fromEntityAgentClientToView(&entity.AgentClient{Agent: "codex-acp", Name: "acp-gateway", Version: "0.2.13"})
+		if got == nil || got.Agent != "codex-acp" || got.Name != "acp-gateway" || got.Version != "0.2.13" {
 			t.Errorf("got %+v", got)
 		}
 	})
+}
+
+func TestFromEntityAgentClientsToViews(t *testing.T) {
+	if got := fromEntityAgentClientsToViews(nil); got != nil {
+		t.Errorf("got %+v, want nil so the field is omitted", got)
+	}
+	got := fromEntityAgentClientsToViews([]entity.AgentClient{{Agent: "claude-code", Name: "claude-code"}, {Agent: "codex-acp", Name: "codex", Title: "Codex"}})
+	if len(got) != 2 || got[0].Agent != "claude-code" || got[1].Agent != "codex-acp" || got[1].Title != "Codex" {
+		t.Errorf("got %+v, want both agents in order", got)
+	}
 }
 
 func TestFromEntityAgentEffortToView(t *testing.T) {

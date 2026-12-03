@@ -937,6 +937,7 @@ func (h *handler) createWorkspace() fiber.Handler {
 		rs.Workspace.AgentEffort = agentEffortEntity(h.mcpManager.AgentEffort(rs.Workspace.ID))
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspace.ID))
+		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspace.ID))
 		h.enrichWorkspaceSlack(ctx, &rs.Workspace)
 
 		c.Status(http.StatusCreated)
@@ -969,6 +970,7 @@ func (h *handler) getWorkspace() fiber.Handler {
 		rs.Workspace.AgentEffort = agentEffortEntity(h.mcpManager.AgentEffort(rs.Workspace.ID))
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspace.ID))
+		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspace.ID))
 		h.enrichWorkspaceSlack(ctx, &rs.Workspace)
 
 		c.Status(http.StatusOK)
@@ -1024,6 +1026,7 @@ func (h *handler) listWorkspaces() fiber.Handler {
 			rs.Workspaces[i].AgentEffort = agentEffortEntity(h.mcpManager.AgentEffort(rs.Workspaces[i].ID))
 			rs.Workspaces[i].AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspaces[i].ID))
 			rs.Workspaces[i].AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspaces[i].ID))
+			rs.Workspaces[i].Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspaces[i].ID))
 			h.enrichWorkspaceSlack(ctx, &rs.Workspaces[i])
 		}
 
@@ -1227,6 +1230,7 @@ func (h *handler) updateWorkspace() fiber.Handler {
 		rs.Workspace.AgentEffort = agentEffortEntity(h.mcpManager.AgentEffort(rq.Workspace.ID))
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rq.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rq.Workspace.ID))
+		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rq.Workspace.ID))
 		h.enrichWorkspaceSlack(ctx, &rs.Workspace)
 
 		c.Status(http.StatusOK)
@@ -1641,5 +1645,17 @@ func agentClientEntity(c *agentlink.ClientInfo) *entity.AgentClient {
 	if c == nil {
 		return nil
 	}
-	return &entity.AgentClient{Name: c.Name, Title: c.Title, Version: c.Version}
+	return &entity.AgentClient{Agent: c.Agent, Name: c.Name, Title: c.Title, Version: c.Version}
+}
+
+// agentClientEntities converts every agent attached to a workspace.
+func agentClientEntities(cs []agentlink.ClientInfo) []entity.AgentClient {
+	if len(cs) == 0 {
+		return nil
+	}
+	out := make([]entity.AgentClient, len(cs))
+	for i := range cs {
+		out[i] = *agentClientEntity(&cs[i])
+	}
+	return out
 }

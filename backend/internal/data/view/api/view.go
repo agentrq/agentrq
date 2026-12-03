@@ -28,10 +28,13 @@ type (
 		AgentEffort          *AgentEffort          `json:"agentEffort,omitempty"`
 		AgentCommands        *AgentCommands        `json:"agentCommands,omitempty"`
 		AgentClient          *AgentClient          `json:"agentClient,omitempty"`
-		MCPURL               string                `json:"mcpUrl"`
-		MCPToken             string                `json:"mcpToken,omitempty"`
-		AutoAllowedTools     []string              `json:"autoAllowedTools,omitempty"`
-		AllowAllCommands     bool                  `json:"allowAllCommands"`
+		// Agents is every agent attached right now, AgentClient first among
+		// them; omitted when none is.
+		Agents           []AgentClient `json:"agents,omitempty"`
+		MCPURL           string        `json:"mcpUrl"`
+		MCPToken         string        `json:"mcpToken,omitempty"`
+		AutoAllowedTools []string      `json:"autoAllowedTools,omitempty"`
+		AllowAllCommands bool          `json:"allowAllCommands"`
 		// ClearContextDefault is what a new task's clearContext starts as.
 		ClearContextDefault   bool          `json:"clearContextDefault"`
 		SelfLearningLoopNote  string        `json:"selfLearningLoopNote,omitempty"`
@@ -161,6 +164,8 @@ type (
 	// when nothing is connected, so a client can read its presence the same way
 	// it reads agentConnected.
 	AgentClient struct {
+		// Agent is the id a launch names it by: `codex-acp`, `claude-code`.
+		Agent   string `json:"agent,omitempty"`
 		Name    string `json:"name"`
 		Title   string `json:"title,omitempty"`
 		Version string `json:"version,omitempty"`

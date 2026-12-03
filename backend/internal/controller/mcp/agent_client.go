@@ -34,7 +34,12 @@ func (ps *WorkspaceServer) HandleAgentIdentity(ctx context.Context, sessionID st
 	}
 
 	ps.agentIdentitiesMu.Lock()
+	agent := strings.TrimSpace(p.Agent)
+	if agent == "" {
+		agent = name
+	}
 	ps.agentIdentities[sessionID] = agentlink.ClientInfo{
+		Agent:   agent,
 		Name:    name,
 		Title:   strings.TrimSpace(p.Title),
 		Version: strings.TrimSpace(p.Version),
@@ -90,6 +95,30 @@ func (ps *WorkspaceServer) AgentClient() *agentlink.ClientInfo {
 		}
 	}
 	return nil
+}
+
+// Agents lists every agent attached to this workspace, one per session that
+// named itself, in AgentClient's order: MCP sessions holding a stream, then
+// native links. Several can run at once, each its own agent, so a reader that
+// needs to know which are here, and not only the first, reads this.
+func (ps *WorkspaceServer) Agents() []agentlink.ClientInfo {
+	var agents []agentlink.ClientInfo
+	if ps.mcpServer != nil {
+		for sess := range ps.mcpServer.Sessions() {
+			if !ps.isStreaming(sess.ID()) {
+				continue
+			}
+			if info := clientInfoFrom(sess.InitializeParams()); info != nil {
+				agents = append(agents, *info)
+			}
+		}
+	}
+	for _, id := range ps.linkIDs() {
+		if agent := ps.reportedAgent(id); agent != nil {
+			agents = append(agents, *agent)
+		}
+	}
+	return agents
 }
 
 // callingAgent names the agent behind a tool call, and the model it last said
@@ -165,7 +194,7 @@ func clientInfoFrom(p *mcp.InitializeParams) *agentlink.ClientInfo {
 	if name == "" {
 		return nil
 	}
-	return &agentlink.ClientInfo{Name: name, Version: strings.TrimSpace(p.ClientInfo.Version)}
+	return &agentlink.ClientInfo{Agent: name, Name: name, Version: strings.TrimSpace(p.ClientInfo.Version)}
 }
 
 // pruneAgentIdentities drops what sessions that have gone away reported.

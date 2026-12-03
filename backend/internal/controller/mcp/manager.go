@@ -173,6 +173,18 @@ func (m *Manager) AgentClient(workspaceID int64) *agentlink.ClientInfo {
 	return srv.AgentClient()
 }
 
+// Agents lists every agent attached to the workspace, none when no server
+// runs for it.
+func (m *Manager) Agents(workspaceID int64) []agentlink.ClientInfo {
+	m.mu.RLock()
+	srv, ok := m.servers[workspaceID]
+	m.mu.RUnlock()
+	if !ok || srv == nil {
+		return nil
+	}
+	return srv.Agents()
+}
+
 // AgentTaskBody is a task's body as the workspace's agent is handed it: see
 // WorkspaceServer.AgentTaskBody.
 func (m *Manager) AgentTaskBody(ctx context.Context, workspaceID int64, userID string, taskID, agentNoteID int64, body string) string {
