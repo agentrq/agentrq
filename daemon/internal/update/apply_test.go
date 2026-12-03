@@ -203,6 +203,9 @@ func TestDetectMode(t *testing.T) {
 		// must be the one that leaves a daemon running.
 		"launchd's variable elsewhere": {map[string]string{"XPC_SERVICE_NAME": "x"}, "linux", ModeReexec},
 		"an empty launchd job name":    {map[string]string{"XPC_SERVICE_NAME": "  "}, "darwin", ModeReexec},
+		// What a shell in a terminal inherits from the app it runs in.
+		"in Terminal.app":         {map[string]string{"XPC_SERVICE_NAME": "0"}, "darwin", ModeReexec},
+		"in an app from the Dock": {map[string]string{"XPC_SERVICE_NAME": "application.com.googlecode.iterm2.1234.5678"}, "darwin", ModeReexec},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := DetectMode(env(tc.vars), tc.goos); got != tc.want {
