@@ -7,6 +7,7 @@ package mcp
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/mustafaturan/monoflake"
 
@@ -87,17 +88,42 @@ func TestAgentDraftEndsWithTheFooter(t *testing.T) {
 	t.Cleanup(func() { bus.Unsubscribe(100, "", sub) })
 	rec.ps.bus, rec.ps.agentDrafts = bus, map[int64]agentlink.DraftSnapshot{}
 
+	// The native engine's footer always names its task.
+	footer := usageText("")
+	footer.TaskID = monoflake.ID(42).String()
 	rec.ps.StreamAgentDraft(ctx, "acp1:a", 42, agentlink.Draft{Turn: 7, Text: "Hello", Full: true})
 	draftEvent(t, sub)
-	rec.ps.HandleAgentTelemetry(ctx, "sess-1", usageText(""))
+	rec.ps.HandleAgentTelemetry(ctx, "sess-1", footer)
 	if evt := draftEvent(t, sub); evt.Payload["done"] != true || evt.Payload["taskId"] != monoflake.ID(42).String() {
 		t.Fatalf("payload = %+v, want the draft done", evt.Payload)
 	}
 	if got := rec.ps.AgentDraft(42); got != nil {
 		t.Fatalf("draft = %+v after the footer, want none", got)
 	}
-	rec.ps.HandleAgentTelemetry(ctx, "sess-1", usageText(""))
+	rec.ps.HandleAgentTelemetry(ctx, "sess-1", footer)
 	expectNoEvent(t, sub) // no draft, nothing to end
+
+	// A task deleted mid-turn: its footer finds no task to revise, and still
+	// frees its own draft, never another task's.
+	rec.ps.StreamAgentDraft(ctx, "acp1:a", 42, agentlink.Draft{Turn: 8, Text: "Other", Full: true})
+	rec.ps.StreamAgentDraft(ctx, "acp1:a", 77, agentlink.Draft{Turn: 9, Text: "Gone", Full: true})
+	gone := footer
+	gone.SessionID, gone.TaskID = "sess-unknown", monoflake.ID(77).String()
+	rec.ps.HandleAgentTelemetry(ctx, "sess-unknown", gone)
+	if rec.ps.AgentDraft(77) != nil || rec.ps.AgentDraft(42) == nil {
+		t.Fatalf("drafts 77=%+v 42=%+v, want only the deleted task's dropped", rec.ps.AgentDraft(77), rec.ps.AgentDraft(42))
+	}
+}
+
+func TestStreamAgentDraftArchived(t *testing.T) {
+	ps, sub := draftServer(t)
+	now := time.Now()
+	ps.archivedAt = &now
+	ps.StreamAgentDraft(context.Background(), "acp1:a", 42, agentlink.Draft{Turn: 7, Text: "Hello", Full: true})
+	if got := ps.AgentDraft(42); got != nil {
+		t.Fatalf("draft = %+v in an archived workspace, want none", got)
+	}
+	expectNoEvent(t, sub)
 }
 
 func TestManager_AgentDraft(t *testing.T) {

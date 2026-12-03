@@ -312,6 +312,7 @@ func (e *engineV1) runTurn(d delivery) {
 	e.mu.Lock()
 	s.stopTurn = stopTurn
 	e.mu.Unlock()
+	e.openDraft(s)
 	err = e.peer.call(turnCtx, methodSessionPrompt, promptRequest{
 		SessionID: s.id,
 		Prompt:    promptOf(d),

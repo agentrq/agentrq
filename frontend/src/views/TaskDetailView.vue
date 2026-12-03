@@ -1648,8 +1648,7 @@ const shownThread = computed(() => foldReactions(displayMessages.value, (m) => !
 // The agent's answer as it writes it, until the message that stands for it
 // arrives: that message takes its place in the same render, without the
 // entrance animation, so nothing moves.
-const draftReply = computed(() => (agentDraft.value
-  ? draftReplacedBy(agentDraft.value, threadMessages.value, turnStartedAt(sortedMessages.value)) : null));
+const draftReply = computed(() => (agentDraft.value ? draftReplacedBy(agentDraft.value, threadMessages.value) : null));
 // Until its turn's footer, whatever the task's status says: an agent may mark
 // the task completed and then write its answer.
 const shownDraft = computed(() => (!knownIdle.value && agentDraft.value && agentDraft.value.text.trim() && !draftReply.value

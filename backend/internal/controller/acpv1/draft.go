@@ -25,6 +25,7 @@ const (
 // while a frame goes out, so the turn's end never crosses a late frame.
 type draft struct {
 	mu      sync.Mutex
+	open    bool        // a turn's prompt is running: only then do chunks make frames
 	gen     uint64      // the turn's end moves it on, so a frame due before is dropped
 	timer   *time.Timer // the next frame, when one is due
 	last    time.Time   // when the last frame went
@@ -38,7 +39,7 @@ type draft struct {
 func (e *engineV1) draftThought(s *session) {
 	line := thoughtLine(s.proj.thoughtSoFar(2 * maxThoughtLineBytes))
 	s.draft.mu.Lock()
-	changed := line != "" && line != s.draft.thought
+	changed := s.draft.open && line != "" && line != s.draft.thought
 	if changed {
 		s.draft.thought = line
 	}
@@ -55,7 +56,7 @@ func (e *engineV1) scheduleDraft(s *session) {
 	d := &s.draft
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.timer != nil {
+	if !d.open || d.timer != nil {
 		return
 	}
 	gen := d.gen
@@ -80,17 +81,26 @@ func (e *engineV1) sendDraft(s *session, gen uint64) {
 	if d.turn == 0 {
 		d.turn = time.Now().UnixMilli()
 	}
-	frame := agentlink.Draft{Turn: d.turn, Thought: d.thought, Offset: d.sent, Text: text[d.sent:]}
-	if d.frames%draftFullEvery == 0 {
-		frame.Offset, frame.Text, frame.Full = 0, text, true
+	frame := agentlink.Draft{Turn: d.turn, Thought: d.thought, Offset: 0, Text: text, Full: true}
+	// A shorter text than was sent is a reply taken meanwhile: whole again.
+	if d.frames%draftFullEvery != 0 && d.sent <= len(text) {
+		frame.Offset, frame.Text, frame.Full = d.sent, text[d.sent:], false
 	}
 	d.sent, d.last = len(text), time.Now()
 	d.frames++
 	e.ws.StreamAgentDraft(e.ctx, e.linkID, taskID, frame)
 }
 
+// openDraft starts a turn's draft, as its prompt goes to the agent: what it
+// writes before (a load's replay) or after (past its turn's end) is no draft.
+func (e *engineV1) openDraft(s *session) {
+	s.draft.mu.Lock()
+	s.draft.open = true
+	s.draft.mu.Unlock()
+}
+
 // endDraft ends the turn's draft before its reply is posted: no frame goes
-// after it. It reports whether any went at all.
+// after it, until the next turn opens one. It reports whether any went at all.
 func (e *engineV1) endDraft(s *session) bool {
 	d := &s.draft
 	d.mu.Lock()
@@ -100,7 +110,7 @@ func (e *engineV1) endDraft(s *session) bool {
 	}
 	streamed := d.frames > 0
 	d.gen++
-	d.timer, d.last, d.turn, d.sent, d.frames, d.thought = nil, time.Time{}, 0, 0, 0, ""
+	d.open, d.timer, d.last, d.turn, d.sent, d.frames, d.thought = false, nil, time.Time{}, 0, 0, 0, ""
 	return streamed
 }
 

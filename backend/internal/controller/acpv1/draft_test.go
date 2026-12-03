@@ -165,6 +165,41 @@ func TestDraft(t *testing.T) {
 		s := &session{}
 		s.draft.gen = 1
 		(&engineV1{}).sendDraft(s, 0) // would panic on the nil workspace if it went on
+		s.draft.gen = 0
+		(&engineV1{}).sendDraft(s, 0) // nor for a session with no task
+	})
+
+	t.Run("chunks past the turn's end make no frame, until the next turn", func(t *testing.T) {
+		shrink(t, &draftEvery, 0)
+		rec, a, l, p := draftTurn(t, agentOpts{})
+		a.chunk("sess-1", "agent_message_chunk", "Done")
+		rec.wait(t, func() bool { return len(rec.drafts) == 1 })
+		a.answer(p, `{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		a.chunk("sess-1", "agent_thought_chunk", "Late thought.")
+		a.chunk("sess-1", "agent_message_chunk", " and late")
+		a.sync(l)
+		time.Sleep(20 * time.Millisecond) // a frame's timer would have run
+		if f := rec.frames(); len(f) != 1 {
+			t.Fatalf("frames were %+v, want none after the turn's end", f)
+		}
+	})
+
+	t.Run("a reply taken between two frames makes the next one whole", func(t *testing.T) {
+		shrink(t, &draftEvery, 0)
+		rec, a, l := midTurn(t, agentOpts{})
+		a.chunk("sess-1", "agent_message_chunk", "Hello world")
+		rec.wait(t, func() bool { return len(rec.drafts) == 1 })
+		e := l.(*link).e
+		e.mu.Lock()
+		s := e.sessions.byTask[42]
+		e.mu.Unlock()
+		s.proj.takeReply() // 11 bytes sent, none left
+		a.chunk("sess-1", "agent_message_chunk", "ok")
+		rec.wait(t, func() bool { return len(rec.drafts) == 2 })
+		if f := rec.frames()[1].d; !f.Full || f.Offset != 0 || f.Text != "ok" {
+			t.Fatalf("frame was %+v, want the whole of what is left", f)
+		}
 	})
 }
 

@@ -4,6 +4,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { createApp, h, nextTick, ref } from 'vue'
+import { createPinia } from 'pinia'
 
 const rendered = []
 vi.mock('../src/utils/markdown', async (original) => {
@@ -44,5 +45,27 @@ describe('AgentDraftBody', () => {
     text.value = 'One\n\nTwo and more\n\nThree'
     await nextTick()
     expect(rendered).toEqual(['Two and more', 'Three'])
+  })
+})
+
+describe('AgentDraftBody and built-in drawers', () => {
+  it('draws a closed math fence as the stored message does, and leaves an open one as code', () => {
+    const el = document.createElement('div')
+    const text = ref('Energy:\n\n```math\nE = mc^2\n```\n\n```math\na^2')
+    app = createApp({ render: () => h(AgentDraftBody, { text: text.value }) })
+    app.use(createPinia())
+    app.mount(el)
+    expect(rendered).not.toContain('```math\nE = mc^2\n```')
+    expect(el.querySelectorAll('pre')).toHaveLength(1)
+    expect(el.textContent).toContain('a^2')
+  })
+
+  it('leaves a math fence the drawer refuses, an empty one, as the code it is', () => {
+    const el = document.createElement('div')
+    app = createApp({ render: () => h(AgentDraftBody, { text: 'None:\n\n```math\n```' }) })
+    app.use(createPinia())
+    app.mount(el)
+    expect(rendered).toContain('```math\n```')
+    expect(el.querySelectorAll('pre')).toHaveLength(1)
   })
 })

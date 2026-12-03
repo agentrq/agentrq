@@ -19,6 +19,9 @@ import (
 // is, once, when the turn ends. A frame that does not follow the draft kept
 // leaves it as it was; the next whole one replaces it.
 func (ps *WorkspaceServer) StreamAgentDraft(_ context.Context, _ string, taskID int64, d agentlink.Draft) {
+	if ps.isArchived() {
+		return // its reply would be refused: no answer to show being written
+	}
 	ps.agentDraftsMu.Lock()
 	draft, ok := ps.agentDrafts[taskID]
 	switch {
@@ -64,5 +67,5 @@ func (ps *WorkspaceServer) dropAgentDraft(taskID int64) {
 func (ps *WorkspaceServer) publishAgentDraft(taskID int64, payload map[string]any) {
 	payload["taskId"] = monoflake.ID(taskID).String()
 	payload["workspaceId"] = monoflake.ID(ps.workspaceID).String()
-	ps.bus.Publish(ps.workspaceID, ps.userID, eventbus.Event{Type: "agent.draft", Payload: payload})
+	ps.bus.PublishTransient(ps.workspaceID, ps.userID, eventbus.Event{Type: "agent.draft", Payload: payload})
 }

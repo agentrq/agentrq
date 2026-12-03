@@ -44,24 +44,36 @@ export function applyDraftFrame(draft, frame) {
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
+// A line that may still belong to the block before a blank line: indented, a
+// list item (a loose list is one list) or a link definition.
+const CONTINUES = /^(\s|[-*+]\s|\d{1,9}[.)]\s|\[[^\]]+\]:)/
 
 /**
- * Markdown cut into blocks at blank lines, keeping a fenced block whole, so a
- * draft re-renders only its last block as text arrives.
+ * Markdown cut into blocks where a blank line ends one for certain, keeping a
+ * fenced block, a list and an indented continuation whole, so a draft
+ * re-renders only its last block and still reads as the stored message will.
  */
 export function draftBlocks(text) {
   const blocks = []
   let block = []
+  let blank = 0
   let fence = ''
   for (const line of text.split('\n')) {
+    if (!fence && line.trim() === '') {
+      blank += 1
+      continue
+    }
+    if (blank && block.length) {
+      if (fence || CONTINUES.test(line)) block.push(...Array(blank).fill(''))
+      else {
+        blocks.push(block.join('\n'))
+        block = []
+      }
+    }
+    blank = 0
     const marker = line.match(FENCE)
     if (marker && !fence) fence = marker[1]
     else if (fence && line.trim().startsWith(fence) && /^[`~]+$/.test(line.trim())) fence = ''
-    if (!fence && line.trim() === '') {
-      if (block.length) blocks.push(block.join('\n'))
-      block = []
-      continue
-    }
     block.push(line)
   }
   if (block.length) blocks.push(block.join('\n'))
@@ -69,14 +81,18 @@ export function draftBlocks(text) {
 }
 
 /**
- * The agent's message that stands for the draft: one written since the turn
+ * The agent's message that stands for the draft: one written since the draft
  * began whose text starts with the draft's. The turn's reply always does, as
- * does the agent's own reply carrying the same text. Null when none has come.
+ * does the agent's own reply carrying the same text. Null when none has come,
+ * and for a draft of no text yet, which any message would start with.
  */
-export function draftReplacedBy(draft, messages, since) {
+export function draftReplacedBy(draft, messages) {
   const want = draft.text.trim()
+  if (!want) return null
+  // A second of slack: a time stored to the second still counts.
+  const since = draft.turn - 1000
   const found = messages.findLast((m) => m.sender === 'agent'
-    && !(since && new Date(m.createdAt).getTime() < since)
+    && new Date(m.createdAt).getTime() >= since
     && (m.text || '').trim().startsWith(want))
   return found ? found.id : null
 }

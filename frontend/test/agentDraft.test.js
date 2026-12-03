@@ -51,13 +51,18 @@ describe('applyDraftFrame', () => {
 })
 
 describe('draftBlocks', () => {
-  it('cuts at blank lines', () => {
-    expect(draftBlocks('# Title\n\nOne\ntwo\n\n\n- a\n- b')).toEqual(['# Title', 'One\ntwo', '- a\n- b'])
+  it('cuts where a blank line ends a block for certain', () => {
+    expect(draftBlocks('# Title\n\nOne\ntwo\n\n\nThree\n\n---')).toEqual(['# Title', 'One\ntwo', 'Three', '---'])
+  })
+
+  it('keeps a list whole, loose items and continuations too, as the stored message reads it', () => {
+    const list = '- step\n\n  detail\n\n- next\n\n1) one\n\n[ref]: https://example.com'
+    expect(draftBlocks(`Intro\n\n${list}\n\nAfter`)).toEqual([`Intro\n\n${list}`, 'After'])
   })
 
   it('keeps a fenced block whole, blank lines and all, up to its own closing fence', () => {
-    const text = 'Before\n\n```js\nconst a = 1\n\n~~~\nconst b = 2\n```\n\nAfter'
-    expect(draftBlocks(text)).toEqual(['Before', '```js\nconst a = 1\n\n~~~\nconst b = 2\n```', 'After'])
+    const text = 'Before\n\n```js\nconst a = 1\n\n~~~\n\nconst b = 2\n```\n\nAfter'
+    expect(draftBlocks(text)).toEqual(['Before', '```js\nconst a = 1\n\n~~~\n\nconst b = 2\n```', 'After'])
   })
 
   it('keeps a fence still open as the last block', () => {
@@ -67,28 +72,33 @@ describe('draftBlocks', () => {
   it('makes no block of nothing', () => {
     expect(draftBlocks('')).toEqual([])
     expect(draftBlocks('\n\n')).toEqual([])
+    expect(draftBlocks('\n\nText')).toEqual(['Text'])
   })
 })
 
 describe('draftReplacedBy', () => {
-  const draft = { text: 'The fix is in.  ' }
+  const turn = Date.parse('2026-12-03T09:00:00Z')
+  const draft = { turn, text: 'The fix is in.  ' }
   const agent = (id, text, createdAt = '2026-12-03T09:00:10Z') => ({ id, sender: 'agent', text, createdAt })
 
-  it('finds the agent\'s message since the turn began that starts with the draft', () => {
-    const since = new Date('2026-12-03T09:00:00Z').getTime()
+  it('finds the agent\'s message since the draft began that starts with it', () => {
     const messages = [
       agent('old', 'The fix is in. Earlier turn.', '2026-12-03T08:00:00Z'),
       { id: 'h', sender: 'human', text: 'The fix is in.', createdAt: '2026-12-03T09:00:05Z' },
       agent('progress', 'Working on it'),
       agent('reply', '  The fix is in. Tests pass.'),
     ]
-    expect(draftReplacedBy(draft, messages, since)).toBe('reply')
-    expect(draftReplacedBy(draft, messages.slice(0, 3), since)).toBe(null)
+    expect(draftReplacedBy(draft, messages)).toBe('reply')
+    expect(draftReplacedBy(draft, messages.slice(0, 3))).toBe(null)
   })
 
-  it('reads every agent message when the turn has no start, and one with no text as empty', () => {
-    expect(draftReplacedBy(draft, [agent('a', 'The fix is in.', '2020-01-01T00:00:00Z')], null)).toBe('a')
-    expect(draftReplacedBy(draft, [{ id: 'card', sender: 'agent', createdAt: '2026-12-03T09:00:10Z' }], null)).toBe(null)
+  it('counts a message stored to the second, and one with no text as empty', () => {
+    expect(draftReplacedBy(draft, [agent('a', 'The fix is in.', '2026-12-03T08:59:59.500Z')])).toBe('a')
+    expect(draftReplacedBy(draft, [{ id: 'card', sender: 'agent', createdAt: '2026-12-03T09:00:10Z' }])).toBe(null)
+  })
+
+  it('stands for nothing while the draft has no text, which any message starts with', () => {
+    expect(draftReplacedBy({ turn, text: '  ' }, [agent('a', 'Anything')])).toBe(null)
   })
 })
 
