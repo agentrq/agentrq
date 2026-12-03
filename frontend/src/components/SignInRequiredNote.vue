@@ -65,8 +65,8 @@ async function show() {
         {{ agent || 'The agent' }} is not running on one of your machines, so it signs in where it runs, as the note says.
       </p>
       <template v-else>
-        <p>
-          On {{ session.machineName || 'its machine' }}. The agent reads an API key when it starts, so after saving one,
+        <p data-test="sign-in-note-where">
+          It signs in on the machine running it, and reads an API key only when it starts: after saving one,
           restart it from <router-link :to="terminalPath(session)" class="underline font-semibold text-gray-900 dark:text-zinc-100" @click="open = false">its terminal</router-link>.
         </p>
         <UnverifiedAgentConsent v-if="unverified" v-model="allowUnverified" id-prefix="sign-in-note" :agent="agent" />

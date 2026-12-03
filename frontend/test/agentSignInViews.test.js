@@ -77,7 +77,7 @@ beforeEach(() => {
   api.startAgentSignIn.mockResolvedValue({ session: { id: 's9', kind: 'acp-login' } })
   api.saveAcpAgentKeys.mockResolvedValue(true)
   api.answerAgentSignIn.mockResolvedValue(true)
-  api.fetchWorkspaceSession.mockResolvedValue({ id: 's1', machineId: 'm1', machineName: 'studio', kind: 'acp-gateway' })
+  api.fetchWorkspaceSession.mockResolvedValue({ id: 's1', machineId: 'm1', kind: 'acp-gateway' })
   api.fetchAcpAgents.mockResolvedValue({ agents: [] })
 })
 
@@ -314,7 +314,6 @@ describe('SignInRequiredNote', () => {
     expect(api.fetchAcpAuthMethods).toHaveBeenCalledWith('m1', 'example-agent')
     const dialog = q('[data-test="sign-in-note-dialog"]')
     expect(dialog.textContent).toContain('Sign example-agent in')
-    expect(dialog.textContent).toContain('On studio.')
     expect(q('[data-test="router-link"]').getAttribute('href')).toBe('/sessions/s1')
     expect(q('#sign-in-note-allow-unverified')).toBeNull()
     expect(qa('[data-test="sign-in-note-sign-in-method"]')).toHaveLength(3)
@@ -375,11 +374,12 @@ describe('SignInRequiredNote', () => {
     expect(api.fetchAcpAuthMethods).not.toHaveBeenCalled()
   })
 
-  it('names the machine plainly when the session does not', async () => {
-    api.fetchWorkspaceSession.mockResolvedValue({ id: 's1', machineId: 'm1' })
+  it('says where the agent signs in, and that a key needs a restart', async () => {
     await open()
     await settle()
-    expect(q('[data-test="sign-in-note-dialog"]').textContent).toContain('On its machine.')
+    expect(q('[data-test="sign-in-note-where"]').textContent.replace(/\s+/g, ' ').trim()).toBe(
+      'It signs in on the machine running it, and reads an API key only when it starts: after saving one, restart it from its terminal.'
+    )
   })
 
   it('says why the machine could not be found', async () => {
