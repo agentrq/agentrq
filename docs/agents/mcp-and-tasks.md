@@ -203,6 +203,12 @@ several agents attached, a task naming none is named to one free agent as it
 is pushed (`claimUnnamed`); offered to all, two would start it. With one
 agent the workspace is one lane, as before.
 
+**A reply records its writer's agent, model and level as IDs, from the
+context** (`withTaskAgent`, `CreateMessage`); only the task read and the
+reply's own events name them (`MessageWriters`). The page keeps a reply's
+names when a payload has none (`keepWriters`), so a publisher that skips the
+lookup blanks nothing.
+
 **Ask the database the question you actually have.** Both push paths used to
 list the workspace unfiltered to look at one or two statuses, which fetches a
 hundred whole tasks — bodies, responses, a JSON unmarshal of every attachment —

@@ -587,7 +587,7 @@ func New(cfg Config) (*App, error) {
 				uid := monoflake.IDFromBase62(workspaceOwner).Int64()
 				return repo.GetNextTask(ctx, workspaceID, uid)
 			},
-			agentTasks{repo: repo, pubsub: pubsubSvc, bus: bus, ids: ids, workspaceID: workspaceID, owner: workspaceOwner}.reply,
+			agentTasks{repo: repo, pubsub: pubsubSvc, bus: bus, ids: ids, workspaceID: workspaceID, owner: workspaceOwner, agents: crudCtrl}.reply,
 			func(ctx context.Context, taskID int64, messageID int64, metadata any) error {
 				existingMetadata := make(map[string]any)
 				if m, err := repo.SystemGetMessage(ctx, messageID); err == nil && len(m.Metadata) > 0 {
@@ -628,7 +628,7 @@ func New(cfg Config) (*App, error) {
 				}
 				return err
 			},
-			agentTasks{repo: repo, pubsub: pubsubSvc, bus: bus, ids: ids, workspaceID: workspaceID, owner: workspaceOwner}.editMessage,
+			agentTasks{repo: repo, pubsub: pubsubSvc, bus: bus, ids: ids, workspaceID: workspaceID, owner: workspaceOwner, agents: crudCtrl}.editMessage,
 			func(ctx context.Context, tools []string) error {
 				return crudCtrl.UpdateWorkspaceAutoAllowedTools(ctx, entity.UpdateWorkspaceAutoAllowedToolsRequest{
 					WorkspaceID: workspace.ID,

@@ -149,3 +149,33 @@ func TestHandleUpdateTaskStatus_RecordsTheCallingAgent(t *testing.T) {
 		}
 	})
 }
+
+// A reply is put down to the agent that wrote it, with the model and
+// reasoning level its session last reported.
+func TestHandleReply_RecordsTheWritingAgent(t *testing.T) {
+	ps, sessionID, _ := connectedIdentityServer(t, "acp-bridge")
+	ps.HandleAgentIdentity(context.Background(), sessionID, agentlink.IdentityReport{Agent: "codex-acp", Name: "codex"})
+	ps.agentModels = map[string]agentlink.ModelsSnapshot{sessionID: {CurrentModel: "gpt-5", Models: []agentlink.Model{{ID: "gpt-5", Name: "GPT-5"}}}}
+	ps.agentEffort = map[string]agentlink.EffortSnapshot{sessionID: {CurrentEffort: "high", Efforts: []agentlink.Effort{{ID: "high", Name: "High"}}}}
+	var asked, got entity.TaskAgent
+	ps.registerTaskAgent = func(_ context.Context, a entity.TaskAgent) entity.TaskAgent {
+		asked = a
+		a.ID, a.ModelID, a.EffortID = 7, 8, 9
+		return a
+	}
+	ps.reply = func(ctx context.Context, _, _ string, _ []entity.Attachment, _ any) (int64, error) {
+		got = entity.GetTaskAgent(ctx)
+		return 1, nil
+	}
+
+	res, _, err := ps.handleReply(context.Background(), toolCallOn(t, ps, sessionID), ReplyParams{TaskID: monoflake.ID(42).String(), Text: "done"})
+	if err != nil || res.IsError {
+		t.Fatalf("handleReply: error %v, result %v; want the reply sent", err, res)
+	}
+	if want := (entity.TaskAgent{Name: "codex", Model: "GPT-5", Effort: "High"}); asked != want {
+		t.Errorf("registered %+v, want %+v", asked, want)
+	}
+	if got.ID != 7 || got.ModelID != 8 || got.EffortID != 9 {
+		t.Errorf("the reply was written as %+v, want the registered IDs", got)
+	}
+}

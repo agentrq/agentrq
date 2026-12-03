@@ -76,6 +76,21 @@ export function agentTitle(id, registry = []) {
 }
 
 /**
+ * An agent as people know it, by either of its names: the title it reports
+ * when it is attached, else agentTitle's; "Agent" for none.
+ */
+export function agentDisplayName(workspace, agent) {
+  if (!agent) return 'Agent'
+  return attachedAgents(workspace).find((a) => a.agent === agent || a.name === agent)?.title || agentTitle(agent)
+}
+
+/** Who wrote a reply, as its header names it: "Codex · GPT-5 · High", or "Agent". */
+export function messageWriter(workspace, message) {
+  if (!message.agent) return 'Agent'
+  return [agentDisplayName(workspace, message.agent), message.agentModel, message.agentEffort].filter(Boolean).join(' · ')
+}
+
+/**
  * The New Task form's rail: the agents attached to the workspace first, by the
  * id each was started as, then those a launch offers, each once. Any of them
  * may be the task's, running or not.

@@ -4,6 +4,8 @@
 
 package agentlink
 
+import "strings"
+
 // Effort is one reasoning level the connected agent offers.
 type Effort struct {
 	ID          string `json:"id"`
@@ -35,4 +37,18 @@ type EffortSnapshot struct {
 // Selectable reports whether a choice can be written back.
 func (s EffortSnapshot) Selectable() bool {
 	return s.CanSet && s.ConfigID != ""
+}
+
+// CurrentEffortName is the display name of the level the session runs at:
+// the name its list gives the current ID, or the ID itself, or "".
+func (s EffortSnapshot) CurrentEffortName() string {
+	if s.CurrentEffort == "" {
+		return ""
+	}
+	for _, e := range s.Efforts {
+		if e.ID == s.CurrentEffort && strings.TrimSpace(e.Name) != "" {
+			return strings.TrimSpace(e.Name)
+		}
+	}
+	return s.CurrentEffort
 }

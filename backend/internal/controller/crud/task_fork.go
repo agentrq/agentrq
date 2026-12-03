@@ -96,14 +96,17 @@ func (c *controller) ForkTask(ctx context.Context, req entity.ForkTaskRequest) (
 	copies := make([]model.Message, len(msgs))
 	for i, m := range msgs {
 		copies[i] = model.Message{
-			ID:          c.idgen.NextID(),
-			CreatedAt:   m.CreatedAt,
-			TaskID:      fork.ID,
-			UserID:      m.UserID,
-			Sender:      m.Sender,
-			Text:        m.Text,
-			Attachments: copyAtts(m.Attachments),
-			Metadata:    forkMetadata(m.Metadata),
+			ID:            c.idgen.NextID(),
+			CreatedAt:     m.CreatedAt,
+			TaskID:        fork.ID,
+			UserID:        m.UserID,
+			Sender:        m.Sender,
+			Text:          m.Text,
+			Attachments:   copyAtts(m.Attachments),
+			Metadata:      forkMetadata(m.Metadata),
+			AgentID:       m.AgentID,
+			AgentModelID:  m.AgentModelID,
+			AgentEffortID: m.AgentEffortID,
 		}
 	}
 

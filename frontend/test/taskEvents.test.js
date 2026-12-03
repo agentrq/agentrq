@@ -51,6 +51,22 @@ describe('mergeTaskUpdate', () => {
     expect(mergeTaskUpdate({ id: 't1', messages: [human] }, plain).messages).toBe(plain.messages)
   })
 
+  // Only some payloads name a reply's writer; it never changes, so a copy
+  // that names none keeps the one on screen.
+  it("keeps each reply's writer when the event names none", () => {
+    const named = { id: 'a1', sender: 'agent', text: 'old', agent: 'codex', agentModel: 'GPT-5', agentEffort: 'High' }
+    const human = { id: 'h1', sender: 'human', text: 'hi' }
+    const merged = mergeTaskUpdate({ id: 't1', messages: [named, human] }, { id: 't1', messages: [{ id: 'a1', sender: 'agent', text: 'new' }, human] })
+    expect(merged.messages[0]).toEqual({ ...named, text: 'new' })
+    expect(merged.messages[1]).toBe(human)
+
+    const renamed = { id: 't1', messages: [{ id: 'a1', sender: 'agent', agent: 'gemini' }] }
+    expect(mergeTaskUpdate({ id: 't1', messages: [named] }, renamed).messages).toBe(renamed.messages)
+    const fresh = { id: 't1', messages: [human] }
+    expect(mergeTaskUpdate({ id: 't1' }, fresh).messages).toBe(fresh.messages)
+    expect(mergeTaskUpdate({ id: 't1', messages: [] }, { id: 't1', messages: 'oops' }).messages).toBe('oops')
+  })
+
   it('takes the scalar fields from the event', () => {
     const merged = mergeTaskUpdate(task(), task({ status: 'completed', title: 'Renamed' }))
     expect(merged.status).toBe('completed')

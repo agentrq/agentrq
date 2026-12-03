@@ -19,7 +19,7 @@ const { startTaskAgent, useTaskAgentStart } = await import('../src/composables/u
 const { default: TaskAgentWaiting } = await import('../src/components/TaskAgentWaiting.vue')
 const { loadAcpRegistry, resetAcpRegistry } = await import('../src/composables/useAcpRegistry')
 const { rememberLaunchChoice } = await import('../src/composables/useAgentLaunch')
-const { isAgentAttached, attachedAgents, agentTitle } = await import('../src/composables/useAgentPicker')
+const { isAgentAttached, attachedAgents, agentTitle, agentDisplayName, messageWriter } = await import('../src/composables/useAgentPicker')
 
 const settle = () => new Promise((r) => setTimeout(r, 0))
 const WS = { id: 'ws1', agents: [{ agent: 'codex-acp', name: 'codex', title: 'Codex' }] }
@@ -52,6 +52,18 @@ describe('the agents attached', () => {
     expect(agentTitle('claude-code')).toBe('Claude Code')
     expect(agentTitle('codex-acp', [null, { id: 'codex-acp', name: 'Codex' }])).toBe('Codex')
     expect(agentTitle('mine')).toBe('mine')
+  })
+
+  it('names an agent and the writer of a reply as people know them', () => {
+    const ws = { agents: [{ agent: 'codex-acp', name: 'codex', title: 'Codex' }, { agent: 'gemini', name: 'gemini' }] }
+    expect(agentDisplayName(ws, '')).toBe('Agent')
+    expect(agentDisplayName(ws, 'codex')).toBe('Codex')
+    expect(agentDisplayName(ws, 'codex-acp')).toBe('Codex')
+    expect(agentDisplayName(ws, 'gemini')).toBe('gemini')
+    expect(agentDisplayName(ws, 'claude-code')).toBe('Claude Code')
+    expect(messageWriter(ws, { sender: 'agent' })).toBe('Agent')
+    expect(messageWriter(ws, { agent: 'codex', agentModel: 'GPT-5', agentEffort: 'High' })).toBe('Codex · GPT-5 · High')
+    expect(messageWriter(ws, { agent: 'claude-code' })).toBe('Claude Code')
   })
 })
 

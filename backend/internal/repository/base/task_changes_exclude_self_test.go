@@ -260,3 +260,32 @@ func TestByWorkspaceIsStamped(t *testing.T) {
 		t.Errorf("status changes = %+v, want the agent's put down to %d, the person's to none", moves, tcWorkspace)
 	}
 }
+
+// An agent's message is put down to the agent, model and reasoning level the
+// context names, unless it names its own; a person's to none.
+func TestMessageWriterIsStamped(t *testing.T) {
+	d := historyDBs(t)[0]
+	repo := New(&mockDB{db: d.db})
+	ctx := entity.WithTaskAgent(context.Background(), entity.TaskAgent{ID: 7, ModelID: 8, EffortID: 9})
+	if _, err := repo.CreateTask(ctx, tcTask(1, tcUser, tcWorkspace, 0)); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []model.Message{
+		{ID: 1, TaskID: 1, UserID: tcUser, Sender: "agent"},
+		{ID: 2, TaskID: 1, UserID: tcUser, Sender: "agent", AgentID: 5},
+		{ID: 3, TaskID: 1, UserID: tcUser, Sender: "human"},
+	} {
+		if err := repo.CreateMessage(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var msgs []model.Message
+	d.db.Order("id").Find(&msgs)
+	var got [][3]int64
+	for _, m := range msgs {
+		got = append(got, [3]int64{m.AgentID, m.AgentModelID, m.AgentEffortID})
+	}
+	if want := [][3]int64{{7, 8, 9}, {5, 0, 0}, {0, 0, 0}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("messages put down to %v, want %v", got, want)
+	}
+}

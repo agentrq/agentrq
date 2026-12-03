@@ -40,9 +40,9 @@ type (
 		// Start puts every agent and model name in kv, and starts writing
 		// new ones to the tables.
 		Start(ctx context.Context) error
-		// Register files the agent's name and its model's, and returns the
-		// agent with the IDs a status change records. An agent that named
-		// nobody comes back with neither.
+		// Register files the agent's name, its model's and its reasoning
+		// level's, and returns the agent with the IDs a status change or a
+		// message records. An agent that named nobody comes back with none.
 		Register(ctx context.Context, a entity.TaskAgent) entity.TaskAgent
 		// Names returns the names filed under the given IDs. An ID nothing is
 		// filed under is left out.
@@ -153,6 +153,9 @@ func (c *controller) Register(ctx context.Context, a entity.TaskAgent) entity.Ta
 	if registered.Model = truncateName(a.Model, maxModelName); registered.Model != "" {
 		registered.ModelID = nameID(registered.Model)
 		c.cacheAndQueue(ctx, modelKey(registered.ModelID), c.pendingModels, registered.ModelID, registered.Model)
+	}
+	if registered.EffortID = c.RegisterEffort(ctx, a.Effort); registered.EffortID != 0 {
+		registered.Effort = truncateName(a.Effort, maxEffortName)
 	}
 	return registered
 }

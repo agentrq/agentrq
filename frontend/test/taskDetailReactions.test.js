@@ -136,7 +136,14 @@ describe('a reply of one emoji', () => {
     expect(badges()).toEqual(['Agent reacted ✅', 'You reacted 👍'])
     // Neither reaction is a bubble of its own.
     expect(el.textContent).not.toMatch(/You · .*You ·/s)
-    expect([...el.querySelectorAll('span')].filter((s) => /^Agent · /.test(s.textContent))).toHaveLength(1)
+    expect([...el.querySelectorAll('[data-test="message-writer"]')].map((s) => s.textContent)).toEqual(['Agent'])
+  })
+
+  // Each reply names the agent, model and reasoning level that wrote it.
+  it('names the writer of each reply in its header', async () => {
+    messages.push(human('m3', 'and this?', 2), { ...agent('m4', 'on it', 3), agent: 'claude-code', agentModel: 'Opus', agentEffort: 'High' })
+    const { el } = await mount()
+    expect([...el.querySelectorAll('[data-test="message-writer"]')].map((s) => s.textContent)).toEqual(['Agent', 'Claude Code · Opus · High'])
   })
 
   it("sits at the bottom right of the agent's message, and on the edge of the person's bubble", async () => {

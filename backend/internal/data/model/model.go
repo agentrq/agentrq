@@ -465,6 +465,13 @@ type (
 		// person or the server. The sender cannot tell: the supervisor's
 		// replies are the human's.
 		ByWorkspaceID int64 `gorm:"not null;default:0"`
+		// AgentID, AgentModelID and AgentEffortID are the agent, model and
+		// reasoning level that wrote an agent's message, filed under their
+		// names' hashes in agents, agent_models and agent_efforts; zero for
+		// a person's, or for one whose writer named none.
+		AgentID       int64 `gorm:"not null;default:0"`
+		AgentModelID  int64 `gorm:"not null;default:0"`
+		AgentEffortID int64 `gorm:"not null;default:0"`
 	}
 
 	// Telemetry record for user and workspace actions

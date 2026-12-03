@@ -10,6 +10,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/mustafaturan/monoflake"
@@ -188,14 +189,96 @@ func TestForwardCRUDEvent(t *testing.T) {
 	}
 }
 
-// stubLastAgents answers LastTaskAgents from a fixed map, or with err.
+// stubLastAgents answers LastTaskAgents and MessageWriters from fixed maps,
+// or with err.
 type stubLastAgents struct {
-	names map[int64]string
-	err   error
+	names   map[int64]string
+	writers map[int64]entity.TaskAgent
+	err     error
 }
 
 func (s stubLastAgents) LastTaskAgents(_ context.Context, _ []int64) (map[int64]string, error) {
 	return s.names, s.err
+}
+
+func (s stubLastAgents) MessageWriters(_ context.Context, _ []model.Message) (map[int64]entity.TaskAgent, error) {
+	return s.writers, s.err
+}
+
+// A reply's event names the agent, model and reasoning level behind each of
+// the task's replies; a message with none, or a failed lookup, names nobody.
+func TestForwardCRUDEvent_NamesEachReply(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{TranslateError: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{}); err != nil {
+		t.Fatal(err)
+	}
+	const task, asked, answered = int64(201), int64(301), int64(302)
+	now := time.Now()
+	for _, row := range []any{
+		&model.Workspace{ID: memParent, UserID: memUser, Name: "parent"},
+		&model.Task{ID: task, WorkspaceID: memParent, UserID: memUser, Title: "a task", Status: "ongoing"},
+		&model.Message{ID: asked, TaskID: task, UserID: memUser, Sender: "human", Text: "go", CreatedAt: now},
+		&model.Message{ID: answered, TaskID: task, UserID: memUser, Sender: "agent", Text: "done", CreatedAt: now.Add(time.Second), AgentID: 7},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := base.New(sqliteConn{db: db})
+	codex := entity.TaskAgent{Name: "codex-acp", Model: "GPT-5", Effort: "High"}
+
+	for _, tc := range []struct {
+		name   string
+		agents lastTaskAgents
+		want   entity.TaskAgent
+	}{
+		{"named", stubLastAgents{writers: map[int64]entity.TaskAgent{answered: codex}}, codex},
+		{"lookup failed", stubLastAgents{err: errors.New("database unavailable")}, entity.TaskAgent{}},
+		{"no namer", nil, entity.TaskAgent{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := eventbus.New()
+			ch := bus.Subscribe(0, monoflake.ID(memUser).String())
+
+			forwardCRUDEvent(context.Background(), repo, tc.agents, bus, entity.CRUDEvent{WorkspaceID: memParent, UserID: memUser, ResourceType: entity.ResourceMessage, Action: entity.ActionMessageCreate, ResourceID: answered})
+
+			select {
+			case line := <-ch:
+				var got struct {
+					Type    string `json:"type"`
+					Payload struct {
+						Messages []map[string]any `json:"messages"`
+					} `json:"payload"`
+				}
+				if err := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(string(line), "data: "))), &got); err != nil {
+					t.Fatal(err)
+				}
+				if got.Type != "reply.received" || len(got.Payload.Messages) != 2 {
+					t.Fatalf("event = %s with %d messages, want reply.received with 2", got.Type, len(got.Payload.Messages))
+				}
+				for _, key := range []string{"agent", "agentModel", "agentEffort"} {
+					if _, ok := got.Payload.Messages[0][key]; ok {
+						t.Fatalf("the person's message carries %s", key)
+					}
+				}
+				reply := got.Payload.Messages[1]
+				for key, want := range map[string]string{"agent": tc.want.Name, "agentModel": tc.want.Model, "agentEffort": tc.want.Effort} {
+					v, ok := reply[key]
+					if want == "" && ok {
+						t.Fatalf("%s = %v, want it left out so the page keeps its own", key, v)
+					}
+					if want != "" && v != want {
+						t.Fatalf("%s = %v, want %q", key, v, want)
+					}
+				}
+			default:
+				t.Fatal("no event")
+			}
+		})
+	}
 }
 
 // A task's event names the agent behind its latest change, so a card names

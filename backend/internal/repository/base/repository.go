@@ -1273,10 +1273,16 @@ func (r *repository) DeleteTask(ctx context.Context, workspaceID, taskID int64, 
 }
 
 // CreateMessage writes a message, put down to the workspace whose agent the
-// context says wrote it, unless the message already names one.
+// context says wrote it, unless the message already names one. An agent's
+// message is put down to the agent, model and reasoning level the context
+// names, likewise.
 func (r *repository) CreateMessage(ctx context.Context, m model.Message) error {
 	if m.ByWorkspaceID == 0 {
 		m.ByWorkspaceID = entity.GetAgentWorkspace(ctx)
+	}
+	if m.Sender == "agent" && m.AgentID == 0 {
+		agent := entity.GetTaskAgent(ctx)
+		m.AgentID, m.AgentModelID, m.AgentEffortID = agent.ID, agent.ModelID, agent.EffortID
 	}
 	if !hasRequestStatus(m.Metadata) {
 		return r.conn(ctx).Create(&m).Error
