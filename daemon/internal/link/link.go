@@ -72,11 +72,12 @@ type Link struct {
 	// several beats before anybody is told it is gone.
 	HeartbeatEvery time.Duration
 
-	// ListAcpAgents and ListAcpModels ask the gateway what it can run,
-	// injected so a dispatch test does not have to shell out to npx. Nil
-	// defaults to the supervisor package's real implementation.
-	ListAcpAgents func(ctx context.Context) []wire.AcpAgent
-	ListAcpModels func(ctx context.Context, dir, agent string) []wire.AcpModel
+	// ListAcpAgents, ListAcpModels and ListAcpAuthMethods ask the gateway
+	// what it can run, injected so a dispatch test does not have to shell out
+	// to npx. Nil defaults to the supervisor package's real implementation.
+	ListAcpAgents      func(ctx context.Context) []wire.AcpAgent
+	ListAcpModels      func(ctx context.Context, dir, agent string, env []string) []wire.AcpModel
+	ListAcpAuthMethods func(ctx context.Context, agent string) wire.AcpAuthMethodsList
 
 	streams  *streams
 	viewers  *viewerCount
@@ -336,6 +337,11 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 		go l.listAcpAgents(ctx, conn, c)
 	case wire.OpListAcpModels:
 		go l.listAcpModels(ctx, conn, c)
+	case wire.OpListAcpAuthMethods:
+		go l.listAcpAuthMethods(ctx, conn, c)
+	case wire.OpSetAcpAgentKeys:
+		// Its own goroutine too: the agent's methods are asked of the gateway.
+		go l.setAcpAgentKeys(ctx, conn, c)
 	case wire.OpRemoveForkDir:
 		// Its own goroutine too: git and deleting a whole tree can take a
 		// minute, and every session on the machine rides this socket.
@@ -465,7 +471,7 @@ func (l *Link) recoverFrom(ctx context.Context, conn *Conn, err error) {
 
 // capabilities is what the hello says this daemon can do.
 func (l *Link) capabilities() []string {
-	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions}
+	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityAcpSignIn}
 	if l.Restarter != nil {
 		caps = append(caps, wire.CapabilityRestart)
 	}
@@ -514,12 +520,80 @@ func (l *Link) listAcpModels(ctx context.Context, conn *Conn, c wire.Control) {
 	if fn == nil {
 		fn = supervisor.ListAcpModels
 	}
-	models := fn(ctx, req.Dir, req.Agent)
+	models := fn(ctx, req.Dir, req.Agent, l.Supervisor.Keys.Env(l.Profile, req.Agent))
 	_ = conn.Control(wire.Control{
 		ID:   c.ID,
 		Op:   wire.OpAcpModels,
 		Body: mustJSON(wire.AcpModelsList{Agent: req.Agent, Models: models}),
 	})
+}
+
+// listAuthMethods asks the gateway how an agent signs in.
+func (l *Link) listAuthMethods(ctx context.Context, agent string) wire.AcpAuthMethodsList {
+	fn := l.ListAcpAuthMethods
+	if fn == nil {
+		fn = supervisor.ListAcpAuthMethods
+	}
+	return fn(ctx, agent)
+}
+
+// listAcpAuthMethods answers how one agent signs in, marking the variables
+// this profile has saved a key for. Always answered, as the other lookups are.
+func (l *Link) listAcpAuthMethods(ctx context.Context, conn *Conn, c wire.Control) {
+	var req wire.ListAcpAuthMethods
+	if err := json.Unmarshal(c.Body, &req); err != nil {
+		l.Log.Warn("unreadable list-auth-methods request", "error", err)
+		_ = conn.Control(wire.Control{ID: c.ID, Op: wire.OpAcpAuthMethods, Body: mustJSON(wire.AcpAuthMethodsList{})})
+		return
+	}
+	list := l.listAuthMethods(ctx, req.Agent)
+	for i := range list.Methods {
+		for j := range list.Methods[i].Vars {
+			v := &list.Methods[i].Vars[j]
+			v.Set = l.Supervisor.Keys.IsSet(l.Profile, req.Agent, v.Name)
+		}
+	}
+	_ = conn.Control(wire.Control{ID: c.ID, Op: wire.OpAcpAuthMethods, Body: mustJSON(list)})
+}
+
+// setAcpAgentKeys saves the keys for an agent's env_var method. The names
+// must be ones the agent itself declares for that method, asked of the
+// gateway here: a server could otherwise set any variable an agent starts
+// with. The values are never logged.
+func (l *Link) setAcpAgentKeys(ctx context.Context, conn *Conn, c wire.Control) {
+	var req wire.SetAcpAgentKeys
+	if err := json.Unmarshal(c.Body, &req); err != nil {
+		l.report(conn, c.ID, "the keys could not be read")
+		return
+	}
+	if l.Supervisor.Keys == nil {
+		l.report(conn, c.ID, "this daemon cannot keep keys")
+		return
+	}
+	declared := map[string]bool{}
+	for _, m := range l.listAuthMethods(ctx, req.Agent).Methods {
+		if m.ID == req.Method && m.Type == "env_var" {
+			for _, v := range m.Vars {
+				declared[v.Name] = true
+			}
+		}
+	}
+	if len(declared) == 0 {
+		l.report(conn, c.ID, fmt.Sprintf("%s offers no API key sign-in called %q on this machine", req.Agent, req.Method))
+		return
+	}
+	for name := range req.Values {
+		if !declared[name] {
+			l.report(conn, c.ID, fmt.Sprintf("%s does not read %s", req.Agent, name))
+			return
+		}
+	}
+	if err := l.Supervisor.Keys.Set(l.Profile, req.Agent, req.Values); err != nil {
+		l.report(conn, c.ID, err.Error())
+		return
+	}
+	l.Log.Info("saved an agent's keys", "agent", req.Agent, "method", req.Method, "variables", len(req.Values))
+	_ = conn.Control(wire.Control{ID: c.ID, Op: wire.OpAcpAgentKeys, Body: mustJSON(wire.AcpAgentKeys{Agent: req.Agent})})
 }
 
 // resizeScreen matches a session's screen to its new window; see

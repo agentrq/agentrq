@@ -95,6 +95,36 @@ func states(t *testing.T, b *fakeBackend, id uint64) []wire.SessionState {
 	return out
 }
 
+// A sign-in is somebody typing into it: it stops with the rest and is not
+// written down to be started again.
+func TestARestartDoesNotBringASignInBack(t *testing.T) {
+	b := newBackend(t)
+	rig := &restartRig{state: t.TempDir()}
+	var note restore.File
+	rig.atRestart = func() {
+		raw, err := os.ReadFile(restore.Path(rig.state))
+		if err == nil {
+			err = json.Unmarshal(raw, &note)
+		}
+		if err != nil {
+			t.Errorf("no note at the handover: %v", err)
+		}
+	}
+	h := start(t, b, rig.option)
+	launch(t, b, h, 7)
+	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
+		SessionID: 8, Kind: "acp-login", Dir: t.TempDir(), Agent: "a", AuthMethod: "login",
+	}))
+	waitFor(t, func() bool { return slices.Contains(h.link.Supervisor.Running("work"), 8) }, "the sign-in never started")
+
+	b.send(t, controlFrame(t, wire.OpRestart, struct{}{}))
+	waitFor(t, func() bool { return rig.count() == 1 }, "the daemon never restarted")
+
+	if len(note.Sessions) != 1 || note.Sessions[0].ID != 7 {
+		t.Errorf("the note said %+v, want only the agent", note)
+	}
+}
+
 // The backend sends neither op to a daemon that does not say it can.
 func TestTheHelloSaysWhatCanBeDoneFromThePanel(t *testing.T) {
 	b := newBackend(t)

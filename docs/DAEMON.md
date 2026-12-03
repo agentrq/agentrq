@@ -269,10 +269,12 @@ daemon.** Anything else is a convention, not a boundary.
 
 ## What it can do, exactly
 
-The daemon runs exactly two agents, and nothing else:
+The daemon runs exactly two agents, and one sign-in, and nothing else:
 
 - `claude-code`
 - `acp-gateway`
+- `acp-login`, which signs an ACP agent in: `acp-gateway --login <method>
+  --agent <agent>`, in a terminal you type the login into
 
 Either can be started on a model you name when you launch it — for Claude Code
 an alias such as `opus` or `sonnet`, or a full model id; leave it blank for the
@@ -296,13 +298,24 @@ The gateway always runs in ACP v1, where it only bridges the agent and AgentRQ
 speaks ACP itself. It needs an agentrqd newer than 0.10.3; a launch on an older
 one is refused.
 
+**Signing an ACP agent in.** The launch forms list how the chosen agent signs
+in, and **Sign in** opens the agent's own login in a terminal on the machine:
+the agent keeps the credentials it gets, where it always does. An agent that
+signs in with an API key asks for it by name instead. The key goes from your
+browser through the server, which neither keeps nor logs it, to agentrqd. The
+daemon keeps it in `agent-keys/<profile>.json` in its config folder, readable
+only by you, and gives it only to that agent when it starts. It takes only the
+variables the agent itself declares for that sign-in, so the server cannot set
+`PATH` or anything else an agent starts with. Signing in needs agentrqd 0.20.2
+or newer.
+
 It will not run a shell, and it will not run a command the server sends it. The
-control panel asks for a *kind* — one of those two names — and the daemon
+control panel asks for a *kind* — one of those three names — and the daemon
 decides what that means from its own configuration. A backend that has been
 taken over cannot ask this machine to run `/bin/sh`, because there is no
 message that says "run this".
 
-What it *can* do, once one of those two is running, is send it keystrokes. That
+What it *can* do, once one of those is running, is send it keystrokes. That
 is the feature. An agent at a terminal can do whatever you could do at that
 terminal.
 

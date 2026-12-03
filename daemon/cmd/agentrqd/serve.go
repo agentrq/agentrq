@@ -157,6 +157,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	sup := supervisor.New(pty.Start, perProfile, perMachine)
 	sup.Log = log
 	sup.ForksDir = forks
+	sup.Keys = &supervisor.AgentKeys{Dir: filepath.Join(st.dir, "agent-keys")}
 
 	// One collector for the machine, shared by every profile. The numbers are
 	// the same hardware whichever account is asking, and measuring once per

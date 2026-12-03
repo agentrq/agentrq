@@ -4,7 +4,7 @@
 
 // Package supervisor starts and stops agent processes.
 //
-// The daemon runs exactly two kinds of process, and this package is where a
+// The daemon runs exactly three kinds of process, and this package is where a
 // kind becomes a command line. That translation lives here, on the machine,
 // rather than coming from the backend — the start request names a *kind* and
 // carries validated parameters, never an argv. A backend that has been taken
@@ -30,6 +30,9 @@ const (
 	KindClaudeCode Kind = "claude-code"
 	// KindACPGateway mirrors `remote-agy`.
 	KindACPGateway Kind = "acp-gateway"
+	// KindACPLogin signs an acp-gateway agent in: `acp-gateway --login`, a
+	// terminal the person types the login into, and nothing else.
+	KindACPLogin Kind = "acp-login"
 )
 
 // Errors from turning a request into a command.
@@ -61,6 +64,9 @@ type Params struct {
 	// ACPVersion is the ACP version the acp-gateway runs: "1", the only one,
 	// or blank for it.
 	ACPVersion string
+	// AuthMethod is the login an acp-login session runs, one of the agent's
+	// own method ids.
+	AuthMethod string
 }
 
 // safeParam is what an *identifier* may contain.
@@ -259,6 +265,24 @@ func Resolve(kind Kind, p Params) (Command, error) {
 			NeedsMCPConfig: true,
 		}, nil
 
+	case KindACPLogin:
+		if err := checkParam("agent", p.Agent); err != nil {
+			return Command{}, err
+		}
+		if err := checkParam("authMethod", p.AuthMethod); err != nil {
+			return Command{}, err
+		}
+		argv := []string{
+			"npx", "-y", "@agentrq/acp-gateway@latest",
+			"--login", p.AuthMethod, "--agent", p.Agent,
+		}
+		if p.AllowUnverified {
+			argv = append(argv, "--allow-unverified-agent")
+		}
+		// A login deals with the agent alone and never reads a workspace's
+		// config, so the folder is left as it is.
+		return Command{Argv: argv}, nil
+
 	default:
 		return Command{}, fmt.Errorf("%w: %q", ErrUnknownKind, kind)
 	}
@@ -271,4 +295,4 @@ func DevChannel(p Params) string { return "server:" + p.ServerName }
 
 // Kinds lists what this daemon will run, for `agentrqd status` and for
 // answering the backend when it asks.
-func Kinds() []Kind { return []Kind{KindClaudeCode, KindACPGateway} }
+func Kinds() []Kind { return []Kind{KindClaudeCode, KindACPGateway, KindACPLogin} }
