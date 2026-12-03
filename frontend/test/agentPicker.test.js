@@ -22,6 +22,7 @@ import {
   pickLabel,
   pickerModelGroups,
   railAgents,
+  taskRailAgents,
   useLaunchPicker,
 } from '../src/composables/useAgentPicker.js'
 import { CLAUDE_CODE_AUTOCOMPACTS, CLAUDE_CODE_MODELS, rememberLaunchChoice, useKindParams } from '../src/composables/useAgentLaunch.js'
@@ -55,6 +56,30 @@ describe('railAgents', () => {
 
   it('is Claude Code alone with nothing listed', () => {
     expect(railAgents()).toEqual([CLAUDE_CODE])
+  })
+})
+
+describe('taskRailAgents', () => {
+  it('leads with the agents attached, by the id each was started as, then a launch\'s, each once', () => {
+    const attached = [
+      { agent: 'gemini', name: 'gemini-cli', title: 'Gemini CLI' },
+      { agent: 'goose', name: 'goose' },
+      { agent: 'mine' },
+      { agent: 'claude-code', name: 'claude-code' },
+      { name: 'no id' },
+      null,
+    ]
+    const rail = taskRailAgents(attached, [{ id: 'codex-acp', name: 'Codex' }], { used: ['goose'], picked: ['', 'kilo'] })
+    expect(rail.map((a) => a.id)).toEqual(['gemini', 'goose', 'mine', 'claude-code', 'codex-acp', 'kilo'])
+    expect(rail[0]).toEqual({ id: 'gemini', kind: 'acp', name: 'Gemini CLI' })
+    expect(rail[1].name).toBe('goose')
+    expect(rail[2].name).toBe('mine')
+    // Claude Code, attached or not, is the terminal agent.
+    expect(rail[3]).toBe(CLAUDE_CODE)
+  })
+
+  it('is a launch\'s rail with nothing attached', () => {
+    expect(taskRailAgents()).toEqual([CLAUDE_CODE])
   })
 })
 

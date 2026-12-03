@@ -258,12 +258,12 @@ func (r *recorder) AgentSession(_ context.Context, taskID int64, agent string) (
 	return k, ok && k.Agent == agent
 }
 
-func (r *recorder) AgentChoice(_ context.Context, taskID int64, agent string) (agentlink.Choice, bool) {
+func (r *recorder) AgentChoice(_ context.Context, taskID int64, names ...string) (agentlink.Choice, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.choiceReads++
 	c, ok := r.chosen[taskID]
-	return c.choice, ok && c.agent == agent
+	return c.choice, ok && slices.Contains(names, c.agent)
 }
 
 func (r *recorder) SaveAgentSession(_ context.Context, taskID int64, k agentlink.Session) {

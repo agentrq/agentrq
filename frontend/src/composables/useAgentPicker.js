@@ -53,6 +53,21 @@ export function railAgents(acpAgents = [], { used = [], picked = [] } = {}) {
 }
 
 /**
+ * The New Task form's rail: the agents attached to the workspace first, by the
+ * id each was started as, then those a launch offers, each once. Any of them
+ * may be the task's, running or not.
+ */
+export function taskRailAgents(attached = [], acpAgents = [], { used = [], picked = [] } = {}) {
+  const rail = attached
+    .filter((a) => a?.agent)
+    .map((a) => (a.agent === CLAUDE_CODE.id ? CLAUDE_CODE : { id: a.agent, kind: 'acp', name: a.title || a.name || a.agent }))
+  for (const a of railAgents(acpAgents, { used, picked: picked.filter(Boolean) })) {
+    if (!rail.some((r) => r.id === a.id)) rail.push(a)
+  }
+  return rail
+}
+
+/**
  * A model list in the agent's own groups: the unnamed group first, where the
  * default lives, then the agent's in the order it gave them.
  */

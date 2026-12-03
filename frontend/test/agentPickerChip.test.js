@@ -20,6 +20,7 @@ vi.mock('../src/api', () => api)
 const { default: AgentPickerChip } = await import('../src/components/AgentPickerChip.vue')
 const { default: ComposerBox } = await import('../src/components/ComposerBox.vue')
 const { useToasts } = await import('../src/composables/useToasts')
+const { loadAcpRegistry, resetAcpRegistry } = await import('../src/composables/useAcpRegistry')
 const { useTooltipStore } = await import('../src/stores/tooltipStore')
 
 const MODELS = { configId: 'model', currentModel: 'gpt-5', canSet: true, models: [{ id: 'gpt-5', name: 'GPT-5' }, { id: 'gpt-5-mini', name: 'GPT-5 mini' }, null] }
@@ -142,6 +143,18 @@ describe('the agent picker chip', () => {
     const long = mount({ workspace: { ...WORKSPACE, agentModels: { ...MODELS, models: many } } })
     await press(long.chip())
     expect(document.body.querySelectorAll('[data-test=agent-picker]')[0].style.height).toBe('296px')
+  })
+
+  it('in the form is as tall as its rail, a tile and + at 40px each', async () => {
+    await loadAcpRegistry(async () => ({ agents: ['claude-acp', 'antigravity-acp', 'kilo', 'opencode'].map((id) => ({ id, name: id })) }))
+    try {
+      const form = mount({ variant: 'form', choice: ref(null) })
+      await press(form.chip())
+      // Codex, Claude Code and the registry's first four: taller than Codex's three rows.
+      expect(form.q('[data-test=agent-picker]').style.height).toBe(`${44 + 40 * 6}px`)
+    } finally {
+      resetAcpRegistry()
+    }
   })
 
   it('opens on only what the agent offers: its models, or its efforts', async () => {
@@ -459,18 +472,80 @@ describe('the agent picker chip in the New Task form', () => {
     expect(label(mount({ variant: 'form', choice: gone }).chip())).toBe('gpt-6 · max')
   })
 
-  it('shows what the agent is on when the pick was another agent\'s', () => {
+  it('shows a pick for an agent not running, its model by the id it was given', () => {
     const choice = ref({ agent: 'claude-acp', model: 'opus', effort: 'high' })
-    expect(label(mount({ variant: 'form', choice }).chip())).toBe('GPT-5 · Medium')
+    const { chip } = mount({ variant: 'form', choice })
+    expect(label(chip())).toBe('opus')
+    expect(chip().getAttribute('aria-label')).toBe('Agent: claude-acp · opus')
+    expect(label(mount({ variant: 'form', choice: ref({ agent: 'claude-acp', model: '', effort: '' }) }).chip())).toBe('Default')
+    // The running agent, on no effort it names yet.
+    const unset = { ...WORKSPACE, agentEffort: { ...EFFORT, currentEffort: '' } }
+    expect(label(mount({ workspace: unset, variant: 'form' }).chip())).toBe('GPT-5 · Effort')
+    const noModel = { ...WORKSPACE, agentModels: { ...MODELS, currentModel: '' } }
+    expect(label(mount({ workspace: noModel, variant: 'form' }).chip())).toBe('Default · Medium')
   })
 
-  it('is not offered for Claude Code in a terminal, which runs one session', async () => {
+  it('offers every agent on its rail, a stopped one on its default, and keeps the one picked', async () => {
+    const choice = ref(null)
+    const { chip, q } = mount({ variant: 'form', choice })
+    await press(chip())
+    const rail = [...document.body.querySelectorAll('[data-agent]')].map((b) => b.dataset.agent)
+    expect(rail.slice(0, 2)).toEqual(['codex-acp', 'claude-code'])
+    // The running agent is the one on, with its own columns.
+    expect(q('[data-agent=codex-acp]').getAttribute('aria-checked')).toBe('true')
+    expect(q('[data-effort=high]')).toBeTruthy()
+
+    // Claude Code, not running here: its default model alone, no effort.
+    expect(document.body.textContent).not.toContain("isn't running here")
+    await press(q('[data-agent=claude-code]'))
+    expect(document.body.textContent).toContain("Claude Code isn't running here. The task waits for it, and starts on its default model.")
+    expect([...document.body.querySelectorAll('[data-model]')].map((b) => b.dataset.model)).toEqual(['default'])
+    expect(q('[data-effort]')).toBeNull()
+    await press(chip())
+    // The running agent's effort meant nothing to Claude Code.
+    expect(choice.value).toEqual({ agent: 'claude-code', model: '', effort: '' })
+    expect(label(chip())).toBe('Default')
+    expect(api.setAgentModel).not.toHaveBeenCalled()
+  })
+
+  it('reads each attached agent\'s own models and effort', async () => {
+    const workspace = {
+      ...WORKSPACE,
+      agents: [
+        { agent: 'codex-acp', name: 'codex', title: 'Codex', models: MODELS, effort: EFFORT },
+        { agent: 'gemini', name: 'gemini-cli', models: { canSet: true, currentModel: 'pro', models: [{ id: 'pro', name: 'Pro' }] } },
+      ],
+    }
+    const choice = ref({ agent: 'gemini', model: 'pro', effort: '' })
+    const { chip, q } = mount({ workspace, variant: 'form', choice })
+    expect(label(chip())).toBe('Pro')
+    await press(chip())
+    expect(q('[data-agent=gemini]').getAttribute('aria-checked')).toBe('true')
+    expect([...document.body.querySelectorAll('[data-model]')].map((b) => b.dataset.model)).toEqual(['pro'])
+    await press(q('[data-agent=codex-acp]'))
+    await press(q('[data-model=gpt-5-mini]'))
+    await press(chip())
+    expect(choice.value).toEqual({ agent: 'codex-acp', model: 'gpt-5-mini', effort: '' })
+  })
+
+  it('names no agent with none running and none picked, and keeps none when nothing changed', async () => {
+    const choice = ref(null)
+    const { chip } = mount({ workspace: { id: 'ws1', agentConnected: false }, variant: 'form', choice })
+    expect(chip().getAttribute('aria-label')).toBe('Agent: Agent · Default')
+    await press(chip())
+    expect(document.body.querySelector('[data-agent=claude-code]').getAttribute('aria-checked')).toBe('true')
+    await press(chip())
+    expect(choice.value).toBe(null)
+    expect(mount({ workspace: null, variant: 'form' }).chip()).toBeNull()
+  })
+
+  it('offers Claude Code in a terminal as the task\'s agent, without the terminal\'s switch', async () => {
     api.fetchWorkspaceSession.mockResolvedValue(CLAUDE_SESSION)
     const form = mount({ workspace: CLAUDE_WS, variant: 'form' })
-    const composer = mount({ workspace: CLAUDE_WS })
     await settle()
     await settle()
-    expect(composer.chip()).toBeTruthy()
-    expect(form.chip()).toBeNull()
+    expect(label(form.chip())).toBe('Default')
+    await press(form.chip())
+    expect(document.body.querySelector('[data-test="agent-picker-chip-terminal-note"]')).toBeNull()
   })
 })

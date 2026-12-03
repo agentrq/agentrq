@@ -47,7 +47,9 @@ type Workspace interface {
 	OfferNextTask(ctx context.Context) int64
 	AgentSession(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool)
 	SaveAgentSession(ctx context.Context, taskID int64, s agentlink.Session)
-	AgentChoice(ctx context.Context, taskID int64, agent string) (agentlink.Choice, bool)
+	// AgentChoice is asked with every name the agent goes by: a task names
+	// it by either.
+	AgentChoice(ctx context.Context, taskID int64, names ...string) (agentlink.Choice, bool)
 	HandleAgentSessionState(ctx context.Context, linkID string, taskID int64, state string)
 	MarkAgentTurn(ctx context.Context, taskID int64, running bool)
 	CutAgentTurns(ctx context.Context, linkID, agent string) []int64

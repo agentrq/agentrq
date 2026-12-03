@@ -120,6 +120,10 @@ func TestAgentSessions(t *testing.T) {
 		if _, ok := ps.AgentChoice(ctx, 1, "gemini"); ok {
 			t.Fatal("another agent was handed the choice")
 		}
+		// By the id it was started as, when the task names it so.
+		if got, ok := ps.AgentChoice(ctx, 1, "claude", "", "claude-acp"); !ok || got != want {
+			t.Fatalf("AgentChoice by its id = %+v, %v; want %+v", got, ok, want)
+		}
 	})
 
 	t.Run("a session the store cannot keep is only logged", func(t *testing.T) {

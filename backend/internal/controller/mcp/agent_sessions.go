@@ -45,12 +45,22 @@ func (ps *WorkspaceServer) AgentSession(ctx context.Context, taskID int64, agent
 }
 
 // AgentChoice is the model and reasoning level a task was created to run on
-// with agent, false when it was created with no choice, or for another agent.
-func (ps *WorkspaceServer) AgentChoice(ctx context.Context, taskID int64, agent string) (agentlink.Choice, bool) {
+// with the agent going by names (the name it gave, the id it was started as:
+// a task names it by either), false when it was created with no choice, or
+// for another agent.
+func (ps *WorkspaceServer) AgentChoice(ctx context.Context, taskID int64, names ...string) (agentlink.Choice, bool) {
 	if ps.agentSessions == nil {
 		return agentlink.Choice{}, false
 	}
-	return ps.agentSessions.Choice(ctx, taskID, agent)
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		if c, ok := ps.agentSessions.Choice(ctx, taskID, name); ok {
+			return c, true
+		}
+	}
+	return agentlink.Choice{}, false
 }
 
 // SaveAgentSession keeps the session a task runs on. Best-effort: a session
