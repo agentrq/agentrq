@@ -182,6 +182,7 @@ export default defineConfig({
         'src/components/AgentPickerPanel.vue',
         'src/components/AgentPickerChip.vue',
         'src/composables/useTaskAgentStart.js',
+        'src/composables/useTaskHandoff.js',
         'src/components/TaskAgentWaiting.vue',
         'src/composables/useClaudeCodeOptions.js',
         'src/components/AgentLogo.vue',
