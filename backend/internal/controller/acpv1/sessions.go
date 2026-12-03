@@ -35,6 +35,7 @@ type session struct {
 	proj        *projector
 	stopTurn    context.CancelFunc // gives up on the running turn's prompt; nil between turns
 	replaying   bool               // a load is replaying the conversation, which the task already has
+	restarting  bool               // busy being restarted between turns: no turn of the person's runs on it
 }
 
 // sessionSet finds a session by its id or its task in O(1), and keeps them in
@@ -257,9 +258,9 @@ func (e *engineV1) keep(s *session) {
 // reasoning level it was using. It is registered before the agent is asked:
 // a load replays the conversation before it answers, and the replay, which
 // the task already has, must find the session to be dropped.
-func (e *engineV1) restoreSession(ctx context.Context, taskID int64, kept agentlink.Session) (*session, error) {
+func (e *engineV1) restoreSession(ctx context.Context, taskID int64, kept agentlink.Session, restarting bool) (*session, error) {
 	method := e.restoreMethod()
-	s := &session{id: kept.SessionID, taskID: taskID, busy: true, replaying: method == methodSessionLoad,
+	s := &session{id: kept.SessionID, taskID: taskID, busy: true, replaying: method == methodSessionLoad, restarting: restarting,
 		proj: newProjector(e.lim.reply, e.lim.thought, e.lim.tool)}
 	if err := e.registerSession(s); err != nil {
 		return nil, err
@@ -390,21 +391,34 @@ func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (*session, erro
 	if s != nil {
 		return s, nil
 	}
-	var lost error
-	if kept, ok := e.keptSession(ctx, taskID); ok {
-		s, lost = e.restoreSession(ctx, taskID, kept) // registered busy
-		if lost == nil {
-			e.keep(s)
-			e.counted(e.deps.OnRestore)
-			return s, nil
-		}
-		if e.isEnding() {
-			return nil, lost
-		}
+	kept, ok := e.keptSession(ctx, taskID)
+	if !ok {
+		return e.openFor(ctx, taskID, nil)
+	}
+	e.sessionState(taskID, agentlink.SessionResuming)
+	defer e.sessionState(taskID, agentlink.SessionReady)
+	s, lost := e.restoreSession(ctx, taskID, kept, false) // registered busy
+	if lost == nil {
+		e.keep(s)
+		e.counted(e.deps.OnRestore)
+		return s, nil
+	}
+	return e.openFor(ctx, taskID, lost)
+}
+
+// openFor gives a task a session of its own when it has none to take up: the
+// idle one, else a new one. lost is why the task's own could not be taken up
+// again, when it had one: the task is told so, in the new session; unless
+// the connection is what is ending, which teardown tells.
+func (e *engineV1) openFor(ctx context.Context, taskID int64, lost error) (*session, error) {
+	if lost != nil && e.isEnding() {
+		return nil, lost
+	}
+	if lost != nil {
 		zlog.Info().Str("link", e.linkID).Err(lost).Int64("task_id", taskID).Msg("acp v1: could not take the task's session up again; opening a new one")
 	}
 	e.mu.Lock()
-	s = e.idle
+	s := e.idle
 	if s != nil {
 		e.idle = nil
 		s.taskID, s.busy = taskID, true
@@ -428,6 +442,52 @@ func (e *engineV1) sessionFor(ctx context.Context, taskID int64) (*session, erro
 		e.counted(e.deps.OnRestoreFail)
 	}
 	return s, nil
+}
+
+// restartSession ends a task's session and takes it up again on the model
+// and reasoning level picked last, for an agent that applies a switch only to
+// a session it opens. It runs in a turn's place, so never during one; and
+// like any restore, a session that cannot be taken up again gives way to a
+// new one, with the task told.
+func (e *engineV1) restartSession(taskID int64) {
+	e.mu.Lock()
+	s := e.sessions.byTask[taskID]
+	if s == nil || e.cause != nil {
+		e.mu.Unlock()
+		return // gone already: its next turn takes it up on the new pick
+	}
+	k := agentlink.Session{Agent: e.agent.Name, SessionID: s.id, Model: e.preferredModel, Effort: e.preferredEffort}
+	if k.Model == "" {
+		k.Model = s.current
+	}
+	if k.Effort == "" {
+		k.Effort = s.effort
+	}
+	e.sessions.remove(s)
+	e.mu.Unlock()
+	e.sessionState(taskID, agentlink.SessionResuming)
+	defer e.sessionState(taskID, agentlink.SessionReady)
+	if supported(e.caps.SessionCapabilities.Close) {
+		if err := e.callWithin(e.ctx, methodSessionClose, sessionIDParams{SessionID: s.id}, nil); err != nil {
+			zlog.Debug().Str("link", e.linkID).Err(err).Msg("acp v1: could not close a session before restarting it")
+		}
+	}
+	ns, err := e.restoreSession(e.ctx, taskID, k, true)
+	if err == nil {
+		e.keep(ns)
+		e.counted(e.deps.OnRestart)
+	} else {
+		ns, err = e.openFor(e.ctx, taskID, err)
+	}
+	if err == nil {
+		e.setIdle(ns)
+	}
+}
+
+// sessionState tells the workspace a task's session is being taken up again,
+// or is ready for its turn.
+func (e *engineV1) sessionState(taskID int64, state string) {
+	e.ws.HandleAgentSessionState(e.ctx, e.linkID, taskID, state)
 }
 
 // counted runs a telemetry hook, when app gave one.
@@ -488,14 +548,15 @@ func (e *engineV1) reportModels(s *session) {
 }
 
 // applyModel switches a session to the requested model, found by id or by
-// display name among the latest models it reported. The picker is always
-// answered: with the agent's new options on success, with what was last known
-// otherwise.
-func (e *engineV1) applyModel(ctx context.Context, s *session, requested string) {
+// display name among the latest models it reported, and reports whether the
+// agent says it is on it now. The picker is always answered: with the agent's
+// new options on success, with what was last known otherwise.
+func (e *engineV1) applyModel(ctx context.Context, s *session, requested string) bool {
 	e.mu.Lock()
 	configID, sessionID, models := s.configID, s.id, s.models
 	e.mu.Unlock()
 	id, ok := resolveModel(models, requested)
+	applied := false
 	if ok {
 		var resp setConfigOptionResponse
 		err := e.callWithin(ctx, methodSessionSetConfig, setConfigOptionRequest{SessionID: sessionID, ConfigID: configID, Value: id}, &resp)
@@ -508,6 +569,7 @@ func (e *engineV1) applyModel(ctx context.Context, s *session, requested string)
 			} else {
 				s.current, s.models = id, withCurrent(s.models, id)
 			}
+			applied = s.current == id
 			e.mu.Unlock()
 			if len(resp.ConfigOptions) > 0 {
 				e.setEffortOptions(s, resp.ConfigOptions)
@@ -515,6 +577,7 @@ func (e *engineV1) applyModel(ctx context.Context, s *session, requested string)
 		}
 	}
 	e.reportModels(s)
+	return applied
 }
 
 // setEffortOptions takes the session's reasoning level from the agent's full
@@ -544,9 +607,10 @@ func (e *engineV1) reportEffort(s *session) {
 	}
 }
 
-// applyEffort switches a session to a reasoning level it offers. The picker is
-// always answered, with what the agent now says or what was last known.
-func (e *engineV1) applyEffort(ctx context.Context, s *session, requested string) {
+// applyEffort switches a session to a reasoning level it offers, and reports
+// whether the agent says it is on it now. The picker is always answered, with
+// what the agent now says or what was last known.
+func (e *engineV1) applyEffort(ctx context.Context, s *session, requested string) bool {
 	e.mu.Lock()
 	configID, sessionID, offered := s.effortID, s.id, offersEffort(s.efforts, requested)
 	e.mu.Unlock()
@@ -559,14 +623,19 @@ func (e *engineV1) applyEffort(ctx context.Context, s *session, requested string
 		case len(resp.ConfigOptions) > 0:
 			e.setModelOptions(s, resp.ConfigOptions)
 			e.setEffortOptions(s, resp.ConfigOptions)
-			return
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			return s.effort == requested
 		default:
 			e.mu.Lock()
 			s.effort = requested
 			e.mu.Unlock()
+			e.reportEffort(s)
+			return true
 		}
 	}
 	e.reportEffort(s)
+	return false
 }
 
 // setEffort is the human picking a reasoning level for a session: it becomes
@@ -577,12 +646,23 @@ func (e *engineV1) setEffort(acpSessionID, effort string) bool {
 	s := e.sessions.byID[acpSessionID]
 	e.mu.Unlock()
 	if s != nil {
-		go func() {
-			e.applyEffort(e.ctx, s, effort)
-			e.keep(s)
-		}()
+		go func() { e.switched(s, e.applyEffort(e.ctx, s, effort)) }()
 	}
 	return true
+}
+
+// switched follows the human's pick on a session: kept for its task when the
+// agent took it; else, for an agent that can take a session up again, the
+// task's session is restarted onto it once no turn is running, since some
+// agents apply a switch only to a session they open.
+func (e *engineV1) switched(s *session, applied bool) {
+	if applied {
+		e.keep(s)
+		return
+	}
+	if taskID := e.taskOf(s); taskID != 0 && e.restoreMethod() != "" {
+		e.q.restartAfter(taskID)
+	}
 }
 
 // setModel is the human picking a model for a session: it becomes the
@@ -593,10 +673,7 @@ func (e *engineV1) setModel(acpSessionID, modelID string) bool {
 	s := e.sessions.byID[acpSessionID]
 	e.mu.Unlock()
 	if s != nil {
-		go func() {
-			e.applyModel(e.ctx, s, modelID)
-			e.keep(s)
-		}()
+		go func() { e.switched(s, e.applyModel(e.ctx, s, modelID)) }()
 	}
 	return true
 }

@@ -246,6 +246,10 @@ func (p *projector) toolCall(id string) toolCall {
 // notstarted one stays for the poller to push to the next agent.
 func (e *engineV1) runTurn(d delivery) {
 	defer e.q.finish(d.taskID)
+	if d.restart {
+		e.restartSession(d.taskID) // no footer: it is not a turn the person sent
+		return
+	}
 	var s *session
 	defer func() { e.markTurnEnd(d.taskID, s) }()
 	if e.isEnding() {
@@ -335,7 +339,7 @@ func (e *engineV1) settleAfterCancel(s *session) {
 
 func (e *engineV1) setIdle(s *session) {
 	e.mu.Lock()
-	s.busy = false
+	s.busy, s.restarting = false, false
 	e.mu.Unlock()
 }
 

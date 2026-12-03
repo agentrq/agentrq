@@ -1096,6 +1096,12 @@ onEvent((event) => {
     workspaceStore.updateAgentEffort(workspaceId, { configId, currentEffort, canSet, efforts })
   }
 
+  // A task's agent session being taken up again, and ready: the task says
+  // "Resuming session…" meanwhile, from this signal and nothing else.
+  if (event.type === 'agent.session') {
+    workspaceStore.updateAgentSession(event.payload.taskId, event.payload.state)
+  }
+
   if (event.type === 'agent.asking') {
     workspaceStore.updateAgentAsking(event.payload.workspaceId, event.payload.asking)
   }

@@ -1008,6 +1008,9 @@ const (
 	// could not; emitted by the backend.
 	ActionIDACPV1SessionRestore
 	ActionIDACPV1SessionRestoreFail
+	// A native ACP v1 task's session restarted onto a new model or level;
+	// emitted by the backend.
+	ActionIDACPV1SessionRestart
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

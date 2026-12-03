@@ -8,6 +8,8 @@ import (
 	"context"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
 
@@ -42,4 +44,18 @@ func (ps *WorkspaceServer) SaveAgentSession(ctx context.Context, taskID int64, s
 	if err := ps.agentSessions.Save(ctx, taskID, s); err != nil {
 		zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not keep the task's agent session")
 	}
+}
+
+// HandleAgentSessionState tells the open pages that a task's session is being
+// taken up again, or is ready for its turn. It is only ever live: a page
+// opened meanwhile learns nothing, and the next turn's own signs take over.
+func (ps *WorkspaceServer) HandleAgentSessionState(_ context.Context, _ string, taskID int64, state string) {
+	ps.bus.Publish(ps.workspaceID, ps.userID, eventbus.Event{
+		Type: "agent.session",
+		Payload: map[string]any{
+			"workspaceId": monoflake.ID(ps.workspaceID).String(),
+			"taskId":      monoflake.ID(taskID).String(),
+			"state":       state,
+		},
+	})
 }

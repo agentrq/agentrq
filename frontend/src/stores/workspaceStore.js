@@ -140,6 +140,23 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     workspaces.value[idx] = { ...workspaces.value[idx], agentEffort };
   }
 
+  // Tasks whose agent session is being taken up again, after a reconnect or
+  // to put it on a newly picked model, by task ID. Only ever live: the
+  // agent.session event says when it starts and when it is ready.
+  const resumingTasks = ref(new Set());
+
+  function updateAgentSession(taskId, state) {
+    const next = new Set(resumingTasks.value);
+    if (state === 'resuming') next.add(taskId);
+    else next.delete(taskId);
+    resumingTasks.value = next;
+  }
+
+  /** Whether the task's agent session is being taken up again. */
+  function isResuming(taskId) {
+    return resumingTasks.value.has(taskId);
+  }
+
   /** The workspace with this ID, or undefined. */
   function getWorkspace(workspaceId) {
     const idx = findIndex(workspaceId);
@@ -173,6 +190,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     updateAgentCommands,
     updateAgentModels,
     updateAgentEffort,
+    updateAgentSession,
+    isResuming,
     updateAgentAsking,
     getWorkspace,
     forksOf,

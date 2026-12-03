@@ -257,6 +257,19 @@ describe('workspaceStore', () => {
     })
   })
 
+  describe('updateAgentSession', () => {
+    it('holds a task as resuming until its session says it is ready', () => {
+      const store = useWorkspaceStore()
+      expect(store.isResuming('0n0SiTNzM6O')).toBe(false)
+      store.updateAgentSession('0n0SiTNzM6O', 'resuming')
+      store.updateAgentSession('0mz1wgvc5q0', 'resuming')
+      expect(store.isResuming('0n0SiTNzM6O')).toBe(true)
+      store.updateAgentSession('0n0SiTNzM6O', 'ready')
+      expect(store.isResuming('0n0SiTNzM6O')).toBe(false)
+      expect(store.isResuming('0mz1wgvc5q0')).toBe(true)
+    })
+  })
+
   describe('updateAgentModels', () => {
     beforeEach(async () => {
       fetchWorkspaces.mockResolvedValue({ workspaces: [ws('0ZzhYQG2qtl', 'alpha'), ws('0iAx25vra8v', 'beta')] })

@@ -45,5 +45,6 @@ type Workspace interface {
 	OfferNextTask(ctx context.Context) int64
 	AgentSession(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool)
 	SaveAgentSession(ctx context.Context, taskID int64, s agentlink.Session)
+	HandleAgentSessionState(ctx context.Context, linkID string, taskID int64, state string)
 	ToolNames() map[string]struct{}
 }

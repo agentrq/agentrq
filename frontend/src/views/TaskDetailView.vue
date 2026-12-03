@@ -786,14 +786,15 @@
 
       <!-- Agent is working: shown even before there is anything to read in the
            trajectory, so a quiet chat does not look like a stalled one. -->
-      <div v-if="agentBusy" role="status" aria-live="polite" data-testid="agent-working"
+      <div v-if="agentBusy || sessionResuming" role="status" aria-live="polite" data-testid="agent-working"
            class="flex items-center gap-2 text-[11px] font-medium text-gray-500 dark:text-zinc-400 animate-in fade-in duration-300">
         <span class="flex items-center gap-0.5" aria-hidden="true">
           <span class="w-1 h-1 rounded-full bg-gray-400 dark:bg-zinc-500 animate-bounce [animation-delay:-0.3s]"></span>
           <span class="w-1 h-1 rounded-full bg-gray-400 dark:bg-zinc-500 animate-bounce [animation-delay:-0.15s]"></span>
           <span class="w-1 h-1 rounded-full bg-gray-400 dark:bg-zinc-500 animate-bounce"></span>
         </span>
-        <span>Agent is working · {{ busyElapsed }}</span>
+        <span v-if="sessionResuming" data-testid="agent-resuming">Resuming session…</span>
+        <span v-else>Agent is working · {{ busyElapsed }}</span>
       </div>
       <ul v-if="agentBusy && busyToolCalls.length" data-testid="agent-working-tools"
           class="flex flex-col gap-1.5 -mt-3 ml-1 pl-3 border-l-2 border-gray-200 dark:border-zinc-700 min-w-0">
@@ -1557,6 +1558,9 @@ const agentBusy = computed(() => !knownIdle.value && agentIsBusy({
   workspace: workspace.value,
   messages: sortedMessages.value,
 }));
+// The agent's session being taken up again: after a reconnect, or to put it on
+// a model or level just picked, which can happen between turns too.
+const sessionResuming = computed(() => workspaceStore.isResuming(taskId.value));
 const busyClock = ref(Date.now());
 const busyFallbackStart = ref(Date.now());
 // On appearing only, and scrolled into view: it sits below the last message,

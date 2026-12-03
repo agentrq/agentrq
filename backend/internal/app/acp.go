@@ -90,7 +90,7 @@ type acpCounter interface {
 
 // countACPV1 builds one of the engine's telemetry hooks: kind says which
 // (zero for OnConnect, Turn for OnTurn, Logout for OnLogout, Restore and
-// RestoreFail for OnRestore and OnRestoreFail).
+// RestoreFail for OnRestore and OnRestoreFail, Restart for OnRestart).
 func countACPV1(rec acpCounter, kind entity.RecordACPV1Request) func(ctx context.Context, workspaceID int64, userID string) {
 	return func(ctx context.Context, workspaceID int64, userID string) {
 		req := kind
@@ -125,6 +125,7 @@ func mountACP(mux *http.ServeMux, d acpDeps) {
 			OnLogout:      countACPV1(d.counter, entity.RecordACPV1Request{Logout: true}),
 			OnRestore:     countACPV1(d.counter, entity.RecordACPV1Request{Restore: true}),
 			OnRestoreFail: countACPV1(d.counter, entity.RecordACPV1Request{RestoreFail: true}),
+			OnRestart:     countACPV1(d.counter, entity.RecordACPV1Request{Restart: true}),
 		}),
 	})
 }
