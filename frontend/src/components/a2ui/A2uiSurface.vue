@@ -24,7 +24,7 @@ import A2uiNode from './A2uiNode.vue'
 import MarkdownBody from '../MarkdownBody.vue'
 import { cardAnswer } from '../../a2ui/interact.js'
 import { patchSurface } from '../../a2ui/live.js'
-import { loadSurface, surfaceContext } from '../../a2ui/surface.js'
+import { answerDataModel, loadSurface, surfaceContext } from '../../a2ui/surface.js'
 
 const props = defineProps({
   metadata: { type: Object, default: null },
@@ -47,11 +47,12 @@ const surface = shallowRef(null)
 // The data model as the agent last left it, apart from the person's edits.
 let agentModel = null
 watch(
-  () => JSON.stringify([props.metadata?.messages, props.metadata?.content?.dataModel, props.metadata?.type]),
+  () => JSON.stringify([props.metadata?.messages, answerDataModel(props.metadata), props.metadata?.type]),
   () => {
     const next = loadSurface(props.metadata, { interactive: true })
-    // Only a reply's card is updated in place; a question's changes when answered.
-    const changes = props.metadata?.type === 'a2ui' ? patchSurface(surface.value, agentModel, next) : null
+    // Only a reply's card is updated in place, until answered; an answered
+    // card is drawn from what its answer sent.
+    const changes = props.metadata?.type === 'a2ui' && !props.metadata.answered ? patchSurface(surface.value, agentModel, next) : null
     if (!changes) surface.value = next
     else if (changes.paths.length || changes.ids.length) ui.changes = changes
     agentModel = next && structuredClone(toRaw(next.dataModel))

@@ -51,6 +51,15 @@ describe('useCardActions', () => {
     expect(cardsSending.value.has('m2')).toBe(false)
   })
 
+  it("sends a reply card's data model with the click, and keeps it in the answer", async () => {
+    const sendA2uiAction = vi.fn().mockResolvedValue({})
+    const { deps, sendCardAction } = setup({ sendA2uiAction })
+    const picked = { ...action, dataModel: { assignee: ['user'] } }
+    await sendCardAction(reply, picked)
+    expect(sendA2uiAction.mock.calls[0][2].dataModel).toEqual({ assignee: ['user'] })
+    expect(deps.task.value.messages[0].metadata.answered).toMatchObject({ name: 'go', dataModel: { assignee: ['user'] } })
+  })
+
   it("never closes a reply's card on a closed-question refusal, nor a question on a 409", async () => {
     const r = setup({ sendA2uiAction: vi.fn().mockRejectedValue(Object.assign(new Error('x'), { closed: true })) })
     await r.sendCardAction(reply, action)

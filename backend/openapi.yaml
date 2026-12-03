@@ -2500,7 +2500,8 @@ paths:
         to the agent the same way. The reply's text is `userMessage`, else the
         Button's own `userMessage`, else its label, else `name`; its metadata
         is `{"a2uiAction": {messageId, surfaceId, name, context}}`. The card's
-        message is marked `answered: {name, at}`: a card is answered once.
+        message is marked `answered: {name, at, dataModel}`: a card is answered
+        once, and drawn from the `dataModel` the click sent.
       requestBody:
         required: true
         content:
@@ -2518,6 +2519,10 @@ paths:
                   additionalProperties: true
                   description: "The Button's `action.event.context`, its bindings resolved"
                 userMessage: { type: string, description: "The Button's `action.event.userMessage`, resolved" }
+                dataModel:
+                  type: object
+                  additionalProperties: true
+                  description: "The card's data model as the person left it: what they picked and entered"
       responses:
         '200':
           description: OK

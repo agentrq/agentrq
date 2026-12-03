@@ -85,6 +85,15 @@ describe('a2ui surface', () => {
     expect(loadSurface({ type: 'a2ui', messages, content: { dataModel: { v: 'sent' } } }).dataModel).toEqual({ v: 'asked' })
   })
 
+  it("loads a reply's answered card with the data model its click sent", () => {
+    const messages = [create(), update([{ id: 'root', component: 'Text', text: { '@path': '/v' } }]), data({ v: 'asked' })]
+    const card = { type: 'a2ui', messages }
+    expect(loadSurface({ ...card, answered: { name: 'ok', dataModel: { v: 'picked' } } }).dataModel).toEqual({ v: 'picked' })
+    // An answer from before the click carried it keeps the agent's.
+    expect(loadSurface({ ...card, answered: { name: 'ok' } }).dataModel).toEqual({ v: 'asked' })
+    expect(loadSurface({ ...card, answered: { name: 'ok', dataModel: ['x'] } }).dataModel).toEqual({ v: 'asked' })
+  })
+
   it('expands static children and List templates, each item its own scope and @index', () => {
     const s = applyMessages([create(), data({ items: [{ name: 'a' }, { name: 'b' }], byKey: { x: { name: 'X' } }, n: 3 })])
     const ctx = surfaceContext(s, { locale: 'en-US' })

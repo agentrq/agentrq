@@ -175,6 +175,32 @@ func TestSendA2uiAction_ReopensACompletedTask(t *testing.T) {
 	}
 }
 
+// The card's data model the person sent is kept in the answer as sent, so
+// the answered card shows what they picked.
+func TestSendA2uiAction_KeepsThePersonsDataModel(t *testing.T) {
+	e := newA2uiActionEnv(t)
+	got := e.expectCard(a2uiCardMetadata, nil)
+	e.idgen.EXPECT().NextID().Return(int64(600))
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+		return m, nil
+	})
+	e.repo.EXPECT().GetTask(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1}, nil)
+
+	req := a2uiActionRequest("ok", "approve")
+	req.DataModel = json.RawMessage(`{"assignee":["user"],"id":12345678901234567890}`)
+	if _, err := e.c.SendA2uiAction(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	var mark struct {
+		Name      string          `json:"name"`
+		DataModel json.RawMessage `json:"dataModel"`
+	}
+	_ = json.Unmarshal(got.answered, &mark)
+	if mark.Name != "approve" || string(mark.DataModel) != `{"assignee":["user"],"id":12345678901234567890}` {
+		t.Errorf("answered = %s, want approve with the data model as sent", got.answered)
+	}
+}
+
 func TestSendA2uiAction_TheReplysText(t *testing.T) {
 	noLabel := strings.Replace(a2uiCardMetadata, `{"id":"okLabel","component":"Text","text":"Approve"}`, `{"id":"okLabel","component":"Icon","name":"check"}`, 1)
 	for _, tc := range []struct {

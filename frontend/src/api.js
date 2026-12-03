@@ -694,7 +694,8 @@ export async function respondToElicitation(workspaceId, taskId, requestId, actio
   return res;
 }
 // sendA2uiAction answers an agent's card with a click on one of its Buttons:
-// {messageId, surfaceId, name, sourceComponentId, context, userMessage}. The
+// {messageId, surfaceId, name, sourceComponentId, context, userMessage,
+// dataModel}, the last what the person picked, which the answered card shows. The
 // server posts it as the person's reply; a card already answered is refused
 // with 409, which the error's status carries.
 export async function sendA2uiAction(workspaceId, taskId, action) {
