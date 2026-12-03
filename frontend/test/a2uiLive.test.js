@@ -203,6 +203,15 @@ describe('A2uiSurface, updated in place', () => {
     expect(el.textContent).toContain('the fallback')
   })
 
+  it("draws a reply's card from what its answer sent, marking nothing", async () => {
+    const { el, props } = mount(progress(1))
+    props.metadata = { ...progress(1), answered: { name: 'go', dataModel: { done: 2, note: 'picked' } } }
+    await nextTick()
+    expect(q(el, 'a2ui-text').textContent.trim()).toBe('Step 2 of 3')
+    expect(q(el, 'a2ui-textfield').querySelector('input').value).toBe('picked')
+    expect(q(el, 'a2ui-text').dataset.changed).toBeUndefined()
+  })
+
   it("draws a question's card anew when it is answered", async () => {
     const asked = { ...progress(1), type: 'elicitation_request', mode: 'a2ui', status: 'pending' }
     const { el, props } = mount(asked)

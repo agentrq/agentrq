@@ -669,6 +669,9 @@ type (
 		SourceComponentID string         `json:"sourceComponentId"`
 		Context           map[string]any `json:"context,omitempty"`
 		UserMessage       string         `json:"userMessage,omitempty"`
+		// DataModel is the card's data model as the person left it, kept
+		// whole so the answered card shows what they picked.
+		DataModel json.RawMessage `json:"dataModel,omitempty"`
 	}
 
 	A2uiActionResponse struct {

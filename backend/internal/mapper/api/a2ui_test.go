@@ -5,6 +5,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -22,6 +23,12 @@ func TestFromHTTPRequestToSendA2uiActionRequestEntity(t *testing.T) {
 				SourceComponentID: "ok", Context: map[string]any{"env": "prod"}, UserMessage: "Ship it"}},
 		{"no context or message", path, `{"messageId":"` + msg + `","surfaceId":"deploy","name":"approve","sourceComponentId":"ok"}`,
 			&entity.SendA2uiActionRequest{WorkspaceID: 20, TaskID: 101, MessageID: 77, SurfaceID: "deploy", Name: "approve", SourceComponentID: "ok"}},
+		{"a data model", path, `{"messageId":"` + msg + `","surfaceId":"deploy","name":"approve","sourceComponentId":"ok","dataModel":{"pick":["a"]}}`,
+			&entity.SendA2uiActionRequest{WorkspaceID: 20, TaskID: 101, MessageID: 77, SurfaceID: "deploy", Name: "approve", SourceComponentID: "ok",
+				DataModel: json.RawMessage(`{"pick":["a"]}`)}},
+		{"a null data model", path, `{"messageId":"` + msg + `","surfaceId":"deploy","name":"approve","sourceComponentId":"ok","dataModel":null}`,
+			&entity.SendA2uiActionRequest{WorkspaceID: 20, TaskID: 101, MessageID: 77, SurfaceID: "deploy", Name: "approve", SourceComponentID: "ok"}},
+		{"a data model that is no object", path, `{"messageId":"` + msg + `","surfaceId":"deploy","name":"approve","sourceComponentId":"ok","dataModel":["a"]}`, nil},
 		{"no message id", path, `{"surfaceId":"deploy","name":"approve","sourceComponentId":"ok"}`, nil},
 		{"no surface", path, `{"messageId":"` + msg + `","name":"approve","sourceComponentId":"ok"}`, nil},
 		{"no name", path, `{"messageId":"` + msg + `","surfaceId":"deploy","sourceComponentId":"ok"}`, nil},

@@ -4,6 +4,8 @@
 
 package crud
 
+import "encoding/json"
+
 type (
 	// SendA2uiActionRequest is a click on a Button of an agent's card.
 	SendA2uiActionRequest struct {
@@ -19,6 +21,9 @@ type (
 		// UserMessage is the reply's text as the page resolved it; empty
 		// falls back to the Button's own.
 		UserMessage string
+		// DataModel is the card's data model as the person left it, a JSON
+		// object or empty: the answered card is drawn from it.
+		DataModel json.RawMessage
 	}
 
 	// SendA2uiActionResponse is the task with the click posted as the

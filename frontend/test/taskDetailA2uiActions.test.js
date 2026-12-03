@@ -140,7 +140,7 @@ describe("a click on a reply's card", () => {
     byText(el, 'Approve').click()
     await settle()
     expect(sendA2uiAction).toHaveBeenCalledWith('ws1', 't1', {
-      messageId: 'm2', surfaceId: 'pick', name: 'approve', sourceComponentId: 'yes', context: { pr: 1 }, userMessage: undefined,
+      messageId: 'm2', surfaceId: 'pick', name: 'approve', sourceComponentId: 'yes', context: { pr: 1 }, userMessage: undefined, dataModel: {},
     })
     // While it is on its way, no second click goes out.
     expect(buttons(el).every((b) => b.disabled)).toBe(true)
@@ -179,6 +179,35 @@ describe("a click on a reply's card", () => {
     await settle()
     expect(lastToast().message).toContain('rate limit exceeded')
     expect(byText(el, 'Approve').disabled).toBe(false)
+  })
+
+  it('keeps the picks it was answered with, after the thread is loaded again', async () => {
+    const choices = {
+      ...REPLY_CARD,
+      messages: surface('pick', [
+        { id: 'root', component: 'Column', children: ['who', 'yes'] },
+        { id: 'who', component: 'ChoicePicker', label: 'Assigned to', value: { '@path': '/who' },
+          options: [{ label: 'The agent', value: 'agent' }, { label: 'Me', value: 'me' }] },
+        { id: 'yes', component: 'Button', child: 'yes-t', action: { event: { name: 'send' } } },
+        { id: 'yes-t', component: 'Text', text: 'Send choices' },
+      ], { who: ['agent'] }),
+    }
+    thread = [{ id: 'm2', sender: 'agent', text: 'Pick one', createdAt: '2026-11-25T07:01:00Z', metadata: choices }]
+    sendA2uiAction.mockResolvedValue({})
+    const el = await mount()
+    el.querySelector('[data-test="a2ui-choice"][data-value="me"] input').dispatchEvent(new Event('change'))
+    await settle()
+    byText(el, 'Send choices').click()
+    await settle()
+    const sent = sendA2uiAction.mock.calls[0][2]
+    expect(sent.dataModel).toEqual({ who: ['me'] })
+    expect(sent.userMessage).toBe('Send choices\n\n- Assigned to: Me')
+
+    // The server's copy of the card, answered with what was sent.
+    thread = [{ ...thread[0], metadata: { ...choices, answered: { name: 'send', at: '2026-11-25T07:02:00Z', dataModel: sent.dataModel } } }]
+    const again = await mount()
+    expect(again.querySelector('[data-test="a2ui-choice"][data-value="me"] input').checked).toBe(true)
+    expect(again.querySelector('[data-test="a2ui-choice"][data-value="agent"] input').checked).toBe(false)
   })
 
   it('takes no click in an archived workspace', async () => {

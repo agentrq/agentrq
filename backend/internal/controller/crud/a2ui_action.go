@@ -39,7 +39,13 @@ func (c *controller) SendA2uiAction(ctx context.Context, req entity.SendA2uiActi
 	// The click is checked against the card as it is under its row's lock,
 	// and the reply is stored with the mark: an agent's update or deletion
 	// is never overwritten, and a card is never answered without its reply.
-	answered, _ := json.Marshal(map[string]any{"name": req.Name, "at": time.Now().UTC()})
+	// The person's data model is kept as sent: the answered card is drawn
+	// from it, and a round trip through map[string]any would round numbers.
+	mark := map[string]any{"name": req.Name, "at": time.Now().UTC()}
+	if len(req.DataModel) > 0 {
+		mark["dataModel"] = req.DataModel
+	}
+	answered, _ := json.Marshal(mark)
 	var msg model.Message
 	err = c.repository.AnswerCard(ctx, m.ID, req.MessageID, func(src model.Message) (model.Message, []byte, error) {
 		text, err := clickText(req, src.Metadata)

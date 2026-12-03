@@ -68,18 +68,21 @@ export function isCardMetadata(metadata) {
 /**
  * The surface a message's metadata carries, or null when it carries none or
  * one that fails validation: the caller then shows the message's text. An
- * answered question's card holds the data model its answer sent, so it
- * shows what the person entered.
+ * answered card, a question's or a reply's, holds the data model its answer
+ * sent, so it shows what the person entered.
  */
 export function loadSurface(metadata, options = {}) {
   if (!isCardMetadata(metadata) || !Array.isArray(metadata.messages)) return null
   if (!validateMessages(metadata.messages, options).ok) return null
   const state = applyMessages(metadata.messages)
-  const sent = metadata.content?.dataModel
-  if (metadata.type === 'elicitation_request' && sent !== null && typeof sent === 'object' && !Array.isArray(sent)) {
-    state.dataModel = clone(sent)
-  }
+  const sent = answerDataModel(metadata)
+  if (sent !== null && typeof sent === 'object' && !Array.isArray(sent)) state.dataModel = clone(sent)
   return state.deleted ? null : state
+}
+
+/** The data model an answer to the card sent, if any. */
+export function answerDataModel(metadata) {
+  return metadata?.type === 'elicitation_request' ? metadata.content?.dataModel : metadata?.answered?.dataModel
 }
 
 /** The context values are resolved in at the top of the surface. */

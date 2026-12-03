@@ -5,6 +5,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -614,6 +615,10 @@ func FromHTTPRequestToSendA2uiActionRequestEntity(c fiber.Ctx) *entity.SendA2uiA
 	if workspaceID == 0 || taskID == 0 || messageID == 0 || payload.SurfaceID == "" || payload.Name == "" || payload.SourceComponentID == "" {
 		return nil
 	}
+	dataModel, ok := cardDataModel(payload.DataModel)
+	if !ok {
+		return nil
+	}
 	return &entity.SendA2uiActionRequest{
 		WorkspaceID:       workspaceID,
 		TaskID:            taskID,
@@ -623,7 +628,18 @@ func FromHTTPRequestToSendA2uiActionRequestEntity(c fiber.Ctx) *entity.SendA2uiA
 		SourceComponentID: payload.SourceComponentID,
 		Context:           payload.Context,
 		UserMessage:       payload.UserMessage,
+		DataModel:         dataModel,
 	}
+}
+
+// cardDataModel is a click's data model: none when left out or null, else
+// it must be a JSON object.
+func cardDataModel(raw json.RawMessage) (json.RawMessage, bool) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, true
+	}
+	return raw, raw[0] == '{'
 }
 
 func FromSendA2uiActionResponseEntityToHTTPResponse(rs *entity.SendA2uiActionResponse) []byte {

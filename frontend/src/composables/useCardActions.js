@@ -56,9 +56,10 @@ export function useCardActions(deps) {
           sourceComponentId: action.sourceComponentId,
           context: action.context,
           userMessage: action.userMessage || undefined,
+          dataModel: action.dataModel,
         });
         const updated = res?.task ? deps.applyTaskUpdate(deps.task.value, res.task) : deps.task.value;
-        deps.task.value = withCardAnswered(updated, m.id, { name: action.name, at: new Date().toISOString() });
+        deps.task.value = withCardAnswered(updated, m.id, { name: action.name, at: new Date().toISOString(), dataModel: action.dataModel });
       }
     } catch (err) {
       // Answered already, here or elsewhere, or nobody waits any more: the
