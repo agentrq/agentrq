@@ -43,7 +43,7 @@ const trigger = ref(null)
 const menu = ref(null)
 const panel = ref(null)
 const draft = ref(null)
-const position = ref({ top: 0, left: 0 })
+const position = ref({ top: 0, left: 0, maxWidth: null })
 
 const agent = computed(() => findAgent(props.agents, props.selection?.agentId))
 const label = computed(() => selectionLabel(agent.value, props.selection))
@@ -52,16 +52,31 @@ const title = computed(() => (agent.value ? `${agent.value.name} · ${label.valu
 const GAP = 8
 const MARGIN = 8
 
-/** Above the trigger while it fits there, left edges aligned, kept on screen. */
+/**
+ * The edges the popover keeps inside: those of the box the chip is typed in
+ * (`data-input-box`: the reply box, the New Task form), so on a phone it is
+ * no wider than that box and lines up with it, rather than reaching past it.
+ */
+function bounds() {
+  const box = trigger.value?.closest('[data-input-box]')?.getBoundingClientRect()
+  return {
+    min: Math.max(MARGIN, box?.left ?? 0),
+    max: Math.min(window.innerWidth - MARGIN, box?.right ?? Infinity),
+  }
+}
+
+/** Above the trigger while it fits there, left edges aligned, kept inside its bounds. */
 async function place() {
   const anchor = trigger.value?.getBoundingClientRect()
   if (!anchor) return
+  const { min, max } = bounds()
+  position.value = { ...position.value, maxWidth: max - min }
   await nextTick()
   const box = menu.value?.getBoundingClientRect() ?? { width: 0, height: 0 }
   const above = anchor.top - GAP - box.height >= MARGIN
   const top = above ? anchor.top - GAP - box.height : Math.min(anchor.bottom + GAP, window.innerHeight - box.height - MARGIN)
-  const left = Math.min(Math.max(anchor.left, MARGIN), Math.max(MARGIN, window.innerWidth - box.width - MARGIN))
-  position.value = { top: Math.max(MARGIN, top), left }
+  const left = Math.min(Math.max(anchor.left, min), Math.max(min, max - box.width))
+  position.value = { top: Math.max(MARGIN, top), left, maxWidth: max - min }
 }
 
 async function toggle() {
@@ -127,8 +142,8 @@ const CHIP = {
 
   <Teleport to="body">
     <div v-if="open" ref="menu" role="dialog" aria-label="Agent, model and effort"
-         class="fixed z-50 w-[468px] max-w-[calc(100vw-16px)] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl overflow-hidden animate-in fade-in slide-in-from-bottom-1 duration-150"
-         :style="{ top: `${position.top}px`, left: `${position.left}px` }" @click.stop>
+         class="fixed z-50 w-[468px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl overflow-hidden animate-in fade-in slide-in-from-bottom-1 duration-150"
+         :style="{ top: `${position.top}px`, left: `${position.left}px`, maxWidth: position.maxWidth ? `${position.maxWidth}px` : null }" @click.stop>
       <AgentPickerPanel ref="panel" v-model="draft" :agents="agents" :running="running" :recall="recall" @done="close" @add="emit('add', $event)" />
     </div>
   </Teleport>
