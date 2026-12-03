@@ -268,13 +268,11 @@ describe('AgentPickerPanel', () => {
   const ON_RUNNING = { selection: { agent: 'codex-acp', model: 'gpt-5', effort: 'low', autocompact: '' } }
 
   it('without a rail, names the one agent in the header and draws the lists it reports', async () => {
-    const done = []
-    const { q, click } = mount({
+    const { sel, q, click } = mount({
       rail: false,
       agents: RUNNING,
       models: [{ id: 'gpt-5' }, { id: 'gpt-5-mini', name: 'GPT-5 mini' }],
       efforts: [{ id: 'low' }, { id: 'high', name: 'High', description: 'Thinks longer' }],
-      onDone: () => done.push(true),
     }, ON_RUNNING)
     await settle()
     expect(q('[data-agent]')).toBeNull()
@@ -286,9 +284,12 @@ describe('AgentPickerPanel', () => {
     expect(q('[data-effort=low]').textContent.trim()).toBe('low')
     expect(q('[data-effort=high]').getAttribute('title')).toBe('Thinks longer')
     expect(q('[data-effort=low]').hasAttribute('title')).toBe(false)
-    // The last column answered: a popover may close.
+    // An effort, then a model: a pick only changes the selection, so the
+    // person may pick in any order before closing the popover around it.
     await click('[data-effort=high]')
-    expect(done).toEqual([true])
+    await click('[data-model=gpt-5-mini]')
+    expect(sel.value).toMatchObject({ model: 'gpt-5-mini', effort: 'high' })
+    expect(q('[data-effort=high]').getAttribute('aria-checked')).toBe('true')
   })
 
   it('draws only the columns the agent offers', async () => {

@@ -103,11 +103,15 @@ describe('the agent picker chip', () => {
     expect(q('[aria-label=Model]').previousElementSibling.textContent).toContain('Codex')
     expect(q('[data-effort=high]').getAttribute('title')).toBe('Thinks longer')
 
+    // Neither pick closes it or asks for anything, in either order: it waits
+    // for the person to close it.
+    await press(q('[data-effort=high]'))
     await press(q('[data-model=gpt-5-mini]'))
     expect(q('[role=dialog]')).toBeTruthy()
     expect(api.setAgentModel).not.toHaveBeenCalled()
-    // The last column answered closes it, and both changes are asked for.
-    await press(q('[data-effort=high]'))
+    expect(api.setAgentEffort).not.toHaveBeenCalled()
+    // Closed with the chip, both changes are asked for.
+    await press(chip())
     expect(q('[role=dialog]')).toBeNull()
     expect(api.setAgentModel).toHaveBeenCalledWith('ws1', 'gpt-5-mini')
     expect(api.setAgentEffort).toHaveBeenCalledWith('ws1', 'high')
@@ -156,6 +160,7 @@ describe('the agent picker chip', () => {
     const { chip, q, ws } = mount()
     await press(chip())
     await press(q('[data-effort=high]'))
+    await press(document.body, 'mousedown')
     expect(chip().querySelector('[aria-label="waiting for the agent"]')).toBeTruthy()
     ws.value = { ...WORKSPACE, agentEffort: { ...EFFORT, currentEffort: 'high' } }
     await settle()
@@ -209,6 +214,7 @@ describe('the agent picker chip', () => {
 
     await press(chip())
     await press(q('[data-effort=low]'))
+    await press(document.body, 'mousedown')
     expect(chip().querySelector('[aria-label="waiting for the agent"]')).toBeTruthy()
     vi.advanceTimersByTime(31_000)
     await settle()
@@ -324,6 +330,7 @@ describe('the agent picker chip on a phone', () => {
     const { chip, q } = mount()
     await press(chip())
     await press(q('[data-effort=high]'))
+    await press(document.body, 'mousedown')
     expect(chip().querySelector('[aria-label="waiting for the agent"]').className).not.toContain('max-sm:hidden')
   })
 })
@@ -359,6 +366,7 @@ describe('the agent picker chip for Claude Code in a terminal', () => {
 
     await press(q('[data-model=sonnet]'))
     await press(q('[data-effort=max]'))
+    await press(document.body, 'mousedown')
     expect(api.setAgentModel).toHaveBeenCalledWith('ws1', 'sonnet')
     expect(api.setAgentEffort).toHaveBeenCalledWith('ws1', 'max')
     // Typed is done: nothing to wait for.
