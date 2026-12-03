@@ -22,19 +22,26 @@ type terminalInput interface {
 	SendInput(machineID int64, sessionID uint64, data []byte) error
 }
 
-// clearClaudeCode types /clear into the workspace's Claude Code. Only Claude
-// Code is asked: /clear is its command, and typing it at another agent, which
-// may be running beside it, would put five stray characters into whatever
-// that agent is doing.
-func clearClaudeCode(ctx context.Context, repo activeSessions, relay terminalInput, workspaceID, userID int64) error {
-	sess, err := claudeCodeSession(ctx, repo, workspaceID, userID)
+// claudeClear types /clear into one workspace's Claude Code.
+type claudeClear struct {
+	repo                activeSessions
+	relay               terminalInput
+	workspaceID, userID int64
+}
+
+// clear types /clear into the workspace's Claude Code. Only Claude Code is
+// asked: /clear is its command, and typing it at another agent, which may be
+// running beside it, would put five stray characters into whatever that agent
+// is doing.
+func (c claudeClear) clear(ctx context.Context) error {
+	sess, err := claudeCodeSession(ctx, c.repo, c.workspaceID, c.userID)
 	if err != nil {
 		return err
 	}
 	if sess.Status != "running" {
 		return fmt.Errorf("session is %s, not running", sess.Status)
 	}
-	return relay.SendInput(sess.MachineID, uint64(sess.ID), []byte(clearCommand))
+	return c.relay.SendInput(sess.MachineID, uint64(sess.ID), []byte(clearCommand))
 }
 
 // errNoClaudeCode is a workspace with no Claude Code in a terminal to type

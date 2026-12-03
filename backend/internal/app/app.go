@@ -641,9 +641,7 @@ func New(cfg Config) (*App, error) {
 			// Every early return is a workspace that simply has no terminal to
 			// type into right now, which is why they are errors only so the
 			// caller can log one — the task is pushed either way.
-			func(ctx context.Context) error {
-				return clearClaudeCode(ctx, repo, machineRelay, workspace.ID, workspace.UserID)
-			},
+			claudeClear{repo: repo, relay: machineRelay, workspaceID: workspace.ID, userID: workspace.UserID}.clear,
 			func(ctx context.Context, eventName string, payload string, faq []entity.EventFAQ, run mcp.WorkflowRunContext) error {
 				uid := monoflake.IDFromBase62(workspaceOwner).Int64()
 				ev, err := repo.GetEventByName(ctx, eventName, uid)

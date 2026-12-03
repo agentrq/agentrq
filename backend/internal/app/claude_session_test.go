@@ -71,7 +71,7 @@ func TestClearClaudeCode(t *testing.T) {
 	}
 
 	in := &typed{}
-	if err := clearClaudeCode(ctx, sessionsFake{rows: running}, in, 7, 9); err != nil {
+	if err := (claudeClear{sessionsFake{rows: running}, in, 7, 9}).clear(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if in.machine != 5 || in.session != 1 || in.data != clearCommand {
@@ -79,13 +79,13 @@ func TestClearClaudeCode(t *testing.T) {
 	}
 
 	in = &typed{}
-	if err := clearClaudeCode(ctx, sessionsFake{rows: running[:1]}, in, 7, 9); !errors.Is(err, errNoClaudeCode) || in.data != "" {
+	if err := (claudeClear{sessionsFake{rows: running[:1]}, in, 7, 9}).clear(ctx); !errors.Is(err, errNoClaudeCode) || in.data != "" {
 		t.Errorf("err %v, typed %q: nothing goes to another agent", err, in.data)
 	}
 
 	in = &typed{}
 	starting := []model.Session{{ID: 1, Kind: "claude-code", Status: "starting"}}
-	if err := clearClaudeCode(ctx, sessionsFake{rows: starting}, in, 7, 9); err == nil || in.data != "" {
+	if err := (claudeClear{sessionsFake{rows: starting}, in, 7, 9}).clear(ctx); err == nil || in.data != "" {
 		t.Errorf("err %v, typed %q: a starting terminal is not typed into", err, in.data)
 	}
 }
