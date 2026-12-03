@@ -195,6 +195,7 @@ func (l *Link) once(ctx context.Context) error {
 	}
 
 	go l.heartbeat(connCtx, conn)
+	go l.watchQuestions(connCtx, conn)
 	if l.Updater != nil {
 		go l.Updater.Watch(connCtx, conn)
 	}

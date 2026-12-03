@@ -4,7 +4,10 @@
 
 package stream
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // ModelSwitchPrompt reports whether Claude Code's "Switch model?" question is
 // on screen with its first choice, "Yes, switch to …", selected. Claude Code
@@ -19,6 +22,23 @@ func (s *Screen) ModelSwitchPrompt() bool {
 		case !asked:
 			asked = strings.HasPrefix(line, "Switch model?")
 		case strings.HasPrefix(line, "❯") && strings.Contains(line, "Yes, switch to"):
+			return true
+		}
+	}
+	return false
+}
+
+// choiceSelected is one of Claude Code's numbered choices with its marker on it:
+// "❯ 1. Yes", a question waiting for a person.
+var choiceSelected = regexp.MustCompile(`^❯\s*\d+\.\s`)
+
+// Asking reports whether Claude Code shows a question waiting for a person:
+// one of its numbered choices selected, as a permission or a switch asks.
+func (s *Screen) Asking() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, line := range s.linesLocked() {
+		if choiceSelected.MatchString(strings.TrimSpace(line)) {
 			return true
 		}
 	}

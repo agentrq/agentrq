@@ -53,3 +53,27 @@ func TestModelSwitchPrompt(t *testing.T) {
 		})
 	}
 }
+
+func TestAsking(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		out  []byte
+		want bool
+	}{
+		{"nothing printed", nil, false},
+		{"a question with a choice selected", modelSwitchPrompt("no"), true},
+		{"a permission question", []byte("Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No"), true},
+		{"the choices with none selected", modelSwitchPrompt(""), false},
+		{"a marker on something that is not a choice", []byte("❯ fix the failing test"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewScreen(120, 30)
+			if _, err := s.Write(tc.out); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.Asking(); got != tc.want {
+				t.Errorf("Asking() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
