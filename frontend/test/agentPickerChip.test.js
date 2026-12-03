@@ -31,11 +31,15 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const apps = []
 
 /** The chip, in the reply box as the task page has it, or on its own. */
-function mount({ workspace = WORKSPACE, variant = 'composer', inReplyBox = false, pinia = null, choice = null, taskAgent = '' } = {}) {
+function mount({ workspace = WORKSPACE, variant = 'composer', inReplyBox = false, pinia = null, choice = null, taskAgent = '', staged = null } = {}) {
   const ws = ref(workspace)
   const host = document.createElement('div')
   document.body.append(host)
-  const chip = () => h(AgentPickerChip, { workspace: ws.value, variant, taskAgent, ...(choice && { choice: choice.value, 'onUpdate:choice': (v) => { choice.value = v } }) })
+  const chip = () => h(AgentPickerChip, {
+    workspace: ws.value, variant, taskAgent,
+    ...(choice && { choice: choice.value, 'onUpdate:choice': (v) => { choice.value = v } }),
+    ...(staged && { handoff: true, staged: staged.value, 'onUpdate:staged': (v) => { staged.value = v } }),
+  })
   const app = createApp({ render: () => (inReplyBox ? h(ComposerBox, null, { tools: chip }) : chip()) })
   if (pinia) app.use(pinia)
   app.component('router-link', { props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) })
@@ -547,5 +551,147 @@ describe('the agent picker chip in the New Task form', () => {
     expect(label(form.chip())).toBe('Default')
     await press(form.chip())
     expect(document.body.querySelector('[data-test="agent-picker-chip-terminal-note"]')).toBeNull()
+  })
+})
+
+const GEMINI_MODELS = { configId: 'model', currentModel: 'g3', canSet: true, models: [{ id: 'g3', name: 'Gemini 3' }] }
+const CODEX = { agent: 'codex-acp', name: 'codex', title: 'Codex', models: MODELS, effort: EFFORT }
+const GEMINI = { agent: 'gemini', name: 'gemini', title: 'Gemini CLI', models: GEMINI_MODELS, effort: null }
+const TWO = { ...WORKSPACE, agents: [CODEX, GEMINI] }
+
+describe('the agent picker chip handing a task off', () => {
+  const rail = (q) => [...document.body.querySelectorAll('[data-agent]')].map((b) => b.getAttribute('data-agent')).filter((id) => id !== 'add')
+  const checked = () => document.body.querySelector('[data-agent][aria-checked="true"]').getAttribute('data-agent')
+  const note = () => document.body.querySelector('[role=dialog]').textContent
+
+  it("offers every agent, the task's own picked and the running ones marked", async () => {
+    const staged = ref(null)
+    const { chip } = mount({ workspace: TWO, taskAgent: 'codex-acp', staged })
+    expect(label(chip())).toBe('GPT-5 · Medium')
+    await press(chip())
+    expect(rail()).toEqual(['codex-acp', 'gemini', 'claude-code'])
+    expect(checked()).toBe('codex-acp')
+    expect(document.body.querySelectorAll('[data-test="agent-running"]')).toHaveLength(2)
+    expect(document.body.querySelector('[data-agent=gemini]').getAttribute('aria-label')).toBe('Gemini CLI · over ACP · running')
+    expect(note()).not.toContain('Send')
+  })
+
+  it('stages another agent, asking the running one for nothing', async () => {
+    const staged = ref(null)
+    const { chip } = mount({ workspace: TWO, taskAgent: 'codex-acp', staged })
+    await press(chip())
+    await press(document.body.querySelector('[data-agent=gemini]'))
+    expect(note()).toContain('Send hands this task to Gemini CLI, which starts it over and reads the thread.')
+    await press(document.body.querySelector('[data-model=g3]'))
+    await press(chip())
+    expect(staged.value).toEqual({ agent: 'gemini', model: 'g3', effort: '' })
+    await nextTick()
+    expect(api.setAgentModel).not.toHaveBeenCalled()
+    expect(api.setAgentEffort).not.toHaveBeenCalled()
+    expect(label(chip())).toBe('Gemini 3')
+    expect(chip().getAttribute('aria-label')).toBe('Agent: Gemini CLI · Gemini 3')
+  })
+
+  it('stages a running agent on what it runs, or its default when it reports nothing', async () => {
+    const staged = ref(null)
+    const quiet = { agent: 'goose', name: 'goose' }
+    const { chip } = mount({ workspace: { ...TWO, agents: [CODEX, { ...GEMINI, effort: { currentEffort: 'max', efforts: [{ id: 'max', name: 'Max' }] } }, quiet] }, taskAgent: 'codex-acp', staged })
+    await press(chip())
+    await press(document.body.querySelector('[data-agent=gemini]'))
+    await press(chip())
+    expect(staged.value).toEqual({ agent: 'gemini', model: 'g3', effort: 'max' })
+    await nextTick()
+    expect(label(chip())).toBe('Gemini 3 · Max')
+    await press(chip())
+    await press(document.body.querySelector('[data-agent=goose]'))
+    await press(chip())
+    expect(staged.value).toEqual({ agent: 'goose', model: '', effort: '' })
+  })
+
+  it('stages an agent not running here on its default, saying Send starts it', async () => {
+    const staged = ref(null)
+    const { chip } = mount({ workspace: TWO, taskAgent: 'codex-acp', staged })
+    await press(chip())
+    await press(document.body.querySelector('[data-agent=claude-code]'))
+    expect(note()).toContain("Claude Code isn't running here: Send starts it and hands it this task, on its default model.")
+    await press(chip())
+    expect(staged.value).toEqual({ agent: 'claude-code', model: '', effort: '' })
+    await nextTick()
+    expect(label(chip())).toBe('Default')
+  })
+
+  it('reopens on the staged agent, and leaves it be when nothing changed', async () => {
+    const staged = ref({ agent: 'gemini', model: 'g3', effort: '' })
+    const { chip } = mount({ workspace: TWO, taskAgent: 'codex-acp', staged })
+    await press(chip())
+    expect(checked()).toBe('gemini')
+    await press(chip())
+    expect(staged.value).toEqual({ agent: 'gemini', model: 'g3', effort: '' })
+  })
+
+  it("drops the handoff on going back to the task's own agent, asking only for what changed", async () => {
+    const staged = ref({ agent: 'gemini', model: 'g3', effort: '' })
+    const { chip } = mount({ workspace: TWO, taskAgent: 'codex-acp', staged })
+    await press(chip())
+    await press(document.body.querySelector('[data-agent=codex-acp]'))
+    // What it runs now comes back with it.
+    expect(document.body.querySelector('[data-model=gpt-5]').className).toContain('bg-')
+    await press(chip())
+    expect(staged.value).toBeNull()
+    expect(api.setAgentModel).not.toHaveBeenCalled()
+    expect(api.setAgentEffort).not.toHaveBeenCalled()
+
+    staged.value = { agent: 'gemini', model: 'g3', effort: '' }
+    await nextTick()
+    await press(chip())
+    await press(document.body.querySelector('[data-agent=codex-acp]'))
+    await press(document.body.querySelector('[data-model=gpt-5-mini]'))
+    await press(chip())
+    expect(staged.value).toBeNull()
+    expect(api.setAgentModel).toHaveBeenCalledWith('ws1', 'gpt-5-mini', 'codex-acp')
+  })
+
+  it("switches the task's own agent in place, as without a handoff", async () => {
+    const staged = ref(null)
+    const { chip } = mount({ workspace: TWO, taskAgent: 'codex-acp', staged })
+    await press(chip())
+    await press(document.body.querySelector('[data-effort=high]'))
+    await press(chip())
+    expect(api.setAgentEffort).toHaveBeenCalledWith('ws1', 'high', 'codex-acp')
+    expect(staged.value).toBeNull()
+  })
+
+  it('names an agent that offers no choice by itself, and opens on whatever the task is on', async () => {
+    const quiet = { id: 'ws1', agentConnected: true, agentClient: { name: 'claude-code' }, agents: [{ agent: 'claude-code', name: 'claude-code' }] }
+    const { chip } = mount({ workspace: quiet, staged: ref(null) })
+    expect(label(chip())).toBe('claude-code')
+    expect(chip().getAttribute('aria-label')).toBe('Agent: claude-code')
+    await press(chip())
+    expect(checked()).toBe('claude-code')
+  })
+
+  it('opens on a stopped agent the task names, or the rail\'s first with none at all', async () => {
+    const { chip } = mount({ workspace: { id: 'ws1', agents: [] }, taskAgent: 'kilo', staged: ref(null) })
+    await press(chip())
+    expect(checked()).toBe('kilo')
+    await press(chip())
+
+    while (apps.length) apps.pop().unmount()
+    document.body.innerHTML = ''
+    const none = mount({ workspace: { id: 'ws1', agents: [] }, staged: ref(null) })
+    await press(none.chip())
+    expect(checked()).toBe('claude-code')
+  })
+
+  it("says typing into Claude Code's terminal only while it is the agent picked", async () => {
+    api.fetchWorkspaceSession.mockResolvedValue(CLAUDE_SESSION)
+    const ws = { ...CLAUDE_WS, agents: [{ agent: 'claude-code', name: 'claude-code' }, CODEX] }
+    const { chip, q } = mount({ workspace: ws, taskAgent: 'claude-code', staged: ref(null) })
+    await settle()
+    await settle()
+    await press(chip())
+    expect(q('[data-test="agent-picker-chip-terminal-note"]')).toBeTruthy()
+    await press(q('[data-agent=codex-acp]'))
+    expect(q('[data-test="agent-picker-chip-terminal-note"]')).toBeNull()
   })
 })

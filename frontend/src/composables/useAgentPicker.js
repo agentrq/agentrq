@@ -91,14 +91,14 @@ export function messageWriter(workspace, message) {
 }
 
 /**
- * The New Task form's rail: the agents attached to the workspace first, by the
- * id each was started as, then those a launch offers, each once. Any of them
- * may be the task's, running or not.
+ * A task's rail: the agents attached to the workspace first, by the id each
+ * was started as and marked running, then those a launch offers, each once.
+ * Any of them may be the task's, running or not.
  */
 export function taskRailAgents(attached = [], acpAgents = [], { used = [], picked = [] } = {}) {
   const rail = attached
     .filter((a) => a?.agent)
-    .map((a) => (a.agent === CLAUDE_CODE.id ? CLAUDE_CODE : { id: a.agent, kind: 'acp', name: a.title || a.name || a.agent }))
+    .map((a) => ({ ...(a.agent === CLAUDE_CODE.id ? CLAUDE_CODE : { id: a.agent, kind: 'acp', name: a.title || a.name || a.agent }), running: true }))
   for (const a of railAgents(acpAgents, { used, picked: picked.filter(Boolean) })) {
     if (!rail.some((r) => r.id === a.id)) rail.push(a)
   }

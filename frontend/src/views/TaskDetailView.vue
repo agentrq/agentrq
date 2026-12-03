@@ -298,6 +298,13 @@
         <!-- The agent's plan, indented under its avatar. The rest of the
              telemetry is not in the conversation but about it, and is read in
              the trajectory instead — see belongsInThread. -->
+        <!-- A handoff: the task left one agent for another here. -->
+        <div v-else-if="isHandoffDivider(m)" role="separator" :aria-label="handoffLine(workspace, m.metadata)" data-test="handoff-divider"
+             class="flex items-center gap-3 w-full text-[10px] font-semibold text-gray-500 dark:text-zinc-400 animate-in fade-in duration-300">
+          <span class="flex-1 h-px bg-gray-200 dark:bg-zinc-700"></span>
+          <span class="min-w-0 truncate">{{ handoffLine(workspace, m.metadata) }}</span>
+          <span class="flex-1 h-px bg-gray-200 dark:bg-zinc-700"></span>
+        </div>
         <div v-else-if="isThreadTelemetry(m)" class="flex animate-in fade-in slide-in-from-bottom-2 duration-300 w-full">
           <div class="flex flex-col items-start min-w-0 w-full">
 
@@ -905,10 +912,10 @@
           @keydown.ctrl.enter="submitReply"
           @keydown="onComposerKeydown"
           @paste="pasteFiles($event, processFiles)"
-          :disabled="offline || (!workspace.agentConnected && task.assignee !== 'human' && task.status !== 'pending')"
-          :placeholder="offline ? 'Offline — reconnect to reply' : agentWorking ? workingPlaceholder() : ((!workspace.agentConnected && task.assignee !== 'human' && task.status !== 'pending') ? 'Waiting for agent...' : 'Type instructions... (Cmd ⌘ + Enter to send)')"
-          :send-title="agentWorking ? 'Queue this message until the agent finishes' : 'Send Message'"
-          :send-disabled="(!replyText.trim() && replyAttachments.length === 0) || (task.assignee !== 'human' && (!workspace.agentConnected || task.status === 'notstarted' || task.status === 'pending'))">
+          :disabled="offline || (!stagedHandoff && !workspace.agentConnected && task.assignee !== 'human' && task.status !== 'pending')"
+          :placeholder="offline ? 'Offline — reconnect to reply' : stagedHandoff ? handoffPlaceholder(workspace, stagedHandoff) : agentWorking ? workingPlaceholder() : ((!workspace.agentConnected && task.assignee !== 'human' && task.status !== 'pending') ? 'Waiting for agent...' : 'Type instructions... (Cmd ⌘ + Enter to send)')"
+          :send-title="stagedHandoff ? 'Hand the task over' : agentWorking ? 'Queue this message until the agent finishes' : 'Send Message'"
+          :send-disabled="stagedHandoff ? handingOff : ((!replyText.trim() && replyAttachments.length === 0) || (task.assignee !== 'human' && (!workspace.agentConnected || task.status === 'notstarted' || task.status === 'pending')))">
             <!-- Left actions (Attachment paperclip & Mode info badge). The
                  emoji picker opens from this row's left edge rather than from
                  its own button, so it fits a phone's width. -->
@@ -967,7 +974,9 @@
               <!-- The running agent's model and effort, switched in place;
                    nothing unless it offers a choice it will act on. After
                    YOLO, as in the New Task form, so YOLO keeps its place. -->
-              <AgentPickerChip v-if="task.assignee !== 'human'" :workspace="workspace" :task-agent="task.chosenAgent || ''" />
+              <!-- Another agent picked here is staged: Send hands it the task. -->
+              <AgentPickerChip v-if="task.assignee !== 'human'" :workspace="workspace" :task-agent="task.chosenAgent || ''"
+                               :handoff="!isTeamMode" v-model:staged="stagedHandoff" />
               <!-- Context window. Not a message: the counters describe the
                    session as a whole and only the current value means
                    anything, so they sit here where they stay in view rather
@@ -1026,7 +1035,9 @@
         </ComposerBox>
 
         <!-- Status Warning Messages -->
-        <ComposerNotice v-if="!workspace.agentConnected && task.assignee !== 'human'" tone="red" pulse>Agent Offline. Messages cannot be delivered.</ComposerNotice>
+        <!-- A staged handoff is what Send does now, whatever the agent it leaves is doing. -->
+        <ComposerNotice v-if="stagedHandoff" tone="gray" data-test="handoff-notice">{{ handoffNotice(workspace, stagedHandoff) }}</ComposerNotice>
+        <ComposerNotice v-else-if="!workspace.agentConnected && task.assignee !== 'human'" tone="red" pulse>Agent Offline. Messages cannot be delivered.</ComposerNotice>
 
         <!-- Said rather than left for someone to work out: a Send that does
              not send needs to say where the message went, and the queue is
@@ -1095,6 +1106,7 @@ import { belongsInThread, messagesSince, recentToolCalls } from '../composables/
 import { groupTurns, useActivityShown } from '../composables/useToolActivity';
 import { agentIsWorking, agentIsBusy, turnStartedAt, NOTHING_TO_STOP, activitySince, formatElapsed, workDurations, workingPlaceholder } from '../composables/useAgentTurn';
 import { agentDisplayName, messageWriter } from '../composables/useAgentPicker';
+import { handoffLine, handoffNotice, handoffPlaceholder, isHandoffDivider, sendHandoff } from '../composables/useTaskHandoff';
 import { recordUiAction } from '../composables/useUiTelemetry';
 import { writeClipboard } from '../composables/useMarkdownLinks';
 import { mergeTaskUpdate, upsertToolCall } from '../composables/useTaskEvents';
@@ -2194,10 +2206,39 @@ async function deliverReply(text, atts, target = null) {
   }
 }
 
+// Another agent picked on the chip, to hand the task to on Send; none on
+// another task.
+const stagedHandoff = ref(null);
+const handingOff = ref(false);
+watch(taskId, () => { stagedHandoff.value = null; });
+
+/**
+ * Hands the task to the staged agent with what was typed, never queued or
+ * delayed: the old agent's turn is stopped, not waited on. Files stay in the
+ * box, for a message once the new agent has the task.
+ */
+async function handOff() {
+  if (handingOff.value) return;
+  handingOff.value = true;
+  try {
+    const { task: handed, reason } = await sendHandoff(workspace.value, taskId.value, stagedHandoff.value, replyText.value);
+    replyText.value = '';
+    stagedHandoff.value = null;
+    task.value = applyTaskUpdate(task.value, handed);
+    if (reason) notifyInfo(reason);
+    if (replyAttachments.value.length) notifyInfo('Your files stay in the box: send them once the new agent has the task.');
+  } catch (err) {
+    notifyError(err.message);
+  } finally {
+    handingOff.value = false;
+  }
+}
+
 async function submitReply() {
   // The keyboard shortcuts reach this without touching the disabled textarea,
   // so the guard lives here too rather than only in the markup.
   if (offline.value) return;
+  if (stagedHandoff.value) return handOff();
   if (!replyText.value.trim() && replyAttachments.value.length === 0) return;
   const text = replyText.value;
   const atts = [...replyAttachments.value];

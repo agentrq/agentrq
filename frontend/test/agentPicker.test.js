@@ -71,11 +71,13 @@ describe('taskRailAgents', () => {
     ]
     const rail = taskRailAgents(attached, [{ id: 'codex-acp', name: 'Codex' }], { used: ['goose'], picked: ['', 'kilo'] })
     expect(rail.map((a) => a.id)).toEqual(['gemini', 'goose', 'mine', 'claude-code', 'codex-acp', 'kilo'])
-    expect(rail[0]).toEqual({ id: 'gemini', kind: 'acp', name: 'Gemini CLI' })
+    expect(rail[0]).toEqual({ id: 'gemini', kind: 'acp', name: 'Gemini CLI', running: true })
     expect(rail[1].name).toBe('goose')
     expect(rail[2].name).toBe('mine')
-    // Claude Code, attached or not, is the terminal agent.
-    expect(rail[3]).toBe(CLAUDE_CODE)
+    // Claude Code, attached or not, is the terminal agent; attached, it runs.
+    expect(rail[3]).toEqual({ ...CLAUDE_CODE, running: true })
+    // Only an attached agent is running.
+    expect(rail.map((a) => !!a.running)).toEqual([true, true, true, true, false, false])
   })
 
   it('is a launch\'s rail with nothing attached', () => {

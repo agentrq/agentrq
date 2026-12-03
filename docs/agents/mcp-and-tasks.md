@@ -213,7 +213,9 @@ lookup blanks nothing.
 the agent, puts the task back to `notstarted` and forgets the kept session,
 so the agent gets the ordinary not started hand-off and reads the thread with
 `task get`. Never resume or pass a transcript: another agent cannot take the
-session up, and the one handed back to starts afresh.
+session up, and the one handed back to starts afresh. On the page, another
+agent picked on the task's chip is only staged (`staged`); Send hands off
+(`sendHandoff`), never queued behind the old agent's turn, which it stops.
 
 **Ask the database the question you actually have.** Both push paths used to
 list the workspace unfiltered to look at one or two statuses, which fetches a

@@ -68,7 +68,7 @@ const tips = {
 
 const agent = computed(() => props.agents.find((a) => a.id === selection.value.agent) ?? props.agents[0])
 const acp = computed(() => agent.value.kind === 'acp')
-const kindTip = (a) => `${a.name} · ${a.kind === 'acp' ? 'over ACP' : 'in a terminal'}`
+const kindTip = (a) => [a.name, a.kind === 'acp' ? 'over ACP' : 'in a terminal', a.running && 'running'].filter(Boolean).join(' · ')
 
 // ── Models ───────────────────────────────────────────────────────────────
 const modelQuery = ref('')
@@ -201,6 +201,8 @@ const CHECK_ICON = 'M5 13l4 4L19 7'
         <span v-if="a.id === selection.agent && !adding" class="absolute -left-1 top-1/2 -translate-y-1/2 h-5 w-[3px] rounded-r-full bg-gray-900 dark:bg-white"></span>
         <AgentLogo :name="`${a.id} ${a.name}`" :size="20" :terminal="a.kind === 'terminal'"
                    :ring="a.id === selection.agent && !adding ? 'ring-white dark:ring-zinc-800' : 'ring-gray-50 dark:ring-zinc-950'" />
+        <!-- Running here: a task handed to it starts at once. -->
+        <span v-if="a.running" data-test="agent-running" class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-green-500 ring-2 ring-gray-50 dark:ring-zinc-950"></span>
       </button>
       <button type="button" aria-label="Add an agent" :aria-expanded="adding" data-agent="add" @click="toggleAdding"
               @mouseenter="tips.show($event, 'Add an agent', 'right')" @mouseleave="tips.hide()"
