@@ -418,15 +418,12 @@ func (c *controller) pushGitJob(ctx context.Context, job gitSyncJob) gitSyncJob 
 	if err != nil {
 		row.LastError = gitSyncError(err)
 		zlog.Warn().Err(err).Int64("workspace", row.WorkspaceID).Int64("teamWorkspace", job.TeamWorkspaceID).Msg("[git sync] push")
+		c.emitGitSyncPush(ctx, job, entity.GitSyncPushFailed)
 	} else {
 		row.Digest, row.LastError = digest, ""
 		if res.Changed {
 			row.LastCommit, row.LastURL = res.Commit, res.URL
-			ev := entity.CRUDEvent{Action: entity.ActionGitSyncPush, UserID: row.UserID, WorkspaceID: row.WorkspaceID, ResourceType: entity.ResourceWorkspace, ResourceID: row.WorkspaceID, Actor: entity.ActorAgent}
-			if job.TeamWorkspaceID != 0 {
-				ev.Action, ev.ResourceType, ev.ResourceID = entity.ActionTeamGitSyncPush, entity.ResourceTeam, job.TeamID
-			}
-			c.emitEvent(ctx, ev)
+			c.emitGitSyncPush(ctx, job, entity.GitSyncPushSuccess)
 		}
 	}
 	job.WorkspaceGitSync = row
@@ -440,7 +437,17 @@ func (c *controller) pushGitJob(ctx context.Context, job gitSyncJob) gitSyncJob 
 	return job
 }
 
-// gitSyncError is err as the person reads it on the page, cut to fit.
+// emitGitSyncPush counts a push of job's workspace, or team workspace,
+// under its outcome.
+func (c *controller) emitGitSyncPush(ctx context.Context, job gitSyncJob, outcome string) {
+	ev := entity.CRUDEvent{Action: entity.ActionGitSyncPush, SubAction: outcome, UserID: job.UserID, WorkspaceID: job.WorkspaceID, ResourceType: entity.ResourceWorkspace, ResourceID: job.WorkspaceID, Actor: entity.ActorAgent}
+	if job.TeamWorkspaceID != 0 {
+		ev.Action, ev.ResourceType, ev.ResourceID = entity.ActionTeamGitSyncPush, entity.ResourceTeam, job.TeamID
+	}
+	c.emitEvent(ctx, ev)
+}
+
+// gitBreakerKey is the breaker an account's pushes to row's host share.
 func gitBreakerKey(row model.WorkspaceGitSync) string {
 	return fmt.Sprintf("%s/%d", row.Provider, row.UserID)
 }
@@ -481,6 +488,7 @@ func (c *controller) closeGitBreaker(row model.WorkspaceGitSync) {
 	delete(c.gitBreakers, gitBreakerKey(row))
 }
 
+// gitSyncError is err as the person reads it on the page, cut to fit.
 func gitSyncError(err error) string {
 	msg := err.Error()
 	var se *SkillError

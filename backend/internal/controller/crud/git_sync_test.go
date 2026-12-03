@@ -48,11 +48,13 @@ func (f *fakePusher) count() int {
 	return len(f.pushes)
 }
 
-// gitEvents records the git sync events published.
+// gitEvents records the git sync events published, and each push's
+// outcome.
 type gitEvents struct {
 	pubsub.Service
-	mu      sync.Mutex
-	actions []entity.Action
+	mu       sync.Mutex
+	actions  []entity.Action
+	outcomes []string
 }
 
 func (p *gitEvents) Publish(_ context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
@@ -60,8 +62,18 @@ func (p *gitEvents) Publish(_ context.Context, req pubsub.PublishRequest) (*pubs
 	defer p.mu.Unlock()
 	if e, ok := req.Event.(entity.CRUDEvent); ok {
 		p.actions = append(p.actions, e.Action)
+		if e.Action == entity.ActionGitSyncPush || e.Action == entity.ActionTeamGitSyncPush {
+			p.outcomes = append(p.outcomes, e.SubAction)
+		}
 	}
 	return &pubsub.PublishResponse{}, nil
+}
+
+// pushOutcomes are the outcomes the pushes so far were counted under.
+func (p *gitEvents) pushOutcomes() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.outcomes)
 }
 
 type gitSyncEnv struct {
@@ -178,6 +190,9 @@ func TestGitSync_PushesSkillsAndMemory(t *testing.T) {
 	}
 	if n := len(e.events.actions); n < 2 || e.events.actions[n-2] != entity.ActionGitSyncSave || e.events.actions[n-1] != entity.ActionGitSyncPush {
 		t.Fatalf("events %v", e.events.actions)
+	}
+	if got := e.events.pushOutcomes(); !slices.Equal(got, []string{entity.GitSyncPushSuccess}) {
+		t.Fatalf("push outcomes %v", got)
 	}
 
 	// A queued sync with nothing changed pushes nothing.
@@ -594,6 +609,11 @@ func TestGitSync_Breaker(t *testing.T) {
 	}
 	if len(e.c.gitBreakers) != 0 {
 		t.Fatalf("breakers left %v", e.c.gitBreakers)
+	}
+	// Rate limited and held back are failed pushes; the one after the wait
+	// is a good one.
+	if got := e.events.pushOutcomes(); !slices.Equal(got, []string{entity.GitSyncPushSuccess, entity.GitSyncPushFailed, entity.GitSyncPushFailed, entity.GitSyncPushSuccess}) {
+		t.Fatalf("push outcomes %v", got)
 	}
 
 	row := model.WorkspaceGitSync{Provider: "github", UserID: skUser}

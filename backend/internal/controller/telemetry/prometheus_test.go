@@ -177,6 +177,8 @@ func TestPrometheus_SeriesStartAtZero(t *testing.T) {
 		{"mcp_method_call", ""},
 		{"unknown", ""},
 		{"hook_receive", ""},
+		{"git_sync_push", ""},
+		{"team_git_sync_push", ""},
 	} {
 		if _, ok := got[key]; ok {
 			t.Errorf("%s/%q is primed, want no series", key[0], key[1])
@@ -313,6 +315,32 @@ func TestPrometheus_HookReceiveOutcomes(t *testing.T) {
 	}
 	if got := len(queued(c)); got != 0 {
 		t.Fatalf("queued %d rows, want 0", got)
+	}
+}
+
+// A git sync push is counted under its outcome, each starting at 0; a
+// failed one is never stored, so a stored push is one that happened.
+func TestPrometheus_GitSyncPushOutcomes(t *testing.T) {
+	c, _ := promController(t)
+	for _, action := range []entity.Action{entity.ActionGitSyncPush, entity.ActionTeamGitSyncPush} {
+		for _, o := range entity.GitSyncPushOutcomes {
+			if got := countOf(c, action.String(), o); got != 0 {
+				t.Fatalf("%s/%s primed at %v, want 0", action, o, got)
+			}
+		}
+		c.recordCRUD(entity.CRUDEvent{Action: action, SubAction: entity.GitSyncPushSuccess, WorkspaceID: 5})
+		c.recordCRUD(entity.CRUDEvent{Action: action, SubAction: entity.GitSyncPushFailed, WorkspaceID: 5})
+		c.recordCRUD(entity.CRUDEvent{Action: action, SubAction: entity.GitSyncPushFailed, WorkspaceID: 5})
+		if got := countOf(c, action.String(), "success"); got != 1 {
+			t.Errorf("%s success counted %v, want 1", action, got)
+		}
+		if got := countOf(c, action.String(), "failed"); got != 2 {
+			t.Errorf("%s failed counted %v, want 2", action, got)
+		}
+	}
+	rows := queued(c)
+	if len(rows) != 2 || rows[0].Action != model.ActionIDGitSyncPush || rows[1].Action != model.ActionIDTeamGitSyncPush {
+		t.Fatalf("queued %+v, want one git sync push and one team git sync push", rows)
 	}
 }
 
