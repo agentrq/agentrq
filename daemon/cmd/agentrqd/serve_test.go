@@ -92,6 +92,18 @@ func TestShouldDetach(t *testing.T) {
 		}
 	})
 
+	t.Run("detaches at a macOS terminal opened from the Dock", func(t *testing.T) {
+		iterm := func(k string) string {
+			if k == "XPC_SERVICE_NAME" {
+				return "application.com.googlecode.iterm2.1234.5678"
+			}
+			return ""
+		}
+		if !shouldDetach(false, iterm, "darwin") {
+			t.Error("shouldDetach returned false at a macOS terminal, want true")
+		}
+	})
+
 	t.Run("stays in the foreground when asked", func(t *testing.T) {
 		if shouldDetach(true, noEnv, "linux") {
 			t.Error("shouldDetach returned true with --foreground set, want false")

@@ -45,11 +45,21 @@ func DetectMode(env func(string) string, goos string) Mode {
 	if env("INVOCATION_ID") != "" || env("NOTIFY_SOCKET") != "" {
 		return ModeSupervisor
 	}
-	// launchd names the job in the environment of everything it starts.
-	if goos == "darwin" && strings.TrimSpace(env("XPC_SERVICE_NAME")) != "" {
+	if goos == "darwin" && launchdJob(env("XPC_SERVICE_NAME")) {
 		return ModeSupervisor
 	}
 	return ModeReexec
+}
+
+// launchdJob reports whether XPC_SERVICE_NAME names a launchd job.
+//
+// A shell in a terminal has it too, inherited from the app: "0" in
+// Terminal.app, "application.<bundle id>.…" in an app opened from the Dock.
+// Counting those started every `agentrqd serve` at a terminal in the
+// foreground.
+func launchdJob(name string) bool {
+	name = strings.TrimSpace(name)
+	return name != "" && name != "0" && !strings.HasPrefix(name, "application.")
 }
 
 // ExitRestart is the status a daemon exits with for its service manager to
