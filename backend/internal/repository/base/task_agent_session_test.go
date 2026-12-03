@@ -232,3 +232,35 @@ func TestTaskAgentSession_ForgottenOnMoveAndMerge(t *testing.T) {
 		t.Fatalf("after DeleteTaskAgentSession: err = %v, want ErrNotFound", err)
 	}
 }
+
+// The agent that took up a task is recorded only on a task naming none, its
+// column NULL on rows from before it existed or zero, and only for its owner.
+func TestNameTaskAgent(t *testing.T) {
+	for _, d := range historyDBs(t) {
+		t.Run(d.name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := New(&mockDB{db: d.db})
+			seedPlanTask(t, repo)
+			agentOf := func() int64 {
+				t.Helper()
+				m, err := repo.GetTaskRow(ctx, dtWorkspaceID, dtTaskID, dtUserID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return m.AgentID
+			}
+			if err := d.db.Exec("UPDATE tasks SET agent_id = NULL WHERE id = ?", dtTaskID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := repo.NameTaskAgent(ctx, dtTaskID, dtWorkspaceID, dtUserID+1, 5); err != nil || agentOf() != 0 {
+				t.Fatalf("another user named it: err %v, agent %d", err, agentOf())
+			}
+			if err := repo.NameTaskAgent(ctx, dtTaskID, dtWorkspaceID, dtUserID, 5); err != nil || agentOf() != 5 {
+				t.Fatalf("err %v, agent %d; want 5 on the unnamed task", err, agentOf())
+			}
+			if err := repo.NameTaskAgent(ctx, dtTaskID, dtWorkspaceID, dtUserID, 6); err != nil || agentOf() != 5 {
+				t.Errorf("err %v, agent %d; a task naming an agent keeps it", err, agentOf())
+			}
+		})
+	}
+}

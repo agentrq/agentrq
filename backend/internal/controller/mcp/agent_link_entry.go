@@ -184,8 +184,11 @@ func (ps *WorkspaceServer) MarkTaskOngoing(ctx context.Context, linkID string, t
 	if t.Status != "notstarted" {
 		return nil
 	}
-	_, err = ps.updateStatus(ps.linkTaskAgentContext(ctx, linkID), taskID, "ongoing")
-	return err
+	if _, err = ps.updateStatus(ps.linkTaskAgentContext(ctx, linkID), taskID, "ongoing"); err != nil {
+		return err
+	}
+	ps.nameTaskAgent(ctx, taskID, ps.sessionAgent(linkID, nil).Name)
+	return nil
 }
 
 // OfferNextTask runs one poller tick now, for a link that has just freed a

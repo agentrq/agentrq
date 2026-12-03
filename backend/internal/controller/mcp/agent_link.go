@@ -77,14 +77,18 @@ func (ps *WorkspaceServer) hasAgentLinks() bool {
 	return len(ps.links) > 0
 }
 
-// pickLinkFor chooses the one link a task goes to: the link already holding
-// the task's session, else an idle one (the first when several are), else the
-// first link, else nil. MCP sessions are not chosen between — they are
-// broadcast to, as they always were.
-func (ps *WorkspaceServer) pickLinkFor(taskID int64) agentlink.Link {
+// pickLinkFor chooses the one link a task goes to, among those running the
+// agent it names (agentID, 0 for any): the link already holding the task's
+// session, else an idle one (the first when several are), else the first
+// link, else nil. MCP sessions are not chosen between — they are broadcast
+// to, as they always were.
+func (ps *WorkspaceServer) pickLinkFor(taskID, agentID int64) agentlink.Link {
 	var best agentlink.Link
 	bestFree := -1
 	for _, l := range ps.agentLinks() {
+		if !ps.runsAgent(ps.reportedAgent(l.ID()), agentID) {
+			continue
+		}
 		owns, free := l.Dispatch(taskID)
 		if owns {
 			return l

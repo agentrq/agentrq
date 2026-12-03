@@ -188,6 +188,12 @@ created after it, permanently and silently: the handler skipped them and the
 poller re-offered the stuck one forever, which acp-gateway then dropped as a
 repeat.
 
+**A task that names its agent (`Task.AgentID`) goes to that agent alone**, a
+link or MCP client matching by the id it was started as or the name it gave
+(`runsAgent`); the poller passes over it while that agent is absent rather
+than hand it to another. Taking up a task that names none names the agent that
+took it (`nameTaskAgent`), so its follow-ups go back there.
+
 **Ask the database the question you actually have.** Both push paths used to
 list the workspace unfiltered to look at one or two statuses, which fetches a
 hundred whole tasks — bodies, responses, a JSON unmarshal of every attachment —

@@ -92,6 +92,18 @@ func (s agentSessionStore) Choice(ctx context.Context, taskID int64, agent strin
 	return c, true
 }
 
+// AgentID is the id an agent's name is filed under, which is what a task
+// names its agent by.
+func (s agentSessionStore) AgentID(name string) int64 {
+	return s.names.AgentID(name)
+}
+
+// NameTaskAgent records agent on a task that names none yet.
+func (s agentSessionStore) NameTaskAgent(ctx context.Context, taskID int64, agent string) error {
+	named := s.names.Register(ctx, entity.TaskAgent{Name: agent})
+	return s.repo.NameTaskAgent(ctx, taskID, s.workspaceID, monoflake.IDFromBase62(s.owner).Int64(), named.ID)
+}
+
 // SetTurn marks a turn started on a task's session, or ended.
 func (s agentSessionStore) SetTurn(ctx context.Context, taskID int64, running bool) error {
 	var startedAt *time.Time

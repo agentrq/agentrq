@@ -104,4 +104,25 @@ func TestHandleUpdateTaskStatus_RecordsTheCallingAgent(t *testing.T) {
 			t.Errorf("recorded %+v, want an empty agent", got)
 		}
 	})
+
+	// Taking up a task that names no agent names the one that took it, so
+	// its follow-ups go back there; any other move names nobody.
+	t.Run("names the agent that takes the task up", func(t *testing.T) {
+		for status, want := range map[string]string{"ongoing": "claude-code", "completed": ""} {
+			ps, sessionID, _ := connectedIdentityServer(t, "claude-code")
+			store := &fakeSessions{}
+			ps.SetAgentSessions(store)
+			ps.updateStatus = func(_ context.Context, taskID int64, s string) (model.Task, error) {
+				return model.Task{ID: taskID, Status: s}, nil
+			}
+			if _, _, err := ps.handleUpdateTaskStatus(context.Background(), toolCallOn(t, ps, sessionID), UpdateTaskStatusParams{
+				TaskID: monoflake.ID(42).String(), Status: status,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got := store.named[42]; got != want {
+				t.Errorf("%s: named %q, want %q", status, got, want)
+			}
+		}
+	})
 }

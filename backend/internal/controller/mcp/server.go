@@ -14,6 +14,7 @@ import (
 	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -758,11 +759,15 @@ func (ps *WorkspaceServer) IsAgentConnected() bool {
 func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID int64, content string, attachments ...entity.Attachment) {
 	zlog.Debug().Int64("workspace_id", ps.workspaceID).Int64("task_id", taskID).Msg("send MCP channel notification")
 
+	// A task that names its agent goes to that agent alone, never to another
+	// that happens to be free.
+	agentID := ps.taskAgentID(ctx, taskID)
+
 	// One native link is offered the task, independently of the MCP
 	// broadcast below: links are this process's own connections and need no
 	// MCP server to reach. Exactly one, so two native agents never run the
 	// same task (an MCP gateway is still broadcast to, as before).
-	if link := ps.pickLinkFor(taskID); link != nil {
+	if link := ps.pickLinkFor(taskID, agentID); link != nil {
 		link.DeliverTask(ctx, taskID, content, ps.linkAttachments(taskID, attachments)...)
 	}
 
@@ -785,6 +790,9 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 
 	sessionCount := 0
 	for sess := range ps.mcpServer.Sessions() {
+		if !ps.runsAgent(clientInfoFrom(sess.InitializeParams()), agentID) {
+			continue
+		}
 		sessionCount++
 		sessID := sess.ID()
 		logID := sessionLogID(sessID)
@@ -1235,6 +1243,9 @@ func (ps *WorkspaceServer) pollOnce(repo taskLister) int64 {
 	}
 	ps.reconcileClearedTaskIDs(notStartedIDs)
 
+	// A task waits for the agent it names rather than go to another.
+	pendingTasks = slices.DeleteFunc(pendingTasks, func(t model.Task) bool { return !ps.agentAttached(t.AgentID) })
+
 	if len(pendingTasks) > 0 {
 		sort.Slice(pendingTasks, func(i, j int) bool {
 			orderI := pendingTasks[i].SortOrder
@@ -1487,6 +1498,9 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 			IsError: true,
 			Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to update task status: %v", err)}},
 		}, nil, nil
+	}
+	if params.Status == "ongoing" {
+		ps.nameTaskAgent(ctx, taskID, ps.callingAgent(req).Name)
 	}
 
 	// Update session-to-task mapping for context-aware routing (like permissions)

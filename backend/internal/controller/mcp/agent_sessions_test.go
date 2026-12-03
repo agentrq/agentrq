@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"slices"
 	"testing"
 
@@ -18,12 +19,36 @@ import (
 
 // fakeSessions is an AgentSessionStore over a map, failing saves with fail.
 type fakeSessions struct {
-	kept  map[int64]agentlink.Session
-	fail  error
-	asked string   // the agent the last Get or CutTurns asked for
-	turns []string // "taskID|running", as SetTurn marked them
-	cut   []int64
-	chose map[int64]agentlink.Choice // the choice each task was created with, for "claude-acp"
+	kept    map[int64]agentlink.Session
+	fail    error
+	asked   string   // the agent the last Get or CutTurns asked for
+	turns   []string // "taskID|running", as SetTurn marked them
+	cut     []int64
+	chose   map[int64]agentlink.Choice // the choice each task was created with, for "claude-acp"
+	named   map[int64]string           // the agent NameTaskAgent recorded on each task
+	nameErr error
+}
+
+// AgentID files a name as the real store does: one id per name, none for
+// no name.
+func (f *fakeSessions) AgentID(name string) int64 {
+	if name == "" {
+		return 0
+	}
+	h := fnv.New64a()
+	h.Write([]byte(name))
+	return int64(h.Sum64() >> 1)
+}
+
+func (f *fakeSessions) NameTaskAgent(_ context.Context, taskID int64, agent string) error {
+	if f.nameErr != nil {
+		return f.nameErr
+	}
+	if f.named == nil {
+		f.named = map[int64]string{}
+	}
+	f.named[taskID] = agent
+	return nil
 }
 
 func (f *fakeSessions) Choice(_ context.Context, taskID int64, agent string) (agentlink.Choice, bool) {
