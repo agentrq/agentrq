@@ -57,6 +57,9 @@ type recorder struct {
 	kept        map[int64]agentlink.Session // the session each task last ran on
 	keptReads   int
 	states      []string // "taskID|state", as the session reported them
+	turnMarks   []string // "taskID|running", as turns were marked
+	cut         []int64  // the tasks CutAgentTurns answers with
+	cutAsked    string   // the agent CutAgentTurns was asked about
 }
 
 // recordedCall is one RecordToolCall, with the row it was given.
@@ -234,6 +237,19 @@ func (r *recorder) HandleAgentSessionState(_ context.Context, _ string, taskID i
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.states = append(r.states, fmt.Sprintf("%d|%s", taskID, state))
+}
+
+func (r *recorder) MarkAgentTurn(_ context.Context, taskID int64, running bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.turnMarks = append(r.turnMarks, fmt.Sprintf("%d|%v", taskID, running))
+}
+
+func (r *recorder) CutAgentTurns(_ context.Context, agent string) []int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cutAsked = agent
+	return r.cut
 }
 
 func (r *recorder) ToolNames() map[string]struct{} {

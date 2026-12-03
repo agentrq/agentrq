@@ -18,6 +18,8 @@ import (
 type AgentSessionStore interface {
 	Get(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool)
 	Save(ctx context.Context, taskID int64, s agentlink.Session) error
+	SetTurn(ctx context.Context, taskID int64, running bool) error
+	CutTurns(ctx context.Context, agent string) ([]int64, error)
 }
 
 // SetAgentSessions gives the server where a native agent's sessions are
@@ -58,4 +60,28 @@ func (ps *WorkspaceServer) HandleAgentSessionState(_ context.Context, _ string, 
 			"state":       state,
 		},
 	})
+}
+
+// MarkAgentTurn records a turn starting on a task's session, or ending.
+// Best-effort: a mark not written only loses a cut turn's carrying on.
+func (ps *WorkspaceServer) MarkAgentTurn(ctx context.Context, taskID int64, running bool) {
+	if ps.agentSessions == nil {
+		return
+	}
+	if err := ps.agentSessions.SetTurn(ctx, taskID, running); err != nil {
+		zlog.Warn().Err(err).Int64("task_id", taskID).Bool("running", running).Msg("could not mark the task's agent turn")
+	}
+}
+
+// CutAgentTurns lists the ongoing tasks whose turn on agent's sessions was cut
+// off before it could end, for the agent to carry on with.
+func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, agent string) []int64 {
+	if ps.agentSessions == nil {
+		return nil
+	}
+	ids, err := ps.agentSessions.CutTurns(ctx, agent)
+	if err != nil {
+		zlog.Warn().Err(err).Msg("could not list the agent's cut turns")
+	}
+	return ids
 }

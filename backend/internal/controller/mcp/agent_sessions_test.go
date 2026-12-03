@@ -7,6 +7,8 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/mustafaturan/monoflake"
@@ -18,13 +20,28 @@ import (
 type fakeSessions struct {
 	kept  map[int64]agentlink.Session
 	fail  error
-	asked string // the agent the last Get asked for
+	asked string   // the agent the last Get or CutTurns asked for
+	turns []string // "taskID|running", as SetTurn marked them
+	cut   []int64
 }
 
 func (f *fakeSessions) Get(_ context.Context, taskID int64, agent string) (agentlink.Session, bool) {
 	f.asked = agent
 	k, ok := f.kept[taskID]
 	return k, ok
+}
+
+func (f *fakeSessions) SetTurn(_ context.Context, taskID int64, running bool) error {
+	if f.fail != nil {
+		return f.fail
+	}
+	f.turns = append(f.turns, fmt.Sprintf("%d|%v", taskID, running))
+	return nil
+}
+
+func (f *fakeSessions) CutTurns(_ context.Context, agent string) ([]int64, error) {
+	f.asked = agent
+	return f.cut, f.fail
 }
 
 func (f *fakeSessions) Save(_ context.Context, taskID int64, s agentlink.Session) error {
@@ -76,4 +93,40 @@ func TestAgentSessionStateIsPublished(t *testing.T) {
 		evt.Payload["workspaceId"] != monoflake.ID(100).String() || evt.Payload["state"] != "resuming" {
 		t.Fatalf("published %+v, want task 42's session resuming", evt)
 	}
+}
+
+func TestAgentTurnMarks(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("with no store, nothing is marked and nothing was cut", func(t *testing.T) {
+		ps := &WorkspaceServer{}
+		ps.MarkAgentTurn(ctx, 1, true)
+		if ids := ps.CutAgentTurns(ctx, "claude-acp"); ids != nil {
+			t.Fatalf("CutAgentTurns = %v, want none", ids)
+		}
+	})
+
+	t.Run("turns are marked in the store, and its cut ones listed for the agent", func(t *testing.T) {
+		store := &fakeSessions{cut: []int64{7, 9}}
+		ps := &WorkspaceServer{}
+		ps.SetAgentSessions(store)
+		ps.MarkAgentTurn(ctx, 1, true)
+		ps.MarkAgentTurn(ctx, 1, false)
+		if !slices.Equal(store.turns, []string{"1|true", "1|false"}) {
+			t.Fatalf("marked %q, want started then ended", store.turns)
+		}
+		if ids := ps.CutAgentTurns(ctx, "claude-acp"); !slices.Equal(ids, []int64{7, 9}) || store.asked != "claude-acp" {
+			t.Fatalf("CutAgentTurns = %v for %q, want [7 9] for claude-acp", ids, store.asked)
+		}
+	})
+
+	t.Run("a store that fails is only logged", func(t *testing.T) {
+		store := &fakeSessions{fail: errors.New("database unavailable")}
+		ps := &WorkspaceServer{}
+		ps.SetAgentSessions(store)
+		ps.MarkAgentTurn(ctx, 1, true)
+		if ids := ps.CutAgentTurns(ctx, "claude-acp"); len(ids) != 0 {
+			t.Fatalf("CutAgentTurns = %v, want none", ids)
+		}
+	})
 }

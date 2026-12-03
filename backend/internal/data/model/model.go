@@ -138,14 +138,16 @@ type (
 	// restart: at most one per task, so its ID is the task's. The agent is
 	// kept since another agent cannot restore it; the agent, model and
 	// reasoning level are IDs in Agent, AgentModel and AgentEffort, 0 for
-	// none.
+	// none. TurnStartedAt is set while a turn runs on it, so a turn the
+	// connection, the server or the agent cut off is still known after it.
 	TaskAgentSession struct {
-		ID        int64 `gorm:"primaryKey;autoIncrement:false"`
-		UpdatedAt time.Time
-		AgentID   int64
-		SessionID string `gorm:"type:varchar(255)"`
-		ModelID   int64
-		EffortID  int64
+		ID            int64 `gorm:"primaryKey;autoIncrement:false"`
+		UpdatedAt     time.Time
+		AgentID       int64
+		SessionID     string `gorm:"type:varchar(255)"`
+		ModelID       int64
+		EffortID      int64
+		TurnStartedAt *time.Time
 	}
 
 	// Event defines a named event that agents can publish after completing a task.
