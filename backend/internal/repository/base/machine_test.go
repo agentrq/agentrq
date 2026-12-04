@@ -300,6 +300,12 @@ func TestActiveSessionForWorkspaceLeavesOutASignIn(t *testing.T) {
 	if _, err := repo.ActiveSessionForWorkspace(ctx, 8, memUserID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a workspace with only a sign-in gave %v, want ErrNotFound", err)
 	}
+	if ss, err := repo.ActiveSessionsForWorkspace(ctx, 7, memUserID); err != nil || len(ss) != 1 || ss[0].ID != 20 {
+		t.Errorf("workspace 7's active sessions = %+v, %v; want the agent's alone, 20", ss, err)
+	}
+	if ss, err := repo.ActiveSessionsForWorkspace(ctx, 8, memUserID); err != nil || len(ss) != 0 {
+		t.Errorf("a workspace with only a sign-in listed %+v, %v; want none", ss, err)
+	}
 }
 
 // A state report writes the exit and end only when given, and sets restored

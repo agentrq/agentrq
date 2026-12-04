@@ -249,12 +249,14 @@ func (r *repository) ActiveSessionForWorkspace(ctx context.Context, workspaceID,
 	return s, nil
 }
 
-// ActiveSessionsForWorkspace lists every session of a workspace that has not
-// finished, the newest first: a workspace may run one of each agent.
+// ActiveSessionsForWorkspace lists every agent session of a workspace that
+// has not finished, the newest first: a workspace may run one of each agent.
+// A sign-in is no agent, as in ActiveSessionForWorkspace.
 func (r *repository) ActiveSessionsForWorkspace(ctx context.Context, workspaceID, userID int64) ([]model.Session, error) {
 	var out []model.Session
 	err := r.conn(ctx).
-		Where("workspace_id = ? AND user_id = ? AND status IN ?", workspaceID, userID, []string{"starting", "running"}).
+		Where("workspace_id = ? AND user_id = ? AND status IN ? AND kind <> ?", workspaceID, userID,
+			[]string{"starting", "running"}, model.SessionKindACPLogin).
 		Order("created_at DESC").Find(&out).Error
 	return out, err
 }

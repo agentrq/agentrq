@@ -457,9 +457,11 @@ func (l *Launcher) SignIn(ctx context.Context, rq SignInRequest) (*entity.Create
 		return nil, err
 	}
 	if rq.MachineID == "" {
+		// The machine running this agent: a workspace may run several.
 		active, err := l.Crud.ActiveSessionForWorkspace(ctx, entity.ActiveSessionRequest{
 			UserID:      rq.UserID,
 			WorkspaceID: rq.WorkspaceID,
+			Agent:       rq.Agent,
 		})
 		if err != nil {
 			return nil, err

@@ -61,7 +61,10 @@ func TestSignIn_RunsTheLoginInATerminalAndCountsIt(t *testing.T) {
 
 func TestSignIn_NoMachineIsTheOneRunningTheWorkspacesAgent(t *testing.T) {
 	l, crud, c := launcher(wire.CapabilityAcpSignIn)
-	crud.active = &entity.SessionView{ID: session9, MachineID: machine5, Status: "running"}
+	// The workspace's newest agent is another one, on another machine: the
+	// sign-in goes where the agent it names runs.
+	crud.active = &entity.SessionView{ID: session9, MachineID: monoflake.ID(6).String(), Kind: "acp-gateway", Agent: "other-agent", Status: "running"}
+	crud.others = []entity.SessionView{{ID: session9, MachineID: machine5, Kind: "acp-gateway", Agent: "example-agent", Status: "running"}}
 	rq := signInRequest()
 	rq.MachineID = ""
 
@@ -70,6 +73,9 @@ func TestSignIn_NoMachineIsTheOneRunningTheWorkspacesAgent(t *testing.T) {
 	}
 	if c.start(t).AuthMethod != "device" || crud.created[0].MachineID != machine5 {
 		t.Errorf("created %+v", crud.created)
+	}
+	if asked := crud.asked[len(crud.asked)-1]; asked.Agent != "example-agent" {
+		t.Errorf("asked for %+v, want the machine running example-agent", asked)
 	}
 }
 
