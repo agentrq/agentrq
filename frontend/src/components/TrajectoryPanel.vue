@@ -110,7 +110,7 @@
                       class="px-2.5 py-1.5 text-[9px] font-black uppercase tracking-wider transition-colors border-b-2 -mb-px"
                       :class="activeTab === tab.key ? 'border-gray-900 dark:border-white text-gray-900 dark:text-white' : 'border-transparent text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300'">
                 {{ tab.label }}
-                <kbd data-testid="trajectory-tab-hint" class="hidden @md:inline ml-1 font-sans border border-gray-200 dark:border-zinc-700 rounded px-1 py-px">{{ tab.key === 'summary' ? 'S' : 'P' }}</kbd>
+                <kbd data-testid="trajectory-tab-hint" class="hidden @md:inline ml-1 font-sans border border-gray-200 dark:border-zinc-700 rounded px-1 py-px">{{ tab.hint }}</kbd>
               </button>
             </div>
 
@@ -143,10 +143,6 @@
                 <span class="text-[9px] font-black uppercase tracking-wider text-red-700 dark:text-red-400">Error</span>
                 <pre data-testid="trajectory-tool-output" class="mt-1 text-[10px] font-mono bg-red-50 text-red-800 border border-red-200 dark:bg-red-500/10 dark:text-red-300 dark:border-transparent p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-all custom-scrollbar">{{ selectedItem.raw.output }}</pre>
               </div>
-              <div v-else-if="liveOutput" class="mt-1">
-                <span class="text-[9px] font-black uppercase tracking-wider text-gray-500 dark:text-zinc-500">Output</span>
-                <pre data-testid="trajectory-live-output" class="mt-1 text-[10px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-zinc-300 dark:border-transparent p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-all max-h-96 overflow-y-auto custom-scrollbar">{{ liveOutput }}</pre>
-              </div>
             </div>
 
             <!-- Payload (tool only) -->
@@ -163,6 +159,15 @@
               </div>
               <pre data-testid="trajectory-payload"class="text-[10px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-zinc-300 dark:border-transparent p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-all custom-scrollbar">{{ formattedPayload }}</pre>
             </div>
+
+            <!-- Output (tool calls only): what it said, which comes only live -->
+            <div v-else-if="activeTab === 'output'">
+              <pre v-if="callOutput" data-testid="trajectory-output" class="text-[10px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-zinc-300 dark:border-transparent p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-all custom-scrollbar">{{ callOutput }}</pre>
+              <p v-else data-testid="trajectory-output-note" class="text-[11px] text-gray-400 dark:text-zinc-500">{{ outputNote }}</p>
+            </div>
+
+            <!-- Diff (tool calls only, when the stream sent one) -->
+            <DiffView v-else-if="activeTab === 'diff'" :diff="selectedLive.diff" :added="selectedLive.added ?? 0" :removed="selectedLive.removed ?? 0" />
 
             <!-- Content (messages only) -->
             <div v-else-if="activeTab === 'content'" class="bg-gray-50 dark:bg-zinc-800/50 rounded-lg p-3">
@@ -188,6 +193,7 @@
 <script setup>
 import { ref, computed, watch, nextTick } from 'vue';
 import ToggleSwitch from './ToggleSwitch.vue';
+import DiffView from './DiffView.vue';
 import { renderMarkdown } from '../utils/markdown';
 import { withClock } from '../composables/useTimeFormat';
 import { agentDisplayName } from '../composables/useAgentPicker';
@@ -258,8 +264,19 @@ const emptyListMessage = computed(() => {
 
 const selectedId = ref(null);
 const selectedItem = computed(() => items.value.find(it => it.id === selectedId.value) || null);
-// What the selected call said on the stream: only while the page is open.
-const liveOutput = computed(() => (selectedItem.value?.lane === 'tool' ? plainOutput(props.live[selectedItem.value.raw.id]?.output) : ''));
+// What the stream said of the selected call: only while the page is open.
+// These are read only once an entry is selected.
+const selectedLive = computed(() => (selectedItem.value.toolCall ? props.live[selectedItem.value.raw.id] ?? null : null));
+const callOutput = computed(() => plainOutput(selectedLive.value?.output || selectedItem.value.raw.output));
+// Only a call a native agent ran unasked is stored running, completed or
+// failed, so only it surely streamed; one put to a person keeps its verdict
+// and may be from an agent on MCP, which streams nothing.
+const STREAMED = new Set(['running', 'completed', 'failed']);
+const outputNote = computed(() => {
+  if (selectedLive.value) return 'No output.';
+  if (STREAMED.has(selectedItem.value.raw.status)) return 'Output is shown only while the page is open, and is not kept.';
+  return 'No output reached this page.';
+});
 
 // A row the reader chose: they have taken over from Follow.
 function pick(id) {
@@ -307,11 +324,19 @@ watch(items, (list) => {
 // The newest entry is selected before this runs, and it deserves the same tab
 // a clicked one gets — the watcher below fires only on a *change* of selection.
 const activeTab = ref(defaultDetailTab(selectedItem.value));
+// A tool call's tabs: its summary, its payload when it has one, what it said,
+// and the diff of what it changed when the stream sent one.
 const detailTabs = computed(() => {
-  if (!selectedItem.value) return [];
-  return selectedItem.value.lane === 'tool'
-    ? [{ key: 'summary', label: 'Summary' }, { key: 'payload', label: 'Payload' }]
-    : [{ key: 'summary', label: 'Summary' }, { key: 'content', label: 'Content' }];
+  const item = selectedItem.value;
+  if (!item) return [];
+  const summary = { key: 'summary', label: 'Summary', hint: 'S' };
+  if (item.lane !== 'tool') return [summary, { key: 'content', label: 'Content', hint: 'P' }];
+  return [
+    summary,
+    (!item.toolCall || item.raw.inputPreview) && { key: 'payload', label: 'Payload', hint: 'P' },
+    item.toolCall && { key: 'output', label: 'Output', hint: 'O' },
+    selectedLive.value?.diff && { key: 'diff', label: 'Diff', hint: 'D' },
+  ].filter(Boolean);
 });
 
 watch(selectedItem, (item) => {
