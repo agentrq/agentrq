@@ -103,6 +103,7 @@ vi.mock('../src/api', () => ({
   TELEMETRY_UI_SHORTCUT_USE: 'ui.shortcut_use',
   TELEMETRY_UI_TRAJECTORY_VIEW: 'ui.trajectory_view',
   TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY: 'ui.tool_activity_visibility',
+  TELEMETRY_UI_TOOL_ACTIVITY_INSPECT: 'ui.tool_activity_inspect',
   recordTelemetry: (...args) => recordTelemetry(...args),
   API_BASE_URL: '/api/v1',
 }))
@@ -352,15 +353,94 @@ describe('the working indicator', () => {
     expect(el.querySelector('[data-testid="agent-working"]')).not.toBeNull()
   })
 
-  it('shows the turn\'s tool calls as one group under the message, with the running call live', async () => {
+  // The work still running is listed under the working line, not drawn in
+  // the chat as well; with tool calls shown, a row opens its details.
+  it('lists the running turn\'s calls under the working line, each opening its details', async () => {
     toolCalls = Array.from({ length: 6 }, (_, i) => ({
-      id: `c${i}`, toolName: 'Bash', inputPreview: `{"command":"sh -c 'step ${i}'"}`, createdAt: `2026-09-22T07:0${i}:00Z`,
+      id: `c${i}`, toolName: 'Bash', inputPreview: `{"command":"step ${i}"}`, createdAt: `2026-09-22T07:0${i}:00Z`,
       status: i === 5 ? 'running' : 'completed',
     }))
     const { el } = await mount()
-    const group = el.querySelector('[data-test="tool-activity-group"]')
-    expect(group.querySelector('[data-test="tool-activity-title"]').textContent).toMatch(/^Worked for .+ · Ran 6 commands$/)
-    expect(group.querySelector('[data-test="tool-activity-live"]').textContent.trim()).toBe('Running step 5')
+    expect(el.querySelector('[data-test="tool-activity-group"]')).toBeNull()
+    const rows = () => [...el.querySelectorAll('[data-testid="agent-working-tools"] li > button')]
+    expect(rows().map((b) => b.textContent.trim())).toEqual(['Ran step 3', 'Ran step 4', 'Ran step 5'])
+
+    rows()[2].click()
+    await settle()
+    expect(rows()[2].getAttribute('aria-expanded')).toBe('true')
+    expect(el.querySelector('[data-testid="agent-working-tools"] [data-test="tool-command"]').textContent).toBe("$ step 5")
+
+    rows()[2].click()
+    await settle()
+    expect(el.querySelector('[data-test="tool-inspector"]')).toBeNull()
+  })
+
+  // Folded, the working line keeps a count of what the agent did since it last spoke.
+  it('folds the calls under the working line to a count, and opens them again', async () => {
+    toolCalls = [
+      { id: 'early', toolName: 'Bash', inputPreview: '{"command":"ls"}', createdAt: '2026-09-22T06:59:00Z', status: 'completed' },
+      { id: 'c0', toolName: 'Bash', inputPreview: '{"command":"make"}', createdAt: '2026-09-22T07:01:00Z', status: 'completed' },
+      { id: 'c1', toolName: 'Read', inputPreview: '{"file_path":"a.go"}', createdAt: '2026-09-22T07:02:00Z', status: 'completed' },
+    ]
+    const { el } = await mount()
+    // What came before anybody spoke is finished, so it stays in the chat.
+    expect(el.querySelectorAll('[data-test="tool-activity-group"]')).toHaveLength(1)
+    const fold = () => el.querySelector('[data-testid="agent-working-fold"]')
+    expect(fold().getAttribute('aria-expanded')).toBe('true')
+    expect(el.querySelector('[data-testid="agent-working-summary"]')).toBeNull()
+
+    fold().click()
+    await settle()
+    expect(fold().getAttribute('aria-expanded')).toBe('false')
+    expect(el.querySelector('[data-testid="agent-working-tools"]')).toBeNull()
+    expect(el.querySelector('[data-testid="agent-working-summary"]').textContent).toBe('· Read 1 file, ran 1 command')
+
+    fold().click()
+    await settle()
+    expect(el.querySelectorAll('[data-testid="agent-working-tools"] li')).toHaveLength(2)
+  })
+
+  // A reply is the agent reporting what it did: the work before it stops
+  // counting there, and what it does next is counted from the reply.
+  it('ends the group at the agent\'s reply, and counts what comes after from there', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-09-22T07:05:00Z'))
+    try {
+      toolCalls = [
+        { id: 'c0', toolName: 'Bash', inputPreview: '{"command":"make"}', createdAt: '2026-09-22T07:00:30Z', status: 'completed' },
+        { id: 'c1', toolName: 'Bash', inputPreview: '{"command":"make test"}', createdAt: '2026-09-22T07:03:00Z', status: 'running' },
+      ]
+      const { el } = await mount()
+      const progress = { id: 'p1', sender: 'agent', agent: 'claude-code', text: 'built it', createdAt: '2026-09-22T07:02:00Z' }
+      events.value = [
+        ...events.value,
+        { type: 'task.updated', payload: { ...workingTask(), messages: [fromHuman('h1'), progress] } },
+      ]
+      await settle()
+
+      const titles = [...el.querySelectorAll('[data-test="tool-activity-title"]')].map((t) => t.textContent)
+      expect(titles).toEqual(['Worked for 2m 00s · Ran 1 command'])
+      // Named as the reply's header names its writer.
+      expect(el.querySelector('[data-testid="agent-working"]').textContent).toContain('Claude Code is working · 3m 00s')
+      const rows = [...el.querySelectorAll('[data-testid="agent-working-tools"] li')].map((li) => li.textContent.trim())
+      expect(rows).toEqual(['Ran make test'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('draws each listed call with its kind\'s icon', async () => {
+    toolCalls = [
+      { id: 's', toolName: 'Grep', inputPreview: '{"pattern":"x"}', createdAt: '2026-09-22T07:01:00Z', status: 'completed' },
+      { id: 'e', toolName: 'Edit', inputPreview: '{"file_path":"a.go"}', createdAt: '2026-09-22T07:02:00Z', status: 'completed' },
+      { id: 't', toolName: 'mcp__x__y', inputPreview: '{}', createdAt: '2026-09-22T07:03:00Z', status: 'completed' },
+    ]
+    const { el } = await mount()
+    const icons = [...el.querySelectorAll('[data-testid="agent-working-tools"] li svg')].map((svg) => svg.innerHTML)
+    expect(icons).toHaveLength(3)
+    expect(icons[0]).toContain('circle')
+    expect(icons[1]).toContain('M12 20h9')
+    expect(icons[2]).toContain('M14.7 6.3')
   })
 
   it('lists the last three tool calls in words while the agent works, when tool calls are off in the chat', async () => {
@@ -370,14 +450,15 @@ describe('the working indicator', () => {
     }))
     try {
       const { el } = await mount()
-      const rows = [...el.querySelectorAll('[data-testid="agent-working-tools"] li')].map((li) => li.textContent)
+      const rows = [...el.querySelectorAll('[data-testid="agent-working-tools"] li')].map((li) => li.textContent.trim())
       expect(rows).toEqual(['Ran step 3', 'Ran step 4', 'Ran step 5'])
+      expect(el.querySelector('[data-testid="agent-working-tools"] button')).toBeNull()
       expect(el.querySelector('[data-test="tool-activity-group"]')).toBeNull()
 
       el.querySelector('[data-test="tool-activity-shown"]').click()
       await settle()
-      expect(el.querySelector('[data-testid="agent-working-tools"]')).toBeNull()
-      expect(el.querySelector('[data-test="tool-activity-group"]')).not.toBeNull()
+      expect(el.querySelectorAll('[data-testid="agent-working-tools"] li > button')).toHaveLength(3)
+      expect(el.querySelector('[data-test="tool-activity-group"]')).toBeNull()
     } finally {
       localStorage.removeItem('agentrq.toolActivity.shown')
     }
@@ -388,18 +469,18 @@ describe('the working indicator', () => {
     const { el } = await mount()
     const toggle = el.querySelector('[data-test="tool-activity-shown"]')
     expect(toggle.getAttribute('aria-pressed')).toBe('true')
-    expect(el.querySelector('[data-test="tool-activity-group"]')).not.toBeNull()
+    expect(el.querySelector('[data-testid="agent-working-tools"] li > button')).not.toBeNull()
 
     toggle.click()
     await settle()
     expect(toggle.getAttribute('aria-pressed')).toBe('false')
     expect(toggle.getAttribute('aria-label')).toBe('Show tool calls in the chat')
-    expect(el.querySelector('[data-test="tool-activity-group"]')).toBeNull()
+    expect(el.querySelector('[data-testid="agent-working-tools"] li > button')).toBeNull()
     expect(localStorage.getItem('agentrq.toolActivity.shown')).toBe('off')
 
     toggle.click()
     await settle()
-    expect(el.querySelector('[data-test="tool-activity-group"]')).not.toBeNull()
+    expect(el.querySelector('[data-testid="agent-working-tools"] li > button')).not.toBeNull()
     localStorage.removeItem('agentrq.toolActivity.shown')
   })
 })

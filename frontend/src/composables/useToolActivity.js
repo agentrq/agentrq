@@ -14,7 +14,7 @@
  */
 import { ref, watch } from 'vue';
 import { toolCallKind, describeToolCall } from './useTrajectory';
-import { formatElapsed } from './useAgentTurn';
+import { formatElapsed, isAPlainReply } from './useAgentTurn';
 import { isMobileDevice } from './useNativeDictation';
 
 /** Whether the chat shows the agent's tool calls, kept in this browser. */
@@ -169,22 +169,26 @@ export function isRunning(call, live) {
 
 const ms = (t) => new Date(t).getTime();
 const isPerson = (m) => m?.sender === 'human' && !m._pending && !m._queued;
+// What a group sits under: a person's message, or the agent's reply, after
+// which what it does next is a new group rather than more of the last one.
+const isAnchor = (m) => isPerson(m) || isAPlainReply(m);
 
 /**
- * The tool calls of each turn, keyed by the person's message that started it
- * (`start` for the calls before any), each with when it began and ended: the
- * later of its last call and the agent's last word in it.
+ * The tool calls of the thread, keyed by the message they follow: a person's,
+ * or the agent's reply (`start` for the calls before any). Each has when it
+ * began, at that message, and when it ended: the later of its last call and
+ * the agent's last word before the next person or reply, that reply included.
  *
  * @param {Array<object>} messages the thread, oldest first
  * @param {Array<object>} toolCalls oldest first
  * @returns {Map<string, {key: string, calls: object[], startedAt: number, endedAt: number, last: boolean}>}
  */
 export function groupTurns(messages, toolCalls) {
-  const people = (messages ?? []).filter(isPerson);
+  const anchors = (messages ?? []).filter(isAnchor);
   const groups = new Map();
   for (const call of toolCalls ?? []) {
     const at = ms(call.createdAt);
-    const anchor = people.findLast((m) => ms(m.createdAt) <= at);
+    const anchor = anchors.findLast((m) => ms(m.createdAt) <= at);
     const key = anchor ? String(anchor.id) : 'start';
     if (!groups.has(key)) {
       groups.set(key, { key, calls: [], startedAt: anchor ? ms(anchor.createdAt) : at, endedAt: at, last: false });
@@ -195,11 +199,11 @@ export function groupTurns(messages, toolCalls) {
   }
   const keys = [...groups.keys()];
   for (const group of groups.values()) {
-    const next = people.find((m) => ms(m.createdAt) > group.startedAt);
+    const next = anchors.find((m) => String(m.id) !== group.key && ms(m.createdAt) > group.startedAt);
     const until = next ? ms(next.createdAt) : Infinity;
     for (const m of messages ?? []) {
       const at = ms(m.createdAt);
-      if (m.sender !== 'human' && at > group.endedAt && at < until) group.endedAt = at;
+      if (m.sender !== 'human' && at > group.endedAt && at <= until) group.endedAt = at;
     }
   }
   if (keys.length) groups.get(keys[keys.length - 1]).last = true;
