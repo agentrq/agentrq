@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { startSentry } from '../src/utils/sentry.js';
+import { reloadOnce } from '../src/utils/staleChunk.js';
 
 // @sentry/vue, for the default loader alone; the other cases pass their own.
 const realInit = vi.hoisted(() => vi.fn());
@@ -40,6 +41,7 @@ describe('startSentry', () => {
       release: __APP_VERSION__,
       tunnel: '/api/v1/sentry',
       integrations: expect.any(Function),
+      beforeSend: expect.any(Function),
     });
   });
 
@@ -51,6 +53,22 @@ describe('startSentry', () => {
     const { integrations } = Sentry.init.mock.calls[0][0];
     const kept = integrations([{ name: 'GlobalHandlers' }, { name: 'BrowserSession' }, { name: 'Vue' }]);
     expect(kept.map((i) => i.name)).toEqual(['GlobalHandlers', 'Vue']);
+  });
+
+  it('drops a missing lazy file only once the tab is reloading for it', async () => {
+    serve({ dsn: 'https://key@sentry.example.com/1' });
+    const { Sentry, load } = sdk();
+    await startSentry({}, { load });
+
+    const { beforeSend } = Sentry.init.mock.calls[0][0];
+    const event = { exception: {} };
+    const missing = new TypeError('error loading dynamically imported module: https://x/assets/a.js');
+    expect(beforeSend(event, { originalException: missing })).toBe(event);
+
+    const storage = { getItem: () => null, setItem() {}, removeItem() {} };
+    reloadOnce('/a', { storage, location: { assign: vi.fn() } });
+    expect(beforeSend(event, { originalException: missing })).toBeNull();
+    expect(beforeSend(event, { originalException: new TypeError('x is undefined') })).toBe(event);
   });
 
   it('loads nothing when frontend Sentry is off', async () => {

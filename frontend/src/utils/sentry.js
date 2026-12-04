@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { API_BASE_URL } from '../api'
+import { isReloadingForStaleChunk } from './staleChunk'
 
 /**
  * Reports a signed-in user's errors to Sentry when the server says so:
@@ -10,7 +11,8 @@ import { API_BASE_URL } from '../api'
  * same route, which relays them: the desktop app's CSP lets the page reach no
  * other origin. Resolves whether it started; it never throws, as the app runs
  * the same without it. Only exceptions are sent: no sessions (one per page
- * load), and no tracing or replay, which are off unless asked for.
+ * load), and no tracing or replay, which are off unless asked for; nor a
+ * missing lazy file the tab is already reloading for.
  */
 export async function startSentry(app, { load = () => import('@sentry/vue') } = {}) {
   try {
@@ -26,6 +28,7 @@ export async function startSentry(app, { load = () => import('@sentry/vue') } = 
       release: __APP_VERSION__,
       tunnel: `${API_BASE_URL}/sentry`,
       integrations: (defaults) => defaults.filter((i) => i.name !== 'BrowserSession'),
+      beforeSend: (event, hint) => (isReloadingForStaleChunk(hint.originalException) ? null : event),
     })
     return true
   } catch {
