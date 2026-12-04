@@ -51,11 +51,11 @@ const { loadAcpRegistry, resetAcpRegistry } = await import('../src/composables/u
 const settle = () => new Promise((r) => setTimeout(r, 30))
 let app
 
-async function mount(workspace) {
+async function mount(workspace, props = {}) {
   const el = document.createElement('div')
   document.body.appendChild(el)
   const pinia = createPinia()
-  app = createApp({ render: () => h(TaskFeed, { workspaceId: 'p1' }) })
+  app = createApp({ render: () => h(TaskFeed, { workspaceId: 'p1', ...props }) })
   app.use(pinia)
   useWorkspaceStore(pinia).workspaces = [workspace]
   app.component('RouterLink', { props: ['to'], setup: (p, { slots }) => () => h('a', {}, slots.default?.()) })
@@ -121,21 +121,28 @@ describe('Spin up on a task row', () => {
   })
 
   it('is in the swipe tray on a phone, and hands the task off from there', async () => {
+    const { row } = await mount(PARENT, { narrow: true })
+    expect(row('Fix login').querySelector('[title="Spin up in a fork"]')).toBe(null)
+    const slider = row('Fix login').parentElement
+    for (const [type, x] of [['pointerdown', 380], ['pointermove', 300], ['pointermove', 20], ['pointerup', 20]]) {
+      slider.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: 100 }))
+    }
+    await settle()
+    slider.parentElement.querySelector('[data-test=swipe-spinUp]').click()
+    await settle()
+    ;[...document.body.querySelectorAll('[data-test=spin-up] button')].find((b) => b.textContent.trim() === 'Spin up').click()
+    await settle()
+    expect(moveTask).toHaveBeenCalledWith('p1', 't1', 'f1')
+  })
+
+  it('keeps the hover buttons on a desktop, where the list is a column narrower than a phone', async () => {
     const Observer = globalThis.ResizeObserver
-    globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb } observe() { this.cb([{ contentRect: { width: 390 } }]) } disconnect() {} }
+    globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb } observe() { this.cb([{ contentRect: { width: 384 } }]) } disconnect() {} }
     try {
-      const { row } = await mount(PARENT)
-      expect(row('Fix login').querySelector('[title="Spin up in a fork"]')).toBe(null)
-      const slider = row('Fix login').parentElement
-      for (const [type, x] of [['pointerdown', 380], ['pointermove', 300], ['pointermove', 20], ['pointerup', 20]]) {
-        slider.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: 100 }))
-      }
-      await settle()
-      slider.parentElement.querySelector('[data-test=swipe-spinUp]').click()
-      await settle()
-      ;[...document.body.querySelectorAll('[data-test=spin-up] button')].find((b) => b.textContent.trim() === 'Spin up').click()
-      await settle()
-      expect(moveTask).toHaveBeenCalledWith('p1', 't1', 'f1')
+      const { el, row } = await mount(PARENT)
+      expect(row('Fix login').querySelector('[title="Spin up in a fork"]')).not.toBe(null)
+      expect(row('Fix login').querySelector('[title="Edit Task"]')).not.toBe(null)
+      expect(el.querySelector('[data-test=swipe-tray]')).toBe(null)
     } finally {
       globalThis.ResizeObserver = Observer
     }

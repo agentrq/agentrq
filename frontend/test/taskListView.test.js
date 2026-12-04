@@ -533,7 +533,7 @@ describe('on a phone', () => {
     },
     'a workspace task list': async () => {
       fetchTasksPages = [ordered(), ordered()]
-      return mount(TaskFeed, { workspaceId: 'w1', filter: 'notstarted' })
+      return mount(TaskFeed, { workspaceId: 'w1', filter: 'notstarted', narrow: true })
     },
   }
 

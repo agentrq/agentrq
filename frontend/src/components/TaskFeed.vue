@@ -5,7 +5,7 @@
 -->
 
 <template>
-  <div ref="rootRef" class="flex-1 flex flex-col min-h-0 w-full bg-transparent relative">
+  <div class="flex-1 flex flex-col min-h-0 w-full bg-transparent relative">
 
     <div v-if="isArchived" class="p-3 bg-amber-50 dark:bg-amber-500/10 border-b border-amber-100 dark:border-amber-500/20 flex items-center justify-center gap-2">
       <svg class="w-3.5 h-3.5 text-amber-600 dark:text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
@@ -165,7 +165,6 @@ import { orderForStep } from '../composables/useKanbanOrder';
 import ContextMenu from './ContextMenu.vue';
 import LoadMoreButton from './LoadMoreButton.vue';
 import { canEditTask, canDeleteTask, canMoveTask, swipeActions, taskEditPath } from '../composables/useTaskRowActions';
-import { useNarrowLayout } from '../composables/useNarrowLayout';
 import TaskSwipeRow from './TaskSwipeRow.vue';
 import { useToasts } from '../composables/useToasts';
 import { canSpinUp, useSpinUp } from '../composables/useSpinUp';
@@ -205,7 +204,10 @@ const props = defineProps({
   isArchived: { type: Boolean, default: false },
   isAgentConnected: { type: Boolean, default: false },
   filter: { type: String, default: 'active' },
-  selectedTaskId: { type: [String, Number], default: null }
+  selectedTaskId: { type: [String, Number], default: null },
+  // The page's phone layout. The list's own width cannot tell: on a desktop it
+  // is a column narrower than a phone's breakpoint beside the open task.
+  narrow: { type: Boolean, default: false }
 });
 
 const emit = defineEmits(['filter-change', 'tasks-updated']);
@@ -224,8 +226,6 @@ const workspaceStore = useWorkspaceStore();
 const currentWorkspace = computed(() => workspaceStore.getWorkspace(props.workspaceId));
 const spinUp = useSpinUp();
 
-const rootRef = ref(null);
-const narrow = useNarrowLayout(rootRef);
 
 function onSwipeAction(key, event, task) {
   if (key === 'up' || key === 'down') reorderTask(task, key === 'up' ? -1 : 1);

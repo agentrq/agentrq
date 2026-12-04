@@ -170,6 +170,7 @@
             :isAgentConnected="isAgentConnected"
             :filter="activeFilter"
             :selectedTaskId="selectedTaskId"
+            :narrow="isMobile"
             @filter-change="activeFilter = $event"
             @tasks-updated="tasks = $event"
           />
