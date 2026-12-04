@@ -313,10 +313,24 @@ func TestALoginRunsTheGatewaysLoginAndNothingElse(t *testing.T) {
 	}
 }
 
+// No method installs the agent: its download shown, a login offered if it
+// asks, its models listed at the end.
+func TestALoginWithNoMethodInstallsTheAgent(t *testing.T) {
+	c, err := Resolve(KindACPLogin, Params{Agent: "antigravity-acp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(c.Argv, " "), "npx -y @agentrq/acp-gateway@latest --list-models --agent antigravity-acp"; got != want {
+		t.Errorf("argv = %q, want %q", got, want)
+	}
+	if c.NeedsMCPConfig || c.NeedsClaudeSettings {
+		t.Errorf("an install writes no config: %+v", c)
+	}
+}
+
 func TestALoginNeedsASafeAgentAndMethod(t *testing.T) {
 	for _, p := range []Params{
 		{AuthMethod: "login"},
-		{Agent: "claude-acp"},
 		{Agent: "-x", AuthMethod: "login"},
 		{Agent: "claude-acp", AuthMethod: "--allow-unverified-agent"},
 		{Agent: "claude-acp", AuthMethod: "a b"},

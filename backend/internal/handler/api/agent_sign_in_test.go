@@ -286,8 +286,8 @@ func TestStartAgentSignIn(t *testing.T) {
 
 	t.Run("refusals are the launcher's", func(t *testing.T) {
 		app, _ := signInApp(&signInCrud{}, &fakeConn{}, &fakeMCPManager{}, wire.CapabilityAcpSignIn)
-		if status, body := send(t, app, http.MethodPost, signInURL, `{"machineId":"`+machine11+`","agent":"example-agent"}`); status != http.StatusUnprocessableEntity ||
-			!strings.Contains(body, "name a workspace, an agent and how it signs in") {
+		if status, body := send(t, app, http.MethodPost, signInURL, `{"machineId":"`+machine11+`"}`); status != http.StatusUnprocessableEntity ||
+			!strings.Contains(body, "name a workspace and an agent") {
 			t.Fatalf("answered %d %s, want the launcher's refusal", status, body)
 		}
 		if status, _ := send(t, app, http.MethodPost, signInURL, `{`); status != http.StatusUnprocessableEntity {

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -305,6 +306,34 @@ func TestListAcpModelsAsksAMachineOncePerAgentWithinTheTTL(t *testing.T) {
 	ask(70, "/work/a", "claude")
 	if conn.asks != 2 {
 		t.Errorf("daemon asked %d times for two agents, want 2", conn.asks)
+	}
+}
+
+// An agent that needs a sign-in, or is not on the machine yet, is reported as
+// such and asked again next time: a sign-in anywhere must show at once.
+func TestListAcpModelsReportsAnAgentNotReadyAndNeverKeepsIt(t *testing.T) {
+	for name, body := range map[string]wire.AcpModelsList{
+		"needs a sign-in": {Agent: "codex-acp", SignInRequired: true},
+		"not installed":   {Agent: "codex-acp", NotInstalled: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg := machinectrl.NewRegistry("pod-a")
+			conn := &answeringConn{reg: reg, replyOp: wire.OpAcpModels, body: body}
+			reg.Add(11, conn)
+			cache := machinectrl.NewLookupCache(time.Minute)
+			c := &acpGatewayCrud{workspace: entity.Workspace{WorkingDirectory: "/work/ws"}}
+			url := "/workspaces/" + monoflake.ID(70).String() + "/acp-models?machineId=" + monoflake.ID(11).String() + "&agent=codex-acp"
+
+			for range 2 {
+				res, _ := acpGatewayAppCached(c, reg, cache).Test(httptest.NewRequest(http.MethodGet, url, nil))
+				if got := decodeAcpModels(t, res); !reflect.DeepEqual(got, body) {
+					t.Errorf("AcpModelsList = %+v, want %+v", got, body)
+				}
+			}
+			if conn.asks != 2 {
+				t.Errorf("daemon asked %d times, want 2: this answer is never kept", conn.asks)
+			}
+		})
 	}
 }
 

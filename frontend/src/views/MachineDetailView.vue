@@ -86,6 +86,8 @@ const {
   error: launchError,
   acpAgents: launchAcpAgents,
   unverifiedAgent: launchUnverifiedAgent,
+  agentStatus: launchAgentStatus,
+  recheckAgent: recheckLaunchAgent,
 } = launcher
 // The picker Start agent uses, over this launch's own kind and parameters.
 const picker = useLaunchPicker(launcher, () => launchWorkspace.value)
@@ -597,7 +599,8 @@ async function restartSession(s) {
             </div>
             <UnverifiedAgentConsent v-if="launchUnverifiedAgent" v-model="launchParams.allowUnverified" class="mt-3" id-prefix="launch" :agent="launchParams.agent" />
             <AgentSignIn v-if="machineId && launchSelection.agent !== 'claude-code'" v-model:expanded="launchSigningIn" class="mt-3" id-prefix="launch" :machine-id="machineId"
-                         :workspace-id="launchWorkspace" :agent="launchParams.agent ?? ''" :allow-unverified="!!launchParams.allowUnverified" />
+                         :workspace-id="launchWorkspace" :agent="launchParams.agent ?? ''" :allow-unverified="!!launchParams.allowUnverified"
+                         :status="launchAgentStatus" @saved="recheckLaunchAgent" />
           </div>
 
           <!-- Said before the button rather than after it is pressed, beside

@@ -63,6 +63,8 @@ const {
   canQuickLaunch,
   acpAgents,
   unverifiedAgent,
+  agentStatus,
+  recheckAgent,
 } = launcher
 
 // The picker the machine page uses, over this launch's own kind and parameters.
@@ -212,7 +214,8 @@ async function start() {
       <UnverifiedAgentConsent v-if="unverifiedAgent" v-model="params.allowUnverified" id-prefix="start-agent" :agent="params.agent" />
       <!-- How a gateway agent signs in on this machine, folded until asked. -->
       <AgentSignIn v-if="machineId && selection.agent !== 'claude-code'" v-model:expanded="signingIn" id-prefix="start-agent" :machine-id="machineId"
-                   :workspace-id="workspace?.id ?? ''" :agent="params.agent ?? ''" :allow-unverified="!!params.allowUnverified" />
+                   :workspace-id="workspace?.id ?? ''" :agent="params.agent ?? ''" :allow-unverified="!!params.allowUnverified"
+                   :status="agentStatus" @saved="recheckAgent" />
 
       <!-- Said before the button rather than after it is pressed. -->
       <ul v-if="blockers.length" class="space-y-1">

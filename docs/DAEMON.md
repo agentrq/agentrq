@@ -274,7 +274,9 @@ The daemon runs exactly two agents, and one sign-in, and nothing else:
 - `claude-code`
 - `acp-gateway`
 - `acp-login`, which signs an ACP agent in: `acp-gateway --login <method>
-  --agent <agent>`, in a terminal you type the login into
+  --agent <agent>`, in a terminal you type the login into. With no method it
+  installs the agent instead: `acp-gateway --list-models --agent <agent>`,
+  which shows the download and offers a login if the agent asks for one
 
 Either can be started on a model you name when you launch it — for Claude Code
 an alias such as `opus` or `sonnet`, or a full model id; leave it blank for the
@@ -298,8 +300,13 @@ The gateway always runs in ACP v1, where it only bridges the agent and AgentRQ
 speaks ACP itself. It needs an agentrqd newer than 0.10.3; a launch on an older
 one is refused.
 
-**Signing an ACP agent in.** Under the agent, the launch forms offer **Sign
-in…**, which lists how the chosen agent signs in. **Sign in** opens the
+**Signing an ACP agent in.** Under the agent, the launch forms say where the
+chosen agent stands on the machine: **Signed in**, **Not signed in** or **Not
+installed on this machine**. The machine finds out by asking the gateway for
+the agent's models, which starts a session; that check never downloads an
+agent nor starts a login, so an agent that is not there yet costs nothing to
+pick. **Install** opens a terminal on the machine that downloads it, showing
+the progress. **Sign in…** lists how the chosen agent signs in. **Sign in** opens the
 agent's own login in a terminal on the machine: the agent keeps the
 credentials it gets, where it always does. An agent that signs in with an API
 key asks for it by name instead. The key goes from your browser through the
@@ -308,7 +315,7 @@ server, which neither keeps nor logs it, to agentrqd. The daemon keeps it in
 gives it only to that agent when it starts, so an agent already running is
 restarted to use it. It takes only the variables the agent itself declares
 for that sign-in, so the server cannot set `PATH` or anything else an agent
-starts with. Signing in needs agentrqd 0.20.2 or newer.
+starts with. Signing in and installing need agentrqd 0.21.2 or newer.
 
 A turn the agent refuses for want of a sign-in ends with a note that offers
 **Sign in** for the machine running it. An agent that asks you to sign in at a

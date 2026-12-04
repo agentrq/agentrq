@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -410,6 +411,9 @@ func TestHelloDescribesTheMachine(t *testing.T) {
 	if !slices.Contains(hello.Capabilities, wire.CapabilityAcpSignIn) {
 		t.Errorf("capabilities = %v, want %q", hello.Capabilities, wire.CapabilityAcpSignIn)
 	}
+	if !slices.Contains(hello.Capabilities, wire.CapabilityAcpInstall) {
+		t.Errorf("capabilities = %v, want %q", hello.Capabilities, wire.CapabilityAcpInstall)
+	}
 }
 
 // Who the daemon claims to be travels on the upgrade request.
@@ -655,9 +659,9 @@ func TestListAcpModelsRepliesWithTheAgentAndModels(t *testing.T) {
 	if err := h.link.Supervisor.Keys.Set("work", "codex-acp", map[string]string{"CODEX_API_KEY": "ck"}); err != nil {
 		t.Fatal(err)
 	}
-	h.link.ListAcpModels = func(_ context.Context, dir, agent string, env []string) []wire.AcpModel {
+	h.link.ListAcpModels = func(_ context.Context, dir, agent string, env []string) wire.AcpModelsList {
 		gotDir, gotAgent, gotEnv = dir, agent, env
-		return []wire.AcpModel{{ID: "gpt-5.5", Name: "5.5", Current: true}}
+		return wire.AcpModelsList{Models: []wire.AcpModel{{ID: "gpt-5.5", Name: "5.5", Current: true}}}
 	}
 
 	f, err := wire.ControlFrame(wire.Control{
@@ -684,6 +688,33 @@ func TestListAcpModelsRepliesWithTheAgentAndModels(t *testing.T) {
 	}
 	if got.Agent != "codex-acp" || len(got.Models) != 1 || got.Models[0].ID != "gpt-5.5" {
 		t.Errorf("AcpModelsList = %+v", got)
+	}
+}
+
+// What the check found about the agent reaches the server with it.
+func TestListAcpModelsRepliesWhetherTheAgentIsReady(t *testing.T) {
+	b := newBackend(t)
+	h := start(t, b)
+	h.link.ListAcpModels = func(context.Context, string, string, []string) wire.AcpModelsList {
+		return wire.AcpModelsList{SignInRequired: true}
+	}
+
+	f, err := wire.ControlFrame(wire.Control{
+		ID: "req-4", Op: wire.OpListAcpModels,
+		Body: mustJSON(wire.ListAcpModels{Agent: "codex-acp", Dir: "/work/ws"}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.send(t, f)
+
+	waitFor(t, func() bool { return len(b.controls(t, wire.OpAcpModels)) > 0 }, "no reply to listAcpModels")
+	var got wire.AcpModelsList
+	if err := json.Unmarshal(b.controls(t, wire.OpAcpModels)[0].Body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if want := (wire.AcpModelsList{Agent: "codex-acp", SignInRequired: true}); !reflect.DeepEqual(got, want) {
+		t.Errorf("AcpModelsList = %+v, want %+v", got, want)
 	}
 }
 

@@ -28,6 +28,9 @@ const props = defineProps({
   // Open from the start, as in the dialog a sign-in note opens. In a launch
   // form it waits behind a button: most launches need no sign-in.
   open: { type: Boolean, default: false },
+  // Where the agent stands on the machine, as the launch form's check found:
+  // 'checking', 'ready', 'signInRequired', 'notInstalled', or '' unknown.
+  status: { type: String, default: '' },
 })
 // A key saved on the machine, which the agent reads only when it starts.
 const emit = defineEmits(['saved'])
@@ -45,7 +48,17 @@ const { methods, listed, loading, error, busy } = signIn
 const FIELD = `${fieldClass(false, { size: 'compact' })} max-sm:text-base pr-16`
 // Taller on a phone, where a finger presses them.
 const TAP = 'max-sm:py-3 max-sm:w-full'
+// Beside a status, as tall but only as wide as its words.
+const ROW_TAP = 'max-sm:py-3 max-sm:px-5'
 const name = computed(() => props.agent.trim())
+// The folded line's words and dot for each status the check can report.
+const STATUS = {
+  checking: { text: 'Checking…', dot: 'bg-gray-300 dark:bg-zinc-600 animate-pulse' },
+  ready: { text: 'Signed in', dot: 'bg-emerald-500' },
+  signInRequired: { text: 'Not signed in', dot: 'bg-red-500' },
+  notInstalled: { text: 'Not installed on this machine', dot: 'bg-gray-300 dark:bg-zinc-600' },
+}
+const shown = computed(() => STATUS[props.status] ?? null)
 // Open or folded; a launch form folds its agent picker while this is open.
 const expanded = defineModel('expanded', { type: Boolean, default: false })
 if (props.open) expanded.value = true
@@ -96,12 +109,15 @@ watch(
   }
 )
 
-async function start(method) {
-  const to = terminalPath(await signIn.signIn(method))
-  // The terminal offers the way back here once the login ends.
+// Opens the terminal a login or an install runs in, which offers the way back
+// here once it ends.
+function openTerminal(session) {
+  const to = terminalPath(session)
   const back = router.currentRoute?.value?.fullPath
   if (to) router.push(back ? { path: to, query: { back } } : to)
 }
+const start = async (method) => openTerminal(await signIn.signIn(method))
+const install = async () => openTerminal(await signIn.install())
 
 async function save(method) {
   if (!(await signIn.saveKeys(method, typedFor(method)))) return
@@ -114,11 +130,28 @@ async function save(method) {
 
 <template>
   <div class="min-w-0 space-y-3" :data-test="`${idPrefix}-sign-in`">
-    <button v-if="!expanded" type="button" :class="[COMPACT_SECONDARY_BUTTON, TAP]" :disabled="!machineId || !name"
-            :data-test="`${idPrefix}-sign-in-open`" @click="expand">
-      <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" /></svg>
-      Sign in…
-    </button>
+    <!-- One line, like an agent's row: on a phone the button keeps to the
+         right rather than stacking a second wide button over Start. -->
+    <div v-if="!expanded" class="flex flex-wrap items-center gap-x-3 gap-y-2" :class="shown && 'max-sm:justify-between'">
+      <!-- Where the agent stands, said before anybody presses anything. -->
+      <p v-if="shown" class="flex min-w-0 items-center gap-2 text-xs font-bold text-gray-900 dark:text-zinc-100" role="status"
+         :data-test="`${idPrefix}-sign-in-state`" :data-state="status">
+        <span class="size-2 shrink-0 rounded-full" :class="shown.dot" aria-hidden="true"></span>
+        <span class="min-w-0 break-words">{{ shown.text }}</span>
+      </p>
+      <!-- Not installed: installing comes first, and offers the login itself. -->
+      <button v-if="status === 'notInstalled'" type="button" :class="[COMPACT_PRIMARY_BUTTON, ROW_TAP]" :disabled="!workspaceId || !!busy"
+              :data-test="`${idPrefix}-sign-in-install`" @click="install">
+        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+        {{ busy === 'install' ? 'Opening…' : 'Install' }}
+      </button>
+      <button v-else type="button" :class="[status === 'signInRequired' ? COMPACT_PRIMARY_BUTTON : COMPACT_SECONDARY_BUTTON, shown ? ROW_TAP : TAP]" :disabled="!machineId || !name"
+              :data-test="`${idPrefix}-sign-in-open`" @click="expand">
+        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" /></svg>
+        {{ status === 'signInRequired' ? 'Sign in' : 'Sign in…' }}
+      </button>
+      <p v-if="error" :class="[ERROR, 'basis-full']" role="alert" :data-test="`${idPrefix}-sign-in-folded-error`">{{ error }}</p>
+    </div>
     <div v-else class="min-w-0 rounded-xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
       <!-- Where it stands, before anything to do about it. -->
       <div class="flex items-center gap-2 px-4 py-3 border-b border-gray-100 dark:border-zinc-800 bg-gray-50/60 dark:bg-zinc-950/40"
@@ -127,10 +160,10 @@ async function save(method) {
         <svg v-else-if="saved" class="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>
         <span v-else class="size-2 shrink-0 rounded-full bg-amber-400" aria-hidden="true"></span>
         <p class="min-w-0 text-xs font-bold text-gray-900 dark:text-zinc-100 break-words">
-          <template v-if="loading">Checking how {{ name }} signs in…</template>
-          <template v-else-if="saved">{{ name }} has an API key on this machine</template>
-          <template v-else-if="methods.length">Choose how {{ name }} signs in</template>
-          <template v-else>Signing {{ name }} in</template>
+          <span v-if="loading">Checking how {{ name }} signs in…</span>
+          <span v-else-if="saved">{{ name }} has an API key on this machine</span>
+          <span v-else-if="methods.length">Choose how {{ name }} signs in</span>
+          <span v-else>Signing {{ name }} in</span>
         </p>
       </div>
 

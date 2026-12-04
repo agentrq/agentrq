@@ -76,7 +76,7 @@ type Link struct {
 	// what it can run, injected so a dispatch test does not have to shell out
 	// to npx. Nil defaults to the supervisor package's real implementation.
 	ListAcpAgents      func(ctx context.Context) []wire.AcpAgent
-	ListAcpModels      func(ctx context.Context, dir, agent string, env []string) []wire.AcpModel
+	ListAcpModels      func(ctx context.Context, dir, agent string, env []string) wire.AcpModelsList
 	ListAcpAuthMethods func(ctx context.Context, agent string) wire.AcpAuthMethodsList
 
 	streams  *streams
@@ -471,7 +471,7 @@ func (l *Link) recoverFrom(ctx context.Context, conn *Conn, err error) {
 
 // capabilities is what the hello says this daemon can do.
 func (l *Link) capabilities() []string {
-	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityAcpSignIn}
+	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityAcpSignIn, wire.CapabilityAcpInstall}
 	if l.Restarter != nil {
 		caps = append(caps, wire.CapabilityRestart)
 	}
@@ -520,11 +520,12 @@ func (l *Link) listAcpModels(ctx context.Context, conn *Conn, c wire.Control) {
 	if fn == nil {
 		fn = supervisor.ListAcpModels
 	}
-	models := fn(ctx, req.Dir, req.Agent, l.Supervisor.Keys.Env(l.Profile, req.Agent))
+	list := fn(ctx, req.Dir, req.Agent, l.Supervisor.Keys.Env(l.Profile, req.Agent))
+	list.Agent = req.Agent
 	_ = conn.Control(wire.Control{
 		ID:   c.ID,
 		Op:   wire.OpAcpModels,
-		Body: mustJSON(wire.AcpModelsList{Agent: req.Agent, Models: models}),
+		Body: mustJSON(list),
 	})
 }
 

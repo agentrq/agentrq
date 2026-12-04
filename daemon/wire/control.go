@@ -129,6 +129,11 @@ const (
 // older one refuses the kind and never answers the ops.
 const CapabilityAcpSignIn = "acpSignIn"
 
+// CapabilityAcpInstall is a daemon whose "acp-login" kind, given no
+// [StartSession.AuthMethod], installs the agent instead: an older one refuses
+// that session for its blank method.
+const CapabilityAcpInstall = "acpInstall"
+
 // UpdateAvailable is the daemon telling the panel there is a newer release.
 //
 // An offer and nothing more. The daemon never updates on its own initiative,
@@ -344,7 +349,8 @@ type StartSession struct {
 	// blank for it. Needs [CapabilityACPVersion].
 	ACPVersion string `json:"acpVersion,omitempty"`
 	// AuthMethod is the login an "acp-login" session runs for Agent. Needs
-	// [CapabilityAcpSignIn].
+	// [CapabilityAcpSignIn]. Blank installs the agent, with its download shown
+	// and a login offered if it asks for one: needs [CapabilityAcpInstall].
 	AuthMethod string `json:"authMethod,omitempty"`
 
 	// Fork runs this session in a folder of its own, made from Dir, for a
@@ -437,9 +443,16 @@ type AcpModel struct {
 
 // AcpModelsList answers [OpListAcpModels], empty for the same reasons
 // [AcpAgentsList] is.
+//
+// The check installs nothing and signs nothing in, so an agent that is not on
+// the machine yet is NotInstalled, and one that refused a session until it is
+// signed in is SignInRequired. Neither lists models; an older gateway sets
+// neither.
 type AcpModelsList struct {
-	Agent  string     `json:"agent"`
-	Models []AcpModel `json:"models,omitempty"`
+	Agent          string     `json:"agent"`
+	Models         []AcpModel `json:"models,omitempty"`
+	NotInstalled   bool       `json:"notInstalled,omitempty"`
+	SignInRequired bool       `json:"signInRequired,omitempty"`
 }
 
 // ListAcpAuthMethods asks how one agent signs in.

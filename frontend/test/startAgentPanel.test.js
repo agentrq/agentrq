@@ -31,11 +31,13 @@ let acpAgents = LOCAL_AGENTS
 // Set to a pending promise to hold the machine's agent list back.
 let agentsGate = null
 const launchAgent = vi.fn(() => Promise.resolve({ session: { id: 'sess-9' } }))
+// What the machine's check says of the picked agent.
+let modelsReply = { agent: '', models: [] }
 vi.mock('../src/api', () => ({
   fetchMachines: () => Promise.resolve({ machines }),
   launchAgent: (...args) => launchAgent(...args),
   fetchAcpAgents: () => agentsGate ?? Promise.resolve({ agents: acpAgents }),
-  fetchAcpModels: () => Promise.resolve({ agent: '', models: [] }),
+  fetchAcpModels: () => Promise.resolve(modelsReply),
   fetchWorkspaces: () => Promise.resolve({ workspaces: [] }),
   recordTelemetry: (...args) => recordTelemetry(...args),
   TELEMETRY_UI_ACP_AGENT_PICK: 'ui_acp_agent_pick',
@@ -344,10 +346,13 @@ describe('StartAgentPanel', () => {
   // signs in where it runs.
   it('offers Sign in for a gateway agent, folded, and none for Claude Code in a terminal', async () => {
     localStorage.clear()
+    modelsReply = { agent: 'codex-acp', models: [], signInRequired: true }
     const { el, pick } = await mountOpen({ workspace: WORKSPACE }, [ONLINE])
     expect(el.querySelector('[data-test="start-agent-sign-in"]')).toBeNull()
     await pick('[data-agent=codex-acp]')
-    expect(el.querySelector('[data-test="start-agent-sign-in-open"]').textContent.trim()).toBe('Sign in…')
+    // The machine's check found the agent signed out: said beside the button.
+    expect(el.querySelector('[data-test="start-agent-sign-in-state"]').textContent.trim()).toBe('Not signed in')
+    expect(el.querySelector('[data-test="start-agent-sign-in-open"]').textContent.trim()).toBe('Sign in')
 
     // Signing in folds the picker to a line, and Choose another agent unfolds it.
     el.querySelector('[data-test="start-agent-sign-in-open"]').click()
@@ -360,6 +365,7 @@ describe('StartAgentPanel', () => {
     expect(el.querySelector('[data-agent=codex-acp]')).toBeTruthy()
     expect(el.querySelector('[data-test="start-agent-sign-in-open"]')).toBeTruthy()
     localStorage.clear()
+    modelsReply = { agent: '', models: [] }
   })
 
   it('the ACP gateway form offers an effort and no protocol, and a launch sends the effort', async () => {

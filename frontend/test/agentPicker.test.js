@@ -158,6 +158,7 @@ function launcher({ kind: startKind = 'claude-code', workspaceId = 'ws1' } = {})
     acpAgents: ref([{ id: 'codex-acp', name: 'Codex' }, { id: 'goose', name: 'goose' }]),
     acpModels: ref([]),
     modelsLoading: ref(false),
+    agentStatus: ref(''),
     claudeModels: ref(CLAUDE_CODE_MODELS),
     pickAcpAgent: vi.fn((id) => {
       params.value.agent = id
@@ -230,6 +231,12 @@ describe('useLaunchPicker', () => {
     expect(picker.modelsNote.value).toBe('')
     picker.selection.value = { agent: 'codex-acp' }
     expect(picker.modelsNote.value).toBe('This machine listed no models for it yet. Type one, or start on its default.')
+    // Or the reason the machine gave.
+    l.agentStatus.value = 'signInRequired'
+    expect(picker.modelsNote.value).toBe("Sign in to list Codex's models.")
+    l.agentStatus.value = 'notInstalled'
+    expect(picker.modelsNote.value).toBe('Install Codex to list its models.')
+    l.agentStatus.value = ''
     ws.value = ''
     expect(picker.modelsNote.value).toBe("Pick a workspace to list Codex's models.")
     l.modelsLoading.value = true

@@ -129,19 +129,18 @@ export function useAgentSignIn({
     loading.value = false
   }
 
-  /** Runs a login method in a terminal on the machine: the session to open, or null. */
-  async function signIn(method) {
+  /** Opens a terminal on the machine for the agent: the session to open, or null. */
+  async function inTerminal(how, mark) {
     const workspaceId = getWorkspaceId()
     if (!workspaceId || busy.value) return null
     error.value = ''
-    busy.value = method.id
+    busy.value = mark
     try {
       const { cols, rows } = await measureTerminalSize()
       const created = await startAgentSignIn(workspaceId, {
         machineId: getMachineId(),
         agent: agent(),
-        method: method.id,
-        methodType: method.type,
+        ...how,
         allowUnverified: getAllowUnverified(),
         cols,
         rows,
@@ -154,6 +153,14 @@ export function useAgentSignIn({
       busy.value = ''
     }
   }
+
+  /** Runs a login method in a terminal on the machine. */
+  const signIn = (method) => inTerminal({ method: method.id, methodType: method.type }, method.id)
+  /**
+   * Installs the agent in a terminal on the machine: its download shown, a
+   * login offered if it asks for one. No method is what says install.
+   */
+  const install = () => inTerminal({ method: '', methodType: 'install' }, 'install')
 
   /** Saves a key method's typed values on the machine, then asks it again. */
   async function saveKeys(method, typed) {
@@ -173,7 +180,7 @@ export function useAgentSignIn({
     return true
   }
 
-  return { methods, listed, loading, error, busy, load, signIn, saveKeys }
+  return { methods, listed, loading, error, busy, load, signIn, install, saveKeys }
 }
 
 /**

@@ -55,6 +55,8 @@ let launchResult = { session: { id: 'sess-9', kind: 'claude-code', status: 'star
 const launchAgent = vi.fn(() => Promise.resolve(launchResult))
 const recordTelemetry = vi.fn()
 
+// What the machine's check says of the picked agent.
+let modelsReply = { agent: '', models: [] }
 vi.mock('../src/api', () => ({
   getMachine: () => Promise.resolve({ machine: MACHINE }),
   fetchMachineSessions: () => Promise.resolve({ sessions: SESSIONS }),
@@ -67,7 +69,7 @@ vi.mock('../src/api', () => ({
         { id: 'crow-cli', name: 'crow-cli', runtimes: ['binary'], unverified: true },
       ],
     }),
-  fetchAcpModels: () => Promise.resolve({ agent: '', models: [] }),
+  fetchAcpModels: () => Promise.resolve(modelsReply),
   recordTelemetry: (...args) => recordTelemetry(...args),
   TELEMETRY_UI_ACP_AGENT_PICK: 'ui_acp_agent_pick',
   updateMachine: vi.fn(),
@@ -167,12 +169,15 @@ describe('MachineDetailView: starting an agent', () => {
 
   // Below the picker, for a gateway agent only, with the workspace a login runs in.
   it('offers Sign in for a gateway agent, and none for Claude Code in a terminal', async () => {
+    modelsReply = { agent: 'codex-acp', models: [], signInRequired: true }
     const { el, choose, clickTab } = await mount()
     await clickTab('New Session')
     await choose('launch-workspace-ws1')
     expect(el.querySelector('[data-test="launch-sign-in"]')).toBeNull()
     await choose('[data-agent=codex-acp]')
-    expect(el.querySelector('[data-test="launch-sign-in-open"]').textContent.trim()).toBe('Sign in…')
+    // The machine's check found the agent signed out: said beside the button.
+    expect(el.querySelector('[data-test="launch-sign-in-state"]').textContent.trim()).toBe('Not signed in')
+    expect(el.querySelector('[data-test="launch-sign-in-open"]').textContent.trim()).toBe('Sign in')
 
     // Signing in folds the picker to a line, and Choose another agent unfolds it.
     el.querySelector('[data-test="launch-sign-in-open"]').click()
@@ -183,6 +188,7 @@ describe('MachineDetailView: starting an agent', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(el.querySelector('[data-test="launch-box"]')).toBeTruthy()
     localStorage.clear()
+    modelsReply = { agent: '', models: [] }
   })
 
   // The gateway refuses to install an agent with no checksum unless told to.

@@ -163,6 +163,34 @@ describe('AgentSignIn in a launch form', () => {
     expect(q('[data-test="launch-sign-in-steps"]')).toBeTruthy()
   })
 
+  it('says where the agent stands beside the button, before anything is pressed', async () => {
+    const { state } = mount(AgentSignIn, LAUNCH)
+    // Nothing to say until the launch form has checked.
+    expect(q('[data-test="launch-sign-in-state"]')).toBeNull()
+    expect(text('[data-test="launch-sign-in-open"]')).toBe('Sign in…')
+
+    for (const [status, words, dot] of [
+      ['checking', 'Checking…', 'animate-pulse'],
+      ['ready', 'Signed in', 'bg-emerald-500'],
+      ['notInstalled', 'Not installed on this machine', 'bg-gray-300'],
+      ['signInRequired', 'Not signed in', 'bg-red-500'],
+    ]) {
+      state.value = { ...LAUNCH, status }
+      await nextTick()
+      expect(text('[data-test="launch-sign-in-state"]')).toBe(words)
+      expect(q('[data-test="launch-sign-in-state"]').dataset.state).toBe(status)
+      expect(q('[data-test="launch-sign-in-state"] span').className).toContain(dot)
+    }
+    // Signing in is the thing to do now, so it is the primary button.
+    expect(text('[data-test="launch-sign-in-open"]')).toBe('Sign in')
+    expect(q('[data-test="launch-sign-in-open"]').className).toContain('bg-black')
+    expect(api.fetchAcpAuthMethods).not.toHaveBeenCalled()
+
+    state.value = { ...LAUNCH, status: 'something new' }
+    await nextTick()
+    expect(q('[data-test="launch-sign-in-state"]')).toBeNull()
+  })
+
   it('cannot be opened with no machine or no agent', () => {
     mount(AgentSignIn, { ...LAUNCH, agent: '  ' })
     expect(q('[data-test="launch-sign-in-open"]').disabled).toBe(true)
@@ -197,6 +225,38 @@ describe('AgentSignIn in a launch form', () => {
     await settle()
     expect(push).toHaveBeenLastCalledWith('/sessions/s9')
     currentRoute.value = { fullPath: '/workspaces/ws1/tasks/t1' }
+  })
+
+  it('installs an agent not on the machine in its terminal, with the way back', async () => {
+    mount(AgentSignIn, { ...LAUNCH, status: 'notInstalled', allowUnverified: true })
+    // Installing comes first; the install offers the login itself.
+    expect(q('[data-test="launch-sign-in-open"]')).toBeNull()
+    const install = q('[data-test="launch-sign-in-install"]')
+    expect(install.textContent.trim()).toBe('Install')
+    expect(install.className).toContain('bg-black')
+    install.click()
+    await nextTick()
+    expect(install.textContent.trim()).toBe('Opening…')
+    await settle()
+    // No method is what says install.
+    expect(api.startAgentSignIn).toHaveBeenCalledWith('ws1', expect.objectContaining({
+      machineId: 'm1', agent: 'example-agent', method: '', methodType: 'install', allowUnverified: true,
+    }))
+    expect(push).toHaveBeenCalledWith({ path: '/sessions/s9', query: { back: '/workspaces/ws1/tasks/t1' } })
+    expect(api.fetchAcpAuthMethods).not.toHaveBeenCalled()
+  })
+
+  it('says why an install could not start, without opening anything', async () => {
+    api.startAgentSignIn.mockRejectedValue(new Error('update agentrqd on this machine to install an agent from AgentRQ'))
+    mount(AgentSignIn, { ...LAUNCH, status: 'notInstalled' })
+    q('[data-test="launch-sign-in-install"]').click()
+    await settle()
+    expect(push).not.toHaveBeenCalled()
+    expect(text('[data-test="launch-sign-in-folded-error"]')).toBe('update agentrqd on this machine to install an agent from AgentRQ')
+    app.unmount()
+    // An install needs the workspace whose folder the terminal opens in.
+    mount(AgentSignIn, { ...LAUNCH, workspaceId: '', status: 'notInstalled' })
+    expect(q('[data-test="launch-sign-in-install"]').disabled).toBe(true)
   })
 
   it('opens nothing for a login the machine refused, and says why', async () => {

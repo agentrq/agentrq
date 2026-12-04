@@ -36,7 +36,9 @@ type jsonAgents struct {
 }
 
 type jsonModels struct {
-	Models []wire.AcpModel `json:"models"`
+	Models         []wire.AcpModel `json:"models"`
+	Installed      *bool           `json:"installed"`
+	SignInRequired bool            `json:"signInRequired"`
 }
 
 type jsonAuthMethods struct {
@@ -95,9 +97,13 @@ func ListAcpAgents(ctx context.Context) []wire.AcpAgent {
 //
 // env is the agent's saved keys, so an agent that needs one to open a session
 // still lists its models.
-func ListAcpModels(ctx context.Context, dir, agent string, env []string) []wire.AcpModel {
+//
+// The gateway's JSON listing is a check: it downloads no agent that is not on
+// the machine yet, and starts no sign-in, answering either instead.
+func ListAcpModels(ctx context.Context, dir, agent string, env []string) wire.AcpModelsList {
+	out := wire.AcpModelsList{Agent: agent}
 	if err := checkParam("agent", agent); err != nil {
-		return nil
+		return out
 	}
 	ctx, cancel := context.WithTimeout(ctx, listModelsTimeout)
 	defer cancel()
@@ -108,15 +114,18 @@ func ListAcpModels(ctx context.Context, dir, agent string, env []string) []wire.
 	}
 	cmd.Dir = dir
 	cmd.Env = append(base, env...)
-	out, err := cmd.Output()
+	b, err := cmd.Output()
 	if err != nil {
-		return nil
+		return out
 	}
 	var parsed jsonModels
-	if err := json.Unmarshal(out, &parsed); err != nil {
-		return nil
+	if err := json.Unmarshal(b, &parsed); err != nil {
+		return out
 	}
-	return parsed.Models
+	out.Models = parsed.Models
+	out.NotInstalled = parsed.Installed != nil && !*parsed.Installed
+	out.SignInRequired = parsed.SignInRequired
+	return out
 }
 
 // ListAcpAuthMethods asks the gateway how an agent signs in. Like

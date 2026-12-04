@@ -92,6 +92,23 @@ func TestSignIn_AForkSignsInInItsParentsFolder(t *testing.T) {
 	}
 }
 
+// No method installs the agent, in the same terminal a login runs in.
+func TestSignIn_NoMethodInstallsTheAgent(t *testing.T) {
+	l, crud, c := launcher(wire.CapabilityAcpSignIn, wire.CapabilityAcpInstall)
+	rq := signInRequest()
+	rq.Method, rq.MethodType = "", "install"
+
+	if _, err := l.SignIn(context.Background(), rq); err != nil {
+		t.Fatal(err)
+	}
+	if start := c.start(t); start.Kind != model.SessionKindACPLogin || start.Agent != "example-agent" || start.AuthMethod != "" {
+		t.Errorf("start = %+v, want an acp-login with no method", start)
+	}
+	if len(crud.signIns) != 1 || crud.signIns[0].MethodType != "install" {
+		t.Errorf("counted %+v", crud.signIns)
+	}
+}
+
 // Every refusal comes before a session row or a frame.
 func TestSignIn_Refusals(t *testing.T) {
 	cases := []struct {
@@ -102,11 +119,11 @@ func TestSignIn_Refusals(t *testing.T) {
 		message string
 	}{
 		{"no workspace", nil, func(_ *Launcher, _ *fakeCrud, rq *SignInRequest) { rq.WorkspaceID = "" },
-			entity.ErrLaunchInvalid, "name a workspace, an agent and how it signs in"},
+			entity.ErrLaunchInvalid, "name a workspace and an agent"},
 		{"no agent", nil, func(_ *Launcher, _ *fakeCrud, rq *SignInRequest) { rq.Agent = "" },
-			entity.ErrLaunchInvalid, "name a workspace, an agent and how it signs in"},
-		{"no method", nil, func(_ *Launcher, _ *fakeCrud, rq *SignInRequest) { rq.Method = "" },
-			entity.ErrLaunchInvalid, "name a workspace, an agent and how it signs in"},
+			entity.ErrLaunchInvalid, "name a workspace and an agent"},
+		{"an install on a daemon that predates it", nil, func(_ *Launcher, _ *fakeCrud, rq *SignInRequest) { rq.Method = "" },
+			entity.ErrLaunchBusy, "update agentrqd on this machine to install an agent from AgentRQ"},
 		{"no machine and nothing running", nil, func(_ *Launcher, _ *fakeCrud, rq *SignInRequest) { rq.MachineID = "" },
 			entity.ErrLaunchInvalid, "choose a machine to sign the agent in on"},
 		{"no folder", nil, func(_ *Launcher, f *fakeCrud, _ *SignInRequest) { f.workspace.WorkingDirectory = "" },

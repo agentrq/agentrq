@@ -213,7 +213,7 @@ func TestTheGatewayLookupsSeeTheProfile(t *testing.T) {
 	if got := ListAcpAgents(t.Context()); len(got) != 1 || got[0].ID != "from-profile" {
 		t.Errorf("ListAcpAgents = %+v, want npx to see the profile's token", got)
 	}
-	if got := ListAcpModels(t.Context(), t.TempDir(), "codex-acp", []string{"OPENAI_API_KEY=k"}); len(got) != 1 || got[0].ID != "from-profile" {
+	if got := ListAcpModels(t.Context(), t.TempDir(), "codex-acp", []string{"OPENAI_API_KEY=k"}).Models; len(got) != 1 || got[0].ID != "from-profile" {
 		t.Errorf("ListAcpModels = %+v, want npx to see the profile's token", got)
 	}
 	if got := ListAcpAuthMethods(t.Context(), "codex-acp"); len(got.Methods) != 1 || got.Methods[0].ID != "from-profile" {

@@ -53,9 +53,12 @@ pseudo-terminals, and streams them to the browser.
   marks one `unverified`, and the consent resets with every new agent. CoreMCP
   and WebMCP's `launchAgent` leave it out on purpose: an agent must not be able
   to consent for the person.
-- **An `acp-login` session is no agent.** It runs the gateway's `--login` and
-  exits, so `ActiveSessionForWorkspace` and a handover's restore both leave it
+- **An `acp-login` session is no agent.** It runs the gateway's `--login`
+  (or, with no method, the install's `--list-models`) and exits, so `ActiveSessionForWorkspace` and a handover's restore both leave it
   out; counting it would refuse the launch it signs in for, or rerun the login.
+- **The agent status is the model list's `--json` check, which installs and
+  signs in nothing.** Never cache a `notInstalled` or `signInRequired` answer:
+  a sign-in made anywhere must show at once.
 - **An agent's API keys stay on the machine** (`supervisor.AgentKeys`, one
   0600 file per profile). The server passes them on and never stores or logs
   them. The daemon takes only the variables the agent declares itself, and sets

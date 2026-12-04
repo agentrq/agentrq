@@ -120,8 +120,9 @@ type (
 	}
 
 	// SignInRequest signs an ACP agent in on a machine with one of its login
-	// methods. A blank MachineID is the machine running the workspace's
-	// agent; MethodType is the method's type, for counting. IDs are base62.
+	// methods, or with no Method installs it there. A blank MachineID is the
+	// machine running the workspace's agent; MethodType is the method's type,
+	// for counting. IDs are base62.
 	SignInRequest struct {
 		UserID          string
 		WorkspaceID     string
@@ -449,8 +450,8 @@ func (l *Launcher) SignInReady(machineID int64) error {
 // token: a login never reads the workspace.
 func (l *Launcher) SignIn(ctx context.Context, rq SignInRequest) (*entity.CreateSessionResponse, error) {
 	workspaceID := monoflake.IDFromBase62(rq.WorkspaceID).Int64()
-	if workspaceID == 0 || rq.Agent == "" || rq.Method == "" {
-		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "name a workspace, an agent and how it signs in")
+	if workspaceID == 0 || rq.Agent == "" {
+		return nil, entity.NewLaunchError(entity.ErrLaunchInvalid, "name a workspace and an agent")
 	}
 	ws, err := l.Crud.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: rq.UserID})
 	if err != nil {
@@ -481,6 +482,9 @@ func (l *Launcher) SignIn(ctx context.Context, rq SignInRequest) (*entity.Create
 	}
 	if err := l.SignInReady(machineID); err != nil {
 		return nil, err
+	}
+	if rq.Method == "" && !l.Machines.HasCapability(machineID, wire.CapabilityAcpInstall) {
+		return nil, busy("update agentrqd on this machine to install an agent from AgentRQ")
 	}
 
 	session, err := l.Crud.CreateSession(ctx, entity.CreateSessionRequest{

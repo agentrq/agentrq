@@ -269,13 +269,18 @@ func Resolve(kind Kind, p Params) (Command, error) {
 		if err := checkParam("agent", p.Agent); err != nil {
 			return Command{}, err
 		}
-		if err := checkParam("authMethod", p.AuthMethod); err != nil {
-			return Command{}, err
+		// No method is an install: the gateway's model list in a terminal
+		// downloads the agent with its progress shown, offers a login if the
+		// agent asks for one, and ends on the models it lists.
+		login := []string{"--list-models"}
+		if p.AuthMethod != "" {
+			if err := checkParam("authMethod", p.AuthMethod); err != nil {
+				return Command{}, err
+			}
+			login = []string{"--login", p.AuthMethod}
 		}
-		argv := []string{
-			"npx", "-y", "@agentrq/acp-gateway@latest",
-			"--login", p.AuthMethod, "--agent", p.Agent,
-		}
+		argv := append([]string{"npx", "-y", "@agentrq/acp-gateway@latest"}, login...)
+		argv = append(argv, "--agent", p.Agent)
 		if p.AllowUnverified {
 			argv = append(argv, "--allow-unverified-agent")
 		}
