@@ -200,7 +200,7 @@ describe('a2ui decision buttons', () => {
     expect(rowClasses(row({ children: ['ok', 'no'] }), components), 'Buttons only').toEqual([wraps, 'justify-end', 'items-stretch', 'gap-x-2'])
     expect(rowClasses(row({ children: ['ok', 'no'], justify: 'start' }), components), 'placed by the agent').toEqual(plain)
     expect(rowClasses(row({ children: ['ok', 'words'] }), components), 'a Button beside text, on one line')
-      .toEqual(['flex-nowrap', 'justify-start', 'items-stretch', 'gap-x-3'])
+      .toEqual([['flex-nowrap', '[&>[data-test=a2ui-icon]]:self-start'], 'justify-start', 'items-stretch', 'gap-x-3'])
     expect(rowClasses(row({ children: [] }), components), 'no children').toEqual(plain)
     expect(rowClasses(row({ children: { componentId: 'ok', path: '/list' } }), components), 'a template').toEqual(plain)
     expect(rowClasses(row({ children: ['missing'] }), components), 'an unknown child').toEqual(plain)
