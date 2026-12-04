@@ -13,6 +13,7 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import AgentLogo from './AgentLogo.vue'
 import SegmentedControl from './SegmentedControl.vue'
 import { firstMethod, isKeyMethod, keysSaved, methodLabel, useAgentSignIn } from '../composables/useAgentSignIn'
 import { safeHref } from '../composables/useExtensionView'
@@ -31,6 +32,10 @@ const props = defineProps({
   // Where the agent stands on the machine, as the launch form's check found:
   // 'checking', 'ready', 'signInRequired', 'notInstalled', or '' unknown.
   status: { type: String, default: '' },
+  // The agent's name as the picker shows it, for the folded line's label.
+  label: { type: String, default: '' },
+  // Folded as the bottom section of the agent picker's box, like an agent's row.
+  inset: { type: Boolean, default: false },
 })
 // A key saved on the machine, which the agent reads only when it starts.
 const emit = defineEmits(['saved'])
@@ -48,15 +53,13 @@ const { methods, listed, loading, error, busy } = signIn
 const FIELD = `${fieldClass(false, { size: 'compact' })} max-sm:text-base pr-16`
 // Taller on a phone, where a finger presses them.
 const TAP = 'max-sm:py-3 max-sm:w-full'
-// Beside a status, as tall but only as wide as its words.
-const ROW_TAP = 'max-sm:py-3 max-sm:px-5'
 const name = computed(() => props.agent.trim())
 // The folded line's words and dot for each status the check can report.
 const STATUS = {
   checking: { text: 'Checking…', dot: 'bg-gray-300 dark:bg-zinc-600 animate-pulse' },
   ready: { text: 'Signed in', dot: 'bg-emerald-500' },
   signInRequired: { text: 'Not signed in', dot: 'bg-red-500' },
-  notInstalled: { text: 'Not installed on this machine', dot: 'bg-gray-300 dark:bg-zinc-600' },
+  notInstalled: { text: 'Not installed', dot: 'bg-gray-300 dark:bg-zinc-600' },
 }
 const shown = computed(() => STATUS[props.status] ?? null)
 // Open or folded; a launch form folds its agent picker while this is open.
@@ -91,11 +94,9 @@ function typedFor(method) {
   return Object.fromEntries((method.vars ?? []).map((v) => [v.name, typed[key(method, v)]]))
 }
 
-function expand() {
-  expanded.value = true
-  signIn.load()
-}
-if (expanded.value) signIn.load()
+// Asked when it opens. A launch form opens it in another place, so the copy
+// that is folded never asks.
+watch(expanded, (open) => open && signIn.load(), { immediate: true })
 
 // Another agent or machine is another list. A launch form folds rather than
 // asking the machine at every keystroke of the agent's name.
@@ -130,23 +131,27 @@ async function save(method) {
 
 <template>
   <div class="min-w-0 space-y-3" :data-test="`${idPrefix}-sign-in`">
-    <!-- One line, like an agent's row: on a phone the button keeps to the
-         right rather than stacking a second wide button over Start. -->
-    <div v-if="!expanded" class="flex flex-wrap items-center gap-x-3 gap-y-2" :class="shown && 'max-sm:justify-between'">
+    <!-- One line, like an agent's row, with one compact button at its end. -->
+    <div v-if="!expanded" class="flex flex-wrap items-center gap-x-3 gap-y-2"
+         :class="inset && 'px-3 py-2.5 border-t border-gray-200 dark:border-zinc-800 bg-gray-50/60 dark:bg-zinc-950/40'">
+      <AgentLogo v-if="inset" :name="`${name} ${label}`" :size="20" />
       <!-- Where the agent stands, said before anybody presses anything. -->
-      <p v-if="shown" class="flex min-w-0 items-center gap-2 text-xs font-bold text-gray-900 dark:text-zinc-100" role="status"
-         :data-test="`${idPrefix}-sign-in-state`" :data-state="status">
-        <span class="size-2 shrink-0 rounded-full" :class="shown.dot" aria-hidden="true"></span>
-        <span class="min-w-0 break-words">{{ shown.text }}</span>
-      </p>
+      <div v-if="shown || inset" class="flex-1 min-w-0" role="status" :data-test="`${idPrefix}-sign-in-state`" :data-state="status">
+        <p v-if="inset" class="text-xs font-bold text-gray-900 dark:text-zinc-100 truncate">{{ label || name }}</p>
+        <p v-if="shown" class="flex items-center gap-1.5 text-[11px]"
+           :class="inset ? 'font-medium text-gray-500 dark:text-zinc-400' : 'text-xs font-bold text-gray-900 dark:text-zinc-100'">
+          <span class="size-2 shrink-0 rounded-full" :class="shown.dot" aria-hidden="true"></span>
+          <span class="min-w-0 break-words">{{ shown.text }}</span>
+        </p>
+      </div>
       <!-- Not installed: installing comes first, and offers the login itself. -->
-      <button v-if="status === 'notInstalled'" type="button" :class="[COMPACT_PRIMARY_BUTTON, ROW_TAP]" :disabled="!workspaceId || !!busy"
+      <button v-if="status === 'notInstalled'" type="button" :class="[COMPACT_PRIMARY_BUTTON, 'shrink-0']" :disabled="!workspaceId || !!busy"
               :data-test="`${idPrefix}-sign-in-install`" @click="install">
         <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
         {{ busy === 'install' ? 'Opening…' : 'Install' }}
       </button>
-      <button v-else type="button" :class="[status === 'signInRequired' ? COMPACT_PRIMARY_BUTTON : COMPACT_SECONDARY_BUTTON, shown ? ROW_TAP : TAP]" :disabled="!machineId || !name"
-              :data-test="`${idPrefix}-sign-in-open`" @click="expand">
+      <button v-else type="button" :class="[status === 'signInRequired' ? COMPACT_PRIMARY_BUTTON : COMPACT_SECONDARY_BUTTON, 'shrink-0']" :disabled="!machineId || !name"
+              :data-test="`${idPrefix}-sign-in-open`" @click="expanded = true">
         <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" /></svg>
         {{ status === 'signInRequired' ? 'Sign in' : 'Sign in…' }}
       </button>

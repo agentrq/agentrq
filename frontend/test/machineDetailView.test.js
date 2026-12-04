@@ -175,15 +175,19 @@ describe('MachineDetailView: starting an agent', () => {
     await choose('launch-workspace-ws1')
     expect(el.querySelector('[data-test="launch-sign-in"]')).toBeNull()
     await choose('[data-agent=codex-acp]')
-    // The machine's check found the agent signed out: said beside the button.
-    expect(el.querySelector('[data-test="launch-sign-in-state"]').textContent.trim()).toBe('Not signed in')
-    expect(el.querySelector('[data-test="launch-sign-in-open"]').textContent.trim()).toBe('Sign in')
+    // The machine's check found the agent signed out: said at the bottom of
+    // the picker's box, the agent's name over its state, beside the button.
+    const state = el.querySelector('[data-test="launch-box"] [data-test="launch-sign-in-state"]')
+    expect([...state.querySelectorAll('p')].map((p) => p.textContent.trim())).toEqual(['Codex', 'Not signed in'])
+    expect(el.querySelector('[data-test="launch-box"] [data-test="launch-sign-in-open"]').textContent.trim()).toBe('Sign in')
 
     // Signing in folds the picker to a line, and Choose another agent unfolds it.
     el.querySelector('[data-test="launch-sign-in-open"]').click()
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(el.querySelector('[data-test="launch-box"]')).toBeNull()
     expect(el.querySelector('[data-test="agent-picker-summary"]')).toBeTruthy()
+    expect(el.querySelectorAll('[data-test="launch-sign-in"]')).toHaveLength(1)
+    expect(el.querySelector('[data-test="launch-sign-in-status"]')).toBeTruthy()
     el.querySelector('[data-test="agent-picker-summary-change"]').click()
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(el.querySelector('[data-test="launch-box"]')).toBeTruthy()

@@ -83,6 +83,18 @@ const {
 // Several machines are a choice made beside the buttons; one is named in the corner.
 const machineOptions = computed(() => available.value.map((m) => ({ value: m.id, label: m.name, test: `start-agent-machine-${m.id}` })))
 
+// Signing in, as the bottom of the picker's box and, opened, below it.
+const signsIn = computed(() => !!machineId.value && selection.value.agent !== 'claude-code')
+const signInProps = computed(() => ({
+  idPrefix: 'start-agent',
+  machineId: machineId.value,
+  workspaceId: props.workspace?.id ?? '',
+  agent: params.value.agent ?? '',
+  label: picked.value.name,
+  allowUnverified: !!params.value.allowUnverified,
+  status: agentStatus.value,
+}))
+
 const open = ref(false)
 // Signing the agent in: the picker folds to a line, to leave the room to that.
 const signingIn = ref(false)
@@ -198,7 +210,7 @@ async function start() {
       </p>
 
       <AgentPickerSummary v-if="signingIn" :agents="rail" :selection="selection" @change="signingIn = false" />
-      <div v-else class="border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+      <div v-else class="border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden" data-test="start-agent-box">
         <AgentPickerPanel
           v-model="selection"
           :agents="rail"
@@ -210,12 +222,11 @@ async function start() {
           :recall="recall"
           launch
         />
+        <!-- Where a gateway agent stands on this machine, and the one thing to do about it. -->
+        <AgentSignIn v-if="signsIn" v-model:expanded="signingIn" v-bind="signInProps" inset @saved="recheckAgent" />
       </div>
       <UnverifiedAgentConsent v-if="unverifiedAgent" v-model="params.allowUnverified" id-prefix="start-agent" :agent="params.agent" />
-      <!-- How a gateway agent signs in on this machine, folded until asked. -->
-      <AgentSignIn v-if="machineId && selection.agent !== 'claude-code'" v-model:expanded="signingIn" id-prefix="start-agent" :machine-id="machineId"
-                   :workspace-id="workspace?.id ?? ''" :agent="params.agent ?? ''" :allow-unverified="!!params.allowUnverified"
-                   :status="agentStatus" @saved="recheckAgent" />
+      <AgentSignIn v-if="signsIn && signingIn" v-model:expanded="signingIn" v-bind="signInProps" @saved="recheckAgent" />
 
       <!-- Said before the button rather than after it is pressed. -->
       <ul v-if="blockers.length" class="space-y-1">

@@ -172,7 +172,7 @@ describe('AgentSignIn in a launch form', () => {
     for (const [status, words, dot] of [
       ['checking', 'Checking…', 'animate-pulse'],
       ['ready', 'Signed in', 'bg-emerald-500'],
-      ['notInstalled', 'Not installed on this machine', 'bg-gray-300'],
+      ['notInstalled', 'Not installed', 'bg-gray-300'],
       ['signInRequired', 'Not signed in', 'bg-red-500'],
     ]) {
       state.value = { ...LAUNCH, status }
@@ -189,6 +189,19 @@ describe('AgentSignIn in a launch form', () => {
     state.value = { ...LAUNCH, status: 'something new' }
     await nextTick()
     expect(q('[data-test="launch-sign-in-state"]')).toBeNull()
+  })
+
+  it('folds into the agent box as a row: the agent, where it stands, one button', async () => {
+    const { state } = mount(AgentSignIn, { ...LAUNCH, inset: true, label: 'Example', status: 'signInRequired' })
+    const row = q('[data-test="launch-sign-in-state"]').parentElement
+    expect(row.className).toContain('border-t')
+    expect(row.querySelector('img, svg, [aria-hidden]')).toBeTruthy()
+    expect(qa('[data-test="launch-sign-in-state"] p').map((p) => p.textContent.trim())).toEqual(['Example', 'Not signed in'])
+    // With no name from the picker, the agent's own; with no check yet, only that.
+    state.value = { ...LAUNCH, inset: true }
+    await nextTick()
+    expect(qa('[data-test="launch-sign-in-state"] p').map((p) => p.textContent.trim())).toEqual(['example-agent'])
+    expect(q('[data-test="launch-sign-in-state"]').dataset.state).toBe('')
   })
 
   it('cannot be opened with no machine or no agent', () => {

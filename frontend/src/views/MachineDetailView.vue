@@ -101,6 +101,17 @@ const {
   modelsNote: launchModelsNote,
   recall: recallLaunchAgent,
 } = picker
+// Signing in, as the bottom of the picker's box and, opened, below it.
+const launchSignsIn = computed(() => !!machineId && launchSelection.value.agent !== 'claude-code')
+const launchSignInProps = computed(() => ({
+  idPrefix: 'launch',
+  machineId,
+  workspaceId: launchWorkspace.value,
+  agent: launchParams.value.agent ?? '',
+  label: launchPicked.value.name,
+  allowUnverified: !!launchParams.value.allowUnverified,
+  status: launchAgentStatus.value,
+}))
 // The picker's height in rows: its model list's, which the screen may cap.
 const launchRows = computed(() => launchModels.value.length)
 // The launch form's two labels, on a wide screen only: on a phone the rows
@@ -581,11 +592,12 @@ async function restartSession(s) {
           <div>
             <p id="launch-agent-label" :class="FORM_LABEL">Agent</p>
             <AgentPickerSummary v-if="launchSigningIn" :agents="launchRail" :selection="launchSelection" @change="launchSigningIn = false" />
-            <div v-else role="group" aria-labelledby="launch-agent-label" :style="{ '--launch-rows': launchRows }" data-test="launch-box"
-                 class="h-[296px] md:h-[clamp(296px,min(calc(52px_+_29px_*_var(--launch-rows)),calc(100dvh_-_480px)),640px)] border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+            <div v-else role="group" aria-labelledby="launch-agent-label" data-test="launch-box"
+                 class="border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden">
               <AgentPickerPanel
                 v-model="launchSelection"
-                class="h-full"
+                :style="{ '--launch-rows': launchRows }"
+                class="h-[296px] md:h-[clamp(296px,min(calc(52px_+_29px_*_var(--launch-rows)),calc(100dvh_-_480px)),640px)]"
                 :agents="launchRail"
                 :catalogue="launchAcpAgents"
                 :models="launchModels"
@@ -596,11 +608,11 @@ async function restartSession(s) {
                 :height="0"
                 launch
               />
+              <!-- Where a gateway agent stands on this machine, and the one thing to do about it. -->
+              <AgentSignIn v-if="launchSignsIn" v-model:expanded="launchSigningIn" v-bind="launchSignInProps" inset @saved="recheckLaunchAgent" />
             </div>
             <UnverifiedAgentConsent v-if="launchUnverifiedAgent" v-model="launchParams.allowUnverified" class="mt-3" id-prefix="launch" :agent="launchParams.agent" />
-            <AgentSignIn v-if="machineId && launchSelection.agent !== 'claude-code'" v-model:expanded="launchSigningIn" class="mt-3" id-prefix="launch" :machine-id="machineId"
-                         :workspace-id="launchWorkspace" :agent="launchParams.agent ?? ''" :allow-unverified="!!launchParams.allowUnverified"
-                         :status="launchAgentStatus" @saved="recheckLaunchAgent" />
+            <AgentSignIn v-if="launchSignsIn && launchSigningIn" v-model:expanded="launchSigningIn" v-bind="launchSignInProps" class="mt-3" @saved="recheckLaunchAgent" />
           </div>
 
           <!-- Said before the button rather than after it is pressed, beside
