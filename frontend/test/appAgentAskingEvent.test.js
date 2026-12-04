@@ -21,15 +21,17 @@ vi.mock('vue-router', () => ({
   RouterLink: { render: () => null },
 }))
 
-// The shell's stream: what it registers is the handler under test.
-const stream = vi.hoisted(() => ({ handler: null }))
+// The shell's stream: what it registers is the handler under test, and
+// whether it is connected, which a reconnect turns back on.
+const stream = vi.hoisted(() => ({ handler: null, connected: null }))
 vi.mock('../src/useEventBus', async () => {
   const { ref } = await import('vue')
+  stream.connected = ref(false)
   return {
     useEventBus: () => ({
       connect() {},
       disconnect() {},
-      isConnected: ref(false),
+      isConnected: stream.connected,
       events: ref([]),
       onEvent: (fn) => { stream.handler = fn },
     }),
@@ -46,23 +48,31 @@ vi.mock('../src/api', async (importOriginal) => {
 
 const { default: App } = await import('../src/App.vue')
 const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
+const api = await import('../src/api')
 
 let app
 
-afterEach(() => app?.unmount())
+afterEach(() => {
+  app?.unmount()
+  stream.connected.value = false
+})
+
+function mountShell() {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  app = createApp({ render: () => h(App) })
+  app.use(pinia)
+  app.component('RouterView', { render: () => null })
+  app.component('RouterLink', { render: () => null })
+  app.directive('click-outside', {})
+  app.config.globalProperties.$route = route
+  app.config.globalProperties.$router = router
+  app.mount(document.createElement('div'))
+}
 
 describe('the app shell and a question waiting in a terminal', () => {
   it('keeps it on its workspace, and lets it go once answered', async () => {
-    const pinia = createPinia()
-    setActivePinia(pinia)
-    app = createApp({ render: () => h(App) })
-    app.use(pinia)
-    app.component('RouterView', { render: () => null })
-    app.component('RouterLink', { render: () => null })
-    app.directive('click-outside', {})
-    app.config.globalProperties.$route = route
-    app.config.globalProperties.$router = router
-    app.mount(document.createElement('div'))
+    mountShell()
 
     const store = useWorkspaceStore()
     store.workspaces = [{ id: 'w1', name: 'Ops' }]
@@ -72,5 +82,19 @@ describe('the app shell and a question waiting in a terminal', () => {
 
     stream.handler({ type: 'agent.asking', payload: { workspaceId: 'w1', asking: false } })
     expect(store.getWorkspace('w1').agentAsking).toBe(false)
+  })
+
+  // The event that said so is never sent again, and a reconnect reads the
+  // list again: the list has to say it, or the dots go back to normal.
+  it('keeps it across a reconnect, from the list the server reads', async () => {
+    mountShell()
+    const store = useWorkspaceStore()
+    stream.handler({ type: 'agent.asking', payload: { workspaceId: 'w1', asking: true } })
+    api.fetchWorkspaces.mockResolvedValueOnce({ workspaces: [{ id: 'w1', name: 'Ops', agentAsking: true }, { id: 'w2', name: 'Web' }] })
+
+    stream.connected.value = true
+    await vi.waitFor(() => expect(store.workspaces).toHaveLength(2))
+    expect(store.getWorkspace('w1').agentAsking).toBe(true)
+    expect(store.getWorkspace('w2').agentAsking).toBeUndefined()
   })
 })

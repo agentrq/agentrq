@@ -83,7 +83,7 @@ pseudo-terminals, and streams them to the browser.
   own.** A `websocket.Dialer` built by hand has no proxy, so behind a CONNECT-only
   egress TLS went to the proxy (`tls: first record does not look like a TLS
   handshake`) while enrolment, on net/http, worked.
-- **A `/model` or `/effort` the server types waits in agentrqd while a question is open in Claude Code**, one at a time per session: its Enter would answer the question. The server's own `asking` check can't see a question for its first 5 s, and a `/model` may bring one up itself. Each connection tells the backend every session's `asking` once, so it never keeps a stale `true` from the last one.
+- **A `/model` or `/effort` the server types waits in agentrqd while a question is open in Claude Code**, one at a time per session: its Enter would answer the question. The server's own `asking` check can't see a question for its first 5 s, and a `/model` may bring one up itself. Each connection tells the backend every session's `asking` once, so it never keeps a stale `true` from the last one. **The workspace list and read carry it as `agentAsking`**, since the `agent.asking` event is never sent again: without it a reload or reconnect drops the yellow, and a page's own copy from load brings an answered question back (#1669).
 - Machine and session events ride the **user's global** stream
   (`bus.Publish(0, userID, …)`), not a workspace's: a machine does not belong
   to a workspace, and the person watching the machines page may have none open.

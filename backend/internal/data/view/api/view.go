@@ -22,6 +22,7 @@ type (
 		Icon                 string                `json:"icon,omitempty"`
 		NotificationSettings *NotificationSettings `json:"notificationSettings,omitempty"`
 		AgentConnected       bool                  `json:"agentConnected"`
+		AgentAsking          bool                  `json:"agentAsking,omitempty"`
 		Agent                *AgentState           `json:"agent,omitempty"`
 		AgentSupportsStop    bool                  `json:"agentSupportsStop"`
 		AgentModels          *AgentModels          `json:"agentModels,omitempty"`

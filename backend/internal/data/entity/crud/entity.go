@@ -35,6 +35,9 @@ type (
 		Icon                 string
 		NotificationSettings *NotificationSettings
 		AgentConnected       bool
+		// AgentAsking is whether the workspace's agent has a question waiting
+		// in its terminal for a person, as its live session says.
+		AgentAsking bool
 		// Agent is what the workspace's agent is doing, filled only for the
 		// supervisor.
 		Agent                 *AgentState

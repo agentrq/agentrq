@@ -354,11 +354,11 @@ const {
   offered: terminalOffered,
   to: terminalPath,
   label: terminalLabel,
-  asking: terminalSessionAsking,
 } = useWorkspaceTerminal({ workspaceId, agentConnected: isAgentConnected });
-// Whether its agent's question waits in the terminal: what the event stream
-// last said, else what the session said when the page loaded.
-const terminalWaiting = computed(() => workspace.value?.agentAsking ?? terminalSessionAsking.value);
+// Whether its agent's question waits in the terminal: what the server last
+// read, or the event stream said since. Never a copy kept from the page's
+// load: a list read again after the answer would bring it back.
+const terminalWaiting = computed(() => workspace.value?.agentAsking === true);
 
 // Reported by the panel, which is the thing that knows whether any machine is
 // online: with one, the offline state says to start the agent; with none, to

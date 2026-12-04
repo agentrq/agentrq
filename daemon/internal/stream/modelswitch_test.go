@@ -5,6 +5,7 @@
 package stream
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -76,5 +77,23 @@ func TestAsking(t *testing.T) {
 				t.Errorf("Asking() = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// A question Claude Code asks of its own, with its AskUserQuestion tool, as
+// Claude Code 2.1.337 printed it on a 120×40 terminal, recorded: the screen a
+// session sat on for hours in #1669. Its first choice is selected, as when it
+// comes up.
+func TestAskingSeesClaudeCodesOwnQuestion(t *testing.T) {
+	recorded, err := os.ReadFile("testdata/askuserquestion.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewScreen(120, 40)
+	if _, err := s.Write(recorded); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Asking() {
+		t.Errorf("Asking() = false for Claude Code's own question with \"❯ 1. Yellow\" selected, want true")
 	}
 }
