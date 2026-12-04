@@ -475,6 +475,50 @@ func TestRecordSessionKillIgnoresAnUnreadableUser(t *testing.T) {
 	}
 }
 
+func TestRecordAgentSignInCountsTheMethodType(t *testing.T) {
+	env := newMachineTelemetryEnv(t)
+
+	env.controller.RecordAgentSignIn(t.Context(), entity.RecordAgentSignInRequest{
+		UserID:      testUserIDStr,
+		WorkspaceID: monoflake.ID(testWorkspaceID).String(),
+		SessionID:   monoflake.ID(500).String(),
+		MethodType:  "terminal",
+	})
+
+	ev := env.only(t)
+	if ev.Action != entity.ActionAgentSignIn || ev.SubAction != "terminal" || ev.Actor != entity.ActorHuman ||
+		ev.WorkspaceID != testWorkspaceID || ev.ResourceType != entity.ResourceSession || ev.ResourceID != 500 {
+		t.Errorf("event = %+v, want a sign-in of the session, under its method's type", ev)
+	}
+}
+
+// A key belongs to the machine, not to any workspace.
+func TestRecordAgentSignInCountsAKeySavedOnTheMachine(t *testing.T) {
+	env := newMachineTelemetryEnv(t)
+
+	env.controller.RecordAgentSignIn(t.Context(), entity.RecordAgentSignInRequest{
+		UserID:    testUserIDStr,
+		MachineID: monoflake.ID(42).String(),
+		KeySaved:  true,
+	})
+
+	ev := env.only(t)
+	if ev.Action != entity.ActionAgentKeySave || ev.SubAction != "" || ev.WorkspaceID != 0 ||
+		ev.ResourceType != entity.ResourceMachine || ev.ResourceID != 42 || ev.Actor != entity.ActorHuman {
+		t.Errorf("event = %+v, want a key saved on machine 42", ev)
+	}
+}
+
+func TestRecordAgentSignInIgnoresAnUnreadableUser(t *testing.T) {
+	env := newMachineTelemetryEnv(t)
+
+	env.controller.RecordAgentSignIn(t.Context(), entity.RecordAgentSignInRequest{SessionID: monoflake.ID(500).String()})
+
+	if len(*env.events) != 0 {
+		t.Errorf("published %+v, want nothing", *env.events)
+	}
+}
+
 func TestRecordMachineCommandCountsThePerson(t *testing.T) {
 	for _, action := range []entity.Action{entity.ActionMachineRestart, entity.ActionMachineUpdate} {
 		env := newMachineTelemetryEnv(t)

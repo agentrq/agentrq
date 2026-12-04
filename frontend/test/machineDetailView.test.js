@@ -55,6 +55,8 @@ let launchResult = { session: { id: 'sess-9', kind: 'claude-code', status: 'star
 const launchAgent = vi.fn(() => Promise.resolve(launchResult))
 const recordTelemetry = vi.fn()
 
+// What the machine's check says of the picked agent.
+let modelsReply = { agent: '', models: [] }
 vi.mock('../src/api', () => ({
   getMachine: () => Promise.resolve({ machine: MACHINE }),
   fetchMachineSessions: () => Promise.resolve({ sessions: SESSIONS }),
@@ -67,7 +69,7 @@ vi.mock('../src/api', () => ({
         { id: 'crow-cli', name: 'crow-cli', runtimes: ['binary'], unverified: true },
       ],
     }),
-  fetchAcpModels: () => Promise.resolve({ agent: '', models: [] }),
+  fetchAcpModels: () => Promise.resolve(modelsReply),
   recordTelemetry: (...args) => recordTelemetry(...args),
   TELEMETRY_UI_ACP_AGENT_PICK: 'ui_acp_agent_pick',
   updateMachine: vi.fn(),
@@ -163,6 +165,34 @@ describe('MachineDetailView: starting an agent', () => {
     await clickStart()
     expect(launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ kind: 'acp-gateway', agent: 'codex-acp' }))
     localStorage.clear()
+  })
+
+  // Below the picker, for a gateway agent only, with the workspace a login runs in.
+  it('offers Sign in for a gateway agent, and none for Claude Code in a terminal', async () => {
+    modelsReply = { agent: 'codex-acp', models: [], signInRequired: true }
+    const { el, choose, clickTab } = await mount()
+    await clickTab('New Session')
+    await choose('launch-workspace-ws1')
+    expect(el.querySelector('[data-test="launch-sign-in"]')).toBeNull()
+    await choose('[data-agent=codex-acp]')
+    // The machine's check found the agent signed out: said at the bottom of
+    // the picker's box, the agent's name over its state, beside the button.
+    const state = el.querySelector('[data-test="launch-box"] [data-test="launch-sign-in-state"]')
+    expect([...state.querySelectorAll('p')].map((p) => p.textContent.trim())).toEqual(['Codex', 'Not signed in'])
+    expect(el.querySelector('[data-test="launch-box"] [data-test="launch-sign-in-open"]').textContent.trim()).toBe('Sign in')
+
+    // Signing in folds the picker to a line, and Choose another agent unfolds it.
+    el.querySelector('[data-test="launch-sign-in-open"]').click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(el.querySelector('[data-test="launch-box"]')).toBeNull()
+    expect(el.querySelector('[data-test="agent-picker-summary"]')).toBeTruthy()
+    expect(el.querySelectorAll('[data-test="launch-sign-in"]')).toHaveLength(1)
+    expect(el.querySelector('[data-test="launch-sign-in-status"]')).toBeTruthy()
+    el.querySelector('[data-test="agent-picker-summary-change"]').click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(el.querySelector('[data-test="launch-box"]')).toBeTruthy()
+    localStorage.clear()
+    modelsReply = { agent: '', models: [] }
   })
 
   // The gateway refuses to install an agent with no checksum unless told to.

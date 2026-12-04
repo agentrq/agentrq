@@ -272,12 +272,15 @@ func TestATimedOutProfileTakesItsChildrenWithIt(t *testing.T) {
 // The gateway lookups run the profile's npx with its variables: the registry
 // token an .npmrc names, here echoed back as an agent id.
 func TestTheGatewayLookupsSeeTheProfile(t *testing.T) {
-	dir := npxOnly(t, "#!/bin/sh\nprintf '{\"agents\":[{\"id\":\"%s\"}],\"models\":[{\"id\":\"%s\"}]}' \"$NPM_TOKEN\" \"$NPM_TOKEN\"\n")
+	dir := npxOnly(t, "#!/bin/sh\nprintf '{\"agents\":[{\"id\":\"%s\"}],\"models\":[{\"id\":\"%s\"}],\"authMethods\":[{\"id\":\"%s\"}]}' \"$NPM_TOKEN\" \"$NPM_TOKEN\" \"$NPM_TOKEN\"\n")
 	withProfileEnv(t, "NPM_TOKEN=from-profile", "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if got := ListAcpAgents(t.Context()); len(got) != 1 || got[0].ID != "from-profile" {
 		t.Errorf("ListAcpAgents = %+v, want npx to see the profile's token", got)
 	}
-	if got := ListAcpModels(t.Context(), t.TempDir(), "codex-acp"); len(got) != 1 || got[0].ID != "from-profile" {
+	if got := ListAcpModels(t.Context(), t.TempDir(), "codex-acp", []string{"OPENAI_API_KEY=k"}).Models; len(got) != 1 || got[0].ID != "from-profile" {
 		t.Errorf("ListAcpModels = %+v, want npx to see the profile's token", got)
+	}
+	if got := ListAcpAuthMethods(t.Context(), "codex-acp"); len(got.Methods) != 1 || got.Methods[0].ID != "from-profile" {
+		t.Errorf("ListAcpAuthMethods = %+v, want npx to see the profile's token", got)
 	}
 }

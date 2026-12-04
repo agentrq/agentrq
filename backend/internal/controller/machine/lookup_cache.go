@@ -114,12 +114,28 @@ func (c *LookupCache) run(ctx context.Context, key LookupKey, call *lookupCall, 
 	call.body, call.err = body, err
 
 	c.mu.Lock()
-	delete(c.inflight, key)
-	if err == nil && keep {
-		c.store(key, body)
+	// A call Forget dropped answers its callers but is not kept: it may have
+	// asked before whatever made the entry stale.
+	if c.inflight[key] == call {
+		delete(c.inflight, key)
+		if err == nil && keep {
+			c.store(key, body)
+		}
 	}
 	c.mu.Unlock()
 	close(call.done)
+}
+
+// Forget drops what is kept for key, after a change on the machine makes it
+// stale, and keeps a lookup already under way from storing its answer.
+func (c *LookupCache) Forget(key LookupKey) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	delete(c.entries, key)
+	delete(c.inflight, key)
+	c.mu.Unlock()
 }
 
 // store keeps body under key and drops what has expired. Called with mu held.

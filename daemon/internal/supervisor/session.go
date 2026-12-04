@@ -203,6 +203,8 @@ type Supervisor struct {
 	// ClaudeDir is where claude-code keeps its conversations; empty means
 	// $CLAUDE_CONFIG_DIR, or ~/.claude.
 	ClaudeDir string
+	// Keys are the API keys saved for agents' env_var logins; nil keeps none.
+	Keys *AgentKeys
 
 	// finishedRetention is how long a finished session stays answerable.
 	// A field rather than a constant so a test need not wait out the window.
@@ -510,6 +512,11 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 	sess.addNotice(CommandLine(req.Dir, argv))
 	// npx may be on the login shell's PATH only: it is looked up there.
 	env := gitEnv()
+	if req.Kind == KindACPGateway {
+		// The agent's saved keys, which the gateway passes on to it. Last, so
+		// a key saved here wins over one the daemon was started with.
+		env = append(env, s.Keys.Env(profile, req.Params.Agent)...)
+	}
 	tty, err := s.start(context.WithoutCancel(ctx), pty.Spec{
 		Argv: slices.Concat([]string{commandIn(env, argv[0])}, argv[1:]),
 		Dir:  req.Dir,

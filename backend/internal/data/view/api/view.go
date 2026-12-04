@@ -31,6 +31,7 @@ type (
 		// Agents is every agent attached right now, AgentClient first among
 		// them; omitted when none is.
 		Agents           []AgentClient `json:"agents,omitempty"`
+		AgentSignIn      *AgentSignIn  `json:"agentSignIn,omitempty"`
 		MCPURL           string        `json:"mcpUrl"`
 		MCPToken         string        `json:"mcpToken,omitempty"`
 		AutoAllowedTools []string      `json:"autoAllowedTools,omitempty"`
@@ -173,6 +174,15 @@ type (
 		Models   *AgentModels   `json:"models,omitempty"`
 		Effort   *AgentEffort   `json:"effort,omitempty"`
 		Commands *AgentCommands `json:"commands,omitempty"`
+	}
+
+	// AgentSignIn is a link the connected agent waits for the human to sign in
+	// at. Omitted when none waits; requestId answers it.
+	AgentSignIn struct {
+		RequestID string    `json:"requestId"`
+		Message   string    `json:"message"`
+		URL       string    `json:"url"`
+		ExpiresAt time.Time `json:"expiresAt"`
 	}
 
 	SlackConfig struct {
@@ -752,6 +762,41 @@ type (
 		RequestID string         `json:"requestId"`
 		Action    string         `json:"action"` // "accept" | "decline" | "cancel"
 		Content   map[string]any `json:"content,omitempty"`
+	}
+
+	// StartAgentSignInRequest signs an ACP agent in with one of its methods,
+	// in a terminal on a machine: the one running the workspace's agent when
+	// machineId is blank. methodType is the method's type, for counting.
+	StartAgentSignInRequest struct {
+		MachineID       string `json:"machineId,omitempty"`
+		Agent           string `json:"agent"`
+		Method          string `json:"method"`
+		MethodType      string `json:"methodType,omitempty"`
+		AllowUnverified bool   `json:"allowUnverified,omitempty"`
+		Cols            uint16 `json:"cols,omitempty"`
+		Rows            uint16 `json:"rows,omitempty"`
+	}
+
+	// AnswerAgentSignInRequest closes the workspace's sign-in card: accept
+	// once signed in, cancel to give up.
+	AnswerAgentSignInRequest struct {
+		RequestID string `json:"requestId"`
+		Action    string `json:"action"` // "accept" | "cancel"
+	}
+
+	// SaveAcpAgentKeysRequest saves an agent's API keys on a machine, for one
+	// of its API key sign-ins; an empty value removes one. The server passes
+	// them on and keeps nothing.
+	SaveAcpAgentKeysRequest struct {
+		Agent  string        `json:"agent"`
+		Method string        `json:"method"`
+		Values []AcpAgentKey `json:"values"`
+	}
+
+	// AcpAgentKey is one variable an API key sign-in reads, and its value.
+	AcpAgentKey struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
 	}
 
 	UpdateScheduledTaskRequest struct {

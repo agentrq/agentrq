@@ -33,6 +33,7 @@ type SessionController interface {
 	ForkFolderMachines(ctx context.Context, req entity.ActiveSessionRequest) ([]string, error)
 	RecordTerminalView(ctx context.Context, req entity.RecordTerminalViewRequest)
 	RecordSessionKill(ctx context.Context, req entity.RecordSessionKillRequest)
+	RecordAgentSignIn(ctx context.Context, req entity.RecordAgentSignInRequest)
 	RecordSessionActivity(ctx context.Context, req entity.RecordSessionActivityRequest) error
 	RecordSessionOptions(ctx context.Context, req entity.RecordSessionOptionsRequest) error
 	RecordSessionAsking(ctx context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error)
@@ -513,4 +514,33 @@ func (c *controller) RecordSessionKill(ctx context.Context, req entity.RecordSes
 		ResourceID:   monoflake.IDFromBase62(req.SessionID).Int64(),
 		Actor:        entity.ActorHuman,
 	})
+}
+
+// RecordAgentSignIn counts an ACP agent's sign-in started in a session, under
+// its method's type, or an API key saved on a machine, which belongs to no
+// workspace.
+func (c *controller) RecordAgentSignIn(ctx context.Context, req entity.RecordAgentSignInRequest) {
+	uid := monoflake.IDFromBase62(req.UserID).Int64()
+	if uid == 0 {
+		return
+	}
+	ev := entity.CRUDEvent{
+		Action:       entity.ActionAgentSignIn,
+		SubAction:    req.MethodType,
+		WorkspaceID:  monoflake.IDFromBase62(req.WorkspaceID).Int64(),
+		UserID:       uid,
+		ResourceType: entity.ResourceSession,
+		ResourceID:   monoflake.IDFromBase62(req.SessionID).Int64(),
+		Actor:        entity.ActorHuman,
+	}
+	if req.KeySaved {
+		ev = entity.CRUDEvent{
+			Action:       entity.ActionAgentKeySave,
+			UserID:       uid,
+			ResourceType: entity.ResourceMachine,
+			ResourceID:   monoflake.IDFromBase62(req.MachineID).Int64(),
+			Actor:        entity.ActorHuman,
+		}
+	}
+	c.emitEvent(ctx, ev)
 }

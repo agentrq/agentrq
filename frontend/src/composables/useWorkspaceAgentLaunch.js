@@ -107,7 +107,7 @@ export function useWorkspaceAgentLaunch(deps = {}) {
   const kind = ref(KINDS[0].id)
   const params = useKindParams(kind, () => workspace?.value?.id)
 
-  const { acpAgents, agentsLoaded, acpModels, modelsLoading, claudeModels, pickAcpAgent, unverifiedAgent } = useAcpGatewaySuggestions({
+  const { acpAgents, agentsLoaded, acpModels, modelsLoading, agentStatus, recheckAgent, claudeModels, pickAcpAgent, unverifiedAgent } = useAcpGatewaySuggestions({
     kind,
     params,
     getMachineId: () => machineId.value,
@@ -251,6 +251,8 @@ export function useWorkspaceAgentLaunch(deps = {}) {
     acpAgents,
     acpModels,
     modelsLoading,
+    agentStatus,
+    recheckAgent,
     claudeModels,
     pickAcpAgent,
     unverifiedAgent,

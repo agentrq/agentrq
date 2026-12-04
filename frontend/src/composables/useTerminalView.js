@@ -327,17 +327,18 @@ export function hasEnded(session) {
  */
 export function endedReason(session) {
   if (!session) return 'This session has ended and is no longer on the machine.'
+  // A sign-in is no agent: what ended is the login.
+  const signIn = session.kind === 'acp-login'
   if (session.status === 'failed') {
-    return session.error
-      ? `This agent failed to start: ${session.error}`
-      : 'This agent failed to start.'
+    const what = signIn ? 'The sign-in failed to start' : 'This agent failed to start'
+    return session.error ? `${what}: ${session.error}` : `${what}.`
   }
   if (session.status === 'killed') return 'This session was stopped.'
   const code = session.exitCode
   if (typeof code === 'number' && code !== 0) {
-    return `This agent exited with code ${code}.`
+    return signIn ? `The sign-in ended with code ${code}.` : `This agent exited with code ${code}.`
   }
-  return 'This agent has exited.'
+  return signIn ? 'The sign-in has finished.' : 'This agent has exited.'
 }
 
 /**

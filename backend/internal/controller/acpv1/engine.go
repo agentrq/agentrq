@@ -240,12 +240,27 @@ func (e *engineV1) openIdleSession() error {
 }
 
 func (e *engineV1) loginInstructions() string {
+	return "the agent needs you to sign in: press Sign in… where you start it in AgentRQ, or run " + e.loginCommand() +
+		" on this machine, then start it again"
+}
+
+// loginCommand signs the agent in on its machine.
+func (e *engineV1) loginCommand() string {
 	agent := e.c.Meta().Agent
 	if agent == "" {
 		agent = "<agent>"
 	}
-	return "the agent needs a terminal login: run npx -y @agentrq/acp-gateway@latest --login --agent " + agent +
-		" on this machine, then start it again"
+	return "npx -y @agentrq/acp-gateway@latest --login --agent " + agent
+}
+
+// signInNote ends a turn the agent refused for want of a sign-in AgentRQ
+// cannot run, naming the agent, so the page offers its sign-in methods.
+func (e *engineV1) signInNote(taskID int64) {
+	text := noteSignInPrefix + "press Sign in on this task, or run " + e.loginCommand() +
+		" on its machine, then send your message again."
+	if _, err := e.ws.PostSignInRequired(e.ctx, e.linkID, taskID, text, e.c.Meta().Agent); err != nil {
+		zlog.Error().Err(err).Int64("task_id", taskID).Msg("acp v1: could not post a turn note")
+	}
 }
 
 // attach makes the agent visible: the link first, then everything it reported

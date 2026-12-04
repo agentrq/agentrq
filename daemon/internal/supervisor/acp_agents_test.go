@@ -45,8 +45,8 @@ func TestListAcpAgentsFailsOpenWithNoNpx(t *testing.T) {
 
 func TestListAcpModelsFailsOpenWithNoNpx(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	if got := ListAcpModels(context.Background(), t.TempDir(), "codex-acp"); got != nil {
-		t.Errorf("ListAcpModels = %v, want nil with no npx on PATH", got)
+	if got := ListAcpModels(context.Background(), t.TempDir(), "codex-acp", nil); !reflect.DeepEqual(got, wire.AcpModelsList{Agent: "codex-acp"}) {
+		t.Errorf("ListAcpModels = %+v, want an empty answer with no npx on PATH", got)
 	}
 }
 
@@ -78,13 +78,39 @@ func TestListAcpAgentsFailsOpenOnUnparseableOutput(t *testing.T) {
 func TestListAcpModelsParsesTheGatewaysJSON(t *testing.T) {
 	fakeNpx(t, `{"agent":"codex-acp","models":[{"id":"gpt-5.6-terra","name":"5.6 Terra","description":"Balanced","current":false},{"id":"gpt-5.5","name":"5.5","description":"","current":true}]}`)
 
-	got := ListAcpModels(context.Background(), t.TempDir(), "codex-acp")
+	got := ListAcpModels(context.Background(), t.TempDir(), "codex-acp", nil).Models
 	want := []wire.AcpModel{
 		{ID: "gpt-5.6-terra", Name: "5.6 Terra", Description: "Balanced", Current: false},
 		{ID: "gpt-5.5", Name: "5.5", Current: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ListAcpModels = %+v, want %+v", got, want)
+	}
+}
+
+// Output this daemon cannot parse claims nothing about the agent.
+func TestListAcpModelsFailsOpenOnUnparseableOutput(t *testing.T) {
+	fakeNpx(t, "Models supported by codex-acp:\n")
+
+	if got := ListAcpModels(context.Background(), t.TempDir(), "codex-acp", nil); !reflect.DeepEqual(got, wire.AcpModelsList{Agent: "codex-acp"}) {
+		t.Errorf("ListAcpModels = %+v, want an empty answer", got)
+	}
+}
+
+// The gateway's check answers for an agent it would not install or sign in.
+func TestListAcpModelsReportsAnAgentNotReady(t *testing.T) {
+	for _, tc := range []struct {
+		out  string
+		want wire.AcpModelsList
+	}{
+		{`{"agent":"cursor","models":[],"installed":false}`, wire.AcpModelsList{Agent: "cursor", Models: []wire.AcpModel{}, NotInstalled: true}},
+		{`{"agent":"npx --no x","models":[],"signInRequired":true}`, wire.AcpModelsList{Agent: "cursor", Models: []wire.AcpModel{}, SignInRequired: true}},
+		{`{"agent":"x","models":[],"installed":true}`, wire.AcpModelsList{Agent: "cursor", Models: []wire.AcpModel{}}},
+	} {
+		fakeNpx(t, tc.out)
+		if got := ListAcpModels(context.Background(), t.TempDir(), "cursor", nil); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("ListAcpModels for %s = %+v, want %+v", tc.out, got, tc.want)
+		}
 	}
 }
 
@@ -95,8 +121,85 @@ func TestListAcpModelsParsesTheGatewaysJSON(t *testing.T) {
 func TestListAcpModelsRefusesAnUnsafeAgentWithoutRunningAnything(t *testing.T) {
 	t.Setenv("PATH", "") // if this ran anything, there would be nothing to run it with
 	for _, agent := range []string{"", "-x", "--dangerously-skip-permissions", "a b"} {
-		if got := ListAcpModels(context.Background(), t.TempDir(), agent); got != nil {
-			t.Errorf("ListAcpModels(%q) = %v, want nil", agent, got)
+		if got := ListAcpModels(context.Background(), t.TempDir(), agent, nil); got.Models != nil || got.NotInstalled || got.SignInRequired {
+			t.Errorf("ListAcpModels(%q) = %+v, want an empty answer", agent, got)
 		}
 	}
+}
+
+// scriptNpx puts a shell script called "npx" first on PATH, for a test that
+// needs what the gateway was given, not only what it printed.
+func scriptNpx(t *testing.T, script string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("scriptNpx writes a POSIX shell script")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "npx"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatalf("write fake npx: %v", err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// An agent that needs its key to open a session gets it to list its models.
+func TestListAcpModelsGivesTheAgentItsSavedKeys(t *testing.T) {
+	scriptNpx(t, `printf '{"models":[{"id":"%s"}]}' "$MY_KEY"`)
+
+	got := ListAcpModels(context.Background(), t.TempDir(), "codex-acp", []string{"MY_KEY=from-the-store"}).Models
+	if len(got) != 1 || got[0].ID != "from-the-store" {
+		t.Errorf("ListAcpModels = %+v, want the key reaching the gateway", got)
+	}
+}
+
+func TestListAcpAuthMethodsParsesTheGatewaysJSON(t *testing.T) {
+	fakeNpx(t, `{"agent":"npx -y glm","authMethods":[{"id":"z-ai","name":"Z.AI","description":"Set it","type":"agent"},{"id":"z_key","name":"Key","description":"","type":"env_var","vars":[{"name":"Z_AI_API_KEY","label":"Z.AI key","secret":true,"optional":false}],"link":"https://example.test/keys"}],"logout":true}`)
+
+	got := ListAcpAuthMethods(context.Background(), "glm-acp-agent")
+	want := wire.AcpAuthMethodsList{
+		Agent: "glm-acp-agent",
+		Methods: []wire.AcpAuthMethod{
+			{ID: "z-ai", Name: "Z.AI", Description: "Set it", Type: "agent"},
+			{ID: "z_key", Name: "Key", Type: "env_var", Link: "https://example.test/keys",
+				Vars: []wire.AcpAuthVar{{Name: "Z_AI_API_KEY", Label: "Z.AI key", Secret: true}}},
+		},
+		Logout: true,
+		Listed: true,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ListAcpAuthMethods = %+v, want %+v", got, want)
+	}
+}
+
+func TestListAcpAuthMethodsAsksTheGatewayForJSON(t *testing.T) {
+	scriptNpx(t, `printf '{"authMethods":[{"id":"%s","name":"args","type":"agent"}]}' "$*"`)
+
+	got := ListAcpAuthMethods(context.Background(), "claude-acp")
+	if want := "-y @agentrq/acp-gateway@latest --list-auth-methods --agent claude-acp --json"; len(got.Methods) != 1 || got.Methods[0].ID != want {
+		t.Errorf("the gateway was run with %+v, want %q", got.Methods, want)
+	}
+}
+
+// Every failure is an empty answer that does not say it was listed, so the
+// server keeps none of them.
+func TestListAcpAuthMethodsFailsOpen(t *testing.T) {
+	t.Run("no npx", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		if got := ListAcpAuthMethods(context.Background(), "claude-acp"); got.Listed || got.Methods != nil {
+			t.Errorf("ListAcpAuthMethods = %+v, want an unlisted empty answer", got)
+		}
+	})
+	t.Run("a gateway too old for --json", func(t *testing.T) {
+		fakeNpx(t, "  1. Log in (login) [terminal login]\n")
+		if got := ListAcpAuthMethods(context.Background(), "claude-acp"); got.Listed || got.Methods != nil {
+			t.Errorf("ListAcpAuthMethods = %+v, want an unlisted empty answer", got)
+		}
+	})
+	t.Run("an agent that could be a flag", func(t *testing.T) {
+		t.Setenv("PATH", "")
+		for _, agent := range []string{"", "-x", "a b"} {
+			if got := ListAcpAuthMethods(context.Background(), agent); got.Listed || got.Agent != agent {
+				t.Errorf("ListAcpAuthMethods(%q) = %+v, want an unlisted empty answer", agent, got)
+			}
+		}
+	})
 }

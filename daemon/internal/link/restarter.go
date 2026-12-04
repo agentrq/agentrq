@@ -65,6 +65,11 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 		Sessions:    make([]restore.Session, 0, len(live)),
 	}
 	for _, sess := range live {
+		// A login is a person typing into it, which a new process cannot do
+		// for them: it stops, and is not started again.
+		if sess.Kind == supervisor.KindACPLogin {
+			continue
+		}
 		note.Sessions = append(note.Sessions, restore.Session{
 			ID:              sess.ID,
 			Profile:         r.Supervisor.Profile(sess.ID),

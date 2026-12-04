@@ -286,8 +286,58 @@ func TestRefusalNamesTheParameter(t *testing.T) {
 
 func TestKindsListsWhatWillRun(t *testing.T) {
 	ks := Kinds()
-	if len(ks) != 2 {
-		t.Fatalf("Kinds() = %v, want exactly the two the daemon runs", ks)
+	if len(ks) != 3 {
+		t.Fatalf("Kinds() = %v, want exactly the three the daemon runs", ks)
+	}
+}
+
+// A sign-in runs the gateway's login and nothing else, and writes no config:
+// it never reads a workspace.
+func TestALoginRunsTheGatewaysLoginAndNothingElse(t *testing.T) {
+	c, err := Resolve(KindACPLogin, Params{Agent: "claude-acp", AuthMethod: "claude-login"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(c.Argv, " "), "npx -y @agentrq/acp-gateway@latest --login claude-login --agent claude-acp"; got != want {
+		t.Errorf("argv = %q, want %q", got, want)
+	}
+	if c.NeedsMCPConfig || c.NeedsClaudeSettings {
+		t.Errorf("a login writes no config: %+v", c)
+	}
+	c, err = Resolve(KindACPLogin, Params{Agent: "crow-cli", AuthMethod: "login", AllowUnverified: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Argv[len(c.Argv)-1]; got != "--allow-unverified-agent" {
+		t.Errorf("last arg = %q, want the unverified consent passed on", got)
+	}
+}
+
+// No method installs the agent: its download shown, a login offered if it
+// asks, its models listed at the end.
+func TestALoginWithNoMethodInstallsTheAgent(t *testing.T) {
+	c, err := Resolve(KindACPLogin, Params{Agent: "antigravity-acp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(c.Argv, " "), "npx -y @agentrq/acp-gateway@latest --list-models --agent antigravity-acp"; got != want {
+		t.Errorf("argv = %q, want %q", got, want)
+	}
+	if c.NeedsMCPConfig || c.NeedsClaudeSettings {
+		t.Errorf("an install writes no config: %+v", c)
+	}
+}
+
+func TestALoginNeedsASafeAgentAndMethod(t *testing.T) {
+	for _, p := range []Params{
+		{AuthMethod: "login"},
+		{Agent: "-x", AuthMethod: "login"},
+		{Agent: "claude-acp", AuthMethod: "--allow-unverified-agent"},
+		{Agent: "claude-acp", AuthMethod: "a b"},
+	} {
+		if _, err := Resolve(KindACPLogin, p); err == nil {
+			t.Errorf("Resolve(%+v) accepted it", p)
+		}
 	}
 }
 

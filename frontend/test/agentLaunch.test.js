@@ -1301,6 +1301,46 @@ describe('the models the machine lists for the picked agent', () => {
     expect(h.l.params.value.allowUnverified).toBe(true)
   })
 
+  it('says where the picked agent stands, from the same check', async () => {
+    let answer = { models: [{ id: 'g1' }] }
+    let release
+    const fetchAcpModels = vi.fn(() => new Promise((resolve) => (release = () => resolve(answer))))
+    const h = harness({ deps: { fetchAcpModels } })
+    expect(h.l.agentStatus.value).toBe('')
+    h.l.workspaceId.value = 'ws1'
+    h.l.kind.value = 'acp-gateway'
+    h.l.params.value = { ...h.l.params.value, agent: 'codex-acp' }
+    await flush()
+    expect(h.l.agentStatus.value).toBe('checking')
+    release()
+    await flush()
+    expect(h.l.agentStatus.value).toBe('ready')
+
+    for (const [reply, status] of [
+      [{ models: [], signInRequired: true }, 'signInRequired'],
+      [{ models: [], notInstalled: true }, 'notInstalled'],
+      [{ models: [] }, ''],
+      [null, ''],
+    ]) {
+      answer = reply
+      h.l.recheckAgent()
+      await flush()
+      release()
+      await flush()
+      expect(h.l.agentStatus.value).toBe(status)
+    }
+  })
+
+  it('cannot say where an agent stands when the machine could not be asked', async () => {
+    const h = harness({ deps: { fetchAcpModels: vi.fn().mockRejectedValue(new Error('offline')) } })
+    h.l.workspaceId.value = 'ws1'
+    h.l.kind.value = 'acp-gateway'
+    h.l.params.value = { ...h.l.params.value, agent: 'codex-acp' }
+    await flush()
+    expect(h.l.agentStatus.value).toBe('')
+    expect(h.l.acpModels.value).toEqual([])
+  })
+
   it("never makes Claude Code wait for the machine's agent list", async () => {
     let release
     const fetchAcpAgents = vi.fn(() => new Promise((resolve) => (release = resolve)))

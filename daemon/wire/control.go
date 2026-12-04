@@ -36,6 +36,12 @@ const (
 	// OpSessionAsking says a session's agent has shown a question waiting for a
 	// person for a while, or no longer does. An older backend ignores it.
 	OpSessionAsking Op = "sessionAsking" // daemon → backend
+	// OpListAcpAuthMethods asks how an agent signs in; OpSetAcpAgentKeys saves
+	// the API key an env_var method reads. Both need [CapabilityAcpSignIn].
+	OpListAcpAuthMethods Op = "listAcpAuthMethods" // backend → daemon, correlated by ID
+	OpAcpAuthMethods     Op = "acpAuthMethods"     // daemon → backend, reply
+	OpSetAcpAgentKeys    Op = "setAcpAgentKeys"    // backend → daemon, correlated by ID
+	OpAcpAgentKeys       Op = "acpAgentKeys"       // daemon → backend, reply; a refusal is an OpError
 )
 
 // Control is the envelope every control message shares.
@@ -117,6 +123,16 @@ const (
 	CapabilityRestart = "restart"
 	CapabilityUpdate  = "update"
 )
+
+// CapabilityAcpSignIn is a daemon that runs the "acp-login" kind, answers
+// [OpListAcpAuthMethods] and keeps the keys [OpSetAcpAgentKeys] sends. An
+// older one refuses the kind and never answers the ops.
+const CapabilityAcpSignIn = "acpSignIn"
+
+// CapabilityAcpInstall is a daemon whose "acp-login" kind, given no
+// [StartSession.AuthMethod], installs the agent instead: an older one refuses
+// that session for its blank method.
+const CapabilityAcpInstall = "acpInstall"
 
 // UpdateAvailable is the daemon telling the panel there is a newer release.
 //
@@ -332,6 +348,10 @@ type StartSession struct {
 	// ACPVersion is the ACP version acp-gateway runs: "1", the only one, or
 	// blank for it. Needs [CapabilityACPVersion].
 	ACPVersion string `json:"acpVersion,omitempty"`
+	// AuthMethod is the login an "acp-login" session runs for Agent. Needs
+	// [CapabilityAcpSignIn]. Blank installs the agent, with its download shown
+	// and a login offered if it asks for one: needs [CapabilityAcpInstall].
+	AuthMethod string `json:"authMethod,omitempty"`
 
 	// Fork runs this session in a folder of its own, made from Dir, for a
 	// workspace fork. Nil for every other workspace.
@@ -423,9 +443,68 @@ type AcpModel struct {
 
 // AcpModelsList answers [OpListAcpModels], empty for the same reasons
 // [AcpAgentsList] is.
+//
+// The check installs nothing and signs nothing in, so an agent that is not on
+// the machine yet is NotInstalled, and one that refused a session until it is
+// signed in is SignInRequired. Neither lists models; an older gateway sets
+// neither.
 type AcpModelsList struct {
-	Agent  string     `json:"agent"`
-	Models []AcpModel `json:"models,omitempty"`
+	Agent          string     `json:"agent"`
+	Models         []AcpModel `json:"models,omitempty"`
+	NotInstalled   bool       `json:"notInstalled,omitempty"`
+	SignInRequired bool       `json:"signInRequired,omitempty"`
+}
+
+// ListAcpAuthMethods asks how one agent signs in.
+type ListAcpAuthMethods struct {
+	Agent string `json:"agent"`
+}
+
+// AcpAuthVar is one environment variable an env_var method reads. Set says
+// this daemon keeps a value for it; the value never leaves the machine.
+type AcpAuthVar struct {
+	Name     string `json:"name"`
+	Label    string `json:"label,omitempty"`
+	Secret   bool   `json:"secret,omitempty"`
+	Optional bool   `json:"optional,omitempty"`
+	Set      bool   `json:"set,omitempty"`
+}
+
+// AcpAuthMethod is one entry from `acp-gateway --list-auth-methods --json`.
+// Type is "agent", "terminal" or "env_var"; Vars and Link come with env_var.
+type AcpAuthMethod struct {
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Description string       `json:"description,omitempty"`
+	Type        string       `json:"type"`
+	Vars        []AcpAuthVar `json:"vars,omitempty"`
+	Link        string       `json:"link,omitempty"`
+}
+
+// AcpAuthMethodsList answers [OpListAcpAuthMethods]. Listed says the gateway
+// answered, so an agent with no login is told apart from a lookup that failed:
+// every failure is an empty list, as for [AcpAgentsList].
+type AcpAuthMethodsList struct {
+	Agent   string          `json:"agent"`
+	Methods []AcpAuthMethod `json:"methods,omitempty"`
+	Logout  bool            `json:"logout,omitempty"`
+	Listed  bool            `json:"listed,omitempty"`
+}
+
+// SetAcpAgentKeys saves the values of an env_var method's variables, which
+// the daemon sets when it starts that agent. An empty value removes one. The
+// daemon takes only the names the agent itself declares for the method.
+//
+// The values are API keys: never logged, on either side.
+type SetAcpAgentKeys struct {
+	Agent  string            `json:"agent"`
+	Method string            `json:"method"`
+	Values map[string]string `json:"values"`
+}
+
+// AcpAgentKeys answers [OpSetAcpAgentKeys] once the keys are saved.
+type AcpAgentKeys struct {
+	Agent string `json:"agent"`
 }
 
 // SessionState reports a session's lifecycle to the backend.

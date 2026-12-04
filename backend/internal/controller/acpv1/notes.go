@@ -25,6 +25,7 @@ const (
 	noteGatewayShutDown = "⚠️ The agent stopped: its gateway was shut down."
 	noteErrorPrefix     = "⚠️ The agent hit an error: "
 	noteLoggedOut       = "⚠️ The agent logged out: its next session asks for a login again."
+	noteSignInPrefix    = "⚠️ The agent needs you to sign in: "
 )
 
 // noticeContextLost titles the notice a task gets when the agent could not

@@ -563,7 +563,8 @@
                        </div>
                      </template>
                      <template v-else>
-                       <a :href="m.metadata.url" target="_blank" rel="noopener noreferrer"
+                       <!-- The agent wrote the link: only a web one is followed. -->
+                       <a :href="safeHref(m.metadata.url) || undefined" target="_blank" rel="noopener noreferrer"
                           class="text-[11px] text-blue-600 dark:text-blue-400 underline break-all">{{ m.metadata.url }}</a>
                        <div v-if="!isTeamMode" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
                           <button @click="submitElicitation(m, 'accept')" :disabled="!!workspace.archivedAt"
@@ -610,6 +611,10 @@
                    {{ elicitOutcome(m) === 'done' ? 'Answered' : elicitOutcome(m) === 'declined' ? 'Declined' : 'Cancelled' }}
                  </p>
                </div>
+
+               <!-- The agent needs the person to sign in: the note names the agent for Sign in. -->
+               <SignInRequiredNote v-else-if="m.metadata?.type === 'sign_in_required' && !isTeamMode" :workspace-id="String(workspaceId)"
+                                   :agent="m.metadata.agent ?? ''" :disabled="!!workspace.archivedAt" />
 
                <!-- Attachments on agent message -->
                <div v-if="m.attachments && m.attachments.length > 0" class="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-200 dark:border-zinc-700">
@@ -1167,6 +1172,8 @@ import TrajectoryPanel from '../components/TrajectoryPanel.vue';
 import ToolActivityGroup from '../components/ToolActivityGroup.vue';
 import ToolCallInspector from '../components/ToolCallInspector.vue';
 import TaskTimeline from '../components/TaskTimeline.vue';
+import SignInRequiredNote from '../components/SignInRequiredNote.vue';
+import { safeHref } from '../composables/useExtensionView';
 import {
   SHORTCUTS,
   formatShortcut,

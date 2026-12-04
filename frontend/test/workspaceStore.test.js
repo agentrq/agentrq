@@ -317,6 +317,30 @@ describe('workspaceStore', () => {
     })
   })
 
+  describe('updateAgentSignIn', () => {
+    beforeEach(async () => {
+      fetchWorkspaces.mockResolvedValue({ workspaces: [ws('0ZzhYQG2qtl', 'alpha'), ws('0iAx25vra8v', 'beta')] })
+      await useWorkspaceStore().fetchWorkspaces()
+    })
+
+    const signIn = { requestId: 'r-1', message: 'Enter code ABCD-1234', url: 'https://auth.example/device', expiresAt: '2026-12-03T11:00:00Z' }
+
+    it('records the sign-in against the named workspace only, and clears it with null', () => {
+      const store = useWorkspaceStore()
+      store.updateAgentSignIn('0ZzhYQG2qtl', signIn)
+      expect(store.getWorkspace('0ZzhYQG2qtl').agentSignIn).toEqual(signIn)
+      expect(store.getWorkspace('0iAx25vra8v').agentSignIn).toBeUndefined()
+      store.updateAgentSignIn('0ZzhYQG2qtl', null)
+      expect(store.getWorkspace('0ZzhYQG2qtl').agentSignIn).toBeUndefined()
+    })
+
+    it('ignores a workspace it does not hold', () => {
+      const store = useWorkspaceStore()
+      store.updateAgentSignIn('nope', signIn)
+      expect(store.workspaces.some((w) => w.agentSignIn)).toBe(false)
+    })
+  })
+
   describe('updateAgentModels', () => {
     beforeEach(async () => {
       fetchWorkspaces.mockResolvedValue({ workspaces: [ws('0ZzhYQG2qtl', 'alpha'), ws('0iAx25vra8v', 'beta')] })

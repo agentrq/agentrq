@@ -53,6 +53,16 @@ pseudo-terminals, and streams them to the browser.
   marks one `unverified`, and the consent resets with every new agent. CoreMCP
   and WebMCP's `launchAgent` leave it out on purpose: an agent must not be able
   to consent for the person.
+- **An `acp-login` session is no agent.** It runs the gateway's `--login`
+  (or, with no method, the install's `--list-models`) and exits, so `ActiveSessionForWorkspace` and a handover's restore both leave it
+  out; counting it would refuse the launch it signs in for, or rerun the login.
+- **The agent status is the model list's `--json` check, which installs and
+  signs in nothing.** Never cache a `notInstalled` or `signInRequired` answer:
+  a sign-in made anywhere must show at once.
+- **An agent's API keys stay on the machine** (`supervisor.AgentKeys`, one
+  0600 file per profile). The server passes them on and never stores or logs
+  them. The daemon takes only the variables the agent declares itself, and sets
+  them only in that agent's `acp-gateway` sessions.
 - **Agents, and the daemon's own git, run with `GIT_TERMINAL_PROMPT=0`**
   (`gitEnv`). Nobody can answer git's credential prompt in an agent's pty, so
   without it a push hung until the context expired (#1414).
@@ -603,3 +613,10 @@ authority: two people can press at once, and only the server sees both.
 and the supervisor's `launchAgent`/`stopAgent` both call. A gate added to the
 handler instead is one the supervisor walks straight past.
 
+
+## A daemon's reply reaches its request only through `daemonFrames`
+
+An op it does not route is dropped as a newer daemon's, and the REST request
+that asked waits out its whole timeout. Its test finds the reply ops by their
+`daemon → backend, reply` comment in `daemon/wire/control.go`: give a new one
+that comment.

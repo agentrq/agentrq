@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -406,6 +407,13 @@ func TestHelloDescribesTheMachine(t *testing.T) {
 	if !slices.Contains(hello.Capabilities, wire.CapabilityProfileSessions) {
 		t.Errorf("capabilities = %v, want %q", hello.Capabilities, wire.CapabilityProfileSessions)
 	}
+	// Nor an agent's sign-in.
+	if !slices.Contains(hello.Capabilities, wire.CapabilityAcpSignIn) {
+		t.Errorf("capabilities = %v, want %q", hello.Capabilities, wire.CapabilityAcpSignIn)
+	}
+	if !slices.Contains(hello.Capabilities, wire.CapabilityAcpInstall) {
+		t.Errorf("capabilities = %v, want %q", hello.Capabilities, wire.CapabilityAcpInstall)
+	}
 }
 
 // Who the daemon claims to be travels on the upgrade request.
@@ -646,9 +654,14 @@ func TestListAcpModelsRepliesWithTheAgentAndModels(t *testing.T) {
 	h := start(t, b)
 
 	var gotDir, gotAgent string
-	h.link.ListAcpModels = func(_ context.Context, dir, agent string) []wire.AcpModel {
-		gotDir, gotAgent = dir, agent
-		return []wire.AcpModel{{ID: "gpt-5.5", Name: "5.5", Current: true}}
+	var gotEnv []string
+	h.link.Supervisor.Keys = &supervisor.AgentKeys{Dir: t.TempDir()}
+	if err := h.link.Supervisor.Keys.Set("work", "codex-acp", map[string]string{"CODEX_API_KEY": "ck"}); err != nil {
+		t.Fatal(err)
+	}
+	h.link.ListAcpModels = func(_ context.Context, dir, agent string, env []string) wire.AcpModelsList {
+		gotDir, gotAgent, gotEnv = dir, agent, env
+		return wire.AcpModelsList{Models: []wire.AcpModel{{ID: "gpt-5.5", Name: "5.5", Current: true}}}
 	}
 
 	f, err := wire.ControlFrame(wire.Control{
@@ -662,8 +675,8 @@ func TestListAcpModelsRepliesWithTheAgentAndModels(t *testing.T) {
 
 	waitFor(t, func() bool { return len(b.controls(t, wire.OpAcpModels)) > 0 }, "no reply to listAcpModels")
 
-	if gotDir != "/work/ws" || gotAgent != "codex-acp" {
-		t.Errorf("ListAcpModels called with dir=%q agent=%q", gotDir, gotAgent)
+	if gotDir != "/work/ws" || gotAgent != "codex-acp" || !slices.Equal(gotEnv, []string{"CODEX_API_KEY=ck"}) {
+		t.Errorf("ListAcpModels called with dir=%q agent=%q env=%v", gotDir, gotAgent, gotEnv)
 	}
 	replies := b.controls(t, wire.OpAcpModels)
 	if replies[0].ID != "req-2" {
@@ -675,6 +688,33 @@ func TestListAcpModelsRepliesWithTheAgentAndModels(t *testing.T) {
 	}
 	if got.Agent != "codex-acp" || len(got.Models) != 1 || got.Models[0].ID != "gpt-5.5" {
 		t.Errorf("AcpModelsList = %+v", got)
+	}
+}
+
+// What the check found about the agent reaches the server with it.
+func TestListAcpModelsRepliesWhetherTheAgentIsReady(t *testing.T) {
+	b := newBackend(t)
+	h := start(t, b)
+	h.link.ListAcpModels = func(context.Context, string, string, []string) wire.AcpModelsList {
+		return wire.AcpModelsList{SignInRequired: true}
+	}
+
+	f, err := wire.ControlFrame(wire.Control{
+		ID: "req-4", Op: wire.OpListAcpModels,
+		Body: mustJSON(wire.ListAcpModels{Agent: "codex-acp", Dir: "/work/ws"}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.send(t, f)
+
+	waitFor(t, func() bool { return len(b.controls(t, wire.OpAcpModels)) > 0 }, "no reply to listAcpModels")
+	var got wire.AcpModelsList
+	if err := json.Unmarshal(b.controls(t, wire.OpAcpModels)[0].Body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if want := (wire.AcpModelsList{Agent: "codex-acp", SignInRequired: true}); !reflect.DeepEqual(got, want) {
+		t.Errorf("AcpModelsList = %+v, want %+v", got, want)
 	}
 }
 
@@ -1123,4 +1163,162 @@ func TestAResizeThatCannotRepaintLeavesTheScreen(t *testing.T) {
 	// A session whose stream has gone.
 	h.link.streams.remove(7)
 	h.link.resizeScreen(resizeFrame(t, 7, 90, 20))
+}
+
+// keyAgent is an agent with an API key login, as the gateway lists it.
+func keyAgent(_ context.Context, agent string) wire.AcpAuthMethodsList {
+	return wire.AcpAuthMethodsList{Agent: agent, Listed: true, Methods: []wire.AcpAuthMethod{
+		{ID: "login", Name: "Log in", Type: "terminal"},
+		{ID: "api-key", Name: "API key", Type: "env_var", Vars: []wire.AcpAuthVar{{Name: "MY_API_KEY", Secret: true}, {Name: "MY_REGION"}}},
+	}}
+}
+
+func withKeys(t *testing.T) func(*Link) {
+	return func(l *Link) {
+		l.Supervisor.Keys = &supervisor.AgentKeys{Dir: t.TempDir()}
+		l.ListAcpAuthMethods = keyAgent
+	}
+}
+
+func ask(t *testing.T, b *fakeBackend, id string, op wire.Op, body any) {
+	t.Helper()
+	f, err := wire.ControlFrame(wire.Control{ID: id, Op: op, Body: mustJSON(body)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.send(t, f)
+}
+
+func replyTo(t *testing.T, b *fakeBackend, id string) wire.Control {
+	t.Helper()
+	var got wire.Control
+	waitFor(t, func() bool {
+		for _, op := range []wire.Op{wire.OpAcpAuthMethods, wire.OpAcpAgentKeys, wire.OpError} {
+			for _, c := range b.controls(t, op) {
+				if c.ID == id {
+					got = c
+					return true
+				}
+			}
+		}
+		return false
+	}, "no reply to "+id)
+	return got
+}
+
+// The methods come back marked with the keys this profile has saved, and
+// never with a value.
+func TestListAcpAuthMethodsMarksTheSavedKeys(t *testing.T) {
+	b := newBackend(t)
+	h := start(t, b, withKeys(t))
+	if err := h.link.Supervisor.Keys.Set("work", "my-agent", map[string]string{"MY_API_KEY": "secret-value"}); err != nil {
+		t.Fatal(err)
+	}
+
+	ask(t, b, "auth-1", wire.OpListAcpAuthMethods, wire.ListAcpAuthMethods{Agent: "my-agent"})
+	reply := replyTo(t, b, "auth-1")
+	if reply.Op != wire.OpAcpAuthMethods || strings.Contains(string(reply.Body), "secret-value") {
+		t.Fatalf("reply = %s %s", reply.Op, reply.Body)
+	}
+	var got wire.AcpAuthMethodsList
+	if err := json.Unmarshal(reply.Body, &got); err != nil {
+		t.Fatal(err)
+	}
+	vars := got.Methods[1].Vars
+	if !got.Listed || got.Agent != "my-agent" || !vars[0].Set || vars[1].Set {
+		t.Errorf("AcpAuthMethodsList = %+v", got)
+	}
+}
+
+func TestListAcpAuthMethodsAnswersAnUnreadableRequest(t *testing.T) {
+	b := newBackend(t)
+	start(t, b, withKeys(t))
+	f, err := wire.ControlFrame(wire.Control{ID: "auth-2", Op: wire.OpListAcpAuthMethods, Body: []byte(`"no"`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.send(t, f)
+	if reply := replyTo(t, b, "auth-2"); reply.Op != wire.OpAcpAuthMethods {
+		t.Errorf("reply op = %s", reply.Op)
+	}
+}
+
+// The default lookup is the gateway's own, which fails open on an agent that
+// could be a flag without running anything.
+func TestListAcpAuthMethodsDefaultsToTheGateway(t *testing.T) {
+	b := newBackend(t)
+	start(t, b)
+	ask(t, b, "auth-3", wire.OpListAcpAuthMethods, wire.ListAcpAuthMethods{Agent: "-x"})
+	var got wire.AcpAuthMethodsList
+	if err := json.Unmarshal(replyTo(t, b, "auth-3").Body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Listed || len(got.Methods) != 0 {
+		t.Errorf("AcpAuthMethodsList = %+v", got)
+	}
+}
+
+func TestAKeyIsSavedForTheAgentsOwnVariables(t *testing.T) {
+	b := newBackend(t)
+	h := start(t, b, withKeys(t))
+
+	ask(t, b, "key-1", wire.OpSetAcpAgentKeys, wire.SetAcpAgentKeys{Agent: "my-agent", Method: "api-key",
+		Values: map[string]string{"MY_API_KEY": "secret-value"}})
+	if reply := replyTo(t, b, "key-1"); reply.Op != wire.OpAcpAgentKeys {
+		t.Fatalf("reply = %s %s", reply.Op, reply.Body)
+	}
+	if got := h.link.Supervisor.Keys.Env("work", "my-agent"); !slices.Equal(got, []string{"MY_API_KEY=secret-value"}) {
+		t.Errorf("saved %v", got)
+	}
+}
+
+// Only a variable the agent declares for that API key method is taken, so a
+// server cannot set what an agent starts with.
+func TestAKeyIsRefusedUnlessTheAgentDeclaresIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		req  wire.SetAcpAgentKeys
+		want string
+	}{
+		"a variable the agent does not read": {wire.SetAcpAgentKeys{Agent: "my-agent", Method: "api-key",
+			Values: map[string]string{"PATH": "/tmp/evil"}}, "my-agent does not read PATH"},
+		"a method that is no API key": {wire.SetAcpAgentKeys{Agent: "my-agent", Method: "login",
+			Values: map[string]string{"MY_API_KEY": "k"}}, `my-agent offers no API key sign-in called "login" on this machine`},
+		"a method the agent does not offer": {wire.SetAcpAgentKeys{Agent: "my-agent", Method: "other",
+			Values: map[string]string{"MY_API_KEY": "k"}}, `my-agent offers no API key sign-in called "other" on this machine`},
+		"a value that is no key": {wire.SetAcpAgentKeys{Agent: "my-agent", Method: "api-key",
+			Values: map[string]string{"MY_API_KEY": "two\nlines"}}, "the value for MY_API_KEY is not a key"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBackend(t)
+			h := start(t, b, withKeys(t))
+			ask(t, b, "key-2", wire.OpSetAcpAgentKeys, tc.req)
+			reply := replyTo(t, b, "key-2")
+			var e struct{ Error string }
+			_ = json.Unmarshal(reply.Body, &e)
+			if reply.Op != wire.OpError || !strings.Contains(e.Error, tc.want) {
+				t.Errorf("reply = %s %s, want an error saying %q", reply.Op, reply.Body, tc.want)
+			}
+			if got := h.link.Supervisor.Keys.Env("work", "my-agent"); len(got) != 0 {
+				t.Errorf("saved %v", got)
+			}
+		})
+	}
+}
+
+func TestAKeyIsRefusedWithNoStoreOrNoRequest(t *testing.T) {
+	b := newBackend(t)
+	start(t, b, func(l *Link) { l.ListAcpAuthMethods = keyAgent })
+	ask(t, b, "key-3", wire.OpSetAcpAgentKeys, wire.SetAcpAgentKeys{Agent: "my-agent", Method: "api-key",
+		Values: map[string]string{"MY_API_KEY": "k"}})
+	if reply := replyTo(t, b, "key-3"); !strings.Contains(string(reply.Body), "this daemon cannot keep keys") {
+		t.Errorf("reply = %s %s", reply.Op, reply.Body)
+	}
+	f, err := wire.ControlFrame(wire.Control{ID: "key-4", Op: wire.OpSetAcpAgentKeys, Body: []byte(`"no"`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.send(t, f)
+	if reply := replyTo(t, b, "key-4"); !strings.Contains(string(reply.Body), "the keys could not be read") {
+		t.Errorf("reply = %s %s", reply.Op, reply.Body)
+	}
 }

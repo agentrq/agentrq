@@ -111,6 +111,7 @@ func (s *Supervisor) handleStart(ctx context.Context, profile string, req wire.S
 			Agent:           req.Agent,
 			AllowUnverified: req.AllowUnverified,
 			ACPVersion:      req.ACPVersion,
+			AuthMethod:      req.AuthMethod,
 		},
 		Dir:        req.Dir,
 		MCPURL:     req.MCPURL,

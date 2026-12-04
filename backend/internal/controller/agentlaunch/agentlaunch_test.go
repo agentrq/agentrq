@@ -14,6 +14,7 @@ import (
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/daemon/wire"
 	"github.com/mustafaturan/monoflake"
 )
@@ -47,6 +48,7 @@ type fakeCrud struct {
 	killed     []entity.RecordSessionKillRequest
 	options    []entity.RecordSessionOptionsRequest
 	optionsErr error
+	signIns    []entity.RecordAgentSignInRequest
 }
 
 func (f *fakeCrud) RecordSessionOptions(_ context.Context, req entity.RecordSessionOptionsRequest) error {
@@ -122,6 +124,10 @@ func (f *fakeCrud) RecordTelemetry(_ context.Context, rq entity.RecordTelemetryR
 
 func (f *fakeCrud) RecordSessionKill(_ context.Context, req entity.RecordSessionKillRequest) {
 	f.killed = append(f.killed, req)
+}
+
+func (f *fakeCrud) RecordAgentSignIn(_ context.Context, req entity.RecordAgentSignInRequest) {
+	f.signIns = append(f.signIns, req)
 }
 
 // fakeAgents is a workspace with an agent connected, or with the named ones.
@@ -462,6 +468,8 @@ func TestLaunch_Refusals(t *testing.T) {
 			entity.ErrLaunchInvalid, "name a workspace and a machine to launch an agent"},
 		{"no machine", nil, func(_ *Launcher, _ *fakeCrud, rq *Request) { rq.MachineID = "" },
 			entity.ErrLaunchInvalid, "name a workspace and a machine to launch an agent"},
+		{"a sign-in", nil, func(_ *Launcher, _ *fakeCrud, rq *Request) { rq.Kind = model.SessionKindACPLogin },
+			entity.ErrLaunchInvalid, "start a sign-in from the agent's sign-in methods"},
 		{"an agent is connected", nil, func(l *Launcher, _ *fakeCrud, _ *Request) { l.Agents = fakeAgents{connected: true} },
 			entity.ErrLaunchBusy, "this workspace already has an agent connected"},
 		{"an agent is starting", nil, func(_ *Launcher, f *fakeCrud, _ *Request) { f.active = &entity.SessionView{Status: "starting"} },

@@ -1,8 +1,8 @@
 # agentrqd
 
 The AgentRQ machine daemon. It runs on a user's own machine, connects outbound
-to the backend, and supervises agent processes (`claude-code`, `acp-gateway`)
-inside pseudo-terminals it owns — so the control panel can start an agent, kill
+to the backend, and supervises agent processes (`claude-code`, `acp-gateway`,
+and an ACP agent's sign-in, `acp-login`) inside pseudo-terminals it owns — so the control panel can start an agent, kill
 it, and type into its terminal.
 
 Read the trust model in [`docs/DAEMON.md`](../docs/DAEMON.md#read-this-before-you-enrol-a-machine)

@@ -27,6 +27,9 @@ import { useEventBus } from '../useEventBus'
 import { useToasts } from '../composables/useToasts'
 import { killSession } from '../api'
 import { useSessionRestart, canRestart, restartLabel } from '../composables/useSessionRestart'
+import AgentSignInCard from '../components/AgentSignInCard.vue'
+import { backPath } from '../composables/useAgentSignIn'
+import { useWorkspaceStore } from '../stores/workspaceStore'
 
 const route = useRoute()
 const router = useRouter()
@@ -53,6 +56,12 @@ const TONES = {
   muted: 'bg-zinc-400 dark:bg-zinc-600',
 }
 
+// Where a sign-in was started from, to go back to once it ends.
+const back = computed(() => backPath(route.query.back))
+// A login that finished on its own, as far as its exit code says.
+const signedIn = computed(() => session.value?.kind === 'acp-login' && session.value.status !== 'failed' &&
+  session.value.status !== 'killed' && !session.value.exitCode)
+
 const machineHref = computed(() =>
   session.value?.machineId ? `/machines/${session.value.machineId}` : '/machines'
 )
@@ -67,6 +76,13 @@ const machineHref = computed(() =>
  */
 const workspaceHref = computed(() =>
   session.value?.workspaceId ? `/workspaces/${session.value.workspaceId}` : ''
+)
+
+// An agent that asks for a sign-in as it starts asks while its terminal is
+// what is on screen.
+const workspaceStore = useWorkspaceStore()
+const agentSignIn = computed(() =>
+  session.value?.workspaceId ? workspaceStore.getWorkspace(session.value.workspaceId)?.agentSignIn : null
 )
 
 onMounted(() => {
@@ -174,6 +190,8 @@ async function restart() {
       </div>
     </div>
 
+    <AgentSignInCard v-if="agentSignIn" class="shrink-0 mx-4" :workspace-id="session.workspaceId" :sign-in="agentSignIn" />
+
     <!-- A terminal that has ended says so. A blank rectangle is the worst
          version of this: it looks exactly like one that is simply quiet. -->
     <div
@@ -181,17 +199,26 @@ async function restart() {
       class="flex-1 min-h-0 grid place-items-center border border-gray-100 dark:border-zinc-800 rounded-xl bg-white dark:bg-zinc-900"
     >
       <div class="text-center px-6">
-        <p class="text-sm font-bold text-gray-800 dark:text-zinc-200">{{ endedReason(session) }}</p>
+        <svg v-if="signedIn" class="mx-auto mb-3 w-8 h-8 text-emerald-600 dark:text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+        <p class="text-sm font-bold text-gray-800 dark:text-zinc-200" data-test="session-ended-reason">{{ endedReason(session) }}</p>
         <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-1">
-          Its terminal is gone with it — what an agent had on screen is not kept.
+          {{ signedIn ? 'Go back and start the agent, or send your message again.' : 'Its terminal is gone with it — what an agent had on screen is not kept.' }}
         </p>
-        <!-- The session is gone, so both offers are about where to go next —
-             and the workspace is usually the more useful of the two, since
-             whatever this agent was doing is still there. -->
-        <div class="mt-4 flex items-center justify-center gap-2">
+        <!-- The session is gone, so every offer is about where to go next: back
+             where a sign-in was started from first, then the machine, and the
+             workspace, where whatever this agent was doing still is. -->
+        <div class="mt-4 flex flex-wrap items-center justify-center gap-2 max-sm:flex-col max-sm:items-stretch">
+          <button
+            v-if="back"
+            data-test="session-ended-back"
+            @click="router.push(back)"
+            :class="PRIMARY_BUTTON"
+          >
+            Go back
+          </button>
           <button
             @click="router.push(machineHref)"
-            :class="PRIMARY_BUTTON"
+            :class="back ? SECONDARY_BUTTON : PRIMARY_BUTTON"
           >
             Back to the machine
           </button>

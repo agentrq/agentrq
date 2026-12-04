@@ -683,7 +683,8 @@ type (
 		MachineID int64 `gorm:"index:idx_sessions_machine_id"`
 		UserID    int64 `gorm:"index:idx_sessions_user_id"`
 
-		// Kind is claude-code or acp-gateway. Never a command line: the
+		// Kind is claude-code, acp-gateway, or SessionKindACPLogin for an
+		// agent's sign-in, which is no agent. Never a command line: the
 		// daemon resolves a kind to an executable from its own config, so a
 		// backend that has been taken over cannot ask for /bin/sh.
 		Kind        string `gorm:"type:varchar(32)"`
@@ -768,6 +769,10 @@ type (
 // MaxMemoryContentBytes is the most a memory may hold whatever memory.maxFileSize
 // says: the repository refuses anything larger.
 const MaxMemoryContentBytes = 128 * 1024
+
+// SessionKindACPLogin is a session that signs an ACP agent in on a machine:
+// acp-gateway's login in a terminal. It is not the workspace's agent.
+const SessionKindACPLogin = "acp-login"
 
 const (
 	ActionIDUnknown uint8 = iota
@@ -1038,6 +1043,10 @@ const (
 	ActionIDUIToolActivityInspect
 	// The chat's tool activity visibility changed; browser-reported.
 	ActionIDUIToolActivityVisibility
+	// An ACP agent's sign-in started, and an API key saved for one; emitted
+	// by the backend, the key with workspace 0.
+	ActionIDAgentSignIn
+	ActionIDAgentKeySave
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

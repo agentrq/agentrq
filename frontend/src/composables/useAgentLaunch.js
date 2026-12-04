@@ -671,6 +671,10 @@ export function useAcpGatewaySuggestions({
   // True while the machine is asked for the chosen agent's models, which
   // starts the agent and can take seconds: the picker says so meanwhile.
   const modelsLoading = ref(false)
+  // Where the chosen agent stands on its machine, from the same check:
+  // 'checking', 'ready', 'signInRequired', 'notInstalled', or '' when the
+  // machine could not say. The check installs and signs in nothing.
+  const agentStatus = ref('')
   const claudeReported = ref([])
 
   // Asked whatever the kind: the picker lists every agent at once.
@@ -712,32 +716,37 @@ export function useAcpGatewaySuggestions({
   // arrives after the next question was asked is dropped, or a slow agent's
   // list would land on the one picked after it.
   let modelsAsked = 0
-  watch(
-    () => {
-      const agent = kind.value === 'acp-gateway' ? (params.value.agent ?? '').trim() : ''
-      return `${agent}\n${getWorkspaceId() ?? ''}\n${getMachineId() ?? ''}`
-    },
-    async (key, prev) => {
-      const asked = ++modelsAsked
-      const [agent, workspaceId, machineId] = key.split('\n')
-      acpModels.value = []
-      modelsLoading.value = false
-      // Consent is to one agent, never carried over to the next.
-      if (agent !== prev.split('\n')[0] && params.value.allowUnverified) params.value.allowUnverified = false
-      if (!agent || !machineId || !workspaceId) return
-      modelsLoading.value = true
-      let models = []
-      try {
-        const data = await fetchAcpModels(workspaceId, machineId, agent)
-        models = data?.models ?? []
-      } catch {
-        models = []
-      }
-      if (asked !== modelsAsked) return
-      acpModels.value = models
-      modelsLoading.value = false
+  const modelsKey = () => {
+    const agent = kind.value === 'acp-gateway' ? (params.value.agent ?? '').trim() : ''
+    return `${agent}\n${getWorkspaceId() ?? ''}\n${getMachineId() ?? ''}`
+  }
+  async function askModels(key) {
+    const asked = ++modelsAsked
+    const [agent, workspaceId, machineId] = key.split('\n')
+    acpModels.value = []
+    modelsLoading.value = false
+    agentStatus.value = ''
+    if (!agent || !machineId || !workspaceId) return
+    modelsLoading.value = true
+    agentStatus.value = 'checking'
+    let data = null
+    try {
+      data = await fetchAcpModels(workspaceId, machineId, agent)
+    } catch {
+      data = null
     }
-  )
+    if (asked !== modelsAsked) return
+    acpModels.value = data?.models ?? []
+    modelsLoading.value = false
+    agentStatus.value = data?.signInRequired ? 'signInRequired' : data?.notInstalled ? 'notInstalled' : acpModels.value.length ? 'ready' : ''
+  }
+  watch(modelsKey, (key, prev) => {
+    // Consent is to one agent, never carried over to the next.
+    if (key.split('\n')[0] !== prev.split('\n')[0] && params.value.allowUnverified) params.value.allowUnverified = false
+    askModels(key)
+  })
+  /** Checks the chosen agent again, as after a key is saved for it. */
+  const recheckAgent = () => askModels(modelsKey())
 
   // Claude Code's model slider, asked of the same machine through the gateway.
   // The folder is the workspace's for the same reason as the lookup above.
@@ -762,7 +771,7 @@ export function useAcpGatewaySuggestions({
   )
   const claudeModels = computed(() => claudeModelSteps(claudeReported.value))
 
-  return { acpAgents, agentsLoaded, acpModels, modelsLoading, claudeModels, pickAcpAgent, unverifiedAgent }
+  return { acpAgents, agentsLoaded, acpModels, modelsLoading, agentStatus, recheckAgent, claudeModels, pickAcpAgent, unverifiedAgent }
 }
 
 /**
@@ -803,7 +812,7 @@ export function useAgentLaunch(deps = {}) {
     { flush: 'sync' }
   )
 
-  const { acpAgents, acpModels, modelsLoading, claudeModels, pickAcpAgent, unverifiedAgent } = useAcpGatewaySuggestions({
+  const { acpAgents, acpModels, modelsLoading, agentStatus, recheckAgent, claudeModels, pickAcpAgent, unverifiedAgent } = useAcpGatewaySuggestions({
     kind,
     params,
     getMachineId: () => machine?.value?.id,
@@ -906,6 +915,8 @@ export function useAgentLaunch(deps = {}) {
     acpAgents,
     acpModels,
     modelsLoading,
+    agentStatus,
+    recheckAgent,
     claudeModels,
     pickAcpAgent,
     unverifiedAgent,

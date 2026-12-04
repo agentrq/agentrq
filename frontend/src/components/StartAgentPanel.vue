@@ -23,6 +23,8 @@ import { useWorkspaceAgentLaunch } from '../composables/useWorkspaceAgentLaunch'
 import AgentPickerPanel from './AgentPickerPanel.vue'
 import SegmentedControl from './SegmentedControl.vue'
 import UnverifiedAgentConsent from './UnverifiedAgentConsent.vue'
+import AgentSignIn from './AgentSignIn.vue'
+import AgentPickerSummary from './AgentPickerSummary.vue'
 import { MACHINE_ICON } from '../composables/useTeamMode'
 import { terminalPath } from '../composables/useTerminalView'
 import { launchFolderNote } from '../composables/useAgentLaunch'
@@ -61,6 +63,8 @@ const {
   canQuickLaunch,
   acpAgents,
   unverifiedAgent,
+  agentStatus,
+  recheckAgent,
 } = launcher
 
 // The picker the machine page uses, over this launch's own kind and parameters.
@@ -79,7 +83,21 @@ const {
 // Several machines are a choice made beside the buttons; one is named in the corner.
 const machineOptions = computed(() => available.value.map((m) => ({ value: m.id, label: m.name, test: `start-agent-machine-${m.id}` })))
 
+// Signing in, as the bottom of the picker's box and, opened, below it.
+const signsIn = computed(() => !!machineId.value && selection.value.agent !== 'claude-code')
+const signInProps = computed(() => ({
+  idPrefix: 'start-agent',
+  machineId: machineId.value,
+  workspaceId: props.workspace?.id ?? '',
+  agent: params.value.agent ?? '',
+  label: picked.value.name,
+  allowUnverified: !!params.value.allowUnverified,
+  status: agentStatus.value,
+}))
+
 const open = ref(false)
+// Signing the agent in: the picker folds to a line, to leave the room to that.
+const signingIn = ref(false)
 const started = ref(null)
 
 onMounted(launcher.load)
@@ -191,7 +209,8 @@ async function start() {
         Runs in a folder of its own — {{ folderNote }}
       </p>
 
-      <div class="border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+      <AgentPickerSummary v-if="signingIn" :agents="rail" :selection="selection" @change="signingIn = false" />
+      <div v-else class="border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden" data-test="start-agent-box">
         <AgentPickerPanel
           v-model="selection"
           :agents="rail"
@@ -203,8 +222,11 @@ async function start() {
           :recall="recall"
           launch
         />
+        <!-- Where a gateway agent stands on this machine, and the one thing to do about it. -->
+        <AgentSignIn v-if="signsIn" v-model:expanded="signingIn" v-bind="signInProps" inset @saved="recheckAgent" />
       </div>
       <UnverifiedAgentConsent v-if="unverifiedAgent" v-model="params.allowUnverified" id-prefix="start-agent" :agent="params.agent" />
+      <AgentSignIn v-if="signsIn && signingIn" v-model:expanded="signingIn" v-bind="signInProps" @saved="recheckAgent" />
 
       <!-- Said before the button rather than after it is pressed. -->
       <ul v-if="blockers.length" class="space-y-1">

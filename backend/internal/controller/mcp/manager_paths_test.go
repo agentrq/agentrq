@@ -46,7 +46,7 @@ func TestManager_AgentSnapshots(t *testing.T) {
 	m := NewManager(func(workspaceID int64, userID string) *WorkspaceServer {
 		return &WorkspaceServer{workspaceID: workspaceID, userID: userID}
 	})
-	if m.AgentModels(1) != nil || m.AgentClient(1) != nil || m.Agents(1) != nil {
+	if m.AgentModels(1) != nil || m.AgentClient(1) != nil || m.Agents(1) != nil || m.AgentSignIn(1) != nil {
 		t.Fatal("a workspace with no server reported an agent")
 	}
 
@@ -66,6 +66,10 @@ func TestManager_AgentSnapshots(t *testing.T) {
 	}
 	if !m.IsAgentConnectedAs(1, "codex-acp") || m.IsAgentConnectedAs(1, "claude-code") {
 		t.Error("IsAgentConnectedAs should name codex-acp alone")
+	}
+	ps.signIn = &agentlink.SignInRequest{RequestID: "r-1"}
+	if got := m.AgentSignIn(1); got != ps.signIn {
+		t.Errorf("AgentSignIn = %+v, want the server's %+v", got, ps.signIn)
 	}
 }
 

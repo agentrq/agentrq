@@ -168,7 +168,7 @@ export function pickLabel(models, sel) {
  * `launcher` is what `useAgentLaunch` or `useWorkspaceAgentLaunch` returns.
  */
 export function useLaunchPicker(launcher, getWorkspaceId) {
-  const { kind, params, acpAgents, acpModels, modelsLoading, claudeModels, pickAcpAgent } = launcher
+  const { kind, params, acpAgents, acpModels, modelsLoading, agentStatus, claudeModels, pickAcpAgent } = launcher
   const used = usedAcpAgents()
   // Agents picked here stay on the rail after another is picked.
   const picked = ref([])
@@ -208,6 +208,9 @@ export function useLaunchPicker(launcher, getWorkspaceId) {
   /** Why an ACP agent's list holds only its default, said under it. */
   const modelsNote = computed(() => {
     if (isClaudeCode.value || modelsLoading.value || models.value.length > 1) return ''
+    // The machine said why it could not list them.
+    if (agentStatus.value === 'signInRequired') return `Sign in to list ${agent.value.name}'s models.`
+    if (agentStatus.value === 'notInstalled') return `Install ${agent.value.name} to list its models.`
     return getWorkspaceId() ? 'This machine listed no models for it yet. Type one, or start on its default.' : `Pick a workspace to list ${agent.value.name}'s models.`
   })
 

@@ -214,6 +214,7 @@ func fromEntityWorkspaceToView(p entity.Workspace, mcpURL string) view.Workspace
 		AgentCommands:         fromEntityAgentCommandsToView(p.AgentCommands),
 		AgentClient:           fromEntityAgentClientToView(p.AgentClient),
 		Agents:                fromEntityAgentClientsToViews(p.Agents),
+		AgentSignIn:           fromEntityAgentSignInToView(p.AgentSignIn),
 		MCPURL:                mcpURL,
 		AutoAllowedTools:      p.AutoAllowedTools,
 		AllowAllCommands:      p.AllowAllCommands,
@@ -376,6 +377,14 @@ func fromEntityAgentClientsToViews(cs []entity.AgentClient) []view.AgentClient {
 		out[i] = *fromEntityAgentClientToView(&c)
 	}
 	return out
+}
+
+// fromEntityAgentSignInToView renders the sign-in the agent waits on.
+func fromEntityAgentSignInToView(s *entity.AgentSignIn) *view.AgentSignIn {
+	if s == nil {
+		return nil
+	}
+	return &view.AgentSignIn{RequestID: s.RequestID, Message: s.Message, URL: s.URL, ExpiresAt: s.ExpiresAt}
 }
 
 // FromHTTPRequestToForkWorkspaceRequestEntity reads a fork request; the body

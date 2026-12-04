@@ -43,6 +43,8 @@ import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import DeleteModal from '../components/DeleteModal.vue'
 import AgentPickerPanel from '../components/AgentPickerPanel.vue'
 import UnverifiedAgentConsent from '../components/UnverifiedAgentConsent.vue'
+import AgentSignIn from '../components/AgentSignIn.vue'
+import AgentPickerSummary from '../components/AgentPickerSummary.vue'
 import LaunchTargetInput from '../components/LaunchTargetInput.vue'
 import { WORKSPACE_ICON } from '../composables/useTeamMode'
 import MachineUsageTiles from '../components/MachineUsageTiles.vue'
@@ -66,6 +68,8 @@ const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false 
 
 const showDelete = ref(false)
 const showRestart = ref(false)
+// Signing the agent in: the launch form's picker folds to a line meanwhile.
+const launchSigningIn = ref(false)
 
 // Destructured because refs keep their reactivity through it, and the
 // alternative — reaching through `launcher.x.value` in every binding — is
@@ -82,6 +86,8 @@ const {
   error: launchError,
   acpAgents: launchAcpAgents,
   unverifiedAgent: launchUnverifiedAgent,
+  agentStatus: launchAgentStatus,
+  recheckAgent: recheckLaunchAgent,
 } = launcher
 // The picker Start agent uses, over this launch's own kind and parameters.
 const picker = useLaunchPicker(launcher, () => launchWorkspace.value)
@@ -95,6 +101,17 @@ const {
   modelsNote: launchModelsNote,
   recall: recallLaunchAgent,
 } = picker
+// Signing in, as the bottom of the picker's box and, opened, below it.
+const launchSignsIn = computed(() => !!machineId && launchSelection.value.agent !== 'claude-code')
+const launchSignInProps = computed(() => ({
+  idPrefix: 'launch',
+  machineId,
+  workspaceId: launchWorkspace.value,
+  agent: launchParams.value.agent ?? '',
+  label: launchPicked.value.name,
+  allowUnverified: !!launchParams.value.allowUnverified,
+  status: launchAgentStatus.value,
+}))
 // The picker's height in rows: its model list's, which the screen may cap.
 const launchRows = computed(() => launchModels.value.length)
 // The launch form's two labels, on a wide screen only: on a phone the rows
@@ -574,11 +591,13 @@ async function restartSession(s) {
                long one shows more and a short one leaves no empty box. -->
           <div>
             <p id="launch-agent-label" :class="FORM_LABEL">Agent</p>
-            <div role="group" aria-labelledby="launch-agent-label" :style="{ '--launch-rows': launchRows }" data-test="launch-box"
-                 class="h-[296px] md:h-[clamp(296px,min(calc(52px_+_29px_*_var(--launch-rows)),calc(100dvh_-_480px)),640px)] border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+            <AgentPickerSummary v-if="launchSigningIn" :agents="launchRail" :selection="launchSelection" @change="launchSigningIn = false" />
+            <div v-else role="group" aria-labelledby="launch-agent-label" data-test="launch-box"
+                 class="border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden">
               <AgentPickerPanel
                 v-model="launchSelection"
-                class="h-full"
+                :style="{ '--launch-rows': launchRows }"
+                class="h-[296px] md:h-[clamp(296px,min(calc(52px_+_29px_*_var(--launch-rows)),calc(100dvh_-_480px)),640px)]"
                 :agents="launchRail"
                 :catalogue="launchAcpAgents"
                 :models="launchModels"
@@ -589,8 +608,11 @@ async function restartSession(s) {
                 :height="0"
                 launch
               />
+              <!-- Where a gateway agent stands on this machine, and the one thing to do about it. -->
+              <AgentSignIn v-if="launchSignsIn" v-model:expanded="launchSigningIn" v-bind="launchSignInProps" inset @saved="recheckLaunchAgent" />
             </div>
             <UnverifiedAgentConsent v-if="launchUnverifiedAgent" v-model="launchParams.allowUnverified" class="mt-3" id-prefix="launch" :agent="launchParams.agent" />
+            <AgentSignIn v-if="launchSignsIn && launchSigningIn" v-model:expanded="launchSigningIn" v-bind="launchSignInProps" class="mt-3" @saved="recheckLaunchAgent" />
           </div>
 
           <!-- Said before the button rather than after it is pressed, beside

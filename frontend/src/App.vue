@@ -1112,6 +1112,10 @@ onEvent((event) => {
     workspaceStore.updateAgentAsking(event.payload.workspaceId, event.payload.asking)
   }
 
+  if (event.type === 'agent.signIn') {
+    workspaceStore.updateAgentSignIn(event.payload.workspaceId, event.payload.signIn)
+  }
+
   // Handle workspace metadata updates
   if (event.type === 'workspace.updated') {
     workspaceStore.updateWorkspaceMetadata(event.payload)

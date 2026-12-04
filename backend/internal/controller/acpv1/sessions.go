@@ -126,7 +126,9 @@ func (e *engineV1) openSession(ctx context.Context) (newSessionResponse, error) 
 }
 
 // login runs the agent's own login: the bridge's preferred method, which must
-// exist and not be a terminal one, else the first the agent performs itself.
+// exist and be one the agent performs itself, else the first such. A terminal
+// login needs a terminal, and an API key (env_var) is read at the agent's
+// start: neither goes to authenticate.
 // It has no deadline: it may be waiting for a human to sign in.
 func (e *engineV1) login() error {
 	method, ok := pickAuthMethod(e.authMethods, e.c.Meta().AuthMethod)
@@ -138,10 +140,11 @@ func (e *engineV1) login() error {
 
 func pickAuthMethod(methods []authMethod, preferred string) (string, bool) {
 	for _, m := range methods {
+		runs := m.Type != "terminal" && m.Type != "env_var"
 		if preferred != "" && m.ID == preferred {
-			return m.ID, m.Type != "terminal"
+			return m.ID, runs
 		}
-		if preferred == "" && m.Type != "terminal" {
+		if preferred == "" && runs {
 			return m.ID, true
 		}
 	}

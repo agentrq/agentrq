@@ -43,6 +43,8 @@ type Workspace interface {
 	StreamAgentDraft(ctx context.Context, linkID string, taskID int64, d agentlink.Draft)
 	AskHuman(ctx context.Context, taskID int64, q agentlink.Question) (agentlink.Answer, error)
 	CreateHumanTask(ctx context.Context, title, body string) (int64, error)
+	AskToSignIn(ctx context.Context, q agentlink.Question) (agentlink.Answer, error)
+	PostSignInRequired(ctx context.Context, linkID string, taskID int64, text, agent string) (int64, error)
 	MarkTaskOngoing(ctx context.Context, linkID string, taskID int64) error
 	OfferNextTask(ctx context.Context) int64
 	AgentSession(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool)

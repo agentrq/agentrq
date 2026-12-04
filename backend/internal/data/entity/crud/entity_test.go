@@ -137,6 +137,8 @@ func TestActionString(t *testing.T) {
 		{ActionACPV1SessionRestoreFail, "acp_v1_session_restore_fail"},
 		{ActionACPV1SessionRestart, "acp_v1_session_restart"},
 		{ActionACPV1TurnStreamed, "acp_v1_turn_streamed"},
+		{ActionAgentSignIn, "agent_sign_in"},
+		{ActionAgentKeySave, "agent_key_save"},
 		{ActionA2UIReply, "a2ui_reply"},
 		{ActionA2UIAction, "a2ui_action"},
 		{ActionA2UIElicit, "a2ui_elicit"},

@@ -23,6 +23,8 @@ import (
 const (
 	listAgentsTimeout = 30 * time.Second
 	listModelsTimeout = 45 * time.Second
+	// listAuthTimeout starts the agent too, though it opens no session.
+	listAuthTimeout = 45 * time.Second
 )
 
 // jsonAgents and jsonModels are `acp-gateway --json`'s own output shapes for
@@ -34,7 +36,14 @@ type jsonAgents struct {
 }
 
 type jsonModels struct {
-	Models []wire.AcpModel `json:"models"`
+	Models         []wire.AcpModel `json:"models"`
+	Installed      *bool           `json:"installed"`
+	SignInRequired bool            `json:"signInRequired"`
+}
+
+type jsonAuthMethods struct {
+	AuthMethods []wire.AcpAuthMethod `json:"authMethods"`
+	Logout      bool                 `json:"logout"`
 }
 
 // ListAcpAgents asks the gateway what it can run.
@@ -85,26 +94,62 @@ func ListAcpAgents(ctx context.Context) []wire.AcpAgent {
 // is checked the same way before os/exec sees it — refusing anything that is
 // not a plain identifier is what stops a value being read as a flag by the
 // process being run.
-func ListAcpModels(ctx context.Context, dir, agent string) []wire.AcpModel {
+//
+// env is the agent's saved keys, so an agent that needs one to open a session
+// still lists its models.
+//
+// The gateway's JSON listing is a check: it downloads no agent that is not on
+// the machine yet, and starts no sign-in, answering either instead.
+func ListAcpModels(ctx context.Context, dir, agent string, env []string) wire.AcpModelsList {
+	out := wire.AcpModelsList{Agent: agent}
 	if err := checkParam("agent", agent); err != nil {
-		return nil
+		return out
 	}
 	ctx, cancel := context.WithTimeout(ctx, listModelsTimeout)
 	defer cancel()
-	env := gitEnv()
-	cmd := exec.CommandContext(ctx, commandIn(env, "npx"), "-y", "@agentrq/acp-gateway@latest", "--list-models", "--agent", agent, "--json")
+	base := gitEnv()
+	cmd := exec.CommandContext(ctx, commandIn(base, "npx"), "-y", "@agentrq/acp-gateway@latest", "--list-models", "--agent", agent, "--json")
 	if home, err := os.UserHomeDir(); err == nil {
 		dir = expandTilde(dir, home)
 	}
 	cmd.Dir = dir
-	cmd.Env = env
-	out, err := cmd.Output()
+	cmd.Env = append(base, env...)
+	b, err := cmd.Output()
 	if err != nil {
-		return nil
+		return out
 	}
 	var parsed jsonModels
-	if err := json.Unmarshal(out, &parsed); err != nil {
-		return nil
+	if err := json.Unmarshal(b, &parsed); err != nil {
+		return out
 	}
-	return parsed.Models
+	out.Models = parsed.Models
+	out.NotInstalled = parsed.Installed != nil && !*parsed.Installed
+	out.SignInRequired = parsed.SignInRequired
+	return out
+}
+
+// ListAcpAuthMethods asks the gateway how an agent signs in. Like
+// --list-agents it needs no workspace: the gateway answers it from the
+// agent's handshake alone. Every failure is an empty, unlisted answer; agent
+// is checked as the launch path's own --agent is.
+func ListAcpAuthMethods(ctx context.Context, agent string) wire.AcpAuthMethodsList {
+	out := wire.AcpAuthMethodsList{Agent: agent}
+	if err := checkParam("agent", agent); err != nil {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(ctx, listAuthTimeout)
+	defer cancel()
+	env := gitEnv()
+	cmd := exec.CommandContext(ctx, commandIn(env, "npx"), "-y", "@agentrq/acp-gateway@latest", "--list-auth-methods", "--agent", agent, "--json")
+	cmd.Env = env
+	b, err := cmd.Output()
+	if err != nil {
+		return out
+	}
+	var parsed jsonAuthMethods
+	if err := json.Unmarshal(b, &parsed); err != nil {
+		return out
+	}
+	out.Methods, out.Logout, out.Listed = parsed.AuthMethods, parsed.Logout, true
+	return out
 }

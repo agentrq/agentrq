@@ -119,14 +119,14 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier) fun
 			}
 			announceAsking(notify, s.Identity, rs.WorkspaceID, a.Asking)
 			return nil
-		case wire.OpAcpAgents, wire.OpAcpModels:
-			// A reply to an on-demand acp-gateway lookup, correlated by id
-			// with whatever REST request sent it — never something this
-			// dispatcher itself acts on. A reply nothing is waiting for is a
-			// stray, not a bug: the request could have already timed out.
+		case wire.OpAcpAgents, wire.OpAcpModels, wire.OpAcpAuthMethods, wire.OpAcpAgentKeys, wire.OpError:
+			// A reply to a REST request's question, correlated by id; a
+			// refusal is an error. Dropped here, the request waits out its
+			// timeout. A reply nothing waits for is a stray, not a bug: the
+			// request timed out, or only sent an order, like an update.
 			if !relay.Deliver(c) {
 				zlog.Debug().Str("op", string(c.Op)).Int64("machine_id", s.Identity.MachineID).
-					Msg("[machine] an acp-gateway reply arrived with nothing waiting for it")
+					Msg("[machine] a reply arrived with nothing waiting for it")
 			}
 			return nil
 		default:

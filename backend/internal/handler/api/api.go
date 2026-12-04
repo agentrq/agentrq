@@ -105,6 +105,8 @@ type (
 	agentLauncher interface {
 		Launch(ctx context.Context, rq agentlaunch.Request) (*entity.CreateSessionResponse, error)
 		SetClaudeOption(ctx context.Context, rq agentlaunch.ClaudeOptionRequest) (*entity.SessionView, error)
+		SignIn(ctx context.Context, rq agentlaunch.SignInRequest) (*entity.CreateSessionResponse, error)
+		SignInReady(machineID int64) error
 	}
 
 	// forkMerger is forkmerge.Merger, the one merge REST and CoreMCP share.
@@ -239,6 +241,7 @@ func New(p Params) (Handler, error) {
 	h.registerTeamViewRoutes()
 	h.registerSessionRoutes()
 	h.registerAgentLaunchRoutes()
+	h.registerAgentSignInRoutes()
 	h.registerBrowserRoutes()
 	h.registerWorkflowRoutes()
 	if err := h.registerTelemetryRoutes(); err != nil {
@@ -938,6 +941,7 @@ func (h *handler) createWorkspace() fiber.Handler {
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspace.ID))
 		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspace.ID))
+		rs.Workspace.AgentSignIn = agentSignInEntity(h.mcpManager.AgentSignIn(rs.Workspace.ID))
 		h.enrichWorkspaceSlack(ctx, &rs.Workspace)
 
 		c.Status(http.StatusCreated)
@@ -971,6 +975,7 @@ func (h *handler) getWorkspace() fiber.Handler {
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspace.ID))
 		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspace.ID))
+		rs.Workspace.AgentSignIn = agentSignInEntity(h.mcpManager.AgentSignIn(rs.Workspace.ID))
 		h.enrichWorkspaceSlack(ctx, &rs.Workspace)
 
 		c.Status(http.StatusOK)
@@ -1027,6 +1032,7 @@ func (h *handler) listWorkspaces() fiber.Handler {
 			rs.Workspaces[i].AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rs.Workspaces[i].ID))
 			rs.Workspaces[i].AgentClient = agentClientEntity(h.mcpManager.AgentClient(rs.Workspaces[i].ID))
 			rs.Workspaces[i].Agents = agentClientEntities(h.mcpManager.Agents(rs.Workspaces[i].ID))
+			rs.Workspaces[i].AgentSignIn = agentSignInEntity(h.mcpManager.AgentSignIn(rs.Workspaces[i].ID))
 			h.enrichWorkspaceSlack(ctx, &rs.Workspaces[i])
 		}
 
@@ -1231,6 +1237,7 @@ func (h *handler) updateWorkspace() fiber.Handler {
 		rs.Workspace.AgentCommands = agentCommandsEntity(h.mcpManager.AgentCommands(rq.Workspace.ID))
 		rs.Workspace.AgentClient = agentClientEntity(h.mcpManager.AgentClient(rq.Workspace.ID))
 		rs.Workspace.Agents = agentClientEntities(h.mcpManager.Agents(rq.Workspace.ID))
+		rs.Workspace.AgentSignIn = agentSignInEntity(h.mcpManager.AgentSignIn(rq.Workspace.ID))
 		h.enrichWorkspaceSlack(ctx, &rs.Workspace)
 
 		c.Status(http.StatusOK)
@@ -1662,4 +1669,13 @@ func agentClientEntities(cs []agentlink.AgentState) []entity.AgentClient {
 		out[i].Commands = agentCommandsEntity(cs[i].Commands)
 	}
 	return out
+}
+
+// agentSignInEntity is the sign-in the workspace's agent waits on, nil for
+// none.
+func agentSignInEntity(r *agentlink.SignInRequest) *entity.AgentSignIn {
+	if r == nil {
+		return nil
+	}
+	return &entity.AgentSignIn{RequestID: r.RequestID, Message: r.Message, URL: r.URL, ExpiresAt: r.ExpiresAt}
 }
