@@ -12,6 +12,8 @@ import {
   RELEASES_URL,
   DAEMON_DOCS_URL,
   INSTALL_HINT,
+  PACKAGE_INDEX_FLAGS,
+  ENROL_HINT,
   INSTALLER_URL,
   INSTALLER_URL_WINDOWS,
   usesInstaller,
@@ -121,7 +123,7 @@ describe('installGuide', () => {
     const cmd = 'agentrqd enroll --server https://agentrq.example --code ABCD-EFGH'
     const guide = installGuide('macos', cmd)
     const enrol = guide.steps.find((step) => step.title === 'Enrol this machine')
-    expect(enrol.lines).toEqual([cmd])
+    expect(enrol.lines).toEqual([`${cmd} ${PACKAGE_INDEX_FLAGS}`])
     expect(guide.label).toBe('macOS')
     expect(guide.platform).toBe('macos')
   })
@@ -139,6 +141,20 @@ describe('installGuide', () => {
       installGuide('linux', cmd).steps.find((step) => step.title === 'Enrol this machine')
     expect(enrolStep('').lines).toEqual([])
     expect(enrolStep(undefined).lines).toEqual([])
+    expect(enrolStep('').hint).toBeUndefined()
+  })
+
+  // Somebody behind a private registry replaces the public defaults the
+  // command names, on every platform; agentrqd hands them to npm and uv.
+  it('names the public package indexes, for a private registry to replace', () => {
+    expect(PACKAGE_INDEX_FLAGS).toBe(
+      '--npm-registry https://registry.npmjs.org --pypi-index https://pypi.org/simple',
+    )
+    for (const platform of PLATFORMS) {
+      const enrol = installGuide(platform, 'agentrqd enroll --server https://x --code ABCD').steps[1]
+      expect(enrol.lines[0], platform).toMatch(/ --npm-registry https:\/\/registry\.npmjs\.org --pypi-index https:\/\/pypi\.org\/simple$/)
+      expect(enrol.hint, platform).toBe(ENROL_HINT)
+    }
   })
 })
 

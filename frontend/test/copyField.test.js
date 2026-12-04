@@ -98,6 +98,23 @@ describe('CopyField', () => {
     expect(input.select).toHaveBeenCalled()
   })
 
+  // A line somebody reads whole before running wraps instead of running off
+  // the box's edge; it copies the same.
+  it('wraps the whole line when asked to, and copies it the same', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const el = await mount(() => h(CopyField, { value: 'agentrqd enroll --npm-registry https://r', label: 'Enrol', wrap: true }))
+    expect(el.querySelector('input')).toBeNull()
+    const box = el.querySelector('code[role=textbox]')
+    expect(box.textContent).toBe('agentrqd enroll --npm-registry https://r')
+    expect(box.getAttribute('aria-label')).toBe('Enrol')
+    expect(box.className).toContain('whitespace-pre-wrap')
+    expect(el.querySelector('button').className).toContain('top-px')
+    el.querySelector('button').click()
+    await settle()
+    expect(writeText).toHaveBeenCalledWith('agentrqd enroll --npm-registry https://r')
+  })
+
   it('goes back to uncopied when the line changes', async () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } })
     const value = ref('one')
@@ -117,15 +134,18 @@ describe('MachinesView: the add-a-machine commands', () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { ...navigator, userAgent: 'Linux', clipboard: { writeText } })
     const el = await mount(() => h(MachinesView))
-    const inputs = [...el.querySelectorAll('input[readonly]')]
+    // Wrapped, so a command is read whole, its registry addresses included.
+    const inputs = [...el.querySelectorAll('code[role=textbox][aria-readonly=true]')]
     expect(inputs.map((i) => i.getAttribute('aria-label'))).toEqual(['Install it', 'Enrol this machine'])
-    expect(inputs[0].value).toContain('install-agentrqd.sh')
-    expect(inputs[1].value).toContain('ABCD-EFGH')
+    expect(inputs[0].textContent).toContain('install-agentrqd.sh')
+    expect(inputs[1].textContent).toContain('ABCD-EFGH')
+    expect(inputs[1].textContent).toMatch(/ --npm-registry https:\/\/registry\.npmjs\.org --pypi-index https:\/\/pypi\.org\/simple$/)
+    expect(el.textContent).toContain('Behind a private registry? Replace the npm and PyPI addresses with yours before you run it.')
     const buttons = el.querySelectorAll('button[aria-label="Copy command"]')
     expect(buttons).toHaveLength(2)
     buttons[1].click()
     await settle()
-    expect(writeText).toHaveBeenCalledWith(inputs[1].value)
+    expect(writeText).toHaveBeenCalledWith(inputs[1].textContent)
     expect(useToasts().toasts.value.at(-1)).toMatchObject({ message: 'Enrol this machine copied', type: 'success' })
   })
 
@@ -136,9 +156,9 @@ describe('MachinesView: the add-a-machine commands', () => {
     const radios = [...group.querySelectorAll('input[type=radio]')]
     expect(radios.map((r) => r.closest('label').textContent.trim())).toEqual(['Linux', 'macOS', 'Windows'])
     expect(radios.map((r) => r.checked)).toEqual([false, true, false])
-    expect(el.querySelector('input[readonly]').value).toContain('install-agentrqd.sh')
+    expect(el.querySelector('code[role=textbox]').textContent).toContain('install-agentrqd.sh')
     el.querySelector('[data-test=platform-windows] input').click()
     await settle()
-    expect(el.querySelector('input[readonly]').value).toMatch(/^irm .* \| iex$/)
+    expect(el.querySelector('code[role=textbox]').textContent).toMatch(/^irm .* \| iex$/)
   })
 })
