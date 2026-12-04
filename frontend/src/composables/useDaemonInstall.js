@@ -94,6 +94,20 @@ export function usesInstaller() {
 export const INSTALL_HINT = 'Copy the following code into your terminal to install.'
 
 /**
+ * The package indexes the enrol command names, at their public defaults, for
+ * somebody behind a private registry to replace. agentrqd hands them to npm
+ * and uv for every agent it starts, acp-gateway's own installs included, and
+ * keeps them across restarts and updates. Their tokens stay in `~/.npmrc` and
+ * `~/.netrc`, never on the command line.
+ */
+export const PACKAGE_INDEX_FLAGS =
+  '--npm-registry https://registry.npmjs.org --pypi-index https://pypi.org/simple'
+
+/** What the enrol step says above its command. */
+export const ENROL_HINT =
+  'Behind a private registry? Replace the npm and PyPI addresses with yours before you run it.'
+
+/**
  * The whole panel's content for one platform.
  *
  * Assembled here rather than in the template so the ordering — install, then
@@ -107,7 +121,9 @@ export function installGuide(platform, enrolCommand) {
     label: platformLabel(platform),
     steps: [
       { title: 'Install it', lines: installSteps(platform), hint: INSTALL_HINT },
-      { title: 'Enrol this machine', lines: enrolCommand ? [enrolCommand] : [] },
+      enrolCommand
+        ? { title: 'Enrol this machine', lines: [`${enrolCommand} ${PACKAGE_INDEX_FLAGS}`], hint: ENROL_HINT }
+        : { title: 'Enrol this machine', lines: [] },
     ],
   }
 }

@@ -144,6 +144,7 @@ onWebMCPChange(() => load({ quiet: true }))
                 class="mt-1"
                 :value="step.lines.join('\n')"
                 :label="step.title"
+                wrap
                 copy-label="Copy command"
                 @copied="notifySuccess(`${step.title} copied`)"
               />
