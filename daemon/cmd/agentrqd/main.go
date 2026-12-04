@@ -34,9 +34,11 @@ const usage = `agentrqd — the AgentRQ machine daemon
 
   agentrqd enroll --server <url> --code <code> [--profile <id>] [--insecure]
                   [--proxy <url>] [--no-proxy <hosts>]
+                  [--npm-registry <url>] [--pypi-index <url>]
   agentrqd serve [--profile <id>] [--foreground] [--verbose]
                  [--max-per-profile <n>] [--max-per-machine <n>]
                  [--forks-dir <path>] [--proxy <url>] [--no-proxy <hosts>]
+                 [--npm-registry <url>] [--pypi-index <url>]
   agentrqd stop
   agentrqd update [--proxy <url>] [--no-proxy <hosts>] [version]
   agentrqd rollback
@@ -147,11 +149,16 @@ func cmdEnrol(ctx context.Context, args []string) error {
 	name := fs.String("name", "", "name for this machine (defaults to the hostname)")
 	insecure := fs.Bool("insecure", false, "allow plain HTTP to a non-loopback server")
 	proxySettings := proxyFlags(fs)
+	indexes := indexFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	via, err := proxySettings()
 	if err != nil {
+		return err
+	}
+	// The serve an enrolment starts inherits them, and every restart after it.
+	if err := indexes(os.Setenv); err != nil {
 		return err
 	}
 

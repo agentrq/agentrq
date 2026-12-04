@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -21,6 +22,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/agentrq/agentrq/daemon/internal/pty"
 )
 
 // fakeShell writes a "shell" that prints out and exits with code, whatever it
@@ -84,10 +87,9 @@ func TestReadShellEnvReadsARealProfile(t *testing.T) {
 	}
 }
 
-// Under a service manager the daemon reads $SHELL's environment and keeps
-// what it adds, saying so in its own log.
-func TestLoadProfileEnvUnderAServiceManager(t *testing.T) {
-	t.Setenv("INVOCATION_ID", "abc")
+// The daemon reads $SHELL's environment and keeps what it adds, saying so in
+// its own log.
+func TestLoadProfileEnvKeepsWhatTheShellAdds(t *testing.T) {
 	t.Setenv("SHELL", fakeShell(t, m+`AGENTRQ_TEST_ADDED=yes\0`+m, 0))
 	var logged bytes.Buffer
 	profileLog.Store(slog.New(slog.NewTextHandler(&logged, nil)))
@@ -98,6 +100,68 @@ func TestLoadProfileEnvUnderAServiceManager(t *testing.T) {
 	if !strings.Contains(logged.String(), "added=1") {
 		t.Errorf("logged %q, want the count added", logged.String())
 	}
+}
+
+// terminalShellHelper is set in the environment of this test binary when it
+// runs as the daemon at a terminal, for TestReadShellEnvAtATerminal.
+const terminalShellHelper = "AGENTRQD_TEST_TERMINAL_SHELL"
+
+// Run as the daemon in a terminal (`serve --foreground`), it reads the shell
+// it is given and prints what it read.
+func TestReadShellEnvAtATerminalHelper(t *testing.T) {
+	shell := os.Getenv(terminalShellHelper)
+	if shell == "" {
+		t.Skip("run by TestReadShellEnvAtATerminal")
+	}
+	got, err := readShellEnv(t.Context(), shell)
+	fmt.Printf("read %q, %v\n", got, err)
+}
+
+// An interactive shell touches its terminal. Read in a background group of
+// the daemon's terminal (`serve --foreground`), it was stopped there, and the
+// read timed out with nothing every time; in a session of its own it has no
+// terminal to be stopped by.
+func TestReadShellEnvAtATerminal(t *testing.T) {
+	shell := filepath.Join(t.TempDir(), "ttysh")
+	script := "#!/bin/sh\nstty sane </dev/tty 2>/dev/null\nprintf '" + m + `NPM_TOKEN=s3cret\0` + m + "'\n"
+	if err := os.WriteFile(shell, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), profileEnvTimeout/2)
+	defer cancel()
+	tty, err := pty.Start(ctx, pty.Spec{
+		Argv: []string{os.Args[0], "-test.run=^TestReadShellEnvAtATerminalHelper$", "-test.v"},
+		Dir:  t.TempDir(),
+		Env:  append(os.Environ(), terminalShellHelper+"="+shell),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A pty's reads do not end when its process does: read until the line,
+	// or until the helper has exited and the read is cut off.
+	lines := make(chan string)
+	go func() {
+		var out bytes.Buffer
+		buf := make([]byte, 4096)
+		for {
+			n, err := tty.Read(buf)
+			out.Write(buf[:n])
+			if strings.Contains(out.String(), "<nil>") || err != nil {
+				lines <- out.String()
+				return
+			}
+		}
+	}()
+	select {
+	case out := <-lines:
+		if !strings.Contains(out, `read ["NPM_TOKEN=s3cret"], <nil>`) {
+			t.Errorf("at a terminal the shell was not read: %q", out)
+		}
+	case <-ctx.Done():
+		t.Error("at a terminal the shell was stopped, and the read timed out")
+	}
+	_ = tty.Close()
+	_, _ = tty.Wait()
 }
 
 // At the daemon's start the profile is read before it returns, so no launch

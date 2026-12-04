@@ -18,8 +18,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/agentrq/agentrq/daemon/internal/update"
 )
 
 // profileEnvTimeout bounds reading the login shell's environment: a profile
@@ -40,7 +38,8 @@ const printProfileEnvMarker = "printf '%s%s' '__AGENTRQD_PROFILE' '_ENV__'"
 // start with. Read once: a profile changed later takes effect when the
 // daemon restarts.
 //
-// systemd and launchd start the daemon without the shell profile, so a
+// systemd and launchd start the daemon without the shell profile, and one
+// started at a terminal keeps that terminal's environment for good, so a
 // variable exported in ~/.zshrc or ~/.profile was missing: npx then fetched
 // acp-gateway from a private registry without the NPM_TOKEN its .npmrc names,
 // and got the 401 the same command at a terminal never does.
@@ -70,12 +69,14 @@ func loadProfileEnv() []string {
 }
 
 // profileDelta is what the login shell sets that env lacks, and its PATH,
-// which a profile puts npx on: nothing on Windows, which has no profile, or
-// for a daemon not started by a service manager, since a terminal already
-// read it. A value the service was given (its unit, environment.d, --proxy)
-// is kept over the profile's.
+// which a profile puts npx on: nothing on Windows, which has no profile. It
+// is read however the daemon was started: one started at a terminal keeps
+// that terminal's environment through every restart and update from the
+// panel, so a token exported after it first started never reached the
+// gateway. A value the daemon was given (its unit, environment.d, --proxy,
+// the terminal) is kept over the profile's.
 func profileDelta(env []string, getenv func(string) string, goos string, read func(ctx context.Context, shell string) ([]string, error)) []string {
-	if goos == "windows" || update.DetectMode(getenv, goos) != update.ModeSupervisor {
+	if goos == "windows" {
 		return nil
 	}
 	shell := getenv("SHELL")

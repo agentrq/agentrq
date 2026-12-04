@@ -232,8 +232,10 @@ service and not a LaunchDaemon — for the reason above. Under either, the daemo
 exits with status 75 and lets the service manager start it again when it is
 restarted or updated from the panel; run by hand, it re-executes. Both work.
 
-A service manager does not load your shell profile, so under either one the
-daemon reads your login shell's environment once (`$SHELL -l -i`) as it starts.
+A service manager does not load your shell profile, and a daemon started at a
+terminal keeps that terminal's environment through every restart and update.
+So the daemon reads your login shell's environment once (`$SHELL -l -i`) as it
+starts, however it was started.
 Agents get the variables it is missing, and your profile's PATH. That is how
 npx is found when nvm or Homebrew installed it, and how it sees an `NPM_TOKEN`
 or a private registry exported in `~/.zshrc` or `~/.profile`. A variable set
@@ -479,9 +481,11 @@ pasted into a bug report. The tokens directory is.
 ```sh
 agentrqd enroll --server <url> --code <code> [--profile <id>]
                 [--proxy <url>] [--no-proxy <hosts>]
+                [--npm-registry <url>] [--pypi-index <url>]
 agentrqd serve  [--profile <id>] [--foreground] [--verbose]
                 [--max-per-profile <n>] [--max-per-machine <n>]
                 [--forks-dir <path>] [--proxy <url>] [--no-proxy <hosts>]
+                [--npm-registry <url>] [--pypi-index <url>]
 agentrqd stop
 agentrqd status
 agentrqd disable --profile <id>
@@ -489,6 +493,16 @@ agentrqd update [--proxy <url>] [--no-proxy <hosts>] [version]
 agentrqd rollback
 agentrqd version
 ```
+
+`--npm-registry` is the npm registry, a private Artifactory or Nexus for
+example, that npx installs acp-gateway and its agents from. It is passed on as
+`npm_config_registry`, so the npx the gateway runs to install an agent uses it
+too. `--pypi-index` does the same for agents installed with uvx, as
+`UV_DEFAULT_INDEX` and `UV_INDEX_URL`. Both are kept across restarts and
+updates from the panel, and `agentrqd enroll` takes them too, for the daemon
+it starts. Credentials never go in the URL, where every `ps`
+would show them: npm reads its token from `~/.npmrc`, and uv reads a login
+from `~/.netrc`.
 
 `--max-per-profile` and `--max-per-machine` bound how many agents may run here
 at once, and default to 8 and 16. Pass `0` for no limit. A refused launch says

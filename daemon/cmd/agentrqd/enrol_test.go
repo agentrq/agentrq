@@ -8,6 +8,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -48,6 +49,37 @@ func TestEnrolThenServes(t *testing.T) {
 	}
 	if *calls != 1 {
 		t.Errorf("serve ran %d times after enrolling; want 1", *calls)
+	}
+}
+
+// The package indexes an enrolment was given reach the serve it starts, which
+// has no arguments, through the environment; a bad one stops it before it
+// enrols.
+func TestEnrolHandsTheIndexesToServe(t *testing.T) {
+	calls := stubServe(t)
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("APPDATA", dir)
+	t.Setenv("npm_config_registry", "")
+	t.Setenv("UV_DEFAULT_INDEX", "")
+	t.Setenv("UV_INDEX_URL", "")
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		_, _ = w.Write([]byte(`{"machineId":"m1","userId":"u1","machineToken":"t1"}`))
+	}))
+	defer srv.Close()
+
+	if err := cmdEnrol(context.Background(), []string{"--server", srv.URL, "--code", "ABCD", "--pypi-index", "ftp://x"}); err == nil || asked != 0 {
+		t.Errorf("a bad --pypi-index: %v, the server asked %d times; want refused first", err, asked)
+	}
+	const npm, pypi = "https://artifactory.example.com/api/npm/npm/", "https://artifactory.example.com/api/pypi/pypi/simple"
+	if err := cmdEnrol(context.Background(), []string{"--server", srv.URL, "--code", "ABCD", "--npm-registry", npm, "--pypi-index", pypi}); err != nil {
+		t.Fatalf("enrol: %v", err)
+	}
+	if *calls != 1 || os.Getenv("npm_config_registry") != npm || os.Getenv("UV_DEFAULT_INDEX") != pypi {
+		t.Errorf("serve ran %d times with npm %q, uv %q; want once, with both", *calls, os.Getenv("npm_config_registry"), os.Getenv("UV_DEFAULT_INDEX"))
 	}
 }
 

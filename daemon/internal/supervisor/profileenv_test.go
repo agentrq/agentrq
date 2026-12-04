@@ -46,18 +46,24 @@ func TestProfileDeltaIsWhatTheLoginShellAdds(t *testing.T) {
 	if asked != "/bin/sh" {
 		t.Errorf("read %q, want /bin/sh with no SHELL", asked)
 	}
+
+	// Started at a terminal it is read too: the daemon keeps the environment
+	// it was first started with through every restart and update, so a token
+	// exported later never reached the gateway, a 401 every time. What that
+	// terminal had is still kept.
+	asked = ""
+	got = profileDelta(env, envOf(map[string]string{"SHELL": "/usr/bin/zsh"}), "linux", read)
+	if want := []string{"PATH=/home/me/.nvm/bin:/usr/bin", "NPM_TOKEN=s3cret"}; !slices.Equal(got, want) || asked != "/usr/bin/zsh" {
+		t.Errorf("at a terminal: read %q, delta %v; want %v", asked, got, want)
+	}
 }
 
-// Nothing is read at a terminal, which already read the profile, or on
-// Windows, which has none; and a shell that cannot be read leaves the
-// daemon's environment as it is.
+// Nothing is read on Windows, which has no profile; and a shell that cannot
+// be read leaves the daemon's environment as it is.
 func TestProfileDeltaIsNothingWhenThereIsNoProfileToRead(t *testing.T) {
 	read := func(context.Context, string) ([]string, error) {
 		t.Error("read the login shell")
 		return []string{"NPM_TOKEN=s3cret"}, nil
-	}
-	if got := profileDelta(nil, envOf(nil), "linux", read); got != nil {
-		t.Errorf("at a terminal: %v, want nothing", got)
 	}
 	if got := profileDelta(nil, envOf(map[string]string{"INVOCATION_ID": "abc"}), "windows", read); got != nil {
 		t.Errorf("on windows: %v, want nothing", got)
