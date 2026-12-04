@@ -71,7 +71,7 @@ export function useSessionRestart(deps = {}) {
         kind,
         cols,
         rows,
-        ...launchParamsPayload(kind, initialParams(kind, workspaceId)),
+        ...launchParamsPayload(kind, restartParams(target)),
       })
       if (created?.session) {
         recordTelemetry(api.TELEMETRY_UI_SESSION_RESTART, workspaceId)
@@ -89,6 +89,17 @@ export function useSessionRestart(deps = {}) {
   }
 
   return { session, countdown, error, restart }
+}
+
+/**
+ * What a session starts again with: what its workspace last launched its kind
+ * with, but its own agent. A workspace may run several gateway agents, and the
+ * last launch may have been another; that one's model would not be this one's.
+ */
+export function restartParams({ kind, workspaceId, agent }) {
+  const params = initialParams(kind, workspaceId)
+  if (kind !== 'acp-gateway' || !agent || params.agent === agent) return params
+  return { ...params, agent, model: '', effort: '' }
 }
 
 /** What a Restart button says: its name, then the countdown, then that it is starting. */

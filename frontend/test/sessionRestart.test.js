@@ -135,6 +135,22 @@ describe('useSessionRestart', () => {
     })
   })
 
+  it('starts the session\'s own agent, not another the workspace last launched', async () => {
+    rememberLaunchChoice('ws1', {
+      machineId: 'm1',
+      kind: 'acp-gateway',
+      params: { agent: 'codex-acp', model: 'gpt-x', effort: 'high' },
+    })
+    const { d, restarter } = deps()
+    await restarter.restart({ ...SESSION, kind: 'acp-gateway', agent: 'gemini' })
+    // Codex's model is not Gemini's: the agent's default it is.
+    expect(d.launchAgent).toHaveBeenCalledWith('ws1', { machineId: 'm1', kind: 'acp-gateway', cols: 100, rows: 30, agent: 'gemini' })
+
+    d.launchAgent.mockClear()
+    await restarter.restart({ ...SESSION, kind: 'acp-gateway', agent: 'codex-acp' })
+    expect(d.launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ agent: 'codex-acp', model: 'gpt-x' }))
+  })
+
   it('holds the session while it restarts, and refuses a second restart meanwhile', async () => {
     let release
     const { d, restarter } = deps({ killSession: vi.fn(() => new Promise((r) => (release = r))) })

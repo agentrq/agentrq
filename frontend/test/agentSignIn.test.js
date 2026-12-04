@@ -18,8 +18,13 @@ const api = vi.hoisted(() => ({
 vi.mock('../src/api', () => api)
 
 import {
+  backPath,
+  expiresIn,
+  firstMethod,
   isKeyMethod,
   keysSaved,
+  methodLabel,
+  signInCode,
   signInShown,
   typedKeys,
   useAgentSignIn,
@@ -67,6 +72,61 @@ function signIn(overrides = {}) {
   })
   return { s, state, deps }
 }
+
+describe('methodLabel', () => {
+  it('names a way by its kind, unless two share one, and else by its name or id', () => {
+    const key = { id: 'k', name: 'Example key', type: 'env_var' }
+    const login = { id: 't', name: 'Device login', type: 'terminal' }
+    expect(methodLabel(key, [key, login])).toBe('API key')
+    expect(methodLabel(login, [key, login])).toBe('Terminal login')
+    expect(methodLabel(login, [login, { ...login, id: 't2' }])).toBe('Device login')
+    expect(methodLabel({ id: 'oauth', type: 'agent' })).toBe('oauth')
+    expect(methodLabel({ id: 'oauth', name: 'Log in', type: 'agent' })).toBe('Log in')
+    expect(methodLabel(null)).toBe('')
+  })
+})
+
+describe('firstMethod', () => {
+  it('opens on a saved key, else the first way, else none', () => {
+    const saved = { id: 'k', type: 'env_var', vars: [{ name: 'K', set: true }] }
+    const login = { id: 't', type: 'terminal' }
+    expect(firstMethod([login, saved])).toBe(saved)
+    expect(firstMethod([login, { ...saved, vars: [{ name: 'K' }] }])).toBe(login)
+    expect(firstMethod([])).toBeNull()
+    expect(firstMethod()).toBeNull()
+  })
+})
+
+describe('signInCode', () => {
+  it('finds a device code in the agent\'s words, and nothing in words with none', () => {
+    expect(signInCode('Enter code ABCD-1234 at the link')).toBe('ABCD-1234')
+    expect(signInCode('Your code: WDJB-MJHT-7F3K')).toBe('WDJB-MJHT-7F3K')
+    // Capitals with no digit are words, as a model or company name.
+    expect(signInCode('Sign in to OPEN-AI first')).toBe('')
+    expect(signInCode('Sign in at the link')).toBe('')
+    expect(signInCode(undefined)).toBe('')
+  })
+})
+
+describe('expiresIn', () => {
+  const now = Date.parse('2026-12-04T10:00:00Z')
+  it('counts minutes left, rounded up, and says nothing once passed or unknown', () => {
+    expect(expiresIn('2026-12-04T10:09:30Z', now)).toBe('Expires in 10 min')
+    expect(expiresIn('2026-12-04T10:01:00Z', now)).toBe('Expires in under a minute')
+    expect(expiresIn('2026-12-04T10:00:00Z', now)).toBe('')
+    expect(expiresIn('soon', now)).toBe('')
+    expect(expiresIn(undefined)).toBe('')
+  })
+})
+
+describe('backPath', () => {
+  it('goes back only within this app', () => {
+    expect(backPath('/workspaces/ws1/tasks/t1?x=1')).toBe('/workspaces/ws1/tasks/t1?x=1')
+    for (const away of ['//evil.example', '/\\evil.example', 'https://evil.example', '', undefined, ['/a']]) {
+      expect(backPath(away)).toBe('')
+    }
+  })
+})
 
 describe('isKeyMethod', () => {
   it('is an API key typed here, and nothing else', () => {

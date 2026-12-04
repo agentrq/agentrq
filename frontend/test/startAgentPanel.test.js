@@ -344,7 +344,7 @@ describe('StartAgentPanel', () => {
   // signs in where it runs.
   it('offers Sign in for a gateway agent, folded, and none for Claude Code in a terminal', async () => {
     localStorage.clear()
-    const { el, pick } = await mount({ workspace: WORKSPACE, variant: 'card' }, [ONLINE])
+    const { el, pick } = await mountOpen({ workspace: WORKSPACE }, [ONLINE])
     expect(el.querySelector('[data-test="start-agent-sign-in"]')).toBeNull()
     await pick('[data-agent=codex-acp]')
     expect(el.querySelector('[data-test="start-agent-sign-in-open"]').textContent.trim()).toBe('Sign in…')

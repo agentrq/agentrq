@@ -26,6 +26,44 @@ export function keysSaved(method) {
   return needed.length > 0 && needed.every((v) => v.set)
 }
 
+/** What a method's switch reads: its kind, unless two share one. */
+export function methodLabel(method, methods = []) {
+  const kind = { env_var: 'API key', terminal: 'Terminal login' }[method?.type]
+  const shared = kind && methods.filter((m) => m?.type === method.type).length > 1
+  return (!shared && kind) || method?.name || method?.id || ''
+}
+
+/** The method a sign-in opens on: a saved key's, else the first. */
+export function firstMethod(methods = []) {
+  return methods.find((m) => isKeyMethod(m) && keysSaved(m)) ?? methods[0] ?? null
+}
+
+/**
+ * The code a device sign-in asks for, out of the agent's message: groups of
+ * capitals and digits joined by dashes, as ABCD-1234. Empty when there is none.
+ */
+export function signInCode(message) {
+  const match = String(message ?? '').match(/\b[A-Z0-9]{3,}(?:-[A-Z0-9]{3,})+\b/)
+  return match && /\d/.test(match[0]) ? match[0] : ''
+}
+
+/** How long a sign-in link lasts, as a phrase, or '' once it has expired or says nothing. */
+export function expiresIn(expiresAt, now = Date.now()) {
+  const left = Date.parse(expiresAt) - now
+  if (Number.isNaN(left) || left <= 0) return ''
+  const minutes = Math.ceil(left / 60000)
+  return minutes <= 1 ? 'Expires in under a minute' : `Expires in ${minutes} min`
+}
+
+/**
+ * Where a page opened from elsewhere goes back to: a path in this app only,
+ * never another site's address a link could carry.
+ */
+export function backPath(back) {
+  const path = typeof back === 'string' ? back : ''
+  return path.startsWith('/') && !path.startsWith('//') && !path.startsWith('/\\') ? path : ''
+}
+
 /**
  * What a key form sends: each typed value trimmed, as a pasted key often
  * carries a space or a newline, and only those typed. An empty value removes

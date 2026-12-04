@@ -13,8 +13,9 @@ import { createApp, h } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
 const push = vi.fn()
+let query = {}
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { id: 'sess-1' } }),
+  useRoute: () => ({ params: { id: 'sess-1' }, query }),
   useRouter: () => ({ push }),
 }))
 
@@ -66,6 +67,7 @@ beforeEach(() => {
   localStorage.clear()
   session = { id: 'sess-1', machineId: 'm1', kind: 'claude-code', status: 'running', workspaceId: 'ws1', workspaceName: 'Billing' }
   push.mockReset()
+  query = {}
   killSession.mockReset().mockResolvedValue(true)
   launchAgent.mockReset().mockResolvedValue({ session: { id: 'sess-2' } })
   step = () => Promise.resolve()
@@ -160,5 +162,41 @@ describe('SessionTerminalView: an agent waiting for a sign-in', () => {
   it('shows none for a session that names no workspace', async () => {
     session = { ...session, workspaceId: '' }
     expect((await mount()).querySelector('[data-test="agent-sign-in-card"]')).toBeNull()
+  })
+})
+
+// A sign-in opened from a task or a launch form goes back there once it ends.
+describe('SessionTerminalView: a sign-in that has ended', () => {
+  const reason = (el) => el.querySelector('[data-test="session-ended-reason"]').textContent
+
+  it('says it finished, and goes back where it was started from', async () => {
+    session = { ...session, kind: 'acp-login', status: 'exited', exitCode: 0 }
+    query = { back: '/workspaces/ws1/tasks/t1' }
+    const el = await mount()
+    expect(reason(el)).toBe('The sign-in has finished.')
+    expect(el.textContent).toContain('Go back and start the agent, or send your message again.')
+    el.querySelector('[data-test="session-ended-back"]').click()
+    expect(push).toHaveBeenCalledWith('/workspaces/ws1/tasks/t1')
+    expect(button('Back to the machine').className).not.toBe(el.querySelector('[data-test="session-ended-back"]').className)
+  })
+
+  it('claims no sign-in for a login that failed, and goes nowhere off this app', async () => {
+    session = { ...session, kind: 'acp-login', status: 'exited', exitCode: 1 }
+    query = { back: '//elsewhere.example' }
+    const el = await mount()
+    expect(reason(el)).toBe('The sign-in ended with code 1.')
+    expect(el.textContent).toContain('Its terminal is gone with it')
+    expect(el.querySelector('[data-test="session-ended-back"]')).toBeNull()
+  })
+
+  it('claims none for one stopped or that never started', async () => {
+    for (const status of ['killed', 'failed']) {
+      session = { ...session, kind: 'acp-login', status }
+      const el = await mount()
+      expect(el.textContent).toContain('Its terminal is gone with it')
+      app.unmount()
+      document.body.innerHTML = ''
+    }
+    app = null
   })
 })
