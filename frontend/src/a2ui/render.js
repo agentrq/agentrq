@@ -41,10 +41,16 @@ export function isDecisionRow(c, components) {
     c.children.every((id) => isButton(components, id))
 }
 
-/** A Row's justify, align and gap classes; a decision row's on the right, its Buttons as close as the chat's. */
+/**
+ * A Row's wrap, justify, align and gap classes; a decision row's on the right, its Buttons as close as the chat's.
+ * A Row holding Text keeps one line and the text wraps in its own space, its Icons level with the first line;
+ * else an icon is left alone above its words, or beside the middle of a paragraph.
+ */
 export function rowClasses(c, components) {
-  if (!isDecisionRow(c, components)) return [...flexClasses(c), 'gap-x-3']
-  return [...flexClasses({ ...c, justify: 'end' }), 'gap-x-2']
+  const holdsText = Array.isArray(c.children) && c.children.some((id) => components.get(id)?.component === 'Text')
+  const wrap = holdsText ? ['flex-nowrap', '[&>[data-test=a2ui-icon]]:self-start'] : ['flex-wrap', '@min-[24rem]/a2ui:flex-nowrap']
+  if (!isDecisionRow(c, components)) return [wrap, ...flexClasses(c), 'gap-x-3']
+  return [wrap, ...flexClasses({ ...c, justify: 'end' }), 'gap-x-2']
 }
 
 /**

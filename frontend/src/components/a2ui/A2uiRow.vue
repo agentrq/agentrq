@@ -5,7 +5,7 @@
 -->
 
 <script setup>
-/** Row: children side by side; on a narrow card they wrap rather than overflow. A row of Buttons sits on the right, its primary last. */
+/** Row: children side by side; on a narrow card a row without Text wraps rather than overflow. A row of Buttons sits on the right, its primary last. */
 import { computed } from 'vue'
 
 import A2uiNode from './A2uiNode.vue'
@@ -18,7 +18,7 @@ const children = computed(() => rowOrder(props.c, props.ctx.surface.components, 
 </script>
 
 <template>
-  <div data-test="a2ui-row" class="flex flex-row flex-wrap @min-[24rem]/a2ui:flex-nowrap gap-y-2 min-w-0" :class="rowClasses(c, ctx.surface.components)">
+  <div data-test="a2ui-row" class="flex flex-row gap-y-2 min-w-0" :class="rowClasses(c, ctx.surface.components)">
     <A2uiNode v-for="child in children" :id="child.id" :key="child.key" :ctx="child.ctx" />
   </div>
 </template>
