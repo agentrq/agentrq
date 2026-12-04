@@ -44,6 +44,7 @@ import DeleteModal from '../components/DeleteModal.vue'
 import AgentPickerPanel from '../components/AgentPickerPanel.vue'
 import UnverifiedAgentConsent from '../components/UnverifiedAgentConsent.vue'
 import AgentSignIn from '../components/AgentSignIn.vue'
+import AgentPickerSummary from '../components/AgentPickerSummary.vue'
 import LaunchTargetInput from '../components/LaunchTargetInput.vue'
 import { WORKSPACE_ICON } from '../composables/useTeamMode'
 import MachineUsageTiles from '../components/MachineUsageTiles.vue'
@@ -67,6 +68,8 @@ const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false 
 
 const showDelete = ref(false)
 const showRestart = ref(false)
+// Signing the agent in: the launch form's picker folds to a line meanwhile.
+const launchSigningIn = ref(false)
 
 // Destructured because refs keep their reactivity through it, and the
 // alternative — reaching through `launcher.x.value` in every binding — is
@@ -575,7 +578,8 @@ async function restartSession(s) {
                long one shows more and a short one leaves no empty box. -->
           <div>
             <p id="launch-agent-label" :class="FORM_LABEL">Agent</p>
-            <div role="group" aria-labelledby="launch-agent-label" :style="{ '--launch-rows': launchRows }" data-test="launch-box"
+            <AgentPickerSummary v-if="launchSigningIn" :agents="launchRail" :selection="launchSelection" @change="launchSigningIn = false" />
+            <div v-else role="group" aria-labelledby="launch-agent-label" :style="{ '--launch-rows': launchRows }" data-test="launch-box"
                  class="h-[296px] md:h-[clamp(296px,min(calc(52px_+_29px_*_var(--launch-rows)),calc(100dvh_-_480px)),640px)] border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden">
               <AgentPickerPanel
                 v-model="launchSelection"
@@ -592,7 +596,7 @@ async function restartSession(s) {
               />
             </div>
             <UnverifiedAgentConsent v-if="launchUnverifiedAgent" v-model="launchParams.allowUnverified" class="mt-3" id-prefix="launch" :agent="launchParams.agent" />
-            <AgentSignIn v-if="machineId && launchSelection.agent !== 'claude-code'" class="mt-3" id-prefix="launch" :machine-id="machineId"
+            <AgentSignIn v-if="machineId && launchSelection.agent !== 'claude-code'" v-model:expanded="launchSigningIn" class="mt-3" id-prefix="launch" :machine-id="machineId"
                          :workspace-id="launchWorkspace" :agent="launchParams.agent ?? ''" :allow-unverified="!!launchParams.allowUnverified" />
           </div>
 

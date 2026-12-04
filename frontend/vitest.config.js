@@ -190,6 +190,7 @@ export default defineConfig({
         'src/components/AgentSignIn.vue',
         'src/components/AgentSignInCard.vue',
         'src/components/SignInRequiredNote.vue',
+        'src/components/AgentPickerSummary.vue',
         'src/composables/useWorkspaceAgentLaunch.js',
         'src/composables/useWorkspaceForks.js',
         'src/composables/useWorkspaceOverview.js',

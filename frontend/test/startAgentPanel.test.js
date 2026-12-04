@@ -348,6 +348,17 @@ describe('StartAgentPanel', () => {
     expect(el.querySelector('[data-test="start-agent-sign-in"]')).toBeNull()
     await pick('[data-agent=codex-acp]')
     expect(el.querySelector('[data-test="start-agent-sign-in-open"]').textContent.trim()).toBe('Sign in…')
+
+    // Signing in folds the picker to a line, and Choose another agent unfolds it.
+    el.querySelector('[data-test="start-agent-sign-in-open"]').click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(el.querySelector('[data-agent=codex-acp]')).toBeNull()
+    expect(el.querySelector('[data-test="agent-picker-summary"]').textContent).toContain('Codex · Default model')
+    el.querySelector('[data-test="agent-picker-summary-change"]').click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(el.querySelector('[data-test="agent-picker-summary"]')).toBeNull()
+    expect(el.querySelector('[data-agent=codex-acp]')).toBeTruthy()
+    expect(el.querySelector('[data-test="start-agent-sign-in-open"]')).toBeTruthy()
     localStorage.clear()
   })
 

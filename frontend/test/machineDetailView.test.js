@@ -173,6 +173,15 @@ describe('MachineDetailView: starting an agent', () => {
     expect(el.querySelector('[data-test="launch-sign-in"]')).toBeNull()
     await choose('[data-agent=codex-acp]')
     expect(el.querySelector('[data-test="launch-sign-in-open"]').textContent.trim()).toBe('Sign in…')
+
+    // Signing in folds the picker to a line, and Choose another agent unfolds it.
+    el.querySelector('[data-test="launch-sign-in-open"]').click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(el.querySelector('[data-test="launch-box"]')).toBeNull()
+    expect(el.querySelector('[data-test="agent-picker-summary"]')).toBeTruthy()
+    el.querySelector('[data-test="agent-picker-summary-change"]').click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(el.querySelector('[data-test="launch-box"]')).toBeTruthy()
     localStorage.clear()
   })
 

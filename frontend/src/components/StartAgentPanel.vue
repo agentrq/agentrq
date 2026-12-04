@@ -24,6 +24,7 @@ import AgentPickerPanel from './AgentPickerPanel.vue'
 import SegmentedControl from './SegmentedControl.vue'
 import UnverifiedAgentConsent from './UnverifiedAgentConsent.vue'
 import AgentSignIn from './AgentSignIn.vue'
+import AgentPickerSummary from './AgentPickerSummary.vue'
 import { MACHINE_ICON } from '../composables/useTeamMode'
 import { terminalPath } from '../composables/useTerminalView'
 import { launchFolderNote } from '../composables/useAgentLaunch'
@@ -81,6 +82,8 @@ const {
 const machineOptions = computed(() => available.value.map((m) => ({ value: m.id, label: m.name, test: `start-agent-machine-${m.id}` })))
 
 const open = ref(false)
+// Signing the agent in: the picker folds to a line, to leave the room to that.
+const signingIn = ref(false)
 const started = ref(null)
 
 onMounted(launcher.load)
@@ -192,7 +195,8 @@ async function start() {
         Runs in a folder of its own — {{ folderNote }}
       </p>
 
-      <div class="border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+      <AgentPickerSummary v-if="signingIn" :agents="rail" :selection="selection" @change="signingIn = false" />
+      <div v-else class="border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden">
         <AgentPickerPanel
           v-model="selection"
           :agents="rail"
@@ -207,7 +211,7 @@ async function start() {
       </div>
       <UnverifiedAgentConsent v-if="unverifiedAgent" v-model="params.allowUnverified" id-prefix="start-agent" :agent="params.agent" />
       <!-- How a gateway agent signs in on this machine, folded until asked. -->
-      <AgentSignIn v-if="machineId && selection.agent !== 'claude-code'" id-prefix="start-agent" :machine-id="machineId"
+      <AgentSignIn v-if="machineId && selection.agent !== 'claude-code'" v-model:expanded="signingIn" id-prefix="start-agent" :machine-id="machineId"
                    :workspace-id="workspace?.id ?? ''" :agent="params.agent ?? ''" :allow-unverified="!!params.allowUnverified" />
 
       <!-- Said before the button rather than after it is pressed. -->

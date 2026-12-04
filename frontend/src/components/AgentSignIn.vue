@@ -46,7 +46,9 @@ const FIELD = `${fieldClass(false, { size: 'compact' })} max-sm:text-base pr-16`
 // Taller on a phone, where a finger presses them.
 const TAP = 'max-sm:py-3 max-sm:w-full'
 const name = computed(() => props.agent.trim())
-const expanded = ref(props.open)
+// Open or folded; a launch form folds its agent picker while this is open.
+const expanded = defineModel('expanded', { type: Boolean, default: false })
+if (props.open) expanded.value = true
 // What is typed into the key fields, by method and variable.
 const typed = reactive({})
 const key = (method, v) => `${method.id}\n${v.name}`
