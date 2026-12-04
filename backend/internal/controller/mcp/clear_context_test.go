@@ -21,22 +21,22 @@ import (
 // Built by hand rather than through NewWorkspaceServer: everything else that
 // constructor takes is irrelevant to this decision, and passing twenty-odd
 // nils would obscure the one field under test.
-func serverWithClear(fn ClearAgentContextFunc) *WorkspaceServer {
+func serverWithClear(fn PrepareTerminalFunc) *WorkspaceServer {
 	return &WorkspaceServer{
-		workspaceID:       1,
-		done:              make(chan struct{}),
-		clearAgentContext: fn,
+		workspaceID:     1,
+		done:            make(chan struct{}),
+		prepareTerminal: fn,
 	}
 }
 
 func TestClearIsAskedForOnlyWhenTheTaskWantsIt(t *testing.T) {
 	calls := 0
-	ps := serverWithClear(func(context.Context) error {
+	ps := serverWithClear(func(context.Context, TerminalPrep) error {
 		calls++
 		return nil
 	})
 
-	ps.clearContextFor(context.Background(), model.Task{ID: 7, ClearContext: false})
+	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: false})
 
 	if calls != 0 {
 		t.Errorf("clear called %d times for a task that did not ask, want 0", calls)
@@ -45,7 +45,7 @@ func TestClearIsAskedForOnlyWhenTheTaskWantsIt(t *testing.T) {
 
 func TestClearIsAskedForWhenTheTaskWantsIt(t *testing.T) {
 	calls := 0
-	ps := serverWithClear(func(context.Context) error {
+	ps := serverWithClear(func(context.Context, TerminalPrep) error {
 		calls++
 		return nil
 	})
@@ -53,7 +53,7 @@ func TestClearIsAskedForWhenTheTaskWantsIt(t *testing.T) {
 	// Closed up front so the settle wait returns immediately: the delay is
 	// covered by its own test rather than paid for in every other one.
 	close(ps.done)
-	ps.clearContextFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
 
 	if calls != 1 {
 		t.Errorf("clear called %d times, want 1", calls)
@@ -65,13 +65,13 @@ func TestClearIsAskedForWhenTheTaskWantsIt(t *testing.T) {
 // an exited session and a socket held by another instance are all ordinary
 // states, and none is a reason to withhold work from an agent waiting for it.
 func TestAFailedClearDoesNotStopTheTask(t *testing.T) {
-	ps := serverWithClear(func(context.Context) error {
+	ps := serverWithClear(func(context.Context, TerminalPrep) error {
 		return errors.New("no running session for this workspace")
 	})
 
 	done := make(chan struct{})
 	go func() {
-		ps.clearContextFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+		ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
 		close(done)
 	}()
 
@@ -89,7 +89,7 @@ func TestAFailedClearDoesNotStopTheTask(t *testing.T) {
 func TestNoClearSeamIsNotACrash(t *testing.T) {
 	ps := serverWithClear(nil)
 
-	ps.clearContextFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
 }
 
 // /clear travels down the terminal while the task travels over the MCP
@@ -97,7 +97,7 @@ func TestNoClearSeamIsNotACrash(t *testing.T) {
 // the task can land while the agent is still acting on the clear and be wiped
 // by it — the exact opposite of what was asked for.
 func TestTheClearIsGivenTimeToLandBeforeTheTaskIsPushed(t *testing.T) {
-	ps := serverWithClear(func(context.Context) error { return nil })
+	ps := serverWithClear(func(context.Context, TerminalPrep) error { return nil })
 
 	start := time.Now()
 	go func() {
@@ -106,7 +106,7 @@ func TestTheClearIsGivenTimeToLandBeforeTheTaskIsPushed(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		close(ps.done)
 	}()
-	ps.clearContextFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
 
 	if elapsed := time.Since(start); elapsed >= ClearSettleDelay {
 		t.Errorf("waited %v; a shutdown should cut the settle short", elapsed)
@@ -116,22 +116,22 @@ func TestTheClearIsGivenTimeToLandBeforeTheTaskIsPushed(t *testing.T) {
 	}
 }
 
-// ClearContextForTask is clearContextFor as seen by the REST handlers, which
+// PrepareTerminalForTask is prepareTerminalFor as seen by the REST handlers, which
 // hold an entity's fields rather than a model.Task.
-func TestClearContextForTaskDelegatesToClearContextFor(t *testing.T) {
+func TestPrepareTerminalForTaskDelegatesToClearContextFor(t *testing.T) {
 	calls := 0
-	ps := serverWithClear(func(context.Context) error {
+	ps := serverWithClear(func(context.Context, TerminalPrep) error {
 		calls++
 		return nil
 	})
 	close(ps.done)
 
-	ps.ClearContextForTask(context.Background(), 7, true)
+	ps.PrepareTerminalForTask(context.Background(), 7, true)
 	if calls != 1 {
 		t.Errorf("clear called %d times, want 1", calls)
 	}
 
-	ps.ClearContextForTask(context.Background(), 7, false)
+	ps.PrepareTerminalForTask(context.Background(), 7, false)
 	if calls != 1 {
 		t.Errorf("clear called %d times for a task that did not ask, want still 1", calls)
 	}
@@ -143,40 +143,40 @@ func TestClearContextForTaskDelegatesToClearContextFor(t *testing.T) {
 func TestContextClearedIsRememberedUntilReconciled(t *testing.T) {
 	ps := serverWithClear(nil)
 
-	if ps.wasContextCleared(7) {
+	if ps.wasPrepared(7) {
 		t.Fatal("a task nothing has marked reads as already cleared")
 	}
 
-	ps.markContextCleared(7)
-	if !ps.wasContextCleared(7) {
-		t.Fatal("markContextCleared did not stick")
+	ps.markPrepared(7)
+	if !ps.wasPrepared(7) {
+		t.Fatal("markPrepared did not stick")
 	}
 
 	// Still notstarted on the next tick: still remembered, so the tick that
 	// pushes it again does not clear again.
-	ps.reconcileClearedTaskIDs(map[int64]struct{}{7: {}})
-	if !ps.wasContextCleared(7) {
+	ps.reconcilePreparedTaskIDs(map[int64]struct{}{7: {}})
+	if !ps.wasPrepared(7) {
 		t.Fatal("reconcile dropped a task that is still pending")
 	}
 
 	// No longer notstarted (taken, or resolved some other way): forgotten, so
 	// the set does not grow forever and a later handover clears afresh.
-	ps.reconcileClearedTaskIDs(map[int64]struct{}{})
-	if ps.wasContextCleared(7) {
+	ps.reconcilePreparedTaskIDs(map[int64]struct{}{})
+	if ps.wasPrepared(7) {
 		t.Fatal("reconcile kept a task that is no longer pending")
 	}
 }
 
-// serverWithClear leaves clearedTaskIDs nil, same as the zero value every
-// caller outside this package's constructor sees; markContextCleared has to
+// serverWithClear leaves preparedTaskIDs nil, same as the zero value every
+// caller outside this package's constructor sees; markPrepared has to
 // initialise it lazily rather than assume NewWorkspaceServer already did.
 func TestMarkContextClearedOnANilMapDoesNotPanic(t *testing.T) {
 	ps := &WorkspaceServer{}
 
-	ps.markContextCleared(7)
+	ps.markPrepared(7)
 
-	if !ps.wasContextCleared(7) {
-		t.Fatal("markContextCleared did not stick on a lazily-initialised map")
+	if !ps.wasPrepared(7) {
+		t.Fatal("markPrepared did not stick on a lazily-initialised map")
 	}
 }
 
@@ -185,14 +185,14 @@ func TestMarkContextClearedOnANilMapDoesNotPanic(t *testing.T) {
 // been given its clean slate.
 func TestClearIsAskedForOnlyOncePerTask(t *testing.T) {
 	calls := 0
-	ps := serverWithClear(func(context.Context) error {
+	ps := serverWithClear(func(context.Context, TerminalPrep) error {
 		calls++
 		return nil
 	})
 	close(ps.done)
 
-	ps.clearContextFor(context.Background(), model.Task{ID: 7, ClearContext: true})
-	ps.clearContextFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
 
 	if calls != 1 {
 		t.Errorf("clear called %d times for one task, want 1", calls)
@@ -204,14 +204,14 @@ func TestClearIsAskedForOnlyOncePerTask(t *testing.T) {
 // it asked to be rid of.
 func TestAFailedClearIsTriedAgainOnTheNextPush(t *testing.T) {
 	calls := 0
-	ps := serverWithClear(func(context.Context) error {
+	ps := serverWithClear(func(context.Context, TerminalPrep) error {
 		calls++
 		return errors.New("no running session for this workspace")
 	})
 	close(ps.done)
 
-	ps.clearContextFor(context.Background(), model.Task{ID: 7, ClearContext: true})
-	ps.clearContextFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
 
 	if calls != 2 {
 		t.Errorf("clear attempted %d times, want 2", calls)
@@ -225,7 +225,7 @@ func TestASuccessfulClearIsCounted(t *testing.T) {
 	defer ctrl.Finish()
 
 	mockPS := mock_pubsub.NewMockService(ctrl)
-	ps := serverWithClear(func(context.Context) error { return nil })
+	ps := serverWithClear(func(context.Context, TerminalPrep) error { return nil })
 	ps.pubsub = mockPS
 	close(ps.done)
 
@@ -236,7 +236,7 @@ func TestASuccessfulClearIsCounted(t *testing.T) {
 			return &pubsub.PublishResponse{}, nil
 		})
 
-	ps.clearContextFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
 
 	if published.Action != ActionMCPClearContext {
 		t.Errorf("published action = %v, want ActionMCPClearContext", published.Action)
@@ -250,12 +250,12 @@ func TestAFailedClearIsNotCounted(t *testing.T) {
 	defer ctrl.Finish()
 
 	mockPS := mock_pubsub.NewMockService(ctrl)
-	ps := serverWithClear(func(context.Context) error { return errors.New("no running session") })
+	ps := serverWithClear(func(context.Context, TerminalPrep) error { return errors.New("no running session") })
 	ps.pubsub = mockPS
 
 	mockPS.EXPECT().Publish(gomock.Any(), gomock.Any()).Times(0)
 
-	ps.clearContextFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
 }
 
 // emitTelemetry is reachable from callers, like serverWithClear, that never

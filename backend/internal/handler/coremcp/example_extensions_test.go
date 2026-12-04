@@ -43,7 +43,7 @@ func workspaceServer() *mcp.Server {
 	ps := mcpevent.NewWorkspaceServer(
 		1, 0, "user", "http://localhost",
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
-		nil,           // clearAgentContext
+		nil,           // prepareTerminal
 		nil,           // publishEvent
 		nil, nil, nil, // loadMemory, saveMemory, deleteMemory
 		nil, // skills

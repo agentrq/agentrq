@@ -174,7 +174,7 @@ while it is still `cron`. Undo either and every instance spawns the run.
 
 `createTask` and `updateTaskAssignee` in `handler/api/task.go` push a new or
 reassigned task immediately when nothing else is running, rather than waiting
-for `StartPoller`'s next tick. Both must call `ClearContextForTask` before
+for `StartPoller`'s next tick. Both must call `PrepareTerminalForTask` before
 `SendChannelNotification`, exactly like the poller does — clear after, and the
 clear wipes the task text the agent was just handed.
 
@@ -234,7 +234,10 @@ task finishes) and a push made while nothing was
 attached reaches nobody, silently. Recording the push instead — which is what
 `MarkTaskPushed` used to do — turned a task created at that moment into one
 that never arrived at all. The `/clear` is the half that must not repeat, and
-`clearContextFor` remembers it per task, only once it has actually gone out.
+`prepareTerminalFor` remembers it per task, only once it has actually gone out.
+A task naming Claude Code's model or level gets `/model` and `/effort` typed
+there too, after the clear: Claude Code in a terminal is one session for every
+task, so this is the only way a task's choice reaches it.
 It goes out only with a task going to Claude Code (`goesToClaudeCode`), the
 one agent it reaches: typed for another agent's task, it wipes whatever
 Claude Code is doing.

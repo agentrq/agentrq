@@ -243,7 +243,7 @@ func TestTheClearGoesOutOnlyWithATaskForClaudeCode(t *testing.T) {
 	ps.done = make(chan struct{})
 	close(ps.done) // no settle wait
 	cleared := 0
-	ps.clearAgentContext = func(context.Context) error { cleared++; return nil }
+	ps.prepareTerminal = func(context.Context, TerminalPrep) error { cleared++; return nil }
 	store := &fakeSessions{}
 	namingTasks(ps, store, map[int64]string{1: "codex", 2: "claude-code"})
 	ps.AttachAgentLink(&fakeLink{id: "acp1:0", free: 1})
@@ -265,7 +265,7 @@ func TestTheClearGoesOutOnlyWithATaskForClaudeCode(t *testing.T) {
 		{"an unnamed task, Claude Code free", 4, nil, 2},
 	} {
 		ongoing = c.ongoing
-		ps.ClearContextForTask(ctx, c.taskID, true)
+		ps.PrepareTerminalForTask(ctx, c.taskID, true)
 		if cleared != c.want {
 			t.Errorf("%s: %d clears, want %d", c.name, cleared, c.want)
 		}
@@ -274,7 +274,7 @@ func TestTheClearGoesOutOnlyWithATaskForClaudeCode(t *testing.T) {
 	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) {
 		return nil, errors.New("database unavailable")
 	}
-	ps.ClearContextForTask(ctx, 5, true)
+	ps.PrepareTerminalForTask(ctx, 5, true)
 	if cleared != 2 {
 		t.Errorf("%d clears with the workspace unreadable, want still 2: whose task it is is unknown", cleared)
 	}
@@ -288,11 +288,11 @@ func TestTheClearGoesOutWithOneAgent(t *testing.T) {
 	ps.done = make(chan struct{})
 	close(ps.done)
 	cleared := 0
-	ps.clearAgentContext = func(context.Context) error { cleared++; return nil }
+	ps.prepareTerminal = func(context.Context, TerminalPrep) error { cleared++; return nil }
 	namingTasks(ps, &fakeSessions{}, nil)
 	attachLink(ps, "acp1:a")
 
-	ps.ClearContextForTask(ctx, 7, true)
+	ps.PrepareTerminalForTask(ctx, 7, true)
 	if cleared != 1 {
 		t.Errorf("%d clears, want 1", cleared)
 	}

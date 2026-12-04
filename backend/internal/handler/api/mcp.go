@@ -71,10 +71,10 @@ type (
 		// go with the task only when it is handed to the agent, and records
 		// which notes those were.
 		AgentTaskBody(ctx context.Context, taskID, agentNoteID int64, body string) string
-		// ClearContextForTask clears at most once per handover, however many
+		// PrepareTerminalForTask clears at most once per handover, however many
 		// times the task is then pushed — so a caller pushes freely and never
 		// has to decide whether this one is a repeat.
-		ClearContextForTask(ctx context.Context, taskID int64, clearContext bool)
+		PrepareTerminalForTask(ctx context.Context, taskID int64, clearContext bool)
 		SendPermissionVerdictFrom(ctx context.Context, taskID int64, requestID, behavior, decidedBy string) error
 		SendCancelNotification(ctx context.Context, taskID int64) mcpctrl.StopOutcome
 		// ReleaseTask has the native agents forget their session for a task

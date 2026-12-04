@@ -302,4 +302,29 @@ describe('AgentPickerPanel', () => {
     expect(q('[aria-label=Effort]')).toBeNull()
     expect(q('[data-model=m]')).toBeTruthy()
   })
+
+  // A task never moves between a terminal and ACP: the other kind is drawn,
+  // said, and not picked.
+  it('offers no agent of the kind that cannot be picked, nor + while that is ACP', async () => {
+    const pinia = createPinia()
+    const { q, click, sel, live } = mount({ offKind: 'acp' }, { pinia })
+    const codex = q('[data-agent=codex-acp]')
+    expect(codex.getAttribute('aria-disabled')).toBe('true')
+    expect(codex.className).toContain('opacity-40')
+    expect(q('[data-agent=claude-code]').getAttribute('aria-disabled')).toBe('false')
+    expect(q('[data-agent=add]')).toBeNull()
+    codex.dispatchEvent(new MouseEvent('mouseenter'))
+    expect(useTooltipStore(pinia).text).toBe('Codex · over ACP · not while an agent runs in a terminal')
+    await click('[data-agent=codex-acp]')
+    expect(sel.value.agent).toBe('claude-code')
+
+    live.value = { ...live.value, offKind: 'terminal' }
+    await settle()
+    expect(q('[data-agent=add]')).toBeTruthy()
+    q('[data-agent=claude-code]').dispatchEvent(new MouseEvent('mouseenter'))
+    expect(useTooltipStore(pinia).text).toBe('Claude Code · in a terminal · not while agents run over ACP')
+    await click('[data-agent=claude-code]')
+    await click('[data-agent=codex-acp]')
+    expect(sel.value.agent).toBe('codex-acp')
+  })
 })

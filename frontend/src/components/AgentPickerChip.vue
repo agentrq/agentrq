@@ -20,6 +20,10 @@
   with the task, never to the running agent, whose other tasks it would move.
   There the rail offers every agent, running or not, named by the id it was
   started as: a running one with what it reports, any other on its default.
+  Claude Code in a terminal reports nothing, so it offers its terminal's
+  models and levels, which the server types in as it hands the task over. A
+  task never moves between a terminal and ACP: while only one kind runs, the
+  other is not offered.
 
   In a task's reply box with `handoff`, the rail is offered too. The task's own
   agent is switched as above; another agent is only staged, in `staged`, for
@@ -97,9 +101,18 @@ const currentId = computed(() => taskEntry.value?.agent || props.taskAgent || at
 const other = (id) => props.handoff && id !== currentId.value
 const rail = computed(() => taskRailAgents(attached.value, registry.value,
   { used: usedAgents, picked: [currentId.value, choice.value?.agent, staged.value?.agent, draft.value?.agent] }))
+/** Claude Code running in this workspace's terminal, which reports nothing of its own. */
+const inTerminal = (id) => id === CLAUDE_CODE_TERMINAL.id && claude.available.value
 /** What an agent offers the task: a running one's own report, else its default. */
-const modelsFor = (id) => entryFor(id)?.models?.models?.filter((m) => m?.id) ?? [DEFAULT_MODEL]
-const effortsFor = (id) => entryFor(id)?.effort?.efforts ?? []
+const modelsFor = (id) => (inTerminal(id) ? claude.modelList.value : entryFor(id)?.models?.models?.filter((m) => m?.id) ?? [DEFAULT_MODEL])
+const effortsFor = (id) => (inTerminal(id) ? claude.efforts.efforts.value : entryFor(id)?.effort?.efforts ?? [])
+/** In the form, the kind of agent a task cannot be given: the other one, while only one kind runs. */
+const offKind = computed(() => {
+  if (!forTask.value) return ''
+  const kinds = new Set(rail.value.filter((a) => a.running).map((a) => a.kind))
+  if (kinds.size !== 1) return ''
+  return kinds.has('terminal') ? 'acp' : 'terminal'
+})
 /**
  * Said under the picks: in the form, that a stopped agent holds the task; in a
  * handoff, what Send will do with it.
@@ -143,6 +156,7 @@ const effortList = computed(() => {
 // In the form, the new task's pick; else what its agent is on, as running.
 const formPick = computed(() => {
   if (choice.value?.agent) return choice.value
+  if (inTerminal(formAgentId.value)) return { agent: formAgentId.value, model: claude.models.selectedId.value, effort: claude.efforts.selectedId.value }
   const entry = entryFor(formAgentId.value)
   return { agent: formAgentId.value, model: entry?.models?.currentModel ?? '', effort: entry?.effort?.currentEffort ?? '' }
 })
@@ -341,7 +355,7 @@ const CHIP = {
            class="fixed z-50 w-[420px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl overflow-hidden"
            :class="!placed && 'invisible'"
            :style="{ top: `${position.top}px`, left: `${position.left}px`, maxWidth: `${position.maxWidth}px` }" @click.stop>
-        <AgentPickerPanel v-model="draft" :agents="railed ? rail : [agent]" :rail="railed" :catalogue="railed ? registry : []"
+        <AgentPickerPanel v-model="draft" :agents="railed ? rail : [agent]" :rail="railed" :catalogue="railed ? registry : []" :off-kind="offKind"
                           :models="modelList" :efforts="effortList" :note="stoppedNote" :height="panelHeight" :recall="handoff ? recall : null" />
         <!-- What typing into Claude Code means, said before it is done. -->
         <p v-if="viaTerminal && !forTask && !other(draft.agent)" data-test="agent-picker-chip-terminal-note"
