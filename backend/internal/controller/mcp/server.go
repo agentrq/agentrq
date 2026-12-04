@@ -1547,7 +1547,7 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 		}
 	}
 
-	updated, err := ps.updateStatus(ps.withTaskAgent(ctx, req), taskID, params.Status)
+	updated, err := ps.updateStatus(ps.withTaskAgent(ctx, req, taskID), taskID, params.Status)
 	if err != nil {
 		return &mcp.CallToolResult{
 			IsError: true,
@@ -1649,7 +1649,7 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 		metadata = card
 	}
 
-	msgID, err := ps.reply(ps.withTaskAgent(ctx, req), params.TaskID, params.Text, atts, metadata)
+	msgID, err := ps.reply(ps.withTaskAgent(ctx, req, taskID), params.TaskID, params.Text, atts, metadata)
 	if err != nil {
 		unsave()
 		return &mcp.CallToolResult{
