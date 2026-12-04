@@ -221,6 +221,15 @@ describe('groupTurns', () => {
     expect(groupTurns(undefined, undefined).size).toBe(0)
   })
 
+  it('starts a new group at the agent\'s reply, and ends the one before at it', () => {
+    const thread = [human('h', 1), agent('a1', 4), { id: 'perm', sender: 'agent', createdAt: at(6), metadata: { type: 'permission_request' } }]
+    const groups = groupTurns(thread, [call('c1', 2), call('c2', 5), call('c3', 7)])
+    expect([...groups.keys()]).toEqual(['h', 'a1'])
+    expect(groups.get('h')).toMatchObject({ startedAt: Date.parse(at(1)), endedAt: Date.parse(at(4)), last: false })
+    expect(groups.get('a1')).toMatchObject({ startedAt: Date.parse(at(4)), endedAt: Date.parse(at(7)), last: true })
+    expect(groups.get('a1').calls.map((c) => c.id)).toEqual(['c2', 'c3'])
+  })
+
   it('ends the last turn of a thread with no later message at the agent\'s word', () => {
     const groups = groupTurns([human('h', 1), agent('a', 5)], [call('c', 2)])
     expect(groups.get('h').endedAt).toBe(Date.parse(at(5)))

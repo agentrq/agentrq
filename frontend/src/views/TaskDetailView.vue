@@ -274,8 +274,9 @@
         </div>
       </div>
 
-      <!-- The tool calls made before anybody spoke, then each turn's under the message that started it. -->
-      <ToolActivityGroup v-if="activityShown && activityGroups.has('start')" :key="'tools-start'" :group="activityGroups.get('start')" :live="liveActivity"
+      <!-- The tool calls made before anybody spoke, then each turn's under the message that started it.
+           The one still running is listed under the working line instead. -->
+      <ToolActivityGroup v-if="activityShown && activityGroups.has('start') && !activityGroups.get('start').running" :key="'tools-start'" :group="activityGroups.get('start')" :live="liveActivity"
                          :now="busyClock" @inspect="recordUiAction(TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, route)" />
 
       <!-- Messages -->
@@ -827,7 +828,7 @@
           </div>
         </div>
 
-        <ToolActivityGroup v-if="activityShown && m.sender !== 'agent' && activityGroups.has(String(m.id))" :group="activityGroups.get(String(m.id))" :live="liveActivity"
+        <ToolActivityGroup v-if="activityShown && activityGroups.has(String(m.id)) && !activityGroups.get(String(m.id)).running" :group="activityGroups.get(String(m.id))" :live="liveActivity"
                            :now="busyClock" @inspect="recordUiAction(TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, route)" />
 
       </template>
@@ -842,24 +843,39 @@
           <span class="w-1 h-1 rounded-full bg-gray-400 dark:bg-zinc-500 animate-bounce"></span>
         </span>
         <span v-if="sessionResuming" data-testid="agent-resuming" class="shrink-0">Resuming session…</span>
+        <!-- Folds the calls under it to a count, and opens them again. -->
+        <button v-else-if="agentBusy && busyToolCalls.length" type="button" data-testid="agent-working-fold" :aria-expanded="!busyToolsFolded"
+                @click="busyToolsFolded = !busyToolsFolded"
+                class="shrink-0 flex items-center gap-1 hover:text-gray-800 dark:hover:text-zinc-200 transition-colors">
+          <span>{{ workingAgent }} is working · {{ busyElapsed }}</span>
+          <span v-if="busyToolsFolded" data-testid="agent-working-summary">· {{ busySummary }}</span>
+          <svg class="w-3 h-3 shrink-0 transition-transform" :class="busyToolsFolded ? '' : 'rotate-90'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" /></svg>
+        </button>
         <span v-else class="shrink-0">{{ workingAgent }} is working · {{ busyElapsed }}</span>
         <!-- The first sentence of what it is thinking now. -->
         <span v-if="agentDraft?.thought" data-testid="agent-working-thought" class="min-w-0 truncate font-normal italic text-gray-400 dark:text-zinc-500">{{ agentDraft.thought }}</span>
       </div>
-      <!-- With tool calls off in the chat, the glance: its last three. -->
-      <ul v-if="!activityShown && agentBusy && busyToolCalls.length" data-testid="agent-working-tools"
+      <!-- The glance: its last three calls since it last spoke. With tool calls
+           shown in the chat, a row opens its details. -->
+      <ul v-if="agentBusy && busyToolCalls.length && !busyToolsFolded" data-testid="agent-working-tools"
           class="flex flex-col gap-1.5 -mt-3 ml-1 pl-3 border-l-2 border-gray-200 dark:border-zinc-700 min-w-0">
-        <li v-for="(call, i) in busyToolCalls" :key="call.id"
-            class="flex items-center gap-2 min-w-0 text-[11px] text-gray-500 dark:text-zinc-400"
-            :class="i < busyToolCalls.length - 1 ? 'opacity-70' : ''">
-          <svg class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path v-if="call.kind === 'run'" d="M4 17l6-6-6-6M12 19h8" />
-            <g v-else-if="call.kind === 'search'"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></g>
-            <g v-else-if="call.kind === 'read'"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z" /><path d="M14 3v5h5" /></g>
-            <path v-else-if="call.kind === 'edit'" d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" />
-            <path v-else d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z" />
-          </svg>
-          <span class="truncate">{{ call.text }}</span>
+        <li v-for="(call, i) in busyToolCalls" :key="call.id" class="min-w-0">
+          <component :is="activityShown ? 'button' : 'div'" :type="activityShown ? 'button' : undefined"
+                     :aria-expanded="activityShown ? inspectedBusyCall === call.id : undefined"
+                     @click="activityShown && inspectBusyCall(call.id)"
+                     class="flex items-center gap-2 w-full min-w-0 text-left text-[11px] text-gray-500 dark:text-zinc-400"
+                     :class="[i < busyToolCalls.length - 1 ? 'opacity-70' : '', activityShown ? 'hover:text-gray-800 dark:hover:text-zinc-200 transition-colors' : '']">
+            <svg class="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path v-if="call.kind === 'run'" d="M4 17l6-6-6-6M12 19h8" />
+              <g v-else-if="call.kind === 'search'"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></g>
+              <g v-else-if="call.kind === 'read'"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z" /><path d="M14 3v5h5" /></g>
+              <path v-else-if="call.kind === 'edit'" d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" />
+              <path v-else d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z" />
+            </svg>
+            <span class="truncate">{{ call.text }}</span>
+          </component>
+          <ToolCallInspector v-if="activityShown && inspectedBusyCall === call.id && toolCallById.get(call.id)"
+                             :call="toolCallById.get(call.id)" :live="liveActivity[call.id] ?? null" />
         </li>
       </ul>
     </div>
@@ -1103,7 +1119,7 @@ import {
   telemetryText,
 } from '../composables/useAgentTelemetry';
 import { belongsInThread, messagesSince, recentToolCalls } from '../composables/useTrajectory';
-import { groupTurns, useActivityShown } from '../composables/useToolActivity';
+import { groupTurns, summarize, useActivityShown } from '../composables/useToolActivity';
 import { agentIsWorking, agentIsBusy, turnStartedAt, NOTHING_TO_STOP, activitySince, formatElapsed, workDurations, workingPlaceholder } from '../composables/useAgentTurn';
 import { agentDisplayName, messageWriter } from '../composables/useAgentPicker';
 import { handoffLine, handoffNotice, handoffPlaceholder, isHandoffDivider, sendHandoff } from '../composables/useTaskHandoff';
@@ -1149,6 +1165,7 @@ import { useSelectionQuote, lineEnding, quoteText, appendQuote } from '../compos
 import { pasteFiles } from '../utils/pasteFiles';
 import TrajectoryPanel from '../components/TrajectoryPanel.vue';
 import ToolActivityGroup from '../components/ToolActivityGroup.vue';
+import ToolCallInspector from '../components/ToolCallInspector.vue';
 import TaskTimeline from '../components/TaskTimeline.vue';
 import {
   SHORTCUTS,
@@ -1608,7 +1625,12 @@ const knownIdle = computed(() => {
   return !!idle && idle.taskId === taskId.value && idle.at === turnStartedAt(sortedMessages.value);
 });
 // The agent the working line names: the task's own, as people know it.
-const workingAgent = computed(() => agentDisplayName(workspace.value, task.value?.chosenAgent));
+// A task with no agent of its own is named by whoever last replied in it, as
+// that reply's header names it.
+const workingAgent = computed(() => agentDisplayName(
+  workspace.value,
+  task.value?.chosenAgent || sortedMessages.value.findLast((m) => m.sender === 'agent' && m.agent)?.agent,
+));
 const agentWorking = computed(() => {
   if (knownIdle.value) return false;
   return agentIsWorking({
@@ -1651,6 +1673,20 @@ const activityGroups = computed(() => {
   return groups;
 });
 const liveActivity = ref({});
+// The calls under the working line folded to a count, and what that count says:
+// every call since the agent last spoke.
+const busyToolsFolded = ref(false);
+const busySummary = computed(() => {
+  const since = activitySince(sortedMessages.value);
+  return summarize(sortedToolCalls.value.filter((c) => since === null || new Date(c.createdAt).getTime() >= since), liveActivity.value);
+});
+// The call under the working line whose details are open, by id.
+const inspectedBusyCall = ref(null);
+const toolCallById = computed(() => new Map(sortedToolCalls.value.map((c) => [c.id, c])));
+function inspectBusyCall(id) {
+  inspectedBusyCall.value = inspectedBusyCall.value === id ? null : id;
+  if (inspectedBusyCall.value) recordUiAction(TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, route);
+}
 const activityShown = useActivityShown();
 watch(activityShown, () => recordUiAction(TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY, route));
 watch(taskId, () => { liveActivity.value = {}; });
@@ -1658,11 +1694,11 @@ onEvent((event) => {
   const a = event?.type === 'toolCall.activity' ? event.payload : null;
   if (a && a.taskId === taskId.value && !isTeamMode.value) liveActivity.value = { ...liveActivity.value, [a.toolCallId]: a };
 });
-// The turn began at the later of the last message a person sent and the last
-// time the task went ongoing; counting from when this view mounted restarted
-// the clock on every visit.
+// The work began at the later of the last message a person sent or the agent
+// replied with, and the last time the task went ongoing; counting from when
+// this view mounted restarted the clock on every visit.
 const busyStartedAt = computed(() => {
-  const times = [turnStartedAt(sortedMessages.value)];
+  const times = [activitySince(sortedMessages.value)];
   const ongoing = (stateTransitions.value || []).filter((t) => t.toState === 'ongoing');
   if (ongoing.length) times.push(new Date(ongoing[ongoing.length - 1].createdAt).getTime());
   const valid = times.filter((t) => Number.isFinite(t));

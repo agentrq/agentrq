@@ -107,7 +107,7 @@ function isStopReasonNote(message) {
  * Used only as the fallback marker. A permission request or an elicitation is
  * the agent asking for something mid-turn and is never one, nor is telemetry.
  */
-function isAPlainReply(message) {
+export function isAPlainReply(message) {
   if (message?.sender !== 'agent') return false
   if (agentTelemetryKind(message) !== null) return false
   return !message?.metadata?.type
