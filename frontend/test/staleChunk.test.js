@@ -123,3 +123,60 @@ describe('reloadOnStaleChunk', () => {
     expect(location.assign).toHaveBeenCalledWith('/styled')
   })
 })
+
+describe('isReloadingForStaleChunk', () => {
+  const missing = new TypeError('error loading dynamically imported module: https://app.test/assets/Gone-abc.js')
+
+  // A fresh copy of the module: whether a reload is under way is the tab's state.
+  async function fresh() {
+    vi.resetModules()
+    return import('../src/utils/staleChunk')
+  }
+
+  it('is false until the tab reloads', async () => {
+    const { isReloadingForStaleChunk } = await fresh()
+    expect(isReloadingForStaleChunk(missing)).toBe(false)
+  })
+
+  it('is true for a missing file once the tab is reloading, and only for one', async () => {
+    const { isReloadingForStaleChunk, reloadOnce } = await fresh()
+    reloadOnce('/a', { storage: memoryStorage(), location: { assign: vi.fn() } })
+    expect(isReloadingForStaleChunk(missing)).toBe(true)
+    expect(isReloadingForStaleChunk(new TypeError('x is undefined'))).toBe(false)
+  })
+
+  it("covers the rejection a click handler's navigation hands on, but not a second failure", async () => {
+    const { isReloadingForStaleChunk, reloadOnStaleChunk } = await fresh()
+    const storage = memoryStorage()
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: Page },
+        { path: '/gone', component: () => Promise.reject(missing) },
+      ],
+    })
+    reloadOnStaleChunk(router, { storage, location: { assign: vi.fn() } })
+    await router.push('/')
+    // This tab is the reload, and the page failed to load its file again.
+    storage.setItem('agentrq:staleChunkReload', '/gone')
+
+    const second = await router.push('/gone').catch((e) => e)
+    expect(isReloadingForStaleChunk(second)).toBe(false)
+  })
+
+  it('covers the rejection of the navigation that started the reload', async () => {
+    const { isReloadingForStaleChunk, reloadOnStaleChunk } = await fresh()
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: Page },
+        { path: '/gone', component: () => Promise.reject(missing) },
+      ],
+    })
+    reloadOnStaleChunk(router, { storage: memoryStorage(), location: { assign: vi.fn() } })
+    await router.push('/')
+
+    const err = await router.push('/gone').catch((e) => e)
+    expect(isReloadingForStaleChunk(err)).toBe(true)
+  })
+})

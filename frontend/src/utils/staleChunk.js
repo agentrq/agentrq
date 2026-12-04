@@ -12,6 +12,9 @@
 
 const KEY = 'agentrq:staleChunkReload'
 
+// Set once this tab is on its way to the server for a fresh build.
+let reloading = false
+
 // Each browser's words for a lazy module or its CSS that would not load.
 const STALE_CHUNK = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS/i
 
@@ -37,8 +40,19 @@ function write(storage, value) {
 export function reloadOnce(href, { storage = window.sessionStorage, location = window.location } = {}) {
   if (read(storage) === href) return false
   write(storage, href)
+  reloading = true
   location.assign(href)
   return true
+}
+
+/**
+ * Whether `err` is a missing file this tab is already reloading for. The
+ * router rejects the navigation after `onError` has run, and a click handler
+ * that returned it hands that rejection to Vue's error handler: an error the
+ * reload is fixing, and not one to report.
+ */
+export function isReloadingForStaleChunk(err) {
+  return reloading && isStaleChunkError(err)
 }
 
 // No `vite:preloadError` listener: cancelling that event makes the lazy import
