@@ -88,6 +88,15 @@ func TestListAcpModelsParsesTheGatewaysJSON(t *testing.T) {
 	}
 }
 
+// Output this daemon cannot parse claims nothing about the agent.
+func TestListAcpModelsFailsOpenOnUnparseableOutput(t *testing.T) {
+	fakeNpx(t, "Models supported by codex-acp:\n")
+
+	if got := ListAcpModels(context.Background(), t.TempDir(), "codex-acp", nil); !reflect.DeepEqual(got, wire.AcpModelsList{Agent: "codex-acp"}) {
+		t.Errorf("ListAcpModels = %+v, want an empty answer", got)
+	}
+}
+
 // The gateway's check answers for an agent it would not install or sign in.
 func TestListAcpModelsReportsAnAgentNotReady(t *testing.T) {
 	for _, tc := range []struct {
