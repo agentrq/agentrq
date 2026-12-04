@@ -227,6 +227,31 @@ describe('the trajectory panel', () => {
     expect([...el.querySelectorAll('[data-testid="trajectory-tab-hint"]')].map((k) => k.textContent)).toEqual(['S', 'P', 'O'])
   })
 
+  it('takes the tab keys from anywhere on the page, but not from a box being typed in', async () => {
+    await mount([toolCall('t1', 1)])
+    const activeTab = () => [...el.querySelectorAll('button:not([role="switch"])')].find((b) => b.className.includes('border-gray-900')).textContent.trim()
+    const shell = vi.fn()
+    window.addEventListener('keydown', shell)
+    try {
+      // Focus on a tab button, or nowhere at all: the shell's P must not see it.
+      el.querySelector('[data-testid="trajectory-tab-hint"]').parentElement.focus()
+      await press(document.activeElement, 'p')
+      expect(activeTab()).toBe('Payload P')
+      await press(document.body, 'o')
+      expect(activeTab()).toBe('Output O')
+      const search = el.querySelector('input')
+      await press(search, 's')
+      expect(activeTab()).toBe('Output O')
+      expect(shell).toHaveBeenCalledTimes(1)
+      app.unmount()
+      app = null
+      await press(document.body, 'p')
+      expect(shell).toHaveBeenCalledTimes(2)
+    } finally {
+      window.removeEventListener('keydown', shell)
+    }
+  })
+
   it('shows the payload as JSON or as the text recorded, and copies the text', async () => {
     const writeText = vi.fn().mockResolvedValue()
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
