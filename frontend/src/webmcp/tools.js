@@ -286,7 +286,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         'workspaces; + "/<w>/<t>[/instances]".\n' +
         '- "/workspaces/<id>" ("?filter=" as above); under it "/{board[/chat/<t>],analytics,settings}", ' +
         '"/settings/skills/<n>", "/tasks/{new,<t>}" + "/instances"|"/edit". Its ' +
-        '"?tab=" general|setup|automations|notifications|memories|presets|skills|sharing|slack|input|storage|danger.\n' +
+        '"?tab=" general|automations|notifications|memories|presets|skills|sharing|slack|input|storage|danger.\n' +
         '- "/events", "/events/hooks", "/workflows", "/pano", each + "/<id>"; "/{pano,events/hooks}/new", ' +
         '"/{pano[/<id>],kanban}/chat/<w>/<t>".\n' +
         '- "/machines[/<id>]", "/sessions/<id>".\n' +
@@ -405,11 +405,11 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       description:
         "Give a workspace a new id, which revokes every MCP token issued for it. Only for a token " +
         'that leaked: its MCP URL and the links to it and its tasks change, and every agent connected ' +
-        'with the old URL stops working until it is set up again with the new one.',
+        'with the old URL stops working until it is started again.',
       properties: { workspaceId: WORKSPACE_ID },
       required: ['workspaceId'],
       destructive: true,
-      screen: after((a, r) => (r?.id ? `/workspaces/${seg(r.id)}/settings?tab=setup` : settingsPage('danger')(a))),
+      screen: after((a, r) => (r?.id ? `/workspaces/${seg(r.id)}` : settingsPage('danger')(a))),
       run: ({ workspaceId }) => api.resetWorkspaceId(workspaceId),
     }),
     tool({

@@ -125,10 +125,10 @@ export function useWorkspaceAgentLaunch(deps = {}) {
    * Whether to offer this at all.
    *
    * Only once the machines are known, and only with somewhere to run: an
-   * offer that resolves to "you have no machines" is worse than the setup
-   * guide that was already there, because it looks like a way forward and
-   * is not. Gated on `loaded` so the button does not flicker in and out
-   * while the list is arriving.
+   * offer that resolves to "you have no machines" looks like a way forward
+   * and is not; the page offers to set a machine up instead. Gated on
+   * `loaded` so the button does not flicker in and out while the list is
+   * arriving.
    */
   const offered = computed(
     () =>

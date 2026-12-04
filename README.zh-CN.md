@@ -292,24 +292,7 @@ npm run dev
 
 ## AI Agent 接入
 
-AgentRQ 可以接入多种 Agent CLI 或 MCP 客户端。每个 Workspace 的 MCP URL 和 token 可在 AgentRQ workspace 的 Setup modal 中找到。
-
-### Claude Code
-
-在项目根目录创建 `.mcp.json`，填入 Workspace MCP URL：
-
-```json
-{
-  "mcpServers": {
-    "agentrq-workspace": {
-      "type": "http",
-      "url": "YOUR_MCP_URL"
-    }
-  }
-}
-```
-
-也可以创建 `.claude/settings.local.json` 预批准 AgentRQ 工具，减少每次调用时的确认提示：一条通配规则 `mcp__agentrq-workspace__*` 即可覆盖该 Workspace 的全部工具。详细配置见英文 [README.md](README.md) 的 `Claude Code & AI Integration` 部分。
+Agent 运行在你自己的机器上。先在 **Machines** 页面注册一台机器（安装 `agentrqd`），它可服务所有 Workspace；然后在 Workspace 页面启动 Agent：Claude Code、Codex、Antigravity，或 ACP registry 中的任何 Agent。`agentrqd` 会自行写入 Agent 的 MCP 配置，无需复制或手动配置。
 
 连接后，Agent 可以使用以下七个 Workspace MCP 工具。每个工具都接收两个输入：`action` 与 `payload`（该操作的字段），例如 `task {"action": "reply", "payload": {"taskId": "<id>", "text": "On it."}}`；`help` 工具负责说明用法——不传参数时列出所有工具及其操作，`{"action": "task"}` 列出某个工具的操作，`{"action": "task.create"}` 打印某个操作的 payload 和示例。
 
@@ -336,25 +319,10 @@ AgentRQ 可以接入多种 Agent CLI 或 MCP 客户端。每个 Workspace 的 MC
 
 ### ACP Gateway（Antigravity / Codex）
 
-ACP Agent 通过 `@agentrq/acp-gateway` 接入，无需安装：`npx` 拉取 Gateway，
-Gateway 再拉取你指定的 Agent。先登录一次，然后在 `.mcp.json` 所在目录启动：
-
-```bash
-# Antigravity
-npx -y @agentrq/acp-gateway@latest --login --agent antigravity-acp
-npx -y @agentrq/acp-gateway@latest --agent antigravity-acp
-```
-
-```bash
-# Codex
-npx -y @agentrq/acp-gateway@latest --login --agent codex-acp
-npx -y @agentrq/acp-gateway@latest --agent codex-acp
-```
-
-把 `--login` 换成 `--logout` 即可登出。旧版本的 `@agentrq/codex-gateway` 和
-`.codex/config.toml` 均已不再需要。
-
-详细说明见英文 [README.md](README.md) 的 `ACP Gateway` 部分。
+Codex、Antigravity 等 ACP Agent 在机器上启动时，`agentrqd` 通过 `@agentrq/acp-gateway`
+运行它们：Gateway 从 ACP registry 拉取 Agent，并在 Agent 与 AgentRQ 之间传递 ACP v1。
+无需安装，`npx` 会拉取 Gateway（机器上需要 Node 22 或更新版本）。旧版本的
+`@agentrq/codex-gateway` 和 `.codex/config.toml` 均已不再需要。
 
 ### Supervisor / CoreMCP
 
@@ -405,7 +373,7 @@ npx @deepseek-ai/dsh plugin --profile agentrq-<workspace> add @agentrq/dsh-plugi
 npx @deepseek-ai/dsh --profile agentrq-<workspace>
 ```
 
-填好的安装命令和配置片段可在 **Workspace Settings → Setup → DeepSeek Harness** 页面直接复制。更多细节见 [plugin README](plugins/deepseek-harness/README.md)。
+更多细节见 [plugin README](plugins/deepseek-harness/README.md)。
 
 集成能力包括：
 

@@ -12,8 +12,8 @@
   (`useLaunchPicker`) — somebody who has used one should recognise the other.
 
   It offers itself only when there is an online machine to run on. With no
-  machines the setup guide is still the honest answer, and this renders
-  nothing rather than a button that cannot work.
+  machines it renders nothing rather than a button that cannot work, and the
+  page around it offers to set one up (`no-machine`).
 -->
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
@@ -29,13 +29,9 @@ import { launchFolderNote } from '../composables/useAgentLaunch'
 import { useLaunchPicker } from '../composables/useAgentPicker'
 import { useWorkspaceStore } from '../stores/workspaceStore'
 
+// It sits in the workspace's empty state, folded until asked for.
 const props = defineProps({
   workspace: { type: Object, default: null },
-  // 'hero' is the workspace's empty state, where this is one action beside
-  // another and stays folded until asked for. 'card' is the setup page, where
-  // a form is what the whole page is made of and folding it would just add a
-  // click.
-  variant: { type: String, default: 'hero' },
 })
 
 const emit = defineEmits(['started', 'availability', 'no-machine', 'open'])
@@ -83,18 +79,15 @@ const {
 // Several machines are a choice made beside the buttons; one is named in the corner.
 const machineOptions = computed(() => available.value.map((m) => ({ value: m.id, label: m.name, test: `start-agent-machine-${m.id}` })))
 
-const open = ref(props.variant === 'card')
+const open = ref(false)
 const started = ref(null)
 
 onMounted(launcher.load)
 
 // The page outside needs this: when there is a machine to run on, starting an
-// agent is the primary action and the setup guide becomes the secondary one.
-// Two primary buttons side by side ask somebody to choose before they know the
-// difference.
+// agent is what the page leads with.
 watch(offered, (value) => emit('availability', value), { immediate: true })
-// And when there is nowhere to run at all, setting up a machine is what the
-// setup page should lead with.
+// And when there is nowhere to run at all, the page offers to set a machine up.
 watch(noMachine, (value) => emit('no-machine', value), { immediate: true })
 // So the page can fold its own introduction away while the form is open: the
 // form's heading says the same thing, and the room is better spent on it.
@@ -148,7 +141,7 @@ async function start() {
        sits alone in the page's middle. -->
   <div
     v-if="offered"
-    :class="variant === 'card' || open ? 'w-full max-w-2xl' : 'w-full max-w-[420px]'"
+    :class="open ? 'w-full max-w-2xl' : 'w-full max-w-[420px]'"
   >
     <!-- Folded: one click starts what it names, when nothing is left to
          decide. Otherwise the same button opens the form that asks. -->
@@ -234,7 +227,6 @@ async function start() {
       <div class="flex flex-wrap items-center justify-end gap-2">
         <SegmentedControl v-if="available.length > 1" v-model="machineId" :options="machineOptions" class="mr-auto" data-test="start-agent-machine" />
         <button
-          v-if="variant === 'hero'"
           type="button"
           @click="open = false"
           :class="CANCEL_BUTTON"

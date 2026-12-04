@@ -184,283 +184,6 @@
                   </div>
                 </div>
 
-                <!-- Setup -->
-                <div v-if="activeTab === 'setup'" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
-                  <!-- The shortcut, above the manual steps rather than after
-                       them: everything below is how to connect an agent by
-                       hand, and somebody with a machine already enrolled does
-                       not need to do any of it. It renders nothing when there
-                       is no machine online, so the numbered guide is still
-                       where the page starts for everybody else. -->
-                  <section v-if="canStartAgent" class="space-y-4 min-w-0 w-full">
-                    <h3 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">
-                      Run it on one of your machines
-                    </h3>
-                    <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium px-1">
-                      Starts an agent for this workspace on a machine you have already enrolled — no
-                      configuration to copy. The steps below are for connecting an agent yourself.
-                    </p>
-                  </section>
-                  <StartAgentPanel
-                    :workspace="workspace"
-                    variant="card"
-                    @availability="canStartAgent = $event"
-                    @no-machine="noMachine = $event"
-                  />
-
-                  <!-- Six tabs are wider than a phone, so there Antigravity is
-                       "Agy" and DeepSeek Harness, a terminal-only setup, is left
-                       out. Wrapping stays for screens narrower still. -->
-                  <div class="flex flex-wrap gap-x-4 gap-y-2 border-b border-gray-100 dark:border-zinc-800 pb-4">
-                    <!-- First, and open, when there is no machine to run an agent on:
-                         enrolling one once is less work than wiring up any
-                         of the agents after it by hand, every time. -->
-                    <button v-if="noMachine" type="button" data-test="machine-tab" @click="activeConnectionTab = 'machine'" :class="activeConnectionTab === 'machine' ? 'text-black dark:text-white border-black dark:border-white' : 'text-gray-400 border-transparent hover:text-gray-600 dark:hover:text-zinc-300'" class="pb-2 text-[10px] font-bold uppercase tracking-widest border-b-2 transition-all">Machine</button>
-                    <button type="button" @click="activeConnectionTab = 'claude'" :class="activeConnectionTab === 'claude' ? 'text-black dark:text-white border-black dark:border-white' : 'text-gray-400 border-transparent hover:text-gray-600 dark:hover:text-zinc-300'" class="pb-2 text-[10px] font-bold uppercase tracking-widest border-b-2 transition-all">Claude</button>
-                    <button type="button" @click="activeConnectionTab = 'acp'" :class="activeConnectionTab === 'acp' ? 'text-black dark:text-white border-black dark:border-white' : 'text-gray-400 border-transparent hover:text-gray-600 dark:hover:text-zinc-300'" class="pb-2 text-[10px] font-bold uppercase tracking-widest border-b-2 transition-all">ACP</button>
-                    <button type="button" @click="activeConnectionTab = 'antigravity'" :class="activeConnectionTab === 'antigravity' ? 'text-black dark:text-white border-black dark:border-white' : 'text-gray-400 border-transparent hover:text-gray-600 dark:hover:text-zinc-300'" class="pb-2 text-[10px] font-bold uppercase tracking-widest border-b-2 transition-all"><span class="md:hidden">Agy</span><span class="hidden md:inline">Antigravity</span></button>
-                    <button type="button" @click="activeConnectionTab = 'codex'" :class="activeConnectionTab === 'codex' ? 'text-black dark:text-white border-black dark:border-white' : 'text-gray-400 border-transparent hover:text-gray-600 dark:hover:text-zinc-300'" class="pb-2 text-[10px] font-bold uppercase tracking-widest border-b-2 transition-all">Codex</button>
-                    <button type="button" @click="activeConnectionTab = 'deepseek'" :class="activeConnectionTab === 'deepseek' ? 'text-black dark:text-white border-black dark:border-white' : 'text-gray-400 border-transparent hover:text-gray-600 dark:hover:text-zinc-300'" class="hidden md:block pb-2 text-[10px] font-bold uppercase tracking-widest border-b-2 transition-all">DeepSeek Harness</button>
-                  </div>
-
-                  <section v-if="activeConnectionTab === 'machine'" data-test="machine-setup" class="space-y-4 bg-gray-50 dark:bg-zinc-800/30 p-6 rounded-sm border border-gray-100 dark:border-zinc-800">
-                    <h3 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest">The simplest way to spin up agents</h3>
-                    <p class="text-[11px] text-gray-600 dark:text-zinc-400 font-medium">
-                      Set up a machine once — any computer running
-                      <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">agentrqd</code> —
-                      and you can start this workspace's agent, or any other's, from here in one click.
-                      Nothing to copy, nothing to configure.
-                    </p>
-                    <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">
-                      Rather connect an agent yourself? The other tabs show how.
-                    </p>
-                    <router-link to="/machines" :class="['whitespace-nowrap', PRIMARY_BUTTON]">Set up a machine</router-link>
-                  </section>
-
-                  <section v-if="activeConnectionTab !== 'deepseek' && activeConnectionTab !== 'machine'" class="space-y-4 min-w-0 w-full overflow-hidden">
-                    <h3 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">1. Configuration</h3>
-                    <div class="bg-gray-50 dark:bg-zinc-800/50 rounded-sm p-5 relative group border border-gray-200 dark:border-zinc-800 w-full max-w-full overflow-hidden">
-                      <div class="flex justify-between items-center mb-4">
-                        <span class="text-[10px] font-semibold text-gray-500 dark:text-zinc-500 font-mono">.mcp.json</span>
-                        <button type="button" @click="copyToClipboard(configJson, 'config')" class="text-[10px] font-bold text-gray-400 hover:text-black dark:text-zinc-400 dark:hover:text-white transition-colors uppercase tracking-widest">
-                          {{ copiedState.config ? 'Copied!' : 'Copy Config' }}
-                        </button>
-                      </div>
-                      <pre class="text-[11px] text-gray-800 dark:text-zinc-300 font-mono leading-relaxed p-1 overflow-x-auto custom-scrollbar whitespace-pre max-w-full block"><code>{{ configJson }}</code></pre>
-                    </div>
-                  </section>
-
-                  <section v-if="activeConnectionTab === 'claude'" class="space-y-4 min-w-0 w-full overflow-hidden">
-                    <h3 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">2. Claude Permissions</h3>
-                    <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium px-1">Add this to <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">.claude/settings.local.json</code> to bypass permission prompts.</p>
-                    <div class="bg-gray-50 dark:bg-zinc-800/50 rounded-sm p-5 relative group border border-gray-200 dark:border-zinc-800 w-full max-w-full overflow-hidden">
-                      <div class="flex justify-between items-center mb-4">
-                        <span class="text-[10px] font-semibold text-gray-500 dark:text-zinc-500 font-mono">settings.local.json</span>
-                        <button type="button" @click="copyToClipboard(permissionsConfigJson, 'permissions')" class="text-[10px] font-bold text-gray-400 hover:text-black dark:text-zinc-400 dark:hover:text-white transition-colors uppercase tracking-widest">
-                          {{ copiedState.permissions ? 'Copied!' : 'Copy Config' }}
-                        </button>
-                      </div>
-                      <pre class="text-[11px] text-gray-800 dark:text-zinc-300 font-mono leading-relaxed p-1 overflow-x-auto custom-scrollbar whitespace-pre max-w-full block"><code>{{ permissionsConfigJson }}</code></pre>
-                    </div>
-                  </section>
-
-                  <section v-if="activeConnectionTab === 'deepseek'" class="space-y-3 min-w-0 w-full overflow-hidden">
-                    <h3 id="dshEntryPoint" class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">Entry point</h3>
-                    <SegmentedControl v-model="dshEntryMode" :options="DSH_ENTRY_MODES" aria-labelledby="dshEntryPoint" />
-                    <p v-if="dshEntryMode === 'web'" class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium px-1"><code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">dsh web</code> always boots the profile literally named <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">web</code> — a workspace-named profile (used by the terminal flow) is invisible to it. Install and configure into <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">web</code> directly instead. Since one profile can only carry one workspace's bundle, the browser UI can be wired to one AgentRQ workspace at a time this way — use the terminal flow for several at once.</p>
-                  </section>
-
-                  <section v-if="activeConnectionTab === 'deepseek'" class="space-y-4 min-w-0 w-full overflow-hidden">
-                    <h3 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">1. Profile Config</h3>
-                    <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium px-1">Save this as <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">{{ dshPatchPath }}</code> after the install step below. One row, one URL — the plugin mounts the MCP bridge itself. Each profile pins its own workspace here, so switching workspaces is switching profiles, with no environment variable. <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">dsh</code> watches this file, so edits apply without a restart.</p>
-                    <div class="bg-gray-50 dark:bg-zinc-800/50 rounded-sm p-5 relative group border border-gray-200 dark:border-zinc-800 w-full max-w-full overflow-hidden">
-                      <div class="flex justify-between items-center mb-4">
-                        <span class="text-[10px] font-semibold text-gray-500 dark:text-zinc-500 font-mono">cordis.patch.yml</span>
-                        <button type="button" @click="copyToClipboard(dshPatchYaml, 'dshPatch')" class="text-[10px] font-bold text-gray-400 hover:text-black dark:text-zinc-400 dark:hover:text-white transition-colors uppercase tracking-widest">
-                          {{ copiedState.dshPatch ? 'Copied!' : 'Copy Config' }}
-                        </button>
-                      </div>
-                      <pre class="text-[11px] text-gray-800 dark:text-zinc-300 font-mono leading-relaxed p-1 overflow-x-auto custom-scrollbar whitespace-pre max-w-full block"><code>{{ dshPatchYaml }}</code></pre>
-                    </div>
-                  </section>
-
-                  <section v-if="activeConnectionTab === 'deepseek'" class="space-y-4 min-w-0 w-full overflow-hidden">
-                    <h3 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest ml-1">2. Tuning (optional)</h3>
-                    <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium px-1">Tasks arrive over the workspace channel — the plugin does not poll. Restate the <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">agentrq</code> row with these keys to change delivery or reconnect behavior. Anything you leave out falls back to its default.</p>
-                    <div class="bg-gray-50 dark:bg-zinc-800/50 rounded-sm p-5 relative group border border-gray-200 dark:border-zinc-800 w-full max-w-full overflow-hidden">
-                      <div class="flex justify-between items-center mb-4">
-                        <span class="text-[10px] font-semibold text-gray-500 dark:text-zinc-500 font-mono">cordis.patch.yml</span>
-                        <button type="button" @click="copyToClipboard(dshTuningYaml, 'dshTuning')" class="text-[10px] font-bold text-gray-400 hover:text-black dark:text-zinc-400 dark:hover:text-white transition-colors uppercase tracking-widest">
-                          {{ copiedState.dshTuning ? 'Copied!' : 'Copy Config' }}
-                        </button>
-                      </div>
-                      <pre class="text-[11px] text-gray-800 dark:text-zinc-300 font-mono leading-relaxed p-1 overflow-x-auto custom-scrollbar whitespace-pre max-w-full block"><code>{{ dshTuningYaml }}</code></pre>
-                    </div>
-                    <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium px-1">Prefer an environment variable — for a container or CI — instead of pinning the URL in the file? Drop the <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">url</code> lines and export this instead; the bundle falls back to it.</p>
-                    <div class="bg-white dark:bg-zinc-900 p-3 rounded-sm border border-gray-200 dark:border-zinc-700 flex items-center justify-between group shadow-sm overflow-hidden">
-                      <div class="flex-1 min-w-0 overflow-x-auto no-scrollbar">
-                        <code class="text-[10px] text-gray-900 dark:text-white font-bold whitespace-nowrap">{{ dshEnvExport }}</code>
-                      </div>
-                      <button type="button" @click="copyToClipboard(dshEnvExport, 'dshEnv')" class="text-[9px] font-bold uppercase tracking-widest pl-4 shrink-0 transition-colors" :class="copiedState.dshEnv ? 'text-green-500' : 'text-gray-400 hover:text-black dark:hover:text-white'">
-                        {{ copiedState.dshEnv ? 'Copied!' : 'Copy' }}
-                      </button>
-                    </div>
-                  </section>
-
-                  <section v-if="activeConnectionTab !== 'machine'" class="space-y-4 bg-gray-50 dark:bg-zinc-800/30 p-6 rounded-sm border border-gray-100 dark:border-zinc-800">
-                    <h3 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest flex items-center gap-2">
-                      <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-                      {{ setupCardTitle }}
-                    </h3>
-                    
-                    <div v-if="activeConnectionTab === 'claude'" class="space-y-3 min-w-0">
-                      <p class="text-[11px] text-gray-600 dark:text-zinc-400 font-medium">Run this in your terminal to start the MCP server:</p>
-                      <div class="bg-white dark:bg-zinc-900 p-3 rounded-sm border border-gray-200 dark:border-zinc-700 flex items-center justify-between group shadow-sm overflow-hidden">
-                        <div class="flex-1 min-w-0 overflow-x-auto no-scrollbar">
-                          <code class="text-[10px] text-gray-900 dark:text-white font-bold whitespace-nowrap">{{ startCommand }}</code>
-                        </div>
-                        <button type="button" @click="copyToClipboard(startCommand, 'command')" class="text-[9px] font-bold uppercase tracking-widest pl-4 shrink-0 transition-colors" :class="copiedState.command ? 'text-green-500' : 'text-gray-400 hover:text-black dark:hover:text-white'">
-                          {{ copiedState.command ? 'Copied!' : 'Copy' }}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div v-else-if="activeConnectionTab === 'codex'" class="space-y-4 min-w-0">
-                      <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">Codex will not open a session until it has been logged in to, so that comes first. Run both from this workspace's directory — the one holding the <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">.mcp.json</code> above.</p>
-                      <div class="space-y-2">
-                        <p class="text-[11px] text-gray-600 dark:text-zinc-400 font-medium">1. Log in. The first run fetches the agent, then hands you its login — pick a method when asked:</p>
-                        <div class="bg-white dark:bg-zinc-900 p-3 rounded-sm border border-gray-200 dark:border-zinc-700 flex items-center justify-between group shadow-sm overflow-hidden">
-                          <div class="flex-1 min-w-0 overflow-x-auto no-scrollbar">
-                            <code class="text-[10px] text-gray-900 dark:text-white font-bold whitespace-nowrap">{{ codexLoginCommand }}</code>
-                          </div>
-                          <button type="button" @click="copyToClipboard(codexLoginCommand, 'codexLogin')" class="text-[9px] font-bold uppercase tracking-widest pl-4 shrink-0 transition-colors" :class="copiedState.codexLogin ? 'text-green-500' : 'text-gray-400 hover:text-black dark:hover:text-white'">
-                            {{ copiedState.codexLogin ? 'Copied!' : 'Copy' }}
-                          </button>
-                        </div>
-                      </div>
-                      <div class="space-y-2">
-                        <p class="text-[11px] text-gray-600 dark:text-zinc-400 font-medium">2. Start the bridge. Tasks assigned to this workspace's agent arrive from here:</p>
-                        <div class="bg-white dark:bg-zinc-900 p-3 rounded-sm border border-gray-200 dark:border-zinc-700 flex items-center justify-between group shadow-sm overflow-hidden">
-                          <div class="flex-1 min-w-0 overflow-x-auto no-scrollbar">
-                            <code class="text-[10px] text-gray-900 dark:text-white font-bold whitespace-nowrap">{{ codexStartCommand }}</code>
-                          </div>
-                          <button type="button" @click="copyToClipboard(codexStartCommand, 'codexStart')" class="text-[9px] font-bold uppercase tracking-widest pl-4 shrink-0 transition-colors" :class="copiedState.codexStart ? 'text-green-500' : 'text-gray-400 hover:text-black dark:hover:text-white'">
-                            {{ copiedState.codexStart ? 'Copied!' : 'Copy' }}
-                          </button>
-                        </div>
-                      </div>
-                      <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">The registry publishes Codex as an npm package, so npx fetches it on the first run and there is nothing to install or upgrade separately. Sign out again with <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">--logout</code> in place of <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">--login</code>.</p>
-                    </div>
-
-                    <div v-else-if="activeConnectionTab === 'deepseek'" class="space-y-4 min-w-0">
-                      <div class="space-y-2">
-                        <p class="text-[11px] text-gray-600 dark:text-zinc-400 font-medium">1. Install the bundle into your profile:</p>
-                        <div class="bg-white dark:bg-zinc-900 p-3 rounded-sm border border-gray-200 dark:border-zinc-700 flex items-center justify-between group shadow-sm overflow-hidden">
-                          <div class="flex-1 min-w-0 overflow-x-auto no-scrollbar">
-                            <code class="text-[10px] text-gray-900 dark:text-white font-bold whitespace-nowrap">{{ dshInstallCommand }}</code>
-                          </div>
-                          <button type="button" @click="copyToClipboard(dshInstallCommand, 'dshInstall')" class="text-[9px] font-bold uppercase tracking-widest pl-4 shrink-0 transition-colors" :class="copiedState.dshInstall ? 'text-green-500' : 'text-gray-400 hover:text-black dark:hover:text-white'">
-                            {{ copiedState.dshInstall ? 'Copied!' : 'Copy' }}
-                          </button>
-                        </div>
-                      </div>
-                      <div class="space-y-2">
-                        <p class="text-[11px] text-gray-600 dark:text-zinc-400 font-medium">2. Save the config above as <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">{{ dshPatchPath }}</code> — the install step creates that directory.</p>
-                      </div>
-                      <div class="space-y-2">
-                        <p class="text-[11px] text-gray-600 dark:text-zinc-400 font-medium">3. {{ dshEntryMode === 'web' ? 'Start the browser UI:' : 'Start the harness:' }}</p>
-                        <div class="bg-white dark:bg-zinc-900 p-3 rounded-sm border border-gray-200 dark:border-zinc-700 flex items-center justify-between group shadow-sm overflow-hidden">
-                          <div class="flex-1 min-w-0 overflow-x-auto no-scrollbar">
-                            <code class="text-[10px] text-gray-900 dark:text-white font-bold whitespace-nowrap">{{ dshStartCommand }}</code>
-                          </div>
-                          <button type="button" @click="copyToClipboard(dshStartCommand, 'dshStart')" class="text-[9px] font-bold uppercase tracking-widest pl-4 shrink-0 transition-colors" :class="copiedState.dshStart ? 'text-green-500' : 'text-gray-400 hover:text-black dark:hover:text-white'">
-                            {{ copiedState.dshStart ? 'Copied!' : 'Copy' }}
-                          </button>
-                        </div>
-                      </div>
-                      <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">The bundle mounts AgentRQ's tools as <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">mcp__agentrq__*</code> and holds a workspace session, so tasks assigned to this workspace's agent — and your replies — arrive on their own. Use <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">agentrq_autopull</code> inside the harness to pause, resume, or pull now.</p>
-                      <p v-if="dshEntryMode === 'web'" class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">These target the <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">web</code> profile that <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">dsh web</code> always boots. Only one workspace can be wired into the browser UI this way — switch to the Terminal tab above for several workspaces at once.</p>
-                      <p v-else class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">A profile serves one workspace, so these use the profile <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">{{ dshProfile }}</code>. Repeat from each workspace's Settings page to work several at once — each profile carries its own URL, so nothing to re-export when you switch.</p>
-                    </div>
-
-                    <div v-else-if="activeConnectionTab === 'antigravity'" class="space-y-4 min-w-0">
-                      <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">Antigravity will not open a session until it has been logged in to, so that comes first. Run both from this workspace's directory — the one holding the <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">.mcp.json</code> above.</p>
-                      <div class="space-y-2">
-                        <p class="text-[11px] text-gray-600 dark:text-zinc-400 font-medium">1. Log in. The first run downloads the agent, then hands you its login — pick a method when asked:</p>
-                        <div class="bg-white dark:bg-zinc-900 p-3 rounded-sm border border-gray-200 dark:border-zinc-700 flex items-center justify-between group shadow-sm overflow-hidden">
-                          <div class="flex-1 min-w-0 overflow-x-auto no-scrollbar">
-                            <code class="text-[10px] text-gray-900 dark:text-white font-bold whitespace-nowrap">{{ antigravityLoginCommand }}</code>
-                          </div>
-                          <button type="button" @click="copyToClipboard(antigravityLoginCommand, 'antigravityLogin')" class="text-[9px] font-bold uppercase tracking-widest pl-4 shrink-0 transition-colors" :class="copiedState.antigravityLogin ? 'text-green-500' : 'text-gray-400 hover:text-black dark:hover:text-white'">
-                            {{ copiedState.antigravityLogin ? 'Copied!' : 'Copy' }}
-                          </button>
-                        </div>
-                      </div>
-                      <div class="space-y-2">
-                        <p class="text-[11px] text-gray-600 dark:text-zinc-400 font-medium">2. Start the bridge. Tasks assigned to this workspace's agent arrive from here:</p>
-                        <div class="bg-white dark:bg-zinc-900 p-3 rounded-sm border border-gray-200 dark:border-zinc-700 flex items-center justify-between group shadow-sm overflow-hidden">
-                          <div class="flex-1 min-w-0 overflow-x-auto no-scrollbar">
-                            <code class="text-[10px] text-gray-900 dark:text-white font-bold whitespace-nowrap">{{ antigravityStartCommand }}</code>
-                          </div>
-                          <button type="button" @click="copyToClipboard(antigravityStartCommand, 'antigravityStart')" class="text-[9px] font-bold uppercase tracking-widest pl-4 shrink-0 transition-colors" :class="copiedState.antigravityStart ? 'text-green-500' : 'text-gray-400 hover:text-black dark:hover:text-white'">
-                            {{ copiedState.antigravityStart ? 'Copied!' : 'Copy' }}
-                          </button>
-                        </div>
-                      </div>
-                      <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">Only the first run fetches Antigravity. Sign out again with <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">--logout</code> in place of <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">--login</code>.</p>
-                    </div>
-
-                    <div v-else class="space-y-4 min-w-0">
-                      <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">Run these from this workspace's directory — the one holding the <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">.mcp.json</code> above. npx fetches the gateway each run, so there is nothing to install.</p>
-                      <div class="space-y-2">
-                        <p class="text-[11px] text-gray-600 dark:text-zinc-400 font-medium">1. See which agents the registry publishes. The name on the left is what <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">--agent</code> takes:</p>
-                        <div class="bg-white dark:bg-zinc-900 p-3 rounded-sm border border-gray-200 dark:border-zinc-700 flex items-center justify-between group shadow-sm overflow-hidden">
-                          <div class="flex-1 min-w-0 overflow-x-auto no-scrollbar">
-                            <code class="text-[10px] text-gray-900 dark:text-white font-bold whitespace-nowrap">{{ acpListAgentsCommand }}</code>
-                          </div>
-                          <button type="button" @click="copyToClipboard(acpListAgentsCommand, 'gatewayList')" class="text-[9px] font-bold uppercase tracking-widest pl-4 shrink-0 transition-colors" :class="copiedState.gatewayList ? 'text-green-500' : 'text-gray-400 hover:text-black dark:hover:text-white'">
-                            {{ copiedState.gatewayList ? 'Copied!' : 'Copy' }}
-                          </button>
-                        </div>
-                      </div>
-                      <div class="space-y-2">
-                        <p class="text-[11px] text-gray-600 dark:text-zinc-400 font-medium">2. Log in, if that agent wants one. It asks which method; an agent needing no login just says so:</p>
-                        <div class="bg-white dark:bg-zinc-900 p-3 rounded-sm border border-gray-200 dark:border-zinc-700 flex items-center justify-between group shadow-sm overflow-hidden">
-                          <div class="flex-1 min-w-0 overflow-x-auto no-scrollbar">
-                            <code class="text-[10px] text-gray-900 dark:text-white font-bold whitespace-nowrap">{{ acpLoginCommand }}</code>
-                          </div>
-                          <button type="button" @click="copyToClipboard(acpLoginCommand, 'gatewayLogin')" class="text-[9px] font-bold uppercase tracking-widest pl-4 shrink-0 transition-colors" :class="copiedState.gatewayLogin ? 'text-green-500' : 'text-gray-400 hover:text-black dark:hover:text-white'">
-                            {{ copiedState.gatewayLogin ? 'Copied!' : 'Copy' }}
-                          </button>
-                        </div>
-                      </div>
-                      <div class="space-y-2">
-                        <p class="text-[11px] text-gray-600 dark:text-zinc-400 font-medium">3. Start the bridge. Tasks assigned to this workspace's agent arrive from here:</p>
-                        <div class="bg-white dark:bg-zinc-900 p-3 rounded-sm border border-gray-200 dark:border-zinc-700 flex items-center justify-between group shadow-sm overflow-hidden">
-                          <div class="flex-1 min-w-0 overflow-x-auto no-scrollbar">
-                            <code class="text-[10px] text-gray-900 dark:text-white font-bold whitespace-nowrap">{{ acpStartCommand }}</code>
-                          </div>
-                          <button type="button" @click="copyToClipboard(acpStartCommand, 'gatewayStart')" class="text-[9px] font-bold uppercase tracking-widest pl-4 shrink-0 transition-colors" :class="copiedState.gatewayStart ? 'text-green-500' : 'text-gray-400 hover:text-black dark:hover:text-white'">
-                            {{ copiedState.gatewayStart ? 'Copied!' : 'Copy' }}
-                          </button>
-                        </div>
-                      </div>
-                      <div class="space-y-2">
-                        <p class="text-[11px] text-gray-600 dark:text-zinc-400 font-medium">Already have an agent installed? Pass its own command after <code class="bg-gray-100 dark:bg-zinc-800 px-1 py-0.5 rounded text-gray-900 dark:text-white">--</code> and nothing is downloaded:</p>
-                        <div class="bg-white dark:bg-zinc-900 p-3 rounded-sm border border-gray-200 dark:border-zinc-700 flex items-center justify-between group shadow-sm overflow-hidden">
-                          <div class="flex-1 min-w-0 overflow-x-auto no-scrollbar">
-                            <code class="text-[10px] text-gray-900 dark:text-white font-bold whitespace-nowrap">{{ acpInstalledAgentCommand }}</code>
-                          </div>
-                          <button type="button" @click="copyToClipboard(acpInstalledAgentCommand, 'gatewayInstalled')" class="text-[9px] font-bold uppercase tracking-widest pl-4 shrink-0 transition-colors" :class="copiedState.gatewayInstalled ? 'text-green-500' : 'text-gray-400 hover:text-black dark:hover:text-white'">
-                            {{ copiedState.gatewayInstalled ? 'Copied!' : 'Copy' }}
-                          </button>
-                        </div>
-                      </div>
-                      <p class="text-[11px] text-gray-500 dark:text-zinc-400 font-medium">Downloads are checked against the registry's checksum before they run. Google Antigravity needs a login first, so it has a tab of its own.</p>
-                    </div>
-                  </section>
-                </div>
-
                 <!-- Automations -->
                 <fieldset v-if="activeTab === 'automations'" :disabled="isFork" data-test="automations" class="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300 disabled:opacity-60">
                   <div class="space-y-4">
@@ -823,7 +546,7 @@
                     <div class="flex-1">
                       <h4 class="text-sm font-bold text-gray-900 dark:text-zinc-100">Reset Workspace ID</h4>
                       <p class="text-[11px] text-gray-600 dark:text-zinc-400 mt-1 font-medium">Only needed if this workspace's MCP token has been compromised. The workspace gets a new ID, which revokes every token issued for the old one.</p>
-                      <p class="text-[11px] text-amber-700 dark:text-amber-400 mt-2 font-semibold">The MCP URL will change. Every agent connected with the current URL stops working until you set it up again with the new one.</p>
+                      <p class="text-[11px] text-amber-700 dark:text-amber-400 mt-2 font-semibold">The MCP URL will change. A running agent stops working until you start it again.</p>
                     </div>
                     <button type="button" @click="showResetIdConfirm = true" :class="['whitespace-nowrap', SECONDARY_BUTTON]">
                       Reset ID
@@ -894,7 +617,7 @@
     <DeleteModal
       :show="showResetIdConfirm"
       title="Reset Workspace ID"
-      :message="`Give '${workspace?.name}' a new ID? Do this only if its MCP token has been compromised. Its MCP URL will change: every agent connected with the current URL stops working until you set it up again with the new one, and links to this workspace and its tasks change too.`"
+      :message="`Give '${workspace?.name}' a new ID? Do this only if its MCP token has been compromised. Its MCP URL will change: a running agent stops working until you start it again, and links to this workspace and its tasks change too.`"
       confirmLabel="Reset ID"
       @close="showResetIdConfirm = false"
       @confirm="doResetId"
@@ -914,7 +637,7 @@ import { ref, onMounted, computed, watch } from 'vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import { ACTIONS, CANCEL_BUTTON, DANGER_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
-import { API_BASE_URL, getWorkspace, updateWorkspace, archiveWorkspace, unarchiveWorkspace, deleteWorkspace, resetWorkspaceId, getWorkspaceToken, setWorkspaceSlackChannel, removeWorkspaceSlackChannel } from '../api';
+import { API_BASE_URL, getWorkspace, updateWorkspace, archiveWorkspace, unarchiveWorkspace, deleteWorkspace, resetWorkspaceId, setWorkspaceSlackChannel, removeWorkspaceSlackChannel } from '../api';
 import { useToasts } from '../composables/useToasts';
 import { usePushNotifications } from '../composables/usePushNotifications';
 import { needsHomeScreen } from '../utils/iosHomeScreen';
@@ -940,7 +663,6 @@ import SkillPage from '../components/SkillPage.vue';
 import SkillsPanel from '../components/SkillsPanel.vue';
 import WorkspaceGitSync from '../components/WorkspaceGitSync.vue';
 import { gitHosts } from '../composables/useGitHosts';
-import StartAgentPanel from '../components/StartAgentPanel.vue';
 import MissionStrategyFields from '../components/MissionStrategyFields.vue';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useFormat } from '../composables/useFormat';
@@ -959,7 +681,7 @@ import {
   getRetentionDays,
   setRetentionDays,
 } from '../composables/useCacheRetention';
-import { shouldShowSettingsActionBar, workspaceUpdatePayload, buildClaudePermissionsConfig, buildMcpServers, buildSupervisorMcpUrl, WORKSPACE_MCP_SERVER_NAME } from '../composables/useWorkspaceSettings';
+import { shouldShowSettingsActionBar, workspaceUpdatePayload } from '../composables/useWorkspaceSettings';
 import {
   entryForTab,
   isExtensionTab,
@@ -979,10 +701,6 @@ const workspaceId = computed(() => route.params.id);
 
 const workspace = ref(null);
 
-// Reported by the panel below, which is what knows whether any machine is
-// online. It decides whether the shortcut's heading is drawn at all — a
-// heading above a component that renders nothing is a heading over a gap.
-const canStartAgent = ref(false);
 const loading = ref(true);
 const saving = ref(false);
 const workspaceStore = useWorkspaceStore();
@@ -1046,17 +764,6 @@ const iconError = ref('');
 const showArchiveConfirm = ref(false);
 const showDeleteConfirm = ref(false);
 const showResetIdConfirm = ref(false);
-const activeConnectionTab = ref('claude');
-// Machines are known only once the start-an-agent panel has loaded them, so
-// the Machine tab arrives after the page does: it takes over only while the
-// page is still on its default, Claude, and hands it back when a machine comes
-// online.
-const noMachine = ref(false);
-watch(noMachine, (none) => {
-  if (none && activeConnectionTab.value === 'claude') activeConnectionTab.value = 'machine';
-  else if (!none && activeConnectionTab.value === 'machine') activeConnectionTab.value = 'claude';
-});
-const token = ref('');
 const slackConfig = ref(null);
 
 const browserLanguageLabel = `Use Browser Language (${browserLanguageName()})`;
@@ -1186,151 +893,8 @@ async function handleUnlinkSlack() {
     linkingSlack.value = false;
   }
 }
-const copiedState = ref({
-  config: false,
-  permissions: false,
-  command: false,
-  gatewayStart: false,
-  gatewayList: false,
-  gatewayLogin: false,
-  gatewayInstalled: false,
-  antigravityLogin: false,
-  antigravityStart: false,
-  codexLogin: false,
-  codexStart: false,
-  dshEnv: false,
-  dshInstall: false,
-  dshStart: false,
-  dshPatch: false,
-  dshTuning: false
-});
-
-const authenticatedUrl = computed(() => {
-  if (!workspace.value) return '';
-  let baseUrl = '';
-  // If the backend has constructed a subdomain-based MCP URL, respect it.
-  if (workspace.value.mcpUrl && workspace.value.mcpUrl.includes('.mcp.')) {
-    baseUrl = workspace.value.mcpUrl.split('?')[0];
-  } else {
-    const cleanBase = (window.__AGENTRQ_BASE_PATH__ || '').replace(/\/$/, '');
-    const origin = window.location.origin;
-    baseUrl = `${origin}${cleanBase}/mcp/${workspaceId.value}`;
-  }
-  if (!token.value) return baseUrl;
-  return `${baseUrl}?token=${token.value}`;
-});
-
-const serverName = WORKSPACE_MCP_SERVER_NAME;
-const startCommand = computed(() => `claude --dangerously-load-development-channels server:${serverName} --name ${workspace.value?.name}`);
-
-// The ACP gateway bridges any agent that speaks the Agent Client Protocol, so
-// the example names one rather than implying the bridge belongs to it.
-const ACP_GATEWAY = 'npx -y @agentrq/acp-gateway@latest';
-const acpStartCommand = `${ACP_GATEWAY} --agent harn`;
-const acpListAgentsCommand = `${ACP_GATEWAY} --list-agents`;
-const acpLoginCommand = `${ACP_GATEWAY} --login --agent harn`;
-const acpInstalledAgentCommand = `${ACP_GATEWAY} -- harn serve acp`;
-
-// Antigravity gets its own tab because it needs a login before it will open a
-// session.
-const ANTIGRAVITY_AGENT = '--agent antigravity-acp';
-const CODEX_AGENT = '--agent codex-acp';
-const codexLoginCommand = `${ACP_GATEWAY} --login ${CODEX_AGENT}`;
-const codexStartCommand = `${ACP_GATEWAY} ${CODEX_AGENT}`;
-const antigravityLoginCommand = `${ACP_GATEWAY} --login ${ANTIGRAVITY_AGENT}`;
-const antigravityStartCommand = `${ACP_GATEWAY} ${ANTIGRAVITY_AGENT}`;
-
-// The card's heading names what is being set up rather than describing it
-// generically, so the tab and the panel below it agree.
-const SETUP_CARD_TITLES = {
-  claude: 'Start Command',
-  codex: 'Codex Gateway Setup',
-  deepseek: 'Harness Plugin Setup',
-  antigravity: 'Antigravity Setup',
-};
-const setupCardTitle = computed(() => SETUP_CARD_TITLES[activeConnectionTab.value] ?? 'ACP Gateway Setup');
-
-// The core (non-workspace-scoped) MCP server the "supervisor" workspace's
-// .mcp.json also wires in, templated from the same host the per-workspace
-// URL comes back on rather than a hard-coded one, so it follows this
-// deployment's domain.
-const supervisorMcpUrl = computed(() => buildSupervisorMcpUrl({
-  workspaceMcpUrl: workspace.value?.mcpUrl,
-  origin: window.location.origin,
-  basePath: window.__AGENTRQ_BASE_PATH__ || '',
-}));
-
-const mcpConfig = computed(() => ({
-  mcpServers: buildMcpServers({
-    serverName,
-    authenticatedUrl: authenticatedUrl.value,
-    workspaceName: workspace.value?.name,
-    supervisorMcpUrl: supervisorMcpUrl.value,
-  })
-}));
-
-const configJson = computed(() => JSON.stringify(mcpConfig.value, null, 2));
-
-const permissionsConfig = computed(() => buildClaudePermissionsConfig(serverName, workspace.value?.name));
-
-const permissionsConfigJson = computed(() => JSON.stringify(permissionsConfig.value, null, 2));
-
-// DeepSeek Harness installs the AgentRQ bundle rather than an MCP config file:
-// the bundle's own patch mounts both the MCP bridge and the delivery plugin,
-// and both rows read the endpoint from AGENTRQ_WORKSPACE_MCP_URL.
-const dshEnvExport = computed(() => `export AGENTRQ_WORKSPACE_MCP_URL='${authenticatedUrl.value}'`);
-// A dsh profile serves one AgentRQ workspace, so the profile is named after
-// this one: running several workspaces means running several profiles.
-// `dsh web` is the one exception — it always boots the profile literally
-// named `web`, so a workspace-named profile is invisible to it.
-const dshEntryMode = ref('web');
-const DSH_ENTRY_MODES = [
-  { value: 'web', label: 'Browser (dsh web)', test: 'dsh-entry-web' },
-  { value: 'terminal', label: 'Terminal (dsh)', test: 'dsh-entry-terminal' },
-];
-const dshProfile = computed(() => dshEntryMode.value === 'web' ? 'web' : `agentrq-${workspaceId.value}`);
-const dshInstallCommand = computed(() => `npx @deepseek-ai/dsh plugin --profile ${dshProfile.value} add @agentrq/dsh-plugin-agentrq`);
-const dshStartCommand = computed(() => dshEntryMode.value === 'web' ? 'npx @deepseek-ai/dsh web' : `npx @deepseek-ai/dsh --profile ${dshProfile.value}`);
-const dshPatchPath = computed(() => `~/.dsh/profiles/${dshProfile.value}/cordis.patch.yml`);
-
-// The profile's own patch layer is applied after the bundle's, so pinning the
-// endpoint here is what makes each profile point at its own workspace — no
-// environment variable, and dsh watches this file and reapplies edits live.
-const dshPatchYaml = computed(() => `- id: agentrq
-  name: '@agentrq/dsh-plugin-agentrq'
-  config:
-    url: "${authenticatedUrl.value}"`);
-
-// Absent keys fall back to the schema defaults, so a row only restates what it
-// changes.
-const dshTuningYaml = computed(() => `- id: agentrq
-  name: '@agentrq/dsh-plugin-agentrq'
-  config:
-    url: "${authenticatedUrl.value}"
-    serverName: agentrq
-    deliverPushes: true
-    catchUpOnStart: true
-    reconnect:
-      initialDelayMs: 1000
-      maxDelayMs: 900000
-    guidance: true
-    requestTimeoutMs: 30000
-    # Each task gets its own dedicated session; set model explicitly so the
-    # very first one has something to start with instead of copying whatever
-    # session happens to already be live.
-    provider: "<provider, e.g. anthropic>"
-    model: "<model id>"
-    cwd: ""`);
-
-function copyToClipboard(text, key) {
-  navigator.clipboard.writeText(text);
-  copiedState.value[key] = true;
-  setTimeout(() => copiedState.value[key] = false, 2000);
-}
-
 const navItems = [
   { id: 'general', label: 'General', icon: 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 11-6 0 3 3 0 016 0z' },
-  { id: 'setup', label: 'Setup', icon: `<svg viewBox="0 0 16 17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M1.62524 8.11636L7.6712 2.07042C8.50598 1.23564 9.85941 1.23564 10.6941 2.07042C11.5289 2.90518 11.5289 4.25861 10.6941 5.09339L6.12821 9.65934" stroke="currentColor"></path><path d="M6.19116 9.59684L10.6941 5.09385C11.5289 4.25908 12.8823 4.25908 13.7171 5.09385L13.7486 5.12534C14.5834 5.96011 14.5834 7.31354 13.7486 8.14831L8.28059 13.6164C8.00233 13.8946 8.00233 14.3457 8.28059 14.6239L9.40336 15.7468" stroke="currentColor"></path><path d="M9.18266 3.58203L4.71116 8.05351C3.87639 8.88826 3.87639 10.2417 4.71116 11.0765C5.54593 11.9112 6.89936 11.9112 7.73414 11.0765L12.2056 6.605" stroke="currentColor"></path></svg>` },
   { id: 'automations', label: 'Automations', icon: 'M13 10V3L4 14h7v7l9-11h-7z' },
   { id: 'notifications', label: 'Notifications', icon: 'M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9' },
   { id: 'memories', label: 'Memories', icon: 'M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253' },
@@ -1451,10 +1015,6 @@ async function load() {
       slackForm.value.channelId = '';
       slackForm.value.channelName = '';
     }
-    try {
-      const tokenRes = await getWorkspaceToken(workspaceId.value);
-      token.value = tokenRes.token || '';
-    } catch (err) { console.error('Failed to fetch token:', err); }
     
     // Load local voice preference
     voiceLanguage.value = localStorage.getItem(`stt_lang_${workspaceId.value}`) || 'auto';
@@ -1498,10 +1058,6 @@ async function save() {
     }
 
     notifySuccess("Workspace settings updated");
-    try {
-      const tokenRes = await getWorkspaceToken(workspaceId.value);
-      token.value = tokenRes.token || '';
-    } catch (err) { console.error('Failed to fetch token:', err); }
   } catch (err) {
     notifyError("Failed to save settings: " + err.message);
   } finally {
@@ -1586,8 +1142,8 @@ async function doResetId() {
     const { id } = await resetWorkspaceId(workspaceId.value);
     // Its tasks are kept under the old id, which no longer exists.
     await clearWorkspaceData(sharedCache(), workspaceId.value);
-    notifySuccess("Workspace ID reset. Set up your agents again with the new MCP URL.");
-    router.replace(`/workspaces/${id}/settings?tab=setup`);
+    notifySuccess("Workspace ID reset. Start its agent again.");
+    router.replace(`/workspaces/${id}`);
   } catch (err) {
     notifyError("Reset failed: " + err.message);
   }
@@ -1684,7 +1240,10 @@ onMounted(() => {
   // Asked once, and the answer does not change what the app does — a cache that
   // gets evicted behaves exactly like one that was never written.
   requestPersistence();
-  if (route.query.tab) {
+  // Setup was a tab once: agents start on the workspace's own page now.
+  if (route.query.tab === 'setup') {
+    router.replace(`/workspaces/${workspaceId.value}`);
+  } else if (route.query.tab) {
     activeTab.value = route.query.tab;
   }
   // Parse slack_error from URL if present

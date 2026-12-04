@@ -429,52 +429,13 @@ For running the production or development stack using the pre-built Docker image
 > [!NOTE]
 > **Agents / AI Assistants:** If you need to set up, configure, run, or diagnose a local self-hosted instance of AgentRQ using Docker, refer to [SETUP.md](SETUP.md) for step-by-step instructions, Docker run commands, and environment variable configurations.
 
-## 🤖 Claude Code & AI Integration
+## 🤖 Agents
 
-AgentRQ is designed for seamless integration as a **Claude Channel**. This allows your AI agents to see tasks assigned to them and respond directly within your Claude session.
-
-Each workspace has its own MCP URL and token (visible in the workspace setup modal). In production, these follow the pattern `https://WORKSPACE_ID.mcp.agentrq.com/`.
-
-### Step 1 — `.mcp.json`
-
-Create a `.mcp.json` file in your local project directory (the leading dot is required). Each project gets its own file so Claude instances stay isolated per workspace. Replace `YOUR_MCP_URL` below with the full URL shown in the setup modal (e.g. `https://WORKSPACE_ID.mcp.agentrq.com/?token=TOKEN`).
-
-```json
-{
-  "mcpServers": {
-    "agentrq-workspace": {
-      "type": "http",
-      "url": "YOUR_MCP_URL"
-    }
-  }
-}
-```
-
-### Step 2 — `.claude/settings.local.json`
-
-Add a `.claude/settings.local.json` file in the same project directory to pre-approve the AgentRQ tools and avoid permission prompts on every action. The wildcard covers every tool the workspace exposes, including any added later:
-
-```json
-{
-  "permissions": {
-    "allow": ["mcp__agentrq-workspace__*"]
-  },
-  "enableAllProjectMcpServers": true,
-  "enabledMcpjsonServers": ["agentrq-workspace"]
-}
-```
-
-### Step 3 — Start Claude
-
-Once both files are in place, launch Claude Code from that project directory:
-
-```bash
-claude --dangerously-load-development-channels server:agentrq-workspace
-```
-
-Claude Code asks you to confirm "Loading development channels" on every start: choose **I am using this for local development**. The flag is what lets the workspace push tasks into the session. Sessions that `agentrqd` starts answer it themselves, for their own workspace's channel only.
-
-> **Tip:** The workspace ID, full MCP URL (with token), and ready-to-paste config snippets are all available in the **Setup** modal inside each AgentRQ workspace.
+Agents run on your own machines. Enrol a machine once on the **Machines** page
+(see **Your own machines** above); it serves every workspace. Then start a
+workspace's agent from the workspace page: Claude Code, Codex, Antigravity, or
+any other agent in the ACP registry. `agentrqd` writes the agent's MCP configuration itself, so there
+is nothing to copy or configure.
 
 ### Available MCP Tools
 When connected, the AI agent has seven tools. Each takes two inputs, `action` and `payload` (the action's fields), e.g. `task {"action": "reply", "payload": {"taskId": "<id>", "text": "On it."}}`; the `help` tool explains them — with no input every tool and its actions, `{"action": "task"}` one tool's actions, and `{"action": "task.create"}` one action's payload with an example.
@@ -499,71 +460,16 @@ See [docs/SKILLS.md](docs/SKILLS.md) for the format, limits, importing, sharing 
 
 ## 🌉 ACP Gateway (Bridge for ACP Agents)
 
-While Claude Code has native support for `claude/notifications`, other agents like **Antigravity** and **Codex** require a bridge to receive real-time task notifications from AgentRQ. The `@agentrq/acp-gateway` connects them to AgentRQ over the [Agent Client Protocol (ACP)](https://agentclientprotocol.com): AgentRQ speaks ACP v1 itself, and the gateway only carries it between the agent and the server.
-
-There is nothing to install — `npx` fetches the gateway, and the gateway fetches
-the agent you name.
-
-### Usage
-
-1. Ensure you have a [`.mcp.json`](#step-1--mcpjson) in your project root.
-2. Log in to your agent once, then start the gateway from the same directory as
-   `.mcp.json`:
-
-```bash
-# Using Antigravity
-npx -y @agentrq/acp-gateway@latest --login --agent antigravity-acp
-npx -y @agentrq/acp-gateway@latest --agent antigravity-acp
-```
-
-```bash
-# Using Codex
-npx -y @agentrq/acp-gateway@latest --login --agent codex-acp
-npx -y @agentrq/acp-gateway@latest --agent codex-acp
-```
-
-Sign out again with `--logout` in place of `--login`.
-
-The gateway will automatically:
-- Connect to your AgentRQ workspace via the URL in `.mcp.json`.
-- Spawn the agent subprocess and bridge standard I/O.
-- Forward task assignments, messages, and permission requests in real-time.
-
-### ACP v1
-
-The gateway needs Node 22 or newer. Every server serves ACP v1 (see
-[Native ACP](docs/SETUP_PRODUCTION.md#native-acp)); the gateway no longer talks
-to AgentRQ over MCP.
-
-## 🌌 Codex (via the ACP Gateway)
-
-[OpenAI Codex](https://github.com/openai/codex) connects through the same
-[ACP Gateway](#-acp-gateway-bridge-for-acp-agents) as every other agent. The
-gateway resolves `codex-acp` from the [ACP registry](https://github.com/agentclientprotocol/registry)
-and runs it for you, so there is nothing to install and nothing to configure
-beyond the `.mcp.json` the gateway reads.
+Agents other than Claude Code, such as Codex and Antigravity, speak the
+[Agent Client Protocol (ACP)](https://agentclientprotocol.com). When you start
+one on a machine, `agentrqd` runs it through `@agentrq/acp-gateway`, which
+fetches the agent from the [ACP registry](https://github.com/agentclientprotocol/registry)
+and carries ACP v1 between it and AgentRQ. There is nothing to install: `npx`
+fetches the gateway, which needs Node 22 or newer on the machine. Every server
+serves ACP v1 (see [Native ACP](docs/SETUP_PRODUCTION.md#native-acp)).
 
 > Earlier releases used a separate `@agentrq/codex-gateway` package and a
 > `.codex/config.toml`. Neither is needed now.
-
-### Setup
-
-1. Ensure you have a [`.mcp.json`](#step-1--mcpjson) in your project root.
-2. Log in — Codex will not open a session until you have. The first run fetches
-   the agent, then hands you its login:
-
-```bash
-npx -y @agentrq/acp-gateway@latest --login --agent codex-acp
-```
-
-3. Start the bridge. Run it from the same directory as `.mcp.json`:
-
-```bash
-npx -y @agentrq/acp-gateway@latest --agent codex-acp
-```
-
-Sign out again with `--logout` in place of `--login`. The registry publishes
-Codex as an npm package, so npx fetches it on first use and keeps it current.
 
 ## 👑 Supervisor (CoreMCP)
 
@@ -672,7 +578,7 @@ npx @deepseek-ai/dsh plugin --profile agentrq-<workspace> add @agentrq/dsh-plugi
 npx @deepseek-ai/dsh --profile agentrq-<workspace>
 ```
 
-Copy the filled-in commands and config block from **Workspace Settings → Setup → DeepSeek Harness**. A dsh profile serves one workspace and carries its own endpoint, so run one profile per workspace and switching workspaces is switching profiles. Delivery, startup catch-up, and reconnect behavior are configurable; see the [plugin README](plugins/deepseek-harness/README.md).
+A dsh profile serves one workspace and carries its own endpoint, so run one profile per workspace and switching workspaces is switching profiles. Delivery, startup catch-up, and reconnect behavior are configurable; see the [plugin README](plugins/deepseek-harness/README.md).
 
 ## 🔌 Integrations
 
