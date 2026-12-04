@@ -20,11 +20,12 @@ afterEach(() => {
   el?.remove()
 })
 
-async function mountWith(status, toolCalls) {
+async function mountWith(status, toolCalls, extra = {}) {
   el = document.createElement('div')
   document.body.appendChild(el)
   app = createApp({
     render: () => h(TrajectoryPanel, {
+      ...extra,
       toolCalls: toolCalls ?? [{ id: 't1', toolName: 'Read a.go', description: 'Read a.go', inputPreview: '{}', status, createdAt: new Date().toISOString() }],
     }),
   })
@@ -82,5 +83,30 @@ describe('a failed tool call', () => {
   it('offers no failed filter when nothing failed', async () => {
     await mountWith('completed')
     expect(el.querySelector('[data-testid="trajectory-failed-filter"]')).toBeNull()
+  })
+})
+
+describe('a tool call seen running while the page is open', () => {
+  const at = (s) => new Date(Date.UTC(2026, 10, 21, 12, 0, s)).toISOString()
+  const calls = [{ id: 't1', toolName: 'Bash', inputPreview: '{"command":"npm test"}', status: 'completed', createdAt: at(1) }]
+  const messages = [{ id: 'm1', sender: 'human', text: 'go', createdAt: at(0) }]
+  const output = () => el.querySelector('[data-testid="trajectory-live-output"]')
+
+  it('shows what the stream said, as plain text, under its summary only', async () => {
+    await mountWith(null, calls, { messages, live: { t1: { status: 'completed', output: '\u001b[32mok\u001b[0m 3 passed' } } })
+    el.querySelector('[data-trajectory-id="t-t1"]').click()
+    await nextTick()
+    expect(output().textContent).toBe('ok 3 passed')
+    expect(el.querySelector('[data-testid="trajectory-tool-output"]')).toBeNull()
+    el.querySelector('[data-trajectory-id="m-m1"]')?.click()
+    await nextTick()
+    expect(output()).toBeNull()
+  })
+
+  it('shows nothing for a call the stream said nothing of', async () => {
+    await mountWith(null, calls)
+    el.querySelector('[data-trajectory-id="t-t1"]').click()
+    await nextTick()
+    expect(output()).toBeNull()
   })
 })

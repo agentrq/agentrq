@@ -143,6 +143,10 @@
                 <span class="text-[9px] font-black uppercase tracking-wider text-red-700 dark:text-red-400">Error</span>
                 <pre data-testid="trajectory-tool-output" class="mt-1 text-[10px] font-mono bg-red-50 text-red-800 border border-red-200 dark:bg-red-500/10 dark:text-red-300 dark:border-transparent p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-all custom-scrollbar">{{ selectedItem.raw.output }}</pre>
               </div>
+              <div v-else-if="liveOutput" class="mt-1">
+                <span class="text-[9px] font-black uppercase tracking-wider text-gray-500 dark:text-zinc-500">Output</span>
+                <pre data-testid="trajectory-live-output" class="mt-1 text-[10px] font-mono bg-gray-50 text-gray-800 border border-gray-200 dark:bg-zinc-950 dark:text-zinc-300 dark:border-transparent p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-all max-h-96 overflow-y-auto custom-scrollbar">{{ liveOutput }}</pre>
+              </div>
             </div>
 
             <!-- Payload (tool only) -->
@@ -187,6 +191,7 @@ import ToggleSwitch from './ToggleSwitch.vue';
 import { renderMarkdown } from '../utils/markdown';
 import { withClock } from '../composables/useTimeFormat';
 import { agentDisplayName } from '../composables/useAgentPicker';
+import { plainOutput } from '../composables/useToolActivity';
 import {
   TRAJECTORY_LANES,
   buildTrajectory,
@@ -208,6 +213,8 @@ const props = defineProps({
   loadingEarlier: { type: Boolean, default: false },
   // Names a reply's agent as the chat does.
   workspace: { type: Object, default: null },
+  // What the stream said of each tool call while the page was open, by id.
+  live: { type: Object, default: () => ({}) },
 });
 defineEmits(['load-earlier']);
 // Held by the task page, which outlives this panel across Chat/Trajectory switches.
@@ -251,6 +258,8 @@ const emptyListMessage = computed(() => {
 
 const selectedId = ref(null);
 const selectedItem = computed(() => items.value.find(it => it.id === selectedId.value) || null);
+// What the selected call said on the stream: only while the page is open.
+const liveOutput = computed(() => (selectedItem.value?.lane === 'tool' ? plainOutput(props.live[selectedItem.value.raw.id]?.output) : ''));
 
 // A row the reader chose: they have taken over from Follow.
 function pick(id) {
