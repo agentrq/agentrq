@@ -383,7 +383,7 @@ On Windows go-pty looks for a bare `npx` in the working directory, never on PATH
 
 ## Agents start with the login shell's environment
 
-Started by systemd or launchd, the daemon never saw the shell profile. So `profileEnv` reads `$SHELL -l -i` once, before the links connect, and `gitEnv` adds the variables the daemon lacks plus the profile's PATH. Agents and the gateway lookups use `gitEnv`, and find npx with `commandIn`, because os/exec and the pty search only the daemon's own PATH. Without this, npx fetches acp-gateway from a private registry with no `NPM_TOKEN` and gets a 401. Never read the profile on a launch: the frame loop would wait for it.
+Started by systemd or launchd, the daemon never saw the shell profile; started at a terminal, it kept that terminal's environment through every re-exec. So `profileEnv` reads `$SHELL -l -i` once, however it was started, before the links connect, and `gitEnv` adds the variables the daemon lacks plus the profile's PATH. Agents and the gateway lookups use `gitEnv`, and find npx with `commandIn`, because os/exec and the pty search only the daemon's own PATH. Without this, npx fetches acp-gateway from a private registry with no `NPM_TOKEN` and gets a 401. Never read the profile on a launch: the frame loop would wait for it. Read it in a session of its own (`Setsid`), not a process group: under `serve --foreground` an interactive shell in a background group is stopped by the terminal, and the read always timed out.
 
 ## A fork runs in a folder the daemon makes, and only a daemon that says so
 

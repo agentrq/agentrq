@@ -64,6 +64,51 @@ func sessionCaps(perProfile, perMachine int) (int, int, error) {
 	return perProfile, perMachine, nil
 }
 
+// indexFlags adds --npm-registry and --pypi-index to a command, serve's or
+// the enrolment's that starts it, and returns what applies them.
+func indexFlags(fs *flag.FlagSet) func(setenv func(k, v string) error) error {
+	npm := fs.String("npm-registry", "", "the npm registry npx installs acp-gateway and its agents from (default npm's own setting)")
+	pypi := fs.String("pypi-index", "", "the Python package index uvx installs agents from (default uv's own setting)")
+	return func(setenv func(k, v string) error) error { return packageIndexes(*npm, *pypi, setenv) }
+}
+
+// packageIndexes hands --npm-registry and --pypi-index to every process the
+// daemon starts, through the variables npm and uv read themselves: an
+// argument on the daemon's npx reached the gateway alone, and the npx or uvx
+// the gateway runs to install an agent still went to the public index. Left
+// in the environment, they also survive a restart or update from the panel.
+// Empty keeps the tool's own setting. Both of uv's names are set: uv reads
+// UV_DEFAULT_INDEX, and one older than 0.4.23 only UV_INDEX_URL.
+//
+// Credentials stay in ~/.npmrc and ~/.netrc: on the command line, kept for
+// every re-exec, a token would be in every `ps`.
+func packageIndexes(npmRegistry, pypiIndex string, setenv func(k, v string) error) error {
+	for _, ix := range []struct {
+		flag, url string
+		vars      []string
+	}{
+		{"--npm-registry", npmRegistry, []string{"npm_config_registry"}},
+		{"--pypi-index", pypiIndex, []string{"UV_DEFAULT_INDEX", "UV_INDEX_URL"}},
+	} {
+		if ix.url == "" {
+			continue
+		}
+		u, err := url.Parse(ix.url)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return fmt.Errorf("%s must be an http or https URL: %q", ix.flag, ix.url)
+		}
+		if u.User != nil {
+			return fmt.Errorf("%s must not carry credentials, which every `ps` would show: put them in ~/.npmrc or ~/.netrc", ix.flag)
+		}
+		for _, k := range ix.vars {
+			if err := setenv(k, ix.url); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // forksDir validates --forks-dir. Empty keeps the default, ~/.agentrq/forks.
 //
 // Absolute only: a relative one would move with whatever folder the daemon
@@ -104,6 +149,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	maxPerProfile := fs.Int("max-per-profile", sessionsPerProfile, "most agents one account may run here (0 for no limit)")
 	maxPerMachine := fs.Int("max-per-machine", sessionsPerMachine, "most agents this machine will run at once (0 for no limit)")
 	forksFlag := fs.String("forks-dir", "", "the folder workspace forks are made in (default ~/.agentrq/forks)")
+	indexes := indexFlags(fs)
 	proxySettings := proxyFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -119,6 +165,9 @@ func cmdServe(ctx context.Context, args []string) error {
 	}
 	forks, err := forksDir(*forksFlag)
 	if err != nil {
+		return err
+	}
+	if err := indexes(os.Setenv); err != nil {
 		return err
 	}
 

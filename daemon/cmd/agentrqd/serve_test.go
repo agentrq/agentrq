@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -72,6 +73,45 @@ func TestForksDir(t *testing.T) {
 	}
 	if err := cmdServe(context.Background(), []string{"--forks-dir", "forks"}); err == nil || !strings.Contains(err.Error(), "--forks-dir") {
 		t.Errorf("serve with a relative --forks-dir: %v", err)
+	}
+}
+
+// --npm-registry and --pypi-index reach every npx and uvx the daemon starts,
+// the gateway's own included, as the variables npm and uv read; only an http
+// or https URL, and never one carrying a credential.
+func TestPackageIndexes(t *testing.T) {
+	set := map[string]string{}
+	setenv := func(k, v string) error { set[k] = v; return nil }
+	if err := packageIndexes("", "", setenv); err != nil || len(set) != 0 {
+		t.Errorf("no indexes = %v, set %v; want the tools' own settings", err, set)
+	}
+	const npm, pypi = "https://artifactory.example.com/api/npm/npm/", "https://artifactory.example.com/api/pypi/pypi/simple"
+	if err := packageIndexes(npm, pypi, setenv); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"npm_config_registry": npm, "UV_DEFAULT_INDEX": pypi, "UV_INDEX_URL": pypi}
+	if !maps.Equal(set, want) {
+		t.Errorf("set %v, want %v", set, want)
+	}
+	for _, bad := range []string{"artifactory.example.com", "file:///etc", "https://", "%zz", "https://me:t0ken@artifactory.example.com/"} {
+		if err := packageIndexes(bad, "", setenv); err == nil {
+			t.Errorf("--npm-registry %q was accepted", bad)
+		}
+		if err := packageIndexes("", bad, setenv); err == nil {
+			t.Errorf("--pypi-index %q was accepted", bad)
+		}
+	}
+	if err := packageIndexes("", "https://me:t0ken@example.com/", setenv); err == nil || strings.Contains(err.Error(), "t0ken") {
+		t.Errorf("a credential in the URL: %v; want refused, without echoing it", err)
+	}
+	failing := func(string, string) error { return errors.New("no env") }
+	if err := packageIndexes(npm, "", failing); err == nil {
+		t.Error("a failed setenv was not reported")
+	}
+	for _, flag := range []string{"--npm-registry", "--pypi-index"} {
+		if err := cmdServe(context.Background(), []string{flag, "ftp://x"}); err == nil || !strings.Contains(err.Error(), flag) {
+			t.Errorf("serve with a bad %s: %v", flag, err)
+		}
 	}
 }
 
