@@ -16,6 +16,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -23,6 +25,7 @@ import (
 	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
 )
 
 const testJWTSecret = "test-secret-for-events-handler"
@@ -511,6 +514,25 @@ func TestMCPTaskDefaultsReadTheWorkspaceFresh(t *testing.T) {
 	}
 	if !task.AllowAllCommands || !task.ClearContext {
 		t.Errorf("expected the workspace's current defaults, got allowAll=%v clearContext=%v", task.AllowAllCommands, task.ClearContext)
+	}
+}
+
+// The server's task listing is the workspace owner's, filtered as it asks:
+// the lanes count only the agents' tasks.
+func TestWorkspaceTasksListsAsTheServerAsks(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	repo := mock_repository.NewMockRepository(ctrl)
+	ctx := context.Background()
+	owner := monoflake.ID(100).String()
+	want := []model.Task{{ID: 9}}
+	repo.EXPECT().ListTasks(ctx, entity.ListTasksRequest{WorkspaceID: 5, UserID: owner, Status: []string{"ongoing"}, Assignee: "agent", Limit: 2}, int64(100)).
+		Return(want, nil)
+
+	got, err := workspaceTasks(repo, 5, owner)(ctx, mcp.ListTasksFilter{Status: []string{"ongoing"}, Assignee: "agent", Limit: 2})
+	if err != nil || len(got) != 1 || got[0].ID != 9 {
+		t.Errorf("listed %+v, %v; want task 9", got, err)
 	}
 }
 

@@ -558,6 +558,28 @@ func (e *engineV1) busySession(taskID int64) *session {
 	return nil
 }
 
+// release forgets a task's session, which another agent now has: handed
+// back, the task opens a new one rather than go on in this conversation. An
+// idle session is closed; one whose turn is still ending stays until it is
+// evicted, so the turn ends as any other.
+func (e *engineV1) release(taskID int64) {
+	e.mu.Lock()
+	s := e.sessions.byTask[taskID]
+	if s == nil {
+		e.mu.Unlock()
+		return
+	}
+	delete(e.sessions.byTask, taskID)
+	idle := !s.busy
+	if idle {
+		e.sessions.remove(s)
+	}
+	e.mu.Unlock()
+	if idle {
+		e.closeSession(s)
+	}
+}
+
 func (e *engineV1) ownsTask(taskID int64) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()

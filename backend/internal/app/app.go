@@ -574,15 +574,7 @@ func New(cfg Config) (*App, error) {
 				uid := monoflake.IDFromBase62(workspaceOwner).Int64()
 				return repo.GetTask(ctx, workspaceID, taskID, uid)
 			},
-			func(ctx context.Context, filter mcp.ListTasksFilter) ([]model.Task, error) {
-				uid := monoflake.IDFromBase62(workspaceOwner).Int64()
-				return repo.ListTasks(ctx, entity.ListTasksRequest{
-					WorkspaceID: workspaceID,
-					UserID:      workspaceOwner,
-					Status:      filter.Status,
-					Limit:       filter.Limit,
-				}, uid)
-			},
+			workspaceTasks(repo, workspaceID, workspaceOwner),
 			func(ctx context.Context) (model.Task, error) {
 				uid := monoflake.IDFromBase62(workspaceOwner).Int64()
 				return repo.GetNextTask(ctx, workspaceID, uid)
@@ -1122,6 +1114,19 @@ func mcpTaskDefaults(ctx context.Context, repo base.Repository, workspaceID int6
 		task.ClearContext = workspace.ClearContextDefault
 	}
 	return task
+}
+
+// workspaceTasks lists a workspace's tasks for its server, as filter asks.
+func workspaceTasks(repo base.Repository, workspaceID int64, owner string) mcp.ListTasksFunc {
+	return func(ctx context.Context, filter mcp.ListTasksFilter) ([]model.Task, error) {
+		return repo.ListTasks(ctx, entity.ListTasksRequest{
+			WorkspaceID: workspaceID,
+			UserID:      owner,
+			Status:      filter.Status,
+			Assignee:    filter.Assignee,
+			Limit:       filter.Limit,
+		}, monoflake.IDFromBase62(owner).Int64())
+	}
 }
 
 // workspaceNotes reads the workspace's notes for its agent as they are now, so

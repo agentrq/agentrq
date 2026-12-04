@@ -127,14 +127,23 @@ func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, linkID, agent stri
 // none or cannot be read, and then any agent may have it, as before tasks
 // named theirs.
 func (ps *WorkspaceServer) taskAgentID(ctx context.Context, taskID int64) int64 {
+	agentID, _ := ps.taskAgent(ctx, taskID)
+	return agentID
+}
+
+// taskAgent is taskAgentID, and whether the task is still to be taken up:
+// only such a task is claimed, since one already ongoing is some agent's,
+// which may not have said so (it took the task up before tasks were named,
+// or before a restart emptied held).
+func (ps *WorkspaceServer) taskAgent(ctx context.Context, taskID int64) (int64, bool) {
 	if ps.agentSessions == nil || ps.getTask == nil {
-		return 0
+		return 0, false
 	}
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
-		return 0
+		return 0, false
 	}
-	return t.AgentID
+	return t.AgentID, t.Status == "notstarted"
 }
 
 // runsAgent reports whether an agent is the one agentID names, by the id it
@@ -205,9 +214,10 @@ func (ps *WorkspaceServer) roomFor(taskAgentID int64, ongoing []model.Task) (age
 	return agentlink.ClientInfo{}, false
 }
 
-// ongoingTasks lists the workspace's ongoing tasks but skipID.
+// ongoingTasks lists the agents' ongoing tasks but skipID; the human's own
+// hold no agent's lane, as the poller counts them.
 func (ps *WorkspaceServer) ongoingTasks(ctx context.Context, skipID int64) ([]model.Task, error) {
-	ongoing, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing"}})
+	ongoing, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing"}, Assignee: "agent"})
 	return slices.DeleteFunc(ongoing, func(t model.Task) bool { return t.ID == skipID }), err
 }
 
@@ -215,14 +225,27 @@ func (ps *WorkspaceServer) ongoingTasks(ctx context.Context, skipID int64) ([]mo
 // rule the queue offers by. A listing that fails counts as room: a task
 // withheld is never re-offered, one pushed too early is.
 func (ps *WorkspaceServer) HasRoomFor(ctx context.Context, taskID int64) bool {
+	return ps.hasRoom(ctx, taskID, taskID)
+}
+
+// HasRoomForFork is HasRoomFor for a fork of sourceID, before the fork
+// exists: it names the source's agent, which the source itself, when
+// ongoing, keeps busy.
+func (ps *WorkspaceServer) HasRoomForFork(ctx context.Context, sourceID int64) bool {
+	return ps.hasRoom(ctx, sourceID, 0)
+}
+
+// hasRoom reports whether the agent agentOf names is free, with every ongoing
+// task but skipID counted.
+func (ps *WorkspaceServer) hasRoom(ctx context.Context, agentOf, skipID int64) bool {
 	if ps.listTasks == nil {
 		return true
 	}
-	ongoing, err := ps.ongoingTasks(ctx, taskID)
+	ongoing, err := ps.ongoingTasks(ctx, skipID)
 	if err != nil {
 		return true
 	}
-	_, ok := ps.roomFor(ps.taskAgentID(ctx, taskID), ongoing)
+	_, ok := ps.roomFor(ps.taskAgentID(ctx, agentOf), ongoing)
 	return ok
 }
 

@@ -59,8 +59,9 @@ type GetTaskFunc func(ctx context.Context, taskID int64) (model.Task, error)
 
 // ListTasksFilter specifies optional filters for listing tasks.
 type ListTasksFilter struct {
-	Status []string
-	Limit  int
+	Status   []string
+	Assignee string
+	Limit    int
 }
 
 type ListTasksFunc func(ctx context.Context, filter ListTasksFilter) ([]model.Task, error)
@@ -761,8 +762,8 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 
 	// A task that names its agent goes to that agent alone, never to another
 	// that happens to be free; one naming none, with several attached, to one.
-	agentID := ps.taskAgentID(ctx, taskID)
-	if agentID == 0 {
+	agentID, waiting := ps.taskAgent(ctx, taskID)
+	if agentID == 0 && waiting {
 		agentID = ps.claimUnnamed(ctx, taskID)
 	}
 
@@ -928,6 +929,14 @@ func (ps *WorkspaceServer) SendCancelNotification(ctx context.Context, taskID in
 	return StopOutcome{Stopped: true}
 }
 
+// ReleaseTask has every native link forget its session for a task handed to
+// another agent, so the agent that left it starts afresh if it comes back.
+func (ps *WorkspaceServer) ReleaseTask(ctx context.Context, taskID int64) {
+	for _, link := range ps.agentLinks() {
+		link.ReleaseTask(ctx, taskID)
+	}
+}
+
 // outstandingRequestIDs lists the approval requests a task is waiting on.
 func (ps *WorkspaceServer) outstandingRequestIDs(taskID int64) []string {
 	ps.requestTaskIDsMu.RLock()
@@ -1062,7 +1071,7 @@ func (ps *WorkspaceServer) clearContextFor(ctx context.Context, task model.Task)
 	if !task.ClearContext || ps.clearAgentContext == nil {
 		return
 	}
-	if ps.wasContextCleared(task.ID) {
+	if ps.wasContextCleared(task.ID) || !ps.goesToClaudeCode(ctx, task) {
 		return
 	}
 	if err := ps.clearAgentContext(ctx); err != nil {
@@ -1085,7 +1094,37 @@ func (ps *WorkspaceServer) clearContextFor(ctx context.Context, task model.Task)
 // immediately, rather than waiting for StartPoller. They hold an entity, not
 // a model.Task, and need nothing else off it than what clearContextFor reads.
 func (ps *WorkspaceServer) ClearContextForTask(ctx context.Context, taskID int64, clearContext bool) {
-	ps.clearContextFor(ctx, model.Task{ID: taskID, ClearContext: clearContext})
+	if !clearContext {
+		return
+	}
+	ps.clearContextFor(ctx, model.Task{ID: taskID, ClearContext: true, AgentID: ps.taskAgentID(ctx, taskID)})
+}
+
+// claudeCodeAgent is what Claude Code goes by, as an MCP client and as an
+// agent started on a machine: the one agent /clear is typed into.
+const claudeCodeAgent = "claude-code"
+
+// goesToClaudeCode reports whether a task is handed to Claude Code: the agent
+// it names, else, with several agents attached, the free one claimUnnamed
+// gives it to. /clear reaches only Claude Code, so a task going to another
+// agent must not wipe Claude Code's context, which may be another task's.
+// With one agent the workspace is one lane, and the clear goes out as before.
+func (ps *WorkspaceServer) goesToClaudeCode(ctx context.Context, task model.Task) bool {
+	if ps.agentSessions == nil {
+		return true
+	}
+	if task.AgentID != 0 {
+		return ps.agentSessions.AgentID(claudeCodeAgent) == task.AgentID
+	}
+	if len(ps.Agents()) < 2 || ps.listTasks == nil {
+		return true
+	}
+	ongoing, err := ps.ongoingTasks(ctx, task.ID)
+	if err != nil {
+		return false
+	}
+	agent, ok := ps.roomFor(0, ongoing)
+	return ok && launchName(&agent) == claudeCodeAgent
 }
 
 // markContextCleared records that a task's `/clear` has gone out, so the ticks

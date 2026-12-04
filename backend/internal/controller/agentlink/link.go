@@ -24,6 +24,9 @@ type Link interface {
 	// CancelTask stops the task's turn, reporting whether the link had one
 	// running or waiting.
 	CancelTask(ctx context.Context, taskID int64) bool
+	// ReleaseTask forgets the session the link holds for the task, which
+	// went to another agent: handed back, it starts afresh.
+	ReleaseTask(ctx context.Context, taskID int64)
 	// DeliverVerdict answers a permission request the link raised.
 	DeliverVerdict(ctx context.Context, requestID, behavior string) bool
 	// SetModel switches the model of one of the link's ACP sessions.

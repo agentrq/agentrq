@@ -124,11 +124,24 @@ type fakeWorkspaceServer struct {
 	// room is what HasRoomFor answers; roomAsked, the task it was asked for.
 	room      bool
 	roomAsked []int64
+	// forkRoomAsked lists the tasks HasRoomForFork was asked about.
+	forkRoomAsked []int64
+	// released lists the tasks ReleaseTask was asked to forget.
+	released []int64
 }
 
 func (f *fakeWorkspaceServer) HasRoomFor(ctx context.Context, taskID int64) bool {
 	f.roomAsked = append(f.roomAsked, taskID)
 	return f.room
+}
+
+func (f *fakeWorkspaceServer) HasRoomForFork(ctx context.Context, sourceID int64) bool {
+	f.forkRoomAsked = append(f.forkRoomAsked, sourceID)
+	return f.room
+}
+
+func (f *fakeWorkspaceServer) ReleaseTask(ctx context.Context, taskID int64) {
+	f.released = append(f.released, taskID)
 }
 
 func (f *fakeWorkspaceServer) SetAgentModel(ctx context.Context, agent, modelID string) error {

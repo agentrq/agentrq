@@ -194,3 +194,20 @@ func TestSetClaudeOption_FindsClaudeCodeBesideAnotherAgent(t *testing.T) {
 		t.Errorf("asked about %q, want Claude Code's session", crud.asked[0].Agent)
 	}
 }
+
+// A machine that cannot be reached does not keep the agents on the others
+// running: each is stopped, and the refusal is still the answer.
+func TestStop_StopsTheRestPastAnOfflineMachine(t *testing.T) {
+	l, crud, c := launcher()
+	crud.active = &entity.SessionView{ID: session9, MachineID: monoflake.ID(6).String(), Status: "running"}
+	crud.others = []entity.SessionView{codexSession(3)}
+
+	_, err := l.Stop(context.Background(), StopRequest{UserID: "user-1", WorkspaceID: workspace1})
+	wantRefusal(t, err, entity.ErrLaunchBusy, "that machine is not connected")
+	if ids := killedIDs(t, c); len(ids) != 1 || ids[0] != 3 {
+		t.Errorf("killed %v, want session 3, on the machine still connected", ids)
+	}
+	if len(crud.killed) != 1 {
+		t.Errorf("counted %+v, want the one stop that went out", crud.killed)
+	}
+}

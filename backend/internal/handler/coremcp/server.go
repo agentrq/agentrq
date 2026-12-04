@@ -900,13 +900,26 @@ func (s *WorkspaceServer) handleUpdateTaskAllowAll(ctx context.Context, req *mcp
 func (s *WorkspaceServer) handleUpdateScheduledTask(ctx context.Context, req *mcp.CallToolRequest, args UpdateScheduledTaskParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "updateScheduledTask", parseID(args.WorkspaceID))
 	userID := getUserID(ctx)
+	// The update replaces every field, and this tool sets only some: the rest
+	// (who the runs are for, their commands, clearing the context, and the
+	// agent, model and effort they run on) are kept as the task has them.
+	cur, err := s.crud.GetTask(ctx, entity.GetTaskRequest{UserID: userID, WorkspaceID: parseID(args.WorkspaceID), TaskID: parseID(args.TaskID)})
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
 	res, err := s.crud.UpdateScheduledTask(ctx, entity.UpdateScheduledTaskRequest{
-		UserID:       userID,
-		WorkspaceID:  parseID(args.WorkspaceID),
-		TaskID:       parseID(args.TaskID),
-		Title:        args.Title,
-		Body:         args.Body,
-		CronSchedule: args.CronSchedule,
+		UserID:           userID,
+		WorkspaceID:      parseID(args.WorkspaceID),
+		TaskID:           parseID(args.TaskID),
+		Title:            args.Title,
+		Body:             args.Body,
+		CronSchedule:     args.CronSchedule,
+		Assignee:         cur.Task.Assignee,
+		AllowAllCommands: cur.Task.AllowAllCommands,
+		ClearContext:     cur.Task.ClearContext,
+		ChosenAgent:      cur.Task.ChosenAgent,
+		ChosenModel:      cur.Task.ChosenModel,
+		ChosenEffort:     cur.Task.ChosenEffort,
 	})
 	if err != nil {
 		return errorResponse(err), nil, nil

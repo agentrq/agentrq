@@ -556,12 +556,6 @@ describe('each tool calls the interface the way the UI does', () => {
       'sendA2uiAction',
       ['ws1', 't1', { messageId: 'm1', surfaceId: 's1', name: 'approve', sourceComponentId: 'ok', context: { env: 'prod' } }],
     ],
-    [
-      'updateScheduledTask',
-      { workspaceId: 'ws1', taskId: 't1', title: 'T', body: 'B', assignee: 'agent', cronSchedule: '0 9 * * *' },
-      'updateScheduledTask',
-      ['ws1', 't1', 'T', 'B', 'agent', '0 9 * * *', false],
-    ],
     ['getTaskCounts', { workspaceId: 'ws1' }, 'fetchTaskCounts', ['ws1']],
     ['getGlobalTaskStats', {}, 'fetchGlobalTaskStats', []],
 
@@ -700,6 +694,36 @@ describe('each tool calls the interface the way the UI does', () => {
     await found.execute(input, { signal: undefined });
 
     expect(calls).toEqual([{ method, args }]);
+  });
+});
+
+describe('updateScheduledTask', () => {
+  /** A catalogue whose getTask answers task, recording every call. */
+  function withTask(task) {
+    const calls = [];
+    const stub = {
+      getTask: (...args) => { calls.push({ method: 'getTask', args }); return Promise.resolve({ task }); },
+      updateScheduledTask: (...args) => { calls.push({ method: 'updateScheduledTask', args }); return Promise.resolve({ ok: true }); },
+    };
+    return { tool: build({ api: stub }).find((t) => t.name === 'updateScheduledTask'), calls };
+  }
+  const input = { workspaceId: 'ws1', taskId: 't1', title: 'T', body: 'B', assignee: 'agent', cronSchedule: '0 9 * * *' };
+
+  // The update replaces the whole template: what the tool does not set is
+  // sent as the task has it, or editing a title would wipe it.
+  it('keeps the agent, model, effort and clearing the context the task has', async () => {
+    const { tool, calls } = withTask({ clearContext: true, chosenAgent: 'codex-acp', chosenModel: 'gpt-5', chosenEffort: 'high' });
+    await tool.execute(input, {});
+    expect(calls).toEqual([
+      { method: 'getTask', args: ['ws1', 't1'] },
+      { method: 'updateScheduledTask', args: ['ws1', 't1', 'T', 'B', 'agent', '0 9 * * *', false, true, { agent: 'codex-acp', model: 'gpt-5', effort: 'high' }] },
+    ]);
+  });
+
+  it('sends no choice for a task that has none', async () => {
+    const { tool, calls } = withTask(undefined);
+    await tool.execute({ ...input, allowAllCommands: true }, {});
+    expect(calls[1]).toEqual({ method: 'updateScheduledTask', args: ['ws1', 't1', 'T', 'B', 'agent', '0 9 * * *', true, false, null] });
   });
 });
 

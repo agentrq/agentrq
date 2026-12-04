@@ -391,7 +391,7 @@ func (h *handler) forkTask() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 
-		room := h.agentHasRoom(ctx, rq.WorkspaceID, rq.UserID, 0)
+		room := h.forkHasRoom(ctx, rq.WorkspaceID, rq.UserID, rq.TaskID)
 		rq.Status = "notstarted"
 		if room {
 			rq.Status = "ongoing"
@@ -410,6 +410,15 @@ func (h *handler) forkTask() fiber.Handler {
 		c.Status(http.StatusCreated)
 		return c.Send(mapper.FromForkTaskResponseEntityToHTTPResponse(rs))
 	}
+}
+
+// forkHasRoom reports whether a fork of sourceID can be pushed now. The fork
+// names the source's agent, so it is room for that agent that counts, not
+// for whichever agent is free: that one would not be handed the fork. With
+// no server there is nobody to push to, and the fork waits for the poller.
+func (h *handler) forkHasRoom(ctx context.Context, workspaceID int64, userID string, sourceID int64) bool {
+	srv := h.mcpManager.Get(workspaceID, userID)
+	return srv != nil && srv.HasRoomForFork(ctx, sourceID)
 }
 
 // reopenedNotice is the line ending what the agent is told of a reply that
@@ -726,6 +735,7 @@ func (h *handler) handOffTask() fiber.Handler {
 		}
 		if srv := h.mcpManager.Get(rq.WorkspaceID, rq.UserID); srv != nil {
 			srv.SendCancelNotification(ctx, rq.TaskID)
+			srv.ReleaseTask(ctx, rq.TaskID)
 			if h.agentHasRoom(ctx, rq.WorkspaceID, rq.UserID, rq.TaskID) {
 				h.pushTaskToAgent(ctx, rq.UserID, rs.Task)
 			}

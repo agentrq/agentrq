@@ -35,6 +35,12 @@ func (l *link) CancelTask(_ context.Context, taskID int64) bool {
 	return had
 }
 
+// ReleaseTask forgets the task's session; a turn still running on it is to
+// be stopped first, with CancelTask.
+func (l *link) ReleaseTask(_ context.Context, taskID int64) {
+	l.e.release(taskID)
+}
+
 func (l *link) DeliverVerdict(_ context.Context, requestID, behavior string) bool {
 	return l.e.verdict(requestID, behavior)
 }
