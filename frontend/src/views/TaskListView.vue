@@ -137,7 +137,7 @@
                 <!-- Consistent Compact Task Item (KeywordInbox Style) -->
                 <!-- On a phone the hover buttons sit behind the row, a swipe left away. -->
                 <TaskSwipeRow :row-key="task.id" :enabled="isMobile && !isTeamMode"
-                              :actions="swipeActions(task, isArchived(task), { reorder: filterType === 'notstarted' && !isArchived(task) })"
+                              :actions="swipeActions(task, isArchived(task), { reorder: canReorder(grp, task) })"
                               @action="(key) => onSwipeAction(key, grp.tasks, task)"
                               class="-mx-4 @min-[48rem]:mx-0 mb-1 rounded-xl">
                 <div @click="openTask(task)"
@@ -156,7 +156,7 @@
                     <div class="flex items-center gap-2 relative">
                        <!-- Action Menu: hover on desktop, a swipe away on a phone, as in a workspace's list -->
                        <div v-if="!isTeamMode && !isMobile" class="opacity-0 group-hover:opacity-100 flex items-center gap-1 mr-2 transition-opacity duration-150">
-                          <template v-if="filterType === 'notstarted' && !isArchived(task)">
+                          <template v-if="canReorder(grp, task)">
                             <button @click.stop="reorderTask(grp.tasks, task, -1)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Up">
                               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7" /></svg>
                             </button>
@@ -539,6 +539,9 @@ const handleAction = async (task, action) => {
     notifyError(`Failed to ${action} task: ` + err.message);
   }
 };
+
+// A lone task has nowhere to move, so it gets no up/down buttons.
+const canReorder = (grp, task) => filterType.value === 'notstarted' && !isArchived(task) && grp.tasks.length > 1;
 
 const reorderTask = async (groupTasks, task, direction) => {
   const newOrder = orderForStep(groupTasks, task, direction);
