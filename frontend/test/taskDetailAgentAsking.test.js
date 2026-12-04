@@ -1,0 +1,152 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/**
+ * The task's working line when the agent is stopped on a question in its
+ * terminal (#1669).
+ *
+ * A turn waiting on an answer typed into the terminal still has no usage
+ * footer, so the line kept saying the agent was working, for hours, on the
+ * screen the person was looking at. It must say who it waits for, and lead
+ * to the terminal.
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createApp, h, ref } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+
+const push = vi.fn()
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ params: { id: 'ws1', taskId: 't1' } }),
+  useRouter: () => ({ push }),
+}))
+
+const events = ref([])
+vi.mock('../src/useEventBus', () => ({
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events, isConnected: ref(false) }),
+}))
+
+vi.mock('../src/composables/useSpeechToText', () => ({
+  useSpeechToText: () => ({
+    isRecording: ref(false),
+    isTranscribing: ref(false),
+    isModelLoading: ref(false),
+    modelProgress: ref(0),
+    error: ref(null),
+    isSupported: ref(false),
+    toggleRecording: vi.fn(),
+  }),
+}))
+
+vi.mock('../src/composables/useCachedTasks', () => ({
+  cacheTask: vi.fn(),
+  cacheTaskUpdate: (_cache, current, payload) => ({ ...current, ...payload }),
+  sharedCache: () => null,
+}))
+
+const WORKSPACE = { id: 'ws1', name: 'Ops', agentConnected: true, agentSupportsStop: true }
+
+const workingTask = () => ({
+  id: 't1',
+  title: 'Ship it',
+  status: 'ongoing',
+  assignee: 'agent',
+  body: '',
+  messages: [{ id: 'h1', sender: 'human', text: 'do the thing', createdAt: '2026-09-22T07:00:00Z' }],
+  toolCalls: [],
+})
+
+const fetchWorkspaceSession = vi.fn(() => Promise.resolve({ id: 'sess9', kind: 'claude-code', status: 'running' }))
+
+vi.mock('../src/api', () => ({
+  getWorkspace: () => Promise.resolve({ workspace: WORKSPACE }),
+  getTask: () => Promise.resolve({ task: workingTask() }),
+  fetchUser: () => Promise.resolve({ id: 'u1', name: 'Dev' }),
+  fetchTasks: () => Promise.resolve({ tasks: [] }),
+  fetchWorkspaceSession: (...args) => fetchWorkspaceSession(...args),
+  respondToTask: vi.fn(),
+  getAttachmentUrl: () => '',
+  getWorkspaceToken: vi.fn(),
+  archiveWorkspace: vi.fn(),
+  unarchiveWorkspace: vi.fn(),
+  updateWorkspace: vi.fn(),
+  updateTaskStatus: vi.fn(),
+  updateTaskAssignee: vi.fn(),
+  sendPermissionVerdict: vi.fn(),
+  respondToElicitation: vi.fn(),
+  stopTask: vi.fn(),
+  updateTaskAllowAllCommands: vi.fn(),
+  recordTelemetry: () => Promise.resolve(),
+  API_BASE_URL: '/api/v1',
+}))
+
+const { default: TaskDetailView } = await import('../src/views/TaskDetailView.vue')
+const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+const mounted = []
+
+async function mount(asking) {
+  const el = document.createElement('div')
+  document.body.appendChild(el)
+  const app = createApp({ render: () => h(TaskDetailView) })
+  mounted.push(app)
+  const pinia = createPinia()
+  app.use(pinia)
+  setActivePinia(pinia)
+  const store = useWorkspaceStore()
+  store.workspaces = [{ ...WORKSPACE, agentAsking: asking }]
+  app.component('RouterLink', {
+    props: ['to'],
+    setup: (p, { slots }) => () => h('a', { href: p.to }, slots.default?.()),
+  })
+  app.directive('click-outside', {})
+  app.mount(el)
+  await settle()
+  const line = () => el.querySelector('[data-testid="agent-working"]')
+  const link = () => el.querySelector('[data-testid="agent-asking-terminal"]')
+  return { el, store, line, link }
+}
+
+beforeEach(() => {
+  while (mounted.length) mounted.pop().unmount()
+  document.body.innerHTML = ''
+  events.value = []
+  fetchWorkspaceSession.mockClear()
+  push.mockClear()
+})
+
+describe('the working line while a question waits in the terminal', () => {
+  it('says the agent is working, with no link, when nothing waits', async () => {
+    const { line, link } = await mount(false)
+    expect(line().textContent).toContain('is working')
+    expect(line().className).not.toContain('yellow')
+    expect(link()).toBeNull()
+  })
+
+  it('turns yellow, says it waits for you, and links to the terminal', async () => {
+    const { line, link } = await mount(true)
+    expect(line().textContent).toContain('is waiting for you in its terminal')
+    expect(line().textContent).not.toContain('is working')
+    expect(line().className).toContain('yellow')
+    expect(fetchWorkspaceSession).toHaveBeenCalledWith('ws1')
+    expect(link().getAttribute('href')).toBe('/sessions/sess9')
+  })
+
+  it('goes back to working once the question is answered', async () => {
+    const { store, line, link } = await mount(true)
+    store.updateAgentAsking('ws1', false)
+    await settle()
+    expect(line().textContent).toContain('is working')
+    expect(line().className).not.toContain('yellow')
+    expect(link()).toBeNull()
+  })
+
+  it('still says it waits, without a link, when the session cannot be read', async () => {
+    fetchWorkspaceSession.mockImplementationOnce(() => Promise.reject(new Error('gone')))
+    const { line, link } = await mount(true)
+    expect(line().textContent).toContain('is waiting for you in its terminal')
+    expect(link()).toBeNull()
+  })
+})
