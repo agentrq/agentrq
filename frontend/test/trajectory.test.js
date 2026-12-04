@@ -556,13 +556,16 @@ describe('messagesSince', () => {
 })
 
 describe('detailTabForKey', () => {
-  const tool = [{ key: 'summary' }, { key: 'payload' }]
-  const written = [{ key: 'summary' }, { key: 'content' }]
+  const tool = [{ key: 'summary', hint: 'S' }, { key: 'payload', hint: 'P' }, { key: 'output', hint: 'O' }, { key: 'diff', hint: 'D' }]
+  const written = [{ key: 'summary', hint: 'S' }, { key: 'content', hint: 'P' }]
 
-  it('maps S to the summary and P to the preview', () => {
+  it('maps each key to the tab it hints', () => {
     expect(detailTabForKey({ key: 's' }, tool)).toBe('summary')
     expect(detailTabForKey({ key: 'P' }, tool)).toBe('payload')
+    expect(detailTabForKey({ key: 'o' }, tool)).toBe('output')
+    expect(detailTabForKey({ key: 'd' }, tool)).toBe('diff')
     expect(detailTabForKey({ key: 'p' }, written)).toBe('content')
+    expect(detailTabForKey({ key: 'o' }, written)).toBeNull()
   })
 
   it('ignores other keys, modifiers and an empty selection', () => {

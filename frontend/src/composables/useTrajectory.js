@@ -257,6 +257,7 @@ function toolCallEntry(call) {
     label: call.toolName,
     preview: truncate(`${call.toolName} ${call.inputPreview || call.description || ''}`, 140),
     raw: call,
+    toolCall: true,
   };
 }
 
@@ -313,19 +314,17 @@ export function defaultDetailTab(item) {
 }
 
 /**
- * The detail tab a key press in the list asks for, or null: S for the summary,
- * P for the preview — whichever tab is not the summary.
+ * The detail tab a key press in the list asks for, or null: the tab whose
+ * hint is the key, as S for the summary.
  *
  * @param {KeyboardEvent} event
- * @param {Array<{ key: string }>} tabs the selected entry's tabs, summary first
+ * @param {Array<{ key: string, hint: string }>} tabs the selected entry's tabs
  * @returns {string | null}
  */
 export function detailTabForKey(event, tabs) {
   if (!tabs?.length || event.metaKey || event.ctrlKey || event.altKey) return null;
-  const key = event.key?.toLowerCase();
-  if (key === 's') return tabs[0].key;
-  if (key === 'p') return tabs[tabs.length - 1].key;
-  return null;
+  const key = event.key?.toUpperCase();
+  return tabs.find((tab) => tab.hint === key)?.key ?? null;
 }
 
 /**

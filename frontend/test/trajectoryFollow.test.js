@@ -216,13 +216,15 @@ describe('the trajectory panel', () => {
       await nextTick()
       expect(p.defaultPrevented).toBe(true)
       expect(activeTab()).toBe('Payload P')
+      await press(row('t2'), 'o')
+      expect(activeTab()).toBe('Output O')
       await press(row('t2'), 's')
       expect(activeTab()).toBe('Summary S')
       expect(shell).not.toHaveBeenCalled()
     } finally {
       window.removeEventListener('keydown', shell)
     }
-    expect(el.querySelectorAll('[data-testid="trajectory-tab-hint"]')).toHaveLength(2)
+    expect([...el.querySelectorAll('[data-testid="trajectory-tab-hint"]')].map((k) => k.textContent)).toEqual(['S', 'P', 'O'])
   })
 
   it('shows the payload as JSON or as the text recorded, and copies the text', async () => {

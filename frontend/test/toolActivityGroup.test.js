@@ -148,6 +148,16 @@ describe('ToolCallInspector', () => {
     expect(q(el, 'tool-output-gone')).not.toBeNull()
   })
 
+  it('promises nothing of a call a person allowed, whose agent may stream nothing', () => {
+    const run = mount(ToolCallInspector, { call: { toolName: 'Bash', inputPreview: '{"command":"npx vitest run"}', status: 'allowed' } })
+    expect(q(run.el, 'tool-command').textContent).toBe('$ npx vitest run')
+    expect(q(run.el, 'tool-output-gone')).toBeNull()
+    expect(q(run.el, 'tool-no-output')).toBeNull()
+    const edit = mount(ToolCallInspector, { call: { toolName: 'Edit', status: 'allowed' } })
+    expect(q(edit.el, 'tool-diff-gone')).toBeNull()
+    expect(q(edit.el, 'tool-output-gone')).toBeNull()
+  })
+
   it('says a call seen here said nothing', () => {
     const { el } = mount(ToolCallInspector, { call: { toolName: 'mcp__x__y', inputPreview: '{}', status: 'completed' }, live: { kind: 'other' } })
     expect(q(el, 'tool-no-output')).not.toBeNull()
