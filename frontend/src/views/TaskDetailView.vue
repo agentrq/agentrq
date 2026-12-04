@@ -884,7 +884,7 @@
     </div>
 
     <!-- Tool call trajectory (replaces the chat area in place) -->
-    <TrajectoryPanel v-else :messages="trajectoryMessages" :tool-calls="sortedToolCalls"
+    <TrajectoryPanel v-else :messages="trajectoryMessages" :tool-calls="sortedToolCalls" :workspace="workspace"
                      :earlier-count="toolCallTotal - sortedToolCalls.length" :loading-earlier="loadingEarlierToolCalls"
                      v-model:following="trajectoryFollowing" @load-earlier="loadEarlierToolCalls" />
 
