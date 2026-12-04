@@ -127,6 +127,14 @@
               <div v-else class="grid grid-cols-[80px_1fr] gap-y-1.5 text-[11px]">
                 <span class="text-gray-400 dark:text-zinc-500 font-semibold">{{ selectedItem.lane === 'notice' ? 'Severity' : selectedItem.lane === 'thought' ? 'Kind' : 'Sender' }}</span>
                 <span class="text-gray-800 dark:text-zinc-200">{{ selectedItem.lane === 'notice' ? selectedItem.raw.severity : selectedItem.label }}</span>
+                <template v-if="selectedItem.raw.agentModel">
+                  <span class="text-gray-400 dark:text-zinc-500 font-semibold">Model</span>
+                  <span data-testid="trajectory-model" class="text-gray-800 dark:text-zinc-200">{{ selectedItem.raw.agentModel }}</span>
+                </template>
+                <template v-if="selectedItem.raw.agentEffort">
+                  <span class="text-gray-400 dark:text-zinc-500 font-semibold">Effort</span>
+                  <span data-testid="trajectory-effort" class="text-gray-800 dark:text-zinc-200">{{ selectedItem.raw.agentEffort }}</span>
+                </template>
                 <span class="text-gray-400 dark:text-zinc-500 font-semibold">Created</span>
                 <span class="text-gray-800 dark:text-zinc-200">{{ formatAbsolute(selectedItem.createdAt) }}</span>
               </div>
@@ -178,6 +186,7 @@ import { ref, computed, watch, nextTick } from 'vue';
 import ToggleSwitch from './ToggleSwitch.vue';
 import { renderMarkdown } from '../utils/markdown';
 import { withClock } from '../composables/useTimeFormat';
+import { agentDisplayName } from '../composables/useAgentPicker';
 import {
   TRAJECTORY_LANES,
   buildTrajectory,
@@ -197,6 +206,8 @@ const props = defineProps({
   // How many tool calls are not loaded yet; the list offers to load them.
   earlierCount: { type: Number, default: 0 },
   loadingEarlier: { type: Boolean, default: false },
+  // Names a reply's agent as the chat does.
+  workspace: { type: Object, default: null },
 });
 defineEmits(['load-earlier']);
 // Held by the task page, which outlives this panel across Chat/Trajectory switches.
@@ -205,7 +216,10 @@ const hasEarlier = computed(() => props.earlierCount > 0);
 
 const LANES = TRAJECTORY_LANES;
 
-const items = computed(() => buildTrajectory(props.messages, props.toolCalls));
+// A reply that names its agent is labelled with it, not "Agent".
+const items = computed(() => buildTrajectory(props.messages, props.toolCalls).map((it) =>
+  it.lane === 'agent' && it.raw.agent ? { ...it, label: agentDisplayName(props.workspace, it.raw.agent) } : it
+));
 
 const laneCounts = computed(() => trajectoryLaneCounts(items.value));
 const failedCount = computed(() => items.value.filter(isFailedCall).length);
