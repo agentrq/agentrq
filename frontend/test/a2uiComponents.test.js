@@ -228,9 +228,9 @@ describe('Row and Column', () => {
     const row = q(el, 'a2ui-row')
     expect(row.classList.contains('justify-between')).toBe(true)
     expect(row.classList.contains('items-center')).toBe(true)
-    // Narrow cards wrap; from 24rem of card the row stays on one line.
-    expect(row.classList.contains('flex-wrap')).toBe(true)
-    expect(row.classList.contains('@min-[24rem]/a2ui:flex-nowrap')).toBe(true)
+    // A row holding Text keeps one line on every card; its text wraps in place.
+    expect(row.classList.contains('flex-nowrap')).toBe(true)
+    expect(row.classList.contains('flex-wrap')).toBe(false)
     const [a, b] = qa(el, 'a2ui-text')
     expect(a.style.flex).toBe('2 1 0%')
     expect(b.style.flex).toBe('')
