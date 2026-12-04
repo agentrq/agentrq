@@ -87,22 +87,40 @@ func (ps *WorkspaceServer) reportedAgent(sessionID string) *agentlink.ClientInfo
 // session, and are named only by what they reported: a link has no handshake
 // of its own to fall back on.
 func (ps *WorkspaceServer) AgentClient() *agentlink.ClientInfo {
+	_, info := ps.agentSession(0)
+	return info
+}
+
+// cliClientName is what agentrq-ws, the workspace's command-line client, calls
+// itself in its handshake. An agent runs it to act for itself, so it is never
+// an agent, and what it does on a task is the task's agent's.
+const cliClientName = "agentrq-ws"
+
+// isCLI reports whether a client is agentrq-ws.
+func isCLI(info *agentlink.ClientInfo) bool {
+	return info != nil && info.Name == cliClientName
+}
+
+// agentSession is the first attached session running the agent agentID
+// names, in AgentClient's order, and what it names; any agent's for 0, and ""
+// and nil when there is none.
+func (ps *WorkspaceServer) agentSession(agentID int64) (string, *agentlink.ClientInfo) {
 	if ps.mcpServer != nil {
 		for sess := range ps.mcpServer.Sessions() {
 			if !ps.isStreaming(sess.ID()) {
 				continue
 			}
-			if info := clientInfoFrom(sess.InitializeParams()); info != nil {
-				return info
+			if info := clientInfoFrom(sess.InitializeParams()); info != nil && !isCLI(info) && ps.runsAgent(info, agentID) {
+				return sess.ID(), info
 			}
 		}
 	}
 	for _, id := range ps.linkIDs() {
-		if agent := ps.reportedAgent(id); agent != nil {
-			return agent
+		if agent := ps.reportedAgent(id); agent != nil && ps.runsAgent(agent, agentID) {
+			return id, agent
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // Agents lists every agent attached to this workspace, one per session that
@@ -221,7 +239,10 @@ func (ps *WorkspaceServer) callerInfo(req *mcp.CallToolRequest) *agentlink.Clien
 	if reported := ps.reportedAgent(req.Session.ID()); reported != nil {
 		return reported
 	}
-	return clientInfoFrom(req.Session.InitializeParams())
+	if info := clientInfoFrom(req.Session.InitializeParams()); !isCLI(info) {
+		return info
+	}
+	return nil
 }
 
 // sessionAgent names the agent behind one session, and the model and
@@ -253,14 +274,37 @@ func (ps *WorkspaceServer) sessionAgent(id string, info *agentlink.ClientInfo) e
 	return agent
 }
 
-// withTaskAgent attaches the calling agent, registered, for a status change to
-// record.
-func (ps *WorkspaceServer) withTaskAgent(ctx context.Context, req *mcp.CallToolRequest) context.Context {
+// withTaskAgent attaches the calling agent, registered, for a status change or
+// a reply on the task to record. A call from agentrq-ws is the task's agent's.
+func (ps *WorkspaceServer) withTaskAgent(ctx context.Context, req *mcp.CallToolRequest, taskID int64) context.Context {
+	if req != nil && req.Session != nil && isCLI(clientInfoFrom(req.Session.InitializeParams())) {
+		if agent, ok := ps.taskOwnAgent(ctx, taskID); ok {
+			return entity.WithTaskAgent(ctx, agent)
+		}
+		return ctx
+	}
 	agent := ps.callingAgent(req)
 	if agent.Name == "" || ps.registerTaskAgent == nil {
 		return ctx
 	}
 	return entity.WithTaskAgent(ctx, ps.registerTaskAgent(ctx, agent))
+}
+
+// taskOwnAgent is the agent a task names: the attached session running it,
+// with the model and level it runs now, else the agent, model and level the
+// task records. false when the task names none, or cannot be read.
+func (ps *WorkspaceServer) taskOwnAgent(ctx context.Context, taskID int64) (entity.TaskAgent, bool) {
+	if ps.getTask == nil {
+		return entity.TaskAgent{}, false
+	}
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil || t.AgentID == 0 {
+		return entity.TaskAgent{}, false
+	}
+	if id, info := ps.agentSession(t.AgentID); info != nil && ps.registerTaskAgent != nil {
+		return ps.registerTaskAgent(ctx, ps.sessionAgent(id, info)), true
+	}
+	return entity.TaskAgent{ID: t.AgentID, ModelID: t.AgentModelID, EffortID: t.AgentEffortID}, true
 }
 
 // linkTaskAgentContext attributes work done for a link to the agent behind

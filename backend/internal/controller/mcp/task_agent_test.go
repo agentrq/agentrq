@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
@@ -178,4 +179,94 @@ func TestHandleReply_RecordsTheWritingAgent(t *testing.T) {
 	if got.ID != 7 || got.ModelID != 8 || got.EffortID != 9 {
 		t.Errorf("the reply was written as %+v, want the registered IDs", got)
 	}
+}
+
+// toolCallFrom is a tool call arriving on the session of the client that
+// gave this name: in-memory sessions share one empty ID.
+func toolCallFrom(t *testing.T, ps *WorkspaceServer, clientName string) *mcp.CallToolRequest {
+	t.Helper()
+	for sess := range ps.mcpServer.Sessions() {
+		if p := sess.InitializeParams(); p != nil && p.ClientInfo != nil && p.ClientInfo.Name == clientName {
+			return &mcp.CallToolRequest{Session: sess}
+		}
+	}
+	t.Fatalf("no connected session is %q", clientName)
+	return nil
+}
+
+// agentrq-ws is a tool an agent runs to act for itself, never an agent: a
+// reply or status change it sends on a task is the task's agent's.
+func TestWithTaskAgent_CLICallIsTheTasksAgents(t *testing.T) {
+	// A workspace running codex, then claude-code, and the CLI, with a task
+	// that names taskAgent.
+	setup := func(t *testing.T, taskAgent string) (*WorkspaceServer, *mcp.CallToolRequest) {
+		t.Helper()
+		ps, _, _ := connectedIdentityServer(t, "codex")
+		streamFor(ps, connectSession(t, ps, "claude-code"))
+		streamFor(ps, connectSession(t, ps, "agentrq-ws"))
+		store := &fakeSessions{}
+		ps.SetAgentSessions(store)
+		ps.getTask = func(_ context.Context, id int64) (model.Task, error) {
+			if id != 42 {
+				return model.Task{}, errors.New("no such task")
+			}
+			return model.Task{ID: 42, AgentID: store.AgentID(taskAgent), AgentModelID: 5, AgentEffortID: 6}, nil
+		}
+		ps.registerTaskAgent = func(_ context.Context, a entity.TaskAgent) entity.TaskAgent {
+			return entity.TaskAgent{Name: a.Name, ID: store.AgentID(a.Name)}
+		}
+		return ps, toolCallFrom(t, ps, "agentrq-ws")
+	}
+	ids := fakeSessions{}
+
+	t.Run("credits the task's agent while it is attached, not the workspace's first", func(t *testing.T) {
+		ps, req := setup(t, "claude-code")
+		got := entity.GetTaskAgent(ps.withTaskAgent(context.Background(), req, 42))
+		if got != (entity.TaskAgent{Name: "claude-code", ID: ids.AgentID("claude-code")}) {
+			t.Errorf("recorded %+v, want claude-code", got)
+		}
+	})
+
+	t.Run("credits the task's own record of its agent when that agent is not attached", func(t *testing.T) {
+		ps, req := setup(t, "gemini")
+		got := entity.GetTaskAgent(ps.withTaskAgent(context.Background(), req, 42))
+		if got != (entity.TaskAgent{ID: ids.AgentID("gemini"), ModelID: 5, EffortID: 6}) {
+			t.Errorf("recorded %+v, want the task's gemini, model 5, level 6", got)
+		}
+	})
+
+	t.Run("credits nobody when the task names no agent or cannot be read", func(t *testing.T) {
+		ps, req := setup(t, "")
+		for _, id := range []int64{42, 7} {
+			if got := entity.GetTaskAgent(ps.withTaskAgent(context.Background(), req, id)); got != (entity.TaskAgent{}) {
+				t.Errorf("task %d: recorded %+v, want nobody", id, got)
+			}
+		}
+		ps.getTask = nil
+		if got := entity.GetTaskAgent(ps.withTaskAgent(context.Background(), req, 42)); got != (entity.TaskAgent{}) {
+			t.Errorf("no task reader: recorded %+v, want nobody", got)
+		}
+	})
+
+	t.Run("credits the task's own record when nothing registers names", func(t *testing.T) {
+		ps, req := setup(t, "claude-code")
+		ps.registerTaskAgent = nil
+		got := entity.GetTaskAgent(ps.withTaskAgent(context.Background(), req, 42))
+		if got != (entity.TaskAgent{ID: ids.AgentID("claude-code"), ModelID: 5, EffortID: 6}) {
+			t.Errorf("recorded %+v, want the task's own record", got)
+		}
+	})
+
+	t.Run("never names the task, or the workspace, after the CLI", func(t *testing.T) {
+		ps, req := setup(t, "")
+		if got := ps.callerInfo(req); got != nil {
+			t.Errorf("callerInfo(cli) = %+v, want nil", got)
+		}
+		replies := 0
+		alone := permissionServer(t, &replies)
+		streamFor(alone, connectedServer(t, alone, "agentrq-ws"))
+		if got := alone.AgentClient(); got != nil {
+			t.Errorf("AgentClient() = %+v, want nil: agentrq-ws is no agent", got)
+		}
+	})
 }

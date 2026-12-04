@@ -210,6 +210,8 @@ context** (`withTaskAgent`, `CreateMessage`); only the task read and the
 reply's own events name them (`MessageWriters`). The page keeps a reply's
 names when a payload has none (`keepWriters`), so a publisher that skips the
 lookup blanks nothing.
+A call from agentrq-ws (`cliClientName`) is the task's own agent's, never
+"agentrq-ws": the agent runs it to act for itself.
 
 **A handoff makes the task new to the next agent** (`HandOffTask`): it names
 the agent, puts the task back to `notstarted` and forgets the kept session,
