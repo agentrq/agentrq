@@ -189,9 +189,10 @@ const placed = ref(false)
 
 // The store is reached only once a tip is shown, so a click works where no
 // store is set up, as in the picker itself.
+// A mouse's only: iOS takes a tap that shows one for a hover, and opens nothing.
 let tipShown = false
 function showTip(event) {
-  if (open.value) return
+  if (open.value || event.pointerType !== 'mouse') return
   tipShown = true
   useTooltipStore().show(event, title.value, 'top')
 }
@@ -296,12 +297,16 @@ onMounted(() => {
   document.addEventListener('mousedown', onDocumentPointer)
   document.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', place)
+  // A phone's keyboard closing as the chip is tapped moves the reply box down
+  // under a popover already placed, and resizes only the visual viewport.
+  window.visualViewport?.addEventListener('resize', place)
 })
 onBeforeUnmount(() => {
   clearInterval(tick)
   document.removeEventListener('mousedown', onDocumentPointer)
   document.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', place)
+  window.visualViewport?.removeEventListener('resize', place)
 })
 
 // Wider on the left beside a label and chevron; on a phone, where only the
@@ -316,9 +321,11 @@ const CHIP = {
   <template v-if="available">
     <button ref="trigger" type="button" data-test="agent-picker-chip" :disabled="sending"
             :aria-expanded="open" aria-haspopup="dialog" :aria-label="`Agent: ${title}`"
-            @click.stop="toggle" @mouseenter="showTip" @mouseleave="hideTip"
+            @click.stop="toggle" @pointerenter="showTip" @pointerleave="hideTip"
             :class="[CHIP[variant], open ? 'text-gray-900 dark:text-zinc-50 bg-gray-200 dark:bg-zinc-700' : 'text-gray-600 dark:text-zinc-300 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-200 dark:hover:bg-zinc-700']"
-            class="flex items-center min-w-0 max-w-[220px] text-[10px] font-semibold transition-colors disabled:opacity-40">
+            class="relative flex items-center min-w-0 max-w-[220px] text-[10px] font-semibold transition-colors disabled:opacity-40">
+      <!-- A finger's target, larger than the square drawn around the icon. -->
+      <span class="absolute -inset-x-1 -inset-y-2 sm:hidden" aria-hidden="true"></span>
       <AgentLogo :name="`${agent.id} ${agent.name}`" :size="14" />
       <!-- On a phone the agent's icon alone, so Send keeps its row: the model
            and effort are read in the picker it opens. -->

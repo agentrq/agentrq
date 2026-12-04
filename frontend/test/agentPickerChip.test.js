@@ -53,6 +53,11 @@ const press = async (node, type = 'click') => {
   node.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }))
   await settle()
 }
+/** A pointer entering or leaving, a mouse's unless said: jsdom has no PointerEvent. */
+const point = async (node, type, pointerType = 'mouse') => {
+  node.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: false }), { pointerType }))
+  await settle()
+}
 const key = async (k) => {
   document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }))
   await settle()
@@ -284,18 +289,30 @@ describe('the agent picker chip', () => {
     const pinia = createPinia()
     const { chip } = mount({ pinia })
     const tooltip = useTooltipStore(pinia)
-    await press(chip(), 'mouseenter')
+    await point(chip(), 'pointerenter')
     expect(tooltip.text).toBe('Codex · GPT-5 · Medium')
-    await press(chip(), 'mouseleave')
+    await point(chip(), 'pointerleave')
     expect(tooltip.visible).toBe(false)
-    await press(chip(), 'mouseenter')
+    await point(chip(), 'pointerenter')
     await press(chip())
     expect(tooltip.visible).toBe(false)
     tooltip.text = ''
-    await press(chip(), 'mouseenter')
+    await point(chip(), 'pointerenter')
     expect(tooltip.text).toBe('')
-    await press(chip(), 'mouseleave')
+    await point(chip(), 'pointerleave')
     await nextTick()
+  })
+
+  // iOS takes a tap that shows something on hover for the hover alone, and
+  // the picker would not open until a second tap.
+  it('shows no tip for a finger, so the first tap opens it', async () => {
+    const pinia = createPinia()
+    const { chip, q } = mount({ pinia })
+    const tooltip = useTooltipStore(pinia)
+    await point(chip(), 'pointerenter', 'touch')
+    expect(tooltip.visible).toBe(false)
+    await press(chip())
+    expect(q('[role="dialog"]')).not.toBeNull()
   })
 })
 
@@ -349,6 +366,27 @@ describe('the agent picker popover', () => {
     window.dispatchEvent(new Event('resize'))
     await settle()
     expect(document.body.querySelector('[role="dialog"]').style.maxWidth).toBe('984px')
+  })
+
+  // Tapped with the keyboard up, it is placed above the raised reply box; the
+  // keyboard then closes, resizing only the visual viewport, and the box drops.
+  it('follows the reply box down as a phone’s keyboard closes, and stops once gone', async () => {
+    const viewport = new EventTarget()
+    vi.stubGlobal('visualViewport', viewport)
+    const chip = { left: 134, right: 158, top: 479, bottom: 503 }
+    layout({ screen: { width: 390, height: 844 }, chip })
+    const { host } = mount()
+    expect((await opened(host)).top).toBe('173px')
+    Object.assign(chip, { top: 779, bottom: 803 })
+    viewport.dispatchEvent(new Event('resize'))
+    await settle()
+    const menu = document.body.querySelector('[role="dialog"]')
+    expect(menu.style.top).toBe('473px')
+    apps.pop().unmount()
+    Object.assign(chip, { top: 479, bottom: 503 })
+    viewport.dispatchEvent(new Event('resize'))
+    await settle()
+    expect(menu.style.top).toBe('473px')
   })
 })
 
