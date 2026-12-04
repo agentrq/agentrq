@@ -191,13 +191,14 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import ToggleSwitch from './ToggleSwitch.vue';
 import DiffView from './DiffView.vue';
 import { renderMarkdown } from '../utils/markdown';
 import { withClock } from '../composables/useTimeFormat';
 import { agentDisplayName } from '../composables/useAgentPicker';
 import { plainOutput } from '../composables/useToolActivity';
+import { isTypingTarget } from '../composables/useKeyboardShortcuts';
 import {
   TRAJECTORY_LANES,
   buildTrajectory,
@@ -286,15 +287,20 @@ function pick(id) {
 
 const { following, setFollowing } = useTrajectoryFollow(filteredItems, selectedId, { following: followModel });
 
-function onListKeydown(e) {
+// A tab's key picks it wherever the reader is while the panel is open, not
+// only in the list: first, so the shell's bare P does not open the Pano.
+function onTabKey(e) {
+  if (isTypingTarget(e.target)) return;
   const tab = detailTabForKey(e, detailTabs.value);
-  if (tab) {
-    // Ours alone: the shell's bare P would also open the Pano.
-    e.preventDefault();
-    e.stopPropagation();
-    activeTab.value = tab;
-    return;
-  }
+  if (!tab) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  activeTab.value = tab;
+}
+onMounted(() => window.addEventListener('keydown', onTabKey, true));
+onUnmounted(() => window.removeEventListener('keydown', onTabKey, true));
+
+function onListKeydown(e) {
   const delta = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (!delta) return;
   e.preventDefault();
