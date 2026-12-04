@@ -43,7 +43,7 @@ describe('settings tab icons', () => {
     await new Promise((r) => setTimeout(r, 30))
 
     const tab = (label) => [...el.querySelectorAll('nav button')].find((b) => b.textContent.trim() === label)
-    for (const label of ['Setup', 'Slack']) {
+    for (const label of ['Slack']) {
       const wrapper = tab(label).querySelector('svg').parentElement
       expect(wrapper.className, label).toContain('[&>svg]:w-full')
       expect(wrapper.className, label).toContain('[&>svg]:h-full')

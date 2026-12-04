@@ -5,7 +5,7 @@
 /**
  * Resetting a workspace's id from its Danger Zone: the card says when it is
  * needed and that the MCP URL changes, the dialog asks first, and a reset
- * lands on the new id's Setup tab, where the new URL is.
+ * lands on the new id's workspace page, where its agent is started again.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -84,7 +84,7 @@ describe('resetting a workspace id', () => {
     expect(resetWorkspaceId).not.toHaveBeenCalled()
   })
 
-  it('lands on the new id\'s Setup tab, where the new MCP URL is', async () => {
+  it('lands on the new id\'s workspace page, where its agent is started again', async () => {
     resetWorkspaceId.mockResolvedValue({ id: 'w2' })
     const el = await mount()
     button(el.querySelector('[data-test=reset-id-card]'), 'Reset ID').click()
@@ -92,8 +92,8 @@ describe('resetting a workspace id', () => {
     button(dialog(), 'Reset ID').click()
     await settle()
     expect(resetWorkspaceId).toHaveBeenCalledWith('w1')
-    expect(replace).toHaveBeenCalledWith('/workspaces/w2/settings?tab=setup')
-    expect(toasts()).toContain('success: Workspace ID reset. Set up your agents again with the new MCP URL.')
+    expect(replace).toHaveBeenCalledWith('/workspaces/w2')
+    expect(toasts()).toContain('success: Workspace ID reset. Start its agent again.')
   })
 
   it('says why when the reset fails, and stays put', async () => {

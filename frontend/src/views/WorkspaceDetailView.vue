@@ -192,31 +192,24 @@
                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M13 10V3L4 14h7v7l9-11h-7z" />
              </svg>
            </div>
-           <h3 class="text-xl font-black text-gray-800 dark:text-zinc-100 tracking-tight">{{ tasks.length === 0 ? 'Connect your first Agent' : 'Agent is Offline' }}</h3>
+           <h3 class="text-xl font-black text-gray-800 dark:text-zinc-100 tracking-tight">{{ tasks.length === 0 ? 'Start your first agent' : 'Agent is Offline' }}</h3>
            <p class="text-sm text-gray-500 dark:text-zinc-400 mt-2 max-w-[420px] leading-relaxed font-medium">
-            <!-- With a machine to start one on, the button below is the
-                 way; "reconnect via MCP" above it would contradict it. -->
-            {{ canStartAgent ? 'No agent is running here. Start one on your machine, or connect one over MCP.' : tasks.length === 0 ? 'This workspace is currently offline. Connect Claude, Gemini, or Codex via MCP to start automating tasks.' : 'This workspace is currently offline. Reconnect Claude, Gemini, or Codex via MCP to start automating tasks.' }}
+            {{ canStartAgent ? 'No agent is running here. Start one on your machine.' : 'This workspace is offline. Set up a machine to run its agent.' }}
            </p>
           </template>
-           <!-- With a machine online, starting an agent is a button rather
-                than a guide to go and read. The setup guide stays either way:
-                it is still the answer for connecting an agent from somewhere
-                this control panel cannot reach. -->
+           <!-- A machine is the one way to run an agent: with one online the
+                panel starts it, and with none the button sets one up. -->
            <div class="w-full max-w-4xl flex flex-col items-center gap-3" :class="startFormOpen ? '' : 'mt-8'">
              <StartAgentPanel
                :workspace="workspace"
-               variant="hero"
                @availability="canStartAgent = $event"
+               @no-machine="noMachine = $event"
                @open="startFormOpen = $event"
              />
-             <button
-               @click="router.push({ path: `/workspaces/${workspaceId}/settings`, query: { tab: 'setup' } })"
-               :class="canStartAgent
-                 ? 'text-[10px] font-black uppercase tracking-widest text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200 transition-all'
-                 : ['w-full max-w-[420px]', PRIMARY_BUTTON]">
-               Open Setup Guide
-             </button>
+             <router-link v-if="noMachine" to="/machines" data-test="set-up-machine"
+               :class="['w-full max-w-[420px]', PRIMARY_BUTTON]">
+               Set up a machine
+             </router-link>
            </div>
         </template>
 
@@ -367,8 +360,10 @@ const {
 const terminalWaiting = computed(() => workspace.value?.agentAsking ?? terminalSessionAsking.value);
 
 // Reported by the panel, which is the thing that knows whether any machine is
-// online. It decides which of the two actions in the offline state is primary.
+// online: with one, the offline state says to start the agent; with none, to
+// set a machine up.
 const canStartAgent = ref(false);
+const noMachine = ref(false);
 const startFormOpen = ref(false);
 
 /**

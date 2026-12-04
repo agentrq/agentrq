@@ -318,6 +318,10 @@ the caller actually uses are how a bug like that survives a full green suite.
 
 Claude Code asks on every `--dangerously-load-development-channels` start and nothing pre-accepts it, so an unwatched session never reached a task (#1446). `link.confirmDevChannel` presses Enter only while the warning lists exactly `supervisor.DevChannel` — loosen that match and the daemon accepts a channel it never passed.
 
+## A machine is the only way the UI sets up an agent
+
+A machine is the account's, so it is enrolled on the machines page and nowhere else; a workspace has no Setup tab, and its own page offers only starting its agent, or a link to the machines page when there is no machine. No `.mcp.json`, permissions or gateway commands to copy: agents connected by hand over MCP are being retired, so add no setup or config for them.
+
 ## Both agent kinds read `.mcp.json`
 
 It is easy to assume only claude-code does — the gateway takes its agent (and

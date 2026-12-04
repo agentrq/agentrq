@@ -99,6 +99,13 @@ async function mount(props, list, workspaces = []) {
   return { el, text, open, pick, start, availability, noMachine, opened }
 }
 
+// Mounted with its form already open.
+async function mountOpen(...args) {
+  const mounted = await mount(...args)
+  await mounted.open()
+  return mounted
+}
+
 describe('StartAgentPanel', () => {
   // The folded state follows the remembered launch, so no test may inherit one.
   beforeEach(() => {
@@ -127,14 +134,8 @@ describe('StartAgentPanel', () => {
     expect(el.querySelector('[data-test=agent-picker]').compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('says the card on the setup page is open from the start', async () => {
-    const { opened } = await mount({ workspace: WORKSPACE, variant: 'card' }, [ONLINE])
-    expect(opened.at(-1)).toBe(true)
-  })
-
   it('renders nothing, and says so, when no machine is online', async () => {
-    // The setup guide is still the honest answer here, so the page must be
-    // able to keep it as its primary action.
+    // The page offers to set a machine up instead.
     const { el, availability, noMachine } = await mount({ workspace: WORKSPACE }, [
       { id: 'x', name: 'off', enabled: true, online: false },
     ])
@@ -283,19 +284,10 @@ describe('StartAgentPanel', () => {
     expect(launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ machineId: 'm2' }))
   })
 
-  it('opens straight into the form on the setup page, with nothing to cancel back to', async () => {
-    const { el, text } = await mount({ workspace: WORKSPACE, variant: 'card' }, [ONLINE])
-    expect(el.querySelector('[data-test=agent-picker]')).toBeTruthy()
-    expect(text()).not.toMatch(/Cancel/)
-  })
-
   it('explains a workspace with no folder, and links to the fix', async () => {
     // Likely to be common: a workspace that has never run an agent is exactly
     // the one somebody is looking at when it is offline.
-    const { el, text } = await mount(
-      { workspace: { ...WORKSPACE, workingDirectory: '' }, variant: 'card' },
-      [ONLINE]
-    )
+    const { el, text } = await mountOpen({ workspace: { ...WORKSPACE, workingDirectory: '' } }, [ONLINE])
     expect(text()).toMatch(/no working directory/)
     expect(text()).toMatch(/Set one in workspace settings/)
     expect(el.querySelector('button[disabled]')).toBeTruthy()
@@ -304,7 +296,7 @@ describe('StartAgentPanel', () => {
   it('starts the agent and goes to its terminal', async () => {
     // Where the daemon reports what happened next, and the only place a
     // missing folder or a failed boot is visible.
-    const { el, start } = await mount({ workspace: WORKSPACE, variant: 'card' }, [ONLINE])
+    const { el, start } = await mountOpen({ workspace: WORKSPACE }, [ONLINE])
     expect(el.querySelector('[data-test=start-agent-start]').textContent.trim()).toBe('Start Claude Code')
     await start()
     expect(launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ machineId: 'm1' }))
@@ -313,7 +305,7 @@ describe('StartAgentPanel', () => {
 
   it('picks Claude Code\'s model and effort in the picker, and keeps them through another agent', async () => {
     localStorage.clear()
-    const { el, pick, start } = await mount({ workspace: WORKSPACE, variant: 'card' }, [ONLINE])
+    const { el, pick, start } = await mountOpen({ workspace: WORKSPACE }, [ONLINE])
     const checked = (attr) => el.querySelector(`[${attr}][aria-checked=true]`)?.getAttribute(attr)
     expect(checked('data-model')).toBe('default')
     await pick('[data-model=opus]')
@@ -334,7 +326,7 @@ describe('StartAgentPanel', () => {
 
   it('starts Claude Code on a 400k auto-compact window, and sends another when one is picked', async () => {
     localStorage.clear()
-    const { el, start } = await mount({ workspace: WORKSPACE, variant: 'card' }, [ONLINE])
+    const { el, start } = await mountOpen({ workspace: WORKSPACE }, [ONLINE])
     const window = el.querySelector('[data-test=agent-picker-autocompact]')
     expect(window.selectedOptions[0].textContent.trim()).toBe('400k (default)')
     window.value = '600k'
@@ -350,7 +342,7 @@ describe('StartAgentPanel', () => {
 
   it('the ACP gateway form offers an effort and no protocol, and a launch sends the effort', async () => {
     localStorage.clear()
-    const { el, pick, start } = await mount({ workspace: WORKSPACE, variant: 'card' }, [ONLINE])
+    const { el, pick, start } = await mountOpen({ workspace: WORKSPACE }, [ONLINE])
     await pick('[data-agent=codex-acp]')
     expect(el.querySelector('#start-agent-acp-version')).toBeNull()
     await pick('[data-effort=xhigh]')
@@ -369,7 +361,7 @@ describe('StartAgentPanel', () => {
     const FORK = { id: 'f1', name: 'ops fork', agentConnected: false, forkOfId: 'ws1', workingDirectory: '' }
 
     it('says a folder will be made from the parent\'s, instead of refusing', async () => {
-      const { el, text } = await mount({ workspace: FORK, variant: 'card' }, [ONLINE], [WORKSPACE, FORK])
+      const { el, text } = await mountOpen({ workspace: FORK }, [ONLINE], [WORKSPACE, FORK])
       expect(el.querySelector('[data-test=fork-folder-note]').textContent.trim()).toBe(
         'Runs in a folder of its own — a folder will be made from /srv/app'
       )
@@ -379,7 +371,7 @@ describe('StartAgentPanel', () => {
 
     it('refuses when the parent has no folder to make it from, and links to the parent', async () => {
       const parent = { ...WORKSPACE, workingDirectory: '' }
-      const { el, text } = await mount({ workspace: FORK, variant: 'card' }, [ONLINE], [parent, FORK])
+      const { el, text } = await mountOpen({ workspace: FORK }, [ONLINE], [parent, FORK])
       expect(text()).toMatch(/This fork's folder is made from Ops's, and Ops has no working directory\./)
       expect(text()).toMatch(/Set one in Ops's settings/)
       expect(el.querySelector('button[disabled]')).toBeTruthy()
@@ -387,7 +379,7 @@ describe('StartAgentPanel', () => {
 
     it('shows the server\'s refusal from a machine whose agentrqd is too old', async () => {
       launchAgent.mockImplementationOnce(() => Promise.reject(new Error('update agentrqd on this machine to run a fork')))
-      const { text, start } = await mount({ workspace: FORK, variant: 'card' }, [ONLINE], [WORKSPACE, FORK])
+      const { text, start } = await mountOpen({ workspace: FORK }, [ONLINE], [WORKSPACE, FORK])
       await start()
       expect(text()).toMatch(/update agentrqd on this machine to run a fork/)
     })
@@ -395,7 +387,7 @@ describe('StartAgentPanel', () => {
 
   it('offers the registry\'s agents on the rail and the machine\'s own under +, and a pick starts it', async () => {
     localStorage.clear()
-    const { el, pick, start } = await mount({ workspace: WORKSPACE, variant: 'card' }, [ONLINE])
+    const { el, pick, start } = await mountOpen({ workspace: WORKSPACE }, [ONLINE])
     // Claude Code in a terminal, then the registry's agent; the one only this
     // machine reports is a search away.
     expect([...el.querySelectorAll('[data-agent]')].map((b) => b.dataset.agent)).toEqual(['claude-code', 'codex-acp', 'add'])
@@ -416,7 +408,7 @@ describe('StartAgentPanel', () => {
     localStorage.clear()
     acpAgents = [{ id: 'crow-cli', name: 'crow-cli', runtimes: ['binary'], unverified: true }]
     try {
-      const { el, text, pick, start } = await mount({ workspace: WORKSPACE, variant: 'card' }, [ONLINE])
+      const { el, text, pick, start } = await mountOpen({ workspace: WORKSPACE }, [ONLINE])
       await pick('[data-agent=codex-acp]')
       expect(el.querySelector('#start-agent-allow-unverified')).toBeNull()
 

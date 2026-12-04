@@ -87,7 +87,7 @@ docker-compose up -d
 
 ## Next Steps
 
-- **Connect Claude Code**: See [README.md](../README.md#-claude-code--ai-integration)
+- **Run agents**: Enrol a machine; see [docs/DAEMON.md](./DAEMON.md)
 - **Setup Slack**: See [integrations/slack/README.md](../integrations/slack/README.md)
 - **Production Deployment**: See [docs/SETUP_PRODUCTION.md](./SETUP_PRODUCTION.md)
 - **Troubleshooting**: See [docs/SETUP_TROUBLESHOOTING.md](./SETUP_TROUBLESHOOTING.md)

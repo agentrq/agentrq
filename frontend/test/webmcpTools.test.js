@@ -891,7 +891,7 @@ describe('the page every write tool shows', () => {
     expect(by('createWorkspace').after({}, { workspace: { id: 'w9' } })).toBe('/workspaces/w9');
     expect(by('forkWorkspace').after({ workspaceId: 'w1' }, { workspace: { id: 'w9' } })).toBe('/workspaces/w9');
     expect(by('mergeFork').after({ workspaceId: 'w1' }, { parentId: 'p9' })).toBe('/workspaces/p9');
-    expect(by('resetWorkspaceId').after({ workspaceId: 'w1' }, { id: 'w9' })).toBe('/workspaces/w9/settings?tab=setup');
+    expect(by('resetWorkspaceId').after({ workspaceId: 'w1' }, { id: 'w9' })).toBe('/workspaces/w9');
     expect(by('forkTask').after({ workspaceId: 'w1', taskId: 't1' }, { task: { id: 't9' } })).toBe('/workspaces/w1/tasks/t9');
     expect(by('createEvent').after({}, { event: { id: 'e9' } })).toBe('/events/e9');
     expect(by('createWorkflow').after({}, { workflow: { id: 'wf9' } })).toBe('/workflows/wf9');
