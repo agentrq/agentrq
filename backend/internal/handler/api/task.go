@@ -231,8 +231,8 @@ func (h *handler) pushTaskToAgent(ctx context.Context, userID string, t entity.T
 	// Nothing records the push. The poller goes on offering the task
 	// until the agent moves it to ongoing, which is what makes a push
 	// made while nothing was attached recoverable. The clear is the
-	// half that must not repeat, and clearContextFor remembers it.
-	srv.ClearContextForTask(ctx, t.ID, t.ClearContext)
+	// half that must not repeat, and prepareTerminalFor remembers it.
+	srv.PrepareTerminalForTask(ctx, t.ID, t.ClearContext)
 	srv.SendChannelNotification(ctx, t.ID, content, t.Attachments...)
 }
 
@@ -704,7 +704,7 @@ func (h *handler) updateTaskAssignee() fiber.Handler {
 			// Same reasoning as the immediate push in createTask: clear before
 			// pushing, and leave the push itself unrecorded so StartPoller goes
 			// on offering the task until the agent takes it.
-			srv.ClearContextForTask(ctx, rs.Task.ID, rs.Task.ClearContext)
+			srv.PrepareTerminalForTask(ctx, rs.Task.ID, rs.Task.ClearContext)
 			srv.SendChannelNotification(ctx, rs.Task.ID, content)
 		}
 

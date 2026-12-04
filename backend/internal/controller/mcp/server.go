@@ -74,8 +74,17 @@ type UpdateMessageMetadataFunc func(ctx context.Context, taskID int64, messageID
 type EditMessageFunc func(ctx context.Context, taskID int64, messageID int64, edit func(model.Message) (string, []byte, error)) error
 type UpdateWorkspaceAutoAllowedToolsFunc func(ctx context.Context, tools []string) error
 
-// ClearAgentContextFunc asks the agent to start from a clean context, by
-// sending /clear down its session's terminal.
+// TerminalPrep is what is typed into Claude Code's terminal before it is
+// handed a task: /clear when the task asks for a clean context, and /model and
+// /effort when it names a model or a level. Claude Code is one session for
+// every task, so the task's choice can reach it only this way.
+type TerminalPrep struct {
+	Clear  bool
+	Model  string
+	Effort string
+}
+
+// PrepareTerminalFunc types a TerminalPrep down the session's terminal.
 //
 // It returns an error only so the caller can log one. **Every reason this
 // cannot be done is an ordinary state, not a failure**: the workspace may have
@@ -83,7 +92,7 @@ type UpdateWorkspaceAutoAllowedToolsFunc func(ctx context.Context, tools []strin
 // socket may be held by another backend instance. A task must still be pushed
 // in all of those cases — refusing to hand an agent its work because a
 // convenience could not be performed would be much worse than a stale context.
-type ClearAgentContextFunc func(ctx context.Context) error
+type PrepareTerminalFunc func(ctx context.Context, prep TerminalPrep) error
 
 // WorkflowRunContext identifies the workflow run a publishing task belongs to.
 // The zero value means "not part of a workflow run", which keeps the publish on
@@ -140,7 +149,7 @@ type WorkspaceServer struct {
 	updateMessageMetadata UpdateMessageMetadataFunc
 	editMessage           EditMessageFunc
 	updateAutoAllowed     UpdateWorkspaceAutoAllowedToolsFunc
-	clearAgentContext     ClearAgentContextFunc
+	prepareTerminal       PrepareTerminalFunc
 	publishEvent          PublishEventFunc
 	loadMemory            LoadMemoryFunc
 	saveMemory            SaveMemoryFunc
@@ -234,16 +243,16 @@ type WorkspaceServer struct {
 	toolNamesMu sync.Mutex
 	toolNames   map[string]struct{}
 
-	// clearedTaskIDs is which still-notstarted tasks have already had their
-	// `/clear` sent. The clear is the once-only half of a handover and the push
+	// preparedTaskIDs is which still-notstarted tasks have already had their
+	// `/clear`, `/model` or `/effort` typed. The clear is the once-only half of a handover and the push
 	// is not: a task is offered again on every tick until the agent takes it,
 	// but clearing twice would wipe the context the second push is about to
 	// land in — which is the whole reason these two are tracked apart rather
 	// than as one "delivered" flag. Reconciled against notstarted tasks every
 	// tick, so it never grows past what is pending and a task handed back to an
-	// agent later is cleared afresh.
-	clearedTaskIDsMu sync.Mutex
-	clearedTaskIDs   map[int64]struct{}
+	// agent later is prepared afresh.
+	preparedTaskIDsMu sync.Mutex
+	preparedTaskIDs   map[int64]struct{}
 
 	// lastOfferedTaskID is the pending task the previous tick handed over, so
 	// the next one can move on to a different one. Without it every tick
@@ -478,7 +487,7 @@ func NewWorkspaceServer(
 	updateMessageMetadata UpdateMessageMetadataFunc,
 	editMessage EditMessageFunc,
 	updateAutoAllowed UpdateWorkspaceAutoAllowedToolsFunc,
-	clearAgentContext ClearAgentContextFunc,
+	prepareTerminal PrepareTerminalFunc,
 	publishEvent PublishEventFunc,
 	loadMemory LoadMemoryFunc,
 	saveMemory SaveMemoryFunc,
@@ -516,7 +525,7 @@ func NewWorkspaceServer(
 		updateMessageMetadata:  updateMessageMetadata,
 		editMessage:            editMessage,
 		updateAutoAllowed:      updateAutoAllowed,
-		clearAgentContext:      clearAgentContext,
+		prepareTerminal:        prepareTerminal,
 		publishEvent:           publishEvent,
 		loadMemory:             loadMemory,
 		saveMemory:             saveMemory,
@@ -549,7 +558,7 @@ func NewWorkspaceServer(
 		agentIdentities:        make(map[string]agentlink.ClientInfo),
 		streaming:              make(map[string]int),
 		elicitations:           make(map[string]chan elicitationResponse),
-		clearedTaskIDs:         make(map[int64]struct{}),
+		preparedTaskIDs:        make(map[int64]struct{}),
 		icon:                   icon,
 		name:                   name,
 		description:            description,
@@ -1044,17 +1053,18 @@ func (ps *WorkspaceServer) StartPing() {
 	}()
 }
 
-// ClearSettleDelay is how long the push waits after asking for a clear.
+// ClearSettleDelay is how long the push waits after typing into the terminal.
 //
-// /clear travels down the session's terminal while the task travels over the
-// MCP session — two different transports, so without a pause the task can
-// arrive while the agent is still acting on the clear and be wiped by it,
+// What is typed travels down the session's terminal while the task travels
+// over the MCP session — two different transports, so without a pause the task
+// can arrive while the agent is still acting on a /clear and be wiped by it,
 // which is the exact opposite of what was asked for. Two seconds is far longer
 // than a TUI takes to handle one command and far shorter than the poller's
 // sixty-second period, so it costs a task nothing and cannot stack up.
 const ClearSettleDelay = 2 * time.Second
 
-// clearContextFor asks for a clean context when the task wants one.
+// prepareTerminalFor readies Claude Code for a task going to it: a clean
+// context when the task wants one, and the model and level the task names.
 //
 // Failure is deliberately not propagated. Every way this can fail — no
 // machine, machine offline, session gone, socket held elsewhere — is an
@@ -1063,41 +1073,48 @@ const ClearSettleDelay = 2 * time.Second
 //
 // Once per handover, however many times the task is offered. The push repeats
 // every tick until the agent takes the task, and a clear repeating with it
-// would wipe the context each push had just landed in — so the clear is
+// would wipe the context each push had just landed in — so the preparation is
 // remembered and the push is not. Recorded only once it has actually gone out:
-// a workspace whose machine is offline has cleared nothing, and remembering
-// that as done would skip the clear for good the moment the machine came back.
-func (ps *WorkspaceServer) clearContextFor(ctx context.Context, task model.Task) {
-	if !task.ClearContext || ps.clearAgentContext == nil {
+// a workspace whose machine is offline has typed nothing, and remembering
+// that as done would skip it for good the moment the machine came back.
+func (ps *WorkspaceServer) prepareTerminalFor(ctx context.Context, task model.Task) {
+	if ps.prepareTerminal == nil || ps.wasPrepared(task.ID) {
 		return
 	}
-	if ps.wasContextCleared(task.ID) || !ps.goesToClaudeCode(ctx, task) {
+	prep := TerminalPrep{Clear: task.ClearContext}
+	// Only a task naming Claude Code names its model: another agent's is
+	// nothing Claude Code takes.
+	if task.AgentID != 0 {
+		if c, ok := ps.AgentChoice(ctx, task.ID, claudeCodeAgent); ok {
+			prep.Model, prep.Effort = c.Model, c.Effort
+		}
+	}
+	if prep == (TerminalPrep{}) || !ps.goesToClaudeCode(ctx, task) {
 		return
 	}
-	if err := ps.clearAgentContext(ctx); err != nil {
+	if err := ps.prepareTerminal(ctx, prep); err != nil {
 		zlog.Debug().Err(err).
 			Int64("workspace_id", ps.workspaceID).
 			Int64("task_id", task.ID).
-			Msg("could not clear the agent's context; pushing the task anyway")
+			Msg("could not prepare the agent's terminal; pushing the task anyway")
 		return
 	}
-	ps.markContextCleared(task.ID)
-	ps.emitTelemetry(ctx, ActionMCPClearContext, "clear", clientIdentity{})
+	ps.markPrepared(task.ID)
+	if prep.Clear {
+		ps.emitTelemetry(ctx, ActionMCPClearContext, "clear", clientIdentity{})
+	}
 	select {
 	case <-ps.done:
 	case <-time.After(ClearSettleDelay):
 	}
 }
 
-// ClearContextForTask is clearContextFor for callers outside this package —
+// PrepareTerminalForTask is prepareTerminalFor for callers outside this package —
 // the REST handlers that push a newly-created or newly-reassigned task
 // immediately, rather than waiting for StartPoller. They hold an entity, not
-// a model.Task, and need nothing else off it than what clearContextFor reads.
-func (ps *WorkspaceServer) ClearContextForTask(ctx context.Context, taskID int64, clearContext bool) {
-	if !clearContext {
-		return
-	}
-	ps.clearContextFor(ctx, model.Task{ID: taskID, ClearContext: true, AgentID: ps.taskAgentID(ctx, taskID)})
+// a model.Task, and need nothing else off it than what prepareTerminalFor reads.
+func (ps *WorkspaceServer) PrepareTerminalForTask(ctx context.Context, taskID int64, clearContext bool) {
+	ps.prepareTerminalFor(ctx, model.Task{ID: taskID, ClearContext: clearContext, AgentID: ps.taskAgentID(ctx, taskID)})
 }
 
 // claudeCodeAgent is what Claude Code goes by, as an MCP client and as an
@@ -1127,33 +1144,33 @@ func (ps *WorkspaceServer) goesToClaudeCode(ctx context.Context, task model.Task
 	return ok && launchName(&agent) == claudeCodeAgent
 }
 
-// markContextCleared records that a task's `/clear` has gone out, so the ticks
-// that go on offering the same task do not clear again behind each one.
-func (ps *WorkspaceServer) markContextCleared(taskID int64) {
-	ps.clearedTaskIDsMu.Lock()
-	defer ps.clearedTaskIDsMu.Unlock()
-	if ps.clearedTaskIDs == nil {
-		ps.clearedTaskIDs = make(map[int64]struct{})
+// markPrepared records that a task's terminal has been prepared, so the
+// ticks that go on offering the same task do not clear again behind each one.
+func (ps *WorkspaceServer) markPrepared(taskID int64) {
+	ps.preparedTaskIDsMu.Lock()
+	defer ps.preparedTaskIDsMu.Unlock()
+	if ps.preparedTaskIDs == nil {
+		ps.preparedTaskIDs = make(map[int64]struct{})
 	}
-	ps.clearedTaskIDs[taskID] = struct{}{}
+	ps.preparedTaskIDs[taskID] = struct{}{}
 }
 
-func (ps *WorkspaceServer) wasContextCleared(taskID int64) bool {
-	ps.clearedTaskIDsMu.Lock()
-	defer ps.clearedTaskIDsMu.Unlock()
-	_, ok := ps.clearedTaskIDs[taskID]
+func (ps *WorkspaceServer) wasPrepared(taskID int64) bool {
+	ps.preparedTaskIDsMu.Lock()
+	defer ps.preparedTaskIDsMu.Unlock()
+	_, ok := ps.preparedTaskIDs[taskID]
 	return ok
 }
 
-// reconcileClearedTaskIDs drops anything no longer notstarted, so the set never
+// reconcilePreparedTaskIDs drops anything no longer notstarted, so the set never
 // grows past what is pending — and so a task handed back to an agent later
 // starts on a clean context again rather than on whatever the last one left.
-func (ps *WorkspaceServer) reconcileClearedTaskIDs(stillNotStarted map[int64]struct{}) {
-	ps.clearedTaskIDsMu.Lock()
-	defer ps.clearedTaskIDsMu.Unlock()
-	for id := range ps.clearedTaskIDs {
+func (ps *WorkspaceServer) reconcilePreparedTaskIDs(stillNotStarted map[int64]struct{}) {
+	ps.preparedTaskIDsMu.Lock()
+	defer ps.preparedTaskIDsMu.Unlock()
+	for id := range ps.preparedTaskIDs {
 		if _, ok := stillNotStarted[id]; !ok {
-			delete(ps.clearedTaskIDs, id)
+			delete(ps.preparedTaskIDs, id)
 		}
 	}
 }
@@ -1292,7 +1309,7 @@ func (ps *WorkspaceServer) pollOnce(repo taskLister) int64 {
 	for _, t := range pendingTasks {
 		notStartedIDs[t.ID] = struct{}{}
 	}
-	ps.reconcileClearedTaskIDs(notStartedIDs)
+	ps.reconcilePreparedTaskIDs(notStartedIDs)
 
 	// A task waits for the agent it names rather than go to another, and for
 	// a free lane.
@@ -1321,7 +1338,7 @@ func (ps *WorkspaceServer) pollOnce(repo taskLister) int64 {
 		// Asked for before the push, never after: the point is that the
 		// agent reads this task on a clean context, and clearing once it
 		// has already been handed the task would throw the task away.
-		ps.clearContextFor(context.Background(), nextTask)
+		ps.prepareTerminalFor(context.Background(), nextTask)
 		// The ID is part of the push because a task body can instruct the
 		// agent to quote it back when publishing an event, and this path
 		// is how workflow-step tasks are delivered.

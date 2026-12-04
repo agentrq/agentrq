@@ -490,26 +490,28 @@ describe('the agent picker chip in the New Task form', () => {
   })
 
   it('offers every agent on its rail, a stopped one on its default, and keeps the one picked', async () => {
+    await loadAcpRegistry(async () => ({ agents: [{ id: 'claude-acp', name: 'Claude Agent' }] }))
     const choice = ref(null)
     const { chip, q } = mount({ variant: 'form', choice })
     await press(chip())
     const rail = [...document.body.querySelectorAll('[data-agent]')].map((b) => b.dataset.agent)
-    expect(rail.slice(0, 2)).toEqual(['codex-acp', 'claude-code'])
+    expect(rail.slice(0, 3)).toEqual(['codex-acp', 'claude-code', 'claude-acp'])
     // The running agent is the one on, with its own columns.
     expect(q('[data-agent=codex-acp]').getAttribute('aria-checked')).toBe('true')
     expect(q('[data-effort=high]')).toBeTruthy()
 
-    // Claude Code, not running here: its default model alone, no effort.
+    // Claude Agent, not running here: its default model alone, no effort.
     expect(document.body.textContent).not.toContain("isn't running here")
-    await press(q('[data-agent=claude-code]'))
-    expect(document.body.textContent).toContain("Claude Code isn't running here. The task waits for it, and starts on its default model.")
+    await press(q('[data-agent=claude-acp]'))
+    expect(document.body.textContent).toContain("Claude Agent isn't running here. The task waits for it, and starts on its default model.")
     expect([...document.body.querySelectorAll('[data-model]')].map((b) => b.dataset.model)).toEqual(['default'])
     expect(q('[data-effort]')).toBeNull()
     await press(chip())
-    // The running agent's effort meant nothing to Claude Code.
-    expect(choice.value).toEqual({ agent: 'claude-code', model: '', effort: '' })
+    // The running agent's effort meant nothing to Claude Agent.
+    expect(choice.value).toEqual({ agent: 'claude-acp', model: '', effort: '' })
     expect(label(chip())).toBe('Default')
     expect(api.setAgentModel).not.toHaveBeenCalled()
+    resetAcpRegistry()
   })
 
   it('reads each attached agent\'s own models and effort', async () => {
@@ -543,14 +545,54 @@ describe('the agent picker chip in the New Task form', () => {
     expect(mount({ workspace: null, variant: 'form' }).chip()).toBeNull()
   })
 
-  it('offers Claude Code in a terminal as the task\'s agent, without the terminal\'s switch', async () => {
+  it('offers Claude Code in a terminal as the task\'s agent, on its terminal\'s models and levels', async () => {
     api.fetchWorkspaceSession.mockResolvedValue(CLAUDE_SESSION)
-    const form = mount({ workspace: CLAUDE_WS, variant: 'form' })
+    const choice = ref(null)
+    const form = mount({ workspace: CLAUDE_WS, variant: 'form', choice })
     await settle()
     await settle()
-    expect(label(form.chip())).toBe('Default')
+    // What its session runs on, as the reply box shows it.
+    expect(label(form.chip())).toBe('Opus · High')
     await press(form.chip())
     expect(document.body.querySelector('[data-test="agent-picker-chip-terminal-note"]')).toBeNull()
+    expect(document.body.querySelector('[data-model=default]')).toBeTruthy()
+    expect(document.body.querySelector('[data-model=opus]').getAttribute('aria-checked')).toBe('true')
+    expect(document.body.querySelector('[data-effort=high]').getAttribute('aria-checked')).toBe('true')
+    await press(document.body.querySelector('[data-model=sonnet]'))
+    await press(document.body.querySelector('[data-effort=max]'))
+    await press(form.chip())
+    // Kept for the task, typed in by the server as it hands it over: the
+    // terminal is asked for nothing now.
+    expect(choice.value).toEqual({ agent: 'claude-code', model: 'sonnet', effort: 'max' })
+    expect(api.setAgentModel).not.toHaveBeenCalled()
+    expect(api.setAgentEffort).not.toHaveBeenCalled()
+    expect(label(form.chip())).toBe('Sonnet · Max')
+  })
+
+  it('offers no agent of another kind than those running', async () => {
+    const off = () => [...document.body.querySelectorAll('[data-agent][aria-disabled="true"]')].map((b) => b.getAttribute('data-agent'))
+    const open = async (workspace) => {
+      const form = mount({ workspace, variant: 'form', choice: ref(null) })
+      await settle()
+      await settle()
+      await press(form.chip())
+      return off()
+    }
+    await loadAcpRegistry(async () => ({ agents: [{ id: 'codex-acp', name: 'Codex' }] }))
+    // Claude Code in a terminal: no ACP agent, and no + to add one.
+    api.fetchWorkspaceSession.mockResolvedValue(CLAUDE_SESSION)
+    expect(await open(CLAUDE_WS)).toEqual(['codex-acp'])
+    expect(document.body.querySelector('[data-agent=add]')).toBeNull()
+    document.body.innerHTML = ''
+    // An ACP agent: no Claude Code in a terminal.
+    api.fetchWorkspaceSession.mockResolvedValue(null)
+    expect(await open({ ...WORKSPACE, agents: [CODEX] })).toEqual(['claude-code'])
+    document.body.innerHTML = ''
+    // Both kinds, or none: every agent.
+    expect(await open({ ...WORKSPACE, agents: [CODEX, { agent: 'claude-code', name: 'claude-code' }] })).toEqual([])
+    document.body.innerHTML = ''
+    expect(await open({ id: 'ws1', agentConnected: false })).toEqual([])
+    resetAcpRegistry()
   })
 })
 

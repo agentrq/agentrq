@@ -52,7 +52,7 @@ func pushServer(t *testing.T) *WorkspaceServer {
 		pubsub:      pubsubMock,
 		tokenSvc:    tokenMock,
 	}
-	// Closed up front so clearContextFor's settle wait returns immediately: the
+	// Closed up front so prepareTerminalFor's settle wait returns immediately: the
 	// delay has its own test rather than being paid for in every poll here.
 	close(ps.done)
 	return ps
@@ -63,7 +63,7 @@ func pushServer(t *testing.T) *WorkspaceServer {
 // times a task is pushed.
 func countingClear(ps *WorkspaceServer, err error) *int {
 	calls := 0
-	ps.clearAgentContext = func(context.Context) error {
+	ps.prepareTerminal = func(context.Context, TerminalPrep) error {
 		calls++
 		return err
 	}
@@ -342,7 +342,7 @@ func TestPollOnceKeepsRotatingWhenATaskIsTaken(t *testing.T) {
 }
 
 // The scan used to stop at the first ongoing task, so the set handed to
-// reconcileClearedTaskIDs was truncated and silently dropped the record for
+// reconcilePreparedTaskIDs was truncated and silently dropped the record for
 // every task listed after it — which would then be cleared a second time.
 func TestPollOnceReconcilesEveryPendingTaskNotJustThoseBeforeAnOngoingOne(t *testing.T) {
 	ps := pushServer(t)

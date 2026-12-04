@@ -296,7 +296,7 @@ func (m *mockCrudCreateTask) ListTasks(ctx context.Context, req entity.ListTasks
 // up to sixty seconds later, to act on — which is a /clear arriving after the
 // task it was meant to precede. It must now clear before it notifies, exactly
 // like the poller does. The push itself is recorded nowhere: the poller goes
-// on offering the task until the agent takes it, and clearContextFor is what
+// on offering the task until the agent takes it, and prepareTerminalFor is what
 // keeps the clear behind those repeats from happening twice.
 func TestCreateTask_ClearsBeforeNotifyingWhenPushedImmediately(t *testing.T) {
 	app := fiber.New()
@@ -341,7 +341,7 @@ func TestCreateTask_ClearsBeforeNotifyingWhenPushedImmediately(t *testing.T) {
 		t.Fatalf("expected 201, got %d", resp.StatusCode)
 	}
 
-	wantCalls := []string{"ClearContextForTask", "SendChannelNotification"}
+	wantCalls := []string{"PrepareTerminalForTask", "SendChannelNotification"}
 	if strings.Join(srv.calls, ",") != strings.Join(wantCalls, ",") {
 		t.Fatalf("calls = %v, want %v in that order", srv.calls, wantCalls)
 	}
@@ -354,7 +354,7 @@ func TestCreateTask_ClearsBeforeNotifyingWhenPushedImmediately(t *testing.T) {
 }
 
 // A task that did not ask for a clean slate still gets pushed immediately —
-// it just skips the clear itself, same as clearContextFor's own rule.
+// it just skips the clear itself, same as prepareTerminalFor's own rule.
 func TestCreateTask_SkipsClearWhenTheTaskDidNotAskForIt(t *testing.T) {
 	app := fiber.New()
 	created := entity.Task{
@@ -392,9 +392,9 @@ func TestCreateTask_SkipsClearWhenTheTaskDidNotAskForIt(t *testing.T) {
 	if srv.clearContextWanted {
 		t.Error("asked to clear a task that never requested one")
 	}
-	wantCalls := []string{"ClearContextForTask", "SendChannelNotification"}
+	wantCalls := []string{"PrepareTerminalForTask", "SendChannelNotification"}
 	if strings.Join(srv.calls, ",") != strings.Join(wantCalls, ",") {
-		t.Fatalf("calls = %v, want %v (clearContextFor's own no-op branch decides whether to actually clear, not the handler)", srv.calls, wantCalls)
+		t.Fatalf("calls = %v, want %v (prepareTerminalFor's own no-op branch decides whether to actually clear, not the handler)", srv.calls, wantCalls)
 	}
 }
 
@@ -647,7 +647,7 @@ func TestUpdateTaskAssignee_ClearsBeforeNotifyingWhenReassignedToAgent(t *testin
 		t.Fatalf("expected 200, got %d", resp.StatusCode)
 	}
 
-	wantCalls := []string{"ClearContextForTask", "SendChannelNotification"}
+	wantCalls := []string{"PrepareTerminalForTask", "SendChannelNotification"}
 	if strings.Join(srv.calls, ",") != strings.Join(wantCalls, ",") {
 		t.Fatalf("calls = %v, want %v in that order", srv.calls, wantCalls)
 	}

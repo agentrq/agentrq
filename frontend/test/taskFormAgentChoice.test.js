@@ -49,6 +49,7 @@ vi.mock('../src/api', async (importOriginal) => ({
 
 const { default: TaskFormView } = await import('../src/views/TaskFormView.vue')
 const { useToasts } = await import('../src/composables/useToasts')
+const { loadAcpRegistry, resetAcpRegistry } = await import('../src/composables/useAcpRegistry')
 
 const settle = () => new Promise((r) => setTimeout(r, 30))
 const press = async (node) => {
@@ -135,25 +136,28 @@ describe('the New Task form\'s model and effort', () => {
     api.fetchWorkspaceSessions.mockResolvedValue([{ agent: 'codex-acp', status: 'running', machineId: 'm1' }])
     api.fetchMachines.mockResolvedValue({ machines: [{ id: 'm1', name: 'm1', enabled: true, online: true }] })
     api.launchAgent.mockResolvedValue({ session: { id: 's2' } })
+    // With Codex running over ACP, another ACP agent: never Claude Code in a terminal.
+    await loadAcpRegistry(async () => ({ agents: [{ id: 'claude-acp', name: 'Claude Agent' }] }))
     const el = await mount({ id: 'ws1' })
     await press(chip())
-    await press(document.querySelector('[data-agent="claude-code"]'))
+    await press(document.querySelector('[data-agent="claude-acp"]'))
     await press(chip())
     await submit(el, 'Fix the login page')
     await settle()
-    expect(api.createTask.mock.calls[0].at(-1)).toEqual({ agent: 'claude-code', model: '', effort: '' })
-    expect(api.launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ machineId: 'm1', kind: 'claude-code' }))
+    expect(api.createTask.mock.calls[0].at(-1)).toEqual({ agent: 'claude-acp', model: '', effort: '' })
+    expect(api.launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ machineId: 'm1', kind: 'acp-gateway', agent: 'claude-acp' }))
 
     // With no machine to start it on, the person is told.
     api.fetchMachines.mockResolvedValue({ machines: [] })
     app.unmount()
     const again = await mount({ id: 'ws1' })
     await press(chip())
-    await press(document.querySelector('[data-agent="claude-code"]'))
+    await press(document.querySelector('[data-agent="claude-acp"]'))
     await press(chip())
     await submit(again, 'Fix the login page')
     await settle()
-    expect(useToasts().toasts.value.map((t) => t.message)).toContain('Pick a machine to start Claude Code on.')
+    expect(useToasts().toasts.value.map((t) => t.message)).toContain('Pick a machine to start Claude Agent on.')
+    resetAcpRegistry()
   })
 
   it('are not sent for a person\'s task', async () => {

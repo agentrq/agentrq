@@ -505,7 +505,7 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 	t.Run("OfferNextTask runs one poll with the poller's repository", func(t *testing.T) {
 		rec := newEntryServer(t)
 		rec.ps.done = make(chan struct{})
-		close(rec.ps.done) // clearContextFor's settle wait returns at once
+		close(rec.ps.done) // prepareTerminalFor's settle wait returns at once
 		link := &fakeLink{id: "acp1:a", free: 1}
 		rec.ps.AttachAgentLink(link)
 		rec.ps.StartPoller(&pollRepo{list: func(ctx context.Context, req entity.ListTasksRequest, userID int64) ([]model.Task, error) {

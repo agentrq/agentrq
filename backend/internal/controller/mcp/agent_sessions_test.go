@@ -5,6 +5,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,14 +20,16 @@ import (
 
 // fakeSessions is an AgentSessionStore over a map, failing saves with fail.
 type fakeSessions struct {
-	kept    map[int64]agentlink.Session
-	fail    error
-	asked   string   // the agent the last Get or CutTurns asked for
-	turns   []string // "taskID|running", as SetTurn marked them
-	cut     []int64
-	chose   map[int64]agentlink.Choice // the choice each task was created with, for "claude-acp"
-	named   map[int64]string           // the agent NameTaskAgent recorded on each task
-	nameErr error
+	kept  map[int64]agentlink.Session
+	fail  error
+	asked string   // the agent the last Get or CutTurns asked for
+	turns []string // "taskID|running", as SetTurn marked them
+	cut   []int64
+	chose map[int64]agentlink.Choice // the choice each task was created with, for choiceFor
+	// choiceFor is the agent the choices are for: "claude-acp" when empty.
+	choiceFor string
+	named     map[int64]string // the agent NameTaskAgent recorded on each task
+	nameErr   error
 }
 
 // AgentID files a name as the real store does: one id per name, none for
@@ -54,7 +57,7 @@ func (f *fakeSessions) NameTaskAgent(_ context.Context, taskID int64, agent stri
 func (f *fakeSessions) Choice(_ context.Context, taskID int64, agent string) (agentlink.Choice, bool) {
 	f.asked = agent
 	c, ok := f.chose[taskID]
-	return c, ok && agent == "claude-acp"
+	return c, ok && agent == cmp.Or(f.choiceFor, "claude-acp")
 }
 
 func (f *fakeSessions) Get(_ context.Context, taskID int64, agent string) (agentlink.Session, bool) {

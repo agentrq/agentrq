@@ -101,7 +101,7 @@ type fakeWorkspaceServer struct {
 	elicitAction  string
 	elicitContent map[string]any
 
-	// calls records, in order, which of ClearContextForTask/
+	// calls records, in order, which of PrepareTerminalForTask/
 	// SendChannelNotification the handler made — a test asserting a push order
 	// needs to see the sequence, not just a count of each.
 	calls               []string
@@ -179,8 +179,8 @@ func (f *fakeWorkspaceServer) AgentTaskBody(ctx context.Context, taskID, agentNo
 	return body + "\n\n" + f.notes
 }
 
-func (f *fakeWorkspaceServer) ClearContextForTask(ctx context.Context, taskID int64, clearContext bool) {
-	f.calls = append(f.calls, "ClearContextForTask")
+func (f *fakeWorkspaceServer) PrepareTerminalForTask(ctx context.Context, taskID int64, clearContext bool) {
+	f.calls = append(f.calls, "PrepareTerminalForTask")
 	f.clearedTaskID = taskID
 	f.clearContextWanted = clearContext
 }

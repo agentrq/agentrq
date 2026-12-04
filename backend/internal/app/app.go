@@ -536,6 +536,10 @@ func New(cfg Config) (*App, error) {
 	siteHub := sitetools.NewHub(instanceID(idgenNode), rand.Text)
 	machineRelay := machine.NewRelay(machineRegistry)
 
+	// The agent launch, built below once the MCP manager it needs exists; the
+	// workspace servers read it only when they hand a task over.
+	var launcher *agentlaunch.Launcher
+
 	// ── MCP manager ───────────────────────────────────────────────────────────
 	mcpManager := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
 		workspace, workspaceOwner, contentID := mcpWorkspace(context.Background(), repo, workspaceID, userID)
@@ -628,12 +632,16 @@ func New(cfg Config) (*App, error) {
 					UserID:      monoflake.ID(workspace.UserID).String(),
 				})
 			},
-			// Send /clear down this workspace's agent terminal.
+			// Type /clear, /model and /effort down this workspace's agent
+			// terminal before it is handed a task.
 			//
 			// Every early return is a workspace that simply has no terminal to
 			// type into right now, which is why they are errors only so the
 			// caller can log one — the task is pushed either way.
-			claudeClear{repo: repo, relay: machineRelay, workspaceID: workspace.ID, userID: workspace.UserID}.clear,
+			claudeTerminal{
+				claudeClear: claudeClear{repo: repo, relay: machineRelay, workspaceID: workspace.ID, userID: workspace.UserID},
+				options:     launchOptions(&launcher),
+			}.prepare,
 			func(ctx context.Context, eventName string, payload string, faq []entity.EventFAQ, run mcp.WorkflowRunContext) error {
 				uid := monoflake.IDFromBase62(workspaceOwner).Int64()
 				ev, err := repo.GetEventByName(ctx, eventName, uid)
@@ -817,7 +825,7 @@ func New(cfg Config) (*App, error) {
 	forkMerger := &forkmerge.Merger{Crud: crudCtrl, Machines: machineRegistry, Servers: mcpManager, Bus: bus}
 
 	// One agent launch for REST and CoreMCP, so both keep every gate.
-	launcher := newLauncher(cfg, cookieSecure, crudCtrl, mcpManager, machineRegistry, tokenSvc)
+	launcher = newLauncher(cfg, cookieSecure, crudCtrl, mcpManager, machineRegistry, tokenSvc)
 
 	// CoreMCP Handler
 	if _, err := handlercoremcp.New(handlercoremcp.Params{
