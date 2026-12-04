@@ -64,7 +64,7 @@
           <div v-else class="space-y-2">
             <!-- On a phone the hover buttons sit behind the row, a swipe left away. -->
             <TaskSwipeRow v-for="(t, idx) in grp.tasks" :key="t.id" :row-key="t.id" :enabled="narrow"
-                          :actions="swipeActions(t, isArchived, { reorder: !isArchived && t.status === 'notstarted' && grp.title === 'Not Started', spinUp: canSpinUp(t, currentWorkspace) })"
+                          :actions="swipeActions(t, isArchived, { reorder: canReorder(grp, t), spinUp: canSpinUp(t, currentWorkspace) })"
                           @action="(key, e) => onSwipeAction(key, e, t)"
                           class="-mx-4 @min-[48rem]:mx-0 mb-1 rounded-xl">
             <div @click="openTask(t)"
@@ -82,7 +82,7 @@
                    <!-- Action Menu: hover on desktop, a swipe away on a phone -->
                    <div v-if="!narrow" class="opacity-0 group-hover:opacity-100 flex items-center gap-1 mr-2 transition-opacity duration-150">
                       <!-- Task Reordering -->
-                      <template v-if="!isArchived && t.status === 'notstarted' && grp.title === 'Not Started'">
+                      <template v-if="canReorder(grp, t)">
                         <button @click.stop="reorderTask(t, -1)" class="text-gray-500 hover:text-gray-900 dark:hover:text-zinc-50 hover:bg-gray-100 dark:hover:bg-zinc-700 p-1 rounded-sm transition-all" title="Move Up">
                           <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7" /></svg>
                         </button>
@@ -800,6 +800,12 @@ async function onMoveConfirm(destinationWorkspaceId) {
   } finally {
     closeMoveModal();
   }
+}
+
+// A lone task has nowhere to move, so it gets no up/down buttons.
+function canReorder(grp, task) {
+  const count = grp.totalCount ?? grp.tasks.length;
+  return !props.isArchived && task.status === 'notstarted' && grp.title === 'Not Started' && count > 1;
 }
 
 async function reorderTask(task, direction) {

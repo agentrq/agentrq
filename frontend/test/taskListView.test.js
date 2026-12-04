@@ -52,6 +52,7 @@ let pages = []
 const byPage = async ({ offset }) => ({ tasks: pages[offset === 0 ? 0 : 1] || [] })
 const fetchGlobalTasks = vi.fn(byPage)
 let fetchTasksPages = []
+let notStartedCount = 12
 const fetchTasks = vi.fn(async () => ({ tasks: fetchTasksPages.shift() || [] }))
 const deleteTask = vi.fn(async () => ({}))
 const moveTask = vi.fn(async () => ({}))
@@ -67,7 +68,7 @@ vi.mock('../src/api', async (importOriginal) => ({
   fetchGlobalTasks: (...a) => fetchGlobalTasks(...a),
   fetchWorkspaces: async () => ({ workspaces: WORKSPACES }),
   fetchTasks: (...a) => fetchTasks(...a),
-  fetchTaskCounts: async () => ({ notstarted: 12 }),
+  fetchTaskCounts: async () => ({ notstarted: notStartedCount }),
   deleteTask: (...a) => deleteTask(...a),
   moveTask: (...a) => moveTask(...a),
   updateTaskOrder: (...a) => updateTaskOrder(...a),
@@ -110,6 +111,7 @@ beforeEach(() => {
   document.body.innerHTML = ''
   localStorage.clear()
   vi.clearAllMocks()
+  notStartedCount = 12
   route.params = { filter: 'notstarted' }
   route.query = {}
   route.path = '/tasks/notstarted'
@@ -484,6 +486,17 @@ describe('Move Up and Move Down', () => {
         expect(updateTaskOrder).not.toHaveBeenCalled()
       })
 
+      it('offers no Move Up or Move Down to a lone task', async () => {
+        pages = [[{ ...task('a'), sortOrder: 10 }]]
+        fetchTasksPages = [[{ ...task('a'), sortOrder: 10 }]]
+        notStartedCount = 1
+        const el = await (name === 'the sidebar task list'
+          ? mount(TaskListView)
+          : mount(TaskFeed, { workspaceId: 'w1', filter: 'notstarted' }))
+        expect(rowOf(el, 'task a').querySelector('[title="Move Up"]')).toBeNull()
+        expect(rowOf(el, 'task a').querySelector('[title="Move Down"]')).toBeNull()
+      })
+
       it('says so when the move fails', async () => {
         updateTaskOrder.mockRejectedValueOnce(new Error('database unavailable'))
         const { useToasts } = await import('../src/composables/useToasts')
@@ -494,6 +507,23 @@ describe('Move Up and Move Down', () => {
       })
     })
   }
+})
+
+describe('Move Up and Move Down on a workspace task list', () => {
+  const open = () => mount(TaskFeed, { workspaceId: 'w1', filter: 'notstarted' })
+
+  it('offers them to the one task loaded when more wait on the next page', async () => {
+    fetchTasksPages = [[{ ...task('a'), sortOrder: 10 }]]
+    const el = await open()
+    expect(rowOf(el, 'task a').querySelector('[title="Move Up"]')).not.toBeNull()
+  })
+
+  it('counts the loaded tasks when the server sends no count', async () => {
+    fetchTasksPages = [[{ ...task('a'), sortOrder: 10 }]]
+    notStartedCount = undefined
+    const el = await open()
+    expect(rowOf(el, 'task a').querySelector('[title="Move Up"]')).toBeNull()
+  })
 })
 
 // On a phone the hover row's buttons sit behind the row, a swipe left away.
