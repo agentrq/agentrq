@@ -166,6 +166,7 @@ func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 	ownerID := ws.UserID
 
 	workspaceIDStr := monoflake.ID(ev.WorkspaceID).String()
+	triggers := eventTriggers(ws)
 
 	switch ev.ResourceType {
 	case entity.ResourceTask:
@@ -177,12 +178,12 @@ func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 		if ev.Actor != entity.ActorAgent {
 			return
 		}
-		switch ev.Action {
-		case entity.ActionTaskCreate:
+		switch {
+		case ev.Action == entity.ActionTaskCreate && triggers.TaskCreated:
 			c.sendToUser(ctx, ownerID, ev.WorkspaceID, ws.ContentID(), PushTypeTaskCreate, taskCreatePayload(c.basePath, ws.Name, workspaceIDStr, t))
 		// Not ActionTaskComplete: a completion raises ActionTaskUpdate too, and
 		// would notify twice.
-		case entity.ActionTaskUpdate:
+		case ev.Action == entity.ActionTaskUpdate && triggers.TaskStatusUpdated:
 			c.sendToUser(ctx, ownerID, ev.WorkspaceID, ws.ContentID(), PushTypeTaskUpdate, taskStatusPayload(c.basePath, ws.Name, workspaceIDStr, t))
 		}
 		return
@@ -199,6 +200,10 @@ func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 		if m.Sender != "agent" || isSilentTelemetry(m) {
 			return
 		}
+		// An approval asked for is the agent needing you, as in email.
+		if !triggers.TaskReceivedMessage && !(triggers.AgentNeedsInput && messageType(m) == "permission_request") {
+			return
+		}
 		t, err := c.repo.SystemGetTask(ctx, m.TaskID)
 		if err != nil {
 			return
@@ -207,7 +212,7 @@ func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 		return
 
 	case entity.ResourceSession:
-		if ev.Action != entity.ActionSessionAsking || !wantsAgentNeedsInput(ws) {
+		if ev.Action != entity.ActionSessionAsking || !triggers.AgentNeedsInput {
 			return
 		}
 		var taskID int64
@@ -222,11 +227,23 @@ func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 	}
 }
 
-// wantsAgentNeedsInput reports whether the workspace notifies of its agent
-// waiting on a person.
-func wantsAgentNeedsInput(ws model.Workspace) bool {
-	var ns struct{ AgentNeedsInput bool }
-	return len(ws.NotificationSettings) > 0 && json.Unmarshal(ws.NotificationSettings, &ns) == nil && ns.AgentNeedsInput
+// pushTriggers are the workspace's Event Triggers that push follows, as email
+// does: an event whose trigger is off is not pushed.
+type pushTriggers struct {
+	TaskCreated         bool
+	TaskStatusUpdated   bool
+	TaskReceivedMessage bool
+	AgentNeedsInput     bool
+}
+
+// eventTriggers reads the workspace's triggers, all off when it has none or
+// they cannot be read.
+func eventTriggers(ws model.Workspace) pushTriggers {
+	var t pushTriggers
+	if json.Unmarshal(ws.NotificationSettings, &t) != nil {
+		return pushTriggers{}
+	}
+	return t
 }
 
 // silentTelemetryTypes are the agent telemetry message types that never
@@ -239,13 +256,18 @@ var silentTelemetryTypes = map[string]bool{
 
 // isSilentTelemetry reports whether m is agent telemetry that should not notify.
 func isSilentTelemetry(m model.Message) bool {
+	return silentTelemetryTypes[messageType(m)]
+}
+
+// messageType is the type in m's metadata, "" when it has none.
+func messageType(m model.Message) string {
 	var meta struct {
 		Type string `json:"type"`
 	}
 	if len(m.Metadata) == 0 || json.Unmarshal(m.Metadata, &meta) != nil {
-		return false
+		return ""
 	}
-	return silentTelemetryTypes[meta.Type]
+	return meta.Type
 }
 
 // taskURL is the path a task-related notification opens on click. It must

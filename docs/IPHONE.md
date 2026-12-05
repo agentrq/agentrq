@@ -18,7 +18,7 @@ iOS lets a web app send notifications only once it is on the Home Screen, so ins
 2. Go to a workspace's **Settings → Notifications** and tap **Enable Push**.
 3. Allow notifications when iOS asks.
 
-Push is set per workspace, so repeat step 2 for each workspace you want to hear from. In Safari, before you install, that page tells you to add AgentRQ to the Home Screen instead of showing **Enable Push**.
+Push is set per workspace, so repeat step 2 for each workspace you want to hear from. It sends only the events switched on under **Event Triggers** on the same page. In Safari, before you install, that page tells you to add AgentRQ to the Home Screen instead of showing **Enable Push**.
 
 Push also needs your server to have Web Push keys configured. If **Enable Push** does not appear in the installed app, ask whoever runs your server.
 
