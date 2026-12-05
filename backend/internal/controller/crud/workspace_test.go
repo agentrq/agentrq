@@ -209,6 +209,7 @@ func TestGetWorkspace_Success(t *testing.T) {
 
 	ws := model.Workspace{ID: 1, UserID: testUserID, Name: "Found"}
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil)
+	e.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return(nil, nil)
 
 	resp, err := e.controller.GetWorkspace(context.Background(), entity.GetWorkspaceRequest{ID: 1, UserID: testUserIDStr})
 	if err != nil {
@@ -226,6 +227,7 @@ func TestGetWorkspace_TeamTexts(t *testing.T) {
 	e := newTestController(t)
 	ws := model.Workspace{ID: 1, UserID: testUserID, Name: "Fork", ForkOfID: 7}
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(ws, nil).Times(2)
+	e.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return(nil, nil).Times(2)
 	e.repo.EXPECT().ListWorkspaceTeamTexts(gomock.Any(), int64(7)).Return([]base.TeamWorkspaceTexts{{
 		TeamWorkspaceID: 5, TeamID: 3, TeamName: "core", Name: "api", Mission: "m", SelfLearningLoopNote: "n", MissionInUse: true,
 	}}, nil)
@@ -248,6 +250,7 @@ func TestListWorkspaces_Success(t *testing.T) {
 		{ID: 2, UserID: testUserID, Name: "W2"},
 	}
 	e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).Return(ms, nil)
+	e.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return(nil, nil)
 
 	resp, err := e.controller.ListWorkspaces(context.Background(), entity.ListWorkspacesRequest{UserID: testUserIDStr, IncludeArchived: false})
 	if err != nil {

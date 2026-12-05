@@ -836,7 +836,17 @@
       <!-- Agent is working: shown even before there is anything to read in the
            trajectory, so a quiet chat does not look like a stalled one. -->
       <div v-if="agentBusy || sessionResuming" role="status" aria-live="polite" data-testid="agent-working"
-           class="flex items-center gap-2 text-[11px] font-medium text-gray-500 dark:text-zinc-400 animate-in fade-in duration-300">
+           class="flex items-center gap-2 text-[11px] font-medium animate-in fade-in duration-300"
+           :class="agentAsking ? 'text-yellow-600 dark:text-yellow-400' : 'text-gray-500 dark:text-zinc-400'">
+        <!-- Stopped on a question in its terminal: no turn ends until it is
+             answered there, so the line says who it waits for (#1669). -->
+        <template v-if="agentAsking">
+          <span class="w-1.5 h-1.5 rounded-full bg-yellow-500 dark:bg-yellow-400 animate-pulse" aria-hidden="true"></span>
+          <span class="shrink-0">{{ workingAgent }} is waiting for you in its terminal · {{ busyElapsed }}</span>
+          <RouterLink v-if="askingTerminalPath" :to="askingTerminalPath" data-testid="agent-asking-terminal"
+                      class="shrink-0 underline underline-offset-2 hover:text-yellow-700 dark:hover:text-yellow-300 transition-colors">Open terminal</RouterLink>
+        </template>
+        <template v-else>
         <span class="flex items-center gap-0.5" aria-hidden="true">
           <span class="w-1 h-1 rounded-full bg-gray-400 dark:bg-zinc-500 animate-bounce [animation-delay:-0.3s]"></span>
           <span class="w-1 h-1 rounded-full bg-gray-400 dark:bg-zinc-500 animate-bounce [animation-delay:-0.15s]"></span>
@@ -854,10 +864,11 @@
         <span v-else class="shrink-0">{{ workingAgent }} is working · {{ busyElapsed }}</span>
         <!-- The first sentence of what it is thinking now. -->
         <span v-if="agentDraft?.thought" data-testid="agent-working-thought" class="min-w-0 truncate font-normal italic text-gray-400 dark:text-zinc-500">{{ agentDraft.thought }}</span>
+        </template>
       </div>
       <!-- The glance: its last three calls since it last spoke. With tool calls
            shown in the chat, a row opens its details. -->
-      <ul v-if="agentBusy && busyToolCalls.length && !busyToolsFolded" data-testid="agent-working-tools"
+      <ul v-if="agentBusy && !agentAsking && busyToolCalls.length && !busyToolsFolded" data-testid="agent-working-tools"
           class="flex flex-col gap-1.5 -mt-3 ml-1 pl-3 border-l-2 border-gray-200 dark:border-zinc-700 min-w-0">
         <li v-for="(call, i) in busyToolCalls" :key="call.id" class="min-w-0">
           <component :is="activityShown ? 'button' : 'div'" :type="activityShown ? 'button' : undefined"
@@ -1105,6 +1116,8 @@ import { useQueuedMessages } from '../composables/useQueuedMessages';
 import { scrollToBottom as scrollContainerToBottom, shouldScrollOnViewChange } from '../composables/useChatScroll';
 import { useEventBus } from '../useEventBus';
 import { useWorkspaceStore } from '../stores/workspaceStore';
+import { useWorkspaceTerminal } from '../composables/useWorkspaceTerminal';
+import * as api from '../api';
 import { useInlineSkillMenu } from '../composables/useSlashCommands';
 import SlashCommandMenu from '../components/SlashCommandMenu.vue';
 import { usePresetMenu } from '../composables/usePresets';
@@ -1651,6 +1664,14 @@ const agentBusy = computed(() => !knownIdle.value && agentIsBusy({
 // The agent's session being taken up again: after a reconnect, or to put it on
 // a model or level just picked, which can happen between turns too.
 const sessionResuming = computed(() => workspaceStore.isResuming(taskId.value));
+// Its agent stopped on a question in its terminal, as the workspace reports it.
+// The terminal's session is asked for only then, not on every task opened.
+const agentAsking = computed(() => agentBusy.value && !sessionResuming.value && !isTeamMode.value
+  && workspace.value?.agentAsking === true);
+const { to: askingTerminalPath } = useWorkspaceTerminal({
+  workspaceId: computed(() => (agentAsking.value ? workspaceId.value : null)),
+  fetchWorkspaceSession: (id) => api.fetchWorkspaceSession(id),
+});
 const busyClock = ref(Date.now());
 const busyFallbackStart = ref(Date.now());
 // On appearing only, and scrolled into view: it sits below the last message,

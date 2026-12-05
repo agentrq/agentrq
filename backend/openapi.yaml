@@ -5019,6 +5019,12 @@ components:
         agentConnected:
           type: boolean
           description: Whether an agent currently holds an MCP session.
+        agentAsking:
+          type: boolean
+          description: |
+            Whether the agent has a question waiting in its terminal for a
+            person, as its machine's agentrqd last said. Absent when not, and
+            from a write's answer, which does not read it.
         agentSupportsStop: { type: boolean }
         agentModels:
           allOf: [{ $ref: '#/components/schemas/AgentModels' }]

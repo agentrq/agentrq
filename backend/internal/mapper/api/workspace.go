@@ -207,6 +207,7 @@ func fromEntityWorkspaceToView(p entity.Workspace, mcpURL string) view.Workspace
 		ArchivedAt:            p.ArchivedAt,
 		NotificationSettings:  fromEntityNotificationSettingsToView(p.NotificationSettings),
 		AgentConnected:        p.AgentConnected,
+		AgentAsking:           p.AgentAsking,
 		Agent:                 fromEntityAgentStateToView(p.Agent),
 		AgentSupportsStop:     p.AgentSupportsStop,
 		AgentModels:           fromEntityAgentModelsToView(p.AgentModels),

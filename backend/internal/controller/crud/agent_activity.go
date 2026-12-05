@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/mustafaturan/monoflake"
+	zlog "github.com/rs/zerolog/log"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
@@ -42,6 +43,26 @@ func (c *controller) RecordSessionAsking(ctx context.Context, req entity.RecordS
 		rs.WorkspaceID = monoflake.ID(s.WorkspaceID).String()
 	}
 	return rs, nil
+}
+
+// agentsAsking is the workspaces whose agent has a question waiting in its
+// terminal, as each live session's agentrqd last said. Reads carry it because
+// the live event that said so is never sent again: a page loaded, or a stream
+// reconnected, after the question came up learns it only from a read. Best
+// effort, as the team texts are: a failed lookup answers none asking.
+func (c *controller) agentsAsking(ctx context.Context, uid int64) map[int64]bool {
+	sessions, err := c.repository.ListLiveSessionsByUser(ctx, uid)
+	if err != nil {
+		zlog.Warn().Err(err).Msg("could not read which agents are asking; the workspaces are read with none asking")
+		return nil
+	}
+	asking := make(map[int64]bool, len(sessions))
+	for _, s := range sessions {
+		if s.Asking {
+			asking[s.WorkspaceID] = true
+		}
+	}
+	return asking
 }
 
 // ListAgentActivity is what the database knows of each workspace's agent: its

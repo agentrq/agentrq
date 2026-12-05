@@ -4,8 +4,8 @@
 
 /**
  * A question of the agent's waiting in its terminal turns the workspace's
- * terminal icon and its dot yellow, as the sidebar's does: from the session as
- * the page loads, then as the event stream says.
+ * terminal icon and its dot yellow, as the sidebar's does: from the workspace
+ * as the server reads it, then as the event stream says.
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
@@ -22,9 +22,13 @@ vi.mock('../src/useEventBus', async () => {
   return { useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events: ref([]), isConnected: ref(true) }) }
 })
 const session = vi.hoisted(() => ({ current: null }))
+// The workspace as the server reads it: agentAsking only while a question waits.
+const served = vi.hoisted(() => ({ asking: false }))
+const ops = () => ({ id: 'ws1', name: 'Ops', agentConnected: true, ...(served.asking ? { agentAsking: true } : {}) })
 vi.mock('../src/api', async (importOriginal) => ({
   ...await importOriginal(),
-  getWorkspace: () => Promise.resolve({ workspace: { id: 'ws1', name: 'Ops', agentConnected: true } }),
+  getWorkspace: () => Promise.resolve({ workspace: ops() }),
+  fetchWorkspaces: () => Promise.resolve({ workspaces: [ops()] }),
   fetchTasks: () => Promise.resolve({ tasks: [] }),
   fetchWorkspaceSession: () => Promise.resolve(session.current),
 }))
@@ -45,6 +49,7 @@ afterEach(() => {
 })
 
 async function mount(asking) {
+  served.asking = asking
   session.current = { id: 's1', machineId: 'm1', workspaceId: 'ws1', kind: 'claude-code', status: 'running', asking }
   el = document.createElement('div')
   document.body.appendChild(el)
@@ -61,7 +66,7 @@ const terminal = () => el.querySelector('[data-test="workspace-terminal"]')
 const dot = () => el.querySelector('[data-test="workspace-status-dot"]')
 
 describe('a question waiting in the agent\'s terminal', () => {
-  it('is shown as the page loads, from the session', async () => {
+  it('is shown as the page loads, from the workspace the server read', async () => {
     await mount(true)
     expect(terminal().className).toContain('text-yellow-500')
     expect(terminal().getAttribute('title')).toBe('Claude Code is waiting for you in its terminal')
@@ -83,6 +88,30 @@ describe('a question waiting in the agent\'s terminal', () => {
     // A workspace the store does not hold is left alone.
     store.updateAgentAsking('ws9', true)
     expect(store.workspaces.find((w) => w.id === 'ws9')).toBeUndefined()
+  })
+
+  // The issue (#1669): the list is read again on every reconnect, and once it
+  // said nothing of questions; the page then fell back to what the session
+  // said when it loaded, long after.
+  it('stays shown when the list is read again, as on a reconnect', async () => {
+    await mount(true)
+    const store = useWorkspaceStore()
+    await store.fetchWorkspaces()
+    await nextTick()
+    expect(terminal().className).toContain('text-yellow-500')
+    expect(dot().className).toContain('bg-yellow-400')
+  })
+
+  it('stays gone once answered when the list is read again, whatever the page loaded with', async () => {
+    await mount(true)
+    const store = useWorkspaceStore()
+    await store.fetchWorkspaces()
+    served.asking = false
+    store.updateAgentAsking('ws1', false)
+    await store.fetchWorkspaces()
+    await nextTick()
+    expect(terminal().className).toContain('text-emerald-600')
+    expect(dot().className).not.toContain('bg-yellow-400')
   })
 })
 

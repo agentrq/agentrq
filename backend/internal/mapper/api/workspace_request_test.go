@@ -97,7 +97,7 @@ var (
 	fullWorkspaceStateView = &view.AgentState{State: "paused", PausedUntil: &paused, MachineID: "m1", Model: "opus", TaskID: "t1", LastActivityAt: &at}
 
 	fullWorkspace = entity.Workspace{ID: 20, CreatedAt: at, UpdatedAt: at.Add(1), UserID: 9, Name: "api", Description: "d", ArchivedAt: &at,
-		Icon: "data:x", NotificationSettings: notifyEntity, AgentConnected: true, Agent: fullWorkspaceState, AgentSupportsStop: true,
+		Icon: "data:x", NotificationSettings: notifyEntity, AgentConnected: true, AgentAsking: true, Agent: fullWorkspaceState, AgentSupportsStop: true,
 		AgentModels: &entity.AgentModels{ConfigID: "model", CurrentModel: "opus", CanSet: true,
 			Models: []entity.AgentModel{{ID: "opus", Name: "Opus", Description: "big", Current: true, Group: "Claude"}, {ID: "haiku", Name: "Haiku"}}},
 		AgentEffort:      &entity.AgentEffort{ConfigID: "effort", CurrentEffort: "high", Efforts: []entity.AgentEffortLevel{{ID: "high", Name: "High"}}},
@@ -112,7 +112,7 @@ var (
 	fullWorkspaceView = view.Workspace{ID: b62(20), CreatedAt: at, UpdatedAt: at.Add(1), Name: "api", Description: "d", ArchivedAt: &at,
 		Icon: "data:x", NotificationSettings: &view.NotificationSettings{TaskCreated: true, TaskStatusUpdated: true, TaskReceivedMessage: true,
 			WorkspaceArchived: true, WorkspaceUnarchived: true, Channels: []string{"email"}},
-		AgentConnected: true, Agent: fullWorkspaceStateView, AgentSupportsStop: true,
+		AgentConnected: true, AgentAsking: true, Agent: fullWorkspaceStateView, AgentSupportsStop: true,
 		AgentModels: &view.AgentModels{ConfigID: "model", CurrentModel: "opus", CanSet: true,
 			Models: []view.AgentModel{{ID: "opus", Name: "Opus", Description: "big", Current: true, Group: "Claude"}, {ID: "haiku", Name: "Haiku"}}},
 		AgentEffort:   &view.AgentEffort{ConfigID: "effort", CurrentEffort: "high", Efforts: []view.AgentEffortLevel{{ID: "high", Name: "High"}}},

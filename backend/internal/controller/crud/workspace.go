@@ -114,6 +114,7 @@ func (c *controller) GetWorkspace(ctx context.Context, req entity.GetWorkspaceRe
 		return nil, err
 	}
 	w := fromModelWorkspaceToEntity(m)
+	w.AgentAsking = c.agentsAsking(ctx, uid)[w.ID]
 	if !req.TeamTexts {
 		return &entity.GetWorkspaceResponse{Workspace: w}, nil
 	}
@@ -155,6 +156,12 @@ func (c *controller) ListWorkspaces(ctx context.Context, req entity.ListWorkspac
 	}
 	if err := c.withForkInfo(ctx, workspaces); err != nil {
 		return nil, err
+	}
+	if len(workspaces) > 0 {
+		asking := c.agentsAsking(ctx, uid)
+		for i := range workspaces {
+			workspaces[i].AgentAsking = asking[workspaces[i].ID]
+		}
 	}
 	return &entity.ListWorkspacesResponse{Workspaces: workspaces}, nil
 }

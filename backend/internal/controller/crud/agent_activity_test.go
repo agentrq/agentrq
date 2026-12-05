@@ -6,6 +6,7 @@ package crud
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -99,4 +100,100 @@ func TestListAgentActivity_Fails(t *testing.T) {
 			t.Error("no error")
 		}
 	})
+}
+
+// askingSessions are the live sessions of three workspaces: the agent of 7 has
+// a question waiting in its terminal, 8's has none, and 9 has no agent.
+var askingSessions = []model.Session{
+	{ID: 10, MachineID: 3, WorkspaceID: 7, Asking: true},
+	{ID: 11, MachineID: 3, WorkspaceID: 8},
+}
+
+// askingByName is whether each workspace's agent is said to be asking.
+func askingByName(ws []entity.Workspace) map[string]bool {
+	out := make(map[string]bool, len(ws))
+	for _, w := range ws {
+		out[w.Name] = w.AgentAsking
+	}
+	return out
+}
+
+// The list says which agents have a question waiting in their terminal, so a
+// page loaded, or a stream reconnected, after the question came up still
+// shows it: the live event that first said so is never sent again.
+func TestListWorkspaces_SaysWhichAgentsAreAsking(t *testing.T) {
+	env := newTestController(t)
+	env.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).
+		Return([]model.Workspace{{ID: 7, Name: "api"}, {ID: 8, Name: "web"}, {ID: 9, Name: "docs"}}, nil)
+	env.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return(askingSessions, nil)
+
+	rs, err := env.controller.ListWorkspaces(t.Context(), entity.ListWorkspacesRequest{UserID: testUserIDStr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := askingByName(rs.Workspaces), map[string]bool{"api": true, "web": false, "docs": false}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the list says the agents asking are %v, want %v", got, want)
+	}
+}
+
+// A workspace's own read says it too: its page and its tasks' pages merge that
+// read into the list every time they load.
+func TestGetWorkspace_SaysWhetherItsAgentIsAsking(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		id   int64
+		want bool
+	}{
+		{"an agent with a question waiting", 7, true},
+		{"an agent with none", 8, false},
+		{"no agent", 9, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newTestController(t)
+			env.repo.EXPECT().GetWorkspace(gomock.Any(), tc.id, testUserID).Return(model.Workspace{ID: tc.id, UserID: testUserID, Name: "api"}, nil)
+			env.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return(askingSessions, nil)
+
+			rs, err := env.controller.GetWorkspace(t.Context(), entity.GetWorkspaceRequest{ID: tc.id, UserID: testUserIDStr})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rs.Workspace.AgentAsking != tc.want {
+				t.Errorf("workspace %d read with agentAsking %v, want %v", tc.id, rs.Workspace.AgentAsking, tc.want)
+			}
+		})
+	}
+}
+
+// Whether an agent asks only adds to a read: a failed lookup answers the
+// workspaces with nobody asking, rather than no workspaces at all.
+func TestWorkspaceReads_AskingIsBestEffort(t *testing.T) {
+	t.Run("list", func(t *testing.T) {
+		env := newTestController(t)
+		env.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).Return([]model.Workspace{{ID: 7, Name: "api"}}, nil)
+		env.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return(nil, errors.New("database unavailable"))
+		rs, err := env.controller.ListWorkspaces(t.Context(), entity.ListWorkspacesRequest{UserID: testUserIDStr})
+		if err != nil || len(rs.Workspaces) != 1 || rs.Workspaces[0].AgentAsking {
+			t.Errorf("with the sessions unreadable the list answered %+v (%v), want api with nobody asking", rs, err)
+		}
+	})
+	t.Run("get", func(t *testing.T) {
+		env := newTestController(t)
+		env.repo.EXPECT().GetWorkspace(gomock.Any(), int64(7), testUserID).Return(model.Workspace{ID: 7, Name: "api"}, nil)
+		env.repo.EXPECT().ListLiveSessionsByUser(gomock.Any(), testUserID).Return(nil, errors.New("database unavailable"))
+		rs, err := env.controller.GetWorkspace(t.Context(), entity.GetWorkspaceRequest{ID: 7, UserID: testUserIDStr})
+		if err != nil || rs.Workspace.Name != "api" || rs.Workspace.AgentAsking {
+			t.Errorf("with the sessions unreadable the read answered %+v (%v), want api with nobody asking", rs, err)
+		}
+	})
+}
+
+// An account with no workspaces has no agent to ask about, and no sessions are
+// read for it.
+func TestListWorkspaces_NoneReadsNoSessions(t *testing.T) {
+	env := newTestController(t)
+	env.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).Return(nil, nil)
+	rs, err := env.controller.ListWorkspaces(t.Context(), entity.ListWorkspacesRequest{UserID: testUserIDStr})
+	if err != nil || len(rs.Workspaces) != 0 {
+		t.Errorf("an account with no workspaces listed %+v (%v), want none", rs, err)
+	}
 }
