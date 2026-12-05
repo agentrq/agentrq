@@ -3028,6 +3028,11 @@ const TaskTitleEditWindow = 7 * 24 * time.Hour
 // on as it came, so a handler tests for it here without the repository.
 var ErrNotFound = dataerr.ErrNotFound
 
+// ErrVersionConflict is a write made on a version of a doc or memory that has
+// since changed. It is the repository's base.ErrVersionConflict, the same
+// value, for the same reason.
+var ErrVersionConflict = dataerr.ErrVersionConflict
+
 // ErrTaskTitleLocked refuses a rename past TaskTitleEditWindow. Its text is
 // shown to the person as it is.
 var ErrTaskTitleLocked = errors.New("a task can only be renamed in the first 7 days after it was created")

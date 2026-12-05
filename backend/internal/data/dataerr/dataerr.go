@@ -14,3 +14,7 @@ import "errors"
 // ErrNotFound is a row that is not there, or not the caller's:
 // base.ErrNotFound and entity.ErrNotFound.
 var ErrNotFound = errors.New("not found")
+
+// ErrVersionConflict is a write made on a version of a doc or memory that
+// has since changed: base.ErrVersionConflict and entity.ErrVersionConflict.
+var ErrVersionConflict = errors.New("version conflict")

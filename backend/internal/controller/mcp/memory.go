@@ -12,7 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
@@ -68,8 +68,8 @@ type LoadMemoryFunc func(ctx context.Context, name string) (content string, vers
 
 // SaveMemoryFunc writes one of the workspace's memories if it is still at
 // version, the one its writer read (0 creates it), and returns its new
-// version. A memory changed or created since is base.ErrVersionConflict, one
-// deleted since base.ErrNotFound.
+// version. A memory changed or created since is entity.ErrVersionConflict, one
+// deleted since entity.ErrNotFound.
 type SaveMemoryFunc func(ctx context.Context, name string, content string, version int64) (int64, error)
 
 // DeleteMemoryFunc removes one of the workspace's memories.
@@ -250,11 +250,11 @@ func (ps *WorkspaceServer) handleSaveMemory(ctx context.Context, req *mcp.CallTo
 
 	version, err := ps.saveMemory(ctx, name, params.Content, params.Version)
 	switch {
-	case errors.Is(err, base.ErrVersionConflict) && params.Version == 0:
+	case errors.Is(err, entity.ErrVersionConflict) && params.Version == 0:
 		return toolError("memory %q already exists. Load it, merge your change into what is there, and save with the version load shows.", name), nil, nil
-	case errors.Is(err, base.ErrVersionConflict):
+	case errors.Is(err, entity.ErrVersionConflict):
 		return toolError("memory %q has changed since version %d, probably saved by another agent. Load it again, merge your change into what is there now, and save with the new version.", name, params.Version), nil, nil
-	case errors.Is(err, base.ErrNotFound):
+	case errors.Is(err, entity.ErrNotFound):
 		return toolError("memory %q was deleted since you read it. Save it without a version to create it again.", name), nil, nil
 	case err != nil:
 		return toolError("failed to save memory %q: %v", name, err), nil, nil

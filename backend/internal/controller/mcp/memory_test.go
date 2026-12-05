@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
@@ -628,9 +628,9 @@ func TestSaveMemoryExplainsARefusal(t *testing.T) {
 		version int64
 		want    string
 	}{
-		{"changed since it was read", base.ErrVersionConflict, 2, `memory "memory.md" has changed since version 2, probably saved by another agent. Load it again, merge your change into what is there now, and save with the new version.`},
-		{"created by another agent first", base.ErrVersionConflict, 0, `memory "memory.md" already exists. Load it, merge your change into what is there, and save with the version load shows.`},
-		{"deleted since it was read", base.ErrNotFound, 2, `memory "memory.md" was deleted since you read it. Save it without a version to create it again.`},
+		{"changed since it was read", entity.ErrVersionConflict, 2, `memory "memory.md" has changed since version 2, probably saved by another agent. Load it again, merge your change into what is there now, and save with the new version.`},
+		{"created by another agent first", entity.ErrVersionConflict, 0, `memory "memory.md" already exists. Load it, merge your change into what is there, and save with the version load shows.`},
+		{"deleted since it was read", entity.ErrNotFound, 2, `memory "memory.md" was deleted since you read it. Save it without a version to create it again.`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ps := newMemoryServer(t, &memoryStore{saveErr: tc.err})

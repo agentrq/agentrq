@@ -17,7 +17,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // fakePano answers every Pano call with err, or with a fixed response, and
@@ -227,7 +226,7 @@ func TestRunPano_PassesOnTheControllersError(t *testing.T) {
 				want string
 			}{
 				{&entity.PanoError{Message: "a Pano doc needs a title"}, "a Pano doc needs a title"},
-				{base.ErrNotFound, "Pano doc not found"},
+				{entity.ErrNotFound, "Pano doc not found"},
 				{errors.New("database unavailable"), "failed to " + action.verb + " the Pano doc: database unavailable"},
 			} {
 				text, isErr := call(RunPano(context.Background(), &fakePano{err: e.err}, "user-1", 100, PanoParams{Action: action.name, Payload: action.payload}), nil, nil)
