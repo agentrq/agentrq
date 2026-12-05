@@ -315,8 +315,9 @@ func (h *handler) refreshCookiePath() string {
 	return h.basePath + _routeBasePath + "/auth/refresh"
 }
 
-// sessionCookie applies the settings every session cookie shares.
-func (h *handler) sessionCookie(name, value string, expires time.Time, path string) *fiber.Cookie {
+// sessionCookie applies the settings every session cookie shares, for the
+// host c was addressed at.
+func (h *handler) sessionCookie(c fiber.Ctx, name, value string, expires time.Time, path string) *fiber.Cookie {
 	cookie := &fiber.Cookie{
 		Name:     name,
 		Value:    value,
@@ -328,10 +329,24 @@ func (h *handler) sessionCookie(name, value string, expires time.Time, path stri
 	}
 	// An IP or a host:port is no cookie domain, and Fiber drops a cookie that
 	// names one, so the sign-in would never stick: those get a host-only cookie.
-	if h.domain != "" && !strings.HasPrefix(h.domain, "localhost") && !strings.Contains(h.domain, ":") && net.ParseIP(h.domain) == nil {
+	if h.domain != "" && !strings.HasPrefix(h.domain, "localhost") && !strings.Contains(h.domain, ":") && net.ParseIP(h.domain) == nil && h.cookieHostInDomain(c) {
 		cookie.Domain = "." + h.domain
 	}
 	return cookie
+}
+
+// cookieHostInDomain reports whether a cookie for the domain sticks on the
+// host c was addressed at. A browser refuses one for another domain, so on a
+// host outside it, such as an allowed host, the sign-in gets a host-only
+// cookie. A loopback host keeps the domain: a proxy may forward to
+// localhost while the browser is on the domain.
+func (h *handler) cookieHostInDomain(c fiber.Ctx) bool {
+	host := strings.ToLower(c.Host())
+	if col := strings.IndexByte(host, ':'); col != -1 {
+		host = host[:col]
+	}
+	domain := strings.ToLower(h.domain)
+	return host == domain || strings.HasSuffix(host, "."+domain) || strings.HasPrefix(host, "localhost") || strings.HasPrefix(host, "127.0.0.1")
 }
 
 // issueSession sets both halves of a session.
@@ -341,7 +356,7 @@ func (h *handler) sessionCookie(name, value string, expires time.Time, path stri
 // leave that provider's users signed out after a day with nothing to show why.
 func (h *handler) issueSession(c fiber.Ctx, accessToken, userID string) {
 	now := time.Now()
-	c.Cookie(h.sessionCookie(_accessCookie, accessToken, now.Add(_accessTokenTTL), "/"))
+	c.Cookie(h.sessionCookie(c, _accessCookie, accessToken, now.Add(_accessTokenTTL), "/"))
 
 	refreshToken, err := h.tokenSvc.CreateRefreshToken(userID)
 	if err != nil {
@@ -352,7 +367,7 @@ func (h *handler) issueSession(c fiber.Ctx, accessToken, userID string) {
 		zlog.Error().Err(err).Msg("Failed to mint refresh token; session will not survive expiry")
 		return
 	}
-	c.Cookie(h.sessionCookie(_refreshCookie, refreshToken, now.Add(auth.RefreshTokenTTL), h.refreshCookiePath()))
+	c.Cookie(h.sessionCookie(c, _refreshCookie, refreshToken, now.Add(auth.RefreshTokenTTL), h.refreshCookiePath()))
 }
 
 // signIn starts the session of a person who has just signed in, and counts
@@ -367,8 +382,8 @@ func (h *handler) signIn(c fiber.Ctx, accessToken string, userID int64) {
 // session renewable after signing out.
 func (h *handler) clearSession(c fiber.Ctx) {
 	expired := time.Now().Add(-1 * time.Hour)
-	c.Cookie(h.sessionCookie(_accessCookie, "", expired, "/"))
-	c.Cookie(h.sessionCookie(_refreshCookie, "", expired, h.refreshCookiePath()))
+	c.Cookie(h.sessionCookie(c, _accessCookie, "", expired, "/"))
+	c.Cookie(h.sessionCookie(c, _refreshCookie, "", expired, h.refreshCookiePath()))
 }
 
 // refreshSession exchanges a valid refresh cookie for a fresh session.

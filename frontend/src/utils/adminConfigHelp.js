@@ -20,6 +20,7 @@ export const CONFIG_HELP = {
   'app.basePath': 'A path prefix when a proxy serves the app under a subpath, such as /agentrq. Empty serves it at the root.',
   'app.cookieSecure': 'true sends the sign-in cookie only over HTTPS, false sends it over HTTP too. Empty follows the SSL setting.',
   'app.proxyDomain': 'Another host a reverse proxy reaches the app at, such as example.com. It is accepted like the domain.',
+  'app.allowedHosts': 'Other hosts the web app is served at, comma separated, such as 192.168.1.5 or agentrq.internal. *.example.com allows every subdomain of example.com. Each is accepted like the domain; empty allows none.',
   'app.drainDelay': 'On shutdown, how long an instance keeps serving with its readiness check failing, so a load balancer stops sending it traffic first. Such as 10s; 0s stops at once.',
 
   auth: 'How people sign in to the web app.',

@@ -18,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
 	"github.com/agentrq/agentrq/backend/internal/service/gitlabapp"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
+	"github.com/agentrq/agentrq/backend/internal/service/server"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
@@ -112,6 +113,9 @@ func checkConfig(c config.Service) error {
 		return err
 	}
 	if err := gitlabapp.Check(cfg.GitLabApp); err != nil {
+		return err
+	}
+	if err := server.CheckAllowedHosts(cfg.App.AllowedHosts); err != nil {
 		return err
 	}
 	if cfg.App.DrainDelay < 0 {

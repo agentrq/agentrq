@@ -38,11 +38,14 @@ import (
 
 type (
 	Config struct {
-		Port               int
-		SSLPort            int
-		SSLEnabled         bool
-		Domain             string
-		ProxyDomain        string
+		Port        int
+		SSLPort     int
+		SSLEnabled  bool
+		Domain      string
+		ProxyDomain string
+		// AllowedHosts are other hosts the web app is served at, like
+		// the domain; *.example.com allows each subdomain.
+		AllowedHosts       []string
 		SSLCacheDir        string
 		LetsencryptEmail   string
 		CloudflareAPIToken string
@@ -80,6 +83,7 @@ type (
 		cfg     Config
 		router  http.Handler
 		probes  map[string]http.Handler
+		allowed hostMatcher
 		acmesrv *http.Server
 		// certStore is nil when no certificate bucket is configured.
 		certStore CertStore
@@ -105,8 +109,13 @@ func (u *legoUser) GetRegistration() *registration.Resource { return u.Registrat
 func (u *legoUser) GetPrivateKey() crypto.PrivateKey        { return u.key }
 
 func New(p Params) (Service, error) {
+	allowed, err := newHostMatcher(p.Config.AllowedHosts)
+	if err != nil {
+		return nil, err
+	}
 	streams, stopStreams := context.WithCancel(context.Background())
 	return &service{
+		allowed:     allowed,
 		streams:     streams,
 		stopStreams: stopStreams,
 		cfg:         p.Config,
@@ -177,8 +186,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			default:
 				r.URL.Path = "/mcp/" + workspaceID + r.URL.Path
 			}
-		} else if host != appHost {
-			// 3. If it's not appHost, CoreMCP host, or an MCP host, reject it
+		} else if host != appHost && !s.allowed.match(host) {
+			// 3. If it's not appHost, CoreMCP host, an MCP host or an allowed
+			// host, reject it. Allowed hosts come last, so a wildcard over
+			// the domain never takes an MCP host from its routing.
 			sw.WriteHeader(http.StatusNotFound)
 			fmt.Fprintf(sw, "Host %s not allowed", host)
 			return

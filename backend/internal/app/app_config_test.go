@@ -270,6 +270,7 @@ func TestCheckConfig(t *testing.T) {
 		{"memory", `{"maxFileSize":-1}`, "memory.maxFileSize: "},
 		{"hooks", `{"maxPayloadSize":1}`, "hooks.maxPayloadSize"},
 		{"app", `{"drainDelay":"-1s"}`, "app.drainDelay: -1s is negative"},
+		{"app", `{"allowedHosts":"https://example.com"}`, "app.allowedHosts: "},
 		{"network", `{"trustedProxies":"not an address"}`, "network.trustedProxies: "},
 		{"ssl", `{"s3":{"enabled":true,"bucket":""}}`, "ssl.s3.bucket is required"},
 		{"skills", `{"storage":"gcs"}`, `skills storage: unknown skills storage "gcs"`},

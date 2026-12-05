@@ -100,6 +100,8 @@ type (
 			BasePath     string `yaml:"basePath"`     // e.g. /abc/def for reverse proxy
 			CookieSecure string `yaml:"cookieSecure"` // "true"/"false"/"" (empty = follow SSL)
 			ProxyDomain  string `yaml:"proxyDomain"`  // e.g. example.com for reverse proxy
+			// Other hosts the web app is served at; *.example.com allows each subdomain.
+			AllowedHosts server.AllowedHosts `yaml:"allowedHosts"`
 			// How long shutdown keeps serving with readiness failed, so a
 			// load balancer stops routing here before the listener closes.
 			DrainDelay time.Duration `yaml:"drainDelay"`
@@ -1027,6 +1029,7 @@ func New(cfg Config) (*App, error) {
 			SSLEnabled:         cfg.SSL.Enabled,
 			Domain:             cfg.App.Domain,
 			ProxyDomain:        cfg.App.ProxyDomain,
+			AllowedHosts:       cfg.App.AllowedHosts,
 			SSLCacheDir:        cfg.SSL.CacheDir,
 			LetsencryptEmail:   cfg.SSL.LetsencryptEmail,
 			CloudflareAPIToken: cfg.SSL.CloudflareAPIToken,
