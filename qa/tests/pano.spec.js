@@ -308,8 +308,11 @@ test('a checklist item assigned to a workspace follows its task, and a mention p
   await expect(page.getByTestId('pano-comments').locator('.pano-mention').last()).toHaveText(`@${workspace.name} #${ping.id}`)
   const thread = await (await page.request.get(`/api/v1/workspaces/${workspace.id}/tasks/${ping.id}`)).json()
   expect(thread.task.messages.at(-1).text, 'the comment is a message on the task').toContain(`> More on the docs, @${workspace.name} #${ping.id}`)
-  const open = await (await page.request.get(`/api/v1/workspaces/${workspace.id}/tasks?status=notstarted`)).json()
-  expect(open.tasks.filter((t) => t.title === ping.title).map((t) => t.id), 'no task was made for it').toEqual([ping.id])
+  // Newest first: a not-started list is in queue order, ten to a page, and the
+  // workspace holds other specs' tasks.
+  const recent = await (await page.request.get(`/api/v1/workspaces/${workspace.id}/tasks?limit=50`)).json()
+  expect(recent.tasks.filter((t) => t.title === ping.title).map((t) => t.id), 'no task was made for it').toEqual([ping.id])
+  expect(recent.tasks.find((t) => t.id === ping.id).status, 'the pinged task, still waiting').toBe('notstarted')
 
   await page.screenshot({ path: test.info().outputPath('pano-assigned-light.png'), fullPage: true, animations: 'disabled' })
   await page.evaluate(() => document.documentElement.classList.add('dark'))
