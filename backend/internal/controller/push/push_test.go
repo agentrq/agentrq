@@ -23,6 +23,7 @@ import (
 	mock_idgen "github.com/agentrq/agentrq/backend/internal/service/mocks/idgen"
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -754,4 +755,64 @@ func TestSendToUser_FallbackListError(t *testing.T) {
 		Return(nil, errors.New("boom"))
 
 	c.sendToUser(context.Background(), 1, 10, 4, PushTypeTaskCreate, pushPayload{Title: "hi"})
+}
+
+// ── An agent waiting on a person ─────────────────────────────────────────────
+
+func askingEvent() entity.CRUDEvent {
+	return entity.CRUDEvent{WorkspaceID: 10, ResourceType: entity.ResourceSession, ResourceID: 9, Action: entity.ActionSessionAsking, Actor: entity.ActorAgent}
+}
+
+// The agent's question on its terminal is pushed when the workspace asks for
+// it, whether or not the agent's task can be read.
+func TestProcessEvent_AgentAsking_Notifies(t *testing.T) {
+	for name, tasks := range map[string]func() (map[int64]int64, error){
+		"with a task": func() (map[int64]int64, error) { return map[int64]int64{10: 5}, nil },
+		"failed read": func() (map[int64]int64, error) { return nil, errors.New("down") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, mockRepo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
+			mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).
+				Return(model.Workspace{ID: 10, UserID: 1, Name: "ws", NotificationSettings: []byte(`{"AgentNeedsInput":true}`)}, nil)
+			mockRepo.EXPECT().LatestOngoingAgentTasks(gomock.Any(), int64(1)).DoAndReturn(func(context.Context, int64) (map[int64]int64, error) { return tasks() })
+			mockRepo.EXPECT().ListPushSubscriptionsByUserAndWorkspace(gomock.Any(), int64(1), int64(10)).Return([]model.PushSubscription{}, nil)
+			c.processEvent(context.Background(), askingEvent())
+		})
+	}
+}
+
+// With the setting off, unset or unreadable, or for another session action,
+// nothing is pushed: no subscription is even read.
+func TestProcessEvent_AgentAsking_NotWanted(t *testing.T) {
+	for name, settings := range map[string]string{"off": `{"TaskCreated":true}`, "unset": ``, "unreadable": `{`} {
+		t.Run(name, func(t *testing.T) {
+			c, mockRepo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
+			mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).
+				Return(model.Workspace{ID: 10, UserID: 1, NotificationSettings: []byte(settings)}, nil)
+			c.processEvent(context.Background(), askingEvent())
+		})
+	}
+	t.Run("another session action", func(t *testing.T) {
+		c, mockRepo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
+		mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).
+			Return(model.Workspace{ID: 10, UserID: 1, NotificationSettings: []byte(`{"AgentNeedsInput":true}`)}, nil)
+		ev := askingEvent()
+		ev.Action = entity.ActionMachineSessionClose
+		c.processEvent(context.Background(), ev)
+	})
+}
+
+// The push opens the agent's task, or its workspace when it has none, under
+// the base path, and one session's question replaces its last.
+func TestAgentAskingPayload(t *testing.T) {
+	ws := monoflake.ID(10).String()
+	p := agentAskingPayload("/app", "Ops", ws, 5, 9)
+	want := pushPayload{Title: "Agent needs you", Body: "Ops: a question is waiting in the terminal",
+		URL: "/app/workspaces/" + ws + "/tasks/" + monoflake.ID(5).String(), Tag: "agent-asking-9"}
+	if p != want {
+		t.Errorf("payload = %+v, want %+v", p, want)
+	}
+	if p := agentAskingPayload("", "Ops", ws, 0, 9); p.URL != "/workspaces/"+ws {
+		t.Errorf("url = %q, want the workspace", p.URL)
+	}
 }

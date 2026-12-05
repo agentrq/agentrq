@@ -73,6 +73,9 @@ const (
 	PushTypeTaskCreate    = "task_create"
 	PushTypeTaskUpdate    = "task_update"
 	PushTypeMessageCreate = "message_create"
+	// PushTypeAgentNeedsInput is the agent's question waiting on its
+	// terminal, sent only when the workspace asks for it.
+	PushTypeAgentNeedsInput = "agent_needs_input"
 )
 
 func New(p Params) Controller {
@@ -203,9 +206,27 @@ func (c *controller) processEvent(ctx context.Context, ev entity.CRUDEvent) {
 		c.sendToUser(ctx, ownerID, ev.WorkspaceID, ws.ContentID(), PushTypeMessageCreate, replyPayload(c.basePath, workspaceIDStr, t, m))
 		return
 
+	case entity.ResourceSession:
+		if ev.Action != entity.ActionSessionAsking || !wantsAgentNeedsInput(ws) {
+			return
+		}
+		var taskID int64
+		if tasks, err := c.repo.LatestOngoingAgentTasks(ctx, ownerID); err == nil {
+			taskID = tasks[ws.ID]
+		}
+		c.sendToUser(ctx, ownerID, ev.WorkspaceID, ws.ContentID(), PushTypeAgentNeedsInput, agentAskingPayload(c.basePath, ws.Name, workspaceIDStr, taskID, ev.ResourceID))
+		return
+
 	default:
 		return
 	}
+}
+
+// wantsAgentNeedsInput reports whether the workspace notifies of its agent
+// waiting on a person.
+func wantsAgentNeedsInput(ws model.Workspace) bool {
+	var ns struct{ AgentNeedsInput bool }
+	return len(ws.NotificationSettings) > 0 && json.Unmarshal(ws.NotificationSettings, &ns) == nil && ns.AgentNeedsInput
 }
 
 // silentTelemetryTypes are the agent telemetry message types that never
@@ -266,6 +287,21 @@ func replyPayload(basePath, workspaceIDStr string, t model.Task, m model.Message
 		Body:  truncate(m.Text, 100),
 		URL:   taskURL(basePath, workspaceIDStr, t.ID),
 		Tag:   fmt.Sprintf("reply-%d", m.ID),
+	}
+}
+
+// agentAskingPayload says the agent's question waits on its terminal, opening
+// the task it works on, or its workspace when taskID is 0.
+func agentAskingPayload(basePath, wsName, workspaceIDStr string, taskID, sessionID int64) pushPayload {
+	url := fmt.Sprintf("%s/workspaces/%s", basePath, workspaceIDStr)
+	if taskID != 0 {
+		url = taskURL(basePath, workspaceIDStr, taskID)
+	}
+	return pushPayload{
+		Title: "Agent needs you",
+		Body:  fmt.Sprintf("%s: a question is waiting in the terminal", truncate(wsName, 60)),
+		URL:   url,
+		Tag:   fmt.Sprintf("agent-asking-%d", sessionID),
 	}
 }
 

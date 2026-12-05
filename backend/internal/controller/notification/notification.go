@@ -122,7 +122,30 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 		c.handleMessageEvent(ctx, event)
 	case entity.ResourceUser:
 		c.handleUserEvent(ctx, event)
+	case entity.ResourceSession:
+		if event.Action == entity.ActionSessionAsking {
+			c.handleAgentAsking(ctx, event)
+		}
 	}
+}
+
+// handleAgentAsking emails that a workspace's agent has a question waiting on
+// its terminal, linking to the task it works on when it has one.
+func (c *controller) handleAgentAsking(ctx context.Context, event entity.CRUDEvent) {
+	w, err := c.repo.SystemGetWorkspace(ctx, event.WorkspaceID)
+	if err != nil {
+		zlog.Error().Err(err).Int64("workspaceID", event.WorkspaceID).Msg("[notification] failed to get workspace")
+		return
+	}
+	workspace := c.fromModelWorkspaceToEntity(w)
+	if !c.emailsAgentNeedsInput(workspace.NotificationSettings) {
+		return
+	}
+	var task *entity.Task
+	if tasks, err := c.repo.LatestOngoingAgentTasks(ctx, w.UserID); err == nil && tasks[w.ID] != 0 {
+		task = &entity.Task{ID: tasks[w.ID]}
+	}
+	c.NotifyAgentAsking(workspace, task)
 }
 
 func (c *controller) handleTaskEvent(ctx context.Context, event entity.CRUDEvent) {

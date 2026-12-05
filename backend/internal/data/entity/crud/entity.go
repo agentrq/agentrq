@@ -174,7 +174,10 @@ type (
 		TaskReceivedMessage bool
 		WorkspaceArchived   bool
 		WorkspaceUnarchived bool
-		Channels            []string
+		// AgentNeedsInput is the agent waiting on a person: a tool it asks
+		// to use, or a question on its terminal.
+		AgentNeedsInput bool
+		Channels        []string
 	}
 
 	CreateWorkspaceRequest struct {
@@ -2060,6 +2063,10 @@ const (
 	// visibility setting changed; browser-reported.
 	ActionUIToolActivityInspect    Action = 168
 	ActionUIToolActivityVisibility Action = 169
+	// A session's agent began waiting on a person, its question shown on its
+	// terminal: what turns the terminal yellow. Emitted by the backend, once
+	// per change, and notified when the workspace asks for it.
+	ActionSessionAsking Action = 170
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2437,6 +2444,8 @@ func (a Action) String() string {
 		return "ui_tool_activity_inspect"
 	case ActionUIToolActivityVisibility:
 		return "ui_tool_activity_visibility"
+	case ActionSessionAsking:
+		return "session_asking"
 	}
 	return "unknown"
 }

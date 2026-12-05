@@ -5,6 +5,7 @@
 package crud
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -13,6 +14,8 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 )
 
 // The model or effort last typed into a Claude Code is kept on its session,
@@ -40,9 +43,9 @@ func TestRecordSessionOptions(t *testing.T) {
 // and names its workspace for the pages to be told; one with none names none.
 func TestRecordSessionAsking(t *testing.T) {
 	env := newTestController(t)
-	env.repo.EXPECT().RecordSessionAsking(gomock.Any(), int64(9), int64(11), true).Return(model.Session{ID: 9, WorkspaceID: 7}, nil)
-	env.repo.EXPECT().RecordSessionAsking(gomock.Any(), int64(10), int64(11), false).Return(model.Session{ID: 10}, nil)
-	env.repo.EXPECT().RecordSessionAsking(gomock.Any(), int64(12), int64(11), true).Return(model.Session{}, errors.New("database is down"))
+	env.repo.EXPECT().RecordSessionAsking(gomock.Any(), int64(9), int64(11), true).Return(model.Session{ID: 9, WorkspaceID: 7}, false, nil)
+	env.repo.EXPECT().RecordSessionAsking(gomock.Any(), int64(10), int64(11), false).Return(model.Session{ID: 10}, true, nil)
+	env.repo.EXPECT().RecordSessionAsking(gomock.Any(), int64(12), int64(11), true).Return(model.Session{}, false, errors.New("database is down"))
 
 	rs, err := env.controller.RecordSessionAsking(t.Context(), entity.RecordSessionAskingRequest{MachineID: 11, SessionID: 9, Asking: true})
 	if err != nil || rs.WorkspaceID != monoflake.ID(7).String() {
@@ -54,5 +57,42 @@ func TestRecordSessionAsking(t *testing.T) {
 	}
 	if _, err := env.controller.RecordSessionAsking(t.Context(), entity.RecordSessionAskingRequest{MachineID: 11, SessionID: 12, Asking: true}); err == nil {
 		t.Error("a failed record was not said")
+	}
+}
+
+// A question that starts waiting is announced once, for the notifications;
+// one said again, one that stops, and one with no workspace are not.
+func TestRecordSessionAsking_AnnouncesANewQuestion(t *testing.T) {
+	env := newTestController(t)
+	var events []entity.CRUDEvent
+	ps := mock_pubsub.NewMockService(gomock.NewController(t))
+	ps.EXPECT().Publish(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
+			events = append(events, req.Event.(entity.CRUDEvent))
+			return &pubsub.PublishResponse{}, nil
+		}).AnyTimes()
+	env.controller.(*controller).pubsub = ps
+	gomock.InOrder(
+		env.repo.EXPECT().RecordSessionAsking(gomock.Any(), int64(9), int64(11), true).Return(model.Session{ID: 9, UserID: 3, WorkspaceID: 7}, true, nil),
+		env.repo.EXPECT().RecordSessionAsking(gomock.Any(), int64(9), int64(11), true).Return(model.Session{ID: 9, UserID: 3, WorkspaceID: 7}, false, nil),
+		env.repo.EXPECT().RecordSessionAsking(gomock.Any(), int64(9), int64(11), false).Return(model.Session{ID: 9, UserID: 3, WorkspaceID: 7}, true, nil),
+		env.repo.EXPECT().RecordSessionAsking(gomock.Any(), int64(10), int64(11), true).Return(model.Session{ID: 10, UserID: 3}, true, nil),
+	)
+	for _, rq := range []entity.RecordSessionAskingRequest{
+		{MachineID: 11, SessionID: 9, Asking: true},
+		{MachineID: 11, SessionID: 9, Asking: true},
+		{MachineID: 11, SessionID: 9},
+		{MachineID: 11, SessionID: 10, Asking: true},
+	} {
+		if _, err := env.controller.RecordSessionAsking(t.Context(), rq); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := entity.CRUDEvent{
+		Action: entity.ActionSessionAsking, WorkspaceID: 7, UserID: 3,
+		ResourceType: entity.ResourceSession, ResourceID: 9, Actor: entity.ActorAgent, Origin: entity.OriginAPI,
+	}
+	if len(events) != 1 || events[0] != want {
+		t.Errorf("events = %+v, want one %+v", events, want)
 	}
 }

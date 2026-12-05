@@ -34,14 +34,27 @@ func (c *controller) RecordSessionOptions(ctx context.Context, req entity.Record
 
 // RecordSessionAsking keeps whether a session's agent has a question waiting on
 // its terminal, and says which workspace that is, so its pages can be told.
+// Only a question that was not already waiting is announced, for the
+// notifications: agentrqd says it again on each connection.
 func (c *controller) RecordSessionAsking(ctx context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error) {
-	s, err := c.repository.RecordSessionAsking(ctx, req.SessionID, req.MachineID, req.Asking)
+	s, changed, err := c.repository.RecordSessionAsking(ctx, req.SessionID, req.MachineID, req.Asking)
 	if err != nil {
 		return nil, err
 	}
 	rs := &entity.RecordSessionAskingResponse{}
-	if s.WorkspaceID != 0 {
-		rs.WorkspaceID = monoflake.ID(s.WorkspaceID).String()
+	if s.WorkspaceID == 0 {
+		return rs, nil
+	}
+	rs.WorkspaceID = monoflake.ID(s.WorkspaceID).String()
+	if changed && req.Asking {
+		c.emitEvent(ctx, entity.CRUDEvent{
+			Action:       entity.ActionSessionAsking,
+			WorkspaceID:  s.WorkspaceID,
+			UserID:       s.UserID,
+			ResourceType: entity.ResourceSession,
+			ResourceID:   s.ID,
+			Actor:        entity.ActorAgent,
+		})
 	}
 	return rs, nil
 }
