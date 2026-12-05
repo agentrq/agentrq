@@ -23,9 +23,9 @@ var icon string
 
 var manifest = sdk.Manifest{
 	Name:        "github",
-	Version:     "1.3.0",
+	Version:     "1.4.0",
 	Icon:        sdk.SVGIcon(icon),
-	Description: "CI runs, pull requests, issues, releases and pushes. Checks X-Hub-Signature-256.",
+	Description: "CI runs, pull requests, issues, releases, pushes and Dependabot alerts. Checks X-Hub-Signature-256.",
 	Inputs: []sdk.Input{
 		{Name: "webhookSecret", Label: "Webhook secret", Type: "string", Secret: true, Required: true},
 		{Name: "branches", Label: "Branches, as globs such as release/* (empty is every branch)", Placeholder: "main, release/*", Type: "array", Items: "string"},
@@ -42,6 +42,7 @@ var manifest = sdk.Manifest{
 		{Name: "issue.opened", Description: "An issue was opened"},
 		{Name: "release.published", Description: "A release was published"},
 		{Name: "push", Description: "Commits were pushed to a branch"},
+		{Name: "dependabot.alert", Description: "A Dependabot alert was opened, reopened or reintroduced"},
 	},
 }
 
@@ -107,6 +108,29 @@ type payload struct {
 		ID      string `json:"id"`
 		Message string `json:"message"`
 	} `json:"commits"`
+	Alert *struct {
+		Number     int    `json:"number"`
+		HTMLURL    string `json:"html_url"`
+		Dependency struct {
+			Package struct {
+				Ecosystem string `json:"ecosystem"`
+				Name      string `json:"name"`
+			} `json:"package"`
+			ManifestPath string `json:"manifest_path"`
+		} `json:"dependency"`
+		SecurityAdvisory struct {
+			GHSAID  string `json:"ghsa_id"`
+			CVEID   string `json:"cve_id"`
+			Summary string `json:"summary"`
+		} `json:"security_advisory"`
+		SecurityVulnerability struct {
+			Severity               string `json:"severity"`
+			VulnerableVersionRange string `json:"vulnerable_version_range"`
+			FirstPatchedVersion    *struct {
+				Identifier string `json:"identifier"`
+			} `json:"first_patched_version"`
+		} `json:"security_vulnerability"`
+	} `json:"alert"`
 }
 
 func handle(in sdk.In) sdk.Result {
@@ -234,8 +258,40 @@ func event(kind string, p payload, f filters) *sdk.Out {
 			Payload: b.String(),
 			FAQ:     []sdk.FAQ{{Q: "Which repository?", A: repo}, {Q: "Which branch?", A: branch}},
 		}
+	case kind == "dependabot_alert" && p.Alert != nil && slices.Contains([]string{"created", "reopened", "auto_reopened", "reintroduced"}, p.Action):
+		return dependabotAlert(repo, p)
 	}
 	return nil
+}
+
+// dependabotAlert is an alert that became open: fixed, dismissed, withdrawn
+// and reassigned ones need no action.
+func dependabotAlert(repo string, p payload) *sdk.Out {
+	a, verb := p.Alert, strings.ReplaceAll(p.Action, "_", " ")
+	if verb == "created" {
+		verb = "opened"
+	}
+	pkg, adv, vuln := a.Dependency.Package, a.SecurityAdvisory, a.SecurityVulnerability
+	advisory, patched := adv.GHSAID, "none yet"
+	if adv.CVEID != "" {
+		advisory += ", " + adv.CVEID
+	}
+	if vuln.FirstPatchedVersion != nil && vuln.FirstPatchedVersion.Identifier != "" {
+		patched = vuln.FirstPatchedVersion.Identifier
+	}
+	return &sdk.Out{
+		Name:    "dependabot.alert",
+		Subject: sdk.Subject(fmt.Sprintf("GH D#%d: %s", a.Number, adv.Summary)),
+		Payload: fmt.Sprintf("Dependabot alert #%d %s in %s: %s\nSeverity: %s\nPackage: %s (%s) in %s\nVulnerable: %s; patched in %s\nAdvisory: %s\n%s",
+			a.Number, verb, repo, adv.Summary, vuln.Severity, pkg.Name, pkg.Ecosystem, a.Dependency.ManifestPath,
+			vuln.VulnerableVersionRange, patched, advisory, a.HTMLURL),
+		FAQ: []sdk.FAQ{
+			{Q: "Which repository?", A: repo},
+			{Q: "Which package?", A: pkg.Name},
+			{Q: "Which advisory?", A: adv.GHSAID},
+			{Q: "Where is the alert?", A: a.HTMLURL},
+		},
+	}
 }
 
 // watched reports whether a branch matches one of the globs; none watches

@@ -210,3 +210,33 @@ func TestPushes(t *testing.T) {
 	none(t, handle(delivery("push", fmt.Sprintf(push, "refs/heads/main", `[]`))))
 	none(t, handle(delivery("push", fmt.Sprintf(push, "refs/heads/main", `[{"id":"a","message":"m"}]`), "release/*")))
 }
+
+func TestDependabotAlerts(t *testing.T) {
+	const alert = `{"action":"%s","repository":{"full_name":"o/r"},"alert":{"number":4,"state":"open","html_url":"https://github.com/o/r/security/dependabot/4",` +
+		`"dependency":{"package":{"ecosystem":"npm","name":"lodash"},"manifest_path":"frontend/package-lock.json","scope":"runtime"},` +
+		`"security_advisory":{"ghsa_id":"GHSA-xxxx-yyyy-zzzz","cve_id":%s,"summary":"Prototype pollution in lodash","severity":"high"},` +
+		`"security_vulnerability":{"severity":"high","vulnerable_version_range":"< 4.17.21","first_patched_version":%s}}}`
+	e := one(t, handle(delivery("dependabot_alert", fmt.Sprintf(alert, "created", `"CVE-2021-23337"`, `{"identifier":"4.17.21"}`))))
+	want := "Dependabot alert #4 opened in o/r: Prototype pollution in lodash\nSeverity: high\nPackage: lodash (npm) in frontend/package-lock.json\n" +
+		"Vulnerable: < 4.17.21; patched in 4.17.21\nAdvisory: GHSA-xxxx-yyyy-zzzz, CVE-2021-23337\nhttps://github.com/o/r/security/dependabot/4"
+	if e.Name != "dependabot.alert" || e.Payload != want || e.DedupKey != "d-1" || len(e.FAQ) != 4 {
+		t.Errorf("alert = %+v", e)
+	}
+	if want := "GH D#4: Prototype pollution in lodash"; e.Subject != want {
+		t.Errorf("an alert has the subject %q, want %q", e.Subject, want)
+	}
+	e = one(t, handle(delivery("dependabot_alert", fmt.Sprintf(alert, "auto_reopened", `null`, `null`))))
+	if p := e.Payload.(string); !strings.Contains(p, "#4 auto reopened") || !strings.Contains(p, "patched in none yet") || !strings.Contains(p, "Advisory: GHSA-xxxx-yyyy-zzzz\n") {
+		t.Errorf("an alert with no CVE or patch = %q", p)
+	}
+	for _, action := range []string{"reopened", "reintroduced"} {
+		one(t, handle(delivery("dependabot_alert", fmt.Sprintf(alert, action, `null`, `null`))))
+	}
+	for _, action := range []string{"fixed", "dismissed", "auto_dismissed", "assignees_changed", "withdrawn"} {
+		none(t, handle(delivery("dependabot_alert", fmt.Sprintf(alert, action, `null`, `null`))))
+	}
+	in := delivery("dependabot_alert", fmt.Sprintf(alert, "created", `null`, `null`))
+	in.Inputs["repositories"], _ = json.Marshal([]string{"other/*"})
+	none(t, handle(in))
+	none(t, handle(delivery("dependabot_alert", `{"action":"created","repository":{"full_name":"o/r"}}`)))
+}
