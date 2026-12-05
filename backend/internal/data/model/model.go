@@ -1181,6 +1181,8 @@ const (
 	SubActionIDMCPTaskChanges
 	// The supervisor task tool's followUp action.
 	SubActionIDMCPFollowUpTask
+	// The workspace task tool's updateBody action.
+	SubActionIDMCPUpdateTaskBody
 )
 
 // ForkSettings is the one list of what a workspace fork inherits from its

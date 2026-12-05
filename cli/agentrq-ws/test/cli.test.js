@@ -342,7 +342,7 @@ test('help <family> explains the family', async () => {
 
 test('findGroup matches only a real family prefix', async () => {
   const { findGroup } = await import('../src/commands.js')
-  assert.equal(findGroup(['task']).members.length, 5)
+  assert.equal(findGroup(['task']).members.length, 6)
   assert.equal(findGroup(['attachment']).members.length, 1)
   assert.equal(findGroup(['workspace']), null, 'a leaf command is not a family')
   assert.equal(findGroup(['nonsense']), null)

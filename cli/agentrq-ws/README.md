@@ -47,6 +47,7 @@ Node 20.6 or newer.
 | `task next` | Take the next not-started task — **this dequeues the queue** |
 | `task create <title>` | Create a task, with `--clear-context` to send `/clear` to the agent first |
 | `task status <taskId> <status>` | Set a task's status |
+| `task body <taskId> <text>` | Replace a task's body, its description: only while the task is not started |
 | `task help [action]` | The server's help for its `task` tool: every action, or one action's payload |
 | `reply <taskId> <text>` | Send a message to a task; `--ui @card.json` adds an A2UI v1.0 card, the text its fallback |
 | `attachment get <id> --task <taskId>` | Download an attachment to a file |
@@ -76,7 +77,7 @@ Node 20.6 or newer.
 Every command takes `--help`, and so does every family:
 
 ```bash
-agentrq-ws task --help          # lists task get / next / create / status / help
+agentrq-ws task --help          # lists task get / next / create / status / body / help
 agentrq-ws attachment get -h    # the one command, its options and defaults
 ```
 

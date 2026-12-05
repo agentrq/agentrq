@@ -1,47 +1,51 @@
 # task
 
-Tasks: the only way to reach the human. `taskId` is a task's `chat_id`.
+Tasks: your way to the human. `taskId` is a task's `chat_id`. **Move files with `npx`**, via disk, not context.
 
-- `get`: a task; `includeConversation` adds its messages (`cursor`, `limit` page them). With no `taskId`, takes your next not started task.
+- `get`: a task, `includeConversation` its messages (`cursor`/`limit` page). No `taskId`: your next not started one.
 Examples:
 ```json
-{ "action": "get", "payload": { "taskId": "0kGogHmaqvZ", "includeConversation": true, "limit": 10 } }
+{ "action": "get", "payload": { "taskId": "0kGogHmaqvZ", "includeConversation": true } }
 ```
 
-- `updateStatus`: `ongoing` to start, `completed` when done, `blocked` to need the human; also `rejected`, `notstarted`.
+- `updateStatus`: `ongoing` to start, `completed` when done, `blocked` for the human; or `rejected`, `notstarted`.
 Examples:
 ```json
 { "action": "updateStatus", "payload": { "taskId": "0kGogHmaqvZ", "status": "ongoing" } }
 ```
 
-- `reply`: `text`, markdown (a ` ```math ` block's TeX draws with KaTeX), optional `attachments` and `ui`, a card: [a2ui.md](a2ui.md).
+- `updateBody`: a new `body` (description), **only while not started**.
 Examples:
 ```json
-{ "action": "reply", "payload": { "taskId": "0kGogHmaqvZ", "text": "Fit:\n```math\ny = \\frac{a}{1+e^{-kx}}\n```" } }
+{ "action": "updateBody", "payload": { "taskId": "0kGogHmaqvZ", "body": "Add the changelog." } }
+```
+
+- `reply`: `text` (markdown; ` ```math ` TeX draws), optional `attachments`, a `ui` card: [a2ui.md](a2ui.md).
+Examples:
+```json
+{ "action": "reply", "payload": { "taskId": "0kGogHmaqvZ", "text": "```math\ny = \\frac{a}{b}\n```" } }
 ```
 ```sh
-npx -y @agentrq/agentrq-ws@latest reply 0kGogHmaqvZ "Screenshot attached." --attach shot.png
+npx -y @agentrq/agentrq-ws@latest reply 0kGogHmaqvZ "Screenshot." --attach shot.png
 ```
 
 - `elicit`: asks the human, waits: a form (`requestedSchema`), link (`url`) or card ([a2ui-buttons.md](a2ui-buttons.md)).
 Examples:
 ```json
-{ "action": "elicit", "payload": { "taskId": "0kGogHmaqvZ", "message": "Which branch?", "mode": "form", "requestedSchema": { "type": "object", "properties": { "branch": { "type": "string" } } } } }
+{ "action": "elicit", "payload": { "taskId": "0kGogHmaqvZ", "message": "Branch?", "mode": "form", "requestedSchema": { "type": "object", "properties": { "branch": { "type": "string" } } } } }
 ```
 
-- `create`: `title`, `body`, `assignee` (`human` or `agent`); optional `cronSchedule`, `attachments`, `eventId` (published on completion).
+- `create`: `title`, `body`, `assignee` (`human`/`agent`); optional `cronSchedule`, `attachments`, `eventId` (published when done).
 Examples:
 ```json
-{ "action": "create", "payload": { "title": "Review the release notes", "body": "Before Friday.", "assignee": "human" } }
+{ "action": "create", "payload": { "title": "Review the notes", "body": "By Friday.", "assignee": "human" } }
 ```
 
-- `getAttachment`: its public link, or its content (`format`: `base64`, `textContent`).
+- `getAttachment`: its public link, or content (`format`: `base64`, `textContent`).
 Examples:
 ```json
 { "action": "getAttachment", "payload": { "taskId": "0kGogHmaqvZ", "attachmentId": "att_1" } }
 ```
 ```sh
-npx -y @agentrq/agentrq-ws@latest attachment get att_1 --task 0kGogHmaqvZ --out ./downloads
+npx -y @agentrq/agentrq-ws@latest attachment get att_1 --task 0kGogHmaqvZ --out .
 ```
-
-**Move files with the `npx` lines**, not `data` or `base64`: through disk, not your context.

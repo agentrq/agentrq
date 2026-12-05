@@ -327,6 +327,65 @@ func TestSetStatus(t *testing.T) {
 	})
 }
 
+// An agent replaces a not started task's body, and that alone: the row's
+// other fields are saved untouched and the change is put down to the agent.
+// A started task, or one from elsewhere, keeps its body.
+func TestUpdateBody(t *testing.T) {
+	row := model.Task{ID: 101, WorkspaceID: memParent, UserID: memUser, Status: "notstarted", Title: "Release", Body: "old"}
+
+	t.Run("not started", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		e.repo.EXPECT().SystemGetTask(gomock.Any(), int64(101)).Return(row, nil)
+		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Body").DoAndReturn(func(ctx context.Context, m model.Task, _ ...string) (model.Task, error) {
+			if by := entity.GetAgentWorkspace(ctx); by != memParent {
+				t.Errorf("changed as workspace %d, want %d", by, memParent)
+			}
+			return m, nil
+		})
+		got, err := e.c.UpdateBody(context.Background(), 101, "new")
+		if err != nil || got.Body != "new" || got.Title != "Release" || got.Status != "notstarted" {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+		if len(*e.events) != 1 || (*e.events)[0] != agentEvent(entity.ActionTaskUpdate, entity.ResourceTask, 101) {
+			t.Errorf("published %+v, want one task update put down to the agent", *e.events)
+		}
+	})
+
+	for _, status := range []string{"ongoing", "blocked", "completed", "rejected", "cron"} {
+		t.Run(status, func(t *testing.T) {
+			e := newEnv(t, model.Workspace{})
+			started := row
+			started.Status = status
+			e.repo.EXPECT().SystemGetTask(gomock.Any(), int64(101)).Return(started, nil)
+			_, err := e.c.UpdateBody(context.Background(), 101, "new")
+			want := "only a not started task's body can be changed; this one is " + status
+			if !errors.Is(err, ErrNotStarted) || err.Error() != want || len(*e.events) != 0 {
+				t.Errorf("err = %v, published %v; want %q and nothing", err, e.actions(), want)
+			}
+		})
+	}
+
+	t.Run("elsewhere", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		other := row
+		other.WorkspaceID = memFork
+		e.repo.EXPECT().SystemGetTask(gomock.Any(), int64(101)).Return(other, nil)
+		_, err := e.c.UpdateBody(context.Background(), 101, "new")
+		if want := "task " + monoflake.ID(101).String() + " is not in this workspace"; err == nil || err.Error() != want {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	})
+
+	t.Run("not saved", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		e.repo.EXPECT().SystemGetTask(gomock.Any(), int64(101)).Return(row, nil)
+		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Body").Return(model.Task{}, errRepo)
+		if _, err := e.c.UpdateBody(context.Background(), 101, "new"); err != errRepo || len(*e.events) != 0 {
+			t.Errorf("err = %v, published %v; want %v and nothing", err, e.actions(), errRepo)
+		}
+	})
+}
+
 type fakeWriters struct {
 	named map[int64]entity.TaskAgent
 	err   error

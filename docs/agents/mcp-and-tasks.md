@@ -248,6 +248,11 @@ one agent it reaches: typed for another agent's task, it wipes whatever
 Claude Code is doing.
 
 
+## An agent rewrites a body only before the task starts
+
+`task.updateBody` (`agenttask.UpdateBody`) is refused unless the task is
+`notstarted`: once taken up, the body is the brief its agent works from.
+
 ## Status history is written by the repository
 
 `task_state_transitions` gets a row from `CreateTask`, `CreateTaskWithMessages`

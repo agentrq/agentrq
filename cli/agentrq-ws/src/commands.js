@@ -331,6 +331,18 @@ export const COMMANDS = [
     },
   },
   {
+    path: ['task', 'body'],
+    summary: "Replace a not started task's body, its description",
+    usage: 'agentrq-ws task body <taskId> <text|@file|->',
+    async run(ctx) {
+      const taskId = requirePositional(ctx.positionals, 0, 'taskId')
+      const raw = requirePositional(ctx.positionals, 1, 'body')
+      const body = await resolveText(raw, { stdin: ctx.stdin, what: 'the task body' })
+      const payload = { taskId, body }
+      return ctx.client.callAction('task', 'updateBody', payload, ['task', { action: 'updateBody', ...payload }])
+    },
+  },
+  {
     path: ['reply'],
     summary: 'Send a message to a task, optionally with files attached and an A2UI card',
     usage: 'agentrq-ws reply <taskId> <text|@file|-> [--attach PATH]... [--ui JSON|@file|-]',

@@ -611,6 +611,7 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceNotes(agentWorkspace.Notes, tasks.RecordAgentNote)
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetAgentSessions(tasks.Sessions())
+		srv.SetTaskBodies(tasks.UpdateBody)
 		srv.StartPoller(tasks)
 		srv.StartPing()
 		return srv
