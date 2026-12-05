@@ -22,6 +22,7 @@
  * CHROMIUM at a Chrome binary, and AGENTRQ_SERVER_BIN at a prebuilt server.
  */
 import { execFile, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
@@ -142,7 +143,11 @@ function startServer(bin, port, dir) {
       PORT: String(port),
       AGENTRQ_AUTH_ROOT_LOGIN_ENABLED: 'true',
       AGENTRQ_AUTH_ROOT_ACCESS_TOKEN: 'agentrq',
+      // The server refuses to start without one; this one signs only the
+      // run's own throwaway sessions.
+      AGENTRQ_AUTH_JWT_SECRET: randomBytes(32).toString('hex'),
       AGENTRQ_SQLITE_DSN: join(dir, 'agentrq.db'),
+      AGENTRQ_STORAGE_DIR: join(dir, 'storage'),
       AGENTRQ_RATELIMIT_ENABLED: 'false',
       AGENTRQ_DDOS_ENABLED: 'false',
     },
@@ -251,12 +256,12 @@ async function main() {
         chrome.storage.local.set({ shares: { [origin]: { workspaceId, lastUrl, tools: [], alwaysAllow: [], pending: true } } }),
       { origin: site, workspaceId: workspace.id, lastUrl: `${site}/things` },
     )
-    const listed = await until('the share to reach the server', async () => {
+    const listing = await until('the share to reach the server', async () => {
       const { out } = await agentrqWs(mcp, ['site-tools'])
-      const shares = JSON.parse(out)
-      return shares[0]?.online && shares[0].tools.length === 4 ? shares : null
+      const listing = JSON.parse(out)
+      return listing.sites?.[0]?.online && listing.sites[0].tools === 4 ? listing : null
     })
-    record('listSiteTools shows the site online', listed[0].site === site, `${listed[0].site}: ${listed[0].tools.map((t) => t.name).join(', ')}`)
+    record('listSiteTools shows the site online', listing.sites[0].site === site, `${listing.sites[0].site}: ${listing.tools.map((t) => t.name).join(', ')}`)
 
     const call = (tool, args = {}) => agentrqWs(mcp, ['call-site-tool', site, tool, '--task', task.id, '--args', JSON.stringify(args)])
     // The approval the call posted to the task, as the web app shows it.
