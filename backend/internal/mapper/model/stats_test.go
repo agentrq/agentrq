@@ -13,7 +13,8 @@ import (
 )
 
 // The repository's statistics reach the API whole: every count, and each list
-// as it came, a nil one nil (sent as null) and an empty one empty (sent as []).
+// as it came, and a list with nothing in it empty, nil or not, so it is sent
+// as [] and never null.
 func TestFromDetailedStatsModelToGetDetailedWorkspaceStatsResponseEntity(t *testing.T) {
 	cases := []struct {
 		name string
@@ -52,7 +53,10 @@ func TestFromDetailedStatsModelToGetDetailedWorkspaceStatsResponseEntity(t *test
 	}, {
 		name: "nil lists",
 		in:   model.DetailedStats{},
-		want: entity.GetDetailedWorkspaceStatsResponse{},
+		want: entity.GetDetailedWorkspaceStatsResponse{
+			Timeseries: entity.WorkspaceStatsTimeseries{TasksCompleted: []entity.DailyStat{}, Messages: []entity.DailyStat{}},
+			Heatmap:    entity.WorkspaceStatsHeatmap{TasksCompleted: []entity.HeatmapStat{}, Messages: []entity.HeatmapStat{}},
+		},
 	}, {
 		name: "empty lists",
 		in: model.DetailedStats{
