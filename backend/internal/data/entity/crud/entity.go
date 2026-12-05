@@ -3031,6 +3031,27 @@ const UntitledTaskTitle = "Untitled"
 // message an agent's turn ends with.
 const MessageTypeAgentUsage = "agent_usage"
 
+// DefaultMemoryName is the memory an agent reads and writes when it names
+// none: the workspace's index.
+const DefaultMemoryName = "memory.md"
+
+// BuiltMemoryVersion is the version of a memory built at each load, such as
+// a team workspace's index, which no save can name.
+const BuiltMemoryVersion int64 = -1
+
+// WorkflowRun identifies the workflow run a publishing task belongs to. The
+// zero value means "not part of a workflow run", which keeps the publish on
+// the original global-trigger path.
+type WorkflowRun struct {
+	// WorkflowID is the run the publishing task belongs to, read from the task
+	// itself. The task is the only thing that knows this: an agent is told which
+	// task it is publishing for, never which workflow that task sits in.
+	WorkflowID int64
+	// Depth is how many hops already preceded the publishing task, carried so
+	// the consumer's runaway guard survives the task boundary.
+	Depth int
+}
+
 // TaskTitleEditWindow is how long after it was created a task can be renamed.
 // Past it the interface stops offering a click on the title, using the same number.
 const TaskTitleEditWindow = 7 * 24 * time.Hour

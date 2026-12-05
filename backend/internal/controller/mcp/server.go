@@ -88,17 +88,7 @@ type TerminalPrep struct {
 type PrepareTerminalFunc func(ctx context.Context, prep TerminalPrep) error
 
 // WorkflowRunContext identifies the workflow run a publishing task belongs to.
-// The zero value means "not part of a workflow run", which keeps the publish on
-// the original global-trigger path.
-type WorkflowRunContext struct {
-	// WorkflowID is the run the publishing task belongs to, read from the task
-	// itself. The task is the only thing that knows this: an agent is told which
-	// task it is publishing for, never which workflow that task sits in.
-	WorkflowID int64
-	// Depth is how many hops already preceded the publishing task, carried so
-	// the consumer's runaway guard survives the task boundary.
-	Depth int
-}
+type WorkflowRunContext = entity.WorkflowRun
 
 // PublishEventFunc fires a named event. run scopes the consumer's fan-out to a
 // single workflow's steps instead of the global triggers.
