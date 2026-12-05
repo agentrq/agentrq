@@ -55,11 +55,7 @@ type RegisterTaskAgentFunc func(ctx context.Context, a entity.TaskAgent) entity.
 type GetTaskFunc func(ctx context.Context, taskID int64) (entity.Task, error)
 
 // ListTasksFilter specifies optional filters for listing tasks.
-type ListTasksFilter struct {
-	Status   []string
-	Assignee string
-	Limit    int
-}
+type ListTasksFilter = entity.AgentTaskFilter
 
 type ListTasksFunc func(ctx context.Context, filter ListTasksFilter) ([]entity.Task, error)
 type GetNextTaskFunc func(ctx context.Context) (entity.Task, error)

@@ -1,0 +1,358 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package agenttask
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/glebarez/sqlite"
+	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
+	"gorm.io/gorm"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	mock_idgen "github.com/agentrq/agentrq/backend/internal/service/mocks/idgen"
+	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
+	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
+	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+)
+
+const (
+	memUser   = int64(482467435371298817)
+	memParent = int64(10)
+	memFork   = int64(20)
+)
+
+var errRepo = errors.New("database unavailable")
+
+type env struct {
+	c      Controller
+	repo   *mock_repository.MockRepository
+	ids    *mock_idgen.MockService
+	stream chan []byte
+	// events are the CRUD events published, in order.
+	events *[]entity.CRUDEvent
+}
+
+// actions are the actions of the CRUD events published, in order.
+func (e env) actions() []entity.Action {
+	var got []entity.Action
+	for _, ev := range *e.events {
+		got = append(got, ev.Action)
+	}
+	return got
+}
+
+func newEnv(t *testing.T, started model.Workspace) env {
+	t.Helper()
+	ctrl := gomock.NewController(t)
+	repo := mock_repository.NewMockRepository(ctrl)
+	ids := mock_idgen.NewMockService(ctrl)
+	ps := mock_pubsub.NewMockService(ctrl)
+	events := &[]entity.CRUDEvent{}
+	ps.EXPECT().Publish(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(func(_ context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
+		if req.PubSubID != entity.PubSubTopicCRUD {
+			t.Errorf("published on topic %d", req.PubSubID)
+		}
+		*events = append(*events, req.Event.(entity.CRUDEvent))
+		return &pubsub.PublishResponse{}, nil
+	})
+	bus := eventbus.New()
+	owner := monoflake.ID(memUser).String()
+	return env{
+		c:      New(Deps{Repo: repo, PubSub: ps, Bus: bus, IDs: ids}, memParent, owner, started),
+		repo:   repo,
+		ids:    ids,
+		stream: bus.Subscribe(memParent, owner),
+		events: events,
+	}
+}
+
+func assertNothingStreamed(t *testing.T, stream chan []byte) {
+	t.Helper()
+	select {
+	case line := <-stream:
+		t.Fatalf("unexpected event: %s", line)
+	default:
+	}
+}
+
+func equalActions(got, want []entity.Action) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func agentEvent(action entity.Action, resource entity.ResourceType, id int64) entity.CRUDEvent {
+	return entity.CRUDEvent{Action: action, WorkspaceID: memParent, UserID: memUser, ResourceType: resource, ResourceID: id, Actor: entity.ActorAgent, Origin: entity.OriginMCP}
+}
+
+// A task an agent creates skips the CRUD controller, so it gets the
+// workspace's defaults here, from the workspace as it is now, not as it was
+// when the server started. Its body is stored as given: the notes go with the
+// task only when the agent is handed it.
+func TestCreateTaskReadsTheWorkspaceFresh(t *testing.T) {
+	e := newEnv(t, model.Workspace{ID: memParent})
+	ctx := context.Background()
+	e.repo.EXPECT().SystemGetWorkspace(ctx, memParent).Return(model.Workspace{
+		ID: memParent, SelfLearningLoopNote: "Save what you learned.", AllowAllCommands: true, ClearContextDefault: true,
+	}, nil)
+	e.repo.EXPECT().CreateTask(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task) (model.Task, error) {
+		if m.Body != "Do it." || m.Assignee != "agent" || m.AgentID != 3 || string(m.Attachments) != `[{"id":"a1","filename":"a.txt","mimeType":"text/plain","data":""}]` {
+			t.Errorf("stored %+v, want the task as given", m)
+		}
+		if !m.AllowAllCommands || !m.ClearContext {
+			t.Errorf("stored allowAll=%v clearContext=%v, want the workspace's current defaults", m.AllowAllCommands, m.ClearContext)
+		}
+		m.ID = 101
+		return m, nil
+	})
+
+	got, err := e.c.CreateTask(ctx, entity.Task{Assignee: "agent", Body: "Do it.", ChosenAgentID: 3,
+		Attachments: []entity.Attachment{{ID: "a1", Filename: "a.txt", MimeType: "text/plain"}}})
+	if err != nil || got.ID != 101 || got.Body != "Do it." || got.ChosenAgentID != 3 || len(got.Attachments) != 1 {
+		t.Fatalf("created %+v, %v", got, err)
+	}
+	if want := []entity.CRUDEvent{agentEvent(entity.ActionTaskCreate, entity.ResourceTask, 101)}; len(*e.events) != 1 || (*e.events)[0] != want[0] {
+		t.Errorf("published %+v, want %+v", *e.events, want)
+	}
+}
+
+// A failed read is no reason to refuse the task: the copy read when the server
+// started is used instead, and an explicit clean-context request is kept.
+func TestCreateTaskFallsBackWhenTheWorkspaceCannotBeRead(t *testing.T) {
+	e := newEnv(t, model.Workspace{ID: memParent, AllowAllCommands: true})
+	ctx := context.Background()
+	e.repo.EXPECT().SystemGetWorkspace(ctx, memParent).Return(model.Workspace{}, errRepo)
+	e.repo.EXPECT().CreateTask(ctx, gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task) (model.Task, error) {
+		if !m.AllowAllCommands || !m.ClearContext {
+			t.Errorf("stored allowAll=%v clearContext=%v, want the startup copy's and the explicit request", m.AllowAllCommands, m.ClearContext)
+		}
+		return m, nil
+	})
+	if _, err := e.c.CreateTask(ctx, entity.Task{Assignee: "agent", Body: "Do it.", ClearContext: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCreateTaskAnnouncesNothingItDidNotStore(t *testing.T) {
+	e := newEnv(t, model.Workspace{ID: memParent})
+	ctx := context.Background()
+	e.repo.EXPECT().SystemGetWorkspace(ctx, memParent).Return(model.Workspace{ID: memParent}, nil)
+	e.repo.EXPECT().CreateTask(ctx, gomock.Any()).Return(model.Task{}, errRepo)
+	if _, err := e.c.CreateTask(ctx, entity.Task{Body: "Do it."}); err != errRepo {
+		t.Errorf("err = %v, want %v", err, errRepo)
+	}
+	if len(*e.events) != 0 {
+		t.Errorf("published %+v, want nothing", *e.events)
+	}
+}
+
+// A task the agent reads, and the next one it is handed, are the workspace
+// owner's, with their threads.
+func TestGetTaskAndNextTask(t *testing.T) {
+	e := newEnv(t, model.Workspace{})
+	ctx := context.Background()
+	stored := model.Task{ID: 101, AgentID: 3, Messages: []model.Message{{ID: 7, Text: "hi"}}}
+	gomock.InOrder(
+		e.repo.EXPECT().GetTask(ctx, memParent, int64(101), memUser).Return(stored, nil),
+		e.repo.EXPECT().GetTask(ctx, memParent, int64(102), memUser).Return(model.Task{}, errRepo),
+		e.repo.EXPECT().GetNextTask(ctx, memParent, memUser).Return(stored, nil),
+		e.repo.EXPECT().GetNextTask(ctx, memParent, memUser).Return(model.Task{}, base.ErrNotFound),
+	)
+	if got, err := e.c.GetTask(ctx, 101); err != nil || got.ID != 101 || got.ChosenAgentID != 3 || len(got.Messages) != 1 || got.Messages[0].Text != "hi" {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if _, err := e.c.GetTask(ctx, 102); err != errRepo {
+		t.Errorf("err = %v, want %v", err, errRepo)
+	}
+	if got, err := e.c.NextTask(ctx); err != nil || got.ID != 101 || len(got.Messages) != 1 {
+		t.Errorf("next %+v, %v", got, err)
+	}
+	if _, err := e.c.NextTask(ctx); !errors.Is(err, entity.ErrNotFound) {
+		t.Errorf("err = %v, want not found", err)
+	}
+}
+
+// The server's task listing and count are the workspace owner's, filtered
+// as it asks: the lanes count only the agents' tasks.
+func TestListAndCountTasksAsTheServerAsks(t *testing.T) {
+	e := newEnv(t, model.Workspace{})
+	ctx := context.Background()
+	asked := base.TaskFilter{WorkspaceID: memParent, Status: []string{"ongoing"}, Assignee: "agent", Limit: 2}
+	filter := entity.AgentTaskFilter{Status: []string{"ongoing"}, Assignee: "agent", Limit: 2}
+	gomock.InOrder(
+		e.repo.EXPECT().ListTasks(ctx, asked, memUser).Return([]model.Task{{ID: 9, AgentID: 3}}, nil),
+		e.repo.EXPECT().ListTasks(ctx, asked, memUser).Return(nil, errRepo),
+		e.repo.EXPECT().CountTasks(ctx, asked, memUser).Return(int64(4), nil),
+	)
+	got, err := e.c.ListTasks(ctx, filter)
+	if err != nil || len(got) != 1 || got[0].ID != 9 || got[0].ChosenAgentID != 3 {
+		t.Errorf("listed %+v, %v; want task 9, on agent 3", got, err)
+	}
+	if got, err := e.c.ListTasks(ctx, filter); got != nil || err != errRepo {
+		t.Errorf("a failed listing gave %+v, %v; want none and the error", got, err)
+	}
+	if n, err := e.c.CountTasks(ctx, filter); n != 4 || err != nil {
+		t.Errorf("counted %d, %v; want 4", n, err)
+	}
+}
+
+type sqliteConn struct{ db *gorm.DB }
+
+func (c sqliteConn) Conn(context.Context) *gorm.DB { return c.db }
+func (c sqliteConn) Close(context.Context)         {}
+
+// The database only checks that a task exists, so this read is what stops one
+// workspace's agent writing into a task that belongs to another workspace, or
+// to somebody else.
+func TestTaskRefusesATaskFromElsewhere(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{TranslateError: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{}); err != nil {
+		t.Fatal(err)
+	}
+	const otherUser = memUser + 1
+	for _, task := range []model.Task{
+		{ID: 101, WorkspaceID: memParent, UserID: memUser, Title: "mine", Status: "ongoing"},
+		{ID: 102, WorkspaceID: memFork, UserID: memUser, Title: "my other workspace", Status: "ongoing"},
+		{ID: 103, WorkspaceID: memParent, UserID: otherUser, Title: "somebody else's", Status: "ongoing"},
+	} {
+		if err := db.Create(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := New(Deps{Repo: base.New(sqliteConn{db: db})}, memParent, monoflake.ID(memUser).String(), model.Workspace{})
+	ctx := context.Background()
+
+	got, err := c.task(ctx, 101)
+	if err != nil || got.Title != "mine" {
+		t.Fatalf("own task: %+v, %v", got, err)
+	}
+	for _, id := range []int64{102, 103, 999} {
+		_, err := c.task(ctx, id)
+		want := "task " + monoflake.ID(id).String() + " is not in this workspace"
+		if err == nil || err.Error() != want {
+			t.Errorf("task %d: err = %v, want %q", id, err, want)
+		}
+	}
+}
+
+func TestTaskReportsStorageFailures(t *testing.T) {
+	e := newEnv(t, model.Workspace{})
+	e.repo.EXPECT().SystemGetTask(gomock.Any(), int64(101)).Return(model.Task{}, errRepo)
+	if _, err := e.c.task(context.Background(), 101); err != errRepo {
+		t.Errorf("err = %v, want %v", err, errRepo)
+	}
+}
+
+// An agent's status change reads and saves the task row only, and announces
+// the change; a completion is announced as one too.
+func TestSetStatus(t *testing.T) {
+	row := model.Task{ID: 101, WorkspaceID: memParent, UserID: memUser, Status: "ongoing", AgentID: 3}
+
+	for _, tc := range []struct {
+		status string
+		want   []entity.Action
+	}{
+		{"completed", []entity.Action{entity.ActionTaskComplete, entity.ActionTaskUpdate}},
+		{"done", []entity.Action{entity.ActionTaskComplete, entity.ActionTaskUpdate}},
+		{"blocked", []entity.Action{entity.ActionTaskUpdate}},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			e := newEnv(t, model.Workspace{})
+			e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(101), memUser).Return(row, nil)
+			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").DoAndReturn(func(ctx context.Context, m model.Task, _ ...string) (model.Task, error) {
+				// The change is put down to the agent's workspace.
+				if by := entity.GetAgentWorkspace(ctx); by != memParent {
+					t.Errorf("changed as workspace %d, want %d", by, memParent)
+				}
+				return m, nil
+			})
+			got, err := e.c.SetStatus(context.Background(), 101, tc.status)
+			if err != nil || got.Status != tc.status || got.ChosenAgentID != 3 {
+				t.Fatalf("got %+v, %v", got, err)
+			}
+			if !equalActions(e.actions(), tc.want) {
+				t.Errorf("published %v, want %v", e.actions(), tc.want)
+			}
+			for _, ev := range *e.events {
+				if ev != agentEvent(ev.Action, entity.ResourceTask, 101) {
+					t.Errorf("published %+v, want it put down to the agent", ev)
+				}
+			}
+		})
+	}
+
+	t.Run("unchanged", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(101), memUser).Return(row, nil)
+		got, err := e.c.SetStatus(context.Background(), 101, "ongoing")
+		if err != nil || got.ID != 101 || len(*e.events) != 0 {
+			t.Fatalf("got %+v, %v, published %v", got, err, e.actions())
+		}
+	})
+
+	t.Run("not read", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(101), memUser).Return(model.Task{}, errRepo)
+		if _, err := e.c.SetStatus(context.Background(), 101, "completed"); err != errRepo {
+			t.Errorf("err = %v, want %v", err, errRepo)
+		}
+	})
+
+	t.Run("not saved", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		e.repo.EXPECT().GetTaskRow(gomock.Any(), memParent, int64(101), memUser).Return(row, nil)
+		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status").Return(model.Task{}, errRepo)
+		if _, err := e.c.SetStatus(context.Background(), 101, "completed"); err != errRepo || len(*e.events) != 0 {
+			t.Errorf("err = %v, published %v; want %v and nothing", err, e.actions(), errRepo)
+		}
+	})
+}
+
+type fakeWriters struct {
+	named map[int64]entity.TaskAgent
+	err   error
+}
+
+func (f fakeWriters) MessageWriters(context.Context, []model.Message) (map[int64]entity.TaskAgent, error) {
+	return f.named, f.err
+}
+
+// Each reply's view is named for what wrote it; a failed lookup, or none to
+// ask, leaves the names out.
+func TestNameMessages(t *testing.T) {
+	ctx := context.Background()
+	msgs := []model.Message{{ID: 1}, {ID: 2}}
+	fresh := func() []view.Message { return []view.Message{{ID: "1"}, {ID: "2"}} }
+
+	views := fresh()
+	NameMessages(ctx, fakeWriters{named: map[int64]entity.TaskAgent{2: {Name: "claude-code", Model: "opus", Effort: "high"}}}, msgs, views)
+	if views[0].Agent != "" || views[1].Agent != "claude-code" || views[1].AgentModel != "opus" || views[1].AgentEffort != "high" {
+		t.Errorf("named %+v", views)
+	}
+	for _, w := range []Writers{nil, fakeWriters{err: errRepo}} {
+		views := fresh()
+		NameMessages(ctx, w, msgs, views)
+		if views[0].Agent != "" || views[1].Agent != "" {
+			t.Errorf("with %v named %+v, want nothing", w, views)
+		}
+	}
+}

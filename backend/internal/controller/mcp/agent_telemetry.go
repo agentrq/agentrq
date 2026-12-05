@@ -15,6 +15,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
 // The kinds of telemetry a gateway sends.
@@ -29,7 +30,7 @@ const (
 // message: it is the task's plan, kept by plans.
 const (
 	MessageTypeAgentThought = "agent_thought"
-	MessageTypeAgentUsage   = "agent_usage"
+	MessageTypeAgentUsage   = entity.MessageTypeAgentUsage
 	MessageTypeAgentNotice  = "agent_notice"
 )
 
