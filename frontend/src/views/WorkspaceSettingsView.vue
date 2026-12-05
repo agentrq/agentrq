@@ -924,6 +924,9 @@ const eventTypes = [
   { key: 'taskCreated', label: 'Task Created', icon: '<path d="M12 4v16m8-8H4" />' },
   { key: 'taskStatusUpdated', label: 'Status Update', icon: '<path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />' },
   { key: 'taskReceivedMessage', label: 'New Message', icon: '<path d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />' },
+  // The agent waiting on a person: a tool it asks to use, or a question on
+  // its terminal (the terminal's icon turning yellow).
+  { key: 'agentNeedsInput', label: 'Agent Needs You', icon: '<path d="M12 8v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />' },
 ];
 
 const form = ref({
@@ -936,6 +939,7 @@ const form = ref({
     taskReceivedMessage: false,
     workspaceArchived: false,
     workspaceUnarchived: false,
+    agentNeedsInput: false,
     channels: ['email']
   },
   autoAllowedTools: [],
@@ -998,6 +1002,7 @@ async function load() {
         taskReceivedMessage: workspace.value.notificationSettings?.taskReceivedMessage || false,
         workspaceArchived: workspace.value.notificationSettings?.workspaceArchived || false,
         workspaceUnarchived: workspace.value.notificationSettings?.workspaceUnarchived || false,
+        agentNeedsInput: workspace.value.notificationSettings?.agentNeedsInput || false,
         channels: workspace.value.notificationSettings?.channels || ['email']
       },
       autoAllowedTools: workspace.value.autoAllowedTools || [],

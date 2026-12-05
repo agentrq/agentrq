@@ -169,14 +169,18 @@ func TestRecordSessionAsking(t *testing.T) {
 	repo := New(&mockDB{db: db})
 	ctx := context.Background()
 
-	s, err := repo.RecordSessionAsking(ctx, 1, 3, true)
-	if err != nil || !s.Asking || s.WorkspaceID != 7 {
-		t.Fatalf("session = %+v, err = %v", s, err)
+	s, changed, err := repo.RecordSessionAsking(ctx, 1, 3, true)
+	if err != nil || !s.Asking || s.WorkspaceID != 7 || !changed {
+		t.Fatalf("session = %+v, changed = %v, err = %v", s, changed, err)
 	}
-	if s, err = repo.RecordSessionAsking(ctx, 1, 3, false); err != nil || s.Asking {
-		t.Errorf("session = %+v, err = %v, want no longer asking", s, err)
+	// Said again, as agentrqd does on each connection: nothing changed.
+	if s, changed, err = repo.RecordSessionAsking(ctx, 1, 3, true); err != nil || !s.Asking || changed {
+		t.Errorf("session = %+v, changed = %v, err = %v, want still asking, unchanged", s, changed, err)
 	}
-	if _, err := repo.RecordSessionAsking(ctx, 2, 3, true); err == nil {
+	if s, changed, err = repo.RecordSessionAsking(ctx, 1, 3, false); err != nil || s.Asking || !changed {
+		t.Errorf("session = %+v, changed = %v, err = %v, want no longer asking", s, changed, err)
+	}
+	if _, _, err := repo.RecordSessionAsking(ctx, 2, 3, true); err == nil {
 		t.Error("another machine's session was found")
 	}
 	var theirs model.Session
@@ -188,7 +192,7 @@ func TestRecordSessionAsking(t *testing.T) {
 
 func TestRecordSessionAsking_Fails(t *testing.T) {
 	repo := New(&mockDB{db: agentActivityDB(t)})
-	if _, err := repo.RecordSessionAsking(context.Background(), 1, 3, true); err == nil {
+	if _, _, err := repo.RecordSessionAsking(context.Background(), 1, 3, true); err == nil {
 		t.Error("a database with no sessions table answered")
 	}
 }

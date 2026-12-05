@@ -74,6 +74,13 @@ func (c *controller) NotifyTaskAllowAllCommandsToggled(workspace entity.Workspac
 
 func (c *controller) NotifyTaskReceivedMessage(workspace entity.Workspace, task entity.Task, msg entity.Message) {
 	settings := workspace.NotificationSettings
+	// An approval asked for is the one email, not a second beside the message's.
+	if isPermissionRequest(msg) && c.emailsAgentNeedsInput(settings) {
+		c.enqueueEmail(monoflake.ID(workspace.UserID).String(), fmt.Sprintf("Approval Needed: %s [%s]", task.Title, workspace.Name),
+			fmt.Sprintf("Workspace: %s\n\nThe agent is waiting for your approval in task %s:\n\n%s\n\nAllow or deny: %s",
+				workspace.Name, task.Title, msg.Text, c.taskURL(workspace, task)))
+		return
+	}
 	if settings == nil || !settings.TaskReceivedMessage || !c.hasChannel(settings, "email") || msg.Sender == "human" {
 		return
 	}
@@ -81,6 +88,19 @@ func (c *controller) NotifyTaskReceivedMessage(workspace entity.Workspace, task 
 	c.enqueueEmail(monoflake.ID(workspace.UserID).String(), fmt.Sprintf("New Message in Task: %s [%s]", task.Title, workspace.Name),
 		fmt.Sprintf("Workspace: %s\n\nAn agent sent a new message in task %s:\n\n%s\n\nReply to Task: %s",
 			workspace.Name, task.Title, msg.Text, c.taskURL(workspace, task)))
+}
+
+// NotifyAgentAsking emails that the workspace's agent has a question waiting
+// on its terminal, linking to the task it works on, task nil for none. The
+// caller has checked the workspace asks for it.
+func (c *controller) NotifyAgentAsking(workspace entity.Workspace, task *entity.Task) {
+	link := c.workspaceURL(workspace)
+	if task != nil {
+		link = c.taskURL(workspace, *task)
+	}
+	c.enqueueEmail(monoflake.ID(workspace.UserID).String(), fmt.Sprintf("Agent Needs You [%s]", workspace.Name),
+		fmt.Sprintf("Workspace: %s\n\nThe agent has a question waiting for you in its terminal.\n\nAnswer it: %s",
+			workspace.Name, link))
 }
 
 func (c *controller) NotifyWorkspaceArchived(workspace entity.Workspace) {
@@ -112,6 +132,18 @@ func (c *controller) workspaceURL(workspace entity.Workspace) string {
 
 func (c *controller) taskURL(workspace entity.Workspace, task entity.Task) string {
 	return fmt.Sprintf("%s/tasks/%s", c.workspaceURL(workspace), monoflake.ID(task.ID).String())
+}
+
+// emailsAgentNeedsInput reports whether the settings email an agent waiting on
+// a person.
+func (c *controller) emailsAgentNeedsInput(ns *entity.NotificationSettings) bool {
+	return ns != nil && ns.AgentNeedsInput && c.hasChannel(ns, "email")
+}
+
+// isPermissionRequest reports whether msg is the agent asking to use a tool.
+func isPermissionRequest(msg entity.Message) bool {
+	meta, _ := msg.Metadata.(map[string]any)
+	return msg.Sender == "agent" && meta["type"] == "permission_request"
 }
 
 func (c *controller) hasChannel(ns *entity.NotificationSettings, channel string) bool {

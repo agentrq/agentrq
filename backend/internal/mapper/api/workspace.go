@@ -262,6 +262,7 @@ func fromEntityNotificationSettingsToView(p *entity.NotificationSettings) *view.
 		TaskReceivedMessage: p.TaskReceivedMessage,
 		WorkspaceArchived:   p.WorkspaceArchived,
 		WorkspaceUnarchived: p.WorkspaceUnarchived,
+		AgentNeedsInput:     p.AgentNeedsInput,
 		Channels:            p.Channels,
 	}
 }
@@ -276,6 +277,7 @@ func fromViewNotificationSettingsToEntity(p *view.NotificationSettings) *entity.
 		TaskReceivedMessage: p.TaskReceivedMessage,
 		WorkspaceArchived:   p.WorkspaceArchived,
 		WorkspaceUnarchived: p.WorkspaceUnarchived,
+		AgentNeedsInput:     p.AgentNeedsInput,
 		Channels:            p.Channels,
 	}
 }

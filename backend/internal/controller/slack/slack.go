@@ -1050,6 +1050,56 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 				}
 			}
 		}
+	case entity.ResourceSession:
+		if event.Action == entity.ActionSessionAsking {
+			go c.onAgentAsking(ctx, event.WorkspaceID)
+		}
+	}
+}
+
+// agentAskingText is the line posted when the agent's question waits on its
+// terminal.
+const agentAskingText = "⏳ The agent has a question waiting for you in its terminal: <%s|answer it>."
+
+// onAgentAsking tells the workspace's Slack channel that its agent has a
+// question waiting on its terminal, when the workspace asks for it: in the
+// thread of the task the agent works on, or the channel when it has none.
+func (c *controller) onAgentAsking(ctx context.Context, workspaceID int64) {
+	if !c.slack.IsEnabled() {
+		return
+	}
+	w, err := c.repo.SystemGetWorkspace(ctx, workspaceID)
+	if err != nil {
+		return
+	}
+	var ns struct{ AgentNeedsInput bool }
+	if json.Unmarshal(w.NotificationSettings, &ns) != nil || !ns.AgentNeedsInput {
+		return
+	}
+	link, err := c.repo.GetSlackWorkspaceLink(ctx, workspaceID)
+	if err != nil || link.AccessToken == "" {
+		return
+	}
+	token, err := security.Decrypt(link.AccessToken, c.tokenKey, link.TokenNonce)
+	if err != nil {
+		zlog.Error().Err(err).Int64("workspaceID", workspaceID).Msg("[slack] failed to decrypt workspace bot token")
+		return
+	}
+	url := c.baseURL + "/workspaces/" + monoflake.ID(workspaceID).String()
+	var thread model.SlackTaskThread
+	if tasks, err := c.repo.LatestOngoingAgentTasks(ctx, w.UserID); err == nil && tasks[workspaceID] != 0 {
+		url += "/tasks/" + monoflake.ID(tasks[workspaceID]).String()
+		thread, _ = c.repo.GetSlackTaskThreadByTask(ctx, tasks[workspaceID])
+	}
+	blocks := slacksvc.BuildSystemMessageBlocks(fmt.Sprintf(agentAskingText, url))
+	if thread.ThreadTS != "" {
+		_, err = c.slack.PostThreadReply(ctx, token, thread.SlackChannelID, thread.ThreadTS, blocks)
+	} else {
+		_, err = c.slack.PostMessage(ctx, token, link.SlackChannelID, blocks)
+	}
+	if err != nil {
+		zlog.Warn().Err(err).Int64("workspaceID", workspaceID).Msg("[slack] failed to post that the agent is asking")
+		c.handleSlackError(ctx, workspaceID, err)
 	}
 }
 

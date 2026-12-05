@@ -1056,6 +1056,8 @@ const (
 	ActionIDUIToolActivityInspect
 	// The chat's tool activity visibility changed; browser-reported.
 	ActionIDUIToolActivityVisibility
+	// A session's agent began waiting on a person; emitted by the backend.
+	ActionIDSessionAsking
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

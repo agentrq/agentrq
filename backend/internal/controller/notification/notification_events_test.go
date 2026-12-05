@@ -21,6 +21,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -432,6 +433,124 @@ func TestModelMappers(t *testing.T) {
 		}
 		if empty := c.fromModelMessageToEntity(model.Message{}); empty.Metadata != nil || empty.Attachments != nil {
 			t.Errorf("empty message mapped to %+v", empty)
+		}
+	})
+}
+
+// needsYou is a workspace that emails only an agent waiting on a person.
+const needsYou = `{"AgentNeedsInput":true,"Channels":["email"]}`
+
+func needsYouWorkspace(settings string) model.Workspace {
+	return model.Workspace{ID: 1, UserID: 100, Name: "Ops", NotificationSettings: []byte(settings)}
+}
+
+func askingEvent() entity.CRUDEvent {
+	return entity.CRUDEvent{Action: entity.ActionSessionAsking, ResourceType: entity.ResourceSession, ResourceID: 9, WorkspaceID: 1, UserID: 100}
+}
+
+// A question on the agent's terminal is emailed when the workspace asks for
+// it, linking to the task the agent works on, or the workspace when none.
+func TestProcessEvent_AgentAsking(t *testing.T) {
+	t.Run("links to the agent's task", func(t *testing.T) {
+		h := newHarness(t)
+		h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(needsYouWorkspace(needsYou), nil)
+		h.repo.EXPECT().LatestOngoingAgentTasks(gomock.Any(), int64(100)).Return(map[int64]int64{1: 42, 2: 43}, nil)
+		h.c.processEvent(context.Background(), askingEvent())
+		h.onlySubject(t, "Agent Needs You [Ops]")
+		if want := "https://app.example.com/workspaces/" + monoflake.ID(1).String() + "/tasks/" + monoflake.ID(42).String(); !strings.Contains(h.queued[0].Body, want) {
+			t.Errorf("body %q lacks %q", h.queued[0].Body, want)
+		}
+	})
+
+	for name, tasks := range map[string]func(*mock_repository.MockRepository){
+		"no task": func(r *mock_repository.MockRepository) {
+			r.EXPECT().LatestOngoingAgentTasks(gomock.Any(), int64(100)).Return(map[int64]int64{2: 43}, nil)
+		},
+		"failed read": func(r *mock_repository.MockRepository) {
+			r.EXPECT().LatestOngoingAgentTasks(gomock.Any(), int64(100)).Return(nil, errors.New("down"))
+		},
+	} {
+		t.Run(name+" links to the workspace", func(t *testing.T) {
+			h := newHarness(t)
+			h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(needsYouWorkspace(needsYou), nil)
+			tasks(h.repo)
+			h.c.processEvent(context.Background(), askingEvent())
+			h.onlySubject(t, "Agent Needs You [Ops]")
+			if want := "Answer it: https://app.example.com/workspaces/" + monoflake.ID(1).String() + "\n"; !strings.HasSuffix(h.queued[0].Body+"\n", want) {
+				t.Errorf("body %q does not end with %q", h.queued[0].Body, want)
+			}
+		})
+	}
+
+	for name, settings := range map[string]string{
+		"setting off":         allEmail,
+		"email not a channel": `{"AgentNeedsInput":true,"Channels":["push"]}`,
+		"no settings":         ``,
+	} {
+		t.Run(name+" sends nothing", func(t *testing.T) {
+			h := newHarness(t)
+			h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(needsYouWorkspace(settings), nil)
+			h.c.processEvent(context.Background(), askingEvent())
+			if len(h.queued) != 0 {
+				t.Errorf("queued %+v", h.queued)
+			}
+		})
+	}
+
+	t.Run("workspace missing sends nothing", func(t *testing.T) {
+		h := newHarness(t)
+		h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(model.Workspace{}, errors.New("gone"))
+		h.c.processEvent(context.Background(), askingEvent())
+		if len(h.queued) != 0 {
+			t.Errorf("queued %+v", h.queued)
+		}
+	})
+
+	t.Run("another session action sends nothing", func(t *testing.T) {
+		h := newHarness(t)
+		ev := askingEvent()
+		ev.Action = entity.ActionMachineSessionClose
+		h.c.processEvent(context.Background(), ev)
+		if len(h.queued) != 0 {
+			t.Errorf("queued %+v", h.queued)
+		}
+	})
+}
+
+// An agent asking to use a tool is emailed as an approval when the workspace
+// asks for it, in place of the new-message email, never beside it.
+func TestProcessEvent_ApprovalNeeded(t *testing.T) {
+	permission := model.Message{ID: 7, TaskID: 42, Sender: "agent", Text: "Permission requested for Bash",
+		Metadata: []byte(`{"type":"permission_request","status":"pending"}`)}
+	cases := []struct {
+		name, settings, subject string
+	}{
+		{"approval only", needsYou, "Approval Needed: Deploy [Ops]"},
+		{"approval and messages", `{"AgentNeedsInput":true,"TaskReceivedMessage":true,"Channels":["email"]}`, "Approval Needed: Deploy [Ops]"},
+		{"messages only", `{"TaskReceivedMessage":true,"Channels":["email"]}`, "New Message in Task: Deploy [Ops]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.repo.EXPECT().SystemGetMessage(gomock.Any(), int64(7)).Return(permission, nil)
+			h.repo.EXPECT().SystemGetTask(gomock.Any(), int64(42)).Return(model.Task{ID: 42, WorkspaceID: 1, Title: "Deploy"}, nil)
+			h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(needsYouWorkspace(tc.settings), nil)
+			h.c.processEvent(context.Background(), entity.CRUDEvent{Action: entity.ActionMessageCreate, ResourceType: entity.ResourceMessage, ResourceID: 7})
+			h.onlySubject(t, tc.subject)
+			if !strings.Contains(h.queued[0].Body, "Permission requested for Bash") {
+				t.Errorf("body %q lacks the request", h.queued[0].Body)
+			}
+		})
+	}
+
+	t.Run("an ordinary agent message is no approval", func(t *testing.T) {
+		h := newHarness(t)
+		h.repo.EXPECT().SystemGetMessage(gomock.Any(), int64(7)).Return(model.Message{ID: 7, TaskID: 42, Sender: "agent", Text: "hi"}, nil)
+		h.repo.EXPECT().SystemGetTask(gomock.Any(), int64(42)).Return(model.Task{ID: 42, WorkspaceID: 1, Title: "Deploy"}, nil)
+		h.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(1)).Return(needsYouWorkspace(needsYou), nil)
+		h.c.processEvent(context.Background(), entity.CRUDEvent{Action: entity.ActionMessageCreate, ResourceType: entity.ResourceMessage, ResourceID: 7})
+		if len(h.queued) != 0 {
+			t.Errorf("queued %+v", h.queued)
 		}
 	})
 }

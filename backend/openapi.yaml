@@ -5180,6 +5180,9 @@ components:
         taskReceivedMessage: { type: boolean }
         workspaceArchived: { type: boolean }
         workspaceUnarchived: { type: boolean }
+        agentNeedsInput:
+          type: boolean
+          description: Notify when the agent waits on a person, asking to use a tool or with a question on its terminal.
         channels:
           type: array
           items: { type: string }

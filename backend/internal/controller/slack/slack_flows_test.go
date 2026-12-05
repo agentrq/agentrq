@@ -1574,6 +1574,8 @@ func TestProcessEventLoadsWhatEachHookNeeds(t *testing.T) {
 		}},
 		{"message deleted", entity.CRUDEvent{Action: entity.ActionTaskCreate, ResourceType: entity.ResourceMessage, ResourceID: 5}, nil},
 		{"user created", entity.CRUDEvent{Action: entity.ActionUserCreate, ResourceType: entity.ResourceUser, ResourceID: 1}, nil},
+		{"agent asking", entity.CRUDEvent{Action: entity.ActionSessionAsking, ResourceType: entity.ResourceSession, ResourceID: 3, WorkspaceID: 42}, nil},
+		{"session other", entity.CRUDEvent{Action: entity.ActionMachineSessionClose, ResourceType: entity.ResourceSession, ResourceID: 3, WorkspaceID: 42}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1585,4 +1587,98 @@ func TestProcessEventLoadsWhatEachHookNeeds(t *testing.T) {
 			f.controller().processEvent(context.Background(), tt.event)
 		})
 	}
+}
+
+// ─── An agent waiting on a person ──────────────────────────────────────────────
+
+// needsYouWorkspace asks to hear of its agent waiting on a person, or not.
+func needsYouWorkspace(on bool) model.Workspace {
+	return model.Workspace{ID: 42, UserID: 7, NotificationSettings: datatypes.JSON(fmt.Sprintf(`{"AgentNeedsInput":%t}`, on))}
+}
+
+// The agent's question on its terminal goes to the thread of the task it works
+// on, linking to the task.
+func TestOnAgentAskingPostsInTheTasksThread(t *testing.T) {
+	f := newFlowFixture(t)
+	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(needsYouWorkspace(true), nil)
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+	f.repo.EXPECT().LatestOngoingAgentTasks(gomock.Any(), int64(7)).Return(map[int64]int64{42: 9}, nil)
+	f.repo.EXPECT().GetSlackTaskThreadByTask(gomock.Any(), int64(9)).Return(model.SlackTaskThread{TaskID: 9, SlackChannelID: "C1", ThreadTS: "1.1"}, nil)
+	f.controller().onAgentAsking(context.Background(), 42)
+	link := "https://app.agentrq.com/workspaces/" + monoflake.ID(42).String() + "/tasks/" + monoflake.ID(9).String()
+	if len(f.slack.replies) != 1 || len(f.slack.posts) != 0 || !strings.HasPrefix(f.slack.replies[0], "C1/1.1 ") || !strings.Contains(f.slack.replies[0], link) {
+		t.Errorf("replies = %q, posts = %q, want one reply in the thread linking %s", f.slack.replies, f.slack.posts, link)
+	}
+}
+
+// With no task, or a task with no thread, it goes to the channel instead.
+func TestOnAgentAskingPostsInTheChannelWithoutAThread(t *testing.T) {
+	for name, setup := range map[string]func(f *flowFixture){
+		"no task": func(f *flowFixture) {
+			f.repo.EXPECT().LatestOngoingAgentTasks(gomock.Any(), int64(7)).Return(map[int64]int64{}, nil)
+		},
+		"failed task read": func(f *flowFixture) {
+			f.repo.EXPECT().LatestOngoingAgentTasks(gomock.Any(), int64(7)).Return(nil, errNotFound)
+		},
+		"task with no thread": func(f *flowFixture) {
+			f.repo.EXPECT().LatestOngoingAgentTasks(gomock.Any(), int64(7)).Return(map[int64]int64{42: 9}, nil)
+			f.repo.EXPECT().GetSlackTaskThreadByTask(gomock.Any(), int64(9)).Return(model.SlackTaskThread{}, errNotFound)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFlowFixture(t)
+			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(needsYouWorkspace(true), nil)
+			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+			setup(f)
+			f.controller().onAgentAsking(context.Background(), 42)
+			if len(f.slack.posts) != 1 || len(f.slack.replies) != 0 || !strings.HasPrefix(f.slack.posts[0], "C1 ") || !strings.Contains(f.slack.posts[0], "question waiting") {
+				t.Errorf("posts = %q, replies = %q, want one post in the channel", f.slack.posts, f.slack.replies)
+			}
+		})
+	}
+}
+
+// Nothing is posted when Slack is off, the workspace is gone or does not ask
+// for it, or it has no channel or no usable token.
+func TestOnAgentAskingPostsNothing(t *testing.T) {
+	for name, setup := range map[string]func(f *flowFixture){
+		"slack disabled": func(f *flowFixture) { f.slack.disabled = true },
+		"workspace gone": func(f *flowFixture) {
+			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{}, errNotFound)
+		},
+		"setting off": func(f *flowFixture) {
+			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(needsYouWorkspace(false), nil)
+		},
+		"no settings": func(f *flowFixture) {
+			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(model.Workspace{ID: 42}, nil)
+		},
+		"no channel": func(f *flowFixture) {
+			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(needsYouWorkspace(true), nil)
+			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(model.SlackWorkspaceLink{}, errNotFound)
+		},
+		"undecryptable token": func(f *flowFixture) {
+			f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(needsYouWorkspace(true), nil)
+			f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(undecryptableLink(42), nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFlowFixture(t)
+			setup(f)
+			f.controller().onAgentAsking(context.Background(), 42)
+			if len(f.slack.posts)+len(f.slack.replies) != 0 {
+				t.Errorf("posts = %q, replies = %q, want nothing", f.slack.posts, f.slack.replies)
+			}
+		})
+	}
+}
+
+// A channel that is gone unlinks the workspace, as for any other post.
+func TestOnAgentAskingUnlinksWhenTheChannelIsGone(t *testing.T) {
+	f := newFlowFixture(t)
+	f.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(42)).Return(needsYouWorkspace(true), nil)
+	f.repo.EXPECT().GetSlackWorkspaceLink(gomock.Any(), int64(42)).Return(authorizedLink(t, 42), nil)
+	f.repo.EXPECT().LatestOngoingAgentTasks(gomock.Any(), int64(7)).Return(nil, nil)
+	f.repo.EXPECT().DeleteSlackWorkspaceLink(gomock.Any(), int64(42)).Return(nil)
+	f.slack.postErr = errChannelNotFound
+	f.controller().onAgentAsking(context.Background(), 42)
 }

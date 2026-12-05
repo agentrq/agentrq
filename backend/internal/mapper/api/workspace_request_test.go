@@ -13,10 +13,10 @@ import (
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 )
 
-const notifyJSON = `"notificationSettings":{"taskCreated":true,"taskStatusUpdated":true,"taskReceivedMessage":true,"workspaceArchived":true,"workspaceUnarchived":true,"channels":["email"]}`
+const notifyJSON = `"notificationSettings":{"taskCreated":true,"taskStatusUpdated":true,"taskReceivedMessage":true,"workspaceArchived":true,"workspaceUnarchived":true,"agentNeedsInput":true,"channels":["email"]}`
 
 var notifyEntity = &entity.NotificationSettings{TaskCreated: true, TaskStatusUpdated: true, TaskReceivedMessage: true,
-	WorkspaceArchived: true, WorkspaceUnarchived: true, Channels: []string{"email"}}
+	WorkspaceArchived: true, WorkspaceUnarchived: true, AgentNeedsInput: true, Channels: []string{"email"}}
 
 func TestFromHTTPRequestToCreateWorkspaceRequestEntity(t *testing.T) {
 	checkRequest(t, "/workspaces", FromHTTPRequestToCreateWorkspaceRequestEntity, []requestCase[entity.CreateWorkspaceRequest]{
@@ -111,7 +111,7 @@ var (
 			MissionInUse: true, SelfLearningLoopNoteInUse: true}}}
 	fullWorkspaceView = view.Workspace{ID: b62(20), CreatedAt: at, UpdatedAt: at.Add(1), Name: "api", Description: "d", ArchivedAt: &at,
 		Icon: "data:x", NotificationSettings: &view.NotificationSettings{TaskCreated: true, TaskStatusUpdated: true, TaskReceivedMessage: true,
-			WorkspaceArchived: true, WorkspaceUnarchived: true, Channels: []string{"email"}},
+			WorkspaceArchived: true, WorkspaceUnarchived: true, AgentNeedsInput: true, Channels: []string{"email"}},
 		AgentConnected: true, AgentAsking: true, Agent: fullWorkspaceStateView, AgentSupportsStop: true,
 		AgentModels: &view.AgentModels{ConfigID: "model", CurrentModel: "opus", CanSet: true,
 			Models: []view.AgentModel{{ID: "opus", Name: "Opus", Description: "big", Current: true, Group: "Claude"}, {ID: "haiku", Name: "Haiku"}}},

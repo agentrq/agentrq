@@ -192,6 +192,7 @@ type (
 		TaskReceivedMessage bool     `json:"taskReceivedMessage"`
 		WorkspaceArchived   bool     `json:"workspaceArchived"`
 		WorkspaceUnarchived bool     `json:"workspaceUnarchived"`
+		AgentNeedsInput     bool     `json:"agentNeedsInput"`
 		Channels            []string `json:"channels"` // e.g. ["email"]
 	}
 
