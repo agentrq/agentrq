@@ -3075,6 +3075,14 @@ var ErrTaskTitleLocked = errors.New("a task can only be renamed in the first 7 d
 // Its text is shown to the person as it is.
 var ErrAnotherTaskOngoing = errors.New("another task is already ongoing in this workspace")
 
+// ErrTaskNotEditable refuses an edit of a task that is neither scheduled nor
+// not started. Its text is shown to the person as it is.
+var ErrTaskNotEditable = errors.New("only chronic or not started tasks can be edited")
+
+// ErrSlackNotAuthorized refuses a workspace a Slack channel before the account
+// has authorized Slack. Its text is shown to the person as it is.
+var ErrSlackNotAuthorized = errors.New("Slack integration must be authorized first")
+
 // ForkError is one of the Err* kinds above with the sentence a person sees.
 type ForkError struct {
 	Kind    error

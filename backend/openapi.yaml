@@ -1758,6 +1758,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
+        '409': { description: 'Slack is not authorized for the account yet.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     delete:
       tags: [Workspaces]
       summary: Unbind the Slack channel
@@ -2450,6 +2451,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
+        '409': { description: 'The task is neither scheduled nor not started.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /workspaces/{id}/tasks/{taskID}/permission:
     parameters:
