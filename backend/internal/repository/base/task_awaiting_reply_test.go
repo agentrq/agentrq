@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"gorm.io/datatypes"
 	"gorm.io/driver/postgres"
@@ -98,7 +97,7 @@ func TestListTasks_AwaitingReply(t *testing.T) {
 			repo := New(&mockDB{db: d.db}).(*repository)
 			seedAwaitingReply(t, repo)
 
-			tasks, err := repo.ListTasks(context.Background(), entity.ListTasksRequest{AwaitingReply: true}, arUserID)
+			tasks, err := repo.ListTasks(context.Background(), TaskFilter{AwaitingReply: true}, arUserID)
 			if err != nil {
 				t.Fatalf("list: %v", err)
 			}
@@ -117,7 +116,7 @@ func TestListTasks_AwaitingReply(t *testing.T) {
 				t.Errorf("tasks awaiting a reply = %v, want %v", got, want)
 			}
 
-			page, err := repo.ListTasks(context.Background(), entity.ListTasksRequest{AwaitingReply: true, Status: []string{"ongoing"}, Limit: 2, Offset: 3}, arUserID)
+			page, err := repo.ListTasks(context.Background(), TaskFilter{AwaitingReply: true, Status: []string{"ongoing"}, Limit: 2, Offset: 3}, arUserID)
 			if err != nil {
 				t.Fatalf("list a page: %v", err)
 			}
@@ -134,7 +133,7 @@ func TestListTasks_PreloadReplyMessages(t *testing.T) {
 			repo := New(&mockDB{db: d.db}).(*repository)
 			seedAwaitingReply(t, repo)
 
-			tasks, err := repo.ListTasks(context.Background(), entity.ListTasksRequest{PreloadReplyMessages: true}, arUserID)
+			tasks, err := repo.ListTasks(context.Background(), TaskFilter{PreloadReplyMessages: true}, arUserID)
 			if err != nil {
 				t.Fatalf("list: %v", err)
 			}
@@ -179,7 +178,7 @@ func TestListTasks_PreloadReplyMessagesFails(t *testing.T) {
 		t.Fatalf("drop messages: %v", err)
 	}
 
-	if _, err := repo.ListTasks(context.Background(), entity.ListTasksRequest{PreloadReplyMessages: true}, arUserID); err == nil {
+	if _, err := repo.ListTasks(context.Background(), TaskFilter{PreloadReplyMessages: true}, arUserID); err == nil {
 		t.Error("listing with the messages table gone succeeded, want the database's error")
 	}
 }

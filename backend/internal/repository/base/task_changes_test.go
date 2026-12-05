@@ -15,7 +15,6 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -89,7 +88,7 @@ func TestListTaskChanges(t *testing.T) {
 		t.Run(d.name, func(t *testing.T) {
 			seedTaskChanges(t, d.db)
 			repo := New(&mockDB{db: d.db})
-			list := func(req entity.ListTaskChangesRequest) []model.Task {
+			list := func(req TaskChangesFilter) []model.Task {
 				t.Helper()
 				req.Since = tcSince
 				if req.Limit == 0 {
@@ -103,7 +102,7 @@ func TestListTaskChanges(t *testing.T) {
 			}
 
 			// The least recently changed first: 2 by its message at +15.
-			tasks := list(entity.ListTaskChangesRequest{})
+			tasks := list(TaskChangesFilter{})
 			if got, want := taskIDs(tasks), []int64{2, 5, 6}; !reflect.DeepEqual(got, want) {
 				t.Fatalf("changed tasks = %v, want %v", got, want)
 			}
@@ -112,18 +111,18 @@ func TestListTaskChanges(t *testing.T) {
 			if got := tasks[0].Messages; len(got) != 1 || got[0].ID != 105 {
 				t.Errorf("task 2 came with messages %+v, want only its newest, 105", got)
 			}
-			if got, want := taskIDs(list(entity.ListTaskChangesRequest{Limit: 2})), []int64{2, 5}; !reflect.DeepEqual(got, want) {
+			if got, want := taskIDs(list(TaskChangesFilter{Limit: 2})), []int64{2, 5}; !reflect.DeepEqual(got, want) {
 				t.Errorf("limit 2 = %v, want %v", got, want)
 			}
-			if got, want := taskIDs(list(entity.ListTaskChangesRequest{WorkspaceID: tcElsewhere})), []int64{5}; !reflect.DeepEqual(got, want) {
+			if got, want := taskIDs(list(TaskChangesFilter{WorkspaceID: tcElsewhere})), []int64{5}; !reflect.DeepEqual(got, want) {
 				t.Errorf("in workspace %d = %v, want %v", tcElsewhere, got, want)
 			}
-			if got, want := taskIDs(list(entity.ListTaskChangesRequest{CreatedByWorkspaceID: tcDelegator})), []int64{5}; !reflect.DeepEqual(got, want) {
+			if got, want := taskIDs(list(TaskChangesFilter{CreatedByWorkspaceID: tcDelegator})), []int64{5}; !reflect.DeepEqual(got, want) {
 				t.Errorf("delegated by %d = %v, want %v", tcDelegator, got, want)
 			}
 
 			// Nothing after the newest change.
-			tasks, err := repo.ListTaskChanges(ctx, entity.ListTaskChangesRequest{Since: tcAt(31), Limit: 10}, tcUser, 0)
+			tasks, err := repo.ListTaskChanges(ctx, TaskChangesFilter{Since: tcAt(31), Limit: 10}, tcUser, 0)
 			if err != nil || len(tasks) != 0 {
 				t.Errorf("changes after the last = %v, %v; want none", taskIDs(tasks), err)
 			}
@@ -233,7 +232,7 @@ func TestListTaskChangesUsesTheIndexes(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = d.db.Callback().Query().Remove("test:changes_plan") })
-			if _, err := New(&mockDB{db: d.db}).ListTaskChanges(ctx, entity.ListTaskChangesRequest{Since: tcSince, Limit: 10}, tcUser, 0); err != nil {
+			if _, err := New(&mockDB{db: d.db}).ListTaskChanges(ctx, TaskChangesFilter{Since: tcSince, Limit: 10}, tcUser, 0); err != nil {
 				t.Fatal(err)
 			}
 			if len(sent) != 1 {
@@ -303,7 +302,7 @@ func TestTaskChanges_DatabaseErrors(t *testing.T) {
 	}
 	t.Run("tasks", func(t *testing.T) {
 		fail(t, "tasks")
-		if _, err := repo.ListTaskChanges(ctx, entity.ListTaskChangesRequest{Since: tcSince, Limit: 10}, tcUser, 0); err == nil {
+		if _, err := repo.ListTaskChanges(ctx, TaskChangesFilter{Since: tcSince, Limit: 10}, tcUser, 0); err == nil {
 			t.Error("ListTaskChanges hid the database's error")
 		}
 	})
@@ -332,7 +331,7 @@ func TestTaskChanges_PostgresStatements(t *testing.T) {
 	ctx := context.Background()
 	db, repo := postgresNamed(t)
 	seedTaskChanges(t, db)
-	if _, err := repo.ListTaskChanges(ctx, entity.ListTaskChangesRequest{Since: tcSince, Limit: 10}, tcUser, 0); err == nil || !strings.Contains(err.Error(), "GREATEST") {
+	if _, err := repo.ListTaskChanges(ctx, TaskChangesFilter{Since: tcSince, Limit: 10}, tcUser, 0); err == nil || !strings.Contains(err.Error(), "GREATEST") {
 		t.Errorf("ListTaskChanges = %v, want SQLite to refuse GREATEST", err)
 	}
 	got, err := repo.CountNewMessages(ctx, []int64{2, 3}, tcSince, 0)

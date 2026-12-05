@@ -18,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/mustafaturan/monoflake"
 )
@@ -508,7 +509,7 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		close(rec.ps.done) // prepareTerminalFor's settle wait returns at once
 		link := &fakeLink{id: "acp1:a", free: 1}
 		rec.ps.AttachAgentLink(link)
-		rec.ps.StartPoller(&pollRepo{list: func(ctx context.Context, req entity.ListTasksRequest, userID int64) ([]model.Task, error) {
+		rec.ps.StartPoller(&pollRepo{list: func(ctx context.Context, req base.TaskFilter, userID int64) ([]model.Task, error) {
 			if len(req.Status) == 1 && req.Status[0] == "notstarted" {
 				return []model.Task{{ID: 7, Title: "Next", Body: "do it", Status: "notstarted", Assignee: "agent"}}, nil
 			}

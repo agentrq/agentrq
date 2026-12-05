@@ -1127,9 +1127,8 @@ func mcpTaskDefaults(ctx context.Context, repo base.Repository, workspaceID int6
 // workspaceTasks lists a workspace's tasks for its server, as filter asks.
 func workspaceTasks(repo base.Repository, workspaceID int64, owner string) mcp.ListTasksFunc {
 	return func(ctx context.Context, filter mcp.ListTasksFilter) ([]model.Task, error) {
-		return repo.ListTasks(ctx, entity.ListTasksRequest{
+		return repo.ListTasks(ctx, base.TaskFilter{
 			WorkspaceID: workspaceID,
-			UserID:      owner,
 			Status:      filter.Status,
 			Assignee:    filter.Assignee,
 			Limit:       filter.Limit,

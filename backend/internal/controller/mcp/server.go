@@ -1204,8 +1204,8 @@ func (ps *WorkspaceServer) nextOfferIndex(pendingTasks []model.Task) int {
 // be exercised without standing up the whole repository, which is the only
 // reason the body below is a method rather than a closure.
 type taskLister interface {
-	ListTasks(ctx context.Context, req entity.ListTasksRequest, userID int64) ([]model.Task, error)
-	CountTasks(ctx context.Context, req entity.ListTasksRequest, userID int64) (int64, error)
+	ListTasks(ctx context.Context, req base.TaskFilter, userID int64) ([]model.Task, error)
+	CountTasks(ctx context.Context, req base.TaskFilter, userID int64) (int64, error)
 }
 
 // pollInterval is how often StartPoller goes looking for work. A var rather
@@ -1251,9 +1251,8 @@ func (ps *WorkspaceServer) pollOnce(repo taskLister) int64 {
 	// row fetch. Every tick needs this number and nothing else about those
 	// tasks, so there is no reason to hydrate a body, a response or an
 	// attachment list to get it.
-	ongoingReq := entity.ListTasksRequest{
+	ongoingReq := base.TaskFilter{
 		WorkspaceID: ps.workspaceID,
-		UserID:      ps.userID,
 		Status:      []string{"ongoing"},
 		Assignee:    "agent",
 	}
@@ -1294,9 +1293,8 @@ func (ps *WorkspaceServer) pollOnce(repo taskLister) int64 {
 	// updated_at DESC, not the FIFO order a single "notstarted" query gets,
 	// and limiting that combined order would drop the longest-waiting tasks
 	// first.
-	pendingReq := entity.ListTasksRequest{
+	pendingReq := base.TaskFilter{
 		WorkspaceID: ps.workspaceID,
-		UserID:      ps.userID,
 		Status:      []string{"notstarted"},
 		Assignee:    "agent",
 	}

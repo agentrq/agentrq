@@ -74,10 +74,10 @@ type Repository interface {
 	// GetTaskRow is GetTask without the messages and tool calls, for a caller
 	// that only changes the task row (#921).
 	GetTaskRow(ctx context.Context, workspaceID, taskID int64, userID int64) (model.Task, error)
-	ListTasks(ctx context.Context, req entity.ListTasksRequest, userID int64) ([]model.Task, error)
-	ListTasksInWorkspaces(ctx context.Context, req entity.ListTasksRequest, workspaceIDs []int64) ([]model.Task, error)
-	CountTasks(ctx context.Context, req entity.ListTasksRequest, userID int64) (int64, error)
-	ListTaskChanges(ctx context.Context, req entity.ListTaskChangesRequest, userID, excludeWorkspaceID int64) ([]model.Task, error)
+	ListTasks(ctx context.Context, req TaskFilter, userID int64) ([]model.Task, error)
+	ListTasksInWorkspaces(ctx context.Context, req TaskFilter, workspaceIDs []int64) ([]model.Task, error)
+	CountTasks(ctx context.Context, req TaskFilter, userID int64) (int64, error)
+	ListTaskChanges(ctx context.Context, req TaskChangesFilter, userID, excludeWorkspaceID int64) ([]model.Task, error)
 	CountNewMessages(ctx context.Context, taskIDs []int64, since time.Time, excludeWorkspaceID int64) (map[int64]int, error)
 	ListNewestMessages(ctx context.Context, taskIDs []int64, since time.Time, excludeWorkspaceID int64) (map[int64]model.Message, error)
 	ListStatusChanges(ctx context.Context, taskIDs []int64, since time.Time, excludeWorkspaceID int64) (changed, moved map[int64]time.Time, err error)
@@ -952,14 +952,35 @@ func getTask(db *gorm.DB, workspaceID, taskID int64, userID int64) (model.Task, 
 	return t, err
 }
 
-func (r *repository) ListTasks(ctx context.Context, req entity.ListTasksRequest, userID int64) ([]model.Task, error) {
+// TaskFilter narrows and pages a task listing; a zero field narrows nothing.
+type TaskFilter struct {
+	WorkspaceID int64
+	CreatedBy   string
+	Assignee    string
+	Status      []string
+	// Filter "pending_approval" keeps the tasks whose newest message asks for
+	// a permission.
+	Filter string
+	// Search keeps the tasks whose title or body contains it, ignoring case.
+	Search               string
+	CreatedByWorkspaceID int64
+	Limit                int
+	Offset               int
+	PreloadMessages      bool
+	// AwaitingReply keeps the tasks awaiting a reply, as the supervisor tells
+	// them; PreloadReplyMessages loads only the messages that rule reads.
+	AwaitingReply        bool
+	PreloadReplyMessages bool
+}
+
+func (r *repository) ListTasks(ctx context.Context, req TaskFilter, userID int64) ([]model.Task, error) {
 	return r.listTasks(ctx, r.conn(ctx).Where("user_id = ?", userID), req, "")
 }
 
 // ListTasksInWorkspaces is ListTasks over the given workspaces, whoever owns
 // them, newest activity first. The caller has already checked who may read
 // them; none is an empty list.
-func (r *repository) ListTasksInWorkspaces(ctx context.Context, req entity.ListTasksRequest, workspaceIDs []int64) ([]model.Task, error) {
+func (r *repository) ListTasksInWorkspaces(ctx context.Context, req TaskFilter, workspaceIDs []int64) ([]model.Task, error) {
 	if len(workspaceIDs) == 0 {
 		return []model.Task{}, nil
 	}
@@ -968,7 +989,7 @@ func (r *repository) ListTasksInWorkspaces(ctx context.Context, req entity.ListT
 
 // listTasks finds the tasks q scopes, filtered and paged by req, in order,
 // or in the order req's filters pick when order is empty.
-func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req entity.ListTasksRequest, order string) ([]model.Task, error) {
+func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req TaskFilter, order string) ([]model.Task, error) {
 	var tasks []model.Task
 
 	if req.WorkspaceID != 0 {
@@ -1109,7 +1130,7 @@ func (r *repository) listTasks(ctx context.Context, q *gorm.DB, req entity.ListT
 // caller that only needs to compare against a threshold (is the agent full?)
 // and would otherwise pay to unmarshal bodies, responses and attachments it
 // never looks at.
-func (r *repository) CountTasks(ctx context.Context, req entity.ListTasksRequest, userID int64) (int64, error) {
+func (r *repository) CountTasks(ctx context.Context, req TaskFilter, userID int64) (int64, error) {
 	q := r.conn(ctx).Model(&model.Task{}).Where("user_id = ?", userID)
 
 	if req.WorkspaceID != 0 {

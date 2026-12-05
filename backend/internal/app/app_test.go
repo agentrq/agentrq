@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -527,7 +526,7 @@ func TestWorkspaceTasksListsAsTheServerAsks(t *testing.T) {
 	ctx := context.Background()
 	owner := monoflake.ID(100).String()
 	want := []model.Task{{ID: 9}}
-	repo.EXPECT().ListTasks(ctx, entity.ListTasksRequest{WorkspaceID: 5, UserID: owner, Status: []string{"ongoing"}, Assignee: "agent", Limit: 2}, int64(100)).
+	repo.EXPECT().ListTasks(ctx, base.TaskFilter{WorkspaceID: 5, Status: []string{"ongoing"}, Assignee: "agent", Limit: 2}, int64(100)).
 		Return(want, nil)
 
 	got, err := workspaceTasks(repo, 5, owner)(ctx, mcp.ListTasksFilter{Status: []string{"ongoing"}, Assignee: "agent", Limit: 2})

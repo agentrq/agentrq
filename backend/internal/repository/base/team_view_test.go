@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"gorm.io/gorm"
 )
@@ -25,7 +24,7 @@ func TestTeamViewReadsOverNoWorkspaces(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		ctx := context.Background()
 		// No table to read: a read would fail.
-		tasks, err := r.ListTasksInWorkspaces(ctx, entity.ListTasksRequest{}, nil)
+		tasks, err := r.ListTasksInWorkspaces(ctx, TaskFilter{}, nil)
 		if err != nil || tasks == nil || len(tasks) != 0 {
 			t.Errorf("tasks: %v, %v", tasks, err)
 		}

@@ -213,7 +213,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-func (r *repository) sqlProbe(req entity.ListTasksRequest, tc model.ToolCall, cond model.Task, col string) {
+func (r *repository) sqlProbe(req TaskFilter, tc model.ToolCall, cond model.Task, col string) {
 	var rows []model.Task
 	sub := r.conn(nil).Model(&model.Message{}).Select("task_id")
 	r.conn(nil).Where("title = '" + req.Filter + "'")
@@ -226,7 +226,7 @@ func (r *repository) sqlProbe(req entity.ListTasksRequest, tc model.ToolCall, co
 	r.conn(nil).Where(fmt.Sprintf("LIMIT %d", len(rows)))
 }
 
-func listTasks(r *repository, req entity.ListTasksRequest, metadataExpr string) {
+func listTasks(r *repository, req TaskFilter, metadataExpr string) {
 	r.conn(nil).Where("a = " + metadataExpr + " AND b = " + req.Assignee)
 }
 `

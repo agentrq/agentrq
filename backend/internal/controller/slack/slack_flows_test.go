@@ -20,6 +20,7 @@ import (
 	crudctrl "github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	mock_idgen "github.com/agentrq/agentrq/backend/internal/service/mocks/idgen"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
@@ -1134,7 +1135,7 @@ func TestHandleSlashCommandHoldsTheAgentWhileItIsBusy(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFlowFixture(t)
 			f.expectSlashWorkspace()
-			f.repo.EXPECT().ListTasks(gomock.Any(), entity.ListTasksRequest{WorkspaceID: 42}, int64(100)).Return(tt.others, tt.listErr)
+			f.repo.EXPECT().ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: 42}, int64(100)).Return(tt.others, tt.listErr)
 			f.crud.createTaskFunc = func(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
 				if entity.GetOrigin(ctx) != entity.OriginSlack {
 					t.Errorf("origin = %v, want slack", entity.GetOrigin(ctx))
