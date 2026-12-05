@@ -49,28 +49,21 @@
           </div>
 
           <div class="flex items-center gap-1.5 shrink-0 relative z-10">
-            <!-- Whether the chat shows the agent's tool calls, kept in this browser. -->
-            <button v-if="activeView === 'chat' && toolCallTotal > 0" type="button" data-test="tool-activity-shown"
-                    @click.stop="tooltipStore.hide(); activityShown = !activityShown"
-                    :aria-label="activityShown ? 'Hide tool calls in the chat' : 'Show tool calls in the chat'" :aria-pressed="activityShown"
-                    @mouseenter="tooltipStore.show($event, activityShown ? 'Hide tool calls in the chat' : 'Show tool calls in the chat', 'bottom')"
-                    @mouseleave="tooltipStore.hide()"
-                    class="self-stretch shrink-0 w-[26px] @min-[40rem]:w-[29px] rounded-lg border border-gray-200 dark:border-zinc-700/50 bg-gray-100 dark:bg-zinc-800 transition-all flex items-center justify-center"
-                    :class="activityShown ? 'text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300' : 'text-gray-700 dark:text-zinc-200'">
-              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M8 2l1.88 1.88M14.12 3.88L16 2M9 7.13v-1a3 3 0 116 0v1M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 014-4h4a4 4 0 014 4v3c0 3.3-2.7 6-6 6M12 20v-9M6.53 9C4.6 8.8 3 7.1 3 5M6 13H2M3 21c0-2.1 1.7-3.9 3.8-4M20.97 5c0 2.1-1.6 3.8-3.5 4M22 13h-4M17.2 17c2.1.1 3.8 1.9 3.8 4" />
-                <path v-if="!activityShown" d="M3 3l18 18" />
-              </svg>
-            </button>
-
-            <!-- Chat / Trajectory view toggle -->
-            <SegmentedControl chat :options="VIEWS" :model-value="activeView" @update:model-value="(v) => v === 'chat' ? (activeView = 'chat') : showTrajectory()" @click.stop>
+            <!-- The view, as icons: chat with its tool calls, chat alone,
+                 trajectory. Which chat is kept in this browser. -->
+            <SegmentedControl chat class="self-stretch" :options="VIEWS" :model-value="viewChoice" @update:model-value="pickView" @click.stop>
               <template #default="{ option }">
                 <span class="inline-flex items-center gap-1">
-                  <span class="hidden @min-[40rem]:inline">{{ option.label }}</span>
-                  <svg v-if="option.value === 'chat'" class="@min-[40rem]:hidden w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8-1.06 0-2.077-.163-3.02-.463L3 21l1.51-4.532A7.965 7.965 0 013 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
+                  <span class="sr-only">{{ option.label }}</span>
+                  <!-- The chat bubble, with the chat's own tool-call wrench cut into its corner. -->
+                  <svg v-if="option.value === 'tools'" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <mask id="task-view-tools-cut"><rect width="24" height="24" fill="white" /><path transform="translate(10.5 9) scale(.7)" d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z" fill="black" stroke="black" stroke-width="8" /></mask>
+                    <g mask="url(#task-view-tools-cut)"><path transform="scale(.8)" stroke-width="2.75" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8-1.06 0-2.077-.163-3.02-.463L3 21l1.51-4.532A7.965 7.965 0 013 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" /></g>
+                    <path transform="translate(10.5 9) scale(.7)" stroke-width="3.1" d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z" />
+                  </svg>
+                  <svg v-else-if="option.value === 'chat'" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8-1.06 0-2.077-.163-3.02-.463L3 21l1.51-4.532A7.965 7.965 0 013 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
                   <template v-else>
-                    <svg class="@min-[40rem]:hidden w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M11.42 15.17L17.25 21A2.652 2.652 0 1021 17.25l-5.877-5.877M11.42 15.17l2.496-3.03c.317-.384.74-.626 1.208-.766M11.42 15.17l-4.655 5.653a2.548 2.548 0 11-3.586-3.586l6.837-5.63m5.108-.929a2.548 2.548 0 00-3.586-3.586l-6.837 5.63m5.108-.929l-4.655 5.653" /></svg>
+                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M11.42 15.17L17.25 21A2.652 2.652 0 1021 17.25l-5.877-5.877M11.42 15.17l2.496-3.03c.317-.384.74-.626 1.208-.766M11.42 15.17l-4.655 5.653a2.548 2.548 0 11-3.586-3.586l6.837-5.63m5.108-.929a2.548 2.548 0 00-3.586-3.586l-6.837 5.63m5.108-.929l-4.655 5.653" /></svg>
                     <span v-if="toolCallTotal > 0" :class="COUNT_BADGE">{{ toolCallTotal }}</span>
                   </template>
                 </span>
@@ -1834,12 +1827,24 @@ async function openSystemEmoji() {
   if (!opened) notifyInfo(emojiKeyboardHint(platformStore.$state));
 }
 
-// The header's view toggle, the chat's own (SegmentedControl chat).
+// The header's view toggle, the chat's own (SegmentedControl chat). Chat with
+// tool calls is offered only once the task has some.
 const VIEWS = computed(() => [
-  { value: 'chat', label: 'Chat', tip: `Message thread  ${viewShortcut('chat-view')}`, test: 'task-view-chat' },
+  ...(toolCallTotal.value > 0 ? [{ value: 'tools', label: 'Chat with tool calls', tip: `Chat with tool calls  ${viewShortcut('chat-view')}`, test: 'task-view-tools' }] : []),
+  { value: 'chat', label: 'Chat', tip: `Chat  ${viewShortcut('chat-view')}`, test: 'task-view-chat' },
   { value: 'trajectory', label: 'Trajectory', tip: `Tool call trajectory  ${viewShortcut('trajectory-view')}`, test: 'task-view-trajectory' },
 ]);
 const activeView = ref('chat');
+const viewChoice = computed(() => {
+  if (activeView.value === 'trajectory') return 'trajectory';
+  return activityShown.value && toolCallTotal.value > 0 ? 'tools' : 'chat';
+});
+function pickView(choice) {
+  if (choice === 'trajectory') return showTrajectory();
+  activeView.value = 'chat';
+  // With no tool calls there is only Chat: the browser's choice is kept.
+  if (toolCallTotal.value > 0) activityShown.value = choice === 'tools';
+}
 // The trajectory's Follow switch, kept here because the panel unmounts on Chat.
 const trajectoryFollowing = ref(false);
 

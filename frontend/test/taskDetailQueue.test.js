@@ -455,7 +455,7 @@ describe('the working indicator', () => {
       expect(el.querySelector('[data-testid="agent-working-tools"] button')).toBeNull()
       expect(el.querySelector('[data-test="tool-activity-group"]')).toBeNull()
 
-      el.querySelector('[data-test="tool-activity-shown"]').click()
+      el.querySelector('[data-test="task-view-tools"]').click()
       await settle()
       expect(el.querySelectorAll('[data-testid="agent-working-tools"] li > button')).toHaveLength(3)
       expect(el.querySelector('[data-test="tool-activity-group"]')).toBeNull()
@@ -464,24 +464,42 @@ describe('the working indicator', () => {
     }
   })
 
-  it('turns the tool calls in the chat off and on with one button, kept in this browser', async () => {
+  it('picks chat with or without its tool calls in the view switch, kept in this browser', async () => {
     toolCalls = [{ id: 'c0', toolName: 'Bash', inputPreview: '{"command":"ls"}', createdAt: '2026-09-22T07:00:00Z', status: 'running' }]
     const { el } = await mount()
-    const toggle = el.querySelector('[data-test="tool-activity-shown"]')
-    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    const picked = () => el.querySelector('[role="radiogroup"] input:checked').value
+    expect([...el.querySelectorAll('[role="radiogroup"] span.sr-only')].map((s) => s.textContent)).toEqual(['Chat with tool calls', 'Chat', 'Trajectory'])
+    expect(picked()).toBe('tools')
     expect(el.querySelector('[data-testid="agent-working-tools"] li > button')).not.toBeNull()
 
-    toggle.click()
+    el.querySelector('[data-test="task-view-chat"]').click()
     await settle()
-    expect(toggle.getAttribute('aria-pressed')).toBe('false')
-    expect(toggle.getAttribute('aria-label')).toBe('Show tool calls in the chat')
+    expect(picked()).toBe('chat')
     expect(el.querySelector('[data-testid="agent-working-tools"] li > button')).toBeNull()
     expect(localStorage.getItem('agentrq.toolActivity.shown')).toBe('off')
 
-    toggle.click()
+    el.querySelector('[data-test="task-view-trajectory"]').click()
     await settle()
+    expect(picked()).toBe('trajectory')
+
+    el.querySelector('[data-test="task-view-tools"]').click()
+    await settle()
+    expect(picked()).toBe('tools')
     expect(el.querySelector('[data-testid="agent-working-tools"] li > button')).not.toBeNull()
     localStorage.removeItem('agentrq.toolActivity.shown')
+  })
+
+  it('offers no chat with tool calls before there are any, and keeps the browser\'s choice', async () => {
+    toolCalls = []
+    const { el } = await mount()
+    expect(el.querySelector('[data-test="task-view-tools"]')).toBeNull()
+    expect(el.querySelector('[role="radiogroup"] input:checked').value).toBe('chat')
+
+    el.querySelector('[data-test="task-view-trajectory"]').click()
+    await settle()
+    el.querySelector('[data-test="task-view-chat"]').click()
+    await settle()
+    expect(localStorage.getItem('agentrq.toolActivity.shown')).toBeNull()
   })
 })
 
