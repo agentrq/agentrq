@@ -5,6 +5,9 @@ app:
   basePath: ${AGENTRQ_BASE_PATH:}
   cookieSecure: ${AGENTRQ_COOKIE_SECURE:}
   proxyDomain: ${AGENTRQ_PROXY_DOMAIN:}
+  # Other hosts the web app is served at, comma separated, such as
+  # 192.168.1.5 or *.example.com for every subdomain of example.com.
+  allowedHosts: ${AGENTRQ_APP_ALLOWED_HOSTS:}
   # On shutdown, how long /readyz fails while requests are still served.
   drainDelay: ${AGENTRQ_APP_DRAIN_DELAY:0s}
 

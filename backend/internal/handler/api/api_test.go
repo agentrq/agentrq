@@ -764,24 +764,52 @@ func TestSessionCookieIsSetForEveryDomain(t *testing.T) {
 		"10.0.0.5":         "",
 		"example.com:8080": "",
 	} {
-		h := &handler{domain: domain}
-		app := fiber.New()
-		app.Get("/", func(c fiber.Ctx) error {
-			c.Cookie(h.sessionCookie("at", "v", time.Now().Add(time.Hour), "/"))
-			return nil
-		})
-		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/", nil))
-		if err != nil {
-			t.Fatalf("%s: request: %v", domain, err)
-		}
-		got := res.Header.Get("Set-Cookie")
-		if !strings.HasPrefix(got, "at=v;") {
-			t.Errorf("with domain %q no session cookie was set: %q", domain, got)
-		}
-		if has := strings.Contains(got, "domain="); want == "" && has || want != "" && !strings.Contains(got, want) {
+		if got := sessionCookieAt(t, domain, domain); want == "" && strings.Contains(got, "domain=") || want != "" && !strings.Contains(got, want) {
 			t.Errorf("with domain %q, Set-Cookie = %q, want domain attribute %q", domain, got, want)
 		}
 	}
+}
+
+// A browser refuses a cookie for another domain, so a host outside the
+// domain, such as an allowed host, gets a host-only one. The domain, its
+// subdomains and a loopback host a proxy forwards to keep the domain's.
+func TestSessionCookieOnAHostOutsideTheDomain(t *testing.T) {
+	for host, want := range map[string]bool{
+		"agentrq.com":          true,
+		"App.agentrq.com:2026": true,
+		"localhost:3000":       true,
+		"127.0.0.1":            true,
+		"192.168.1.5:2026":     false,
+		"agentrq.internal":     false,
+		"evilagentrq.com":      false,
+	} {
+		if got := sessionCookieAt(t, "agentrq.com", host); strings.Contains(got, "domain=.agentrq.com") != want {
+			t.Errorf("on host %q, Set-Cookie = %q, want the domain attribute: %v", host, got, want)
+		}
+	}
+}
+
+// sessionCookieAt returns the Set-Cookie a server for domain sends to a
+// request addressed at host.
+func sessionCookieAt(t *testing.T, domain, host string) string {
+	t.Helper()
+	h := &handler{domain: domain}
+	app := fiber.New()
+	app.Get("/", func(c fiber.Ctx) error {
+		c.Cookie(h.sessionCookie(c, "at", "v", time.Now().Add(time.Hour), "/"))
+		return nil
+	})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = host
+	res, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("%s on %s: request: %v", domain, host, err)
+	}
+	got := res.Header.Get("Set-Cookie")
+	if !strings.HasPrefix(got, "at=v;") {
+		t.Errorf("with domain %q on %s no session cookie was set: %q", domain, host, got)
+	}
+	return got
 }
 
 func TestRefreshSession(t *testing.T) {

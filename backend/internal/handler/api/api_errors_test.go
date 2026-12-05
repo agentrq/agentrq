@@ -251,7 +251,7 @@ func TestLogout_ExpiresBothCookiesWhereTheyWereSet(t *testing.T) {
 				return c.Next()
 			}, h.logout())
 
-			resp, _ := errPathDo(t, app, http.MethodPost, "/auth/logout", "")
+			resp, _ := errPathDo(t, app, http.MethodPost, "http://app.agentrq.example.com/auth/logout", "")
 			if resp.StatusCode != http.StatusNoContent {
 				t.Fatalf("status = %d, want 204", resp.StatusCode)
 			}
