@@ -58,6 +58,7 @@ The hook matches people by account id only. A display name can be shared by two 
    | Ignore | optional; account ids whose own changes and comments never start a task. Put the agent's Jira account here if it works in Jira, so its own comment does not start another task |
    | Changed fields | optional, for the webhook below; an update must change one, such as `status`, so a rank or sprint change starts nothing |
    | Comment keywords | optional, for the webhook below; a comment must contain one, such as `/agent`, in any case, so only a comment meant for the agent starts a task |
+   | Jira site | your site's address, such as `https://acme.atlassian.net`. The task links to the issue on it. Fill it in for the rule below: its request names Atlassian's internal host rather than your site, so without it the task has no link |
 
    Separate several account ids with commas. For a team's shared workspace, list everybody's in both.
 

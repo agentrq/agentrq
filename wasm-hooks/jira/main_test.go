@@ -326,17 +326,60 @@ func TestTheLinkComesFromSelf(t *testing.T) {
 		"/rest/api/2/issue/1":                           "",
 		"":                                              "",
 		"https://%zz":                                   "",
+		// Atlassian's internal host, which an Automation rule's self names.
+		"https://jira-prod-eu-104-2.prod.atl-paas.net/rest/api/2/issue/1": "",
+		"https://ATL-PAAS.NET/rest/api/2/issue/1":                         "",
+		"https://not-atl-paas.net/rest/api/2/issue/1":                     "https://not-atl-paas.net/browse/ABC-7",
 	} {
-		if got := browseURL(&issue{Self: self, Key: "ABC-7"}); got != want {
+		if got := browseURL(&issue{Self: self, Key: "ABC-7"}, ""); got != want {
 			t.Errorf("browseURL(%q) = %q, want %q", self, got, want)
 		}
 	}
-	if got := browseURL(&issue{Self: "https://acme.atlassian.net/x"}); got != "" {
+	if got := browseURL(&issue{Self: "https://acme.atlassian.net/x"}, "https://acme.atlassian.net"); got != "" {
 		t.Errorf("no key = %q", got)
 	}
 	e := one(t, handle(automation(`{"user":{"accountId":"u-1"},"issue":{"key":"ABC-1","fields":{"summary":"S",`+mine+`}}}`)))
 	if e.Payload != "Jira issue ABC-1 sent: S" || len(e.FAQ) != 2 || e.DedupKey != "" {
 		t.Errorf("an issue with no link or details = %+v", e)
+	}
+}
+
+// The registration's site names the issue's page whatever self says, since an
+// Automation rule's self names Atlassian's internal host (#1663).
+func TestTheSiteNamesTheLink(t *testing.T) {
+	internal := "https://jira-prod-eu-104-2.prod.atl-paas.net/rest/api/2/issue/1"
+	for site, want := range map[string]string{
+		"https://acme.atlassian.net":                    "https://acme.atlassian.net/browse/ABC-7",
+		"  acme.atlassian.net  ":                        "https://acme.atlassian.net/browse/ABC-7",
+		"https://acme.atlassian.net/jira/your-work?x=1": "https://acme.atlassian.net/browse/ABC-7",
+		"http://jira.local:8080/":                       "http://jira.local:8080/browse/ABC-7",
+		"javascript:alert(1)":                           "",
+		"https://":                                      "",
+		"":                                              "",
+	} {
+		if got := browseURL(&issue{Self: internal, Key: "ABC-7"}, site); got != want {
+			t.Errorf("site %q gave %q, want %q", site, got, want)
+		}
+	}
+	if got := browseURL(&issue{Self: "https://other.atlassian.net/rest/api/2/issue/1", Key: "ABC-7"}, "acme.atlassian.net"); got != "https://acme.atlassian.net/browse/ABC-7" {
+		t.Errorf("self beat the registration's site: %q", got)
+	}
+	// A site that is no URL leaves the link to self.
+	if got := browseURL(&issue{Self: "https://acme.atlassian.net/rest/api/2/issue/1", Key: "ABC-7"}, "javascript:alert(1)"); got != "https://acme.atlassian.net/browse/ABC-7" {
+		t.Errorf("a site that is no URL gave %q", got)
+	}
+
+	body := `{"timestamp":1,` + actor + `,"issue":{"self":"` + internal + `","key":"ABC-7","fields":{"summary":"S",` + mine + `}}}`
+	e := one(t, handle(automation(body)))
+	if e.Payload != "Jira issue ABC-7 sent by Uma: S" || len(e.FAQ) != 2 {
+		t.Errorf("an internal host's link was given: %+v", e)
+	}
+	in := automation(body)
+	in.Inputs["site"] = json.RawMessage(`"https://acme.atlassian.net"`)
+	e = one(t, handle(in))
+	link := "https://acme.atlassian.net/browse/ABC-7"
+	if e.Payload != "Jira issue ABC-7 sent by Uma: S\n"+link || len(e.FAQ) != 3 || e.FAQ[1] != (sdk.FAQ{Q: "Where is it?", A: link}) {
+		t.Errorf("the site's link was not given: %+v", e)
 	}
 }
 

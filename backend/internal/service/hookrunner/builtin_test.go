@@ -45,7 +45,7 @@ func TestBuiltInHooksRunOnTheServer(t *testing.T) {
 	wantPlaceholders := map[string]map[string]string{
 		"generic": {},
 		"github":  {"branches": "main, release/*", "repositories": "agentrq/agentrq", "labels": "code-review", "authors": "octocat"},
-		"jira":    {"assignees": "5b10ac8d82e05b22cc7d4ef5", "actors": "5b10ac8d82e05b22cc7d4ef5", "projects": "ABC, OPS", "labels": "bug, backend", "ignore": "712020:5c8f3d2a-9b1e-4c6d-8f7a-2e4b6d8a0c1f", "fields": "status, assignee", "commentKeywords": "/agent"},
+		"jira":    {"assignees": "5b10ac8d82e05b22cc7d4ef5", "actors": "5b10ac8d82e05b22cc7d4ef5", "projects": "ABC, OPS", "labels": "bug, backend", "ignore": "712020:5c8f3d2a-9b1e-4c6d-8f7a-2e4b6d8a0c1f", "fields": "status, assignee", "commentKeywords": "/agent", "site": "https://acme.atlassian.net"},
 		"sentry":  {"projects": "backend, web"},
 	}
 	for name, want := range wantPlaceholders {
