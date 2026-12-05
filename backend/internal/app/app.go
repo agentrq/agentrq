@@ -28,6 +28,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentworkspace"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
+	"github.com/agentrq/agentrq/backend/internal/controller/claudeterminal"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	eventctrl "github.com/agentrq/agentrq/backend/internal/controller/event"
 	"github.com/agentrq/agentrq/backend/internal/controller/forkmerge"
@@ -578,10 +579,7 @@ func New(cfg Config) (*App, error) {
 			// Every early return is a workspace that simply has no terminal to
 			// type into right now, which is why they are errors only so the
 			// caller can log one — the task is pushed either way.
-			claudeTerminal{
-				claudeClear: claudeClear{repo: repo, relay: machineRelay, workspaceID: workspace.ID, userID: workspace.UserID},
-				options:     launchOptions(&launcher),
-			}.prepare,
+			claudeterminal.New(claudeterminal.Deps{Sessions: repo, Relay: machineRelay, Options: launchOptions(&launcher)}, workspace.ID, workspace.UserID).Prepare,
 			agentWorkspace.PublishEvent,
 			memory.Load,
 			memory.Save,
@@ -970,16 +968,6 @@ func New(cfg Config) (*App, error) {
 // than it is wrong, and a random value would be worse: it changes on every
 // restart, leaving stale pairings that point at an instance id nothing will
 // ever answer to again.
-// machineKindClaudeCode is the session kind that understands /clear.
-const machineKindClaudeCode = "claude-code"
-
-// clearCommand is what gets typed into the terminal.
-//
-// Carriage return, not newline: this is a PTY in raw mode, and \r is what the
-// Enter key actually produces — the same bytes the browser's terminal sends.
-// A \n would leave the command sitting on the prompt, unsent.
-const clearCommand = "/clear\r"
-
 // newLauncher builds the agent launch, giving agents the same MCP addresses
 // the API hands out: the same base, domain and scheme.
 func newLauncher(cfg Config, secure bool, c agentlaunch.Crud, agents agentlaunch.Agents, machines *machine.Registry, tokens agentlaunch.Tokens) *agentlaunch.Launcher {
