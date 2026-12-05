@@ -37,7 +37,7 @@ This document outlines the core design principles and UI patterns to ensure cons
 
 - **Centering**: The Login page must be perfectly centered on the screen.
 - **Dashboard Aligment**: Workspace-specific pages use left-aligned, high-density layouts mirroring the `hasmcp-app` structure.
-- **Paddings**: The content area inside the rounded container is padded once, in `App.vue` (`px-2 pt-4 pb-6 md:p-4`); pages add only their own `px-4` header/section padding. Keep the phone `pb-6`: it is part of the clearance above the floating Menu pill.
+- **Paddings**: The content area inside the rounded container is padded once, in `App.vue` (`px-2 pt-4 pb-6 md:px-0 md:pt-2 md:pb-4`); pages add only their own `px-4` header/section padding, which is the whole 16px side inset on a wide window. A side padding there doubles it. Keep the phone `pb-6`: it is part of the clearance above the floating Menu pill.
 
 ## 5. Dialogs & Interactions
 

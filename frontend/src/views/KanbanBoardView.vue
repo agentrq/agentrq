@@ -10,7 +10,7 @@
       <LoadingState label="Loading board…" />
     </div>
 
-    <div v-else class="flex-1 flex gap-2 md:gap-3 p-3 md:p-4 min-h-0">
+    <div v-else class="flex-1 flex gap-2 md:gap-3 p-3 md:px-2 md:py-4 min-h-0">
       <!-- Columns are frameless: the header and the cards are enough to read one
            as a column, and four nested borders inside the page's own container
            read as a table. While a card is in flight the column still has to
