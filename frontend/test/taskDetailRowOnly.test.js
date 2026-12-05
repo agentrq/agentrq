@@ -53,7 +53,6 @@ const full = () => row({
 })
 
 const updateTaskStatus = vi.fn()
-const updateTaskAssignee = vi.fn()
 const updateTaskAllowAllCommands = vi.fn()
 const updateTaskTitle = vi.fn()
 
@@ -70,7 +69,6 @@ vi.mock('../src/api', () => ({
   unarchiveWorkspace: vi.fn(),
   updateWorkspace: vi.fn(),
   updateTaskStatus: (...a) => updateTaskStatus(...a),
-  updateTaskAssignee: (...a) => updateTaskAssignee(...a),
   updateTaskTitle: (...a) => updateTaskTitle(...a),
   sendPermissionVerdict: vi.fn(),
   respondToElicitation: vi.fn(),
@@ -106,7 +104,7 @@ beforeEach(() => {
   while (mounted.length) mounted.pop().unmount()
   document.body.innerHTML = ''
   localStorage.clear()
-  for (const fn of [updateTaskStatus, updateTaskAssignee, updateTaskAllowAllCommands, updateTaskTitle]) fn.mockReset()
+  for (const fn of [updateTaskStatus, updateTaskAllowAllCommands, updateTaskTitle]) fn.mockReset()
 })
 
 describe('a save that answers with the task row only', () => {
@@ -124,15 +122,11 @@ describe('a save that answers with the task row only', () => {
     expect(el.textContent).toContain('Users table migrated')
   })
 
-  it('keeps the chat after a reassignment', async () => {
-    updateTaskAssignee.mockResolvedValue({ task: row({ assignee: 'human' }) })
+  it('offers no agent/human switch in the header', async () => {
     const el = await mount()
 
-    el.querySelector('[data-test="task-assignee-human"]').click()
-    await settle()
-
-    expect(updateTaskAssignee).toHaveBeenCalledWith('ws1', 't1', 'human')
-    expect(el.textContent).toContain('Users table migrated')
+    expect(el.querySelector('[data-test="task-assignee"]')).toBeNull()
+    expect(el.querySelector('[data-test="task-assignee-human"]')).toBeNull()
   })
 
   it('keeps the chat after YOLO is switched on', async () => {
