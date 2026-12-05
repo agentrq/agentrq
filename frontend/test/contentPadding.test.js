@@ -31,4 +31,11 @@ describe('the content box inside the card', () => {
     const pane = classesOf(read('views/WorkspaceDetailView.vue'), 'justify-center-safe m-4')
     expect(pane).toEqual(expect.arrayContaining(['m-4', 'md:mb-0']))
   })
+
+  // 8px here plus each column's px-2 puts the cards on the title's 16px edge.
+  it("lines the board's cards up with the page title, keeping a phone's padding", () => {
+    const board = classesOf(read('views/KanbanBoardView.vue'), 'flex-1 flex gap-2 md:gap-3')
+    expect(board).toEqual(expect.arrayContaining(['p-3', 'md:px-2', 'md:py-4']))
+    expect(board).not.toContain('md:p-4')
+  })
 })
