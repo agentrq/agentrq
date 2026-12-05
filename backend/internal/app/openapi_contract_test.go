@@ -266,8 +266,8 @@ func TestOpenAPIContract(t *testing.T) {
 	c.call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/handoff", map[string]any{"agent": "codex"})
 	c.call(http.MethodPost, "/workspaces/"+ws+"/agent/effort", map[string]any{"effort": "high"})
 	c.call(http.MethodGet, "/workspaces/"+ws+"/tasks/"+task+"/attachments/no-such-file", nil)
-	// Not PUT …/scheduled: on a task that is not scheduled it answers 500, a
-	// plain controller error the error mapper does not know (raised on the task).
+	// An ongoing task's schedule cannot be edited: a conflict with its state.
+	c.expect(http.StatusConflict, http.MethodPut, "/workspaces/"+ws+"/tasks/"+task+"/scheduled", map[string]any{"task": map[string]any{"title": "Contract task", "cronSchedule": "0 9 * * *"}})
 	c.expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/status", map[string]any{"status": map[string]any{"value": "completed"}})
 	c.expect(http.StatusNoContent, http.MethodDelete, "/workspaces/"+ws+"/tasks/"+task, nil)
 
@@ -334,8 +334,8 @@ func TestOpenAPIContract(t *testing.T) {
 
 	// What needs Slack, a git provider or a running agent, none of which this
 	// server has: whatever it answers must be documented.
-	// Not PUT /slack: with Slack never authorized it answers 500, a plain
-	// controller error the error mapper does not know (raised on the task).
+	// Slack never authorized: a conflict with the account's state.
+	c.expect(http.StatusConflict, http.MethodPut, "/workspaces/"+ws+"/slack", map[string]any{"channelId": "C123", "channelName": "contract"})
 	c.call(http.MethodDelete, "/workspaces/"+ws+"/slack", nil)
 	c.call(http.MethodPut, "/workspaces/"+ws+"/git-sync", map[string]any{"provider": "github", "repo": "acme/contract"})
 	c.call(http.MethodDelete, "/workspaces/"+ws+"/git-sync", nil)

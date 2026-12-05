@@ -1166,7 +1166,7 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 		return nil, err
 	}
 	if m.Status != "cron" && m.Status != "notstarted" {
-		return nil, fmt.Errorf("only chronic or not started tasks can be edited")
+		return nil, entity.ErrTaskNotEditable
 	}
 
 	if req.CronSchedule == "" {

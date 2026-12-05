@@ -369,7 +369,7 @@ func (c *controller) SetWorkspaceChannel(ctx context.Context, req entity.SetWork
 	}
 	link, err := c.repo.GetSlackWorkspaceLink(ctx, req.WorkspaceID)
 	if err != nil {
-		return fmt.Errorf("Slack integration must be authorized first")
+		return entity.ErrSlackNotAuthorized
 	}
 	link.SlackChannelID = req.ChannelID
 	link.SlackChannelName = req.ChannelName
