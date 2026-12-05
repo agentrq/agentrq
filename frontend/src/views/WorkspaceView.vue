@@ -160,7 +160,7 @@
     </div>
 
     <!-- Bottom Stats -->
-    <div v-if="listing && !loadingWorkspaces && workspaces.length > 0" class="px-4 pb-4 flex flex-wrap items-center gap-6 border-t border-gray-100 dark:border-zinc-800 pt-3">
+    <div v-if="listing && !loadingWorkspaces && workspaces.length > 0" class="px-4 pb-4 md:pb-0 flex flex-wrap items-center gap-6 border-t border-gray-100 dark:border-zinc-800 pt-3">
       <div class="flex items-center gap-1.5 cursor-help" 
            @mouseenter="tooltipStore.show($event, 'Online Agents', 'top')"
            @mouseleave="tooltipStore.hide()">
