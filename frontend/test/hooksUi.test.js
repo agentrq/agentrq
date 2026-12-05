@@ -100,6 +100,7 @@ const qa = (el, test) => [...el.querySelectorAll(`[data-test="${test}"]`)]
 const toastMessages = () => useToasts().toasts.value.map((t) => t.message)
 const calls = (seen) => seen.map((s) => `${s.init.method || 'GET'} ${s.url}`)
 const modalButton = (label) => [...document.body.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent.trim() === label)
+const showTab = async (el, test) => { q(el, test).querySelector('input').click(); await flush() }
 
 // The error shown for a control: the first thing its aria-describedby names.
 function errorFor(control) {
@@ -766,6 +767,9 @@ describe('HookRegistrationView', () => {
     expect(routes).toContain('pr.opened → evX')
     expect(qa(el, 'reg-route-risky')).toHaveLength(1)
     expect(q(el, 'reg-route-risky').textContent).toContain('YOLO')
+    expect(q(el, 'reg-no-deliveries')).toBeNull()
+    await showTab(el, 'reg-tab-runs')
+    expect(q(el, 'reg-url')).toBeNull()
     expect(q(el, 'reg-no-deliveries').textContent).toContain('No requests yet')
   })
 
@@ -848,8 +852,11 @@ describe('HookRegistrationView', () => {
     await flush()
     expect(q(el, 'reg-title').textContent).toBe('renamed')
     expect(q(el, 'reg-submit')).toBeNull()
+    // The header's pencil opens the form from the Runs tab too.
+    await showTab(el, 'reg-tab-runs')
     q(el, 'reg-edit').click()
     await flush()
+    expect(q(el, 'reg-tab-configure').querySelector('input').checked).toBe(true)
     q(el, 'reg-cancel').click()
     await flush()
     expect(q(el, 'reg-submit')).toBeNull()
@@ -891,6 +898,7 @@ describe('HookRegistrationView', () => {
       [`POST ${R}/deliveries/d1/replay`]: [[{ error: { message: 'gone' } }, 404], [undefined, 204]],
     }))
     const el = await mount(HookRegistrationView)
+    await showTab(el, 'reg-tab-runs')
     expect(qa(el, 'reg-delivery')).toHaveLength(50)
     expect(qa(el, 'reg-delivery')[1].textContent.replace(/\s+/g, ' ')).toContain('Timed out · 5 attempts')
     expect(q(el, 'reg-filter-failed').textContent).toBe('Failed 1')
@@ -927,6 +935,7 @@ describe('HookRegistrationView', () => {
       [`GET ${R}/deliveries?limit=50&before=d49`]: [[null, 500]],
     }))
     const el = await mount(HookRegistrationView)
+    await showTab(el, 'reg-tab-runs')
     q(el, 'reg-more').click()
     await flush()
     expect(toastMessages()).toEqual(['Failed to fetch deliveries'])
@@ -946,6 +955,7 @@ describe('HookRegistrationView', () => {
     expect(el.textContent).toContain('0.2.1 · yours')
     expect(q(el, 'reg-inputs').textContent).toContain('clientSecretnot set')
     expect(q(el, 'reg-routes').textContent).toContain('Nothing routed')
+    await showTab(el, 'reg-tab-runs')
     q(el, 'reg-more').click()
     await flush()
     expect(qa(el, 'reg-delivery')).toHaveLength(50)
@@ -959,13 +969,15 @@ describe('HookRegistrationView', () => {
     }))
     const el = await mount(HookRegistrationView)
     expect(q(el, 'reg-edit')).toBeNull()
+    await showTab(el, 'reg-tab-runs')
     expect(q(el, 'reg-no-deliveries')).not.toBeNull()
   })
 
   it('deletes the registration once confirmed, and shows a refused delete', async () => {
     serve(page({ [`DELETE ${R}`]: [[{ error: { message: 'busy' } }, 500], [undefined, 204]] }))
     const el = await mount(HookRegistrationView)
-    expect(q(el, 'reg-delete').parentElement.classList).toContain('justify-end')
+    // In the header, right after the pencil.
+    expect(q(el, 'reg-edit').nextElementSibling).toBe(q(el, 'reg-delete'))
     q(el, 'reg-delete').click()
     await flush()
     expect(document.body.textContent).toContain('Delete agentrq CI?')

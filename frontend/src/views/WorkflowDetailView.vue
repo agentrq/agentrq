@@ -748,7 +748,8 @@ async function loadText() {
 
 async function switchMode(next) {
   if (next === mode.value) return;
-  if (next === 'text') await loadText();
+  // Unsaved text survives a look at the runs, so only a clean editor re-reads.
+  if (next === 'text' && !textDirty.value) await loadText();
   if (next === 'graph' && textDirty.value) {
     notifyError('Save or discard your text changes first');
     return;
@@ -778,6 +779,7 @@ async function discardText() {
 const MODES = [
   { value: 'graph', label: 'Graph', test: 'workflow-mode-graph' },
   { value: 'text', label: 'Text', test: 'workflow-mode-text' },
+  { value: 'runs', label: 'Runs', test: 'workflow-mode-runs' },
 ];
 const ASSIGNEES = [
   { value: 'agent', label: 'Agent', test: 'step-assignee-agent' },
@@ -881,7 +883,7 @@ onWebMCPChange(async () => {
 <template>
   <div class="flex flex-col h-full w-full overflow-y-auto custom-scrollbar">
     <!-- Header -->
-    <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
+    <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-col md:flex-row md:items-start justify-between gap-4">
       <div class="min-w-0">
         <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 tracking-tight leading-tight truncate">
           <span class="opacity-50 cursor-pointer hover:opacity-100 transition-opacity" @click="router.push('/workflows')">Workflows</span>
@@ -892,7 +894,7 @@ onWebMCPChange(async () => {
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
-        <SegmentedControl :options="MODES" :model-value="mode" @update:model-value="switchMode" aria-label="View" />
+        <SegmentedControl uppercase :options="MODES" :model-value="mode" @update:model-value="switchMode" aria-label="View" />
       </div>
     </div>
 
@@ -900,7 +902,7 @@ onWebMCPChange(async () => {
 
     <div v-else class="px-4 space-y-8 pb-10">
       <!-- No start event yet -->
-      <div v-if="!workflow?.startEventId" class="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-5 space-y-3">
+      <div v-if="mode !== 'runs' && !workflow?.startEventId" class="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-5 space-y-3">
         <div>
           <h2 class="text-sm font-bold text-gray-800 dark:text-zinc-200">Pick a start event</h2>
           <p class="text-[11px] text-gray-400 dark:text-zinc-500 mt-0.5">
@@ -1045,6 +1047,7 @@ onWebMCPChange(async () => {
                   <button
                     v-if="node.kind === 'step'"
                     data-test="step-edit"
+                    aria-label="Edit step"
                     @click.stop="openStepFormForEdit(node.step)"
                     @mouseenter="tooltipStore.show($event, 'Edit task title and instructions', 'top')"
                     @mouseleave="tooltipStore.hide()"
@@ -1055,10 +1058,14 @@ onWebMCPChange(async () => {
                   </button>
                   <button
                     v-if="node.kind === 'step'"
+                    data-test="step-delete"
+                    aria-label="Remove step"
                     @click.stop="confirmDeleteStep(node.step)"
+                    @mouseenter="tooltipStore.show($event, 'Remove step', 'top')"
+                    @mouseleave="tooltipStore.hide()"
                     class="shrink-0 p-0.5 text-gray-300 dark:text-zinc-600 hover:text-red-500 dark:hover:text-red-400 rounded transition-all">
-                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                     </svg>
                   </button>
                 </div>
@@ -1215,7 +1222,7 @@ onWebMCPChange(async () => {
       </template>
 
       <!-- ── Text mode ── -->
-      <template v-else>
+      <template v-else-if="mode === 'text'">
         <div class="space-y-3">
           <div class="flex items-start justify-between gap-4">
             <p class="text-[11px] text-gray-400 dark:text-zinc-500 leading-snug">
@@ -1254,8 +1261,8 @@ onWebMCPChange(async () => {
         </div>
       </template>
 
-      <!-- Resulting tasks -->
-      <div class="space-y-2">
+      <!-- Runs: the tasks this workflow created -->
+      <div v-else class="space-y-2">
         <div>
           <h2 class="text-sm font-bold text-gray-800 dark:text-zinc-200">Tasks from this workflow</h2>
           <p class="text-[11px] text-gray-400 dark:text-zinc-500 mt-0.5">Created by runs of this pipeline</p>
