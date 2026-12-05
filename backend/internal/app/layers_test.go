@@ -13,6 +13,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 const backendModule = "github.com/agentrq/agentrq/backend/"
@@ -136,6 +140,8 @@ func TestHandlersImportNoModelsOrRepository(t *testing.T) {
 		banned []string
 	}{
 		{under: "internal/handler", banned: []string{"internal/data/model", "internal/repository"}},
+		// The workspace MCP server is a handler too: the agent's transport.
+		{under: "internal/controller/mcp", banned: []string{"internal/data/model", "internal/repository"}},
 		{under: "internal/mapper/api", banned: []string{"internal/repository"}},
 	}
 	for _, r := range rules {
@@ -155,6 +161,22 @@ func TestHandlersImportNoModelsOrRepository(t *testing.T) {
 		}
 		if checked == 0 {
 			t.Errorf("found no package under %s to check", r.under)
+		}
+	}
+}
+
+// A handler tests for an error under entity's name and the repository returns
+// it under its own: both must be the one value.
+func TestDataErrorsAreOneValueUnderEachName(t *testing.T) {
+	for _, c := range []struct {
+		name                string
+		repo, ent, dataerrs error
+	}{
+		{"not found", base.ErrNotFound, entity.ErrNotFound, dataerr.ErrNotFound},
+		{"version conflict", base.ErrVersionConflict, entity.ErrVersionConflict, dataerr.ErrVersionConflict},
+	} {
+		if c.repo != c.dataerrs || c.ent != c.dataerrs || c.dataerrs.Error() != c.name {
+			t.Errorf("%s: the repository's %v, entity's %v and dataerr's %v are not one value saying %q", c.name, c.repo, c.ent, c.dataerrs, c.name)
 		}
 	}
 }

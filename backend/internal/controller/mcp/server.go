@@ -29,7 +29,6 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -2149,7 +2148,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 		// No taskId: behave like the former getNextTask — dequeue the next task.
 		t, err := ps.getNextTask(ctx)
 		if err != nil {
-			if errors.Is(err, base.ErrNotFound) {
+			if errors.Is(err, entity.ErrNotFound) {
 				return &mcp.CallToolResult{
 					Content: []mcp.Content{&mcp.TextContent{Text: "no pending tasks exist"}},
 				}, nil, nil

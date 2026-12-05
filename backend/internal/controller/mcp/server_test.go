@@ -17,7 +17,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	mock_idgen "github.com/agentrq/agentrq/backend/internal/service/mocks/idgen"
@@ -786,7 +785,7 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 
 	// Case 2: Not Found
 	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
-		return entity.Task{}, base.ErrNotFound
+		return entity.Task{}, entity.ErrNotFound
 	}
 	res, _, _ = ps.handleGetTask(context.Background(), nil, GetTaskParams{})
 	if res.IsError {

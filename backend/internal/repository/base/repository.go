@@ -32,8 +32,8 @@ var (
 	// entity.ErrNotFound too, the same value, which is what handlers test for.
 	ErrNotFound = dataerr.ErrNotFound
 	// ErrVersionConflict is a write made on a version of a doc or memory that has
-	// since changed.
-	ErrVersionConflict = errors.New("version conflict")
+	// since changed. It is entity.ErrVersionConflict too, the same value.
+	ErrVersionConflict = dataerr.ErrVersionConflict
 	// ErrMemoryTooLarge is a memory over model.MaxMemoryContentBytes.
 	ErrMemoryTooLarge = errors.New("memory too large")
 	// ErrLeaseLost is a write to a hook delivery that another worker has

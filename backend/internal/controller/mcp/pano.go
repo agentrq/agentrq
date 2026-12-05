@@ -16,7 +16,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // PanoCLIHint points a workspace's agent at agentrq-ws, which reads the doc's
@@ -256,7 +255,7 @@ func panoFailure(err error, action string) *mcp.CallToolResult {
 	switch {
 	case errors.As(err, &refusal):
 		return toolError("%s", refusal.Message)
-	case errors.Is(err, base.ErrNotFound):
+	case errors.Is(err, entity.ErrNotFound):
 		return toolError("Pano doc not found")
 	}
 	return toolError("failed to %s the Pano doc: %v", action, err)
