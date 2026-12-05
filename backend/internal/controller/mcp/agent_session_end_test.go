@@ -15,7 +15,7 @@ import (
 	"github.com/golang/mock/gomock"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 )
@@ -226,7 +226,7 @@ func TestHandler_ClosedStreamStopsStreaming(t *testing.T) {
 	t.Cleanup(ctrl.Finish)
 	pub := mock_pubsub.NewMockService(ctrl)
 	pub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
-	listTasks := func(context.Context, ListTasksFilter) ([]model.Task, error) { return nil, nil }
+	listTasks := func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
 
 	ps := NewWorkspaceServer(
 		1, 0, "user", "http://localhost",

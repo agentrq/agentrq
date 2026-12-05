@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
@@ -28,8 +28,8 @@ func newProtocolTestServer(t *testing.T) *httptest.Server {
 	pub := mock_pubsub.NewMockService(ctrl)
 	pub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 
-	listTasks := func(context.Context, ListTasksFilter) ([]model.Task, error) {
-		return []model.Task{{Status: "completed"}}, nil
+	listTasks := func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+		return []entity.Task{{Status: "completed"}}, nil
 	}
 
 	ps := NewWorkspaceServer(

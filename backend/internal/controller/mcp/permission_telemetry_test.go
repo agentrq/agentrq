@@ -119,11 +119,11 @@ func approvalServer(t *testing.T, autoAllowed []string) (*WorkspaceServer, *appr
 		permissionResponses: make(map[string]int64),
 		toolCallIDs:         make(map[string]int64),
 		undeliveredVerdicts: make(map[string]string),
-		getTask: func(ctx context.Context, taskID int64) (model.Task, error) {
-			return model.Task{ID: taskID}, nil
+		getTask: func(ctx context.Context, taskID int64) (entity.Task, error) {
+			return entity.Task{ID: taskID}, nil
 		},
-		listTasks: func(ctx context.Context, filter ListTasksFilter) ([]model.Task, error) {
-			return []model.Task{{ID: 42}}, nil
+		listTasks: func(ctx context.Context, filter ListTasksFilter) ([]entity.Task, error) {
+			return []entity.Task{{ID: 42}}, nil
 		},
 		reply: func(ctx context.Context, chatID, text string, a []entity.Attachment, metadata any) (int64, error) {
 			return 700, nil
@@ -176,8 +176,8 @@ func TestAutoAllowedRequestIsNotCountedAsAManualApproval(t *testing.T) {
 func TestAutoAllowedViaTaskAllowAllIsNotCountedAsManual(t *testing.T) {
 	ps, rec := approvalServer(t, nil)
 	// Nothing is pre-approved by rule; the task itself allows everything.
-	ps.getTask = func(ctx context.Context, taskID int64) (model.Task, error) {
-		return model.Task{ID: taskID, AllowAllCommands: true}, nil
+	ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
+		return entity.Task{ID: taskID, AllowAllCommands: true}, nil
 	}
 
 	ps.HandleCustomNotification(context.Background(), "sess-1", permissionNotification("req-2", "Read"))

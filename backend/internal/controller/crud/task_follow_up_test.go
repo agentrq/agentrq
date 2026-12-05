@@ -11,6 +11,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 	"github.com/golang/mock/gomock"
 	"gorm.io/datatypes"
@@ -48,7 +49,7 @@ func TestFollowUpTask_ReopensAFinishedTask(t *testing.T) {
 			if res.Task.Status != "notstarted" || res.MessageID != 101 {
 				t.Errorf("task status %q, message %d; want notstarted and 101", res.Task.Status, res.MessageID)
 			}
-			if posted.ID != 101 || posted.TaskID != 10 || posted.Sender != "human" || posted.Text != "Also cover the error path." || !IsFollowUp(posted) {
+			if posted.ID != 101 || posted.TaskID != 10 || posted.Sender != "human" || posted.Text != "Also cover the error path." || !IsFollowUp(modelMapper.FromMessageModelToMessageEntity(posted)) {
 				t.Errorf("posted %+v, want the human's follow-up", posted)
 			}
 		})
@@ -145,7 +146,7 @@ func TestIsFollowUp(t *testing.T) {
 		`not json`:                      false,
 		``:                              false,
 	} {
-		if got := IsFollowUp(model.Message{Metadata: datatypes.JSON(meta)}); got != want {
+		if got := IsFollowUp(modelMapper.FromMessageModelToMessageEntity(model.Message{Metadata: datatypes.JSON(meta)})); got != want {
 			t.Errorf("IsFollowUp(%q) = %v, want %v", meta, got, want)
 		}
 	}

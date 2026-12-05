@@ -241,10 +241,10 @@ func TestEmitA2UI_WithoutPubSubIsQuiet(t *testing.T) {
 }
 
 func TestBuildConversationJSON_ACardIsFlaggedNotSent(t *testing.T) {
-	task := model.Task{ID: 42, Messages: []model.Message{
+	task := entity.Task{ID: 42, Messages: storedMessages([]model.Message{
 		{ID: 1, Sender: "agent", Text: "PR opened", Metadata: []byte(`{"type":"a2ui","version":"1.0","surfaceId":"pr-1","messages":[{"big":"json"}]}`)},
 		{ID: 2, Sender: "human", Text: "thanks", Metadata: []byte(`{"type":"other"}`)},
-	}}
+	})}
 	out := buildConversationJSON(task, 0, 10)
 	if strings.Contains(out, "big") {
 		t.Errorf("the card's JSON reached the agent: %s", out)
@@ -490,11 +490,11 @@ func TestHandleElicit_ACardQuestionNeedsTheValidator(t *testing.T) {
 }
 
 func TestBuildConversationJSON_ACardQuestionKeepsItsAnswerNotItsCard(t *testing.T) {
-	task := model.Task{ID: 42, Messages: []model.Message{
+	task := entity.Task{ID: 42, Messages: storedMessages([]model.Message{
 		{ID: 1, Sender: "agent", Text: "Release?", Metadata: []byte(`{"type":"elicitation_request","mode":"a2ui","status":"accept","surfaceId":"release","messages":[{"big":"json"}],"content":{"name":"release"}}`)},
 		{ID: 2, Sender: "agent", Text: "Which?", Metadata: []byte(`{"type":"elicitation_request","mode":"form","status":"pending"}`)},
 		{ID: 3, Sender: "human", Text: "hi"},
-	}}
+	})}
 	out := buildConversationJSON(task, 0, 10)
 	if strings.Contains(out, "big") {
 		t.Errorf("the card's JSON reached the agent: %s", out)

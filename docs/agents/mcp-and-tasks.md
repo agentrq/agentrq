@@ -305,6 +305,11 @@ A title may be `Untitled` or written by a browser's local model, so every
 message that hands a task to an agent names it by ID and body only; a new
 delivery path must too, or the agent takes a guessed title for the brief.
 
+## An agent reads a message's metadata as stored
+
+`task get` passes each message's metadata on byte for byte, from the entity's
+`MetadataJSON`. Encoding `Metadata` again reorders its keys, which agents see.
+
 ## A follow-up goes before the body, on every hand-off
 
 The supervisor's `task.followUp` is a human message marked `{"followUp":true}`

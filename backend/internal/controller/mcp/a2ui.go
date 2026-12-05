@@ -125,7 +125,7 @@ func (ps *WorkspaceServer) findCard(ctx context.Context, taskID int64, surfaceID
 			Mode      string `json:"mode"`
 			SurfaceID string `json:"surfaceId"`
 		}
-		if json.Unmarshal(task.Messages[i].Metadata, &meta) != nil || meta.SurfaceID != surfaceID {
+		if json.Unmarshal(task.Messages[i].MetadataJSON, &meta) != nil || meta.SurfaceID != surfaceID {
 			continue
 		}
 		switch {

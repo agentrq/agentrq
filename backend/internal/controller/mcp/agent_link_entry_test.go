@@ -18,7 +18,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/mustafaturan/monoflake"
 )
@@ -51,8 +50,8 @@ func newEntryServer(t *testing.T) *entryRecorder {
 	ps.permissionResponses = make(map[string]int64)
 	ps.toolCallIDs = make(map[string]int64)
 	ps.undeliveredVerdicts = make(map[string]string)
-	ps.getTask = func(ctx context.Context, taskID int64) (model.Task, error) { return model.Task{ID: taskID}, nil }
-	ps.listTasks = func(ctx context.Context, filter ListTasksFilter) ([]model.Task, error) { return nil, nil }
+	ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) { return entity.Task{ID: taskID}, nil }
+	ps.listTasks = func(ctx context.Context, filter ListTasksFilter) ([]entity.Task, error) { return nil, nil }
 	ps.updateMessageMetadata = func(ctx context.Context, taskID, messageID int64, metadata any) error { return nil }
 	ps.reply = func(ctx context.Context, chatID, text string, a []entity.Attachment, metadata any) (int64, error) {
 		m := postedMessage{chatID: chatID, text: text, metadata: asMap(t, metadata)}
@@ -181,8 +180,8 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 
 	t.Run("a link's permission request with no task to show it in posts nothing", func(t *testing.T) {
 		rec := newEntryServer(t)
-		rec.ps.getTask = func(ctx context.Context, taskID int64) (model.Task, error) {
-			return model.Task{}, errors.New("task not found")
+		rec.ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
+			return entity.Task{}, errors.New("task not found")
 		}
 		rec.ps.sessionTasks["sess-other"] = 9
 		rec.ps.HandlePermissionRequest(ctx, "acp1:a", agentlink.PermissionRequest{
@@ -428,8 +427,8 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 
 	t.Run("CreateHumanTask makes an ongoing human task with the title cut to 80 characters", func(t *testing.T) {
 		rec := newEntryServer(t)
-		var created model.Task
-		rec.ps.createTask = func(ctx context.Context, task model.Task) (model.Task, error) {
+		var created entity.Task
+		rec.ps.createTask = func(ctx context.Context, task entity.Task) (entity.Task, error) {
 			created = task
 			return task, nil
 		}
@@ -450,9 +449,9 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		rec := newEntryServer(t)
 		errDown := errors.New("database unavailable")
 		var title string
-		rec.ps.createTask = func(ctx context.Context, task model.Task) (model.Task, error) {
+		rec.ps.createTask = func(ctx context.Context, task entity.Task) (entity.Task, error) {
 			title = task.Title
-			return model.Task{}, errDown
+			return entity.Task{}, errDown
 		}
 
 		if _, err := rec.ps.CreateHumanTask(ctx, "Sign in", ""); !errors.Is(err, errDown) {
@@ -475,13 +474,13 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 	t.Run("MarkTaskOngoing moves a notstarted task to ongoing and leaves the rest alone", func(t *testing.T) {
 		rec := newEntryServer(t)
 		status := map[int64]string{1: "notstarted", 2: "completed"}
-		rec.ps.getTask = func(ctx context.Context, taskID int64) (model.Task, error) {
-			return model.Task{ID: taskID, Status: status[taskID]}, nil
+		rec.ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
+			return entity.Task{ID: taskID, Status: status[taskID]}, nil
 		}
 		var updates []string
-		rec.ps.updateStatus = func(ctx context.Context, taskID int64, s string) (model.Task, error) {
+		rec.ps.updateStatus = func(ctx context.Context, taskID int64, s string) (entity.Task, error) {
 			updates = append(updates, monoflake.ID(taskID).String()+"="+s)
-			return model.Task{}, nil
+			return entity.Task{}, nil
 		}
 
 		for _, id := range []int64{1, 2} {
@@ -497,24 +496,24 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 	t.Run("MarkTaskOngoing reports a task it cannot read", func(t *testing.T) {
 		rec := newEntryServer(t)
 		errDown := errors.New("database unavailable")
-		rec.ps.getTask = func(ctx context.Context, taskID int64) (model.Task, error) { return model.Task{}, errDown }
+		rec.ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) { return entity.Task{}, errDown }
 		if err := rec.ps.MarkTaskOngoing(ctx, "acp1:a", 1); !errors.Is(err, errDown) {
 			t.Fatalf("MarkTaskOngoing returned %v, want the read error", err)
 		}
 	})
 
-	t.Run("OfferNextTask runs one poll with the poller's repository", func(t *testing.T) {
+	t.Run("OfferNextTask runs one poll with the poller's task lister", func(t *testing.T) {
 		rec := newEntryServer(t)
 		rec.ps.done = make(chan struct{})
 		close(rec.ps.done) // prepareTerminalFor's settle wait returns at once
 		link := &fakeLink{id: "acp1:a", free: 1}
 		rec.ps.AttachAgentLink(link)
-		rec.ps.StartPoller(&pollRepo{list: func(ctx context.Context, req base.TaskFilter, userID int64) ([]model.Task, error) {
+		rec.ps.StartPoller(listTasksFunc(func(ctx context.Context, req ListTasksFilter) ([]entity.Task, error) {
 			if len(req.Status) == 1 && req.Status[0] == "notstarted" {
-				return []model.Task{{ID: 7, Title: "Next", Body: "do it", Status: "notstarted", Assignee: "agent"}}, nil
+				return []entity.Task{{ID: 7, Title: "Next", Body: "do it", Status: "notstarted", Assignee: "agent"}}, nil
 			}
 			return nil, nil
-		}})
+		}))
 
 		if got := rec.ps.OfferNextTask(ctx); got != 7 {
 			t.Fatalf("OfferNextTask returned %d, want 7", got)

@@ -324,6 +324,9 @@ type (
 		Text        string
 		Attachments []Attachment
 		Metadata    any
+		// MetadataJSON is Metadata as stored, for a reader that must pass it
+		// on unchanged: encoding Metadata again would reorder its keys.
+		MetadataJSON []byte `json:"-"`
 		// Agent, AgentModel and AgentEffort name what wrote an agent's
 		// message, as AgentID, AgentModelID and AgentEffortID file them.
 		AgentID       int64

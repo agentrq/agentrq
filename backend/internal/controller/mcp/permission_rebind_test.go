@@ -12,7 +12,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
@@ -45,11 +44,11 @@ func permissionServer(t *testing.T, replies *int) *WorkspaceServer {
 		permissionResponses: make(map[string]int64),
 		toolCallIDs:         make(map[string]int64),
 		undeliveredVerdicts: make(map[string]string),
-		getTask: func(ctx context.Context, taskID int64) (model.Task, error) {
-			return model.Task{ID: taskID}, nil
+		getTask: func(ctx context.Context, taskID int64) (entity.Task, error) {
+			return entity.Task{ID: taskID}, nil
 		},
-		listTasks: func(ctx context.Context, filter ListTasksFilter) ([]model.Task, error) {
-			return []model.Task{{ID: 42}}, nil
+		listTasks: func(ctx context.Context, filter ListTasksFilter) ([]entity.Task, error) {
+			return []entity.Task{{ID: 42}}, nil
 		},
 		reply: func(ctx context.Context, chatID, text string, a []entity.Attachment, metadata any) (int64, error) {
 			*replies++

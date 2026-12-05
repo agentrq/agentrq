@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/mustafaturan/monoflake"
@@ -58,7 +58,7 @@ func (c *accessCrud) CheckWorkspaceAccess(ctx context.Context, id int64, userID 
 func streamRouter(t *testing.T, tokens auth.TokenService, crud *accessCrud) (*http.ServeMux, *atomic.Int32) {
 	t.Helper()
 	var lookups atomic.Int32
-	listTasks := func(context.Context, mcpctrl.ListTasksFilter) ([]model.Task, error) {
+	listTasks := func(context.Context, mcpctrl.ListTasksFilter) ([]entity.Task, error) {
 		lookups.Add(1)
 		return nil, nil
 	}

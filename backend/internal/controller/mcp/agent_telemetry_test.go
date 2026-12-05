@@ -14,7 +14,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/golang/mock/gomock"
@@ -73,10 +72,10 @@ func newTelemetryRecorder(t *testing.T) *telemetryRecorder {
 		pubsub:                 pubsubMock,
 		sessionTasks:           map[string]int64{"sess-1": 42},
 		agentTelemetryMessages: make(map[string]int64),
-		getTask: func(ctx context.Context, taskID int64) (model.Task, error) {
-			return model.Task{ID: taskID}, nil
+		getTask: func(ctx context.Context, taskID int64) (entity.Task, error) {
+			return entity.Task{ID: taskID}, nil
 		},
-		listTasks: func(ctx context.Context, filter ListTasksFilter) ([]model.Task, error) {
+		listTasks: func(ctx context.Context, filter ListTasksFilter) ([]entity.Task, error) {
 			return nil, errors.New("no ongoing task")
 		},
 		reply: func(ctx context.Context, chatID, text string, a []entity.Attachment, metadata any) (int64, error) {

@@ -157,6 +157,12 @@ func TestActionString(t *testing.T) {
 		{ActionTeammateMemoryView, "teammate_memory_view"},
 		{ActionPanoShare, "pano_share"},
 		{ActionTaskRejectManual, "task_reject_manual"},
+		{ActionTeamSkillCreate, "team_skill_create"},
+		{ActionTeamSkillDelete, "team_skill_delete"},
+		{ActionTeamSkillGive, "team_skill_give"},
+		{ActionTeamSkillOptIn, "team_skill_opt_in"},
+		{ActionTeamSkillOptOut, "team_skill_opt_out"},
+		{ActionMachineSessionLimitSet, "machine_session_limit_set"},
 		{Action(9999), "unknown"},
 	}
 

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/golang/mock/gomock"
@@ -36,7 +36,7 @@ func TestClearIsAskedForOnlyWhenTheTaskWantsIt(t *testing.T) {
 		return nil
 	})
 
-	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: false})
+	ps.prepareTerminalFor(context.Background(), entity.Task{ID: 7, ClearContext: false})
 
 	if calls != 0 {
 		t.Errorf("clear called %d times for a task that did not ask, want 0", calls)
@@ -53,7 +53,7 @@ func TestClearIsAskedForWhenTheTaskWantsIt(t *testing.T) {
 	// Closed up front so the settle wait returns immediately: the delay is
 	// covered by its own test rather than paid for in every other one.
 	close(ps.done)
-	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), entity.Task{ID: 7, ClearContext: true})
 
 	if calls != 1 {
 		t.Errorf("clear called %d times, want 1", calls)
@@ -71,7 +71,7 @@ func TestAFailedClearDoesNotStopTheTask(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+		ps.prepareTerminalFor(context.Background(), entity.Task{ID: 7, ClearContext: true})
 		close(done)
 	}()
 
@@ -89,7 +89,7 @@ func TestAFailedClearDoesNotStopTheTask(t *testing.T) {
 func TestNoClearSeamIsNotACrash(t *testing.T) {
 	ps := serverWithClear(nil)
 
-	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), entity.Task{ID: 7, ClearContext: true})
 }
 
 // /clear travels down the terminal while the task travels over the MCP
@@ -106,7 +106,7 @@ func TestTheClearIsGivenTimeToLandBeforeTheTaskIsPushed(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		close(ps.done)
 	}()
-	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), entity.Task{ID: 7, ClearContext: true})
 
 	if elapsed := time.Since(start); elapsed >= ClearSettleDelay {
 		t.Errorf("waited %v; a shutdown should cut the settle short", elapsed)
@@ -117,7 +117,7 @@ func TestTheClearIsGivenTimeToLandBeforeTheTaskIsPushed(t *testing.T) {
 }
 
 // PrepareTerminalForTask is prepareTerminalFor as seen by the REST handlers, which
-// hold an entity's fields rather than a model.Task.
+// hold an entity's fields rather than a entity.Task.
 func TestPrepareTerminalForTaskDelegatesToClearContextFor(t *testing.T) {
 	calls := 0
 	ps := serverWithClear(func(context.Context, TerminalPrep) error {
@@ -191,8 +191,8 @@ func TestClearIsAskedForOnlyOncePerTask(t *testing.T) {
 	})
 	close(ps.done)
 
-	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
-	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), entity.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), entity.Task{ID: 7, ClearContext: true})
 
 	if calls != 1 {
 		t.Errorf("clear called %d times for one task, want 1", calls)
@@ -210,8 +210,8 @@ func TestAFailedClearIsTriedAgainOnTheNextPush(t *testing.T) {
 	})
 	close(ps.done)
 
-	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
-	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), entity.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), entity.Task{ID: 7, ClearContext: true})
 
 	if calls != 2 {
 		t.Errorf("clear attempted %d times, want 2", calls)
@@ -236,7 +236,7 @@ func TestASuccessfulClearIsCounted(t *testing.T) {
 			return &pubsub.PublishResponse{}, nil
 		})
 
-	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), entity.Task{ID: 7, ClearContext: true})
 
 	if published.Action != ActionMCPClearContext {
 		t.Errorf("published action = %v, want ActionMCPClearContext", published.Action)
@@ -255,7 +255,7 @@ func TestAFailedClearIsNotCounted(t *testing.T) {
 
 	mockPS.EXPECT().Publish(gomock.Any(), gomock.Any()).Times(0)
 
-	ps.prepareTerminalFor(context.Background(), model.Task{ID: 7, ClearContext: true})
+	ps.prepareTerminalFor(context.Background(), entity.Task{ID: 7, ClearContext: true})
 }
 
 // emitTelemetry is reachable from callers, like serverWithClear, that never

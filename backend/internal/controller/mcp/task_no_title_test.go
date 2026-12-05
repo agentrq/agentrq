@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/mustafaturan/monoflake"
 )
@@ -18,7 +17,7 @@ import (
 // A task reaches the agent by ID and body alone: its title may be the
 // placeholder or a guess by a browser's local model, so it is never sent.
 func TestTaskIDLine(t *testing.T) {
-	if got := taskIDLine(model.Task{ID: 42, Title: "Fix the flake"}); got != "ID: "+monoflake.ID(42).String() {
+	if got := taskIDLine(entity.Task{ID: 42, Title: "Fix the flake"}); got != "ID: "+monoflake.ID(42).String() {
 		t.Errorf("got %q, want the ID line only", got)
 	}
 }
@@ -26,7 +25,7 @@ func TestTaskIDLine(t *testing.T) {
 func TestStatusCheckMessage(t *testing.T) {
 	want := "Status Check: You are currently working on task " + monoflake.ID(42).String() + ". Please provide a brief status update."
 	for _, title := range []string{"Fix the flake", entity.UntitledTaskTitle} {
-		if got := statusCheckMessage(model.Task{ID: 42, Title: title}); got != want {
+		if got := statusCheckMessage(entity.Task{ID: 42, Title: title}); got != want {
 			t.Errorf("title %q: got %q, want %q", title, got, want)
 		}
 	}
@@ -35,11 +34,11 @@ func TestStatusCheckMessage(t *testing.T) {
 func TestHandleGetTask_LeavesOutTheTitle(t *testing.T) {
 	for _, title := range []string{"Fix the flake", entity.UntitledTaskTitle} {
 		ps := pushServer(t)
-		ps.getNextTask = func(context.Context) (model.Task, error) {
-			return model.Task{ID: 42, Title: title, Body: "Do the thing"}, nil
+		ps.getNextTask = func(context.Context) (entity.Task, error) {
+			return entity.Task{ID: 42, Title: title, Body: "Do the thing"}, nil
 		}
-		ps.getTask = func(context.Context, int64) (model.Task, error) {
-			return model.Task{ID: 42, Title: title, Body: "Do the thing", Status: "ongoing"}, nil
+		ps.getTask = func(context.Context, int64) (entity.Task, error) {
+			return entity.Task{ID: 42, Title: title, Body: "Do the thing", Status: "ongoing"}, nil
 		}
 
 		for _, params := range []GetTaskParams{{}, {TaskID: monoflake.ID(42).String()}} {

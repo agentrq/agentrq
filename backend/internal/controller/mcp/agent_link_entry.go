@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
@@ -156,7 +156,7 @@ func (ps *WorkspaceServer) CreateHumanTask(ctx context.Context, title, body stri
 		title = string([]rune(title)[:maxHumanTaskTitle-3]) + "..."
 	}
 	now := time.Now()
-	created, err := ps.createTask(ctx, model.Task{
+	created, err := ps.createTask(ctx, entity.Task{
 		ID:          ps.idgen.NextID(),
 		CreatedAt:   now,
 		UpdatedAt:   now,
@@ -199,12 +199,12 @@ func (ps *WorkspaceServer) MarkTaskOngoing(ctx context.Context, linkID string, t
 // pushes, and the push calls the link.
 func (ps *WorkspaceServer) OfferNextTask(ctx context.Context) int64 {
 	ps.pollMu.Lock()
-	repo := ps.pollRepo
+	tasks := ps.pollTasks
 	ps.pollMu.Unlock()
-	if repo == nil {
+	if tasks == nil {
 		return 0
 	}
-	return ps.pollOnce(repo)
+	return ps.pollOnce(tasks)
 }
 
 // ToolNames is what this workspace's tools/list answers. Read on first use

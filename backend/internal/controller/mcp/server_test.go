@@ -92,8 +92,8 @@ func TestWorkspaceServer_HandleGetWorkspace(t *testing.T) {
 		name:        "My Workspace",
 		description: "My Description",
 		pubsub:      mockPS,
-		listTasks: func(ctx context.Context, _ ListTasksFilter) ([]model.Task, error) {
-			return []model.Task{
+		listTasks: func(ctx context.Context, _ ListTasksFilter) ([]entity.Task, error) {
+			return []entity.Task{
 				{Status: "ongoing"},
 				{Status: "completed"},
 			}, nil
@@ -129,7 +129,7 @@ func TestWorkspaceServer_HandleGetWorkspace(t *testing.T) {
 	}
 
 	// Error case: listTasks fails
-	ps.listTasks = func(ctx context.Context, _ ListTasksFilter) ([]model.Task, error) {
+	ps.listTasks = func(ctx context.Context, _ ListTasksFilter) ([]entity.Task, error) {
 		return nil, fmt.Errorf("database unavailable")
 	}
 	res, _, _ = ps.handleGetWorkspace(context.Background(), nil, nil)
@@ -149,14 +149,14 @@ func TestWorkspaceServer_HandleGetAttachment(t *testing.T) {
 		userID:      monoflake.ID(15264777).String(),
 		pubsub:      mockPS,
 		storage:     mockStor,
-		getTask: func(ctx context.Context, taskID int64) (model.Task, error) {
+		getTask: func(ctx context.Context, taskID int64) (entity.Task, error) {
 			if taskID == 42 {
-				return model.Task{
+				return entity.Task{
 					ID:          42,
-					Attachments: []byte(`[{"id":"att-1","filename":"test.txt"}]`),
+					Attachments: storedAttachments(`[{"id":"att-1","filename":"test.txt"}]`),
 				}, nil
 			}
-			return model.Task{}, fmt.Errorf("task not found")
+			return entity.Task{}, fmt.Errorf("task not found")
 		},
 	}
 
@@ -200,7 +200,7 @@ func TestWorkspaceServer_HandleCreateTask(t *testing.T) {
 		pubsub:      mockPS,
 		idgen:       mockIdgen,
 		bus:         eventbus.New(),
-		createTask: func(ctx context.Context, task model.Task) (model.Task, error) {
+		createTask: func(ctx context.Context, task entity.Task) (entity.Task, error) {
 			task.ID = 123
 			return task, nil
 		},
@@ -248,7 +248,7 @@ func TestWorkspaceServer_HandleCreateTask_LeavesTaskCreatedToTheForwarder(t *tes
 		pubsub:      mockPS,
 		idgen:       mockIdgen,
 		bus:         bus,
-		createTask: func(ctx context.Context, task model.Task) (model.Task, error) {
+		createTask: func(ctx context.Context, task entity.Task) (entity.Task, error) {
 			task.ID = 123
 			return task, nil
 		},
@@ -271,8 +271,8 @@ func TestWorkspaceServer_HandleUpdateTaskStatus(t *testing.T) {
 		userID:      monoflake.ID(15264777).String(),
 		pubsub:      mockPS,
 		bus:         eventbus.New(),
-		updateStatus: func(ctx context.Context, taskID int64, status string) (model.Task, error) {
-			return model.Task{ID: taskID, Status: status}, nil
+		updateStatus: func(ctx context.Context, taskID int64, status string) (entity.Task, error) {
+			return entity.Task{ID: taskID, Status: status}, nil
 		},
 	}
 
@@ -366,13 +366,13 @@ func TestWorkspaceServer_HandleGetTask_IncludeConversation(t *testing.T) {
 		workspaceID: 100,
 		userID:      monoflake.ID(15264777).String(),
 		pubsub:      mockPS,
-		getTask: func(ctx context.Context, taskID int64) (model.Task, error) {
-			return model.Task{
+		getTask: func(ctx context.Context, taskID int64) (entity.Task, error) {
+			return entity.Task{
 				ID: 42,
-				Messages: []model.Message{
+				Messages: storedMessages([]model.Message{
 					{ID: 1001, Sender: "human", Text: "hi"},
 					{ID: 1002, Sender: "agent", Text: "hello"},
-				},
+				}),
 			}, nil
 		},
 	}
@@ -408,14 +408,14 @@ func TestWorkspaceServer_HandleGetTask_FiltersPermissionRequests(t *testing.T) {
 		workspaceID: 100,
 		userID:      monoflake.ID(15264777).String(),
 		pubsub:      mockPS,
-		getTask: func(ctx context.Context, taskID int64) (model.Task, error) {
-			return model.Task{
+		getTask: func(ctx context.Context, taskID int64) (entity.Task, error) {
+			return entity.Task{
 				ID: 42,
-				Messages: []model.Message{
+				Messages: storedMessages([]model.Message{
 					{ID: 1001, Sender: "human", Text: "please run the tests"},
 					{ID: 1002, Sender: "agent", Text: "Permission requested for bash: run tests", Metadata: []byte(`{"type":"permission_request","request_id":"req-1","tool_name":"bash","status":"allow"}`)},
 					{ID: 1003, Sender: "agent", Text: "tests passed"},
-				},
+				}),
 			}, nil
 		},
 	}
@@ -567,14 +567,14 @@ func TestWorkspaceServer_HandleCreateTask_WithCronSchedule(t *testing.T) {
 	mockPS := mock_pubsub.NewMockService(ctrl)
 	mockIdgen := mock_idgen.NewMockService(ctrl)
 
-	var capturedTask model.Task
+	var capturedTask entity.Task
 	ps := &WorkspaceServer{
 		workspaceID: 100,
 		userID:      monoflake.ID(15264777).String(),
 		pubsub:      mockPS,
 		idgen:       mockIdgen,
 		bus:         eventbus.New(),
-		createTask: func(ctx context.Context, task model.Task) (model.Task, error) {
+		createTask: func(ctx context.Context, task entity.Task) (entity.Task, error) {
 			capturedTask = task
 			task.ID = 456
 			return task, nil
@@ -746,8 +746,8 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	mockPS.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).AnyTimes()
 
 	// Case 1: Success
-	ps.getNextTask = func(ctx context.Context) (model.Task, error) {
-		return model.Task{
+	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+		return entity.Task{
 			ID:    42,
 			Title: "Test Task",
 			Body:  "Test Body",
@@ -770,12 +770,12 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	}
 
 	// Case 1b: Success with attachments
-	ps.getNextTask = func(ctx context.Context) (model.Task, error) {
-		return model.Task{
+	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+		return entity.Task{
 			ID:          43,
 			Title:       "Task with Attachments",
 			Body:        "Body",
-			Attachments: []byte(`[{"id":"att-1","filename":"file.txt"},{"id":"att-2","filename":"s3.png","url":"https://cdn/attachments/att-2"}]`),
+			Attachments: storedAttachments(`[{"id":"att-1","filename":"file.txt"},{"id":"att-2","filename":"s3.png","url":"https://cdn/attachments/att-2"}]`),
 		}, nil
 	}
 	res, _, _ = ps.handleGetTask(context.Background(), nil, GetTaskParams{})
@@ -785,8 +785,8 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	}
 
 	// Case 2: Not Found
-	ps.getNextTask = func(ctx context.Context) (model.Task, error) {
-		return model.Task{}, base.ErrNotFound
+	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+		return entity.Task{}, base.ErrNotFound
 	}
 	res, _, _ = ps.handleGetTask(context.Background(), nil, GetTaskParams{})
 	if res.IsError {
@@ -798,8 +798,8 @@ func TestWorkspaceServer_HandleGetTask_NextTask(t *testing.T) {
 	}
 
 	// Case 3: Error
-	ps.getNextTask = func(ctx context.Context) (model.Task, error) {
-		return model.Task{}, fmt.Errorf("database unavailable")
+	ps.getNextTask = func(ctx context.Context) (entity.Task, error) {
+		return entity.Task{}, fmt.Errorf("database unavailable")
 	}
 	res, _, _ = ps.handleGetTask(context.Background(), nil, GetTaskParams{})
 	if !res.IsError || !contains(res.Content[0].(*mcp.TextContent).Text, "database unavailable") {
@@ -816,19 +816,19 @@ func TestWorkspaceServer_HandleGetTask_ByID(t *testing.T) {
 		workspaceID: 100,
 		userID:      monoflake.ID(15264777).String(),
 		pubsub:      mockPS,
-		getTask: func(ctx context.Context, taskID int64) (model.Task, error) {
+		getTask: func(ctx context.Context, taskID int64) (entity.Task, error) {
 			if taskID != 42 {
-				return model.Task{}, fmt.Errorf("unexpected task id %d", taskID)
+				return entity.Task{}, fmt.Errorf("unexpected task id %d", taskID)
 			}
-			return model.Task{
+			return entity.Task{
 				ID:     42,
 				Title:  "Specific Task",
 				Body:   "Specific Body",
 				Status: "ongoing",
-				Messages: []model.Message{
+				Messages: storedMessages([]model.Message{
 					{ID: 1001, Sender: "human", Text: "hi",
 						Attachments: []byte(`[{"id":"att-1","filename":"a.png","mimeType":"image/png","url":"https://cdn/attachments/att-1"}]`)},
-				},
+				}),
 			}, nil
 		},
 	}
@@ -1571,15 +1571,15 @@ func TestWorkspaceServer_HandleGetAttachment_Formats(t *testing.T) {
 		workspaceID: 100,
 		pubsub:      mockPS,
 		storage:     mockStor,
-		getTask: func(context.Context, int64) (model.Task, error) {
-			return model.Task{
+		getTask: func(context.Context, int64) (entity.Task, error) {
+			return entity.Task{
 				ID:          42,
-				Attachments: []byte(`[{"id":"att-1","filename":"a.png","url":"https://cdn/attachments/att-1"}]`),
-				Messages: []model.Message{
+				Attachments: storedAttachments(`[{"id":"att-1","filename":"a.png","url":"https://cdn/attachments/att-1"}]`),
+				Messages: storedMessages([]model.Message{
 					{ID: 1},
 					{ID: 2, Attachments: []byte(`not json`)},
 					{ID: 3, Attachments: []byte(`[{"id":"att-2","filename":"local.txt"}]`)},
-				},
+				}),
 			}, nil
 		},
 	}

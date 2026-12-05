@@ -13,7 +13,7 @@ import (
 	"github.com/golang/mock/gomock"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mock_auth "github.com/agentrq/agentrq/backend/internal/service/mocks/auth"
 )
 
@@ -21,8 +21,8 @@ import (
 // the id the store files that name under.
 func namingTasks(ps *WorkspaceServer, store *fakeSessions, agentOf map[int64]string) {
 	ps.SetAgentSessions(store)
-	ps.getTask = func(_ context.Context, id int64) (model.Task, error) {
-		return model.Task{ID: id, Status: "notstarted", AgentID: store.AgentID(agentOf[id])}, nil
+	ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
+		return entity.Task{ID: id, Status: "notstarted", ChosenAgentID: store.AgentID(agentOf[id])}, nil
 	}
 }
 
@@ -83,15 +83,15 @@ func TestPollOncePassesOverATaskWhoseAgentIsNotHere(t *testing.T) {
 	ps.AttachAgentLink(&fakeLink{id: "acp1:a", free: 1})
 	ps.HandleAgentIdentity(context.Background(), "acp1:a", agentlink.IdentityReport{Agent: "codex-acp", Name: "codex"})
 
-	waiting := model.Task{ID: 7, Status: "notstarted", Assignee: "agent", AgentID: store.AgentID("gemini")}
-	mine := model.Task{ID: 8, Status: "notstarted", Assignee: "agent", AgentID: store.AgentID("codex")}
+	waiting := entity.Task{ID: 7, Status: "notstarted", Assignee: "agent", ChosenAgentID: store.AgentID("gemini")}
+	mine := entity.Task{ID: 8, Status: "notstarted", Assignee: "agent", ChosenAgentID: store.AgentID("codex")}
 	if got := ps.pollOnce(pendingTaskRepo(waiting, mine)); got != 8 {
 		t.Errorf("offered %d, want 8: Gemini's task waits for Gemini", got)
 	}
 	if got := ps.pollOnce(pendingTaskRepo(waiting)); got != 0 {
 		t.Errorf("offered %d, want nothing while only Gemini's task waits", got)
 	}
-	anyone := model.Task{ID: 9, Status: "notstarted", Assignee: "agent"}
+	anyone := entity.Task{ID: 9, Status: "notstarted", Assignee: "agent"}
 	if got := ps.pollOnce(pendingTaskRepo(waiting, anyone)); got != 9 {
 		t.Errorf("offered %d, want 9: a task naming no agent is anyone's", got)
 	}
@@ -105,11 +105,11 @@ func TestMarkTaskOngoingNamesTheAgentThatTookItUp(t *testing.T) {
 		rec := newEntryServer(t)
 		store := &fakeSessions{nameErr: fail}
 		rec.ps.SetAgentSessions(store)
-		rec.ps.getTask = func(_ context.Context, id int64) (model.Task, error) {
-			return model.Task{ID: id, Status: "notstarted"}, nil
+		rec.ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
+			return entity.Task{ID: id, Status: "notstarted"}, nil
 		}
-		rec.ps.updateStatus = func(_ context.Context, id int64, s string) (model.Task, error) {
-			return model.Task{ID: id, Status: s}, nil
+		rec.ps.updateStatus = func(_ context.Context, id int64, s string) (entity.Task, error) {
+			return entity.Task{ID: id, Status: s}, nil
 		}
 		rec.ps.AttachAgentLink(&fakeLink{id: "acp1:a"})
 		rec.ps.HandleAgentIdentity(ctx, "acp1:a", agentlink.IdentityReport{Agent: "codex-acp", Name: "codex"})
@@ -126,11 +126,11 @@ func TestMarkTaskOngoingNamesTheAgentThatTookItUp(t *testing.T) {
 	rec := newEntryServer(t)
 	store := &fakeSessions{}
 	rec.ps.SetAgentSessions(store)
-	rec.ps.getTask = func(_ context.Context, id int64) (model.Task, error) {
-		return model.Task{ID: id, Status: "notstarted"}, nil
+	rec.ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
+		return entity.Task{ID: id, Status: "notstarted"}, nil
 	}
 	down := errors.New("database unavailable")
-	rec.ps.updateStatus = func(context.Context, int64, string) (model.Task, error) { return model.Task{}, down }
+	rec.ps.updateStatus = func(context.Context, int64, string) (entity.Task, error) { return entity.Task{}, down }
 	if err := rec.ps.MarkTaskOngoing(ctx, "acp1:a", 1); !errors.Is(err, down) || len(store.named) != 0 {
 		t.Errorf("err %v, named %v; want the failure and nobody named", err, store.named)
 	}
@@ -140,8 +140,8 @@ func TestMarkTaskOngoingNamesTheAgentThatTookItUp(t *testing.T) {
 func TestATaskThatCannotBeReadIsAnyones(t *testing.T) {
 	ps, _ := newLinkServer(t)
 	ps.SetAgentSessions(&fakeSessions{})
-	ps.getTask = func(context.Context, int64) (model.Task, error) {
-		return model.Task{}, errors.New("database unavailable")
+	ps.getTask = func(context.Context, int64) (entity.Task, error) {
+		return entity.Task{}, errors.New("database unavailable")
 	}
 	if got := ps.taskAgentID(context.Background(), 1); got != 0 {
 		t.Errorf("taskAgentID = %d, want 0", got)
@@ -161,12 +161,12 @@ func TestAnOngoingTaskWhoseAgentLeftGoesToOneHere(t *testing.T) {
 	agentOf := map[int64]string{1: "claude-code", 2: "codex", 3: "claude-code", 4: "claude-code", 5: "claude-code", 6: "claude-code", 7: "claude-code", 8: "claude-code"}
 	statusOf := map[int64]string{6: "completed"}
 	assigneeOf := map[int64]string{7: "human"}
-	ps.getTask = func(_ context.Context, id int64) (model.Task, error) {
+	ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
 		name := agentOf[id]
 		if n, ok := store.named[id]; ok {
 			name = n
 		}
-		return model.Task{ID: id, Status: cmp.Or(statusOf[id], "ongoing"), Assignee: cmp.Or(assigneeOf[id], "agent"), AgentID: store.AgentID(name)}, nil
+		return entity.Task{ID: id, Status: cmp.Or(statusOf[id], "ongoing"), Assignee: cmp.Or(assigneeOf[id], "agent"), ChosenAgentID: store.AgentID(name)}, nil
 	}
 	claude := store.AgentID("claude-code")
 
@@ -206,15 +206,15 @@ func TestAnOngoingTaskWhoseAgentLeftGoesToOneHere(t *testing.T) {
 	gemini := &fakeLink{id: "acp1:b", free: 1}
 	ps.AttachAgentLink(gemini)
 	ps.HandleAgentIdentity(ctx, "acp1:b", agentlink.IdentityReport{Agent: "gemini", Name: "gemini-cli"})
-	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) {
-		return []model.Task{{ID: 2, Status: "ongoing", AgentID: store.AgentID("codex")}}, nil
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+		return []entity.Task{{ID: 2, Status: "ongoing", ChosenAgentID: store.AgentID("codex")}}, nil
 	}
 	if got := ps.takeOverTask(ctx, 3, claude); got != store.AgentID("gemini") || store.named[3] != "gemini" {
 		t.Errorf("took over to %d, named %q; want Gemini, the free agent", got, store.named[3])
 	}
 
 	// The workspace unreadable: the first agent.
-	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) {
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) {
 		return nil, errors.New("database unavailable")
 	}
 	if got := ps.takeOverTask(ctx, 4, claude); got != store.AgentID("codex-acp") || store.named[4] != "codex-acp" {

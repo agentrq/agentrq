@@ -8,7 +8,7 @@ import (
 	"context"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
 // WorkspaceNotesFunc reads the workspace's standing notes for its agent, as
@@ -54,7 +54,7 @@ func (ps *WorkspaceServer) AgentTaskBody(ctx context.Context, taskID, agentNoteI
 // getTaskBody is the body task get answers: with the notes while the task is
 // still being handed over, and without them once the agent has taken it, so a
 // re-read does not repeat them.
-func (ps *WorkspaceServer) getTaskBody(ctx context.Context, t model.Task) string {
+func (ps *WorkspaceServer) getTaskBody(ctx context.Context, t entity.Task) string {
 	if t.Status == "notstarted" {
 		return ps.AgentTaskBody(ctx, t.ID, t.AgentNoteID, t.Body)
 	}

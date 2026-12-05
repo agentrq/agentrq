@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	mock_idgen "github.com/agentrq/agentrq/backend/internal/service/mocks/idgen"
@@ -106,14 +106,14 @@ func TestTaskCreate_StillTakesClearContext(t *testing.T) {
 	mockIdgen := mock_idgen.NewMockService(ctrl)
 	mockPS.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(&pubsub.PublishResponse{}, nil).AnyTimes()
 	mockIdgen.EXPECT().NextID().Return(int64(123))
-	var created model.Task
+	var created entity.Task
 	ps := &WorkspaceServer{
 		workspaceID: 100,
 		userID:      monoflake.ID(15264777).String(),
 		pubsub:      mockPS,
 		idgen:       mockIdgen,
 		bus:         eventbus.New(),
-		createTask: func(_ context.Context, task model.Task) (model.Task, error) {
+		createTask: func(_ context.Context, task entity.Task) (entity.Task, error) {
 			task.ID = 123
 			created = task
 			return task, nil

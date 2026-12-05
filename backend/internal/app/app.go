@@ -53,6 +53,7 @@ import (
 	handlermcp "github.com/agentrq/agentrq/backend/internal/handler/mcp"
 	handlerslack "github.com/agentrq/agentrq/backend/internal/handler/slack"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
@@ -546,15 +547,16 @@ func New(cfg Config) (*App, error) {
 	mcpManager := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
 		workspace, workspaceOwner, contentID := mcpWorkspace(context.Background(), repo, workspaceID, userID)
 		memory := workspaceMemory{repo: repo, ids: ids, workspaceID: contentID, userID: workspaceOwner, changed: crudCtrl.GitSyncChanged}
+		tasks := workspaceTaskList{repo: repo, workspaceID: workspaceID, owner: workspaceOwner}
 
 		srv := mcp.NewWorkspaceServer(
 			workspaceID,
 			contentID,
 			workspaceOwner,
 			cfg.App.BaseURL,
-			func(ctx context.Context, task model.Task) (model.Task, error) {
-				task = mcpTaskDefaults(ctx, repo, workspaceID, workspace, task)
-				res, err := repo.CreateTask(ctx, task)
+			func(ctx context.Context, task entity.Task) (entity.Task, error) {
+				row := mcpTaskDefaults(ctx, repo, workspaceID, workspace, modelMapper.FromTaskEntityToTaskModel(task))
+				res, err := repo.CreateTask(ctx, row)
 				if err == nil {
 					uid := monoflake.IDFromBase62(workspaceOwner).Int64()
 					pubsubSvc.Publish(context.Background(), pubsub.PublishRequest{
@@ -570,20 +572,23 @@ func New(cfg Config) (*App, error) {
 						},
 					})
 				}
-				return res, err
+				return modelMapper.FromTaskModelToTaskEntity(res), err
 			},
-			func(ctx context.Context, taskID int64, status string) (model.Task, error) {
-				return setAgentTaskStatus(ctx, repo, pubsubSvc, workspaceID, workspaceOwner, taskID, status)
+			func(ctx context.Context, taskID int64, status string) (entity.Task, error) {
+				m, err := setAgentTaskStatus(ctx, repo, pubsubSvc, workspaceID, workspaceOwner, taskID, status)
+				return modelMapper.FromTaskModelToTaskEntity(m), err
 			},
 			taskAgentCtrl.Register,
-			func(ctx context.Context, taskID int64) (model.Task, error) {
+			func(ctx context.Context, taskID int64) (entity.Task, error) {
 				uid := monoflake.IDFromBase62(workspaceOwner).Int64()
-				return repo.GetTask(ctx, workspaceID, taskID, uid)
+				m, err := repo.GetTask(ctx, workspaceID, taskID, uid)
+				return modelMapper.FromTaskModelToTaskEntity(m), err
 			},
-			workspaceTasks(repo, workspaceID, workspaceOwner),
-			func(ctx context.Context) (model.Task, error) {
+			tasks.ListTasks,
+			func(ctx context.Context) (entity.Task, error) {
 				uid := monoflake.IDFromBase62(workspaceOwner).Int64()
-				return repo.GetNextTask(ctx, workspaceID, uid)
+				m, err := repo.GetNextTask(ctx, workspaceID, uid)
+				return modelMapper.FromTaskModelToTaskEntity(m), err
 			},
 			agentTasks{repo: repo, pubsub: pubsubSvc, bus: bus, ids: ids, workspaceID: workspaceID, owner: workspaceOwner, agents: crudCtrl}.reply,
 			func(ctx context.Context, taskID int64, messageID int64, metadata any) error {
@@ -697,7 +702,7 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceNotes(workspaceNotes(repo, workspaceID, workspace), recordAgentNote(repo, workspace.UserID))
 		srv.SetWorkspaceMission(workspaceMission(repo, workspaceID, workspace))
 		srv.SetAgentSessions(agentSessionStore{repo: repo, names: taskAgentCtrl, workspaceID: workspaceID, owner: workspaceOwner})
-		srv.StartPoller(repo)
+		srv.StartPoller(tasks)
 		srv.StartPing()
 		return srv
 	})
@@ -1127,16 +1132,30 @@ func mcpTaskDefaults(ctx context.Context, repo base.Repository, workspaceID int6
 	return task
 }
 
-// workspaceTasks lists a workspace's tasks for its server, as filter asks.
-func workspaceTasks(repo base.Repository, workspaceID int64, owner string) mcp.ListTasksFunc {
-	return func(ctx context.Context, filter mcp.ListTasksFilter) ([]model.Task, error) {
-		return repo.ListTasks(ctx, base.TaskFilter{
-			WorkspaceID: workspaceID,
-			Status:      filter.Status,
-			Assignee:    filter.Assignee,
-			Limit:       filter.Limit,
-		}, monoflake.IDFromBase62(owner).Int64())
+// workspaceTaskList is a workspace's tasks as its server lists and counts
+// them, for its tools and its poller.
+type workspaceTaskList struct {
+	repo        base.Repository
+	workspaceID int64
+	owner       string
+}
+
+// ListTasks lists the workspace's tasks as filter asks.
+func (l workspaceTaskList) ListTasks(ctx context.Context, filter mcp.ListTasksFilter) ([]entity.Task, error) {
+	rows, err := l.repo.ListTasks(ctx, l.filter(filter), monoflake.IDFromBase62(l.owner).Int64())
+	if err != nil {
+		return nil, err
 	}
+	return modelMapper.FromTaskModelsToTaskEntities(rows), nil
+}
+
+// CountTasks counts the workspace's tasks filter names.
+func (l workspaceTaskList) CountTasks(ctx context.Context, filter mcp.ListTasksFilter) (int64, error) {
+	return l.repo.CountTasks(ctx, l.filter(filter), monoflake.IDFromBase62(l.owner).Int64())
+}
+
+func (l workspaceTaskList) filter(f mcp.ListTasksFilter) base.TaskFilter {
+	return base.TaskFilter{WorkspaceID: l.workspaceID, Status: f.Status, Assignee: f.Assignee, Limit: f.Limit}
 }
 
 // workspaceNotes reads the workspace's notes for its agent as they are now, so

@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
 // followUpHeader opens the follow-ups a supervisor posted to a task, which go
@@ -19,16 +19,17 @@ import (
 const followUpHeader = "Follow-up from supervisor (do this; the original task is below for context):"
 
 // followUpBlock is t's follow-ups, oldest first, as a line block to put after
-// its ID, or "" when it has none. t's messages are read when it came without
-// them, as a listed or dequeued task does.
-func (ps *WorkspaceServer) followUpBlock(ctx context.Context, t model.Task) string {
+// its ID, or "" when it has none. t's messages are read when it holds none: a
+// listed or dequeued task comes without them, and once mapped to an entity an
+// empty list cannot tell that from a task that has none.
+func (ps *WorkspaceServer) followUpBlock(ctx context.Context, t entity.Task) string {
 	msgs := t.Messages
-	if msgs == nil && ps.getTask != nil {
+	if len(msgs) == 0 && ps.getTask != nil {
 		if full, err := ps.getTask(ctx, t.ID); err == nil {
 			msgs = full.Messages
 		}
 	}
-	var followUps []model.Message
+	var followUps []entity.Message
 	for _, m := range msgs {
 		if crud.IsFollowUp(m) {
 			followUps = append(followUps, m)

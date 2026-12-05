@@ -11,7 +11,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
@@ -44,7 +44,7 @@ func TestAForksAttachmentsAreFiledUnderItsParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var created model.Task
+	var created entity.Task
 	ps := &WorkspaceServer{
 		workspaceID:        forkID,
 		contentWorkspaceID: forkParentID,
@@ -52,11 +52,11 @@ func TestAForksAttachmentsAreFiledUnderItsParent(t *testing.T) {
 		storage:            store,
 		idgen:              &fakeIDs{},
 		bus:                eventbus.New(),
-		createTask: func(_ context.Context, task model.Task) (model.Task, error) {
+		createTask: func(_ context.Context, task entity.Task) (entity.Task, error) {
 			created = task
 			return task, nil
 		},
-		getTask: func(context.Context, int64) (model.Task, error) { return created, nil },
+		getTask: func(context.Context, int64) (entity.Task, error) { return created, nil },
 	}
 
 	res, _, err := ps.handleCreateTask(context.Background(), nil, CreateTaskParams{
@@ -66,9 +66,9 @@ func TestAForksAttachmentsAreFiledUnderItsParent(t *testing.T) {
 	if err != nil || res.IsError {
 		t.Fatalf("createTask: %+v, %v", res, err)
 	}
-	var atts []struct{ ID string }
-	if err := json.Unmarshal(created.Attachments, &atts); err != nil || len(atts) != 1 {
-		t.Fatalf("attachments %s: %v", created.Attachments, err)
+	atts := created.Attachments
+	if len(atts) != 1 {
+		t.Fatalf("attachments %+v, want one", atts)
 	}
 	if _, err := store.LoadRaw(storage.AttachmentKey(forkParentID, created.ID, atts[0].ID)); err != nil {
 		t.Fatalf("not filed under the parent: %v", err)

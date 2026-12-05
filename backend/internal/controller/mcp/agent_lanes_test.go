@@ -11,8 +11,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
 // Each agent is a lane of its own: busy only with a task of its own, or one
@@ -21,8 +20,8 @@ import (
 func TestRoomForGivesEachAgentItsOwnLane(t *testing.T) {
 	store := &fakeSessions{}
 	codexID, geminiID := store.AgentID("codex"), store.AgentID("gemini-cli")
-	onCodex := []model.Task{{ID: 5, Status: "ongoing", AgentID: codexID}}
-	unnamed := []model.Task{{ID: 6, Status: "ongoing"}}
+	onCodex := []entity.Task{{ID: 5, Status: "ongoing", ChosenAgentID: codexID}}
+	unnamed := []entity.Task{{ID: 6, Status: "ongoing"}}
 
 	ps, _ := newLinkServer(t)
 	ps.SetAgentSessions(store)
@@ -47,7 +46,7 @@ func TestRoomForGivesEachAgentItsOwnLane(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		agentID int64
-		ongoing []model.Task
+		ongoing []entity.Task
 		want    string // "" for no room
 	}{
 		{"an unnamed task beside busy Codex", 0, onCodex, "gemini"},
@@ -76,17 +75,17 @@ func TestHasRoomFor(t *testing.T) {
 	if !ps.HasRoomFor(ctx, 7) {
 		t.Error("nothing to list with: no room, want room")
 	}
-	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) {
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) {
 		return nil, errors.New("database unavailable")
 	}
 	if !ps.HasRoomFor(ctx, 7) {
 		t.Error("listing failed: no room, want room")
 	}
-	ps.listTasks = func(_ context.Context, f ListTasksFilter) ([]model.Task, error) {
+	ps.listTasks = func(_ context.Context, f ListTasksFilter) ([]entity.Task, error) {
 		if len(f.Status) != 1 || f.Status[0] != "ongoing" || f.Assignee != "agent" || f.Limit != 0 {
 			t.Errorf("listed %+v, want every ongoing agent task: the human's hold no lane", f)
 		}
-		return []model.Task{{ID: 5, Status: "ongoing", AgentID: store.AgentID("codex")}}, nil
+		return []entity.Task{{ID: 5, Status: "ongoing", ChosenAgentID: store.AgentID("codex")}}, nil
 	}
 	if ps.HasRoomFor(ctx, 7) {
 		t.Error("Codex busy with 5: room for Codex's 7, want none")
@@ -108,8 +107,8 @@ func TestAnUnnamedTaskIsClaimedByOneFreeAgent(t *testing.T) {
 	store := &fakeSessions{}
 	namingTasks(ps, store, map[int64]string{5: "codex"})
 	codex, gemini := codexAndGemini(ps)
-	busy := []model.Task{{ID: 5, Status: "ongoing", AgentID: store.AgentID("codex")}}
-	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) { return busy, nil }
+	busy := []entity.Task{{ID: 5, Status: "ongoing", ChosenAgentID: store.AgentID("codex")}}
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return busy, nil }
 
 	ps.SendChannelNotification(ctx, 3, "task")
 	if store.named[3] != "gemini" {
@@ -123,7 +122,7 @@ func TestAnUnnamedTaskIsClaimedByOneFreeAgent(t *testing.T) {
 	}
 
 	// Nobody free: an unnamed task ongoing is held against both.
-	busy = []model.Task{{ID: 6, Status: "ongoing"}}
+	busy = []entity.Task{{ID: 6, Status: "ongoing"}}
 	if got := ps.claimUnnamed(ctx, 4); got != 0 || store.named[4] != "" {
 		t.Errorf("claimed %d, named %q; want neither with nobody free", got, store.named[4])
 	}
@@ -144,7 +143,7 @@ func TestAnUnnamedTaskIsClaimedByOneFreeAgent(t *testing.T) {
 		t.Errorf("claimed %d, want Codex's id", got)
 	}
 
-	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) {
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) {
 		return nil, errors.New("database unavailable")
 	}
 	if got := ps.claimUnnamed(ctx, 12); got != 0 {
@@ -164,9 +163,9 @@ func TestPollOnceOffersToAFreeAgentBesideABusyOne(t *testing.T) {
 	ps.AttachAgentLink(&fakeLink{id: "acp1:a", free: 1})
 	ps.HandleAgentIdentity(context.Background(), "acp1:a", agentlink.IdentityReport{Agent: "codex-acp", Name: "codex"})
 
-	working := model.Task{ID: 5, Status: "ongoing", Assignee: "agent", AgentID: store.AgentID("codex")}
-	codexNext := model.Task{ID: 7, Status: "notstarted", Assignee: "agent", AgentID: store.AgentID("codex")}
-	anyone := model.Task{ID: 8, Status: "notstarted", Assignee: "agent"}
+	working := entity.Task{ID: 5, Status: "ongoing", Assignee: "agent", ChosenAgentID: store.AgentID("codex")}
+	codexNext := entity.Task{ID: 7, Status: "notstarted", Assignee: "agent", ChosenAgentID: store.AgentID("codex")}
+	anyone := entity.Task{ID: 8, Status: "notstarted", Assignee: "agent"}
 	if got := ps.pollOnce(pendingTaskRepo(working, codexNext, anyone)); got != 0 {
 		t.Errorf("one agent, busy: offered %d, want nothing", got)
 	}
@@ -180,13 +179,13 @@ func TestPollOnceOffersToAFreeAgentBesideABusyOne(t *testing.T) {
 	// The ongoing tasks cannot be listed: nothing is offered.
 	ongoingLists := 0
 	inner := pendingTaskRepo(working, codexNext, anyone)
-	failing := listTasksFunc(func(ctx context.Context, req base.TaskFilter, uid int64) ([]model.Task, error) {
+	failing := listTasksFunc(func(ctx context.Context, req ListTasksFilter) ([]entity.Task, error) {
 		if len(req.Status) == 1 && req.Status[0] == "ongoing" {
 			if ongoingLists++; ongoingLists > 1 {
 				return nil, errors.New("database unavailable")
 			}
 		}
-		return inner(ctx, req, uid)
+		return inner(ctx, req)
 	})
 	if got := ps.pollOnce(failing); got != 0 {
 		t.Errorf("offered %d with the ongoing tasks unreadable, want nothing", got)
@@ -201,8 +200,8 @@ func TestAForkHasRoomOnlyWhenItsSourcesAgentIsFree(t *testing.T) {
 	store := &fakeSessions{}
 	namingTasks(ps, store, map[int64]string{5: "codex"})
 	codexAndGemini(ps)
-	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) {
-		return []model.Task{{ID: 5, Status: "ongoing", AgentID: store.AgentID("codex")}}, nil
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) {
+		return []entity.Task{{ID: 5, Status: "ongoing", ChosenAgentID: store.AgentID("codex")}}, nil
 	}
 
 	if ps.HasRoomForFork(ctx, 5) {
@@ -221,11 +220,11 @@ func TestAFollowUpOnAnOngoingUnnamedTaskIsNotClaimed(t *testing.T) {
 	ps, _ := newLinkServer(t)
 	store := &fakeSessions{}
 	ps.SetAgentSessions(store)
-	ps.getTask = func(_ context.Context, id int64) (model.Task, error) {
-		return model.Task{ID: id, Status: "ongoing"}, nil
+	ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
+		return entity.Task{ID: id, Status: "ongoing"}, nil
 	}
 	codexAndGemini(ps)
-	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) { return nil, nil }
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
 
 	ps.SendChannelNotification(ctx, 3, "a follow-up")
 	if store.named[3] != "" {
@@ -250,18 +249,18 @@ func TestTheClearGoesOutOnlyWithATaskForClaudeCode(t *testing.T) {
 	ps.HandleAgentIdentity(ctx, "acp1:0", agentlink.IdentityReport{Agent: "claude-code", Name: "claude-code"})
 	ps.AttachAgentLink(&fakeLink{id: "acp1:a", free: 1})
 	ps.HandleAgentIdentity(ctx, "acp1:a", agentlink.IdentityReport{Agent: "codex-acp", Name: "codex"})
-	var ongoing []model.Task
-	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) { return ongoing, nil }
+	var ongoing []entity.Task
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return ongoing, nil }
 
 	for _, c := range []struct {
 		name    string
 		taskID  int64
-		ongoing []model.Task
+		ongoing []entity.Task
 		want    int // clears so far
 	}{
 		{"a task naming Codex", 1, nil, 0},
 		{"a task naming Claude Code", 2, nil, 1},
-		{"an unnamed task while Claude Code is busy", 3, []model.Task{{ID: 2, Status: "ongoing", AgentID: store.AgentID("claude-code")}}, 1},
+		{"an unnamed task while Claude Code is busy", 3, []entity.Task{{ID: 2, Status: "ongoing", ChosenAgentID: store.AgentID("claude-code")}}, 1},
 		{"an unnamed task, Claude Code free", 4, nil, 2},
 	} {
 		ongoing = c.ongoing
@@ -271,7 +270,7 @@ func TestTheClearGoesOutOnlyWithATaskForClaudeCode(t *testing.T) {
 		}
 	}
 
-	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) {
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) {
 		return nil, errors.New("database unavailable")
 	}
 	ps.PrepareTerminalForTask(ctx, 5, true)

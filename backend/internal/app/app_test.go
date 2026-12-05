@@ -516,22 +516,33 @@ func TestMCPTaskDefaultsReadTheWorkspaceFresh(t *testing.T) {
 	}
 }
 
-// The server's task listing is the workspace owner's, filtered as it asks:
-// the lanes count only the agents' tasks.
+// The server's task listing and count are the workspace owner's, filtered
+// as it asks: the lanes count only the agents' tasks.
 func TestWorkspaceTasksListsAsTheServerAsks(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
 	repo := mock_repository.NewMockRepository(ctrl)
 	ctx := context.Background()
-	owner := monoflake.ID(100).String()
-	want := []model.Task{{ID: 9}}
-	repo.EXPECT().ListTasks(ctx, base.TaskFilter{WorkspaceID: 5, Status: []string{"ongoing"}, Assignee: "agent", Limit: 2}, int64(100)).
-		Return(want, nil)
+	tasks := workspaceTaskList{repo: repo, workspaceID: 5, owner: monoflake.ID(100).String()}
+	asked := base.TaskFilter{WorkspaceID: 5, Status: []string{"ongoing"}, Assignee: "agent", Limit: 2}
+	filter := mcp.ListTasksFilter{Status: []string{"ongoing"}, Assignee: "agent", Limit: 2}
+	errDown := errors.New("database down")
+	gomock.InOrder(
+		repo.EXPECT().ListTasks(ctx, asked, int64(100)).Return([]model.Task{{ID: 9, AgentID: 3}}, nil),
+		repo.EXPECT().ListTasks(ctx, asked, int64(100)).Return(nil, errDown),
+		repo.EXPECT().CountTasks(ctx, asked, int64(100)).Return(int64(4), nil),
+	)
 
-	got, err := workspaceTasks(repo, 5, owner)(ctx, mcp.ListTasksFilter{Status: []string{"ongoing"}, Assignee: "agent", Limit: 2})
-	if err != nil || len(got) != 1 || got[0].ID != 9 {
-		t.Errorf("listed %+v, %v; want task 9", got, err)
+	got, err := tasks.ListTasks(ctx, filter)
+	if err != nil || len(got) != 1 || got[0].ID != 9 || got[0].ChosenAgentID != 3 {
+		t.Errorf("listed %+v, %v; want task 9, on agent 3", got, err)
+	}
+	if got, err := tasks.ListTasks(ctx, filter); got != nil || err != errDown {
+		t.Errorf("a failed listing gave %+v, %v; want none and the error", got, err)
+	}
+	if n, err := tasks.CountTasks(ctx, filter); n != 4 || err != nil {
+		t.Errorf("counted %d, %v; want 4", n, err)
 	}
 }
 

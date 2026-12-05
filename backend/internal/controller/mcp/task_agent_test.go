@@ -14,7 +14,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
 // toolCallOn is a tool call arriving on the given session.
@@ -75,9 +74,9 @@ func TestHandleUpdateTaskStatus_RecordsTheCallingAgent(t *testing.T) {
 		ps, sessionID, _ := connectedIdentityServer(t, client)
 		ps.registerTaskAgent = register
 		var got entity.TaskAgent
-		ps.updateStatus = func(ctx context.Context, taskID int64, status string) (model.Task, error) {
+		ps.updateStatus = func(ctx context.Context, taskID int64, status string) (entity.Task, error) {
 			got = entity.GetTaskAgent(ctx)
-			return model.Task{ID: taskID, Status: status}, nil
+			return entity.Task{ID: taskID, Status: status}, nil
 		}
 		res, _, err := ps.handleUpdateTaskStatus(context.Background(), toolCallOn(t, ps, sessionID), UpdateTaskStatusParams{
 			TaskID: monoflake.ID(42).String(),
@@ -113,8 +112,8 @@ func TestHandleUpdateTaskStatus_RecordsTheCallingAgent(t *testing.T) {
 			ps, sessionID, _ := connectedIdentityServer(t, "claude-code")
 			store := &fakeSessions{}
 			ps.SetAgentSessions(store)
-			ps.updateStatus = func(_ context.Context, taskID int64, s string) (model.Task, error) {
-				return model.Task{ID: taskID, Status: s}, nil
+			ps.updateStatus = func(_ context.Context, taskID int64, s string) (entity.Task, error) {
+				return entity.Task{ID: taskID, Status: s}, nil
 			}
 			if _, _, err := ps.handleUpdateTaskStatus(context.Background(), toolCallOn(t, ps, sessionID), UpdateTaskStatusParams{
 				TaskID: monoflake.ID(42).String(), Status: status,
@@ -134,8 +133,8 @@ func TestHandleUpdateTaskStatus_RecordsTheCallingAgent(t *testing.T) {
 		store := &fakeSessions{}
 		ps.SetAgentSessions(store)
 		ps.HandleAgentIdentity(context.Background(), sessionID, agentlink.IdentityReport{Agent: "claude-acp", Name: "claude"})
-		ps.updateStatus = func(_ context.Context, taskID int64, s string) (model.Task, error) {
-			return model.Task{ID: taskID, Status: s}, nil
+		ps.updateStatus = func(_ context.Context, taskID int64, s string) (entity.Task, error) {
+			return entity.Task{ID: taskID, Status: s}, nil
 		}
 		if _, _, err := ps.handleUpdateTaskStatus(context.Background(), toolCallOn(t, ps, sessionID), UpdateTaskStatusParams{
 			TaskID: monoflake.ID(42).String(), Status: "ongoing",
@@ -206,11 +205,11 @@ func TestWithTaskAgent_CLICallIsTheTasksAgents(t *testing.T) {
 		streamFor(ps, connectSession(t, ps, "agentrq-ws"))
 		store := &fakeSessions{}
 		ps.SetAgentSessions(store)
-		ps.getTask = func(_ context.Context, id int64) (model.Task, error) {
+		ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
 			if id != 42 {
-				return model.Task{}, errors.New("no such task")
+				return entity.Task{}, errors.New("no such task")
 			}
-			return model.Task{ID: 42, AgentID: store.AgentID(taskAgent), AgentModelID: 5, AgentEffortID: 6}, nil
+			return entity.Task{ID: 42, ChosenAgentID: store.AgentID(taskAgent), ChosenModelID: 5, ChosenEffortID: 6}, nil
 		}
 		ps.registerTaskAgent = func(_ context.Context, a entity.TaskAgent) entity.TaskAgent {
 			return entity.TaskAgent{Name: a.Name, ID: store.AgentID(a.Name)}

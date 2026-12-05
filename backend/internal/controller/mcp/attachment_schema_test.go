@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	mock_idgen "github.com/agentrq/agentrq/backend/internal/service/mocks/idgen"
@@ -118,10 +117,10 @@ func TestCreateTaskStoresAttachments(t *testing.T) {
 				}
 				local = store
 			}
-			var stored model.Task
+			var stored entity.Task
 			ps := &WorkspaceServer{
 				workspaceID: 7, idgen: ids, bus: eventbus.New(), pubsub: psub, storage: store,
-				createTask: func(_ context.Context, task model.Task) (model.Task, error) {
+				createTask: func(_ context.Context, task entity.Task) (entity.Task, error) {
 					stored = task
 					return task, nil
 				},
@@ -130,12 +129,7 @@ func TestCreateTaskStoresAttachments(t *testing.T) {
 			if err != nil || result.IsError {
 				t.Fatalf("createTask failed: %v, %v", result, err)
 			}
-			var got []entity.Attachment
-			if len(stored.Attachments) > 0 {
-				if err := json.Unmarshal(stored.Attachments, &got); err != nil {
-					t.Fatal(err)
-				}
-			}
+			got := stored.Attachments
 			// A fresh server-made id, which the link names.
 			for i := range got {
 				if got[i].ID != "0000000001z" {
