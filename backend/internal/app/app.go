@@ -26,6 +26,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
+	"github.com/agentrq/agentrq/backend/internal/controller/agentworkspace"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	eventctrl "github.com/agentrq/agentrq/backend/internal/controller/event"
@@ -545,7 +546,8 @@ func New(cfg Config) (*App, error) {
 	// ── MCP manager ───────────────────────────────────────────────────────────
 	mcpManager := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
 		workspace, workspaceOwner, contentID := mcpWorkspace(context.Background(), repo, workspaceID, userID)
-		memory := workspaceMemory{repo: repo, ids: ids, workspaceID: contentID, userID: workspaceOwner, changed: crudCtrl.GitSyncChanged}
+		agentWorkspace := agentworkspace.New(agentworkspace.Deps{Repo: repo, IDs: ids, PubSub: pubsubSvc, Changed: crudCtrl.GitSyncChanged}, workspaceID, contentID, workspaceOwner, workspace)
+		memory := agentWorkspace.Memory()
 		tasks := agenttask.New(agenttask.Deps{Repo: repo, PubSub: pubsubSvc, Bus: bus, IDs: ids, Writers: crudCtrl, Names: taskAgentCtrl}, workspaceID, workspaceOwner, workspace)
 
 		srv := mcp.NewWorkspaceServer(
@@ -579,33 +581,10 @@ func New(cfg Config) (*App, error) {
 				claudeClear: claudeClear{repo: repo, relay: machineRelay, workspaceID: workspace.ID, userID: workspace.UserID},
 				options:     launchOptions(&launcher),
 			}.prepare,
-			func(ctx context.Context, eventName string, payload string, faq []entity.EventFAQ, run mcp.WorkflowRunContext) error {
-				uid := monoflake.IDFromBase62(workspaceOwner).Int64()
-				ev, err := repo.GetEventByName(ctx, eventName, uid)
-				if err != nil {
-					return fmt.Errorf("event %q not found", eventName)
-				}
-
-				// The run comes from the publishing task and nowhere else: the
-				// agent identifies its task, and the task row carries both the
-				// workflow and the hop count. A workflow is never named by the
-				// caller, so there is no second source to reconcile against.
-				pubsubSvc.Publish(ctx, pubsub.PublishRequest{
-					PubSubID: entity.PubSubTopicEvents,
-					Event: entity.EventPublishedPayload{
-						EventID:    ev.ID,
-						Name:       ev.Name,
-						Payload:    payload,
-						FAQ:        faq,
-						WorkflowID: run.WorkflowID,
-						Depth:      run.Depth,
-					},
-				})
-				return nil
-			},
-			memory.load,
-			memory.save,
-			memory.delete,
+			agentWorkspace.PublishEvent,
+			memory.Load,
+			memory.Save,
+			memory.Delete,
 			&skillStore{crud: crudCtrl, workspaceID: workspaceID, userID: workspaceOwner},
 			agentPano,
 			siteToolsBackend{repo: repo, hub: siteHub},
@@ -629,8 +608,8 @@ func New(cfg Config) (*App, error) {
 			tokenSvc,
 			pubsubSvc,
 		)
-		srv.SetWorkspaceNotes(workspaceNotes(repo, workspaceID, workspace), tasks.RecordAgentNote)
-		srv.SetWorkspaceMission(workspaceMission(repo, workspaceID, workspace))
+		srv.SetWorkspaceNotes(agentWorkspace.Notes, tasks.RecordAgentNote)
+		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetAgentSessions(tasks.Sessions())
 		srv.StartPoller(tasks)
 		srv.StartPing()
@@ -1041,65 +1020,6 @@ func instanceID(idgenNode uint16) string {
 	// Far better than a random value, which changes on every restart and
 	// leaves pairings pointing at an id nothing will ever answer to again.
 	return fmt.Sprintf("node-%d", idgenNode)
-}
-
-// workspaceNotes reads the workspace's notes for its agent as they are now, so
-// an edit reaches tasks already queued; started is the copy read when the
-// server was, used if that read fails. A team workspace's note its share
-// uses replaces the workspace's own.
-func workspaceNotes(repo base.Repository, workspaceID int64, started model.Workspace) mcp.WorkspaceNotesFunc {
-	return func(ctx context.Context) string {
-		_, note := workspaceTexts(ctx, repo, workspaceID, started)
-		return note
-	}
-}
-
-// workspaceMission is the team workspace's mission the workspace's agent
-// gets in place of its own, read as it is now; "" when it gets its own, or
-// the team's cannot be read, which leaves the server's own description.
-func workspaceMission(repo base.Repository, workspaceID int64, started model.Workspace) mcp.WorkspaceNotesFunc {
-	return func(ctx context.Context) string {
-		_, teams := teamTextsOf(ctx, repo, workspaceID, started)
-		for _, t := range teams {
-			if t.MissionInUse {
-				return t.Mission
-			}
-		}
-		return ""
-	}
-}
-
-// workspaceTexts is the mission and self-learning note the workspace's agent
-// gets: its team workspace's where its share uses them, its own otherwise.
-func workspaceTexts(ctx context.Context, repo base.Repository, workspaceID int64, started model.Workspace) (mission, note string) {
-	workspace, teams := teamTextsOf(ctx, repo, workspaceID, started)
-	mission, note = workspace.Description, workspace.SelfLearningLoopNote
-	for _, t := range teams {
-		if t.MissionInUse {
-			mission = t.Mission
-		}
-		if t.SelfLearningLoopNoteInUse {
-			note = t.SelfLearningLoopNote
-		}
-	}
-	return mission, note
-}
-
-// teamTextsOf is the workspace as it is now (the copy read at start when it
-// cannot be read), and the team texts of the team workspaces it is shared
-// into: a fork follows its parent's shares. A failed team read is logged
-// and reads none.
-func teamTextsOf(ctx context.Context, repo base.Repository, workspaceID int64, started model.Workspace) (model.Workspace, []base.TeamWorkspaceTexts) {
-	workspace, err := repo.SystemGetWorkspace(ctx, workspaceID)
-	if err != nil {
-		workspace = started
-	}
-	teams, err := repo.ListWorkspaceTeamTexts(ctx, workspace.ContentID())
-	if err != nil {
-		zlog.Warn().Err(err).Int64("workspaceID", workspaceID).Msg("could not read the team's mission and note")
-		return workspace, nil
-	}
-	return workspace, teams
 }
 
 // taskEventPayload loads the task an SSE event is about, with its messages.

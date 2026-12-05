@@ -38,7 +38,7 @@ const (
 	// Stored lowercase like every other name, so an agent that asks for
 	// MEMORY.md — the spelling the README-style convention suggests — lands on
 	// the same memory rather than creating a second one beside it.
-	DefaultMemoryName = "memory.md"
+	DefaultMemoryName = entity.DefaultMemoryName
 
 	// MaxMemoryNameLength matches the column. Counted in characters, as the
 	// column is.
@@ -50,7 +50,7 @@ const (
 	// BuiltMemoryVersion is the version LoadMemoryFunc gives a memory built at
 	// load and never stored, like a team workspace's index: load offers no
 	// version to save it with, since none would ever be accepted.
-	BuiltMemoryVersion int64 = -1
+	BuiltMemoryVersion = entity.BuiltMemoryVersion
 )
 
 // MaxMemoryBytes caps one memory, in bytes of UTF-8. Set once at startup from

@@ -2,10 +2,11 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package app
+package agentworkspace
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,7 +17,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
@@ -38,26 +39,17 @@ const (
 	memFork   = int64(20)
 )
 
-func TestMCPWorkspaceResolvesAForkToItsParent(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	repo := mock_repository.NewMockRepository(ctrl)
-	owner := monoflake.ID(memUser).String()
+var errRepo = errors.New("database unavailable")
 
-	repo.EXPECT().SystemGetWorkspace(gomock.Any(), memFork).Return(model.Workspace{ID: memFork, UserID: memUser, ForkOfID: memParent}, nil)
-	w, gotOwner, content := mcpWorkspace(context.Background(), repo, memFork, "someone")
-	if w.ID != memFork || gotOwner != owner || content != memParent {
-		t.Errorf("a fork: %d, %s, %d; want %d, %s, %d", w.ID, gotOwner, content, memFork, owner, memParent)
+// memoryOf is ws's memory as the app builds it: under the workspace's owner,
+// and its parent's for a fork.
+func memoryOf(t *testing.T, repo base.Repository, ids *countingIDs, ws int64) Memory {
+	t.Helper()
+	w, err := repo.SystemGetWorkspace(context.Background(), ws)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	repo.EXPECT().SystemGetWorkspace(gomock.Any(), memParent).Return(model.Workspace{ID: memParent, UserID: memUser}, nil)
-	if _, _, content := mcpWorkspace(context.Background(), repo, memParent, "someone"); content != memParent {
-		t.Errorf("a workspace: %d, want its own", content)
-	}
-
-	repo.EXPECT().SystemGetWorkspace(gomock.Any(), memFork).Return(model.Workspace{}, errRepo)
-	if _, gotOwner, content := mcpWorkspace(context.Background(), repo, memFork, "someone"); gotOwner != "someone" || content != memFork {
-		t.Errorf("unreadable: %s, %d; want the caller and itself", gotOwner, content)
-	}
+	return New(Deps{Repo: repo, IDs: ids}, ws, w.ContentID(), monoflake.ID(w.UserID).String(), w).Memory()
 }
 
 // A fork's agent reads its parent's memory.md, and what it saves is the
@@ -81,45 +73,42 @@ func TestAForksMemoryIsItsParents(t *testing.T) {
 	repo := base.New(sqliteConn{db: db})
 	ids := &countingIDs{}
 	ctx := context.Background()
-	memoryOf := func(ws int64) workspaceMemory {
-		_, owner, content := mcpWorkspace(ctx, repo, ws, "")
-		return workspaceMemory{repo: repo, ids: ids, workspaceID: content, userID: owner}
-	}
+	memoryOf := func(ws int64) Memory { return memoryOf(t, repo, ids, ws) }
 	parent, fork := memoryOf(memParent), memoryOf(memFork)
 
-	if version, err := parent.save(ctx, "MEMORY.md", "# Index", 0); err != nil || version != 1 {
+	if version, err := parent.Save(ctx, "MEMORY.md", "# Index", 0); err != nil || version != 1 {
 		t.Fatalf("creating memory.md returned version %d, %v; want version 1", version, err)
 	}
-	got, version, found, err := fork.load(ctx, "MEMORY.md")
+	got, version, found, err := fork.Load(ctx, "MEMORY.md")
 	if err != nil || !found || got != "# Index" || version != 1 {
 		t.Fatalf("the fork's loadMemory: %q at version %d, %v, %v; want the parent's at version 1", got, version, found, err)
 	}
 	// The fork's agent saving on the version it read moves the parent's
 	// memory on, so the parent's agent saving on that version is refused.
-	if version, err := fork.save(ctx, "MEMORY.md", "# Index\n- fork", 1); err != nil || version != 2 {
+	if version, err := fork.Save(ctx, "MEMORY.md", "# Index\n- fork", 1); err != nil || version != 2 {
 		t.Fatalf("the fork saving version 1 returned version %d, %v; want version 2", version, err)
 	}
-	if _, err := parent.save(ctx, "MEMORY.md", "# Index\n- parent", 1); err != base.ErrVersionConflict {
+	if _, err := parent.Save(ctx, "MEMORY.md", "# Index\n- parent", 1); err != base.ErrVersionConflict {
 		t.Fatalf("the parent saving version 1 after the fork returned %v, want a version conflict", err)
 	}
 
-	if _, err := fork.save(ctx, "deploys.md", "how we ship", 0); err != nil {
+	if _, err := fork.Save(ctx, "deploys.md", "how we ship", 0); err != nil {
 		t.Fatal(err)
 	}
-	if got, _, found, _ := parent.load(ctx, "deploys.md"); !found || got != "how we ship" {
+	if got, _, found, _ := parent.Load(ctx, "deploys.md"); !found || got != "how we ship" {
 		t.Fatalf("the parent reads what the fork saved: %q, %v", got, found)
 	}
 
-	if deleted, err := fork.delete(ctx, "deploys.md"); err != nil || !deleted {
+	if deleted, err := fork.Delete(ctx, "deploys.md"); err != nil || !deleted {
 		t.Fatalf("the fork's deleteMemory: %v, %v", deleted, err)
 	}
-	if _, _, found, _ := parent.load(ctx, "deploys.md"); found {
+	if _, _, found, _ := parent.Load(ctx, "deploys.md"); found {
 		t.Fatal("deleted from the fork, the parent still has it")
 	}
-	if deleted, err := fork.delete(ctx, "deploys.md"); err != nil || deleted {
+	if deleted, err := fork.Delete(ctx, "deploys.md"); err != nil || deleted {
 		t.Fatalf("deleting it again: %v, %v; want nothing to delete", deleted, err)
 	}
-	if _, _, found, err := fork.load(ctx, "never.md"); err != nil || found {
+	if _, _, found, err := fork.Load(ctx, "never.md"); err != nil || found {
 		t.Fatalf("a memory never written: %v, %v", found, err)
 	}
 }
@@ -127,15 +116,15 @@ func TestAForksMemoryIsItsParents(t *testing.T) {
 func TestWorkspaceMemoryReportsStorageFailures(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
-	m := workspaceMemory{repo: repo, ids: &countingIDs{}, workspaceID: memParent, userID: monoflake.ID(memUser).String()}
+	m := New(Deps{Repo: repo, IDs: &countingIDs{}}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
 	ctx := context.Background()
 
 	repo.EXPECT().GetMemory(gomock.Any(), memUser, memParent, "MEMORY.md").Return(model.Memory{}, errRepo)
-	if _, _, _, err := m.load(ctx, "MEMORY.md"); err != errRepo {
+	if _, _, _, err := m.Load(ctx, "MEMORY.md"); err != errRepo {
 		t.Errorf("load: %v", err)
 	}
 	repo.EXPECT().DeleteMemory(gomock.Any(), memUser, memParent, "MEMORY.md").Return(errRepo)
-	if _, err := m.delete(ctx, "MEMORY.md"); err != errRepo {
+	if _, err := m.Delete(ctx, "MEMORY.md"); err != errRepo {
 		t.Errorf("delete: %v", err)
 	}
 }
@@ -193,10 +182,7 @@ func TestATeamWorkspacesMemoryIsAnIndexOfItsMembers(t *testing.T) {
 	}
 	repo := base.New(sqliteConn{db: db})
 	ctx := context.Background()
-	memoryOf := func(ws int64) workspaceMemory {
-		_, owner, content := mcpWorkspace(ctx, repo, ws, "")
-		return workspaceMemory{repo: repo, ids: &countingIDs{}, workspaceID: content, userID: owner}
-	}
+	memoryOf := func(ws int64) Memory { return memoryOf(t, repo, &countingIDs{}, ws) }
 	id := func(ws int64) string { return monoflake.ID(ws).String() }
 	bob, fork := memoryOf(memParent), memoryOf(memFork)
 
@@ -204,48 +190,48 @@ func TestATeamWorkspacesMemoryIsAnIndexOfItsMembers(t *testing.T) {
 		"A member: " + id(erinAPI) + "/memory.md\n" +
 		"alice: " + id(aliceAPI) + "/memory.md\n" +
 		"Bob: " + id(memParent) + "/memory.md (your actual memory that you can update)\n"
-	for _, m := range []workspaceMemory{bob, fork} {
-		if got, version, found, err := m.load(ctx, "memory.md"); err != nil || !found || got != want || version != mcp.BuiltMemoryVersion {
+	for _, m := range []Memory{bob, fork} {
+		if got, version, found, err := m.Load(ctx, "memory.md"); err != nil || !found || got != want || version != entity.BuiltMemoryVersion {
 			t.Fatalf("the index: %v %v %d\n%s\nwant\n%s", found, err, version, got, want)
 		}
 	}
 
 	// The index is never saved: a plain save names the agent's own memory
 	// to save instead, which saves at the version its load shows.
-	if _, err := fork.save(ctx, "memory.md", "x", 0); err == nil || !strings.Contains(err.Error(), id(memParent)+"/memory.md") {
+	if _, err := fork.Save(ctx, "memory.md", "x", 0); err == nil || !strings.Contains(err.Error(), id(memParent)+"/memory.md") {
 		t.Errorf("a plain save of the index: %v", err)
 	}
-	_, version, _, _ := bob.load(ctx, id(memParent)+"/memory.md")
-	if v, err := bob.save(ctx, id(memParent)+"/memory.md", "mine", version); err != nil || v != version+1 {
+	_, version, _, _ := bob.Load(ctx, id(memParent)+"/memory.md")
+	if v, err := bob.Save(ctx, id(memParent)+"/memory.md", "mine", version); err != nil || v != version+1 {
 		t.Errorf("the agent's own memory.md by its id: %d %v", v, err)
 	}
-	if got, _, found, err := bob.load(ctx, id(aliceAPI)+"/memory.md"); err != nil || !found || got != "alice's" {
+	if got, _, found, err := bob.Load(ctx, id(aliceAPI)+"/memory.md"); err != nil || !found || got != "alice's" {
 		t.Errorf("a member's memory: %q %v %v", got, found, err)
 	}
-	if _, _, found, err := bob.load(ctx, id(erinAPI)+"/memory.md"); err != nil || found {
+	if _, _, found, err := bob.Load(ctx, id(erinAPI)+"/memory.md"); err != nil || found {
 		t.Errorf("a member's memory never written: %v %v", found, err)
 	}
-	if got, _, found, err := bob.load(ctx, id(memParent)+"/memory.md"); err != nil || !found || got != "mine" {
+	if got, _, found, err := bob.Load(ctx, id(memParent)+"/memory.md"); err != nil || !found || got != "mine" {
 		t.Errorf("the agent's own memory by its id: %q %v %v", got, found, err)
 	}
 	for _, other := range []int64{carolWeb, carolOld, daveAPI, 999} {
-		if _, _, _, err := bob.load(ctx, id(other)+"/memory.md"); err != errNotTeammate {
+		if _, _, _, err := bob.Load(ctx, id(other)+"/memory.md"); err != errNotTeammate {
 			t.Errorf("workspace %d is no member's of the team workspace: %v", other, err)
 		}
 	}
-	if _, err := bob.save(ctx, id(aliceAPI)+"/memory.md", "x", 0); err != errTeammateMemoryReadOnly {
+	if _, err := bob.Save(ctx, id(aliceAPI)+"/memory.md", "x", 0); err != errTeammateMemoryReadOnly {
 		t.Errorf("save to a member's: %v", err)
 	}
-	if _, err := bob.delete(ctx, id(aliceAPI)+"/memory.md"); err != errTeammateMemoryReadOnly {
+	if _, err := bob.Delete(ctx, id(aliceAPI)+"/memory.md"); err != errTeammateMemoryReadOnly {
 		t.Errorf("delete a member's: %v", err)
 	}
-	if _, err := fork.save(ctx, id(memParent)+"/notes.md", "n", 0); err != nil {
+	if _, err := fork.Save(ctx, id(memParent)+"/notes.md", "n", 0); err != nil {
 		t.Fatal(err)
 	}
-	if got, _, _, _ := bob.load(ctx, "notes.md"); got != "n" {
+	if got, _, _, _ := bob.Load(ctx, "notes.md"); got != "n" {
 		t.Errorf("saved by its own id, read plainly: %q", got)
 	}
-	if deleted, err := bob.delete(ctx, id(memParent)+"/notes.md"); err != nil || !deleted {
+	if deleted, err := bob.Delete(ctx, id(memParent)+"/notes.md"); err != nil || !deleted {
 		t.Errorf("delete by its own id: %v %v", deleted, err)
 	}
 
@@ -264,19 +250,19 @@ func TestATeamWorkspacesMemoryIsAnIndexOfItsMembers(t *testing.T) {
 	without := teamIndexHeader + "\n" +
 		"A member: " + id(erinAPI) + "/memory.md\n" +
 		"Bob: " + id(memParent) + "/memory.md (your actual memory that you can update)\n"
-	if got, _, _, err := bob.load(ctx, "memory.md"); err != nil || got != without {
+	if got, _, _, err := bob.Load(ctx, "memory.md"); err != nil || got != without {
 		t.Errorf("the index without alice: %v\n%s\nwant\n%s", err, got, without)
 	}
-	if _, _, _, err := bob.load(ctx, id(aliceAPI)+"/memory.md"); err != errNotTeammate {
+	if _, _, _, err := bob.Load(ctx, id(aliceAPI)+"/memory.md"); err != errNotTeammate {
 		t.Errorf("an excluded teammate's memory: %v", err)
 	}
-	if got, _, _, err := memoryOf(aliceAPI).load(ctx, "memory.md"); err != nil || !strings.Contains(got, "Bob: "+id(memParent)) {
+	if got, _, _, err := memoryOf(aliceAPI).Load(ctx, "memory.md"); err != nil || !strings.Contains(got, "Bob: "+id(memParent)) {
 		t.Errorf("alice's own index still lists bob: %v\n%s", err, got)
 	}
 	if err := repo.IncludeTeammateMemory(ctx, memUser, memParent, alice); err != nil {
 		t.Fatal(err)
 	}
-	if got, _, _, err := bob.load(ctx, "memory.md"); err != nil || got != want {
+	if got, _, _, err := bob.Load(ctx, "memory.md"); err != nil || got != want {
 		t.Errorf("the index with alice back: %v\n%s", err, got)
 	}
 
@@ -285,17 +271,17 @@ func TestATeamWorkspacesMemoryIsAnIndexOfItsMembers(t *testing.T) {
 	if err := db.Where("team_id = ? AND user_id = ?", team2, memUser).Delete(&model.TeamMember{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := bob.load(ctx, id(erinAPI)+"/memory.md"); err != errNotTeammate {
+	if _, _, _, err := bob.Load(ctx, id(erinAPI)+"/memory.md"); err != errNotTeammate {
 		t.Errorf("a team that no longer lets the owner read it: %v", err)
 	}
 
 	// Shared nowhere, memory.md is the workspace's own.
 	daves := memoryOf(daveAPI)
-	got, version, found, err := daves.load(ctx, "memory.md")
+	got, version, found, err := daves.Load(ctx, "memory.md")
 	if err != nil || !found || got != "dave's" {
 		t.Errorf("a workspace in no team: %q %v %v", got, found, err)
 	}
-	if v, err := daves.save(ctx, "memory.md", "dave's too", version); err != nil || v != version+1 {
+	if v, err := daves.Save(ctx, "memory.md", "dave's too", version); err != nil || v != version+1 {
 		t.Errorf("a plain save in no team: %d %v", v, err)
 	}
 }
@@ -303,16 +289,16 @@ func TestATeamWorkspacesMemoryIsAnIndexOfItsMembers(t *testing.T) {
 func TestATeamWorkspacesMemoryReportsStorageFailures(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
-	m := workspaceMemory{repo: repo, ids: &countingIDs{}, workspaceID: memParent, userID: monoflake.ID(memUser).String()}
+	m := New(Deps{Repo: repo, IDs: &countingIDs{}}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
 	ctx := context.Background()
 	other := monoflake.ID(31).String() + "/memory.md"
 
 	repo.EXPECT().ListTeamPeerWorkspaces(gomock.Any(), memParent).Return(nil, errRepo)
-	if _, _, _, err := m.load(ctx, "memory.md"); err != errRepo {
+	if _, _, _, err := m.Load(ctx, "memory.md"); err != errRepo {
 		t.Errorf("the index: %v", err)
 	}
 	repo.EXPECT().ListTeamPeerWorkspaces(gomock.Any(), memParent).Return(nil, errRepo)
-	if _, _, _, err := m.load(ctx, other); err != errRepo {
+	if _, _, _, err := m.Load(ctx, other); err != errRepo {
 		t.Errorf("a member's, listing: %v", err)
 	}
 	repo.EXPECT().ListTeamPeerWorkspaces(gomock.Any(), memParent).Return([]base.TeamWorkspacePeer{
@@ -320,18 +306,18 @@ func TestATeamWorkspacesMemoryReportsStorageFailures(t *testing.T) {
 	}, nil)
 	repo.EXPECT().ListMemoryExclusions(gomock.Any(), memUser, memParent).Return(nil, nil)
 	repo.EXPECT().CanReadWorkspaceInTeam(gomock.Any(), memUser, int64(7), int64(31)).Return(false, errRepo)
-	if _, _, _, err := m.load(ctx, other); err != errRepo {
+	if _, _, _, err := m.Load(ctx, other); err != errRepo {
 		t.Errorf("a member's, the check: %v", err)
 	}
 	repo.EXPECT().ListTeamPeerWorkspaces(gomock.Any(), memParent).Return([]base.TeamWorkspacePeer{
 		{TeamID: 7, TeamWorkspaceID: 8, WorkspaceID: memParent, Name: "api"}, {TeamID: 7, TeamWorkspaceID: 8, WorkspaceID: 31, Name: "api"},
 	}, nil)
 	repo.EXPECT().ListMemoryExclusions(gomock.Any(), memUser, memParent).Return(nil, errRepo)
-	if _, _, _, err := m.load(ctx, "memory.md"); err != errRepo {
+	if _, _, _, err := m.Load(ctx, "memory.md"); err != errRepo {
 		t.Errorf("the index, the exclusions: %v", err)
 	}
 	repo.EXPECT().ListTeamPeerWorkspaces(gomock.Any(), memParent).Return(nil, errRepo)
-	if _, err := m.save(ctx, "memory.md", "x", 0); err != errRepo {
+	if _, err := m.Save(ctx, "memory.md", "x", 0); err != errRepo {
 		t.Errorf("a plain save of memory.md: %v", err)
 	}
 }
@@ -339,7 +325,7 @@ func TestATeamWorkspacesMemoryReportsStorageFailures(t *testing.T) {
 // One owner with two shared workspaces of the name is two lines, by
 // workspace.
 func TestATeamMemoryIndexOrdersOneOwnersWorkspaces(t *testing.T) {
-	m := workspaceMemory{workspaceID: memParent}
+	m := New(Deps{}, memParent, memParent, "", model.Workspace{}).Memory()
 	got := m.teamIndex([]base.TeamWorkspacePeer{{WorkspaceID: 41, OwnerName: "Ann"}, {WorkspaceID: 40, OwnerName: "ann"}})
 	want := teamIndexHeader + "\nann: " + monoflake.ID(40).String() + "/memory.md\nAnn: " + monoflake.ID(41).String() + "/memory.md\n"
 	if got != want {
@@ -358,20 +344,20 @@ func TestWorkspaceMemoryTellsTheGitSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	var told []int64
-	m := workspaceMemory{repo: base.New(sqliteConn{db: db}), ids: &countingIDs{}, workspaceID: memParent, userID: monoflake.ID(memUser).String(),
-		changed: func(_ context.Context, userID int64) { told = append(told, userID) }}
+	m := New(Deps{Repo: base.New(sqliteConn{db: db}), IDs: &countingIDs{},
+		Changed: func(_ context.Context, userID int64) { told = append(told, userID) }}, memParent, memParent, monoflake.ID(memUser).String(), model.Workspace{}).Memory()
 	ctx := context.Background()
 
-	if _, err := m.save(ctx, "notes.md", "x", 0); err != nil {
+	if _, err := m.Save(ctx, "notes.md", "x", 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.save(ctx, "notes.md", "y", 7); err == nil {
+	if _, err := m.Save(ctx, "notes.md", "y", 7); err == nil {
 		t.Fatal("a stale version saved")
 	}
-	if deleted, err := m.delete(ctx, "notes.md"); err != nil || !deleted {
+	if deleted, err := m.Delete(ctx, "notes.md"); err != nil || !deleted {
 		t.Fatalf("delete: %v, %v", deleted, err)
 	}
-	if deleted, err := m.delete(ctx, "notes.md"); err != nil || deleted {
+	if deleted, err := m.Delete(ctx, "notes.md"); err != nil || deleted {
 		t.Fatalf("a second delete: %v, %v", deleted, err)
 	}
 	if len(told) != 2 || told[0] != memUser || told[1] != memUser {
