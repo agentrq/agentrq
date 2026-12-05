@@ -3166,3 +3166,13 @@ type SiteToolAnnotations struct {
 func (t SiteTool) ReadOnly() bool {
 	return t.Annotations != nil && t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint
 }
+
+// TerminalPrep is what is typed into Claude Code's terminal before it is
+// handed a task: /clear when the task asks for a clean context, and /model and
+// /effort when it names a model or a level. Claude Code is one session for
+// every task, so the task's choice can reach it only this way.
+type TerminalPrep struct {
+	Clear  bool
+	Model  string
+	Effort string
+}
