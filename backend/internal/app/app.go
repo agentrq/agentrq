@@ -25,6 +25,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
+	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	eventctrl "github.com/agentrq/agentrq/backend/internal/controller/event"
@@ -52,8 +53,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/handler/health"
 	handlermcp "github.com/agentrq/agentrq/backend/internal/handler/mcp"
 	handlerslack "github.com/agentrq/agentrq/backend/internal/handler/slack"
-	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
@@ -547,91 +546,22 @@ func New(cfg Config) (*App, error) {
 	mcpManager := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
 		workspace, workspaceOwner, contentID := mcpWorkspace(context.Background(), repo, workspaceID, userID)
 		memory := workspaceMemory{repo: repo, ids: ids, workspaceID: contentID, userID: workspaceOwner, changed: crudCtrl.GitSyncChanged}
-		tasks := workspaceTaskList{repo: repo, workspaceID: workspaceID, owner: workspaceOwner}
+		tasks := agenttask.New(agenttask.Deps{Repo: repo, PubSub: pubsubSvc, Bus: bus, IDs: ids, Writers: crudCtrl}, workspaceID, workspaceOwner, workspace)
 
 		srv := mcp.NewWorkspaceServer(
 			workspaceID,
 			contentID,
 			workspaceOwner,
 			cfg.App.BaseURL,
-			func(ctx context.Context, task entity.Task) (entity.Task, error) {
-				row := mcpTaskDefaults(ctx, repo, workspaceID, workspace, modelMapper.FromTaskEntityToTaskModel(task))
-				res, err := repo.CreateTask(ctx, row)
-				if err == nil {
-					uid := monoflake.IDFromBase62(workspaceOwner).Int64()
-					pubsubSvc.Publish(context.Background(), pubsub.PublishRequest{
-						PubSubID: entity.PubSubTopicCRUD,
-						Event: entity.CRUDEvent{
-							Action:       entity.ActionTaskCreate,
-							WorkspaceID:  workspaceID,
-							UserID:       uid,
-							ResourceType: entity.ResourceTask,
-							ResourceID:   res.ID,
-							Actor:        entity.ActorAgent,
-							Origin:       entity.OriginMCP,
-						},
-					})
-				}
-				return modelMapper.FromTaskModelToTaskEntity(res), err
-			},
-			func(ctx context.Context, taskID int64, status string) (entity.Task, error) {
-				m, err := setAgentTaskStatus(ctx, repo, pubsubSvc, workspaceID, workspaceOwner, taskID, status)
-				return modelMapper.FromTaskModelToTaskEntity(m), err
-			},
+			tasks.CreateTask,
+			tasks.SetStatus,
 			taskAgentCtrl.Register,
-			func(ctx context.Context, taskID int64) (entity.Task, error) {
-				uid := monoflake.IDFromBase62(workspaceOwner).Int64()
-				m, err := repo.GetTask(ctx, workspaceID, taskID, uid)
-				return modelMapper.FromTaskModelToTaskEntity(m), err
-			},
+			tasks.GetTask,
 			tasks.ListTasks,
-			func(ctx context.Context) (entity.Task, error) {
-				uid := monoflake.IDFromBase62(workspaceOwner).Int64()
-				m, err := repo.GetNextTask(ctx, workspaceID, uid)
-				return modelMapper.FromTaskModelToTaskEntity(m), err
-			},
-			agentTasks{repo: repo, pubsub: pubsubSvc, bus: bus, ids: ids, workspaceID: workspaceID, owner: workspaceOwner, agents: crudCtrl}.reply,
-			func(ctx context.Context, taskID int64, messageID int64, metadata any) error {
-				existingMetadata := make(map[string]any)
-				if m, err := repo.SystemGetMessage(ctx, messageID); err == nil && len(m.Metadata) > 0 {
-					_ = json.Unmarshal(m.Metadata, &existingMetadata)
-				}
-
-				newMetaBytes, _ := json.Marshal(metadata)
-				newMetaMap := make(map[string]any)
-				_ = json.Unmarshal(newMetaBytes, &newMetaMap)
-
-				for k, v := range newMetaMap {
-					existingMetadata[k] = v
-				}
-
-				b, _ := json.Marshal(existingMetadata)
-				err := repo.UpdateMessageMetadata(ctx, taskID, messageID, b)
-				if err == nil {
-					uid := monoflake.IDFromBase62(workspaceOwner).Int64()
-					latest, _ := repo.GetTask(ctx, workspaceID, taskID, uid)
-					bus.Publish(workspaceID, workspaceOwner, eventbus.Event{
-						Type:    "task.updated",
-						Payload: mapper.FromModelTaskToView(latest),
-					})
-
-					// Publish ActionMessageUpdate event to pubsub so Slack and telemetry pick it up
-					pubsubSvc.Publish(context.Background(), pubsub.PublishRequest{
-						PubSubID: entity.PubSubTopicCRUD,
-						Event: entity.CRUDEvent{
-							Action:       entity.ActionMessageUpdate,
-							WorkspaceID:  workspaceID,
-							UserID:       uid,
-							ResourceType: entity.ResourceMessage,
-							ResourceID:   messageID,
-							Actor:        entity.ActorHuman,
-							Origin:       entity.OriginAPI,
-						},
-					})
-				}
-				return err
-			},
-			agentTasks{repo: repo, pubsub: pubsubSvc, bus: bus, ids: ids, workspaceID: workspaceID, owner: workspaceOwner, agents: crudCtrl}.editMessage,
+			tasks.NextTask,
+			tasks.Reply,
+			tasks.UpdateMessageMetadata,
+			tasks.EditMessage,
 			func(ctx context.Context, tools []string) error {
 				return crudCtrl.UpdateWorkspaceAutoAllowedTools(ctx, entity.UpdateWorkspaceAutoAllowedToolsRequest{
 					WorkspaceID: workspace.ID,
@@ -679,8 +609,8 @@ func New(cfg Config) (*App, error) {
 			&skillStore{crud: crudCtrl, workspaceID: workspaceID, userID: workspaceOwner},
 			agentPano,
 			siteToolsBackend{repo: repo, hub: siteHub},
-			toolCallRecorder{repo: repo, bus: bus, workspaceID: workspaceID, owner: workspaceOwner}.create,
-			toolCallRecorder{repo: repo, bus: bus, workspaceID: workspaceID, owner: workspaceOwner}.answer,
+			tasks.RecordToolCall,
+			tasks.AnswerToolCall,
 			taskPlanStore{repo: repo, bus: bus, workspaceID: workspaceID, owner: workspaceOwner},
 			bus,
 			ids,
@@ -1111,51 +1041,6 @@ func instanceID(idgenNode uint16) string {
 	// Far better than a random value, which changes on every restart and
 	// leaves pairings pointing at an id nothing will ever answer to again.
 	return fmt.Sprintf("node-%d", idgenNode)
-}
-
-// mcpTaskDefaults gives a task created over the workspace MCP server what the
-// CRUD controller gives every other task, since this path does not go through
-// it. The workspace is read again because the server outlives edits to it;
-// started is the copy read when the server was, used if that read fails.
-func mcpTaskDefaults(ctx context.Context, repo base.Repository, workspaceID int64, started model.Workspace, task model.Task) model.Task {
-	workspace, err := repo.SystemGetWorkspace(ctx, workspaceID)
-	if err != nil {
-		workspace = started
-	}
-	task.AllowAllCommands = workspace.AllowAllCommands
-	// Unlike allowAllCommands above, an explicit true from the tool is kept:
-	// asking for a clean context is a per-task decision, and the workspace
-	// setting is only the default for callers that said nothing.
-	if !task.ClearContext {
-		task.ClearContext = workspace.ClearContextDefault
-	}
-	return task
-}
-
-// workspaceTaskList is a workspace's tasks as its server lists and counts
-// them, for its tools and its poller.
-type workspaceTaskList struct {
-	repo        base.Repository
-	workspaceID int64
-	owner       string
-}
-
-// ListTasks lists the workspace's tasks as filter asks.
-func (l workspaceTaskList) ListTasks(ctx context.Context, filter mcp.ListTasksFilter) ([]entity.Task, error) {
-	rows, err := l.repo.ListTasks(ctx, l.filter(filter), monoflake.IDFromBase62(l.owner).Int64())
-	if err != nil {
-		return nil, err
-	}
-	return modelMapper.FromTaskModelsToTaskEntities(rows), nil
-}
-
-// CountTasks counts the workspace's tasks filter names.
-func (l workspaceTaskList) CountTasks(ctx context.Context, filter mcp.ListTasksFilter) (int64, error) {
-	return l.repo.CountTasks(ctx, l.filter(filter), monoflake.IDFromBase62(l.owner).Int64())
-}
-
-func (l workspaceTaskList) filter(f mcp.ListTasksFilter) base.TaskFilter {
-	return base.TaskFilter{WorkspaceID: l.workspaceID, Status: f.Status, Assignee: f.Assignee, Limit: f.Limit}
 }
 
 // workspaceNotes reads the workspace's notes for its agent as they are now, so

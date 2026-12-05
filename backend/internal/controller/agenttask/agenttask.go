@@ -1,0 +1,227 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+// Package agenttask is a workspace's tasks as its agent changes them over
+// MCP. Its rules are not a person's: a status is stored as sent, no task is
+// held to one ongoing, no rate limit applies, and every change is put down to
+// the agent.
+package agenttask
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/mustafaturan/monoflake"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/idgen"
+	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+)
+
+// Writers is the part of the crud controller that names the agent, model
+// and reasoning level behind each of a task's replies.
+type Writers interface {
+	MessageWriters(ctx context.Context, msgs []model.Message) (map[int64]entity.TaskAgent, error)
+}
+
+// Deps is what every workspace's controller shares.
+type Deps struct {
+	Repo   base.Repository
+	PubSub pubsub.Service
+	Bus    *eventbus.Bus
+	IDs    idgen.Service
+	// Writers names the agent behind each reply in the task the page is
+	// sent; nil leaves them unnamed.
+	Writers Writers
+}
+
+// Controller is one workspace's tasks, as its agent changes them.
+type Controller struct {
+	Deps
+	workspaceID int64
+	owner       string
+	// started is the workspace as it was read when its server started, for
+	// when it cannot be read again.
+	started model.Workspace
+}
+
+// New is workspaceID's controller, for the workspace owned by owner.
+func New(d Deps, workspaceID int64, owner string, started model.Workspace) Controller {
+	return Controller{Deps: d, workspaceID: workspaceID, owner: owner, started: started}
+}
+
+func (c Controller) uid() int64 { return monoflake.IDFromBase62(c.owner).Int64() }
+
+// CreateTask stores a task the agent created and announces it.
+func (c Controller) CreateTask(ctx context.Context, task entity.Task) (entity.Task, error) {
+	row := c.withDefaults(ctx, modelMapper.FromTaskEntityToTaskModel(task))
+	res, err := c.Repo.CreateTask(ctx, row)
+	if err == nil {
+		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
+			PubSubID: entity.PubSubTopicCRUD,
+			Event: entity.CRUDEvent{
+				Action:       entity.ActionTaskCreate,
+				WorkspaceID:  c.workspaceID,
+				UserID:       c.uid(),
+				ResourceType: entity.ResourceTask,
+				ResourceID:   res.ID,
+				Actor:        entity.ActorAgent,
+				Origin:       entity.OriginMCP,
+			},
+		})
+	}
+	return modelMapper.FromTaskModelToTaskEntity(res), err
+}
+
+// withDefaults gives a task the agent creates what the CRUD controller gives
+// every other task, since this path does not go through it. The workspace is
+// read again because the server outlives edits to it; the copy read when the
+// server started is used if that read fails.
+func (c Controller) withDefaults(ctx context.Context, task model.Task) model.Task {
+	workspace, err := c.Repo.SystemGetWorkspace(ctx, c.workspaceID)
+	if err != nil {
+		workspace = c.started
+	}
+	task.AllowAllCommands = workspace.AllowAllCommands
+	// Unlike allowAllCommands above, an explicit true from the tool is kept:
+	// asking for a clean context is a per-task decision, and the workspace
+	// setting is only the default for callers that said nothing.
+	if !task.ClearContext {
+		task.ClearContext = workspace.ClearContextDefault
+	}
+	return task
+}
+
+// GetTask is one of the workspace's tasks, with its thread.
+func (c Controller) GetTask(ctx context.Context, taskID int64) (entity.Task, error) {
+	m, err := c.Repo.GetTask(ctx, c.workspaceID, taskID, c.uid())
+	return modelMapper.FromTaskModelToTaskEntity(m), err
+}
+
+// NextTask is the next task waiting for the agent.
+func (c Controller) NextTask(ctx context.Context) (entity.Task, error) {
+	m, err := c.Repo.GetNextTask(ctx, c.workspaceID, c.uid())
+	return modelMapper.FromTaskModelToTaskEntity(m), err
+}
+
+// ListTasks lists the workspace's tasks as filter asks.
+func (c Controller) ListTasks(ctx context.Context, filter entity.AgentTaskFilter) ([]entity.Task, error) {
+	rows, err := c.Repo.ListTasks(ctx, c.filter(filter), c.uid())
+	if err != nil {
+		return nil, err
+	}
+	return modelMapper.FromTaskModelsToTaskEntities(rows), nil
+}
+
+// CountTasks counts the workspace's tasks filter names.
+func (c Controller) CountTasks(ctx context.Context, filter entity.AgentTaskFilter) (int64, error) {
+	return c.Repo.CountTasks(ctx, c.filter(filter), c.uid())
+}
+
+func (c Controller) filter(f entity.AgentTaskFilter) base.TaskFilter {
+	return base.TaskFilter{WorkspaceID: c.workspaceID, Status: f.Status, Assignee: f.Assignee, Limit: f.Limit}
+}
+
+// SetStatus is an agent's status change. The row only, like task: a save
+// never needs the history (#921).
+//
+// No "Status updated to" message in the thread: the change is recorded as a
+// state transition and shown in the task's timeline.
+func (c Controller) SetStatus(ctx context.Context, taskID int64, status string) (entity.Task, error) {
+	m, err := c.setStatus(ctx, taskID, status)
+	return modelMapper.FromTaskModelToTaskEntity(m), err
+}
+
+func (c Controller) setStatus(ctx context.Context, taskID int64, status string) (model.Task, error) {
+	// The change is put down to the agent's workspace.
+	ctx = entity.WithAgentWorkspace(ctx, c.workspaceID)
+	uid := c.uid()
+	m, err := c.Repo.GetTaskRow(ctx, c.workspaceID, taskID, uid)
+	if err != nil {
+		return model.Task{}, err
+	}
+	if m.Status == status {
+		return m, nil
+	}
+	m.Status = status
+
+	updated, err := c.Repo.UpdateTask(ctx, m, "Status")
+	if err != nil {
+		return updated, err
+	}
+	publish := func(action entity.Action) {
+		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
+			PubSubID: entity.PubSubTopicCRUD,
+			Event: entity.CRUDEvent{
+				Action:       action,
+				WorkspaceID:  c.workspaceID,
+				UserID:       uid,
+				ResourceType: entity.ResourceTask,
+				ResourceID:   updated.ID,
+				Actor:        entity.ActorAgent,
+				Origin:       entity.OriginMCP,
+			},
+		})
+	}
+	if updated.Status == "completed" || updated.Status == "done" {
+		publish(entity.ActionTaskComplete)
+	}
+	publish(entity.ActionTaskUpdate)
+	return updated, nil
+}
+
+// task reads a task the agent named, and refuses one outside the workspace
+// its MCP server serves. Every write an agent makes against a task passes
+// here first: the database only checks that the task exists, so without it
+// one workspace's token could post into any task, in any workspace.
+//
+// The row only: it runs on every tool call, and a long run's task holds
+// thousands of messages and tool calls (#921).
+func (c Controller) task(ctx context.Context, taskID int64) (model.Task, error) {
+	t, err := c.Repo.SystemGetTask(ctx, taskID)
+	if err == nil && (t.WorkspaceID != c.workspaceID || t.UserID != c.uid()) {
+		err = base.ErrNotFound
+	}
+	if errors.Is(err, base.ErrNotFound) {
+		return model.Task{}, fmt.Errorf("task %s is not in this workspace", monoflake.ID(taskID).String())
+	}
+	return t, err
+}
+
+// taskView is the task as the page is sent it, each reply named.
+func (c Controller) taskView(ctx context.Context, t model.Task) view.Task {
+	v := mapper.FromModelTaskToView(t)
+	NameMessages(ctx, c.Writers, t.Messages, v.Messages)
+	return v
+}
+
+// publishTask puts the task on the workspace's stream, as the page reads it.
+func (c Controller) publishTask(v view.Task) {
+	c.Bus.Publish(c.workspaceID, c.owner, eventbus.Event{Type: "task.updated", Payload: v})
+}
+
+// NameMessages puts on each message's view the agent, model and reasoning
+// level that wrote it; views is msgs mapped, in the same order. A failed
+// lookup leaves them out, and the page keeps the names it already had.
+func NameMessages(ctx context.Context, writers Writers, msgs []model.Message, views []view.Message) {
+	if writers == nil {
+		return
+	}
+	named, err := writers.MessageWriters(ctx, msgs)
+	if err != nil {
+		return
+	}
+	for i := range views {
+		if w, ok := named[msgs[i].ID]; ok {
+			views[i].Agent, views[i].AgentModel, views[i].AgentEffort = w.Name, w.Model, w.Effort
+		}
+	}
+}

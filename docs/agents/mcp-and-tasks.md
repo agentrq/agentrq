@@ -121,7 +121,7 @@ pano, with its CLI hint, is the one nearest it.
 The workspace MCP endpoint takes only `[<workspace>, access]` tokens, because
 every token shares one signing secret and only the audience scopes it. A task ID
 comes from the agent, and the database checks only that the task exists, so
-every agent write to a task goes through `workspaceTask` (`app/`) first. Without
+every agent write to a task goes through `Controller.task` (`controller/agenttask`) first. Without
 it, any workspace's token could post into any task.
 
 ## Workspace memory

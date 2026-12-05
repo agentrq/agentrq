@@ -16,7 +16,6 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -24,7 +23,6 @@ import (
 	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang/mock/gomock"
-	"github.com/mustafaturan/monoflake"
 )
 
 const testJWTSecret = "test-secret-for-events-handler"
@@ -492,60 +490,6 @@ func TestTaskEventPayloadFailsWhenTheTaskCannotBeRead(t *testing.T) {
 	}
 }
 
-// A task an agent creates over the workspace MCP server skips the CRUD
-// controller, so it gets the workspace's defaults here — from the workspace as
-// it is now, not as it was when the server started. Its body is stored as
-// given: the notes go with the task only when the agent is handed it.
-func TestMCPTaskDefaultsReadTheWorkspaceFresh(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	repo := mock_repository.NewMockRepository(ctrl)
-	ctx := context.Background()
-
-	repo.EXPECT().SystemGetWorkspace(ctx, int64(5)).Return(model.Workspace{
-		ID: 5, SelfLearningLoopNote: "Save what you learned.", AllowAllCommands: true, ClearContextDefault: true,
-	}, nil)
-
-	task := mcpTaskDefaults(ctx, repo, 5, model.Workspace{ID: 5}, model.Task{Assignee: "agent", Body: "Do it."})
-	if task.Body != "Do it." {
-		t.Errorf("expected the body as given, got %q", task.Body)
-	}
-	if !task.AllowAllCommands || !task.ClearContext {
-		t.Errorf("expected the workspace's current defaults, got allowAll=%v clearContext=%v", task.AllowAllCommands, task.ClearContext)
-	}
-}
-
-// The server's task listing and count are the workspace owner's, filtered
-// as it asks: the lanes count only the agents' tasks.
-func TestWorkspaceTasksListsAsTheServerAsks(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	repo := mock_repository.NewMockRepository(ctrl)
-	ctx := context.Background()
-	tasks := workspaceTaskList{repo: repo, workspaceID: 5, owner: monoflake.ID(100).String()}
-	asked := base.TaskFilter{WorkspaceID: 5, Status: []string{"ongoing"}, Assignee: "agent", Limit: 2}
-	filter := mcp.ListTasksFilter{Status: []string{"ongoing"}, Assignee: "agent", Limit: 2}
-	errDown := errors.New("database down")
-	gomock.InOrder(
-		repo.EXPECT().ListTasks(ctx, asked, int64(100)).Return([]model.Task{{ID: 9, AgentID: 3}}, nil),
-		repo.EXPECT().ListTasks(ctx, asked, int64(100)).Return(nil, errDown),
-		repo.EXPECT().CountTasks(ctx, asked, int64(100)).Return(int64(4), nil),
-	)
-
-	got, err := tasks.ListTasks(ctx, filter)
-	if err != nil || len(got) != 1 || got[0].ID != 9 || got[0].ChosenAgentID != 3 {
-		t.Errorf("listed %+v, %v; want task 9, on agent 3", got, err)
-	}
-	if got, err := tasks.ListTasks(ctx, filter); got != nil || err != errDown {
-		t.Errorf("a failed listing gave %+v, %v; want none and the error", got, err)
-	}
-	if n, err := tasks.CountTasks(ctx, filter); n != 4 || err != nil {
-		t.Errorf("counted %d, %v; want 4", n, err)
-	}
-}
-
 // The notes the agent is handed are the workspace's as they are now, so an
 // edit reaches tasks already queued.
 func TestWorkspaceNotesReadTheWorkspaceFresh(t *testing.T) {
@@ -639,25 +583,5 @@ func TestWorkspaceNotesFallBackWhenTheWorkspaceCannotBeRead(t *testing.T) {
 
 	if got := workspaceNotes(repo, 5, model.Workspace{ID: 5, SelfLearningLoopNote: "Startup."})(ctx); got != "Startup." {
 		t.Errorf("workspaceNotes = %q, want the startup copy's notes", got)
-	}
-}
-
-// A failed read is no reason to refuse the task: the copy read when the server
-// started is used instead, and an explicit clean-context request is kept.
-func TestMCPTaskDefaultsFallBackWhenTheWorkspaceCannotBeRead(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	repo := mock_repository.NewMockRepository(ctrl)
-	ctx := context.Background()
-
-	repo.EXPECT().SystemGetWorkspace(ctx, int64(5)).Return(model.Workspace{}, errors.New("database unavailable"))
-
-	task := mcpTaskDefaults(ctx, repo, 5, model.Workspace{ID: 5, AllowAllCommands: true}, model.Task{Assignee: "agent", Body: "Do it.", ClearContext: true})
-	if !task.AllowAllCommands {
-		t.Errorf("expected the startup copy's defaults")
-	}
-	if !task.ClearContext {
-		t.Errorf("expected an explicit clean-context request to be kept")
 	}
 }

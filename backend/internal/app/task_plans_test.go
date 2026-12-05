@@ -122,3 +122,12 @@ func TestTaskPlanStoreDelete(t *testing.T) {
 	}
 	assertNothingPublished(t, stream)
 }
+
+func assertNothingPublished(t *testing.T, stream chan []byte) {
+	t.Helper()
+	select {
+	case line := <-stream:
+		t.Fatalf("unexpected event: %s", line)
+	default:
+	}
+}

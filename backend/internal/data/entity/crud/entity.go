@@ -351,6 +351,14 @@ type (
 		Output       string
 	}
 
+	// AgentTaskFilter is what a workspace's agent lists and counts its
+	// tasks by; an empty field filters nothing.
+	AgentTaskFilter struct {
+		Status   []string
+		Assignee string
+		Limit    int
+	}
+
 	// Task entity
 	// CreatedBy: "human" | "agent"
 	// Status:    "notstarted" | "ongoing" | "completed" | "rejected" | "cron" | "blocked"
@@ -3018,6 +3026,10 @@ func NewLaunchError(kind error, message string) error {
 // task it does not name keeps this one, so lists and emails always have
 // something to show.
 const UntitledTaskTitle = "Untitled"
+
+// MessageTypeAgentUsage is the metadata type of a task's usage footer, the
+// message an agent's turn ends with.
+const MessageTypeAgentUsage = "agent_usage"
 
 // TaskTitleEditWindow is how long after it was created a task can be renamed.
 // Past it the interface stops offering a click on the title, using the same number.

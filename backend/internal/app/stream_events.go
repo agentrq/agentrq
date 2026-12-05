@@ -11,6 +11,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -65,7 +66,7 @@ func forwardCRUDEvent(ctx context.Context, repo base.Repository, agents lastTask
 		if err == nil {
 			v := mapper.FromModelTaskToView(t)
 			v.Agent = lastTaskAgent(ctx, agents, taskID)
-			nameMessages(ctx, agents, t.Messages, v.Messages)
+			agenttask.NameMessages(ctx, agents, t.Messages, v.Messages)
 			evt := eventbus.Event{Type: eventType, Payload: v}
 			bus.Publish(ev.WorkspaceID, ownerID, evt)
 			// The payload is the task as it is now. Moved since the event,
@@ -83,24 +84,6 @@ func forwardCRUDEvent(ctx context.Context, repo base.Repository, agents lastTask
 type lastTaskAgents interface {
 	LastTaskAgents(ctx context.Context, taskIDs []int64) (map[int64]string, error)
 	MessageWriters(ctx context.Context, msgs []model.Message) (map[int64]entity.TaskAgent, error)
-}
-
-// nameMessages puts on each message's view the agent, model and reasoning
-// level that wrote it; views is msgs mapped, in the same order. A failed
-// lookup leaves them out, and the page keeps the names it already had.
-func nameMessages(ctx context.Context, agents lastTaskAgents, msgs []model.Message, views []view.Message) {
-	if agents == nil {
-		return
-	}
-	writers, err := agents.MessageWriters(ctx, msgs)
-	if err != nil {
-		return
-	}
-	for i := range views {
-		if w, ok := writers[msgs[i].ID]; ok {
-			views[i].Agent, views[i].AgentModel, views[i].AgentEffort = w.Name, w.Model, w.Effort
-		}
-	}
 }
 
 // lastTaskAgent names the agent behind the task's latest change made by one,
