@@ -26,12 +26,12 @@ func latencyDayRequest(workspaceID int64, aggregate string) entity.GetTaskLatenc
 	}
 }
 
-func rollupRow(period int64, m model.LatencyMetric, values ...int64) entity.TaskLatencyRollup {
+func rollupRow(period int64, m model.LatencyMetric, values ...int64) model.TaskLatencyRollup {
 	var s tasklatency.Stats
 	for _, v := range values {
 		s.Add(v)
 	}
-	return entity.TaskLatencyRollup{PeriodStart: period, Metric: uint8(m), Count: s.Count, Sum: s.Sum, Min: s.Min, Max: s.Max, Histogram: tasklatency.EncodeHist(s.Hist)}
+	return model.TaskLatencyRollup{PeriodStart: period, Metric: uint8(m), Count: s.Count, Sum: s.Sum, Min: s.Min, Max: s.Max, Histogram: tasklatency.EncodeHist(s.Hist)}
 }
 
 func seconds(v entity.TaskLatencyValue) int64 {
@@ -50,7 +50,7 @@ func TestGetTaskLatencyStats_RollupsThenTail(t *testing.T) {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{ID: 1}, nil)
 	e.repo.EXPECT().LatestTelemetryAggregation(gomock.Any(), tasklatency.ClaimHourly).Return("2026-09-27T09", true, nil)
 	e.repo.EXPECT().ListTaskLatencyRollups(gomock.Any(), tasklatency.Hour, int64(1), testUserID, latencyHour(0), latencyHour(10)).
-		Return([]entity.TaskLatencyRollup{
+		Return([]model.TaskLatencyRollup{
 			rollupRow(latencyHour(9), model.LatencyMetricWorked, 600, 1200),
 			rollupRow(latencyHour(9), model.LatencyMetricBlocked, 0, 0),
 		}, nil)

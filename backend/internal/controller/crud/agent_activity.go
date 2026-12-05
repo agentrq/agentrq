@@ -12,12 +12,13 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 )
 
 // RecordSessionActivity stores what a heartbeat said of each session's
 // terminal.
 func (c *controller) RecordSessionActivity(ctx context.Context, req entity.RecordSessionActivityRequest) error {
-	return c.repository.RecordSessionActivity(ctx, req.MachineID, req.Sessions)
+	return c.repository.RecordSessionActivity(ctx, req.MachineID, modelMapper.FromSessionActivityEntitiesToSessionActivityModels(req.Sessions))
 }
 
 // RecordSessionOptions keeps the model or effort last asked of a session's

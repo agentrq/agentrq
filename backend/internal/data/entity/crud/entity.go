@@ -312,13 +312,6 @@ type (
 		URL string `json:"url,omitempty"`
 	}
 
-	// TaskAttachment names an attachment and the task it belongs to.
-	TaskAttachment struct {
-		TaskID   int64
-		ID       string
-		MimeType string
-	}
-
 	Message struct {
 		ID          int64
 		CreatedAt   time.Time
@@ -837,32 +830,6 @@ type (
 		ScheduledTasks int64 `json:"scheduledTasks"`
 	}
 
-	// TelemetryCount is one grouped row out of a telemetry rollup source
-	// query — never serialized over the API, so it carries no json tags.
-	// See internal/service/telemetryaggregator.
-	TelemetryCount struct {
-		UserID      int64
-		WorkspaceID int64
-		Action      uint8
-		SubActionID uint8
-		Actor       uint8
-		Count       int64
-	}
-
-	// TaskLatencyRollup is one row of a task latency rollup table, whichever
-	// granularity it is. See model.HourlyTaskLatency.
-	TaskLatencyRollup struct {
-		PeriodStart int64
-		UserID      int64
-		WorkspaceID int64
-		Metric      uint8
-		Count       int64
-		Sum         int64
-		Min         int64
-		Max         int64
-		Histogram   string
-	}
-
 	// GetTaskLatencyStatsRequest asks for one workspace's task latency, or
 	// the whole account's when WorkspaceID is 0.
 	GetTaskLatencyStatsRequest struct {
@@ -966,26 +933,6 @@ type (
 		Timeseries WorkspaceStatsTimeseries  `json:"timeseries"`
 		Heatmap    WorkspaceStatsHeatmap     `json:"heatmap"`
 		Workspaces []WorkspaceStatsBreakdown `json:"workspaces"`
-	}
-
-	// GetDetailedUserStatsRows is what the repository returns: the same
-	// aggregates, but with the breakdown still keyed by raw int64 ID. The
-	// repository deals in int64 throughout and does not know about base62, so
-	// the controller is what turns this into GetDetailedUserStatsResponse.
-	GetDetailedUserStatsRows struct {
-		Summary    WorkspaceStatsSummary
-		Timeseries WorkspaceStatsTimeseries
-		Heatmap    WorkspaceStatsHeatmap
-		Workspaces []WorkspaceStatsBreakdownRow
-	}
-
-	// WorkspaceStatsBreakdownRow is the repository's shape for a breakdown
-	// entry, keyed by the raw ID.
-	WorkspaceStatsBreakdownRow struct {
-		WorkspaceID    int64
-		Name           string
-		TasksCompleted int64
-		Messages       int64
 	}
 
 	// WorkspaceStatsBreakdown is one workspace's contribution to the account

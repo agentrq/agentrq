@@ -287,7 +287,7 @@ func seedForkStats(t *testing.T, db *gorm.DB, ws, n, seconds int64, periods ...i
 			}
 		}
 		for _, table := range []string{hourlyTaskLatencies, dailyTaskLatencies, monthlyTaskLatencies} {
-			row := entity.TaskLatencyRollup{PeriodStart: p, UserID: wfUser, WorkspaceID: ws, Metric: uint8(model.LatencyMetricWorked),
+			row := model.TaskLatencyRollup{PeriodStart: p, UserID: wfUser, WorkspaceID: ws, Metric: uint8(model.LatencyMetricWorked),
 				Count: s.Count, Sum: s.Sum, Min: s.Min, Max: s.Max, Histogram: tasklatency.EncodeHist(s.Hist)}
 			if err := db.Table(table).Create(&row).Error; err != nil {
 				t.Fatalf("seed %s: %v", table, err)
@@ -338,7 +338,7 @@ func TestMergeForkIntoParent_GivesTheParentTheForksStatistics(t *testing.T) {
 		if fork != 0 {
 			t.Errorf("%d rows of %s still name the deleted fork", fork, table)
 		}
-		var rows []entity.TaskLatencyRollup
+		var rows []model.TaskLatencyRollup
 		db.Table(table).Where("workspace_id = ?", wfParent).Order("period_start").Scan(&rows)
 		if len(rows) != 2 {
 			t.Fatalf("the parent has %d rows of %s, want 2", len(rows), table)
@@ -353,7 +353,7 @@ func TestMergeForkIntoParent_GivesTheParentTheForksStatistics(t *testing.T) {
 		if rows[1].PeriodStart != statsLater || rows[1].Count != 3 || rows[1].Sum != 3*600 || rows[1].Metric != uint8(model.LatencyMetricWorked) {
 			t.Errorf("the parent's later hour of %s is %+v, want the fork's row as it was", table, rows[1])
 		}
-		var other entity.TaskLatencyRollup
+		var other model.TaskLatencyRollup
 		db.Table(table).Where("workspace_id = ?", wfOther).Scan(&other)
 		if other.Count != 7 || other.Sum != 7*60 {
 			t.Errorf("another workspace's %s row is %+v, want it untouched", table, other)

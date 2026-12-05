@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/tasklatency"
 	"github.com/glebarez/sqlite"
@@ -176,13 +175,13 @@ func seedLatencies(t *testing.T, db *gorm.DB, rows ...model.TaskLatency) {
 	}
 }
 
-func rollupsOf(t *testing.T, db *gorm.DB, table string) map[latencyKey]entity.TaskLatencyRollup {
+func rollupsOf(t *testing.T, db *gorm.DB, table string) map[latencyKey]model.TaskLatencyRollup {
 	t.Helper()
-	var rows []entity.TaskLatencyRollup
+	var rows []model.TaskLatencyRollup
 	if err := db.Table(table).Scan(&rows).Error; err != nil {
 		t.Fatalf("read %s: %v", table, err)
 	}
-	out := map[latencyKey]entity.TaskLatencyRollup{}
+	out := map[latencyKey]model.TaskLatencyRollup{}
 	for _, r := range rows {
 		out[latencyKey{r.UserID, r.WorkspaceID, model.LatencyMetric(r.Metric)}] = r
 	}
@@ -355,11 +354,11 @@ func seedHistory(t *testing.T, db *gorm.DB, taskID int64, start time.Time, steps
 	}
 }
 
-func dumpRollups(t *testing.T, db *gorm.DB) map[string][]entity.TaskLatencyRollup {
+func dumpRollups(t *testing.T, db *gorm.DB) map[string][]model.TaskLatencyRollup {
 	t.Helper()
-	out := map[string][]entity.TaskLatencyRollup{}
+	out := map[string][]model.TaskLatencyRollup{}
 	for _, table := range []string{hourlyTaskLatencies, dailyTaskLatencies, monthlyTaskLatencies} {
-		var rows []entity.TaskLatencyRollup
+		var rows []model.TaskLatencyRollup
 		if err := db.Table(table).Order("period_start, user_id, workspace_id, metric").Scan(&rows).Error; err != nil {
 			t.Fatalf("dump %s: %v", table, err)
 		}

@@ -246,11 +246,11 @@ func (c *controller) ResetWorkspaceID(ctx context.Context, req entity.ResetWorks
 // copyWorkspaceAttachments copies the attachment files kept under a workspace's id,
 // its own tasks' and its forks', to newID and returns those it copied. A fork
 // keeps none: its files are kept under its parent.
-func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Workspace, forkIDs []int64, newID int64) ([]entity.TaskAttachment, error) {
+func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Workspace, forkIDs []int64, newID int64) ([]model.TaskAttachment, error) {
 	if m.ForkOfID != 0 {
 		return nil, nil
 	}
-	var copied []entity.TaskAttachment
+	var copied []model.TaskAttachment
 	for _, id := range append([]int64{m.ID}, forkIDs...) {
 		atts, err := c.repository.GetWorkspaceAttachments(ctx, id)
 		if err != nil {
@@ -275,7 +275,7 @@ func (c *controller) copyWorkspaceAttachments(ctx context.Context, m model.Works
 }
 
 // deleteAttachments deletes the files of atts kept under workspaceID.
-func (c *controller) deleteAttachments(workspaceID int64, atts []entity.TaskAttachment) {
+func (c *controller) deleteAttachments(workspaceID int64, atts []model.TaskAttachment) {
 	for _, a := range atts {
 		_ = c.storage.Delete(storage.AttachmentKey(workspaceID, a.TaskID, a.ID))
 	}
@@ -546,11 +546,12 @@ func (c *controller) GetDetailedWorkspaceStats(ctx context.Context, req entity.G
 		return nil, err
 	}
 
-	res, err := c.repository.GetDetailedWorkspaceStats(ctx, req.ID, startTime, endTime)
+	stats, err := c.repository.GetDetailedWorkspaceStats(ctx, req.ID, startTime, endTime)
 	if err != nil {
 		return nil, err
 	}
 
+	res := modelMapper.FromDetailedStatsModelToGetDetailedWorkspaceStatsResponseEntity(stats)
 	return &res, nil
 }
 
@@ -575,9 +576,9 @@ func (c *controller) GetDetailedUserStats(ctx context.Context, req entity.GetUse
 
 	// The repository deals in raw IDs; base62 is the API's currency.
 	out := entity.GetDetailedUserStatsResponse{
-		Summary:    res.Summary,
-		Timeseries: res.Timeseries,
-		Heatmap:    res.Heatmap,
+		Summary:    modelMapper.FromStatsSummaryModelToWorkspaceStatsSummaryEntity(res.Summary),
+		Timeseries: modelMapper.FromStatsTimeseriesModelToWorkspaceStatsTimeseriesEntity(res.Timeseries),
+		Heatmap:    modelMapper.FromStatsHeatmapModelToWorkspaceStatsHeatmapEntity(res.Heatmap),
 		Workspaces: make([]entity.WorkspaceStatsBreakdown, 0, len(res.Workspaces)),
 	}
 	for _, row := range res.Workspaces {

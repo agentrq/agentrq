@@ -7,7 +7,6 @@ package base
 import (
 	"context"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/tasklatency"
 	"gorm.io/gorm"
@@ -76,8 +75,8 @@ func (r *repository) ListTaskLatencies(ctx context.Context, workspaceID, userID,
 
 // ListTaskLatencyRollups returns the rollup rows of granularity g whose period
 // starts in [start, end), in scope.
-func (r *repository) ListTaskLatencyRollups(ctx context.Context, g tasklatency.Granularity, workspaceID, userID, start, end int64) ([]entity.TaskLatencyRollup, error) {
-	var rows []entity.TaskLatencyRollup
+func (r *repository) ListTaskLatencyRollups(ctx context.Context, g tasklatency.Granularity, workspaceID, userID, start, end int64) ([]model.TaskLatencyRollup, error) {
+	var rows []model.TaskLatencyRollup
 	err := latencyScope(r.conn(ctx).Table(taskLatencyRollupTable[g]), workspaceID, userID).
 		Where("period_start >= ? AND period_start < ?", start, end).
 		Scan(&rows).Error
@@ -103,10 +102,10 @@ type latencyKey struct {
 	metric              model.LatencyMetric
 }
 
-func latencyRollupRows(stats map[latencyKey]*tasklatency.Stats, periodStart int64) []entity.TaskLatencyRollup {
-	rows := make([]entity.TaskLatencyRollup, 0, len(stats))
+func latencyRollupRows(stats map[latencyKey]*tasklatency.Stats, periodStart int64) []model.TaskLatencyRollup {
+	rows := make([]model.TaskLatencyRollup, 0, len(stats))
 	for k, s := range stats {
-		rows = append(rows, entity.TaskLatencyRollup{
+		rows = append(rows, model.TaskLatencyRollup{
 			PeriodStart: periodStart,
 			UserID:      k.userID,
 			WorkspaceID: k.workspaceID,
@@ -160,7 +159,7 @@ func (r *repository) AggregateMonthlyTaskLatency(ctx context.Context, periodStar
 }
 
 func (r *repository) mergeTaskLatencyRollups(ctx context.Context, from, to string, periodStart, periodEnd int64) error {
-	var src []entity.TaskLatencyRollup
+	var src []model.TaskLatencyRollup
 	if err := r.conn(ctx).Table(from).
 		Where("period_start >= ? AND period_start < ?", periodStart, periodEnd).
 		Scan(&src).Error; err != nil {
@@ -183,7 +182,7 @@ var taskLatencyRollupColumns = []clause.Column{
 
 // writeTaskLatencyRollups inserts rollup rows. replace upserts them instead,
 // for the monthly re-run and the backfill; otherwise a row already there wins.
-func writeTaskLatencyRollups(db *gorm.DB, table string, rows []entity.TaskLatencyRollup, replace bool) error {
+func writeTaskLatencyRollups(db *gorm.DB, table string, rows []model.TaskLatencyRollup, replace bool) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -203,7 +202,7 @@ func writeTaskLatencyRollups(db *gorm.DB, table string, rows []entity.TaskLatenc
 // histogram cannot be added up in SQL.
 func moveTaskLatencyRollups(tx *gorm.DB, fromID, toID int64) error {
 	for _, table := range []string{hourlyTaskLatencies, dailyTaskLatencies, monthlyTaskLatencies} {
-		var src []entity.TaskLatencyRollup
+		var src []model.TaskLatencyRollup
 		if err := tx.Table(table).Where("workspace_id = ?", fromID).Scan(&src).Error; err != nil {
 			return err
 		}
@@ -221,7 +220,7 @@ func moveTaskLatencyRollups(tx *gorm.DB, fromID, toID int64) error {
 			stats[key{row.PeriodStart, row.UserID, row.Metric}] = &s
 			first, last = min(first, row.PeriodStart), max(last, row.PeriodStart)
 		}
-		var dst []entity.TaskLatencyRollup
+		var dst []model.TaskLatencyRollup
 		if err := tx.Table(table).
 			Where("workspace_id = ? AND period_start >= ? AND period_start <= ?", toID, first, last).
 			Scan(&dst).Error; err != nil {
@@ -232,9 +231,9 @@ func moveTaskLatencyRollups(tx *gorm.DB, fromID, toID int64) error {
 				s.Merge(tasklatency.Decode(row.Count, row.Sum, row.Min, row.Max, row.Histogram))
 			}
 		}
-		rows := make([]entity.TaskLatencyRollup, 0, len(stats))
+		rows := make([]model.TaskLatencyRollup, 0, len(stats))
 		for k, s := range stats {
-			rows = append(rows, entity.TaskLatencyRollup{
+			rows = append(rows, model.TaskLatencyRollup{
 				PeriodStart: k.periodStart, UserID: k.userID, WorkspaceID: toID, Metric: k.metric,
 				Count: s.Count, Sum: s.Sum, Min: s.Min, Max: s.Max, Histogram: tasklatency.EncodeHist(s.Hist),
 			})
@@ -343,7 +342,7 @@ func (r *repository) BackfillTaskLatency(ctx context.Context, hourCut, dayCut in
 		return added, err
 	}
 	for i, gr := range grains {
-		rows := make([]entity.TaskLatencyRollup, 0, len(stats[i]))
+		rows := make([]model.TaskLatencyRollup, 0, len(stats[i]))
 		for k, s := range stats[i] {
 			rows = append(rows, latencyRollupRows(map[latencyKey]*tasklatency.Stats{k.key: s}, k.period)...)
 		}

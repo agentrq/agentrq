@@ -1251,11 +1251,11 @@ func validateCronForContext(ctx context.Context, cronSchedule string) error {
 
 func (c *controller) GetGlobalTaskStats(ctx context.Context, userID string) (*entity.GlobalTaskStatsResponse, error) {
 	uid := monoflake.IDFromBase62(userID).Int64()
-	res, err := c.repository.GetGlobalTaskStats(ctx, uid)
+	pending, scheduled, err := c.repository.GetGlobalTaskStats(ctx, uid)
 	if err != nil {
 		return nil, err
 	}
-	return &res, nil
+	return &entity.GlobalTaskStatsResponse{PendingTasks: pending, ScheduledTasks: scheduled}, nil
 }
 
 // taskOverviewSize is how many tasks the workspaces page shows on a card.
