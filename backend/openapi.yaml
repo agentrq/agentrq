@@ -363,6 +363,7 @@ paths:
                 properties:
                   workspace: { $ref: '#/components/schemas/Workspace' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /workspaces/supervisor:
     post:
@@ -499,6 +500,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /workspaces/{id}/merge:
     parameters:
@@ -1518,6 +1520,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /gitlab:
     get:
@@ -2014,6 +2017,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /workspaces/{id}/tasks/counts:
     parameters:
@@ -2153,6 +2157,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /workspaces/{id}/tasks/{taskID}/fork:
     parameters:
@@ -2183,6 +2188,7 @@ paths:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /workspaces/{id}/tasks/{taskID}/reply:
     parameters:
@@ -2218,6 +2224,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TaskEnvelope' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /workspaces/{id}/tasks/{taskID}/status:
     parameters:
@@ -2396,6 +2403,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /workspaces/{id}/tasks/{taskID}/allow_all:
     parameters:
@@ -2591,6 +2599,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /workspaces/{id}/tasks/{taskID}/stop:
     parameters:
@@ -3428,6 +3437,7 @@ paths:
         '204': { description: Recorded }
         '403': { $ref: '#/components/responses/AccessDenied' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   # ── Browser ─────────────────────────────────────────────────────────────────
   /browser/ticket:
@@ -4606,6 +4616,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
         '502': { $ref: '#/components/responses/InvalidPayload' }
+        '429': { $ref: '#/components/responses/RateLimited' }
 
   /teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills/{skillId}:
     parameters:
@@ -4820,6 +4831,11 @@ components:
       description: Task ID (base62).
 
   responses:
+    RateLimited:
+      description: Too many of these from the account in a short time; try again shortly.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
     TeamVersion:
       description: Done; the team's version after the change.
       content:
