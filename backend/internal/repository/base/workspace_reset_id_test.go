@@ -253,10 +253,13 @@ func TestResetWorkspaceID_CoversEveryColumnNamingAWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load the model package: %v", err)
 	}
+	// Rows a query reads out of the tables, never stored: the tables they
+	// come from are the ones the reset moves.
+	queryResults := map[string]bool{"TaskLatencyRollup": true, "WorkspaceStatsRow": true}
 	var found []string
 	for _, name := range pkg.Scope().Names() {
 		st, ok := pkg.Scope().Lookup(name).Type().Underlying().(*types.Struct)
-		if !ok {
+		if !ok || queryResults[name] {
 			continue
 		}
 		for i := 0; i < st.NumFields(); i++ {

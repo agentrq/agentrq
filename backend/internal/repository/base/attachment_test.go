@@ -11,7 +11,6 @@ import (
 	"sort"
 	"testing"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/glebarez/sqlite"
 	"gorm.io/datatypes"
@@ -61,7 +60,7 @@ func TestGetWorkspaceAttachments(t *testing.T) {
 	}
 	sort.Slice(got, func(i, j int) bool { return got[i].ID < got[j].ID })
 	// Each one with the task it belongs to, and nothing from workspace 2.
-	want := []entity.TaskAttachment{{TaskID: 11, ID: "m100"}, {TaskID: 10, ID: "t10"}}
+	want := []model.TaskAttachment{{TaskID: 11, ID: "m100"}, {TaskID: 10, ID: "t10"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}

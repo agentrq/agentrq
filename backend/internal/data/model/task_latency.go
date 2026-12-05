@@ -196,3 +196,17 @@ type MonthlyTaskLatency struct {
 	Max         int64
 	Histogram   string `gorm:"type:varchar(255)"`
 }
+
+// TaskLatencyRollup is a row of any of the three rollup tables above, as
+// the repository reads it back.
+type TaskLatencyRollup struct {
+	PeriodStart int64
+	UserID      int64
+	WorkspaceID int64
+	Metric      uint8
+	Count       int64
+	Sum         int64
+	Min         int64
+	Max         int64
+	Histogram   string
+}

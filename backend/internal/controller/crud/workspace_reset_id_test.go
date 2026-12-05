@@ -82,12 +82,12 @@ func TestResetWorkspaceID_MovesTheWorkspaceAndTheFilesKeptUnderIt(t *testing.T) 
 	e := newResetEnv(t)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return([]model.Workspace{{ID: resetForkID, ForkOfID: resetOldID}}, nil)
-	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]entity.TaskAttachment{
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]model.TaskAttachment{
 		{TaskID: 2, ID: "a1", MimeType: "image/png"},
 		{TaskID: 3, ID: "legacy", MimeType: "image/png"},
 	}, nil)
 	// A fork's task keeps its files under the parent.
-	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetForkID).Return([]entity.TaskAttachment{{TaskID: 6, ID: "a3", MimeType: "image/png"}}, nil)
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetForkID).Return([]model.TaskAttachment{{TaskID: 6, ID: "a3", MimeType: "image/png"}}, nil)
 	gomock.InOrder(
 		e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(fileData, nil),
 		e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 2, "a1"), fileBase64).Return(nil),
@@ -158,7 +158,7 @@ func TestResetWorkspaceID_AttachmentsThatCannotBeListedRemoveTheCopies(t *testin
 	e := newResetEnv(t)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return([]model.Workspace{{ID: resetForkID}}, nil)
-	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]entity.TaskAttachment{{TaskID: 2, ID: "a1"}}, nil)
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]model.TaskAttachment{{TaskID: 2, ID: "a1"}}, nil)
 	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetForkID).Return(nil, errDB)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(fileData, nil)
 	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 2, "a1"), fileBase64).Return(nil)
@@ -174,7 +174,7 @@ func TestResetWorkspaceID_AFileThatCannotBeCopiedRemovesTheCopies(t *testing.T) 
 	e := newResetEnv(t)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
-	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]entity.TaskAttachment{{TaskID: 2, ID: "a1"}, {TaskID: 3, ID: "a2"}}, nil)
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]model.TaskAttachment{{TaskID: 2, ID: "a1"}, {TaskID: 3, ID: "a2"}}, nil)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(fileData, nil)
 	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 2, "a1"), fileBase64).Return(nil)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 3, "a2")).Return(fileData, nil)
@@ -191,7 +191,7 @@ func TestResetWorkspaceID_AFailedMoveRemovesTheCopiesAndKeepsTheOriginals(t *tes
 	e := newResetEnv(t)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), resetOldID, testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().ListForks(gomock.Any(), resetOldID, testUserID).Return(nil, nil)
-	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]entity.TaskAttachment{{TaskID: 2, ID: "a1"}}, nil)
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), resetOldID).Return([]model.TaskAttachment{{TaskID: 2, ID: "a1"}}, nil)
 	e.storage.EXPECT().LoadRaw(storage.AttachmentKey(resetOldID, 2, "a1")).Return(fileData, nil)
 	e.storage.EXPECT().Save(storage.AttachmentKey(resetNewID, 2, "a1"), fileBase64).Return(nil)
 	e.repo.EXPECT().ResetWorkspaceID(gomock.Any(), resetOldID, resetNewID, testUserID).Return(errDB)

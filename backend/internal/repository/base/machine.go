@@ -13,7 +13,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -287,7 +286,7 @@ func (r *repository) ForkFolderMachines(ctx context.Context, workspaceID, userID
 
 // RecordSessionActivity stores what a heartbeat said of each session's
 // terminal, scoped to the machine that sent it.
-func (r *repository) RecordSessionActivity(ctx context.Context, machineID int64, sessions []entity.SessionActivity) error {
+func (r *repository) RecordSessionActivity(ctx context.Context, machineID int64, sessions []model.SessionActivity) error {
 	for _, a := range sessions {
 		err := r.conn(ctx).Model(&model.Session{}).
 			Where("id = ? AND machine_id = ?", a.SessionID, machineID).

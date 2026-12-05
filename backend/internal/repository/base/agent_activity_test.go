@@ -12,7 +12,6 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -48,7 +47,7 @@ func TestRecordSessionActivity(t *testing.T) {
 	repo := New(&mockDB{db: db})
 
 	resets := now.Add(time.Hour)
-	err := repo.RecordSessionActivity(context.Background(), 3, []entity.SessionActivity{
+	err := repo.RecordSessionActivity(context.Background(), 3, []model.SessionActivity{
 		{SessionID: 1, LastOutputAt: now, UsageLimited: true, UsageResetsAt: &resets},
 		{SessionID: 2, LastOutputAt: now},
 	})
@@ -66,7 +65,7 @@ func TestRecordSessionActivity(t *testing.T) {
 	}
 
 	// The limit lifting clears it.
-	if err := repo.RecordSessionActivity(context.Background(), 3, []entity.SessionActivity{{SessionID: 1, LastOutputAt: now}}); err != nil {
+	if err := repo.RecordSessionActivity(context.Background(), 3, []model.SessionActivity{{SessionID: 1, LastOutputAt: now}}); err != nil {
 		t.Fatal(err)
 	}
 	var cleared model.Session
@@ -78,7 +77,7 @@ func TestRecordSessionActivity(t *testing.T) {
 
 func TestRecordSessionActivity_Fails(t *testing.T) {
 	repo := New(&mockDB{db: agentActivityDB(t)})
-	if err := repo.RecordSessionActivity(context.Background(), 3, []entity.SessionActivity{{SessionID: 1}}); err == nil {
+	if err := repo.RecordSessionActivity(context.Background(), 3, []model.SessionActivity{{SessionID: 1}}); err == nil {
 		t.Error("no error with no sessions table")
 	}
 }

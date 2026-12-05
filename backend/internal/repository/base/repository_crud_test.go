@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -316,8 +315,8 @@ func TestRepository_SystemGetters(t *testing.T) {
 	if active, total, err := repo.GetWorkspaceTaskCounts(ctx, crudWS); err != nil || active != 2 || total != 2 {
 		t.Errorf("GetWorkspaceTaskCounts = %d, %d, %v; want 2, 2", active, total, err)
 	}
-	if stats, err := repo.GetGlobalTaskStats(ctx, crudUser); err != nil || stats.PendingTasks != 1 || stats.ScheduledTasks != 1 {
-		t.Errorf("GetGlobalTaskStats = %+v, %v; want 1 pending, 1 scheduled", stats, err)
+	if pending, scheduled, err := repo.GetGlobalTaskStats(ctx, crudUser); err != nil || pending != 1 || scheduled != 1 {
+		t.Errorf("GetGlobalTaskStats = %d, %d, %v; want 1 pending, 1 scheduled", pending, scheduled, err)
 	}
 }
 
@@ -353,7 +352,7 @@ func TestRepository_TelemetryCounts(t *testing.T) {
 	if all, err := repo.GetDetailedStatsOfWorkspaces(ctx, []int64{crudWS, crudWS + 1}, 0, 1000); err != nil || all.Summary.TasksCompleted != 2 || all.Summary.Messages != 2 {
 		t.Errorf("GetDetailedStatsOfWorkspaces = %+v, %v; want 2 completions and 2 messages", all.Summary, err)
 	}
-	if none, err := repo.GetDetailedStatsOfWorkspaces(ctx, []int64{}, 0, 1000); err != nil || none.Summary != (entity.WorkspaceStatsSummary{}) {
+	if none, err := repo.GetDetailedStatsOfWorkspaces(ctx, []int64{}, 0, 1000); err != nil || none.Summary != (model.StatsSummary{}) {
 		t.Errorf("GetDetailedStatsOfWorkspaces(none) = %+v, %v; want nothing", none.Summary, err)
 	}
 }
@@ -379,7 +378,7 @@ func TestRepository_CountQueries_SecondStatementFails(t *testing.T) {
 			return err
 		}},
 		{"global task stats", func(r Repository) error {
-			_, err := r.GetGlobalTaskStats(ctx, crudUser)
+			_, _, err := r.GetGlobalTaskStats(ctx, crudUser)
 			return err
 		}},
 		{"task counts by category", func(r Repository) error {

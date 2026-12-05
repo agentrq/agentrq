@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/golang/mock/gomock"
 )
 
@@ -25,7 +26,7 @@ func TestTeamReads_Failures(t *testing.T) {
 	t.Run("stats", func(t *testing.T) {
 		e := newTestController(t)
 		e.repo.EXPECT().GetDetailedStatsOfWorkspaces(gomock.Any(), []int64{1}, gomock.Any(), gomock.Any()).
-			Return(entity.GetDetailedWorkspaceStatsResponse{}, errDBDown)
+			Return(model.DetailedStats{}, errDBDown)
 		_, err := e.controller.SystemGetDetailedStatsOfWorkspaces(ctx, entity.GetStatsOfWorkspacesRequest{WorkspaceIDs: []int64{1}})
 		wantErrIs(t, "SystemGetDetailedStatsOfWorkspaces", err, errDBDown)
 	})
@@ -36,7 +37,7 @@ func TestTeamReads_Failures(t *testing.T) {
 func TestSystemGetDetailedStatsOfWorkspaces(t *testing.T) {
 	e := newTestController(t)
 	e.repo.EXPECT().GetDetailedStatsOfWorkspaces(gomock.Any(), []int64{1, 2}, int64(5), int64(9)).
-		Return(entity.GetDetailedWorkspaceStatsResponse{Summary: entity.WorkspaceStatsSummary{Messages: 4}}, nil)
+		Return(model.DetailedStats{Summary: model.StatsSummary{Messages: 4}}, nil)
 	rs, err := e.controller.SystemGetDetailedStatsOfWorkspaces(context.Background(), entity.GetStatsOfWorkspacesRequest{
 		WorkspaceIDs: []int64{1, 2}, Range: "custom", From: 5, To: 9,
 	})

@@ -112,6 +112,15 @@ type (
 		AgentEffortID int64
 	}
 
+	// TaskAttachment names an attachment of a task or of one of its
+	// messages, and the task. Not a table: the repository reads it out of
+	// their attachments columns.
+	TaskAttachment struct {
+		TaskID   int64
+		ID       string
+		MimeType string
+	}
+
 	// ToolCall records a single tool-call permission decision for a task: either
 	// auto-allowed (matched a stored auto-allow rule, or the task has
 	// AllowAllCommands/"YOLO" enabled) or a manual request awaiting/resolved by a
@@ -715,6 +724,15 @@ type (
 		// What the daemon's heartbeat last said of the terminal: when it last
 		// printed, and whether a usage-limit notice is on it, until when.
 		LastOutputAt  *time.Time
+		UsageLimited  bool
+		UsageResetsAt *time.Time
+	}
+
+	// SessionActivity is what a heartbeat said of one session's terminal,
+	// for its row. Not a table.
+	SessionActivity struct {
+		SessionID     int64
+		LastOutputAt  time.Time
 		UsageLimited  bool
 		UsageResetsAt *time.Time
 	}

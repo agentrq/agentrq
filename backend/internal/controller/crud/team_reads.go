@@ -9,6 +9,7 @@ import (
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 )
 
 // TeamReadController is what a team's reads need beyond the owner-checked
@@ -33,9 +34,10 @@ func (c *controller) SystemListTasksInWorkspaces(ctx context.Context, req entity
 
 func (c *controller) SystemGetDetailedStatsOfWorkspaces(ctx context.Context, req entity.GetStatsOfWorkspacesRequest) (*entity.GetDetailedWorkspaceStatsResponse, error) {
 	startTime, endTime := statsWindow(req.Range, req.From, req.To, time.Now())
-	res, err := c.repository.GetDetailedStatsOfWorkspaces(ctx, req.WorkspaceIDs, startTime, endTime)
+	stats, err := c.repository.GetDetailedStatsOfWorkspaces(ctx, req.WorkspaceIDs, startTime, endTime)
 	if err != nil {
 		return nil, err
 	}
+	res := modelMapper.FromDetailedStatsModelToGetDetailedWorkspaceStatsResponseEntity(stats)
 	return &res, nil
 }

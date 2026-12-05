@@ -11,6 +11,7 @@ import (
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 )
@@ -135,9 +136,9 @@ func TestGetDetailedUserStats(t *testing.T) {
 	const wsID = int64(4242)
 	e.repo.EXPECT().
 		GetDetailedUserStats(gomock.Any(), testUserID, gomock.Any(), gomock.Any()).
-		Return(entity.GetDetailedUserStatsRows{
-			Summary: entity.WorkspaceStatsSummary{TasksCompleted: 9, Messages: 4},
-			Workspaces: []entity.WorkspaceStatsBreakdownRow{
+		Return(model.UserStats{
+			Summary: model.StatsSummary{TasksCompleted: 9, Messages: 4},
+			Workspaces: []model.WorkspaceStatsRow{
 				{WorkspaceID: wsID, Name: "busy", TasksCompleted: 9, Messages: 4},
 			},
 		}, nil)
@@ -174,9 +175,9 @@ func TestGetDetailedUserStats_PassesTheRequestedWindow(t *testing.T) {
 	var gotStart, gotEnd int64
 	e.repo.EXPECT().
 		GetDetailedUserStats(gomock.Any(), testUserID, gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ context.Context, _ int64, start, end int64) (entity.GetDetailedUserStatsRows, error) {
+		DoAndReturn(func(_ context.Context, _ int64, start, end int64) (model.UserStats, error) {
 			gotStart, gotEnd = start, end
-			return entity.GetDetailedUserStatsRows{}, nil
+			return model.UserStats{}, nil
 		})
 
 	before := time.Now()
@@ -196,9 +197,9 @@ func TestGetDetailedUserStats_PassesTheRequestedWindow(t *testing.T) {
 	// through as zero.
 	e.repo.EXPECT().
 		GetDetailedUserStats(gomock.Any(), testUserID, gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ context.Context, _ int64, start, end int64) (entity.GetDetailedUserStatsRows, error) {
+		DoAndReturn(func(_ context.Context, _ int64, start, end int64) (model.UserStats, error) {
 			gotStart, gotEnd = start, end
-			return entity.GetDetailedUserStatsRows{}, nil
+			return model.UserStats{}, nil
 		})
 	if _, err := e.controller.GetDetailedUserStats(context.Background(), entity.GetUserStatsRequest{
 		UserID: testUserIDStr,
@@ -220,7 +221,7 @@ func TestGetDetailedUserStats_RepositoryError(t *testing.T) {
 	errDB := errors.New("database unavailable")
 	e.repo.EXPECT().
 		GetDetailedUserStats(gomock.Any(), testUserID, gomock.Any(), gomock.Any()).
-		Return(entity.GetDetailedUserStatsRows{}, errDB)
+		Return(model.UserStats{}, errDB)
 
 	stats, err := e.controller.GetDetailedUserStats(context.Background(), entity.GetUserStatsRequest{
 		UserID: testUserIDStr,
@@ -242,7 +243,7 @@ func TestGetDetailedUserStats_EmptyBreakdownIsNotNil(t *testing.T) {
 
 	e.repo.EXPECT().
 		GetDetailedUserStats(gomock.Any(), testUserID, gomock.Any(), gomock.Any()).
-		Return(entity.GetDetailedUserStatsRows{}, nil)
+		Return(model.UserStats{}, nil)
 
 	stats, err := e.controller.GetDetailedUserStats(context.Background(), entity.GetUserStatsRequest{
 		UserID: testUserIDStr,

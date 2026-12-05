@@ -459,14 +459,14 @@ func TestGetTaskOverview(t *testing.T) {
 
 func TestGetGlobalTaskStats(t *testing.T) {
 	e := newTestController(t)
-	e.repo.EXPECT().GetGlobalTaskStats(gomock.Any(), testUserID).Return(entity.GlobalTaskStatsResponse{PendingTasks: 3, ScheduledTasks: 2}, nil)
+	e.repo.EXPECT().GetGlobalTaskStats(gomock.Any(), testUserID).Return(int64(3), int64(2), nil)
 	got, err := e.controller.GetGlobalTaskStats(context.Background(), testUserIDStr)
 	if err != nil || got.PendingTasks != 3 || got.ScheduledTasks != 2 {
 		t.Errorf("GetGlobalTaskStats = %+v, %v", got, err)
 	}
 
 	e = newTestController(t)
-	e.repo.EXPECT().GetGlobalTaskStats(gomock.Any(), testUserID).Return(entity.GlobalTaskStatsResponse{}, errDBDown)
+	e.repo.EXPECT().GetGlobalTaskStats(gomock.Any(), testUserID).Return(int64(0), int64(0), errDBDown)
 	_, err = e.controller.GetGlobalTaskStats(context.Background(), testUserIDStr)
 	wantErrIs(t, "GetGlobalTaskStats", err, errDBDown)
 }

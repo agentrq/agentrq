@@ -100,7 +100,7 @@ type Repository interface {
 	// second reads the first's result. An error from edit changes nothing;
 	// ErrNotFound when the task has no such message.
 	EditMessage(ctx context.Context, taskID int64, messageID int64, edit func(model.Message) (string, []byte, error)) error
-	GetWorkspaceAttachments(ctx context.Context, workspaceID int64) ([]entity.TaskAttachment, error)
+	GetWorkspaceAttachments(ctx context.Context, workspaceID int64) ([]model.TaskAttachment, error)
 
 	// Memory — the workspace's own notes, written by agents through the MCP
 	// memory tools. Keyed per (owner, workspace, name); see model.Memory.
@@ -333,7 +333,7 @@ type Repository interface {
 	ListRevokedWorkspaceIDs(ctx context.Context, since time.Time) ([]int64, error)
 	WorkspaceNamesByID(ctx context.Context, ids []int64, userID int64) (map[int64]string, error)
 	UpdateSessionState(ctx context.Context, id, machineID int64, status string, exitCode *int, endedAt *time.Time, restored bool) error
-	RecordSessionActivity(ctx context.Context, machineID int64, sessions []entity.SessionActivity) error
+	RecordSessionActivity(ctx context.Context, machineID int64, sessions []model.SessionActivity) error
 	RecordSessionOptions(ctx context.Context, id, userID int64, modelID, effort string) error
 	RecordSessionAsking(ctx context.Context, id, machineID int64, asking bool) (model.Session, error)
 	ListLiveSessionsByUser(ctx context.Context, userID int64) ([]model.Session, error)
@@ -375,11 +375,11 @@ type Repository interface {
 	SystemCheckTaskExists(ctx context.Context, workspaceID, parentID int64, status string) (bool, error)
 	SystemCreateCronRun(ctx context.Context, t model.Task) (bool, error)
 	SystemStartOneTimeTask(ctx context.Context, t model.Task) (bool, error)
-	GetDetailedWorkspaceStats(ctx context.Context, workspaceID int64, startTime, endTime int64) (entity.GetDetailedWorkspaceStatsResponse, error)
+	GetDetailedWorkspaceStats(ctx context.Context, workspaceID int64, startTime, endTime int64) (model.DetailedStats, error)
 	// GetDetailedStatsOfWorkspaces is GetDetailedWorkspaceStats summed over
 	// the given workspaces, whoever owns them.
-	GetDetailedStatsOfWorkspaces(ctx context.Context, workspaceIDs []int64, startTime, endTime int64) (entity.GetDetailedWorkspaceStatsResponse, error)
-	GetDetailedUserStats(ctx context.Context, userID int64, startTime, endTime int64) (entity.GetDetailedUserStatsRows, error)
+	GetDetailedStatsOfWorkspaces(ctx context.Context, workspaceIDs []int64, startTime, endTime int64) (model.DetailedStats, error)
+	GetDetailedUserStats(ctx context.Context, userID int64, startTime, endTime int64) (model.UserStats, error)
 	GetWorkspaceTaskCounts(ctx context.Context, workspaceID int64) (int64, int64, error)
 	GetWorkspaceTaskCountsByCategory(ctx context.Context, workspaceID int64, userID int64) (map[string]int64, error)
 	GetTaskCountsByWorkspace(ctx context.Context, userID int64) (map[int64]map[string]int64, error)
@@ -401,13 +401,13 @@ type Repository interface {
 	AggregateDailyTaskLatency(ctx context.Context, periodStart, periodEnd int64) error
 	AggregateMonthlyTaskLatency(ctx context.Context, periodStart, periodEnd int64) error
 	ListTaskLatencies(ctx context.Context, workspaceID, userID, start, end int64) ([]model.TaskLatency, error)
-	ListTaskLatencyRollups(ctx context.Context, g tasklatency.Granularity, workspaceID, userID, start, end int64) ([]entity.TaskLatencyRollup, error)
+	ListTaskLatencyRollups(ctx context.Context, g tasklatency.Granularity, workspaceID, userID, start, end int64) ([]model.TaskLatencyRollup, error)
 	BackfillTaskLatency(ctx context.Context, hourCut, dayCut int64) (int, error)
 	FindUserByEmail(ctx context.Context, email string) (model.User, error)
 	CreateUser(ctx context.Context, u model.User) (model.User, error)
 	UpdateUser(ctx context.Context, u model.User) (model.User, error)
 	GetNextTask(ctx context.Context, workspaceID int64, userID int64) (model.Task, error)
-	GetGlobalTaskStats(ctx context.Context, userID int64) (entity.GlobalTaskStatsResponse, error)
+	GetGlobalTaskStats(ctx context.Context, userID int64) (pending, scheduled int64, err error)
 
 	// Slack integration
 	UpsertSlackWorkspaceLink(ctx context.Context, link model.SlackWorkspaceLink) error
@@ -1571,9 +1571,19 @@ func (r *repository) ListCutTaskAgentTurns(ctx context.Context, workspaceID, use
 	return ids, err
 }
 
+// storedAttachment is an entry of a task's or message's attachments column.
+// Every field is typed, so a column with a malformed entry is skipped whole.
+type storedAttachment struct {
+	ID       string `json:"id"`
+	Filename string `json:"filename"`
+	MimeType string `json:"mimeType"`
+	Data     string `json:"data"`
+	URL      string `json:"url"`
+}
+
 // GetWorkspaceAttachments lists the attachments of every task in a workspace
 // and of its messages, each with the task it belongs to.
-func (r *repository) GetWorkspaceAttachments(ctx context.Context, workspaceID int64) ([]entity.TaskAttachment, error) {
+func (r *repository) GetWorkspaceAttachments(ctx context.Context, workspaceID int64) ([]model.TaskAttachment, error) {
 	type row struct {
 		TaskID      int64
 		Attachments string
@@ -1589,18 +1599,18 @@ func (r *repository) GetWorkspaceAttachments(ctx context.Context, workspaceID in
 		Where("tasks.workspace_id = ?", workspaceID).Scan(&msgRows).Error; err != nil {
 		return nil, err
 	}
-	var out []entity.TaskAttachment
+	var out []model.TaskAttachment
 	for _, rw := range append(rows, msgRows...) {
 		if rw.Attachments == "" {
 			continue
 		}
-		var atts []entity.Attachment
+		var atts []storedAttachment
 		if json.Unmarshal([]byte(rw.Attachments), &atts) != nil {
 			continue
 		}
 		for _, a := range atts {
 			if a.ID != "" {
-				out = append(out, entity.TaskAttachment{TaskID: rw.TaskID, ID: a.ID, MimeType: a.MimeType})
+				out = append(out, model.TaskAttachment{TaskID: rw.TaskID, ID: a.ID, MimeType: a.MimeType})
 			}
 		}
 	}
@@ -1704,11 +1714,11 @@ func (r *repository) SystemStartOneTimeTask(ctx context.Context, t model.Task) (
 	return started && err == nil, err
 }
 
-func (r *repository) GetDetailedWorkspaceStats(ctx context.Context, workspaceID int64, startTime, endTime int64) (entity.GetDetailedWorkspaceStatsResponse, error) {
+func (r *repository) GetDetailedWorkspaceStats(ctx context.Context, workspaceID int64, startTime, endTime int64) (model.DetailedStats, error) {
 	return r.detailedStats(ctx, "workspace_id = ?", workspaceID, startTime, endTime)
 }
 
-func (r *repository) GetDetailedStatsOfWorkspaces(ctx context.Context, workspaceIDs []int64, startTime, endTime int64) (entity.GetDetailedWorkspaceStatsResponse, error) {
+func (r *repository) GetDetailedStatsOfWorkspaces(ctx context.Context, workspaceIDs []int64, startTime, endTime int64) (model.DetailedStats, error) {
 	return r.detailedStats(ctx, "workspace_id IN ?", workspaceIDs, startTime, endTime)
 }
 
@@ -1721,8 +1731,8 @@ func (r *repository) GetDetailedStatsOfWorkspaces(ctx context.Context, workspace
 // workspace (user creation, action 18) are in scope — none of them are actions
 // the summary buckets, so the account totals still add up to exactly the sum of
 // the per-workspace views.
-func (r *repository) GetDetailedUserStats(ctx context.Context, userID int64, startTime, endTime int64) (entity.GetDetailedUserStatsRows, error) {
-	var res entity.GetDetailedUserStatsRows
+func (r *repository) GetDetailedUserStats(ctx context.Context, userID int64, startTime, endTime int64) (model.UserStats, error) {
+	var res model.UserStats
 
 	base, err := r.detailedStats(ctx, "user_id = ?", userID, startTime, endTime)
 	if err != nil {
@@ -1740,7 +1750,7 @@ func (r *repository) GetDetailedUserStats(ctx context.Context, userID int64, sta
 	//
 	// workspace_id = 0 is excluded because it is not a workspace: those are the
 	// account-level rows described above, and they have no row to join to.
-	res.Workspaces = make([]entity.WorkspaceStatsBreakdownRow, 0)
+	res.Workspaces = make([]model.WorkspaceStatsRow, 0)
 	err = r.conn(ctx).Model(&model.Telemetry{}).
 		Select(
 			"telemetries.workspace_id as workspace_id,"+
@@ -1775,8 +1785,8 @@ func (r *repository) GetDetailedUserStats(ctx context.Context, userID int64, sta
 // scopeClause is a parameterised predicate ("workspace_id = ?",
 // "workspace_id IN ?" or "user_id = ?") rather than a column name pasted
 // into a string, so widening the scope cannot become a way to inject SQL.
-func (r *repository) detailedStats(ctx context.Context, scopeClause string, scopeValue any, startTime, endTime int64) (entity.GetDetailedWorkspaceStatsResponse, error) {
-	var res entity.GetDetailedWorkspaceStatsResponse
+func (r *repository) detailedStats(ctx context.Context, scopeClause string, scopeValue any, startTime, endTime int64) (model.DetailedStats, error) {
+	var res model.DetailedStats
 
 	// Dialect specific date formatting
 	dialect := r.conn(ctx).Dialector.Name()
@@ -1927,13 +1937,23 @@ func (r *repository) ClaimTelemetryAggregation(ctx context.Context, aggregationT
 	return result.RowsAffected > 0, result.Error
 }
 
+// telemetryCount is one grouped row out of a telemetry rollup source query.
+type telemetryCount struct {
+	UserID      int64
+	WorkspaceID int64
+	Action      uint8
+	SubActionID uint8
+	Actor       uint8
+	Count       int64
+}
+
 // telemetryCounts groups source rows in [periodStart, periodEnd) by the
 // dimensions every rollup shares. table names the model to scan ("telemetries"
 // for the hourly source, "hourly_telemetries" for the daily source, and so
 // on), which is safe to interpolate because it is always one of our own
 // constant table names, never caller input.
-func (r *repository) telemetryCounts(ctx context.Context, table string, periodStart, periodEnd int64) ([]entity.TelemetryCount, error) {
-	var counts []entity.TelemetryCount
+func (r *repository) telemetryCounts(ctx context.Context, table string, periodStart, periodEnd int64) ([]telemetryCount, error) {
+	var counts []telemetryCount
 	err := r.conn(ctx).Table(table).
 		Select("user_id, workspace_id, action, sub_action_id, actor, sum(count) as count").
 		Where("period_start >= ? AND period_start < ?", periodStart, periodEnd).
@@ -1949,7 +1969,7 @@ func (r *repository) telemetryCounts(ctx context.Context, table string, periodSt
 // ClaimTelemetryAggregation is what stops that re-run from happening at all
 // under normal operation.
 func (r *repository) AggregateHourlyTelemetry(ctx context.Context, periodStart, periodEnd int64) error {
-	var counts []entity.TelemetryCount
+	var counts []telemetryCount
 	err := r.conn(ctx).Model(&model.Telemetry{}).
 		Select("user_id, workspace_id, action, sub_action_id, actor, count(*) as count").
 		Where("occurred_at >= ? AND occurred_at < ?", periodStart, periodEnd).
@@ -2144,27 +2164,23 @@ func (r *repository) GetSlackTaskThreadByChannel(ctx context.Context, channelID,
 	return t, err
 }
 
-func (r *repository) GetGlobalTaskStats(ctx context.Context, userID int64) (entity.GlobalTaskStatsResponse, error) {
-	var res entity.GlobalTaskStatsResponse
-	var pending, scheduled int64
-
-	err := r.conn(ctx).Model(&model.Task{}).
+// GetGlobalTaskStats counts the user's tasks still to finish and its
+// scheduled ones.
+func (r *repository) GetGlobalTaskStats(ctx context.Context, userID int64) (pending, scheduled int64, err error) {
+	err = r.conn(ctx).Model(&model.Task{}).
 		Where("user_id = ? AND status IN ?", userID, []string{"notstarted", "ongoing", "blocked"}).
 		Count(&pending).Error
 	if err != nil {
-		return res, err
+		return 0, 0, err
 	}
 
 	err = r.conn(ctx).Model(&model.Task{}).
 		Where("user_id = ? AND status = ?", userID, "cron").
 		Count(&scheduled).Error
 	if err != nil {
-		return res, err
+		return 0, 0, err
 	}
-
-	res.PendingTasks = pending
-	res.ScheduledTasks = scheduled
-	return res, nil
+	return pending, scheduled, nil
 }
 
 func (r *repository) GetWorkspaceTaskCountsByCategory(ctx context.Context, workspaceID int64, userID int64) (map[string]int64, error) {

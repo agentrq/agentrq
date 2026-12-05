@@ -189,7 +189,7 @@ func TestDeleteWorkspace_Complex(t *testing.T) {
 
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().CountForks(gomock.Any(), int64(1), testUserID).Return(int64(0), nil)
-	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), int64(1)).Return([]entity.TaskAttachment{{TaskID: 2, ID: "att-1"}, {TaskID: 3, ID: "att-2"}}, nil)
+	e.repo.EXPECT().GetWorkspaceAttachments(gomock.Any(), int64(1)).Return([]model.TaskAttachment{{TaskID: 2, ID: "att-1"}, {TaskID: 3, ID: "att-2"}}, nil)
 	e.repo.EXPECT().DeleteWorkspace(gomock.Any(), int64(1), testUserID).Return(nil)
 	// Each attachment is filed under its own task.
 	e.storage.EXPECT().Delete("w-00000000001/00000000002/att-1").Return(nil)
@@ -372,8 +372,8 @@ func TestGetDetailedWorkspaceStats_Success(t *testing.T) {
 	e := newTestController(t)
 
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{ID: 1, UserID: testUserID}, nil)
-	e.repo.EXPECT().GetDetailedWorkspaceStats(gomock.Any(), int64(1), gomock.Any(), gomock.Any()).Return(entity.GetDetailedWorkspaceStatsResponse{
-		Summary: entity.WorkspaceStatsSummary{TasksCompleted: 10},
+	e.repo.EXPECT().GetDetailedWorkspaceStats(gomock.Any(), int64(1), gomock.Any(), gomock.Any()).Return(model.DetailedStats{
+		Summary: model.StatsSummary{TasksCompleted: 10},
 	}, nil)
 
 	resp, err := e.controller.GetDetailedWorkspaceStats(context.Background(), entity.GetWorkspaceStatsRequest{ID: 1, UserID: testUserIDStr, Range: "7d"})
