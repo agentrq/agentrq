@@ -1769,7 +1769,7 @@ paths:
       tags: [Workspaces]
       summary: Unbind the Slack channel
       responses:
-        '200': { description: OK }
+        '204': { description: OK }
         '400':
           description: Slack is not enabled for this deployment
           content:

@@ -311,6 +311,25 @@ func TestOpenAPIContract(t *testing.T) {
 	c.expect(http.StatusNoContent, http.MethodDelete, "/events/"+event, nil)
 
 	c.expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws, map[string]any{"workspace": map[string]any{"name": "contract", "description": "openapi contract, changed"}})
+	c.expect(http.StatusOK, http.MethodPut, "/account/settings", map[string]any{"display": map[string]any{"timeFormat": "24h"}})
+	c.expect(http.StatusOK, http.MethodPost, "/workspaces/supervisor", nil)
+
+	// A fork, merged back; the workspace archived and brought back.
+	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+	fork := field(t, c.expect(http.StatusCreated, http.MethodPost, "/workspaces/"+ws+"/forks", map[string]any{"name": "contract-fork"}), "workspace.id")
+	c.expect(http.StatusOK, http.MethodPost, "/workspaces/"+fork+"/merge", map[string]any{"deleteFolder": false})
+	c.expect(http.StatusOK, http.MethodPost, "/workspaces/"+ws+"/archive", nil)
+	c.expect(http.StatusOK, http.MethodPost, "/workspaces/"+ws+"/unarchive", nil)
+
+	// What needs Slack, a git provider or a running agent, none of which this
+	// server has: whatever it answers must be documented.
+	// Not PUT /slack: with Slack never authorized it answers 500, a plain
+	// controller error the error mapper does not know (raised on the task).
+	c.call(http.MethodDelete, "/workspaces/"+ws+"/slack", nil)
+	c.call(http.MethodPut, "/workspaces/"+ws+"/git-sync", map[string]any{"provider": "github", "repo": "acme/contract"})
+	c.call(http.MethodDelete, "/workspaces/"+ws+"/git-sync", nil)
+	c.call(http.MethodGet, "/workspaces/"+ws+"/memories/memory.md", nil)
+	c.call(http.MethodPost, "/workspaces/"+ws+"/agent/model", map[string]any{"modelId": "opus"})
 
 	// A team: renamed, the workspace shared into it and back.
 	created := c.expect(http.StatusCreated, http.MethodPost, "/teams", map[string]any{"name": "Contract team"})
@@ -332,6 +351,8 @@ func TestOpenAPIContract(t *testing.T) {
 	v = version(unshared)
 	c.expect(http.StatusNoContent, http.MethodDelete, "/teams/"+team+"?version="+v, nil)
 
+	// A new id, last: the old one stops answering.
+	ws = field(t, c.expect(http.StatusOK, http.MethodPost, "/workspaces/"+ws+"/reset-id", nil), "id")
 	c.expect(http.StatusNoContent, http.MethodDelete, "/workspaces/"+ws, nil)
 
 	t.Logf("exercised %d operations of openapi.yaml", len(c.seen))
