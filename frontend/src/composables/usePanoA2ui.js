@@ -4,7 +4,7 @@
 
 // Draws a Pano doc's a2ui blocks in its rendered body. The body stays the
 // markdown's HTML, which the page's checklist, assignees and file links work
-// on; each valid block's <pre> is hidden behind its card after it renders,
+// on; each valid block's code block is hidden behind its card after it renders,
 // and an invalid one stays as code. Hidden, not replaced: a body drawn again
 // with the same HTML is not rewritten, and must still find its blocks.
 
@@ -22,7 +22,8 @@ export function mountPanoA2ui(container, { files, color, appContext = null }) {
   for (const code of container?.querySelectorAll('pre > code.language-a2ui') ?? []) {
     const surface = panoSurface(code.textContent, files)
     if (!surface) continue
-    const pre = code.parentElement
+    // The code block's whole frame, its header too.
+    const pre = code.closest('.md-code')
     const host = document.createElement('div')
     host.dataset.panoA2uiHost = ''
     pre.hidden = true

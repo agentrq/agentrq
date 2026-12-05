@@ -124,8 +124,8 @@ const COPY_ICON =
   '<path d="M5 15V5a2 2 0 0 1 2-2h10"></path></svg>';
 
 /**
- * Give every link a button that copies where it points, and every code block
- * one that copies its code.
+ * Give every link a button that copies where it points, every code block a
+ * header with one that copies its code, and every table its frame.
  *
  * Done *after* sanitising, on the DOM rather than on a string: these nodes are
  * the app's own, so building them here means no attribute of theirs is ever
@@ -153,21 +153,62 @@ function addCopyButtons(fragment) {
     button.innerHTML = COPY_ICON;
     anchor.after(button);
   }
-  // A code block is the part of a message most often copied on its own, and
-  // selecting it by hand is hard on a phone.
-  for (const pre of fragment.querySelectorAll('pre')) {
-    const text = pre.textContent.replace(/\n$/, '');
-    if (!text) continue;
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'md-copy-code';
-    button.setAttribute(COPY_TEXT_ATTR, text);
-    button.setAttribute(COPY_KIND_ATTR, COPY_KIND_CODE);
-    button.title = 'Copy code';
-    button.setAttribute('aria-label', 'Copy code');
-    button.innerHTML = COPY_ICON;
-    pre.prepend(button);
+  for (const pre of fragment.querySelectorAll('pre')) frameCodeBlock(pre);
+  for (const table of fragment.querySelectorAll('table')) {
+    const frame = document.createElement('div');
+    frame.className = 'rich-block md-table';
+    table.before(frame);
+    frame.append(table);
   }
+}
+
+/**
+ * A code block as a rich block: a header naming its language, a Copy button
+ * (a code block is the part of a message most often copied on its own, and
+ * selecting it by hand is hard on a phone), and numbered lines when there is
+ * more than one. The numbers are a gutter beside the `<code>`, never inside
+ * it, so the code reads back exactly as written.
+ *
+ * @param {HTMLPreElement} pre
+ */
+function frameCodeBlock(pre) {
+  const text = pre.textContent.replace(/\n$/, '');
+  if (!text) return;
+  const language = /(?:^|\s)language-(\S+)/.exec(pre.querySelector('code').className)?.[1] || 'text';
+
+  const frame = document.createElement('div');
+  frame.className = 'rich-block md-code';
+  const head = document.createElement('div');
+  head.className = 'rich-head';
+  const label = document.createElement('span');
+  label.className = 'rich-lang';
+  label.textContent = language;
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'rich-btn md-copy-code';
+  button.setAttribute(COPY_TEXT_ATTR, text);
+  button.setAttribute(COPY_KIND_ATTR, COPY_KIND_CODE);
+  button.title = 'Copy code';
+  button.setAttribute('aria-label', 'Copy code');
+  button.innerHTML = COPY_ICON;
+  const words = document.createElement('span');
+  words.className = 'rich-btn-label';
+  words.textContent = 'Copy';
+  button.append(words);
+
+  head.append(label, button);
+  pre.before(frame);
+  frame.append(head, pre);
+
+  const lines = text.split('\n').length;
+  if (lines < 2) return;
+  pre.classList.add('rich-code');
+  const gutter = document.createElement('span');
+  gutter.className = 'rich-gutter';
+  gutter.setAttribute('aria-hidden', 'true');
+  gutter.textContent = Array.from({ length: lines }, (_, i) => i + 1).join('\n');
+  pre.prepend(gutter);
 }
 
 /**

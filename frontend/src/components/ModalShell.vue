@@ -15,7 +15,8 @@
  * `wide` gives a long read more room. `panel` is a reference sheet rather
  * than a question: a slim header bar with a small title and the ✕, and a body
  * slot that draws its own padded sections, as the shortcuts list. It sits
- * near the top of the screen, where a list is read, not centred.
+ * near the top of the screen, where a list is read, not centred. `full` is a
+ * panel as wide as the screen allows, for a diagram opened to read.
  */
 import { useId } from 'vue'
 import { useEscapeKey } from '../composables/useEscapeKey'
@@ -35,6 +36,7 @@ const props = defineProps({
   // A longer read, as an extension's install: 32rem rather than 28.
   wide: Boolean,
   panel: Boolean,
+  full: Boolean,
 })
 const emit = defineEmits(['close', 'submit'])
 
@@ -53,7 +55,7 @@ useEscapeKey(() => {
          role="dialog" aria-modal="true" :aria-labelledby="titleId" v-bind="$attrs">
       <div data-test="modal-backdrop" class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" aria-hidden="true" @click="emit('close')"></div>
       <component :is="as" class="modal-shell-card relative w-full bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-sm shadow-2xl text-left"
-                 :class="[wide ? 'max-w-lg' : 'max-w-md', panel ? 'overflow-hidden' : 'my-auto']" @submit.prevent="emit('submit')">
+                 :class="[full ? 'max-w-6xl' : wide ? 'max-w-lg' : 'max-w-md', panel ? 'overflow-hidden' : 'my-auto']" @submit.prevent="emit('submit')">
         <template v-if="panel">
           <div class="flex items-center justify-between gap-4 px-5 py-4 border-b border-gray-100 dark:border-zinc-800">
             <h2 :id="titleId" class="text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-zinc-100">{{ title }}</h2>

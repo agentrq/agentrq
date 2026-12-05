@@ -108,7 +108,8 @@ describe('mountPanoA2ui', () => {
     const { el, unmount } = body(`# Doc\n\n- [ ] one\n\n${fence([{ id: 'root', component: 'Text', text: 'Hello' }])}\n\n\`\`\`a2ui\nnot a card\n\`\`\`\n\n\`\`\`js\nx\n\`\`\``)
     expect(qa(el, 'pano-a2ui')).toHaveLength(1)
     expect(q(el, 'a2ui-text').textContent.trim()).toBe('Hello')
-    const pres = [...el.querySelectorAll('pre')]
+    // The whole code block goes behind the card, its header too.
+    const pres = [...el.querySelectorAll('.md-code')]
     expect(pres.map((p) => p.hidden)).toEqual([true, false, false])
     expect(el.querySelector('input[type="checkbox"]')).not.toBeNull()
     unmount()

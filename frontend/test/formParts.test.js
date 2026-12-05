@@ -168,6 +168,44 @@ describe('SegmentedControl', () => {
     expect(b.classList.contains('shadow-sm'), 'the new pick, raised').toBe(true)
     expect(a.classList.contains('shadow-sm'), 'the old pick, lowered').toBe(false)
   })
+
+  it("draws a rich block's switch, its highlight sliding under the pick", async () => {
+    setActivePinia(createPinia())
+    const picked = ref('preview')
+    const el = mount(() => h(SegmentedControl, {
+      block: true, modelValue: picked.value, 'onUpdate:modelValue': (v) => { picked.value = v },
+      options: [{ value: 'preview', label: 'Preview', test: 'p', tip: 'Draw it' }, { value: 'code', label: 'Code', test: 'c' }],
+    }))
+    await nextTick()
+    const group = el.querySelector('[data-test="segment-block"]')
+    expect(group.getAttribute('role')).toBe('radiogroup')
+    const slide = group.querySelector('[data-test="segment-slide"]')
+    expect(slide.style.width, 'half the track').toBe('calc(0.5 * (100% - 4px))')
+    expect(slide.style.transform).toBe('translateX(0%)')
+    const [p, c] = [group.querySelector('[data-test="p"]'), group.querySelector('[data-test="c"]')]
+    expect(p.classList.contains('text-gray-900'), 'the pick, in full ink').toBe(true)
+    expect(c.classList.contains('text-gray-500'), 'the other, muted').toBe(true)
+    p.dispatchEvent(new MouseEvent('mouseenter'))
+    p.dispatchEvent(new MouseEvent('mouseleave'))
+    p.click()
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true })
+    p.querySelector('input').dispatchEvent(enter)
+    expect(enter.defaultPrevented, 'Enter submits no form').toBe(true)
+    c.querySelector('input').checked = true
+    c.querySelector('input').dispatchEvent(new Event('change'))
+    await nextTick()
+    expect(picked.value).toBe('code')
+    expect(slide.style.transform).toBe('translateX(100%)')
+    expect(c.classList.contains('text-gray-900'), 'the new pick, in full ink').toBe(true)
+  })
+
+  it('keeps the highlight on the first pill while nothing is picked', async () => {
+    const el = mount(() => h(SegmentedControl, { block: true, modelValue: 'none', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }, { value: 'c', label: 'C' }] }))
+    await nextTick()
+    const slide = el.querySelector('[data-test="segment-slide"]')
+    expect(slide.style.width, 'a third of the track').toMatch(/^calc\(0\.333+ \* \(100% - 4px\)\)$/)
+    expect(slide.style.transform).toBe('translateX(0%)')
+  })
 })
 
 describe('SegmentedControl, drawn by the caller', () => {

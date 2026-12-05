@@ -43,11 +43,21 @@ test('math blocks in a message are drawn, and a broken one says why', async ({ p
   await figures.nth(0).screenshot({ path: test.info().outputPath('math-light.png') })
   await figures.nth(0).locator('xpath=ancestor::*[contains(@class,"md-body")]').screenshot({ path: test.info().outputPath('message-light.png') })
 
-  // Text shows the source; Diagram brings the drawing back.
-  await figures.nth(0).getByRole('button', { name: 'Text' }).click()
+  // Code shows the source; Preview brings the drawing back.
+  await figures.nth(0).getByText('Code', { exact: true }).click()
+  await expect(figures.nth(0).getByRole('radio', { name: 'Code' })).toBeChecked()
   await expect(figures.nth(0).locator('pre code')).toContainText('\\sum_{k=1}^n')
-  await figures.nth(0).getByRole('button', { name: 'Diagram' }).click()
+  await expect(figures.nth(0).getByRole('button', { name: 'Copy code' })).toHaveAttribute('data-copy-text', /\\sum_\{k=1\}\^n/)
+  await figures.nth(0).getByText('Preview', { exact: true }).click()
   await expect(figures.nth(0).locator('iframe')).toBeVisible()
+
+  // Expand opens the drawing wide in a dialog, drawn again there; Escape closes it.
+  await figures.nth(0).getByRole('button', { name: 'Expand' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.frameLocator('iframe').locator('.katex-display')).toBeVisible({ timeout: 30000 })
+  await dialog.screenshot({ path: test.info().outputPath('math-expanded.png') })
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
 
   traffic.expectClean()
 })

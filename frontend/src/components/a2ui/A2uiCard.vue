@@ -6,7 +6,8 @@
 
 <script setup>
 /**
- * Card: its one child in the app's card frame, or, in a Pano doc, on a
+ * Card: its one child in the app's card frame, on a tint a shade off the
+ * page so the card reads as one object, or, in a Pano doc, on a
  * smaller note taped to the doc, leaning as notes do.
  */
 import A2uiNode from './A2uiNode.vue'
@@ -22,7 +23,7 @@ defineProps({ c: { type: Object, required: true }, ctx: { type: Object, required
     <span aria-hidden="true" :class="ctx.pano.tape" class="absolute -top-2.5 left-1/2 -translate-x-1/2 -rotate-2 w-16 h-5 rounded-[2px]"></span>
     <A2uiNode :id="c.child" :ctx="ctx" />
   </div>
-  <div v-else data-test="a2ui-card" class="min-w-0 rounded-xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3 @min-[32rem]/a2ui:p-4">
+  <div v-else data-test="a2ui-card" class="min-w-0 rounded-xl border border-zinc-200/80 dark:border-white/[0.07] bg-zinc-50 dark:bg-white/[0.035] p-3 @min-[32rem]/a2ui:p-4">
     <A2uiNode :id="c.child" :ctx="ctx" />
   </div>
 </template>

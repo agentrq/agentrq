@@ -12,25 +12,35 @@
  * default slot draws a pill's content, `{ option, on }`, for an icon beside
  * or instead of its label; `stretch` shares the full width between the pills.
  * With `:model-value` and `@update:model-value`, the parent decides.
+ * `block` is the small switch in a rich block's header (Preview | Code): equal
+ * pills, the picked one marked by a highlight that slides between them.
  */
-import { nextTick, useId, useTemplateRef } from 'vue'
+import { computed, nextTick, useId, useTemplateRef } from 'vue'
 import { CHAT_TOGGLE_TRACK, chatSegmentClass } from '../utils/formStyles'
 import { useTooltipStore } from '../stores/tooltipStore'
 
 const picked = defineModel({ type: [String, Number, Boolean], default: '' })
-defineProps({
+const props = defineProps({
   // { value, label, test?, tip?, id? }; `test` becomes the pill's data-test,
   // `tip` the tooltip shown on pointing at it, and `id` its radio's id.
   options: { type: Array, required: true },
   uppercase: Boolean,
   // Inside the task chat: its smaller toggle, as Agent | Human there.
   chat: Boolean,
+  // In a rich block's header: Preview | Code.
+  block: Boolean,
   stretch: Boolean,
   // Where a pill's tip opens.
   tipPlacement: { type: String, default: 'bottom' },
 })
 
 const name = `segment-${useId()}`
+// Where the block switch's highlight sits: under the picked pill.
+const slide = computed(() => {
+  const count = props.options.length
+  const at = Math.max(0, props.options.findIndex((option) => option.value === picked.value))
+  return { width: `calc((100% - 4px) / ${count})`, transform: `translateX(${at * 100}%)` }
+})
 const group = useTemplateRef('group')
 // Not v-model: a parent that refuses a pick leaves the clicked radio checked
 // with nothing to re-render it, and a second click on it fires no change.
@@ -52,6 +62,17 @@ function hideTip(option) {
   <div v-if="chat" ref="group" role="radiogroup" :class="[CHAT_TOGGLE_TRACK, stretch && 'w-full flex-nowrap']">
     <label v-for="option in options" :key="String(option.value)" :data-test="option.test" @mouseenter="showTip($event, option, tipPlacement)" @mouseleave="hideTip(option)" @click="hideTip(option)"
       :class="[chatSegmentClass(option.value === picked), stretch && 'flex-1']">
+      <input type="radio" :id="option.id" :name="name" :value="String(option.value)" :checked="option.value === picked" class="sr-only" @change="pick(option)" @keydown.enter.prevent />
+      <slot :option="option" :on="option.value === picked">{{ option.label }}</slot>
+    </label>
+  </div>
+  <div v-else-if="block" ref="group" role="radiogroup" data-test="segment-block"
+    class="relative inline-grid grid-flow-col auto-cols-fr p-0.5 rounded-lg bg-black/[0.04] dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.06]">
+    <span aria-hidden="true" data-test="segment-slide" :style="slide"
+          class="absolute top-0.5 bottom-0.5 left-0.5 rounded-md bg-white dark:bg-white/[0.1] shadow-sm ring-1 ring-black/[0.06] dark:ring-0 transition-transform duration-200 ease-out motion-reduce:transition-none"></span>
+    <label v-for="option in options" :key="String(option.value)" :data-test="option.test" @mouseenter="showTip($event, option, tipPlacement)" @mouseleave="hideTip(option)" @click="hideTip(option)"
+      class="relative inline-flex items-center justify-center h-6 px-2.5 rounded-md text-[12px] leading-4 font-medium cursor-pointer select-none transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gray-900/20 dark:has-[:focus-visible]:ring-white/25"
+      :class="option.value === picked ? 'text-gray-900 dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'">
       <input type="radio" :id="option.id" :name="name" :value="String(option.value)" :checked="option.value === picked" class="sr-only" @change="pick(option)" @keydown.enter.prevent />
       <slot :option="option" :on="option.value === picked">{{ option.label }}</slot>
     </label>

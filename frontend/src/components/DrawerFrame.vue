@@ -41,6 +41,8 @@ const props = defineProps({
   source: { type: String, required: true },
   /** The document to frame: an extension's drawer frame unless named. */
   src: { type: String, default: '' },
+  /** In the dialog that opens it to read: the drawer draws it larger. */
+  wide: Boolean,
 });
 
 const emit = defineEmits(['failed', 'drawn']);
@@ -86,6 +88,7 @@ function draw() {
       url: props.url,
       source: props.source,
       theme: isDark.value ? 'dark' : 'light',
+      wide: props.wide,
       // The frame cannot read this page's stylesheet, so the colour it should
       // draw in is handed over with the request.
       colour: isDark.value ? '#e4e4e7' : '#18181b',

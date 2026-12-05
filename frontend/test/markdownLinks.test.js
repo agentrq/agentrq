@@ -370,7 +370,7 @@ describe('copy buttons', () => {
 describe('code block copy buttons', () => {
   const mount = (markdown) => {
     document.body.innerHTML = `<div id="root">${renderMarkdown(markdown)}</div>`;
-    return [...document.querySelectorAll('pre > button')];
+    return [...document.querySelectorAll('.md-copy-code')];
   };
 
   it('offers to copy exactly the code, without the fence or a trailing newline', () => {
@@ -397,12 +397,58 @@ describe('code block copy buttons', () => {
 
     expect(document.querySelector('pre code').textContent).toBe('echo hi\n');
   });
+
+  it('frames the block under a header naming its language, "text" when it has none', () => {
+    mount('```bash\nls\n```\n\n```\nplain\n```');
+
+    const frames = [...document.querySelectorAll('.md-code')];
+    expect(frames.map((frame) => frame.querySelector('.rich-head .rich-lang').textContent)).toEqual(['bash', 'text']);
+    for (const frame of frames) {
+      expect(frame.classList.contains('rich-block')).toBe(true);
+      expect(frame.querySelector('.rich-head .md-copy-code .rich-btn-label').textContent).toBe('Copy');
+      expect(frame.lastElementChild.tagName).toBe('PRE');
+    }
+  });
+
+  it('numbers the lines of a longer block in a gutter outside the code', () => {
+    mount('```js\na()\nb()\nc()\n```');
+
+    const pre = document.querySelector('pre');
+    expect(pre.classList.contains('rich-code')).toBe(true);
+    const gutter = pre.querySelector('.rich-gutter');
+    expect(gutter.textContent).toBe('1\n2\n3');
+    expect(gutter.getAttribute('aria-hidden')).toBe('true');
+    expect(pre.querySelector('code').textContent).toBe('a()\nb()\nc()\n');
+    expect(document.querySelector('.md-copy-code').getAttribute(COPY_TEXT_ATTR)).toBe('a()\nb()\nc()');
+  });
+
+  it('leaves a one-line block unnumbered', () => {
+    mount('```\nls\n```');
+
+    expect(document.querySelector('.rich-gutter')).toBeNull();
+    expect(document.querySelector('pre').classList.contains('rich-code')).toBe(false);
+  });
+});
+
+describe('tables', () => {
+  it('sits each table in a frame of its own', () => {
+    document.body.innerHTML = renderMarkdown('| a | b |\n|---|---|\n| 1 | 2 |\n\ntext\n\n| c |\n|---|\n| 3 |');
+
+    const frames = [...document.querySelectorAll('.md-table')];
+    expect(frames).toHaveLength(2);
+    for (const frame of frames) {
+      expect(frame.classList.contains('rich-block')).toBe(true);
+      expect(frame.children).toHaveLength(1);
+      expect(frame.firstElementChild.tagName).toBe('TABLE');
+    }
+    expect(frames[0].querySelector('th').textContent).toBe('a');
+  });
 });
 
 describe('isCodeCopyEvent', () => {
   it('is true for a click on a code block copy button, icon included', () => {
     document.body.innerHTML = renderMarkdown('```\nls\n```');
-    const button = document.querySelector('pre > button');
+    const button = document.querySelector('.md-copy-code');
 
     expect(isCodeCopyEvent({ type: 'click', target: button })).toBe(true);
     expect(isCodeCopyEvent({ type: 'click', target: button.querySelector('svg') })).toBe(true);
