@@ -19,7 +19,7 @@ opened full size in a tab when you want the room.
 | Open AgentRQ | Click the toolbar button, or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> |
 | Open full size, in a tab | **Full size** in the header, <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>, or right-click the button → **Open full size** |
 | Use a self-hosted server | Right-click → **Options** |
-| Let your agents use a website's tools | Turn on detection in the popup, then **Share** a site that lights up the icon |
+| Let your agents use a website | Turn on detection in the popup, then **Share** the site you are on |
 | Stop sharing a website | **Stop sharing** in the popup, or **Stop** in Options → **Shared websites** |
 
 Chrome stops a popup at 800×600 and closes it when you click elsewhere, so the
@@ -31,7 +31,22 @@ tab. Once signed in there, the popup is signed in too.
 
 ## Websites' tools
 
-Some websites offer tools to AI agents through
+Share any https site with one of your workspaces from the popup, and its agents
+can use its pages in your own signed-in Chrome.
+
+**Page tools.** Every shared site also offers eight tools of its own making,
+whether or not it has WebMCP: `page.snapshot` (the page's title, the elements
+an agent can act on, numbered, and its visible text), `page.screenshot` (a
+picture of what the page shows, as an image), `page.click`, `page.type`,
+`page.press`, `page.scroll`, `page.navigate` and `page.waitFor`. The extension
+runs them through Chrome's debugger, so Chrome shows its "started debugging
+this browser" bar while an agent is working, until a minute after the last
+call. Clicks, typing, keys and navigation ask for your approval like any tool
+not marked read-only. `page.type` never types into a password or card field,
+`page.navigate` never leaves the shared site, and only the page itself is read,
+never its iframes.
+
+Some websites also offer tools to AI agents through
 [WebMCP](https://github.com/webmachinelearning/webmcp). With detection on, the
 toolbar icon shows a green count on a site that offers some, and the popup
 offers to share that site with one of your workspaces. Its agents can then list
@@ -65,9 +80,11 @@ extension has access to that site. Without it the app shows as signed out
 however signed in the browser is. A self-hosted server's access is asked for
 when you save it in Options, and given back when you switch away. The other
 permissions are `contextMenus` for the right-click menu, `storage` for your
-settings and shared sites, and `scripting` and `tabs` for site tools: to add
+settings and shared sites, `scripting` and `tabs` for site tools: to add
 the detection script to pages once you allow it, and to find, and reopen, the
-tab a call needs.
+tab a call needs, and `debugger` for page tools. Chrome cannot ask for
+`debugger` later, so it is on the install prompt; it attaches only to a tab of a
+site you shared, when an agent calls a page tool.
 
 ## Publishing
 

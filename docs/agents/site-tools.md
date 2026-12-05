@@ -5,6 +5,9 @@
 Workspace agents list and call the WebMCP tools of websites the human shares from the Chrome extension.
 
 - **Native WebMCP only.** The observer wraps the page's own `document.modelContext`/`navigator.modelContext` and does nothing without one. Never define a polyfill: it would put tools on pages that never offered any.
+- **Page tools (`page.*`, `src/page.js`) are the worker's, not the page's**: run over `chrome.debugger` in an isolated world, announced with every share, and they win a name a site also uses. Only `snapshot`/`screenshot`/`scroll`/`waitFor` are read-only; marking any other one read-only skips the human's approval.
+- **`page.type` refuses password and `cc-*` fields, and `page.navigate` the share's other origins**, whatever the human always-allowed: the approval is per tool, not per field or URL.
+- **`debugger` cannot be an optional permission**, so it is on the install prompt. Attach only to a tab of the shared origin, checked after it loads, and detach when idle: Chrome's bar shows while attached.
 - **Top frame only** (`allFrames: false`). Otherwise ads and embeds could contribute tools to the site. It is also what keeps the popup's framed app unobserved.
 - **The server's own app is shareable like any site** (a tab of it, not the popup), so an agent can drive the human's AgentRQ UI, `navigate` included. Nothing reaches an agent until the human shares it; don't add an `excludeMatches` for it back.
 - **The observer deletes the bridge's nonce before any page script runs.** A page that reads it can forge calls and results. Chrome runs `document_start` scripts in *id* order, so `agentrq-bridge` must sort before `agentrq-observer`.

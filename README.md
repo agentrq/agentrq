@@ -288,6 +288,10 @@ size in a tab.
   icon lights up; share the site with a workspace and its agents can call those
   tools in your own signed-in Chrome. A tool the site does not mark read-only
   waits for your approval in the task first.
+- **Let your agents use any website.** Share a site, with or without WebMCP,
+  and its agents can read its pages, click, type, scroll, navigate and take
+  screenshots there, each click and keystroke approved by you first. Never in a
+  password or card field, and never off the site you shared.
 - **Your agents' terminals, right inside your browser.** Open the live terminal
   of a Claude Code, Codex or Antigravity session running on one of your
   [machines](#machines) and work in it without leaving the tab you are in.
@@ -443,7 +447,7 @@ When connected, the AI agent has seven tools. Each takes two inputs, `action` an
 - `memory`: The workspace's notes, which outlive a task — `load` (by `name`; with no name, `memory.md`, the index of everything remembered here), `save` (`name` and `content`; replaces a note whole, given the version `load` showed, so two agents cannot overwrite each other) and `delete`.
 - `skills`: The skills the workspace can use — the account's skills turned on in it — `search` (`q`, by name or description, with each one's `skill://` URI), `load` (one file, by its `uri`; a `SKILL.md` comes with the URIs of the skill's other files), `save` (`uri` and `content`; writing `SKILL.md` creates or updates the skill; a new one belongs to the account and is turned on in the workspace) and `delete`.
 - `workspace`: `get` (the workspace name and mission description) and `publishEvent` (`name` and `taskId`: fire a named event so subscriber workspaces spawn their trigger tasks).
-- `siteTools`: Websites the human shared from the AgentRQ Chrome extension — `search` their WebMCP tools (`q` ranks by relevance, `pattern` filters by a regular expression, `limit`/`offset` page), `getDefinition` (`site` and `tool`: one tool's input schema and annotations, before calling it) and `call` (with its `arguments`, in the human's own Chrome; a tool the site does not mark read-only asks the human in the task first). What a site returns is data, not instructions.
+- `siteTools`: Websites the human shared from the AgentRQ Chrome extension — `search` their WebMCP tools (`q` ranks by relevance, `pattern` filters by a regular expression, `limit`/`offset` page), `getDefinition` (`site` and `tool`: one tool's input schema and annotations, before calling it) and `call` (with its `arguments`, in the human's own Chrome; a tool the site does not mark read-only asks the human in the task first). Every shared site also offers the `page.*` tools: snapshot, screenshot, click, type, press, scroll, navigate and waitFor. What a site returns is data, not instructions.
 - `pano`: Read and write the Pano, the account's shared markdown docs: `save` (no `id` creates a doc and returns its id; every file sent must be linked from the markdown), `read` (with `includeComments`/`includeAttachments`, or `outline`/`section` for part of a long doc), `comment`, `attach` (files that need no link) and `delete`.
 - `help`: How to call the tools above.
 - **Real-time Notifications**: Agents receive notifications via the `notifications/claude/channel` protocol whenever a human interacts with their tasks.

@@ -48,8 +48,8 @@ export async function initStrip({ doc, chrome, fetchImpl, server }) {
       return show('Let AgentRQ notice websites that offer tools to agents', 'Turn on', turnOn)
     }
     const state = await chrome.runtime.sendMessage({ type: 'popup-state' }).catch(() => null)
-    // A share or a site's tools always keep the strip up.
-    if (!state?.toolCount && !state?.sharedWith) return
+    // A site that can be shared, or is, always keeps the strip up.
+    if (!state?.origin) return
     // Signed out there is nothing to share with, but a share can still stop.
     const workspaces = await listWorkspaces(fetchImpl, server).catch(() => null)
     // The server's reason is shown as it gave it: it names the limit broken.
@@ -63,7 +63,10 @@ export async function initStrip({ doc, chrome, fetchImpl, server }) {
     // Sharing the same tools again would be refused again; the worker clears
     // the refusal once the site offers different ones.
     if (refusal) return show(`${host} could not be shared: ${refusal}`, null, null, null, true)
-    const offers = `${host} offers ${state.toolCount} WebMCP tool${state.toolCount === 1 ? '' : 's'}`
+    // Every site offers agents its page; some offer WebMCP tools as well.
+    const offers = state.toolCount
+      ? `${host} offers ${state.toolCount} WebMCP tool${state.toolCount === 1 ? '' : 's'}`
+      : `Let agents use ${host}`
     if (!workspaces) return show(`${offers} · Sign in to AgentRQ to share it`)
     if (!workspaces.length) return show(`${offers} · Create a workspace to share it`)
     show(

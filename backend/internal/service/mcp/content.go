@@ -9,8 +9,8 @@ import (
 	"fmt"
 )
 
-// Content is a block of a tool result or a prompt message. The servers here
-// only ever send text.
+// Content is a block of a tool result or a prompt message: text, or an image
+// a shared site's page tool returned.
 type Content interface {
 	MarshalJSON() ([]byte, error)
 	isContent()
@@ -36,6 +36,27 @@ func (c *TextContent) MarshalJSON() ([]byte, error) {
 	}{"text", c.Text, c.Meta, c.Annotations})
 }
 
+// ImageContent is an image block, which the servers here send but never read
+// back. Data is the image, base64-encoded, as the protocol carries it.
+type ImageContent struct {
+	Data        string
+	MIMEType    string
+	Meta        Meta
+	Annotations *Annotations
+}
+
+func (*ImageContent) isContent() {}
+
+func (c *ImageContent) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Type        string       `json:"type"`
+		Data        string       `json:"data"`
+		MIMEType    string       `json:"mimeType"`
+		Meta        Meta         `json:"_meta,omitempty"`
+		Annotations *Annotations `json:"annotations,omitempty"`
+	}{"image", c.Data, c.MIMEType, c.Meta, c.Annotations})
+}
+
 // wireContent is a content block as read off the wire.
 type wireContent struct {
 	Type        string       `json:"type"`
@@ -44,6 +65,7 @@ type wireContent struct {
 	Annotations *Annotations `json:"annotations,omitempty"`
 }
 
+// contentFromWire reads a text block back. Images are only ever sent.
 func contentFromWire(w *wireContent) (Content, error) {
 	if w == nil {
 		return nil, fmt.Errorf("nil content")

@@ -28,6 +28,16 @@ func TestTextContentAlwaysWritesText(t *testing.T) {
 		t.Errorf("text block = %s", data)
 	}
 	(&TextContent{}).isContent()
+
+	data, _ = (&ImageContent{Data: "AAAA", MIMEType: "image/jpeg"}).MarshalJSON()
+	if string(data) != `{"type":"image","data":"AAAA","mimeType":"image/jpeg"}` {
+		t.Errorf("image block = %s", data)
+	}
+	data, _ = (&ImageContent{Data: "AAAA", MIMEType: "image/png", Meta: Meta{"k": 1}, Annotations: &Annotations{Priority: 1}}).MarshalJSON()
+	if string(data) != `{"type":"image","data":"AAAA","mimeType":"image/png","_meta":{"k":1},"annotations":{"priority":1}}` {
+		t.Errorf("image block with meta = %s", data)
+	}
+	(&ImageContent{}).isContent()
 }
 
 // Only text content is read back; anything else is refused by type.

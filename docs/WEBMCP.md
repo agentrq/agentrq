@@ -106,7 +106,8 @@ workspace.
 extension needs it to notice which pages offer tools. It reads nothing else.
 
 **Share a site.** On a page that offers tools, the AgentRQ icon shows how many.
-Open the popup, pick a workspace, and click **Share**. Only sites you share are
+Open the popup, pick a workspace, and click **Share**. A site with no WebMCP can
+be shared too, for its page tools (below). Only sites you share are
 visible to agents, and each site goes to one workspace. **Stop sharing** in the
 popup, or the **Shared websites** list in Options, takes it away again.
 
@@ -118,6 +119,18 @@ and `offset`; with neither `q` nor `pattern` the tools come by name),
 it. From a terminal, `agentrq-ws site-tools`, `agentrq-ws site-tool` and
 `agentrq-ws call-site-tool` do the same.
 
+**Page tools.** Every shared site also offers eight tools of its own making,
+whether or not it has WebMCP: `page.snapshot` (the page's title, the elements
+an agent can act on, numbered, and its visible text), `page.screenshot` (a
+picture of what the page shows, as an image), `page.click`, `page.type`,
+`page.press`, `page.scroll`, `page.navigate` and `page.waitFor`. The extension
+runs them through Chrome's debugger, so Chrome shows its "started debugging
+this browser" bar while an agent is working, until a minute after the last
+call. Clicks, typing, keys and navigation ask for your approval like any tool
+not marked read-only. `page.type` never types into a password or card field,
+`page.navigate` never leaves the shared site, and only the page itself is read,
+never its iframes.
+
 **Approvals.** A tool the site marks read-only runs straight away. Anything else
 asks you in the task first: **Allow once**, **Always allow** that tool on that
 site, or **Deny**.
@@ -128,8 +141,8 @@ to the site. Otherwise the agent is told why the call failed.
 
 Some limits:
 
-- Only browsers with native WebMCP. The extension never adds the API to a page
-  that lacks it.
+- A site's own tools need native WebMCP. The extension never adds the API to a
+  page that lacks it; its page tools are offered to agents, never to the page.
 - Only the page itself, never its iframes, so an ad or an embed cannot offer
   tools.
 - A site's tools and results come from that site. Agents are told to treat them

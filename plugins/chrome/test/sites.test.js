@@ -6,6 +6,7 @@ import { test } from 'node:test'
 
 import { install } from '../src/extension.js'
 import { lastRefusal, listShares, reconcile, share, unshare } from '../src/shares.js'
+import { PAGE_TOOLS } from '../src/page.js'
 import { ALL_SITES, TOOL_WAIT } from '../src/sites.js'
 import { fakeChrome, fakeTimers, fakeWebSocketClass, settle } from './fake-chrome.js'
 
@@ -53,8 +54,8 @@ test('a restarted worker reconnects and re-announces every share from storage', 
   ws().open()
   await settle()
   assert.deepEqual(sent('announce'), [
-    { type: 'announce', origin: GH, workspaceId: 'ws1', lastUrl: `${GH}/me`, tools: [hi] },
-    { type: 'announce', origin: 'https://b.com', workspaceId: 'ws2', lastUrl: 'https://b.com/', tools: [] },
+    { type: 'announce', origin: GH, workspaceId: 'ws1', lastUrl: `${GH}/me`, tools: [...PAGE_TOOLS, hi] },
+    { type: 'announce', origin: 'https://b.com', workspaceId: 'ws2', lastUrl: 'https://b.com/', tools: PAGE_TOOLS },
   ])
 })
 
@@ -112,7 +113,7 @@ test('a page’s tools set its badge; a shared site’s are remembered and annou
   await settle()
   assert.deepEqual([chrome.action.badges.get(7).text, chrome.action.badges.get(8).text, chrome.action.badges.get(10).text], ['2', '1', ''])
   assert.equal(chrome.action.badges.has(9), false)
-  assert.deepEqual(sent('announce').at(-1), { type: 'announce', origin: GH, workspaceId: 'ws1', lastUrl: `${GH}/repo`, tools: [hi, del] })
+  assert.deepEqual(sent('announce').at(-1), { type: 'announce', origin: GH, workspaceId: 'ws1', lastUrl: `${GH}/repo`, tools: [...PAGE_TOOLS, hi, del] })
   assert.equal(sent('announce').filter((f) => f.origin !== GH).length, 0)
   assert.deepEqual((await listShares(chrome))[GH].tools, [hi, del])
 })
@@ -126,7 +127,7 @@ test('sharing opens the socket; moving announces; stopping withdraws, and the la
   assert.equal(sockets.length, 1)
   ws().open()
   await settle()
-  assert.deepEqual(sent('announce'), [{ type: 'announce', origin: GH, workspaceId: 'ws1', lastUrl: `${GH}/repo`, tools: [hi] }])
+  assert.deepEqual(sent('announce'), [{ type: 'announce', origin: GH, workspaceId: 'ws1', lastUrl: `${GH}/repo`, tools: [...PAGE_TOOLS, hi] }])
 
   await share(chrome, 'https://b.com', 'ws1', 'https://b.com/')
   await share(chrome, GH, 'ws2', `${GH}/repo`)
@@ -219,6 +220,43 @@ test('a call runs in the site’s most recently used tab and its result goes bac
     { type: 'result', callId: 'c2', error: 'the page withdrew getGreeting' },
     { type: 'result', callId: 'c3', text: '' },
   ])
+})
+
+test('a page tool runs through the debugger, whatever the page offers, and its picture goes back with its text', async () => {
+  const { chrome, ws, sent } = await start({ shares: stored })
+  ws().open()
+  chrome.tabs.list.push({ id: 7, url: `${GH}/me`, title: 'Me', status: 'complete', active: true })
+  Object.assign(chrome.debugger.answers, {
+    'Page.getFrameTree': { frameTree: { frame: { id: 'main', url: `${GH}/me` } } },
+    'Page.createIsolatedWorld': { executionContextId: 9 },
+    'Runtime.evaluate': { result: { value: { x: 0, y: 0, width: 800, height: 600, dpr: 1 } } },
+    'Page.captureScreenshot': { data: 'AAAA' },
+  })
+  ws().receive({ type: 'call', callId: 'p1', origin: GH, tool: 'page.screenshot', arguments: {} })
+  await settle()
+  assert.deepEqual(sent('result'), [{ type: 'result', callId: 'p1', text: `Now at ${GH}/me (Me).`, image: { data: 'AAAA', mimeType: 'image/jpeg' } }])
+  // The page itself is never asked.
+  assert.deepEqual(chrome.tabs.sent, [])
+
+  // A site this browser no longer shares is never read, whatever the server asks.
+  ws().receive({ type: 'call', callId: 'p2', origin: 'https://b.com', tool: 'page.snapshot' })
+  await settle()
+  assert.deepEqual(sent('result')[1], { type: 'result', callId: 'p2', error: 'https://b.com is no longer shared' })
+  assert.equal(chrome.calls.some(([name]) => name === 'tabs.create'), false)
+
+  // Cancelled from Chrome's debugging bar, page tools stop on the site until it is shared again.
+  chrome.debugger.onDetach.fire({ tabId: 7 }, 'canceled_by_user')
+  ws().receive({ type: 'call', callId: 'p3', origin: GH, tool: 'page.screenshot', arguments: {} })
+  await settle()
+  assert.match(sent('result')[2].error, /^the human stopped page tools on https:\/\/github\.com/)
+  chrome.storage.onChanged.fire({ shares: { oldValue: stored, newValue: { ...stored, 'https://b.com': stored[GH] } } }, 'local')
+  ws().receive({ type: 'call', callId: 'p4', origin: GH, tool: 'page.screenshot', arguments: {} })
+  await settle()
+  assert.match(sent('result')[3].error, /^the human stopped page tools/)
+  chrome.storage.onChanged.fire({ shares: { oldValue: {}, newValue: stored } }, 'local')
+  ws().receive({ type: 'call', callId: 'p5', origin: GH, tool: 'page.screenshot', arguments: {} })
+  await settle()
+  assert.equal(sent('result')[4].image.data, 'AAAA')
 })
 
 test('with no tab of the site open, its last page opens in the background and the call waits for the tool', async () => {
@@ -334,9 +372,17 @@ test('the popup is told what the front tab offers and who it is shared with', as
   chrome.tabs.active = { id: 4, url: 'https://b.com/' }
   assert.deepEqual(await ask(), { origin: 'https://b.com', url: 'https://b.com/', tools: [del], toolCount: 1, sharedWith: null, refusal: null })
 
-  // The tab has moved on to a page that has not said anything.
+  // The tab has moved on to a page that has not said anything: it offers no
+  // tools of its own, and can still be shared for its page tools.
   chrome.tabs.active = { id: 4, url: 'https://c.com/' }
-  assert.equal((await ask()).origin, null)
+  assert.deepEqual(await ask(), { origin: 'https://c.com', url: 'https://c.com/', tools: [], toolCount: 0, sharedWith: null, refusal: null })
+  // A page the server would not accept cannot be shared.
+  for (const url of ['http://example.com/', 'chrome://newtab/', 'file:///tmp/a.html']) {
+    chrome.tabs.active = { id: 4, url }
+    assert.equal((await ask()).origin, null, url)
+  }
+  chrome.tabs.active = { id: 4, url: 'http://localhost:5173/' }
+  assert.equal((await ask()).origin, 'http://localhost:5173')
 
   // A shared site is still reported while its page offers nothing.
   chrome.tabs.active = { id: 4, url: `${GH}/other` }
@@ -352,12 +398,12 @@ test('the popup is told what the front tab offers and who it is shared with', as
   chrome.tabs.sendMessage = async (tabId, message) => (tabId === 11 && message.type === 'site-tools' ? { type: 'site-tools', tools: [hi] } : null)
   assert.deepEqual(await ask(), { origin: 'https://fresh.com', url: 'https://fresh.com/page', tools: [hi], toolCount: 1, sharedWith: null, refusal: null })
 
-  // A tab with no bridge listening (e.g. chrome://) rejects sendMessage and offers nothing.
+  // A tab with no bridge listening rejects sendMessage and offers no tools of its own.
   chrome.tabs.active = { id: 12, url: 'https://quiet.com/' }
   chrome.tabs.sendMessage = async () => {
     throw new Error('Could not establish connection.')
   }
-  assert.equal((await ask()).origin, null)
+  assert.deepEqual(await ask(), { origin: 'https://quiet.com', url: 'https://quiet.com/', tools: [], toolCount: 0, sharedWith: null, refusal: null })
 })
 
 test('a website’s page cannot ask for the popup’s state, and a failure to find the front tab answers null', async () => {

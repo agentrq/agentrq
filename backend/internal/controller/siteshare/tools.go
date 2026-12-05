@@ -73,16 +73,16 @@ func (b Tools) AllowAlways(ctx context.Context, workspaceID, userID int64, origi
 
 // Call routes through this instance's hub. A browser whose socket another
 // instance holds cannot be reached from here: calls are never relayed.
-func (b Tools) Call(ctx context.Context, userID int64, share entity.SiteShare, tool string, args json.RawMessage) (string, error) {
+func (b Tools) Call(ctx context.Context, userID int64, share entity.SiteShare, tool string, args json.RawMessage) (string, *sitetools.Image, error) {
 	if share.InstanceID != b.Hub.InstanceID() && !b.Hub.Online(userID, share.BrowserID) {
-		return "", sitetools.ErrOtherInstance
+		return "", nil, sitetools.ErrOtherInstance
 	}
 	f, err := b.Hub.Call(ctx, userID, share.BrowserID, share.Origin, tool, args)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if f.Error != "" {
-		return "", &sitetools.ToolFailedError{Message: f.Error}
+		return "", nil, &sitetools.ToolFailedError{Message: f.Error}
 	}
-	return f.Text, nil
+	return f.Text, f.Image, nil
 }
