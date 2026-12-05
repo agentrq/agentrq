@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +45,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/team"
 	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
+	"github.com/agentrq/agentrq/backend/internal/controller/terminalaccess"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
@@ -547,7 +547,7 @@ func New(cfg Config) (*App, error) {
 
 	// ── MCP manager ───────────────────────────────────────────────────────────
 	mcpManager := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
-		workspace, workspaceOwner, contentID := mcpWorkspace(context.Background(), repo, workspaceID, userID)
+		workspace, workspaceOwner, contentID := agentworkspace.Resolve(context.Background(), repo, workspaceID, userID)
 		agentWorkspace := agentworkspace.New(agentworkspace.Deps{Repo: repo, IDs: ids, PubSub: pubsubSvc, Changed: crudCtrl.GitSyncChanged}, workspaceID, contentID, workspaceOwner, workspace)
 		memory := agentWorkspace.Memory()
 		tasks := agenttask.New(agenttask.Deps{Repo: repo, PubSub: pubsubSvc, Bus: bus, IDs: ids, Writers: crudCtrl, Names: taskAgentCtrl}, workspaceID, workspaceOwner, workspace)
@@ -888,7 +888,7 @@ func New(cfg Config) (*App, error) {
 	// The browser's terminal socket, on the mux for the same hijacking reason.
 	mux.Handle("/api/v1/sessions/{id}/terminal", &machine.ViewerHandler{
 		Relay:  machineRelay,
-		Lookup: sessionLookup{repo: repo, tokens: tokenSvc},
+		Lookup: terminalaccess.Lookup{Repo: repo, Tokens: tokenSvc},
 		SessionID: func(r *http.Request) uint64 {
 			return uint64(monoflake.IDFromBase62(r.PathValue("id")).Int64())
 		},
@@ -1163,86 +1163,6 @@ func countTerminalView(rec terminalViewCounter, open bool) func(*http.Request, u
 			Open:        open,
 		})
 	}
-}
-
-// sessionLookup answers "may this request watch this session, and as whom".
-//
-// It is the authorisation boundary for the terminal socket, and it is
-// deliberately not the relay's job: the relay copies bytes, and a component
-// that copies bytes should not also be the thing deciding who may see them.
-type sessionLookup struct {
-	repo   base.Repository
-	tokens auth.TokenService
-}
-
-// viewerClaims says who is asking, by whichever of the two credentials the
-// socket accepts.
-//
-// A ticket is preferred because it is the one that always works. The cookie
-// only reaches this endpoint from a page on the server's own origin: the
-// desktop app's page is served from app://, Electron's handler forwards HTTP
-// but not WebSocket upgrades, so the socket URL there is necessarily absolute
-// and its upgrade is cross-site — and a browser withholds a SameSite=Lax
-// cookie from a cross-site request. That is why the desktop terminal sat on
-// "connecting" and the browser's worked.
-//
-// The cookie stays accepted rather than being replaced. It is the same
-// authorisation either way, it costs nothing to keep, and dropping it would
-// mean a page loaded before a deploy loses its terminal on the next reconnect
-// for no reason anybody could see.
-func (l sessionLookup) viewerClaims(r *http.Request, sessionID uint64) (*auth.Claims, error) {
-	if ticket := r.URL.Query().Get("ticket"); ticket != "" {
-		// Bound to this session, not merely to this person. A ticket is a
-		// bearer credential in a URL, so the narrowest scope that still works
-		// is the right one.
-		return l.tokens.ValidateTerminalTicket(ticket, strconv.FormatUint(sessionID, 10))
-	}
-
-	cookie, err := r.Cookie("at")
-	if err != nil {
-		return nil, err
-	}
-	return l.tokens.ValidateSessionToken(cookie.Value)
-}
-
-func (l sessionLookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attachment, error) {
-	claims, err := l.viewerClaims(r, sessionID)
-	if err != nil {
-		return machine.Attachment{}, err
-	}
-	userID := monoflake.IDFromBase62(claims.Subject).Int64()
-	if userID == 0 {
-		return machine.Attachment{}, fmt.Errorf("app: unreadable subject")
-	}
-
-	// Scoped to the user by the query itself rather than by a check after it.
-	// A session belonging to somebody else is not found, which is also the
-	// right thing to tell the caller.
-	sess, err := l.repo.GetSession(r.Context(), int64(sessionID), userID)
-	if err != nil {
-		return machine.Attachment{}, err
-	}
-	m, err := l.repo.GetMachine(r.Context(), sess.MachineID, userID)
-	if err != nil {
-		return machine.Attachment{}, err
-	}
-
-	// A display name, never the email address: presence answers "who else is
-	// typing", which does not require handing every viewer another person's
-	// contact details. A user with no name set is still someone, so they get
-	// a placeholder rather than an empty entry nobody can interpret.
-	name := "Someone"
-	if u, err := l.repo.SystemGetUser(r.Context(), userID); err == nil && u.Name != "" {
-		name = u.Name
-	}
-
-	return machine.Attachment{
-		MachineID:   m.ID,
-		InstanceID:  m.InstanceID,
-		UserID:      userID,
-		WorkspaceID: sess.WorkspaceID,
-		ViewerName:  name,
-	}, nil
 }
 
 func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, tokenSvc auth.TokenService) http.Handler {
