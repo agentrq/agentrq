@@ -131,7 +131,7 @@ func (c Controller) UpdateMessageMetadata(ctx context.Context, taskID int64, mes
 	if err == nil {
 		uid := c.uid()
 		latest, _ := c.Repo.GetTask(ctx, c.workspaceID, taskID, uid)
-		c.publishTask(mapper.FromModelTaskToView(latest))
+		c.publishTask(mapper.FromTaskEntityToEventView(modelMapper.FromTaskModelToTaskEntity(latest)))
 
 		// Slack and telemetry read it off the CRUD topic.
 		c.PubSub.Publish(context.Background(), pubsub.PublishRequest{

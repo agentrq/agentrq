@@ -11,9 +11,7 @@ import (
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
-	"gorm.io/datatypes"
 )
 
 const taskRoute = "/workspaces/:id/tasks/:taskID"
@@ -320,42 +318,6 @@ func TestTaskConversationMCPResponses(t *testing.T) {
 	checkResponse(t, FromTaskEntityToTaskResourceMCPResponse(fullTask, msgs, true), view.TaskResource{
 		ID: b62(101), WorkspaceID: b62(20), Title: "Ship", Status: "ongoing", UpdatedAt: at.Add(1), AwaitingReply: true, Messages: want,
 	})
-}
-
-func TestFromModelTaskToView(t *testing.T) {
-	m := model.Task{ID: 101, CreatedAt: at, UpdatedAt: at.Add(1), WorkspaceID: 20, CreatedBy: "human", Assignee: "agent",
-		Status: "ongoing", Title: "Ship", Body: "b", Response: "allow", ReplyText: "ok",
-		Attachments: []byte(`[{"id":"a1","filename":"a.png","mimeType":"image/png","data":"","url":"https://cdn/a1"}]`),
-		Messages: []model.Message{
-			{ID: 77, CreatedAt: at, TaskID: 101, UserID: 9, Sender: "agent", Text: "On it",
-				Attachments: []byte(`[{"id":"a2","filename":"b.txt","mimeType":"text/plain","data":"AA=="}]`),
-				Metadata:    datatypes.JSON(`{"kind":"permission"}`)},
-			{ID: 78, CreatedAt: at, TaskID: 101, UserID: 9, Sender: "human", Text: "Thanks"},
-		},
-		ToolCalls:     []model.ToolCall{{ID: 5, CreatedAt: at, TaskID: 101, WorkspaceID: 20, ToolName: "Bash", Description: "list", InputPreview: "ls", Status: "allowed"}},
-		ToolCallCount: 3, CronSchedule: "@daily", ParentID: 100, SortOrder: 1.5, AllowAllCommands: true, ClearContext: true,
-		EventID: 10, WorkflowID: 5, CompletionTriggerType: 2, CreatedByWorkspaceID: 30}
-	want := fullTaskView
-	// A live update names no choice: the row has only its IDs.
-	want.ChosenAgent, want.ChosenModel, want.ChosenEffort = "", "", ""
-	want.Messages = []view.Message{
-		{ID: b62(77), CreatedAt: at, TaskID: b62(101), UserID: b62(9), Sender: "agent", Text: "On it",
-			Attachments: []view.Attachment{{ID: "a2", Filename: "b.txt", MimeType: "text/plain", Data: "AA=="}},
-			Metadata:    datatypes.JSON(`{"kind":"permission"}`)},
-		// The stored metadata is passed on as it is, even when there is none.
-		{ID: b62(78), CreatedAt: at, TaskID: b62(101), UserID: b62(9), Sender: "human", Text: "Thanks", Metadata: datatypes.JSON(nil)},
-	}
-	if got := FromModelTaskToView(m); !reflect.DeepEqual(got, want) {
-		t.Errorf("got  %+v\nwant %+v", got, want)
-	}
-
-	// Stored attachments that are not JSON are left out rather than failing
-	// the event; the lists are empty, not nil.
-	got := FromModelTaskToView(model.Task{ID: 102, Attachments: []byte(`{`)})
-	wantBare := view.Task{ID: b62(102), Messages: []view.Message{}, ToolCalls: []view.ToolCall{}}
-	if !reflect.DeepEqual(got, wantBare) {
-		t.Errorf("got  %+v\nwant %+v", got, wantBare)
-	}
 }
 
 func TestTaskChangesMCPResponse(t *testing.T) {

@@ -66,6 +66,7 @@ Mappers transform data between the different layers (View <-> Entity <-> Model).
     - Example: `func FromProviderToolViewToProviderToolEntity(e view.ProviderTool) entity.ProviderTool`
     - Example: `func FromProviderToolEntitiesToProviderToolViews(es []entity.ProviderTool) []view.ProviderTool`
     - Example: `func FromProviderToolModelToProviderToolEntity(m model.ProviderTool) entity.ProviderTool`
+- **No view from a model**: `internal/mapper/api` imports no model (`TestHandlersImportNoModelsOrRepository`); map a row to its entity first. A live event's task is `FromTaskEntityToEventView`, which keeps each message's metadata as stored, `null` included; `FromEntityTaskToView` re-encodes it, and pages hold what an event sends.
 
 ### Entities (`internal/data/entity/`)
 

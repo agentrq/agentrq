@@ -204,3 +204,16 @@ func TestFromToolCallEntityToToolCallModel(t *testing.T) {
 		t.Errorf("mapped back as\n%+v\nwant\n%+v", back, e)
 	}
 }
+
+// A stored plan reads back field for field; no plan is none.
+func TestFromTaskPlanModelToTaskPlanEntity(t *testing.T) {
+	at := time.Date(2026, 12, 5, 6, 0, 0, 0, time.UTC)
+	got := FromTaskPlanModelToTaskPlanEntity(&model.TaskPlan{ID: 44, Content: "- [ ] Read", Version: 3, CreatedAt: at, UpdatedAt: at.Add(time.Minute)})
+	want := &entity.TaskPlan{ID: 44, Content: "- [ ] Read", Version: 3, CreatedAt: at, UpdatedAt: at.Add(time.Minute)}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("plan = %+v, want %+v", got, want)
+	}
+	if FromTaskPlanModelToTaskPlanEntity(nil) != nil {
+		t.Error("no plan came back as one")
+	}
+}

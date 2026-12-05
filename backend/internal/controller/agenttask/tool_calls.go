@@ -54,6 +54,6 @@ func (c Controller) AnswerToolCall(ctx context.Context, id int64, status, output
 func (c Controller) publishToolCall(tc model.ToolCall) {
 	c.Bus.Publish(c.workspaceID, c.owner, eventbus.Event{
 		Type:    ToolCallUpdatedEvent,
-		Payload: mapper.FromModelToolCallToUpdatedView(c.workspaceID, tc),
+		Payload: mapper.FromToolCallEntityToUpdatedView(c.workspaceID, modelMapper.FromToolCallModelToToolCallEntity(tc)),
 	})
 }

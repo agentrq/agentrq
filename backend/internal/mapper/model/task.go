@@ -163,3 +163,11 @@ func FromToolCallEntityToToolCallModel(tc entity.ToolCall) model.ToolCall {
 		Output:       tc.Output,
 	}
 }
+
+// FromTaskPlanModelToTaskPlanEntity is a stored plan, or nil for none.
+func FromTaskPlanModelToTaskPlanEntity(p *model.TaskPlan) *entity.TaskPlan {
+	if p == nil {
+		return nil
+	}
+	return &entity.TaskPlan{ID: p.ID, Content: p.Content, Version: p.Version, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+}

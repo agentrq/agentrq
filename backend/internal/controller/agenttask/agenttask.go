@@ -200,7 +200,7 @@ func (c Controller) task(ctx context.Context, taskID int64) (model.Task, error) 
 
 // taskView is the task as the page is sent it, each reply named.
 func (c Controller) taskView(ctx context.Context, t model.Task) view.Task {
-	v := mapper.FromModelTaskToView(t)
+	v := mapper.FromTaskEntityToEventView(modelMapper.FromTaskModelToTaskEntity(t))
 	NameMessages(ctx, c.Writers, t.Messages, v.Messages)
 	return v
 }

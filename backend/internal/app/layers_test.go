@@ -142,7 +142,9 @@ func TestHandlersImportNoModelsOrRepository(t *testing.T) {
 		{under: "internal/handler", banned: []string{"internal/data/model", "internal/repository"}},
 		// The workspace MCP server is a handler too: the agent's transport.
 		{under: "internal/controller/mcp", banned: []string{"internal/data/model", "internal/repository"}},
-		{under: "internal/mapper/api", banned: []string{"internal/repository"}},
+		// The API mappers turn entities into views: no model, so a view is never
+		// built straight from a stored row.
+		{under: "internal/mapper/api", banned: []string{"internal/data/model", "internal/repository"}},
 	}
 	for _, r := range rules {
 		checked := 0
