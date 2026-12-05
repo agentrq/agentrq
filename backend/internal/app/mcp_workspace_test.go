@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 
@@ -54,3 +55,5 @@ func TestMCPWorkspaceResolvesAForkToItsParent(t *testing.T) {
 		t.Errorf("unreadable: %s, %d; want the caller and itself", gotOwner, content)
 	}
 }
+
+var errRepo = errors.New("database unavailable")

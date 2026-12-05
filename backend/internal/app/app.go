@@ -38,6 +38,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
 	"github.com/agentrq/agentrq/backend/internal/controller/pub"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
+	"github.com/agentrq/agentrq/backend/internal/controller/siteshare"
 	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	"github.com/agentrq/agentrq/backend/internal/controller/taskagent"
@@ -587,7 +588,7 @@ func New(cfg Config) (*App, error) {
 			memory.Delete,
 			&skillStore{crud: crudCtrl, workspaceID: workspaceID, userID: workspaceOwner},
 			agentPano,
-			siteToolsBackend{repo: repo, hub: siteHub},
+			siteshare.Tools{Repo: repo, Hub: siteHub},
 			tasks.RecordToolCall,
 			tasks.AnswerToolCall,
 			tasks.Plans(),
@@ -903,7 +904,7 @@ func New(cfg Config) (*App, error) {
 	// Never also a Fiber route: the mux would shadow it.
 	mux.Handle("/api/v1/browser/connect", &sitetools.Handler{
 		Hub:       siteHub,
-		Store:     siteShareStore{repo: repo, ids: ids},
+		Store:     siteshare.Store{Repo: repo, IDs: ids},
 		Auth:      browserTicketAuth(tokenSvc),
 		OnShare:   countSiteShare(crudCtrl, true),
 		OnUnshare: countSiteShare(crudCtrl, false),

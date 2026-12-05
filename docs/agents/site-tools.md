@@ -1,4 +1,4 @@
-# Site tools (`plugins/chrome`, `backend/internal/controller/sitetools/`)
+# Site tools (`plugins/chrome`, `backend/internal/controller/sitetools/`, `backend/internal/controller/siteshare/`)
 
 > Read before changing the extension's content scripts or worker, the browser socket, or `siteTools.search`/`siteTools.getDefinition`/`siteTools.call`.
 

@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package app
+package siteshare
 
 import (
 	"context"
@@ -13,8 +13,8 @@ import (
 	"github.com/golang/mock/gomock"
 	"gorm.io/gorm"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 )
@@ -36,15 +36,15 @@ func (c *browserConn) Send(f sitetools.Frame) error {
 
 func (c *browserConn) Close() error { return nil }
 
-func newSiteToolsBackend(t *testing.T) (siteToolsBackend, *mock_repository.MockRepository, *sitetools.Hub) {
+func newTools(t *testing.T) (Tools, *mock_repository.MockRepository, *sitetools.Hub) {
 	t.Helper()
 	repo := mock_repository.NewMockRepository(gomock.NewController(t))
 	hub := sitetools.NewHub("here", func() string { return "call-1" })
-	return siteToolsBackend{repo: repo, hub: hub}, repo, hub
+	return Tools{Repo: repo, Hub: hub}, repo, hub
 }
 
-func TestSiteToolsBackendList(t *testing.T) {
-	b, repo, hub := newSiteToolsBackend(t)
+func TestToolsList(t *testing.T) {
+	b, repo, hub := newTools(t)
 	hub.Add(7, "b1", &browserConn{hub: hub})
 	hub.Add(7, "b3", &browserConn{hub: hub})
 	repo.EXPECT().ListSiteSharesForWorkspace(gomock.Any(), int64(70), int64(7)).Return([]model.SiteShare{
@@ -72,16 +72,16 @@ func TestSiteToolsBackendList(t *testing.T) {
 	}
 }
 
-func TestSiteToolsBackendListError(t *testing.T) {
-	b, repo, _ := newSiteToolsBackend(t)
+func TestToolsListError(t *testing.T) {
+	b, repo, _ := newTools(t)
 	repo.EXPECT().ListSiteSharesForWorkspace(gomock.Any(), int64(70), int64(7)).Return(nil, errRepo)
 	if _, err := b.List(context.Background(), 70, 7); !errors.Is(err, errRepo) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
-func TestSiteToolsBackendGet(t *testing.T) {
-	b, repo, _ := newSiteToolsBackend(t)
+func TestToolsGet(t *testing.T) {
+	b, repo, _ := newTools(t)
 	repo.EXPECT().GetSiteShare(gomock.Any(), int64(70), int64(7), "https://a.test").
 		Return(model.SiteShare{Origin: "https://a.test", Tools: `[{"name":"search"}]`}, nil)
 	repo.EXPECT().GetSiteShare(gomock.Any(), int64(70), int64(7), "https://none.test").
@@ -100,8 +100,8 @@ func TestSiteToolsBackendGet(t *testing.T) {
 	}
 }
 
-func TestSiteToolsBackendAllowAlways(t *testing.T) {
-	b, repo, _ := newSiteToolsBackend(t)
+func TestToolsAllowAlways(t *testing.T) {
+	b, repo, _ := newTools(t)
 	repo.EXPECT().GetSiteShare(gomock.Any(), int64(70), int64(7), "https://a.test").
 		Return(model.SiteShare{ID: 9, AlwaysAllow: `["fork"]`}, nil).Times(2)
 	repo.EXPECT().SetSiteShareAlwaysAllow(gomock.Any(), int64(9), []string{"fork", "star"}).Return(nil)
@@ -115,19 +115,19 @@ func TestSiteToolsBackendAllowAlways(t *testing.T) {
 	}
 }
 
-func TestSiteToolsBackendAllowAlwaysLookupFails(t *testing.T) {
-	b, repo, _ := newSiteToolsBackend(t)
+func TestToolsAllowAlwaysLookupFails(t *testing.T) {
+	b, repo, _ := newTools(t)
 	repo.EXPECT().GetSiteShare(gomock.Any(), int64(70), int64(7), "https://a.test").Return(model.SiteShare{}, errRepo)
 	if err := b.AllowAlways(context.Background(), 70, 7, "https://a.test", "star"); !errors.Is(err, errRepo) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
-func TestSiteToolsBackendCall(t *testing.T) {
-	b, _, hub := newSiteToolsBackend(t)
+func TestToolsCall(t *testing.T) {
+	b, _, hub := newTools(t)
 	conn := &browserConn{hub: hub, reply: sitetools.Frame{Text: "3 results"}}
 	hub.Add(7, "b1", conn)
-	share := mcp.SiteShareView{Site: "https://a.test", BrowserID: "b1", InstanceID: "here"}
+	share := entity.SiteShare{Origin: "https://a.test", BrowserID: "b1", InstanceID: "here"}
 
 	text, err := b.Call(context.Background(), 7, share, "search", json.RawMessage(`{"q":"x"}`))
 	if err != nil || text != "3 results" {
@@ -138,7 +138,7 @@ func TestSiteToolsBackendCall(t *testing.T) {
 	}
 
 	conn.reply = sitetools.Frame{Error: "not signed in"}
-	var failed *mcp.SiteToolFailedError
+	var failed *sitetools.ToolFailedError
 	if _, err := b.Call(context.Background(), 7, share, "search", nil); !errors.As(err, &failed) || failed.Message != "not signed in" {
 		t.Errorf("page error = %v", err)
 	}
@@ -151,15 +151,15 @@ func TestSiteToolsBackendCall(t *testing.T) {
 	}
 }
 
-func TestSiteToolsBackendCallUnreachable(t *testing.T) {
-	b, _, _ := newSiteToolsBackend(t)
-	here := mcp.SiteShareView{Site: "https://a.test", BrowserID: "b1", InstanceID: "here"}
+func TestToolsCallUnreachable(t *testing.T) {
+	b, _, _ := newTools(t)
+	here := entity.SiteShare{Origin: "https://a.test", BrowserID: "b1", InstanceID: "here"}
 	if _, err := b.Call(context.Background(), 7, here, "search", nil); !errors.Is(err, sitetools.ErrOffline) {
 		t.Errorf("offline here = %v", err)
 	}
 	there := here
 	there.InstanceID = "elsewhere"
-	if _, err := b.Call(context.Background(), 7, there, "search", nil); !errors.Is(err, mcp.ErrSiteOtherInstance) {
+	if _, err := b.Call(context.Background(), 7, there, "search", nil); !errors.Is(err, sitetools.ErrOtherInstance) {
 		t.Errorf("another instance = %v", err)
 	}
 }

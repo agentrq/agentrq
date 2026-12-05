@@ -6,6 +6,7 @@ package crud
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -3131,4 +3132,37 @@ func (v SessionView) SharesAgent(o SessionView) bool {
 		return o.Kind != ClaudeCodeKind
 	}
 	return o.RunsAgent(SessionAgent(v.Kind, v.Agent))
+}
+
+// SiteShare is one site shared into a workspace from the Chrome extension,
+// with the WebMCP tools its page last registered.
+type SiteShare struct {
+	UserID, WorkspaceID           int64
+	Origin, BrowserID, InstanceID string
+	LastURL                       string
+	Tools                         []SiteTool
+	AlwaysAllow                   []string
+	// Online is set only for the agent: the browser that shared the site is
+	// connected to this instance.
+	Online bool
+}
+
+// SiteTool is one WebMCP tool a page registered.
+type SiteTool struct {
+	Name        string               `json:"name"`
+	Description string               `json:"description"`
+	InputSchema json.RawMessage      `json:"inputSchema,omitempty"`
+	Annotations *SiteToolAnnotations `json:"annotations,omitempty"`
+}
+
+// SiteToolAnnotations are the page's hints about a tool.
+type SiteToolAnnotations struct {
+	ReadOnlyHint    *bool `json:"readOnlyHint,omitempty"`
+	DestructiveHint *bool `json:"destructiveHint,omitempty"`
+}
+
+// ReadOnly is true only for an explicit readOnlyHint: true; anything else
+// needs the human's approval.
+func (t SiteTool) ReadOnly() bool {
+	return t.Annotations != nil && t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint
 }
