@@ -47,6 +47,11 @@ Services provide low-level utility or integration logic (e.g., SMTP, Image proce
 - **Methods**: Every service method MUST accept `ctx context.Context` as its FIRST parameter. This ensures consistent trace propagation and situational timeout management across the infrastructure.
 - **Interface**: Define a `Service` interface to allow for situational mocking and dependency injection.
 
+### Repositories (`internal/repository/`)
+
+- A repository method takes and returns primitive types and models, or a filter of its own such as `base.TaskFilter`, never an entity; the controller maps between them with `internal/mapper/model`. An error a caller must tell apart is the repository's own type (`base.UnfinishedForkError`), which the controller turns into the entity error. `TestRepositoryImportsNoEntities` fails on any import of `internal/data/entity`: direct, through another package, or in a test.
+- Who made a request reaches the repository as ids in `internal/data/attribution`, which `entity.WithTaskAgent` and `entity.WithAgentWorkspace` set; keep calling those.
+
 ### Mappers (`internal/mapper/{transport}/`, `internal/mapper/model/`)
 
 Mappers transform data between the different layers (View <-> Entity <-> Model). Focus on explicitly naming the source and target formats. Mappers must not return error. It can return `nil` if the conversion is not possible. The validation should be done in the controller/service layers.

@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/tasklatency"
 	"github.com/glebarez/sqlite"
@@ -161,8 +160,9 @@ func TestMergeForkIntoParent_RefusesAnUnfinishedTaskAndMovesNothing(t *testing.T
 			seedForkTask(t, db, wfFork, 300, status)
 
 			_, err := repo.MergeForkIntoParent(context.Background(), wfFork, wfParent)
-			if !errors.Is(err, entity.ErrForkUnfinished) {
-				t.Fatalf("the merge returned %v, want ErrForkUnfinished", err)
+			var unfinished *UnfinishedForkError
+			if !errors.As(err, &unfinished) || unfinished.Left != 1 {
+				t.Fatalf("the merge returned %v, want an UnfinishedForkError counting 1", err)
 			}
 			if err.Error() != "1 task in this fork is not finished" {
 				t.Errorf("the error says %q, want \"1 task in this fork is not finished\"", err.Error())

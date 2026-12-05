@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -121,7 +121,7 @@ func byIDs(db *gorm.DB, ids []int64) *gorm.DB {
 // the change, if any, comes from the context, already registered, and so does
 // the workspace it works for.
 func recordTaskStateTransition(tx *gorm.DB, t model.Task, from, to model.TaskState) error {
-	agent := entity.GetTaskAgent(tx.Statement.Context)
+	agent := attribution.AgentOf(tx.Statement.Context)
 	if err := tx.Create(&model.TaskStateTransition{
 		UserID:        t.UserID,
 		WorkspaceID:   t.WorkspaceID,
@@ -130,7 +130,7 @@ func recordTaskStateTransition(tx *gorm.DB, t model.Task, from, to model.TaskSta
 		ToState:       to,
 		AgentID:       agent.ID,
 		AgentModelID:  agent.ModelID,
-		ByWorkspaceID: entity.GetAgentWorkspace(tx.Statement.Context),
+		ByWorkspaceID: attribution.Workspace(tx.Statement.Context),
 	}).Error; err != nil {
 		return err
 	}

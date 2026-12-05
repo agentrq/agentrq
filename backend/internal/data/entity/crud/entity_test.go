@@ -7,6 +7,8 @@ package crud
 import (
 	"context"
 	"testing"
+
+	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 )
 
 // Every case in Action.String() exists to give a raw stored value a name in
@@ -196,6 +198,23 @@ func TestAgentWorkspaceContext(t *testing.T) {
 	}
 	if got := GetAgentWorkspace(WithAgentWorkspace(context.Background(), 42)); got != 42 {
 		t.Errorf("GetAgentWorkspace = %d, want 42", got)
+	}
+}
+
+// The repository reads who made a request through attribution, so what these
+// helpers attach must reach it there, and the last agent attached wins there
+// too, its ids with it, as it does for GetTaskAgent.
+func TestAgentContextReachesAttribution(t *testing.T) {
+	agent := TaskAgent{Name: "claude-code", Model: "Opus", Effort: "high", ID: 7, ModelID: 8, EffortID: 9}
+	ctx := WithAgentWorkspace(WithTaskAgent(context.Background(), agent), 42)
+	if got := attribution.AgentOf(ctx); got != (attribution.Agent{ID: 7, ModelID: 8, EffortID: 9}) {
+		t.Errorf("attribution.AgentOf = %+v, want the agent's ids", got)
+	}
+	if got := attribution.Workspace(ctx); got != 42 {
+		t.Errorf("attribution.Workspace = %d, want 42", got)
+	}
+	if got := attribution.AgentOf(WithTaskAgent(ctx, TaskAgent{Name: "unregistered"})); got != (attribution.Agent{}) {
+		t.Errorf("after an unregistered agent, attribution.AgentOf = %+v, want zero", got)
 	}
 }
 
