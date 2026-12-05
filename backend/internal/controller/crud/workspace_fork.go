@@ -15,6 +15,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/datatypes"
@@ -79,7 +80,7 @@ func (c *controller) ForkWorkspace(ctx context.Context, req entity.ForkWorkspace
 			Actor:        entity.ActorHuman,
 		})
 	}
-	w := fromModelWorkspaceToEntity(created)
+	w := modelMapper.FromWorkspaceModelToWorkspaceEntity(created)
 	w.ForkOf = &entity.WorkspaceRef{ID: parent.ID, Name: parent.Name}
 	return &entity.ForkWorkspaceResponse{Workspace: w}, nil
 }
@@ -130,7 +131,7 @@ func (c *controller) MergeFork(ctx context.Context, req entity.MergeForkRequest)
 		if err != nil {
 			continue
 		}
-		tasks = append(tasks, c.fromModelTaskToEntity(t))
+		tasks = append(tasks, modelMapper.FromTaskModelToTaskEntity(t))
 	}
 	return &entity.MergeForkResponse{
 		ParentID:   monoflake.ID(fork.ForkOfID).String(),

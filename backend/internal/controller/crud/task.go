@@ -16,6 +16,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
@@ -200,7 +201,7 @@ func (c *controller) CreateTask(ctx context.Context, req entity.CreateTaskReques
 		c.emitPanoEvent(ctx, entity.ActionPanoLink, userID, 0, req.PanoDocID)
 	}
 
-	task := c.fromModelTaskToEntity(created)
+	task := modelMapper.FromTaskModelToTaskEntity(created)
 	takeTaskChoice(&task, req.Task)
 	return &entity.CreateTaskResponse{Task: task}, nil
 }
@@ -224,7 +225,7 @@ func (c *controller) ListTaskToolCalls(ctx context.Context, req entity.ListTaskT
 	if err != nil {
 		return nil, err
 	}
-	return &entity.ListTaskToolCallsResponse{ToolCalls: fromModelToolCallsToEntity(tcs)}, nil
+	return &entity.ListTaskToolCallsResponse{ToolCalls: modelMapper.FromToolCallModelsToToolCallEntities(tcs)}, nil
 }
 
 // GetTaskPlan reads the plan of a task of the caller's, nil when the task has
@@ -244,24 +245,6 @@ func (c *controller) GetTaskPlan(ctx context.Context, req entity.GetTaskPlanRequ
 	return &entity.GetTaskPlanResponse{Plan: &entity.TaskPlan{
 		ID: p.ID, Content: p.Content, Version: p.Version, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}}, nil
-}
-
-func fromModelToolCallsToEntity(tcs []model.ToolCall) []entity.ToolCall {
-	res := make([]entity.ToolCall, len(tcs))
-	for i, tc := range tcs {
-		res[i] = entity.ToolCall{
-			ID:           tc.ID,
-			CreatedAt:    tc.CreatedAt,
-			TaskID:       tc.TaskID,
-			WorkspaceID:  tc.WorkspaceID,
-			ToolName:     tc.ToolName,
-			Description:  tc.Description,
-			InputPreview: tc.InputPreview,
-			Status:       tc.Status,
-			Output:       tc.Output,
-		}
-	}
-	return res
 }
 
 func (c *controller) GetTask(ctx context.Context, req entity.GetTaskRequest) (*entity.GetTaskResponse, error) {
@@ -296,7 +279,7 @@ func (c *controller) GetTask(ctx context.Context, req entity.GetTaskRequest) (*e
 	for i, d := range docs {
 		panoDocs[i] = entity.PanoDoc{ID: d.ID, Title: d.Title}
 	}
-	named := []entity.Task{c.fromModelTaskToEntity(m)}
+	named := []entity.Task{modelMapper.FromTaskModelToTaskEntity(m)}
 	if err := c.nameTaskChoices(ctx, named); err != nil {
 		return nil, err
 	}
@@ -373,7 +356,7 @@ func (c *controller) ListTasks(ctx context.Context, req entity.ListTasksRequest)
 func (c *controller) taskListResponse(ctx context.Context, ms []model.Task, forCards bool) (*entity.ListTasksResponse, error) {
 	tasks := make([]entity.Task, len(ms))
 	for i, m := range ms {
-		tasks[i] = c.fromModelTaskToEntity(m)
+		tasks[i] = modelMapper.FromTaskModelToTaskEntity(m)
 	}
 	if err := c.nameTaskChoices(ctx, tasks); err != nil {
 		return nil, err
@@ -431,7 +414,7 @@ func (c *controller) ListTaskChanges(ctx context.Context, req entity.ListTaskCha
 	res := &entity.ListTaskChangesResponse{Tasks: make([]entity.Task, len(ms))}
 	for i, m := range ms {
 		ids[i] = m.ID
-		res.Tasks[i] = c.fromModelTaskToEntity(m)
+		res.Tasks[i] = modelMapper.FromTaskModelToTaskEntity(m)
 	}
 	if res.NewMessages, err = c.repository.CountNewMessages(ctx, ids, req.Since, exclude); err != nil {
 		return nil, err
@@ -450,7 +433,7 @@ func (c *controller) ListTaskChanges(ctx context.Context, req entity.ListTaskCha
 	// When the others last changed each task: its newest move or message.
 	res.LastMessages, res.ChangedAt = make(map[int64]entity.Message, len(last)), moved
 	for id, m := range last {
-		res.LastMessages[id] = fromModelMessageToEntity(m)
+		res.LastMessages[id] = modelMapper.FromMessageModelToMessageEntity(m)
 		if m.CreatedAt.After(moved[id]) {
 			res.ChangedAt[id] = m.CreatedAt
 		}
@@ -629,9 +612,9 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	uid = monoflake.IDFromBase62(req.UserID).Int64()
 	latest, err := c.repository.GetTask(ctx, req.WorkspaceID, req.TaskID, uid)
 	if err != nil {
-		return &entity.RespondToTaskResponse{Task: c.fromModelTaskToEntity(updated), Reopened: reopened}, nil
+		return &entity.RespondToTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated), Reopened: reopened}, nil
 	}
-	return &entity.RespondToTaskResponse{Task: c.fromModelTaskToEntity(latest), Reopened: reopened}, nil
+	return &entity.RespondToTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(latest), Reopened: reopened}, nil
 }
 
 func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTaskStatusRequest) (*entity.UpdateTaskStatusResponse, error) {
@@ -695,7 +678,7 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 		})
 	}
 
-	return &entity.UpdateTaskStatusResponse{Task: c.fromModelTaskToEntity(updated)}, nil
+	return &entity.UpdateTaskStatusResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
 
 func (c *controller) UpdateTaskOrder(ctx context.Context, req entity.UpdateTaskOrderRequest) (*entity.UpdateTaskOrderResponse, error) {
@@ -723,7 +706,7 @@ func (c *controller) UpdateTaskOrder(ctx context.Context, req entity.UpdateTaskO
 		ResourceID:   updated.ID,
 		Actor:        entity.ActorHuman,
 	})
-	return &entity.UpdateTaskOrderResponse{Task: c.fromModelTaskToEntity(updated)}, nil
+	return &entity.UpdateTaskOrderResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
 
 func (c *controller) UpdateTaskAssignee(ctx context.Context, req entity.UpdateTaskAssigneeRequest) (*entity.UpdateTaskAssigneeResponse, error) {
@@ -757,7 +740,7 @@ func (c *controller) UpdateTaskAssignee(ctx context.Context, req entity.UpdateTa
 		Actor:        entity.ActorHuman,
 	})
 
-	return &entity.UpdateTaskAssigneeResponse{Task: c.fromModelTaskToEntity(updated)}, nil
+	return &entity.UpdateTaskAssigneeResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
 
 // UpdateTaskTitle renames a task in any status, but only within
@@ -796,7 +779,7 @@ func (c *controller) UpdateTaskTitle(ctx context.Context, req entity.UpdateTaskT
 		Actor:        entity.ActorHuman,
 	})
 
-	return &entity.UpdateTaskTitleResponse{Task: c.fromModelTaskToEntity(updated)}, nil
+	return &entity.UpdateTaskTitleResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
 
 func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (*entity.MoveTaskResponse, error) {
@@ -856,7 +839,7 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 		Actor:        entity.ActorHuman,
 	})
 
-	return &entity.MoveTaskResponse{Task: c.fromModelTaskToEntity(updated)}, nil
+	return &entity.MoveTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
 
 func (c *controller) UpdateTaskAllowAllCommands(ctx context.Context, req entity.UpdateTaskAllowAllCommandsRequest) (*entity.UpdateTaskAllowAllCommandsResponse, error) {
@@ -886,7 +869,7 @@ func (c *controller) UpdateTaskAllowAllCommands(ctx context.Context, req entity.
 		Actor:        entity.ActorHuman,
 	})
 
-	return &entity.UpdateTaskAllowAllCommandsResponse{Task: c.fromModelTaskToEntity(updated)}, nil
+	return &entity.UpdateTaskAllowAllCommandsResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
 
 func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
@@ -984,9 +967,9 @@ func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, 
 	// Fetch latest state with messages
 	latest, err := c.repository.GetTask(ctx, workspaceID, m.ID, msg.UserID)
 	if err != nil {
-		return c.fromModelTaskToEntity(updated), nil
+		return modelMapper.FromTaskModelToTaskEntity(updated), nil
 	}
-	return c.fromModelTaskToEntity(latest), nil
+	return modelMapper.FromTaskModelToTaskEntity(latest), nil
 }
 
 func (c *controller) DeleteTask(ctx context.Context, req entity.DeleteTaskRequest) (*entity.DeleteTaskResponse, error) {
@@ -1079,75 +1062,6 @@ func (c *controller) UpdateMessageMetadata(ctx context.Context, req entity.Updat
 		Actor:        entity.ActorHuman,
 	})
 	return nil
-}
-
-func fromModelMessageToEntity(msg model.Message) entity.Message {
-	var msgAtts []entity.Attachment
-	if len(msg.Attachments) > 0 {
-		_ = json.Unmarshal(msg.Attachments, &msgAtts)
-	}
-	var metadata any
-	if len(msg.Metadata) > 0 {
-		_ = json.Unmarshal(msg.Metadata, &metadata)
-	}
-	return entity.Message{
-		ID:            msg.ID,
-		CreatedAt:     msg.CreatedAt,
-		TaskID:        msg.TaskID,
-		UserID:        msg.UserID,
-		Sender:        msg.Sender,
-		Text:          msg.Text,
-		Attachments:   msgAtts,
-		Metadata:      metadata,
-		AgentID:       msg.AgentID,
-		AgentModelID:  msg.AgentModelID,
-		AgentEffortID: msg.AgentEffortID,
-	}
-}
-
-func (c *controller) fromModelTaskToEntity(m model.Task) entity.Task {
-	var atts []entity.Attachment
-	if len(m.Attachments) > 0 {
-		_ = json.Unmarshal(m.Attachments, &atts)
-	}
-
-	msgs := make([]entity.Message, len(m.Messages))
-	for i, msg := range m.Messages {
-		msgs[i] = fromModelMessageToEntity(msg)
-	}
-
-	return entity.Task{
-		ID:                    m.ID,
-		CreatedAt:             m.CreatedAt,
-		UpdatedAt:             m.UpdatedAt,
-		WorkspaceID:           m.WorkspaceID,
-		UserID:                m.UserID,
-		CreatedBy:             m.CreatedBy,
-		Assignee:              m.Assignee,
-		Status:                m.Status,
-		Title:                 m.Title,
-		Body:                  m.Body,
-		Response:              m.Response,
-		ReplyText:             m.ReplyText,
-		Attachments:           atts,
-		Messages:              msgs,
-		ToolCalls:             fromModelToolCallsToEntity(m.ToolCalls),
-		ToolCallCount:         m.ToolCallCount,
-		CronSchedule:          m.CronSchedule,
-		ParentID:              m.ParentID,
-		SortOrder:             m.SortOrder,
-		AllowAllCommands:      m.AllowAllCommands,
-		ClearContext:          m.ClearContext,
-		EventID:               m.EventID,
-		WorkflowID:            m.WorkflowID,
-		WorkflowDepth:         m.WorkflowDepth,
-		CompletionTriggerType: m.CompletionTriggerType,
-		CreatedByWorkspaceID:  m.CreatedByWorkspaceID,
-		AgentNoteID:           m.AgentNoteID,
-		ChosenAgentID:         m.AgentID,
-		ChosenModelID:         m.AgentModelID,
-		ChosenEffortID:        m.AgentEffortID,
-	}
 }
 
 func (c *controller) GetAttachment(ctx context.Context, req entity.GetAttachmentRequest) (*entity.GetAttachmentResponse, error) {
@@ -1261,7 +1175,7 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 		ResourceID:   updated.ID,
 		Actor:        entity.ActorHuman,
 	})
-	task := c.fromModelTaskToEntity(updated)
+	task := modelMapper.FromTaskModelToTaskEntity(updated)
 	takeTaskChoice(&task, choice)
 	return &entity.UpdateScheduledTaskResponse{Task: task}, nil
 }

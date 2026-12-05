@@ -12,6 +12,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -105,7 +106,7 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 	c.emitEvent(ctx, entity.CRUDEvent{Action: entity.ActionTaskUpdate, WorkspaceID: updated.WorkspaceID, UserID: updated.UserID,
 		ResourceType: entity.ResourceTask, ResourceID: updated.ID, Actor: entity.ActorHuman})
 
-	task := c.fromModelTaskToEntity(updated)
+	task := modelMapper.FromTaskModelToTaskEntity(updated)
 	takeTaskChoice(&task, to)
 	return &entity.HandOffTaskResponse{Task: task}, nil
 }

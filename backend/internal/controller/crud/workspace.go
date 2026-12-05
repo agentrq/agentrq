@@ -14,6 +14,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -103,7 +104,7 @@ func (c *controller) CreateWorkspace(ctx context.Context, req entity.CreateWorks
 		Actor:        entity.ActorHuman,
 	})
 	return &entity.CreateWorkspaceResponse{
-		Workspace: fromModelWorkspaceToEntity(created),
+		Workspace: modelMapper.FromWorkspaceModelToWorkspaceEntity(created),
 	}, nil
 }
 
@@ -113,7 +114,7 @@ func (c *controller) GetWorkspace(ctx context.Context, req entity.GetWorkspaceRe
 	if err != nil {
 		return nil, err
 	}
-	w := fromModelWorkspaceToEntity(m)
+	w := modelMapper.FromWorkspaceModelToWorkspaceEntity(m)
 	w.AgentAsking = c.agentsAsking(ctx, uid)[w.ID]
 	if !req.TeamTexts {
 		return &entity.GetWorkspaceResponse{Workspace: w}, nil
@@ -152,7 +153,7 @@ func (c *controller) ListWorkspaces(ctx context.Context, req entity.ListWorkspac
 	}
 	workspaces := make([]entity.Workspace, len(ms))
 	for i, m := range ms {
-		workspaces[i] = fromModelWorkspaceToEntity(m)
+		workspaces[i] = modelMapper.FromWorkspaceModelToWorkspaceEntity(m)
 	}
 	if err := c.withForkInfo(ctx, workspaces); err != nil {
 		return nil, err
@@ -456,7 +457,7 @@ func (c *controller) UpdateWorkspace(ctx context.Context, req entity.UpdateWorks
 		Actor:        entity.ActorHuman,
 	})
 	return &entity.UpdateWorkspaceResponse{
-		Workspace: fromModelWorkspaceToEntity(updated),
+		Workspace: modelMapper.FromWorkspaceModelToWorkspaceEntity(updated),
 		ForkIDs:   forkIDs,
 	}, nil
 }
@@ -595,35 +596,5 @@ func (c *controller) SystemGetWorkspace(ctx context.Context, id int64) (entity.W
 	if err != nil {
 		return entity.Workspace{}, err
 	}
-	return fromModelWorkspaceToEntity(m), nil
-}
-
-func fromModelWorkspaceToEntity(m model.Workspace) entity.Workspace {
-	res := entity.Workspace{
-		ID:                    m.ID,
-		CreatedAt:             m.CreatedAt,
-		UpdatedAt:             m.UpdatedAt,
-		UserID:                m.UserID,
-		Name:                  m.Name,
-		Description:           m.Description,
-		Icon:                  m.Icon,
-		ArchivedAt:            m.ArchivedAt,
-		AutoAllowedTools:      make([]string, 0),
-		AllowAllCommands:      m.AllowAllCommands,
-		ClearContextDefault:   m.ClearContextDefault,
-		SelfLearningLoopNote:  m.SelfLearningLoopNote,
-		InputSendDelaySeconds: m.InputSendDelaySeconds,
-		WorkingDirectory:      m.WorkingDirectory,
-		ForkOfID:              m.ForkOfID,
-	}
-	if len(m.AutoAllowedTools) > 0 {
-		_ = json.Unmarshal(m.AutoAllowedTools, &res.AutoAllowedTools)
-	}
-	if len(m.NotificationSettings) > 0 {
-		var ns entity.NotificationSettings
-		if err := json.Unmarshal(m.NotificationSettings, &ns); err == nil {
-			res.NotificationSettings = &ns
-		}
-	}
-	return res
+	return modelMapper.FromWorkspaceModelToWorkspaceEntity(m), nil
 }

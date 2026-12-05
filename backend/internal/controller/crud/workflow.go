@@ -12,7 +12,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/datatypes"
 )
@@ -84,7 +84,7 @@ func (c *controller) CreateWorkflow(ctx context.Context, req entity.CreateWorkfl
 		}
 		return nil, err
 	}
-	return &entity.CreateWorkflowResponse{Workflow: mapper.FromModelWorkflowToEntity(created)}, nil
+	return &entity.CreateWorkflowResponse{Workflow: modelMapper.FromWorkflowModelToWorkflowEntity(created)}, nil
 }
 
 func (c *controller) GetWorkflow(ctx context.Context, req entity.GetWorkflowRequest) (*entity.GetWorkflowResponse, error) {
@@ -93,7 +93,7 @@ func (c *controller) GetWorkflow(ctx context.Context, req entity.GetWorkflowRequ
 	if err != nil {
 		return nil, err
 	}
-	return &entity.GetWorkflowResponse{Workflow: mapper.FromModelWorkflowToEntity(w)}, nil
+	return &entity.GetWorkflowResponse{Workflow: modelMapper.FromWorkflowModelToWorkflowEntity(w)}, nil
 }
 
 func (c *controller) ListWorkflows(ctx context.Context, req entity.ListWorkflowsRequest) (*entity.ListWorkflowsResponse, error) {
@@ -104,7 +104,7 @@ func (c *controller) ListWorkflows(ctx context.Context, req entity.ListWorkflows
 	}
 	workflows := make([]entity.Workflow, len(models))
 	for i, m := range models {
-		workflows[i] = mapper.FromModelWorkflowToEntity(m)
+		workflows[i] = modelMapper.FromWorkflowModelToWorkflowEntity(m)
 	}
 	return &entity.ListWorkflowsResponse{Workflows: workflows}, nil
 }
@@ -150,7 +150,7 @@ func (c *controller) UpdateWorkflow(ctx context.Context, req entity.UpdateWorkfl
 	if err != nil {
 		return nil, err
 	}
-	return &entity.UpdateWorkflowResponse{Workflow: mapper.FromModelWorkflowToEntity(updated)}, nil
+	return &entity.UpdateWorkflowResponse{Workflow: modelMapper.FromWorkflowModelToWorkflowEntity(updated)}, nil
 }
 
 func (c *controller) DeleteWorkflow(ctx context.Context, req entity.DeleteWorkflowRequest) error {
@@ -219,7 +219,7 @@ func (c *controller) CreateWorkflowStep(ctx context.Context, req entity.CreateWo
 	if err != nil {
 		return nil, err
 	}
-	return &entity.CreateWorkflowStepResponse{WorkflowStep: mapper.FromModelWorkflowStepToEntity(created)}, nil
+	return &entity.CreateWorkflowStepResponse{WorkflowStep: modelMapper.FromWorkflowStepModelToWorkflowStepEntity(created)}, nil
 }
 
 func (c *controller) ListWorkflowSteps(ctx context.Context, req entity.ListWorkflowStepsRequest) (*entity.ListWorkflowStepsResponse, error) {
@@ -230,7 +230,7 @@ func (c *controller) ListWorkflowSteps(ctx context.Context, req entity.ListWorkf
 	}
 	steps := make([]entity.WorkflowStep, len(models))
 	for i, m := range models {
-		steps[i] = mapper.FromModelWorkflowStepToEntity(m)
+		steps[i] = modelMapper.FromWorkflowStepModelToWorkflowStepEntity(m)
 	}
 	return &entity.ListWorkflowStepsResponse{WorkflowSteps: steps}, nil
 }
@@ -248,7 +248,7 @@ func (c *controller) ListTasksFromWorkflow(ctx context.Context, req entity.ListT
 	}
 	tasks := make([]entity.Task, len(models))
 	for i, m := range models {
-		tasks[i] = c.fromModelTaskToEntity(m)
+		tasks[i] = modelMapper.FromTaskModelToTaskEntity(m)
 	}
 	return &entity.ListTasksFromWorkflowResponse{Tasks: tasks}, nil
 }

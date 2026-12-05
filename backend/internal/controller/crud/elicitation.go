@@ -11,6 +11,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -54,7 +55,7 @@ func (c *controller) CloseExpiredElicitation(ctx context.Context, req entity.Clo
 		if t, err = c.repository.GetTask(ctx, req.WorkspaceID, req.TaskID, uid); err != nil {
 			return nil, err
 		}
-		return &entity.CloseExpiredElicitationResponse{Closed: true, Task: c.fromModelTaskToEntity(t)}, nil
+		return &entity.CloseExpiredElicitationResponse{Closed: true, Task: modelMapper.FromTaskModelToTaskEntity(t)}, nil
 	}
 	return &entity.CloseExpiredElicitationResponse{}, nil
 }

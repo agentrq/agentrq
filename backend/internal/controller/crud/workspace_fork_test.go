@@ -14,6 +14,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
@@ -303,7 +304,7 @@ func TestDeleteAndArchive_RefuseForksAndTheirParents(t *testing.T) {
 
 // updateRequest is what the settings form sends for w, unchanged.
 func updateRequest(w model.Workspace) entity.UpdateWorkspaceRequest {
-	e := fromModelWorkspaceToEntity(w)
+	e := modelMapper.FromWorkspaceModelToWorkspaceEntity(w)
 	e.Icon = "" // an icon is sent only when it changes
 	return entity.UpdateWorkspaceRequest{UserID: testUserIDStr, Workspace: e}
 }

@@ -5,11 +5,9 @@
 package api
 
 import (
-	"reflect"
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 )
 
@@ -128,22 +126,4 @@ func TestFromListTasksFromEventResponseEntityToHTTPResponse(t *testing.T) {
 	checkResponse(t, raw, view.ListTasksResponse{Tasks: []view.Task{{
 		ID: b62(1), WorkspaceID: b62(20), EventID: b62(10), Title: "Ship", Status: "notstarted",
 	}}})
-}
-
-func TestFromModelEventToEntity(t *testing.T) {
-	got := FromModelEventToEntity(model.Event{ID: 10, CreatedAt: at, UpdatedAt: at.Add(1), UserID: 9, Name: "n", PayloadGuidelines: "g"})
-	want := entity.Event{ID: 10, CreatedAt: at, UpdatedAt: at.Add(1), UserID: 9, Name: "n", PayloadGuidelines: "g"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %+v, want %+v", got, want)
-	}
-}
-
-func TestFromModelEventTriggerToEntity(t *testing.T) {
-	got := FromModelEventTriggerToEntity(model.EventTrigger{ID: 30, CreatedAt: at, UpdatedAt: at.Add(1), EventID: 10, WorkspaceID: 20,
-		UserID: 9, Title: "t", Body: "b", Assignee: "human", CronSchedule: "@daily", AllowAllCommands: true, EmitEventID: 11})
-	want := entity.EventTrigger{ID: 30, CreatedAt: at, UpdatedAt: at.Add(1), EventID: 10, WorkspaceID: 20,
-		UserID: 9, Title: "t", Body: "b", Assignee: "human", CronSchedule: "@daily", AllowAllCommands: true, EmitEventID: 11}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %+v, want %+v", got, want)
-	}
 }

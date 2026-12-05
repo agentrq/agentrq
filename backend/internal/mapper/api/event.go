@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
@@ -184,36 +183,6 @@ func FromListTasksFromEventResponseEntityToHTTPResponse(rs *entity.ListTasksFrom
 	}
 	payload, _ := json.Marshal(view.ListTasksResponse{Tasks: tasks})
 	return payload
-}
-
-// ── Internal model↔entity mappers ─────────────────────────────────────────────
-
-func FromModelEventToEntity(m model.Event) entity.Event {
-	return entity.Event{
-		ID:                m.ID,
-		CreatedAt:         m.CreatedAt,
-		UpdatedAt:         m.UpdatedAt,
-		UserID:            m.UserID,
-		Name:              m.Name,
-		PayloadGuidelines: m.PayloadGuidelines,
-	}
-}
-
-func FromModelEventTriggerToEntity(m model.EventTrigger) entity.EventTrigger {
-	return entity.EventTrigger{
-		ID:               m.ID,
-		CreatedAt:        m.CreatedAt,
-		UpdatedAt:        m.UpdatedAt,
-		EventID:          m.EventID,
-		WorkspaceID:      m.WorkspaceID,
-		UserID:           m.UserID,
-		Title:            m.Title,
-		Body:             m.Body,
-		Assignee:         m.Assignee,
-		CronSchedule:     m.CronSchedule,
-		AllowAllCommands: m.AllowAllCommands,
-		EmitEventID:      m.EmitEventID,
-	}
 }
 
 // ── Internal entity↔view mappers ──────────────────────────────────────────────
