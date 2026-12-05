@@ -156,28 +156,28 @@ func TestRepository_ListAndCountTasks_Filters(t *testing.T) {
 		return out
 	}
 	// Mixed statuses list ongoing before blocked before notstarted.
-	got, err := repo.ListTasks(ctx, entity.ListTasksRequest{WorkspaceID: crudWS, Status: []string{"notstarted", "blocked", "ongoing"}, Limit: 1000}, crudUser)
+	got, err := repo.ListTasks(ctx, TaskFilter{WorkspaceID: crudWS, Status: []string{"notstarted", "blocked", "ongoing"}, Limit: 1000}, crudUser)
 	if err != nil {
 		t.Fatalf("ListTasks: %v", err)
 	}
 	if g := ids(got); len(g) != 3 || g[0] != 1 || g[1] != 2 || g[2] != 3 {
 		t.Errorf("mixed statuses listed %v, want [1 2 3]", g)
 	}
-	got, err = repo.ListTasks(ctx, entity.ListTasksRequest{WorkspaceID: crudWS, CreatedBy: "agent"}, crudUser)
+	got, err = repo.ListTasks(ctx, TaskFilter{WorkspaceID: crudWS, CreatedBy: "agent"}, crudUser)
 	if err != nil || len(got) != 1 || got[0].ID != 2 {
 		t.Errorf("ListTasks(createdBy agent) = %v, %v; want [2]", ids(got), err)
 	}
 
-	n, err := repo.CountTasks(ctx, entity.ListTasksRequest{WorkspaceID: crudWS, CreatedBy: "human", Status: []string{"ongoing", "notstarted"}}, crudUser)
+	n, err := repo.CountTasks(ctx, TaskFilter{WorkspaceID: crudWS, CreatedBy: "human", Status: []string{"ongoing", "notstarted"}}, crudUser)
 	if err != nil || n != 2 {
 		t.Errorf("CountTasks = %d, %v; want 2", n, err)
 	}
 
 	failAll(t, db)
-	if _, err := repo.ListTasks(ctx, entity.ListTasksRequest{}, crudUser); !errors.Is(err, errInjected) {
+	if _, err := repo.ListTasks(ctx, TaskFilter{}, crudUser); !errors.Is(err, errInjected) {
 		t.Errorf("ListTasks on a failing database = %v", err)
 	}
-	if _, err := repo.CountTasks(ctx, entity.ListTasksRequest{}, crudUser); !errors.Is(err, errInjected) {
+	if _, err := repo.CountTasks(ctx, TaskFilter{}, crudUser); !errors.Is(err, errInjected) {
 		t.Errorf("CountTasks on a failing database = %v", err)
 	}
 }
@@ -198,7 +198,7 @@ func TestRepository_ListTasks_PendingApproval(t *testing.T) {
 		&model.Message{ID: 13, TaskID: 3, UserID: crudUser, CreatedAt: now.Add(-time.Minute), Metadata: request},
 		&model.Message{ID: 14, TaskID: 3, UserID: crudUser, CreatedAt: now, Metadata: []byte(`{}`)},
 	)
-	got, err := repo.ListTasks(ctx, entity.ListTasksRequest{WorkspaceID: crudWS, Filter: "pending_approval", Limit: 501}, crudUser)
+	got, err := repo.ListTasks(ctx, TaskFilter{WorkspaceID: crudWS, Filter: "pending_approval", Limit: 501}, crudUser)
 	if err != nil {
 		t.Fatalf("ListTasks: %v", err)
 	}
@@ -216,15 +216,15 @@ func TestRepository_PostgresBranches(t *testing.T) {
 		call func(r Repository) error
 	}{
 		{"list pending approval", func(r Repository) error {
-			_, err := r.ListTasks(ctx, entity.ListTasksRequest{Filter: "pending_approval"}, crudUser)
+			_, err := r.ListTasks(ctx, TaskFilter{Filter: "pending_approval"}, crudUser)
 			return err
 		}},
 		{"list notstarted in order", func(r Repository) error {
-			_, err := r.ListTasks(ctx, entity.ListTasksRequest{Status: []string{"notstarted"}}, crudUser)
+			_, err := r.ListTasks(ctx, TaskFilter{Status: []string{"notstarted"}}, crudUser)
 			return err
 		}},
 		{"preload pending requests", func(r Repository) error {
-			_, err := r.ListTasks(ctx, entity.ListTasksRequest{Status: []string{"ongoing"}, PreloadMessages: true}, crudUser)
+			_, err := r.ListTasks(ctx, TaskFilter{Status: []string{"ongoing"}, PreloadMessages: true}, crudUser)
 			return err
 		}},
 		{"next task", func(r Repository) error {

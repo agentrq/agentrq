@@ -20,6 +20,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
@@ -713,7 +714,7 @@ func TestDeliverHeldVerdicts_OnlyThatSessions(t *testing.T) {
 func TestPollOnce_SurvivesAFailingPendingQuery(t *testing.T) {
 	ps := pushServer(t)
 
-	got := ps.pollOnce(listTasksFunc(func(_ context.Context, req entity.ListTasksRequest, _ int64) ([]model.Task, error) {
+	got := ps.pollOnce(listTasksFunc(func(_ context.Context, req base.TaskFilter, _ int64) ([]model.Task, error) {
 		if slices.Contains(req.Status, "notstarted") {
 			return nil, errNotTheRealThing
 		}

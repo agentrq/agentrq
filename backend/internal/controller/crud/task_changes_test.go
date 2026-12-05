@@ -12,6 +12,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/golang/mock/gomock"
 )
 
@@ -21,11 +22,17 @@ func changesRequest() entity.ListTaskChangesRequest {
 	return entity.ListTaskChangesRequest{UserID: testUserIDStr, Since: time.Date(2026, 11, 14, 4, 0, 0, 0, time.UTC), WorkspaceID: 7, Limit: 21}
 }
 
+// changesFilter is the repository's filter for changesRequest: who asks and
+// whether the supervisor's own changes count are the controller's to settle.
+func changesFilter() base.TaskChangesFilter {
+	return base.TaskChangesFilter{Since: time.Date(2026, 11, 14, 4, 0, 0, 0, time.UTC), WorkspaceID: 7, Limit: 21}
+}
+
 func TestListTaskChanges(t *testing.T) {
 	e := newTestController(t)
 	req := changesRequest()
 	at := req.Since.Add(time.Minute)
-	e.repo.EXPECT().ListTaskChanges(gomock.Any(), req, testUserID, int64(0)).Return([]model.Task{
+	e.repo.EXPECT().ListTaskChanges(gomock.Any(), changesFilter(), testUserID, int64(0)).Return([]model.Task{
 		{ID: 1, Title: "a", Messages: []model.Message{{ID: 10, TaskID: 1, Sender: "agent", Text: "Done?"}}},
 		{ID: 2, Title: "b"},
 	}, nil)

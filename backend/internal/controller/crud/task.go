@@ -344,11 +344,39 @@ func taskTiming(rows []model.TaskStateTransition, now time.Time) entity.TaskTimi
 
 func (c *controller) ListTasks(ctx context.Context, req entity.ListTasksRequest) (*entity.ListTasksResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
-	ms, err := c.repository.ListTasks(ctx, req, uid)
+	ms, err := c.repository.ListTasks(ctx, taskFilterOf(req), uid)
 	if err != nil {
 		return nil, err
 	}
 	return c.taskListResponse(ctx, ms, req.PreloadAgents)
+}
+
+// taskFilterOf is the repository's filter for a listing request.
+func taskFilterOf(req entity.ListTasksRequest) base.TaskFilter {
+	return base.TaskFilter{
+		WorkspaceID:          req.WorkspaceID,
+		CreatedBy:            req.CreatedBy,
+		Assignee:             req.Assignee,
+		Status:               req.Status,
+		Filter:               req.Filter,
+		Search:               req.Search,
+		CreatedByWorkspaceID: req.CreatedByWorkspaceID,
+		Limit:                req.Limit,
+		Offset:               req.Offset,
+		PreloadMessages:      req.PreloadMessages,
+		AwaitingReply:        req.AwaitingReply,
+		PreloadReplyMessages: req.PreloadReplyMessages,
+	}
+}
+
+// taskChangesFilterOf is the repository's filter for a changes request.
+func taskChangesFilterOf(req entity.ListTaskChangesRequest) base.TaskChangesFilter {
+	return base.TaskChangesFilter{
+		Since:                req.Since,
+		WorkspaceID:          req.WorkspaceID,
+		CreatedByWorkspaceID: req.CreatedByWorkspaceID,
+		Limit:                req.Limit,
+	}
 }
 
 // taskListResponse is the listed tasks; for cards, each also named with the
@@ -403,7 +431,7 @@ func (c *controller) ListTaskChanges(ctx context.Context, req entity.ListTaskCha
 	if err != nil {
 		return nil, err
 	}
-	ms, err := c.repository.ListTaskChanges(ctx, req, uid, exclude)
+	ms, err := c.repository.ListTaskChanges(ctx, taskChangesFilterOf(req), uid, exclude)
 	if err != nil {
 		return nil, err
 	}
@@ -515,7 +543,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 	case "allow", "allow_all":
 		// Enforce single ongoing task per workspace
 		uid := monoflake.IDFromBase62(req.UserID).Int64()
-		tasks, err := c.repository.ListTasks(ctx, entity.ListTasksRequest{WorkspaceID: req.WorkspaceID}, uid)
+		tasks, err := c.repository.ListTasks(ctx, base.TaskFilter{WorkspaceID: req.WorkspaceID}, uid)
 		if err == nil {
 			for _, t := range tasks {
 				if t.Status == "ongoing" && t.ID != req.TaskID {
@@ -640,7 +668,7 @@ func (c *controller) UpdateTaskStatus(ctx context.Context, req entity.UpdateTask
 	if req.Status == "ongoing" {
 		// Enforce single ongoing task per workspace
 		uid := monoflake.IDFromBase62(req.UserID).Int64()
-		tasks, err := c.repository.ListTasks(ctx, entity.ListTasksRequest{WorkspaceID: req.WorkspaceID}, uid)
+		tasks, err := c.repository.ListTasks(ctx, base.TaskFilter{WorkspaceID: req.WorkspaceID}, uid)
 		if err == nil {
 			for _, t := range tasks {
 				if t.Status == "ongoing" && t.ID != req.TaskID {

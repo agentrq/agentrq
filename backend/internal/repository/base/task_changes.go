@@ -10,7 +10,6 @@ import (
 
 	"gorm.io/gorm/clause"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -55,11 +54,19 @@ const (
 	sqliteNewestMessages = "id IN (SELECT MAX(c.id) FROM messages c WHERE c.task_id IN ? AND c.created_at > ? AND c.by_workspace_id <> ? AND " + sqliteConversation + " GROUP BY c.task_id)"
 )
 
+// TaskChangesFilter narrows ListTaskChanges; a zero field narrows nothing.
+type TaskChangesFilter struct {
+	Since                time.Time
+	WorkspaceID          int64
+	CreatedByWorkspaceID int64
+	Limit                int
+}
+
 // ListTaskChanges returns the user's tasks that changed after req.Since, the
 // least recently changed first, at most req.Limit, each with the messages
 // awaitingReplyMessages gives it. With excludeWorkspaceID, only the changes
 // not put down to that workspace count.
-func (r *repository) ListTaskChanges(ctx context.Context, req entity.ListTaskChangesRequest, userID, excludeWorkspaceID int64) ([]model.Task, error) {
+func (r *repository) ListTaskChanges(ctx context.Context, req TaskChangesFilter, userID, excludeWorkspaceID int64) ([]model.Task, error) {
 	db := r.conn(ctx)
 	pg := db.Dialector.Name() == "postgres"
 	// SQLite compares times as text, which holds only in the zone they were

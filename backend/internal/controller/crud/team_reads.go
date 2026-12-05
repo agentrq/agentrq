@@ -24,7 +24,7 @@ type TeamReadController interface {
 }
 
 func (c *controller) SystemListTasksInWorkspaces(ctx context.Context, req entity.ListTasksRequest, workspaceIDs []int64) (*entity.ListTasksResponse, error) {
-	ms, err := c.repository.ListTasksInWorkspaces(ctx, req, workspaceIDs)
+	ms, err := c.repository.ListTasksInWorkspaces(ctx, taskFilterOf(req), workspaceIDs)
 	if err != nil {
 		return nil, err
 	}

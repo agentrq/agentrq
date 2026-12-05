@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -282,7 +281,7 @@ func TestRepository_ListTasks_PreloadMessages(t *testing.T) {
 	}
 
 	// Case 1: Fetch tasks with PreloadMessages=true
-	req := entity.ListTasksRequest{
+	req := TaskFilter{
 		WorkspaceID:     workspaceID,
 		PreloadMessages: true,
 		Limit:           10,
@@ -320,7 +319,7 @@ func TestRepository_ListTasks_FiltersByAssignee(t *testing.T) {
 	db.Create(&model.Task{ID: 1, WorkspaceID: workspaceID, UserID: userID, Title: "Agent task", Status: "notstarted", Assignee: "agent"})
 	db.Create(&model.Task{ID: 2, WorkspaceID: workspaceID, UserID: userID, Title: "Human task", Status: "notstarted", Assignee: "human"})
 
-	req := entity.ListTasksRequest{
+	req := TaskFilter{
 		WorkspaceID: workspaceID,
 		Status:      []string{"notstarted"},
 		Assignee:    "agent",
@@ -357,16 +356,16 @@ func TestRepository_ListTasks_SearchesTitleAndBody(t *testing.T) {
 
 	cases := []struct {
 		name   string
-		req    entity.ListTasksRequest
+		req    TaskFilter
 		wantID []int64
 	}{
-		{"no match", entity.ListTasksRequest{Search: "zzqx-no-such-text"}, nil},
-		{"title only, any case", entity.ListTasksRequest{Search: "rElEaSe"}, []int64{1}},
-		{"body only", entity.ListTasksRequest{Search: "oauth"}, []int64{2}},
-		{"title or body", entity.ListTasksRequest{Search: "GATEWAY"}, []int64{1, 2}},
-		{"one workspace", entity.ListTasksRequest{WorkspaceID: 2, Search: "gateway"}, []int64{2}},
-		{"wildcards are literal", entity.ListTasksRequest{Search: "%"}, nil},
-		{"underscore is literal", entity.ListTasksRequest{Search: "_"}, nil},
+		{"no match", TaskFilter{Search: "zzqx-no-such-text"}, nil},
+		{"title only, any case", TaskFilter{Search: "rElEaSe"}, []int64{1}},
+		{"body only", TaskFilter{Search: "oauth"}, []int64{2}},
+		{"title or body", TaskFilter{Search: "GATEWAY"}, []int64{1, 2}},
+		{"one workspace", TaskFilter{WorkspaceID: 2, Search: "gateway"}, []int64{2}},
+		{"wildcards are literal", TaskFilter{Search: "%"}, nil},
+		{"underscore is literal", TaskFilter{Search: "_"}, nil},
 	}
 	for _, tc := range cases {
 		tasks, err := repo.ListTasks(ctx, tc.req, userID)
@@ -409,7 +408,7 @@ func TestRepository_ListTasks_FiltersByDelegatingWorkspace(t *testing.T) {
 	// A row from before the column existed holds NULL.
 	db.Exec("UPDATE tasks SET created_by_workspace_id = NULL WHERE id = 3")
 
-	tasks, err := repo.ListTasks(ctx, entity.ListTasksRequest{CreatedByWorkspaceID: 7}, userID)
+	tasks, err := repo.ListTasks(ctx, TaskFilter{CreatedByWorkspaceID: 7}, userID)
 	if err != nil {
 		t.Fatalf("ListTasks failed: %v", err)
 	}
@@ -417,7 +416,7 @@ func TestRepository_ListTasks_FiltersByDelegatingWorkspace(t *testing.T) {
 		t.Fatalf("expected only task 1, delegated by 7, got %+v", tasks)
 	}
 
-	all, err := repo.ListTasks(ctx, entity.ListTasksRequest{}, userID)
+	all, err := repo.ListTasks(ctx, TaskFilter{}, userID)
 	if err != nil {
 		t.Fatalf("ListTasks failed: %v", err)
 	}
@@ -443,7 +442,7 @@ func TestRepository_CountTasks_FiltersByStatusAndAssignee(t *testing.T) {
 	db.Create(&model.Task{ID: 2, WorkspaceID: workspaceID, UserID: userID, Title: "Human ongoing", Status: "ongoing", Assignee: "human"})
 	db.Create(&model.Task{ID: 3, WorkspaceID: workspaceID, UserID: userID, Title: "Agent notstarted", Status: "notstarted", Assignee: "agent"})
 
-	req := entity.ListTasksRequest{
+	req := TaskFilter{
 		WorkspaceID: workspaceID,
 		Status:      []string{"ongoing"},
 		Assignee:    "agent",
