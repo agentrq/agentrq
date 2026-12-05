@@ -66,11 +66,6 @@
               </button>
             </template>
             <template v-else>
-            <!-- Assignee Toggle: not on a phone-width bar, which it crowds. -->
-            <div class="hidden @min-[40rem]:flex" data-test="task-assignee">
-              <SegmentedControl chat :options="ASSIGNEES" :model-value="task.assignee" @update:model-value="updateAssignee" @click.stop />
-            </div>
-
             <!-- Status Selector -->
             <div class="relative">
               <button ref="statusTrigger" @click.stop="toggleStatusMenu()" data-test="status-trigger"
@@ -1106,7 +1101,7 @@ import { isInlineImage } from '../composables/useAttachmentDownload';
 import AttachmentPreview from '../components/AttachmentPreview.vue';
 import LoadingState from '../components/LoadingState.vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, updateTaskAssignee, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY, TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY } from '../api';
+import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY, TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY } from '../api';
 import { useTooltipStore } from '../stores/tooltipStore';
 import { useToasts } from '../composables/useToasts';
 import { useViewport } from '../composables/useViewport';
@@ -1838,11 +1833,7 @@ async function openSystemEmoji() {
   if (!opened) notifyInfo(emojiKeyboardHint(platformStore.$state));
 }
 
-// The header's two toggles, the chat's own (SegmentedControl chat).
-const ASSIGNEES = [
-  { value: 'agent', label: 'Agent', tip: 'Assign to Agent', test: 'task-assignee-agent' },
-  { value: 'human', label: 'Human', tip: 'Assign to Human (Stop Agent)', test: 'task-assignee-human' },
-];
+// The header's view toggle, the chat's own (SegmentedControl chat).
 const VIEWS = computed(() => [
   { value: 'chat', label: 'Chat', tip: `Message thread  ${viewShortcut('chat-view')}`, test: 'task-view-chat' },
   { value: 'trajectory', label: 'Trajectory', tip: `Tool call trajectory  ${viewShortcut('trajectory-view')}`, test: 'task-view-trajectory' },
@@ -2188,17 +2179,6 @@ async function updateStatus(newStatus) {
     notifyError("Failed to update status: " + err.message);
   }
 }
-
-const updateAssignee = async (newAssignee) => {
-  try {
-    const res = await updateTaskAssignee(workspaceId.value, taskId.value, newAssignee);
-    // The answer carries the task row only: merge it, or the chat goes blank.
-    task.value = cacheTaskUpdate(sharedCache(), task.value, res.task);
-    notifySuccess(`Task reassigned to ${newAssignee}`);
-  } catch (err) {
-    notifyError("Failed to reassign task: " + err.message);
-  }
-};
 
 // Asks the agent to stop what it is doing. The task's own status is left
 // alone: this is a message to the agent, and what it does next is its to say.
