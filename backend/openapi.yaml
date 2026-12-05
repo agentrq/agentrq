@@ -354,7 +354,7 @@ paths:
               properties:
                 workspace: { $ref: '#/components/schemas/Workspace' }
       responses:
-        '200':
+        '201':
           description: Created
           content:
             application/json:
@@ -1010,7 +1010,7 @@ paths:
               required: [provider, repo]
               properties:
                 provider: { type: string, enum: [github, gitlab] }
-                repo: { type: string, example: acme/agent-notes, description: owner/name on GitHub, the project's path on GitLab. }
+                repo: { type: string, example: acme/agent-notes, description: 'owner/name on GitHub, the project''s path on GitLab.' }
                 branch: { type: string, default: agentrq }
       responses:
         '200':
@@ -2008,7 +2008,7 @@ paths:
                   type: string
                   description: A Pano doc of the account to link the task to as it is created; for a doc that is not found, no task is created.
       responses:
-        '200':
+        '201':
           description: Created
           content:
             application/json:
@@ -2380,7 +2380,7 @@ paths:
               type: object
               required: [agent]
               properties:
-                agent: { type: string, description: The agent, by the id it is started as. }
+                agent: { type: string, description: 'The agent, by the id it is started as.' }
                 model: { type: string }
                 effort: { type: string }
                 text: { type: string, description: What the new agent reads first. }
@@ -3472,7 +3472,7 @@ paths:
           description: The extension's own id for this Chrome profile.
       responses:
         '101': { description: Switching protocols }
-        '400': { description: Bad browser id, or not a WebSocket upgrade }
+        '400': { description: 'Bad browser id, or not a WebSocket upgrade' }
         '401': { description: Missing or invalid ticket }
 
   # ── Streaming ───────────────────────────────────────────────────────────────
@@ -4482,7 +4482,7 @@ paths:
               properties:
                 version: { type: integer, format: int64, description: The team's version the change is made from. }
                 provider: { type: string, enum: [github, gitlab] }
-                repo: { type: string, example: acme/team-skills, description: owner/name on GitHub, the project's path on GitLab. }
+                repo: { type: string, example: acme/team-skills, description: 'owner/name on GitHub, the project''s path on GitLab.' }
                 branch: { type: string, default: agentrq }
       responses:
         '200':
@@ -4859,15 +4859,15 @@ components:
       type: object
       properties:
         host: { type: string, example: gitlab.com, description: The GitLab links to import from may name. }
-        enabled: { type: boolean, description: Whether the account can connect GitLab, for its private projects. }
+        enabled: { type: boolean, description: 'Whether the account can connect GitLab, for its private projects.' }
         authorizeUrl: { type: string, description: Where to approve the connection on GitLab; set while enabled. }
         username: { type: string, description: The GitLab account connected; absent when none is. }
-        canWrite: { type: boolean, description: Whether the connection may push, as a git sync does; it needs the api scope. }
+        canWrite: { type: boolean, description: 'Whether the connection may push, as a git sync does; it needs the api scope.' }
         writeAuthorizeUrl: { type: string, description: Where to connect again with the api scope; set while enabled. }
     GitSync:
       type: object
       properties:
-        enabled: { type: boolean, description: Whether the workspace or team workspace has a git sync; false, nothing else is set. }
+        enabled: { type: boolean, description: 'Whether the workspace or team workspace has a git sync; false, nothing else is set.' }
         provider: { type: string, enum: [github, gitlab] }
         repo: { type: string, example: acme/agent-notes }
         branch: { type: string, example: agentrq }
@@ -4925,9 +4925,9 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
-        sharedName: { type: string, description: The name of the shared workspace it shows under, its own or its parent's for a fork. The shared workspaces of one name, ignoring case and surrounding spaces, are one team workspace. }
+        sharedName: { type: string, description: 'The name of the shared workspace it shows under, its own or its parent''s for a fork. The shared workspaces of one name, ignoring case and surrounding spaces, are one team workspace.' }
         owner: { $ref: '#/components/schemas/TeamOwner' }
-        forkOfId: { type: string, description: The parent, for a fork. }
+        forkOfId: { type: string, description: 'The parent, for a fork.' }
         teamWorkspaceId: { type: string, description: 'The team workspace it is shared into, whose skills are at `/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills`.' }
     TeamTask:
       description: A task in team mode. The `url` of each of its files, and of its messages' files, is the team's attachment route.
@@ -5310,7 +5310,7 @@ components:
       properties:
         id: { type: string }
         title: { type: string, maxLength: 200 }
-        excerpt: { type: string, description: The markdown's opening, for the board. }
+        excerpt: { type: string, description: 'The markdown''s opening, for the board.' }
         markdown: { type: string, description: At most 256 KiB. }
         createdByWorkspaceId: { type: string }
         updatedByWorkspaceId: { type: string }
@@ -5320,7 +5320,7 @@ components:
         expiresAt: { type: string, format: date-time }
         color: { type: string, enum: [yellow, pink, green, blue, orange, purple, amber] }
         checklistDone: { type: integer, description: Checked items of the markdown's task list. }
-        checklistTotal: { type: integer, description: Items of the markdown's task list, outside fenced code. }
+        checklistTotal: { type: integer, description: 'Items of the markdown''s task list, outside fenced code.' }
         version: { type: integer, format: int64, description: Changes on every write; an update must send the one it read. }
         files:
           type: array
@@ -5355,7 +5355,7 @@ components:
         filename: { type: string }
         mimeType: { type: string }
         size: { type: integer }
-        url: { type: string, description: The file's public link, its only credential. }
+        url: { type: string, description: 'The file''s public link, its only credential.' }
         workspaceId: { type: string, description: Who added it; blank for the person. }
         createdAt: { type: string, format: date-time }
 
@@ -5373,13 +5373,13 @@ components:
       properties:
         filename: { type: string }
         mimeType: { type: string }
-        data: { type: string, format: byte, description: The content, base64; at most 2 MiB. }
+        data: { type: string, format: byte, description: 'The content, base64; at most 2 MiB.' }
 
     SavePanoDocRequest:
       type: object
       required: [title, markdown]
       properties:
-        version: { type: integer, format: int64, description: The doc's version as read. Required to replace a doc, not to create one. }
+        version: { type: integer, format: int64, description: 'The doc''s version as read. Required to replace a doc, not to create one.' }
         title: { type: string, maxLength: 200 }
         markdown: { type: string }
         ttlDays:
@@ -5551,9 +5551,13 @@ components:
           properties:
             tasksCompleted:
               type: array
+              description: Null, not empty, when the window has no completions.
+              nullable: true
               items: { $ref: '#/components/schemas/DailyStat' }
             messages:
               type: array
+              description: Null, not empty, when the window has no messages.
+              nullable: true
               items: { $ref: '#/components/schemas/DailyStat' }
         heatmap:
           type: object
@@ -5563,9 +5567,13 @@ components:
             rangeEnd: { type: integer, format: int64 }
             tasksCompleted:
               type: array
+              description: Null, not empty, when the window has no completions.
+              nullable: true
               items: { $ref: '#/components/schemas/HeatmapStat' }
             messages:
               type: array
+              description: Null, not empty, when the window has no messages.
+              nullable: true
               items: { $ref: '#/components/schemas/HeatmapStat' }
 
     UserStats:
@@ -5610,7 +5618,7 @@ components:
       allOf:
         - type: object
           properties:
-            periodStart: { type: integer, format: int64, description: The bucket's start, unix seconds UTC. }
+            periodStart: { type: integer, format: int64, description: 'The bucket''s start, unix seconds UTC.' }
         - $ref: '#/components/schemas/TaskLatencySummary'
 
     TaskLatencyStats:
@@ -5895,7 +5903,7 @@ components:
       required: [id, content, version, createdAt, updatedAt]
       properties:
         id: { type: string, description: The task's id. }
-        content: { type: string, description: The plan, as markdown. }
+        content: { type: string, description: 'The plan, as markdown.' }
         version:
           type: integer
           format: int64
@@ -5956,7 +5964,7 @@ components:
               type: { type: string, enum: [string, number, boolean, array] }
               items: { type: string }
               secret: { type: boolean }
-              fromProvider: { type: boolean, description: The provider issues this secret, so the registration form asks for it rather than generating one. }
+              fromProvider: { type: boolean, description: 'The provider issues this secret, so the registration form asks for it rather than generating one.' }
               required: { type: boolean }
         events:
           type: array
@@ -6123,7 +6131,7 @@ components:
         version: { type: integer, format: int64, minimum: 1 }
         tasks: { type: boolean, default: true, description: Whether the team reads the workspace's tasks. }
         memory: { type: boolean, default: true, description: Whether the team's agents read the workspace's memory. }
-        autoOptInSkills: { type: boolean, default: true, description: Opt the workspace into every skill of the team workspace it is shared into, later ones included, but those it was opted out of. Off, only the skills it is opted into now stay on. }
+        autoOptInSkills: { type: boolean, default: true, description: 'Opt the workspace into every skill of the team workspace it is shared into, later ones included, but those it was opted out of. Off, only the skills it is opted into now stay on.' }
         teamMission: { type: boolean, default: true, description: Give the workspace's agent its team workspace's mission in place of its own. }
         teamSelfLearningNote: { type: boolean, default: true, description: Give the workspace's agent its team workspace's self-learning note in place of its own. }
     SetTeamWorkspaceRequest:
@@ -6143,7 +6151,7 @@ components:
         mission: { type: string }
         selfLearningLoopNote: { type: string }
         updatedAt: { type: string, format: date-time }
-        version: { type: integer, format: int64, description: The team's version, after a change. }
+        version: { type: integer, format: int64, description: 'The team''s version, after a change.' }
     TeamMember:
       type: object
       properties:
@@ -6199,7 +6207,7 @@ components:
         teamName: { type: string }
         docId: { type: string }
         createdAt: { type: string, format: date-time }
-        version: { type: integer, format: int64, description: The team's version, on the share just made. }
+        version: { type: integer, format: int64, description: 'The team''s version, on the share just made.' }
     TeamPanoDoc:
       allOf:
         - $ref: '#/components/schemas/PanoDoc'
@@ -6221,7 +6229,7 @@ components:
         teamSelfLearningNote: { type: boolean }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
-        version: { type: integer, format: int64, description: The team's version, on the share just made. }
+        version: { type: integer, format: int64, description: 'The team''s version, on the share just made.' }
 
 security:
   - sessionCookie: []
