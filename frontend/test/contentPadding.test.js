@@ -44,6 +44,13 @@ describe('the content box inside the card', () => {
     expect(button).toEqual(expect.arrayContaining(['p-2', wide]))
   })
 
+  // Like the task chat's reply box, the workspaces page's counts end on the
+  // content box's 16px bottom edge; a phone keeps pb-4 above the Menu pill.
+  it("ends the workspaces page's counts where the content box does", () => {
+    const footer = classesOf(read('views/WorkspaceView.vue'), 'flex flex-wrap items-center gap-6 border-t')
+    expect(footer).toEqual(expect.arrayContaining(['pb-4', 'md:pb-0']))
+  })
+
   // 8px here plus each column's px-2 puts the cards on the title's 16px edge.
   it("lines the board's cards up with the page title, keeping a phone's padding", () => {
     const board = classesOf(read('views/KanbanBoardView.vue'), 'flex-1 flex gap-2 md:gap-3')
