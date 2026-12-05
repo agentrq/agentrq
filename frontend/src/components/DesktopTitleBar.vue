@@ -11,7 +11,14 @@
      needs `data-tauri-drag-region="false"`, or the drag region swallows the click. -->
 <template>
   <div data-tauri-drag-region="deep" class="fixed top-0 inset-x-0 h-10 z-[210] flex items-center gap-3 pl-20 pr-3 select-none">
-    <p class="min-w-0 flex-1 truncate text-xs font-semibold text-gray-600 dark:text-zinc-300" data-window-title :title="title">{{ title }}</p>
+    <!-- In a workspace, it and its forks as tabs in place of the title, set
+         on the bar's bottom edge over the page, which starts `inset` pixels
+         in; the space after them still drags the window. -->
+    <div v-if="tabs.length" data-tabs-row :style="{ '--tabs-inset': `${inset}px` }"
+         class="min-w-0 flex-1 self-stretch flex items-end md:ml-[max(0px,calc(var(--tabs-inset)-4.5rem))]">
+      <WorkspaceTabs :tabs="tabs" :overview="overview" @open="emit('open-workspace', $event)" @fork="emit('fork-workspace', $event)" />
+    </div>
+    <p v-else class="min-w-0 flex-1 truncate text-xs font-semibold text-gray-600 dark:text-zinc-300" data-window-title :title="title">{{ title }}</p>
 
     <div v-if="user" ref="menuRef" data-tauri-drag-region="false" class="relative shrink-0">
       <button type="button" @click="open = !open"
@@ -59,6 +66,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import ProfileList from './ProfileList.vue'
 import WindowMenu from './WindowMenu.vue'
+import WorkspaceTabs from './WorkspaceTabs.vue'
 import { duplicateNotice } from '../composables/useProfileDisplay'
 
 const props = defineProps({
@@ -74,8 +82,14 @@ const props = defineProps({
   copyText: { type: Function, default: async () => {} },
   /** Whether the side panel is showing, for its button's pressed state. */
   sidePanelOpen: { type: Boolean, default: false },
+  /** The open workspace and its forks, from `workspaceTabs`; none outside a workspace. */
+  tabs: { type: Array, default: () => [] },
+  /** Each workspace's task counts by id, for the tabs' status dots. */
+  overview: { type: Map, default: () => new Map() },
+  /** Where the page starts from the window's left edge, past the sidebar, for the tabs to sit over it. */
+  inset: { type: Number, default: 0 },
 })
-const emit = defineEmits(['switch', 'remove', 'add', 'toggle-side-panel'])
+const emit = defineEmits(['switch', 'remove', 'add', 'toggle-side-panel', 'open-workspace', 'fork-workspace'])
 
 const open = ref(false)
 const menuRef = ref(null)

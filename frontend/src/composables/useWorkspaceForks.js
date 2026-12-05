@@ -107,6 +107,23 @@ export function sidebarOrder(workspaces = []) {
     .flatMap((g) => [g.workspace, ...g.forks.map((f) => ({ ...f, fork: true }))]);
 }
 
+/**
+ * The open workspace's family as tabs: the parent first, then its forks by
+ * name, each named as the sidebar names it, the open one `active`. A fork whose
+ * parent is not in the list stands alone. None when the workspace is not in it.
+ */
+export function workspaceTabs(workspaces = [], id) {
+  const same = (a) => (w) => String(w.id) === String(a);
+  const current = workspaces.find(same(id));
+  if (!current) return [];
+  const root = (isFork(current) && workspaces.find(same(current.forkOfId))) || current;
+  const forks = workspaces.filter((w) => isFork(w) && String(w.forkOfId) === String(root.id)).sort(byName);
+  return [
+    { workspace: root, label: toKebabCase(root.name), active: root === current },
+    ...forks.map((f) => ({ workspace: f, label: forkShortName(f, root), active: f === current })),
+  ];
+}
+
 /** "1 task is not finished" / "2 tasks are not finished". */
 export function unfinishedLabel(n) {
   return n === 1 ? '1 task is not finished' : `${n} tasks are not finished`;
