@@ -351,7 +351,7 @@ type Repository interface {
 	DeleteTaskPlan(ctx context.Context, taskID, workspaceID, userID int64) error
 	GetTaskPlan(ctx context.Context, taskID int64) (model.TaskPlan, error)
 	SaveTaskAgentSession(ctx context.Context, s model.TaskAgentSession, workspaceID, userID int64) error
-	NameTaskAgent(ctx context.Context, taskID, workspaceID, userID, agentID int64) error
+	NameTaskAgent(ctx context.Context, taskID, workspaceID, userID, from, agentID int64) error
 	GetTaskAgentSession(ctx context.Context, taskID, workspaceID, userID int64) (model.TaskAgentSession, error)
 	DeleteTaskAgentSession(ctx context.Context, taskID int64) error
 	SetTaskAgentTurn(ctx context.Context, taskID, workspaceID, userID int64, startedAt *time.Time) error
@@ -1532,11 +1532,11 @@ func (r *repository) SaveTaskAgentSession(ctx context.Context, s model.TaskAgent
 }
 
 // NameTaskAgent records the agent a task of workspaceID that userID owns runs
-// on, when the task names none yet; a task that names one keeps it. The
-// column is NULL on rows from before it existed.
-func (r *repository) NameTaskAgent(ctx context.Context, taskID, workspaceID, userID, agentID int64) error {
+// on, while the task still names from (0: none yet); a task that names
+// another keeps it. The column is NULL on rows from before it existed.
+func (r *repository) NameTaskAgent(ctx context.Context, taskID, workspaceID, userID, from, agentID int64) error {
 	return r.conn(ctx).Model(&model.Task{}).
-		Where("id = ? AND workspace_id = ? AND user_id = ? AND (agent_id = 0 OR agent_id IS NULL)", taskID, workspaceID, userID).
+		Where("id = ? AND workspace_id = ? AND user_id = ? AND COALESCE(agent_id, 0) = ?", taskID, workspaceID, userID, from).
 		Update("agent_id", agentID).Error
 }
 

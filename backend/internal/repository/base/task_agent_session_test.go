@@ -252,14 +252,20 @@ func TestNameTaskAgent(t *testing.T) {
 			if err := d.db.Exec("UPDATE tasks SET agent_id = NULL WHERE id = ?", dtTaskID).Error; err != nil {
 				t.Fatal(err)
 			}
-			if err := repo.NameTaskAgent(ctx, dtTaskID, dtWorkspaceID, dtUserID+1, 5); err != nil || agentOf() != 0 {
+			if err := repo.NameTaskAgent(ctx, dtTaskID, dtWorkspaceID, dtUserID+1, 0, 5); err != nil || agentOf() != 0 {
 				t.Fatalf("another user named it: err %v, agent %d", err, agentOf())
 			}
-			if err := repo.NameTaskAgent(ctx, dtTaskID, dtWorkspaceID, dtUserID, 5); err != nil || agentOf() != 5 {
+			if err := repo.NameTaskAgent(ctx, dtTaskID, dtWorkspaceID, dtUserID, 0, 5); err != nil || agentOf() != 5 {
 				t.Fatalf("err %v, agent %d; want 5 on the unnamed task", err, agentOf())
 			}
-			if err := repo.NameTaskAgent(ctx, dtTaskID, dtWorkspaceID, dtUserID, 6); err != nil || agentOf() != 5 {
+			if err := repo.NameTaskAgent(ctx, dtTaskID, dtWorkspaceID, dtUserID, 0, 6); err != nil || agentOf() != 5 {
 				t.Errorf("err %v, agent %d; a task naming an agent keeps it", err, agentOf())
+			}
+			if err := repo.NameTaskAgent(ctx, dtTaskID, dtWorkspaceID, dtUserID, 7, 6); err != nil || agentOf() != 5 {
+				t.Errorf("err %v, agent %d; a task naming another agent than from keeps it", err, agentOf())
+			}
+			if err := repo.NameTaskAgent(ctx, dtTaskID, dtWorkspaceID, dtUserID, 5, 6); err != nil || agentOf() != 6 {
+				t.Errorf("err %v, agent %d; want 6, moved from 5", err, agentOf())
 			}
 		})
 	}

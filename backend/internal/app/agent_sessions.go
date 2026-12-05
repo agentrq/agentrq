@@ -98,10 +98,10 @@ func (s agentSessionStore) AgentID(name string) int64 {
 	return s.names.AgentID(name)
 }
 
-// NameTaskAgent records agent on a task that names none yet.
-func (s agentSessionStore) NameTaskAgent(ctx context.Context, taskID int64, agent string) error {
+// NameTaskAgent records agent on a task that still names from (0: none yet).
+func (s agentSessionStore) NameTaskAgent(ctx context.Context, taskID, from int64, agent string) error {
 	named := s.names.Register(ctx, entity.TaskAgent{Name: agent})
-	return s.repo.NameTaskAgent(ctx, taskID, s.workspaceID, monoflake.IDFromBase62(s.owner).Int64(), named.ID)
+	return s.repo.NameTaskAgent(ctx, taskID, s.workspaceID, monoflake.IDFromBase62(s.owner).Int64(), from, named.ID)
 }
 
 // SetTurn marks a turn started on a task's session, or ended.
