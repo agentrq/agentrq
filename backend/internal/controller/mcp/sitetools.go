@@ -7,6 +7,7 @@ package mcp
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,7 +32,7 @@ type SiteToolsBackend interface {
 	List(ctx context.Context, workspaceID, userID int64) ([]entity.SiteShare, error)
 	Get(ctx context.Context, workspaceID, userID int64, origin string) (entity.SiteShare, bool, error)
 	AllowAlways(ctx context.Context, workspaceID, userID int64, origin, tool string) error
-	Call(ctx context.Context, userID int64, share entity.SiteShare, tool string, args json.RawMessage) (text string, err error)
+	Call(ctx context.Context, userID int64, share entity.SiteShare, tool string, args json.RawMessage) (text string, image *sitetools.Image, err error)
 }
 
 // Errors a SiteToolsBackend's Call returns besides the hub's own.
@@ -278,7 +279,7 @@ func (ps *WorkspaceServer) handleCallSiteTool(ctx context.Context, req *mcp.Call
 		}
 	}
 
-	text, err := ps.siteTools.Call(ctx, userID, share, tool.Name, raw)
+	text, image, err := ps.siteTools.Call(ctx, userID, share, tool.Name, raw)
 	var failed *SiteToolFailedError
 	switch {
 	case errors.As(err, &failed):
@@ -292,10 +293,34 @@ func (ps *WorkspaceServer) handleCallSiteTool(ctx context.Context, req *mcp.Call
 	case err != nil:
 		return siteToolError("%s › %s failed: %v", share.Origin, tool.Name, err), nil, nil
 	}
-	if len(text) > sitetools.MaxResult {
+	content := []mcp.Content{&mcp.TextContent{Text: text}}
+	size := len(text)
+	if image != nil {
+		if refusal := checkSiteImage(image); refusal != "" {
+			return siteToolError("%s › %s returned %s", share.Origin, tool.Name, refusal), nil, nil
+		}
+		content = append(content, &mcp.ImageContent{Data: image.Data, MIMEType: image.MIMEType})
+		size += len(image.Data)
+	}
+	if size > sitetools.MaxResult {
 		return siteToolError("the result was over %d KiB", sitetools.MaxResult>>10), nil, nil
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
+	return &mcp.CallToolResult{Content: content}, nil, nil
+}
+
+// siteImageTypes are the pictures a call may return: what a page tool's
+// screenshot is, and what every MCP client shows.
+var siteImageTypes = []string{"image/jpeg", "image/png"}
+
+// checkSiteImage says what is wrong with a returned image, or "".
+func checkSiteImage(image *sitetools.Image) string {
+	if !slices.Contains(siteImageTypes, image.MIMEType) {
+		return fmt.Sprintf("an image of type %q; only %s are passed on", image.MIMEType, strings.Join(siteImageTypes, " and "))
+	}
+	if _, err := base64.StdEncoding.DecodeString(image.Data); err != nil || image.Data == "" {
+		return "an image that is not base64"
+	}
+	return ""
 }
 
 // sharedSites names the workspace's shared sites for an error, or "none".

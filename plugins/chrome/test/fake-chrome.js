@@ -109,18 +109,58 @@ export function fakeChrome({ windows = [], granted = ['https://app.agentrq.com/*
       },
     },
     tabs: {
+      // Every open tab, for a query naming no front tab and for get.
+      list: [],
       create: async (props) => {
         calls.push(['tabs.create', props])
-        return { id: nextId++, ...props }
+        const tab = { id: nextId++, ...props }
+        chrome.tabs.list.push({ status: 'complete', title: '', ...tab })
+        return tab
       },
+      get: async (tabId) => {
+        const tab = chrome.tabs.list.find((t) => t.id === tabId)
+        if (!tab) throw new Error(`No tab with id: ${tabId}.`)
+        return structuredClone(tab)
+      },
+      update: async (tabId, props) => {
+        calls.push(['tabs.update', tabId, props])
+        Object.assign(chrome.tabs.list.find((t) => t.id === tabId), props)
+      },
+      goBack: async (tabId) => void calls.push(['tabs.goBack', tabId]),
+      goForward: async (tabId) => void calls.push(['tabs.goForward', tabId]),
+      reload: async (tabId) => void calls.push(['tabs.reload', tabId]),
       sent: [],
       sendMessage: async (tabId, message) => void chrome.tabs.sent.push([tabId, structuredClone(message)]),
       // The tab a test says is in front, if any.
       active: null,
-      query: async () => (chrome.tabs.active ? [structuredClone(chrome.tabs.active)] : []),
+      query: async (query) =>
+        query.active ? (chrome.tabs.active ? [structuredClone(chrome.tabs.active)] : []) : structuredClone(chrome.tabs.list),
       onActivated: makeEvent(),
       onRemoved: makeEvent(),
       onUpdated: makeEvent(),
+    },
+    // A tab's debugger. A command is answered by answers[method], a value or
+    // a function of (params, tabId); a function that throws fails it.
+    debugger: {
+      attached: new Set(),
+      commands: [],
+      answers: {},
+      refuse: null,
+      attach: async ({ tabId }, version) => {
+        calls.push(['debugger.attach', tabId, version])
+        if (chrome.debugger.refuse) throw new Error(chrome.debugger.refuse)
+        chrome.debugger.attached.add(tabId)
+      },
+      detach: async ({ tabId }) => {
+        calls.push(['debugger.detach', tabId])
+        if (!chrome.debugger.attached.delete(tabId)) throw new Error('Debugger is not attached to the tab')
+      },
+      sendCommand: async ({ tabId }, method, params) => {
+        chrome.debugger.commands.push([tabId, method, structuredClone(params)])
+        const answer = chrome.debugger.answers[method]
+        return structuredClone(typeof answer === 'function' ? await answer(params, tabId) : (answer ?? {}))
+      },
+      onDetach: makeEvent(),
     },
     contextMenus: {
       items: [],

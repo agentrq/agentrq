@@ -18,10 +18,11 @@
         --button: #ffffff;
         --strip: #f0fdf4;
         --warn: #fffbeb;
+        --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' fill='none' stroke='%23737373' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 3.5l3 3 3-3'/%3E%3C/svg%3E");
       }
       /* The web app's own neutrals, so the header reads as part of it. */
       @media (prefers-color-scheme: dark) {
-        :root { --bg: #121212; --fg: #e5e5e5; --muted: #a3a3a3; --line: #262626; --button: #1c1c1c; --strip: #0f1f15; --warn: #2a2110; }
+        :root { --bg: #121212; --fg: #e5e5e5; --muted: #a3a3a3; --line: #262626; --button: #1c1c1c; --strip: #0f1f15; --warn: #2a2110; --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' fill='none' stroke='%23a3a3a3' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 3.5l3 3 3-3'/%3E%3C/svg%3E"); }
       }
       /* The popup takes its size from the page: iPhone 17 Pro Max's width, and
          the 600px that is the tallest Chrome lets a popup be. */
@@ -37,12 +38,18 @@
       #message p { margin: 0 0 16px; }
       #message button { padding: 8px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--button); color: var(--fg); font: inherit; font-weight: 600; cursor: pointer; }
       #options { display: block; margin-top: 12px; color: var(--muted); }
-      #strip { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--strip); flex: 0 0 auto; }
+      #strip { display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--strip); flex: 0 0 auto; }
       #strip.warn { background: var(--warn); }
       #strip-text { flex: 1 1 auto; min-width: 0; }
       #strip select, #strip button { flex: 0 0 auto; height: 24px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--button); color: var(--fg); font: inherit; }
-      #strip select { max-width: 140px; }
+      /* Flat, with a small chevron, instead of the platform's own picker. Its text
+         sits at the top of its box, and text-box does not reach into a select:
+         the top padding centres its capitals, as measured. */
+      #strip select { max-width: 140px; appearance: none; padding: 5px 24px 0 8px; background: var(--button) var(--chevron) no-repeat right 8px center; cursor: pointer; }
       #strip button { font-weight: 600; cursor: pointer; }
+      /* Every text in a row trimmed to its capitals, so each box centres the
+         text itself and the row's labels share one middle. */
+      #strip button, #strip-text, header button, header strong { text-box: trim-both cap alphabetic; }
       [hidden] { display: none !important; }
     </style>
   </head>

@@ -28,6 +28,7 @@ type Frame struct {
 	Tool        string          `json:"tool,omitempty"`
 	Arguments   json.RawMessage `json:"arguments,omitempty"`
 	Text        string          `json:"text,omitempty"`  // result
+	Image       *Image          `json:"image,omitempty"` // result of a page tool
 	Error       string          `json:"error,omitempty"` // result or refused
 	Shares      []ShareState    `json:"shares,omitempty"`
 }
@@ -38,4 +39,11 @@ type ShareState struct {
 	Origin      string   `json:"origin"`
 	WorkspaceID string   `json:"workspaceId"`
 	AlwaysAllow []string `json:"alwaysAllow"`
+}
+
+// Image is a picture a call returned, such as a page tool's screenshot: the
+// image base64-encoded, and its type.
+type Image struct {
+	Data     string `json:"data"`
+	MIMEType string `json:"mimeType"`
 }

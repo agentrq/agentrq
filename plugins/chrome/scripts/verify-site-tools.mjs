@@ -2,14 +2,15 @@
 // This notice may not be modified or removed.
 
 /**
- * End-to-end check of site tools: a page's WebMCP tools, shared from the
- * extension, called by an agent through the workspace MCP server.
+ * End-to-end check of site tools: a page's WebMCP tools, and the page tools
+ * every shared site offers, shared from the extension and called by an agent
+ * through the workspace MCP server.
  *
  * The unit tests cover each piece against fakes. What only a real browser can
  * show is the chain: the observer finding the page's modelContext before the
  * page uses it, the worker's socket reaching a real backend with the cookie,
- * the approval gate holding a destructive call, and a closed tab reopening in
- * the background.
+ * the approval gate holding a destructive call, a closed tab reopening in the
+ * background, and the debugger reading and acting on a page with no WebMCP.
  *
  * It builds and runs its own backend on a free port with a throwaway database,
  * so it never touches a running dev server. It needs Go, and playwright or
@@ -30,10 +31,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { McpClient } from '../../../cli/agentrq-ws/src/mcp.js'
+
 const HERE = dirname(fileURLToPath(import.meta.url))
 const EXTENSION = join(HERE, '..')
 const REPO = join(EXTENSION, '../..')
 const CLI = join(REPO, 'cli/agentrq-ws/bin/agentrq-ws.js')
+const PAGE_TOOLS = 8
 const ALL_SITES = ['https://*/*', 'http://*/*']
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -122,6 +126,13 @@ const PAGE = `<!doctype html><title>Thing shop</title><h1>Thing shop</h1><script
   })
 </script>`
 
+/** A page with no WebMCP at all: only page tools can use it. */
+const FORM = `<!doctype html><title>Order form</title><h1>Order</h1>
+  <label>Note <input id="note"></label>
+  <input type="password" aria-label="Password">
+  <button onclick="document.getElementById('out').textContent = 'Ordered: ' + document.getElementById('note').value">Order</button>
+  <p id="out"></p>`
+
 async function buildServer(dir) {
   if (process.env.AGENTRQ_SERVER_BIN) return process.env.AGENTRQ_SERVER_BIN
   const out = join(dir, 'server')
@@ -194,7 +205,7 @@ async function main() {
       throw new Error(`${err.message}\n${backend.log.join('')}`)
     })
 
-    const pages = createServer((_, res) => res.setHeader('content-type', 'text/html').end(PAGE)).listen(pagePort)
+    const pages = createServer((req, res) => res.setHeader('content-type', 'text/html').end(req.url === '/form' ? FORM : PAGE)).listen(pagePort)
     cleanup.push(() => pages.close())
 
     // A copy of the extension holding the all-sites access up front: granting
@@ -259,7 +270,7 @@ async function main() {
     const listing = await until('the share to reach the server', async () => {
       const { out } = await agentrqWs(mcp, ['site-tools'])
       const listing = JSON.parse(out)
-      return listing.sites?.[0]?.online && listing.sites[0].tools === 4 ? listing : null
+      return listing.sites?.[0]?.online && listing.sites[0].tools === 4 + PAGE_TOOLS ? listing : null
     })
     record('listSiteTools shows the site online', listing.sites[0].site === site, `${listing.sites[0].site}: ${listing.tools.map((t) => t.name).join(', ')}`)
 
@@ -327,6 +338,57 @@ async function main() {
       again.code === 0 && again.out === `hello from localhost:${pagePort}` && reopened.length === 1 && !reopened[0].active,
       `${JSON.stringify(again.out)} in ${Date.now() - started} ms; reopened ${reopened[0]?.url} active=${reopened[0]?.active}`,
     )
+
+    // Page tools, on a page of the site that offers no tools of its own.
+    const form = await context.newPage()
+    await form.goto(`${site}/form`)
+    await form.bringToFront()
+    const answer = async (decision) => {
+      const { requestId } = await until('the approval request', pendingApproval)
+      await api('POST', `/workspaces/${workspace.id}/tasks/${task.id}/elicitation`, { requestId, action: 'accept', content: { decision } })
+    }
+
+    const snapshot = await call('page.snapshot')
+    record(
+      'a page snapshot numbers what can be used, without asking',
+      snapshot.code === 0 &&
+        snapshot.out.includes('[1] textbox "Note"') &&
+        snapshot.out.includes('[2] textbox "Password" (password)') &&
+        snapshot.out.includes('[3] button "Order"') &&
+        !(await pendingApproval()),
+      JSON.stringify(snapshot.out.split('\n').slice(0, 4)),
+    )
+
+    const typing = call('page.type', { ref: 1, text: 'blue shoes' })
+    await answer('always')
+    const typed = await typing
+    const note = await form.evaluate(() => document.getElementById('note').value)
+    record('typing waits for approval, then fills the field', typed.code === 0 && note === 'blue shoes', `${JSON.stringify(typed.out)}; the field holds "${note}"`)
+
+    const password = await call('page.type', { ref: 2, text: 'hunter2' })
+    const pw = await form.evaluate(() => document.querySelector('input[type=password]').value)
+    record('a password field is refused, even always allowed', password.code !== 0 && password.out.includes('password field') && pw === '', JSON.stringify(password.out))
+
+    const clicking = call('page.click', { ref: 3 })
+    await answer('allow')
+    const clicked = await clicking
+    const out = await form.evaluate(() => document.getElementById('out').textContent)
+    record('a click lands on the element', clicked.code === 0 && out === 'Ordered: blue shoes', `${JSON.stringify(clicked.out)}; the page says "${out}"`)
+
+    const client = new McpClient({ url: mcp })
+    const shot = (await client.callTool('siteTools', { action: 'call', payload: { taskId: task.id, site, tool: 'page.screenshot', arguments: {} } })).result
+    const image = shot.content.find((c) => c.type === 'image')
+    const jpeg = image && Buffer.from(image.data, 'base64')
+    record(
+      'a screenshot reaches the agent as an image',
+      !shot.isError && image?.mimeType === 'image/jpeg' && jpeg[0] === 0xff && jpeg[1] === 0xd8,
+      `${shot.content.map((c) => c.type).join(' + ')}, ${jpeg?.length ?? 0} bytes`,
+    )
+
+    const leaving = call('page.navigate', { url: 'https://example.com/' })
+    await answer('allow')
+    const left = await leaving
+    record('navigating to another site is refused', left.code !== 0 && left.out.includes('is not a page of') && form.url() === `${site}/form`, JSON.stringify(left.out))
   } finally {
     await undoAll()
   }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
 type fakeSiteTools struct {
@@ -28,6 +29,7 @@ type fakeSiteTools struct {
 	allowErr error
 	callErr  error
 	text     string
+	image    *sitetools.Image
 
 	allowed    []string
 	calls      []string
@@ -59,10 +61,10 @@ func (f *fakeSiteTools) AllowAlways(_ context.Context, workspaceID, _ int64, ori
 	return f.allowErr
 }
 
-func (f *fakeSiteTools) Call(_ context.Context, _ int64, share entity.SiteShare, tool string, args json.RawMessage) (string, error) {
+func (f *fakeSiteTools) Call(_ context.Context, _ int64, share entity.SiteShare, tool string, args json.RawMessage) (string, *sitetools.Image, error) {
 	f.calls = append(f.calls, share.Origin+" "+tool)
 	f.args = args
-	return f.text, f.callErr
+	return f.text, f.image, f.callErr
 }
 
 type fakeIDs struct{ n atomic.Int64 }
@@ -690,6 +692,54 @@ func TestCallSiteToolResultLimit(t *testing.T) {
 		if !tc.refused && (isErr || len(text) != tc.size) {
 			t.Errorf("%d bytes was refused: %.40q", tc.size, text)
 		}
+	}
+}
+
+// A page tool's screenshot reaches the agent as an image after its text, and
+// counts toward the result limit with it.
+func TestCallSiteToolImage(t *testing.T) {
+	call := func(text string, image *sitetools.Image) *mcp.CallToolResult {
+		t.Helper()
+		backend := &fakeSiteTools{shares: []entity.SiteShare{githubShare()}, text: text, image: image}
+		res, _, err := newSiteServer(t, backend, "", nil).handleCallSiteTool(context.Background(), nil, CallSiteToolParams{
+			TaskID: siteTask, Site: siteGitHub, Tool: "search", Arguments: map[string]any{"q": "x"},
+		})
+		if err != nil {
+			t.Fatalf("handleCallSiteTool: %v", err)
+		}
+		return res
+	}
+
+	res := call("Now at https://github.com/ (GitHub).", &sitetools.Image{Data: "AAAA", MIMEType: "image/jpeg"})
+	got, _ := json.Marshal(res.Content)
+	want := `[{"type":"text","text":"Now at https://github.com/ (GitHub)."},{"type":"image","data":"AAAA","mimeType":"image/jpeg"}]`
+	if res.IsError || string(got) != want {
+		t.Fatalf("got %s (error %v), want %s", got, res.IsError, want)
+	}
+	if res := call("", &sitetools.Image{Data: "iVBO", MIMEType: "image/png"}); res.IsError {
+		t.Errorf("a png was refused: %s", resultText(t, res))
+	}
+
+	for _, tc := range []struct {
+		image *sitetools.Image
+		want  string
+	}{
+		{&sitetools.Image{Data: "AAAA", MIMEType: "image/svg+xml"}, `https://github.com › search returned an image of type "image/svg+xml"; only image/jpeg and image/png are passed on`},
+		{&sitetools.Image{Data: "not base64!", MIMEType: "image/jpeg"}, "https://github.com › search returned an image that is not base64"},
+		{&sitetools.Image{MIMEType: "image/jpeg"}, "https://github.com › search returned an image that is not base64"},
+	} {
+		if res := call("", tc.image); !res.IsError || resultText(t, res) != tc.want {
+			t.Errorf("%+v: got %q (error %v), want %q", tc.image, resultText(t, res), res.IsError, tc.want)
+		}
+	}
+
+	// The text and the image share the limit.
+	data := strings.Repeat("A", sitetools.MaxResult-4)
+	if res := call("abcd", &sitetools.Image{Data: data, MIMEType: "image/jpeg"}); res.IsError {
+		t.Errorf("a result at the limit was refused: %.60s", resultText(t, res))
+	}
+	if res := call("abcde", &sitetools.Image{Data: data, MIMEType: "image/jpeg"}); !res.IsError || resultText(t, res) != "the result was over 256 KiB" {
+		t.Errorf("a result over the limit: %.60s (error %v)", resultText(t, res), res.IsError)
 	}
 }
 

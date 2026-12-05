@@ -129,9 +129,9 @@ func TestToolsCall(t *testing.T) {
 	hub.Add(7, "b1", conn)
 	share := entity.SiteShare{Origin: "https://a.test", BrowserID: "b1", InstanceID: "here"}
 
-	text, err := b.Call(context.Background(), 7, share, "search", json.RawMessage(`{"q":"x"}`))
-	if err != nil || text != "3 results" {
-		t.Fatalf("Call = %q, %v", text, err)
+	text, image, err := b.Call(context.Background(), 7, share, "search", json.RawMessage(`{"q":"x"}`))
+	if err != nil || text != "3 results" || image != nil {
+		t.Fatalf("Call = %q, %v, %v", text, image, err)
 	}
 	if f := conn.sent[0]; f.Origin != "https://a.test" || f.Tool != "search" || string(f.Arguments) != `{"q":"x"}` {
 		t.Errorf("sent %+v", f)
@@ -139,14 +139,21 @@ func TestToolsCall(t *testing.T) {
 
 	conn.reply = sitetools.Frame{Error: "not signed in"}
 	var failed *sitetools.ToolFailedError
-	if _, err := b.Call(context.Background(), 7, share, "search", nil); !errors.As(err, &failed) || failed.Message != "not signed in" {
+	if _, _, err := b.Call(context.Background(), 7, share, "search", nil); !errors.As(err, &failed) || failed.Message != "not signed in" {
 		t.Errorf("page error = %v", err)
+	}
+
+	// A page tool's picture comes back with its text.
+	shot := &sitetools.Image{Data: "AAAA", MIMEType: "image/jpeg"}
+	conn.reply = sitetools.Frame{Text: "Now at https://a.test/", Image: shot}
+	if text, image, err := b.Call(context.Background(), 7, share, "page.screenshot", nil); err != nil || text != "Now at https://a.test/" || *image != *shot {
+		t.Errorf("screenshot = %q, %v, %v", text, image, err)
 	}
 
 	// The socket moved here since the share was recorded: still reachable.
 	share.InstanceID = "elsewhere"
 	conn.reply = sitetools.Frame{Text: "ok"}
-	if text, err := b.Call(context.Background(), 7, share, "search", nil); err != nil || text != "ok" {
+	if text, _, err := b.Call(context.Background(), 7, share, "search", nil); err != nil || text != "ok" {
 		t.Errorf("moved socket = %q, %v", text, err)
 	}
 }
@@ -154,12 +161,12 @@ func TestToolsCall(t *testing.T) {
 func TestToolsCallUnreachable(t *testing.T) {
 	b, _, _ := newTools(t)
 	here := entity.SiteShare{Origin: "https://a.test", BrowserID: "b1", InstanceID: "here"}
-	if _, err := b.Call(context.Background(), 7, here, "search", nil); !errors.Is(err, sitetools.ErrOffline) {
+	if _, _, err := b.Call(context.Background(), 7, here, "search", nil); !errors.Is(err, sitetools.ErrOffline) {
 		t.Errorf("offline here = %v", err)
 	}
 	there := here
 	there.InstanceID = "elsewhere"
-	if _, err := b.Call(context.Background(), 7, there, "search", nil); !errors.Is(err, sitetools.ErrOtherInstance) {
+	if _, _, err := b.Call(context.Background(), 7, there, "search", nil); !errors.Is(err, sitetools.ErrOtherInstance) {
 		t.Errorf("another instance = %v", err)
 	}
 }

@@ -25,11 +25,12 @@ AGENT ORCHESTRATION
 • Run many agents at once, each in its own workspace, and see at a glance which are working and which are waiting on you.
 • Chain work between agents: one workspace's finished task can start the next task in another.
 
-LET YOUR AGENTS USE WEBMCP TOOLS
-• Websites can offer tools to AI agents with WebMCP. Turn on detection and the AgentRQ icon lights up on a site that does.
-• Share that site with a workspace in one click, and its agents can call the site's tools in your own signed-in browser. Anything the site does not mark read-only waits for your approval.
+LET YOUR AGENTS USE A WEBSITE
+• Share a site with a workspace in one click, and its agents can read its pages, click, type, scroll and navigate in your own signed-in browser. Every click, key and navigation waits for your approval, unless you choose to always allow it on that site.
+• Agents never type into password or card fields, and never leave the site you shared.
+• Websites can also offer their own tools to AI agents with WebMCP. Turn on detection and the AgentRQ icon lights up on a site that does; anything the site does not mark read-only waits for your approval too.
 • Stop sharing from the popup or Options at any time.
-• Needs WebMCP turned on in your browser: search for "WebMCP" in chrome://flags (brave://flags in Brave), enable it and relaunch.
+• A site's own WebMCP tools need WebMCP turned on in your browser: search for "WebMCP" in chrome://flags (brave://flags in Brave), enable it and relaunch.
 
 CLAUDE CODE TERMINALS IN THE EXTENSION
 • Open the live Claude Code terminal an agent is working in, right in the popup, to watch it or take over. Works for agents on any machine you have connected with agentrqd, AgentRQ's agent runner.
@@ -73,7 +74,7 @@ Open source: https://github.com/agentrq/agentrq
 **Single purpose:**
 
 ```
-Shows the user's AgentRQ workspace (a task manager for AI agents) in the toolbar popup, where they can manage tasks, orchestrate their agents and open an agent's Claude Code terminal, opens AgentRQ full size in a tab, and lets the user give their agents the WebMCP tools of a website they choose to share.
+Shows the user's AgentRQ workspace (a task manager for AI agents) in the toolbar popup, where they can manage tasks, orchestrate their agents and open an agent's Claude Code terminal, opens AgentRQ full size in a tab, and lets the user's agents use a website they choose to share: its pages, and its WebMCP tools.
 ```
 
 **Permission justifications:**
@@ -82,6 +83,12 @@ Shows the user's AgentRQ workspace (a task manager for AI agents) in the toolbar
 
 ```
 Adds one item, "Open full size", to the right-click menu of the extension's toolbar button. It opens AgentRQ in a normal browser tab. The extension adds nothing to web pages' own context menus.
+```
+
+`debugger`
+
+```
+Runs an agent's page actions (read the page, click, type, press a key, scroll, navigate, take a screenshot) in a tab of a website the user has shared with an AgentRQ workspace, and only there: it attaches only to a tab showing that site, when one of the user's agents calls a page action, and detaches after a minute with nothing asked. Chrome shows its notice bar while it is attached. Clicks, keys and navigations wait for the user's approval in AgentRQ unless they chose to always allow them on that site. It never types into password or card fields, and never navigates away from the shared site.
 ```
 
 `scripting`
@@ -123,7 +130,7 @@ gets a listing rejected. Tick:
 - **Personally identifiable information**: name and email from Google or GitHub sign-in
 - **Personal communications**: the messages exchanged with agents in tasks
 - **User activity**: the web app's interface usage telemetry (shortcuts, searches, copies)
-- **Website content**: the tool list, and tool call results, of a website the user shares with a workspace
+- **Website content**: the tool list, tool call results, page text and screenshots of a website the user shares with a workspace
 - **Web history**: the last address visited on a shared website, which is where a call reopens it
 
 Leave the rest unticked. Authentication information in particular: the browser

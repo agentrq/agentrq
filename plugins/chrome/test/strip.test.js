@@ -103,10 +103,21 @@ test('one tool is one tool', async () => {
   assert.equal(text.textContent, 'github.com offers 1 WebMCP tool · Share with')
 })
 
-test('no strip when the front tab offers nothing', async () => {
-  for (const options of [{ tools: null }, { tools: [] }, { tab: null }, { tab: { id: 7, url: 'https://example.com/' } }]) {
-    const { el } = await open(options)
-    assert.equal(el.strip.hidden, true, JSON.stringify(options))
+test('no strip when the front tab’s site cannot be shared', async () => {
+  for (const tab of [null, { id: 7 }, { id: 7, url: 'http://example.com/' }, { id: 7, url: 'chrome://newtab/' }]) {
+    const { el } = await open({ tab, tools: null })
+    assert.equal(el.strip.hidden, true, JSON.stringify(tab))
+  }
+})
+
+test('a site with no WebMCP tools of its own can still be shared, for its page', async () => {
+  for (const tools of [null, []]) {
+    const { chrome, el, text, action } = await open({ tools })
+    assert.equal(el.strip.hidden, false, JSON.stringify(tools))
+    assert.equal(text.textContent, 'Let agents use github.com · Share with')
+    await click(action)
+    assert.deepEqual(chrome.storage.local.data.shares[GH].tools, [])
+    assert.equal(text.textContent, 'Shared with Alpha')
   }
 })
 
@@ -149,8 +160,9 @@ test('a shared site keeps its strip while its page offers nothing yet', async ()
     assert.equal(text.textContent, 'Shared with Alpha')
     await click(action)
     assert.deepEqual(chrome.storage.local.data.shares, {})
-    // Stopped, a page with nothing to offer has nothing to say.
-    assert.equal(el.strip.hidden, true)
+    // Stopped, the site can be shared again.
+    assert.equal(el.strip.hidden, false)
+    assert.equal(text.textContent, 'Let agents use github.com · Share with')
   }
 })
 
@@ -195,9 +207,9 @@ test('a refused update of a shared site warns, and keeps the way to stop it', as
   assert.equal(action.textContent, 'Stop sharing')
 })
 
-test('a page that finishes registering its tools while the popup is open brings the strip up, and unloading hides it', async () => {
+test('a page that finishes registering its tools while the popup is open shows them, and unloading takes them away', async () => {
   const { chrome, el, text } = await open({ tools: null })
-  assert.equal(el.strip.hidden, true)
+  assert.equal(text.textContent, 'Let agents use github.com · Share with')
 
   chrome.runtime.onMessage.fire({ type: 'site-tools', tools: [hi, del] }, { tab: { id: 7 }, frameId: 0, url: `${GH}/me`, documentId: 'doc7' })
   await settle()
@@ -206,5 +218,6 @@ test('a page that finishes registering its tools while the popup is open brings 
 
   chrome.runtime.onMessage.fire({ type: 'site-gone' }, { tab: { id: 7 }, frameId: 0, documentId: 'doc7' })
   await settle()
-  assert.equal(el.strip.hidden, true)
+  assert.equal(el.strip.hidden, false)
+  assert.equal(text.textContent, 'Let agents use github.com · Share with')
 })

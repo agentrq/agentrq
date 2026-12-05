@@ -7,6 +7,7 @@
  */
 import { ALL_SITES, getServerUrl } from './settings.js'
 import { clearRefusal, clearRefusalIfChanged, lastRefusal, listShares, reconcile, refused, remember } from './shares.js'
+import { createPage, isPageTool, shareable, withPageTools } from './page.js'
 import { createSocket } from './socket.js'
 import { createTabs } from './tabs.js'
 
@@ -17,6 +18,7 @@ const SCRIPT_IDS = ['agentrq-bridge', 'agentrq-observer']
 
 export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timers }) {
   const tabs = createTabs(chrome, timers)
+  const page = createPage(chrome, timers)
   // The tools last announced per site, kept with a refusal of them.
   const announced = new Map()
 
@@ -27,12 +29,12 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     run(async () => {
       await clearRefusal(chrome, origin)
       announced.set(origin, tools)
-      socket.send({ type: 'announce', origin, workspaceId: share.workspaceId, lastUrl, tools })
+      socket.send({ type: 'announce', origin, workspaceId: share.workspaceId, lastUrl, tools: withPageTools(tools) })
     })
   }
 
-  const runCall = async ({ callId, origin, tool, arguments: args }) => {
-    let result
+  // A page's own WebMCP tool, run by its observer.
+  const siteCall = async ({ callId, origin, tool, arguments: args }) => {
     try {
       let tabId = tabs.bestTab(origin, tool)
       if (tabId === null) {
@@ -44,11 +46,23 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
       chrome.tabs
         .sendMessage(tabId, { type: 'site-call', callId, tool, arguments: args })
         .catch((err) => tabs.deliver(callId, tabId, { error: err.message }))
-      result = await answer
+      return await answer
     } catch (err) {
-      result = { error: err.message }
+      return { error: err.message }
     }
-    socket.send(result.error ? { type: 'result', callId, error: result.error } : { type: 'result', callId, text: result.text ?? '' })
+  }
+
+  // A page tool reads any page it is pointed at, so it runs only on a site
+  // this browser still shares, whatever the server asks.
+  const pageCall = async ({ origin, tool, arguments: args }) => {
+    const share = (await listShares(chrome))[origin]
+    return share ? page.run(origin, tool, args, share.lastUrl) : { error: `${origin} is no longer shared` }
+  }
+
+  const runCall = async (frame) => {
+    const { callId, tool } = frame
+    const result = isPageTool(tool) ? await pageCall(frame) : await siteCall(frame)
+    socket.send(result.error ? { type: 'result', callId, error: result.error } : { type: 'result', callId, text: result.text ?? '', image: result.image })
   }
 
   const onFrame = (frame) => {
@@ -77,9 +91,9 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     announce(origin, (await listShares(chrome))[origin])
   }
 
-  // What the popup's strip shows: the front tab's site, its tools, and the
-  // workspace it is shared with. A shared site is reported even while its page
-  // offers nothing yet, so the strip never hides a share.
+  // What the popup's strip shows: the front tab's site, its own tools, and the
+  // workspace it is shared with. A site that can be shared is reported even
+  // while its page offers no tools, so the strip never hides a share.
   const popupState = async () => {
     const [front] = await chrome.tabs.query({ active: true, lastFocusedWindow: true })
     const origin = front?.url ? new URL(front.url).origin : null
@@ -97,9 +111,10 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     }
     const refusal = origin && (await lastRefusal(chrome, origin))
     // A tab that has moved to another site keeps the old one's entry until
-    // that page says something; it offers nothing yet.
+    // that page says something; it offers no tools of its own yet. Any page
+    // the server accepts can still be shared, for its page tools.
     if (!entry?.tools.length || origin !== entry.origin) {
-      if (sharedWith) return { origin, url: front.url, tools: [], toolCount: 0, sharedWith, refusal }
+      if (sharedWith || shareable(front?.url)) return { origin, url: front.url, tools: [], toolCount: 0, sharedWith, refusal }
       return { origin: null, url: null, tools: [], toolCount: 0, sharedWith: null, refusal: null }
     }
     return { origin, url: entry.url, tools: entry.tools, toolCount: entry.tools.length, sharedWith, refusal }
@@ -133,6 +148,8 @@ export function installSites(chrome, { run, log, fetchImpl, WebSocketImpl, timer
     for (const origin of Object.keys(before)) if (!after[origin]) socket.send({ type: 'withdraw', origin })
     for (const [origin, share] of Object.entries(after)) {
       if (before[origin]?.workspaceId !== share.workspaceId) announce(origin, share)
+      // Shared again after its debugger was cancelled: page tools may run there again.
+      if (!before[origin]) page.resume(origin)
     }
     if (Object.keys(after).length === 0) socket.close()
     else run(socket.ensure)
