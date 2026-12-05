@@ -76,7 +76,7 @@ func TestListTaskChanges_ExcludeSelf(t *testing.T) {
 			repo := New(&mockDB{db: d.db})
 			list := func(limit int) []int64 {
 				t.Helper()
-				tasks, err := repo.ListTaskChanges(ctx, entity.ListTaskChangesRequest{Since: tcSince, Limit: limit}, tcUser, tcSelf)
+				tasks, err := repo.ListTaskChanges(ctx, TaskChangesFilter{Since: tcSince, Limit: limit}, tcUser, tcSelf)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -90,7 +90,7 @@ func TestListTaskChanges_ExcludeSelf(t *testing.T) {
 				t.Errorf("limit 2 = %v, want %v", got, want)
 			}
 			// Without excludeSelf, every one of them.
-			all, err := repo.ListTaskChanges(ctx, entity.ListTaskChangesRequest{Since: tcSince, Limit: 10}, tcUser, 0)
+			all, err := repo.ListTaskChanges(ctx, TaskChangesFilter{Since: tcSince, Limit: 10}, tcUser, 0)
 			if got, want := taskIDs(all), []int64{20, 25, 22, 21, 24, 23}; err != nil || !reflect.DeepEqual(got, want) {
 				t.Errorf("every change = %v, %v; want %v", got, err, want)
 			}
@@ -140,7 +140,7 @@ func TestListStatusChanges_ExcludeSelfMoves(t *testing.T) {
 			if err != nil || len(changed) != 0 || !moved[20].Equal(tcAt(3)) {
 				t.Errorf("ListStatusChanges = %v, %v, %v; want no change, a move at +3", changed, moved, err)
 			}
-			tasks, err := repo.ListTaskChanges(ctx, entity.ListTaskChangesRequest{Since: tcSince, Limit: 10}, tcUser, tcSelf)
+			tasks, err := repo.ListTaskChanges(ctx, TaskChangesFilter{Since: tcSince, Limit: 10}, tcUser, tcSelf)
 			if got, want := taskIDs(tasks), []int64{20, 23, 21, 24}; err != nil || !reflect.DeepEqual(got, want) {
 				t.Errorf("changed by the others = %v, %v; want %v", got, err, want)
 			}
@@ -179,7 +179,7 @@ func TestListTaskChanges_ExcludeSelfUsesTheIndexes(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = d.db.Callback().Query().Remove("test:self_plan") })
-			if _, err := New(&mockDB{db: d.db}).ListTaskChanges(ctx, entity.ListTaskChangesRequest{Since: tcSince, Limit: 10}, tcUser, tcSelf); err != nil {
+			if _, err := New(&mockDB{db: d.db}).ListTaskChanges(ctx, TaskChangesFilter{Since: tcSince, Limit: 10}, tcUser, tcSelf); err != nil {
 				t.Fatal(err)
 			}
 			if len(sent) != 1 {
@@ -215,7 +215,7 @@ func TestTaskChanges_ExcludeSelfPostgresStatements(t *testing.T) {
 	ctx := context.Background()
 	db, repo := postgresNamed(t)
 	seedSelfChanges(t, db)
-	if _, err := repo.ListTaskChanges(ctx, entity.ListTaskChangesRequest{Since: tcSince, Limit: 10}, tcUser, tcSelf); err == nil || !strings.Contains(err.Error(), "GREATEST") {
+	if _, err := repo.ListTaskChanges(ctx, TaskChangesFilter{Since: tcSince, Limit: 10}, tcUser, tcSelf); err == nil || !strings.Contains(err.Error(), "GREATEST") {
 		t.Errorf("ListTaskChanges = %v, want SQLite to refuse GREATEST", err)
 	}
 	newest, err := repo.ListNewestMessages(ctx, []int64{21, 24}, tcSince, tcSelf)

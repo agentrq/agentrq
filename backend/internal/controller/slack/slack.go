@@ -664,7 +664,7 @@ func (c *controller) HandleSlashCommand(ctx context.Context, channelID string, t
 
 	if c.mcp != nil && resp != nil {
 		shouldNotifyMCP := true
-		listRs, listErr := c.repo.ListTasks(ctx, entity.ListTasksRequest{WorkspaceID: link.WorkspaceID}, ws.UserID)
+		listRs, listErr := c.repo.ListTasks(ctx, base.TaskFilter{WorkspaceID: link.WorkspaceID}, ws.UserID)
 		if listErr == nil {
 			hasOngoing := false
 			hasOtherNotStarted := false

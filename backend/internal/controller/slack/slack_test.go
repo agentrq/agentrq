@@ -16,6 +16,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
@@ -236,7 +237,7 @@ func TestHandleSlashCommand_Success_Unquoted(t *testing.T) {
 		Return(model.Workspace{ID: 42, UserID: 100}, nil)
 
 	mockRepo.EXPECT().
-		ListTasks(gomock.Any(), entity.ListTasksRequest{WorkspaceID: int64(42)}, int64(100)).
+		ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: int64(42)}, int64(100)).
 		Return([]model.Task{}, nil)
 
 	msg, ephemeral, err := c.HandleSlashCommand(context.Background(), "C123", "Write a binary search function")
@@ -303,7 +304,7 @@ func TestHandleSlashCommand_Success_QuotedBoth(t *testing.T) {
 		Return(model.Workspace{ID: 42, UserID: 100, SelfLearningLoopNote: "Keep me posted."}, nil)
 
 	mockRepo.EXPECT().
-		ListTasks(gomock.Any(), entity.ListTasksRequest{WorkspaceID: int64(42)}, int64(100)).
+		ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: int64(42)}, int64(100)).
 		Return([]model.Task{}, nil)
 
 	msg, _, err := c.HandleSlashCommand(context.Background(), "C123", `"Task Title Here" "Description goes in second quotes here"`)
@@ -366,7 +367,7 @@ func TestHandleSlashCommand_Success_SmartQuotes(t *testing.T) {
 		Return(model.Workspace{ID: 42, UserID: 100}, nil)
 
 	mockRepo.EXPECT().
-		ListTasks(gomock.Any(), entity.ListTasksRequest{WorkspaceID: int64(42)}, int64(100)).
+		ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: int64(42)}, int64(100)).
 		Return([]model.Task{}, nil)
 
 	// Test iOS/macOS smart quotes normalization
@@ -421,7 +422,7 @@ func TestHandleSlashCommand_Success_Truncation(t *testing.T) {
 		Return(model.Workspace{ID: 42, UserID: 100}, nil)
 
 	mockRepo.EXPECT().
-		ListTasks(gomock.Any(), entity.ListTasksRequest{WorkspaceID: int64(42)}, int64(100)).
+		ListTasks(gomock.Any(), base.TaskFilter{WorkspaceID: int64(42)}, int64(100)).
 		Return([]model.Task{}, nil)
 
 	longTitle := "This is an extremely long title that spans over sixty characters to test if the truncation works correctly"

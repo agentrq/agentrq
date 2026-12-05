@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // Each agent is a lane of its own: busy only with a task of its own, or one
@@ -180,7 +180,7 @@ func TestPollOnceOffersToAFreeAgentBesideABusyOne(t *testing.T) {
 	// The ongoing tasks cannot be listed: nothing is offered.
 	ongoingLists := 0
 	inner := pendingTaskRepo(working, codexNext, anyone)
-	failing := listTasksFunc(func(ctx context.Context, req entity.ListTasksRequest, uid int64) ([]model.Task, error) {
+	failing := listTasksFunc(func(ctx context.Context, req base.TaskFilter, uid int64) ([]model.Task, error) {
 		if len(req.Status) == 1 && req.Status[0] == "ongoing" {
 			if ongoingLists++; ongoingLists > 1 {
 				return nil, errors.New("database unavailable")

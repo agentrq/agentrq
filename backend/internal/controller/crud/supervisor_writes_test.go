@@ -138,7 +138,7 @@ func TestListTaskChanges_ExcludeSelf(t *testing.T) {
 	req.ExcludeSelf = true
 	moveAt, msgAt := req.Since.Add(time.Minute), req.Since.Add(2*time.Minute)
 	e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).Return(supervisorWorkspaces, nil)
-	e.repo.EXPECT().ListTaskChanges(gomock.Any(), req, testUserID, int64(9)).Return([]model.Task{{ID: 1}, {ID: 2}, {ID: 3}}, nil)
+	e.repo.EXPECT().ListTaskChanges(gomock.Any(), changesFilter(), testUserID, int64(9)).Return([]model.Task{{ID: 1}, {ID: 2}, {ID: 3}}, nil)
 	e.repo.EXPECT().CountNewMessages(gomock.Any(), []int64{1, 2, 3}, req.Since, int64(9)).Return(map[int64]int{1: 1, 3: 1}, nil)
 	e.repo.EXPECT().ListStatusChanges(gomock.Any(), []int64{1, 2, 3}, req.Since, int64(9)).Return(map[int64]time.Time{2: moveAt}, map[int64]time.Time{2: moveAt, 3: msgAt.Add(time.Minute)}, nil)
 	e.repo.EXPECT().ListNewestMessages(gomock.Any(), []int64{1, 2, 3}, req.Since, int64(9)).Return(map[int64]model.Message{
@@ -169,7 +169,7 @@ func TestListTaskChanges_ExcludeSelfWithNoSupervisorWorkspace(t *testing.T) {
 	req := changesRequest()
 	req.ExcludeSelf = true
 	e.repo.EXPECT().ListWorkspaces(gomock.Any(), testUserID, false).Return([]model.Workspace{{ID: 8, Name: "app"}}, nil)
-	e.repo.EXPECT().ListTaskChanges(gomock.Any(), req, testUserID, int64(0)).Return(nil, nil)
+	e.repo.EXPECT().ListTaskChanges(gomock.Any(), changesFilter(), testUserID, int64(0)).Return(nil, nil)
 	if res, err := e.controller.ListTaskChanges(context.Background(), req); err != nil || len(res.Tasks) != 0 {
 		t.Errorf("ListTaskChanges = %+v, %v", res, err)
 	}

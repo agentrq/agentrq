@@ -74,13 +74,13 @@ func countingClear(ps *WorkspaceServer, err error) *int {
 // underlying function. CountTasks reuses it rather than needing its own,
 // since the fakes built on it already filter by the request's Status and
 // Assignee — counting is just listing without a Limit and taking the length.
-type listTasksFunc func(ctx context.Context, req entity.ListTasksRequest, userID int64) ([]model.Task, error)
+type listTasksFunc func(ctx context.Context, req base.TaskFilter, userID int64) ([]model.Task, error)
 
-func (f listTasksFunc) ListTasks(ctx context.Context, req entity.ListTasksRequest, userID int64) ([]model.Task, error) {
+func (f listTasksFunc) ListTasks(ctx context.Context, req base.TaskFilter, userID int64) ([]model.Task, error) {
 	return f(ctx, req, userID)
 }
 
-func (f listTasksFunc) CountTasks(ctx context.Context, req entity.ListTasksRequest, userID int64) (int64, error) {
+func (f listTasksFunc) CountTasks(ctx context.Context, req base.TaskFilter, userID int64) (int64, error) {
 	req.Limit = 0
 	tasks, err := f(ctx, req, userID)
 	if err != nil {
@@ -94,7 +94,7 @@ func (f listTasksFunc) CountTasks(ctx context.Context, req entity.ListTasksReque
 // trusts each one to have already been filtered and capped — exactly what the
 // real repository.ListTasks does.
 func pendingTaskRepo(tasks ...model.Task) listTasksFunc {
-	return func(_ context.Context, req entity.ListTasksRequest, _ int64) ([]model.Task, error) {
+	return func(_ context.Context, req base.TaskFilter, _ int64) ([]model.Task, error) {
 		wantStatus := make(map[string]bool, len(req.Status))
 		for _, s := range req.Status {
 			wantStatus[s] = true
@@ -118,10 +118,10 @@ func pendingTaskRepo(tasks ...model.Task) listTasksFunc {
 
 // recordingTaskRepo wraps pendingTaskRepo and also records every request made
 // to it, so a test can assert on the shape of pollOnce's separate queries.
-func recordingTaskRepo(tasks ...model.Task) (listTasksFunc, *[]entity.ListTasksRequest) {
-	var asked []entity.ListTasksRequest
+func recordingTaskRepo(tasks ...model.Task) (listTasksFunc, *[]base.TaskFilter) {
+	var asked []base.TaskFilter
 	inner := pendingTaskRepo(tasks...)
-	f := listTasksFunc(func(ctx context.Context, req entity.ListTasksRequest, userID int64) ([]model.Task, error) {
+	f := listTasksFunc(func(ctx context.Context, req base.TaskFilter, userID int64) ([]model.Task, error) {
 		asked = append(asked, req)
 		return inner(ctx, req, userID)
 	})
@@ -464,7 +464,7 @@ func TestPollOnceSkipsAnArchivedWorkspace(t *testing.T) {
 func TestPollOnceSurvivesARepositoryError(t *testing.T) {
 	ps := pushServer(t)
 
-	got := ps.pollOnce(listTasksFunc(func(context.Context, entity.ListTasksRequest, int64) ([]model.Task, error) {
+	got := ps.pollOnce(listTasksFunc(func(context.Context, base.TaskFilter, int64) ([]model.Task, error) {
 		return nil, errNotTheRealThing
 	}))
 
@@ -545,11 +545,11 @@ type pollRepo struct {
 	list listTasksFunc
 }
 
-func (r pollRepo) ListTasks(ctx context.Context, req entity.ListTasksRequest, userID int64) ([]model.Task, error) {
+func (r pollRepo) ListTasks(ctx context.Context, req base.TaskFilter, userID int64) ([]model.Task, error) {
 	return r.list(ctx, req, userID)
 }
 
-func (r pollRepo) CountTasks(ctx context.Context, req entity.ListTasksRequest, userID int64) (int64, error) {
+func (r pollRepo) CountTasks(ctx context.Context, req base.TaskFilter, userID int64) (int64, error) {
 	return listTasksFunc(r.list).CountTasks(ctx, req, userID)
 }
 
@@ -580,7 +580,7 @@ func TestStartPollerTicksAndStopsWhenTheServerCloses(t *testing.T) {
 
 	ticked := make(chan struct{})
 	var once sync.Once
-	ps.StartPoller(pollRepo{list: func(context.Context, entity.ListTasksRequest, int64) ([]model.Task, error) {
+	ps.StartPoller(pollRepo{list: func(context.Context, base.TaskFilter, int64) ([]model.Task, error) {
 		once.Do(func() { close(ticked) })
 		return []model.Task{{ID: 7, Status: "notstarted", Assignee: "agent"}}, nil
 	}})
