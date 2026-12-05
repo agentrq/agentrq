@@ -164,6 +164,27 @@ func field(t *testing.T, raw []byte, path string) string {
 	return s
 }
 
+// number reads a number at a dotted path of a JSON object, such as "doc.version".
+func number(t *testing.T, raw []byte, path string) float64 {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatalf("%s: %v", raw, err)
+	}
+	for _, k := range strings.Split(path, ".") {
+		m, ok := v.(map[string]any)
+		if !ok {
+			t.Fatalf("no %s in %s", path, clip(raw))
+		}
+		v = m[k]
+	}
+	n, ok := v.(float64)
+	if !ok {
+		t.Fatalf("%s is not a number in %s", path, clip(raw))
+	}
+	return n
+}
+
 // contractSkippedGets are listed GETs this test does not call: a redirect to
 // a provider that is not configured here, or a stream that never ends.
 var contractSkippedGets = map[string]string{
@@ -218,6 +239,56 @@ func TestOpenAPIContract(t *testing.T) {
 	c.expect(http.StatusOK, http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/reply", map[string]any{"reply": map[string]any{"text": "a reply"}})
 	c.expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/status", map[string]any{"status": map[string]any{"value": "completed"}})
 	c.expect(http.StatusNoContent, http.MethodDelete, "/workspaces/"+ws+"/tasks/"+task, nil)
+
+	// The workspace's own settings and what it reads.
+	for _, sub := range []string{"memories", "skills", "git-sync", "shares", "team-skills", "teammate-memories"} {
+		c.call(http.MethodGet, "/workspaces/"+ws+"/"+sub, nil)
+	}
+
+	// Presets, the account's and the workspace's.
+	c.expect(http.StatusCreated, http.MethodPost, "/account/presets", map[string]any{"name": "contract-account", "body": "for every workspace"})
+	c.expect(http.StatusOK, http.MethodPut, "/account/presets/contract-account", map[string]any{"body": "for every workspace, changed"})
+	c.expect(http.StatusNoContent, http.MethodDelete, "/account/presets/contract-account", nil)
+	c.expect(http.StatusCreated, http.MethodPost, "/workspaces/"+ws+"/presets", map[string]any{"name": "contract-ws", "body": "for this one"})
+	c.expect(http.StatusOK, http.MethodGet, "/workspaces/"+ws+"/presets", nil)
+	c.expect(http.StatusOK, http.MethodPut, "/workspaces/"+ws+"/presets/contract-ws", map[string]any{"body": "for this one, changed"})
+	c.expect(http.StatusNoContent, http.MethodDelete, "/workspaces/"+ws+"/presets/contract-ws", nil)
+
+	// A Pano doc: written, read, replaced, commented on, deleted.
+	saved := c.expect(http.StatusCreated, http.MethodPost, "/pano", map[string]any{"title": "Contract doc", "markdown": "- [ ] check the document"})
+	doc := field(t, saved, "doc.id")
+	c.expect(http.StatusOK, http.MethodGet, "/pano/"+doc, nil)
+	c.expect(http.StatusOK, http.MethodPut, "/pano/"+doc, map[string]any{
+		"version": number(t, saved, "doc.version"), "title": "Contract doc", "markdown": "- [x] check the document"})
+	c.expect(http.StatusCreated, http.MethodPost, "/pano/"+doc+"/comments", map[string]any{"body": "Looks right."})
+	c.expect(http.StatusOK, http.MethodGet, "/pano/"+doc+"/shares", nil)
+	c.expect(http.StatusNoContent, http.MethodDelete, "/pano/"+doc, nil)
+
+	// An event, a trigger on it, and a workflow that starts with it.
+	event := field(t, c.expect(http.StatusCreated, http.MethodPost, "/events", map[string]any{
+		"name": "contract_done", "payloadGuidelines": "what was checked"}), "event.id")
+	c.expect(http.StatusOK, http.MethodGet, "/events/"+event, nil)
+	c.expect(http.StatusOK, http.MethodPatch, "/events/"+event, map[string]any{"payloadGuidelines": "what was checked, and how"})
+	trigger := field(t, c.expect(http.StatusCreated, http.MethodPost, "/events/"+event+"/triggers", map[string]any{
+		"workspaceId": ws, "title": "Follow up", "body": "{{EVENT_PAYLOAD}}", "assignee": "agent"}), "eventTrigger.id")
+	c.expect(http.StatusOK, http.MethodGet, "/events/"+event+"/triggers", nil)
+	c.expect(http.StatusOK, http.MethodPatch, "/events/"+event+"/triggers/"+trigger, map[string]any{
+		"workspaceId": ws, "title": "Follow up, again", "body": "{{EVENT_PAYLOAD}}", "assignee": "agent"})
+	c.expect(http.StatusOK, http.MethodGet, "/events/"+event+"/tasks", nil)
+	c.expect(http.StatusNoContent, http.MethodDelete, "/events/"+event+"/triggers/"+trigger, nil)
+
+	flow := field(t, c.expect(http.StatusCreated, http.MethodPost, "/workflows", map[string]any{
+		"name": "contract_flow", "startEventId": event}), "workflow.id")
+	c.expect(http.StatusOK, http.MethodGet, "/workflows/"+flow, nil)
+	c.expect(http.StatusOK, http.MethodPatch, "/workflows/"+flow, map[string]any{"name": "contract_flow_renamed"})
+	step := field(t, c.expect(http.StatusCreated, http.MethodPost, "/workflows/"+flow+"/steps", map[string]any{
+		"eventId": event, "workspaceId": ws, "title": "A step", "body": "do it", "assignee": "agent"}), "workflowStep.id")
+	c.expect(http.StatusOK, http.MethodGet, "/workflows/"+flow+"/steps", nil)
+	c.expect(http.StatusOK, http.MethodGet, "/workflows/"+flow+"/tasks", nil)
+	c.expect(http.StatusOK, http.MethodGet, "/workflows/"+flow+"/text", nil)
+	c.expect(http.StatusNoContent, http.MethodDelete, "/workflows/"+flow+"/steps/"+step, nil)
+	c.expect(http.StatusNoContent, http.MethodDelete, "/workflows/"+flow, nil)
+	c.expect(http.StatusNoContent, http.MethodDelete, "/events/"+event, nil)
 
 	c.expect(http.StatusNoContent, http.MethodDelete, "/workspaces/"+ws, nil)
 
