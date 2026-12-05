@@ -546,7 +546,7 @@ func New(cfg Config) (*App, error) {
 	mcpManager := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
 		workspace, workspaceOwner, contentID := mcpWorkspace(context.Background(), repo, workspaceID, userID)
 		memory := workspaceMemory{repo: repo, ids: ids, workspaceID: contentID, userID: workspaceOwner, changed: crudCtrl.GitSyncChanged}
-		tasks := agenttask.New(agenttask.Deps{Repo: repo, PubSub: pubsubSvc, Bus: bus, IDs: ids, Writers: crudCtrl}, workspaceID, workspaceOwner, workspace)
+		tasks := agenttask.New(agenttask.Deps{Repo: repo, PubSub: pubsubSvc, Bus: bus, IDs: ids, Writers: crudCtrl, Names: taskAgentCtrl}, workspaceID, workspaceOwner, workspace)
 
 		srv := mcp.NewWorkspaceServer(
 			workspaceID,
@@ -611,7 +611,7 @@ func New(cfg Config) (*App, error) {
 			siteToolsBackend{repo: repo, hub: siteHub},
 			tasks.RecordToolCall,
 			tasks.AnswerToolCall,
-			taskPlanStore{repo: repo, bus: bus, workspaceID: workspaceID, owner: workspaceOwner},
+			tasks.Plans(),
 			bus,
 			ids,
 			storageSvc,
@@ -629,9 +629,9 @@ func New(cfg Config) (*App, error) {
 			tokenSvc,
 			pubsubSvc,
 		)
-		srv.SetWorkspaceNotes(workspaceNotes(repo, workspaceID, workspace), recordAgentNote(repo, workspace.UserID))
+		srv.SetWorkspaceNotes(workspaceNotes(repo, workspaceID, workspace), tasks.RecordAgentNote)
 		srv.SetWorkspaceMission(workspaceMission(repo, workspaceID, workspace))
-		srv.SetAgentSessions(agentSessionStore{repo: repo, names: taskAgentCtrl, workspaceID: workspaceID, owner: workspaceOwner})
+		srv.SetAgentSessions(tasks.Sessions())
 		srv.StartPoller(tasks)
 		srv.StartPing()
 		return srv
@@ -1100,20 +1100,6 @@ func teamTextsOf(ctx context.Context, repo base.Repository, workspaceID int64, s
 		return workspace, nil
 	}
 	return workspace, teams
-}
-
-// recordAgentNote records the note a task of userID was handed with, unless
-// the task already names it or has never been handed any. A failure is
-// logged: the task goes to the agent all the same.
-func recordAgentNote(repo base.Repository, userID int64) mcp.AgentNoteRecorder {
-	return func(ctx context.Context, taskID, recorded int64, note string) {
-		if (recorded == 0 && note == "") || model.AgentNoteID(userID, note) == recorded {
-			return
-		}
-		if err := repo.RecordAgentNote(ctx, userID, taskID, note); err != nil {
-			zlog.Warn().Err(err).Int64("taskID", taskID).Msg("could not record the note a task was handed with")
-		}
-	}
 }
 
 // taskEventPayload loads the task an SSE event is about, with its messages.
