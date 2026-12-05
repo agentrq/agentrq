@@ -311,14 +311,7 @@ paths:
       tags: [Auth]
       summary: Clear the session cookies
       responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  status: { type: string, example: ok }
+        '204': { description: The cookies are cleared; no body. }
 
   # ── Workspaces ──────────────────────────────────────────────────────────────
   /workspaces:

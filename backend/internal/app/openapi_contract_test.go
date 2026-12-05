@@ -351,9 +351,30 @@ func TestOpenAPIContract(t *testing.T) {
 	v = version(unshared)
 	c.expect(http.StatusNoContent, http.MethodDelete, "/teams/"+team+"?version="+v, nil)
 
+	// The account's own connections and tickets. Nothing here reaches an
+	// outside service: imports and provider callbacks are left out.
+	c.expect(http.StatusOK, http.MethodPost, "/browser/ticket", nil)
+	c.call(http.MethodPost, "/telemetry", map[string]any{"action": "workspace_view", "workspaceId": ws})
+	endpoint := "https://push.example.com/contract"
+	c.call(http.MethodPost, "/push/subscribe", map[string]any{"endpoint": endpoint, "workspaceId": ws,
+		"keys": map[string]any{"p256dh": "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", "auth": "tBHItJI5svbpez7KI4CCXg"}})
+	c.call(http.MethodGet, "/push/subscription?workspaceId="+ws+"&endpoint="+endpoint, nil)
+	c.call(http.MethodDelete, "/push/subscribe", map[string]any{"endpoint": endpoint})
+	c.call(http.MethodDelete, "/gitlab/connection", nil)
+	// A skill the account does not have: each answers its documented 404.
+	c.expect(http.StatusNotFound, http.MethodGet, "/skills/no-such-skill", nil)
+	c.expect(http.StatusNotFound, http.MethodPatch, "/skills/no-such-skill", map[string]any{"enabled": false})
+	c.expect(http.StatusNotFound, http.MethodGet, "/workspaces/"+ws+"/skills/no-such-skill", nil)
+	c.call(http.MethodPatch, "/workspaces/"+ws+"/skills/no-such-skill", map[string]any{"enabled": true})
+
 	// A new id, last: the old one stops answering.
 	ws = field(t, c.expect(http.StatusOK, http.MethodPost, "/workspaces/"+ws+"/reset-id", nil), "id")
 	c.expect(http.StatusNoContent, http.MethodDelete, "/workspaces/"+ws, nil)
+
+	// The session's own calls, last: logging out ends it.
+	c.call(http.MethodPost, "/auth/root/login", map[string]any{"token": "not-the-root-token"})
+	c.call(http.MethodPost, "/auth/refresh", nil)
+	c.call(http.MethodPost, "/auth/logout", nil)
 
 	t.Logf("exercised %d operations of openapi.yaml", len(c.seen))
 }
