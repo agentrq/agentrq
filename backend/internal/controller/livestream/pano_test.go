@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package app
+package livestream
 
 import (
 	"context"
@@ -70,14 +70,14 @@ func TestPublishPanoChange(t *testing.T) {
 	}
 }
 
-// forwardCRUDEvent hands a Pano event to the owner's stream without looking
+// ForwardCRUDEvent hands a Pano event to the owner's stream without looking
 // up its workspace, which the person's (workspace 0) does not have.
 func TestForwardCRUDEvent_PanoNeedsNoWorkspace(t *testing.T) {
 	const owner = int64(7)
 	bus := eventbus.New()
 	ch := bus.Subscribe(0, monoflake.ID(owner).String())
 	// A nil repository: a lookup would panic.
-	forwardCRUDEvent(context.Background(), nil, nil, bus, entity.CRUDEvent{Action: entity.ActionPanoDelete, ResourceType: entity.ResourcePano, UserID: owner, ResourceID: 9})
+	ForwardCRUDEvent(context.Background(), nil, nil, bus, entity.CRUDEvent{Action: entity.ActionPanoDelete, ResourceType: entity.ResourcePano, UserID: owner, ResourceID: 9})
 	select {
 	case line := <-ch:
 		if !strings.Contains(string(line), `"pano.changed"`) {
@@ -121,7 +121,7 @@ func TestSyncPanoAssignees(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			bus := eventbus.New()
 			ch := bus.Subscribe(0, monoflake.ID(owner).String())
-			syncPanoAssignees(context.Background(), &tc.sync, bus, tc.ev)
+			SyncPanoAssignees(context.Background(), &tc.sync, bus, tc.ev)
 			if len(tc.sync.calls) != tc.calls {
 				t.Fatalf("synced %d times, want %d", len(tc.sync.calls), tc.calls)
 			}

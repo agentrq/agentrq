@@ -2,7 +2,9 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package app
+// Package livestream puts the CRUD topic's events on the open pages' streams
+// and tells the supervisor's listens of a task's change.
+package livestream
 
 import (
 	"context"
@@ -21,10 +23,10 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
 
-// forwardCRUDEvent puts a CRUD event on the open pages' streams, as the event
+// ForwardCRUDEvent puts a CRUD event on the open pages' streams, as the event
 // the web app reacts to. It is the one way a change made by the supervisor's
 // MCP, which has no stream of its own, reaches the screen.
-func forwardCRUDEvent(ctx context.Context, repo base.Repository, agents lastTaskAgents, bus *eventbus.Bus, ev entity.CRUDEvent) {
+func ForwardCRUDEvent(ctx context.Context, repo base.Repository, agents lastTaskAgents, bus *eventbus.Bus, ev entity.CRUDEvent) {
 	if publishWorkspaceListChange(bus, ev) || publishPanoChange(bus, ev) || publishTeamSkillChange(ctx, repo, bus, ev) {
 		return
 	}
@@ -254,11 +256,11 @@ type panoTaskSyncer interface {
 	SyncPanoTask(ctx context.Context, taskID int64) (int64, []int64, error)
 }
 
-// syncPanoAssignees recounts the checklists of the Pano docs linked to a task
+// SyncPanoAssignees recounts the checklists of the Pano docs linked to a task
 // when its status changes — by the person, the agent or the supervisor — and
 // tells open boards, which read the new status from the task. The pubsub is in-process, so
 // only the instance that changed the task writes the docs.
-func syncPanoAssignees(ctx context.Context, pano panoTaskSyncer, bus *eventbus.Bus, ev entity.CRUDEvent) {
+func SyncPanoAssignees(ctx context.Context, pano panoTaskSyncer, bus *eventbus.Bus, ev entity.CRUDEvent) {
 	if ev.ResourceType != entity.ResourceTask || (ev.Action != entity.ActionTaskUpdate && ev.Action != entity.ActionTaskComplete) {
 		return
 	}
@@ -280,10 +282,10 @@ type taskListeners interface {
 	TaskChanged(workspaceID, taskID, delegatedByWorkspaceID int64)
 }
 
-// notifyTaskListeners tells the supervisor's listens that a task changed: the
+// NotifyTaskListeners tells the supervisor's listens that a task changed: the
 // task itself, or a message in it, a question or permission request of its
 // agent included. It reads nothing while nobody listens.
-func notifyTaskListeners(ctx context.Context, repo base.Repository, listeners taskListeners, ev entity.CRUDEvent) {
+func NotifyTaskListeners(ctx context.Context, repo base.Repository, listeners taskListeners, ev entity.CRUDEvent) {
 	if !listeners.Listening() {
 		return
 	}
@@ -307,4 +309,24 @@ func notifyTaskListeners(ctx context.Context, repo base.Repository, listeners ta
 		workspaceID, delegatedBy = t.WorkspaceID, t.CreatedByWorkspaceID
 	}
 	listeners.TaskChanged(workspaceID, taskID, delegatedBy)
+}
+
+// taskEventPayload loads the task an SSE event is about, with its messages.
+//
+// Tool calls are left out: they arrive one at a time as toolCall.updated, and
+// a client keeps the relations a payload does not carry (mergeTaskUpdate).
+// Reloading every call on each event grew as N² over a long run (#921).
+//
+// A relation that fails to load is left as it is instead of failing the
+// publish: an event that reports a status change late-but-complete is worth
+// more than no event at all.
+func taskEventPayload(ctx context.Context, repo base.Repository, taskID int64) (model.Task, error) {
+	t, err := repo.SystemGetTask(ctx, taskID)
+	if err != nil {
+		return model.Task{}, err
+	}
+	if messages, err := repo.ListMessages(ctx, t.ID); err == nil {
+		t.Messages = messages
+	}
+	return t, nil
 }

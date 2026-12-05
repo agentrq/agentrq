@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package app
+package livestream
 
 import (
 	"context"
@@ -125,7 +125,7 @@ func TestForwardCRUDEvent_Teams(t *testing.T) {
 			alice, bob, dave, erin := sub(1), sub(2), sub(3), sub(5)
 			ten, twenty := monoflake.ID(10).String(), monoflake.ID(20).String()
 			update := func(ws, task int64) {
-				forwardCRUDEvent(context.Background(), repo, nil, bus, entity.CRUDEvent{
+				ForwardCRUDEvent(context.Background(), repo, nil, bus, entity.CRUDEvent{
 					WorkspaceID: ws, UserID: 1, ResourceType: entity.ResourceTask, Action: entity.ActionTaskUpdate, ResourceID: task,
 				})
 			}
@@ -202,7 +202,7 @@ func TestForwardCRUDEvent_Teams(t *testing.T) {
 			drain(t, alice)
 			drain(t, erin)
 
-			forwardCRUDEvent(context.Background(), repo, nil, bus, entity.CRUDEvent{
+			ForwardCRUDEvent(context.Background(), repo, nil, bus, entity.CRUDEvent{
 				WorkspaceID: 100, UserID: 1, ResourceType: entity.ResourceTask, Action: entity.ActionTaskDelete, ResourceID: 1000,
 			})
 			if es := expect("Bob, for a delete", bob, "team.task.deleted@"+ten); len(es) == 1 && es[0].Payload["id"] != monoflake.ID(1000).String() {
