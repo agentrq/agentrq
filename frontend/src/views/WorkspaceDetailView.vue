@@ -182,7 +182,7 @@
       <router-view v-if="selectedTaskId || isFullPane" />
       
       <!-- Empty state when no task is selected -->
-      <div v-else class="flex-1 min-h-0 overflow-y-auto custom-scrollbar flex flex-col items-center justify-center-safe m-4 p-8 text-center h-full bg-gray-50 dark:bg-zinc-900/50 rounded-sm border border-dashed border-gray-200 dark:border-zinc-800 animate-in fade-in zoom-in-95 duration-500">
+      <div v-else class="flex-1 min-h-0 overflow-y-auto custom-scrollbar flex flex-col items-center justify-center-safe m-4 md:mb-0 p-8 text-center h-full bg-gray-50 dark:bg-zinc-900/50 rounded-sm border border-dashed border-gray-200 dark:border-zinc-800 animate-in fade-in zoom-in-95 duration-500">
         
         <template v-if="!isAgentConnected">
           <!-- Folded away while the start form is open: its own heading
