@@ -9,13 +9,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mustafaturan/monoflake"
+	"gorm.io/datatypes"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -356,21 +359,7 @@ func TestWorkspaceMCP_GetTask(t *testing.T) {
 	}
 
 	// The next task, with what to do first; reading it takes nothing.
-	next := strings.ReplaceAll(`Next assigned task:
-ID: <id>
-Before anything else:
-1) Mark it ongoing: task {"action": "updateStatus", "payload": {"taskId": "<id>", "status": "ongoing"}}
-2) Read its details and messages: task {"action": "get", "payload": {"taskId": "<id>", "includeConversation": true}}
-   For each attachment listed, either:
-   a) get its link: task {"action": "getAttachment", "payload": {"taskId": "<id>", "attachmentId": "<attachmentId>", "format": "url"}}
-   b) or, where npx is available, download it: npx -y @agentrq/agentrq-ws@latest attachment get <attachmentId> --task <id> --out <dir> (prints its path; better for a large file, since a) answers base64 when the file has no link)
-3) Read the workspace's mission: workspace {"action": "get"}
-4) Load the workspace's memory: memory {"action": "load"}
-5) Work the task described below; when it is done, reply a summary, then mark it completed: task {"action": "updateStatus", "payload": {"taskId": "<id>", "status": "completed"}}
-   Reply with a2ui cards for rich content (updates, results, a choice as buttons, not "A or B?"); guide: skills {"action": "load", "payload": {"uri": "skill://agentrq/references/a2ui.md"}}, buttons: a2ui-buttons.md
-Never guess a tool's inputs: call help first, e.g. help {"action": "task.reply"}
-Status: notstarted
-Details: Waiting body`, "<id>", b62)
+	next := nextTaskText(b62, "Status: notstarted\nDetails: Waiting body")
 	for _, payload := range []map[string]any{nil, {}, {"taskId": ""}} {
 		if text, refused := env.agent.tool("task", "get", payload); text != next || refused {
 			t.Errorf("get %v answered\n%s\n(refused: %v), want\n%s", payload, text, refused, next)
@@ -389,5 +378,111 @@ Details: Waiting body`, "<id>", b62)
 		if text, refused := env.agent.tool("task", "get", map[string]any{"taskId": c.taskID}); text != c.want || !refused {
 			t.Errorf("get %s answered %q (refused: %v), want %q refused", c.taskID, text, refused, c.want)
 		}
+	}
+}
+
+// nextTaskText is what get answers with no taskId: the task handed to the
+// agent, what to do first, then rest.
+func nextTaskText(b62, rest string) string {
+	return strings.ReplaceAll(`Next assigned task:
+ID: <id>
+Before anything else:
+1) Mark it ongoing: task {"action": "updateStatus", "payload": {"taskId": "<id>", "status": "ongoing"}}
+2) Read its details and messages: task {"action": "get", "payload": {"taskId": "<id>", "includeConversation": true}}
+   For each attachment listed, either:
+   a) get its link: task {"action": "getAttachment", "payload": {"taskId": "<id>", "attachmentId": "<attachmentId>", "format": "url"}}
+   b) or, where npx is available, download it: npx -y @agentrq/agentrq-ws@latest attachment get <attachmentId> --task <id> --out <dir> (prints its path; better for a large file, since a) answers base64 when the file has no link)
+3) Read the workspace's mission: workspace {"action": "get"}
+4) Load the workspace's memory: memory {"action": "load"}
+5) Work the task described below; when it is done, reply a summary, then mark it completed: task {"action": "updateStatus", "payload": {"taskId": "<id>", "status": "completed"}}
+   Reply with a2ui cards for rich content (updates, results, a choice as buttons, not "A or B?"); guide: skills {"action": "load", "payload": {"uri": "skill://agentrq/references/a2ui.md"}}, buttons: a2ui-buttons.md
+Never guess a tool's inputs: call help first, e.g. help {"action": "task.reply"}
+`, "<id>", b62) + rest
+}
+
+// A task's thread, as get shows it to the agent: each message's metadata as
+// stored, a card's body left out, permission requests left out, attachments
+// without their data, a page at a time; the supervisor's follow-ups first,
+// oldest first, whether the agent reads the task by id or is handed it.
+func TestWorkspaceMCP_GetTaskConversation(t *testing.T) {
+	env := newPinEnv(t, "claude-code")
+	id := env.create(t, map[string]any{"title": "Talk", "body": "Read the thread"})
+	b62 := monoflake.ID(id).String()
+
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for i, m := range []model.Message{
+		{Sender: "human", Text: "First, read the README", Metadata: datatypes.JSON(`{"followUp":true}`)},
+		// Unsorted keys and spaces, as written.
+		{Sender: "human", Text: "Please look at this", Metadata: datatypes.JSON(`{"z": 1, "a": {"y": 2, "b": 3}}`),
+			Attachments: datatypes.JSON(`[{"id":"0000000001F","filename":"notes.txt","mimeType":"text/plain","url":"http://localhost:3000/x"},` +
+				`{"filename":"no-id.txt","mimeType":"text/plain"},{"id":"0000000001G","filename":"inline.png","mimeType":"image/png","data":"aGVsbG8="}]`)},
+		{Sender: "agent", Text: "May I run it?", Metadata: datatypes.JSON(`{"type":"permission_request","toolName":"Bash"}`)},
+		{Sender: "agent", Text: "Here is a card", Metadata: datatypes.JSON(`{"type":"a2ui","surfaceId":"s1","messages":[{"version":"1.0"}]}`)},
+		{Sender: "agent", Text: "Pick one", Metadata: datatypes.JSON(`{"type": "elicitation_request", "mode": "a2ui", "requestId": "r1", "requestedSchema": {"z": 1, "a": 2}, "messages": [{"version": "1.0"}]}`)},
+		{Sender: "human", Text: "Also check the tests", Metadata: datatypes.JSON(`{"followUp":true}`)},
+		{Sender: "agent", Text: "Done."},
+	} {
+		m.ID = 4_200_100 + int64(i)
+		m.TaskID = id
+		m.UserID = pinUserID
+		m.CreatedAt = at.Add(time.Duration(i) * time.Minute)
+		if err := env.repo.CreateMessage(context.Background(), m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	msgID := func(i int) string { return monoflake.ID(4_200_100 + int64(i)).String() }
+
+	// How each message shows, by its place above; the permission request
+	// (2) never does.
+	shown := map[int]string{
+		0: `{"attachments":null,"created_at":"2026-12-01T10:00:00Z","id":"` + msgID(0) + `","metadata":"{\"followUp\":true}","sender":"human","text":"First, read the README"}`,
+		1: `{"attachments":[{"id":"0000000001F","filename":"notes.txt","mimeType":"text/plain","url":"http://localhost:3000/x"},{"id":"0000000001G","filename":"inline.png","mimeType":"image/png"}],` +
+			`"created_at":"2026-12-01T10:01:00Z","id":"` + msgID(1) + `","metadata":"{\"z\": 1, \"a\": {\"y\": 2, \"b\": 3}}","sender":"human","text":"Please look at this"}`,
+		3: `{"attachments":null,"created_at":"2026-12-01T10:03:00Z","id":"` + msgID(3) + `","metadata":"","sender":"agent","text":"Here is a card","ui":true}`,
+		4: `{"attachments":null,"created_at":"2026-12-01T10:04:00Z","id":"` + msgID(4) + `","metadata":"{\"mode\":\"a2ui\",\"requestId\":\"r1\",\"requestedSchema\":{\"z\":1,\"a\":2},\"type\":\"elicitation_request\"}","sender":"agent","text":"Pick one","ui":true}`,
+		5: `{"attachments":null,"created_at":"2026-12-01T10:05:00Z","id":"` + msgID(5) + `","metadata":"{\"followUp\":true}","sender":"human","text":"Also check the tests"}`,
+		6: `{"attachments":null,"created_at":"2026-12-01T10:06:00Z","id":"` + msgID(6) + `","metadata":"","sender":"agent","text":"Done."}`,
+	}
+	page := func(cursor int, msgs ...int) string {
+		items := make([]string, len(msgs))
+		for i, m := range msgs {
+			items[i] = shown[m]
+		}
+		return fmt.Sprintf(`{"cursor":%d,"messages":[%s],"total":6}`, cursor, strings.Join(items, ","))
+	}
+	const followUps = "Follow-up from supervisor (do this; the original task is below for context):\nFirst, read the README\nAlso check the tests"
+	details := "Task details:\nID: " + b62 + "\nStatus: notstarted\n" + followUps + "\nDetails: Read the thread"
+
+	for _, c := range []struct {
+		page map[string]any
+		want string
+	}{
+		{map[string]any{}, page(5, 0, 1, 3, 4, 5)},
+		{map[string]any{"cursor": 5}, page(6, 6)},
+		{map[string]any{"cursor": 1, "limit": 2}, page(3, 1, 3)},
+		{map[string]any{"cursor": 9}, page(6)},
+		// Below zero is the default.
+		{map[string]any{"cursor": -4, "limit": -1}, page(5, 0, 1, 3, 4, 5)},
+	} {
+		payload := map[string]any{"taskId": b62, "includeConversation": true}
+		maps.Copy(payload, c.page)
+		want := details + "\n\nConversation:\n" + c.want
+		if text, refused := env.agent.tool("task", "get", payload); text != want || refused {
+			t.Errorf("get %v answered\n%s\n(refused: %v), want\n%s", c.page, text, refused, want)
+		}
+	}
+	if text, refused := env.agent.tool("task", "get", map[string]any{"taskId": b62}); text != details || refused {
+		t.Errorf("get by id answered\n%s\n(refused: %v), want\n%s", text, refused, details)
+	}
+
+	// Handed over, the task comes without its messages: the follow-ups are
+	// read for it, and its conversation is empty.
+	next := nextTaskText(b62, "Status: notstarted\n"+followUps+"\nDetails: Read the thread")
+	if text, refused := env.agent.tool("task", "get", nil); text != next || refused {
+		t.Errorf("get answered\n%s\n(refused: %v), want\n%s", text, refused, next)
+	}
+	want := next + "\n\nConversation:\n" + `{"cursor":0,"messages":[],"total":0}`
+	if text, refused := env.agent.tool("task", "get", map[string]any{"includeConversation": true}); text != want || refused {
+		t.Errorf("get with the conversation answered\n%s\n(refused: %v), want\n%s", text, refused, want)
 	}
 }
