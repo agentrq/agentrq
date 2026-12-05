@@ -11,6 +11,7 @@ import (
 
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
+	"gorm.io/datatypes"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -173,14 +174,22 @@ func equalActions(got, want []entity.Action) bool {
 func TestAgentTasksEditMessage(t *testing.T) {
 	ctx := context.Background()
 	row := model.Task{ID: 101, WorkspaceID: memParent, UserID: memUser, Status: "ongoing"}
-	edit := func(model.Message) (string, []byte, error) { return "edited", nil, nil }
+	var edited entity.Message
+	edit := func(m entity.Message) (string, []byte, error) {
+		edited = m
+		return "edited", nil, nil
+	}
 
 	t.Run("an edit reloads the task without a notification", func(t *testing.T) {
 		e := newAgentTasks(t)
 		e.repo.EXPECT().SystemGetTask(ctx, int64(101)).Return(row, nil)
 		e.repo.EXPECT().EditMessage(ctx, int64(101), int64(555), gomock.Any()).DoAndReturn(func(_ context.Context, _, _ int64, f func(model.Message) (string, []byte, error)) error {
-			if text, _, _ := f(model.Message{}); text != "edited" {
+			stored := model.Message{ID: 555, TaskID: 101, Text: "card", Metadata: datatypes.JSON(`{"z": 1, "a": 2}`)}
+			if text, _, _ := f(stored); text != "edited" {
 				t.Errorf("the repository got another edit: %q", text)
+			}
+			if edited.ID != 555 || edited.TaskID != 101 || edited.Text != "card" || string(edited.MetadataJSON) != `{"z": 1, "a": 2}` {
+				t.Errorf("the edit was handed %+v, want the stored row with its metadata as stored", edited)
 			}
 			return nil
 		})

@@ -265,10 +265,14 @@ func (ag *pinAgent) call(method string, params any) json.RawMessage {
 	return nil
 }
 
-func (ag *pinAgent) notify(method string) {
+func (ag *pinAgent) notify(method string, params ...any) {
 	ag.t.Helper()
-	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method})
-	if w := ag.post(body); w.Code != http.StatusAccepted {
+	msg := map[string]any{"jsonrpc": "2.0", "method": method}
+	if len(params) > 0 {
+		msg["params"] = params[0]
+	}
+	body, _ := json.Marshal(msg)
+	if w := ag.post(body); w.Code != http.StatusAccepted && w.Code != http.StatusOK {
 		ag.t.Fatalf("%s answered %d: %s", method, w.Code, w.Body.String())
 	}
 }

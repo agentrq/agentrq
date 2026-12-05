@@ -27,7 +27,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -70,7 +69,7 @@ type UpdateMessageMetadataFunc func(ctx context.Context, taskID int64, messageID
 
 // EditMessageFunc replaces a message's text and metadata with what edit
 // makes of the message, read and written in one transaction.
-type EditMessageFunc func(ctx context.Context, taskID int64, messageID int64, edit func(model.Message) (string, []byte, error)) error
+type EditMessageFunc func(ctx context.Context, taskID int64, messageID int64, edit func(entity.Message) (string, []byte, error)) error
 type UpdateWorkspaceAutoAllowedToolsFunc func(ctx context.Context, tools []string) error
 
 // TerminalPrep is what is typed into Claude Code's terminal before it is
@@ -113,7 +112,7 @@ type PublishEventFunc func(ctx context.Context, eventName string, payload string
 // RecordToolCallFunc persists a tool-call permission decision (auto-allowed or
 // pending a manual verdict) so it can be shown as a "tool calls" list, separate
 // from the message thread.
-type RecordToolCallFunc func(ctx context.Context, tc model.ToolCall) (model.ToolCall, error)
+type RecordToolCallFunc func(ctx context.Context, tc entity.ToolCall) (entity.ToolCall, error)
 
 // UpdateToolCallStatusFunc updates a previously-recorded tool call once a manual
 // permission request is resolved ("allowed" or "denied"), or the call ends;
@@ -2538,7 +2537,7 @@ func (ps *WorkspaceServer) storeToolCall(ctx context.Context, taskID int64, p ag
 	if ps.recordToolCall == nil {
 		return 0
 	}
-	tc, err := ps.recordToolCall(ctx, model.ToolCall{
+	tc, err := ps.recordToolCall(ctx, entity.ToolCall{
 		ID:           ps.idgen.NextID(),
 		CreatedAt:    time.Now(),
 		TaskID:       taskID,

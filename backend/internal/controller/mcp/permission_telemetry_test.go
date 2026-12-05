@@ -13,7 +13,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/golang/mock/gomock"
@@ -57,10 +56,10 @@ func (r *approvalTelemetry) snapshot() []string {
 // recordedToolCalls collects the tool_calls rows a server would have written.
 type recordedToolCalls struct {
 	mu   sync.Mutex
-	rows []model.ToolCall
+	rows []entity.ToolCall
 }
 
-func (r *recordedToolCalls) add(tc model.ToolCall) {
+func (r *recordedToolCalls) add(tc entity.ToolCall) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.rows = append(r.rows, tc)
@@ -77,7 +76,7 @@ func (r *recordedToolCalls) len() int {
 func withToolCallRecording(ps *WorkspaceServer, rows *recordedToolCalls) {
 	var next int64
 	ps.idgen = stubIDGen{next: &next}
-	ps.recordToolCall = func(ctx context.Context, tc model.ToolCall) (model.ToolCall, error) {
+	ps.recordToolCall = func(ctx context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
 		rows.add(tc)
 		return tc, nil
 	}

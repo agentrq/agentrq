@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/mustafaturan/monoflake"
@@ -28,16 +30,17 @@ type toolCallRecorder struct {
 }
 
 // create records a tool call on a task of this workspace, in one statement.
-func (r toolCallRecorder) create(ctx context.Context, tc model.ToolCall) (model.ToolCall, error) {
+func (r toolCallRecorder) create(ctx context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
 	tc.WorkspaceID = r.workspaceID
-	created, err := r.repo.CreateToolCall(ctx, tc, monoflake.IDFromBase62(r.owner).Int64())
+	created, err := r.repo.CreateToolCall(ctx, modelMapper.FromToolCallEntityToToolCallModel(tc), monoflake.IDFromBase62(r.owner).Int64())
 	if errors.Is(err, base.ErrNotFound) {
-		return model.ToolCall{}, fmt.Errorf("task %s is not in this workspace", monoflake.ID(tc.TaskID).String())
+		return entity.ToolCall{}, fmt.Errorf("task %s is not in this workspace", monoflake.ID(tc.TaskID).String())
 	}
-	if err == nil {
-		r.publish(created)
+	if err != nil {
+		return entity.ToolCall{}, err
 	}
-	return created, err
+	r.publish(created)
+	return modelMapper.FromToolCallModelToToolCallEntity(created), nil
 }
 
 // answer records the permission decision on a tool call, or how it ended.

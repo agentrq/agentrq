@@ -18,6 +18,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
@@ -124,11 +125,13 @@ func (a agentTasks) reply(ctx context.Context, chatID string, text string, attac
 // editMessage changes one of the task's messages in place, with what edit
 // makes of it. An edit is no new message: nothing is notified, and the page
 // only reloads the task.
-func (a agentTasks) editMessage(ctx context.Context, taskID, messageID int64, edit func(model.Message) (string, []byte, error)) error {
+func (a agentTasks) editMessage(ctx context.Context, taskID, messageID int64, edit func(entity.Message) (string, []byte, error)) error {
 	if _, err := workspaceTask(ctx, a.repo, a.workspaceID, a.owner, taskID); err != nil {
 		return err
 	}
-	if err := a.repo.EditMessage(ctx, taskID, messageID, edit); err != nil {
+	if err := a.repo.EditMessage(ctx, taskID, messageID, func(m model.Message) (string, []byte, error) {
+		return edit(modelMapper.FromMessageModelToMessageEntity(m))
+	}); err != nil {
 		return err
 	}
 	latest, err := a.repo.GetTask(ctx, a.workspaceID, taskID, monoflake.IDFromBase62(a.owner).Int64())

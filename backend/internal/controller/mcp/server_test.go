@@ -887,11 +887,11 @@ func TestWorkspaceServer_PersistToolCall_AutoAllowed(t *testing.T) {
 	mockIdgen := mock_idgen.NewMockService(ctrl)
 	mockIdgen.EXPECT().NextID().Return(int64(555))
 
-	var recorded model.ToolCall
+	var recorded entity.ToolCall
 	ps := &WorkspaceServer{
 		workspaceID: 100,
 		idgen:       mockIdgen,
-		recordToolCall: func(ctx context.Context, tc model.ToolCall) (model.ToolCall, error) {
+		recordToolCall: func(ctx context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
 			recorded = tc
 			tc.ID = 999
 			return tc, nil
@@ -944,8 +944,8 @@ func TestWorkspaceServer_PersistToolCall_RecordError(t *testing.T) {
 
 	ps := &WorkspaceServer{
 		idgen: mockIdgen,
-		recordToolCall: func(ctx context.Context, tc model.ToolCall) (model.ToolCall, error) {
-			return model.ToolCall{}, fmt.Errorf("database unavailable")
+		recordToolCall: func(ctx context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
+			return entity.ToolCall{}, fmt.Errorf("database unavailable")
 		},
 	}
 

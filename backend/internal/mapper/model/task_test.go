@@ -190,3 +190,17 @@ func TestFromToolCallModelsToToolCallEntities(t *testing.T) {
 		}
 	})
 }
+
+func TestFromToolCallEntityToToolCallModel(t *testing.T) {
+	e := entity.ToolCall{ID: 20, CreatedAt: at, TaskID: 1, WorkspaceID: 2, ToolName: "Bash", Description: "list files",
+		InputPreview: "ls", Status: "failed", Output: "permission denied"}
+	want := model.ToolCall{ID: 20, CreatedAt: at, TaskID: 1, WorkspaceID: 2, ToolName: "Bash", Description: "list files",
+		InputPreview: "ls", Status: "failed", Output: "permission denied"}
+	got := FromToolCallEntityToToolCallModel(e)
+	if got != want {
+		t.Errorf("the row came out as\n%+v\nwant\n%+v", got, want)
+	}
+	if back := FromToolCallModelToToolCallEntity(got); back != e {
+		t.Errorf("mapped back as\n%+v\nwant\n%+v", back, e)
+	}
+}
