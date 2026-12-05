@@ -156,7 +156,7 @@ func TestStart_StopsWithItsContext(t *testing.T) {
 }
 
 func TestProcessEvent_StopsWhenALookupFails(t *testing.T) {
-	ws := model.Workspace{ID: 10, UserID: 1, Name: "ws"}
+	ws := model.Workspace{ID: 10, UserID: 1, Name: "ws", NotificationSettings: allTriggers}
 	boom := errors.New("gone")
 	cases := []struct {
 		name  string

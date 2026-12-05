@@ -502,6 +502,9 @@ func TestSendToUser_LogsRefusal(t *testing.T) {
 
 // ── processEvent ─────────────────────────────────────────────────────────────
 
+// allTriggers turns on every Event Trigger push follows.
+var allTriggers = []byte(`{"TaskCreated":true,"TaskStatusUpdated":true,"TaskReceivedMessage":true,"AgentNeedsInput":true,"Channels":["email"]}`)
+
 func TestProcessEvent_WorkspaceNotFound(t *testing.T) {
 	c, mockRepo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
 	mockRepo.EXPECT().
@@ -541,7 +544,7 @@ func TestProcessEvent_TaskCreate_AgentActor(t *testing.T) {
 	c, mockRepo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
 	mockRepo.EXPECT().
 		SystemGetWorkspace(gomock.Any(), int64(10)).
-		Return(model.Workspace{ID: 10, UserID: 1, Name: "ws"}, nil)
+		Return(model.Workspace{ID: 10, UserID: 1, Name: "ws", NotificationSettings: allTriggers}, nil)
 	mockRepo.EXPECT().
 		SystemGetTask(gomock.Any(), int64(5)).
 		Return(model.Task{ID: 5, Title: "Fix bug"}, nil)
@@ -562,7 +565,7 @@ func TestProcessEvent_TaskUpdate_AgentActor(t *testing.T) {
 	c, mockRepo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
 	mockRepo.EXPECT().
 		SystemGetWorkspace(gomock.Any(), int64(10)).
-		Return(model.Workspace{ID: 10, UserID: 1, Name: "ws"}, nil)
+		Return(model.Workspace{ID: 10, UserID: 1, Name: "ws", NotificationSettings: allTriggers}, nil)
 	mockRepo.EXPECT().
 		SystemGetTask(gomock.Any(), int64(5)).
 		Return(model.Task{ID: 5, Title: "Fix bug", Status: "completed"}, nil)
@@ -604,7 +607,7 @@ func TestProcessEvent_MessageCreate_AgentSender(t *testing.T) {
 	c, mockRepo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
 	mockRepo.EXPECT().
 		SystemGetWorkspace(gomock.Any(), int64(10)).
-		Return(model.Workspace{ID: 10, UserID: 1, Name: "ws"}, nil)
+		Return(model.Workspace{ID: 10, UserID: 1, Name: "ws", NotificationSettings: allTriggers}, nil)
 	mockRepo.EXPECT().
 		SystemGetMessage(gomock.Any(), int64(20)).
 		Return(model.Message{ID: 20, TaskID: 5, Sender: "agent", Text: "Done!"}, nil)
@@ -653,7 +656,7 @@ func TestProcessEvent_MessageCreate_AgentNoticeOrOtherMetadata_Notifies(t *testi
 			c, mockRepo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
 			mockRepo.EXPECT().
 				SystemGetWorkspace(gomock.Any(), int64(10)).
-				Return(model.Workspace{ID: 10, UserID: 1, Name: "ws"}, nil)
+				Return(model.Workspace{ID: 10, UserID: 1, Name: "ws", NotificationSettings: allTriggers}, nil)
 			mockRepo.EXPECT().
 				SystemGetMessage(gomock.Any(), int64(20)).
 				Return(model.Message{ID: 20, TaskID: 5, Sender: "agent", Text: "rate limited", Metadata: []byte(metadata)}, nil)
@@ -698,7 +701,7 @@ func TestProcessEvent_TypeFiltering_SkipsNonMatchingSub(t *testing.T) {
 	c, mockRepo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
 	mockRepo.EXPECT().
 		SystemGetWorkspace(gomock.Any(), int64(10)).
-		Return(model.Workspace{ID: 10, UserID: 1, Name: "ws"}, nil)
+		Return(model.Workspace{ID: 10, UserID: 1, Name: "ws", NotificationSettings: allTriggers}, nil)
 	mockRepo.EXPECT().
 		SystemGetTask(gomock.Any(), int64(5)).
 		Return(model.Task{ID: 5, Title: "Fix bug"}, nil)
@@ -723,7 +726,7 @@ func TestProcessEvent_Fork_FallsBackToParentSubscriptions(t *testing.T) {
 	c, mockRepo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
 	mockRepo.EXPECT().
 		SystemGetWorkspace(gomock.Any(), int64(10)).
-		Return(model.Workspace{ID: 10, UserID: 1, Name: "fork", ForkOfID: 4}, nil)
+		Return(model.Workspace{ID: 10, UserID: 1, Name: "fork", ForkOfID: 4, NotificationSettings: allTriggers}, nil)
 	mockRepo.EXPECT().
 		SystemGetTask(gomock.Any(), int64(5)).
 		Return(model.Task{ID: 5, Title: "Fix bug"}, nil)
@@ -814,5 +817,77 @@ func TestAgentAskingPayload(t *testing.T) {
 	}
 	if p := agentAskingPayload("", "Ops", ws, 0, 9); p.URL != "/workspaces/"+ws {
 		t.Errorf("url = %q, want the workspace", p.URL)
+	}
+}
+
+// ── The workspace's Event Triggers ───────────────────────────────────────────
+
+// An agent's task change is not pushed when its trigger is off, or the
+// workspace's triggers are unset or unreadable: no subscription is read.
+func TestProcessEvent_Task_TriggerOff_NoNotification(t *testing.T) {
+	for name, tc := range map[string]struct {
+		action   entity.Action
+		settings string
+	}{
+		"create, trigger off": {entity.ActionTaskCreate, `{"TaskStatusUpdated":true,"TaskReceivedMessage":true,"AgentNeedsInput":true}`},
+		"update, trigger off": {entity.ActionTaskUpdate, `{"TaskCreated":true,"TaskReceivedMessage":true,"AgentNeedsInput":true}`},
+		"create, unset":       {entity.ActionTaskCreate, ``},
+		"update, unreadable":  {entity.ActionTaskUpdate, `{`},
+		"create, wrong type":  {entity.ActionTaskCreate, `{"TaskCreated":"yes"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, mockRepo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
+			mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).
+				Return(model.Workspace{ID: 10, UserID: 1, Name: "ws", NotificationSettings: []byte(tc.settings)}, nil)
+			mockRepo.EXPECT().SystemGetTask(gomock.Any(), int64(5)).Return(model.Task{ID: 5, Title: "Fix bug"}, nil)
+			c.processEvent(context.Background(), entity.CRUDEvent{WorkspaceID: 10, ResourceType: entity.ResourceTask, ResourceID: 5, Action: tc.action, Actor: entity.ActorAgent})
+		})
+	}
+}
+
+func messageEvent() entity.CRUDEvent {
+	return entity.CRUDEvent{WorkspaceID: 10, ResourceType: entity.ResourceMessage, ResourceID: 20, Action: entity.ActionMessageCreate, Actor: entity.ActorAgent}
+}
+
+// With New Message off, an agent's reply is not pushed, nor is its approval
+// request unless Agent Needs You is on.
+func TestProcessEvent_Message_TriggerOff_NoNotification(t *testing.T) {
+	for name, tc := range map[string]struct{ settings, metadata string }{
+		"reply":                     {`{"TaskCreated":true,"TaskStatusUpdated":true,"AgentNeedsInput":true}`, ``},
+		"approval, needs input off": {`{"TaskCreated":true,"TaskStatusUpdated":true}`, `{"type":"permission_request"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, mockRepo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
+			mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).
+				Return(model.Workspace{ID: 10, UserID: 1, Name: "ws", NotificationSettings: []byte(tc.settings)}, nil)
+			mockRepo.EXPECT().SystemGetMessage(gomock.Any(), int64(20)).
+				Return(model.Message{ID: 20, TaskID: 5, Sender: "agent", Text: "May I run ls?", Metadata: []byte(tc.metadata)}, nil)
+			c.processEvent(context.Background(), messageEvent())
+		})
+	}
+}
+
+// An approval request is the agent needing you: Agent Needs You alone pushes
+// it, as it emails it.
+func TestProcessEvent_PermissionRequest_AgentNeedsInput_Notifies(t *testing.T) {
+	c, mockRepo, _ := newTestController(t, Config{VAPIDPublicKey: "pub", VAPIDPrivateKey: "priv"})
+	mockRepo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(10)).
+		Return(model.Workspace{ID: 10, UserID: 1, Name: "ws", NotificationSettings: []byte(`{"AgentNeedsInput":true}`)}, nil)
+	mockRepo.EXPECT().SystemGetMessage(gomock.Any(), int64(20)).
+		Return(model.Message{ID: 20, TaskID: 5, Sender: "agent", Text: "May I run ls?", Metadata: []byte(`{"type":"permission_request"}`)}, nil)
+	mockRepo.EXPECT().SystemGetTask(gomock.Any(), int64(5)).Return(model.Task{ID: 5, Title: "Fix bug"}, nil)
+	mockRepo.EXPECT().ListPushSubscriptionsByUserAndWorkspace(gomock.Any(), int64(1), int64(10)).Return([]model.PushSubscription{}, nil)
+	c.processEvent(context.Background(), messageEvent())
+}
+
+// The triggers are read from the settings as the workspace stores them.
+func TestEventTriggers(t *testing.T) {
+	got := eventTriggers(model.Workspace{NotificationSettings: allTriggers})
+	if got != (pushTriggers{TaskCreated: true, TaskStatusUpdated: true, TaskReceivedMessage: true, AgentNeedsInput: true}) {
+		t.Fatalf("eventTriggers = %+v", got)
+	}
+	b, _ := json.Marshal(entity.NotificationSettings{TaskReceivedMessage: true})
+	if got := eventTriggers(model.Workspace{NotificationSettings: b}); got != (pushTriggers{TaskReceivedMessage: true}) {
+		t.Fatalf("eventTriggers(stored) = %+v", got)
 	}
 }
