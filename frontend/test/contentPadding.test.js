@@ -32,6 +32,18 @@ describe('the content box inside the card', () => {
     expect(pane).toEqual(expect.arrayContaining(['m-4', 'md:mb-0']))
   })
 
+  // Every page's header row is 32px, its buttons' height, centred on one line;
+  // a 36px close button set the form bars 2px lower. Phones keep 36px.
+  // The task form measures its own width (taskFormLayout.test.js), so its
+  // breakpoint is the container's.
+  it.each([
+    ['views/TaskFormView.vue', '@min-[48rem]:p-1.5'],
+    ['views/WorkspaceFormView.vue', 'md:p-1.5'],
+  ])("%s: the bar's close button is 32px on a wide window", (file, wide) => {
+    const button = classesOf(read(file), `p-2 ${wide} text-gray-500`)
+    expect(button).toEqual(expect.arrayContaining(['p-2', wide]))
+  })
+
   // 8px here plus each column's px-2 puts the cards on the title's 16px edge.
   it("lines the board's cards up with the page title, keeping a phone's padding", () => {
     const board = classesOf(read('views/KanbanBoardView.vue'), 'flex-1 flex gap-2 md:gap-3')
