@@ -2689,10 +2689,10 @@ paths:
               type: object
               required: [name]
               properties:
-                name: { type: string }
+                name: { type: string, pattern: '^[a-z][a-z0-9_]{0,128}$' }
                 payloadGuidelines: { type: string }
       responses:
-        '200':
+        '201':
           description: Created
           content:
             application/json:
@@ -2775,7 +2775,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/EventTriggerInput' }
       responses:
-        '200':
+        '201':
           description: Created
           content:
             application/json:
@@ -3101,11 +3101,11 @@ paths:
               type: object
               required: [name]
               properties:
-                name: { type: string }
+                name: { type: string, pattern: '^[a-z][a-z0-9_]{0,128}$' }
                 description: { type: string }
                 startEventId: { type: string }
       responses:
-        '200':
+        '201':
           description: Created
           content:
             application/json:
@@ -3200,7 +3200,7 @@ paths:
                 assignee: { type: string, enum: [human, agent] }
                 allowAllCommands: { type: boolean }
       responses:
-        '200':
+        '201':
           description: Created
           content:
             application/json:
