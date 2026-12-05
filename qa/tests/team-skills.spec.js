@@ -71,7 +71,7 @@ test('a team workspace\'s skills, from an agent\'s save to a member\'s delete', 
   // 4. The owner opts their workspace out from its Skills tab: their agent
   //    no longer sees it, and it stays out.
   await owner.goto(`/workspaces/${mine.id}/settings`)
-  await owner.getByRole('button', { name: 'Skills', exact: true }).click()
+  await owner.getByRole('tab', { name: 'Skills', exact: true }).click()
   const item = owner.getByTestId('team-skill-item').filter({ hasText: skill })
   const sw = item.getByTestId('team-skill-switch')
   await expect(sw).toHaveAttribute('aria-checked', 'true')
@@ -88,7 +88,7 @@ test('a team workspace\'s skills, from an agent\'s save to a member\'s delete', 
   const own = await ownerAgent('skills', { action: 'save', payload: { uri: `skill://${gift}/SKILL.md`, team: false, content: '---\ndescription: A checklist worth sharing.\n---\n# Checklist\n' } })
   expect(own).not.toContain('team workspace')
   await owner.reload()
-  await owner.getByRole('button', { name: 'Skills', exact: true }).click()
+  await owner.getByRole('tab', { name: 'Skills', exact: true }).click()
   await owner.getByRole('button', { name: `Give ${gift} to the team` }).click()
   await expect(owner.getByTestId('give-skill-modal')).toBeVisible()
   await owner.screenshot({ path: test.info().outputPath('give-skill.png'), animations: 'disabled' })
@@ -102,7 +102,7 @@ test('a team workspace\'s skills, from an agent\'s save to a member\'s delete', 
 
   // 6. The owner turns auto opt-in off for their share: what their agent
   //    sees stays, and a skill added later is not on for it.
-  await owner.getByRole('button', { name: 'Sharing', exact: true }).click()
+  await owner.getByRole('tab', { name: 'Sharing', exact: true }).click()
   const auto = owner.getByRole('switch', { name: `Turn new team skills on in ${name}` })
   await expect(auto).toHaveAttribute('aria-checked', 'true')
   const manual = nextResponse(owner, 'PUT', `/workspaces/${mine.id}/shares/${team.id}`)
@@ -137,7 +137,7 @@ test('a team workspace\'s skills, from an agent\'s save to a member\'s delete', 
   expect(keptNames).toEqual(expect.arrayContaining([gift, later]))
   expect(await beaAgent('skills', { action: 'load', payload: { uri: `skill://${gift}` } })).toContain('# Checklist')
   await bea.goto(`/workspaces/${hers.id}/settings`)
-  await bea.getByRole('button', { name: 'Skills', exact: true }).click()
+  await bea.getByRole('tab', { name: 'Skills', exact: true }).click()
   await expect(bea.getByTestId('skill-card').filter({ hasText: later })).toBeVisible()
   await bea.screenshot({ path: test.info().outputPath('kept-on-leaving.png'), animations: 'disabled' })
 

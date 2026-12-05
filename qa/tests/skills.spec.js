@@ -13,7 +13,7 @@ test('the skills tab lists the account\'s skills and says why a link cannot be i
   const traffic = watchTraffic(page)
   const listed = nextResponse(page, 'GET', `/workspaces/${workspace.id}/skills`)
   await page.goto(`/workspaces/${workspace.id}/settings`)
-  await page.getByRole('button', { name: 'Skills', exact: true }).click()
+  await page.getByRole('tab', { name: 'Skills', exact: true }).click()
   expect((await listed).status(), 'the skills list request').toBe(200)
   await expect(page.getByLabel('Import from GitHub'), 'the import form').toBeVisible()
   await expect(page.getByTestId('skill-import-workspaces'), 'a choice of workspaces to import into').toHaveCount(0)
