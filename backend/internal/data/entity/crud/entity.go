@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 )
 
 type (
@@ -1658,7 +1660,10 @@ type TaskAgent struct {
 
 const TaskAgentContextKey contextKey = "task_agent"
 
+// WithTaskAgent attaches the agent, and its ids as the repository reads them:
+// through attribution, which records them on the rows the request writes.
 func WithTaskAgent(ctx context.Context, a TaskAgent) context.Context {
+	ctx = attribution.WithAgent(ctx, attribution.Agent{ID: a.ID, ModelID: a.ModelID, EffortID: a.EffortID})
 	return context.WithValue(ctx, TaskAgentContextKey, a)
 }
 
@@ -1671,21 +1676,16 @@ func GetTaskAgent(ctx context.Context) TaskAgent {
 	return a
 }
 
-const AgentWorkspaceContextKey contextKey = "agent_workspace"
-
 // WithAgentWorkspace says which workspace's agent made the request: the
 // workspace itself, a fork and not its parent, since a fork runs its own tasks.
+// It is kept in attribution, where the repository reads it.
 func WithAgentWorkspace(ctx context.Context, workspaceID int64) context.Context {
-	return context.WithValue(ctx, AgentWorkspaceContextKey, workspaceID)
+	return attribution.WithWorkspace(ctx, workspaceID)
 }
 
 // GetAgentWorkspace is the workspace WithAgentWorkspace attached, or 0.
 func GetAgentWorkspace(ctx context.Context) int64 {
-	if ctx == nil {
-		return 0
-	}
-	id, _ := ctx.Value(AgentWorkspaceContextKey).(int64)
-	return id
+	return attribution.Workspace(ctx)
 }
 
 const (

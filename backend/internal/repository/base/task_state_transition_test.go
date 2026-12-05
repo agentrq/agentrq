@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -82,7 +82,7 @@ func TestTaskStateTransitions_RecordTheAgentIDs(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	task.Status = "ongoing"
-	ctx := entity.WithTaskAgent(context.Background(), entity.TaskAgent{Name: "gemini", ID: 7, ModelID: 9})
+	ctx := attribution.WithAgent(context.Background(), attribution.Agent{ID: 7, ModelID: 9})
 	if _, err = repo.UpdateTask(ctx, task, "Status"); err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -622,7 +622,7 @@ func TestListLastTaskAgents(t *testing.T) {
 	repo := New(&mockDB{db: db})
 	now := time.Now()
 	byAgent := func(id int64) context.Context {
-		return entity.WithTaskAgent(context.Background(), entity.TaskAgent{ID: id})
+		return attribution.WithAgent(context.Background(), attribution.Agent{ID: id})
 	}
 	move := func(ctx context.Context, task model.Task, status string) model.Task {
 		t.Helper()
@@ -683,7 +683,7 @@ func TestListTaskHistories(t *testing.T) {
 	}
 	task := seed(dtTaskID)
 	task.Status = "ongoing"
-	ctx := entity.WithTaskAgent(context.Background(), entity.TaskAgent{ID: 7})
+	ctx := attribution.WithAgent(context.Background(), attribution.Agent{ID: 7})
 	if _, err := repo.UpdateTask(ctx, task, "Status"); err != nil {
 		t.Fatalf("update: %v", err)
 	}

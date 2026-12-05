@@ -13,7 +13,7 @@ import (
 
 	"gorm.io/gorm"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -228,7 +228,7 @@ func TestTaskChanges_ExcludeSelfPostgresStatements(t *testing.T) {
 func TestByWorkspaceIsStamped(t *testing.T) {
 	d := historyDBs(t)[0]
 	repo := New(&mockDB{db: d.db})
-	ctx := entity.WithAgentWorkspace(context.Background(), tcWorkspace)
+	ctx := attribution.WithWorkspace(context.Background(), tcWorkspace)
 	task, err := repo.CreateTask(ctx, tcTask(1, tcUser, tcWorkspace, 0))
 	if err != nil {
 		t.Fatal(err)
@@ -266,7 +266,7 @@ func TestByWorkspaceIsStamped(t *testing.T) {
 func TestMessageWriterIsStamped(t *testing.T) {
 	d := historyDBs(t)[0]
 	repo := New(&mockDB{db: d.db})
-	ctx := entity.WithTaskAgent(context.Background(), entity.TaskAgent{ID: 7, ModelID: 8, EffortID: 9})
+	ctx := attribution.WithAgent(context.Background(), attribution.Agent{ID: 7, ModelID: 8, EffortID: 9})
 	if _, err := repo.CreateTask(ctx, tcTask(1, tcUser, tcWorkspace, 0)); err != nil {
 		t.Fatal(err)
 	}

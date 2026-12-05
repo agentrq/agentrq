@@ -209,7 +209,6 @@ func TestSQLTextIsConstant_RejectsInjectedSQL(t *testing.T) {
 import (
 	"fmt"
 
-	"github.com/agentrq/agentrq/backend/internal/data/entity"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -242,12 +241,12 @@ func listTasks(r *repository, req TaskFilter, metadataExpr string) {
 		got = append(got, fmt.Sprintf("%d %s %s(%s)", f.pos.Line, f.fn, f.method, f.fragment))
 	}
 	want := []string{
-		"13 sqlProbe Where(req.Filter)",
-		"14 sqlProbe Where(col)",
-		"15 sqlProbe Order(req.Filter)",
-		"16 sqlProbe Exec(tc.ToolName)",
-		"17 sqlProbe First(col)",
-		"24 listTasks Where(req.Assignee)",
+		"12 sqlProbe Where(req.Filter)",
+		"13 sqlProbe Where(col)",
+		"14 sqlProbe Order(req.Filter)",
+		"15 sqlProbe Exec(tc.ToolName)",
+		"16 sqlProbe First(col)",
+		"23 listTasks Where(req.Assignee)",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the guard reported\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

@@ -1,0 +1,54 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+// Package attribution carries who made a request down to the rows that
+// record it: the workspace whose agent asked, and that agent's registered
+// ids. It imports nothing of ours, so the repository can read it without
+// knowing the controllers' entities, whose context helpers set it.
+package attribution
+
+import "context"
+
+type key int
+
+const (
+	workspaceKey key = iota
+	agentKey
+)
+
+// Agent is the registered agent behind a request: the ids of its row, of the
+// model it was running and of its reasoning effort. Zero is none.
+type Agent struct {
+	ID       int64
+	ModelID  int64
+	EffortID int64
+}
+
+// WithWorkspace says which workspace's agent made the request.
+func WithWorkspace(ctx context.Context, workspaceID int64) context.Context {
+	return context.WithValue(ctx, workspaceKey, workspaceID)
+}
+
+// Workspace is the workspace WithWorkspace attached, or 0.
+func Workspace(ctx context.Context) int64 {
+	if ctx == nil {
+		return 0
+	}
+	id, _ := ctx.Value(workspaceKey).(int64)
+	return id
+}
+
+// WithAgent says which registered agent made the request.
+func WithAgent(ctx context.Context, a Agent) context.Context {
+	return context.WithValue(ctx, agentKey, a)
+}
+
+// AgentOf is the agent WithAgent attached, or the zero value.
+func AgentOf(ctx context.Context) Agent {
+	if ctx == nil {
+		return Agent{}
+	}
+	a, _ := ctx.Value(agentKey).(Agent)
+	return a
+}

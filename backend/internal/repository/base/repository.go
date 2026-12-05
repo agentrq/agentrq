@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -1305,10 +1305,10 @@ func (r *repository) DeleteTask(ctx context.Context, workspaceID, taskID int64, 
 // names, likewise.
 func (r *repository) CreateMessage(ctx context.Context, m model.Message) error {
 	if m.ByWorkspaceID == 0 {
-		m.ByWorkspaceID = entity.GetAgentWorkspace(ctx)
+		m.ByWorkspaceID = attribution.Workspace(ctx)
 	}
 	if m.Sender == "agent" && m.AgentID == 0 {
-		agent := entity.GetTaskAgent(ctx)
+		agent := attribution.AgentOf(ctx)
 		m.AgentID, m.AgentModelID, m.AgentEffortID = agent.ID, agent.ModelID, agent.EffortID
 	}
 	if !hasRequestStatus(m.Metadata) {
@@ -1362,7 +1362,7 @@ func (r *repository) AnswerCard(ctx context.Context, taskID int64, messageID int
 			return err
 		}
 		if reply.ByWorkspaceID == 0 {
-			reply.ByWorkspaceID = entity.GetAgentWorkspace(ctx)
+			reply.ByWorkspaceID = attribution.Workspace(ctx)
 		}
 		return tx.Create(&reply).Error
 	})
