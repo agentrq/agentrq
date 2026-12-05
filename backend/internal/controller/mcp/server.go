@@ -771,9 +771,15 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 
 	// A task that names its agent goes to that agent alone, never to another
 	// that happens to be free; one naming none, with several attached, to one.
-	agentID, waiting := ps.taskAgent(ctx, taskID)
-	if agentID == 0 && waiting {
+	// An ongoing task whose agent has gone goes to one still here: the human
+	// switched agents, and a message for the one that left reaches nobody.
+	t := ps.routedTask(ctx, taskID)
+	agentID := t.AgentID
+	switch {
+	case agentID == 0 && t.Status == "notstarted":
 		agentID = ps.claimUnnamed(ctx, taskID)
+	case agentID != 0 && t.Status == "ongoing" && t.Assignee == "agent":
+		agentID = ps.takeOverTask(ctx, taskID, agentID)
 	}
 
 	// One native link is offered the task, independently of the MCP
@@ -1570,7 +1576,7 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 		}, nil, nil
 	}
 	if params.Status == "ongoing" {
-		ps.nameTaskAgent(ctx, taskID, ps.callerInfo(req))
+		ps.nameTaskAgent(ctx, taskID, 0, ps.callerInfo(req))
 	}
 
 	// Update session-to-task mapping for context-aware routing (like permissions)

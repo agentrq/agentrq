@@ -187,7 +187,7 @@ func (ps *WorkspaceServer) MarkTaskOngoing(ctx context.Context, linkID string, t
 	if _, err = ps.updateStatus(ps.linkTaskAgentContext(ctx, linkID), taskID, "ongoing"); err != nil {
 		return err
 	}
-	ps.nameTaskAgent(ctx, taskID, ps.reportedAgent(linkID))
+	ps.nameTaskAgent(ctx, taskID, 0, ps.reportedAgent(linkID))
 	return nil
 }
 

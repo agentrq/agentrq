@@ -193,7 +193,12 @@ link or MCP client matching by the id it was started as or the name it gave
 than hand it to another. Taking up a task that names none names the agent that
 took it (`nameTaskAgent`), so its follow-ups go back there, by the id it was
 started as (`launchName`): the page starts a stopped task agent by that name,
-and a self-reported name is nothing a launch can start.
+and a self-reported name is nothing a launch can start. An *ongoing* agent task whose
+agent is no longer attached, and that no link or session still holds (a
+reconnect), is renamed to one that is as a message is pushed (`takeOverTask`):
+the human switched agents, and a reply to the one that left reached nobody.
+The push then follows what the task names, read back. A not started task still
+waits for its agent.
 
 **Each agent is a lane of its own, and the poller, REST create and fork ask
 one rule** (`roomFor`, `HasRoomFor`): an agent is busy while a task naming it

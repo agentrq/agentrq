@@ -26,8 +26,9 @@ type AgentSessionStore interface {
 	Choice(ctx context.Context, taskID int64, agent string) (agentlink.Choice, bool)
 	// AgentID is the id a task names an agent by: its name's.
 	AgentID(name string) int64
-	// NameTaskAgent records the agent that took up a task naming none.
-	NameTaskAgent(ctx context.Context, taskID int64, agent string) error
+	// NameTaskAgent records the agent that took up a task still naming from
+	// (0: none).
+	NameTaskAgent(ctx context.Context, taskID, from int64, agent string) error
 }
 
 // SetAgentSessions gives the server where a native agent's sessions are
@@ -127,23 +128,23 @@ func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, linkID, agent stri
 // none or cannot be read, and then any agent may have it, as before tasks
 // named theirs.
 func (ps *WorkspaceServer) taskAgentID(ctx context.Context, taskID int64) int64 {
-	agentID, _ := ps.taskAgent(ctx, taskID)
-	return agentID
+	return ps.routedTask(ctx, taskID).AgentID
 }
 
-// taskAgent is taskAgentID, and whether the task is still to be taken up:
-// only such a task is claimed, since one already ongoing is some agent's,
-// which may not have said so (it took the task up before tasks were named,
-// or before a restart emptied held).
-func (ps *WorkspaceServer) taskAgent(ctx context.Context, taskID int64) (int64, bool) {
+// routedTask is the task as pushes route it, empty when it names no agent
+// because it cannot be read or there is no store. Only a not started task is
+// claimed, since one already ongoing is some agent's, which may not have said
+// so (it took the task up before tasks were named, or before a restart
+// emptied held); only an ongoing agent task is taken over.
+func (ps *WorkspaceServer) routedTask(ctx context.Context, taskID int64) model.Task {
 	if ps.agentSessions == nil || ps.getTask == nil {
-		return 0, false
+		return model.Task{}
 	}
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
-		return 0, false
+		return model.Task{}
 	}
-	return t.AgentID, t.Status == "notstarted"
+	return t
 }
 
 // runsAgent reports whether an agent is the one agentID names, by the id it
@@ -174,15 +175,15 @@ func launchName(info *agentlink.ClientInfo) string {
 	return cmp.Or(info.Agent, info.Name)
 }
 
-// nameTaskAgent records the agent that took up a task, when the task names
-// none, so its follow-ups go back to that agent rather than to whichever is
-// free.
-func (ps *WorkspaceServer) nameTaskAgent(ctx context.Context, taskID int64, info *agentlink.ClientInfo) {
+// nameTaskAgent records the agent that took up a task, while the task names
+// from (0: none), so its follow-ups go back to that agent rather than to
+// whichever is free.
+func (ps *WorkspaceServer) nameTaskAgent(ctx context.Context, taskID, from int64, info *agentlink.ClientInfo) {
 	agent := launchName(info)
 	if ps.agentSessions == nil || agent == "" {
 		return
 	}
-	if err := ps.agentSessions.NameTaskAgent(ctx, taskID, agent); err != nil {
+	if err := ps.agentSessions.NameTaskAgent(ctx, taskID, from, agent); err != nil {
 		zlog.Warn().Err(err).Int64("task_id", taskID).Str("agent", agent).Msg("could not record the agent that took up the task")
 	}
 }
@@ -266,8 +267,31 @@ func (ps *WorkspaceServer) claimUnnamed(ctx context.Context, taskID int64) int64
 	if !ok {
 		return 0
 	}
-	ps.nameTaskAgent(ctx, taskID, &agent)
+	ps.nameTaskAgent(ctx, taskID, 0, &agent)
 	return ps.agentSessions.AgentID(launchName(&agent))
+}
+
+// takeOverTask hands an ongoing task whose agent (from) is no longer attached
+// to one that is, so a message on it reaches an agent rather than none: a free
+// agent, else the first, whose turn queue holds it. It returns the agent the
+// task names afterwards. Nothing changes while from is attached, an agent
+// still holds the task (a reconnect), or nobody is here.
+func (ps *WorkspaceServer) takeOverTask(ctx context.Context, taskID, from int64) int64 {
+	agents := ps.Agents()
+	if ps.agentAttached(from) || ps.held(taskID) || len(agents) == 0 {
+		return from
+	}
+	agent := agents[0].ClientInfo
+	if ps.listTasks != nil {
+		if ongoing, err := ps.ongoingTasks(ctx, taskID); err == nil {
+			if free, ok := ps.roomFor(0, ongoing); ok {
+				agent = free
+			}
+		}
+	}
+	ps.nameTaskAgent(ctx, taskID, from, &agent)
+	// Read back: a racing push may have moved it first, or the write failed.
+	return ps.taskAgentID(ctx, taskID)
 }
 
 // held reports whether an agent already has the task: a link holding a

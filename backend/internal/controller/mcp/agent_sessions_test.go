@@ -29,6 +29,7 @@ type fakeSessions struct {
 	// choiceFor is the agent the choices are for: "claude-acp" when empty.
 	choiceFor string
 	named     map[int64]string // the agent NameTaskAgent recorded on each task
+	namedFrom int64            // the agent the last NameTaskAgent moved a task from
 	nameErr   error
 }
 
@@ -43,7 +44,7 @@ func (f *fakeSessions) AgentID(name string) int64 {
 	return int64(h.Sum64() >> 1)
 }
 
-func (f *fakeSessions) NameTaskAgent(_ context.Context, taskID int64, agent string) error {
+func (f *fakeSessions) NameTaskAgent(_ context.Context, taskID, from int64, agent string) error {
 	if f.nameErr != nil {
 		return f.nameErr
 	}
@@ -51,6 +52,7 @@ func (f *fakeSessions) NameTaskAgent(_ context.Context, taskID int64, agent stri
 		f.named = map[int64]string{}
 	}
 	f.named[taskID] = agent
+	f.namedFrom = from
 	return nil
 }
 

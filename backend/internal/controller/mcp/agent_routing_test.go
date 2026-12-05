@@ -5,6 +5,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"testing"
@@ -144,5 +145,86 @@ func TestATaskThatCannotBeReadIsAnyones(t *testing.T) {
 	}
 	if got := ps.taskAgentID(context.Background(), 1); got != 0 {
 		t.Errorf("taskAgentID = %d, want 0", got)
+	}
+}
+
+// An ongoing agent task whose agent has left goes to an agent still here, and
+// is named to it, so a reply after switching agents is not lost: a free agent,
+// else the first. One whose agent is here, still held, not ongoing or the
+// human's, or with nobody here, stays put; the push follows the agent the
+// task names afterwards.
+func TestAnOngoingTaskWhoseAgentLeftGoesToOneHere(t *testing.T) {
+	ctx := context.Background()
+	ps, _ := newLinkServer(t)
+	store := &fakeSessions{}
+	ps.SetAgentSessions(store)
+	agentOf := map[int64]string{1: "claude-code", 2: "codex", 3: "claude-code", 4: "claude-code", 5: "claude-code", 6: "claude-code", 7: "claude-code", 8: "claude-code"}
+	statusOf := map[int64]string{6: "completed"}
+	assigneeOf := map[int64]string{7: "human"}
+	ps.getTask = func(_ context.Context, id int64) (model.Task, error) {
+		name := agentOf[id]
+		if n, ok := store.named[id]; ok {
+			name = n
+		}
+		return model.Task{ID: id, Status: cmp.Or(statusOf[id], "ongoing"), Assignee: cmp.Or(assigneeOf[id], "agent"), AgentID: store.AgentID(name)}, nil
+	}
+	claude := store.AgentID("claude-code")
+
+	// Nobody here: nothing to hand it to, and it keeps its agent.
+	if got := ps.takeOverTask(ctx, 1, claude); got != claude || len(store.named) != 0 {
+		t.Fatalf("took over to %d, named %v; want it kept with nobody here", got, store.named)
+	}
+
+	codex := &fakeLink{id: "acp1:a", free: 1}
+	ps.AttachAgentLink(codex)
+	ps.HandleAgentIdentity(ctx, "acp1:a", agentlink.IdentityReport{Agent: "codex-acp", Name: "codex"})
+
+	ps.SendChannelNotification(ctx, 1, "reply")
+	if got, _, _ := codex.recorded(); len(got) != 1 || got[0] != fmtTask(1, "reply") {
+		t.Errorf("codex got %v, want the reply on Claude Code's task", got)
+	}
+	if store.named[1] != "codex-acp" || store.namedFrom != claude {
+		t.Errorf("named %q from %d; want codex-acp, moved from Claude Code", store.named[1], store.namedFrom)
+	}
+
+	// Its agent is here; or it is completed, or the human's: it stays.
+	for _, id := range []int64{2, 6, 7} {
+		ps.SendChannelNotification(ctx, id, "reply")
+		if _, ok := store.named[id]; ok {
+			t.Errorf("task %d renamed to %q, want it kept", id, store.named[id])
+		}
+	}
+
+	// Still held by a link, as through a reconnect: it stays.
+	codex.owns = map[int64]bool{8: true}
+	if got := ps.takeOverTask(ctx, 8, claude); got != claude {
+		t.Errorf("took over a held task to %d, want it kept", got)
+	}
+	codex.owns = nil
+
+	// Several here: the free one, Gemini, while Codex is busy.
+	gemini := &fakeLink{id: "acp1:b", free: 1}
+	ps.AttachAgentLink(gemini)
+	ps.HandleAgentIdentity(ctx, "acp1:b", agentlink.IdentityReport{Agent: "gemini", Name: "gemini-cli"})
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) {
+		return []model.Task{{ID: 2, Status: "ongoing", AgentID: store.AgentID("codex")}}, nil
+	}
+	if got := ps.takeOverTask(ctx, 3, claude); got != store.AgentID("gemini") || store.named[3] != "gemini" {
+		t.Errorf("took over to %d, named %q; want Gemini, the free agent", got, store.named[3])
+	}
+
+	// The workspace unreadable: the first agent.
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) {
+		return nil, errors.New("database unavailable")
+	}
+	if got := ps.takeOverTask(ctx, 4, claude); got != store.AgentID("codex-acp") || store.named[4] != "codex-acp" {
+		t.Errorf("took over to %d, named %q; want Codex, the first agent", got, store.named[4])
+	}
+
+	// The rename not written: the task still names Claude Code, and so does
+	// the push, rather than an agent the task does not name.
+	store.nameErr = errors.New("database unavailable")
+	if got := ps.takeOverTask(ctx, 5, claude); got != claude {
+		t.Errorf("took over to %d with the rename failed, want Claude Code, which the task still names", got)
 	}
 }

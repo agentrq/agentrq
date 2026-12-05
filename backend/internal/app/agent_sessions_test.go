@@ -162,8 +162,8 @@ func TestAgentSessionStoreNamesATasksAgent(t *testing.T) {
 	if got := s.AgentID("codex"); got != want || got == 0 {
 		t.Fatalf("AgentID = %d, want %d", got, want)
 	}
-	repo.EXPECT().NameTaskAgent(ctx, int64(101), memParent, memUser, want).Return(nil)
-	if err := s.NameTaskAgent(ctx, 101, "codex"); err != nil {
+	repo.EXPECT().NameTaskAgent(ctx, int64(101), memParent, memUser, int64(0), want).Return(nil)
+	if err := s.NameTaskAgent(ctx, 101, 0, "codex"); err != nil {
 		t.Fatal(err)
 	}
 }
