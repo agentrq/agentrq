@@ -13,8 +13,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -237,6 +239,24 @@ func TestOpenAPIContract(t *testing.T) {
 	c.expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/title", map[string]any{"title": map[string]any{"value": "Contract task, renamed"}})
 	c.expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/status", map[string]any{"status": map[string]any{"value": "ongoing"}})
 	c.expect(http.StatusOK, http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/reply", map[string]any{"reply": map[string]any{"text": "a reply"}})
+	c.expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/order", map[string]any{"order": map[string]any{"value": 1.5}})
+	c.expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/allow_all", map[string]any{"allowAll": map[string]any{"value": true}})
+	c.expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/assignee", map[string]any{"assignee": map[string]any{"value": "human"}})
+	var thread struct {
+		Task struct {
+			Messages []struct {
+				ID string `json:"id"`
+			} `json:"messages"`
+		} `json:"task"`
+	}
+	if err := json.Unmarshal(c.expect(http.StatusOK, http.MethodGet, "/workspaces/"+ws+"/tasks/"+task, nil), &thread); err != nil || len(thread.Task.Messages) == 0 {
+		t.Fatalf("the task's thread: %v %+v", err, thread)
+	}
+	// An account makes one task a second: the fork waits for the next one.
+	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+	forked := field(t, c.expect(http.StatusCreated, http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/fork", map[string]any{
+		"messageId": thread.Task.Messages[len(thread.Task.Messages)-1].ID}), "task.id")
+	c.expect(http.StatusNoContent, http.MethodDelete, "/workspaces/"+ws+"/tasks/"+forked, nil)
 	c.expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/status", map[string]any{"status": map[string]any{"value": "completed"}})
 	c.expect(http.StatusNoContent, http.MethodDelete, "/workspaces/"+ws+"/tasks/"+task, nil)
 
@@ -289,6 +309,28 @@ func TestOpenAPIContract(t *testing.T) {
 	c.expect(http.StatusNoContent, http.MethodDelete, "/workflows/"+flow+"/steps/"+step, nil)
 	c.expect(http.StatusNoContent, http.MethodDelete, "/workflows/"+flow, nil)
 	c.expect(http.StatusNoContent, http.MethodDelete, "/events/"+event, nil)
+
+	c.expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws, map[string]any{"workspace": map[string]any{"name": "contract", "description": "openapi contract, changed"}})
+
+	// A team: renamed, the workspace shared into it and back.
+	created := c.expect(http.StatusCreated, http.MethodPost, "/teams", map[string]any{"name": "Contract team"})
+	team := field(t, created, "id")
+	version := func(raw []byte) string { return strconv.FormatInt(int64(number(t, raw, "version")), 10) }
+	v := version(created)
+	c.expect(http.StatusOK, http.MethodGet, "/teams/"+team, nil)
+	renamed := c.expect(http.StatusOK, http.MethodPatch, "/teams/"+team, map[string]any{"name": "Contract team, renamed", "version": number(t, created, "version")})
+	v = version(renamed)
+	for _, sub := range []string{"members", "invitations", "activities", "workspaces", "tasks", "analytics", "pano"} {
+		c.call(http.MethodGet, "/teams/"+team+"/"+sub, nil)
+	}
+	// Invitations are off on a server with no mail: documented as a 403.
+	c.expect(http.StatusForbidden, http.MethodPost, "/teams/"+team+"/invitations", map[string]any{"email": "teammate@example.com", "version": number(t, renamed, "version")})
+	shared := c.expect(http.StatusOK, http.MethodPut, "/workspaces/"+ws+"/shares/"+team, map[string]any{"version": number(t, renamed, "version")})
+	v = version(shared)
+	c.expect(http.StatusOK, http.MethodGet, "/workspaces/"+ws+"/shares", nil)
+	unshared := c.expect(http.StatusOK, http.MethodDelete, "/workspaces/"+ws+"/shares/"+team+"?version="+v, nil)
+	v = version(unshared)
+	c.expect(http.StatusNoContent, http.MethodDelete, "/teams/"+team+"?version="+v, nil)
 
 	c.expect(http.StatusNoContent, http.MethodDelete, "/workspaces/"+ws, nil)
 
