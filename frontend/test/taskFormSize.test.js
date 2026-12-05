@@ -115,3 +115,30 @@ describe('the New Task description size', () => {
     expect(column.style.maxWidth).toBe('')
   })
 })
+
+describe('the New Task toolbar', () => {
+  // jsdom lays nothing out, so this checks the classes that do: on a phone
+  // the row used to wrap and drop the send button onto a line of its own.
+  it('wraps its tools among themselves and keeps the send button on their row', async () => {
+    const form = await mount()
+    const tools = form.el.querySelector('[data-test=task-form-tools]')
+    const row = tools.parentElement
+    expect(form.submit().parentElement).toBe(row)
+    expect(row.classList.contains('flex-wrap')).toBe(false)
+    expect(tools.classList.contains('flex-wrap')).toBe(true)
+    expect(tools.classList.contains('min-w-0')).toBe(true)
+    expect(form.submit().classList.contains('shrink-0')).toBe(true)
+  })
+
+  it('makes room on a phone for one row, and gives it back on a wide form', async () => {
+    const form = await mount()
+    const tools = form.el.querySelector('[data-test=task-form-tools]')
+    const has = (el, ...names) => names.every((n) => el.classList.contains(n))
+    expect(has(form.el.querySelector('[data-test=task-attach]'), 'w-6', '@min-[40rem]:w-7')).toBe(true)
+    expect(has(tools, 'gap-0.5', '@min-[40rem]:gap-2')).toBe(true)
+    expect(has(tools.parentElement, 'gap-1', '@min-[40rem]:gap-2')).toBe(true)
+    expect(has(form.submit(), 'h-7', 'w-7', '@min-[40rem]:h-9', '@min-[40rem]:w-9')).toBe(true)
+    const divider = [...tools.children].find((e) => e.classList.contains('w-px'))
+    expect(has(divider, 'hidden', '@min-[40rem]:block')).toBe(true)
+  })
+})

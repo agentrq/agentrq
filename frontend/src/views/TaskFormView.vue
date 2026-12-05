@@ -107,8 +107,11 @@
                                class="px-4 pb-2 border-t border-gray-50 dark:border-zinc-800/50 pt-2" />
 
           <!-- Bottom Toolbar -->
-          <div class="flex items-center justify-between px-3 pb-2 pt-2 border-t border-gray-100 dark:border-zinc-800 bg-gray-50/50 dark:bg-zinc-900/50 rounded-b-xl flex-wrap gap-2 relative">
-             <div class="flex items-center gap-1 @min-[40rem]:gap-2 flex-wrap">
+          <!-- One row of actions: on a phone the gaps close and send is as
+               tall as the tools to make room; if the tools still run out of
+               it they wrap among themselves, and send never leaves their row. -->
+          <div class="flex items-center justify-between px-3 pb-2 pt-2 border-t border-gray-100 dark:border-zinc-800 bg-gray-50/50 dark:bg-zinc-900/50 rounded-b-xl gap-1 @min-[40rem]:gap-2 relative">
+             <div data-test="task-form-tools" class="flex items-center gap-0.5 @min-[40rem]:gap-2 flex-wrap min-w-0">
                 <TaskOptionsTools :opts="opts" v-model:text="bodyRef" :workspace="liveWorkspace" :workspace-id="workspaceId"
                   :clear-context-offered="clearContextOffered" :is-edit-mode="isEditMode" :input-el="bodyInput" />
              </div>
@@ -122,7 +125,7 @@
              <!-- Submit Button -->
              <button type="submit"
                      :disabled="!canSubmit"
-                     class="ml-auto h-8 w-8 @min-[40rem]:h-9 @min-[40rem]:w-9 rounded-full bg-black dark:bg-white text-white dark:text-zinc-900 hover:opacity-90 disabled:opacity-30 transition-all flex items-center justify-center shrink-0 shadow-md border border-transparent">
+                     class="ml-auto h-7 w-7 @min-[40rem]:h-9 @min-[40rem]:w-9 rounded-full bg-black dark:bg-white text-white dark:text-zinc-900 hover:opacity-90 disabled:opacity-30 transition-all flex items-center justify-center shrink-0 shadow-md border border-transparent">
                 <svg v-if="sending" class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 12a8 8 0 018-8v8H4z" /></svg>
                 <svg v-else class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path d="M5 10l7-7m0 0l7 7m-7-7v18" /></svg>
              </button>
