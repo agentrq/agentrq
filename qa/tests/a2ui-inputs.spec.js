@@ -86,7 +86,9 @@ test('a choice card in a reply: picking and pressing a Button answers it once', 
   await expect(page.getByText('Deploy to staging', { exact: true }), 'the press, posted as the reply').toBeVisible()
 
   const messages = (await (await getTask(page, workspace.id, task.id)).json()).task.messages
-  const answer = messages.find((m) => m.text === 'Deploy to staging')
+  // The Button's reply, then what the card's pickers picked (#1589).
+  const answer = messages.find((m) => m.text.startsWith('Deploy to staging'))
+  expect(answer?.text, 'the reply, with the pick').toBe('Deploy to staging\n\n- Environment: Staging')
   expect(answer.sender, 'who sent it').toBe('human')
   expect(answer.metadata.a2uiAction, 'the action it carries').toMatchObject({ surfaceId: 'qa-choice', name: 'deploy', context: { env: 'staging' } })
   await surface.scrollIntoViewIfNeeded()

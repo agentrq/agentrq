@@ -139,7 +139,7 @@ test('a team, from the invitation to the member removed', async ({ page, browser
   await bea.goto(`/teams/${teamId}/tasks/active/${workspace.id}/${task.id}`)
   await bea.getByTestId('clone-task').click()
   await expect(bea.getByTestId('clone-status')).toHaveCount(0)
-  await expect(bea.getByTestId('clone-assignee-human')).toHaveAttribute('aria-checked', 'true')
+  await expect(bea.getByTestId('clone-assignee-human').getByRole('radio')).toBeChecked()
   await bea.getByTestId('clone-workspace').click()
   await bea.locator(`[data-test=clone-workspace-option][data-value="${mine.id}"]`).click()
   const cloned = nextResponse(bea, 'POST', `/teams/${teamId}/tasks/${task.id}/clone`)

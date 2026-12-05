@@ -98,6 +98,10 @@ test('account settings pick the clock for every time and keep presets for every 
   await expect(menu.getByRole('option', { name: /#ship-docs/ }).getByRole('img', { name: 'Workspace preset' })).toBeVisible()
   await expect(menu.getByRole('option', { name: /#ship-it/ }).getByRole('img', { name: 'Account preset' })).toBeVisible()
   await shots(page, 'account-preset-new-task')
+  // Both are this spec's own, and the workspace is every spec's: the presets
+  // spec counts the workspace's presets.
+  expect((await page.request.delete(`/api/v1/workspaces/${workspace.id}/presets/ship-docs`)).status(), 'removing the workspace preset').toBe(204)
+  expect((await page.request.delete('/api/v1/account/presets/ship-it')).status(), 'removing the account preset').toBe(204)
 
   // The schedule's time fields are drawn on the account's clock too, not the
   // browser's: 24h now, then 12h.

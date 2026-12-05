@@ -88,7 +88,8 @@ test('a preset added in settings is put in by #name in a new task and a reply', 
   const composer = page.locator('form textarea').last()
   await composer.fill('#')
   const menu = page.getByRole('listbox', { name: 'Presets' })
-  await expect(menu.getByRole('option')).toHaveText([/#deploy/, /#pull-n-push/])
+  // Only this workspace's presets: another spec's account preset is every workspace's.
+  await expect(menu.getByRole('option').filter({ hasText: 'Workspace preset' })).toHaveText([/#deploy/, /#pull-n-push/])
   await page.screenshot({ path: test.info().outputPath('presets-reply-light.png'), animations: 'disabled' })
   await menu.getByRole('option').filter({ hasText: '#deploy' }).dispatchEvent('mousedown')
   await expect(composer).toHaveValue(DEPLOY)

@@ -3,12 +3,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { test, expect } from '../lib/fixtures.js'
-import { createTask, nextResponse, setTaskStatus, watchTraffic } from '../lib/app.js'
+import { createTask, finishOngoingTasks, nextResponse, setTaskStatus, watchTraffic } from '../lib/app.js'
 
 // The analytics page against a real backend: the stats and task-latency
 // endpoints, the range control and the latency aggregate switch.
 test('a workspace\'s analytics count a completed task and follow the range and aggregate', async ({ page, workspace: ws }) => {
   const traffic = watchTraffic(page)
+  // One ongoing task per workspace: another spec's may still be.
+  await finishOngoingTasks(page, ws.id)
   const task = await createTask(page, ws.id, 'a task the analytics should count')
   await setTaskStatus(page, ws.id, task.id, 'ongoing')
   await setTaskStatus(page, ws.id, task.id, 'completed')
@@ -34,15 +36,18 @@ test('a workspace\'s analytics count a completed task and follow the range and a
   // Every range asks the server again, and the server answers each one.
   for (const [label, range] of [['1d', '1d'], ['Wk', 'week'], ['30d', '30d'], ['Mo', 'month']]) {
     const again = nextResponse(page, 'GET', `/workspaces/${ws.id}/stats`, { range })
-    await page.getByRole('button', { name: label, exact: true }).click()
+    // A SegmentedControl's radio is visually hidden in its label, which takes the click.
+    await page.getByRole('radiogroup', { name: 'Range' }).getByText(label, { exact: true }).click()
     expect((await again).status(), `the stats request for the range ${label}`).toBe(200)
   }
 
   for (const [label, aggregate] of [['Min', 'min'], ['Max', 'max'], ['p50', 'p50']]) {
     const again = nextResponse(page, 'GET', `/workspaces/${ws.id}/stats/latency`, { aggregate })
-    await page.getByRole('button', { name: label, exact: true }).click()
+    const aggregates = page.getByRole('radiogroup', { name: 'Aggregate' })
+    const option = aggregates.getByRole('radio', { name: label, exact: true })
+    await aggregates.getByText(label, { exact: true }).click()
     expect((await again).status(), `the latency request for the aggregate ${label}`).toBe(200)
-    await expect(page.getByRole('button', { name: label, exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(option).toBeChecked()
   }
 
   traffic.expectClean()
@@ -53,7 +58,7 @@ test('the account\'s performance tab loads its stats', async ({ page }) => {
   await page.goto('/')
   const stats = nextResponse(page, 'GET', '/stats')
   const latency = nextResponse(page, 'GET', '/stats/latency')
-  await page.getByRole('button', { name: 'Performance', exact: true }).click()
+  await page.getByTestId('overview-tab-performance').click()
   expect((await stats).status(), 'the account stats request').toBe(200)
   expect((await latency).status(), 'the account task latency request').toBe(200)
   await expect(page.getByRole('heading', { name: 'Task Latency' }), 'the account\'s latency panel').toBeVisible()
