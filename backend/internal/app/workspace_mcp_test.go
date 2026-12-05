@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -353,5 +354,62 @@ func (ev *crudEvents) expect(t *testing.T, resourceID int64, want ...entity.CRUD
 	slices.SortFunc(want, byAction)
 	if !slices.Equal(got, want) {
 		t.Errorf("events about %d:\n got %+v\nwant %+v", resourceID, got, want)
+	}
+}
+
+// liveEvents records what the app sends a browser watching the workspace:
+// the events of its stream, as the stream writes them.
+type liveEvents struct {
+	ch chan []byte
+}
+
+func recordLiveEvents(t *testing.T, a *App) *liveEvents {
+	t.Helper()
+	ch := a.bus.Subscribe(pinWorkspaceID, "")
+	t.Cleanup(func() { a.bus.Unsubscribe(pinWorkspaceID, "", ch) })
+	return &liveEvents{ch: ch}
+}
+
+// updatedAtField is a task's updatedAt in an event. An agent's status change
+// writes the task twice, the change and then the agent's name, and an event
+// read from the database on another goroutine may come from either side of
+// the second write, so the value is masked.
+var updatedAtField = regexp.MustCompile(`"updatedAt":"[^"]*"`)
+
+// expect waits for the stream to have carried want since the last call, in
+// any order, each with its updatedAt masked as <updatedAt>, and a little
+// longer for any more, which fail the test.
+func (l *liveEvents) expect(t *testing.T, want ...string) {
+	t.Helper()
+	var got []string
+	take := func(line []byte) {
+		data := strings.TrimSuffix(strings.TrimPrefix(string(line), "data: "), "\n\n")
+		got = append(got, updatedAtField.ReplaceAllString(data, `"updatedAt":"<updatedAt>"`))
+	}
+	deadline := time.After(2 * time.Second)
+wait:
+	for len(got) < len(want) {
+		select {
+		case line := <-l.ch:
+			take(line)
+		case <-deadline:
+			break wait
+		}
+	}
+	grace := time.After(50 * time.Millisecond)
+more:
+	for {
+		select {
+		case line := <-l.ch:
+			take(line)
+		case <-grace:
+			break more
+		}
+	}
+	slices.Sort(got)
+	want = slices.Clone(want)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("live events:\n got %s\nwant %s", strings.Join(got, "\n     "), strings.Join(want, "\n     "))
 	}
 }

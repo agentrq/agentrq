@@ -486,3 +486,59 @@ func TestWorkspaceMCP_GetTaskConversation(t *testing.T) {
 		t.Errorf("get with the conversation answered\n%s\n(refused: %v), want\n%s", text, refused, want)
 	}
 }
+
+// What a browser watching the workspace is sent when the agent creates a task
+// and changes its status. The server sends the task as stored and the change;
+// the task's events then send it again with the agent named, and completion
+// a status update. The same status again sends the task alone.
+func TestWorkspaceMCP_LiveEvents(t *testing.T) {
+	env := newPinEnv(t, "claude-code")
+	live := recordLiveEvents(t, env.app)
+	id := env.create(t, map[string]any{"title": "Watch", "body": "Watch me",
+		"attachments": []map[string]any{{"filename": "a.txt", "mimeType": "text/plain", "data": "aGVsbG8="}}})
+	b62, ws := monoflake.ID(id).String(), monoflake.ID(pinWorkspaceID).String()
+	stored, err := env.repo.GetTaskRow(context.Background(), pinWorkspaceID, id, pinUserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var atts []struct{ ID string }
+	if err := json.Unmarshal(stored.Attachments, &atts); err != nil || len(atts) != 1 {
+		t.Fatalf("attachments stored as %s (%v)", stored.Attachments, err)
+	}
+	task := func(status string, agentNamed bool) string {
+		v := `{"id":"` + b62 + `","createdAt":"` + stored.CreatedAt.Format(time.RFC3339Nano) + `","updatedAt":"<updatedAt>","workspaceId":"` + ws +
+			`","createdBy":"agent","assignee":"agent","status":"` + status + `","title":"Watch","body":"Watch me",` +
+			`"attachments":[{"id":"` + atts[0].ID + `","filename":"a.txt","mimeType":"text/plain","data":"","url":"http://localhost:3000/storage/artifacts/w-` + ws + "/" + b62 + "/" + atts[0].ID + `"}],` +
+			`"sortOrder":0,"allowAllCommands":false,"clearContext":false`
+		if agentNamed {
+			v += `,"agent":"claude-code"`
+		}
+		return v + "}"
+	}
+	event := func(typ, payload string) string { return `{"type":"` + typ + `","payload":` + payload + "}" }
+	change := func(from, to string) string {
+		return `{"taskId":"` + b62 + `","workspaceId":"` + ws + `","title":"Watch","from":"` + from + `","to":"` + to + `"}`
+	}
+
+	live.expect(t, event("task.created", task("notstarted", false)))
+
+	status := func(s string) {
+		t.Helper()
+		if text, refused := env.agent.tool("task", "updateStatus", map[string]any{"taskId": b62, "status": s}); refused {
+			t.Fatalf("updateStatus %s refused: %s", s, text)
+		}
+	}
+	status("ongoing")
+	live.expect(t,
+		event("task.updated", task("ongoing", false)),
+		event("task.status", change("notstarted", "ongoing")),
+		event("task.updated", task("ongoing", true)))
+	status("ongoing")
+	live.expect(t, event("task.updated", task("ongoing", false)))
+	status("completed")
+	live.expect(t,
+		event("task.updated", task("completed", false)),
+		event("task.status", change("ongoing", "completed")),
+		event("status.updated", task("completed", true)),
+		event("task.updated", task("completed", true)))
+}
