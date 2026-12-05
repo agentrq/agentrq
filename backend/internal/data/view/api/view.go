@@ -630,6 +630,10 @@ type (
 		Task Task `json:"task"`
 	}
 
+	UpdateTaskBodyResponse struct {
+		Task Task `json:"task"`
+	}
+
 	UpdateTaskOrderResponse struct {
 		Task Task `json:"task"`
 	}

@@ -98,6 +98,7 @@ export const SUPERVISOR_ACTIONS = Object.freeze({
     'updateSortingOrder',
     'updateAssignee',
     'updateAllowAll',
+    'updateBody',
     'updateSchedule',
     'delete',
     'getAttachment',

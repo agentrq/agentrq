@@ -73,6 +73,10 @@ func (*busyTaskCrud) UpdateTaskAllowAllCommands(_ context.Context, req entity.Up
 	return &entity.UpdateTaskAllowAllCommandsResponse{Task: busyChangedTask(req.TaskID)}, nil
 }
 
+func (*busyTaskCrud) UpdateTaskBody(_ context.Context, req entity.UpdateTaskBodyRequest) (*entity.UpdateTaskBodyResponse, error) {
+	return &entity.UpdateTaskBodyResponse{Task: busyChangedTask(req.TaskID)}, nil
+}
+
 func (*busyTaskCrud) UpdateScheduledTask(_ context.Context, req entity.UpdateScheduledTaskRequest) (*entity.UpdateScheduledTaskResponse, error) {
 	return &entity.UpdateScheduledTaskResponse{Task: busyChangedTask(req.TaskID)}, nil
 }
@@ -95,6 +99,7 @@ func changingActions() []struct {
 		{"updateSortingOrder", map[string]any{"workspaceId": ws, "taskId": task, "sortOrder": 1.5}},
 		{"updateAssignee", map[string]any{"workspaceId": ws, "taskId": task, "assignee": "agent"}},
 		{"updateAllowAll", map[string]any{"workspaceId": ws, "taskId": task, "allowAll": true}},
+		{"updateBody", map[string]any{"workspaceId": ws, "taskId": task, "body": "b"}},
 		{"updateSchedule", map[string]any{"workspaceId": ws, "taskId": task, "title": "t"}},
 	}
 }

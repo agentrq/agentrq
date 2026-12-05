@@ -603,6 +603,11 @@ func FromUpdateTaskAllowAllCommandsResponseEntityToHTTPResponse(rs *entity.Updat
 	return payload
 }
 
+func FromUpdateTaskBodyResponseEntityToHTTPResponse(rs *entity.UpdateTaskBodyResponse) []byte {
+	payload, _ := json.Marshal(view.UpdateTaskBodyResponse{Task: FromEntityTaskToView(rs.Task)})
+	return payload
+}
+
 func FromHTTPRequestToReplyToTaskRequestEntity(c fiber.Ctx) *entity.ReplyToTaskRequest {
 	var payload view.ReplyToTaskRequest
 	if err := json.Unmarshal(c.BodyRaw(), &payload); err != nil {

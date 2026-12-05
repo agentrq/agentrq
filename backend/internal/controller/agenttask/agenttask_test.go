@@ -359,7 +359,7 @@ func TestUpdateBody(t *testing.T) {
 			e.repo.EXPECT().SystemGetTask(gomock.Any(), int64(101)).Return(started, nil)
 			_, err := e.c.UpdateBody(context.Background(), 101, "new")
 			want := "only a not started task's body can be changed; this one is " + status
-			if !errors.Is(err, ErrNotStarted) || err.Error() != want || len(*e.events) != 0 {
+			if !errors.Is(err, entity.ErrTaskStarted) || err.Error() != want || len(*e.events) != 0 {
 				t.Errorf("err = %v, published %v; want %q and nothing", err, e.actions(), want)
 			}
 		})

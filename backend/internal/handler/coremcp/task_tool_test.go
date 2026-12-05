@@ -73,7 +73,7 @@ func TestTaskTool_RefusesABadCall(t *testing.T) {
 	}{
 		{"create", map[string]any{"title": "t"}, "create: payload needs workspaceId; create takes {workspaceId, title, body?"},
 		{"respond", map[string]any{"workspaceId": "a", "taskId": "b", "decision": "allow"}, `respond: bad payload: unknown field "decision"; respond takes {workspaceId, taskId, action, text?, verbose?}, like {"workspaceId"`},
-		{"archive", nil, `unknown action "archive": use list, listAll, create, get, messages, changes, reply, followUp, respond, updateStatus, updateSortingOrder, updateAssignee, updateAllowAll, updateSchedule, delete, getAttachment or help`},
+		{"archive", nil, `unknown action "archive": use list, listAll, create, get, messages, changes, reply, followUp, respond, updateStatus, updateSortingOrder, updateAssignee, updateAllowAll, updateBody, updateSchedule, delete, getAttachment or help`},
 	} {
 		res := toolResult(srv.handleTask(authedContext(), nil, TaskParams{Action: tc.action, Payload: tc.payload}))
 		// A refused payload goes on to list the fields and an example.

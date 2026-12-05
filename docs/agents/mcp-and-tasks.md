@@ -250,8 +250,10 @@ Claude Code is doing.
 
 ## An agent rewrites a body only before the task starts
 
-`task.updateBody` (`agenttask.UpdateBody`) is refused unless the task is
-`notstarted`: once taken up, the body is the brief its agent works from.
+`task.updateBody`, on both servers (`agenttask.UpdateBody`,
+`crud.UpdateTaskBody`), is refused unless the task is `notstarted`
+(`entity.ErrTaskStarted`): once taken up, the body is the brief its agent
+works from.
 
 ## Status history is written by the repository
 

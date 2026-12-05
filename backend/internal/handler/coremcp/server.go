@@ -373,6 +373,13 @@ type UpdateTaskAllowAllParams struct {
 	Verbose     bool   `json:"verbose,omitempty" jsonschema:"true answers with the whole task, its body, messages and tool calls included; by default only its id, workspaceId, title, status, assignee and updatedAt."`
 }
 
+type UpdateTaskBodyParams struct {
+	WorkspaceID string `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
+	TaskID      string `json:"taskId" jsonschema:"The ID (base62) of a not started task."`
+	Body        string `json:"body" jsonschema:"The task's new body, its description, replacing the old one whole."`
+	Verbose     bool   `json:"verbose,omitempty" jsonschema:"true answers with the whole task, its body, messages and tool calls included; by default only its id, workspaceId, title, status, assignee and updatedAt."`
+}
+
 type UpdateScheduledTaskParams struct {
 	WorkspaceID  string `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
 	TaskID       string `json:"taskId" jsonschema:"The task's ID (base62)."`
@@ -895,6 +902,24 @@ func (s *WorkspaceServer) handleUpdateTaskAllowAll(ctx context.Context, req *mcp
 	}
 
 	return taskChanged(args.Verbose, res.Task, 0, func() []byte { return apiMapper.FromUpdateTaskAllowAllCommandsResponseEntityToHTTPResponse(res) }), nil, nil
+}
+
+func (s *WorkspaceServer) handleUpdateTaskBody(ctx context.Context, req *mcp.CallToolRequest, args UpdateTaskBodyParams) (*mcp.CallToolResult, any, error) {
+	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "updateTaskBody", parseID(args.WorkspaceID))
+	if args.Body == "" {
+		return errorResponse(errors.New("body is required")), nil, nil
+	}
+	res, err := s.crud.UpdateTaskBody(ctx, entity.UpdateTaskBodyRequest{
+		UserID:      getUserID(ctx),
+		WorkspaceID: parseID(args.WorkspaceID),
+		TaskID:      parseID(args.TaskID),
+		Body:        args.Body,
+	})
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+
+	return taskChanged(args.Verbose, res.Task, 0, func() []byte { return apiMapper.FromUpdateTaskBodyResponseEntityToHTTPResponse(res) }), nil, nil
 }
 
 func (s *WorkspaceServer) handleUpdateScheduledTask(ctx context.Context, req *mcp.CallToolRequest, args UpdateScheduledTaskParams) (*mcp.CallToolResult, any, error) {

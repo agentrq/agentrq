@@ -44,6 +44,8 @@ one action's payload with an example.
    those with `newMessages`.
    To ask an agent for more on a task, even a completed one, use `task.followUp` rather than a new
    task repeating its context: the task reopens and the agent reads the follow-up first.
+   To sharpen the brief of a task nobody has started yet, `task.updateBody` replaces its
+   `body`; once the task has started it is refused, so reply or follow up instead.
    Poll with `task.changes`, `task.list`/`task.listAll` and `task.messages`, never `get`: a listed task
    is a summary of where it stands, its body only with `includeBody: true`.
    An agent waiting on an answer often leaves its task `ongoing`: `task.listAll` with

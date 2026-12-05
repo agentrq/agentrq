@@ -7,6 +7,10 @@ Every action but `listAll` and `changes` takes `workspaceId`. Following tasks up
 - `reply` posts to a task; an agent ignores replies on a task it finished. `followUp` (`text`) asks it for more instead of a new task: the task reopens and the agent reads the follow-up first (now, if still `ongoing`). Not on a human's task.
 - `respond` answers a permission request: `action` `allow`, `allow_all`, `reject`, or `text` (no decision).
 - `updateStatus` (`notstarted`, `ongoing`, `blocked`, `completed`, `rejected`; `cron` is the server's), `updateAssignee`, `updateSortingOrder`, `updateAllowAll` and `updateSchedule` (a scheduled task's title, body or cron).
+- `updateBody` replaces a task's `body`, its description, **only while the task is not started**; refused once it starts. Example:
+```json
+{ "action": "updateBody", "payload": { "workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "body": "Also update the changelog." } }
+```
 - `create`, `reply`, `respond` and the updates answer only the task's `id`, `workspaceId`, `title`, `status`, `assignee`, `updatedAt` (`reply` and `followUp` add `messageId`); `verbose: true`: the whole task.
 - `delete` removes a task and all it holds, for good; `rejected` stops a schedule, keeping its history.
 - `getAttachment`: its public link, base64 with `format=base64`, or a text file's text: `format=textContent`.

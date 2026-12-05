@@ -721,6 +721,17 @@ type (
 		Task Task
 	}
 
+	UpdateTaskBodyRequest struct {
+		WorkspaceID int64
+		TaskID      int64
+		Body        string
+		UserID      string
+	}
+
+	UpdateTaskBodyResponse struct {
+		Task Task
+	}
+
 	ReplyToTaskRequest struct {
 		WorkspaceID int64
 		TaskID      int64
@@ -3070,6 +3081,10 @@ var ErrVersionConflict = dataerr.ErrVersionConflict
 // ErrTaskTitleLocked refuses a rename past TaskTitleEditWindow. Its text is
 // shown to the person as it is.
 var ErrTaskTitleLocked = errors.New("a task can only be renamed in the first 7 days after it was created")
+
+// ErrTaskStarted refuses a new body for a task that has started: its body is
+// then the brief its agent works from.
+var ErrTaskStarted = errors.New("only a not started task's body can be changed")
 
 // ErrAnotherTaskOngoing refuses a task a second ongoing place in its workspace.
 // Its text is shown to the person as it is.

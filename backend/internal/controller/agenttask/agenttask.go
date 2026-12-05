@@ -180,9 +180,6 @@ func (c Controller) setStatus(ctx context.Context, taskID int64, status string) 
 	return updated, nil
 }
 
-// ErrNotStarted refuses a change only a not started task takes.
-var ErrNotStarted = errors.New("only a not started task's body can be changed")
-
 // UpdateBody replaces a not started task's body. Once an agent has
 // taken a task up, its body is the brief it is working from, so a started
 // task keeps it.
@@ -193,7 +190,7 @@ func (c Controller) UpdateBody(ctx context.Context, taskID int64, body string) (
 		return entity.Task{}, err
 	}
 	if m.Status != "notstarted" {
-		return entity.Task{}, fmt.Errorf("%w; this one is %s", ErrNotStarted, m.Status)
+		return entity.Task{}, fmt.Errorf("%w; this one is %s", entity.ErrTaskStarted, m.Status)
 	}
 	m.Body = body
 	updated, err := c.Repo.UpdateTask(ctx, m, "Body")
