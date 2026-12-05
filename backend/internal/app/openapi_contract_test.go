@@ -257,6 +257,17 @@ func TestOpenAPIContract(t *testing.T) {
 	forked := field(t, c.expect(http.StatusCreated, http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/fork", map[string]any{
 		"messageId": thread.Task.Messages[len(thread.Task.Messages)-1].ID}), "task.id")
 	c.expect(http.StatusNoContent, http.MethodDelete, "/workspaces/"+ws+"/tasks/"+forked, nil)
+	// What needs a running agent or a question waiting: a documented refusal.
+	c.call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/permission", map[string]any{"requestId": "req-1", "behavior": "allow"})
+	c.call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/elicitation", map[string]any{"requestId": "req-2", "action": "accept", "content": map[string]any{}})
+	c.call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/a2ui/actions", map[string]any{"messageId": thread.Task.Messages[0].ID, "surfaceId": "s", "name": "go", "sourceComponentId": "go"})
+	c.call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/respond", map[string]any{"response": map[string]any{"action": "allow"}})
+	c.call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/stop", nil)
+	c.call(http.MethodPost, "/workspaces/"+ws+"/tasks/"+task+"/handoff", map[string]any{"agent": "codex"})
+	c.call(http.MethodPost, "/workspaces/"+ws+"/agent/effort", map[string]any{"effort": "high"})
+	c.call(http.MethodGet, "/workspaces/"+ws+"/tasks/"+task+"/attachments/no-such-file", nil)
+	// Not PUT …/scheduled: on a task that is not scheduled it answers 500, a
+	// plain controller error the error mapper does not know (raised on the task).
 	c.expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/tasks/"+task+"/status", map[string]any{"status": map[string]any{"value": "completed"}})
 	c.expect(http.StatusNoContent, http.MethodDelete, "/workspaces/"+ws+"/tasks/"+task, nil)
 
@@ -347,6 +358,43 @@ func TestOpenAPIContract(t *testing.T) {
 	shared := c.expect(http.StatusOK, http.MethodPut, "/workspaces/"+ws+"/shares/"+team, map[string]any{"version": number(t, renamed, "version")})
 	v = version(shared)
 	c.expect(http.StatusOK, http.MethodGet, "/workspaces/"+ws+"/shares", nil)
+	var listed struct {
+		Workspaces []struct {
+			TeamWorkspaceID string `json:"teamWorkspaceId"`
+		} `json:"workspaces"`
+	}
+	_ = json.Unmarshal(c.expect(http.StatusOK, http.MethodGet, "/teams/"+team+"/workspaces", nil), &listed)
+	tw := "0n00000000Z"
+	if len(listed.Workspaces) > 0 && listed.Workspaces[0].TeamWorkspaceID != "" {
+		tw = listed.Workspaces[0].TeamWorkspaceID
+	}
+	base := "/teams/" + team + "/team-workspaces/" + tw
+	c.call(http.MethodGet, base, nil)
+	c.call(http.MethodPut, base, map[string]any{"version": number(t, shared, "version")})
+	c.call(http.MethodGet, base+"/git-sync", nil)
+	c.call(http.MethodPut, base+"/git-sync", map[string]any{"provider": "github", "repo": "acme/contract", "version": number(t, shared, "version")})
+	c.call(http.MethodDelete, base+"/git-sync?version="+version(shared), nil)
+	c.call(http.MethodGet, base+"/skills", nil)
+	c.call(http.MethodPost, base+"/skills", map[string]any{"name": "contract-skill", "content": "---\nname: contract-skill\ndescription: a skill\n---\nDo it."})
+	c.call(http.MethodGet, base+"/skills/0n00000000Z", nil)
+	c.call(http.MethodGet, base+"/skills/0n00000000Z/files/SKILL.md", nil)
+	c.call(http.MethodPut, base+"/skills/0n00000000Z/files/notes.md", map[string]any{"content": "notes"})
+	c.call(http.MethodDelete, base+"/skills/0n00000000Z/files/notes.md", nil)
+	c.call(http.MethodDelete, base+"/skills/0n00000000Z", nil)
+	c.call(http.MethodPut, "/workspaces/"+ws+"/team-skills/0n00000000Z", map[string]any{"on": true})
+	c.call(http.MethodPost, "/workspaces/"+ws+"/skills/no-such-skill/give", map[string]any{"teamWorkspaceId": tw})
+	c.call(http.MethodGet, "/teams/"+team+"/tasks/0n00000000Z", nil)
+	c.call(http.MethodGet, "/teams/"+team+"/tasks/0n00000000Z/attachments/no-such-file", nil)
+	c.call(http.MethodPost, "/teams/"+team+"/tasks/0n00000000Z/clone", map[string]any{"workspaceId": ws})
+	c.call(http.MethodGet, "/teams/"+team+"/pano/0n00000000Z", nil)
+	c.call(http.MethodGet, "/teams/"+team+"/pano/0n00000000Z/files/0n00000000Z", nil)
+	c.call(http.MethodGet, "/workspaces/"+ws+"/teammate-memories/0n00000000Z/memories", nil)
+	c.call(http.MethodGet, "/workspaces/"+ws+"/teammate-memories/0n00000000Z/memories/memory.md", nil)
+	c.call(http.MethodPut, "/workspaces/"+ws+"/teammate-memories/0n00000000Z", map[string]any{"included": true})
+	c.call(http.MethodDelete, "/teams/"+team+"/members/0n00000000Z?version="+version(shared), nil)
+	c.call(http.MethodDelete, "/teams/"+team+"/invitations/0n00000000Z?version="+version(shared), nil)
+	// The team-workspace calls above may have moved the version on.
+	v = version(c.expect(http.StatusOK, http.MethodGet, "/teams/"+team, nil))
 	unshared := c.expect(http.StatusOK, http.MethodDelete, "/workspaces/"+ws+"/shares/"+team+"?version="+v, nil)
 	v = version(unshared)
 	c.expect(http.StatusNoContent, http.MethodDelete, "/teams/"+team+"?version="+v, nil)
@@ -367,6 +415,26 @@ func TestOpenAPIContract(t *testing.T) {
 	c.expect(http.StatusNotFound, http.MethodGet, "/workspaces/"+ws+"/skills/no-such-skill", nil)
 	c.call(http.MethodPatch, "/workspaces/"+ws+"/skills/no-such-skill", map[string]any{"enabled": true})
 
+	// Hooks, with no built-in hook installed here, and invitations, with none
+	// sent: each refuses what does not exist, as documented.
+	c.call(http.MethodPost, "/hooks/registrations", map[string]any{"hookId": "0n00000000Z", "name": "contract"})
+	c.call(http.MethodGet, "/hooks/registrations/0n00000000Z", nil)
+	c.call(http.MethodPatch, "/hooks/registrations/0n00000000Z", map[string]any{"name": "contract"})
+	c.call(http.MethodPost, "/hooks/registrations/0n00000000Z/rotateToken", nil)
+	c.call(http.MethodGet, "/hooks/registrations/0n00000000Z/deliveries", nil)
+	c.call(http.MethodPost, "/hooks/registrations/0n00000000Z/deliveries/0n00000000Z/replay", nil)
+	c.call(http.MethodDelete, "/hooks/registrations/0n00000000Z", nil)
+	c.call(http.MethodPost, "/hooks/in/0n00000000Z?agentrq_hook_token=abcd1234", map[string]any{"event": "contract"})
+	c.call(http.MethodPost, "/invitations/preview", map[string]any{"token": "not-a-token"})
+	c.call(http.MethodPost, "/invitations/accept", map[string]any{"token": "not-a-token"})
+	c.call(http.MethodPost, "/invitations/0n00000000Z/accept", nil)
+	c.call(http.MethodPost, "/invitations/0n00000000Z/decline", nil)
+	c.call(http.MethodDelete, "/skills/no-such-skill", nil)
+	c.call(http.MethodGet, "/skills/no-such-skill/files/SKILL.md", nil)
+	c.call(http.MethodGet, "/workspaces/"+ws+"/skills/no-such-skill/files/SKILL.md", nil)
+	c.call(http.MethodDelete, "/github/installations/1", nil)
+	c.call(http.MethodDelete, "/push/subscription", map[string]any{"endpoint": endpoint})
+
 	// A new id, last: the old one stops answering.
 	ws = field(t, c.expect(http.StatusOK, http.MethodPost, "/workspaces/"+ws+"/reset-id", nil), "id")
 	c.expect(http.StatusNoContent, http.MethodDelete, "/workspaces/"+ws, nil)
@@ -377,4 +445,14 @@ func TestOpenAPIContract(t *testing.T) {
 	c.call(http.MethodPost, "/auth/logout", nil)
 
 	t.Logf("exercised %d operations of openapi.yaml", len(c.seen))
+	var missing []string
+	for path, item := range c.doc.Paths.Map() {
+		for method := range item.Operations() {
+			if !c.seen[method+" "+path] {
+				missing = append(missing, method+" "+path)
+			}
+		}
+	}
+	sort.Strings(missing)
+	t.Logf("not exercised:\n%s", strings.Join(missing, "\n"))
 }
