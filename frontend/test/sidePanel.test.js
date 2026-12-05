@@ -66,7 +66,7 @@ registerPanelGuest('fake', () => {
   return guest
 })
 
-function mount({ url = '', open = true, full = false, width = null, bridge = { openExternal: vi.fn() } } = {}) {
+function mount({ url = '', open = true, full = false, width = null, bridge = { openExternal: vi.fn() }, flushTop } = {}) {
   // Every shell names its guest; this one is the stand-in above.
   if (bridge) bridge.guest ??= 'fake'
   localStorage.setItem(SIDE_PANEL_STORAGE_KEY, JSON.stringify({ open, full, width, url }))
@@ -76,7 +76,7 @@ function mount({ url = '', open = true, full = false, width = null, bridge = { o
   // The row the panel shares with the main column.
   Object.defineProperty(el, 'clientWidth', { configurable: true, value: 1400 })
   document.body.appendChild(el)
-  app = createApp({ render: () => h(SidePanel, { bridge }) })
+  app = createApp({ render: () => h(SidePanel, { bridge, flushTop }) })
   app.mount(el)
   return { bridge, panel: useSidePanel() }
 }
@@ -111,6 +111,16 @@ describe('SidePanel', () => {
     expect(guests).toHaveLength(0)
     expect($('[data-side-panel-reload]').disabled).toBe(true)
     expect($('[data-side-panel-external]').disabled).toBe(true)
+  })
+
+  it('keeps its top level with the page: flush under the title bar\'s tabs, spaced otherwise', () => {
+    mount()
+    expect($('[data-side-panel]').classList).toContain('pt-4')
+    app.unmount()
+    el.remove()
+    mount({ flushTop: true })
+    expect($('[data-side-panel]').classList).not.toContain('pt-4')
+    expect($('[data-side-panel]').classList).toContain('pb-4')
   })
 
   it('reopens the page it was showing, at the width it was left', async () => {

@@ -16,6 +16,11 @@ import { useRoute, viewDepthKey } from 'vue-router'
 import { usePanoChatWidth } from '../composables/usePano'
 import ResizeHandle from './ResizeHandle.vue'
 
+defineProps({
+  /** Starts at the title bar's edge, as the page does under its workspace tabs. */
+  flushTop: { type: Boolean, default: false },
+})
+
 const asideRef = ref(null)
 const route = useRoute()
 // The chat is the deepest route's, which a workspace's board nests.
@@ -54,7 +59,7 @@ onUnmounted(() => {
 
 <template>
   <aside ref="asideRef" data-pano-chat :style="{ '--pano-chat-width': `${width}px` }"
-    class="relative w-full lg:w-[var(--pano-chat-width)] lg:shrink-0 p-0 md:py-4 md:pr-4 h-full min-h-0 flex flex-col bg-white md:bg-zinc-100 dark:bg-zinc-950">
+    :class="['relative w-full lg:w-[var(--pano-chat-width)] lg:shrink-0 p-0 md:pb-4 md:pr-4', flushTop ? '' : 'md:pt-4', 'h-full min-h-0 flex flex-col bg-white md:bg-zinc-100 dark:bg-zinc-950']">
     <!-- The drag handle, in the gap between the chat and the page. -->
     <ResizeHandle data-pano-chat-handle aria-label="Resize the chat" class="hidden lg:flex right-0"
       :width="width" edge="right" @resize="(w) => chatWidth.set(w, room)" @reset="chatWidth.reset()" />

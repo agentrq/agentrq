@@ -23,7 +23,7 @@ class FakeResizeObserver {
   disconnect() { this.disconnected = true; }
 }
 
-async function mount({ page = true } = {}) {
+async function mount({ page = true, flushTop } = {}) {
   const el = document.createElement('div');
   document.body.append(el);
   const router = createRouter({
@@ -32,7 +32,7 @@ async function mount({ page = true } = {}) {
   });
   await router.push('/pano/chat/sup/t1');
   // The sidebar before the column, as in App.vue.
-  const app = createApp({ render: () => [h('nav', { 'data-test': 'sidebar' }), h(PanoChatColumn), page ? h('main') : null] });
+  const app = createApp({ render: () => [h('nav', { 'data-test': 'sidebar' }), h(PanoChatColumn, { flushTop }), page ? h('main') : null] });
   app.use(router);
   app.mount(el);
   apps.push(app);
@@ -100,6 +100,13 @@ describe('the Pano chat card', () => {
     await settle();
     expect(widthOf(aside)).toBe('544px');
     expect(localStorage.getItem(PANO_CHAT_WIDTH_KEY)).toBe('544');
+  });
+
+  it('keeps its top level with the page: flush under the title bar\'s tabs, spaced otherwise', async () => {
+    expect((await mount()).aside.classList).toContain('md:pt-4');
+    const { aside } = await mount({ flushTop: true });
+    expect(aside.classList).not.toContain('md:pt-4');
+    expect(aside.classList).toContain('md:pb-4');
   });
 
   it('ignores any button but the main one', async () => {

@@ -472,7 +472,7 @@
 
     <!-- A chat opened from the Pano, in a card of its own left of the page.
          Here, not beside the page's <main>: that one is the v-else of this. -->
-    <PanoChatColumn v-if="!isLoginPage && panoChatOpen" />
+    <PanoChatColumn v-if="!isLoginPage && panoChatOpen" :flush-top="titleBarTabs.length > 0" />
 
     <!-- Login View -->
     <main v-if="isLoginPage" class="grow h-full bg-white dark:bg-zinc-950 flex flex-col overflow-hidden">
@@ -483,7 +483,8 @@
     <!-- Hidden, not unmounted, while the side panel takes the whole window:
          the page is still there, scrolled where it was, when it collapses. -->
     <!-- Under the title bar's workspace tabs the page starts at the bar's
-         edge, so the open tab joins it. -->
+         edge, so the open tab joins it; the Pano chat and the side panel
+         follow, so their tops stay level with the page's. -->
     <main v-else :class="['grow min-w-0 p-0 md:pb-4 md:pr-4 h-full min-h-0', titleBarTabs.length ? '' : 'md:pt-4', 'flex-col relative bg-white md:bg-zinc-100 dark:bg-zinc-950', showSidePanel && sidePanel.state.full ? 'hidden' : panoChatOpen ? 'hidden lg:flex' : 'flex']">
       <div class="h-full overflow-y-auto min-w-0 md:rounded-sm scroll-smooth page-surface md:border border-gray-200 dark:border-zinc-800 no-scrollbar flex flex-col">
         <!-- Never unmounted by a route change — router-view is swapped inside
@@ -500,7 +501,7 @@
     </main>
 
     <!-- The desktop side panel: a page beside the app, resized from its left edge. -->
-    <SidePanel v-if="showSidePanel" />
+    <SidePanel v-if="showSidePanel" :flush-top="titleBarTabs.length > 0" />
 
     <!-- Global Tooltip -->
     <!-- whitespace-pre, not nowrap: a tooltip may carry more than one line
