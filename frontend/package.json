@@ -23,6 +23,7 @@
     "dompurify": "^3.4.17",
     "katex": "^0.19.1",
     "marked": "^18.0.5",
+    "mermaid": "^11.17.2",
     "pinia": "^4.0.3",
     "postcss": "^8.5.12",
     "vue": "^3.5.22",
@@ -45,6 +46,9 @@
   },
   "overrides": {
     "sharp": "^0.35.5",
-    "adm-zip": "^0.6.1"
+    "adm-zip": "^0.6.1",
+    "mermaid": {
+      "katex": "$katex"
+    }
   }
 }

@@ -30,7 +30,11 @@ jobs:
           # sharp, which the local-model library pulls in: its native libvips
           # builds are LGPL-3.0, but they are Node binaries the web build never
           # bundles. Matched by exact name, one per platform package.
+          # robust-predicates, which mermaid's d3 pulls in: Unlicense, but read
+          # here as "public domain AND Unlicense", and public domain is no
+          # licence id on the list.
           allow-dependencies-licenses: >-
+            pkg:npm/robust-predicates,
             pkg:npm/sharp,
             pkg:npm/%40img/sharp-darwin-arm64, pkg:npm/%40img/sharp-darwin-x64,
             pkg:npm/%40img/sharp-freebsd-wasm32,

@@ -105,7 +105,7 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         // Only the install sheet shows the screenshots, and iOS fetches its
         // one launch screen when the app is added; no need to precache them.
-        // The built-in drawers are fetched only when a block needs one.
+        // The diagram drawers are megabytes, fetched only when a block needs one.
         globIgnores: ['**/screenshots/**', '**/launch/**', '**/drawers/**'],
       },
     }),
