@@ -14,6 +14,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/eventinstruction"
@@ -167,7 +168,7 @@ func (s *scheduler) spawn(ctx context.Context, parent model.Task, at time.Time) 
 	zlog.Info().Int64("task_id", child.ID).Int64("cron_id", parent.ID).Msg("scheduler: spawned task")
 	s.bus.Publish(parent.WorkspaceID, monoflake.ID(parent.UserID).String(), eventbus.Event{
 		Type:    "task.created",
-		Payload: mapper.FromModelTaskToView(child),
+		Payload: mapper.FromTaskEntityToEventView(modelMapper.FromTaskModelToTaskEntity(child)),
 	})
 }
 
@@ -195,7 +196,7 @@ func (s *scheduler) startOneTime(ctx context.Context, t model.Task, at time.Time
 	zlog.Info().Int64("task_id", t.ID).Msg("scheduler: started one-time task")
 	s.bus.Publish(t.WorkspaceID, monoflake.ID(t.UserID).String(), eventbus.Event{
 		Type:    "task.updated",
-		Payload: mapper.FromModelTaskToView(t),
+		Payload: mapper.FromTaskEntityToEventView(modelMapper.FromTaskModelToTaskEntity(t)),
 	})
 }
 

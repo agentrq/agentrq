@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
@@ -64,7 +65,7 @@ func forwardCRUDEvent(ctx context.Context, repo base.Repository, agents lastTask
 	if taskID != 0 && eventType != "" {
 		t, err := taskEventPayload(ctx, repo, taskID)
 		if err == nil {
-			v := mapper.FromModelTaskToView(t)
+			v := mapper.FromTaskEntityToEventView(modelMapper.FromTaskModelToTaskEntity(t))
 			v.Agent = lastTaskAgent(ctx, agents, taskID)
 			agenttask.NameMessages(ctx, agents, t.Messages, v.Messages)
 			evt := eventbus.Event{Type: eventType, Payload: v}

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/mustafaturan/monoflake"
 )
@@ -69,11 +68,11 @@ func TestFromGetTaskResponseEntityToHTTPResponse_PanoDocs(t *testing.T) {
 
 // A task view lists its tool calls the same way a toolCall.updated event
 // carries one, so a client can upsert either into the other.
-func TestFromModelTaskToView_ListsToolCallsAsTheEventCarriesThem(t *testing.T) {
-	tc := model.ToolCall{ID: 5, TaskID: 101, WorkspaceID: 10, ToolName: "Bash", InputPreview: `{"command":"ls"}`, Status: "pending", CreatedAt: time.Unix(1, 0)}
+func TestFromTaskEntityToEventView_ListsToolCallsAsTheEventCarriesThem(t *testing.T) {
+	tc := entity.ToolCall{ID: 5, TaskID: 101, WorkspaceID: 10, ToolName: "Bash", InputPreview: `{"command":"ls"}`, Status: "pending", CreatedAt: time.Unix(1, 0)}
 
-	got := FromModelTaskToView(model.Task{ID: 101, WorkspaceID: 10, ToolCalls: []model.ToolCall{tc}})
-	event := FromModelToolCallToUpdatedView(10, tc)
+	got := FromTaskEntityToEventView(entity.Task{ID: 101, WorkspaceID: 10, ToolCalls: []entity.ToolCall{tc}})
+	event := FromToolCallEntityToUpdatedView(10, tc)
 
 	if len(got.ToolCalls) != 1 || got.ToolCalls[0] != event.ToolCall {
 		t.Fatalf("task view lists %+v, event carries %+v", got.ToolCalls, event.ToolCall)
@@ -85,7 +84,7 @@ func TestFromModelTaskToView_ListsToolCallsAsTheEventCarriesThem(t *testing.T) {
 
 // A task view counts every tool call, though it lists only the latest.
 func TestTaskViews_CountToolCalls(t *testing.T) {
-	if got := FromModelTaskToView(model.Task{ID: 1, ToolCallCount: 250}); got.ToolCallCount != 250 {
+	if got := FromTaskEntityToEventView(entity.Task{ID: 1, ToolCallCount: 250}); got.ToolCallCount != 250 {
 		t.Errorf("event view counts %d, want 250", got.ToolCallCount)
 	}
 	if got := FromEntityTaskToView(entity.Task{ID: 1, ToolCallCount: 250}); got.ToolCallCount != 250 {
@@ -97,7 +96,7 @@ func TestTaskViews_CountToolCalls(t *testing.T) {
 // for every other task.
 func TestTaskViews_NameTheDelegatingWorkspace(t *testing.T) {
 	want := monoflake.ID(7).String()
-	if got := FromModelTaskToView(model.Task{ID: 1, CreatedByWorkspaceID: 7}); got.CreatedByWorkspaceID != want {
+	if got := FromTaskEntityToEventView(entity.Task{ID: 1, CreatedByWorkspaceID: 7}); got.CreatedByWorkspaceID != want {
 		t.Errorf("event view says %q, want %q", got.CreatedByWorkspaceID, want)
 	}
 	if got := FromEntityTaskToView(entity.Task{ID: 1, CreatedByWorkspaceID: 7}); got.CreatedByWorkspaceID != want {
@@ -143,14 +142,14 @@ func TestFromEntityTaskToView_Timing(t *testing.T) {
 }
 
 // The stream event carries the task's plan, or no plan once it is withdrawn.
-func TestFromModelTaskPlanToUpdatedView(t *testing.T) {
+func TestFromTaskPlanEntityToUpdatedView(t *testing.T) {
 	at := time.Date(2026, 10, 18, 0, 0, 0, 0, time.UTC)
-	ev := FromModelTaskPlanToUpdatedView(10, 44, &model.TaskPlan{ID: 44, Content: "- [ ] Read", Version: 1, CreatedAt: at, UpdatedAt: at})
+	ev := FromTaskPlanEntityToUpdatedView(10, 44, &entity.TaskPlan{ID: 44, Content: "- [ ] Read", Version: 1, CreatedAt: at, UpdatedAt: at})
 	want := view.TaskPlan{ID: monoflake.ID(44).String(), Content: "- [ ] Read", Version: 1, CreatedAt: at, UpdatedAt: at}
 	if ev.WorkspaceID != monoflake.ID(10).String() || ev.TaskID != monoflake.ID(44).String() || ev.Plan == nil || *ev.Plan != want {
 		t.Errorf("event = %+v, plan %+v", ev, ev.Plan)
 	}
-	if gone := FromModelTaskPlanToUpdatedView(10, 44, nil); gone.Plan != nil || gone.TaskID != monoflake.ID(44).String() {
+	if gone := FromTaskPlanEntityToUpdatedView(10, 44, nil); gone.Plan != nil || gone.TaskID != monoflake.ID(44).String() {
 		t.Errorf("a withdrawal = %+v, want task 44 with no plan", gone)
 	}
 }

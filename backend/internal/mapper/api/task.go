@@ -13,7 +13,6 @@ import (
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
@@ -113,9 +112,9 @@ func FromGetTaskPlanResponseEntityToHTTPResponse(rs *entity.GetTaskPlanResponse)
 	return payload
 }
 
-// FromModelTaskPlanToUpdatedView is the taskPlan.updated event for a task's
+// FromTaskPlanEntityToUpdatedView is the taskPlan.updated event for a task's
 // plan, or for its withdrawal when p is nil.
-func FromModelTaskPlanToUpdatedView(workspaceID, taskID int64, p *model.TaskPlan) view.TaskPlanUpdated {
+func FromTaskPlanEntityToUpdatedView(workspaceID, taskID int64, p *entity.TaskPlan) view.TaskPlanUpdated {
 	ev := view.TaskPlanUpdated{WorkspaceID: monoflake.ID(workspaceID).String(), TaskID: monoflake.ID(taskID).String()}
 	if p != nil {
 		ev.Plan = &view.TaskPlan{
@@ -792,101 +791,24 @@ func fromEntityAttachmentsToView(atts []entity.Attachment) []view.Attachment {
 	return res
 }
 
-func FromModelToolCallToView(tc model.ToolCall) view.ToolCall {
-	return view.ToolCall{
-		ID:           monoflake.ID(tc.ID).String(),
-		CreatedAt:    tc.CreatedAt,
-		TaskID:       monoflake.ID(tc.TaskID).String(),
-		ToolName:     tc.ToolName,
-		Description:  tc.Description,
-		InputPreview: tc.InputPreview,
-		Status:       tc.Status,
-		Output:       tc.Output,
-	}
-}
-
-func FromModelToolCallToUpdatedView(workspaceID int64, tc model.ToolCall) view.ToolCallUpdated {
+// FromToolCallEntityToUpdatedView is the toolCall.updated event for a call.
+func FromToolCallEntityToUpdatedView(workspaceID int64, tc entity.ToolCall) view.ToolCallUpdated {
 	return view.ToolCallUpdated{
 		WorkspaceID: monoflake.ID(workspaceID).String(),
-		ToolCall:    FromModelToolCallToView(tc),
+		ToolCall:    fromEntityToolCallsToView([]entity.ToolCall{tc})[0],
 	}
 }
 
-func FromModelTaskToView(t model.Task) view.Task {
-	var workspaceID string
-	if t.WorkspaceID != 0 {
-		workspaceID = monoflake.ID(t.WorkspaceID).String()
-	}
-
-	var atts []view.Attachment
-	if len(t.Attachments) > 0 {
-		var modelAtts []view.Attachment
-		if err := json.Unmarshal(t.Attachments, &modelAtts); err == nil {
-			atts = modelAtts
-		}
-	}
-
-	msgs := make([]view.Message, len(t.Messages))
+// FromTaskEntityToEventView is a task as a live event carries it: as the API
+// returns it, but with each message's metadata exactly as stored, and null
+// when it has none. A page keeps what an event sends, so re-encoding it here
+// would reorder its keys, round its numbers and drop the null.
+func FromTaskEntityToEventView(t entity.Task) view.Task {
+	v := FromEntityTaskToView(t)
 	for i, m := range t.Messages {
-		var msgAtts []view.Attachment
-		if len(m.Attachments) > 0 {
-			_ = json.Unmarshal(m.Attachments, &msgAtts)
-		}
-		msgs[i] = view.Message{
-			ID:          monoflake.ID(m.ID).String(),
-			CreatedAt:   m.CreatedAt,
-			TaskID:      monoflake.ID(m.TaskID).String(),
-			UserID:      monoflake.ID(m.UserID).String(),
-			Sender:      m.Sender,
-			Text:        m.Text,
-			Attachments: msgAtts,
-			Metadata:    m.Metadata,
-		}
+		v.Messages[i].Metadata = json.RawMessage(m.MetadataJSON)
 	}
-
-	toolCalls := make([]view.ToolCall, len(t.ToolCalls))
-	for i, tc := range t.ToolCalls {
-		toolCalls[i] = FromModelToolCallToView(tc)
-	}
-
-	res := view.Task{
-		ID:               monoflake.ID(t.ID).String(),
-		CreatedAt:        t.CreatedAt,
-		UpdatedAt:        t.UpdatedAt,
-		WorkspaceID:      workspaceID,
-		CreatedBy:        t.CreatedBy,
-		Assignee:         t.Assignee,
-		Status:           t.Status,
-		Title:            t.Title,
-		Body:             t.Body,
-		Response:         t.Response,
-		ReplyText:        t.ReplyText,
-		Attachments:      atts,
-		Messages:         msgs,
-		ToolCalls:        toolCalls,
-		ToolCallCount:    t.ToolCallCount,
-		CronSchedule:     t.CronSchedule,
-		SortOrder:        t.SortOrder,
-		AllowAllCommands: t.AllowAllCommands,
-		ClearContext:     t.ClearContext,
-	}
-	if t.ParentID != 0 {
-		res.ParentID = monoflake.ID(t.ParentID).String()
-	}
-	if t.EventID != 0 {
-		res.EventID = monoflake.ID(t.EventID).String()
-	}
-	// Live SSE pushes go through this mapper too, so a task that appears via
-	// the event stream must carry the same trigger labelling as one fetched
-	// over REST — otherwise the same row renders differently by arrival path.
-	if t.WorkflowID != 0 {
-		res.WorkflowID = monoflake.ID(t.WorkflowID).String()
-	}
-	res.CompletionTriggerType = t.CompletionTriggerType
-	if t.CreatedByWorkspaceID != 0 {
-		res.CreatedByWorkspaceID = monoflake.ID(t.CreatedByWorkspaceID).String()
-	}
-	return res
+	return v
 }
 func FromHTTPRequestToUpdateScheduledTaskRequestEntity(c fiber.Ctx) *entity.UpdateScheduledTaskRequest {
 	var payload view.UpdateScheduledTaskRequest

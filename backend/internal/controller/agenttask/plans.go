@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
@@ -53,6 +54,6 @@ func (s Plans) Delete(ctx context.Context, taskID int64) error {
 func (s Plans) publish(taskID int64, p *model.TaskPlan) {
 	s.c.Bus.Publish(s.c.workspaceID, s.c.owner, eventbus.Event{
 		Type:    TaskPlanUpdatedEvent,
-		Payload: mapper.FromModelTaskPlanToUpdatedView(s.c.workspaceID, taskID, p),
+		Payload: mapper.FromTaskPlanEntityToUpdatedView(s.c.workspaceID, taskID, modelMapper.FromTaskPlanModelToTaskPlanEntity(p)),
 	})
 }
