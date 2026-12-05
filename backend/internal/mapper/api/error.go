@@ -10,7 +10,6 @@ import (
 	"net/http"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // teamErrorStatus is the answer to each way a team request is refused.
@@ -43,7 +42,7 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	var a2uiErr *entity.A2uiActionError
 	var handOffErr *entity.HandOffError
 	var exportErr *entity.AccountExportThrottled
-	if errors.Is(err, base.ErrNotFound) {
+	if errors.Is(err, entity.ErrNotFound) {
 		code = http.StatusNotFound
 		msg = "not found"
 	} else if errors.As(err, &forkErr) {

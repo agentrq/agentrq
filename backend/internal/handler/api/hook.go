@@ -7,7 +7,6 @@ package api
 import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 )
@@ -40,7 +39,7 @@ func (h *handler) receiveHookRequest() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		in := mapper.FromHTTPRequestToHookIncomingRequestEntity(c)
 		if in == nil {
-			return hookError(c, base.ErrNotFound)
+			return hookError(c, entity.ErrNotFound)
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()

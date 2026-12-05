@@ -65,6 +65,11 @@ func backendImports(t *testing.T) map[string]*packageImports {
 	return pkgs
 }
 
+// within says whether pkg is root or a package under it.
+func within(pkg, root string) bool {
+	return pkg == root || strings.HasPrefix(pkg, root+"/")
+}
+
 // importChain is how importing start reaches a package under banned through
 // the code of the packages in between: the chain of imports down to it, or
 // nil. Tests are never followed, as nothing imports them.
@@ -83,7 +88,7 @@ func importChain(pkgs map[string]*packageImports, start []string, banned string)
 	for len(queue) > 0 {
 		p := queue[0]
 		queue = queue[1:]
-		if p == banned || strings.HasPrefix(p, banned+"/") {
+		if within(p, banned) {
 			chain := []string{p}
 			for from := by[p]; from != ""; from = by[from] {
 				chain = append([]string{from}, chain...)
@@ -107,7 +112,7 @@ func TestRepositoryImportsNoEntities(t *testing.T) {
 	pkgs := backendImports(t)
 	checked := 0
 	for _, pkg := range slices.Sorted(maps.Keys(pkgs)) {
-		if pkg != "internal/repository" && !strings.HasPrefix(pkg, "internal/repository/") {
+		if !within(pkg, "internal/repository") {
 			continue
 		}
 		checked++
@@ -118,6 +123,39 @@ func TestRepositoryImportsNoEntities(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("found no repository source to check")
+	}
+}
+
+// Handlers face callers and talk to controllers, in entities, so their code
+// imports no model and nothing of the repository's, its errors included:
+// those reach them as entity errors. Their tests may, to build a real one.
+func TestHandlersImportNoModelsOrRepository(t *testing.T) {
+	pkgs := backendImports(t)
+	rules := []struct {
+		under  string
+		banned []string
+	}{
+		{under: "internal/handler", banned: []string{"internal/data/model", "internal/repository"}},
+		{under: "internal/mapper/api", banned: []string{"internal/repository"}},
+	}
+	for _, r := range rules {
+		checked := 0
+		for _, pkg := range slices.Sorted(maps.Keys(pkgs)) {
+			if !within(pkg, r.under) {
+				continue
+			}
+			checked++
+			for _, imp := range slices.Compact(slices.Sorted(slices.Values(pkgs[pkg].code))) {
+				for _, banned := range r.banned {
+					if within(imp, banned) {
+						t.Errorf("%s imports %s: a handler talks to controllers, in entities", pkg, imp)
+					}
+				}
+			}
+		}
+		if checked == 0 {
+			t.Errorf("found no package under %s to check", r.under)
+		}
 	}
 }
 

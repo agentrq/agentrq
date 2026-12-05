@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
+	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 )
 
 type (
@@ -3018,6 +3019,11 @@ const UntitledTaskTitle = "Untitled"
 // TaskTitleEditWindow is how long after it was created a task can be renamed.
 // Past it the interface stops offering a click on the title, using the same number.
 const TaskTitleEditWindow = 7 * 24 * time.Hour
+
+// ErrNotFound is a thing that is not there, or not the caller's. It is the
+// repository's base.ErrNotFound, the same value, which controllers often pass
+// on as it came, so a handler tests for it here without the repository.
+var ErrNotFound = dataerr.ErrNotFound
 
 // ErrTaskTitleLocked refuses a rename past TaskTitleEditWindow. Its text is
 // shown to the person as it is.

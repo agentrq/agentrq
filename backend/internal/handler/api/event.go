@@ -12,7 +12,6 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 )
@@ -255,7 +254,7 @@ func (h *handler) listTasksFromEvent() fiber.Handler {
 
 		// Verify event ownership before listing resulting tasks.
 		if _, err := h.crud.GetEvent(ctx, entity.GetEventRequest{ID: eventID, UserID: userID}); err != nil {
-			if err == base.ErrNotFound {
+			if err == entity.ErrNotFound {
 				c.Status(http.StatusNotFound)
 				e, _ := mapper.FromErrorToHTTPResponse(err)
 				return c.Send(e)

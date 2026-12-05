@@ -21,7 +21,10 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		wantCode int
 		wantMsg  string
 	}{
-		{"not found, however wrapped", fmt.Errorf("get: %w", base.ErrNotFound), http.StatusNotFound, "not found"},
+		{"not found, however wrapped", fmt.Errorf("get: %w", entity.ErrNotFound), http.StatusNotFound, "not found"},
+		// What a controller passes on as the repository returned it is the
+		// same error, so it answers the same.
+		{"the repository's not found, as it came", base.ErrNotFound, http.StatusNotFound, "not found"},
 		{"a fork with forks", entity.NewForkError(entity.ErrHasForks, "it has forks"), http.StatusConflict, "it has forks"},
 		{"an unfinished fork", entity.NewForkError(entity.ErrForkUnfinished, "tasks are open"), http.StatusConflict, "tasks are open"},
 		{"a fork that cannot be deleted", entity.NewForkError(entity.ErrForkNoDelete, "merge it"), http.StatusConflict, "merge it"},

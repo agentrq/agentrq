@@ -30,6 +30,7 @@ Handlers process incoming HTTP requests and format responses.
   4. Handle domain errors gracefully (e.g., checking for specific error types and returning appropriate HTTP status codes).
   5. Use a mapper to format the controller's response entity into a JSON payload byte array.
   6. Set `fiber.HeaderContentType` to `fiber.MIMEApplicationJSON` before returning `c.Send(payload)`.
+- **Imports**: a handler's code imports neither `internal/data/model` nor `internal/repository`, and `internal/mapper/api` no repository: a handler talks to controllers, in entities. A missing thing is `entity.ErrNotFound`. `TestHandlersImportNoModelsOrRepository` fails otherwise; tests may import both, to build a real repository.
 
 ### Controllers (`internal/controller/{domain}/`)
 
@@ -49,7 +50,7 @@ Services provide low-level utility or integration logic (e.g., SMTP, Image proce
 
 ### Repositories (`internal/repository/`)
 
-- A repository method takes and returns primitive types and models, or a filter of its own such as `base.TaskFilter`, never an entity; the controller maps between them with `internal/mapper/model`. An error a caller must tell apart is the repository's own type (`base.UnfinishedForkError`), which the controller turns into the entity error. `TestRepositoryImportsNoEntities` fails on any import of `internal/data/entity`: direct, through another package, or in a test.
+- A repository method takes and returns primitive types and models, or a filter of its own such as `base.TaskFilter`, never an entity; the controller maps between them with `internal/mapper/model`. An error a caller must tell apart is the repository's own type (`base.UnfinishedForkError`), which the controller turns into the entity error. Not found is one value under both names, `base.ErrNotFound` and `entity.ErrNotFound` (from `internal/data/dataerr`), since controllers pass it on as it came. `TestRepositoryImportsNoEntities` fails on any import of `internal/data/entity`: direct, through another package, or in a test.
 - Who made a request reaches the repository as ids in `internal/data/attribution`, which `entity.WithTaskAgent` and `entity.WithAgentWorkspace` set; keep calling those.
 
 ### Mappers (`internal/mapper/{transport}/`, `internal/mapper/model/`)

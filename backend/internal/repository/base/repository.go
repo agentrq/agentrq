@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
+	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -27,7 +28,9 @@ import (
 )
 
 var (
-	ErrNotFound = errors.New("not found")
+	// ErrNotFound is a row that is not there, or not the caller's. It is
+	// entity.ErrNotFound too, the same value, which is what handlers test for.
+	ErrNotFound = dataerr.ErrNotFound
 	// ErrVersionConflict is a write made on a version of a doc or memory that has
 	// since changed.
 	ErrVersionConflict = errors.New("version conflict")
