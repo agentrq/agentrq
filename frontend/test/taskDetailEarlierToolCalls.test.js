@@ -94,6 +94,7 @@ vi.mock('../src/api', () => ({
   TELEMETRY_UI_COPY_MARKDOWN: 'ui.copy_markdown',
   TELEMETRY_UI_SHORTCUT_USE: 'ui.shortcut_use',
   TELEMETRY_UI_TRAJECTORY_VIEW: 'ui.trajectory_view',
+  TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY: 'ui.tool_activity_visibility',
   API_BASE_URL: '/api/v1',
 }))
 
