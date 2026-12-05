@@ -2,10 +2,9 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package app
+package terminalaccess
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -14,8 +13,6 @@ import (
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/machine"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
@@ -28,7 +25,7 @@ import (
 // workspace reaches telemetry through this struct and nowhere else, so
 // dropping it here would leave every terminal view attributed to no workspace
 // with nothing failing anywhere.
-func TestSessionLookupDescribesTheAttach(t *testing.T) {
+func TestLookupDescribesTheAttach(t *testing.T) {
 	const userID int64 = 3
 	userBase62 := monoflake.ID(userID).String()
 
@@ -42,7 +39,7 @@ func TestSessionLookupDescribesTheAttach(t *testing.T) {
 		Return(model.User{ID: userID, Name: "Ada"}, nil)
 
 	tokens := newTestTokenService(t)
-	l := sessionLookup{repo: repo, tokens: tokens}
+	l := Lookup{Repo: repo, Tokens: tokens}
 
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/x/terminal", nil)
 	r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, userBase62)})
@@ -71,7 +68,7 @@ func TestSessionLookupDescribesTheAttach(t *testing.T) {
 
 // A user with no name set is still someone, so they get a placeholder rather
 // than an empty entry nobody can interpret.
-func TestSessionLookupNamesAnAnonymousViewer(t *testing.T) {
+func TestLookupNamesAnAnonymousViewer(t *testing.T) {
 	const userID int64 = 3
 	ctrl := gomock.NewController(t)
 	repo := mock_repository.NewMockRepository(ctrl)
@@ -85,7 +82,7 @@ func TestSessionLookupNamesAnAnonymousViewer(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/x", nil)
 	r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, monoflake.ID(userID).String())})
 
-	l := sessionLookup{repo: repo, tokens: tokens}
+	l := Lookup{Repo: repo, Tokens: tokens}
 	at, err := l.LookupSession(r, 500)
 	if err != nil {
 		t.Fatal(err)
@@ -97,13 +94,13 @@ func TestSessionLookupNamesAnAnonymousViewer(t *testing.T) {
 
 // Every refusal, and all of them empty: the reason is the caller's to decide,
 // not this function's to leak.
-func TestSessionLookupRefusals(t *testing.T) {
+func TestLookupRefusals(t *testing.T) {
 	const userID int64 = 3
 	userBase62 := monoflake.ID(userID).String()
 
 	t.Run("no cookie", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		l := sessionLookup{repo: mock_repository.NewMockRepository(ctrl), tokens: newTestTokenService(t)}
+		l := Lookup{Repo: mock_repository.NewMockRepository(ctrl), Tokens: newTestTokenService(t)}
 		if _, err := l.LookupSession(httptest.NewRequest(http.MethodGet, "/x", nil), 500); err == nil {
 			t.Fatal("expected a refusal")
 		}
@@ -111,7 +108,7 @@ func TestSessionLookupRefusals(t *testing.T) {
 
 	t.Run("unreadable token", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		l := sessionLookup{repo: mock_repository.NewMockRepository(ctrl), tokens: newTestTokenService(t)}
+		l := Lookup{Repo: mock_repository.NewMockRepository(ctrl), Tokens: newTestTokenService(t)}
 		r := httptest.NewRequest(http.MethodGet, "/x", nil)
 		r.AddCookie(&http.Cookie{Name: "at", Value: "not-a-token"})
 		if _, err := l.LookupSession(r, 500); err == nil {
@@ -129,7 +126,7 @@ func TestSessionLookupRefusals(t *testing.T) {
 		tokens := newTestTokenService(t)
 		r := httptest.NewRequest(http.MethodGet, "/x", nil)
 		r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, userBase62)})
-		l := sessionLookup{repo: repo, tokens: tokens}
+		l := Lookup{Repo: repo, Tokens: tokens}
 		if _, err := l.LookupSession(r, 500); err == nil {
 			t.Fatal("expected a refusal")
 		}
@@ -145,7 +142,7 @@ func TestSessionLookupRefusals(t *testing.T) {
 		tokens := newTestTokenService(t)
 		r := httptest.NewRequest(http.MethodGet, "/x", nil)
 		r.AddCookie(&http.Cookie{Name: "at", Value: newTestToken(t, tokens, userBase62)})
-		l := sessionLookup{repo: repo, tokens: tokens}
+		l := Lookup{Repo: repo, Tokens: tokens}
 		if _, err := l.LookupSession(r, 500); err == nil {
 			t.Fatal("expected a refusal")
 		}
@@ -159,7 +156,7 @@ func TestSessionLookupRefusals(t *testing.T) {
 // cross-site request from an app:// page, so the browser withholds the
 // SameSite=Lax `at` cookie from it — which is why that build sat on
 // "connecting" while the browser's terminal worked.
-func TestSessionLookupAcceptsATerminalTicket(t *testing.T) {
+func TestLookupAcceptsATerminalTicket(t *testing.T) {
 	const userID int64 = 3
 	userBase62 := monoflake.ID(userID).String()
 
@@ -181,7 +178,7 @@ func TestSessionLookupAcceptsATerminalTicket(t *testing.T) {
 	// No cookie at all, which is the situation being reproduced.
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/x/terminal?ticket="+ticket, nil)
 
-	at, err := sessionLookup{repo: repo, tokens: tokens}.LookupSession(r, 500)
+	at, err := Lookup{Repo: repo, Tokens: tokens}.LookupSession(r, 500)
 	if err != nil {
 		t.Fatalf("a ticket-authenticated attach was refused: %v", err)
 	}
@@ -192,18 +189,18 @@ func TestSessionLookupAcceptsATerminalTicket(t *testing.T) {
 
 // What a ticket must not do. Each of these would be a way to watch a terminal
 // the holder was never given.
-func TestSessionLookupTicketRefusals(t *testing.T) {
+func TestLookupTicketRefusals(t *testing.T) {
 	const userID int64 = 3
 	userBase62 := monoflake.ID(userID).String()
 
 	// The repository is never reached in any of these: the credential is
 	// refused before anything is read, so a strict mock with no expectations
 	// is itself the assertion.
-	newLookup := func(t *testing.T) (sessionLookup, auth.TokenService) {
+	newLookup := func(t *testing.T) (Lookup, auth.TokenService) {
 		t.Helper()
 		tokens := newTestTokenService(t)
 		repo := mock_repository.NewMockRepository(gomock.NewController(t))
-		return sessionLookup{repo: repo, tokens: tokens}, tokens
+		return Lookup{Repo: repo, Tokens: tokens}, tokens
 	}
 
 	t.Run("a ticket for another session", func(t *testing.T) {
@@ -215,6 +212,20 @@ func TestSessionLookupTicketRefusals(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, "/x?ticket="+ticket, nil)
 		if _, err := lookup.LookupSession(r, 500); err == nil {
 			t.Fatal("a ticket for session 501 attached to 500")
+		}
+	})
+
+	// A valid ticket that names nobody reads nothing: there is no user to
+	// scope the session's lookup to.
+	t.Run("a ticket with no subject", func(t *testing.T) {
+		lookup, tokens := newLookup(t)
+		ticket, err := tokens.CreateTerminalTicket("", "500")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodGet, "/x?ticket="+ticket, nil)
+		if _, err := lookup.LookupSession(r, 500); err == nil {
+			t.Fatal("a ticket naming nobody attached")
 		}
 	})
 
@@ -255,45 +266,17 @@ func TestSessionLookupTicketRefusals(t *testing.T) {
 }
 
 // A stub that records what it was asked to count.
-type stubTerminalCounter struct {
-	got []entity.RecordTerminalViewRequest
+
+func newTestTokenService(t *testing.T) auth.TokenService {
+	t.Helper()
+	return auth.NewTokenService(auth.TokenConfig{APISecret: "terminal-access-test-secret", MCPSecret: "terminal-access-test-secret"})
 }
 
-func (s *stubTerminalCounter) RecordTerminalView(_ context.Context, req entity.RecordTerminalViewRequest) {
-	s.got = append(s.got, req)
-}
-
-// The hook the terminal socket calls, and the two things it can get wrong:
-// which id goes where, and which end of the visit it is.
-func TestCountTerminalViewCarriesTheAttachThrough(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		open bool
-	}{
-		{name: "attach", open: true},
-		{name: "detach", open: false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rec := &stubTerminalCounter{}
-			at := machine.Attachment{MachineID: 11, UserID: 3, WorkspaceID: 70, ViewerName: "Ada"}
-
-			countTerminalView(rec, tc.open)(httptest.NewRequest(http.MethodGet, "/x", nil), 500, at)
-
-			if len(rec.got) != 1 {
-				t.Fatalf("counted %d times, want 1", len(rec.got))
-			}
-			got := rec.got[0]
-			if got.UserID != 3 || got.WorkspaceID != 70 {
-				t.Errorf("scope = user %d / workspace %d", got.UserID, got.WorkspaceID)
-			}
-			// The session comes from the socket, not the attachment — mixing
-			// it up with the machine id is the mistake this guards.
-			if got.SessionID != 500 {
-				t.Errorf("sessionID = %d, want 500", got.SessionID)
-			}
-			if got.Open != tc.open {
-				t.Errorf("open = %v, want %v", got.Open, tc.open)
-			}
-		})
+func newTestToken(t *testing.T, svc auth.TokenService, userID string) string {
+	t.Helper()
+	token, err := svc.CreateToken(userID, userID+"@example.com", "Test User", "")
+	if err != nil {
+		t.Fatalf("CreateToken: %v", err)
 	}
+	return token
 }

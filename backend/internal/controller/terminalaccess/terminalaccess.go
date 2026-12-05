@@ -1,0 +1,99 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+// Package terminalaccess is the terminal socket's authorisation boundary:
+// whether a request may watch a session, and as whom.
+package terminalaccess
+
+import (
+	"fmt"
+	"net/http"
+	"strconv"
+
+	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/machine"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
+)
+
+// Lookup answers "may this request watch this session, and as whom".
+//
+// It is the authorisation boundary for the terminal socket, and it is
+// deliberately not the relay's job: the relay copies bytes, and a component
+// that copies bytes should not also be the thing deciding who may see them.
+type Lookup struct {
+	Repo   base.Repository
+	Tokens auth.TokenService
+}
+
+// viewerClaims says who is asking, by whichever of the two credentials the
+// socket accepts.
+//
+// A ticket is preferred because it is the one that always works. The cookie
+// only reaches this endpoint from a page on the server's own origin: the
+// desktop app's page is served from app://, Electron's handler forwards HTTP
+// but not WebSocket upgrades, so the socket URL there is necessarily absolute
+// and its upgrade is cross-site — and a browser withholds a SameSite=Lax
+// cookie from a cross-site request. That is why the desktop terminal sat on
+// "connecting" and the browser's worked.
+//
+// The cookie stays accepted rather than being replaced. It is the same
+// authorisation either way, it costs nothing to keep, and dropping it would
+// mean a page loaded before a deploy loses its terminal on the next reconnect
+// for no reason anybody could see.
+func (l Lookup) viewerClaims(r *http.Request, sessionID uint64) (*auth.Claims, error) {
+	if ticket := r.URL.Query().Get("ticket"); ticket != "" {
+		// Bound to this session, not merely to this person. A ticket is a
+		// bearer credential in a URL, so the narrowest scope that still works
+		// is the right one.
+		return l.Tokens.ValidateTerminalTicket(ticket, strconv.FormatUint(sessionID, 10))
+	}
+
+	cookie, err := r.Cookie("at")
+	if err != nil {
+		return nil, err
+	}
+	return l.Tokens.ValidateSessionToken(cookie.Value)
+}
+
+func (l Lookup) LookupSession(r *http.Request, sessionID uint64) (machine.Attachment, error) {
+	claims, err := l.viewerClaims(r, sessionID)
+	if err != nil {
+		return machine.Attachment{}, err
+	}
+	userID := monoflake.IDFromBase62(claims.Subject).Int64()
+	if userID == 0 {
+		return machine.Attachment{}, fmt.Errorf("app: unreadable subject")
+	}
+
+	// Scoped to the user by the query itself rather than by a check after it.
+	// A session belonging to somebody else is not found, which is also the
+	// right thing to tell the caller.
+	sess, err := l.Repo.GetSession(r.Context(), int64(sessionID), userID)
+	if err != nil {
+		return machine.Attachment{}, err
+	}
+	m, err := l.Repo.GetMachine(r.Context(), sess.MachineID, userID)
+	if err != nil {
+		return machine.Attachment{}, err
+	}
+
+	// A display name, never the email address: presence answers "who else is
+	// typing", which does not require handing every viewer another person's
+	// contact details. A user with no name set is still someone, so they get
+	// a placeholder rather than an empty entry nobody can interpret.
+	name := "Someone"
+	if u, err := l.Repo.SystemGetUser(r.Context(), userID); err == nil && u.Name != "" {
+		name = u.Name
+	}
+
+	return machine.Attachment{
+		MachineID:   m.ID,
+		InstanceID:  m.InstanceID,
+		UserID:      userID,
+		WorkspaceID: sess.WorkspaceID,
+		ViewerName:  name,
+	}, nil
+}

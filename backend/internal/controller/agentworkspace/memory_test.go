@@ -364,3 +364,27 @@ func TestWorkspaceMemoryTellsTheGitSync(t *testing.T) {
 		t.Fatalf("told %v", told)
 	}
 }
+
+// A server is built for the workspace's owner, on its parent's content for a
+// fork; a workspace that cannot be read is the caller's, and its own.
+func TestResolveTakesAForkToItsParent(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	repo := mock_repository.NewMockRepository(ctrl)
+	owner := monoflake.ID(memUser).String()
+
+	repo.EXPECT().SystemGetWorkspace(gomock.Any(), memFork).Return(model.Workspace{ID: memFork, UserID: memUser, ForkOfID: memParent}, nil)
+	w, gotOwner, content := Resolve(context.Background(), repo, memFork, "someone")
+	if w.ID != memFork || gotOwner != owner || content != memParent {
+		t.Errorf("a fork: %d, %s, %d; want %d, %s, %d", w.ID, gotOwner, content, memFork, owner, memParent)
+	}
+
+	repo.EXPECT().SystemGetWorkspace(gomock.Any(), memParent).Return(model.Workspace{ID: memParent, UserID: memUser}, nil)
+	if _, _, content := Resolve(context.Background(), repo, memParent, "someone"); content != memParent {
+		t.Errorf("a workspace: %d, want its own", content)
+	}
+
+	repo.EXPECT().SystemGetWorkspace(gomock.Any(), memFork).Return(model.Workspace{}, errRepo)
+	if _, gotOwner, content := Resolve(context.Background(), repo, memFork, "someone"); gotOwner != "someone" || content != memFork {
+		t.Errorf("unreadable: %s, %d; want the caller and itself", gotOwner, content)
+	}
+}
