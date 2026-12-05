@@ -7,7 +7,6 @@ package app
 import (
 	"bufio"
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,12 +15,9 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
-	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 	"github.com/gofiber/fiber/v3"
-	"github.com/golang/mock/gomock"
 )
 
 const testJWTSecret = "test-secret-for-events-handler"
@@ -421,70 +417,5 @@ func TestTheAppServesItsWebBuild(t *testing.T) {
 		if rr.Code != tc.code || !strings.Contains(rr.Body.String(), tc.body) {
 			t.Errorf("GET %s answered %d %.80q, want %d with %q", tc.path, rr.Code, rr.Body.String(), tc.code, tc.body)
 		}
-	}
-}
-
-// The SSE payload carries the task's messages but never its tool calls: those
-// arrive one at a time, and reloading them all on every event grew as N² (#921).
-// The strict mock fails if the tool calls are read.
-func TestTaskEventPayloadCarriesMessagesNotToolCalls(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	repo := mock_repository.NewMockRepository(ctrl)
-	ctx := context.Background()
-
-	repo.EXPECT().SystemGetTask(ctx, int64(7)).Return(model.Task{ID: 7, Title: "Ship it"}, nil)
-	repo.EXPECT().ListMessages(ctx, int64(7)).Return([]model.Message{{ID: 1}, {ID: 2}}, nil)
-
-	task, err := taskEventPayload(ctx, repo, 7)
-	if err != nil {
-		t.Fatalf("taskEventPayload: %v", err)
-	}
-	if len(task.Messages) != 2 {
-		t.Errorf("expected 2 messages, got %d", len(task.Messages))
-	}
-	if task.ToolCalls != nil {
-		t.Errorf("expected no tool calls, got %d", len(task.ToolCalls))
-	}
-}
-
-// A relation that cannot be loaded is worth less than the event itself: the
-// status change still reaches the client.
-func TestTaskEventPayloadStillPublishesWhenARelationFails(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	repo := mock_repository.NewMockRepository(ctrl)
-	ctx := context.Background()
-
-	repo.EXPECT().SystemGetTask(ctx, int64(7)).Return(model.Task{ID: 7, Status: "completed"}, nil)
-	repo.EXPECT().ListMessages(ctx, int64(7)).Return(nil, errors.New("messages unavailable"))
-
-	task, err := taskEventPayload(ctx, repo, 7)
-	if err != nil {
-		t.Fatalf("taskEventPayload: %v", err)
-	}
-	if task.Status != "completed" {
-		t.Errorf("expected the task itself, got status %q", task.Status)
-	}
-	if task.Messages != nil {
-		t.Errorf("expected the failed messages to be left empty")
-	}
-}
-
-// No task, no event: a payload for a task that cannot be read would be worse
-// than silence, since the client would replace what it has with it.
-func TestTaskEventPayloadFailsWhenTheTaskCannotBeRead(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	repo := mock_repository.NewMockRepository(ctrl)
-	ctx := context.Background()
-
-	repo.EXPECT().SystemGetTask(ctx, int64(7)).Return(model.Task{}, errors.New("task not found"))
-
-	if _, err := taskEventPayload(ctx, repo, 7); err == nil {
-		t.Fatal("expected an error when the task cannot be read")
 	}
 }

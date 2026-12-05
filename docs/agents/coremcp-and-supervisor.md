@@ -81,7 +81,7 @@ enrol command) and point at the docs URL for the rest, rather than adding a
 fourth copy of the same steps.
 
 **An open page hears of a change made here only through its CRUD event**, which
-`app.go`'s forwarder turns into a stream event (`stream_events.go`). A REST
+`app.go`'s forwarder turns into a stream event (`controller/livestream`). A REST
 handler that calls `bus.Publish` itself leaves the same change made by the
 supervisor invisible until a reload — which is how forks and task deletes were.
 
@@ -99,7 +99,7 @@ since the supervisor's replies are stored as the human's. A new path that
 writes either for an agent must set that context, or its writes count as others'.
 
 **A task listen hears only what the app's CRUD forwarder tells it**
-(`notifyTaskListeners` → `TaskListeners`), so a change that publishes no CRUD
+(`livestream.NotifyTaskListeners` → `TaskListeners`), so a change that publishes no CRUD
 event never reaches the supervisor, and the in-process pubsub means a listen
 on one instance misses another instance's changes. A listen is a POST that
 stays open: `App.Shutdown` closes the listeners before the drain, or every

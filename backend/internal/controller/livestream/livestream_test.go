@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package app
+package livestream
 
 import (
 	"context"
@@ -167,7 +167,7 @@ func TestForwardCRUDEvent(t *testing.T) {
 			bus := eventbus.New()
 			ch := bus.Subscribe(0, monoflake.ID(memUser).String())
 
-			forwardCRUDEvent(context.Background(), repo, nil, bus, tc.ev)
+			ForwardCRUDEvent(context.Background(), repo, nil, bus, tc.ev)
 
 			select {
 			case line := <-ch:
@@ -243,7 +243,7 @@ func TestForwardCRUDEvent_NamesEachReply(t *testing.T) {
 			bus := eventbus.New()
 			ch := bus.Subscribe(0, monoflake.ID(memUser).String())
 
-			forwardCRUDEvent(context.Background(), repo, tc.agents, bus, entity.CRUDEvent{WorkspaceID: memParent, UserID: memUser, ResourceType: entity.ResourceMessage, Action: entity.ActionMessageCreate, ResourceID: answered})
+			ForwardCRUDEvent(context.Background(), repo, tc.agents, bus, entity.CRUDEvent{WorkspaceID: memParent, UserID: memUser, ResourceType: entity.ResourceMessage, Action: entity.ActionMessageCreate, ResourceID: answered})
 
 			select {
 			case line := <-ch:
@@ -315,7 +315,7 @@ func TestForwardCRUDEvent_NamesTheAgent(t *testing.T) {
 			bus := eventbus.New()
 			ch := bus.Subscribe(0, monoflake.ID(memUser).String())
 
-			forwardCRUDEvent(context.Background(), repo, tc.agents, bus, entity.CRUDEvent{WorkspaceID: memParent, UserID: memUser, ResourceType: entity.ResourceTask, Action: entity.ActionTaskUpdate, ResourceID: task})
+			ForwardCRUDEvent(context.Background(), repo, tc.agents, bus, entity.CRUDEvent{WorkspaceID: memParent, UserID: memUser, ResourceType: entity.ResourceTask, Action: entity.ActionTaskUpdate, ResourceID: task})
 
 			select {
 			case line := <-ch:

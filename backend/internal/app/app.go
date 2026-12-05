@@ -32,6 +32,7 @@ import (
 	eventctrl "github.com/agentrq/agentrq/backend/internal/controller/event"
 	"github.com/agentrq/agentrq/backend/internal/controller/forkmerge"
 	"github.com/agentrq/agentrq/backend/internal/controller/hook"
+	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
@@ -685,9 +686,9 @@ func New(cfg Config) (*App, error) {
 			}
 
 			// Forwarded in the background, so a slow read never holds up the topic.
-			go forwardCRUDEvent(context.Background(), repo, crudCtrl, bus, event)
-			go syncPanoAssignees(context.Background(), crudCtrl, bus, event)
-			go notifyTaskListeners(context.Background(), repo, taskListeners, event)
+			go livestream.ForwardCRUDEvent(context.Background(), repo, crudCtrl, bus, event)
+			go livestream.SyncPanoAssignees(context.Background(), crudCtrl, bus, event)
+			go livestream.NotifyTaskListeners(context.Background(), repo, taskListeners, event)
 		}
 		zlog.Warn().Msg("[app] central SSE forwarder pubsub channel closed")
 	}()
@@ -1009,26 +1010,6 @@ func instanceID(idgenNode uint16) string {
 	// Far better than a random value, which changes on every restart and
 	// leaves pairings pointing at an id nothing will ever answer to again.
 	return fmt.Sprintf("node-%d", idgenNode)
-}
-
-// taskEventPayload loads the task an SSE event is about, with its messages.
-//
-// Tool calls are left out: they arrive one at a time as toolCall.updated, and
-// a client keeps the relations a payload does not carry (mergeTaskUpdate).
-// Reloading every call on each event grew as N² over a long run (#921).
-//
-// A relation that fails to load is left as it is instead of failing the
-// publish: an event that reports a status change late-but-complete is worth
-// more than no event at all.
-func taskEventPayload(ctx context.Context, repo base.Repository, taskID int64) (model.Task, error) {
-	t, err := repo.SystemGetTask(ctx, taskID)
-	if err != nil {
-		return model.Task{}, err
-	}
-	if messages, err := repo.ListMessages(ctx, t.ID); err == nil {
-		t.Messages = messages
-	}
-	return t, nil
 }
 
 // namesAFile reports whether a request path names a file rather than a page.
