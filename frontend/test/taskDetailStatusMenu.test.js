@@ -185,4 +185,11 @@ describe('the status menu on a task page', () => {
     expect(updateTaskStatus).toHaveBeenCalledWith('ws1', 't1', 'completed')
     expect($('[data-test=status-menu]')).toBeNull()
   })
+
+  it('is the last item of its row, stretched to the height of the row', async () => {
+    await mount()
+    const holder = $('[data-test=status-trigger]').parentElement
+    expect(holder.parentElement.lastElementChild).toBe(holder)
+    expect(holder.className).toContain('self-stretch')
+  })
 })

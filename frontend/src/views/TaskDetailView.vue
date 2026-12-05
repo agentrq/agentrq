@@ -49,50 +49,6 @@
           </div>
 
           <div class="flex items-center gap-1.5 shrink-0 relative z-10">
-            <!-- Team mode: a teammate's task, read-only. Its status, and the
-                 one thing to do with it. -->
-            <template v-if="isTeamMode">
-              <span data-test="team-task-status" class="px-2 @min-[48rem]:px-4 text-[8px] font-black text-gray-700 dark:text-zinc-200 bg-gray-100 dark:bg-zinc-800 rounded-lg flex items-center gap-1.5 uppercase tracking-tighter h-7">
-                <span class="w-1.5 h-1.5 rounded-full" :class="taskDotClass(task.status)"></span>
-                <span class="hidden @min-[48rem]:inline">{{ task.status }}</span>
-              </span>
-              <!-- An icon only, the size and colour of the status beside it,
-                   named by its tooltip. -->
-              <button type="button" data-test="clone-task" aria-label="Clone this task to your workspace" @click="cloning = true"
-                      @mouseenter="tooltipStore.show($event, 'Clone this task to your workspace', 'bottom')"
-                      @mouseleave="tooltipStore.hide()"
-                      class="h-7 w-7 shrink-0 flex items-center justify-center rounded-lg text-gray-700 dark:text-zinc-200 bg-gray-100 dark:bg-zinc-800 hover:bg-gray-200 dark:hover:bg-zinc-700 transition-colors">
-                <ForkIcon data-test="clone-icon" class="w-3.5 h-3.5" />
-              </button>
-            </template>
-            <template v-else>
-            <!-- Status Selector -->
-            <div class="relative">
-              <button ref="statusTrigger" @click.stop="toggleStatusMenu()" data-test="status-trigger"
-                      aria-haspopup="menu" :aria-expanded="isStatusMenuOpen"
-                      @mouseenter="tooltipStore.show($event, 'Change Task Status', 'bottom')"
-                      @mouseleave="tooltipStore.hide()"
-                      class="px-2.5 py-1.5 text-[10px] leading-[15px] font-bold text-gray-700 dark:text-zinc-200 bg-gray-100 dark:bg-zinc-800 rounded-lg border border-gray-200 dark:border-zinc-700/50 hover:border-gray-300 dark:hover:border-zinc-600 transition-all flex items-center gap-1.5 uppercase tracking-widest">
-                <div class="w-1.5 h-1.5 rounded-full" :class="taskDotClass(task.status)"></div>
-                <span class="hidden @min-[48rem]:inline">{{ task.status }}</span>
-                <svg class="w-2.5 h-2.5 transition-transform" :class="isStatusMenuOpen ? 'rotate-180' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
-              </button>
-              <!-- Status Menu -->
-              <div v-if="isStatusMenuOpen" v-click-outside="() => isStatusMenuOpen = false"
-                   ref="statusMenu" role="menu" aria-label="Task status" data-test="status-menu" @keydown="onStatusMenuKey"
-                   class="absolute right-0 top-full mt-2 w-12 @min-[48rem]:w-40 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-2xl shadow-xl z-50 p-1 @min-[48rem]:p-2 animate-in fade-in slide-in-from-top-2">
-                <button v-for="s in STATUS_CHOICES" :key="s" type="button" role="menuitem" data-test="status-option"
-                        :tabindex="s === task.status ? 0 : -1"
-                        @click="updateStatus(s); closeStatusMenu()"
-                        class="w-full flex items-center justify-center @min-[48rem]:justify-start gap-3 px-3 py-3 @min-[48rem]:py-2 text-[10px] font-bold uppercase tracking-widest text-gray-600 dark:text-zinc-100 hover:bg-gray-50 dark:hover:bg-zinc-800 rounded-xl transition-colors cursor-pointer"
-                        :title="s">
-                  <div class="w-2 h-2 rounded-full shrink-0" :class="taskDotClass(s)"></div>
-                  <span class="hidden @min-[48rem]:inline text-gray-900 dark:text-zinc-100">{{ s }}</span>
-                </button>
-              </div>
-            </div>
-            </template>
-
             <!-- Whether the chat shows the agent's tool calls, kept in this browser. -->
             <button v-if="activeView === 'chat' && toolCallTotal > 0" type="button" data-test="tool-activity-shown"
                     @click.stop="tooltipStore.hide(); activityShown = !activityShown"
@@ -143,6 +99,51 @@
                 <path stroke-linecap="round" stroke-linejoin="round" d="M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zm11 0v14" />
               </svg>
             </button>
+
+            <!-- Team mode: a teammate's task, read-only. Its status, and the
+                 one thing to do with it. -->
+            <template v-if="isTeamMode">
+              <span data-test="team-task-status" class="px-2 @min-[48rem]:px-4 text-[8px] font-black text-gray-700 dark:text-zinc-200 bg-gray-100 dark:bg-zinc-800 rounded-lg flex items-center gap-1.5 uppercase tracking-tighter h-7">
+                <span class="w-1.5 h-1.5 rounded-full" :class="taskDotClass(task.status)"></span>
+                <span class="hidden @min-[48rem]:inline">{{ task.status }}</span>
+              </span>
+              <!-- An icon only, the size and colour of the status beside it,
+                   named by its tooltip. -->
+              <button type="button" data-test="clone-task" aria-label="Clone this task to your workspace" @click="cloning = true"
+                      @mouseenter="tooltipStore.show($event, 'Clone this task to your workspace', 'bottom')"
+                      @mouseleave="tooltipStore.hide()"
+                      class="h-7 w-7 shrink-0 flex items-center justify-center rounded-lg text-gray-700 dark:text-zinc-200 bg-gray-100 dark:bg-zinc-800 hover:bg-gray-200 dark:hover:bg-zinc-700 transition-colors">
+                <ForkIcon data-test="clone-icon" class="w-3.5 h-3.5" />
+              </button>
+            </template>
+            <template v-else>
+            <!-- Status Selector: stretched to the row, as on a phone its
+                 label is hidden and the dot alone leaves it shorter. -->
+            <div class="relative self-stretch flex">
+              <button ref="statusTrigger" @click.stop="toggleStatusMenu()" data-test="status-trigger"
+                      aria-haspopup="menu" :aria-expanded="isStatusMenuOpen"
+                      @mouseenter="tooltipStore.show($event, 'Change Task Status', 'bottom')"
+                      @mouseleave="tooltipStore.hide()"
+                      class="px-2.5 py-1.5 text-[10px] leading-[15px] font-bold text-gray-700 dark:text-zinc-200 bg-gray-100 dark:bg-zinc-800 rounded-lg border border-gray-200 dark:border-zinc-700/50 hover:border-gray-300 dark:hover:border-zinc-600 transition-all flex items-center gap-1.5 uppercase tracking-widest">
+                <div class="w-1.5 h-1.5 rounded-full" :class="taskDotClass(task.status)"></div>
+                <span class="hidden @min-[48rem]:inline">{{ task.status }}</span>
+                <svg class="w-2.5 h-2.5 transition-transform" :class="isStatusMenuOpen ? 'rotate-180' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+              </button>
+              <!-- Status Menu -->
+              <div v-if="isStatusMenuOpen" v-click-outside="() => isStatusMenuOpen = false"
+                   ref="statusMenu" role="menu" aria-label="Task status" data-test="status-menu" @keydown="onStatusMenuKey"
+                   class="absolute right-0 top-full mt-2 w-12 @min-[48rem]:w-40 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-2xl shadow-xl z-50 p-1 @min-[48rem]:p-2 animate-in fade-in slide-in-from-top-2">
+                <button v-for="s in STATUS_CHOICES" :key="s" type="button" role="menuitem" data-test="status-option"
+                        :tabindex="s === task.status ? 0 : -1"
+                        @click="updateStatus(s); closeStatusMenu()"
+                        class="w-full flex items-center justify-center @min-[48rem]:justify-start gap-3 px-3 py-3 @min-[48rem]:py-2 text-[10px] font-bold uppercase tracking-widest text-gray-600 dark:text-zinc-100 hover:bg-gray-50 dark:hover:bg-zinc-800 rounded-xl transition-colors cursor-pointer"
+                        :title="s">
+                  <div class="w-2 h-2 rounded-full shrink-0" :class="taskDotClass(s)"></div>
+                  <span class="hidden @min-[48rem]:inline text-gray-900 dark:text-zinc-100">{{ s }}</span>
+                </button>
+              </div>
+            </div>
+            </template>
           </div>
         </div>
 
