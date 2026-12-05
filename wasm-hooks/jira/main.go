@@ -26,7 +26,7 @@ var icon string
 
 var manifest = sdk.Manifest{
 	Name:        "jira",
-	Version:     "1.3.0",
+	Version:     "1.4.0",
 	Icon:        sdk.SVGIcon(icon),
 	Description: "Jira Cloud issues and comments, from an admin webhook (checks X-Hub-Signature) or an Automation rule's Send web request (checks a bearer token).",
 	Inputs: []sdk.Input{
@@ -38,6 +38,7 @@ var manifest = sdk.Manifest{
 		{Name: "ignore", Label: "Ignore: Jira account ids whose own changes and comments never fire, such as the agent's", Placeholder: "712020:5c8f3d2a-9b1e-4c6d-8f7a-2e4b6d8a0c1f", Type: "array", Items: "string"},
 		{Name: "fields", Label: "Changed fields; an update must change one (empty is any change)", Placeholder: "status, assignee", Type: "array", Items: "string"},
 		{Name: "commentKeywords", Label: "Comment keywords; a comment must contain one (empty is any comment)", Placeholder: "/agent", Type: "array", Items: "string"},
+		{Name: "site", Label: "Jira site, for the issue's link; an Automation rule's request does not name it", Placeholder: "https://acme.atlassian.net", Type: "string"},
 	},
 	Events: []sdk.Event{
 		{Name: "jira.issue.sent", Description: "An Automation rule sent an issue, such as from a manual \"Send to AgentRQ\" action"},
@@ -142,7 +143,7 @@ func handle(in sdk.In) sdk.Result {
 	if !wanted(in, p, name) {
 		return sdk.Accept()
 	}
-	ev := event(name, p)
+	ev := event(name, p, in.String("site"))
 	if id := in.Request.Header("X-Atlassian-Webhook-Identifier"); id != "" && len(id) <= 255 {
 		ev.DedupKey = id
 	} else if name == "jira.issue.sent" && p.Timestamp > 0 {
@@ -278,9 +279,9 @@ func projectKey(is *issue) string {
 	return key
 }
 
-func event(name string, p payload) sdk.Out {
+func event(name string, p payload, site string) sdk.Out {
 	is := p.Issue
-	link := browseURL(is)
+	link := browseURL(is, site)
 	var b strings.Builder
 	switch name {
 	case "jira.issue.sent":
@@ -411,13 +412,37 @@ func details(is *issue) string {
 	return strings.Join(parts, " · ")
 }
 
-// browseURL is the issue's page, on the site its REST self link names.
-func browseURL(is *issue) string {
-	u, err := url.Parse(is.Self)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || is.Key == "" {
+// browseURL is the issue's page, on the registration's site or else the one
+// its REST self link names. An Automation rule's self link names Atlassian's
+// internal host instead, which is no page to open: no link beats that one.
+func browseURL(is *issue, site string) string {
+	if is.Key == "" {
 		return ""
 	}
+	if site = strings.TrimSpace(site); site != "" && !strings.Contains(site, "://") {
+		site = "https://" + site
+	}
+	u := siteOf(site)
+	if u == nil {
+		u = siteOf(is.Self)
+		if u == nil {
+			return ""
+		}
+		if host := strings.ToLower(u.Hostname()); host == "atl-paas.net" || strings.HasSuffix(host, ".atl-paas.net") {
+			return ""
+		}
+	}
 	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/browse/" + is.Key}).String()
+}
+
+// siteOf is raw parsed, or nil when it is no http(s) URL with a host. Only
+// its scheme and host are used, so a page's address copied from Jira works.
+func siteOf(raw string) *url.URL {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return nil
+	}
+	return u
 }
 
 func orNone(s string) string {
