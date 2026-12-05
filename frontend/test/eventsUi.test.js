@@ -78,6 +78,7 @@ const toastMessages = () => useToasts().toasts.value.map((t) => t.message)
 const calls = (seen) => seen.map((s) => `${s.init.method || 'GET'} ${s.url}`)
 const bodyOf = (seen, method) => JSON.parse(seen.filter((s) => s.init.method === method).at(-1).init.body)
 const modalButton = (label) => [...document.body.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent.trim() === label)
+const showTab = async (el, test) => { q(el, test).querySelector('input').click(); await flush() }
 const keydown = (target, key, mods = {}) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...mods }))
 function errorFor(control) {
   const ids = (control.getAttribute('aria-describedby') || '').split(' ')
@@ -390,6 +391,11 @@ describe('EventDetailView', () => {
     const el = await mount(EventDetailView)
     expect(q(el, 'event-name').textContent).toBe('issue_opened')
     expect(q(el, 'event-guidelines-text').textContent).toBe('The issue')
+    expect(qa(el, 'trigger-row')).toHaveLength(0)
+    // Edit and Delete sit side by side in the header.
+    expect(q(el, 'event-guidelines-edit').nextElementSibling).toBe(q(el, 'event-delete'))
+    await showTab(el, 'event-tab-triggers')
+    expect(q(el, 'event-guidelines')).toBeNull()
     const rows = qa(el, 'trigger-row')
     expect(rows[0].textContent).toContain('backend')
     expect(q(rows[0], 'trigger-yolo-badge')).not.toBeNull()
@@ -403,6 +409,8 @@ describe('EventDetailView', () => {
     const where = rows[0].querySelector('span.truncate')
     where.dispatchEvent(new MouseEvent('mouseenter'))
     where.dispatchEvent(new MouseEvent('mouseleave'))
+    expect(qa(el, 'event-task')).toHaveLength(0)
+    await showTab(el, 'event-tab-runs')
     const tasks = qa(el, 'event-task')
     expect(tasks[0].textContent.replace(/\s+/g, ' ')).toContain('Done · backend · Nov 23, 2026')
     expect(tasks[1].textContent).toContain('weird · notes')
@@ -438,6 +446,17 @@ describe('EventDetailView', () => {
     expect(bodyOf(seen, 'PATCH')).toEqual({ payloadGuidelines: 'New' })
     expect(q(el, 'event-guidelines-text').textContent).toBe('New')
     expect(toastMessages()).toContain('Payload guidelines saved')
+
+    // The pencil opens the form from another tab, and a second press keeps
+    // what is typed.
+    await showTab(el, 'event-tab-runs')
+    q(el, 'event-guidelines-edit').click()
+    await flush()
+    expect(q(el, 'event-tab-configure').querySelector('input').checked).toBe(true)
+    type(q(el, 'event-guidelines-input'), 'Half typed')
+    q(el, 'event-guidelines-edit').click()
+    await flush()
+    expect(q(el, 'event-guidelines-input').value).toBe('Half typed')
   })
 
   it('offers guidelines when there are none, and saves once at a time', async () => {
@@ -467,6 +486,7 @@ describe('EventDetailView', () => {
       [`POST ${E}/triggers`]: [[null, 500], [{ eventTrigger: trigger({ id: 't9', title: 'New one' }) }, 201]],
     }))
     const el = await mount(EventDetailView)
+    await showTab(el, 'event-tab-triggers')
     q(el, 'triggers-empty-add').click()
     await flush()
     expect(q(el, 'trigger-add')).toBeNull()
@@ -487,11 +507,25 @@ describe('EventDetailView', () => {
     q(el, 'trigger-cancel').click()
     await flush()
     expect(q(el, 'trigger-form')).toBeNull()
+    await showTab(el, 'event-tab-runs')
+    expect(el.textContent).toContain('No tasks yet')
+  })
+
+  it('shows each tab loading while its list is on the way', async () => {
+    serve(page())
+    const plain = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn((url, init = {}) => (/\/(triggers|tasks)$/.test(url) ? new Promise(() => {}) : plain(url, init))))
+    const el = await mount(EventDetailView)
+    await showTab(el, 'event-tab-triggers')
+    expect(el.textContent).toContain('Loading triggers…')
+    await showTab(el, 'event-tab-runs')
+    expect(el.textContent).toContain('Loading tasks…')
   })
 
   it('edits a trigger in place of its row', async () => {
     const seen = serve(page({ [`PATCH ${E}/triggers/t2`]: [[{ eventTrigger: trigger({ id: 't2', title: 'Renamed' }) }, 200]] }))
     const el = await mount(EventDetailView)
+    await showTab(el, 'event-tab-triggers')
     q(el, 'trigger-add').click()
     await flush()
     qa(el, 'trigger-edit')[1].click()
@@ -519,6 +553,7 @@ describe('EventDetailView', () => {
       [`DELETE ${E}`]: [[null, 500], [undefined, 204]],
     }))
     const el = await mount(EventDetailView)
+    await showTab(el, 'event-tab-triggers')
     q(el, 'trigger-delete').click()
     await flush()
     modalButton('Delete').click()
@@ -558,6 +593,7 @@ describe('EventDetailView', () => {
     useWorkspaceStore(pinia).workspaces = workspaces
     const el = await mount(EventDetailView, {}, pinia)
     expect(calls(seen)).not.toContain(`GET ${API}/workspaces`)
+    await showTab(el, 'event-tab-runs')
     expect(qa(el, 'event-task')).toHaveLength(10)
     const more = [...el.querySelectorAll('button')].find((b) => /Load More/i.test(b.textContent))
     more.click()
@@ -578,6 +614,7 @@ describe('EventDetailView', () => {
     notifyWebMCPChange()
     await flush()
     expect(q(el, 'event-name').textContent).toBe('issue_opened')
+    await showTab(el, 'event-tab-triggers')
     expect(qa(el, 'trigger-row')).toHaveLength(1)
     expect(calls(seen).filter((c) => c === `GET ${API}/workspaces`)).toHaveLength(1)
   })

@@ -201,8 +201,33 @@ describe('the open workflow page', () => {
   it('colours its tasks by status as every other task list does', async () => {
     server.tasks = ['ongoing', 'blocked', 'cron', 'completed'].map((status, i) => ({ id: `t${i}`, workspaceId: 'ws1', title: status, status }))
     const el = await mount()
+    expect(el.querySelectorAll('a span.rounded-full')).toHaveLength(0)
+    el.querySelector('[data-test="workflow-mode-runs"]').click()
+    await settle()
+    // The runs show with no start event yet: the picker is for the graph.
+    expect(el.textContent).not.toContain('Pick a start event')
     const dots = [...el.querySelectorAll('a span.rounded-full')]
     expect(dots.map((d) => d.className.split(' ').filter((c) => c !== 'w-1.5' && c !== 'h-1.5' && c !== 'rounded-full' && c !== 'shrink-0').join(' ')))
       .toEqual(server.tasks.map((t) => taskDotClass(t.status)))
+  })
+
+  it('keeps unsaved text across a look at the runs', async () => {
+    server.workflow.startEventId = 'e1'
+    const el = await mount()
+    const tab = (name) => el.querySelector(`[data-test="workflow-mode-${name}"]`).click()
+    tab('text')
+    await settle()
+    const textarea = () => el.querySelector('textarea')
+    textarea().value = 'my draft'
+    textarea().dispatchEvent(new Event('input'))
+    tab('runs')
+    await settle()
+    expect(textarea()).toBeNull()
+    expect(el.textContent).toContain('No runs yet')
+    api.fetchWorkflowText.mockClear()
+    tab('text')
+    await settle()
+    expect(api.fetchWorkflowText).not.toHaveBeenCalled()
+    expect(textarea().value).toBe('my draft')
   })
 })

@@ -11,7 +11,7 @@
  * server keeps a hash of it.
  */
 import { computed, onMounted, ref } from 'vue'
-import { PRIMARY_BUTTON, QUIET_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { useRoute, useRouter } from 'vue-router'
 import {
   deleteHookRegistration, fetchAvailableHooks, fetchEvents, fetchHookDeliveries, getHookRegistration,
@@ -23,6 +23,7 @@ import DeleteModal from '../components/DeleteModal.vue'
 import HookIcon from '../components/HookIcon.vue'
 import HookRegistrationForm from '../components/HookRegistrationForm.vue'
 import LoadingState from '../components/LoadingState.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 import ToggleSwitch from '../components/ToggleSwitch.vue'
 import { statusStyle, takeTokenUrl } from '../utils/hooks'
 import { withClock } from '../composables/useTimeFormat'
@@ -47,6 +48,18 @@ const editing = ref(false)
 const confirmRotate = ref(false)
 const confirmDelete = ref(false)
 const copied = ref(false)
+
+// The page's tabs: how the registration is set up, and the requests it got.
+const TABS = [
+  { value: 'configure', label: 'Configure', test: 'reg-tab-configure' },
+  { value: 'runs', label: 'Runs', test: 'reg-tab-runs' },
+]
+const tab = ref('configure')
+
+function startEdit() {
+  tab.value = 'configure'
+  editing.value = true
+}
 
 async function loadDeliveries() {
   const page = await fetchHookDeliveries(id, { limit: PAGE })
@@ -165,6 +178,7 @@ onWebMCPChange(() => load({ quiet: true }))
 
 const card = 'bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-xl p-4'
 const heading = 'text-[11px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-widest'
+const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/20 disabled:opacity-50'
 const small = 'px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200 dark:border-zinc-700 text-gray-700 dark:text-zinc-200 hover:bg-gray-50 dark:hover:bg-zinc-800 disabled:opacity-50'
 </script>
 
@@ -175,8 +189,11 @@ const small = 'px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200
       This registration could not be loaded. <RouterLink to="/events/hooks" class="underline">Back to hooks</RouterLink>
     </div>
     <template v-else>
-      <div class="w-full px-4 py-2 mb-4 shrink-0 flex flex-row items-start justify-between gap-4">
-        <div class="min-w-0 flex-1">
+      <!-- Header: the name, the tabs, then the registration's own controls. On
+           a phone the name takes the first row, and the tabs and controls share
+           the second. -->
+      <div class="w-full px-4 py-2 mb-4 shrink-0 flex flex-wrap items-start gap-x-4 gap-y-3">
+        <div class="min-w-0 basis-full md:basis-0 md:flex-1">
           <p class="text-[11px] text-gray-400 dark:text-zinc-500">
             <RouterLink to="/events" class="hover:underline">Events</RouterLink> /
             <RouterLink to="/events/hooks" class="hover:underline">Hooks</RouterLink>
@@ -191,14 +208,31 @@ const small = 'px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200
             <span v-if="!reg.hookAvailable" class="text-red-600 dark:text-red-400"> · its hook is gone or turned off</span>
           </p>
         </div>
-        <div class="flex items-center gap-2 shrink-0 pt-1">
-          <span id="reg-enabled-label" class="text-[11px] font-bold text-gray-600 dark:text-zinc-300">{{ reg.enabled ? 'Receiving' : 'Off' }}</span>
+        <div>
+          <SegmentedControl uppercase aria-label="View" :options="TABS" v-model="tab" />
+        </div>
+        <div class="flex items-center gap-2 shrink-0 pt-1 ml-auto md:ml-0">
+          <span id="reg-enabled-label" class="hidden sm:inline text-[11px] font-bold text-gray-600 dark:text-zinc-300">{{ reg.enabled ? 'Receiving' : 'Off' }}</span>
           <ToggleSwitch data-test="reg-enabled" :model-value="reg.enabled" :disabled="busy" aria-label="Receive requests"
             @update:model-value="toggle" />
+          <div class="flex items-center gap-0.5">
+            <button v-if="hook" data-test="reg-edit" type="button" aria-label="Edit registration" title="Edit registration" @click="startEdit"
+              :class="ICON_BUTTON" class="hover:text-gray-700 dark:hover:text-zinc-300 hover:bg-gray-100 dark:hover:bg-zinc-800">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+              </svg>
+            </button>
+            <button data-test="reg-delete" type="button" aria-label="Delete registration" title="Delete registration" :disabled="busy" @click="confirmDelete = true"
+              :class="ICON_BUTTON" class="hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
+            </button>
+          </div>
         </div>
       </div>
 
-      <div class="px-4 pb-10 space-y-4">
+      <div v-if="tab === 'configure'" class="px-4 pb-10 space-y-4">
         <section :class="card" class="space-y-2">
           <p :class="heading">Payload URL</p>
           <div class="flex flex-col sm:flex-row gap-2">
@@ -227,10 +261,7 @@ const small = 'px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200
           @submit="save" @cancel="editing = false" />
         <section v-else :class="card" class="grid gap-4 sm:grid-cols-2">
           <div class="space-y-1.5" data-test="reg-inputs">
-            <div class="flex items-center justify-between">
-              <p :class="heading">Inputs</p>
-              <button v-if="hook" data-test="reg-edit" type="button" :class="small" @click="editing = true">Edit</button>
-            </div>
+            <p :class="heading">Inputs</p>
             <dl class="space-y-1.5">
               <div v-for="row in inputRows" :key="row.name" class="text-xs flex gap-2">
                 <dt class="text-gray-500 dark:text-zinc-400 min-w-[7rem]">{{ row.name }}</dt>
@@ -251,7 +282,9 @@ const small = 'px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200
             </p>
           </div>
         </section>
+      </div>
 
+      <div v-else class="px-4 pb-10">
         <section :class="card" class="space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <p :class="heading">Deliveries</p>
@@ -281,13 +314,6 @@ const small = 'px-2 py-1 text-[11px] font-bold rounded-md border border-gray-200
             <button v-if="more" data-test="reg-more" type="button" :disabled="busy" :class="small" class="shrink-0" @click="loadMore">Load more</button>
           </div>
         </section>
-
-        <div class="flex justify-end">
-          <button data-test="reg-delete" type="button" :disabled="busy" @click="confirmDelete = true"
-            :class="QUIET_DANGER_BUTTON">
-            Delete registration
-          </button>
-        </div>
       </div>
 
       <DeleteModal :show="confirmRotate" title="Rotate the hook token?" confirm-label="Rotate"

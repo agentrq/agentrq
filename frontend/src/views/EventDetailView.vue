@@ -24,6 +24,7 @@ import FormField from '../components/FormField.vue'
 import LoadingState from '../components/LoadingState.vue'
 import LoadMoreButton from '../components/LoadMoreButton.vue'
 import PageActionButton from '../components/PageActionButton.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -33,6 +34,15 @@ const tooltipStore = useTooltipStore()
 const saveKeys = submitHint(usesCommandKey())
 
 const eventId = route.params.id
+
+// The page's tabs: what the event asks of a publisher, what it starts, and
+// the tasks it has started.
+const TABS = [
+  { value: 'configure', label: 'Configure', test: 'event-tab-configure' },
+  { value: 'triggers', label: 'Triggers', test: 'event-tab-triggers' },
+  { value: 'runs', label: 'Runs', test: 'event-tab-runs' },
+]
+const tab = ref('configure')
 
 // ── event ──────────────────────────────────────────────────────────────────────
 
@@ -57,8 +67,11 @@ const guidelinesInput = ref('')
 const savingGuidelines = ref(false)
 const guidelinesEl = ref(null)
 
+// The header's pencil opens the form from any tab, and keeps what is typed
+// in one already open.
 async function startEditGuidelines() {
-  guidelinesInput.value = event.value?.payloadGuidelines ?? ''
+  tab.value = 'configure'
+  if (!editingGuidelines.value) guidelinesInput.value = event.value?.payloadGuidelines ?? ''
   editingGuidelines.value = true
   await nextTick()
   guidelinesEl.value?.focus()
@@ -254,7 +267,6 @@ onWebMCPChange(() => Promise.all([
 
 const SECTION_TITLE = 'text-sm font-bold text-gray-900 dark:text-zinc-50'
 const SECTION_HELP = 'text-xs text-gray-500 dark:text-zinc-400 mt-0.5'
-const SECONDARY = 'inline-flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 text-[11px] font-black uppercase tracking-widest rounded-lg hover:bg-gray-50 dark:hover:bg-zinc-700 transition-all active:scale-95 shrink-0'
 // Row actions show on hover where there is a mouse, and always on a touch screen.
 const ROW_ACTIONS = 'flex items-center gap-0.5 shrink-0 transition-opacity pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100'
 const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/20'
@@ -263,37 +275,43 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
 <template>
   <div class="flex flex-col h-full w-full overflow-y-auto custom-scrollbar">
 
-    <!-- Header -->
-    <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
-      <div class="flex flex-col min-w-0 flex-1">
-        <div v-if="loadingEvent" class="h-8 w-64 bg-gray-100 dark:bg-zinc-800 animate-pulse rounded-lg"></div>
-        <h1 v-else class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 tracking-tight leading-tight truncate">
-          <RouterLink to="/events" class="opacity-50 hover:opacity-100 transition-opacity">Events</RouterLink>
-          <span class="mx-1.5 text-gray-300 dark:text-zinc-700 font-medium" aria-hidden="true">/</span>
-          <span class="font-mono" data-test="event-name">{{ event?.name }}</span>
-        </h1>
+    <!-- Header: the name, the tabs, then the event's own actions. On a phone
+         the tabs take a row of their own under the name. -->
+    <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-wrap items-center gap-x-4 gap-y-3">
+      <div v-if="loadingEvent" class="flex-1 basis-0 min-w-0"><div class="h-8 w-64 max-w-full bg-gray-100 dark:bg-zinc-800 animate-pulse rounded-lg"></div></div>
+      <h1 v-else class="min-w-0 flex-1 basis-0 text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 tracking-tight leading-tight truncate">
+        <RouterLink to="/events" class="opacity-50 hover:opacity-100 transition-opacity">Events</RouterLink>
+        <span class="mx-1.5 text-gray-300 dark:text-zinc-700 font-medium" aria-hidden="true">/</span>
+        <span class="font-mono" data-test="event-name">{{ event?.name }}</span>
+      </h1>
+      <div class="order-last basis-full md:order-none md:basis-auto">
+        <SegmentedControl uppercase aria-label="View" :options="TABS" v-model="tab" />
       </div>
-      <button v-if="!loadingEvent && event" type="button" data-test="event-delete" aria-label="Delete event" title="Delete event"
-        @click="showDeleteEventModal = true"
-        :class="ICON_BUTTON" class="hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 shrink-0">
-        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-        </svg>
-      </button>
+      <div v-if="!loadingEvent && event" class="flex items-center gap-0.5 shrink-0 -my-1">
+        <button type="button" data-test="event-guidelines-edit" aria-label="Edit payload guidelines" title="Edit payload guidelines"
+          @click="startEditGuidelines"
+          :class="ICON_BUTTON" class="hover:text-gray-700 dark:hover:text-zinc-300 hover:bg-gray-100 dark:hover:bg-zinc-800">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+          </svg>
+        </button>
+        <button type="button" data-test="event-delete" aria-label="Delete event" title="Delete event"
+          @click="showDeleteEventModal = true"
+          :class="ICON_BUTTON" class="hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+          </svg>
+        </button>
+      </div>
     </div>
 
-    <div class="px-4 space-y-10 pb-10">
+    <div class="px-4 pb-10">
 
       <!-- Payload guidelines -->
-      <section aria-labelledby="event-guidelines-title" data-test="event-guidelines">
-        <div class="flex items-start justify-between gap-4 mb-3">
-          <div class="min-w-0">
-            <h2 id="event-guidelines-title" :class="SECTION_TITLE">Payload guidelines</h2>
-            <p :class="SECTION_HELP">What an agent includes in the payload when it publishes this event.</p>
-          </div>
-          <button v-if="!editingGuidelines && event" type="button" data-test="event-guidelines-edit" :class="SECONDARY" @click="startEditGuidelines">
-            Edit
-          </button>
+      <section v-if="tab === 'configure'" aria-labelledby="event-guidelines-title" data-test="event-guidelines">
+        <div class="mb-3">
+          <h2 id="event-guidelines-title" :class="SECTION_TITLE">Payload guidelines</h2>
+          <p :class="SECTION_HELP">What an agent includes in the payload when it publishes this event.</p>
         </div>
 
         <form v-if="editingGuidelines" novalidate :class="FORM_CARD" @submit.prevent="saveGuidelines" @keydown="onGuidelinesKeydown">
@@ -324,7 +342,7 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
       </section>
 
       <!-- Triggers -->
-      <section aria-labelledby="event-triggers-title">
+      <section v-else-if="tab === 'triggers'" aria-labelledby="event-triggers-title">
         <div class="flex items-start justify-between gap-4 mb-3">
           <div class="min-w-0">
             <h2 id="event-triggers-title" :class="SECTION_TITLE">Triggers</h2>
@@ -403,7 +421,7 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
       </section>
 
       <!-- Tasks From This Event -->
-      <section aria-labelledby="event-tasks-title">
+      <section v-else aria-labelledby="event-tasks-title">
         <div class="mb-3">
           <h2 id="event-tasks-title" :class="SECTION_TITLE">Tasks created from this event</h2>
           <p :class="SECTION_HELP">Newest first, one for each trigger every time the event fired.</p>
