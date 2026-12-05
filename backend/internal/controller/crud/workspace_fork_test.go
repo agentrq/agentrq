@@ -241,11 +241,24 @@ func TestMergeFork_Refusals(t *testing.T) {
 		env := newMachineTelemetryEnv(t)
 		env.repo.EXPECT().GetWorkspace(gomock.Any(), fkFork, testUserID).Return(forkWorkspace(), nil)
 		env.repo.EXPECT().MergeForkIntoParent(gomock.Any(), fkFork, fkParent).
-			Return(nil, entity.NewForkError(entity.ErrForkUnfinished, "2 tasks in this fork are not finished"))
+			Return(nil, &base.UnfinishedForkError{Left: 2})
 		_, err := env.controller.MergeFork(context.Background(), entity.MergeForkRequest{UserID: testUserIDStr, WorkspaceID: fkFork})
 		wantForkErr(t, err, entity.ErrForkUnfinished, "2 tasks in this fork are not finished")
 		if len(*env.events) != 0 {
 			t.Error("a refused merge was counted")
+		}
+	})
+	t.Run("a merge the database fails passes the failure on, not counted", func(t *testing.T) {
+		env := newMachineTelemetryEnv(t)
+		env.repo.EXPECT().GetWorkspace(gomock.Any(), fkFork, testUserID).Return(forkWorkspace(), nil)
+		failure := errors.New("database is locked")
+		env.repo.EXPECT().MergeForkIntoParent(gomock.Any(), fkFork, fkParent).Return(nil, failure)
+		_, err := env.controller.MergeFork(context.Background(), entity.MergeForkRequest{UserID: testUserIDStr, WorkspaceID: fkFork})
+		if err != failure {
+			t.Fatalf("MergeFork returned %v, want the database's own error", err)
+		}
+		if len(*env.events) != 0 {
+			t.Error("a failed merge was counted")
 		}
 	})
 	t.Run("a fork that does not exist is not found", func(t *testing.T) {

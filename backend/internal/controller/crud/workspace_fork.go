@@ -7,6 +7,7 @@ package crud
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -111,6 +112,10 @@ func (c *controller) MergeFork(ctx context.Context, req entity.MergeForkRequest)
 		return nil, err
 	}
 	moved, err := c.repository.MergeForkIntoParent(ctx, fork.ID, fork.ForkOfID)
+	var unfinished *base.UnfinishedForkError
+	if errors.As(err, &unfinished) {
+		return nil, entity.NewForkError(entity.ErrForkUnfinished, unfinished.Error())
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -631,7 +631,7 @@ func (r *repository) MergeForkIntoParent(ctx context.Context, forkID, parentID i
 			return err
 		}
 		if left > 0 {
-			return entity.NewForkError(entity.ErrForkUnfinished, UnfinishedForkMessage(left))
+			return &UnfinishedForkError{Left: left}
 		}
 
 		// The columns a task move keeps in step (MoveTask, UpdateTask).
@@ -659,6 +659,12 @@ func (r *repository) MergeForkIntoParent(ctx context.Context, forkID, parentID i
 	}
 	return moved, nil
 }
+
+// UnfinishedForkError refuses a merge while Left of the fork's tasks are not
+// finished; the refused merge has changed nothing.
+type UnfinishedForkError struct{ Left int64 }
+
+func (e *UnfinishedForkError) Error() string { return UnfinishedForkMessage(e.Left) }
 
 // UnfinishedForkMessage is why a merge was refused, in words a person reads.
 func UnfinishedForkMessage(n int64) string {
