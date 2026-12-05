@@ -113,6 +113,7 @@ type WorkspaceServer struct {
 	streamServer       *mcp.StreamableHTTPHandler
 	createTask         CreateTaskFunc
 	updateStatus       UpdateTaskStatusFunc
+	updateBody         UpdateTaskBodyFunc
 	registerTaskAgent  RegisterTaskAgentFunc
 	getTask            GetTaskFunc
 	workspaceNotes     WorkspaceNotesFunc

@@ -764,6 +764,68 @@ func TestUpdateTaskAllowAllCommands(t *testing.T) {
 	}
 }
 
+// ── UpdateTaskBody ────────────────────────────────────────────────────────────
+
+// A supervisor replaces a not started task's body, and nothing else of it; a
+// started task keeps its body.
+func TestUpdateTaskBody(t *testing.T) {
+	errDB := errors.New("database unavailable")
+	req := entity.UpdateTaskBodyRequest{WorkspaceID: 1, TaskID: 10, Body: "new", UserID: testUserIDStr}
+	row := model.Task{ID: 10, WorkspaceID: 1, UserID: testUserID, Title: "Release", Body: "old", Status: "notstarted"}
+
+	t.Run("saves the body alone", func(t *testing.T) {
+		e := newTestController(t)
+		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+		e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(row, nil)
+		e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Body").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+			return m, nil
+		})
+		resp, err := e.controller.UpdateTaskBody(context.Background(), req)
+		if err != nil || resp.Task.Body != "new" || resp.Task.Title != "Release" || resp.Task.Status != "notstarted" {
+			t.Fatalf("got %+v, %v", resp, err)
+		}
+	})
+
+	t.Run("a started task keeps its body", func(t *testing.T) {
+		e := newTestController(t)
+		started := row
+		started.Status = "ongoing"
+		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+		e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(started, nil)
+		_, err := e.controller.UpdateTaskBody(context.Background(), req)
+		if !errors.Is(err, entity.ErrTaskStarted) || err.Error() != "only a not started task's body can be changed; this one is ongoing" {
+			t.Fatalf("got %v", err)
+		}
+	})
+
+	cases := []struct {
+		name   string
+		expect func(e *testEnv)
+	}{
+		{"the workspace cannot be read", func(e *testEnv) {
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(model.Workspace{}, errDB)
+		}},
+		{"the task cannot be read", func(e *testEnv) {
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+			e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{}, errDB)
+		}},
+		{"the task cannot be saved", func(e *testEnv) {
+			e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
+			e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(row, nil)
+			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Body").Return(model.Task{}, errDB)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestController(t)
+			tc.expect(e)
+			if _, err := e.controller.UpdateTaskBody(context.Background(), req); !errors.Is(err, errDB) {
+				t.Fatalf("got %v, want the database error", err)
+			}
+		})
+	}
+}
+
 // ── UpdateTaskAssignee ────────────────────────────────────────────────────────
 
 // Handing a task to the agent changes only its assignee: the notes go with

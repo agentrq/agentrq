@@ -263,6 +263,22 @@ test('task status accepts the statuses the backend accepts', async () => {
   }
 })
 
+test('task body replaces a task\'s body, from an argument or stdin', async () => {
+  const client = stubClient()
+  await invoke('task body', { positionals: ['0isnjTCkpW5', 'New brief'], client })
+  assert.deepEqual(client.calls[0], { name: 'task', args: { action: 'updateBody', taskId: '0isnjTCkpW5', body: 'New brief' } })
+  assert.deepEqual(client.legacy[0], ['task', { action: 'updateBody', taskId: '0isnjTCkpW5', body: 'New brief' }])
+
+  const piped = stubClient()
+  await invoke('task body', { positionals: ['0isnjTCkpW5', '-'], client: piped, stdin: stdinOf('piped brief') })
+  assert.equal(piped.calls[0].args.body, 'piped brief')
+})
+
+test('task body requires the task and its body', async () => {
+  await assert.rejects(() => invoke('task body'), /<taskId>/)
+  await assert.rejects(() => invoke('task body', { positionals: ['0isnjTCkpW5'] }), /<body>/)
+})
+
 test('task status rejects a status the backend would reject, listing the real ones', async () => {
   // Catching this locally saves a round trip and tells the user the options.
   await assert.rejects(

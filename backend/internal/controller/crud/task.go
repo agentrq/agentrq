@@ -900,6 +900,38 @@ func (c *controller) UpdateTaskAllowAllCommands(ctx context.Context, req entity.
 	return &entity.UpdateTaskAllowAllCommandsResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
 
+// UpdateTaskBody replaces a not started task's body, for a supervisor.
+func (c *controller) UpdateTaskBody(ctx context.Context, req entity.UpdateTaskBodyRequest) (*entity.UpdateTaskBodyResponse, error) {
+	if _, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID); err != nil {
+		return nil, err
+	}
+	uid := monoflake.IDFromBase62(req.UserID).Int64()
+	m, err := c.repository.GetTaskRow(ctx, req.WorkspaceID, req.TaskID, uid)
+	if err != nil {
+		return nil, err
+	}
+	if m.Status != "notstarted" {
+		return nil, fmt.Errorf("%w; this one is %s", entity.ErrTaskStarted, m.Status)
+	}
+	m.Body = req.Body
+
+	updated, err := c.repository.UpdateTask(ctx, m, "Body")
+	if err != nil {
+		return nil, err
+	}
+
+	c.emitEvent(ctx, entity.CRUDEvent{
+		Action:       entity.ActionTaskUpdate,
+		WorkspaceID:  updated.WorkspaceID,
+		UserID:       updated.UserID,
+		ResourceType: entity.ResourceTask,
+		ResourceID:   updated.ID,
+		Actor:        entity.ActorHuman,
+	})
+
+	return &entity.UpdateTaskBodyResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
+}
+
 func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	if c.limiter != nil && !c.limiter.AllowMessage(uid) {
