@@ -203,6 +203,45 @@ describe('DesktopTitleBar', () => {
   })
 })
 
+describe('workspace tabs', () => {
+  const TABS = [
+    { workspace: { id: 'A', name: 'agentrq', agentConnected: true }, label: 'agentrq', active: true },
+    { workspace: { id: 'A1', name: 'agentrq-docs', forkOfId: 'A' }, label: 'docs', active: false },
+  ]
+  const tabButtons = () => [...el.querySelectorAll('[data-workspace-tabs] button:not([data-test="title-bar-new-fork"])')]
+
+  it('takes the title’s place in a workspace, and gives it back outside one', async () => {
+    const { state } = mount({ tabs: TABS, title: 'Sign the updater artifacts' })
+    expect(el.querySelector('[data-window-title]')).toBeNull()
+    expect(tabButtons().map((b) => b.textContent.trim())).toEqual(['agentrq', 'docs'])
+
+    state.title = 'agentrq-static'
+    state.tabs = []
+    await tick()
+    expect(el.querySelector('[data-workspace-tabs]')).toBeNull()
+    expect(el.querySelector('[data-window-title]').textContent).toBe('agentrq-static')
+  })
+
+  it('opens the workspace a tab names, and forks the parent from its +', () => {
+    const onOpenWorkspace = vi.fn()
+    const onForkWorkspace = vi.fn()
+    mount({ tabs: TABS, onOpenWorkspace, onForkWorkspace })
+    tabButtons()[1].click()
+    expect(onOpenWorkspace).toHaveBeenCalledWith('A1')
+    el.querySelector('[data-test="title-bar-new-fork"]').click()
+    expect(onForkWorkspace).toHaveBeenCalledWith(TABS[0].workspace)
+  })
+
+  it('starts the tabs where the page starts', async () => {
+    const { state } = mount({ tabs: TABS })
+    const row = el.querySelector('[data-tabs-row]')
+    expect(row.style.getPropertyValue('--tabs-inset')).toBe('0px')
+    state.inset = 256
+    await tick()
+    expect(row.style.getPropertyValue('--tabs-inset')).toBe('256px')
+  })
+})
+
 describe('drag region', () => {
   it('marks the strip and leaves the profile menu, the side panel button and the window menu out', () => {
     mount()

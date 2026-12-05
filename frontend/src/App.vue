@@ -22,8 +22,15 @@
                      :profiles="profiles" :disabled="switchingProfile"
                      :path="route.fullPath" :version="appVersion" :copy-text="copyText"
                      :side-panel-open="sidePanel.state.open"
+                     :tabs="isLoginPage ? [] : titleBarTabs" :overview="taskOverview" :inset="isCollapsed ? 64 : 256"
+                     @open-workspace="router.push(`/workspaces/${$event}`)"
+                     @fork-workspace="titleBarForks.startFork($event)"
                      @switch="switchToProfile" @remove="removeProfile" @add="addProfile"
                      @toggle-side-panel="sidePanel.toggle()" />
+    <!-- The title bar's +: the sidebar's fork dialog, landing on the new fork's tab. -->
+    <ForkNameModal v-if="isMacDesktop" :show="!!titleBarForks.state.forking" :parent-name="titleBarForks.state.forking?.name ?? ''"
+                   v-model="titleBarForks.state.forkName" :busy="titleBarForks.state.busy"
+                   @close="titleBarForks.cancelFork()" @confirm="titleBarForks.confirmFork($event)" />
 
     <!-- PWA Update Banner. It is the progress bar while a new version
          downloads, and stays up once "Update now" is clicked until it lands. -->
@@ -475,7 +482,9 @@
     <!-- App Content View -->
     <!-- Hidden, not unmounted, while the side panel takes the whole window:
          the page is still there, scrolled where it was, when it collapses. -->
-    <main v-else :class="['grow min-w-0 p-0 md:py-4 md:pr-4 h-full min-h-0 flex-col relative bg-white md:bg-zinc-100 dark:bg-zinc-950', showSidePanel && sidePanel.state.full ? 'hidden' : panoChatOpen ? 'hidden lg:flex' : 'flex']">
+    <!-- Under the title bar's workspace tabs the page starts at the bar's
+         edge, so the open tab joins it. -->
+    <main v-else :class="['grow min-w-0 p-0 md:pb-4 md:pr-4 h-full min-h-0', titleBarTabs.length ? '' : 'md:pt-4', 'flex-col relative bg-white md:bg-zinc-100 dark:bg-zinc-950', showSidePanel && sidePanel.state.full ? 'hidden' : panoChatOpen ? 'hidden lg:flex' : 'flex']">
       <div class="h-full overflow-y-auto min-w-0 md:rounded-sm scroll-smooth page-surface md:border border-gray-200 dark:border-zinc-800 no-scrollbar flex flex-col">
         <!-- Never unmounted by a route change — router-view is swapped inside
              it — so its size is also the size a page navigated to next is
@@ -579,6 +588,8 @@ import { useTeamMode, mePath, MACHINE_ICON, WORKSPACE_ICON } from './composables
 import { coalesce, indexOverview } from './composables/useWorkspaceOverview'
 import { setBadge, waitingOnYou } from './composables/useAppBadge'
 import DesktopTitleBar from './components/DesktopTitleBar.vue'
+import ForkNameModal from './components/ForkNameModal.vue'
+import { useForkActions, workspaceTabs } from './composables/useWorkspaceForks'
 import SidePanel from './components/SidePanel.vue'
 import PanoChatColumn from './components/PanoChatColumn.vue'
 import { isPanoChatRoute } from './composables/usePano'
@@ -818,6 +829,8 @@ watch(taskOverview, (overview) => {
 watch(() => workspaces.value.map((w) => w.id).join(), (ids) => { if (ids) loadTaskOverview() }, { immediate: true })
 
 const currentWorkspaceId = computed(() => routeWorkspaceId(route))
+const titleBarForks = useForkActions({ router, store: workspaceStore, toasts: useToasts() })
+const titleBarTabs = computed(() => (isMacDesktop.value ? workspaceTabs(workspaces.value, currentWorkspaceId.value) : []))
 
 /**
  * Enforce each workspace's retention limit, at most once a day.

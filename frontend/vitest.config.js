@@ -188,6 +188,7 @@ export default defineConfig({
         'src/components/AgentLogo.vue',
         'src/composables/useWorkspaceAgentLaunch.js',
         'src/composables/useWorkspaceForks.js',
+        'src/components/WorkspaceTabs.vue',
         'src/composables/useWorkspaceOverview.js',
         'src/components/WorkspaceOverviewCard.vue',
         'src/composables/useWorkspaceContextMenu.js',

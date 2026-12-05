@@ -17,6 +17,7 @@ import {
   parentName,
   unfinishedLabel,
   useForkActions,
+  workspaceTabs,
   workspaceTree,
 } from '../src/composables/useWorkspaceForks';
 
@@ -88,6 +89,36 @@ describe('workspaceTree', () => {
   it('keeps a fork whose parent is not listed at the top, so it can still be merged', () => {
     expect(workspaceTree([fork]).map((g) => g.workspace.id)).toEqual(['f1']);
     expect(workspaceTree()).toEqual([]);
+  });
+});
+
+describe('workspaceTabs', () => {
+  const ws = [
+    { id: 1, name: 'ops' },
+    { id: 2, name: 'ops-zeta', forkOfId: 1 },
+    { id: 3, name: 'ops-alpha', forkOfId: '1' },
+    { id: 4, name: 'web' },
+    { id: 5, name: 'lost-fork', forkOfId: 99 },
+  ];
+  const view = (tabs) => tabs.map((t) => [t.workspace.id, t.label, t.active]);
+
+  it('is the parent, then its forks by name, with the open one marked', () => {
+    expect(view(workspaceTabs(ws, '1'))).toEqual([[1, 'ops', true], [3, 'alpha', false], [2, 'zeta', false]]);
+  });
+
+  it('is the same family from one of its forks', () => {
+    expect(view(workspaceTabs(ws, 2))).toEqual([[1, 'ops', false], [3, 'alpha', false], [2, 'zeta', true]]);
+  });
+
+  it('is one tab for a workspace without forks, or a fork whose parent is not listed', () => {
+    expect(view(workspaceTabs(ws, 4))).toEqual([[4, 'web', true]]);
+    expect(view(workspaceTabs(ws, 5))).toEqual([[5, 'lost-fork', true]]);
+  });
+
+  it('is nothing outside a known workspace', () => {
+    expect(workspaceTabs(ws, undefined)).toEqual([]);
+    expect(workspaceTabs(ws, 42)).toEqual([]);
+    expect(workspaceTabs(undefined, 1)).toEqual([]);
   });
 });
 
