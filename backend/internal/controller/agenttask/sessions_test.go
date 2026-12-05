@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package app
+package agenttask
 
 import (
 	"context"
@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/golang/mock/gomock"
-	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/taskagent"
@@ -24,11 +23,12 @@ import (
 
 // newAgentSessionStore is a store over a mock repository, whose names are
 // filed by a real taskagent controller over the same mock.
-func newAgentSessionStore(t *testing.T) (agentSessionStore, *mock_repository.MockRepository, taskagent.Controller) {
+func newAgentSessionStore(t *testing.T) (Sessions, *mock_repository.MockRepository, taskagent.Controller) {
 	t.Helper()
-	repo := mock_repository.NewMockRepository(gomock.NewController(t))
-	names := taskagent.New(taskagent.Params{Repository: repo, KV: kv.New(), Interval: time.Hour})
-	return agentSessionStore{repo: repo, names: names, workspaceID: memParent, owner: monoflake.ID(memUser).String()}, repo, names
+	e := newEnv(t, model.Workspace{})
+	names := taskagent.New(taskagent.Params{Repository: e.repo, KV: kv.New(), Interval: time.Hour})
+	e.c.Names = names
+	return e.c.Sessions(), e.repo, names
 }
 
 // A session is saved as IDs, and read back with its model and level named.

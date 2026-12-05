@@ -41,6 +41,8 @@ type Deps struct {
 	// Writers names the agent behind each reply in the task the page is
 	// sent; nil leaves them unnamed.
 	Writers Writers
+	// Names files the names a task's agent session runs on.
+	Names Names
 }
 
 // Controller is one workspace's tasks, as its agent changes them.

@@ -1,0 +1,119 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package agenttask
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	zlog "github.com/rs/zerolog/log"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+)
+
+// Names files the agent, model and reasoning level a session runs on under
+// their hashes, and reads a model and a level back: the taskagent controller.
+type Names interface {
+	Register(ctx context.Context, a entity.TaskAgent) entity.TaskAgent
+	AgentID(name string) int64
+	Names(ctx context.Context, agentIDs, modelIDs []int64) (agents, models map[int64]string, err error)
+	RegisterEffort(ctx context.Context, name string) int64
+	Efforts(ctx context.Context, ids []int64) (map[int64]string, error)
+}
+
+// Sessions keeps the agent session each task of the workspace last ran on,
+// one per task. The row carries IDs; the names are filed once, by Names.
+type Sessions struct{ c Controller }
+
+// Sessions is the workspace's agent sessions.
+func (c Controller) Sessions() Sessions { return Sessions{c: c} }
+
+// Get reads a task's session when agent ran it; false when it has none, it
+// was another agent's, or it could not be read. A model or level whose name
+// is no longer known comes back empty: the session is still worth taking up.
+func (s Sessions) Get(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool) {
+	m, err := s.c.Repo.GetTaskAgentSession(ctx, taskID, s.c.workspaceID, s.c.uid())
+	if err != nil {
+		if !errors.Is(err, base.ErrNotFound) {
+			zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not read the task's agent session")
+		}
+		return agentlink.Session{}, false
+	}
+	if m.AgentID != s.c.Names.AgentID(agent) {
+		return agentlink.Session{}, false
+	}
+	k := agentlink.Session{Agent: agent, SessionID: m.SessionID}
+	if _, models, err := s.c.Names.Names(ctx, nil, []int64{m.ModelID}); err == nil {
+		k.Model = models[m.ModelID]
+	}
+	if efforts, err := s.c.Names.Efforts(ctx, []int64{m.EffortID}); err == nil {
+		k.Effort = efforts[m.EffortID]
+	}
+	return k, true
+}
+
+// Save writes or replaces a task's session.
+func (s Sessions) Save(ctx context.Context, taskID int64, a agentlink.Session) error {
+	named := s.c.Names.Register(ctx, entity.TaskAgent{Name: a.Agent, Model: a.Model})
+	return s.c.Repo.SaveTaskAgentSession(ctx, model.TaskAgentSession{ID: taskID, UpdatedAt: time.Now().UTC(),
+		AgentID: named.ID, SessionID: a.SessionID, ModelID: named.ModelID, EffortID: s.c.Names.RegisterEffort(ctx, a.Effort)},
+		s.c.workspaceID, s.c.uid())
+}
+
+// Choice reads the model and reasoning level a task was created to run on,
+// when it was created for agent; false when it was not, or could not be read.
+// A model or level whose name is no longer known comes back empty.
+func (s Sessions) Choice(ctx context.Context, taskID int64, agent string) (agentlink.Choice, bool) {
+	m, err := s.c.Repo.GetTaskRow(ctx, s.c.workspaceID, taskID, s.c.uid())
+	if err != nil {
+		if !errors.Is(err, base.ErrNotFound) {
+			zlog.Warn().Err(err).Int64("task_id", taskID).Msg("could not read the task's chosen model")
+		}
+		return agentlink.Choice{}, false
+	}
+	if m.AgentID == 0 || m.AgentID != s.c.Names.AgentID(agent) {
+		return agentlink.Choice{}, false
+	}
+	var c agentlink.Choice
+	if _, models, err := s.c.Names.Names(ctx, nil, []int64{m.AgentModelID}); err == nil {
+		c.Model = models[m.AgentModelID]
+	}
+	if efforts, err := s.c.Names.Efforts(ctx, []int64{m.AgentEffortID}); err == nil {
+		c.Effort = efforts[m.AgentEffortID]
+	}
+	return c, true
+}
+
+// AgentID is the id an agent's name is filed under, which is what a task
+// names its agent by.
+func (s Sessions) AgentID(name string) int64 {
+	return s.c.Names.AgentID(name)
+}
+
+// NameTaskAgent records agent on a task that still names from (0: none yet).
+func (s Sessions) NameTaskAgent(ctx context.Context, taskID, from int64, agent string) error {
+	named := s.c.Names.Register(ctx, entity.TaskAgent{Name: agent})
+	return s.c.Repo.NameTaskAgent(ctx, taskID, s.c.workspaceID, s.c.uid(), from, named.ID)
+}
+
+// SetTurn marks a turn started on a task's session, or ended.
+func (s Sessions) SetTurn(ctx context.Context, taskID int64, running bool) error {
+	var startedAt *time.Time
+	if running {
+		now := time.Now().UTC()
+		startedAt = &now
+	}
+	return s.c.Repo.SetTaskAgentTurn(ctx, taskID, s.c.workspaceID, s.c.uid(), startedAt)
+}
+
+// CutTurns lists the ongoing tasks whose turn on agent's session was cut off
+// before it could end, the longest cut first.
+func (s Sessions) CutTurns(ctx context.Context, agent string) ([]int64, error) {
+	return s.c.Repo.ListCutTaskAgentTurns(ctx, s.c.workspaceID, s.c.uid(), s.c.Names.AgentID(agent))
+}

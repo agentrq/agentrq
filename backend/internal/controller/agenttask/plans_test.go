@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-package app
+package agenttask
 
 import (
 	"context"
@@ -17,7 +17,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
-	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 )
 
@@ -35,12 +34,10 @@ type taskPlanEvent struct {
 	} `json:"payload"`
 }
 
-func newTaskPlanStore(t *testing.T) (taskPlanStore, *mock_repository.MockRepository, chan []byte) {
+func newTaskPlanStore(t *testing.T) (Plans, *mock_repository.MockRepository, chan []byte) {
 	t.Helper()
-	repo := mock_repository.NewMockRepository(gomock.NewController(t))
-	bus := eventbus.New()
-	stream := bus.Subscribe(memParent, monoflake.ID(memUser).String())
-	return taskPlanStore{repo: repo, bus: bus, workspaceID: memParent, owner: monoflake.ID(memUser).String()}, repo, stream
+	e := newEnv(t, model.Workspace{})
+	return e.c.Plans(), e.repo, e.stream
 }
 
 func nextTaskPlanEvent(t *testing.T, stream chan []byte) taskPlanEvent {
@@ -82,7 +79,7 @@ func TestTaskPlanStoreSavePublishesThePlan(t *testing.T) {
 	if p := got.Payload.Plan; p == nil || p.ID != monoflake.ID(101).String() || p.Content != "- [ ] Read" || p.Version != 3 {
 		t.Errorf("plan = %+v", got.Payload.Plan)
 	}
-	assertNothingPublished(t, stream)
+	assertNothingStreamed(t, stream)
 }
 
 func TestTaskPlanStoreSaveFailures(t *testing.T) {
@@ -98,7 +95,7 @@ func TestTaskPlanStoreSaveFailures(t *testing.T) {
 	if err := s.Save(ctx, 101, "x"); !errors.Is(err, errRepo) {
 		t.Errorf("a failed write: err = %v, want %v", err, errRepo)
 	}
-	assertNothingPublished(t, stream)
+	assertNothingStreamed(t, stream)
 }
 
 // A withdrawn plan goes out as no plan.
@@ -120,14 +117,5 @@ func TestTaskPlanStoreDelete(t *testing.T) {
 	if err := s.Delete(ctx, 101); !errors.Is(err, errRepo) {
 		t.Errorf("a failed delete: err = %v, want %v", err, errRepo)
 	}
-	assertNothingPublished(t, stream)
-}
-
-func assertNothingPublished(t *testing.T, stream chan []byte) {
-	t.Helper()
-	select {
-	case line := <-stream:
-		t.Fatalf("unexpected event: %s", line)
-	default:
-	}
+	assertNothingStreamed(t, stream)
 }
