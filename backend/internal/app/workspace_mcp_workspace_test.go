@@ -1,0 +1,100 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package app
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+)
+
+func TestWorkspaceMCP_Workspace(t *testing.T) {
+	env := newPinEnv(t, "claude-code")
+	// One task in each status the statistics count, but two completed, and
+	// one in a status they leave out.
+	for status, n := range map[string]int{"notstarted": 1, "ongoing": 1, "completed": 2, "rejected": 1, "blocked": 1, "cron": 1} {
+		for range n {
+			id := monoflake.ID(env.create(t, map[string]any{"title": status, "body": "Counted"})).String()
+			if status != "notstarted" {
+				if text, refused := env.agent.tool("task", "updateStatus", map[string]any{"taskId": id, "status": status}); refused {
+					t.Fatal(text)
+				}
+			}
+		}
+	}
+	want := "Workspace: Pins\nDescription: The pinned workspace\n\nTask Statistics:\n- Not Started: 1\n- Ongoing: 1\n- Completed: 2\n- Rejected: 1\n- Blocked: 1"
+	if text, refused := env.agent.tool("workspace", "get", nil); text != want || refused {
+		t.Errorf("get answered\n%s\n(refused: %v), want\n%s", text, refused, want)
+	}
+
+	if text, refused := env.agent.tool("workspace", "publishEvent", map[string]any{"name": "nope", "payload": "x"}); text != `failed to publish event: event "nope" not found` || !refused {
+		t.Errorf("publishEvent of no event answered %q (refused: %v)", text, refused)
+	}
+}
+
+func TestWorkspaceMCP_Memory(t *testing.T) {
+	env := newPinEnv(t, "claude-code")
+	for _, c := range []struct {
+		action  string
+		payload map[string]any
+		want    string
+		refused bool
+	}{
+		{"load", nil, `No memory saved under "memory.md" yet. Use memory save to write one.`, false},
+		{"save", map[string]any{"name": "deploys.md", "content": "Deploy on Fridays.\n"}, `Saved "deploys.md" (19 bytes), now at version 1.`, false},
+		{"save", map[string]any{"name": "deploys.md", "content": "Deploy on Mondays.\n"}, `memory "deploys.md" already exists. Load it, merge your change into what is there, and save with the version load shows.`, true},
+		{"load", map[string]any{"name": "deploys.md"}, "Deploy on Fridays.\n\nVersion 1: send \"version\": 1 with memory save.", false},
+		{"save", map[string]any{"name": "deploys.md", "content": "Deploy on Mondays.\n", "version": 1}, `Saved "deploys.md" (19 bytes), now at version 2.`, false},
+		{"save", map[string]any{"name": "deploys.md", "content": "Deploy on Sundays.\n", "version": 1}, `memory "deploys.md" has changed since version 1, probably saved by another agent. Load it again, merge your change into what is there now, and save with the new version.`, true},
+		{"delete", map[string]any{"name": "deploys.md"}, `Deleted "deploys.md".`, false},
+		{"delete", map[string]any{"name": "deploys.md"}, `No memory was stored under "deploys.md"; nothing to delete.`, false},
+	} {
+		if text, refused := env.agent.tool("memory", c.action, c.payload); text != c.want || refused != c.refused {
+			t.Errorf("memory %s %v answered %q (refused: %v), want %q (refused: %v)", c.action, c.payload, text, refused, c.want, c.refused)
+		}
+	}
+}
+
+// An archived workspace's agent reads its tasks but changes none of them;
+// its memory is not held back.
+func TestWorkspaceMCP_ArchivedWorkspace(t *testing.T) {
+	archived := time.Now()
+	env := newPinEnv(t, "claude-code", func(w *model.Workspace) { w.ArchivedAt = &archived })
+	const taskID int64 = 4_200_020
+	if _, err := env.repo.CreateTask(context.Background(), model.Task{ID: taskID, WorkspaceID: pinWorkspaceID, UserID: pinUserID, CreatedBy: "human", Assignee: "agent", Status: "notstarted", Title: "Archived", Body: "Left as it was"}); err != nil {
+		t.Fatal(err)
+	}
+	id := monoflake.ID(taskID).String()
+
+	for _, c := range []struct {
+		action  string
+		payload map[string]any
+	}{
+		{"create", map[string]any{"title": "New", "body": "Not here"}},
+		{"updateStatus", map[string]any{"taskId": id, "status": "ongoing"}},
+		{"reply", map[string]any{"taskId": id, "text": "Hello"}},
+	} {
+		if text, refused := env.agent.tool("task", c.action, c.payload); text != "workspace is archived and read-only" || !refused {
+			t.Errorf("%s answered %q (refused: %v)", c.action, text, refused)
+		}
+	}
+	if got := env.row(t, taskID).Status; got != "notstarted" {
+		t.Errorf("status %q, want notstarted", got)
+	}
+	if ms, err := env.repo.ListMessages(context.Background(), taskID); err != nil || len(ms) != 0 {
+		t.Errorf("%d messages (%v), want none", len(ms), err)
+	}
+
+	if text, refused := env.agent.tool("task", "get", map[string]any{"taskId": id}); text != "Task details:\nID: "+id+"\nStatus: notstarted\nDetails: Left as it was" || refused {
+		t.Errorf("get answered %q (refused: %v)", text, refused)
+	}
+	if text, refused := env.agent.tool("memory", "save", map[string]any{"name": "notes.md", "content": "Kept"}); text != `Saved "notes.md" (4 bytes), now at version 1.` || refused {
+		t.Errorf("memory save answered %q (refused: %v)", text, refused)
+	}
+}
