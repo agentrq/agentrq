@@ -359,7 +359,7 @@ func TestNotificationMiddleware_AnswersWhatIsAlreadyAllowed(t *testing.T) {
 			}
 			var recorded []string
 			ps.idgen = fixedIDs(t, 5)
-			ps.recordToolCall = func(_ context.Context, tc model.ToolCall) (model.ToolCall, error) {
+			ps.recordToolCall = func(_ context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
 				recorded = append(recorded, tc.ToolName+":"+tc.Status)
 				return tc, nil
 			}
@@ -404,7 +404,7 @@ func TestNotificationMiddleware_AsksAboutTheRest(t *testing.T) {
 	replies := 0
 	ps := permissionServer(t, &replies)
 	ps.idgen = fixedIDs(t, 5)
-	ps.recordToolCall = func(_ context.Context, tc model.ToolCall) (model.ToolCall, error) {
+	ps.recordToolCall = func(_ context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
 		tc.ID = 77
 		return tc, nil
 	}

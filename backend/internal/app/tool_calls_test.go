@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
@@ -70,13 +72,15 @@ func assertNothingPublished(t *testing.T, stream chan []byte) {
 func TestToolCallRecorderCreatePublishesOnlyTheCall(t *testing.T) {
 	r, repo, stream := newToolCallRecorder(t)
 	ctx := context.Background()
-	tc := model.ToolCall{ID: 5, TaskID: 101, WorkspaceID: memParent, ToolName: "Bash", Status: "pending"}
+	at := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	tc := entity.ToolCall{ID: 5, CreatedAt: at, TaskID: 101, ToolName: "Bash", Description: "List files", InputPreview: "ls", Status: "pending"}
+	row := model.ToolCall{ID: 5, CreatedAt: at, TaskID: 101, WorkspaceID: memParent, ToolName: "Bash", Description: "List files", InputPreview: "ls", Status: "pending"}
 
-	repo.EXPECT().CreateToolCall(ctx, tc, memUser).Return(tc, nil)
+	repo.EXPECT().CreateToolCall(ctx, row, memUser).Return(row, nil)
 
 	created, err := r.create(ctx, tc)
-	if err != nil || created.ID != 5 {
-		t.Fatalf("create = %+v, %v", created, err)
+	if want := (entity.ToolCall{ID: 5, CreatedAt: at, TaskID: 101, WorkspaceID: memParent, ToolName: "Bash", Description: "List files", InputPreview: "ls", Status: "pending"}); err != nil || created != want {
+		t.Fatalf("create = %+v, %v; want %+v", created, err, want)
 	}
 	got := nextToolCallEvent(t, stream)
 	if got.Type != "toolCall.updated" || got.Payload.WorkspaceID != monoflake.ID(memParent).String() {
@@ -95,7 +99,7 @@ func TestToolCallRecorderCreateRefusesATaskFromElsewhere(t *testing.T) {
 
 	repo.EXPECT().CreateToolCall(ctx, model.ToolCall{ID: 5, TaskID: 102, WorkspaceID: memParent}, memUser).Return(model.ToolCall{}, base.ErrNotFound)
 
-	if _, err := r.create(ctx, model.ToolCall{ID: 5, TaskID: 102, WorkspaceID: memFork}); err == nil || !strings.Contains(err.Error(), "is not in this workspace") {
+	if _, err := r.create(ctx, entity.ToolCall{ID: 5, TaskID: 102, WorkspaceID: memFork}); err == nil || !strings.Contains(err.Error(), "is not in this workspace") {
 		t.Fatalf("err = %v, want the task refused as not in this workspace", err)
 	}
 	assertNothingPublished(t, stream)
@@ -104,12 +108,10 @@ func TestToolCallRecorderCreateRefusesATaskFromElsewhere(t *testing.T) {
 func TestToolCallRecorderCreateReportsStorageFailures(t *testing.T) {
 	r, repo, stream := newToolCallRecorder(t)
 	ctx := context.Background()
-	tc := model.ToolCall{ID: 5, TaskID: 101, WorkspaceID: memParent}
+	repo.EXPECT().CreateToolCall(ctx, model.ToolCall{ID: 5, TaskID: 101, WorkspaceID: memParent}, memUser).Return(model.ToolCall{ID: 5}, errRepo)
 
-	repo.EXPECT().CreateToolCall(ctx, tc, memUser).Return(model.ToolCall{}, errRepo)
-
-	if _, err := r.create(ctx, tc); err != errRepo {
-		t.Fatalf("err = %v, want %v", err, errRepo)
+	if created, err := r.create(ctx, entity.ToolCall{ID: 5, TaskID: 101}); err != errRepo || created != (entity.ToolCall{}) {
+		t.Fatalf("create = %+v, %v; want nothing and %v", created, err, errRepo)
 	}
 	assertNothingPublished(t, stream)
 }

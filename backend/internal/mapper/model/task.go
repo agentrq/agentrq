@@ -131,17 +131,35 @@ func FromMessageModelToMessageEntity(msg model.Message) entity.Message {
 func FromToolCallModelsToToolCallEntities(tcs []model.ToolCall) []entity.ToolCall {
 	res := make([]entity.ToolCall, len(tcs))
 	for i, tc := range tcs {
-		res[i] = entity.ToolCall{
-			ID:           tc.ID,
-			CreatedAt:    tc.CreatedAt,
-			TaskID:       tc.TaskID,
-			WorkspaceID:  tc.WorkspaceID,
-			ToolName:     tc.ToolName,
-			Description:  tc.Description,
-			InputPreview: tc.InputPreview,
-			Status:       tc.Status,
-			Output:       tc.Output,
-		}
+		res[i] = FromToolCallModelToToolCallEntity(tc)
 	}
 	return res
+}
+
+func FromToolCallModelToToolCallEntity(tc model.ToolCall) entity.ToolCall {
+	return entity.ToolCall{
+		ID:           tc.ID,
+		CreatedAt:    tc.CreatedAt,
+		TaskID:       tc.TaskID,
+		WorkspaceID:  tc.WorkspaceID,
+		ToolName:     tc.ToolName,
+		Description:  tc.Description,
+		InputPreview: tc.InputPreview,
+		Status:       tc.Status,
+		Output:       tc.Output,
+	}
+}
+
+func FromToolCallEntityToToolCallModel(tc entity.ToolCall) model.ToolCall {
+	return model.ToolCall{
+		ID:           tc.ID,
+		CreatedAt:    tc.CreatedAt,
+		TaskID:       tc.TaskID,
+		WorkspaceID:  tc.WorkspaceID,
+		ToolName:     tc.ToolName,
+		Description:  tc.Description,
+		InputPreview: tc.InputPreview,
+		Status:       tc.Status,
+		Output:       tc.Output,
+	}
 }

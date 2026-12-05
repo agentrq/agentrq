@@ -17,7 +17,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/mustafaturan/monoflake"
 )
@@ -102,7 +101,7 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 
 	t.Run("a link's permission request records its tool call against the request", func(t *testing.T) {
 		rec := newEntryServer(t)
-		rec.ps.recordToolCall = func(ctx context.Context, tc model.ToolCall) (model.ToolCall, error) {
+		rec.ps.recordToolCall = func(ctx context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
 			tc.ID = 900
 			return tc, nil
 		}
@@ -117,7 +116,7 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 
 	t.Run("a link's permission request takes over the row the link recorded, not a second one", func(t *testing.T) {
 		rec := newEntryServer(t)
-		rec.ps.recordToolCall = func(ctx context.Context, tc model.ToolCall) (model.ToolCall, error) {
+		rec.ps.recordToolCall = func(ctx context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
 			t.Fatalf("a second row was recorded: %+v", tc)
 			return tc, nil
 		}
@@ -140,8 +139,8 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 
 	t.Run("a call a link ran without asking is recorded with its status and what it said", func(t *testing.T) {
 		rec := newEntryServer(t)
-		var recorded model.ToolCall
-		rec.ps.recordToolCall = func(ctx context.Context, tc model.ToolCall) (model.ToolCall, error) {
+		var recorded entity.ToolCall
+		rec.ps.recordToolCall = func(ctx context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
 			recorded = tc
 			tc.ID = 902
 			return tc, nil
@@ -223,7 +222,7 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 
 	t.Run("a withdrawn request's card is marked cancelled and forgotten", func(t *testing.T) {
 		rec := newEntryServer(t)
-		rec.ps.recordToolCall = func(ctx context.Context, tc model.ToolCall) (model.ToolCall, error) {
+		rec.ps.recordToolCall = func(ctx context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
 			tc.ID = 901
 			return tc, nil
 		}

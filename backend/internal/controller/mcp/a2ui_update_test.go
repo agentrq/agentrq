@@ -49,7 +49,7 @@ func (e *a2uiReplyEnv) withThread(msgs ...model.Message) *a2uiThread {
 		defer th.mu.Unlock()
 		return entity.Task{ID: taskID, Messages: storedMessages(th.msgs)}, nil
 	}
-	e.ps.editMessage = func(_ context.Context, taskID, messageID int64, edit func(model.Message) (string, []byte, error)) error {
+	e.ps.editMessage = func(_ context.Context, taskID, messageID int64, edit func(entity.Message) (string, []byte, error)) error {
 		th.mu.Lock()
 		defer th.mu.Unlock()
 		if th.editErr != nil {
@@ -57,7 +57,7 @@ func (e *a2uiReplyEnv) withThread(msgs ...model.Message) *a2uiThread {
 		}
 		for i, m := range th.msgs {
 			if m.ID == messageID && m.TaskID == taskID {
-				text, metadata, err := edit(m)
+				text, metadata, err := edit(storedMessages([]model.Message{m})[0])
 				if err != nil {
 					return err
 				}
@@ -273,7 +273,7 @@ func TestHandleReply_ACardGoneBeforeItsLockIsRefused(t *testing.T) {
 	msg := postedCard(t, e, 555)
 	th := e.withThread(msg)
 	edit := e.ps.editMessage
-	e.ps.editMessage = func(ctx context.Context, taskID, messageID int64, f func(model.Message) (string, []byte, error)) error {
+	e.ps.editMessage = func(ctx context.Context, taskID, messageID int64, f func(entity.Message) (string, []byte, error)) error {
 		th.mu.Lock()
 		th.msgs[0].Metadata = nil
 		th.mu.Unlock()

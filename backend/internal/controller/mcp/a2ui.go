@@ -16,7 +16,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
@@ -96,7 +95,7 @@ func (ps *WorkspaceServer) updateCard(ctx context.Context, req *mcp.CallToolRequ
 		return fail(err)
 	}
 	var merged []byte
-	err = ps.editMessage(ctx, taskID, msgID, func(m model.Message) (string, []byte, error) {
+	err = ps.editMessage(ctx, taskID, msgID, func(m entity.Message) (string, []byte, error) {
 		text, metadata, err := ps.mergeCard(ctx, validator, m, surfaceID, params)
 		merged = metadata
 		return text, metadata, err
@@ -141,21 +140,19 @@ func (ps *WorkspaceServer) findCard(ctx context.Context, taskID int64, surfaceID
 // mergeCard is the text and metadata of m once params' ui is applied to its
 // card, read under the message's lock: a card answered or changed since it
 // was found is refused.
-func (ps *WorkspaceServer) mergeCard(ctx context.Context, validator a2ui.Service, m model.Message, surfaceID string, params ReplyParams) (string, []byte, error) {
+func (ps *WorkspaceServer) mergeCard(ctx context.Context, validator a2ui.Service, m entity.Message, surfaceID string, params ReplyParams) (string, []byte, error) {
 	var meta struct {
 		A2UIMetadata
 		Answered json.RawMessage `json:"answered"`
 	}
-	if json.Unmarshal(m.Metadata, &meta) != nil || meta.Type != MessageTypeA2UI || meta.SurfaceID != surfaceID {
+	if json.Unmarshal(m.MetadataJSON, &meta) != nil || meta.Type != MessageTypeA2UI || meta.SurfaceID != surfaceID {
 		return "", nil, fmt.Errorf("card %q is no longer in message %s: start a new card with createSurface", surfaceID, monoflake.ID(m.ID).String())
 	}
 	if len(meta.Answered) > 0 && string(meta.Answered) != "null" {
 		return "", nil, fmt.Errorf("card %q was answered, so it cannot be updated: send a new card that starts with createSurface", surfaceID)
 	}
-	var atts []entity.Attachment
-	_ = json.Unmarshal(m.Attachments, &atts)
 	surface, err := validator.Merge(ctx, &a2ui.Surface{SurfaceID: surfaceID, Messages: meta.Messages}, params.UI,
-		a2ui.Options{Interactive: true, Attachments: ps.attachmentURLs(m.TaskID, atts)})
+		a2ui.Options{Interactive: true, Attachments: ps.attachmentURLs(m.TaskID, m.Attachments)})
 	if err != nil {
 		return "", nil, err
 	}
