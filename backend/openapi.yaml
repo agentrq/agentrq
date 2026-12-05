@@ -5567,13 +5567,9 @@ components:
           properties:
             tasksCompleted:
               type: array
-              description: Null, not empty, when the window has no completions.
-              nullable: true
               items: { $ref: '#/components/schemas/DailyStat' }
             messages:
               type: array
-              description: Null, not empty, when the window has no messages.
-              nullable: true
               items: { $ref: '#/components/schemas/DailyStat' }
         heatmap:
           type: object
@@ -5583,13 +5579,9 @@ components:
             rangeEnd: { type: integer, format: int64 }
             tasksCompleted:
               type: array
-              description: Null, not empty, when the window has no completions.
-              nullable: true
               items: { $ref: '#/components/schemas/HeatmapStat' }
             messages:
               type: array
-              description: Null, not empty, when the window has no messages.
-              nullable: true
               items: { $ref: '#/components/schemas/HeatmapStat' }
 
     UserStats:

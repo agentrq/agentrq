@@ -40,12 +40,9 @@ func FromStatsHeatmapModelToWorkspaceStatsHeatmapEntity(m model.StatsHeatmap) en
 	}
 }
 
-// FromDayCountModelsToDailyStatEntities keeps a nil list nil: the API sends it
-// as null, and an empty one as [].
+// FromDayCountModelsToDailyStatEntities is never nil, so a window with nothing
+// in it is sent as [], not null.
 func FromDayCountModelsToDailyStatEntities(ms []model.DayCount) []entity.DailyStat {
-	if ms == nil {
-		return nil
-	}
 	out := make([]entity.DailyStat, len(ms))
 	for i, m := range ms {
 		out[i] = entity.DailyStat(m)
@@ -53,12 +50,9 @@ func FromDayCountModelsToDailyStatEntities(ms []model.DayCount) []entity.DailySt
 	return out
 }
 
-// FromBucketCountModelsToHeatmapStatEntities keeps a nil list nil, as
-// FromDayCountModelsToDailyStatEntities does.
+// FromBucketCountModelsToHeatmapStatEntities is never nil, as
+// FromDayCountModelsToDailyStatEntities is not.
 func FromBucketCountModelsToHeatmapStatEntities(ms []model.BucketCount) []entity.HeatmapStat {
-	if ms == nil {
-		return nil
-	}
 	out := make([]entity.HeatmapStat, len(ms))
 	for i, m := range ms {
 		out[i] = entity.HeatmapStat(m)
