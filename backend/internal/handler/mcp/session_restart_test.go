@@ -16,7 +16,7 @@ import (
 	"time"
 
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/mustafaturan/monoflake"
@@ -31,7 +31,7 @@ type process struct {
 
 func startProcess(t *testing.T, tokens auth.TokenService) *process {
 	t.Helper()
-	listTasks := func(context.Context, mcpctrl.ListTasksFilter) ([]model.Task, error) { return nil, nil }
+	listTasks := func(context.Context, mcpctrl.ListTasksFilter) ([]entity.Task, error) { return nil, nil }
 	manager := mcpctrl.NewManager(func(workspaceID int64, userID string) *mcpctrl.WorkspaceServer {
 		return mcpctrl.NewWorkspaceServer(
 			workspaceID, 0, userID, "http://localhost",

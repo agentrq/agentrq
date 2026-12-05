@@ -10,7 +10,7 @@ import (
 	"slices"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -128,7 +128,7 @@ func (ps *WorkspaceServer) CutAgentTurns(ctx context.Context, linkID, agent stri
 // none or cannot be read, and then any agent may have it, as before tasks
 // named theirs.
 func (ps *WorkspaceServer) taskAgentID(ctx context.Context, taskID int64) int64 {
-	return ps.routedTask(ctx, taskID).AgentID
+	return ps.routedTask(ctx, taskID).ChosenAgentID
 }
 
 // routedTask is the task as pushes route it, empty when it names no agent
@@ -136,13 +136,13 @@ func (ps *WorkspaceServer) taskAgentID(ctx context.Context, taskID int64) int64 
 // claimed, since one already ongoing is some agent's, which may not have said
 // so (it took the task up before tasks were named, or before a restart
 // emptied held); only an ongoing agent task is taken over.
-func (ps *WorkspaceServer) routedTask(ctx context.Context, taskID int64) model.Task {
+func (ps *WorkspaceServer) routedTask(ctx context.Context, taskID int64) entity.Task {
 	if ps.agentSessions == nil || ps.getTask == nil {
-		return model.Task{}
+		return entity.Task{}
 	}
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
-		return model.Task{}
+		return entity.Task{}
 	}
 	return t
 }
@@ -193,7 +193,7 @@ func (ps *WorkspaceServer) nameTaskAgent(ctx context.Context, taskID, from int64
 // has no task of its own ongoing. An ongoing task naming no agent is held
 // against every one. With fewer than two agents attached the workspace is one
 // lane, as it always was: room only while nothing is ongoing.
-func (ps *WorkspaceServer) roomFor(taskAgentID int64, ongoing []model.Task) (agentlink.ClientInfo, bool) {
+func (ps *WorkspaceServer) roomFor(taskAgentID int64, ongoing []entity.Task) (agentlink.ClientInfo, bool) {
 	agents := ps.Agents()
 	if len(agents) < 2 {
 		if len(ongoing) > 0 || !ps.agentAttached(taskAgentID) {
@@ -208,7 +208,7 @@ func (ps *WorkspaceServer) roomFor(taskAgentID int64, ongoing []model.Task) (age
 		if !ps.runsAgent(&a.ClientInfo, taskAgentID) {
 			continue
 		}
-		if !slices.ContainsFunc(ongoing, func(t model.Task) bool { return t.AgentID == 0 || ps.runsAgent(&a.ClientInfo, t.AgentID) }) {
+		if !slices.ContainsFunc(ongoing, func(t entity.Task) bool { return t.ChosenAgentID == 0 || ps.runsAgent(&a.ClientInfo, t.ChosenAgentID) }) {
 			return a.ClientInfo, true
 		}
 	}
@@ -217,9 +217,9 @@ func (ps *WorkspaceServer) roomFor(taskAgentID int64, ongoing []model.Task) (age
 
 // ongoingTasks lists the agents' ongoing tasks but skipID; the human's own
 // hold no agent's lane, as the poller counts them.
-func (ps *WorkspaceServer) ongoingTasks(ctx context.Context, skipID int64) ([]model.Task, error) {
+func (ps *WorkspaceServer) ongoingTasks(ctx context.Context, skipID int64) ([]entity.Task, error) {
 	ongoing, err := ps.listTasks(ctx, ListTasksFilter{Status: []string{"ongoing"}, Assignee: "agent"})
-	return slices.DeleteFunc(ongoing, func(t model.Task) bool { return t.ID == skipID }), err
+	return slices.DeleteFunc(ongoing, func(t entity.Task) bool { return t.ID == skipID }), err
 }
 
 // HasRoomFor reports whether the agent a task would go to is free now, the

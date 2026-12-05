@@ -298,13 +298,13 @@ func (ps *WorkspaceServer) taskOwnAgent(ctx context.Context, taskID int64) (enti
 		return entity.TaskAgent{}, false
 	}
 	t, err := ps.getTask(ctx, taskID)
-	if err != nil || t.AgentID == 0 {
+	if err != nil || t.ChosenAgentID == 0 {
 		return entity.TaskAgent{}, false
 	}
-	if id, info := ps.agentSession(t.AgentID); info != nil && ps.registerTaskAgent != nil {
+	if id, info := ps.agentSession(t.ChosenAgentID); info != nil && ps.registerTaskAgent != nil {
 		return ps.registerTaskAgent(ctx, ps.sessionAgent(id, info)), true
 	}
-	return entity.TaskAgent{ID: t.AgentID, ModelID: t.AgentModelID, EffortID: t.AgentEffortID}, true
+	return entity.TaskAgent{ID: t.ChosenAgentID, ModelID: t.ChosenModelID, EffortID: t.ChosenEffortID}, true
 }
 
 // linkTaskAgentContext attributes work done for a link to the agent behind

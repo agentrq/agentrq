@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	mock_auth "github.com/agentrq/agentrq/backend/internal/service/mocks/auth"
@@ -357,7 +357,7 @@ func TestAgentLinks(t *testing.T) {
 
 	t.Run("Stop where no link has the task denies the approvals the task waits on", func(t *testing.T) {
 		ps, _ := newLinkServer(t)
-		ps.getTask = func(ctx context.Context, taskID int64) (model.Task, error) { return model.Task{ID: taskID}, nil }
+		ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) { return entity.Task{ID: taskID}, nil }
 		link := &fakeLink{id: "acp1:a"}
 		ps.AttachAgentLink(link)
 		ps.requestTaskIDs["r1"] = 5

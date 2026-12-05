@@ -44,10 +44,10 @@ func (th *a2uiThread) message(id int64) model.Message {
 // edits it.
 func (e *a2uiReplyEnv) withThread(msgs ...model.Message) *a2uiThread {
 	th := &a2uiThread{msgs: msgs}
-	e.ps.getTask = func(_ context.Context, taskID int64) (model.Task, error) {
+	e.ps.getTask = func(_ context.Context, taskID int64) (entity.Task, error) {
 		th.mu.Lock()
 		defer th.mu.Unlock()
-		return model.Task{ID: taskID, Messages: append([]model.Message(nil), th.msgs...)}, nil
+		return entity.Task{ID: taskID, Messages: storedMessages(th.msgs)}, nil
 	}
 	e.ps.editMessage = func(_ context.Context, taskID, messageID int64, edit func(model.Message) (string, []byte, error)) error {
 		th.mu.Lock()
@@ -287,7 +287,7 @@ func TestHandleReply_ACardGoneBeforeItsLockIsRefused(t *testing.T) {
 
 func TestHandleReply_AnUpdateNeedsTheTask(t *testing.T) {
 	e := newA2UIReplyEnv(t)
-	e.ps.getTask = func(context.Context, int64) (model.Task, error) { return model.Task{}, errors.New("task not found") }
+	e.ps.getTask = func(context.Context, int64) (entity.Task, error) { return entity.Task{}, errors.New("task not found") }
 	res, _, _ := e.ps.handleReply(context.Background(), nil, updateParams("x", retitle))
 	if !res.IsError || toolText(res) != "failed to get task: task not found" {
 		t.Errorf("update = %v", res)

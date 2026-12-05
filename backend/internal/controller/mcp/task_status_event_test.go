@@ -13,7 +13,7 @@ import (
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
 
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
@@ -37,14 +37,14 @@ func statusServer(t *testing.T, before string) (*WorkspaceServer, chan []byte) {
 		userID:      monoflake.ID(15264777).String(),
 		pubsub:      mockPS,
 		bus:         bus,
-		getTask: func(ctx context.Context, taskID int64) (model.Task, error) {
+		getTask: func(ctx context.Context, taskID int64) (entity.Task, error) {
 			if before == "" {
-				return model.Task{}, errors.New("task not found")
+				return entity.Task{}, errors.New("task not found")
 			}
-			return model.Task{ID: taskID, Status: before, Title: "Approve DB migration script"}, nil
+			return entity.Task{ID: taskID, Status: before, Title: "Approve DB migration script"}, nil
 		},
-		updateStatus: func(ctx context.Context, taskID int64, status string) (model.Task, error) {
-			return model.Task{ID: taskID, Status: status, Title: "Approve DB migration script"}, nil
+		updateStatus: func(ctx context.Context, taskID int64, status string) (entity.Task, error) {
+			return entity.Task{ID: taskID, Status: status, Title: "Approve DB migration script"}, nil
 		},
 	}
 	return ps, sub

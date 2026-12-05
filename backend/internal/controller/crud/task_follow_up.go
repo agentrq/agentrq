@@ -30,12 +30,13 @@ var (
 	errRateLimited      = errors.New("rate limit exceeded")
 )
 
-// IsFollowUp says whether a message is a follow-up FollowUpTask posted.
-func IsFollowUp(m model.Message) bool {
+// IsFollowUp says whether a message is a follow-up FollowUpTask posted, from
+// its metadata as stored.
+func IsFollowUp(m entity.Message) bool {
 	var meta struct {
 		FollowUp bool `json:"followUp"`
 	}
-	return len(m.Metadata) > 0 && json.Unmarshal(m.Metadata, &meta) == nil && meta.FollowUp
+	return len(m.MetadataJSON) > 0 && json.Unmarshal(m.MetadataJSON, &meta) == nil && meta.FollowUp
 }
 
 // FollowUpTask posts text to an agent's task as a follow-up and hands the

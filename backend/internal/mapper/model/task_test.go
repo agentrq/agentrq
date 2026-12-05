@@ -68,6 +68,59 @@ func TestFromTaskModelToTaskEntity(t *testing.T) {
 	})
 }
 
+func TestFromTaskModelsToTaskEntities(t *testing.T) {
+	got := FromTaskModelsToTaskEntities([]model.Task{{ID: 1, Title: "One", AgentID: 9}, {ID: 2, Title: "Two"}})
+	want := []entity.Task{
+		FromTaskModelToTaskEntity(model.Task{ID: 1, Title: "One", AgentID: 9}),
+		FromTaskModelToTaskEntity(model.Task{ID: 2, Title: "Two"}),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the tasks came out as\n%+v\nwant\n%+v", got, want)
+	}
+	if got := FromTaskModelsToTaskEntities(nil); got == nil || len(got) != 0 {
+		t.Errorf("no tasks came out as %#v, want an empty list", got)
+	}
+}
+
+func TestFromTaskEntityToTaskModel(t *testing.T) {
+	t.Run("every column of the row reaches the model, attachments encoded", func(t *testing.T) {
+		got := FromTaskEntityToTaskModel(entity.Task{
+			ID: 1, CreatedAt: at, UpdatedAt: at.Add(time.Minute), UserID: 3, WorkspaceID: 2,
+			CreatedBy: "agent", Assignee: "agent", Status: "notstarted", Title: "Ship it", Body: "the body",
+			Response: "done", ReplyText: "a reply",
+			Attachments:  []entity.Attachment{{ID: "a1", Filename: "notes.txt", MimeType: "text/plain", URL: "https://x/a1"}},
+			CronSchedule: "0 * * * *", ParentID: 4, SortOrder: 1.5,
+			AllowAllCommands: true, ClearContext: true, EventID: 5, WorkflowID: 6, WorkflowDepth: 2,
+			CompletionTriggerType: 1, CreatedByWorkspaceID: 7, AgentNoteID: 8,
+			ChosenAgentID: 9, ChosenModelID: 11, ChosenEffortID: 12,
+		})
+		want := model.Task{
+			ID: 1, CreatedAt: at, UpdatedAt: at.Add(time.Minute), UserID: 3, WorkspaceID: 2,
+			CreatedBy: "agent", Assignee: "agent", Status: "notstarted", Title: "Ship it", Body: "the body",
+			Response: "done", ReplyText: "a reply",
+			Attachments:  datatypes.JSON(`[{"id":"a1","filename":"notes.txt","mimeType":"text/plain","data":"","url":"https://x/a1"}]`),
+			CronSchedule: "0 * * * *", ParentID: 4, SortOrder: 1.5,
+			AllowAllCommands: true, ClearContext: true, EventID: 5, WorkflowID: 6, WorkflowDepth: 2,
+			CompletionTriggerType: 1, CreatedByWorkspaceID: 7, AgentNoteID: 8,
+			AgentID: 9, AgentModelID: 11, AgentEffortID: 12,
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("the task came out as\n%+v\nwant\n%+v", got, want)
+		}
+	})
+
+	t.Run("the row alone: no attachments leaves the column empty, and messages and tool calls stay out", func(t *testing.T) {
+		got := FromTaskEntityToTaskModel(entity.Task{
+			ID:        1,
+			Messages:  []entity.Message{{ID: 10, Text: "on it"}},
+			ToolCalls: []entity.ToolCall{{ID: 20, ToolName: "Bash"}},
+		})
+		if got.Attachments != nil || got.Messages != nil || got.ToolCalls != nil {
+			t.Errorf("attachments %q, messages %+v and tool calls %+v, want none", got.Attachments, got.Messages, got.ToolCalls)
+		}
+	})
+}
+
 func TestFromMessageModelToMessageEntity(t *testing.T) {
 	t.Run("every column reaches the entity, attachments and metadata decoded", func(t *testing.T) {
 		got := FromMessageModelToMessageEntity(model.Message{
@@ -78,9 +131,10 @@ func TestFromMessageModelToMessageEntity(t *testing.T) {
 		})
 		want := entity.Message{
 			ID: 10, CreatedAt: at, TaskID: 1, UserID: 3, Sender: "agent", Text: "see the file",
-			Attachments: []entity.Attachment{{ID: "a2", Filename: "chart.png"}},
-			Metadata:    map[string]any{"type": "permission_request"},
-			AgentID:     9, AgentModelID: 11, AgentEffortID: 12,
+			Attachments:  []entity.Attachment{{ID: "a2", Filename: "chart.png"}},
+			Metadata:     map[string]any{"type": "permission_request"},
+			MetadataJSON: []byte(`{"type":"permission_request"}`),
+			AgentID:      9, AgentModelID: 11, AgentEffortID: 12,
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("the message came out as\n%+v\nwant\n%+v", got, want)
@@ -89,18 +143,26 @@ func TestFromMessageModelToMessageEntity(t *testing.T) {
 
 	t.Run("a message with no attachments or metadata has neither", func(t *testing.T) {
 		got := FromMessageModelToMessageEntity(model.Message{ID: 10, Text: "plain"})
-		if got.Attachments != nil || got.Metadata != nil {
-			t.Errorf("attachments %+v and metadata %+v, want neither", got.Attachments, got.Metadata)
+		if got.Attachments != nil || got.Metadata != nil || got.MetadataJSON != nil {
+			t.Errorf("attachments %+v, metadata %+v and stored metadata %q, want none", got.Attachments, got.Metadata, got.MetadataJSON)
 		}
 	})
 
-	t.Run("attachments and metadata that are not JSON are left out", func(t *testing.T) {
+	t.Run("attachments and metadata that are not JSON are left out, but the metadata as stored stays", func(t *testing.T) {
 		got := FromMessageModelToMessageEntity(model.Message{
 			Attachments: datatypes.JSON(`[`),
 			Metadata:    datatypes.JSON(`{`),
 		})
-		if got.Attachments != nil || got.Metadata != nil {
-			t.Errorf("attachments %+v and metadata %+v, want neither", got.Attachments, got.Metadata)
+		if got.Attachments != nil || got.Metadata != nil || string(got.MetadataJSON) != `{` {
+			t.Errorf("attachments %+v, metadata %+v and stored metadata %q, want neither and {", got.Attachments, got.Metadata, got.MetadataJSON)
+		}
+	})
+
+	t.Run("the metadata as stored keeps its key order and spacing", func(t *testing.T) {
+		stored := `{"z": 1, "a": {"y": 2, "b": 3}}`
+		got := FromMessageModelToMessageEntity(model.Message{Metadata: datatypes.JSON(stored)})
+		if string(got.MetadataJSON) != stored {
+			t.Errorf("the metadata as stored came out as %q, want %q", got.MetadataJSON, stored)
 		}
 	})
 }

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentrq/agentrq/backend/internal/data/model"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
 	"github.com/mustafaturan/monoflake"
@@ -74,12 +74,12 @@ func TestPollOnceHandsTheAgentTheNotes(t *testing.T) {
 	ps, recorded := notesServer(t)
 	l := attachLink(ps, "acp1:a")
 
-	ps.pollOnce(pendingTaskRepo(model.Task{ID: 7, Status: "notstarted", Assignee: "agent", Body: "Do it.", AgentNoteID: 5}))
+	ps.pollOnce(pendingTaskRepo(entity.Task{ID: 7, Status: "notstarted", Assignee: "agent", Body: "Do it.", AgentNoteID: 5}))
 	if want := (handOff{7, 5, testNotes}); len(*recorded) != 1 || (*recorded)[0] != want {
 		t.Errorf("recorded %v, want %v", *recorded, want)
 	}
 
-	want := fmtTask(7, "Next assigned task:\n"+taskIDLine(model.Task{ID: 7})+taskinstruction.Start(monoflake.ID(7).String())+"\nDetails: Do it.\n\n"+testNotes)
+	want := fmtTask(7, "Next assigned task:\n"+taskIDLine(entity.Task{ID: 7})+taskinstruction.Start(monoflake.ID(7).String())+"\nDetails: Do it.\n\n"+testNotes)
 	if len(l.tasks) != 1 || l.tasks[0] != want {
 		t.Fatalf("the link got %q, want %q", l.tasks, want)
 	}
@@ -89,10 +89,10 @@ func TestPollOnceHandsTheAgentTheNotes(t *testing.T) {
 // takes it, and leaves them out of a re-read once it has.
 func TestHandleGetTaskCarriesTheNotesOnlyWhileTheTaskIsHandedOver(t *testing.T) {
 	for status, want := range map[string]int{"notstarted": 1, "ongoing": 0, "blocked": 0} {
-		task := model.Task{ID: 42, Body: "Do it.", Status: status, AgentNoteID: 5}
+		task := entity.Task{ID: 42, Body: "Do it.", Status: status, AgentNoteID: 5}
 		ps, recorded := notesServer(t)
-		ps.getNextTask = func(context.Context) (model.Task, error) { return task, nil }
-		ps.getTask = func(context.Context, int64) (model.Task, error) { return task, nil }
+		ps.getNextTask = func(context.Context) (entity.Task, error) { return task, nil }
+		ps.getTask = func(context.Context, int64) (entity.Task, error) { return task, nil }
 
 		for _, params := range []GetTaskParams{{}, {TaskID: monoflake.ID(42).String()}} {
 			res, _, err := ps.handleGetTask(context.Background(), nil, params)

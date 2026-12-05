@@ -14,8 +14,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	mock_auth "github.com/agentrq/agentrq/backend/internal/service/mocks/auth"
 	mock_pubsub "github.com/agentrq/agentrq/backend/internal/service/mocks/pubsub"
@@ -70,19 +68,19 @@ func countingClear(ps *WorkspaceServer, err error) *int {
 	return &calls
 }
 
-// listTasksFunc is a repository that answers the poller's questions from one
+// listTasksFunc is a TaskLister that answers the poller's questions from one
 // underlying function. CountTasks reuses it rather than needing its own,
 // since the fakes built on it already filter by the request's Status and
 // Assignee — counting is just listing without a Limit and taking the length.
-type listTasksFunc func(ctx context.Context, req base.TaskFilter, userID int64) ([]model.Task, error)
+type listTasksFunc func(ctx context.Context, req ListTasksFilter) ([]entity.Task, error)
 
-func (f listTasksFunc) ListTasks(ctx context.Context, req base.TaskFilter, userID int64) ([]model.Task, error) {
-	return f(ctx, req, userID)
+func (f listTasksFunc) ListTasks(ctx context.Context, req ListTasksFilter) ([]entity.Task, error) {
+	return f(ctx, req)
 }
 
-func (f listTasksFunc) CountTasks(ctx context.Context, req base.TaskFilter, userID int64) (int64, error) {
+func (f listTasksFunc) CountTasks(ctx context.Context, req ListTasksFilter) (int64, error) {
 	req.Limit = 0
-	tasks, err := f(ctx, req, userID)
+	tasks, err := f(ctx, req)
 	if err != nil {
 		return 0, err
 	}
@@ -93,13 +91,13 @@ func (f listTasksFunc) CountTasks(ctx context.Context, req base.TaskFilter, user
 // now makes two separate calls (one for "ongoing", one for "notstarted") and
 // trusts each one to have already been filtered and capped — exactly what the
 // real repository.ListTasks does.
-func pendingTaskRepo(tasks ...model.Task) listTasksFunc {
-	return func(_ context.Context, req base.TaskFilter, _ int64) ([]model.Task, error) {
+func pendingTaskRepo(tasks ...entity.Task) listTasksFunc {
+	return func(_ context.Context, req ListTasksFilter) ([]entity.Task, error) {
 		wantStatus := make(map[string]bool, len(req.Status))
 		for _, s := range req.Status {
 			wantStatus[s] = true
 		}
-		var out []model.Task
+		var out []entity.Task
 		for _, t := range tasks {
 			if len(wantStatus) > 0 && !wantStatus[t.Status] {
 				continue
@@ -118,12 +116,12 @@ func pendingTaskRepo(tasks ...model.Task) listTasksFunc {
 
 // recordingTaskRepo wraps pendingTaskRepo and also records every request made
 // to it, so a test can assert on the shape of pollOnce's separate queries.
-func recordingTaskRepo(tasks ...model.Task) (listTasksFunc, *[]base.TaskFilter) {
-	var asked []base.TaskFilter
+func recordingTaskRepo(tasks ...entity.Task) (listTasksFunc, *[]ListTasksFilter) {
+	var asked []ListTasksFilter
 	inner := pendingTaskRepo(tasks...)
-	f := listTasksFunc(func(ctx context.Context, req base.TaskFilter, userID int64) ([]model.Task, error) {
+	f := listTasksFunc(func(ctx context.Context, req ListTasksFilter) ([]entity.Task, error) {
 		asked = append(asked, req)
-		return inner(ctx, req, userID)
+		return inner(ctx, req)
 	})
 	return f, &asked
 }
@@ -135,7 +133,7 @@ func recordingTaskRepo(tasks ...model.Task) (listTasksFunc, *[]base.TaskFilter) 
 // created at the wrong moment into a task that never arrived at all.
 func TestPollOnceOffersAPendingTaskOnEveryTick(t *testing.T) {
 	ps := pushServer(t)
-	repo := pendingTaskRepo(model.Task{ID: 7, Status: "notstarted", Assignee: "agent"})
+	repo := pendingTaskRepo(entity.Task{ID: 7, Status: "notstarted", Assignee: "agent"})
 
 	for tick := 1; tick <= 3; tick++ {
 		if got := ps.pollOnce(repo); got != 7 {
@@ -150,7 +148,7 @@ func TestPollOnceOffersAPendingTaskOnEveryTick(t *testing.T) {
 func TestPollOnceClearsOnceHoweverManyTimesItPushes(t *testing.T) {
 	ps := pushServer(t)
 	clears := countingClear(ps, nil)
-	repo := pendingTaskRepo(model.Task{ID: 7, Status: "notstarted", Assignee: "agent", ClearContext: true})
+	repo := pendingTaskRepo(entity.Task{ID: 7, Status: "notstarted", Assignee: "agent", ClearContext: true})
 
 	ps.pollOnce(repo)
 	ps.pollOnce(repo)
@@ -168,7 +166,7 @@ func TestPollOnceClearsOnceHoweverManyTimesItPushes(t *testing.T) {
 func TestPollOnceRetriesAClearThatNeverWentOut(t *testing.T) {
 	ps := pushServer(t)
 	clears := countingClear(ps, errNotTheRealThing)
-	repo := pendingTaskRepo(model.Task{ID: 7, Status: "notstarted", Assignee: "agent", ClearContext: true})
+	repo := pendingTaskRepo(entity.Task{ID: 7, Status: "notstarted", Assignee: "agent", ClearContext: true})
 
 	ps.pollOnce(repo)
 	ps.pollOnce(repo)
@@ -183,10 +181,10 @@ func TestPollOnceRetriesAClearThatNeverWentOut(t *testing.T) {
 func TestPollOnceStopsOnceTheTaskIsOngoing(t *testing.T) {
 	ps := pushServer(t)
 
-	if got := ps.pollOnce(pendingTaskRepo(model.Task{ID: 7, Status: "notstarted", Assignee: "agent"})); got != 7 {
+	if got := ps.pollOnce(pendingTaskRepo(entity.Task{ID: 7, Status: "notstarted", Assignee: "agent"})); got != 7 {
 		t.Fatalf("offered task %d, want 7", got)
 	}
-	if got := ps.pollOnce(pendingTaskRepo(model.Task{ID: 7, Status: "ongoing", Assignee: "agent"})); got != 0 {
+	if got := ps.pollOnce(pendingTaskRepo(entity.Task{ID: 7, Status: "ongoing", Assignee: "agent"})); got != 0 {
 		t.Fatalf("offered task %d while it was ongoing, want none", got)
 	}
 }
@@ -197,12 +195,12 @@ func TestPollOnceStopsOnceTheTaskIsOngoing(t *testing.T) {
 func TestPollOnceClearsAgainForALaterHandover(t *testing.T) {
 	ps := pushServer(t)
 	clears := countingClear(ps, nil)
-	pending := pendingTaskRepo(model.Task{ID: 7, Status: "notstarted", Assignee: "agent", ClearContext: true})
+	pending := pendingTaskRepo(entity.Task{ID: 7, Status: "notstarted", Assignee: "agent", ClearContext: true})
 
 	ps.pollOnce(pending)
 	// Taken, worked, and put back — the reconcile on this tick is what forgets
 	// the first handover.
-	ps.pollOnce(pendingTaskRepo(model.Task{ID: 7, Status: "completed", Assignee: "agent"}))
+	ps.pollOnce(pendingTaskRepo(entity.Task{ID: 7, Status: "completed", Assignee: "agent"}))
 	ps.pollOnce(pending)
 
 	if *clears != 2 {
@@ -217,13 +215,13 @@ func TestPollOnceClearsAgainForALaterHandover(t *testing.T) {
 // never offered again.
 func TestPollOnceOffersATaskPutBackToNotStarted(t *testing.T) {
 	ps := pushServer(t)
-	pending := pendingTaskRepo(model.Task{ID: 7, Status: "notstarted", Assignee: "agent"})
+	pending := pendingTaskRepo(entity.Task{ID: 7, Status: "notstarted", Assignee: "agent"})
 
 	if got := ps.pollOnce(pending); got != 7 {
 		t.Fatalf("offered task %d, want 7", got)
 	}
 	// The agent takes it.
-	if got := ps.pollOnce(pendingTaskRepo(model.Task{ID: 7, Status: "ongoing", Assignee: "agent"})); got != 0 {
+	if got := ps.pollOnce(pendingTaskRepo(entity.Task{ID: 7, Status: "ongoing", Assignee: "agent"})); got != 0 {
 		t.Fatalf("offered task %d while it was ongoing, want none", got)
 	}
 	// The human puts it back.
@@ -237,7 +235,7 @@ func TestPollOnceOffersATaskPutBackToNotStarted(t *testing.T) {
 // task must still be offered again.
 func TestPollOnceOffersATaskPutBackWithinOneInterval(t *testing.T) {
 	ps := pushServer(t)
-	pending := pendingTaskRepo(model.Task{ID: 7, Status: "notstarted", Assignee: "agent"})
+	pending := pendingTaskRepo(entity.Task{ID: 7, Status: "notstarted", Assignee: "agent"})
 
 	if got := ps.pollOnce(pending); got != 7 {
 		t.Fatalf("offered task %d, want 7", got)
@@ -254,8 +252,8 @@ func TestPollOnceOffersATaskPutBackWithinOneInterval(t *testing.T) {
 // to move on.
 func TestPollOnceDoesNotStarveANewerTaskBehindAStuckOne(t *testing.T) {
 	ps := pushServer(t)
-	stuck := model.Task{ID: 7, Status: "notstarted", Assignee: "agent", SortOrder: 1}
-	newer := model.Task{ID: 8, Status: "notstarted", Assignee: "agent", SortOrder: 2}
+	stuck := entity.Task{ID: 7, Status: "notstarted", Assignee: "agent", SortOrder: 1}
+	newer := entity.Task{ID: 8, Status: "notstarted", Assignee: "agent", SortOrder: 2}
 	repo := pendingTaskRepo(stuck, newer)
 
 	// Four ticks, the way the live reproduction ran. The newer task has to be
@@ -279,9 +277,9 @@ func TestPollOnceOffersOneTaskPerTick(t *testing.T) {
 	ps := pushServer(t)
 
 	got := ps.pollOnce(pendingTaskRepo(
-		model.Task{ID: 7, Status: "notstarted", Assignee: "agent", SortOrder: 1},
-		model.Task{ID: 8, Status: "notstarted", Assignee: "agent", SortOrder: 2},
-		model.Task{ID: 9, Status: "notstarted", Assignee: "agent", SortOrder: 3},
+		entity.Task{ID: 7, Status: "notstarted", Assignee: "agent", SortOrder: 1},
+		entity.Task{ID: 8, Status: "notstarted", Assignee: "agent", SortOrder: 2},
+		entity.Task{ID: 9, Status: "notstarted", Assignee: "agent", SortOrder: 3},
 	))
 
 	if got != 7 {
@@ -294,9 +292,9 @@ func TestPollOnceOffersOneTaskPerTick(t *testing.T) {
 func TestPollOnceRotatesInQueueOrder(t *testing.T) {
 	ps := pushServer(t)
 	repo := pendingTaskRepo(
-		model.Task{ID: 9, Status: "notstarted", Assignee: "agent", SortOrder: 3},
-		model.Task{ID: 7, Status: "notstarted", Assignee: "agent", SortOrder: 1},
-		model.Task{ID: 8, Status: "notstarted", Assignee: "agent", SortOrder: 2},
+		entity.Task{ID: 9, Status: "notstarted", Assignee: "agent", SortOrder: 3},
+		entity.Task{ID: 7, Status: "notstarted", Assignee: "agent", SortOrder: 1},
+		entity.Task{ID: 8, Status: "notstarted", Assignee: "agent", SortOrder: 2},
 	)
 
 	var got []int64
@@ -316,8 +314,8 @@ func TestPollOnceRotatesInQueueOrder(t *testing.T) {
 func TestPollOnceKeepsRotatingWhenATaskIsTaken(t *testing.T) {
 	ps := pushServer(t)
 	all := pendingTaskRepo(
-		model.Task{ID: 7, Status: "notstarted", Assignee: "agent", SortOrder: 1},
-		model.Task{ID: 8, Status: "notstarted", Assignee: "agent", SortOrder: 2},
+		entity.Task{ID: 7, Status: "notstarted", Assignee: "agent", SortOrder: 1},
+		entity.Task{ID: 8, Status: "notstarted", Assignee: "agent", SortOrder: 2},
 	)
 
 	if got := ps.pollOnce(all); got != 7 {
@@ -326,15 +324,15 @@ func TestPollOnceKeepsRotatingWhenATaskIsTaken(t *testing.T) {
 	// 7 is taken; only 8 is left, and it must be offered rather than the
 	// rotation stalling on a task that is no longer pending.
 	only8 := pendingTaskRepo(
-		model.Task{ID: 7, Status: "ongoing", Assignee: "agent", SortOrder: 1},
-		model.Task{ID: 8, Status: "notstarted", Assignee: "agent", SortOrder: 2},
+		entity.Task{ID: 7, Status: "ongoing", Assignee: "agent", SortOrder: 1},
+		entity.Task{ID: 8, Status: "notstarted", Assignee: "agent", SortOrder: 2},
 	)
 	if got := ps.pollOnce(only8); got != 0 {
 		t.Fatalf("offered task %d while another was ongoing, want none", got)
 	}
 	done := pendingTaskRepo(
-		model.Task{ID: 7, Status: "completed", Assignee: "agent", SortOrder: 1},
-		model.Task{ID: 8, Status: "notstarted", Assignee: "agent", SortOrder: 2},
+		entity.Task{ID: 7, Status: "completed", Assignee: "agent", SortOrder: 1},
+		entity.Task{ID: 8, Status: "notstarted", Assignee: "agent", SortOrder: 2},
 	)
 	if got := ps.pollOnce(done); got != 8 {
 		t.Fatalf("offered task %d, want the one still pending (8)", got)
@@ -347,7 +345,7 @@ func TestPollOnceKeepsRotatingWhenATaskIsTaken(t *testing.T) {
 func TestPollOnceReconcilesEveryPendingTaskNotJustThoseBeforeAnOngoingOne(t *testing.T) {
 	ps := pushServer(t)
 	clears := countingClear(ps, nil)
-	pending := model.Task{ID: 8, Status: "notstarted", Assignee: "agent", ClearContext: true}
+	pending := entity.Task{ID: 8, Status: "notstarted", Assignee: "agent", ClearContext: true}
 
 	// Cleared once while nothing is ongoing.
 	ps.pollOnce(pendingTaskRepo(pending))
@@ -358,7 +356,7 @@ func TestPollOnceReconcilesEveryPendingTaskNotJustThoseBeforeAnOngoingOne(t *tes
 	// Now something is ongoing and is listed *before* the pending task. The
 	// pending task is still pending, so its clear must still be remembered.
 	ps.pollOnce(pendingTaskRepo(
-		model.Task{ID: 1, Status: "ongoing", Assignee: "agent"},
+		entity.Task{ID: 1, Status: "ongoing", Assignee: "agent"},
 		pending,
 	))
 
@@ -378,15 +376,15 @@ func TestPollOnceOffersOneTaskAtATime(t *testing.T) {
 	defer streamFor(ps, sessID)()
 
 	if got := ps.pollOnce(pendingTaskRepo(
-		model.Task{ID: 1, Status: "ongoing", Assignee: "agent"},
-		model.Task{ID: 7, Status: "notstarted", Assignee: "agent"},
+		entity.Task{ID: 1, Status: "ongoing", Assignee: "agent"},
+		entity.Task{ID: 7, Status: "notstarted", Assignee: "agent"},
 	)); got != 0 {
 		t.Fatalf("offered task %d while task 1 was ongoing, want none", got)
 	}
 
 	if got := ps.pollOnce(pendingTaskRepo(
-		model.Task{ID: 1, Status: "completed", Assignee: "agent"},
-		model.Task{ID: 7, Status: "notstarted", Assignee: "agent"},
+		entity.Task{ID: 1, Status: "completed", Assignee: "agent"},
+		entity.Task{ID: 7, Status: "notstarted", Assignee: "agent"},
 	)); got != 7 {
 		t.Fatalf("offered task %d once task 1 completed, want 7", got)
 	}
@@ -400,7 +398,7 @@ func TestPollOnceOffersOneTaskAtATime(t *testing.T) {
 // counted as the agent's own, blocking every push behind it.
 func TestPollOnceAsksTwoSeparateQueriesForItsOwnTasks(t *testing.T) {
 	ps := pushServer(t)
-	repo, asked := recordingTaskRepo(model.Task{ID: 7, Status: "notstarted", Assignee: "agent"})
+	repo, asked := recordingTaskRepo(entity.Task{ID: 7, Status: "notstarted", Assignee: "agent"})
 	ps.pollOnce(repo)
 
 	if len(*asked) != 2 {
@@ -425,7 +423,7 @@ func TestPollOnceAsksTwoSeparateQueriesForItsOwnTasks(t *testing.T) {
 // hourly status-check message — but that is never a "notstarted" query.)
 func TestPollOnceSkipsThePendingQueryWhenFull(t *testing.T) {
 	ps := pushServer(t)
-	repo, asked := recordingTaskRepo(model.Task{ID: 1, Status: "ongoing", Assignee: "agent"})
+	repo, asked := recordingTaskRepo(entity.Task{ID: 1, Status: "ongoing", Assignee: "agent"})
 	ps.pollOnce(repo)
 
 	for _, req := range *asked {
@@ -440,8 +438,8 @@ func TestPollOnceOffersNothingWhileATaskIsOngoing(t *testing.T) {
 	ps := pushServer(t)
 
 	got := ps.pollOnce(pendingTaskRepo(
-		model.Task{ID: 1, Status: "ongoing", Assignee: "agent"},
-		model.Task{ID: 7, Status: "notstarted", Assignee: "agent"},
+		entity.Task{ID: 1, Status: "ongoing", Assignee: "agent"},
+		entity.Task{ID: 7, Status: "notstarted", Assignee: "agent"},
 	))
 
 	if got != 0 {
@@ -455,7 +453,7 @@ func TestPollOnceSkipsAnArchivedWorkspace(t *testing.T) {
 	now := time.Now()
 	ps.archivedAt = &now
 
-	if got := ps.pollOnce(pendingTaskRepo(model.Task{ID: 7, Status: "notstarted", Assignee: "agent"})); got != 0 {
+	if got := ps.pollOnce(pendingTaskRepo(entity.Task{ID: 7, Status: "notstarted", Assignee: "agent"})); got != 0 {
 		t.Fatalf("an archived workspace offered task %d", got)
 	}
 }
@@ -464,7 +462,7 @@ func TestPollOnceSkipsAnArchivedWorkspace(t *testing.T) {
 func TestPollOnceSurvivesARepositoryError(t *testing.T) {
 	ps := pushServer(t)
 
-	got := ps.pollOnce(listTasksFunc(func(context.Context, base.TaskFilter, int64) ([]model.Task, error) {
+	got := ps.pollOnce(listTasksFunc(func(context.Context, ListTasksFilter) ([]entity.Task, error) {
 		return nil, errNotTheRealThing
 	}))
 
@@ -479,8 +477,8 @@ func TestPollOnceOffersThePendingTasksInOrder(t *testing.T) {
 	ps := pushServer(t)
 
 	got := ps.pollOnce(pendingTaskRepo(
-		model.Task{ID: 8, Status: "notstarted", Assignee: "agent", SortOrder: 2},
-		model.Task{ID: 7, Status: "notstarted", Assignee: "agent", SortOrder: 1},
+		entity.Task{ID: 8, Status: "notstarted", Assignee: "agent", SortOrder: 2},
+		entity.Task{ID: 7, Status: "notstarted", Assignee: "agent", SortOrder: 1},
 	))
 
 	if got != 7 {
@@ -495,9 +493,9 @@ func TestPollOnceFallsBackToCreationTimeThenID(t *testing.T) {
 	made := time.Now()
 
 	got := ps.pollOnce(pendingTaskRepo(
-		model.Task{ID: 9, Status: "notstarted", Assignee: "agent", CreatedAt: made},
-		model.Task{ID: 7, Status: "notstarted", Assignee: "agent", CreatedAt: made},
-		model.Task{ID: 8, Status: "notstarted", Assignee: "agent", CreatedAt: made.Add(-time.Hour)},
+		entity.Task{ID: 9, Status: "notstarted", Assignee: "agent", CreatedAt: made},
+		entity.Task{ID: 7, Status: "notstarted", Assignee: "agent", CreatedAt: made},
+		entity.Task{ID: 8, Status: "notstarted", Assignee: "agent", CreatedAt: made.Add(-time.Hour)},
 	))
 
 	if got != 8 {
@@ -509,9 +507,9 @@ func TestPollOnceFallsBackToCreationTimeThenID(t *testing.T) {
 func TestPollOnceCarriesTheTaskAttachments(t *testing.T) {
 	ps := pushServer(t)
 
-	got := ps.pollOnce(pendingTaskRepo(model.Task{
+	got := ps.pollOnce(pendingTaskRepo(entity.Task{
 		ID: 7, Status: "notstarted", Assignee: "agent",
-		Attachments: []byte(`[{"id":"a1","filename":"trace.log","mimeType":"text/plain"}]`),
+		Attachments: storedAttachments(`[{"id":"a1","filename":"trace.log","mimeType":"text/plain"}]`),
 	}))
 
 	if got != 7 {
@@ -536,21 +534,6 @@ func TestSendChannelNotificationWithNoServerDoesNotPanic(t *testing.T) {
 	ps := pushServer(t)
 
 	ps.SendChannelNotification(context.Background(), 7, "next task")
-}
-
-// pollRepo is a repository that answers only ListTasks, so StartPoller's own
-// loop can be driven without standing up the real one.
-type pollRepo struct {
-	base.Repository
-	list listTasksFunc
-}
-
-func (r pollRepo) ListTasks(ctx context.Context, req base.TaskFilter, userID int64) ([]model.Task, error) {
-	return r.list(ctx, req, userID)
-}
-
-func (r pollRepo) CountTasks(ctx context.Context, req base.TaskFilter, userID int64) (int64, error) {
-	return listTasksFunc(r.list).CountTasks(ctx, req, userID)
 }
 
 // The loop itself: it ticks until the server is closed, and closing it is what
@@ -580,10 +563,10 @@ func TestStartPollerTicksAndStopsWhenTheServerCloses(t *testing.T) {
 
 	ticked := make(chan struct{})
 	var once sync.Once
-	ps.StartPoller(pollRepo{list: func(context.Context, base.TaskFilter, int64) ([]model.Task, error) {
+	ps.StartPoller(listTasksFunc(func(context.Context, ListTasksFilter) ([]entity.Task, error) {
 		once.Do(func() { close(ticked) })
-		return []model.Task{{ID: 7, Status: "notstarted", Assignee: "agent"}}, nil
-	}})
+		return []entity.Task{{ID: 7, Status: "notstarted", Assignee: "agent"}}, nil
+	}))
 
 	select {
 	case <-ticked:
@@ -622,23 +605,14 @@ func TestSendChannelNotificationHandsALinkTheFilesByTheirLinks(t *testing.T) {
 func TestPollOnceHandsALinkTheTasksFiles(t *testing.T) {
 	ps := pushServer(t)
 	l := attachLink(ps, "acp1:a")
-	repo := pendingTaskRepo(model.Task{ID: 7, Status: "notstarted", Assignee: "agent",
-		Attachments: []byte(`[{"id":"a1","filename":"spec.pdf","mimeType":"application/pdf","url":"https://h/storage/a1"}]`)})
+	repo := pendingTaskRepo(entity.Task{ID: 7, Status: "notstarted", Assignee: "agent",
+		Attachments: storedAttachments(`[{"id":"a1","filename":"spec.pdf","mimeType":"application/pdf","url":"https://h/storage/a1"}]`)})
 
 	ps.pollOnce(repo)
 
 	want := []agentlink.Attachment{{Name: "spec.pdf", MimeType: "application/pdf", URL: "https://h/storage/a1"}}
 	if !reflect.DeepEqual(l.attachments, want) {
 		t.Fatalf("the link got %+v, want %+v", l.attachments, want)
-	}
-}
-
-func TestModelAttachmentsThatDoNotParseAreNone(t *testing.T) {
-	if got := modelAttachments([]byte(`{not json`)); got != nil {
-		t.Fatalf("got %+v, want none", got)
-	}
-	if got := formatModelAttachments([]byte(`{not json`)); got != "" {
-		t.Fatalf("formatted %q, want nothing", got)
 	}
 }
 

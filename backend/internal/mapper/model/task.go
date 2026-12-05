@@ -56,6 +56,53 @@ func FromTaskModelToTaskEntity(m model.Task) entity.Task {
 	}
 }
 
+func FromTaskModelsToTaskEntities(ms []model.Task) []entity.Task {
+	res := make([]entity.Task, len(ms))
+	for i, m := range ms {
+		res[i] = FromTaskModelToTaskEntity(m)
+	}
+	return res
+}
+
+// FromTaskEntityToTaskModel is the task's row. Its messages and tool calls
+// are rows of their own, written apart from it, and its attachments are
+// encoded only when it has some, so a task without leaves the column empty.
+func FromTaskEntityToTaskModel(e entity.Task) model.Task {
+	m := model.Task{
+		ID:                    e.ID,
+		CreatedAt:             e.CreatedAt,
+		UpdatedAt:             e.UpdatedAt,
+		WorkspaceID:           e.WorkspaceID,
+		UserID:                e.UserID,
+		CreatedBy:             e.CreatedBy,
+		Assignee:              e.Assignee,
+		Status:                e.Status,
+		Title:                 e.Title,
+		Body:                  e.Body,
+		Response:              e.Response,
+		ReplyText:             e.ReplyText,
+		CronSchedule:          e.CronSchedule,
+		ParentID:              e.ParentID,
+		SortOrder:             e.SortOrder,
+		AllowAllCommands:      e.AllowAllCommands,
+		ClearContext:          e.ClearContext,
+		EventID:               e.EventID,
+		WorkflowID:            e.WorkflowID,
+		WorkflowDepth:         e.WorkflowDepth,
+		CompletionTriggerType: e.CompletionTriggerType,
+		CreatedByWorkspaceID:  e.CreatedByWorkspaceID,
+		AgentNoteID:           e.AgentNoteID,
+		AgentID:               e.ChosenAgentID,
+		AgentModelID:          e.ChosenModelID,
+		AgentEffortID:         e.ChosenEffortID,
+	}
+	if len(e.Attachments) > 0 {
+		// An attachment is strings alone, which always encode.
+		m.Attachments, _ = json.Marshal(e.Attachments)
+	}
+	return m
+}
+
 func FromMessageModelToMessageEntity(msg model.Message) entity.Message {
 	var msgAtts []entity.Attachment
 	if len(msg.Attachments) > 0 {
@@ -74,6 +121,7 @@ func FromMessageModelToMessageEntity(msg model.Message) entity.Message {
 		Text:          msg.Text,
 		Attachments:   msgAtts,
 		Metadata:      metadata,
+		MetadataJSON:  msg.Metadata,
 		AgentID:       msg.AgentID,
 		AgentModelID:  msg.AgentModelID,
 		AgentEffortID: msg.AgentEffortID,

@@ -14,6 +14,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 )
 
@@ -69,7 +70,7 @@ func TestHandOffTask_GivesTheTaskToTheNewAgent(t *testing.T) {
 	if divider.Text != "Handed off · claude-code → codex-acp · gpt-5 · high" {
 		t.Errorf("divider text = %q", divider.Text)
 	}
-	if f := posted[1]; f.ID != 102 || f.Sender != "human" || f.Text != "Pick it up from the fork path" || !IsFollowUp(f) {
+	if f := posted[1]; f.ID != 102 || f.Sender != "human" || f.Text != "Pick it up from the fork path" || !IsFollowUp(modelMapper.FromMessageModelToMessageEntity(f)) {
 		t.Errorf("follow-up %+v, want the human's text as a follow-up", f)
 	}
 }

@@ -20,7 +20,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
@@ -120,7 +119,7 @@ func TestToolsRememberTheSessionsTask(t *testing.T) {
 		replies := 0
 		ps := permissionServer(t, &replies)
 		ps.idgen = fixedIDs(t, 55)
-		ps.createTask = func(_ context.Context, task model.Task) (model.Task, error) { return task, nil }
+		ps.createTask = func(_ context.Context, task entity.Task) (entity.Task, error) { return task, nil }
 		ss := namedSession(t, ps, "session-create")
 
 		res, _, _ := ps.handleCreateTask(context.Background(), callOn(ss), CreateTaskParams{Title: "t", Body: "b"})
@@ -149,7 +148,7 @@ func TestToolsRememberTheSessionsTask(t *testing.T) {
 	t.Run("getTask with no task named", func(t *testing.T) {
 		replies := 0
 		ps := permissionServer(t, &replies)
-		ps.getNextTask = func(context.Context) (model.Task, error) { return model.Task{ID: 77, Title: "next"}, nil }
+		ps.getNextTask = func(context.Context) (entity.Task, error) { return entity.Task{ID: 77, Title: "next"}, nil }
 		ss := namedSession(t, ps, "session-next")
 
 		res, _, _ := ps.handleGetTask(context.Background(), callOn(ss), GetTaskParams{})
@@ -189,12 +188,12 @@ func TestHandlers_ReportAFailingStore(t *testing.T) {
 	ps := permissionServer(t, &replies)
 	ctx := context.Background()
 	ps.idgen = fixedIDs(t, 55)
-	ps.createTask = func(context.Context, model.Task) (model.Task, error) { return model.Task{}, errNotTheRealThing }
-	ps.updateStatus = func(context.Context, int64, string) (model.Task, error) { return model.Task{}, errNotTheRealThing }
+	ps.createTask = func(context.Context, entity.Task) (entity.Task, error) { return entity.Task{}, errNotTheRealThing }
+	ps.updateStatus = func(context.Context, int64, string) (entity.Task, error) { return entity.Task{}, errNotTheRealThing }
 	ps.reply = func(context.Context, string, string, []entity.Attachment, any) (int64, error) {
 		return 0, errNotTheRealThing
 	}
-	ps.getTask = func(context.Context, int64) (model.Task, error) { return model.Task{}, errNotTheRealThing }
+	ps.getTask = func(context.Context, int64) (entity.Task, error) { return entity.Task{}, errNotTheRealThing }
 	ps.publishEvent = func(context.Context, string, string, []entity.EventFAQ, WorkflowRunContext) error {
 		return errNotTheRealThing
 	}
@@ -223,7 +222,7 @@ func TestCurrentWorkflowRun_NoTaskIsNoRun(t *testing.T) {
 	ps := permissionServer(t, &replies)
 	ctx := context.Background()
 	ps.sessionTasks = map[string]int64{}
-	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) { return nil, nil }
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
 
 	if got := ps.currentWorkflowRun(ctx, nil, ""); got != (WorkflowRunContext{}) {
 		t.Errorf("nothing to go on gave run %+v", got)
@@ -235,13 +234,13 @@ func TestCurrentWorkflowRun_NoTaskIsNoRun(t *testing.T) {
 	}
 
 	ps.sessionTasks["session-run"] = 42
-	ps.getTask = func(context.Context, int64) (model.Task, error) { return model.Task{}, errNotTheRealThing }
+	ps.getTask = func(context.Context, int64) (entity.Task, error) { return entity.Task{}, errNotTheRealThing }
 	if got := ps.currentWorkflowRun(ctx, callOn(ss), ""); got != (WorkflowRunContext{}) {
 		t.Errorf("a task that cannot be read gave run %+v", got)
 	}
 
-	ps.getTask = func(_ context.Context, id int64) (model.Task, error) {
-		return model.Task{ID: id, WorkflowID: 9, WorkflowDepth: 2}, nil
+	ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
+		return entity.Task{ID: id, WorkflowID: 9, WorkflowDepth: 2}, nil
 	}
 	if got := ps.currentWorkflowRun(ctx, callOn(ss), ""); got != (WorkflowRunContext{WorkflowID: 9, Depth: 2}) {
 		t.Errorf("the session's task gave run %+v, want workflow 9 at depth 2", got)
@@ -251,7 +250,7 @@ func TestCurrentWorkflowRun_NoTaskIsNoRun(t *testing.T) {
 // A cursor before the start reads from the start, and one past the end reads
 // nothing.
 func TestBuildConversationJSON_ClampsTheCursor(t *testing.T) {
-	task := model.Task{Messages: []model.Message{{ID: 1, Text: "first"}, {ID: 2, Text: "second"}}}
+	task := entity.Task{Messages: storedMessages([]model.Message{{ID: 1, Text: "first"}, {ID: 2, Text: "second"}})}
 
 	if got := buildConversationJSON(task, -3, 0); !strings.Contains(got, "first") || !strings.Contains(got, `"cursor":2`) {
 		t.Errorf("a negative cursor read %s, want from the start", got)
@@ -355,8 +354,8 @@ func TestNotificationMiddleware_AnswersWhatIsAlreadyAllowed(t *testing.T) {
 			replies := 0
 			ps := permissionServer(t, &replies)
 			ps.autoAllowedTools = tc.rules
-			ps.getTask = func(_ context.Context, id int64) (model.Task, error) {
-				return model.Task{ID: id, AllowAllCommands: tc.allowAll}, nil
+			ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
+				return entity.Task{ID: id, AllowAllCommands: tc.allowAll}, nil
 			}
 			var recorded []string
 			ps.idgen = fixedIDs(t, 5)
@@ -389,7 +388,7 @@ func TestNotificationMiddleware_AnswersAnAllowedRequestWithNoTask(t *testing.T) 
 	ps := permissionServer(t, &replies)
 	ps.autoAllowedTools = []string{"Read"}
 	ps.sessionTasks = map[string]int64{}
-	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) { return nil, nil }
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
 	ss := namedSession(t, ps, "session-taskless")
 	link := verdictLink{fakeLink: &fakeLink{id: "session-taskless"}, delivered: make(chan string, 1)}
 	ps.AttachAgentLink(link)
@@ -449,7 +448,7 @@ func TestNotificationMiddleware_DropsARequestWithNoTask(t *testing.T) {
 	replies := 0
 	ps := permissionServer(t, &replies)
 	ps.sessionTasks = map[string]int64{}
-	ps.listTasks = func(context.Context, ListTasksFilter) ([]model.Task, error) { return nil, nil }
+	ps.listTasks = func(context.Context, ListTasksFilter) ([]entity.Task, error) { return nil, nil }
 	ss := namedSession(t, ps, "session-lost")
 
 	relayThroughMiddleware(t, ps, middlewareRequest(ss, agentlink.PermissionRequest{RequestID: "req-lost", ToolName: "Write"}))
@@ -489,11 +488,11 @@ func TestSendVerdict_FilesUnderTheRequestsOwnTask(t *testing.T) {
 			replies := 0
 			ps := permissionServer(t, &replies)
 			ss := namedSession(t, ps, "session-verdict")
-			ps.getTask = func(_ context.Context, id int64) (model.Task, error) {
+			ps.getTask = func(_ context.Context, id int64) (entity.Task, error) {
 				if id == 999 {
-					return model.Task{}, errNotTheRealThing
+					return entity.Task{}, errNotTheRealThing
 				}
-				return model.Task{ID: id}, nil
+				return entity.Task{ID: id}, nil
 			}
 			statuses := &toolCallStatuses{}
 			ps.updateToolCallStatus = statuses.update(tc.err)
@@ -605,7 +604,7 @@ func TestPush_ToASessionWithNoStream(t *testing.T) {
 	tokens := mock_auth.NewMockTokenService(gomock.NewController(t))
 	tokens.EXPECT().ValidateToken(gomock.Any()).Return(nil, errNotTheRealThing).AnyTimes()
 	ps.tokenSvc = tokens
-	ps.getTask = func(_ context.Context, id int64) (model.Task, error) { return model.Task{ID: id}, nil }
+	ps.getTask = func(_ context.Context, id int64) (entity.Task, error) { return entity.Task{ID: id}, nil }
 	srv := httptest.NewServer(ps.Handler())
 	t.Cleanup(srv.Close)
 
@@ -714,7 +713,7 @@ func TestDeliverHeldVerdicts_OnlyThatSessions(t *testing.T) {
 func TestPollOnce_SurvivesAFailingPendingQuery(t *testing.T) {
 	ps := pushServer(t)
 
-	got := ps.pollOnce(listTasksFunc(func(_ context.Context, req base.TaskFilter, _ int64) ([]model.Task, error) {
+	got := ps.pollOnce(listTasksFunc(func(_ context.Context, req ListTasksFilter) ([]entity.Task, error) {
 		if slices.Contains(req.Status, "notstarted") {
 			return nil, errNotTheRealThing
 		}

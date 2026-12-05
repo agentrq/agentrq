@@ -44,18 +44,17 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/agentrq/agentrq/backend/internal/service/taskinstruction"
 	"github.com/mustafaturan/monoflake"
-	"gorm.io/datatypes"
 )
 
 // CreateTaskFunc is a callback the MCP server calls when an LLM creates a task.
 // The controller layer provides this so the MCP package doesn't import the controller.
-type CreateTaskFunc func(ctx context.Context, task model.Task) (model.Task, error)
-type UpdateTaskStatusFunc func(ctx context.Context, taskID int64, status string) (model.Task, error)
+type CreateTaskFunc func(ctx context.Context, task entity.Task) (entity.Task, error)
+type UpdateTaskStatusFunc func(ctx context.Context, taskID int64, status string) (entity.Task, error)
 
 // RegisterTaskAgentFunc files the names of the agent behind a status change
 // and returns it with the IDs the change records.
 type RegisterTaskAgentFunc func(ctx context.Context, a entity.TaskAgent) entity.TaskAgent
-type GetTaskFunc func(ctx context.Context, taskID int64) (model.Task, error)
+type GetTaskFunc func(ctx context.Context, taskID int64) (entity.Task, error)
 
 // ListTasksFilter specifies optional filters for listing tasks.
 type ListTasksFilter struct {
@@ -64,8 +63,8 @@ type ListTasksFilter struct {
 	Limit    int
 }
 
-type ListTasksFunc func(ctx context.Context, filter ListTasksFilter) ([]model.Task, error)
-type GetNextTaskFunc func(ctx context.Context) (model.Task, error)
+type ListTasksFunc func(ctx context.Context, filter ListTasksFilter) ([]entity.Task, error)
+type GetNextTaskFunc func(ctx context.Context) (entity.Task, error)
 type ReplyFunc func(ctx context.Context, chatID string, text string, attachments []entity.Attachment, metadata any) (int64, error)
 type UpdateMessageMetadataFunc func(ctx context.Context, taskID int64, messageID int64, metadata any) error
 
@@ -236,9 +235,9 @@ type WorkspaceServer struct {
 	connectedMu sync.Mutex
 	connected   bool
 	// pollMu serialises pollOnce: OfferNextTask runs it outside the poller's
-	// goroutine. pollRepo is the repository StartPoller was given.
-	pollMu   sync.Mutex
-	pollRepo taskLister
+	// goroutine. pollTasks is the lister StartPoller was given.
+	pollMu    sync.Mutex
+	pollTasks TaskLister
 	// toolNames is what this server's tools/list answers, kept once read.
 	toolNamesMu sync.Mutex
 	toolNames   map[string]struct{}
@@ -774,7 +773,7 @@ func (ps *WorkspaceServer) SendChannelNotification(ctx context.Context, taskID i
 	// An ongoing task whose agent has gone goes to one still here: the human
 	// switched agents, and a message for the one that left reaches nobody.
 	t := ps.routedTask(ctx, taskID)
-	agentID := t.AgentID
+	agentID := t.ChosenAgentID
 	switch {
 	case agentID == 0 && t.Status == "notstarted":
 		agentID = ps.claimUnnamed(ctx, taskID)
@@ -1083,14 +1082,14 @@ const ClearSettleDelay = 2 * time.Second
 // remembered and the push is not. Recorded only once it has actually gone out:
 // a workspace whose machine is offline has typed nothing, and remembering
 // that as done would skip it for good the moment the machine came back.
-func (ps *WorkspaceServer) prepareTerminalFor(ctx context.Context, task model.Task) {
+func (ps *WorkspaceServer) prepareTerminalFor(ctx context.Context, task entity.Task) {
 	if ps.prepareTerminal == nil || ps.wasPrepared(task.ID) {
 		return
 	}
 	prep := TerminalPrep{Clear: task.ClearContext}
 	// Only a task naming Claude Code names its model: another agent's is
 	// nothing Claude Code takes.
-	if task.AgentID != 0 {
+	if task.ChosenAgentID != 0 {
 		if c, ok := ps.AgentChoice(ctx, task.ID, claudeCodeAgent); ok {
 			prep.Model, prep.Effort = c.Model, c.Effort
 		}
@@ -1117,10 +1116,10 @@ func (ps *WorkspaceServer) prepareTerminalFor(ctx context.Context, task model.Ta
 
 // PrepareTerminalForTask is prepareTerminalFor for callers outside this package —
 // the REST handlers that push a newly-created or newly-reassigned task
-// immediately, rather than waiting for StartPoller. They hold an entity, not
-// a model.Task, and need nothing else off it than what prepareTerminalFor reads.
+// immediately, rather than waiting for StartPoller. They pass only what
+// prepareTerminalFor reads, and the agent the task names is read here.
 func (ps *WorkspaceServer) PrepareTerminalForTask(ctx context.Context, taskID int64, clearContext bool) {
-	ps.prepareTerminalFor(ctx, model.Task{ID: taskID, ClearContext: clearContext, AgentID: ps.taskAgentID(ctx, taskID)})
+	ps.prepareTerminalFor(ctx, entity.Task{ID: taskID, ClearContext: clearContext, ChosenAgentID: ps.taskAgentID(ctx, taskID)})
 }
 
 // claudeCodeAgent is what Claude Code goes by, as an MCP client and as an
@@ -1132,12 +1131,12 @@ const claudeCodeAgent = "claude-code"
 // gives it to. /clear reaches only Claude Code, so a task going to another
 // agent must not wipe Claude Code's context, which may be another task's.
 // With one agent the workspace is one lane, and the clear goes out as before.
-func (ps *WorkspaceServer) goesToClaudeCode(ctx context.Context, task model.Task) bool {
+func (ps *WorkspaceServer) goesToClaudeCode(ctx context.Context, task entity.Task) bool {
 	if ps.agentSessions == nil {
 		return true
 	}
-	if task.AgentID != 0 {
-		return ps.agentSessions.AgentID(claudeCodeAgent) == task.AgentID
+	if task.ChosenAgentID != 0 {
+		return ps.agentSessions.AgentID(claudeCodeAgent) == task.ChosenAgentID
 	}
 	if len(ps.Agents()) < 2 || ps.listTasks == nil {
 		return true
@@ -1197,7 +1196,7 @@ func (ps *WorkspaceServer) reconcilePreparedTaskIDs(stillNotStarted map[int64]st
 // stalling on a task that has gone.
 //
 // pendingTasks must already be sorted.
-func (ps *WorkspaceServer) nextOfferIndex(pendingTasks []model.Task) int {
+func (ps *WorkspaceServer) nextOfferIndex(pendingTasks []entity.Task) int {
 	for i, t := range pendingTasks {
 		if t.ID == ps.lastOfferedTaskID {
 			return (i + 1) % len(pendingTasks)
@@ -1206,12 +1205,13 @@ func (ps *WorkspaceServer) nextOfferIndex(pendingTasks []model.Task) int {
 	return 0
 }
 
-// taskLister is what a poll asks of the repository. Named so that a tick can
-// be exercised without standing up the whole repository, which is the only
-// reason the body below is a method rather than a closure.
-type taskLister interface {
-	ListTasks(ctx context.Context, req base.TaskFilter, userID int64) ([]model.Task, error)
-	CountTasks(ctx context.Context, req base.TaskFilter, userID int64) (int64, error)
+// TaskLister is what a poll asks about the workspace's tasks: the ones filter
+// names, and how many there are. An interface so that a tick can be exercised
+// without standing up the app, which is the only reason the body below is a
+// method rather than a closure.
+type TaskLister interface {
+	ListTasks(ctx context.Context, filter ListTasksFilter) ([]entity.Task, error)
+	CountTasks(ctx context.Context, filter ListTasksFilter) (int64, error)
 }
 
 // pollInterval is how often StartPoller goes looking for work. A var rather
@@ -1220,9 +1220,9 @@ type taskLister interface {
 var pollInterval = 60 * time.Second
 
 // StartPoller checks for pending tasks periodically and pushes them if no ongoing tasks exist.
-func (ps *WorkspaceServer) StartPoller(repo base.Repository) {
+func (ps *WorkspaceServer) StartPoller(tasks TaskLister) {
 	ps.pollMu.Lock()
-	ps.pollRepo = repo
+	ps.pollTasks = tasks
 	ps.pollMu.Unlock()
 	go func() {
 		ticker := time.NewTicker(pollInterval)
@@ -1233,7 +1233,7 @@ func (ps *WorkspaceServer) StartPoller(repo base.Repository) {
 				return
 			case <-ticker.C:
 			}
-			ps.pollOnce(repo)
+			ps.pollOnce(tasks)
 		}
 	}()
 }
@@ -1241,7 +1241,7 @@ func (ps *WorkspaceServer) StartPoller(repo base.Repository) {
 // pollOnce is one tick of StartPoller: hand the agent its next task, or ask an
 // agent already working for a status update. It reports the task it offered,
 // or 0 for a tick that offered none.
-func (ps *WorkspaceServer) pollOnce(repo taskLister) int64 {
+func (ps *WorkspaceServer) pollOnce(tasks TaskLister) int64 {
 	ps.pollMu.Lock()
 	defer ps.pollMu.Unlock()
 	ps.metadataMu.RLock()
@@ -1251,24 +1251,21 @@ func (ps *WorkspaceServer) pollOnce(repo taskLister) int64 {
 		return 0
 	}
 
-	uid := monoflake.IDFromBase62(ps.userID).Int64()
-
 	// Ask only how many of the agent's own tasks are ongoing — a COUNT, not a
 	// row fetch. Every tick needs this number and nothing else about those
 	// tasks, so there is no reason to hydrate a body, a response or an
 	// attachment list to get it.
-	ongoingReq := base.TaskFilter{
-		WorkspaceID: ps.workspaceID,
-		Status:      []string{"ongoing"},
-		Assignee:    "agent",
+	ongoingReq := ListTasksFilter{
+		Status:   []string{"ongoing"},
+		Assignee: "agent",
 	}
-	ongoingCount, err := repo.CountTasks(context.Background(), ongoingReq, uid)
+	ongoingCount, err := tasks.CountTasks(context.Background(), ongoingReq)
 	if err != nil {
 		return 0
 	}
 
 	// Each agent works on one task at a time: full while one is ongoing.
-	var ongoing []model.Task
+	var ongoing []entity.Task
 	if ongoingCount > 0 {
 		// The one case that does need an actual row: naming the task in the
 		// hourly status-check message. Asked for here, not above, because
@@ -1276,7 +1273,7 @@ func (ps *WorkspaceServer) pollOnce(repo taskLister) int64 {
 		if time.Since(ps.lastUpdateCheckAt) > time.Hour {
 			checkReq := ongoingReq
 			checkReq.Limit = 1
-			if rows, err := repo.ListTasks(context.Background(), checkReq, uid); err == nil && len(rows) > 0 {
+			if rows, err := tasks.ListTasks(context.Background(), checkReq); err == nil && len(rows) > 0 {
 				ongoingTask := rows[0]
 				msg := statusCheckMessage(ongoingTask)
 				ps.SendChannelNotification(context.Background(), ongoingTask.ID, msg)
@@ -1288,7 +1285,7 @@ func (ps *WorkspaceServer) pollOnce(repo taskLister) int64 {
 		if len(ps.Agents()) < 2 {
 			return 0
 		}
-		if ongoing, err = repo.ListTasks(context.Background(), ongoingReq, uid); err != nil {
+		if ongoing, err = tasks.ListTasks(context.Background(), ongoingReq); err != nil {
 			return 0
 		}
 	}
@@ -1299,12 +1296,11 @@ func (ps *WorkspaceServer) pollOnce(repo taskLister) int64 {
 	// updated_at DESC, not the FIFO order a single "notstarted" query gets,
 	// and limiting that combined order would drop the longest-waiting tasks
 	// first.
-	pendingReq := base.TaskFilter{
-		WorkspaceID: ps.workspaceID,
-		Status:      []string{"notstarted"},
-		Assignee:    "agent",
+	pendingReq := ListTasksFilter{
+		Status:   []string{"notstarted"},
+		Assignee: "agent",
 	}
-	pendingTasks, err := repo.ListTasks(context.Background(), pendingReq, uid)
+	pendingTasks, err := tasks.ListTasks(context.Background(), pendingReq)
 	if err != nil {
 		return 0
 	}
@@ -1317,8 +1313,8 @@ func (ps *WorkspaceServer) pollOnce(repo taskLister) int64 {
 
 	// A task waits for the agent it names rather than go to another, and for
 	// a free lane.
-	pendingTasks = slices.DeleteFunc(pendingTasks, func(t model.Task) bool {
-		_, ok := ps.roomFor(t.AgentID, ongoing)
+	pendingTasks = slices.DeleteFunc(pendingTasks, func(t entity.Task) bool {
+		_, ok := ps.roomFor(t.ChosenAgentID, ongoing)
 		return !ok
 	})
 
@@ -1349,10 +1345,10 @@ func (ps *WorkspaceServer) pollOnce(repo taskLister) int64 {
 		msg := "Next assigned task:\n" + taskIDLine(nextTask) + taskinstruction.Start(monoflake.ID(nextTask.ID).String()) +
 			ps.followUpBlock(context.Background(), nextTask) +
 			"\nDetails: " + ps.AgentTaskBody(context.Background(), nextTask.ID, nextTask.AgentNoteID, nextTask.Body)
-		if atts := formatModelAttachments(nextTask.Attachments); atts != "" {
+		if atts := formatAttachments(nextTask.Attachments); atts != "" {
 			msg += "\n" + atts
 		}
-		ps.SendChannelNotification(context.Background(), nextTask.ID, msg, modelAttachments(nextTask.Attachments)...)
+		ps.SendChannelNotification(context.Background(), nextTask.ID, msg, nextTask.Attachments...)
 		return nextTask.ID
 	}
 	return 0
@@ -1360,12 +1356,12 @@ func (ps *WorkspaceServer) pollOnce(repo taskLister) int64 {
 
 // taskIDLine is the "ID:" line that names a task to the agent. The title is
 // left out, since a browser's local model may have written it.
-func taskIDLine(t model.Task) string {
+func taskIDLine(t entity.Task) string {
 	return "ID: " + monoflake.ID(t.ID).String()
 }
 
 // statusCheckMessage asks the agent for an update on the task it is working on.
-func statusCheckMessage(t model.Task) string {
+func statusCheckMessage(t entity.Task) string {
 	return "Status Check: You are currently working on task " + monoflake.ID(t.ID).String() + ". Please provide a brief status update."
 }
 
@@ -1459,12 +1455,9 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 	// The attachments are filed under the task, so it needs its id first.
 	taskID := ps.idgen.NextID()
 
-	var attachmentsJSON string
-	if atts := toEntityAttachments(params.Attachments); len(atts) > 0 {
+	atts := toEntityAttachments(params.Attachments)
+	if len(atts) > 0 {
 		crud.SaveAttachments(ps.storage, ps.idgen, ps.contentID(), taskID, atts)
-		if b, err := json.Marshal(atts); err == nil {
-			attachmentsJSON = string(b)
-		}
 	}
 
 	now := time.Now()
@@ -1480,7 +1473,7 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 
 	eventID := monoflake.IDFromBase62(params.EventID).Int64()
 
-	t := model.Task{
+	t := entity.Task{
 		ID:           taskID,
 		CreatedAt:    now,
 		UpdatedAt:    now,
@@ -1491,13 +1484,10 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 		Status:       status,
 		Title:        params.Title,
 		Body:         params.Body,
+		Attachments:  atts,
 		CronSchedule: params.CronSchedule,
 		EventID:      eventID,
 		ClearContext: params.ClearContext,
-	}
-
-	if attachmentsJSON != "" {
-		t.Attachments = datatypes.JSON(attachmentsJSON)
 	}
 
 	created, err := ps.createTask(ctx, t)
@@ -1590,7 +1580,7 @@ func (ps *WorkspaceServer) handleUpdateTaskStatus(ctx context.Context, req *mcp.
 	// Push SSE event to human subscribers
 	ps.bus.Publish(ps.workspaceID, ps.userID, eventbus.Event{
 		Type:    "task.updated",
-		Payload: mapper.FromModelTaskToView(updated),
+		Payload: mapper.FromEntityTaskToView(updated),
 	})
 	if from != "" && from != updated.Status {
 		ps.bus.Publish(ps.workspaceID, ps.userID, eventbus.Event{
@@ -1815,19 +1805,12 @@ func AttachmentFormat(format string) (string, error) {
 }
 
 // findAttachment looks for an attachment among a task's own and its messages'.
-func findAttachment(task model.Task, id string) (entity.Attachment, bool) {
-	lists := []datatypes.JSON{task.Attachments}
+func findAttachment(task entity.Task, id string) (entity.Attachment, bool) {
+	lists := [][]entity.Attachment{task.Attachments}
 	for _, m := range task.Messages {
 		lists = append(lists, m.Attachments)
 	}
-	for _, raw := range lists {
-		if len(raw) == 0 {
-			continue
-		}
-		var atts []entity.Attachment
-		if json.Unmarshal(raw, &atts) != nil {
-			continue
-		}
+	for _, atts := range lists {
 		for _, a := range atts {
 			if a.ID == id {
 				return a, true
@@ -2160,7 +2143,7 @@ func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.Call
 func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolRequest, params GetTaskParams) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "getTask", clientIdentityFromRequest(req))
 
-	var task model.Task
+	var task entity.Task
 	header := "Task details:"
 
 	if params.TaskID == "" {
@@ -2216,7 +2199,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 	}
 	sb.WriteString(ps.followUpBlock(ctx, task))
 	fmt.Fprintf(&sb, "\nDetails: %s", ps.getTaskBody(ctx, task))
-	if atts := formatModelAttachments(task.Attachments); atts != "" {
+	if atts := formatAttachments(task.Attachments); atts != "" {
 		sb.WriteString("\n")
 		sb.WriteString(atts)
 	}
@@ -2235,7 +2218,7 @@ func (ps *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolR
 // form {"messages":[...],"total":N,"cursor":M}. permission_request messages are
 // filtered out (the LLM doesn't need allow/deny history) and attachments include
 // metadata only (no base64 data).
-func buildConversationJSON(task model.Task, cursor, limit int) string {
+func buildConversationJSON(task entity.Task, cursor, limit int) string {
 	if limit <= 0 {
 		limit = 5
 	}
@@ -2248,11 +2231,11 @@ func buildConversationJSON(task model.Task, cursor, limit int) string {
 		return allMessages[i].ID < allMessages[j].ID
 	})
 
-	messages := make([]model.Message, 0, len(allMessages))
+	messages := make([]entity.Message, 0, len(allMessages))
 	for _, m := range allMessages {
-		if len(m.Metadata) > 0 {
+		if len(m.MetadataJSON) > 0 {
 			var meta map[string]any
-			if err := json.Unmarshal(m.Metadata, &meta); err == nil {
+			if err := json.Unmarshal(m.MetadataJSON, &meta); err == nil {
 				if meta["type"] == "permission_request" {
 					continue
 				}
@@ -2283,19 +2266,14 @@ func buildConversationJSON(task model.Task, cursor, limit int) string {
 			URL      string `json:"url,omitempty"`
 		}
 		var attachments []attMeta
-		if len(m.Attachments) > 0 {
-			var atts []entity.Attachment
-			if err := json.Unmarshal(m.Attachments, &atts); err == nil {
-				for _, a := range atts {
-					if a.ID != "" {
-						attachments = append(attachments, attMeta{
-							ID:       a.ID,
-							Filename: a.Filename,
-							MimeType: a.MimeType,
-							URL:      a.URL,
-						})
-					}
-				}
+		for _, a := range m.Attachments {
+			if a.ID != "" {
+				attachments = append(attachments, attMeta{
+					ID:       a.ID,
+					Filename: a.Filename,
+					MimeType: a.MimeType,
+					URL:      a.URL,
+				})
 			}
 		}
 		item := map[string]any{
@@ -2304,11 +2282,11 @@ func buildConversationJSON(task model.Task, cursor, limit int) string {
 			"text":        m.Text,
 			"created_at":  m.CreatedAt,
 			"attachments": attachments,
-			"metadata":    string(m.Metadata),
+			"metadata":    string(m.MetadataJSON),
 		}
 		// A card is for the page: its text says the same, and its JSON
 		// would only fill the agent's context.
-		if meta, card := agentMetadata(m.Metadata); card {
+		if meta, card := agentMetadata(m.MetadataJSON); card {
 			item["metadata"] = meta
 			item["ui"] = true
 		}
@@ -3108,20 +3086,9 @@ func (ps *WorkspaceServer) linkAttachments(taskID int64, atts []entity.Attachmen
 	return out
 }
 
-// modelAttachments reads the attachments stored as raw JSON on a row, none
-// when they do not parse.
-func modelAttachments(raw []byte) []entity.Attachment {
-	var atts []entity.Attachment
-	if len(raw) > 0 && json.Unmarshal(raw, &atts) != nil {
-		return nil
-	}
-	return atts
-}
-
-// formatModelAttachments builds an attachment summary from raw JSON (model.Task.Attachments)
-// for inclusion in LLM notifications so the agent can call getAttachment.
-func formatModelAttachments(raw []byte) string {
-	atts := modelAttachments(raw)
+// formatAttachments builds an attachment summary for inclusion in LLM
+// notifications so the agent can call getAttachment.
+func formatAttachments(atts []entity.Attachment) string {
 	parts := make([]string, 0, len(atts))
 	for _, a := range atts {
 		if a.ID != "" {
