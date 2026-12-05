@@ -5,15 +5,20 @@
 package app
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mustafaturan/monoflake"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
 // The agent changes a card already in its task by replying with a ui that
@@ -218,6 +223,112 @@ func TestWorkspaceMCP_ToolCalls(t *testing.T) {
 			t.Errorf("live event\n %s\nwant\n %s", got[0], event(tc))
 		}
 	})
+}
+
+// The human answers a permission request through the API: the request's
+// message gains the answer, merged into what it held, and the tool call takes
+// its status.
+func TestWorkspaceMCP_PermissionAnswer(t *testing.T) {
+	env := newPinEnv(t, "claude-code")
+	ctx := context.Background()
+	live := recordLiveEvents(t, env.app)
+	id := env.create(t, map[string]any{"title": "Answer", "body": "Ask first"})
+	b62, ws := monoflake.ID(id).String(), monoflake.ID(pinWorkspaceID).String()
+	env.agent.notify("notifications/claude/channel/permission_request", map[string]any{
+		"request_id": "req-3", "task_id": b62, "tool_name": "Bash", "description": "List files", "input_preview": "ls",
+	})
+	live.toolCallEvents(t, 1)
+	ms, err := env.repo.ListMessages(ctx, id)
+	if err != nil || len(ms) != 1 {
+		t.Fatalf("%d messages (%v), want the request's one", len(ms), err)
+	}
+	asked := ms[0]
+	if want := `{"description":"List files","inputPreview":"ls","requestId":"req-3","status":"pending","toolName":"Bash","type":"permission_request"}`; string(asked.Metadata) != want {
+		t.Fatalf("request stored as %s, want %s", asked.Metadata, want)
+	}
+
+	heard := env.agent.listen(t)
+	tokens := auth.NewTokenService(auth.TokenConfig{APISecret: "acp-test-secret", MCPSecret: "acp-test-secret"})
+	token, err := tokens.CreateToken(monoflake.ID(pinUserID).String(), "pins@example.com", "Pins", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/workspaces/"+ws+"/tasks/"+b62+"/permission",
+		strings.NewReader(`{"requestId":"req-3","behavior":"allow"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(&http.Cookie{Name: "at", Value: token})
+	w := httptest.NewRecorder()
+	env.app.server.(http.Handler).ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("the answer got %d: %s", w.Code, w.Body.String())
+	}
+
+	select {
+	case got := <-heard:
+		if want := `{"jsonrpc":"2.0","method":"notifications/claude/channel/permission","params":{"behavior":"allow","request_id":"req-3"}}`; got != want {
+			t.Errorf("the agent heard\n %s\nwant\n %s", got, want)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the agent heard nothing")
+	}
+
+	ms, err = env.repo.ListMessages(ctx, id)
+	if err != nil || len(ms) != 1 {
+		t.Fatalf("%d messages (%v), want the request's one", len(ms), err)
+	}
+	if want := `{"description":"List files","inputPreview":"ls","requestId":"req-3","status":"allow","toolName":"Bash","type":"permission_request"}`; string(ms[0].Metadata) != want || ms[0].Text != asked.Text {
+		t.Errorf("request now %q %s, want %q %s", ms[0].Text, ms[0].Metadata, asked.Text, want)
+	}
+	tcs, err := env.repo.ListToolCalls(ctx, id, 0, 10)
+	if err != nil || len(tcs) != 1 || tcs[0].Status != "allowed" {
+		t.Fatalf("tool calls %+v (%v), want the one, allowed", tcs, err)
+	}
+	if got, want := live.toolCallEvents(t, 1)[0], `{"type":"toolCall.updated","payload":{"workspaceId":"`+ws+`","toolCall":{"id":"`+monoflake.ID(tcs[0].ID).String()+
+		`","createdAt":"`+tcs[0].CreatedAt.Format(time.RFC3339Nano)+`","taskId":"`+b62+`","toolName":"Bash","description":"List files","inputPreview":"ls","status":"allowed"}}}`; got != want {
+		t.Errorf("live event\n %s\nwant\n %s", got, want)
+	}
+	env.events.expect(t, asked.ID,
+		agentEvent(entity.ActionMessageCreate, entity.ResourceMessage, asked.ID),
+		entity.CRUDEvent{Action: entity.ActionMessageUpdate, WorkspaceID: pinWorkspaceID, UserID: pinUserID, ResourceType: entity.ResourceMessage, ResourceID: asked.ID, Actor: entity.ActorHuman, Origin: entity.OriginAPI})
+}
+
+// listen opens the agent's stream for what the server sends it unasked, as
+// an agent does, and returns each message's data.
+func (ag *pinAgent) listen(t *testing.T) <-chan string {
+	t.Helper()
+	srv := httptest.NewServer(ag.handler)
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+ag.path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = "localhost"
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+ag.token)
+	req.Header.Set("Mcp-Session-Id", ag.session)
+	req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("the stream answered %d", resp.StatusCode)
+	}
+	t.Cleanup(func() {
+		cancel()
+		resp.Body.Close()
+		srv.Close()
+	})
+	out := make(chan string, 8)
+	go func() {
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			if data, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+				out <- data
+			}
+		}
+	}()
+	return out
 }
 
 func jsonString(s string) string {
