@@ -97,7 +97,7 @@
            isCollapsed && !isMobileMenuOpen ? 'w-16' : 'w-64',
            isMobileMenuOpen ? 'w-[280px] shadow-2xl' : ''
          ]">
-      <div :class="[isCollapsed ? 'px-2 py-4' : 'p-4']" class="flex flex-col min-h-0 grow">
+      <div :class="[isCollapsed ? 'px-2 py-4' : 'p-4 md:px-2']" class="flex flex-col min-h-0 grow">
         <!-- Sidebar Header -->
         <div :class="[
           'relative border-b border-transparent pb-1 flex transition-all duration-300',

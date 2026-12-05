@@ -51,6 +51,12 @@ describe('the content box inside the card', () => {
     expect(footer).toEqual(expect.arrayContaining(['pb-4', 'md:pb-0']))
   })
 
+  // 8px here plus each row's own px-2 keeps the sidebar's rows 16px from the
+  // screen and from the card, expanded or not; the phone drawer keeps p-4.
+  it('pads the expanded sidebar as the collapsed one on a wide window', () => {
+    expect(read('App.vue')).toContain(`<div :class="[isCollapsed ? 'px-2 py-4' : 'p-4 md:px-2']"`)
+  })
+
   // 8px here plus each column's px-2 puts the cards on the title's 16px edge.
   it("lines the board's cards up with the page title, keeping a phone's padding", () => {
     const board = classesOf(read('views/KanbanBoardView.vue'), 'flex-1 flex gap-2 md:gap-3')
