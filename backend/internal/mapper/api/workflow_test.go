@@ -8,10 +8,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -45,36 +43,6 @@ func TestFromGetWorkflowResponseEntityToHTTPResponse_Layout(t *testing.T) {
 				t.Errorf("unset start event should be omitted: %s", raw)
 			}
 		})
-	}
-}
-
-func TestFromModelWorkflowToEntity(t *testing.T) {
-	at := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	got := FromModelWorkflowToEntity(model.Workflow{
-		ID: 5, CreatedAt: at, UpdatedAt: at, UserID: 9, Name: "release",
-		Description: "d", StartEventID: 10, Layout: []byte(`{"x":1}`),
-	})
-	want := entity.Workflow{
-		ID: 5, CreatedAt: at, UpdatedAt: at, UserID: 9, Name: "release",
-		Description: "d", StartEventID: 10, Layout: `{"x":1}`,
-	}
-	if got != want {
-		t.Errorf("got %+v, want %+v", got, want)
-	}
-}
-
-func TestFromModelWorkflowStepToEntity(t *testing.T) {
-	at := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	got := FromModelWorkflowStepToEntity(model.WorkflowStep{
-		ID: 300, CreatedAt: at, UpdatedAt: at, WorkflowID: 5, UserID: 9, EventID: 10,
-		WorkspaceID: 20, EmitEventID: 11, Title: "t", Body: "b", Assignee: "agent", AllowAllCommands: true,
-	})
-	want := entity.WorkflowStep{
-		ID: 300, CreatedAt: at, UpdatedAt: at, WorkflowID: 5, UserID: 9, EventID: 10,
-		WorkspaceID: 20, EmitEventID: 11, Title: "t", Body: "b", Assignee: "agent", AllowAllCommands: true,
-	}
-	if got != want {
-		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
 

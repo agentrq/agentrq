@@ -13,7 +13,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/service/schedule"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/gorm"
@@ -74,7 +74,7 @@ func (c *controller) CreateEvent(ctx context.Context, req entity.CreateEventRequ
 		}
 		return nil, err
 	}
-	return &entity.CreateEventResponse{Event: mapper.FromModelEventToEntity(created)}, nil
+	return &entity.CreateEventResponse{Event: modelMapper.FromEventModelToEventEntity(created)}, nil
 }
 
 func (c *controller) GetEvent(ctx context.Context, req entity.GetEventRequest) (*entity.GetEventResponse, error) {
@@ -83,7 +83,7 @@ func (c *controller) GetEvent(ctx context.Context, req entity.GetEventRequest) (
 	if err != nil {
 		return nil, err
 	}
-	return &entity.GetEventResponse{Event: mapper.FromModelEventToEntity(e)}, nil
+	return &entity.GetEventResponse{Event: modelMapper.FromEventModelToEventEntity(e)}, nil
 }
 
 func (c *controller) ListEvents(ctx context.Context, req entity.ListEventsRequest) (*entity.ListEventsResponse, error) {
@@ -94,7 +94,7 @@ func (c *controller) ListEvents(ctx context.Context, req entity.ListEventsReques
 	}
 	events := make([]entity.Event, len(models))
 	for i, m := range models {
-		events[i] = mapper.FromModelEventToEntity(m)
+		events[i] = modelMapper.FromEventModelToEventEntity(m)
 	}
 	return &entity.ListEventsResponse{Events: events}, nil
 }
@@ -108,7 +108,7 @@ func (c *controller) UpdateEvent(ctx context.Context, req entity.UpdateEventRequ
 	if err != nil {
 		return nil, err
 	}
-	return &entity.UpdateEventResponse{Event: mapper.FromModelEventToEntity(updated)}, nil
+	return &entity.UpdateEventResponse{Event: modelMapper.FromEventModelToEventEntity(updated)}, nil
 }
 
 func (c *controller) DeleteEvent(ctx context.Context, req entity.DeleteEventRequest) error {
@@ -174,7 +174,7 @@ func (c *controller) CreateEventTrigger(ctx context.Context, req entity.CreateEv
 	if err != nil {
 		return nil, err
 	}
-	return &entity.CreateEventTriggerResponse{EventTrigger: mapper.FromModelEventTriggerToEntity(created)}, nil
+	return &entity.CreateEventTriggerResponse{EventTrigger: modelMapper.FromEventTriggerModelToEventTriggerEntity(created)}, nil
 }
 
 func (c *controller) GetEventTrigger(ctx context.Context, req entity.GetEventTriggerRequest) (*entity.GetEventTriggerResponse, error) {
@@ -183,7 +183,7 @@ func (c *controller) GetEventTrigger(ctx context.Context, req entity.GetEventTri
 	if err != nil {
 		return nil, err
 	}
-	return &entity.GetEventTriggerResponse{EventTrigger: mapper.FromModelEventTriggerToEntity(t)}, nil
+	return &entity.GetEventTriggerResponse{EventTrigger: modelMapper.FromEventTriggerModelToEventTriggerEntity(t)}, nil
 }
 
 func (c *controller) ListEventTriggers(ctx context.Context, req entity.ListEventTriggersRequest) (*entity.ListEventTriggersResponse, error) {
@@ -194,7 +194,7 @@ func (c *controller) ListEventTriggers(ctx context.Context, req entity.ListEvent
 	}
 	triggers := make([]entity.EventTrigger, len(models))
 	for i, m := range models {
-		triggers[i] = mapper.FromModelEventTriggerToEntity(m)
+		triggers[i] = modelMapper.FromEventTriggerModelToEventTriggerEntity(m)
 	}
 	return &entity.ListEventTriggersResponse{EventTriggers: triggers}, nil
 }
@@ -242,7 +242,7 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 	if err != nil {
 		return nil, err
 	}
-	return &entity.UpdateEventTriggerResponse{EventTrigger: mapper.FromModelEventTriggerToEntity(updated)}, nil
+	return &entity.UpdateEventTriggerResponse{EventTrigger: modelMapper.FromEventTriggerModelToEventTriggerEntity(updated)}, nil
 }
 
 func (c *controller) DeleteEventTrigger(ctx context.Context, req entity.DeleteEventTriggerRequest) error {
@@ -258,7 +258,7 @@ func (c *controller) ListTasksFromEvent(ctx context.Context, req entity.ListTask
 	}
 	tasks := make([]entity.Task, len(models))
 	for i, m := range models {
-		tasks[i] = c.fromModelTaskToEntity(m)
+		tasks[i] = modelMapper.FromTaskModelToTaskEntity(m)
 	}
 	return &entity.ListTasksFromEventResponse{Tasks: tasks}, nil
 }

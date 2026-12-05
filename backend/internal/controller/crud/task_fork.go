@@ -15,6 +15,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
@@ -130,7 +131,7 @@ func (c *controller) ForkTask(ctx context.Context, req entity.ForkTaskRequest) (
 		})
 	}
 
-	return &entity.ForkTaskResponse{Task: c.fromModelTaskToEntity(created)}, nil
+	return &entity.ForkTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(created)}, nil
 }
 
 // copyAttachments stores a copy of each of task srcTaskID's attachment files

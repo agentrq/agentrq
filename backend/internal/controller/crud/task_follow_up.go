@@ -13,6 +13,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/datatypes"
 )
@@ -102,5 +103,5 @@ func (c *controller) FollowUpTask(ctx context.Context, req entity.FollowUpTaskRe
 		ResourceID:   updated.ID,
 		Actor:        entity.ActorHuman,
 	})
-	return &entity.FollowUpTaskResponse{Task: c.fromModelTaskToEntity(updated), MessageID: msg.ID}, nil
+	return &entity.FollowUpTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated), MessageID: msg.ID}, nil
 }

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
@@ -222,38 +221,6 @@ func FromWorkflowTextErrorToHTTPResponse(message string, line int) []byte {
 		Error: view.WorkflowTextError{Message: message, Line: line},
 	})
 	return payload
-}
-
-// ── Internal model↔entity mappers ─────────────────────────────────────────────
-
-func FromModelWorkflowToEntity(m model.Workflow) entity.Workflow {
-	return entity.Workflow{
-		ID:           m.ID,
-		CreatedAt:    m.CreatedAt,
-		UpdatedAt:    m.UpdatedAt,
-		UserID:       m.UserID,
-		Name:         m.Name,
-		Description:  m.Description,
-		StartEventID: m.StartEventID,
-		Layout:       string(m.Layout),
-	}
-}
-
-func FromModelWorkflowStepToEntity(m model.WorkflowStep) entity.WorkflowStep {
-	return entity.WorkflowStep{
-		ID:               m.ID,
-		CreatedAt:        m.CreatedAt,
-		UpdatedAt:        m.UpdatedAt,
-		WorkflowID:       m.WorkflowID,
-		UserID:           m.UserID,
-		EventID:          m.EventID,
-		WorkspaceID:      m.WorkspaceID,
-		EmitEventID:      m.EmitEventID,
-		Title:            m.Title,
-		Body:             m.Body,
-		Assignee:         m.Assignee,
-		AllowAllCommands: m.AllowAllCommands,
-	}
 }
 
 // ── Internal entity↔view mappers ──────────────────────────────────────────────

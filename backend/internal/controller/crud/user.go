@@ -11,6 +11,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -198,13 +199,13 @@ func (c *controller) EnsureSupervisorWorkspace(ctx context.Context, req entity.E
 		return nil, err
 	}
 	if found {
-		return &entity.GetWorkspaceResponse{Workspace: fromModelWorkspaceToEntity(w)}, nil
+		return &entity.GetWorkspaceResponse{Workspace: modelMapper.FromWorkspaceModelToWorkspaceEntity(w)}, nil
 	}
 	created, err := c.createSupervisorWorkspace(ctx, userID, time.Now())
 	if err != nil {
 		return nil, err
 	}
-	return &entity.GetWorkspaceResponse{Workspace: fromModelWorkspaceToEntity(created)}, nil
+	return &entity.GetWorkspaceResponse{Workspace: modelMapper.FromWorkspaceModelToWorkspaceEntity(created)}, nil
 }
 
 // findSupervisorWorkspace returns the account's supervisor workspace, and

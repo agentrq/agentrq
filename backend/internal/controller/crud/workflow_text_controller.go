@@ -11,7 +11,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -159,7 +159,7 @@ func (c *controller) ReplaceWorkflowFromText(ctx context.Context, req entity.Rep
 	}
 
 	return &entity.ReplaceWorkflowFromTextResponse{
-		Workflow:  mapper.FromModelWorkflowToEntity(updated),
+		Workflow:  modelMapper.FromWorkflowModelToWorkflowEntity(updated),
 		StepCount: len(steps),
 	}, nil
 }
