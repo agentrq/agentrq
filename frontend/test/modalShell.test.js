@@ -62,6 +62,13 @@ describe('ModalShell', () => {
     expect(dialog().querySelector('.modal-shell-card').className).toContain('max-w-lg')
   })
 
+  it('as wide as the screen allows when full, for a diagram opened to read', () => {
+    mount({ panel: true, full: true, wide: true })
+    const card = dialog().querySelector('.modal-shell-card')
+    expect(card.className).toContain('max-w-6xl')
+    expect(card.className).not.toContain('max-w-lg')
+  })
+
   it('as a panel, puts the title and the ✕ in a slim header bar over a bare body', () => {
     const { onClose } = mount({ panel: true, title: 'Keyboard shortcuts' }, {
       default: () => h('section', { class: 'px-5' }, 'Anywhere'),

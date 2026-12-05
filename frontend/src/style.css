@@ -221,6 +221,8 @@ html, body, #app {
    struck through. */
 .pano-paper .md-body code, .dark .pano-paper .md-body code { background: rgba(0,0,0,0.06); border-color: rgba(0,0,0,0.12); color: inherit; }
 .pano-paper .md-body pre, .dark .pano-paper .md-body pre { background: rgba(255,255,255,0.45); color: inherit; border-color: rgba(0,0,0,0.1); }
+.pano-paper .rich-block, .dark .pano-paper .rich-block { background: rgba(255,255,255,0.45); border-color: rgba(0,0,0,0.1); color: inherit; }
+.pano-paper .rich-head, .dark .pano-paper .rich-head { background: rgba(0,0,0,0.04); border-color: rgba(0,0,0,0.08); }
 .pano-paper .md-body blockquote { border-left-color: rgba(0,0,0,0.25); color: inherit; opacity: 0.8; font-style: italic; }
 .pano-paper .md-body li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.5em; }
 .pano-paper .md-body li > input[type="checkbox"] { appearance: none; width: 1.05em; height: 1.05em; margin: 0 0.55em 0 0; vertical-align: -0.16em; border: 1.5px solid currentColor; border-radius: 9999px; opacity: 0.55; cursor: pointer; background: transparent center / 70% no-repeat; }
@@ -262,19 +264,57 @@ a.pano-assignee { cursor: pointer; }
 .md-body .md-copy-link svg { width: 0.95em; height: 0.95em; }
 .md-body .md-copy-link:hover, .md-body .md-copy-link:focus-visible { opacity: 1; background: rgba(0,0,0,0.06); }
 .dark .md-body .md-copy-link:hover, .dark .md-body .md-copy-link:focus-visible { background: rgba(255,255,255,0.12); }
-.md-body pre:has(> .md-copy-code) { position: relative; padding-right: 2.6em; }
-.md-body .md-copy-code { position: absolute; top: 0.45em; right: 0.45em; display: inline-flex; padding: 0.35em; border-radius: 5px; border: none; background: none; color: currentColor; opacity: 0.55; cursor: pointer; transition: opacity 0.15s, background-color 0.15s; }
-.md-body .md-copy-code svg { width: 1.05em; height: 1.05em; }
-.md-body .md-copy-code:hover, .md-body .md-copy-code:focus-visible { opacity: 1; background: rgba(0,0,0,0.06); }
-.dark .md-body .md-copy-code:hover, .dark .md-body .md-copy-code:focus-visible { background: rgba(255,255,255,0.12); }
-/* A phone has no hover, so there the button is always shown. */
-@media (hover: hover) { .md-body pre:not(:hover) > .md-copy-code:not(:focus-visible) { opacity: 0; } }
 .md-body strong { font-weight: 700; }
 .md-body em { font-style: italic; }
 .md-body hr { border: none; border-top: 1px solid #e5e7eb; margin: 0.85em 0; }
-.md-body table { border-collapse: collapse; font-size: 0.9em; margin: 0.6em 0; width: 100%; }
-.md-body th, .md-body td { border: 1px solid #e5e7eb; padding: 0.35em 0.65em; text-align: left; }
-.md-body th { background: rgba(0,0,0,0.04); font-weight: 600; }
+.dark .md-body hr { border-top-color: rgba(255,255,255,0.1); }
+
+/* A rich block: a code block, a diagram, a table. Its body sits on a tint of
+   its own, a shade off the page, so it reads as one object. Translucent, so it
+   holds on a card, a dialog or the page alike. One look for all three, written
+   here rather than in Tailwind classes because markdown's are built in the DOM. */
+.rich-block { overflow: hidden; border: 1px solid rgba(24,24,27,0.1); border-radius: 12px; background: rgba(24,24,27,0.03); color: #27272a; text-align: left; }
+.dark .rich-block { border-color: rgba(255,255,255,0.08); background: rgba(255,255,255,0.03); color: #e4e4e7; }
+.rich-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 2.25rem; padding: 0.25rem 0.375rem 0.25rem 0.625rem; background: rgba(24,24,27,0.035); border-bottom: 1px solid rgba(24,24,27,0.08); font-size: 12px; line-height: 1rem; }
+.dark .rich-head { background: rgba(255,255,255,0.035); border-bottom-color: rgba(255,255,255,0.07); }
+.rich-actions { display: flex; align-items: center; gap: 0.125rem; flex-shrink: 0; }
+.rich-lang { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 0.5rem; border-radius: 9999px; background: rgba(24,24,27,0.05); color: #71717a; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; font-weight: 500; }
+.dark .rich-lang { background: rgba(255,255,255,0.06); color: #a1a1aa; }
+.rich-btn { display: inline-flex; align-items: center; gap: 0.3rem; height: 1.625rem; padding: 0 0.45rem; border: none; border-radius: 6px; background: none; color: #71717a; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: color 0.15s, background-color 0.15s; }
+.rich-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+.rich-btn:hover, .rich-btn:focus-visible { color: #18181b; background: rgba(24,24,27,0.06); outline: none; }
+.dark .rich-btn { color: #a1a1aa; }
+.dark .rich-btn:hover, .dark .rich-btn:focus-visible { color: #fff; background: rgba(255,255,255,0.08); }
+/* A narrow view keeps the buttons and drops their words: the nearest
+   container's width (the task view, or an A2UI card), never the block's own.
+   A block that is its own container stops sizing what holds it, and a block
+   in a message bubble, as wide as its content, collapsed. */
+@container (max-width: 36rem) { .rich-btn-label { display: none; } }
+/* Code with numbered lines: the numbers are a gutter outside the code, never
+   in it, so a selection or the Copy button takes only the code. */
+.rich-code { display: flex; margin: 0; padding: 0.75rem 1rem 0.75rem 0.75rem; overflow-x: auto; background: none; border: 0; border-radius: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.65; }
+.md-body .rich-code, .dark .md-body .rich-code, .pano-paper .md-body .rich-code, .dark .pano-paper .md-body .rich-code { margin: 0; padding: 0.75rem 1rem 0.75rem 0.75rem; background: none; border: 0; border-radius: 0; color: inherit; }
+.rich-code:not(:has(> .rich-gutter)), .md-body .rich-code:not(:has(> .rich-gutter)) { padding-left: 1rem; }
+.rich-gutter { flex: none; padding-right: 1rem; text-align: right; white-space: pre; color: rgba(24,24,27,0.35); user-select: none; -webkit-user-select: none; }
+.dark .rich-gutter { color: rgba(255,255,255,0.3); }
+.rich-code > code, .md-body .rich-code > code, .dark .md-body .rich-code > code { flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 0; background: none; font-size: inherit; line-height: inherit; white-space: pre; word-break: normal; }
+
+/* A markdown code block is a rich block; its <pre> loses the frame it had alone. */
+.md-body .md-code { margin: 0.75em 0; }
+.md-body .md-code > pre, .dark .md-body .md-code > pre, .pano-paper .md-body .md-code > pre, .dark .pano-paper .md-body .md-code > pre { margin: 0; background: none; border: 0; border-radius: 0; color: inherit; }
+.md-body .md-code > pre:not(.rich-code) { padding: 0.75rem 1rem; }
+.md-body .md-code > pre:not(.rich-code) code { font-size: 12px; line-height: 1.65; }
+
+/* A table: a rich block, its header row on the header's tint, soft rules. It
+   scrolls sideways on its own rather than pushing the page. */
+.md-body .md-table { margin: 0.75em 0; overflow-x: auto; }
+.md-body .md-table > table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.92em; }
+.md-body .md-table th, .md-body .md-table td { padding: 0.6em 0.9em; text-align: left; vertical-align: top; border-bottom: 1px solid rgba(24,24,27,0.08); }
+.md-body .md-table th + th, .md-body .md-table td + td { border-left: 1px solid rgba(24,24,27,0.08); }
+.md-body .md-table th { background: rgba(24,24,27,0.035); color: #71717a; font-weight: 500; white-space: nowrap; }
+.md-body .md-table tr:last-child > td { border-bottom: 0; }
+.dark .md-body .md-table th, .dark .md-body .md-table td { border-color: rgba(255,255,255,0.07); }
+.dark .md-body .md-table th { background: rgba(255,255,255,0.035); color: #a1a1aa; }
 .md-body img { max-width: 100%; border-radius: 4px; margin: 0.4em 0; }
 
 /* An A2UI card's value the agent just changed in place, marked for a moment. */

@@ -25,7 +25,8 @@ export function serveDrawer(draw, { win = window, doc = document } = {}) {
     try {
       root.replaceChildren();
       if (request.colour) doc.body.style.color = request.colour;
-      await draw(root, request.source, { theme: request.theme });
+      // `wide`: drawn in the dialog that opens it to read, so drawn larger.
+      await draw(root, request.source, { theme: request.theme, wide: request.wide === true });
       // Now, and again on the next frame if one ever comes: a window that is
       // not painting never runs the callback, and the block would wait forever.
       measure();

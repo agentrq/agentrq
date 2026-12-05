@@ -100,7 +100,7 @@ describe('serveDrawer', () => {
 
     await f.send({ type: 'draw', source: 'A-->B', theme: 'dark', colour: '#e4e4e7' });
 
-    expect(draw).toHaveBeenCalledWith(f.root, 'A-->B', { theme: 'dark' });
+    expect(draw).toHaveBeenCalledWith(f.root, 'A-->B', { theme: 'dark', wide: false });
     expect(f.root.textContent).toBe('A-->B');
     expect(f.doc.body.style.color).toBe('rgb(228, 228, 231)');
     // Now, and again on the next frame.
@@ -108,6 +108,10 @@ describe('serveDrawer', () => {
       [{ type: 'drawn', height: 42 }, '*'],
       [{ type: 'drawn', height: 42 }, '*'],
     ]);
+
+    // In the dialog that opens it to read.
+    await f.send({ type: 'draw', source: 'A-->B', theme: 'light', wide: true });
+    expect(draw).toHaveBeenLastCalledWith(f.root, 'A-->B', { theme: 'light', wide: true });
   });
 
   it('reports a failure by its first line, and leaves nothing drawn', async () => {
@@ -166,6 +170,18 @@ describe('the math drawer', () => {
 
     await drawMath(root, '\\href{https://example.com}{x}');
     expect(root.querySelector('a')).toBeNull();
+  });
+
+  it('draws larger in the dialog that opens it to read', async () => {
+    const doc = document.implementation.createHTMLDocument('frame');
+    const root = doc.createElement('div');
+    doc.body.appendChild(root);
+
+    await drawMath(root, 'x^2');
+    expect(root.firstElementChild.style.fontSize).toBe('');
+
+    await drawMath(root, 'x^2', { wide: true });
+    expect(root.firstElementChild.style.fontSize).toBe('1.6em');
   });
 
   it('refuses TeX that will not parse, or nothing at all', async () => {

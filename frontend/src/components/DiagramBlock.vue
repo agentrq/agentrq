@@ -5,40 +5,38 @@
 -->
 
 <template>
-  <figure class="my-2 border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden bg-white dark:bg-zinc-900">
+  <figure class="rich-block my-2" data-test="diagram-block">
 
-    <figcaption class="flex items-center justify-between gap-3 px-3 py-1.5 border-b border-gray-100 dark:border-zinc-800 bg-gray-50 dark:bg-zinc-950/40">
-      <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-zinc-500 truncate">
-        {{ label || format }}
-      </span>
-      <!-- The toggle. It belongs to the block rather than to whoever drew it,
-           so every diagram behaves the same and an extension gets it free. -->
-      <button type="button" @click="showSource = !showSource"
-              class="shrink-0 text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white transition-colors">
-        {{ showSource ? 'Diagram' : 'Text' }}
-      </button>
+    <figcaption class="rich-head">
+      <span class="rich-lang" data-test="diagram-label">{{ label || format }}</span>
+      <!-- The controls belong to the block rather than to whoever drew it, so
+           every diagram behaves the same and an extension gets them free. -->
+      <div class="rich-actions">
+        <SegmentedControl v-model="view" block :options="VIEWS" />
+        <!-- Copied by the app's own delegated handler, as a code block's is. -->
+        <button type="button" class="rich-btn" data-test="diagram-copy" title="Copy code" aria-label="Copy code"
+                :data-copy-text="source" data-copy-kind="code">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg>
+          <span class="rich-btn-label">Copy</span>
+        </button>
+        <button type="button" class="rich-btn" data-test="diagram-expand" title="Expand" aria-label="Expand" @click="expanded = true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></svg>
+          <span class="rich-btn-label">Expand</span>
+        </button>
+      </div>
     </figcaption>
 
-    <!-- The source, as written. Interpolated, never `v-html`: it is the thing
-         the diagram was built from and is no safer for having been drawn. -->
-    <pre v-if="showSource"
-         class="m-0 px-3 py-2.5 text-[12px] leading-relaxed overflow-x-auto custom-scrollbar text-gray-800 dark:text-zinc-200"><code>{{ source }}</code></pre>
+    <DiagramView :view="view" :source="source" :error="error" :frame="frame" :url="url" @failed="onFailed" />
 
-    <div v-else-if="error" class="px-3 py-2.5">
-      <p class="text-[11px] text-amber-700 dark:text-amber-400">{{ error }}</p>
-      <!-- Shown anyway when it will not draw: the text is what somebody needs
-           in order to fix it, and hiding it leaves them with only a complaint. -->
-      <pre class="mt-2 m-0 text-[12px] leading-relaxed overflow-x-auto custom-scrollbar text-gray-600 dark:text-zinc-400"><code>{{ source }}</code></pre>
-    </div>
-
-    <!-- The drawing, and only the drawing. Everything around it — this border,
-         the caption, the label, the toggle — is out here, which is what keeps a
-         diagram looking like every other block on the page. -->
-    <div v-else-if="frame" class="px-3 py-2.5 overflow-x-auto custom-scrollbar">
-      <DrawerFrame :key="frame" :src="frame" :url="url" :source="source" @failed="onFailed" />
-    </div>
-
-    <p v-else class="px-3 py-2.5 text-[11px] text-gray-400 dark:text-zinc-500">Drawing…</p>
+    <!-- On the body: a message is clipped and contained, and a dialog inside it
+         would be too. -->
+    <ModalShell :show="expanded" panel full teleport :title="label || format" data-test="diagram-expanded" @close="expanded = false">
+      <div class="max-h-[78vh] overflow-auto p-5">
+        <div class="rich-block">
+          <DiagramView :view="view" :source="source" :error="error" :frame="frame" :url="url" wide @failed="onFailed" />
+        </div>
+      </div>
+    </ModalShell>
 
   </figure>
 </template>
@@ -61,8 +59,15 @@
  */
 import { ref, watch } from 'vue';
 
-import DrawerFrame from './DrawerFrame.vue';
+import DiagramView from './DiagramView.vue';
+import ModalShell from './ModalShell.vue';
+import SegmentedControl from './SegmentedControl.vue';
 import { createDrawerSource } from '../composables/useDrawerFrame';
+
+const VIEWS = [
+  { value: 'preview', label: 'Preview', test: 'diagram-view-preview' },
+  { value: 'code', label: 'Code', test: 'diagram-view-code' },
+];
 
 const props = defineProps({
   format: { type: String, required: true },
@@ -77,7 +82,10 @@ const url = ref('');
 /** The document the drawing happens in; empty until a drawer is found. */
 const frame = ref('');
 const error = ref('');
-const showSource = ref(false);
+/** Preview draws it; Code shows what it was drawn from. */
+const view = ref('preview');
+/** Opened to read, in a dialog as wide as the screen. */
+const expanded = ref(false);
 
 /** Which lookup is the current one, so a slow answer cannot land on a new source. */
 let finding = 0;

@@ -75,8 +75,11 @@ export function setup(doc) {
   doc.addEventListener('copy', rewriteCopiedTex);
 }
 
+/** Larger in the dialog that opens it to read. */
+const WIDE_SIZE = '1.6em';
+
 /** Throws on TeX that will not parse; the frame reports the reason. */
-export async function draw(root, source) {
+export async function draw(root, source, { wide = false } = {}) {
   const text = String(source ?? '').trim();
   if (!text) throw new Error('This equation is empty.');
 
@@ -85,6 +88,7 @@ export async function draw(root, source) {
 
   const box = doc.createElement('div');
   box.innerHTML = katex.renderToString(escapeDollars(text), katexOptions());
+  if (wide) box.style.fontSize = WIDE_SIZE;
   root.replaceChildren(box);
 
   // Measured after the fonts, or the height is the fallback font's.
