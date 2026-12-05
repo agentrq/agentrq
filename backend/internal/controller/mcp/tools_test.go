@@ -24,7 +24,7 @@ import (
 // keeps the tool name of every call it records.
 func recordingServer(t *testing.T) (*WorkspaceServer, *[]string) {
 	t.Helper()
-	s := newSiteServer(t, &fakeSiteTools{shares: []SiteShareView{githubShare()}, text: "ok"}, "accept", nil)
+	s := newSiteServer(t, &fakeSiteTools{shares: []entity.SiteShare{githubShare()}, text: "ok"}, "accept", nil)
 	pub := mock_pubsub.NewMockService(gomock.NewController(t))
 	var recorded []string
 	pub.EXPECT().Publish(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error) {

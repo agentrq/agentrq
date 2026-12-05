@@ -201,3 +201,10 @@ func TestNewHubDefaults(t *testing.T) {
 		t.Fatalf("a new hub's deadline is %v, want CallDeadline (%v)", deadline, CallDeadline)
 	}
 }
+
+// A result frame's error reaches the agent as the page wrote it.
+func TestToolFailedErrorIsThePagesMessage(t *testing.T) {
+	if got := (&ToolFailedError{Message: "rate limited"}).Error(); got != "rate limited" {
+		t.Errorf("Error() = %q", got)
+	}
+}

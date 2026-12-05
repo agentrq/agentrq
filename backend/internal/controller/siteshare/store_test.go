@@ -1,0 +1,178 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package siteshare
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/golang/mock/gomock"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	mock_idgen "github.com/agentrq/agentrq/backend/internal/service/mocks/idgen"
+	mock_repository "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
+)
+
+var errRepo = errors.New("database unavailable")
+
+func newStore(t *testing.T) (Store, *mock_repository.MockRepository, *mock_idgen.MockService) {
+	t.Helper()
+	ctrl := gomock.NewController(t)
+	repo := mock_repository.NewMockRepository(ctrl)
+	ids := mock_idgen.NewMockService(ctrl)
+	return Store{Repo: repo, IDs: ids}, repo, ids
+}
+
+// expectWorkspace answers the lookup of workspace id, a fork of forkOf when
+// that is not zero.
+func expectWorkspace(repo *mock_repository.MockRepository, id, forkOf int64) {
+	repo.EXPECT().SystemGetWorkspace(gomock.Any(), id).Return(model.Workspace{ID: id, UserID: 7, ForkOfID: forkOf}, nil)
+}
+
+func TestStoreOwnsWorkspace(t *testing.T) {
+	s, repo, _ := newStore(t)
+	repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(70), int64(7)).Return(true, nil)
+	if ok, err := s.OwnsWorkspace(context.Background(), 7, 70); !ok || err != nil {
+		t.Fatalf("OwnsWorkspace = %v, %v", ok, err)
+	}
+}
+
+func TestStoreUpsert(t *testing.T) {
+	share := entity.SiteShare{
+		UserID: 7, WorkspaceID: 70, Origin: "https://a.com", BrowserID: "b1", InstanceID: "pod-a",
+		LastURL: "https://a.com/x", Tools: []entity.SiteTool{{Name: "search"}},
+	}
+	for _, tc := range []struct {
+		name     string
+		sharedTo int64
+		existing []model.SiteShare
+		changed  bool
+	}{
+		{"new", 70, []model.SiteShare{{Origin: "https://b.com", WorkspaceID: 70}}, true},
+		{"same workspace", 70, []model.SiteShare{{Origin: "https://a.com", WorkspaceID: 70}}, false},
+		{"moved", 70, []model.SiteShare{{Origin: "https://a.com", WorkspaceID: 71}}, true},
+		// A site shared with a fork is filed under its parent, where the fork reads it.
+		{"to a fork", 72, []model.SiteShare{{Origin: "https://a.com", WorkspaceID: 70}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, repo, ids := newStore(t)
+			if tc.sharedTo == 70 {
+				expectWorkspace(repo, 70, 0)
+			} else {
+				expectWorkspace(repo, tc.sharedTo, 70)
+			}
+			share := share
+			share.WorkspaceID = tc.sharedTo
+			repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return(tc.existing, nil)
+			ids.EXPECT().NextID().Return(int64(900))
+			repo.EXPECT().UpsertSiteShare(gomock.Any(), model.SiteShare{
+				ID: 900, UserID: 7, WorkspaceID: 70, Origin: "https://a.com", BrowserID: "b1", InstanceID: "pod-a",
+				LastURL: "https://a.com/x", Tools: `[{"name":"search","description":""}]`, AlwaysAllow: "[]",
+			}).Return(model.SiteShare{}, nil)
+			changed, err := s.Upsert(context.Background(), share)
+			if err != nil || changed != tc.changed {
+				t.Fatalf("Upsert = %v, %v; want changed %v", changed, err, tc.changed)
+			}
+		})
+	}
+}
+
+// No tools is an empty list in the row, not "null".
+func TestStoreUpsertNoTools(t *testing.T) {
+	s, repo, ids := newStore(t)
+	expectWorkspace(repo, 70, 0)
+	repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return(nil, nil)
+	ids.EXPECT().NextID().Return(int64(900))
+	repo.EXPECT().UpsertSiteShare(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, m model.SiteShare) (model.SiteShare, error) {
+			if m.Tools != "[]" {
+				t.Errorf("tools = %q, want []", m.Tools)
+			}
+			return m, nil
+		})
+	if _, err := s.Upsert(context.Background(), entity.SiteShare{UserID: 7, WorkspaceID: 70, Origin: "https://a.com"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStoreUpsertErrors(t *testing.T) {
+	t.Run("workspace", func(t *testing.T) {
+		s, repo, _ := newStore(t)
+		repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(70)).Return(model.Workspace{}, errRepo)
+		if _, err := s.Upsert(context.Background(), entity.SiteShare{UserID: 7, WorkspaceID: 70}); !errors.Is(err, errRepo) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("list", func(t *testing.T) {
+		s, repo, _ := newStore(t)
+		expectWorkspace(repo, 0, 0)
+		repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return(nil, errRepo)
+		if _, err := s.Upsert(context.Background(), entity.SiteShare{UserID: 7}); !errors.Is(err, errRepo) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("upsert", func(t *testing.T) {
+		s, repo, ids := newStore(t)
+		expectWorkspace(repo, 0, 0)
+		repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return(nil, nil)
+		ids.EXPECT().NextID().Return(int64(900))
+		repo.EXPECT().UpsertSiteShare(gomock.Any(), gomock.Any()).Return(model.SiteShare{}, errRepo)
+		if _, err := s.Upsert(context.Background(), entity.SiteShare{UserID: 7}); !errors.Is(err, errRepo) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+func TestStoreDelete(t *testing.T) {
+	t.Run("shared", func(t *testing.T) {
+		s, repo, _ := newStore(t)
+		repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return([]model.SiteShare{{Origin: "https://a.com", WorkspaceID: 70}}, nil)
+		repo.EXPECT().DeleteSiteShare(gomock.Any(), int64(7), "https://a.com").Return(true, nil)
+		ws, deleted, err := s.Delete(context.Background(), 7, "https://a.com")
+		if ws != 70 || !deleted || err != nil {
+			t.Fatalf("Delete = %d, %v, %v", ws, deleted, err)
+		}
+	})
+	t.Run("not shared", func(t *testing.T) {
+		s, repo, _ := newStore(t)
+		repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return(nil, nil)
+		repo.EXPECT().DeleteSiteShare(gomock.Any(), int64(7), "https://a.com").Return(false, nil)
+		if _, deleted, err := s.Delete(context.Background(), 7, "https://a.com"); deleted || err != nil {
+			t.Fatalf("Delete = %v, %v", deleted, err)
+		}
+	})
+	t.Run("list error", func(t *testing.T) {
+		s, repo, _ := newStore(t)
+		repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return(nil, errRepo)
+		if _, _, err := s.Delete(context.Background(), 7, "https://a.com"); !errors.Is(err, errRepo) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+func TestStoreListForUser(t *testing.T) {
+	s, repo, _ := newStore(t)
+	repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return([]model.SiteShare{
+		{UserID: 7, WorkspaceID: 70, Origin: "https://a.com", BrowserID: "b1", InstanceID: "pod-a", LastURL: "https://a.com/x",
+			Tools: `[{"name":"search","description":"d"}]`, AlwaysAllow: `["search"]`},
+	}, nil)
+	got, err := s.ListForUser(context.Background(), 7)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("ListForUser = %+v, %v", got, err)
+	}
+	g := got[0]
+	if g.UserID != 7 || g.WorkspaceID != 70 || g.Origin != "https://a.com" || g.BrowserID != "b1" || g.InstanceID != "pod-a" ||
+		g.LastURL != "https://a.com/x" || len(g.Tools) != 1 || g.Tools[0].Description != "d" || len(g.AlwaysAllow) != 1 {
+		t.Errorf("share = %+v", g)
+	}
+
+	s, repo, _ = newStore(t)
+	repo.EXPECT().ListSiteSharesForUser(gomock.Any(), int64(7)).Return(nil, errRepo)
+	if _, err := s.ListForUser(context.Background(), 7); !errors.Is(err, errRepo) {
+		t.Fatalf("err = %v", err)
+	}
+}

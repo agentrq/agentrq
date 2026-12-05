@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
 // Limits on what a site may announce. Over any of them the announcement is
@@ -25,24 +27,10 @@ const (
 )
 
 // Tool is one WebMCP tool a page registered.
-type Tool struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
-	Annotations *Annotations    `json:"annotations,omitempty"`
-}
+type Tool = entity.SiteTool
 
 // Annotations are the page's hints about a tool.
-type Annotations struct {
-	ReadOnlyHint    *bool `json:"readOnlyHint,omitempty"`
-	DestructiveHint *bool `json:"destructiveHint,omitempty"`
-}
-
-// ReadOnly is true only for an explicit readOnlyHint: true; anything else
-// needs the human's approval.
-func (t Tool) ReadOnly() bool {
-	return t.Annotations != nil && t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint
-}
+type Annotations = entity.SiteToolAnnotations
 
 // ValidateTools refuses (never truncates) a list over any limit, a
 // duplicate or empty name, or a schema that is not a JSON object.

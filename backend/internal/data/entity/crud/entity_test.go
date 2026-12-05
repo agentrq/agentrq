@@ -239,3 +239,23 @@ func TestAccountExportThrottledSaysTheCap(t *testing.T) {
 		t.Errorf("a cap of 3 says %q", got)
 	}
 }
+
+// Only an explicit readOnlyHint: true spares a site tool the human's approval.
+func TestSiteToolReadOnly(t *testing.T) {
+	f, tr := false, true
+	cases := []struct {
+		name string
+		ann  *SiteToolAnnotations
+		want bool
+	}{
+		{"nil annotations", nil, false},
+		{"no hint", &SiteToolAnnotations{}, false},
+		{"false", &SiteToolAnnotations{ReadOnlyHint: &f}, false},
+		{"true", &SiteToolAnnotations{ReadOnlyHint: &tr}, true},
+	}
+	for _, c := range cases {
+		if got := (SiteTool{Annotations: c.ann}).ReadOnly(); got != c.want {
+			t.Errorf("%s: ReadOnly() = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

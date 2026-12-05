@@ -22,7 +22,7 @@ import (
 )
 
 type fakeSiteTools struct {
-	shares   []SiteShareView
+	shares   []entity.SiteShare
 	listErr  error
 	getErr   error
 	allowErr error
@@ -35,22 +35,22 @@ type fakeSiteTools struct {
 	workspaces []int64 // the workspace each List, Get and AllowAlways asked for
 }
 
-func (f *fakeSiteTools) List(_ context.Context, workspaceID, _ int64) ([]SiteShareView, error) {
+func (f *fakeSiteTools) List(_ context.Context, workspaceID, _ int64) ([]entity.SiteShare, error) {
 	f.workspaces = append(f.workspaces, workspaceID)
 	return f.shares, f.listErr
 }
 
-func (f *fakeSiteTools) Get(_ context.Context, workspaceID, _ int64, origin string) (SiteShareView, bool, error) {
+func (f *fakeSiteTools) Get(_ context.Context, workspaceID, _ int64, origin string) (entity.SiteShare, bool, error) {
 	f.workspaces = append(f.workspaces, workspaceID)
 	if f.getErr != nil {
-		return SiteShareView{}, false, f.getErr
+		return entity.SiteShare{}, false, f.getErr
 	}
 	for _, s := range f.shares {
-		if s.Site == origin {
+		if s.Origin == origin {
 			return s, true, nil
 		}
 	}
-	return SiteShareView{}, false, nil
+	return entity.SiteShare{}, false, nil
 }
 
 func (f *fakeSiteTools) AllowAlways(_ context.Context, workspaceID, _ int64, origin, tool string) error {
@@ -59,8 +59,8 @@ func (f *fakeSiteTools) AllowAlways(_ context.Context, workspaceID, _ int64, ori
 	return f.allowErr
 }
 
-func (f *fakeSiteTools) Call(_ context.Context, _ int64, share SiteShareView, tool string, args json.RawMessage) (string, error) {
-	f.calls = append(f.calls, share.Site+" "+tool)
+func (f *fakeSiteTools) Call(_ context.Context, _ int64, share entity.SiteShare, tool string, args json.RawMessage) (string, error) {
+	f.calls = append(f.calls, share.Origin+" "+tool)
 	f.args = args
 	return f.text, f.callErr
 }
@@ -76,9 +76,9 @@ func readOnly() *sitetools.Annotations {
 
 const siteGitHub = "https://github.com"
 
-func githubShare() SiteShareView {
-	return SiteShareView{
-		Site:   siteGitHub,
+func githubShare() entity.SiteShare {
+	return entity.SiteShare{
+		Origin: siteGitHub,
 		Online: true,
 		Tools: []sitetools.Tool{
 			{Name: "search", Annotations: readOnly(),
@@ -169,8 +169,8 @@ func TestListSiteToolsEmptyIsAnArray(t *testing.T) {
 func TestListSiteToolsMarksOnlineAndHidesRouting(t *testing.T) {
 	share := githubShare()
 	share.BrowserID, share.InstanceID = "browser-1", "instance-1"
-	offline := SiteShareView{Site: "https://example.com", Tools: []sitetools.Tool{}}
-	s := newSiteServer(t, &fakeSiteTools{shares: []SiteShareView{share, offline}}, "", nil)
+	offline := entity.SiteShare{Origin: "https://example.com", Tools: []sitetools.Tool{}}
+	s := newSiteServer(t, &fakeSiteTools{shares: []entity.SiteShare{share, offline}}, "", nil)
 
 	got, text := listSites(t, s, ListSiteToolsParams{})
 	want := []siteSummary{{Site: siteGitHub, Online: true, Tools: 3}, {Site: "https://example.com", Online: false, Tools: 0}}
@@ -190,7 +190,7 @@ func TestListSiteToolsMarksOnlineAndHidesRouting(t *testing.T) {
 func TestListSiteToolsListsNamesAndDescriptionsOnly(t *testing.T) {
 	share := githubShare()
 	share.Tools[0].Description = "Search repositories"
-	s := newSiteServer(t, &fakeSiteTools{shares: []SiteShareView{share}}, "", nil)
+	s := newSiteServer(t, &fakeSiteTools{shares: []entity.SiteShare{share}}, "", nil)
 
 	res, _, _ := s.handleListSiteTools(context.Background(), nil, ListSiteToolsParams{})
 	want := `{"sites":[{"site":"https://github.com","online":true,"tools":3}],"total":3,"tools":[` +
@@ -204,14 +204,14 @@ func TestListSiteToolsListsNamesAndDescriptionsOnly(t *testing.T) {
 
 // Two sites with tools for searching: issues on GitHub, flights on a travel
 // site, and a few that have nothing to do with either.
-func searchableShares() []SiteShareView {
-	return []SiteShareView{
-		{Site: siteGitHub, Online: true, Tools: []sitetools.Tool{
+func searchableShares() []entity.SiteShare {
+	return []entity.SiteShare{
+		{Origin: siteGitHub, Online: true, Tools: []sitetools.Tool{
 			{Name: "searchIssues", Description: "Find issues in a repository by text"},
 			{Name: "createIssue", Description: "Open a new issue"},
 			{Name: "listRepositories", Description: "List the signed-in user's repositories"},
 		}},
-		{Site: "https://travel.example", Tools: []sitetools.Tool{
+		{Origin: "https://travel.example", Tools: []sitetools.Tool{
 			{Name: "searchFlights", Description: "Search flights between two airports"},
 			{Name: "bookFlight", Description: "Book a flight"},
 			{Name: "createIssue", Description: "Report a problem with a booking"},
@@ -331,9 +331,9 @@ func TestListSiteToolsPages(t *testing.T) {
 // Names sort ignoring case, so a capitalised name is not put before every
 // lowercase one; the same name on two sites comes by site.
 func TestListSiteToolsSortsNamesIgnoringCase(t *testing.T) {
-	shares := []SiteShareView{
-		{Site: "https://b.example", Tools: []sitetools.Tool{{Name: "Zoom"}, {Name: "apply"}, {Name: "Same"}}},
-		{Site: "https://a.example", Tools: []sitetools.Tool{{Name: "same"}, {Name: "Same"}}},
+	shares := []entity.SiteShare{
+		{Origin: "https://b.example", Tools: []sitetools.Tool{{Name: "Zoom"}, {Name: "apply"}, {Name: "Same"}}},
+		{Origin: "https://a.example", Tools: []sitetools.Tool{{Name: "same"}, {Name: "Same"}}},
 	}
 	s := newSiteServer(t, &fakeSiteTools{shares: shares}, "", nil)
 	got, _ := listSites(t, s, ListSiteToolsParams{})
@@ -348,7 +348,7 @@ func TestListSiteToolsCapsTheLimit(t *testing.T) {
 	for i := range tools {
 		tools[i] = sitetools.Tool{Name: fmt.Sprintf("tool%03d", i)}
 	}
-	s := newSiteServer(t, &fakeSiteTools{shares: []SiteShareView{{Site: siteGitHub, Tools: tools}}}, "", nil)
+	s := newSiteServer(t, &fakeSiteTools{shares: []entity.SiteShare{{Origin: siteGitHub, Tools: tools}}}, "", nil)
 	got, _ := listSites(t, s, ListSiteToolsParams{Limit: 1000})
 	if len(got.Tools) != maxSiteToolsLimit || got.Next != maxSiteToolsLimit {
 		t.Fatalf("a limit of 1000 returned %d tools with next %d, want %d and next %d",
@@ -398,7 +398,7 @@ func getSiteTool(t *testing.T, s *siteServer, p GetSiteToolDefinitionParams) (st
 func TestGetSiteToolDefinitionIsTheWholeTool(t *testing.T) {
 	share := githubShare()
 	share.Tools[0].Description = "Search repositories"
-	s := newSiteServer(t, &fakeSiteTools{shares: []SiteShareView{share}}, "", nil)
+	s := newSiteServer(t, &fakeSiteTools{shares: []entity.SiteShare{share}}, "", nil)
 
 	text, isErr := getSiteTool(t, s, GetSiteToolDefinitionParams{Site: siteGitHub, Tool: "search"})
 	want := `{"name":"search","description":"Search repositories",` +
@@ -422,10 +422,10 @@ func TestGetSiteToolDefinitionRefusals(t *testing.T) {
 		{"lookup fails", &fakeSiteTools{getErr: errors.New("database unavailable")},
 			GetSiteToolDefinitionParams{Site: siteGitHub, Tool: "search"},
 			"failed to look up https://github.com: database unavailable"},
-		{"not shared", &fakeSiteTools{shares: []SiteShareView{{Site: "https://example.com"}}},
+		{"not shared", &fakeSiteTools{shares: []entity.SiteShare{{Origin: "https://example.com"}}},
 			GetSiteToolDefinitionParams{Site: siteGitHub, Tool: "search"},
 			"https://github.com is not shared with this workspace. Shared: https://example.com"},
-		{"no such tool", &fakeSiteTools{shares: []SiteShareView{githubShare()}},
+		{"no such tool", &fakeSiteTools{shares: []entity.SiteShare{githubShare()}},
 			GetSiteToolDefinitionParams{Site: siteGitHub, Tool: "nope"},
 			"https://github.com has no tool nope. It offers: search, star, fork"},
 	}
@@ -449,7 +449,7 @@ func TestListSiteToolsError(t *testing.T) {
 }
 
 func TestCallSiteToolRefusals(t *testing.T) {
-	other := SiteShareView{Site: "https://example.com"}
+	other := entity.SiteShare{Origin: "https://example.com"}
 	cases := []struct {
 		name    string
 		backend *fakeSiteTools
@@ -468,19 +468,19 @@ func TestCallSiteToolRefusals(t *testing.T) {
 		{"not shared, none", &fakeSiteTools{},
 			CallSiteToolParams{TaskID: siteTask, Site: siteGitHub, Tool: "search"},
 			"https://github.com is not shared with this workspace. Shared: none"},
-		{"not shared, others", &fakeSiteTools{shares: []SiteShareView{other, {Site: "https://b.test"}}},
+		{"not shared, others", &fakeSiteTools{shares: []entity.SiteShare{other, {Origin: "https://b.test"}}},
 			CallSiteToolParams{TaskID: siteTask, Site: siteGitHub, Tool: "search"},
 			"https://github.com is not shared with this workspace. Shared: https://example.com, https://b.test"},
-		{"no such tool", &fakeSiteTools{shares: []SiteShareView{githubShare()}},
+		{"no such tool", &fakeSiteTools{shares: []entity.SiteShare{githubShare()}},
 			CallSiteToolParams{TaskID: siteTask, Site: siteGitHub, Tool: "nope"},
 			"https://github.com has no tool nope. It offers: search, star, fork"},
-		{"site with no tools", &fakeSiteTools{shares: []SiteShareView{other}},
+		{"site with no tools", &fakeSiteTools{shares: []entity.SiteShare{other}},
 			CallSiteToolParams{TaskID: siteTask, Site: "https://example.com", Tool: "nope"},
 			"https://example.com has no tool nope. It offers: none"},
-		{"arguments off schema", &fakeSiteTools{shares: []SiteShareView{githubShare()}},
+		{"arguments off schema", &fakeSiteTools{shares: []entity.SiteShare{githubShare()}},
 			CallSiteToolParams{TaskID: siteTask, Site: siteGitHub, Tool: "search", Arguments: map[string]any{"q": 5}},
 			"arguments do not match search's schema: "},
-		{"arguments missing", &fakeSiteTools{shares: []SiteShareView{githubShare()}},
+		{"arguments missing", &fakeSiteTools{shares: []entity.SiteShare{githubShare()}},
 			CallSiteToolParams{TaskID: siteTask, Site: siteGitHub, Tool: "search"},
 			"arguments do not match search's schema: "},
 	}
@@ -504,10 +504,10 @@ func TestCallSiteToolUnusableSchema(t *testing.T) {
 		"dangling $ref": `{"$ref":"#/$defs/missing"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			share := SiteShareView{Site: siteGitHub, Tools: []sitetools.Tool{
+			share := entity.SiteShare{Origin: siteGitHub, Tools: []sitetools.Tool{
 				{Name: "search", Annotations: readOnly(), InputSchema: json.RawMessage(schema)},
 			}}
-			backend := &fakeSiteTools{shares: []SiteShareView{share}}
+			backend := &fakeSiteTools{shares: []entity.SiteShare{share}}
 			text, isErr := callSite(t, newSiteServer(t, backend, "", nil),
 				CallSiteToolParams{TaskID: siteTask, Site: siteGitHub, Tool: "search"})
 			if !isErr || !strings.HasPrefix(text, "arguments do not match search's schema: ") || len(backend.calls) != 0 {
@@ -518,7 +518,7 @@ func TestCallSiteToolUnusableSchema(t *testing.T) {
 }
 
 func TestCallSiteToolReadOnlyRunsWithoutAsking(t *testing.T) {
-	backend := &fakeSiteTools{shares: []SiteShareView{githubShare()}, text: "3 results"}
+	backend := &fakeSiteTools{shares: []entity.SiteShare{githubShare()}, text: "3 results"}
 	s := newSiteServer(t, backend, "", nil)
 	text, isErr := callSite(t, s, CallSiteToolParams{
 		TaskID: siteTask, Site: siteGitHub, Tool: "search", Arguments: map[string]any{"q": "agentrq"},
@@ -535,7 +535,7 @@ func TestCallSiteToolReadOnlyRunsWithoutAsking(t *testing.T) {
 }
 
 func TestCallSiteToolAlwaysAllowedRunsWithoutAsking(t *testing.T) {
-	backend := &fakeSiteTools{shares: []SiteShareView{githubShare()}, text: "forked"}
+	backend := &fakeSiteTools{shares: []entity.SiteShare{githubShare()}, text: "forked"}
 	s := newSiteServer(t, backend, "", nil)
 	text, isErr := callSite(t, s, CallSiteToolParams{TaskID: siteTask, Site: siteGitHub, Tool: "fork"})
 	if isErr || text != "forked" || len(s.asked) != 0 {
@@ -548,7 +548,7 @@ func TestCallSiteToolAlwaysAllowedRunsWithoutAsking(t *testing.T) {
 }
 
 func TestCallSiteToolAllowOnce(t *testing.T) {
-	backend := &fakeSiteTools{shares: []SiteShareView{githubShare()}, text: "starred"}
+	backend := &fakeSiteTools{shares: []entity.SiteShare{githubShare()}, text: "starred"}
 	s := newSiteServer(t, backend, "accept", map[string]any{"decision": "allow"})
 	text, isErr := callSite(t, s, CallSiteToolParams{
 		TaskID: siteTask, Site: siteGitHub, Tool: "star", Arguments: map[string]any{"repo": "agentrq"},
@@ -582,7 +582,7 @@ func TestCallSiteToolAllowOnce(t *testing.T) {
 }
 
 func TestCallSiteToolAlwaysAllow(t *testing.T) {
-	backend := &fakeSiteTools{shares: []SiteShareView{githubShare()}, text: "starred"}
+	backend := &fakeSiteTools{shares: []entity.SiteShare{githubShare()}, text: "starred"}
 	s := newSiteServer(t, backend, "accept", map[string]any{"decision": "always"})
 	text, isErr := callSite(t, s, CallSiteToolParams{TaskID: siteTask, Site: siteGitHub, Tool: "star"})
 	if isErr || text != "starred" {
@@ -594,7 +594,7 @@ func TestCallSiteToolAlwaysAllow(t *testing.T) {
 }
 
 func TestCallSiteToolAlwaysAllowNotRemembered(t *testing.T) {
-	backend := &fakeSiteTools{shares: []SiteShareView{githubShare()}, allowErr: errors.New("database unavailable")}
+	backend := &fakeSiteTools{shares: []entity.SiteShare{githubShare()}, allowErr: errors.New("database unavailable")}
 	s := newSiteServer(t, backend, "accept", map[string]any{"decision": "always"})
 	text, isErr := callSite(t, s, CallSiteToolParams{TaskID: siteTask, Site: siteGitHub, Tool: "star"})
 	if !isErr || text != "failed to remember the approval: database unavailable" || len(backend.calls) != 0 {
@@ -616,7 +616,7 @@ func TestCallSiteToolDenied(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			backend := &fakeSiteTools{shares: []SiteShareView{githubShare()}}
+			backend := &fakeSiteTools{shares: []entity.SiteShare{githubShare()}}
 			s := newSiteServer(t, backend, tc.action, tc.content)
 			text, isErr := callSite(t, s, CallSiteToolParams{TaskID: siteTask, Site: siteGitHub, Tool: "star"})
 			if !isErr || text != "denied by the human" || len(backend.calls) != 0 || len(backend.allowed) != 0 {
@@ -631,7 +631,7 @@ func TestCallSiteToolApprovalTimesOut(t *testing.T) {
 	siteApprovalTimeout = 10 * time.Millisecond
 	t.Cleanup(func() { siteApprovalTimeout = prev })
 
-	backend := &fakeSiteTools{shares: []SiteShareView{githubShare()}}
+	backend := &fakeSiteTools{shares: []entity.SiteShare{githubShare()}}
 	s := newSiteServer(t, backend, "", nil)
 	text, isErr := callSite(t, s, CallSiteToolParams{TaskID: siteTask, Site: siteGitHub, Tool: "star"})
 	if !isErr || text != "denied by the human" || len(backend.calls) != 0 {
@@ -640,7 +640,7 @@ func TestCallSiteToolApprovalTimesOut(t *testing.T) {
 }
 
 func TestCallSiteToolCannotAsk(t *testing.T) {
-	backend := &fakeSiteTools{shares: []SiteShareView{githubShare()}}
+	backend := &fakeSiteTools{shares: []entity.SiteShare{githubShare()}}
 	s := newSiteServer(t, backend, "", nil)
 	s.reply = func(context.Context, string, string, []entity.Attachment, any) (int64, error) {
 		return 0, errors.New("task not found")
@@ -664,7 +664,7 @@ func TestCallSiteToolRouteErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.want, func(t *testing.T) {
-			backend := &fakeSiteTools{shares: []SiteShareView{githubShare()}, callErr: tc.err}
+			backend := &fakeSiteTools{shares: []entity.SiteShare{githubShare()}, callErr: tc.err}
 			text, isErr := callSite(t, newSiteServer(t, backend, "", nil), CallSiteToolParams{
 				TaskID: siteTask, Site: siteGitHub, Tool: "search", Arguments: map[string]any{"q": "x"},
 			})
@@ -680,7 +680,7 @@ func TestCallSiteToolResultLimit(t *testing.T) {
 		size    int
 		refused bool
 	}{{sitetools.MaxResult, false}, {sitetools.MaxResult + 1, true}} {
-		backend := &fakeSiteTools{shares: []SiteShareView{githubShare()}, text: strings.Repeat("a", tc.size)}
+		backend := &fakeSiteTools{shares: []entity.SiteShare{githubShare()}, text: strings.Repeat("a", tc.size)}
 		text, isErr := callSite(t, newSiteServer(t, backend, "", nil), CallSiteToolParams{
 			TaskID: siteTask, Site: siteGitHub, Tool: "search", Arguments: map[string]any{"q": "x"},
 		})

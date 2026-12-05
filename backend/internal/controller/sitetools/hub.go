@@ -21,6 +21,9 @@ type Conn interface {
 var (
 	ErrOffline = errors.New("sitetools: browser not connected to this instance")
 	ErrTimeout = errors.New("sitetools: no result from the browser before the deadline")
+	// ErrOtherInstance is a browser whose socket another instance holds: a
+	// call is never relayed there.
+	ErrOtherInstance = errors.New("sitetools: the browser is connected to another instance")
 )
 
 type browserKey struct {
@@ -158,3 +161,8 @@ func (h *Hub) Deliver(f Frame) bool {
 	p.ch <- reply{frame: f}
 	return true
 }
+
+// ToolFailedError is a result frame that carried the page's error.
+type ToolFailedError struct{ Message string }
+
+func (e *ToolFailedError) Error() string { return e.Message }

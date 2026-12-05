@@ -60,25 +60,6 @@ func TestValidateTools(t *testing.T) {
 	}
 }
 
-func TestToolReadOnly(t *testing.T) {
-	f, tr := false, true
-	cases := []struct {
-		name string
-		ann  *Annotations
-		want bool
-	}{
-		{"nil annotations", nil, false},
-		{"no hint", &Annotations{}, false},
-		{"false", &Annotations{ReadOnlyHint: &f}, false},
-		{"true", &Annotations{ReadOnlyHint: &tr}, true},
-	}
-	for _, c := range cases {
-		if got := (Tool{Annotations: c.ann}).ReadOnly(); got != c.want {
-			t.Errorf("%s: ReadOnly() = %v, want %v", c.name, got, c.want)
-		}
-	}
-}
-
 func TestFrameJSONIsCamelCase(t *testing.T) {
 	b, err := json.Marshal(Frame{Type: FrameShares, WorkspaceID: "w", LastURL: "u", CallID: "c",
 		Shares: []ShareState{{Origin: "https://a.b", WorkspaceID: "w", AlwaysAllow: []string{"x"}}}})

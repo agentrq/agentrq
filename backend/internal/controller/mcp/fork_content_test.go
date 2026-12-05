@@ -86,7 +86,7 @@ func TestAForksAttachmentsAreFiledUnderItsParent(t *testing.T) {
 // A fork's agent sees the sites shared with its parent, and an "always
 // allow" it gives is remembered there.
 func TestAForkUsesItsParentsSiteShares(t *testing.T) {
-	backend := &fakeSiteTools{shares: []SiteShareView{githubShare()}, text: "starred"}
+	backend := &fakeSiteTools{shares: []entity.SiteShare{githubShare()}, text: "starred"}
 	s := newSiteServer(t, backend, "accept", map[string]any{"decision": "always"})
 	s.workspaceID, s.contentWorkspaceID = forkID, forkParentID
 

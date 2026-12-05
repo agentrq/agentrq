@@ -21,35 +21,24 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/bm25"
 )
 
 // SiteToolsBackend is the sites shared into this workspace, and the route to
 // the browser that shared them.
 type SiteToolsBackend interface {
-	List(ctx context.Context, workspaceID, userID int64) ([]SiteShareView, error)
-	Get(ctx context.Context, workspaceID, userID int64, origin string) (SiteShareView, bool, error)
+	List(ctx context.Context, workspaceID, userID int64) ([]entity.SiteShare, error)
+	Get(ctx context.Context, workspaceID, userID int64, origin string) (entity.SiteShare, bool, error)
 	AllowAlways(ctx context.Context, workspaceID, userID int64, origin, tool string) error
-	Call(ctx context.Context, userID int64, share SiteShareView, tool string, args json.RawMessage) (text string, err error)
-}
-
-// SiteShareView is one shared site, with its tools' full definitions.
-type SiteShareView struct {
-	Site        string           `json:"site"` // origin
-	Online      bool             `json:"online"`
-	Tools       []sitetools.Tool `json:"tools"`
-	AlwaysAllow []string         `json:"-"`
-	BrowserID   string           `json:"-"`
-	InstanceID  string           `json:"-"`
+	Call(ctx context.Context, userID int64, share entity.SiteShare, tool string, args json.RawMessage) (text string, err error)
 }
 
 // Errors a SiteToolsBackend's Call returns besides the hub's own.
-var ErrSiteOtherInstance = errors.New("sitetools: the browser is connected to another instance")
+var ErrSiteOtherInstance = sitetools.ErrOtherInstance
 
 // SiteToolFailedError is a result frame that carried the page's error.
-type SiteToolFailedError struct{ Message string }
-
-func (e *SiteToolFailedError) Error() string { return e.Message }
+type SiteToolFailedError = sitetools.ToolFailedError
 
 // ListSiteToolsParams narrows and pages the listing. Every field is optional;
 // the workspace is the connection's.
@@ -147,10 +136,10 @@ func (ps *WorkspaceServer) handleListSiteTools(ctx context.Context, req *mcp.Cal
 	listing := siteListing{Sites: make([]siteSummary, len(shares)), Tools: []siteToolSummary{}}
 	var found []siteToolSummary
 	for i, share := range shares {
-		listing.Sites[i] = siteSummary{Site: share.Site, Online: share.Online, Tools: len(share.Tools)}
+		listing.Sites[i] = siteSummary{Site: share.Origin, Online: share.Online, Tools: len(share.Tools)}
 		for _, t := range share.Tools {
 			if re == nil || re.MatchString(t.Name) || re.MatchString(t.Description) {
-				found = append(found, siteToolSummary{Site: share.Site, Name: t.Name, Description: t.Description})
+				found = append(found, siteToolSummary{Site: share.Origin, Name: t.Name, Description: t.Description})
 			}
 		}
 	}
@@ -235,7 +224,7 @@ func (ps *WorkspaceServer) handleGetSiteToolDefinition(ctx context.Context, req 
 
 // findSiteTool looks up a shared site's tool, or says why it cannot, naming
 // what there is instead.
-func (ps *WorkspaceServer) findSiteTool(ctx context.Context, userID int64, site, name string) (SiteShareView, sitetools.Tool, *mcp.CallToolResult) {
+func (ps *WorkspaceServer) findSiteTool(ctx context.Context, userID int64, site, name string) (entity.SiteShare, sitetools.Tool, *mcp.CallToolResult) {
 	share, found, err := ps.siteTools.Get(ctx, ps.contentID(), userID, site)
 	if err != nil {
 		return share, sitetools.Tool{}, siteToolError("failed to look up %s: %v", site, err)
@@ -280,7 +269,7 @@ func (ps *WorkspaceServer) handleCallSiteTool(ctx context.Context, req *mcp.Call
 	raw, _ := json.Marshal(args)
 
 	if !tool.ReadOnly() && !slices.Contains(share.AlwaysAllow, tool.Name) {
-		allowed, err := ps.approveSiteCall(ctx, taskID, userID, share.Site, tool.Name, args)
+		allowed, err := ps.approveSiteCall(ctx, taskID, userID, share.Origin, tool.Name, args)
 		if err != nil {
 			return siteToolError("%v", err), nil, nil
 		}
@@ -293,15 +282,15 @@ func (ps *WorkspaceServer) handleCallSiteTool(ctx context.Context, req *mcp.Call
 	var failed *SiteToolFailedError
 	switch {
 	case errors.As(err, &failed):
-		return siteToolError("%s › %s failed: %s", share.Site, tool.Name, failed.Message), nil, nil
+		return siteToolError("%s › %s failed: %s", share.Origin, tool.Name, failed.Message), nil, nil
 	case errors.Is(err, sitetools.ErrOffline):
 		return siteToolError("the human's Chrome with AgentRQ is not connected; ask them to open Chrome, or try later"), nil, nil
 	case errors.Is(err, sitetools.ErrTimeout):
-		return siteToolError("%s did not answer within %d seconds", share.Site, int(sitetools.CallDeadline/time.Second)), nil, nil
+		return siteToolError("%s did not answer within %d seconds", share.Origin, int(sitetools.CallDeadline/time.Second)), nil, nil
 	case errors.Is(err, ErrSiteOtherInstance):
 		return siteToolError("your browser is connected to another server instance; try again"), nil, nil
 	case err != nil:
-		return siteToolError("%s › %s failed: %v", share.Site, tool.Name, err), nil, nil
+		return siteToolError("%s › %s failed: %v", share.Origin, tool.Name, err), nil, nil
 	}
 	if len(text) > sitetools.MaxResult {
 		return siteToolError("the result was over %d KiB", sitetools.MaxResult>>10), nil, nil
@@ -314,7 +303,7 @@ func (ps *WorkspaceServer) sharedSites(ctx context.Context, userID int64) string
 	shares, _ := ps.siteTools.List(ctx, ps.contentID(), userID)
 	sites := make([]string, len(shares))
 	for i, s := range shares {
-		sites[i] = s.Site
+		sites[i] = s.Origin
 	}
 	return orNone(sites)
 }

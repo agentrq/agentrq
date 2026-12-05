@@ -17,6 +17,8 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/mustafaturan/monoflake"
 	"github.com/rs/zerolog/log"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
 // Store is where shares live, narrowed for tests.
@@ -30,13 +32,7 @@ type Store interface {
 }
 
 // Share is one site shared into a workspace.
-type Share struct {
-	UserID, WorkspaceID           int64
-	Origin, BrowserID, InstanceID string
-	LastURL                       string
-	Tools                         []Tool
-	AlwaysAllow                   []string
-}
+type Share = entity.SiteShare
 
 // Handler serves the extension's browser socket.
 type Handler struct {
