@@ -187,10 +187,22 @@ type (
 	manifest struct {
 		Capabilities struct {
 			Skills []struct {
-				ID   string `json:"id"`
-				Path string `json:"path"`
+				ID      string   `json:"id"`
+				Path    string   `json:"path"`
+				Exclude []string `json:"exclude"`
 			} `json:"skills"`
 		} `json:"capabilities"`
+	}
+
+	// listing is what a plugin manifest says about one skill: its id, and
+	// the files its exclude patterns leave out.
+	listing struct {
+		id       string
+		manifest string
+		exclude  []string
+		// bad says why the exclude cannot be read; the skill is then not
+		// imported, rather than imported with files it meant to leave out.
+		bad string
 	}
 )
 
@@ -633,7 +645,7 @@ func (s *service) download(ctx context.Context, repo, ref, subPath string) ([]en
 // names any.
 func collect(entries []entry, manifests map[string][]byte, src Source, only []string) *Result {
 	res := &Result{}
-	dirs, ids, skips := skillDirs(entries, manifests, src)
+	dirs, listed, skips := skillDirs(entries, manifests, src)
 	res.Skipped = append(res.Skipped, skips...)
 	byDir := map[string][]entry{}
 	for _, e := range entries {
@@ -660,9 +672,11 @@ func collect(entries []entry, manifests map[string][]byte, src Source, only []st
 			continue
 		}
 		delete(chosen, repoPath)
-		sk, skips, reason := buildSkill(d, defaultName(d, ids, src), byDir[d], repoPath)
+		sk, skips, reason := buildSkill(d, defaultName(d, listed, src), byDir[d], repoPath, listed[d])
 		switch {
 		case reason != "":
+		case listed[d].bad != "":
+			reason = listed[d].bad
 		case seen[sk.Name]:
 			reason = fmt.Sprintf("another skill in this import is already called %q", sk.Name)
 		case len(sk.Files) > skill.MaxFiles:
@@ -691,8 +705,8 @@ func collect(entries []entry, manifests map[string][]byte, src Source, only []st
 
 // defaultName is what the skill in directory d is called when its SKILL.md
 // names nothing: its manifest id, else its directory's name.
-func defaultName(d string, ids map[string]string, src Source) string {
-	if id := ids[d]; id != "" {
+func defaultName(d string, listed map[string]listing, src Source) string {
+	if id := listed[d].id; id != "" {
 		return id
 	}
 	if d != "" {
@@ -707,7 +721,7 @@ func defaultName(d string, ids map[string]string, src Source) string {
 // offer lists the skills a listed repository holds, for an import to choose
 // from, with what is already known to keep one out.
 func offer(entries []entry, manifests map[string][]byte, src Source) *Result {
-	dirs, ids, skips := skillDirs(entries, manifests, src)
+	dirs, listed, skips := skillDirs(entries, manifests, src)
 	res := &Result{Skipped: skips, Candidates: []Candidate{}}
 	files := map[string]entry{}
 	for _, e := range entries {
@@ -715,12 +729,12 @@ func offer(entries []entry, manifests map[string][]byte, src Source) *Result {
 	}
 	for d := range dirs {
 		f := files[path.Join(d, skill.FileName)]
-		reason := f.reason
-		if reason != "" {
-			reason = skill.FileName + " " + reason
+		reason := listed[d].bad
+		if f.reason != "" {
+			reason = skill.FileName + " " + f.reason
 		}
 		res.Candidates = append(res.Candidates, Candidate{
-			Name: defaultName(d, ids, src), Path: path.Join(src.SubPath, d), SkillBytes: f.size, Reason: reason,
+			Name: defaultName(d, listed, src), Path: path.Join(src.SubPath, d), SkillBytes: f.size, Reason: reason,
 		})
 	}
 	sort.Slice(res.Candidates, func(i, j int) bool { return res.Candidates[i].Path < res.Candidates[j].Path })
@@ -860,10 +874,11 @@ func tooBig(size int64, p string) string {
 // keep from the archive, so both ways import the same skill. The rest stay
 // unread and are reported as unreferenced.
 func (s *service) readChosen(ctx context.Context, repo, ref string, entries []entry, manifests map[string][]byte, src Source, only []string) error {
-	dirs, _, _ := skillDirs(entries, manifests, src)
+	dirs, listed, _ := skillDirs(entries, manifests, src)
 	byDir := map[string][]int{}
 	for i, e := range entries {
-		if d, ok := owningDir(e.path, dirs); ok && slices.Contains(only, path.Join(src.SubPath, d)) {
+		// A file the manifest excludes is never read.
+		if d, ok := owningDir(e.path, dirs); ok && slices.Contains(only, path.Join(src.SubPath, d)) && !listed[d].excludes(relTo(d, e.path)) {
 			byDir[d] = append(byDir[d], i)
 		}
 	}
@@ -895,7 +910,7 @@ func (s *service) readChosen(ctx context.Context, repo, ref string, entries []en
 
 	for d, idx := range byDir {
 		repoPath := path.Join(src.SubPath, d)
-		rel := func(i int) string { return strings.TrimPrefix(strings.TrimPrefix(entries[i].path, d), "/") }
+		rel := func(i int) string { return relTo(d, entries[i].path) }
 		reached := map[int]bool{}
 		var batch []int
 		for _, i := range idx {
@@ -977,9 +992,10 @@ func (s *service) readRaw(ctx context.Context, repo, ref, p string) ([]byte, err
 
 // skillDirs finds the skills' directories. The first plugin manifest that
 // lists skills says where they are, with each entry's id as the skill's
-// default name. Without one, every directory holding a SKILL.md is a skill.
-func skillDirs(entries []entry, manifests map[string][]byte, src Source) (map[string]bool, map[string]string, []Skip) {
-	dirs, ids := map[string]bool{}, map[string]string{}
+// default name and its exclude as the files left out. Without one, every
+// directory holding a SKILL.md is a skill.
+func skillDirs(entries []entry, manifests map[string][]byte, src Source) (map[string]bool, map[string]listing, []Skip) {
+	dirs, listed := map[string]bool{}, map[string]listing{}
 	var skips []Skip
 	have := map[string]bool{}
 	for _, e := range entries {
@@ -1016,13 +1032,20 @@ func skillDirs(entries []entry, manifests map[string][]byte, src Source) (map[st
 				skips = append(skips, Skip{Name: ms.ID, Path: p, Reason: "is listed in " + mp + " but is not in the repository"})
 				continue
 			}
+			l := listing{id: ms.ID, manifest: mp, exclude: ms.Exclude}
+			for _, pat := range ms.Exclude {
+				if _, err := path.Match(strings.TrimSuffix(pat, "/"), ""); err != nil {
+					l.bad = fmt.Sprintf("%q in the exclude of %s is not a valid pattern", pat, mp)
+					break
+				}
+			}
 			dirs[dirOf(rel)] = true
-			ids[dirOf(rel)] = ms.ID
+			listed[dirOf(rel)] = l
 		}
 		// A manifest with nothing under the linked directory says nothing
 		// about it, so that directory is looked through as usual.
 		if len(dirs) > 0 {
-			return dirs, ids, skips
+			return dirs, listed, skips
 		}
 	}
 	for _, e := range entries {
@@ -1030,24 +1053,54 @@ func skillDirs(entries []entry, manifests map[string][]byte, src Source) (map[st
 			dirs[dirOf(e.path)] = true
 		}
 	}
-	return dirs, ids, skips
+	return dirs, listed, skips
+}
+
+// excludes reports whether the manifest leaves out rel, a path in the skill's
+// directory. A pattern ending in / names a folder, matched against each one
+// rel is in; any other is matched against rel whole. SKILL.md is always kept.
+func (l listing) excludes(rel string) bool {
+	if rel == skill.FileName {
+		return false
+	}
+	for _, pat := range l.exclude {
+		if folder, ok := strings.CutSuffix(pat, "/"); ok {
+			for d := dirOf(rel); d != ""; d = dirOf(d) {
+				if m, _ := path.Match(folder, d); m {
+					return true
+				}
+			}
+		} else if m, _ := path.Match(pat, rel); m {
+			return true
+		}
+	}
+	return false
+}
+
+// relTo is p's path in skill directory d.
+func relTo(d, p string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(p, d), "/")
 }
 
 // buildSkill validates one skill directory. A reason means the whole skill is
-// left out; skips are single files left out of a skill that is kept.
-func buildSkill(dir, dirName string, entries []entry, repoPath string) (Skill, []Skip, string) {
+// left out; skips are single files left out of a skill that is kept. Files
+// the manifest excludes are left out before references are followed, so no
+// reference brings one back.
+func buildSkill(dir, dirName string, entries []entry, repoPath string, l listing) (Skill, []Skip, string) {
 	var sk Skill
 	var skips []Skip
 	var skillFile *entry
 	for i := range entries {
 		e := entries[i]
-		rel := strings.TrimPrefix(e.path, dir)
-		rel = strings.TrimPrefix(rel, "/")
+		rel := relTo(dir, e.path)
 		if rel == skill.FileName {
 			skillFile = &entries[i]
 			continue
 		}
 		reason := e.reason
+		if l.excludes(rel) {
+			reason = "is excluded by " + l.manifest
+		}
 		if reason == "" {
 			if _, err := skill.CleanPath(rel); err != nil {
 				reason = err.Error()

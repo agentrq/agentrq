@@ -1448,7 +1448,8 @@ paths:
         says which directories are skills; without one, every directory with a
         `SKILL.md` is. A skill keeps its Markdown files, except a repository's
         own README, CLAUDE, AGENTS and similar meta files, and any other file
-        its kept files reference, directly or in turn. Anything left out is
+        its kept files reference, directly or in turn, less any file a
+        manifest entry's `exclude` patterns name. Anything left out is
         listed in `skipped` with the reason, rather than failing the import.
         A repository too large to download whole imports nothing: its skills
         come back in `candidates`, and the import is asked again with the
