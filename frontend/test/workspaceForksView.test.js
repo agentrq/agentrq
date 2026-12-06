@@ -337,11 +337,110 @@ describe('the Move dialog', () => {
     return { el, onConfirm, dialog: () => document.body.querySelector('[role=dialog]') }
   }
 
-  it('lists forks under their parent, without its name, and the current workspace only as their heading', async () => {
+  const rows = (dialog, section) => [...dialog().querySelectorAll(`[data-test=move-${section}] .divide-y > *`)].map(text)
+  const showTab = async (dialog, name) => {
+    dialog().querySelector(`[data-test=move-tab-${name}] input`).dispatchEvent(new Event('change'))
+    await settle()
+  }
+  const search = async (dialog, q) => {
+    if (!dialog().querySelector('[data-test=move-search]')) await showTab(dialog, 'others')
+    const input = dialog().querySelector('[data-test=move-search]')
+    input.value = q
+    input.dispatchEvent(new Event('input'))
+    await settle()
+  }
+
+  it('opens on the current workspace\'s forks, without its name, and switches to every other workspace', async () => {
     const { dialog } = await open('p1')
-    const labels = [...dialog().querySelectorAll('.divide-y > *')].map(text)
-    expect(labels).toEqual(['ops (this workspace)', 'try', 'supervisor', 'web', 'New fork of this workspace…'])
+    expect([...dialog().querySelectorAll('[data-test=move-tabs] label')].map(text)).toEqual(['This workspace', 'Other workspaces'])
+    expect(dialog().querySelector('[data-test=move-tab-family] input').checked).toBe(true)
+    expect(rows(dialog, 'family')).toEqual(['ops (this workspace)', 'try', 'New fork of this workspace…'])
     expect(dialog().querySelector('[data-test=move-fork]').className).toMatch(/pl-7/)
+    expect(dialog().querySelector('[data-test=move-others]')).toBe(null)
+    await showTab(dialog, 'others')
+    expect(dialog().querySelector('[data-test=move-family]')).toBe(null)
+    expect(rows(dialog, 'others')).toEqual(['supervisor', 'web'])
+    await showTab(dialog, 'family')
+    expect(dialog().querySelector('[data-test=move-others]')).toBe(null)
+  })
+
+  it('offers a fork\'s parent and its other forks first, showing where it is', async () => {
+    const SIBLING = { id: 'f2', name: 'ops b', forkOfId: 'p1' }
+    const { dialog, onConfirm } = await open('f1', [PARENT, FORK, SIBLING, WEB])
+    expect(rows(dialog, 'family')).toEqual(['ops', 'b', 'try (this workspace)'])
+    dialog().querySelector('[data-test=move-family] [data-test=move-fork]').click()
+    await settle()
+    expect(dialog().querySelector('[data-test=move-family] [data-test=move-fork]').className).toMatch(/bg-black/)
+    // The choice survives a look at the other tab.
+    await showTab(dialog, 'others')
+    expect(rows(dialog, 'others')).toEqual(['web'])
+    ;[...dialog().querySelectorAll('button')].find((b) => text(b) === 'Move').click()
+    expect(onConfirm).toHaveBeenCalledWith('f2')
+  })
+
+  it('searches the other workspaces by name, keeping a matching fork under its parent', async () => {
+    const WEB_FORK = { id: 'w2', name: 'web beta', forkOfId: 'w1' }
+    const { dialog, onConfirm } = await open('p1', [PARENT, FORK, WEB, WEB_FORK, SUPERVISOR])
+    await showTab(dialog, 'others')
+    expect(rows(dialog, 'others')).toEqual(['supervisor', 'web', 'beta'])
+    await search(dialog, ' WEB ')
+    expect(rows(dialog, 'others')).toEqual(['web', 'beta'])
+    await search(dialog, 'beta')
+    expect(rows(dialog, 'others')).toEqual(['web', 'beta'])
+    await search(dialog, 'nothing like it')
+    expect(rows(dialog, 'others')).toEqual([])
+    expect(text(dialog().querySelector('[data-test=move-others]'))).toMatch(/No workspace matches “nothing like it”/)
+    await search(dialog, 'sup')
+    ;[...dialog().querySelectorAll('[data-test=move-others] button')][0].click()
+    await settle()
+    ;[...dialog().querySelectorAll('button')].find((b) => text(b) === 'Move').click()
+    expect(onConfirm).toHaveBeenCalledWith('s1')
+  })
+
+  it('starts each opening on this workspace, with no search and nothing chosen', async () => {
+    const onConfirm = vi.fn()
+    const show = ref(false)
+    mount({ render: () => h(MoveTaskModal, { show: show.value, taskTitle: 'Fix login', currentWorkspaceId: 'p1', onConfirm }) })
+    show.value = true
+    await settle()
+    const dialog = () => document.body.querySelector('[role=dialog]')
+    await search(dialog, 'web')
+    dialog().querySelector('[data-test=move-others] button').click()
+    show.value = false
+    await settle()
+    show.value = true
+    await settle()
+    expect(rows(dialog, 'family')).toEqual(['ops (this workspace)', 'try', 'New fork of this workspace…'])
+    await showTab(dialog, 'others')
+    expect(dialog().querySelector('[data-test=move-search]').value).toBe('')
+    expect(rows(dialog, 'others')).toEqual(['supervisor', 'web'])
+    expect([...dialog().querySelectorAll('button')].find((b) => text(b) === 'Move').disabled).toBe(true)
+  })
+
+  it('loads the workspaces when none are loaded yet, and closes on Cancel', async () => {
+    const onClose = vi.fn()
+    const show = ref(false)
+    mount({ render: () => h(MoveTaskModal, { show: show.value, taskTitle: 'Fix login', currentWorkspaceId: 'p1', onClose }) }, {}, [])
+    show.value = true
+    await settle()
+    expect(fetchWorkspaces).toHaveBeenCalled()
+    ;[...document.body.querySelectorAll('[role=dialog] button')].find((b) => text(b) === 'Cancel').click()
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('opens on the other workspaces when this one offers only a new fork', async () => {
+    const { dialog } = await open('w1')
+    expect(dialog().querySelector('[data-test=move-tab-others] input').checked).toBe(true)
+    expect(rows(dialog, 'others')).toEqual(['ops', 'try', 'supervisor'])
+    await showTab(dialog, 'family')
+    expect(rows(dialog, 'family')).toEqual(['web (this workspace)', 'New fork of this workspace…'])
+  })
+
+  it('lists everything with no switch when the workspace has no forks to offer', async () => {
+    const { dialog } = await open('s1')
+    expect(dialog().querySelector('[data-test=move-tabs]')).toBe(null)
+    expect(dialog().querySelector('[data-test=move-family]')).toBe(null)
+    expect(rows(dialog, 'others')).toEqual(['ops', 'try', 'web'])
   })
 
   it('forks, then moves into the new fork, named after the task', async () => {
@@ -379,13 +478,14 @@ describe('the Move dialog', () => {
     expect(onConfirm).not.toHaveBeenCalled()
   })
 
-  it('moves to a fork like to any workspace, and offers no new fork from a fork', async () => {
+  it('moves to a fork\'s parent, and offers no new fork from a fork', async () => {
     const { dialog, onConfirm } = await open('f1')
     expect(dialog().querySelector('[data-test=move-new-fork]')).toBe(null)
-    const labels = [...dialog().querySelectorAll('.divide-y > *')].map(text)
-    expect(labels).toEqual(['ops', 'supervisor', 'web'])
-    ;[...dialog().querySelectorAll('.divide-y > button')][0].click()
+    expect(rows(dialog, 'family')).toEqual(['ops', 'try (this workspace)'])
+    dialog().querySelector('[data-test=move-family] button').click()
     await settle()
+    await showTab(dialog, 'others')
+    expect(rows(dialog, 'others')).toEqual(['supervisor', 'web'])
     ;[...dialog().querySelectorAll('button')].find((b) => text(b) === 'Move').click()
     expect(onConfirm).toHaveBeenCalledWith('p1')
   })
