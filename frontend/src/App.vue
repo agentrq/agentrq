@@ -518,8 +518,8 @@
     <!-- Keyboard-driven overlays. Both are shell-level: the finder crosses
          workspaces, and the help sheet describes shortcuts a view may own. -->
     <CommandPalette :show="overlay === 'palette'" :shortcut-label="findTaskLabel" @close="closeOverlay()" />
-    <WorkspaceSwitcher :show="overlay === 'switcher'" :current-workspace-id="currentWorkspaceId ?? ''" @close="closeOverlay()" />
-    <WorkspaceSwitcher :show="overlay === 'new-task'" for-new-task @close="closeOverlay()" />
+    <WorkspaceSwitcher :show="overlay === 'switcher'" :current-workspace-id="currentWorkspaceId ?? ''" :overview="taskOverview" @close="closeOverlay()" />
+    <WorkspaceSwitcher :show="overlay === 'new-task'" for-new-task :overview="taskOverview" @close="closeOverlay()" />
     <MachineSwitcher :show="overlay === 'machines'" :current-machine-id="currentMachineId(route)" @close="closeOverlay()" />
     <ShortcutsHelp :show="overlay === 'help'" :mac="isMacKeyboard" @close="closeOverlay()" />
 

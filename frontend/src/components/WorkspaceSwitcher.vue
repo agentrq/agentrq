@@ -25,6 +25,7 @@ import {
   switcherRows,
   workspaceRoute,
 } from '../composables/useWorkspaceSwitcher';
+import { workspaceDot } from '../composables/useWorkspaceOverview';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import ForkIcon from './ForkIcon.vue';
 
@@ -37,6 +38,8 @@ const props = defineProps({
    * opens its task form, and archived ones, which take no tasks, are left out.
    */
   forNewTask: Boolean,
+  /** Each workspace's task counts by id, the sidebar's, so its dot is the sidebar's. */
+  overview: { type: Map, default: () => new Map() },
 });
 const emit = defineEmits(['close']);
 
@@ -101,6 +104,7 @@ function submit() {
 }
 
 const isCurrent = (workspace) => isCurrentWorkspace(workspace, props.currentWorkspaceId);
+const dotOf = (ws) => workspaceDot(props.overview.get(ws.id)?.counts, ws.agentConnected === true, ws.agentAsking === true);
 
 </script>
 
@@ -123,7 +127,7 @@ const isCurrent = (workspace) => isCurrentWorkspace(workspace, props.currentWork
                    @keydown.up.prevent="move(-1)"
                    @keydown.enter.prevent="submit"
                    @keydown.esc.prevent="emit('close')" />
-            <kbd class="shrink-0 text-[9px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 border border-gray-200 dark:border-zinc-700 rounded px-1.5 py-0.5">Esc</kbd>
+            <kbd class="shrink-0 inline-flex items-center h-5 px-1.5 leading-none text-[9px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 border border-gray-200 dark:border-zinc-700 rounded"><span class="[text-box:trim-both_cap_alphabetic]">Esc</span></kbd>
           </div>
 
           <!-- Results -->
@@ -138,12 +142,10 @@ const isCurrent = (workspace) => isCurrentWorkspace(workspace, props.currentWork
                       class="w-full text-left pr-4 py-2.5 flex items-center gap-3 transition-colors"
                       :class="[fork ? 'pl-10' : 'pl-4', i === highlighted ? 'bg-gray-50 dark:bg-zinc-800' : 'hover:bg-gray-50/60 dark:hover:bg-zinc-800/60']"
                       :data-test="fork ? 'switcher-nested-fork' : undefined">
-                <!-- The same live dot as the sidebar. Which agents are up is
-                     most of why you switch workspace, so it belongs on the row
-                     you are choosing from. -->
-                <span class="shrink-0 w-1.5 h-1.5 rounded-full"
-                      :class="ws.agentConnected ? 'bg-green-500 dark:bg-green-400' : 'bg-gray-300 dark:bg-zinc-600'"
-                      :title="ws.agentConnected ? 'Agent online' : 'Agent offline'"></span>
+                <!-- The sidebar's dot: a task waiting on you, blocked or
+                     running (it blinks), otherwise the agent's state. What is
+                     working is most of why you switch workspace. -->
+                <span class="shrink-0 w-1.5 h-1.5 rounded-full" :class="dotOf(ws).dot" :title="dotOf(ws).label" data-test="switcher-dot"></span>
                 <!-- A fork under the original: the sidebar's fork mark and short name. -->
                 <ForkIcon v-if="fork" class="w-3 h-3 shrink-0 -ml-1.5 text-gray-400 dark:text-zinc-500" />
                 <span class="grow min-w-0 truncate text-[13px] font-medium"

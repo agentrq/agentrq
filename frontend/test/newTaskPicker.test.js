@@ -162,6 +162,17 @@ describe('the workspace switcher', () => {
     expect(push).toHaveBeenCalledWith('/workspaces/f1');
   });
 
+  it('marks each row with the sidebar dot: an ongoing task blinks', async () => {
+    const overview = new Map([['w1', { counts: { ongoing: 1 } }], ['f1', { counts: { pending: 1 } }]]);
+    await open({ overview });
+    const dot = (i) => rows()[i].querySelector('[data-test="switcher-dot"]');
+    expect(dot(0).className).toContain('animate-pulse');
+    expect(dot(0).title).toBe('Task ongoing');
+    expect(dot(1).title).toBe('Waiting on you');
+    expect(dot(2).className).not.toContain('animate-pulse');
+    expect(dot(2).title).toBe('Agent Offline');
+  });
+
   it('carries the line past every fork but the last', async () => {
     await open({}, [
       { id: 'w1', name: 'ops' },
