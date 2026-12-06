@@ -1,4 +1,4 @@
-COMMERCIAL SOFTWARE LICENSE AGREEMENT (BINARY-ONLY)
+COMMERCIAL SOFTWARE LICENSE AGREEMENT
 
 PLEASE READ THIS AGREEMENT CAREFULLY.
 BY PURCHASING A COMMERCIAL LICENSE, DOWNLOADING, INSTALLING, OR USING THE SOFTWARE FOR PROPRIETARY PURPOSES, YOU AGREE TO BE BOUND BY THE TERMS OF THIS AGREEMENT.
@@ -15,7 +15,9 @@ This Agreement becomes effective upon Licensor’s receipt of payment of the ini
 
 For purposes of this Agreement:
 
-"Software" means Licensor’s proprietary software product provided under this Agreement in object code, binary, or hosted form only, including any associated proprietary documentation and updates provided by Licensor under this Agreement.
+"Software" means Licensor’s proprietary software product provided under this Agreement in object code, binary, hosted, or source code form, including any associated proprietary documentation and updates provided by Licensor under this Agreement.
+
+"Modified Software" means the Software, or any part of it, that Licensee or anyone acting on its behalf has modified, adapted, translated, or used to create a derivative work, including any such modification or derivative work itself.
 
 "Open Source Version" means certain components of software with similar or related functionality that Licensor may make available separately under one or more open source licenses through publicly accessible repositories.
 
@@ -27,17 +29,18 @@ For purposes of this Agreement:
 Subject to timely payment of all applicable subscription fees and compliance with the terms of this Agreement, Licensor grants Licensee a non-exclusive, non-transferable, worldwide license during the Subscription Term to:
 
 (a) Install and use the Software for Licensee’s internal business purposes;
-(b) Deploy and operate the Software in production environments; and
-(c) If applicable, distribute the Software solely in object code form as an embedded or bundled component of Licensee’s proprietary application.
+(b) Deploy and operate the Software in production environments;
+(c) If applicable, distribute the Software solely in object code form as an embedded or bundled component of Licensee’s proprietary application; and
+(d) Access, view, copy, and modify the source code of the Software, and create derivative works of it, for Licensee’s internal business purposes, and use the resulting Modified Software as permitted by subsections (a) through (c).
 
-No rights to source code are granted under this Agreement.
+Rights to source code are granted only as set out in subsection (d), and only during the Subscription Term.
 
 
 4. RESTRICTIONS
 
 Licensee shall not, and shall not permit any third party to:
 
-(a) Access, view, copy, modify, adapt, translate, or create derivative works of the Software;
+(a) Access, view, copy, modify, adapt, translate, or create derivative works of the Software, except as permitted by Section 3(d);
 (b) Reverse engineer, decompile, disassemble, or otherwise attempt to discover the source code, underlying structure, or algorithms of the Software, except to the extent expressly permitted by applicable law notwithstanding this limitation;
 (c) Distribute, sublicense, rent, lease, sell, or resell the Software as a standalone product or as a competing or substantially similar development tool;
 (d) Remove or alter any proprietary notices or labels on the Software;
@@ -51,7 +54,7 @@ Licensor may make certain components of software with similar or related functio
 
 This Agreement does not grant Licensee any rights under any open source license. Any rights to use, modify, or distribute the Open Source Version are granted solely under the terms of the applicable open source license and only with respect to copies of the software obtained from such repositories.
 
-The Software provided under this Agreement is a separate commercial distribution, provided solely in object code or hosted form, and is not licensed under any open source license.
+The Software provided under this Agreement is a separate commercial distribution and is not licensed under any open source license.
 
 
 6. NO OPEN SOURCE OBLIGATIONS
@@ -88,6 +91,8 @@ Upon renewal, Licensee is solely responsible for obtaining and applying updated 
 
 During a valid Subscription Term, Licensee may install and use updates provided by Licensor. Licensor has no obligation to maintain compatibility with any third-party software or Licensee systems.
 
+Once Licensee creates or uses Modified Software, Licensor makes no warranty and has no obligation of any kind regarding updates for the Modified Software, including that updates will be provided for it, can be applied to it, or will function with it. Licensee is solely responsible for applying updates to the Modified Software and for any resulting conflicts, defects, or data loss.
+
 8.5 Audit Rights
 
 During the Subscription Term and for one (1) year thereafter, Licensor or its designated auditor may, upon reasonable notice, audit Licensee’s use of the Software solely to verify compliance with this Agreement. Licensee shall provide reasonable assistance and access to information for such audit.
@@ -98,7 +103,7 @@ If Licensee fails to pay any applicable renewal fee, this Agreement will automat
 
 8.7 Effect of Termination
 
-Upon termination or expiration of this Agreement, Licensee must immediately cease all use of the Software and permanently delete or destroy all copies in its possession or control, except for archival copies retained solely for legal or compliance purposes.
+Upon termination or expiration of this Agreement, Licensee must immediately cease all use of the Software and permanently delete or destroy all copies of the Software, including its source code and any Modified Software, in its possession or control, except for archival copies retained solely for legal or compliance purposes.
 
 
 9. CONFIDENTIALITY
@@ -108,7 +113,7 @@ Licensee agrees to maintain the confidentiality of the Software, its pricing, an
 
 10. INDEMNIFICATION
 
-Licensor shall defend Licensee against any third-party claim that the Software infringes a United States patent or copyright, and shall indemnify Licensee against any final judgment or settlement amount resulting from such claim, provided that Licensee: (a) promptly notifies Licensor of the claim; (b) grants Licensor sole control of the defense and settlement; and (c) provides reasonable assistance. This indemnity does not apply to claims arising from Licensee’s unauthorized modifications of the Software or use of the Software in combination with third-party products.
+Licensor shall defend Licensee against any third-party claim that the Software infringes a United States patent or copyright, and shall indemnify Licensee against any final judgment or settlement amount resulting from such claim, provided that Licensee: (a) promptly notifies Licensor of the claim; (b) grants Licensor sole control of the defense and settlement; and (c) provides reasonable assistance. This indemnity does not apply to claims arising from Modified Software or use of the Software in combination with third-party products.
 
 
 11. WARRANTY AND LIABILITY
