@@ -86,10 +86,15 @@ describe('frameDocument', () => {
   it('lets the frame reach no network', () => {
     expect(FRAME_CSP).toContain("default-src 'none'");
     expect(FRAME_CSP).toContain("connect-src 'none'");
-    expect(FRAME_CSP).toContain("script-src 'self'");
     expect(FRAME_CSP).toContain('font-src data:');
     expect(FRAME_CSP).not.toContain('unsafe-eval');
     expect(FRAME_CSP).not.toMatch(/script-src[^;]*unsafe-inline/);
+  });
+
+  // WebKit's 'self' matches no app:// URL in a sandboxed frame: without the
+  // scheme, nothing draws in the desktop app on macOS and Linux.
+  it('runs its script from the app or the desktop app scheme, and nowhere else', () => {
+    expect(FRAME_CSP).toMatch(/(^|; )script-src 'self' app:(;|$)/);
   });
 
   it('has no document for a format it does not draw', () => {

@@ -43,12 +43,14 @@ export function builtInBlock(language, source) {
 
 /**
  * Nothing but the drawer's own script, inline styles and inlined images.
- * `'self'` still matches the URL the document came from in an opaque-origin
- * frame. No network: what the frame was handed cannot be sent anywhere.
+ * In an opaque-origin frame `'self'` matches an http(s) document URL, but in
+ * WebKit not the desktop app's `app://` one: **`app:` is what lets the drawer
+ * run on macOS and Linux desktop**, and it matches nothing on the web.
+ * No network: what the frame was handed cannot be sent anywhere.
  */
 export const FRAME_CSP = [
   "default-src 'none'",
-  "script-src 'self'",
+  "script-src 'self' app:",
   "style-src 'unsafe-inline'",
   'img-src data: blob:',
   'font-src data:',
