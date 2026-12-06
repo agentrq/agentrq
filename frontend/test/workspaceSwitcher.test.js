@@ -219,8 +219,14 @@ describe('switcherRows', () => {
     ]);
   });
 
-  it('honours the limit, never cutting a parent from its forks', () => {
-    expect(switcherRows(FAMILY, '', 2).map((r) => r.label)).toEqual(['agentrq', 'fork1']);
+  it('runs the fork line from a parent through each fork to its last', () => {
+    expect(switcherRows(FAMILY, '').map((r) => r.rail)).toEqual(['parent', 'more', 'last', '', '']);
+  });
+
+  it('honours the limit, never cutting a parent from its forks, nor running the line past the end', () => {
+    expect(switcherRows(FAMILY, '', 2).map((r) => [r.label, r.rail])).toEqual([['agentrq', 'parent'], ['fork1', 'last']]);
+    expect(switcherRows(FAMILY, '', 1).map((r) => [r.label, r.rail])).toEqual([['agentrq', '']]);
+    expect(switcherRows(FAMILY, '', 4).map((r) => r.rail)).toEqual(['parent', 'more', 'last', '']);
   });
 
   it('survives a missing list and a nameless parent', () => {

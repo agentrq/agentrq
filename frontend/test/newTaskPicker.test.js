@@ -123,6 +123,11 @@ describe('the workspace switcher', () => {
     expect(rows()[3].textContent).toContain('Archived');
     expect(rows()[1].dataset.test).toBe('switcher-nested-fork');
     expect(rows()[1].querySelector('[data-test="switcher-fork"]')).toBeNull();
+    // The workspaces page's line, down from the original into its fork.
+    const rails = (i) => [...rows()[i].parentElement.querySelectorAll('[data-test="switcher-rail"], [data-test="switcher-elbow"]')].map((n) => n.dataset.test);
+    expect(rails(0)).toEqual(['switcher-rail']);
+    expect(rails(1)).toEqual(['switcher-elbow']);
+    expect(rails(2)).toEqual([]);
     expect(document.body.textContent).toContain('↵ Switch');
 
     await click(rows()[2]);
@@ -155,6 +160,17 @@ describe('the workspace switcher', () => {
     expect(rows()[1].classList.contains('bg-gray-50')).toBe(true);
     await key('Enter');
     expect(push).toHaveBeenCalledWith('/workspaces/f1');
+  });
+
+  it('carries the line past every fork but the last', async () => {
+    await open({}, [
+      { id: 'w1', name: 'ops' },
+      { id: 'f1', name: 'ops-a', forkOfId: 'w1' },
+      { id: 'f2', name: 'ops-b', forkOfId: 'w1' },
+    ]);
+    const lines = () => [...document.querySelectorAll('[role="dialog"] li')]
+      .map((li) => [...li.querySelectorAll('[data-test="switcher-rail"], [data-test="switcher-elbow"]')].map((n) => n.dataset.test === 'switcher-rail' && n.classList.contains('top-0') ? 'through' : n.dataset.test));
+    expect(lines()).toEqual([['switcher-rail'], ['through', 'switcher-elbow'], ['switcher-elbow']]);
   });
 
   it('says why the list is empty, and Enter or the arrows then do nothing', async () => {

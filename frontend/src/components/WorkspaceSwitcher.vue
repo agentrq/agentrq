@@ -101,6 +101,7 @@ function submit() {
 }
 
 const isCurrent = (workspace) => isCurrentWorkspace(workspace, props.currentWorkspaceId);
+
 </script>
 
 <template>
@@ -127,10 +128,15 @@ const isCurrent = (workspace) => isCurrentWorkspace(workspace, props.currentWork
 
           <!-- Results -->
           <ul v-if="results.length" class="max-h-80 overflow-y-auto py-1">
-            <li v-for="({ workspace: ws, fork, match, label }, i) in results" :key="ws.id">
+            <li v-for="({ workspace: ws, fork, match, label, rail }, i) in results" :key="ws.id" class="relative">
+              <!-- Forks hang under the original on the workspaces page's line:
+                   down from its dot, an elbow into each fork, carried on past
+                   all but the last. -->
+              <span v-if="rail === 'parent' || rail === 'more'" class="absolute left-[18px] bottom-0 border-l-2 border-gray-300 dark:border-zinc-700" :class="rail === 'parent' ? 'top-[calc(50%+5px)]' : 'top-0'" data-test="switcher-rail"></span>
+              <span v-if="fork" class="absolute left-[18px] top-0 h-1/2 w-4 border-l-2 border-b-2 rounded-bl-sm border-gray-300 dark:border-zinc-700" data-test="switcher-elbow"></span>
               <button type="button" @click="open(ws)" @mouseenter="highlighted = i"
                       class="w-full text-left pr-4 py-2.5 flex items-center gap-3 transition-colors"
-                      :class="[fork ? 'pl-8' : 'pl-4', i === highlighted ? 'bg-gray-50 dark:bg-zinc-800' : 'hover:bg-gray-50/60 dark:hover:bg-zinc-800/60']"
+                      :class="[fork ? 'pl-10' : 'pl-4', i === highlighted ? 'bg-gray-50 dark:bg-zinc-800' : 'hover:bg-gray-50/60 dark:hover:bg-zinc-800/60']"
                       :data-test="fork ? 'switcher-nested-fork' : undefined">
                 <!-- The same live dot as the sidebar. Which agents are up is
                      most of why you switch workspace, so it belongs on the row
@@ -138,7 +144,7 @@ const isCurrent = (workspace) => isCurrentWorkspace(workspace, props.currentWork
                 <span class="shrink-0 w-1.5 h-1.5 rounded-full"
                       :class="ws.agentConnected ? 'bg-green-500 dark:bg-green-400' : 'bg-gray-300 dark:bg-zinc-600'"
                       :title="ws.agentConnected ? 'Agent online' : 'Agent offline'"></span>
-                <!-- A fork under its parent: the sidebar's fork mark and short name. -->
+                <!-- A fork under the original: the sidebar's fork mark and short name. -->
                 <ForkIcon v-if="fork" class="w-3 h-3 shrink-0 -ml-1.5 text-gray-400 dark:text-zinc-500" />
                 <span class="grow min-w-0 truncate text-[13px] font-medium"
                       :class="match ? 'text-gray-900 dark:text-zinc-100' : 'text-gray-500 dark:text-zinc-400'">{{ label }}</span>

@@ -84,9 +84,12 @@ export function matchWorkspaces(workspaces, query, limit = 8) {
  * draws it, with its short name. A fork whose parent did not match still
  * brings the parent along, as an unmatched row, so a fork is never shown
  * without the name its short name hangs off. Groups keep the order of their
- * best match; a fork whose parent is not in the list stands alone.
+ * best match; a fork whose parent is not in the list stands alone. `rail`
+ * says where the workspaces page's fork line runs through a row: 'parent' from
+ * a parent down to its forks, 'more' past a fork to the next, 'last' into the
+ * group's last fork.
  *
- * @returns {Array<{ workspace: object, fork: boolean, match: boolean, label: string }>}
+ * @returns {Array<{ workspace: object, fork: boolean, match: boolean, label: string, rail: string }>}
  */
 export function switcherRows(workspaces, query, limit = 10) {
   const list = Array.isArray(workspaces) ? workspaces : [];
@@ -105,10 +108,15 @@ export function switcherRows(workspaces, query, limit = 10) {
 
   return [...groups.values()]
     .flatMap((g) => [
-      { workspace: g.root, fork: false, match: g.matched, label: String(g.root.name ?? '') },
-      ...g.forks.map((f) => ({ workspace: f, fork: true, match: true, label: forkShortName(f, g.root) })),
+      { workspace: g.root, fork: false, match: g.matched, label: String(g.root.name ?? ''), rail: g.forks.length ? 'parent' : '' },
+      ...g.forks.map((f, i) => ({
+        workspace: f, fork: true, match: true, label: forkShortName(f, g.root),
+        rail: i < g.forks.length - 1 ? 'more' : 'last',
+      })),
     ])
-    .slice(0, limit);
+    .slice(0, limit)
+    // A cut list ends on its last row: no line runs on to rows not shown.
+    .map((row, i, rows) => (i === rows.length - 1 && row.rail !== '' ? { ...row, rail: row.fork ? 'last' : '' } : row));
 }
 
 /**
