@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import {
   isCurrentWorkspace,
   matchWorkspaces,
+  switcherRows,
   workspaceRoute,
 } from '../src/composables/useWorkspaceSwitcher';
 
@@ -178,6 +179,54 @@ describe('matchWorkspaces', () => {
 
       expect(matchWorkspaces(both, 'shop').map((w) => w.name)).toEqual(['shop', 'shop-active']);
     });
+  });
+});
+
+describe('switcherRows', () => {
+  const FAMILY = [
+    ws('agentrq'),
+    ws('billing'),
+    { id: 'f1', name: 'agentrq-fork1', forkOfId: ws('agentrq').id },
+    { id: 'f2', name: 'agentrq-docs', forkOfId: ws('agentrq').id },
+    { id: 'f3', name: 'lone-fork', forkOfId: 'gone' },
+  ];
+  const view = (rows) => rows.map((r) => [r.label, r.fork, r.match]);
+
+  it('puts each fork under its parent by its short name, as the sidebar does', () => {
+    expect(view(switcherRows(FAMILY, ''))).toEqual([
+      ['agentrq', false, true],
+      ['fork1', true, true],
+      ['docs', true, true],
+      ['billing', false, true],
+      // A fork whose parent is not listed stands alone, by its full name.
+      ['lone-fork', false, true],
+    ]);
+  });
+
+  it('brings a matching fork\'s parent along as an unmatched row', () => {
+    expect(view(switcherRows(FAMILY, 'docs'))).toEqual([
+      ['agentrq', false, false],
+      ['docs', true, true],
+    ]);
+  });
+
+  it('orders groups by their best match', () => {
+    const list = [ws('alpha-docs'), ws('beta'), { id: 'f9', name: 'docs', forkOfId: ws('beta').id }];
+    expect(view(switcherRows(list, 'docs'))).toEqual([
+      ['beta', false, false],
+      ['docs', true, true],
+      ['alpha-docs', false, true],
+    ]);
+  });
+
+  it('honours the limit, never cutting a parent from its forks', () => {
+    expect(switcherRows(FAMILY, '', 2).map((r) => r.label)).toEqual(['agentrq', 'fork1']);
+  });
+
+  it('survives a missing list and a nameless parent', () => {
+    expect(switcherRows(null, '')).toEqual([]);
+    const rows = switcherRows([{ id: 'p' }, { id: 'c', name: 'c', forkOfId: 'p' }], '');
+    expect(rows.map((r) => r.label)).toEqual(['', 'c']);
   });
 });
 

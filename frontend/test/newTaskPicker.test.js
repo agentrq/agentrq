@@ -104,7 +104,7 @@ describe('the workspace switcher', () => {
     expect(document.querySelector('[role="dialog"]').getAttribute('aria-label')).toBe('New task in workspace');
     expect(input().getAttribute('placeholder')).toBe('New task in which workspace?');
     expect(document.activeElement).toBe(input());
-    expect(names()).toEqual(['ops', 'billing', 'ops-fix']);
+    expect(names()).toEqual(['ops', 'fix', 'billing']);
     expect(document.body.textContent).toContain('↵ New task');
     expect(document.body.textContent).toContain('3 workspaces');
 
@@ -117,13 +117,15 @@ describe('the workspace switcher', () => {
   it('switching: every workspace, marked current or archived, and a pick opens it', async () => {
     await open({ currentWorkspaceId: 'w1' });
     expect(document.querySelector('[role="dialog"]').getAttribute('aria-label')).toBe('Switch workspace');
-    expect(names()).toEqual(['ops', 'billing', 'ops-fix', 'old']);
+    // The fork sits under its parent, as in the sidebar, by its short name.
+    expect(names()).toEqual(['ops', 'fix', 'billing', 'old']);
     expect(rows()[0].textContent).toContain('Current');
     expect(rows()[3].textContent).toContain('Archived');
-    expect(rows()[2].querySelector('[data-test="switcher-fork"]').textContent.trim()).toBe('ops');
+    expect(rows()[1].dataset.test).toBe('switcher-nested-fork');
+    expect(rows()[1].querySelector('[data-test="switcher-fork"]')).toBeNull();
     expect(document.body.textContent).toContain('↵ Switch');
 
-    await click(rows()[1]);
+    await click(rows()[2]);
     expect(push).toHaveBeenCalledWith('/workspaces/w3');
   });
 
@@ -143,6 +145,16 @@ describe('the workspace switcher', () => {
     expect(highlighted()).toBe(0);
     await key('Enter');
     expect(push).toHaveBeenCalledWith('/workspaces/w1');
+  });
+
+  it('a fork found by name brings its parent above it, and highlights the fork', async () => {
+    await open({});
+    await type('fix');
+    expect(names()).toEqual(['ops', 'fix']);
+    expect(rows()[0].querySelector('.grow').classList.contains('text-gray-500')).toBe(true);
+    expect(rows()[1].classList.contains('bg-gray-50')).toBe(true);
+    await key('Enter');
+    expect(push).toHaveBeenCalledWith('/workspaces/f1');
   });
 
   it('says why the list is empty, and Enter or the arrows then do nothing', async () => {
