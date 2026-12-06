@@ -363,14 +363,14 @@ describe("the team's Skills page", () => {
     expect($('[data-test=tws-import-overwrite]')).toBeNull();
     $('[data-test=tws-import]').closest('form').dispatchEvent(new Event('submit', { cancelable: true }));
     await settle();
-    expect(api.importTeamWorkspaceSkills).toHaveBeenCalledWith('tm1', 'tw1', 'https://github.com/o/r', false, undefined, true);
+    expect(api.importTeamWorkspaceSkills).toHaveBeenCalledWith('tm1', 'tw1', 'https://github.com/o/r', false, undefined, true, undefined);
     await click($('[data-test=tws-import-overwrite]'));
     expect($$('[data-test=tws-candidate]')).toHaveLength(2);
     expect(text($('[data-test=tws-import-choice]'))).toContain('o/r is too large to import whole');
     expect($('[data-test=tws-import-chosen]').disabled).toBe(true);
     await click($('[data-test=tws-choice-all]'));
     await click($('[data-test=tws-import-chosen]'));
-    expect(api.importTeamWorkspaceSkills).toHaveBeenLastCalledWith('tm1', 'tw1', 'https://github.com/o/r', true, ['skills/a'], false);
+    expect(api.importTeamWorkspaceSkills).toHaveBeenLastCalledWith('tm1', 'tw1', 'https://github.com/o/r', true, ['skills/a'], false, expect.any(Function));
     expect(text($('[data-test=tws-import-report]'))).toBe('Imported 1 skill from o/r @0123456.');
   });
 
@@ -392,12 +392,12 @@ describe("the team's Skills page", () => {
     expect($$('[data-test=tws-candidate-switch]').map((b) => b.getAttribute('aria-checked'))).toEqual(['true', 'true']);
     // Every skill on: the repository is imported whole.
     await click($('[data-test=tws-import-chosen]'));
-    expect(api.importTeamWorkspaceSkills).toHaveBeenLastCalledWith('tm1', 'tw1', 'https://github.com/o/r', false, undefined, false);
+    expect(api.importTeamWorkspaceSkills).toHaveBeenLastCalledWith('tm1', 'tw1', 'https://github.com/o/r', false, undefined, false, expect.any(Function));
 
     await submit();
     await click($$('[data-test=tws-candidate-switch]')[0]);
     await click($('[data-test=tws-import-chosen]'));
-    expect(api.importTeamWorkspaceSkills).toHaveBeenLastCalledWith('tm1', 'tw1', 'https://github.com/o/r', false, ['skills/b'], false);
+    expect(api.importTeamWorkspaceSkills).toHaveBeenLastCalledWith('tm1', 'tw1', 'https://github.com/o/r', false, ['skills/b'], false, expect.any(Function));
     expect(text($('[data-test=tws-import-report]'))).toContain('Imported 1 skill');
   });
 

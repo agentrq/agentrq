@@ -618,6 +618,10 @@ func (c *controller) ImportSkills(ctx context.Context, req entity.ImportSkillsRe
 		out.Candidates = append(out.Candidates, entity.SkillImportCandidate{Name: cd.Name, Path: cd.Path, SkillBytes: cd.SkillBytes, Reason: cd.Reason})
 	}
 
+	count := newImportCount(req.Progress, res.Skills, func(name string) bool {
+		_, taken := owned[name]
+		return taken && !req.Overwrite
+	})
 	for _, sk := range res.Skills {
 		existing, taken := owned[sk.Name]
 		if taken && !req.Overwrite {
@@ -626,7 +630,7 @@ func (c *controller) ImportSkills(ctx context.Context, req entity.ImportSkillsRe
 		}
 		// Each skill commits on its own, so one that fails is reported with
 		// the rest rather than failing an import whose earlier skills stay.
-		saved, err := c.importSkill(ctx, uid, existing, taken, sk, res, workspaces)
+		saved, err := c.importSkill(ctx, uid, existing, taken, sk, res, workspaces, count.stored)
 		if err != nil {
 			out.Skipped = append(out.Skipped, entity.SkillImportSkip{Name: sk.Name, Path: sk.Dir, Reason: "could not be saved; try the import again: " + err.Error()})
 			continue
@@ -699,7 +703,7 @@ func importSource(res *skillimport.Result) string {
 	return skillSourceGitHub
 }
 
-func (c *controller) importSkill(ctx context.Context, uid int64, existing model.Skill, taken bool, sk skillimport.Skill, res *skillimport.Result, workspaces []int64) (model.Skill, error) {
+func (c *controller) importSkill(ctx context.Context, uid int64, existing model.Skill, taken bool, sk skillimport.Skill, res *skillimport.Result, workspaces []int64, stored func()) (model.Skill, error) {
 	now := time.Now()
 	s := model.Skill{ID: c.idgen.NextID(), CreatedAt: now}
 	if taken {
@@ -721,6 +725,7 @@ func (c *controller) importSkill(ctx context.Context, uid int64, existing model.
 		}
 		written = append(written, row.StorageID)
 		files = append(files, row)
+		stored()
 	}
 	on := make([]model.WorkspaceSkill, len(workspaces))
 	for i, w := range workspaces {
@@ -733,6 +738,38 @@ func (c *controller) importSkill(ctx context.Context, uid int64, existing model.
 	}
 	c.purge(dropped)
 	return saved, nil
+}
+
+// importCount tells an import's progress, when it has one, how many of the
+// files it saves are stored.
+type importCount struct {
+	progress    entity.ImportProgress
+	done, total int
+}
+
+// newImportCount counts the files of the skills an import saves: those not
+// skipped for a name already taken. It tells progress the total at once.
+func newImportCount(progress entity.ImportProgress, skills []skillimport.Skill, skipped func(name string) bool) *importCount {
+	n := &importCount{progress: progress}
+	for _, sk := range skills {
+		if !skipped(sk.Name) {
+			n.total += len(sk.Files)
+		}
+	}
+	n.tell()
+	return n
+}
+
+// stored counts one more file stored.
+func (n *importCount) stored() {
+	n.done++
+	n.tell()
+}
+
+func (n *importCount) tell() {
+	if n.progress != nil {
+		n.progress(n.done, n.total)
+	}
 }
 
 // purge deletes storage blobs whose rows are gone. Best effort: a blob left

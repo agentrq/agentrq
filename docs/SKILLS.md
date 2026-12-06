@@ -69,6 +69,8 @@ Everything else is left out, including one of those meta files unless something 
 ]}}
 ```
 
+While the files are saved, the import shows how many of them are in so far, such as `120 / 270 files imported…`.
+
 **The import report** lists what was imported and, for everything skipped, the reason. For example:
 - a `SKILL.md` over 96 KiB, which skips the whole skill
 - a binary, symlink or hidden file

@@ -1023,19 +1023,46 @@ export async function getSkillFile(name, path) {
 // of a listing or of a repository too large to import whole give them;
 // `workspaceIds` are the workspaces to turn them on in. With `list`, nothing is
 // imported: the repository's skills come back as `candidates`, with
-// `tooLarge` when an import of it must name them.
-export async function importSkills(url, overwrite = false, skills = [], workspaceIds = [], list = false) {
+// `tooLarge` when an import of it must name them. `onProgress`, when given, is
+// told `{ done, total }` as the import's files are stored.
+export async function importSkills(url, overwrite = false, skills = [], workspaceIds = [], list = false, onProgress = undefined) {
   const body = { url, overwrite };
   if (skills?.length) body.skills = skills;
   if (workspaceIds?.length) body.workspaceIds = workspaceIds;
   if (list) body.list = true;
-  const res = await apiFetch(`${API_BASE_URL}/skills/import`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  const res = await postImport(`${API_BASE_URL}/skills/import`, body, onProgress);
   if (!res.ok) throw await skillError(res, 'Failed to import skills');
   return res.json();
+}
+
+// postImport asks for an import. With onProgress the server streams the
+// import's progress, `progress` events of { done, total }, and ends with a
+// `result` event, { status, body }: the answer is made of it, as plain JSON
+// would have given it. A refusal before the import starts comes as JSON.
+async function postImport(url, body, onProgress) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (onProgress) headers.Accept = 'text/event-stream';
+  const res = await apiFetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+  if (!onProgress || !String(res.headers.get('Content-Type')).startsWith('text/event-stream')) return res;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffered = '';
+  let result = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffered += decoder.decode(value, { stream: true });
+    let end;
+    while ((end = buffered.indexOf('\n\n')) >= 0) {
+      const [event, data] = buffered.slice(0, end).split('\n');
+      buffered = buffered.slice(end + 2);
+      const parsed = JSON.parse(data.slice('data: '.length));
+      if (event === 'event: progress') onProgress(parsed);
+      else result = parsed;
+    }
+  }
+  if (!result) throw new Error('The import was cut off before it finished. It may still complete: look for the skills again in a moment.');
+  return new Response(JSON.stringify(result.body), { status: result.status, headers: { 'Content-Type': 'application/json' } });
 }
 
 // The GitLab host skills are imported from and, when the server's GitLab
@@ -2034,12 +2061,14 @@ export function createTeamWorkspaceSkill(teamId, teamWorkspaceId, content) {
 }
 
 // Imports skills from GitHub or GitLab into a team workspace, as importSkills
-// does into the account, `list` too: { imported, skipped, candidates?, tooLarge?, sourceRepo, sourceRef, sourceCommit }.
-export function importTeamWorkspaceSkills(teamId, teamWorkspaceId, url, overwrite = false, skills = [], list = false) {
+// does into the account, `list` and `onProgress` too: { imported, skipped, candidates?, tooLarge?, sourceRepo, sourceRef, sourceCommit }.
+export async function importTeamWorkspaceSkills(teamId, teamWorkspaceId, url, overwrite = false, skills = [], list = false, onProgress = undefined) {
   const body = { url, overwrite };
   if (skills?.length) body.skills = skills;
   if (list) body.list = true;
-  return teamCall(`${teamWorkspaceSkillsPath(teamId, teamWorkspaceId)}/import`, 'Failed to import skills', { method: 'POST', body });
+  const res = await postImport(`${API_BASE_URL}${teamWorkspaceSkillsPath(teamId, teamWorkspaceId)}/import`, body, onProgress);
+  if (!res.ok) throw await teamError(res, 'Failed to import skills');
+  return res.json();
 }
 
 // { skill }, with its files listed (path, sizeBytes, updatedAt, version).

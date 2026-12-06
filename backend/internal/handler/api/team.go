@@ -57,21 +57,26 @@ func (h *handler) registerTeamRoutes() {
 // teamError answers a refused team request. A skill refused in team mode
 // is answered as the skills routes answer it.
 func teamError(c fiber.Ctx, err error) error {
+	b, status := teamErrorBody(err)
 	c.Set(_headerContentType, _mimeJSON)
+	return c.Status(status).Send(b)
+}
+
+// teamErrorBody is the body and status a team error is answered with.
+func teamErrorBody(err error) ([]byte, int) {
 	var se *crud.SkillError
 	if errors.As(err, &se) {
-		return sendSkillError(c, err)
+		return skillErrorBody(err)
 	}
 	var ve *entity.TeamVersionError
 	if errors.As(err, &ve) {
-		return c.Status(fiber.StatusConflict).Send(mapper.FromTeamVersionErrorToHTTPResponse(ve))
+		return mapper.FromTeamVersionErrorToHTTPResponse(ve), fiber.StatusConflict
 	}
 	b, status := mapper.FromErrorToHTTPResponse(err)
 	if status >= fiber.StatusInternalServerError {
 		zlog.Error().Err(err).Msg("teams")
 	}
-	c.Set(_headerContentType, _mimeJSON)
-	return c.Status(status).Send(b)
+	return b, status
 }
 
 // pathIDs reads the named base62 ids from the path; false when one is not an

@@ -274,8 +274,8 @@ function importTargets() {
   return [contentWorkspaceId(workspaceStore.getWorkspace(props.workspaceId), props.workspaceId)];
 }
 
-function runImport(url, overwrite, skills, list) {
-  return importSkills(url, overwrite, skills, importTargets(), list);
+function runImport(url, overwrite, skills, list, onProgress) {
+  return importSkills(url, overwrite, skills, importTargets(), list, onProgress);
 }
 
 onMounted(() => {

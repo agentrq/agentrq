@@ -1237,7 +1237,14 @@ type (
 		WorkspaceIDs []int64
 		// List offers the skills as Candidates and imports nothing.
 		List bool
+		// Progress, when set, is told as the import's files are stored.
+		Progress ImportProgress
 	}
+
+	// ImportProgress is told that done of an import's total files are
+	// stored: once with none done, once the download is read, then after
+	// each file.
+	ImportProgress func(done, total int)
 
 	// SkillImportCandidate is a skill a repository too large to import whole
 	// offers, for the import to be asked again naming the ones wanted.

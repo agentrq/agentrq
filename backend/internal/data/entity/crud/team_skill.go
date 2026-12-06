@@ -124,6 +124,8 @@ type (
 		Skills    []string
 		// List offers the skills as Candidates and imports nothing.
 		List bool
+		// Progress, when set, is told as the import's files are stored.
+		Progress ImportProgress
 	}
 
 	ImportTeamSkillsResponse struct {
