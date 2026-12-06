@@ -61,6 +61,14 @@ GitLab links are to the one GitLab host the server's admin set, gitlab.com unles
 
 Everything else is left out, including one of those meta files unless something references it.
 
+**Leaving files out.** A skill listed in `.agentrq/plugin.json` can name files it never imports, in an `exclude` list of patterns relative to the skill's folder: one ending in `/` leaves out a folder and everything in it, any other is a glob matched against the file's whole path (`*` stops at a `/`). An excluded file stays out even when something references it, and `SKILL.md` is always kept. A pattern that is not valid keeps the whole skill out of the import.
+
+```json
+{"capabilities": {"skills": [
+  {"id": "rust-skills", "path": "SKILL.md", "exclude": ["checks/", "CHANGELOG.md", "*.py"]}
+]}}
+```
+
 **The import report** lists what was imported and, for everything skipped, the reason. For example:
 - a `SKILL.md` over 96 KiB, which skips the whole skill
 - a binary, symlink or hidden file
