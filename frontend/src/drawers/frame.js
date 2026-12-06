@@ -25,6 +25,8 @@ export function serveDrawer(draw, { win = window, doc = document } = {}) {
     try {
       root.replaceChildren();
       if (request.colour) doc.body.style.color = request.colour;
+      // For what the drawer adds around the drawing, such as zoom buttons.
+      doc.documentElement.dataset.theme = request.theme === 'dark' ? 'dark' : 'light';
       // `wide`: drawn in the dialog that opens it to read, so drawn larger.
       await draw(root, request.source, { theme: request.theme, wide: request.wide === true });
       // Now, and again on the next frame if one ever comes: a window that is

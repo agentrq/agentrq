@@ -128,6 +128,7 @@ describe('serveDrawer', () => {
     expect(draw).toHaveBeenCalledWith(f.root, 'A-->B', { theme: 'dark', wide: false });
     expect(f.root.textContent).toBe('A-->B');
     expect(f.doc.body.style.color).toBe('rgb(228, 228, 231)');
+    expect(f.doc.documentElement.dataset.theme).toBe('dark');
     // Now, and again on the next frame.
     expect(f.parent.postMessage.mock.calls.filter(([m]) => m.type === 'drawn')).toEqual([
       [{ type: 'drawn', height: 42 }, '*'],
@@ -137,6 +138,7 @@ describe('serveDrawer', () => {
     // In the dialog that opens it to read.
     await f.send({ type: 'draw', source: 'A-->B', theme: 'light', wide: true });
     expect(draw).toHaveBeenLastCalledWith(f.root, 'A-->B', { theme: 'light', wide: true });
+    expect(f.doc.documentElement.dataset.theme).toBe('light');
   });
 
   it('reports a failure by its first line, and leaves nothing drawn', async () => {
@@ -318,13 +320,16 @@ describe('the math drawer', () => {
 describe('the frame entries', () => {
   afterEach(() => {
     vi.doUnmock('../src/drawers/frame.js');
+    vi.doUnmock('../src/drawers/panZoom.js');
     vi.resetModules();
   });
 
-  it('serve their own drawer, math with its copy rewrite', async () => {
+  it('serve their own drawer, math with its copy rewrite and mermaid zoomable', async () => {
     const serveDrawer = vi.fn();
     vi.resetModules();
     vi.doMock('../src/drawers/frame.js', () => ({ serveDrawer }));
+    const enablePanZoom = vi.fn();
+    vi.doMock('../src/drawers/panZoom.js', () => ({ enablePanZoom }));
     const copies = vi.spyOn(document, 'addEventListener');
 
     await import('../src/drawers/mermaidFrame.js');
@@ -334,6 +339,8 @@ describe('the frame entries', () => {
 
     expect(serveDrawer.mock.calls.map(([draw]) => draw)).toEqual([mermaidModule.draw, mathModule.draw]);
     expect(copies).toHaveBeenCalledWith('copy', mathModule.rewriteCopiedTex);
+    // Only a diagram zooms: an equation already scrolls sideways.
+    expect(enablePanZoom).toHaveBeenCalledTimes(1);
     copies.mockRestore();
   });
 });
