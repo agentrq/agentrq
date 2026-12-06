@@ -11,6 +11,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -99,9 +100,11 @@ func (r *repo) DeleteHookDeliveriesBefore(ctx context.Context, before time.Time)
 }
 
 // fakeRunner loads the module, as the real one does on a miss, and answers
-// with res and err.
+// with res and err. drain runs it from several workers at once, so mu guards
+// what it records.
 type fakeRunner struct {
 	inspector
+	mu    sync.Mutex
 	res   hookrunner.Result
 	err   error
 	calls int
@@ -113,15 +116,20 @@ type fakeRunner struct {
 }
 
 func (f *fakeRunner) Handle(ctx context.Context, mod hookrunner.Module, _ hookrunner.Manifest, in hookrunner.HandleInput) (hookrunner.Result, error) {
+	f.mu.Lock()
 	f.calls++
 	f.got = in
+	f.mu.Unlock()
 	wasm, err := mod.Load(ctx)
 	if err != nil {
 		return hookrunner.Result{}, err
 	}
+	f.mu.Lock()
 	f.wasm = wasm
-	if during := f.during; during != nil {
-		f.during = nil
+	during := f.during
+	f.during = nil
+	f.mu.Unlock()
+	if during != nil {
 		during()
 	}
 	return f.res, f.err
