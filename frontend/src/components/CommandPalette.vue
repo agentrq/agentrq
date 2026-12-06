@@ -216,7 +216,7 @@ async function submit() {
                    @keydown.up.prevent="move(-1)"
                    @keydown.enter.prevent="submit"
                    @keydown.esc.prevent="emit('close')" />
-            <kbd class="shrink-0 text-[9px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 border border-gray-200 dark:border-zinc-700 rounded px-1.5 py-0.5">Esc</kbd>
+            <kbd class="shrink-0 inline-flex items-center h-5 px-1.5 leading-none text-[9px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 border border-gray-200 dark:border-zinc-700 rounded"><span class="[text-box:trim-both_cap_alphabetic]">Esc</span></kbd>
           </div>
 
           <!-- Results -->

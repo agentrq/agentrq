@@ -14,6 +14,8 @@
  * a function — the same split `useTaskFinder` uses for the Cmd+K palette.
  */
 
+import { forkShortName } from './useWorkspaceForks';
+
 /**
  * Workspace IDs are monoflake base62: exactly 11 characters, zero-padded to a
  * fixed width by `monoflake.ID.String()`, so the length is a property of the
@@ -75,6 +77,46 @@ export function matchWorkspaces(workspaces, query, limit = 8) {
     .sort((a, b) => a.rank - b.rank || a.archived - b.archived || a.order - b.order)
     .slice(0, limit)
     .map((row) => row.ws);
+}
+
+/**
+ * The switcher's rows: the matches, each fork under its parent as the sidebar
+ * draws it, with its short name. A fork whose parent did not match still
+ * brings the parent along, as an unmatched row, so a fork is never shown
+ * without the name its short name hangs off. Groups keep the order of their
+ * best match; a fork whose parent is not in the list stands alone. `rail`
+ * says where the workspaces page's fork line runs through a row: 'parent' from
+ * a parent down to its forks, 'more' past a fork to the next, 'last' into the
+ * group's last fork.
+ *
+ * @returns {Array<{ workspace: object, fork: boolean, match: boolean, label: string, rail: string }>}
+ */
+export function switcherRows(workspaces, query, limit = 10) {
+  const list = Array.isArray(workspaces) ? workspaces : [];
+  const byId = new Map(list.map((w) => [String(w?.id), w]));
+  const parentOf = (w) => (w?.forkOfId != null && byId.get(String(w.forkOfId))) || null;
+
+  const groups = new Map();
+  for (const w of matchWorkspaces(list, query, Infinity)) {
+    const parent = parentOf(w);
+    const root = parent ?? w;
+    const key = String(root.id);
+    if (!groups.has(key)) groups.set(key, { root, matched: false, forks: [] });
+    if (parent) groups.get(key).forks.push(w);
+    else groups.get(key).matched = true;
+  }
+
+  return [...groups.values()]
+    .flatMap((g) => [
+      { workspace: g.root, fork: false, match: g.matched, label: String(g.root.name ?? ''), rail: g.forks.length ? 'parent' : '' },
+      ...g.forks.map((f, i) => ({
+        workspace: f, fork: true, match: true, label: forkShortName(f, g.root),
+        rail: i < g.forks.length - 1 ? 'more' : 'last',
+      })),
+    ])
+    .slice(0, limit)
+    // A cut list ends on its last row: no line runs on to rows not shown.
+    .map((row, i, rows) => (i === rows.length - 1 && row.rail !== '' ? { ...row, rail: row.fork ? 'last' : '' } : row));
 }
 
 /**

@@ -22,9 +22,10 @@ import { useRouter } from 'vue-router';
 
 import {
   isCurrentWorkspace,
-  matchWorkspaces,
+  switcherRows,
   workspaceRoute,
 } from '../composables/useWorkspaceSwitcher';
+import { workspaceDot } from '../composables/useWorkspaceOverview';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import ForkIcon from './ForkIcon.vue';
 
@@ -37,6 +38,8 @@ const props = defineProps({
    * opens its task form, and archived ones, which take no tasks, are left out.
    */
   forNewTask: Boolean,
+  /** Each workspace's task counts by id, the sidebar's, so its dot is the sidebar's. */
+  overview: { type: Map, default: () => new Map() },
 });
 const emit = defineEmits(['close']);
 
@@ -54,9 +57,13 @@ const workspaces = computed(() =>
 /**
  * Ten rather than the finder's eight: these rows are one line instead of two,
  * so ten still fits the panel without scrolling, and a switcher that shows the
- * whole list for most accounts never needs a query at all.
+ * whole list for most accounts never needs a query at all. Forks sit under
+ * their parent, as in the sidebar.
  */
-const results = computed(() => matchWorkspaces(workspaces.value, query.value, 10));
+const results = computed(() => switcherRows(workspaces.value, query.value, 10));
+
+// A new query highlights its first match, not the parent shown above a fork.
+const firstMatch = () => Math.max(0, results.value.findIndex((row) => row.match));
 
 const hasWorkspaces = computed(() => workspaces.value.length > 0);
 
@@ -65,7 +72,7 @@ watch(
   async (open) => {
     if (!open) return;
     query.value = '';
-    highlighted.value = 0;
+    highlighted.value = firstMatch();
     await nextTick();
     inputRef.value?.focus();
   }
@@ -75,6 +82,9 @@ watch(
 // do nothing on a visible list.
 watch(results, (rows) => {
   if (highlighted.value >= rows.length) highlighted.value = 0;
+});
+watch(query, () => {
+  highlighted.value = firstMatch();
 });
 
 function move(delta) {
@@ -90,10 +100,12 @@ function open(workspace) {
 
 function submit() {
   const hit = results.value[highlighted.value];
-  if (hit) open(hit);
+  if (hit) open(hit.workspace);
 }
 
 const isCurrent = (workspace) => isCurrentWorkspace(workspace, props.currentWorkspaceId);
+const dotOf = (ws) => workspaceDot(props.overview.get(ws.id)?.counts, ws.agentConnected === true, ws.agentAsking === true);
+
 </script>
 
 <template>
@@ -115,23 +127,31 @@ const isCurrent = (workspace) => isCurrentWorkspace(workspace, props.currentWork
                    @keydown.up.prevent="move(-1)"
                    @keydown.enter.prevent="submit"
                    @keydown.esc.prevent="emit('close')" />
-            <kbd class="shrink-0 text-[9px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 border border-gray-200 dark:border-zinc-700 rounded px-1.5 py-0.5">Esc</kbd>
+            <kbd class="shrink-0 inline-flex items-center h-5 px-1.5 leading-none text-[9px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 border border-gray-200 dark:border-zinc-700 rounded"><span class="[text-box:trim-both_cap_alphabetic]">Esc</span></kbd>
           </div>
 
           <!-- Results -->
           <ul v-if="results.length" class="max-h-80 overflow-y-auto py-1">
-            <li v-for="(ws, i) in results" :key="ws.id">
+            <li v-for="({ workspace: ws, fork, match, label, rail }, i) in results" :key="ws.id" class="relative">
+              <!-- Forks hang under the original on the workspaces page's line:
+                   down from its dot, an elbow into each fork, carried on past
+                   all but the last. -->
+              <span v-if="rail === 'parent' || rail === 'more'" class="absolute left-[18px] bottom-0 border-l-2 border-gray-300 dark:border-zinc-700" :class="rail === 'parent' ? 'top-[calc(50%+5px)]' : 'top-0'" data-test="switcher-rail"></span>
+              <span v-if="fork" class="absolute left-[18px] top-0 h-1/2 w-4 border-l-2 border-b-2 rounded-bl-sm border-gray-300 dark:border-zinc-700" data-test="switcher-elbow"></span>
               <button type="button" @click="open(ws)" @mouseenter="highlighted = i"
-                      class="w-full text-left px-4 py-2.5 flex items-center gap-3 transition-colors"
-                      :class="i === highlighted ? 'bg-gray-50 dark:bg-zinc-800' : 'hover:bg-gray-50/60 dark:hover:bg-zinc-800/60'">
-                <!-- The same live dot as the sidebar. Which agents are up is
-                     most of why you switch workspace, so it belongs on the row
-                     you are choosing from. -->
-                <span class="shrink-0 w-1.5 h-1.5 rounded-full"
-                      :class="ws.agentConnected ? 'bg-green-500 dark:bg-green-400' : 'bg-gray-300 dark:bg-zinc-600'"
-                      :title="ws.agentConnected ? 'Agent online' : 'Agent offline'"></span>
-                <span class="grow min-w-0 truncate text-[13px] font-medium text-gray-900 dark:text-zinc-100">{{ ws.name }}</span>
-                <span v-if="ws.forkOfId" class="shrink-0 flex items-center gap-1 text-[10px] text-gray-400 dark:text-zinc-500 min-w-0 max-w-[40%]" data-test="switcher-fork">
+                      class="w-full text-left pr-4 py-2.5 flex items-center gap-3 transition-colors"
+                      :class="[fork ? 'pl-10' : 'pl-4', i === highlighted ? 'bg-gray-50 dark:bg-zinc-800' : 'hover:bg-gray-50/60 dark:hover:bg-zinc-800/60']"
+                      :data-test="fork ? 'switcher-nested-fork' : undefined">
+                <!-- The sidebar's dot: a task waiting on you, blocked or
+                     running (it blinks), otherwise the agent's state. What is
+                     working is most of why you switch workspace. -->
+                <span class="shrink-0 w-1.5 h-1.5 rounded-full" :class="dotOf(ws).dot" :title="dotOf(ws).label" data-test="switcher-dot"></span>
+                <!-- A fork under the original: the sidebar's fork mark and short name. -->
+                <ForkIcon v-if="fork" class="w-3 h-3 shrink-0 -ml-1.5 text-gray-400 dark:text-zinc-500" />
+                <span class="grow min-w-0 truncate text-[13px] font-medium"
+                      :class="match ? 'text-gray-900 dark:text-zinc-100' : 'text-gray-500 dark:text-zinc-400'">{{ label }}</span>
+                <!-- A fork whose parent is not listed keeps the parent's name. -->
+                <span v-if="ws.forkOfId && !fork" class="shrink-0 flex items-center gap-1 text-[10px] text-gray-400 dark:text-zinc-500 min-w-0 max-w-[40%]" data-test="switcher-fork">
                   <ForkIcon class="w-3 h-3 shrink-0" />
                   <span class="truncate">{{ ws.forkOf?.name ?? 'fork' }}</span>
                 </span>

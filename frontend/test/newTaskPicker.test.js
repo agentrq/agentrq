@@ -104,7 +104,7 @@ describe('the workspace switcher', () => {
     expect(document.querySelector('[role="dialog"]').getAttribute('aria-label')).toBe('New task in workspace');
     expect(input().getAttribute('placeholder')).toBe('New task in which workspace?');
     expect(document.activeElement).toBe(input());
-    expect(names()).toEqual(['ops', 'billing', 'ops-fix']);
+    expect(names()).toEqual(['ops', 'fix', 'billing']);
     expect(document.body.textContent).toContain('↵ New task');
     expect(document.body.textContent).toContain('3 workspaces');
 
@@ -117,13 +117,20 @@ describe('the workspace switcher', () => {
   it('switching: every workspace, marked current or archived, and a pick opens it', async () => {
     await open({ currentWorkspaceId: 'w1' });
     expect(document.querySelector('[role="dialog"]').getAttribute('aria-label')).toBe('Switch workspace');
-    expect(names()).toEqual(['ops', 'billing', 'ops-fix', 'old']);
+    // The fork sits under its parent, as in the sidebar, by its short name.
+    expect(names()).toEqual(['ops', 'fix', 'billing', 'old']);
     expect(rows()[0].textContent).toContain('Current');
     expect(rows()[3].textContent).toContain('Archived');
-    expect(rows()[2].querySelector('[data-test="switcher-fork"]').textContent.trim()).toBe('ops');
+    expect(rows()[1].dataset.test).toBe('switcher-nested-fork');
+    expect(rows()[1].querySelector('[data-test="switcher-fork"]')).toBeNull();
+    // The workspaces page's line, down from the original into its fork.
+    const rails = (i) => [...rows()[i].parentElement.querySelectorAll('[data-test="switcher-rail"], [data-test="switcher-elbow"]')].map((n) => n.dataset.test);
+    expect(rails(0)).toEqual(['switcher-rail']);
+    expect(rails(1)).toEqual(['switcher-elbow']);
+    expect(rails(2)).toEqual([]);
     expect(document.body.textContent).toContain('↵ Switch');
 
-    await click(rows()[1]);
+    await click(rows()[2]);
     expect(push).toHaveBeenCalledWith('/workspaces/w3');
   });
 
@@ -143,6 +150,38 @@ describe('the workspace switcher', () => {
     expect(highlighted()).toBe(0);
     await key('Enter');
     expect(push).toHaveBeenCalledWith('/workspaces/w1');
+  });
+
+  it('a fork found by name brings its parent above it, and highlights the fork', async () => {
+    await open({});
+    await type('fix');
+    expect(names()).toEqual(['ops', 'fix']);
+    expect(rows()[0].querySelector('.grow').classList.contains('text-gray-500')).toBe(true);
+    expect(rows()[1].classList.contains('bg-gray-50')).toBe(true);
+    await key('Enter');
+    expect(push).toHaveBeenCalledWith('/workspaces/f1');
+  });
+
+  it('marks each row with the sidebar dot: an ongoing task blinks', async () => {
+    const overview = new Map([['w1', { counts: { ongoing: 1 } }], ['f1', { counts: { pending: 1 } }]]);
+    await open({ overview });
+    const dot = (i) => rows()[i].querySelector('[data-test="switcher-dot"]');
+    expect(dot(0).className).toContain('animate-pulse');
+    expect(dot(0).title).toBe('Task ongoing');
+    expect(dot(1).title).toBe('Waiting on you');
+    expect(dot(2).className).not.toContain('animate-pulse');
+    expect(dot(2).title).toBe('Agent Offline');
+  });
+
+  it('carries the line past every fork but the last', async () => {
+    await open({}, [
+      { id: 'w1', name: 'ops' },
+      { id: 'f1', name: 'ops-a', forkOfId: 'w1' },
+      { id: 'f2', name: 'ops-b', forkOfId: 'w1' },
+    ]);
+    const lines = () => [...document.querySelectorAll('[role="dialog"] li')]
+      .map((li) => [...li.querySelectorAll('[data-test="switcher-rail"], [data-test="switcher-elbow"]')].map((n) => n.dataset.test === 'switcher-rail' && n.classList.contains('top-0') ? 'through' : n.dataset.test));
+    expect(lines()).toEqual([['switcher-rail'], ['through', 'switcher-elbow'], ['switcher-elbow']]);
   });
 
   it('says why the list is empty, and Enter or the arrows then do nothing', async () => {
