@@ -280,8 +280,8 @@ async function create() {
 }
 
 // ── Importing ───────────────────────────────────────────────────────────────
-function runImport(url, overwrite, skills, list) {
-  return importTeamWorkspaceSkills(teamId.value, current.value.id, url, overwrite, skills, list);
+function runImport(url, overwrite, skills, list, onProgress) {
+  return importTeamWorkspaceSkills(teamId.value, current.value.id, url, overwrite, skills, list, onProgress);
 }
 
 // ── One skill, and its files ────────────────────────────────────────────────

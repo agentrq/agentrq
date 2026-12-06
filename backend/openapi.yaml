@@ -1503,6 +1503,18 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SkillImportReport' }
+            text/event-stream:
+              schema:
+                type: string
+                description: >
+                  When the request's `Accept` names `text/event-stream`, the
+                  import's progress: `progress` events, `{"done", "total"}`
+                  files stored, the first and the last always and those
+                  between at most ten a second, then one `result` event,
+                  `{"status", "body"}`, with the status and body the import
+                  would have been answered with as JSON. A refusal before the
+                  import starts, such as a bad payload, is answered as JSON.
+                example: "event: progress\ndata: {\"done\":120,\"total\":270}\n\nevent: result\ndata: {\"status\":200,\"body\":{\"imported\":[]}}\n\n"
         '404': { $ref: '#/components/responses/NotFound' }
         '422':
           description: Not a GitHub or GitLab repository link, or one the host does not serve to the account
@@ -4573,7 +4585,7 @@ paths:
     post:
       tags: [Team mode]
       summary: Import skills from a GitHub or GitLab repository into a team workspace
-      description: As `/skills/import` does into the account, a private GitHub repository through the importing member's own GitHub connection, a private GitLab project through their own GitLab connection. A name the team workspace has already is skipped unless `overwrite`; one over its cap is skipped with the reason.
+      description: As `/skills/import` does into the account, a private GitHub repository through the importing member's own GitHub connection, a private GitLab project through their own GitLab connection. A name the team workspace has already is skipped unless `overwrite`; one over its cap is skipped with the reason. Asked with an `Accept` of `text/event-stream`, it streams its progress as `/skills/import` does.
       requestBody:
         required: true
         content:

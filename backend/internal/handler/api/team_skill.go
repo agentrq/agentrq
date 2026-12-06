@@ -202,20 +202,3 @@ func (h *handler) deleteTeamWorkspaceSkill() fiber.Handler {
 		return nil, true, h.crud.DeleteTeamSkill(ctx, *rq)
 	})
 }
-
-func (h *handler) importTeamWorkspaceSkills() fiber.Handler {
-	return teamSkillRoute(func(c fiber.Ctx) ([]byte, bool, error) {
-		rq := mapper.FromHTTPRequestToImportTeamSkillsRequestEntity(c)
-		if rq == nil {
-			return nil, false, nil
-		}
-		rq.UserID = sessionUser(c)
-		ctx, cancel := newContext(c)
-		defer cancel()
-		rs, err := h.crud.ImportTeamSkills(ctx, *rq)
-		if err != nil {
-			return nil, true, err
-		}
-		return mapper.FromImportTeamSkillsResponseEntityToHTTPResponse(rs), true, nil
-	})
-}

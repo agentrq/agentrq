@@ -44,14 +44,18 @@ var skillStatus = map[crud.SkillErrorKind]int{
 }
 
 func sendSkillError(c fiber.Ctx, err error) error {
+	body, status := skillErrorBody(err)
+	c.Status(status)
+	return c.Send(body)
+}
+
+// skillErrorBody is the body and status a skill error is answered with.
+func skillErrorBody(err error) ([]byte, int) {
 	var se *crud.SkillError
 	if errors.As(err, &se) {
-		c.Status(skillStatus[se.Kind])
-		return c.Send(mapper.FromMessageToHTTPResponse(se.Message, skillStatus[se.Kind]))
+		return mapper.FromMessageToHTTPResponse(se.Message, skillStatus[se.Kind]), skillStatus[se.Kind]
 	}
-	e, status := mapper.FromErrorToHTTPResponse(err)
-	c.Status(status)
-	return c.Send(e)
+	return mapper.FromErrorToHTTPResponse(err)
 }
 
 func (h *handler) searchSkills() fiber.Handler {
@@ -133,28 +137,6 @@ func (h *handler) getSkillFile() fiber.Handler {
 			return sendSkillError(c, err)
 		}
 		return c.Send(mapper.FromGetSkillFileResponseEntityToHTTPResponse(rs))
-	}
-}
-
-// importSkills fetches skills from a public GitHub repository. What was left
-// out comes back in the report with a reason, not as a failure.
-func (h *handler) importSkills() fiber.Handler {
-	return func(c fiber.Ctx) error {
-		c.Set(_headerContentType, _mimeJSON)
-		rq := mapper.FromHTTPRequestToImportSkillsRequestEntity(c)
-		if rq == nil {
-			c.Status(http.StatusUnprocessableEntity)
-			return c.Send(_invalidPayload)
-		}
-		rq.UserID = c.Locals("user_id").(string)
-
-		ctx, cancel := newContext(c)
-		defer cancel()
-		rs, err := h.crud.ImportSkills(ctx, *rq)
-		if err != nil {
-			return sendSkillError(c, err)
-		}
-		return c.Send(mapper.FromImportSkillsResponseEntityToHTTPResponse(rs))
 	}
 }
 

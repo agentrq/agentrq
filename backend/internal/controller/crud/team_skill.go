@@ -610,13 +610,17 @@ func (c *controller) ImportTeamSkills(ctx context.Context, req entity.ImportTeam
 		out.Candidates = append(out.Candidates, entity.SkillImportCandidate{Name: cd.Name, Path: cd.Path, SkillBytes: cd.SkillBytes, Reason: cd.Reason})
 	}
 	a := c.memberAccess(req.TeamSkillsRequest)
+	count := newImportCount(req.Progress, res.Skills, func(name string) bool {
+		_, taken := owned[name]
+		return taken && !req.Overwrite
+	})
 	for _, sk := range res.Skills {
 		existing, taken := owned[sk.Name]
 		if taken && !req.Overwrite {
 			out.Skipped = append(out.Skipped, entity.SkillImportSkip{Name: sk.Name, Path: sk.Dir, Reason: "the team workspace already has a skill with this name; import again with overwrite to replace it"})
 			continue
 		}
-		saved, err := c.importTeamSkill(ctx, a, req.TeamWorkspaceID, existing, taken, sk, res)
+		saved, err := c.importTeamSkill(ctx, a, req.TeamWorkspaceID, existing, taken, sk, res, count.stored)
 		if err != nil {
 			out.Skipped = append(out.Skipped, entity.SkillImportSkip{Name: sk.Name, Path: sk.Dir, Reason: "could not be saved; try the import again: " + teamSkillErr(err, sk.Name).Error()})
 			continue
@@ -629,7 +633,7 @@ func (c *controller) ImportTeamSkills(ctx context.Context, req entity.ImportTeam
 	return out, nil
 }
 
-func (c *controller) importTeamSkill(ctx context.Context, a base.TeamSkillAccess, teamWorkspaceID int64, existing base.TeamSkillRow, taken bool, sk skillimport.Skill, res *skillimport.Result) (entity.TeamSkill, error) {
+func (c *controller) importTeamSkill(ctx context.Context, a base.TeamSkillAccess, teamWorkspaceID int64, existing base.TeamSkillRow, taken bool, sk skillimport.Skill, res *skillimport.Result, stored func()) (entity.TeamSkill, error) {
 	now := time.Now()
 	s := model.Skill{ID: c.idgen.NextID(), CreatedAt: now, UpdatedAt: now, TeamWorkspaceID: teamWorkspaceID, Name: sk.Name, Description: sk.Description,
 		SourceType: importSource(res), SourceRepo: res.Repo, SourceRef: res.Ref, SourceCommit: res.Commit, SourcePath: sk.Dir}
@@ -646,6 +650,7 @@ func (c *controller) importTeamSkill(ctx context.Context, a base.TeamSkillAccess
 		}
 		written = append(written, row.StorageID)
 		files = append(files, row)
+		stored()
 	}
 	var teamID int64
 	var dropped []string

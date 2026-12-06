@@ -178,7 +178,7 @@ describe('the Skills tab', () => {
     expect(text(el.querySelector('[data-test="skill-import"]'))).toBe('Discover');
 
     // The repository's skills are listed first, every one that can be on.
-    expect(api.importSkills).toHaveBeenCalledWith('https://github.com/obra/superpowers', false, undefined, ['ws1'], true);
+    expect(api.importSkills).toHaveBeenCalledWith('https://github.com/obra/superpowers', false, undefined, ['ws1'], true, undefined);
     const choice = el.querySelector('[data-test="skill-import-choice"]');
     expect(text(choice)).toContain('Choose the skills to import from obra/superpowers');
     expect(text(choice)).not.toContain('too large');
@@ -188,7 +188,7 @@ describe('the Skills tab', () => {
 
     // All on imports the repository whole, naming no skill.
     await click(el.querySelector('[data-test="skill-import-chosen"]'));
-    expect(api.importSkills).toHaveBeenLastCalledWith('https://github.com/obra/superpowers', false, undefined, ['ws1'], false);
+    expect(api.importSkills).toHaveBeenLastCalledWith('https://github.com/obra/superpowers', false, undefined, ['ws1'], false, expect.any(Function));
     expect(el.querySelector('[data-test="skill-import-choice"]')).toBeNull();
     const report = text(el.querySelector('[data-test="skill-import-report"]'));
     expect(report).toContain('Imported 1 skill from obra/superpowers@0123456');
@@ -197,11 +197,41 @@ describe('the Skills tab', () => {
     expect(api.searchWorkspaceSkills).toHaveBeenCalledTimes(2);
   });
 
+  it('shows an import\'s progress while its files are stored, and puts it away once done', async () => {
+    const el = await mount();
+    await submitImport(el, 'https://github.com/obra/superpowers');
+    // A listing shows no progress.
+    expect(el.querySelector('[data-test="skill-import-progress"]')).toBeNull();
+    let tell;
+    let answer;
+    api.importSkills.mockImplementationOnce((...args) => new Promise((r) => { tell = args[5]; answer = r; }));
+    await click(el.querySelector('[data-test="skill-import-chosen"]'));
+    const shown = () => el.querySelector('[data-test="skill-import-progress"]');
+    const bar = () => shown().querySelector('[role="progressbar"]');
+    expect(text(shown())).toBe('Downloading obra/superpowers…');
+    expect(bar().firstElementChild.style.width).toBe('0%');
+
+    tell({ done: 0, total: 270 });
+    await nextTick();
+    expect(text(shown())).toBe('0 / 270 files imported…');
+    tell({ done: 135, total: 270 });
+    await nextTick();
+    expect(text(shown())).toBe('135 / 270 files imported…');
+    expect(bar().getAttribute('aria-valuenow')).toBe('135');
+    expect(bar().getAttribute('aria-valuemax')).toBe('270');
+    expect(bar().firstElementChild.style.width).toBe('50%');
+
+    answer(IMPORTED);
+    await settle();
+    expect(shown()).toBeNull();
+    expect(text(el.querySelector('[data-test="skill-import-report"]'))).toContain('Imported 1 skill from obra/superpowers');
+  });
+
   it('imports from a fork into its parent, whose skills the fork uses', async () => {
     const el = await mount('ws4');
     await submitImport(el, 'https://github.com/obra/superpowers');
     await click(el.querySelector('[data-test="skill-import-chosen"]'));
-    expect(api.importSkills).toHaveBeenLastCalledWith('https://github.com/obra/superpowers', false, undefined, ['ws1'], false);
+    expect(api.importSkills).toHaveBeenLastCalledWith('https://github.com/obra/superpowers', false, undefined, ['ws1'], false, expect.any(Function));
   });
 
   it('imports only the skills left switched on, with the skill cards\' switch', async () => {
@@ -228,7 +258,7 @@ describe('the Skills tab', () => {
     expect(switchOf(rows[2]).getAttribute('aria-checked')).toBe('false');
 
     await click(importChosen);
-    expect(api.importSkills).toHaveBeenLastCalledWith('https://github.com/obra/superpowers', false, ['skills/writing-plans'], ['ws1'], false);
+    expect(api.importSkills).toHaveBeenLastCalledWith('https://github.com/obra/superpowers', false, ['skills/writing-plans'], ['ws1'], false, expect.any(Function));
     expect(text(el.querySelector('[data-test="skill-import-report"]'))).toContain('Imported 1 skill');
   });
 
@@ -324,7 +354,7 @@ describe('the Skills tab', () => {
     input.value = 'https://github.com/other/repo';
     input.dispatchEvent(new Event('input'));
     await click(importChosen);
-    expect(api.importSkills).toHaveBeenLastCalledWith('https://github.com/garrytan/gstack', false, ['guard'], ['ws1'], false);
+    expect(api.importSkills).toHaveBeenLastCalledWith('https://github.com/garrytan/gstack', false, ['guard'], ['ws1'], false, expect.any(Function));
     expect(el.querySelector('[data-test="skill-import-choice"]')).toBeNull();
     expect(text(el.querySelector('[data-test="skill-import-report"]'))).toContain('Imported 1 skill');
     expect(api.searchWorkspaceSkills).toHaveBeenCalledTimes(2);
@@ -555,14 +585,14 @@ describe('the Skills page\'s list', () => {
     expect(text(el.querySelector('[data-test="skill-import-choice"]'))).toContain('Overwrite skills you already have');
     await click(el.querySelector('[data-test="skill-import-overwrite"]'));
     await click(el.querySelector('[data-test="skill-import-chosen"]'));
-    expect(api.importSkills).toHaveBeenLastCalledWith('https://github.com/obra/superpowers', true, undefined, [], false);
+    expect(api.importSkills).toHaveBeenLastCalledWith('https://github.com/obra/superpowers', true, undefined, [], false, expect.any(Function));
 
     el.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await settle();
     workspaceBoxes(el)[2].querySelector('input').click();
     await settle();
     await click(el.querySelector('[data-test="skill-import-chosen"]'));
-    expect(api.importSkills).toHaveBeenLastCalledWith('https://github.com/obra/superpowers', true, undefined, ['ws2'], false);
+    expect(api.importSkills).toHaveBeenLastCalledWith('https://github.com/obra/superpowers', true, undefined, ['ws2'], false, expect.any(Function));
     expect(api.searchSkills).toHaveBeenCalledTimes(3);
   });
 

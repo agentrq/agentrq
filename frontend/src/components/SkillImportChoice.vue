@@ -39,6 +39,8 @@
       </li>
     </ul>
     </div>
+    <!-- How far a running import has got, above the buttons that started it. -->
+    <slot name="progress" />
     <!-- What else the import asks, such as overwriting, on the left; the
          buttons at the bottom right, the primary last. -->
     <div class="flex flex-col sm:flex-row sm:items-center gap-3">

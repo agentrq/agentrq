@@ -6,7 +6,8 @@
 
 <!-- Importing skills from GitHub or GitLab, for your account and for a team
      workspace alike: Discover lists a link's skills, Import takes those left
-     on. `run(url, overwrite, skills, list)` asks the server; what the import
+     on. `run(url, overwrite, skills, list, onProgress)` asks the server, and
+     an import tells onProgress `{ done, total }` files stored; what the import
      asks besides overwriting, such as the workspaces to turn the skills on in,
      comes in the options slot. -->
 <template>
@@ -32,6 +33,15 @@
     <!-- The repository's skills, to switch off those not to import. -->
     <SkillImportChoice v-if="choice" v-model="chosen" :choice="choice" :importing="importing" :test-prefix="testPrefix"
                        @import="importChosen" @cancel="choice = null">
+      <template #progress>
+        <div v-if="progress" role="status" :data-test="`${testPrefix}-import-progress`" class="space-y-1.5 text-[11px] text-gray-600 dark:text-zinc-300">
+          <p>{{ progressText }}</p>
+          <div class="h-1.5 rounded-full overflow-hidden bg-gray-200 dark:bg-zinc-700" role="progressbar" aria-label="Files imported"
+               aria-valuemin="0" :aria-valuemax="progress.total" :aria-valuenow="progress.done">
+            <div class="h-full rounded-full bg-black dark:bg-white transition-[width] duration-300" :style="{ width: `${progressPercent}%` }"></div>
+          </div>
+        </div>
+      </template>
       <template #options>
         <slot name="options" />
         <label class="flex items-center gap-2 text-[11px] text-gray-600 dark:text-zinc-300">
@@ -59,7 +69,7 @@
 </template>
 
 <script setup>
-import { nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 
 import { choosablePaths, chosenImportPaths, importUrlError, orderCandidates } from '../composables/useSkills';
 import { useGitLabHost } from '../composables/useGitLabHost';
@@ -88,6 +98,13 @@ const report = ref(null);
 // that can be, unless the repository is too large to import whole.
 const choice = ref(null);
 const chosen = ref([]);
+// An import under way: the repository, and its files stored so far, once
+// the server has said how many there are.
+const progress = ref(null);
+const progressText = computed(() => (progress.value.total
+  ? `${progress.value.done} / ${progress.value.total} files imported…`
+  : `Downloading ${progress.value.repo}…`));
+const progressPercent = computed(() => (progress.value.total ? (100 * progress.value.done) / progress.value.total : 0));
 // The GitLab a link may name besides GitHub.
 const gitlabHost = useGitLabHost();
 
@@ -101,8 +118,12 @@ async function request(link, skills, list) {
   importing.value = true;
   importError.value = '';
   report.value = null;
+  // A listing reads no files; an import counts those it stores.
+  const repo = list ? '' : choice.value.repo;
+  const onProgress = list ? undefined : ({ done, total }) => { progress.value = { repo, done, total }; };
+  if (!list) progress.value = { repo, done: 0, total: 0 };
   try {
-    const res = await props.run(link, overwrite.value, skills, list);
+    const res = await props.run(link, overwrite.value, skills, list, onProgress);
     if (res?.candidates?.length) {
       const candidates = orderCandidates(res.candidates);
       choice.value = { url: link, repo: res.sourceRepo, candidates, tooLarge: !!res.tooLarge };
@@ -122,6 +143,7 @@ async function request(link, skills, list) {
     }
   } finally {
     importing.value = false;
+    progress.value = null;
   }
 }
 
