@@ -49,11 +49,23 @@ export function kebabName(name, max = MAX_WORKSPACE_NAME) {
   return toKebabCase(fitName(toKebabCase(String(name ?? '')), max));
 }
 
-/** What the name prompt starts on: the server's own default, "<parent>-fork". */
-export function defaultForkName(parentName) {
-  const suffix = '-fork';
-  const base = kebabName(parentName, MAX_WORKSPACE_NAME - suffix.length);
-  return base ? base + suffix : 'fork';
+/**
+ * What the name prompt starts on: "<parent>-forkNNN", one past the highest
+ * number a workspace in the list already carries, so it is never a name in use.
+ * Three digits, as a parent can have hundreds of forks; the thousandth is
+ * "-fork1000".
+ */
+export function defaultForkName(parentName, workspaces = []) {
+  const base = kebabName(parentName, MAX_WORKSPACE_NAME - '-fork0000'.length);
+  const head = base ? `${base}-fork` : 'fork';
+  // base is kebab-case, [a-z0-9-] only: nothing in it to escape.
+  const taken = new RegExp(`^${head}(\\d+)$`);
+  let last = 0;
+  for (const w of workspaces) {
+    const m = taken.exec(w.name);
+    if (m) last = Math.max(last, Number(m[1]));
+  }
+  return head + String(last + 1).padStart(3, '0');
 }
 
 /** The parent's name for a fork: the list carries it, the store is the fallback. */
@@ -188,7 +200,7 @@ export function useForkActions({
   function startFork(ws) {
     if (!canFork(ws)) return;
     state.forking = ws;
-    state.forkName = defaultForkName(ws.name);
+    state.forkName = defaultForkName(ws.name, store.workspaces);
   }
 
   function cancelFork() {

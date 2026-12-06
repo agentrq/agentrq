@@ -49,13 +49,22 @@ describe('names', () => {
     expect(fitName('abcdef', 3)).toBe('abc');
   });
 
-  it('starts the prompt on the server default, still fitting', () => {
-    expect(defaultForkName('ops')).toBe('ops-fork');
-    expect(defaultForkName('Billing API')).toBe('billing-api-fork');
-    expect(defaultForkName('проект')).toBe('fork');
+  it('starts the prompt on the first numbered fork, still fitting', () => {
+    expect(defaultForkName('ops')).toBe('ops-fork001');
+    expect(defaultForkName('Billing API')).toBe('billing-api-fork001');
+    expect(defaultForkName('проект')).toBe('fork001');
     const long = defaultForkName('x'.repeat(200));
-    expect(long).toHaveLength(MAX_WORKSPACE_NAME);
-    expect(long.endsWith('x-fork')).toBe(true);
+    expect(long.length).toBeLessThanOrEqual(MAX_WORKSPACE_NAME);
+    expect(long.endsWith('x-fork001')).toBe(true);
+  });
+
+  it('numbers one past the highest fork number in use', () => {
+    const named = (...names) => names.map((name) => ({ name }));
+    expect(defaultForkName('ops', named('ops', 'ops-fork'))).toBe('ops-fork001');
+    expect(defaultForkName('ops', named('ops-fork001', 'ops-fork003', 'ops-fork2'))).toBe('ops-fork004');
+    expect(defaultForkName('ops', named('ops-fork999'))).toBe('ops-fork1000');
+    expect(defaultForkName('ops', named('dev-ops-fork007', 'ops-fork007-x', 'ops-forkx', 'other-fork009'))).toBe('ops-fork001');
+    expect(defaultForkName('проект', named('fork012'))).toBe('fork013');
   });
 
   it('drops the parent name in front of a fork name, keeping the whole name otherwise', () => {
@@ -176,7 +185,7 @@ describe('useForkActions: forking', () => {
     const { actions, router, store, toasts, deps } = setup();
     actions.startFork(parent);
     expect(actions.state.forking).toEqual(parent);
-    expect(actions.state.forkName).toBe('ops-fork');
+    expect(actions.state.forkName).toBe('ops-fork001');
 
     const made = await actions.confirmFork('  Ops try  ');
     expect(deps.forkWorkspace).toHaveBeenCalledWith('p1', { name: 'ops-try' });
@@ -185,6 +194,13 @@ describe('useForkActions: forking', () => {
     expect(router.push).toHaveBeenCalledWith('/workspaces/f9');
     expect(made.id).toBe('f9');
     expect(actions.state.forking).toBe(null);
+  });
+
+  it('suggests the next number after the forks in the list', () => {
+    const { actions, store } = setup();
+    store.workspaces = [parent, { id: 'f2', name: 'ops-fork002', forkOfId: 'p1' }];
+    actions.startFork(parent);
+    expect(actions.state.forkName).toBe('ops-fork003');
   });
 
   it('uses the prompt as typed when no name is passed', async () => {

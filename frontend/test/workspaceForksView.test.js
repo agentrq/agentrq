@@ -138,7 +138,7 @@ describe('the sidebar', () => {
     expect(again.querySelector('[data-test=sidebar-fork]')).toBeTruthy()
   })
 
-  it('offers Fork on a right-click, prompts on "<name>-fork", forks and goes to it', async () => {
+  it('offers Fork on a right-click, prompts on "<name>-fork001", forks and goes to it', async () => {
     const { el } = sidebar()
     await settle()
     const row = el.querySelector('[data-test=sidebar-workspace] a')
@@ -150,7 +150,7 @@ describe('the sidebar', () => {
     menuButtons()[0].click()
     await settle()
     const input = document.body.querySelector('#fork-name')
-    expect(input.value).toBe('ops-fork')
+    expect(input.value).toBe('ops-fork001')
     input.value = 'Ops experiment'
     input.dispatchEvent(new Event('input'))
     await settle()
@@ -283,7 +283,18 @@ describe('the sidebar', () => {
     expect(menuButtons().map(text)).toEqual(['Fork workspace'])
     menuButtons()[0].click()
     await settle()
-    expect(document.body.querySelector('#fork-name').value).toBe('web-fork')
+    expect(document.body.querySelector('#fork-name').value).toBe('web-fork001')
+  })
+
+  it('prompts on the number after the parent\'s last fork', async () => {
+    const LAST = { id: 'f4', name: 'ops-fork004', forkOfId: 'p1' }
+    const { el } = mount(SidebarWorkspaces, { workspaces: [PARENT, FORK, LAST] }, [PARENT, FORK, LAST])
+    await settle()
+    el.querySelector('[data-test=sidebar-workspace] a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 40 }))
+    await settle()
+    menuButtons()[0].click()
+    await settle()
+    expect(document.body.querySelector('#fork-name').value).toBe('ops-fork005')
   })
 
   it('offers nothing on the supervisor workspace', async () => {

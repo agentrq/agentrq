@@ -35,7 +35,7 @@ test('a workspace forked from the sidebar merges back into its parent, but not w
   await openRowMenu(page, parent.name)
   await page.getByRole('menuitem', { name: 'Fork workspace' }).click()
   const name = page.getByLabel('Name')
-  await expect(name, 'the fork is offered the parent\'s name with -fork').toHaveValue(`${parent.name}-fork`)
+  await expect(name, 'the fork is offered the parent\'s name with -fork001').toHaveValue(`${parent.name}-fork001`)
   // A fork counts against the two-workspaces-a-minute limit. Refused, the
   // dialog stays open and says so, and the fork is tried again.
   let forkRes
