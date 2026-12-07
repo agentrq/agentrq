@@ -16,6 +16,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 )
 
 // fakeIssues records what the routes asked for and answers with err, or
@@ -451,4 +452,15 @@ func TestIssueSearchBlockedQuery(t *testing.T) {
 	}
 	status, body := call(t, app, monoflake.ID(2).String(), http.MethodGet, issues+"?blocked=yes", "")
 	expectStatus(t, "searching blocked=yes", status, http.StatusBadRequest, body)
+	// A row always carries openBlockers, [] when it waits on no open issue.
+	status, body = call(t, app, monoflake.ID(2).String(), http.MethodGet, issues, "")
+	expectStatus(t, "searching", status, http.StatusOK, body)
+	if row := body["issues"].([]any)[0].(map[string]any); fmt.Sprint(row["openBlockers"]) != "[]" || row["blockedByOpen"] != float64(0) {
+		t.Errorf("a row blocked by none: %v %v", row["openBlockers"], row["blockedByOpen"])
+	}
+	iss := eng42()
+	iss.BlockedByOpen, iss.OpenBlockers = 4, []string{"ENG-3", "ENG-4", "ENG-5"}
+	if v := mapper.FromIssueEntityToView(iss); v.BlockedByOpen != 4 || strings.Join(v.OpenBlockers, ",") != "ENG-3,ENG-4,ENG-5" {
+		t.Errorf("a row blocked by four: %+v", v)
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -104,7 +105,7 @@ func TestIssueBlockersAddListAndRemove(t *testing.T) {
 		}
 		// Only the open blocker counts.
 		counts, err := g.r.CountOpenBlockers(ctx, []int64{a.ID, b.ID, c.ID})
-		if err != nil || len(counts) != 1 || counts[0] != (OpenBlockerCount{IssueID: a.ID, N: 1}) {
+		if err != nil || len(counts) != 1 || !reflect.DeepEqual(counts[0], OpenBlockerCount{IssueID: a.ID, N: 1, Numbers: []int64{2}}) {
 			t.Errorf("open counts %+v (%v)", counts, err)
 		}
 		if counts, err := g.r.CountOpenBlockers(ctx, nil); err != nil || len(counts) != 0 {
@@ -506,9 +507,8 @@ func TestIssueBlockerQueryPlans(t *testing.T) {
 			vars             []any
 		}{
 			{"blocks", "idx_issue_blockers_blocker_id", "SELECT issue_id FROM issue_blockers WHERE blocker_id = ?", []any{is[3]}},
-			{"the grouped count", "issue_blockers_pkey", "SELECT issue_blockers.issue_id, COUNT(*) AS n FROM issue_blockers " +
-				"JOIN issues ON issues.id = issue_blockers.blocker_id WHERE issue_blockers.issue_id IN (?, ?, ?) AND issues.status IN (?, ?, ?, ?) " +
-				"GROUP BY issue_blockers.issue_id", []any{is[1], is[2], is[3], 1, 2, 3, 4}},
+			{"a page's open blockers", "issue_blockers_pkey", openBlockerRows,
+				[]any{[]int64{is[1], is[2], is[3]}, model.OpenIssueStatuses, MaxOpenBlockerNumbers}},
 		} {
 			// A few rows make any plan a scan: with scans priced out, the
 			// plan shows the index the query can reach.
@@ -561,6 +561,48 @@ func TestIssueBlockerWithoutTheCounterRow(t *testing.T) {
 		}
 		if got := g.edges(t); len(got) != 0 {
 			t.Errorf("edges %v", got)
+		}
+	})
+}
+
+// A page's rows name their first three open blockers by number and count
+// them all, in one statement whatever the page holds.
+func TestIssueOpenBlockersOfAPageInOneStatement(t *testing.T) {
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		ctx := context.Background()
+		a := g.issue(t, g.p.ID, "A", nil) // 1
+		b := g.issue(t, g.p.ID, "B", nil) // 2
+		var blockers []int64
+		for n := range 6 { // 3..8; 3 is done
+			blockers = append(blockers, g.issue(t, g.p.ID, fmt.Sprintf("X%d", n), func(i *model.Issue) {
+				if n == 0 {
+					i.Status = model.IssueStatusCompleted
+				}
+			}).ID)
+		}
+		// A waits on 8, 7, 6, 4 (open) and 3 (done), added out of order; B on 5.
+		for _, i := range []int{5, 0, 4, 1, 3} {
+			g.block(t, a.ID, blockers[i])
+		}
+		g.block(t, b.ID, blockers[2])
+
+		statements := 0
+		count := func(*gorm.DB) { statements++ }
+		if err := g.db.Callback().Query().After("gorm:query").Register("test:open-blockers", count); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.db.Callback().Row().After("gorm:row").Register("test:open-blockers", count); err != nil {
+			t.Fatal(err)
+		}
+		got, err := g.r.CountOpenBlockers(ctx, []int64{a.ID, b.ID, blockers[0]})
+		_ = g.db.Callback().Query().Remove("test:open-blockers")
+		_ = g.db.Callback().Row().Remove("test:open-blockers")
+		want := []OpenBlockerCount{{IssueID: a.ID, N: 4, Numbers: []int64{4, 6, 7}}, {IssueID: b.ID, N: 1, Numbers: []int64{5}}}
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("open blockers %+v (%v), want %+v", got, err, want)
+		}
+		if statements != 1 {
+			t.Errorf("%d statements, want 1", statements)
 		}
 	})
 }

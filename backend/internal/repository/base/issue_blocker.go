@@ -49,10 +49,12 @@ type IssueBlockerRow struct {
 	ProjectID int64
 }
 
-// OpenBlockerCount is how many open issues an issue waits on.
+// OpenBlockerCount is how many open issues an issue waits on, and the
+// numbers of the first MaxOpenBlockerNumbers of them.
 type OpenBlockerCount struct {
 	IssueID int64
 	N       int64
+	Numbers []int64
 }
 
 // lockIssueCounter holds the team's issue counter row, which every edge
@@ -260,18 +262,38 @@ func (r *repository) ListIssueBlockers(ctx context.Context, issueID int64) (bloc
 	return blockedBy, blocks, nil
 }
 
-// CountOpenBlockers counts the open issues each issue waits on, in one
-// grouped query; an issue waiting on none is left out.
+// MaxOpenBlockerNumbers is how many open blockers a search row names.
+const MaxOpenBlockerNumbers = 3
+
+// openBlockerRows are each issue's open blockers, the first
+// MaxOpenBlockerNumbers by number, each row with the issue's count of them:
+// one statement for a page, however many issues it holds.
+const openBlockerRows = "SELECT issue_id, number, n FROM (SELECT issue_blockers.issue_id, issues.number, " +
+	"COUNT(*) OVER (PARTITION BY issue_blockers.issue_id) AS n, " +
+	"ROW_NUMBER() OVER (PARTITION BY issue_blockers.issue_id ORDER BY issues.number) AS rn " +
+	"FROM issue_blockers JOIN issues ON issues.id = issue_blockers.blocker_id " +
+	"WHERE issue_blockers.issue_id IN ? AND issues.status IN ?) AS open_blockers WHERE rn <= ? ORDER BY issue_id, number"
+
+// CountOpenBlockers counts the open issues each issue waits on and names
+// the first of them by number, in one statement for them all; an issue
+// waiting on none has no row.
 func (r *repository) CountOpenBlockers(ctx context.Context, issueIDs []int64) ([]OpenBlockerCount, error) {
-	rows := []OpenBlockerCount{}
+	out := []OpenBlockerCount{}
 	if len(issueIDs) == 0 {
-		return rows, nil
+		return out, nil
 	}
-	err := r.conn(ctx).Model(&model.IssueBlocker{}).Select("issue_blockers.issue_id, COUNT(*) AS n").
-		Joins("JOIN issues ON issues.id = issue_blockers.blocker_id").
-		Where("issue_blockers.issue_id IN ? AND issues.status IN ?", issueIDs, model.OpenIssueStatuses).
-		Group("issue_blockers.issue_id").Scan(&rows).Error
-	return rows, err
+	var rows []struct{ IssueID, Number, N int64 }
+	if err := r.conn(ctx).Raw(openBlockerRows, issueIDs, model.OpenIssueStatuses, MaxOpenBlockerNumbers).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if len(out) == 0 || out[len(out)-1].IssueID != row.IssueID {
+			out = append(out, OpenBlockerCount{IssueID: row.IssueID, N: row.N})
+		}
+		last := &out[len(out)-1]
+		last.Numbers = append(last.Numbers, row.Number)
+	}
+	return out, nil
 }
 
 // openBlockers selects the issue's open blockers, for a search's filter.

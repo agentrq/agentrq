@@ -167,6 +167,7 @@ type Issue struct {
 	SubIssues            int64
 	SubIssuesCompleted   int64
 	BlockedByOpen        int64
+	OpenBlockers         []string // the first three open blockers' identifiers, by number
 	Version              int64
 	CreatedAt            time.Time
 	UpdatedAt            time.Time

@@ -2,7 +2,7 @@
 
 A team's issues, named by id or identifier (`ENG-42`). An identifier finds its team by key; refused when two of the person's teams use that key: send `teamId` too.
 
-- `search` — By `q` (title words or an identifier), `projectId`, `milestoneId`, `status`, `priority`, `assignee` (`me`, `unassigned`, a member), `workedBy`, `parentId` (`none`: top level), `blocked` (`true`/`false`). Rows' `blockedByOpen` counts open blockers. Archived projects' issues are never listed
+- `search` — By `q` (title words or an identifier), `projectId`, `milestoneId`, `status`, `priority`, `assignee` (`me`, `unassigned`, a member), `workedBy`, `parentId` (`none`: top level), `blocked` (`true`/`false`). Rows' `blockedByOpen` counts open blockers; `openBlockers` names the first 3. Archived projects' issues are never listed
 - `get` — An issue with its parent, sub-issues, the tasks that worked on it, `blockedBy` and `blocks`
 - `create` — In a `projectId`, with a `title`; `parentId` makes it a sub-issue (one level). 10 a minute at most
 - `update` — Only the fields sent change, with the `version` you read. `assigneeUserId` is a team member. `status` is refused while a task is open on it: it follows that task

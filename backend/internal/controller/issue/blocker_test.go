@@ -64,7 +64,8 @@ func TestIssueBlockersByIDAndIdentifier(t *testing.T) {
 	// A done blocker goes after the open ones.
 	f.db.Model(&model.Issue{}).Where("id = ?", c.ID).Update("status", model.IssueStatusCompleted)
 	got, err = f.c.GetIssue(f.ctx, ref(a.ID))
-	if err != nil || !reflect.DeepEqual(identifiers(got.BlockedBy), []string{"ENG-2", "ENG-4", "ENG-3"}) || got.Issue.BlockedByOpen != 2 {
+	if err != nil || !reflect.DeepEqual(identifiers(got.BlockedBy), []string{"ENG-2", "ENG-4", "ENG-3"}) || got.Issue.BlockedByOpen != 2 ||
+		!reflect.DeepEqual(got.Issue.OpenBlockers, []string{"ENG-2", "ENG-4"}) {
 		t.Fatalf("A waits on %v (%d open), %v", identifiers(got.BlockedBy), got.Issue.BlockedByOpen, err)
 	}
 	if got.BlockedBy[0].Title != "B" || got.BlockedBy[0].ProjectID != project || got.BlockedBy[0].Status != entity.IssueStatusBacklog {
@@ -75,7 +76,8 @@ func TestIssueBlockersByIDAndIdentifier(t *testing.T) {
 		t.Errorf("B blocks %v", identifiers(blocks.Blocks))
 	}
 	page, err := f.c.SearchIssues(f.ctx, entity.SearchIssuesRequest{UserID: alice, TeamID: 1, Blocked: ptr(true)})
-	if err != nil || len(page.Issues) != 1 || page.Issues[0].ID != a.ID || page.Issues[0].BlockedByOpen != 2 {
+	if err != nil || len(page.Issues) != 1 || page.Issues[0].ID != a.ID || page.Issues[0].BlockedByOpen != 2 ||
+		!reflect.DeepEqual(page.Issues[0].OpenBlockers, []string{"ENG-2", "ENG-4"}) {
 		t.Errorf("the blocked: %+v, %v", page.Issues, err)
 	}
 
@@ -219,5 +221,34 @@ func TestIssueBlockerRepositoryFailures(t *testing.T) {
 	m.EXPECT().CountOpenBlockers(any, any).Return(nil, errDB)
 	if _, err := New(Params{Repository: m, Caps: caps()}).SearchIssues(context.Background(), entity.SearchIssuesRequest{}); !errors.Is(err, errDB) {
 		t.Errorf("search: %v", err)
+	}
+}
+
+// A search row names its first three open blockers by number, and counts
+// them all; the detail's issue does the same.
+func TestIssueRowsNameThreeOpenBlockers(t *testing.T) {
+	f := newFixture(t)
+	a := f.create(t, "A", nil).Issue // ENG-1
+	var bs []int64
+	for _, title := range []string{"B", "C", "D", "E", "F"} { // ENG-2..6
+		bs = append(bs, f.create(t, title, nil).Issue.ID)
+	}
+	f.db.Model(&model.Issue{}).Where("id = ?", bs[0]).Update("status", model.IssueStatusRejected)
+	for _, i := range []int{4, 0, 2, 3, 1} {
+		if _, err := f.c.AddBlocker(f.ctx, blockerReq(a.ID, byID(bs[i]))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := f.c.SearchIssues(f.ctx, entity.SearchIssuesRequest{UserID: alice, TeamID: 1, Blocked: ptr(true)})
+	if err != nil || len(page.Issues) != 1 || page.Issues[0].BlockedByOpen != 4 ||
+		!reflect.DeepEqual(page.Issues[0].OpenBlockers, []string{"ENG-3", "ENG-4", "ENG-5"}) {
+		t.Errorf("the row %+v, %v", page.Issues, err)
+	}
+	d, err := f.c.GetIssue(f.ctx, ref(a.ID))
+	if err != nil || d.Issue.BlockedByOpen != 4 || !reflect.DeepEqual(d.Issue.OpenBlockers, []string{"ENG-3", "ENG-4", "ENG-5"}) {
+		t.Errorf("the detail's issue %+v, %v", d.Issue, err)
+	}
+	if page, _ := f.c.SearchIssues(f.ctx, entity.SearchIssuesRequest{UserID: alice, TeamID: 1, Blocked: ptr(false)}); len(page.Issues) != 5 || page.Issues[0].OpenBlockers != nil {
+		t.Errorf("the rows blocked by none %+v", page.Issues)
 	}
 }

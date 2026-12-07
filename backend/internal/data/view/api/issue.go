@@ -49,6 +49,7 @@ type Issue struct {
 	SubIssues            int64           `json:"subIssues"`
 	SubIssuesCompleted   int64           `json:"subIssuesCompleted"`
 	BlockedByOpen        int64           `json:"blockedByOpen"`
+	OpenBlockers         []string        `json:"openBlockers"`
 	Version              int64           `json:"version"`
 	CreatedAt            time.Time       `json:"createdAt"`
 	UpdatedAt            time.Time       `json:"updatedAt"`

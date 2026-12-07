@@ -114,7 +114,7 @@ type (
 const issueToolDescription = "File, find and dispatch a team's issues. An issue is in a project (see the project tool) and is named by its id or its identifier, like ENG-42; " +
 	"once a task works on it, its status follows that task. " + twoInputs +
 	"Every action takes teamId when the account is in more than one team, except with an identifier, whose key names the team. " +
-	"search (q: title words or an identifier, projectId, milestoneId, status, priority, assignee, workedBy, parentId, blocked, limit, cursor): issues of projects that are not archived; blockedByOpen counts the open issues each is blocked by. " +
+	"search (q: title words or an identifier, projectId, milestoneId, status, priority, assignee, workedBy, parentId, blocked, limit, cursor): issues of projects that are not archived; blockedByOpen counts the open issues each is blocked by, and openBlockers names the first three. " +
 	"get (issueId): one issue with its parent, sub-issues, the tasks that worked on it, blockedBy and blocks. " +
 	"create (projectId, title, and optional description, status, priority, milestoneId, parentId for a sub-issue, assigneeUserId, dueDate): at most 10 a minute. " +
 	"update (issueId, version): changes only the fields sent; status is refused while a task is open on it. " +
@@ -126,7 +126,7 @@ const issueToolDescription = "File, find and dispatch a team's issues. An issue 
 func (s *WorkspaceServer) issueActions() []mcpevent.ToolAction {
 	return []mcpevent.ToolAction{
 		mcpevent.NewToolAction("search", "Find a team's issues by title words or identifier, and filters.", s.handleSearchIssues).
-			WithDetails("Issues of archived projects are never listed; get still reads one. Rows leave the description out. blockedByOpen counts the open issues (backlog, notstarted, ongoing or blocked) each is blocked by; blocked: true keeps only those with one, false those with none.").
+			WithDetails("Issues of archived projects are never listed; get still reads one. Rows leave the description out. blockedByOpen counts the open issues (backlog, notstarted, ongoing or blocked) each is blocked by, and openBlockers gives the identifiers of the first three by number; blocked: true keeps only those with one, false those with none.").
 			WithExample(`{"q": "login", "status": "backlog,notstarted", "assignee": "unassigned"}`).
 			ReadOnly(),
 		mcpevent.NewToolAction("get", "Get an issue with its parent, sub-issues and the tasks that worked on it.", s.handleGetIssue).

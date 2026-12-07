@@ -6770,6 +6770,7 @@ components:
         subIssues: { type: integer }
         subIssuesCompleted: { type: integer }
         blockedByOpen: { type: integer, description: 'How many open issues (backlog, notstarted, ongoing or blocked) it is blocked by.' }
+        openBlockers: { type: array, items: { type: string }, description: 'The identifiers of the first three open issues it is blocked by, by number; empty when there are none.' }
         version: { type: integer, format: int64 }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }

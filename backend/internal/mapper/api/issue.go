@@ -212,7 +212,7 @@ func FromIssueEntityToView(i entity.Issue) view.Issue {
 		CreatedByWorkspaceID: idOrEmpty(i.CreatedByWorkspaceID), TriggerID: idOrEmpty(i.TriggerID), TaskID: idOrEmpty(i.TaskID), TaskStatus: i.TaskStatus,
 		Assignee: fromOptionalTeamOwnerEntity(i.Assignee), Worker: fromOptionalTeamOwnerEntity(i.Worker), Agent: i.Agent,
 		DueDate: i.DueDate, StartedAt: i.StartedAt, CompletedAt: i.CompletedAt, SubIssues: i.SubIssues,
-		SubIssuesCompleted: i.SubIssuesCompleted, BlockedByOpen: i.BlockedByOpen, Version: i.Version, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt,
+		SubIssuesCompleted: i.SubIssuesCompleted, BlockedByOpen: i.BlockedByOpen, OpenBlockers: orEmpty(i.OpenBlockers), Version: i.Version, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt,
 	}
 	if i.Workspace != nil {
 		w := fromIssueWorkspaceEntity(*i.Workspace)
@@ -358,4 +358,12 @@ func FromIssueCycleErrorToHTTPResponse(e *entity.IssueCycleError) []byte {
 	var v view.IssueCycleResponse
 	v.Error.Message, v.Error.Code, v.Error.Path = e.Message, "cycle", e.Path
 	return marshal(v)
+}
+
+// orEmpty is a list the API always shows, [] when it holds nothing.
+func orEmpty(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }

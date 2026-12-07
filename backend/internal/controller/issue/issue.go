@@ -387,12 +387,17 @@ func (c *controller) withCounts(ctx context.Context, issues []entity.Issue) erro
 	if err != nil {
 		return err
 	}
-	by := make(map[int64]int64, len(counts))
+	by := make(map[int64]base.OpenBlockerCount, len(counts))
 	for _, n := range counts {
-		by[n.IssueID] = n.N
+		by[n.IssueID] = n
 	}
 	for i := range issues {
-		issues[i].BlockedByOpen = by[issues[i].ID]
+		open := by[issues[i].ID]
+		key, _, _ := strings.Cut(issues[i].Identifier, "-")
+		issues[i].BlockedByOpen, issues[i].OpenBlockers = open.N, nil
+		for _, n := range open.Numbers {
+			issues[i].OpenBlockers = append(issues[i].OpenBlockers, mapper.IssueIdentifier(key, n))
+		}
 	}
 	return nil
 }
@@ -507,9 +512,13 @@ func (c *controller) detail(ctx context.Context, userID int64, r base.IssueRow) 
 	if out.BlockedBy, out.Blocks, err = c.blockers(ctx, r); err != nil {
 		return entity.IssueDetail{}, err
 	}
+	// Open ones come first, by number, as a search row names them.
 	for _, b := range out.BlockedBy {
 		if b.Open() {
 			out.Issue.BlockedByOpen++
+			if len(out.Issue.OpenBlockers) < base.MaxOpenBlockerNumbers {
+				out.Issue.OpenBlockers = append(out.Issue.OpenBlockers, b.Identifier)
+			}
 		}
 	}
 	tasks, err := c.repo.ListIssueTasks(ctx, r.ID)
