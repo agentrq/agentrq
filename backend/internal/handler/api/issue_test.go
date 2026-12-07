@@ -25,6 +25,7 @@ type fakeIssues struct {
 	create entity.CreateIssueRequest
 	update entity.UpdateIssueRequest
 	work   entity.WorkOnIssueRequest
+	link   entity.AddIssueLinkRequest
 	err    error
 }
 
@@ -90,6 +91,22 @@ func (f *fakeIssues) ListHistory(_ context.Context, ref entity.IssueRef) (entity
 		{ID: 1, IssueID: 42, Action: entity.IssueActionStatusChanged, Actor: entity.TeamOwner{UserID: 1, Name: "Alice"}, FromID: 1, ToID: 3, From: "backlog", To: "ongoing", CreatedAt: issueT0},
 		{ID: 2, IssueID: 42, Action: entity.IssueActionTaskLinked, Actor: entity.TeamOwner{UserID: 1}, ByWorkspaceID: 100, Agent: "claude", ToID: 9, TaskID: 9, TaskTitle: "Ship", Workspace: "Backend", CreatedAt: issueT0},
 	}}, f.err
+}
+
+func prLink() entity.IssueLink {
+	return entity.IssueLink{ID: 77, IssueID: 42, Kind: entity.LinkKindPullRequest, Provider: entity.LinkProviderGitHub,
+		URL: "https://github.com/o/r/pull/12", Title: "r#12", Source: entity.IssueLinkSourceAuto, FromTaskID: 9, FromTaskTitle: "Ship",
+		AddedBy: entity.TeamOwner{UserID: 1, Name: "Alice"}, ByWorkspaceID: 100, Agent: "claude", Workspace: "Backend", CreatedAt: issueT0}
+}
+
+func (f *fakeIssues) AddLink(_ context.Context, rq entity.AddIssueLinkRequest) (entity.IssueLink, error) {
+	f.link = rq
+	return prLink(), f.err
+}
+
+func (f *fakeIssues) RemoveLink(_ context.Context, ref entity.IssueRef) error {
+	f.ref = ref
+	return f.err
 }
 
 func issueApp(f *fakeIssues) *fiber.App {

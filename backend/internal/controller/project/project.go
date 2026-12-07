@@ -744,7 +744,7 @@ func (c *controller) linkModel(req entity.AddProjectLinkRequest) (model.ProjectL
 		}
 		found, _ := linkclass.Classify(req.URL, req.Title, c.origin)
 		if found.Kind != linkclass.KindPano {
-			l.Kind, l.Provider = linkKind(found.Kind), linkProvider(found.Provider)
+			l.Kind, l.Provider = mapper.FromLinkClassKindToLinkKindModel(found.Kind), mapper.FromLinkClassProviderToLinkProviderModel(found.Provider)
 			l.URL, l.KeyHash = req.URL, linkclass.KeyHash(found.Key)
 			if l.Title == "" {
 				l.Title = cut(found.Label, maxTitle)
@@ -759,32 +759,6 @@ func (c *controller) linkModel(req entity.AddProjectLinkRequest) (model.ProjectL
 	l.Kind, l.Provider, l.TargetID = model.LinkKindPano, model.LinkProviderAgentRQ, docID
 	l.KeyHash = linkclass.KeyHash(monoflake.ID(docID).String())
 	return l, nil
-}
-
-func linkKind(k linkclass.Kind) model.LinkKind {
-	switch k {
-	case linkclass.KindTask:
-		return model.LinkKindTask
-	case linkclass.KindPullRequest:
-		return model.LinkKindPullRequest
-	case linkclass.KindIssue:
-		return model.LinkKindIssue
-	case linkclass.KindRun:
-		return model.LinkKindRun
-	}
-	return model.LinkKindExternal
-}
-
-func linkProvider(p linkclass.Provider) model.LinkProvider {
-	switch p {
-	case linkclass.ProviderAgentRQ:
-		return model.LinkProviderAgentRQ
-	case linkclass.ProviderGitHub:
-		return model.LinkProviderGitHub
-	case linkclass.ProviderGitLab:
-		return model.LinkProviderGitLab
-	}
-	return model.LinkProviderOther
 }
 
 func (c *controller) AddLink(ctx context.Context, req entity.AddProjectLinkRequest) (entity.ProjectLink, error) {

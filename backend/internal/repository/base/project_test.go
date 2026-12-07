@@ -628,7 +628,7 @@ func TestProjectPartsGoWithWhatTheyRestOn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 				// What a workspace's or a doc's delete touches besides.
-				tables := append(append([]any{}, workspaceIDTables...), &model.Message{}, &model.ToolCall{}, &model.PanoFile{}, &model.PanoComment{}, &model.PanoDocTask{},
+				tables := append(append([]any{}, workspaceIDTables...), &model.Message{}, &model.ToolCall{}, &model.PanoFile{}, &model.PanoComment{}, &model.PanoDocTask{}, &model.IssueLink{},
 					&model.AgentNote{}, &model.RevokedWorkspace{}, &model.SiteShare{}, &model.SlackTaskThread{}, &model.TaskAgentSession{},
 					&model.TaskPlan{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.HourlyTaskLatency{},
 					&model.DailyTaskLatency{}, &model.MonthlyTaskLatency{})

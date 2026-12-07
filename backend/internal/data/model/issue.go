@@ -181,3 +181,52 @@ type TeamIssueCounter struct {
 	TeamID     int64 `gorm:"primaryKey;autoIncrement:false"`
 	LastNumber int64 `gorm:"not null;default:0"`
 }
+
+// IssueLinkSource is how a link reached an issue. Appended, never
+// renumbered.
+type IssueLinkSource uint8
+
+const (
+	IssueLinkSourceUnknown IssueLinkSource = iota
+	// IssueLinkSourceManual is a link a member added.
+	IssueLinkSourceManual
+	// IssueLinkSourceAuto is a link copied from a message, or the body, of
+	// a task working on the issue.
+	IssueLinkSourceAuto
+)
+
+func (s IssueLinkSource) String() string {
+	switch s {
+	case IssueLinkSourceManual:
+		return "manual"
+	case IssueLinkSourceAuto:
+		return "auto"
+	}
+	return "unknown"
+}
+
+// IssueLink is a link on an issue: a pull request, an issue, a run, a task,
+// a Pano doc (TargetID, no URL) or any URL, stored once per key (KeyHash, as
+// on project links). A removed link keeps its row with RemovedAt set, so
+// the next mention of it does not bring it back; it still counts toward the
+// cap. FromTaskID is the task an auto link was found in; AddedByUserID the
+// member, or that task's owner; ByWorkspaceID and AgentID the workspace and
+// agent that wrote it, 0 for a person.
+type IssueLink struct {
+	ID            int64           `gorm:"primaryKey;autoIncrement:false"`
+	TeamID        int64           `gorm:"not null;index:idx_issue_links_team_id"`
+	IssueID       int64           `gorm:"not null;uniqueIndex:uk_issue_links_issue_id_key_hash,priority:1"`
+	Kind          LinkKind        `gorm:"type:smallint;not null;default:0"`
+	Provider      LinkProvider    `gorm:"type:smallint;not null;default:0"`
+	URL           string          `gorm:"type:varchar(2048);not null;default:''"`
+	TargetID      int64           `gorm:"not null;default:0;index:idx_issue_links_target_id,where:target_id <> 0"`
+	KeyHash       int64           `gorm:"not null;uniqueIndex:uk_issue_links_issue_id_key_hash,priority:2"`
+	Title         string          `gorm:"type:varchar(255);not null;default:''"`
+	Source        IssueLinkSource `gorm:"type:smallint;not null;default:0"`
+	FromTaskID    int64           `gorm:"not null;default:0"`
+	AddedByUserID int64           `gorm:"not null;default:0"`
+	ByWorkspaceID int64           `gorm:"not null;default:0"`
+	AgentID       int64           `gorm:"not null;default:0"`
+	RemovedAt     *time.Time
+	CreatedAt     time.Time
+}

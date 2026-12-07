@@ -60,6 +60,12 @@ func KeyHash(key string) int64 {
 	return int64(xxhash.Sum64String(key))
 }
 
+// IssueKey is the key of a link to a team's issue on this server: the
+// team's id, base62, and the issue's identifier (ENG-42).
+func IssueKey(teamID, identifier string) string {
+	return teamID + "/" + identifier
+}
+
 // Valid is whether raw may be stored as a link: an absolute http or https
 // URL with a host, at most MaxURL bytes.
 func Valid(raw string) bool {
@@ -133,7 +139,7 @@ func Classify(href, text, origin string) (Link, bool) {
 			}
 		}
 		if m := issuePath.FindStringSubmatch(path); m != nil {
-			return Link{Kind: KindIssue, Provider: ProviderAgentRQ, Key: m[1] + "/" + m[2], Label: or(title, m[2]), ID: m[2]}, true
+			return Link{Kind: KindIssue, Provider: ProviderAgentRQ, Key: IssueKey(m[1], m[2]), Label: or(title, m[2]), ID: m[2]}, true
 		}
 		if m := panoPath.FindStringSubmatch(page); m != nil && m[1] != "new" && m[1] != "chat" {
 			return Link{Kind: KindPano, Provider: ProviderAgentRQ, Key: m[1], Label: or(title, m[1]), ID: m[1]}, true
