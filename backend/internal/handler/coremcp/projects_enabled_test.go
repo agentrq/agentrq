@@ -6,6 +6,8 @@ package coremcp
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -100,5 +102,42 @@ func TestProjectsEnabled_ProjectTools(t *testing.T) {
 		if !enabled && err == nil && !res.IsError {
 			t.Error("the project tool answers with Projects off")
 		}
+
+		// The supervisor skill the instructions point to: its tool table and
+		// the two tools' references.
+		skill, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: supervisorSkillURI})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := skill.Contents[0].Text
+		for _, name := range []string{"project", "issue"} {
+			if got := strings.Contains(text, "| `"+name+"` |"); got != enabled {
+				t.Errorf("enabled=%v: the supervisor skill lists %s = %v", enabled, name, got)
+			}
+			_, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: "skill://agentrq/references/" + name + ".md"})
+			if got := err == nil; got != enabled {
+				t.Errorf("enabled=%v: the %s reference is served = %v (%v)", enabled, name, got, err)
+			}
+		}
+		if !strings.Contains(text, "| `pano` |") || !strings.Contains(text, "| `help` |") {
+			t.Errorf("enabled=%v: the supervisor skill lost other tools:\n%s", enabled, text)
+		}
 	}
+}
+
+// brokenFS fails every read.
+type brokenFS struct{}
+
+func (brokenFS) Open(string) (fs.File, error) { return nil, fs.ErrPermission }
+
+func TestWithoutProjectsPassesOnAReadError(t *testing.T) {
+	if _, err := withoutProjects(brokenFS{}); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("withoutProjects = %v, want the read's error", err)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("must did not panic on an error")
+		}
+	}()
+	must(withoutProjects(brokenFS{}))
 }

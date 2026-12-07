@@ -146,7 +146,7 @@ func newServer(crudCtrl crud.Controller, baseURL string, pubsubSvc pubsub.Servic
 		baseURL:      baseURL,
 		pubsub:       pubsubSvc,
 		listeners:    listeners,
-		skills:       builtinSkills,
+		skills:       skillsFor(projectsEnabled),
 
 		projectsEnabled: projectsEnabled,
 	}
