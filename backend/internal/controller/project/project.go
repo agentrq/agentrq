@@ -191,6 +191,8 @@ func fromRepo(err error) error {
 		return &entity.TeamError{Kind: entity.TeamConflict, Message: "the project has this link already"}
 	case errors.Is(err, base.ErrWorkspaceTasksHidden):
 		return invalid("share the workspace with the team, with its tasks visible, before adding it to a project")
+	case errors.Is(err, base.ErrProjectWorkspaceInUse):
+		return &entity.TeamError{Kind: entity.TeamConflict, Message: "a task in the workspace works on one of the project's issues: unlink it from the issue first"}
 	}
 	return err
 }
@@ -708,10 +710,21 @@ func (c *controller) DeleteMilestone(ctx context.Context, ref entity.ProjectRef)
 	if ref.Version < 1 {
 		return invalid("a delete sends the milestone's version it was made from")
 	}
-	if err := c.repo.DeleteProjectMilestone(ctx, change(ref, c.now())); err != nil {
+	tctx, touched := base.WithTouchedIssues(ctx)
+	if err := c.repo.DeleteProjectMilestone(tctx, change(ref, c.now())); err != nil {
 		return fromRepo(err)
 	}
 	c.emit(ctx, entity.ActionProjectMilestoneDelete, ref.UserID, ref.TeamID, ref.ProjectID, 0)
+	// Its issues lost it: their pages read them again. Not counted by
+	// telemetry.
+	if c.pubsub != nil {
+		for _, id := range touched.IDs() {
+			_, _ = c.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
+				Action: entity.ActionIssueSync, UserID: ref.UserID, TeamID: ref.TeamID, ResourceType: entity.ResourceTeamIssue,
+				ResourceID: id, Actor: entity.ActorHuman, Origin: entity.OriginAPI,
+			}})
+		}
+	}
 	return nil
 }
 
@@ -844,7 +857,7 @@ func (c *controller) RemoveWorkspace(ctx context.Context, ref entity.ProjectRef)
 		return err
 	}
 	if err := c.repo.RemoveProjectWorkspace(ctx, change(ref, c.now())); err != nil {
-		return err
+		return fromRepo(err)
 	}
 	c.emit(ctx, entity.ActionProjectWorkspaceRemove, ref.UserID, ref.TeamID, ref.ProjectID, ref.ID)
 	return nil

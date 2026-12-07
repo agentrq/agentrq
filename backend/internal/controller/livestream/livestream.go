@@ -31,7 +31,8 @@ func ForwardCRUDEvent(ctx context.Context, repo base.Repository, agents lastTask
 		publishOwnerTeamsProjectChange(ctx, repo, bus, ev)
 		return
 	}
-	if publishTeamSkillChange(ctx, repo, bus, ev) || publishTeamProjectChange(ctx, repo, bus, ev) || publishTeamIssueChange(ctx, repo, bus, ev) {
+	if publishTeamSkillChange(ctx, repo, bus, ev) || publishTeamProjectChange(ctx, repo, bus, ev) ||
+		publishTeamIssueChange(ctx, repo, bus, ev) {
 		return
 	}
 	ws, err := repo.SystemGetWorkspace(ctx, ev.WorkspaceID)

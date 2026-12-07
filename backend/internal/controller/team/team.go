@@ -461,8 +461,8 @@ func (c *controller) RemoveMember(ctx context.Context, ch entity.TeamChange, mem
 		return purge, err
 	})
 	if err == nil {
-		c.emitIssues(ctx, ch.UserID, ch.TeamID, touched.IDs())
 		c.projectPartsDropped(ctx, ch.UserID, ch.TeamID)
+		c.emitIssues(ctx, ch.UserID, ch.TeamID, touched.IDs())
 	}
 	return next, err
 }

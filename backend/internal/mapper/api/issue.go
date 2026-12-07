@@ -168,7 +168,7 @@ func FromIssueRequestViewToIssueFieldsEntity(v view.IssueRequest) *entity.IssueF
 // request starts on the issue ref; nil when its workspace is not an id.
 func FromWorkOnIssueRequestViewToWorkOnIssueRequestEntity(v view.WorkOnIssueRequest, ref entity.IssueRef) *entity.WorkOnIssueRequest {
 	ws := monoflake.IDFromBase62(v.WorkspaceID).Int64()
-	if ws == 0 {
+	if ws <= 0 {
 		return nil
 	}
 	return &entity.WorkOnIssueRequest{Ref: ref, WorkspaceID: ws, Task: entity.Task{

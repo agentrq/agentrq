@@ -194,6 +194,7 @@ func TestProjectRefusalsFromTheRepository(t *testing.T) {
 		{base.ErrLeadNotMember, entity.TeamInvalid, "lead is a member"},
 		{base.ErrProjectLinkExists, entity.TeamConflict, "has this link already"},
 		{base.ErrWorkspaceTasksHidden, entity.TeamInvalid, "tasks visible"},
+		{base.ErrProjectWorkspaceInUse, entity.TeamConflict, "unlink it from the issue first"},
 	} {
 		if got := fromRepo(c.in); !teamErr(got, c.kind, c.want) {
 			t.Errorf("fromRepo(%v) = %v, want a %v saying %q", c.in, got, c.kind, c.want)
@@ -464,6 +465,14 @@ func TestProjectLifecycle(t *testing.T) {
 	if err := f.c.RemoveWorkspace(f.ctx, entity.ProjectRef{UserID: bob, TeamID: 1, ProjectID: p.ID, ID: backend}); !errors.Is(err, base.ErrNotFound) {
 		t.Errorf("someone else taking it off: %v", err)
 	}
+	// While a task in it works on one of the project's issues, it stays.
+	busy := model.Issue{ID: 9001, TeamID: 1, ProjectID: p.ID, Number: 1, Title: "busy", MilestoneID: mref.ID, Version: 1}
+	f.db.Create(&busy)
+	f.db.Create(&model.Task{ID: 9002, UserID: alice, WorkspaceID: backend, Title: "t", Status: "ongoing", IssueID: busy.ID})
+	if err := f.c.RemoveWorkspace(f.ctx, entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: p.ID, ID: backend}); !teamErr(err, entity.TeamConflict, "unlink it") {
+		t.Errorf("taking off a workspace in use: %v", err)
+	}
+	f.db.Model(&model.Task{}).Where("id = ?", 9002).UpdateColumn("issue_id", 0)
 	if err := f.c.RemoveWorkspace(f.ctx, entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: p.ID, ID: backend}); err != nil {
 		t.Error(err)
 	}
@@ -489,8 +498,9 @@ func TestProjectLifecycle(t *testing.T) {
 	if err := f.c.DeleteProject(f.ctx, ref); !errors.Is(err, base.ErrNotFound) {
 		t.Errorf("deleting it again: %v", err)
 	}
+	// The milestone's issue lost it, and its page is told.
 	want := fmt.Sprintf("[project_workspace_remove team_project:%[1]d human project_link_remove team_project:%[1]d human "+
-		"project_milestone_delete team_project:%[1]d human project_delete team_project:%[1]d human]", p.ID)
+		"project_milestone_delete team_project:%[1]d human issue_sync team_issue:9001 human project_delete team_project:%[1]d human]", p.ID)
 	if got := f.events.take(); fmt.Sprint(got) != want {
 		t.Errorf("published %v\nwant %s", got, want)
 	}
