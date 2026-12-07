@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/glebarez/sqlite"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
@@ -146,5 +147,27 @@ func TestLoggerWithoutSentry(t *testing.T) {
 	Logger.Trace(context.Background(), time.Now(), query, errors.New("boom"))
 	if !strings.Contains(buf.String(), "query failed") {
 		t.Errorf("not logged: %q", buf.String())
+	}
+}
+
+// A logged query keeps its placeholders: no value it carried is written out.
+func TestLoggerLeavesValuesOut(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{Logger: Logger.LogMode(logger.Info)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := captureLog(t)
+	var n int
+	db.Raw("SELECT ? + 1", 41).Scan(&n)
+	db.Exec("INSERT INTO missing (secret) VALUES (?)", "python3 - <<'PY'")
+	got := buf.String()
+	if n != 42 {
+		t.Fatalf("the query answered %d, want 42: its values must still reach the database", n)
+	}
+	if strings.Contains(got, "41") || strings.Contains(got, "python3") {
+		t.Errorf("a value was logged: %s", got)
+	}
+	if !strings.Contains(got, `"sql":"SELECT ? + 1"`) || !strings.Contains(got, "query failed") {
+		t.Errorf("log lacks the statements: %s", got)
 	}
 }
