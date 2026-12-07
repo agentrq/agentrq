@@ -1,4 +1,4 @@
-# Team projects and issues (`controller/project`, `controller/issue`, `controller/issuelink`, `repository/base/project.go`, `issue.go`, `issue_follow.go`, `issue_link.go`)
+# Team projects and issues (`controller/project`, `controller/issue`, `controller/issuelink`, `repository/base/project.go`, `issue.go`, `issue_follow.go`, `issue_link.go`, `issue_blocker.go`)
 
 A team's projects, their milestones, links and the workspaces working on them, and the issues in them.
 
@@ -22,8 +22,8 @@ A team's projects, their milestones, links and the workspaces working on them, a
 
 ## Issues
 
-- **An issue is numbered in its team, never its project.** Create locks the project, counts against `maxIssuesPerProject` (429), then upserts `team_issue_counters` with `RETURNING`. The identifier (`ENG-42`) stays when the issue moves; `number` is unique per team.
-- **Lock order is task rows, then the project row, then issue rows in id order**, on every path, leave and team delete included. Anything else deadlocks against the task follower or an issue move. `TestIssueChangesWaitForTheirLocks` and `TestIssueLockOrderUnderConcurrency` hold each lock on Postgres.
+- **An issue is numbered in its team, never its project.** Create locks the project (and a parent issue), counts against `maxIssuesPerProject` (429), then upserts `team_issue_counters` with `RETURNING`. The identifier (`ENG-42`) stays when the issue moves; `number` is unique per team.
+- **Lock order is task rows, then the project row, then issue rows in id order, then the team's `team_issue_counters` row**, on every path, leave and team delete included. Anything else deadlocks against the task follower or an issue move. `TestIssueChangesWaitForTheirLocks` and `TestIssueLockOrderUnderConcurrency` hold each lock on Postgres.
 - **Work on it takes the team row, the workspace row, the project row and the workspace's row on the project before the issue's**, as adding a project workspace does. Leave, unshare, hidden tasks, archive, project delete and taking the workspace off then wait for it; a task linked from a workspace the team cannot read is the bug. It refuses (409) an issue moved meanwhile.
 - **A change worked out from rows read before its lock checks them again under it**: an issue move or delete refuses sub-issues added meanwhile (409), and a project delete unlinks tasks started on its issues while it waited.
 - **The issue follows its task inside `recordTaskStateTransition`, in the task's own transaction.** A task with `issue_id` 0 costs no extra statement; `TestIssueTaskWithoutAnIssueCostsNoStatement` counts them. A partial index serves `issue_id`, so a query on it must say `issue_id <> 0` (likewise `parent_id`, `milestone_id`) or the planner scans.
@@ -43,6 +43,15 @@ A team's projects, their milestones, links and the workspaces working on them, a
 - **A Pano doc is copied only while it is shared with the team,** read after the team's lock and the doc's row lock, as a project link reads it. A link to the issue's own page is skipped.
 - **Adding or removing a link changes no version**, so it never makes someone's edit conflict. It writes a `linkAdded` or `linkRemoved` history row and sends `team.issue.updated`.
 - **A link goes with what it rests on, in the same transaction**: the issue, its project, the team, the doc (deleted or unshared), a leaving member's docs, and a linked task (deleted, alone or with its workspace). `TestIssueLinksGoWithWhatTheyRestOn` lists them.
+
+## Blockers
+
+- **No edge closes a loop, checked under the team's `team_issue_counters` row lock**, taken after both issues' rows. Otherwise two adds on disjoint issue rows that close a loop together (with A→B and C→D in place, B→C and D→A) both pass; `TestIssueBlockersConcurrentOppositeAddsExactlyOneWins` fails without it. The walk is a recursive CTE with `UNION`, so it visits each issue once.
+- **A refused loop answers 422 `{"error":{"message","code":"cycle","path":[…]}}`**, the path from the blocker to the issue, shortest first.
+- **`maxBlockersPerIssue` (default 50, 0 = none) is counted under the same locks**; 429.
+- **An edge goes in the same transaction as either of its issues** (issue, project and team delete), deleted after the issues so an add holding a row commits first. The other issue is reported through `WithTouchedIssues`; no history row is written on it.
+- **Adding or removing an edge changes no version.** It writes a history row on both issues and sends `team.issue.updated` for both. The waiting issue's own status never changes by itself.
+- **`blockedByOpen` on a page of rows is one grouped query** (`CountOpenBlockers`), served by `idx_issue_blockers_blocker_id` and the primary key; `TestIssueBlockerQueryPlans` holds both on Postgres.
 
 ## Agent tools (CoreMCP only; `handler/coremcp/project.go`, `issue.go`, `team_parts.go`)
 
@@ -132,9 +141,9 @@ Answers the detail:
 
 Reads take an id or the identifier (`ENG-42`, any case); writes take the id. Limits, refusals and dates are as for projects.
 
-### Search: `GET /teams/:teamId/issues?q=&project=&milestone=&status=&priority=&assignee=&workedBy=&parent=&limit=&cursor=`
+### Search: `GET /teams/:teamId/issues?q=&project=&milestone=&status=&priority=&assignee=&workedBy=&parent=&blocked=&limit=&cursor=`
 
-`q` is words of a title or an identifier; text shaped like one (`fix-2`) finds that issue and titles holding it. `status` and `priority` are comma-separated lists. `assignee` is `me`, `unassigned` or a user id; `workedBy` is `me` or a user id; `parent` is an issue id, or `none` for top-level issues. An archived project's issues show only when `project` names it. Rows leave out `description`.
+`q` is words of a title or an identifier; text shaped like one (`fix-2`) finds that issue and titles holding it. `status` and `priority` are comma-separated lists. `assignee` is `me`, `unassigned` or a user id; `workedBy` is `me` or a user id; `parent` is an issue id, or `none` for top-level issues. `blocked` is `true` (blocked by an open issue) or `false` (by none). `blockedByOpen` counts a row's open blockers (backlog, notstarted, ongoing or blocked). An archived project's issues show only when `project` names it. Rows leave out `description`.
 
 ```json
 {"issues":[{"id":"…","teamId":"…","number":42,"identifier":"ENG-42","projectId":"…","projectName":"Launch",
@@ -173,7 +182,7 @@ Answers the detail: `{"issue":{…},"parent":null,"subIssues":[],"tasks":[]}`, w
     "from":"backlog","to":"ongoing","createdAt":"…"}],"nextCursor":""}
   ```
 
-  `action` is created, statusChanged, assigneeChanged, taskLinked, taskUnlinked, priorityChanged, projectChanged, milestoneChanged, parentChanged, edited, linkAdded or linkRemoved. `fromId`/`toId` are present for a member, project, milestone or parent; `taskId` and `workspace` for a linked or unlinked task, and `taskTitle` only while that task still works on the issue: once unlinked (its share ended or hid its tasks, its owner left) the title is its owner's again.
+  `action` is created, statusChanged, assigneeChanged, taskLinked, taskUnlinked, priorityChanged, projectChanged, milestoneChanged, parentChanged, edited, linkAdded, linkRemoved, blockedByAdded, blockedByRemoved, blocksAdded or blocksRemoved. `fromId`/`toId` are present for a member, project, milestone, parent or the other issue of an edge; `taskId` and `workspace` for a linked or unlinked task, and `taskTitle` only while that task still works on the issue: once unlinked (its share ended or hid its tasks, its owner left) the title is its owner's again.
 
 ### Links
 
@@ -191,6 +200,13 @@ The detail's `links` are oldest first, without removed links or expired docs:
 - `DELETE …/:issueId/links/:linkId` → 204.
 - The history's `linkAdded` and `linkRemoved` carry `linkId`, `linkKind`, `linkTitle` and `linkUrl`.
 
+### Blockers
+
+The detail's `blockedBy` (what it waits on) and `blocks` (what waits on it) are `{"id","identifier","title","status","projectId"}`, open ones first, each group by number.
+
+- `POST …/:issueId/blockers` `{"blockerId":"…"}`, an id or an identifier of the same team → 201, the detail. 409 when it already waits on it; 422 for itself, another team's issue, or a loop (`code: cycle`, `path`); 429 at the cap.
+- `DELETE …/:issueId/blockers/:blockerId` → 200, the detail; 404 when there is no such edge.
+
 ### Work on it: `POST /teams/:teamId/issues/:issueId/work` → 201
 
 ```json
@@ -198,5 +214,5 @@ The detail's `links` are oldest first, without removed links or expired docs:
  "chosenAgent":"…","chosenModel":"…","chosenEffort":"…"}
 ```
 
-Answers `{"issue":{…detail},"task":{…team task},"workspace":{…team workspace},"mappedWorkspaceId":"…"}`. The task's title is the issue's; its body is the identifier, a link to the issue and its description. `mappedWorkspaceId` is present when the workspace was put on the project. 409 while another task is open on the issue, naming it.
+Answers `{"issue":{…detail},"task":{…team task},"workspace":{…team workspace},"mappedWorkspaceId":"…"}`. The task's title is the issue's; its body is the identifier, a link to the issue and its description. `mappedWorkspaceId` is present when the workspace was put on the project. `openBlockers`, present when there are some, lists the open issues it still waits on; the work starts all the same. 409 while another task is open on the issue, naming it.
 
