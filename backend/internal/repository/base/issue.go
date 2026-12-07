@@ -83,8 +83,10 @@ type IssueRow struct {
 // issue matching either; AssigneeID -1 is unassigned;
 // TopLevel leaves sub-issues out. Limit of them after the issue After.
 type IssueFilter struct {
-	TeamID         int64
-	ProjectID      int64
+	TeamID    int64
+	ProjectID int64
+	// ProjectIDs, when ProjectID is 0, keeps only these projects' issues.
+	ProjectIDs     []int64
 	MilestoneID    int64
 	ParentID       int64
 	TopLevel       bool
@@ -400,9 +402,12 @@ func (r *repository) GetIssueByNumber(ctx context.Context, userID, teamID, numbe
 func (r *repository) SearchIssues(ctx context.Context, f IssueFilter) ([]IssueRow, error) {
 	rows := []IssueRow{}
 	q := issueRows(r.conn(ctx)).Where("issues.team_id = ?", f.TeamID)
-	if f.ProjectID != 0 {
+	switch {
+	case f.ProjectID != 0:
 		q = q.Where("issues.project_id = ?", f.ProjectID)
-	} else {
+	case len(f.ProjectIDs) > 0:
+		q = q.Where("issues.project_id IN ?", f.ProjectIDs)
+	default:
 		open := r.conn(ctx).Model(&model.Project{}).Select("id").Where("team_id = ? AND status <> ?", f.TeamID, model.ProjectStatusArchived)
 		q = q.Where("issues.project_id IN (?)", open)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	"github.com/agentrq/agentrq/backend/internal/controller/mcp/teamtools"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	apiMapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -32,56 +33,28 @@ type (
 		Cursor string `json:"cursor,omitempty" jsonschema:"nextCursor of the page before"`
 	}
 	GetProjectParams struct {
-		TeamID    string `json:"teamId,omitempty" jsonschema:"The team, from search results or the Teams page; needed only when the account is in more than one team"`
-		ProjectID string `json:"projectId" jsonschema:"The project's id"`
+		TeamID string `json:"teamId,omitempty" jsonschema:"The team, from search results or the Teams page; needed only when the account is in more than one team"`
+		teamtools.OneProject
 	}
 	CreateProjectParams struct {
-		TeamID      string  `json:"teamId,omitempty" jsonschema:"The team, from search results or the Teams page; needed only when the account is in more than one team"`
-		Name        string  `json:"name" jsonschema:"The project's name"`
-		Summary     *string `json:"summary,omitempty" jsonschema:"One line saying what it is for"`
-		Description *string `json:"description,omitempty" jsonschema:"Markdown"`
-		Icon        *string `json:"icon,omitempty" jsonschema:"One emoji"`
-		Color       *string `json:"color,omitempty" jsonschema:"gray, blue, purple, pink, red or sky"`
-		Status      *string `json:"status,omitempty" jsonschema:"backlog (the default), notstarted, ongoing, blocked, completed or rejected"`
-		Priority    *string `json:"priority,omitempty" jsonschema:"none (the default), urgent, high, medium or low"`
-		LeadUserID  *string `json:"leadUserId,omitempty" jsonschema:"A team member's user id"`
-		StartDate   *string `json:"startDate,omitempty" jsonschema:"A day: 2027-01-15"`
-		TargetDate  *string `json:"targetDate,omitempty" jsonschema:"A day: 2027-02-01"`
-		IssueKey    string  `json:"issueKey,omitempty" jsonschema:"Only while the team has no key yet: 3 capital letters, set once for good, which the team's issue identifiers start with"`
-		TeamVersion int64   `json:"teamVersion,omitempty" jsonschema:"With issueKey: the team's version, from the refusal that asks for the key"`
+		TeamID string `json:"teamId,omitempty" jsonschema:"The team, from search results or the Teams page; needed only when the account is in more than one team"`
+		teamtools.NewProject
+		teamtools.FirstProjectKey
 	}
 	UpdateProjectParams struct {
-		TeamID      string   `json:"teamId,omitempty" jsonschema:"The team, from search results or the Teams page; needed only when the account is in more than one team"`
-		ProjectID   string   `json:"projectId" jsonschema:"The project's id"`
-		Version     int64    `json:"version" jsonschema:"The version you read: a change made since is refused, and you read it again"`
-		Name        *string  `json:"name,omitempty" jsonschema:"The project's name"`
-		Summary     *string  `json:"summary,omitempty" jsonschema:"One line saying what it is for"`
-		Description *string  `json:"description,omitempty" jsonschema:"Markdown"`
-		Icon        *string  `json:"icon,omitempty" jsonschema:"One emoji"`
-		Color       *string  `json:"color,omitempty" jsonschema:"gray, blue, purple, pink, red or sky"`
-		Status      *string  `json:"status,omitempty" jsonschema:"backlog, notstarted, ongoing, blocked, archived, completed or rejected"`
-		Priority    *string  `json:"priority,omitempty" jsonschema:"none, urgent, high, medium or low"`
-		LeadUserID  *string  `json:"leadUserId,omitempty" jsonschema:"A team member's user id; empty clears the lead"`
-		StartDate   *string  `json:"startDate,omitempty" jsonschema:"A day: 2027-01-15; empty clears it"`
-		TargetDate  *string  `json:"targetDate,omitempty" jsonschema:"A day: 2027-02-01; empty clears it"`
-		SortOrder   *float64 `json:"sortOrder,omitempty" jsonschema:"Its place among the team's projects"`
+		TeamID string `json:"teamId,omitempty" jsonschema:"The team, from search results or the Teams page; needed only when the account is in more than one team"`
+		teamtools.ProjectEdit
+		Status *string `json:"status,omitempty" jsonschema:"backlog, notstarted, ongoing, blocked, archived, completed or rejected"`
+		teamtools.ProjectPlanEdit
+		SortOrder *float64 `json:"sortOrder,omitempty" jsonschema:"Its place among the team's projects"`
 	}
 	AddMilestoneParams struct {
-		TeamID      string  `json:"teamId,omitempty" jsonschema:"The team, from search results or the Teams page; needed only when the account is in more than one team"`
-		ProjectID   string  `json:"projectId" jsonschema:"The project's id"`
-		Name        string  `json:"name" jsonschema:"The milestone's name"`
-		Description *string `json:"description,omitempty" jsonschema:"What it delivers"`
-		TargetDate  *string `json:"targetDate,omitempty" jsonschema:"A day: 2027-01-20"`
+		TeamID string `json:"teamId,omitempty" jsonschema:"The team, from search results or the Teams page; needed only when the account is in more than one team"`
+		teamtools.NewMilestone
 	}
 	UpdateMilestoneParams struct {
-		TeamID      string   `json:"teamId,omitempty" jsonschema:"The team, from search results or the Teams page; needed only when the account is in more than one team"`
-		ProjectID   string   `json:"projectId" jsonschema:"The project's id"`
-		MilestoneID string   `json:"milestoneId" jsonschema:"The milestone's id, from the project's get"`
-		Version     int64    `json:"version" jsonschema:"The milestone's version you read"`
-		Name        *string  `json:"name,omitempty" jsonschema:"The milestone's name"`
-		Description *string  `json:"description,omitempty" jsonschema:"What it delivers"`
-		TargetDate  *string  `json:"targetDate,omitempty" jsonschema:"A day: 2027-01-20; empty clears it"`
-		SortOrder   *float64 `json:"sortOrder,omitempty" jsonschema:"Its place among the project's milestones"`
+		TeamID string `json:"teamId,omitempty" jsonschema:"The team, from search results or the Teams page; needed only when the account is in more than one team"`
+		teamtools.MilestoneEdit
 	}
 	AddProjectLinkParams struct {
 		TeamID    string `json:"teamId,omitempty" jsonschema:"The team, from search results or the Teams page; needed only when the account is in more than one team"`
@@ -160,15 +133,6 @@ func (s *WorkspaceServer) projectRef(ctx context.Context, teamID, projectID stri
 	return ref, err
 }
 
-// partID reads the id of a project's part: a milestone or a link.
-func partID(field, id string) (int64, error) {
-	n := monoflake.IDFromBase62(id).Int64()
-	if n <= 0 {
-		return 0, fmt.Errorf("%s %q is not an id", field, id)
-	}
-	return n, nil
-}
-
 var errArchivedSearch = errors.New("search never lists archived projects: get one by its id")
 
 func (s *WorkspaceServer) handleSearchProjects(ctx context.Context, req *mcp.CallToolRequest, args SearchProjectsParams) (*mcp.CallToolResult, any, error) {
@@ -178,7 +142,7 @@ func (s *WorkspaceServer) handleSearchProjects(ctx context.Context, req *mcp.Cal
 		return errorResponse(err), nil, nil
 	}
 	rq := apiMapper.FromHTTPRequestToSearchProjectsRequestEntity(func(name string) string {
-		return map[string]string{"q": args.Q, "status": args.Status, "limit": limitText(args.Limit), "cursor": args.Cursor}[name]
+		return map[string]string{"q": args.Q, "status": args.Status, "limit": teamtools.LimitText(args.Limit), "cursor": args.Cursor}[name]
 	}, ref.UserID, ref.TeamID)
 	if rq == nil {
 		return errorResponse(errors.New("status names a status no project has, or cursor is not one a search answered")), nil, nil
@@ -191,14 +155,6 @@ func (s *WorkspaceServer) handleSearchProjects(ctx context.Context, req *mcp.Cal
 		return errorResponse(err), nil, nil
 	}
 	return textResponse(string(apiMapper.FromProjectPageEntityToHTTPResponse(page))), nil, nil
-}
-
-// limitText is a page size as a query gives it: empty for the default.
-func limitText(n int) string {
-	if n == 0 {
-		return ""
-	}
-	return fmt.Sprint(n)
 }
 
 func (s *WorkspaceServer) handleGetProject(ctx context.Context, req *mcp.CallToolRequest, args GetProjectParams) (*mcp.CallToolResult, any, error) {
@@ -220,11 +176,9 @@ func (s *WorkspaceServer) handleCreateProject(ctx context.Context, req *mcp.Call
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	f := apiMapper.FromProjectRequestViewToProjectFieldsEntity(view.ProjectRequest{Name: &args.Name, Summary: args.Summary,
-		Description: args.Description, Icon: args.Icon, Color: args.Color, Status: args.Status, Priority: args.Priority,
-		LeadUserID: args.LeadUserID, StartDate: args.StartDate, TargetDate: args.TargetDate})
+	f := args.NewProject.Fields()
 	if f == nil {
-		return errorResponse(errLeadID), nil, nil
+		return errorResponse(teamtools.ErrLeadID), nil, nil
 	}
 	sctx, err := s.asSupervisor(ctx, req)
 	if err != nil {
@@ -238,19 +192,15 @@ func (s *WorkspaceServer) handleCreateProject(ctx context.Context, req *mcp.Call
 	return textResponse(string(apiMapper.FromProjectDetailEntityToHTTPResponse(d))), nil, nil
 }
 
-var errLeadID = errors.New("leadUserId is not a user id")
-
 func (s *WorkspaceServer) handleUpdateProject(ctx context.Context, req *mcp.CallToolRequest, args UpdateProjectParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "updateProject", 0)
 	ref, err := s.projectRef(ctx, args.TeamID, args.ProjectID)
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	f := apiMapper.FromProjectRequestViewToProjectFieldsEntity(view.ProjectRequest{Name: args.Name, Summary: args.Summary,
-		Description: args.Description, Icon: args.Icon, Color: args.Color, Status: args.Status, Priority: args.Priority,
-		LeadUserID: args.LeadUserID, StartDate: args.StartDate, TargetDate: args.TargetDate, SortOrder: args.SortOrder})
+	f := teamtools.ProjectChanges(args.ProjectEdit, args.Status, args.ProjectPlanEdit, args.SortOrder)
 	if f == nil {
-		return errorResponse(errLeadID), nil, nil
+		return errorResponse(teamtools.ErrLeadID), nil, nil
 	}
 	sctx, err := s.asSupervisor(ctx, req)
 	if err != nil {
@@ -274,8 +224,7 @@ func (s *WorkspaceServer) handleAddMilestone(ctx context.Context, req *mcp.CallT
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	m, err := s.projects.CreateMilestone(sctx, ref, apiMapper.FromMilestoneRequestViewToMilestoneFieldsEntity(
-		view.MilestoneRequest{Name: &args.Name, Description: args.Description, TargetDate: args.TargetDate}))
+	m, err := s.projects.CreateMilestone(sctx, ref, args.NewMilestone.Fields())
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
@@ -288,16 +237,14 @@ func (s *WorkspaceServer) handleUpdateMilestone(ctx context.Context, req *mcp.Ca
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	if ref.ID, err = partID("milestoneId", args.MilestoneID); err != nil {
+	if ref, err = args.MilestoneRef(ref); err != nil {
 		return errorResponse(err), nil, nil
 	}
-	ref.Version = args.Version
 	sctx, err := s.asSupervisor(ctx, req)
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	m, err := s.projects.UpdateMilestone(sctx, ref, apiMapper.FromMilestoneRequestViewToMilestoneFieldsEntity(
-		view.MilestoneRequest{Name: args.Name, Description: args.Description, TargetDate: args.TargetDate, SortOrder: args.SortOrder}))
+	m, err := s.projects.UpdateMilestone(sctx, ref, args.MilestoneEdit.Fields())
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
@@ -331,7 +278,7 @@ func (s *WorkspaceServer) handleRemoveProjectLink(ctx context.Context, req *mcp.
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	if ref.ID, err = partID("linkId", args.LinkID); err != nil {
+	if ref.ID, err = teamtools.PartID("linkId", args.LinkID); err != nil {
 		return errorResponse(err), nil, nil
 	}
 	sctx, err := s.asSupervisor(ctx, req)

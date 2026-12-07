@@ -284,10 +284,12 @@ type IssueAssignee struct {
 // parent (TopLevel: none of the sub-issues); assigned to, or worked on by
 // (WorkedBy, a member); Limit of them after Cursor, an issue id.
 type SearchIssuesRequest struct {
-	UserID      int64
-	TeamID      int64
-	Q           string
-	ProjectID   int64
+	UserID    int64
+	TeamID    int64
+	Q         string
+	ProjectID int64
+	// ProjectIDs, when ProjectID is 0, keeps the search to these projects.
+	ProjectIDs  []int64
 	MilestoneID int64
 	ParentID    int64
 	TopLevel    bool

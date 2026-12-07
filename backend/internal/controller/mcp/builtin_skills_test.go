@@ -174,7 +174,7 @@ var referenceTopics = map[string]string{"a2ui": "task", "a2ui-buttons": "task", 
 // fields, every action having one; in a topic's file, calls of its tool.
 func TestBuiltinSkills_ExamplesAreRealCalls(t *testing.T) {
 	tools := map[string][]ToolAction{}
-	for _, tool := range (&WorkspaceServer{}).tools() {
+	for _, tool := range withProjects().tools() {
 		tools[tool.Name] = tool.Actions
 	}
 	files, err := fs.Glob(builtinSkillFiles, "skills/agentrq/references/*.md")

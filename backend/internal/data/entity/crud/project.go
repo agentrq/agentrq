@@ -359,13 +359,24 @@ type ProjectFields struct {
 }
 
 // CreateProjectRequest creates a project. IssueKey sets the team's key in
-// the same change when it has none, from TeamVersion.
+// the same change when it has none, from TeamVersion. WorkspaceID, one of
+// the caller's workspaces, is put on the new project in the same change.
 type CreateProjectRequest struct {
 	UserID      int64
 	TeamID      int64
 	Fields      ProjectFields
 	IssueKey    string
 	TeamVersion int64
+	WorkspaceID int64
+}
+
+// WorkspaceProject is a project a workspace works on, in a team that may
+// read the workspace's tasks, with the team's issue key; Milestones only
+// when asked for.
+type WorkspaceProject struct {
+	Project    Project
+	TeamKey    string
+	Milestones []ProjectMilestone
 }
 
 // UpdateProjectRequest changes a project from Version.

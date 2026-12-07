@@ -2,7 +2,7 @@
 
 This workspace, and the events that start tasks in other workspaces.
 
-- `get`: the workspace's title and mission. Read it at the start of a task; it takes no payload.
+- `get`: the workspace's title and mission, and the team projects it works on with their milestones, for the `project` and `issue` tools. Read it at the start of a task; it takes no payload.
 Examples:
 ```json
 { "action": "get" }

@@ -71,16 +71,18 @@ That allowance is permission to execute this package's code on your machine at i
 
 ## What the model gets
 
-Every tool the workspace server offers — seven today, each taking an `action` and its `payload` — bridged by `@deepseek-ai/dsh-mcp-client` under the `agentrq` namespace:
+Every tool the workspace server offers — nine today, each taking an `action` and its `payload` — bridged by `@deepseek-ai/dsh-mcp-client` under the `agentrq` namespace:
 
 | Tool | Purpose |
 |---|---|
 | `mcp__agentrq__task` | The workspace's tasks: `get` (with no `taskId`, dequeue the next one assigned to this agent), `create` (`title`, `body`), `updateStatus` (`ongoing`, `completed`, `blocked`, …), `updateBody` (a not started task's new `body`), `reply` (`text`) — the only thing the remote human sees — `elicit` (`message`: ask and wait for the answer) and `getAttachment` |
 | `mcp__agentrq__memory` | What the workspace remembers: `load` (by `name`; with no name, `memory.md`, the index), `save` (`name` and `content`; replaces a memory entirely, given the version `load` showed), `delete` |
 | `mcp__agentrq__skills` | The workspace's skills: `search` (`q`, by name or description, with their `skill://` URIs), `load` (`uri`), `save` (`uri`, `content`), `delete` |
-| `mcp__agentrq__workspace` | `get` (the workspace title and mission) and `publishEvent` (`name` and `taskId`: fire a named event so subscriber workspaces spawn their trigger tasks) |
+| `mcp__agentrq__workspace` | `get` (the workspace title and mission, and the team projects it works on) and `publishEvent` (`name` and `taskId`: fire a named event so subscriber workspaces spawn their trigger tasks) |
 | `mcp__agentrq__siteTools` | Websites the human shared from the Chrome extension: `search` their WebMCP tools (`q` for BM25, `pattern` for a regex, `limit`/`offset` to page), `getDefinition` (`site` and `tool`: input schema, before calling), `call` (with its `arguments`, in the human's Chrome; a tool not marked read-only asks the human first) |
 | `mcp__agentrq__pano` | Markdown docs every workspace of the account shares: `save`, `read`, `comment`, `attach`, `delete` |
+| `mcp__agentrq__project` | The team projects this workspace works on: `get`, `create` (in the team the workspace is shared with; the workspace is put on it), `update` (no archiving), `addMilestone`, `updateMilestone`, only when the task asks; nothing is deleted; listed when the server has Projects on |
+| `mcp__agentrq__issue` | Those projects' issues, by id or identifier (`ENG-42`): `search`, `get`, `create` (`title`; `parentId` for a sub-issue), `update` (status only while no task is open on it); work on an issue goes through its task, and `create` files a finding outside the task, after `search`, one per finding; listed when the server has Projects on |
 | `mcp__agentrq__help` | How to call the others: every tool, one tool's actions, or one action's payload with an example (`{"action": "task.create"}`) |
 
 Plus one tool this package owns:

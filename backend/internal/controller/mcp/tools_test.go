@@ -41,7 +41,7 @@ func recordingServer(t *testing.T) (*WorkspaceServer, *[]string) {
 // Every action that takes a payload has an example, and the example is one
 // the action accepts: it decodes into the payload, with every required field.
 func TestTools_EveryExampleIsAPayloadItsActionTakes(t *testing.T) {
-	for _, tool := range (&WorkspaceServer{}).tools() {
+	for _, tool := range withProjects().tools() {
 		for _, a := range tool.Actions {
 			if a.payload.NumField() == 0 {
 				continue
@@ -72,7 +72,7 @@ func TestTools_EnumsMatchTheirActions(t *testing.T) {
 		enum, _ := action["enum"].([]any)
 		enums[tool["name"].(string)] = enum
 	}
-	for _, tool := range (&WorkspaceServer{}).tools() {
+	for _, tool := range withProjects().tools() {
 		want := []any{}
 		for _, a := range tool.Actions {
 			want = append(want, a.Name)
@@ -232,4 +232,9 @@ func TestTools_RetiredNamesStillAnswer(t *testing.T) {
 			t.Errorf("%s %v answered %q (error %v), want an error starting %q", tc.name, tc.args, text, isErr, tc.want)
 		}
 	}
+}
+
+// withProjects is a server with Projects on, listing every tool.
+func withProjects() *WorkspaceServer {
+	return &WorkspaceServer{teamParts: &TeamParts{}}
 }

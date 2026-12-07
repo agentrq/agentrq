@@ -801,6 +801,7 @@ func TestIssueSearch(t *testing.T) {
 		}{
 			"all, archived left out":     {IssueFilter{}, "Fix the login bug|Write 100% docs"},
 			"an archived project, named": {IssueFilter{ProjectID: archived.ID}, "Login in the old app"},
+			"projects, named":            {IssueFilter{ProjectIDs: []int64{archived.ID, 424242}}, "Login in the old app"},
 			"words":                      {IssueFilter{TitleKey: "login"}, "Fix the login bug"},
 			"a percent sign":             {IssueFilter{TitleKey: "100%"}, "Write 100% docs"},
 			"an identifier":              {IssueFilter{Key: "ENG", Number: b.Number}, "Write 100% docs"},
