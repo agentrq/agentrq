@@ -1,0 +1,377 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+// The Team Projects UI kit: the inline property pickers and the day button.
+
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { createApp, h, nextTick, reactive } from 'vue';
+import { createPinia } from 'pinia';
+import PropertyMenu from '../src/components/projects/PropertyMenu.vue';
+import DayButton from '../src/components/projects/DayButton.vue';
+import StatusIcon from '../src/components/projects/StatusIcon.vue';
+import { ISSUE_STATUSES, PRIORITIES, today } from '../src/utils/projects';
+import { useTooltipStore } from '../src/stores/tooltipStore';
+
+const mounted = [];
+let pinia;
+
+function mount(Component, props = {}, slots = {}) {
+  const state = reactive({ ...props });
+  const el = document.createElement('div');
+  document.body.appendChild(el);
+  pinia = createPinia();
+  const app = createApp({
+    render: () => h(Component, { ...state, 'onUpdate:modelValue': (v) => { state.modelValue = v; state.changes = [...(state.changes || []), v]; } }, slots),
+  });
+  app.use(pinia);
+  app.mount(el);
+  mounted.push(app);
+  const $ = (s) => el.querySelector(s);
+  const $$ = (s) => [...el.querySelectorAll(s)];
+  return { el, state, $, $$ };
+}
+
+afterEach(() => {
+  while (mounted.length) mounted.pop().unmount();
+  document.body.innerHTML = '';
+});
+
+const key = (el, k, init = {}) => {
+  const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init });
+  el.dispatchEvent(e);
+  return e;
+};
+
+describe('PropertyMenu', () => {
+  const statusMenu = (props = {}) => mount(PropertyMenu, { modelValue: 'ongoing', options: ISSUE_STATUSES, ariaLabel: 'Status', ...props }, {
+    icon: ({ option }) => (option ? h(StatusIcon, { status: option.value }) : null),
+  });
+  const trigger = (r) => r.$('[data-test=property-menu]');
+  const options = (r) => r.$$('[data-test=property-option]');
+  const activeLabel = (r) => r.el.querySelector(`#${CSS.escape(trigger(r).getAttribute('aria-activedescendant'))} > span`).textContent.trim();
+
+  it('shows the value with its icon, quiet until opened', () => {
+    const r = statusMenu();
+    const b = trigger(r);
+    expect(b.getAttribute('aria-label')).toBe('Status');
+    expect(b.getAttribute('aria-haspopup')).toBe('listbox');
+    expect(b.getAttribute('aria-expanded')).toBe('false');
+    expect(b.getAttribute('aria-disabled')).toBeNull();
+    expect(b.className).toContain('h-7');
+    expect(b.className).toContain('dark:hover:bg-zinc-800');
+    expect(r.$('[data-test=property-value]').textContent).toBe('Ongoing');
+    expect(b.querySelector('[data-test=status-icon]').getAttribute('aria-label')).toBe('Ongoing');
+    expect(r.$('[data-test=property-options]')).toBeNull();
+    expect(r.$('[data-test=property-lock]')).toBeNull();
+  });
+
+  it('opens on a click at the current value, picks with the mouse, and gives focus back', async () => {
+    const r = statusMenu();
+    trigger(r).click();
+    await nextTick();
+    expect(trigger(r).getAttribute('aria-expanded')).toBe('true');
+    expect(trigger(r).getAttribute('aria-controls')).toBe(r.$('[role=listbox]').id);
+    expect(r.$('[role=listbox]').getAttribute('aria-label')).toBe('Status');
+    expect(options(r)).toHaveLength(6);
+    expect(activeLabel(r)).toBe('Ongoing');
+    expect(options(r)[2].getAttribute('aria-selected')).toBe('true');
+    expect(options(r)[2].querySelector('[data-test=property-check]')).not.toBeNull();
+    expect(options(r)[2].className).toContain('dark:bg-zinc-800');
+    expect(r.$('[data-test=property-options]').className).toContain('dark:bg-zinc-900');
+    options(r)[4].dispatchEvent(new MouseEvent('mousemove'));
+    await nextTick();
+    expect(activeLabel(r)).toBe('Completed');
+    options(r)[4].dispatchEvent(new MouseEvent('mousedown', { cancelable: true }));
+    await nextTick();
+    expect(r.state.modelValue).toBe('completed');
+    expect(r.$('[data-test=property-options]')).toBeNull();
+    expect(document.activeElement).toBe(trigger(r));
+    expect(r.$('[data-test=property-value]').textContent).toBe('Completed');
+  });
+
+  it('a second click closes it; picking the same value changes nothing', async () => {
+    const r = statusMenu();
+    trigger(r).click();
+    await nextTick();
+    trigger(r).click();
+    await nextTick();
+    expect(r.$('[data-test=property-options]')).toBeNull();
+    trigger(r).click();
+    await nextTick();
+    options(r)[2].dispatchEvent(new MouseEvent('mousedown', { cancelable: true }));
+    await nextTick();
+    expect(r.state.changes).toBeUndefined();
+  });
+
+  it('closes on a press outside without taking focus, and not on one inside', async () => {
+    const r = statusMenu();
+    trigger(r).click();
+    await nextTick();
+    r.$('[data-test=property-options]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await nextTick();
+    expect(r.$('[data-test=property-options]')).not.toBeNull();
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    outside.focus();
+    outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await nextTick();
+    expect(r.$('[data-test=property-options]')).toBeNull();
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it('works from the keyboard: open, move, wrap, jump, type, pick', async () => {
+    const r = statusMenu({ modelValue: 'backlog' });
+    const b = trigger(r);
+    // Other keys do nothing while it is closed.
+    expect(key(b, 'a').defaultPrevented).toBe(false);
+    expect(key(b, 'ArrowDown').defaultPrevented).toBe(true);
+    await nextTick();
+    expect(activeLabel(r)).toBe('Backlog');
+    // A second ArrowDown-to-open while open moves instead.
+    key(b, 'ArrowDown');
+    await nextTick();
+    expect(activeLabel(r)).toBe('Not started');
+    key(b, 'ArrowUp');
+    key(b, 'ArrowUp');
+    await nextTick();
+    expect(activeLabel(r)).toBe('Rejected');
+    key(b, 'Home');
+    await nextTick();
+    expect(activeLabel(r)).toBe('Backlog');
+    key(b, 'End');
+    await nextTick();
+    expect(activeLabel(r)).toBe('Rejected');
+    key(b, 'b');
+    await nextTick();
+    expect(activeLabel(r)).toBe('Backlog');
+    key(b, 'b');
+    await nextTick();
+    expect(activeLabel(r)).toBe('Blocked');
+    // A letter nothing starts with stays put, as does a modified key.
+    key(b, 'z');
+    key(b, 'c', { ctrlKey: true });
+    await nextTick();
+    expect(activeLabel(r)).toBe('Blocked');
+    expect(key(b, 'Enter').defaultPrevented).toBe(true);
+    await nextTick();
+    expect(r.state.modelValue).toBe('blocked');
+    expect(r.$('[data-test=property-options]')).toBeNull();
+    expect(document.activeElement).toBe(b);
+
+    key(b, 'ArrowUp');
+    await nextTick();
+    key(b, 'ArrowDown');
+    key(b, ' ');
+    await nextTick();
+    expect(r.state.modelValue).toBe('completed');
+  });
+
+  it('closes on Escape without letting a page behind it close too, and on Tab moving on', async () => {
+    const r = statusMenu();
+    const b = trigger(r);
+    const behind = vi.fn();
+    document.body.addEventListener('keydown', behind);
+    key(b, 'ArrowDown');
+    await nextTick();
+    const esc = key(b, 'Escape');
+    await nextTick();
+    expect(esc.defaultPrevented).toBe(true);
+    expect(behind).toHaveBeenCalledTimes(1);
+    expect(r.$('[data-test=property-options]')).toBeNull();
+    expect(document.activeElement).toBe(b);
+    // Closed, Escape is the page's.
+    key(b, 'Escape');
+    expect(behind).toHaveBeenCalledTimes(2);
+
+    key(b, 'ArrowDown');
+    await nextTick();
+    const tab = key(b, 'Tab');
+    await nextTick();
+    expect(tab.defaultPrevented).toBe(false);
+    expect(r.$('[data-test=property-options]')).toBeNull();
+    expect(r.state.changes).toBeUndefined();
+    document.body.removeEventListener('keydown', behind);
+  });
+
+  it('with no options, Enter just closes it', async () => {
+    const r = mount(PropertyMenu, { modelValue: '', options: [], placeholder: 'No milestone' });
+    const b = trigger(r);
+    expect(r.$('[data-test=property-value]').textContent).toBe('No milestone');
+    expect(r.$('[data-test=property-value]').className).toContain('dark:text-zinc-500');
+    expect(b.getAttribute('aria-label')).toBeNull();
+    key(b, 'ArrowUp');
+    await nextTick();
+    expect(b.getAttribute('aria-activedescendant')).toBeNull();
+    key(b, 'Enter');
+    await nextTick();
+    expect(r.$('[data-test=property-options]')).toBeNull();
+    expect(r.state.changes).toBeUndefined();
+  });
+
+  it('disabled: shown, not offered; focusable, it says why under it and in its tooltip', async () => {
+    const r = statusMenu({ disabled: true, reason: 'Follows its 2 tasks', lockedTip: 'The status follows the open task. Once it is closed, it is set by hand.' });
+    const b = trigger(r);
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect(b.disabled).toBe(false);
+    expect(b.className).toContain('cursor-default');
+    expect(r.$('[data-test=property-lock]')).not.toBeNull();
+    const reason = r.$('[data-test=property-reason]');
+    expect(reason.textContent).toBe('Follows its 2 tasks');
+    expect(reason.className).toContain('dark:text-zinc-500');
+    expect(b.getAttribute('aria-describedby')).toBe(reason.id);
+
+    b.click();
+    key(b, 'ArrowDown');
+    await nextTick();
+    expect(r.$('[data-test=property-options]')).toBeNull();
+    expect(b.getAttribute('aria-expanded')).toBe('false');
+
+    const tip = useTooltipStore(pinia);
+    b.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(tip.visible).toBe(true);
+    expect(tip.text).toMatch(/^The status follows the open task/);
+    b.dispatchEvent(new MouseEvent('mouseleave'));
+    expect(tip.visible).toBe(false);
+    b.dispatchEvent(new FocusEvent('focus'));
+    expect(tip.visible).toBe(true);
+    b.dispatchEvent(new FocusEvent('blur'));
+    expect(tip.visible).toBe(false);
+  });
+
+  it('an enabled menu with a note shows it, and no tooltip of its own', () => {
+    const r = statusMenu({ reason: 'Its tasks are closed; set it by hand.', lockedTip: 'unused' });
+    const tip = useTooltipStore(pinia);
+    trigger(r).dispatchEvent(new MouseEvent('mouseenter'));
+    expect(tip.visible).toBe(false);
+    expect(r.$('[data-test=property-reason]').textContent).toBe('Its tasks are closed; set it by hand.');
+    expect(r.$('[data-test=property-lock]')).toBeNull();
+    // Without a tip, leaving does not hide someone else's.
+    const plain = statusMenu({ disabled: true });
+    tip.visible = true;
+    trigger(plain).dispatchEvent(new MouseEvent('mouseenter'));
+    trigger(plain).dispatchEvent(new MouseEvent('mouseleave'));
+    expect(useTooltipStore(pinia).visible).toBe(false);
+    expect(plain.$('[data-test=property-reason]')).toBeNull();
+    expect(trigger(plain).getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('as a dialog\'s field: full width, 42px, a chevron, a menu on the right', async () => {
+    const r = mount(PropertyMenu, { modelValue: 'none', options: PRIORITIES, field: true, align: 'right', dataTest: 'priority-field' });
+    const b = r.$('[data-test=priority-field]');
+    expect(b.className).toContain('h-[42px]');
+    expect(b.className).toContain('dark:bg-zinc-950');
+    expect(r.el.firstElementChild.className).toContain('w-full');
+    expect(b.querySelector('svg.ml-auto')).not.toBeNull();
+    b.click();
+    await nextTick();
+    expect(r.$('[data-test=property-options]').className).toContain('right-0');
+  });
+
+  it('takes number values, and stops listening once gone', async () => {
+    const spy = vi.spyOn(document, 'removeEventListener');
+    const r = mount(PropertyMenu, { modelValue: 2, options: [{ value: 1, label: 'One' }, { value: 2, label: 'Two' }] });
+    expect(r.$('[data-test=property-value]').textContent).toBe('Two');
+    trigger(r).click();
+    await nextTick();
+    mounted.pop().unmount();
+    expect(spy).toHaveBeenCalledWith('mousedown', expect.any(Function));
+    spy.mockRestore();
+  });
+});
+
+describe('DayButton', () => {
+  const picker = (r) => r.$('[data-test=day-input]');
+  const button = (r) => r.$('[data-test=day-button] button');
+
+  it('shows a day as text, spelled out in its label and tooltip', () => {
+    const r = mount(DayButton, { modelValue: '2027-01-15', label: 'Target date' });
+    expect(r.$('[data-test=day-text]').textContent).toMatch(/^Jan 15/);
+    expect(button(r).getAttribute('title')).toBe('Target date: Fri, Jan 15, 2027');
+    expect(button(r).getAttribute('aria-label')).toBe('Target date: Fri, Jan 15, 2027');
+    expect(button(r).className).toContain('dark:text-zinc-300');
+    expect(button(r).className).toContain('dark:hover:bg-zinc-800');
+    expect(picker(r).type).toBe('date');
+    expect(picker(r).value).toBe('2027-01-15');
+    expect(picker(r).getAttribute('tabindex')).toBe('-1');
+    expect(picker(r).getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('says today when it is today, on this device\'s calendar', () => {
+    const r = mount(DayButton, { modelValue: today(), label: 'Due date' });
+    expect(button(r).getAttribute('title')).toMatch(/^Due date: today, /);
+  });
+
+  it('shows its placeholder for none, or for anything that is not a day', async () => {
+    const r = mount(DayButton, { modelValue: '', placeholder: 'No due date', label: 'Due date' });
+    expect(r.$('[data-test=day-text]').textContent).toBe('No due date');
+    expect(button(r).getAttribute('aria-label')).toBe('Due date: none');
+    expect(button(r).getAttribute('title')).toBe('Due date');
+    expect(button(r).className).toContain('dark:text-zinc-500');
+    r.state.modelValue = '2027-01-15T10:00';
+    await nextTick();
+    expect(r.$('[data-test=day-text]').textContent).toBe('No due date');
+    expect(mount(DayButton).$('[data-test=day-text]').textContent).toBe('Set date');
+  });
+
+  it('opens the browser\'s date picker, within its bounds, and takes the day picked', async () => {
+    const r = mount(DayButton, { modelValue: '2027-01-15', min: '2027-01-01', max: '2027-12-31' });
+    picker(r).showPicker = vi.fn();
+    button(r).click();
+    expect(picker(r).showPicker).toHaveBeenCalled();
+    expect(picker(r).min).toBe('2027-01-01');
+    expect(picker(r).max).toBe('2027-12-31');
+    picker(r).value = '2027-02-01';
+    picker(r).dispatchEvent(new Event('change'));
+    await nextTick();
+    expect(r.state.modelValue).toBe('2027-02-01');
+    // The same day again is no change.
+    picker(r).dispatchEvent(new Event('change'));
+    expect(r.state.changes).toEqual(['2027-02-01']);
+  });
+
+  it('without showPicker, or refused, focuses the field instead', () => {
+    const r = mount(DayButton, { modelValue: '' });
+    picker(r).showPicker = () => { throw new Error('NotAllowedError'); };
+    button(r).click();
+    expect(document.activeElement).toBe(picker(r));
+    expect(picker(r).hasAttribute('min')).toBe(false);
+  });
+
+  it('clears the day with Delete or Backspace, and leaves other keys alone', async () => {
+    const r = mount(DayButton, { modelValue: '2027-01-15' });
+    expect(key(button(r), 'Enter').defaultPrevented).toBe(false);
+    expect(key(button(r), 'Delete').defaultPrevented).toBe(true);
+    await nextTick();
+    expect(r.state.modelValue).toBe('');
+    // Nothing left to clear.
+    expect(key(button(r), 'Backspace').defaultPrevented).toBe(false);
+    expect(r.state.changes).toEqual(['']);
+    r.state.modelValue = '2027-01-15';
+    await nextTick();
+    key(button(r), 'Backspace');
+    expect(r.state.changes).toEqual(['', '']);
+  });
+
+  it('turns a past day red when asked, in both themes', async () => {
+    const r = mount(DayButton, { modelValue: '2020-01-01', pastWarning: true });
+    expect(button(r).className).toContain('text-red-600');
+    expect(button(r).className).toContain('dark:text-red-400');
+    r.state.pastWarning = false;
+    await nextTick();
+    expect(button(r).className).not.toContain('text-red-600');
+  });
+
+  it('disabled: no picker, no clearing', () => {
+    const r = mount(DayButton, { modelValue: '2027-01-15', disabled: true });
+    picker(r).showPicker = vi.fn();
+    button(r).click();
+    expect(picker(r).showPicker).not.toHaveBeenCalled();
+    expect(key(button(r), 'Delete').defaultPrevented).toBe(false);
+    expect(r.state.changes).toBeUndefined();
+    expect(button(r).getAttribute('aria-disabled')).toBe('true');
+    expect(button(r).className).toContain('cursor-default');
+    expect(button(r).className).not.toContain('hover:bg-gray-100');
+    expect(picker(r).disabled).toBe(true);
+  });
+});
