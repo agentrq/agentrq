@@ -115,7 +115,8 @@ describe('issue helpers', () => {
   });
 
   it('says how long ago in as few letters as a row slot holds', () => {
-    expect(shortAgo(ago(-5), NOW)).toBe('');
+    // Ahead of this clock: the server's a little ahead, so now.
+    expect(shortAgo(ago(-5), NOW)).toBe('now');
     expect(shortAgo('nonsense', NOW)).toBe('');
     expect(shortAgo(ago(0.5), NOW)).toBe('now');
     expect(shortAgo(ago(38), NOW)).toBe('38m');

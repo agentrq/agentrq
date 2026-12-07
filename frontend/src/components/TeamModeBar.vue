@@ -45,7 +45,7 @@ const router = useRouter();
 const { team, teamId } = useTeamMode();
 const joined = computed(() => route.query.joined === '1');
 // The Projects pages, which are not read-only.
-const editable = computed(() => /^\/projects(\/|$)/.test(mePath(route.path)));
+const editable = computed(() => /^\/(projects|issues)(\/|$)/.test(mePath(route.path)));
 const workspaces = useWorkspaceStore();
 
 // Me, on the page matching this one, as the switch's Me does.

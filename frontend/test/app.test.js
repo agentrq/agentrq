@@ -93,6 +93,7 @@ describe('routes', () => {
       '/teams/:teamId/skills/:name',
       '/teams/:teamId/projects',
       '/teams/:teamId/projects/:projectId',
+      '/teams/:teamId/issues/:issueRef',
     ])
   })
 

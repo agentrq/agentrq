@@ -147,7 +147,7 @@ Reads take an id or the identifier (`ENG-42`, any case); writes take the id. Lim
  "nextCursor":""}
 ```
 
-`status` is backlog, notstarted, ongoing, blocked, completed or rejected; `priority` as for projects.
+`status` is backlog, notstarted, ongoing, blocked, completed or rejected; `priority` as for projects. `triggerId`, present when an event trigger created the issue, is that event's id; `createdBy` is then the trigger's owner.
 
 ### Create: `POST /teams/:teamId/issues` → 201
 

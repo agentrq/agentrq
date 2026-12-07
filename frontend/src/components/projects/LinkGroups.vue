@@ -9,7 +9,8 @@
      with its marks: a pull request or run by its number and repository with
      the host's mark, a Pano doc by its title, anything else by its title and
      site. One flat row each, and at its end whoever found it: the agent, or
-     the member who added it. A removed link is not drawn. With `removable`,
+     the member who added it. A link found in a task's reply names that task
+     beside it, and in the tooltip who found it there. A removed link is not drawn. With `removable`,
      each row has a labelled remove button, shown on hover or focus. -->
 <template>
   <div class="space-y-3" data-test="link-groups">
@@ -34,13 +35,15 @@
               <span v-if="l.site && l.site !== l.label" class="shrink-0 text-[12px] text-gray-400 dark:text-zinc-500 [text-box:trim-both_cap_alphabetic]" data-test="link-site">{{ l.site }}</span>
             </template>
           </component>
+          <span v-if="l.fromTask" class="shrink min-w-0 max-w-[40%] truncate pl-2 text-[12px] text-gray-400 dark:text-zinc-500 max-sm:hidden [text-box:trim-both_cap_alphabetic] py-1 -my-1"
+                :title="l.foundBy" data-test="link-from">{{ l.fromTask }}</span>
           <button v-if="removable" type="button" :aria-label="`Remove ${l.label || l.title || 'link'}`" data-test="link-remove"
                   class="shrink-0 w-6 h-6 flex items-center justify-center rounded text-gray-400 dark:text-zinc-500 hover:text-gray-800 dark:hover:text-zinc-100 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25"
                   @click="emit('remove', l.source)">
             <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
           </button>
           <!-- Last, so whoever found it sits on the column's edge, as a workspace's owner does beside it. -->
-          <span class="shrink-0 w-6 mr-2 flex items-center justify-end" :title="l.foundBy || null" data-test="link-by">
+          <span class="shrink-0 w-6 mr-2 flex items-center justify-end" :title="l.foundBy || null" :aria-label="l.foundBy || null" :role="l.foundBy ? 'img' : null" data-test="link-by">
             <AgentIcon v-if="l.agent" :name="l.agent" />
             <OwnerAvatar v-else-if="l.addedBy" :owner="l.addedBy" size="sm" title="" />
           </span>
@@ -57,11 +60,13 @@ import AgentIcon from '../AgentIcon.vue';
 import OwnerAvatar from '../OwnerAvatar.vue';
 import { serverOrigin } from '../../api';
 import { LINK_ICON, LINK_MARKS, classifyLink, groupLinks } from '../../composables/useTaskLinks';
+import { agentLabel } from '../../utils/projects';
 import { withTeam } from '../../composables/useTeamMode';
 
 const props = defineProps({
-  // [{ id, kind: 'pano' | 'url', url, targetId, title, removedAt, agent, workspace, addedBy }],
-  // as the server stores them.
+  // [{ id, kind: 'pano' | 'url', url, targetId, title, removedAt, agent, workspace, addedBy,
+  // found, fromTask }], as linkItems reads the server's: found for a link read
+  // from a task's reply, fromTask that task's title while it works on the issue.
   links: { type: Array, default: () => [] },
   // The team whose pages a Pano link opens under; '' for Me.
   teamId: { type: String, default: '' },
@@ -79,21 +84,27 @@ Promise.resolve()
   .then((o) => { origin.value = o; })
   .catch(() => {});
 
+// "Found by Claude Code in Backend, in the task “Fix login”"; "Added by Ada".
 function foundBy(l) {
-  if (l.agent) return `Found by ${l.agent}${l.workspace ? ` in ${l.workspace}` : ''}`;
-  return l.addedBy ? `Added by ${l.addedBy.name || l.addedBy.email}` : '';
+  const task = l.fromTask ? `the task “${l.fromTask}”` : 'a task';
+  const who = l.addedBy ? l.addedBy.name || l.addedBy.email : '';
+  if (l.agent) return `Found by ${agentLabel(l.agent)}${l.workspace ? ` in ${l.workspace}` : ''}${l.found ? `, in ${task}` : ''}`;
+  if (l.found) return `Found in ${task}${who ? ` of ${who}` : ''}`;
+  return who ? `Added by ${who}` : '';
 }
 
 function read(l) {
-  const by = { agent: l.agent, addedBy: l.addedBy, foundBy: foundBy(l), source: l };
+  const by = { agent: l.agent, addedBy: l.addedBy, foundBy: foundBy(l), fromTask: l.fromTask || '', source: l };
   if (l.kind === 'pano') {
     return { kind: 'pano', key: `pano ${l.targetId}`, to: withTeam(`/pano/${l.targetId}`, props.teamId), label: l.title || l.targetId, ...by };
   }
   const found = classifyLink({ href: l.url, text: l.title || '' }, origin.value);
   if (!found) return null;
   const to = found.to ? withTeam(found.to, props.teamId) : undefined;
-  // A numbered link shows its number and repository, and its title beside them.
-  return { ...found, to, title: found.number ? l.title : '', key: `${found.kind} ${found.key}`, ...by };
+  // A numbered link shows its number and repository, and its title beside
+  // them, unless the title only says them again ("agentrq#1758").
+  const says = found.number && (l.title || '').endsWith(`${found.sigil}${found.number}`);
+  return { ...found, to, title: found.number && !says ? l.title : '', key: `${found.kind} ${found.key}`, ...by };
 }
 
 const groups = computed(() => groupLinks(props.links.filter((l) => !l.removedAt).map(read).filter(Boolean)).groups);

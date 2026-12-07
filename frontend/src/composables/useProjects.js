@@ -10,7 +10,7 @@
 import { onMounted, onUnmounted, watch } from 'vue';
 import { useEventBus } from '../useEventBus';
 import { teamEvent } from './useTeamMode';
-import { isPast } from '../utils/projects';
+import { isPast, progressOf } from '../utils/projects';
 
 /** A team's issue key: exactly 3 capital letters. */
 export const KEY_PATTERN = /^[A-Z]{3}$/;
@@ -86,6 +86,19 @@ export async function loadAllProjects(api, teamId) {
   return { projects: all, caps };
 }
 
+/**
+ * A project's progress: completed issues of all but the rejected, which are
+ * counted apart. The server's `progress`, else worked out from `counts`.
+ */
+export function projectProgress(p = {}) {
+  if (!p.progress) return progressOf(p.counts);
+  const { completed = 0, total = 0, rejected = 0 } = p.progress;
+  return { done: completed, total, rejected, ratio: total ? completed / total : 0 };
+}
+
+/** The people working on a project's issues now, as PeopleStack takes them. */
+export const workingPeople = (working) => (working?.people || []).map((owner) => ({ owner }));
+
 /** The words a version conflict is shown in. */
 export const CHANGED_ELSEWHERE = 'Changed by someone else: reload to see it';
 
@@ -100,10 +113,18 @@ export function projectProblem(err) {
   return message.charAt(0).toUpperCase() + message.slice(1);
 }
 
-/** A project's links as LinkGroups draws them: a Pano doc by its id, anything else by its URL. */
-export const linkItems = (links = []) => links.map((l) => (l.docId
-  ? { id: l.id, kind: 'pano', targetId: l.docId, title: l.title, addedBy: l.addedBy }
-  : { id: l.id, kind: 'url', url: l.url, title: l.title, addedBy: l.addedBy }));
+/**
+ * A project's or an issue's links as LinkGroups draws them: a Pano doc by its
+ * id, anything else by its URL. An issue's link found in a task's reply also
+ * carries the agent, its workspace and the task it was found in.
+ */
+export const linkItems = (links = []) => links.map((l) => {
+  const item = l.docId
+    ? { id: l.id, kind: 'pano', targetId: l.docId, title: l.title, addedBy: l.addedBy }
+    : { id: l.id, kind: 'url', url: l.url, title: l.title, addedBy: l.addedBy };
+  if (l.source !== 'auto') return item;
+  return { ...item, found: true, agent: l.agent || '', workspace: l.workspace || '', fromTask: l.fromTaskTitle || '' };
+});
 
 /**
  * The workspaces working on a project, one row per team workspace, with
@@ -136,13 +157,18 @@ export const workspaceCandidates = (teamWorkspaces = [], me = '', onProject = []
  * Reloads with `reload` whenever a teammate's change to one of team
  * `teamId()`'s projects arrives on the account stream (`team.project.*`), or
  * the stream comes back after a drop, which nothing replays. `projectId()`,
- * when given, keeps only that project's changes.
+ * when given, keeps only that project's changes. `issues` also passes on
+ * every change to the team's issues (`team.issue.*`), on the same stream.
  */
-export function useProjectEvents(teamId, reload, { projectId = () => '' } = {}) {
+export function useProjectEvents(teamId, reload, { projectId = () => '', issues = false } = {}) {
   const { connect, disconnect, onEvent, isConnected } = useEventBus('', { buffer: false });
   onMounted(() => {
     onEvent((raw) => {
       const ev = teamEvent(raw, teamId());
+      if (issues && ev?.type?.startsWith('issue.')) {
+        reload(ev);
+        return;
+      }
       if (!ev?.type?.startsWith('project.')) return;
       if (projectId() && ev.payload?.id && ev.payload.id !== projectId()) return;
       reload(ev);

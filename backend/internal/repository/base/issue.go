@@ -122,7 +122,8 @@ type IssueTaskRow struct {
 	WorkspaceName     string
 	TeamWorkspaceID   int64
 	TeamWorkspaceName string
-	// AgentName is the last agent that moved the task.
+	// AgentID and AgentName are the last agent that moved the task.
+	AgentID   int64
 	AgentName string
 }
 
@@ -475,8 +476,13 @@ func (r *repository) ListIssueTasks(ctx context.Context, issueID int64) ([]Issue
 		Select("tasks.id AS task_id, tasks.user_id, tasks.workspace_id, tasks.title, tasks.status, "+
 			"tasks.created_at, tasks.updated_at, COALESCE(users.name, '') AS owner_name, COALESCE(users.picture, '') AS owner_picture, "+
 			"COALESCE(curws.name, '') AS workspace_name, COALESCE(workspace_shares.team_workspace_id, 0) AS team_workspace_id, "+
-			"COALESCE(team_workspaces.name, '') AS team_workspace_name, COALESCE((SELECT agents.name FROM task_state_transitions AS tst JOIN agents ON agents.id = tst.agent_id "+
-			"WHERE tst.task_id = tasks.id AND tst.agent_id <> 0 ORDER BY tst.id DESC LIMIT 1), '') AS agent_name").
+			"COALESCE(team_workspaces.name, '') AS team_workspace_name, "+
+			// The name is the last mover's, read from the same transition as its
+			// id: a name its table lacks yet is left empty for the controller.
+			"COALESCE((SELECT agents.name FROM agents WHERE agents.id = (SELECT tst.agent_id FROM task_state_transitions AS tst "+
+			"WHERE tst.task_id = tasks.id AND tst.agent_id <> 0 ORDER BY tst.id DESC LIMIT 1)), '') AS agent_name, "+
+			"COALESCE((SELECT tst.agent_id FROM task_state_transitions AS tst WHERE tst.task_id = tasks.id AND tst.agent_id <> 0 "+
+			"ORDER BY tst.id DESC LIMIT 1), 0) AS agent_id").
 		Joins("JOIN issues ON issues.id = tasks.issue_id").
 		Joins("LEFT JOIN users ON users.id = tasks.user_id").
 		Joins("LEFT JOIN workspaces AS curws ON curws.id = tasks.workspace_id").

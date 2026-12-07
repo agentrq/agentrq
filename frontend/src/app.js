@@ -156,6 +156,8 @@ const TEAM_ONLY_PAGES = [
   // A team's projects, and one project. Only a team has projects.
   { path: '/projects', component: () => import('./views/TeamProjectsView.vue') },
   { path: '/projects/:projectId', component: () => import('./views/TeamProjectView.vue'), meta: { remount: true } },
+  // One issue, by its identifier ("PLT-12"), whatever project it is in.
+  { path: '/issues/:issueRef', component: () => import('./views/TeamIssueView.vue'), meta: { remount: true } },
 ]
 routes.push(...[...routes.filter((r) => TEAM_PAGES.includes(r.path)), ...TEAM_ONLY_PAGES].map((r) => ({
   ...r,

@@ -6703,6 +6703,7 @@ components:
         sortOrder: { type: number }
         createdBy: { $ref: '#/components/schemas/TeamOwner' }
         createdByWorkspaceId: { type: string, description: The workspace whose agent created it; absent for a person. }
+        triggerId: { type: string, description: "The event whose trigger created it, for its owner, createdBy; absent otherwise." }
         taskId: { type: string, description: The task it follows; absent for none. }
         taskStatus: { type: string }
         workspace: { allOf: [{ $ref: '#/components/schemas/IssueWorkspace' }], nullable: true }
@@ -6830,6 +6831,8 @@ components:
         chosenAgent: { type: string }
         chosenModel: { type: string }
         chosenEffort: { type: string }
+        title: { type: string, description: 'The task''s title; the issue''s when left out or empty.' }
+        body: { type: string, description: 'The task''s body; when left out or empty, the issue''s identifier, a link to it and its description.' }
     WorkOnIssueResponse:
       type: object
       properties:

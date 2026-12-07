@@ -528,6 +528,7 @@ func New(cfg Config) (*App, error) {
 	})
 	issueCtrl := issue.New(issue.Params{
 		Repository: repo,
+		Agents:     taskAgentCtrl,
 		Tasks:      crudCtrl,
 		IDGen:      ids,
 		PubSub:     pubsubSvc,

@@ -222,6 +222,37 @@ const TEAM_PROJECT_WRITES = (api) => ({
   removeWorkspace: ({ teamId, projectId, workspaceId }) => api.removeProjectWorkspace(teamId, projectId, workspaceId),
 })
 
+// A team's issues, numbered in the team ("PLT-12").
+const ISSUE_FILTERS = ['q', 'project', 'milestone', 'status', 'priority', 'assignee', 'workedBy', 'parent', 'limit', 'cursor']
+const TEAM_ISSUE_READS = (api) => ({
+  search: (input) => api.searchIssues(input.teamId, pick(input, ISSUE_FILTERS)),
+  get: ({ teamId, issueId }) => api.getIssue(teamId, issueId),
+  history: ({ teamId, issueId, limit = 0, cursor = '' }) => api.getIssueHistory(teamId, issueId, { limit, cursor }),
+})
+
+// The fields of an issue a create or an update sends; one left out is left as it is.
+const ISSUE_FIELDS = ['title', 'description', 'status', 'priority', 'projectId', 'milestoneId', 'parentId', 'assigneeUserId', 'dueDate', 'sortOrder']
+const WORK_FIELDS = ['workspaceId', 'assignee', 'chosenAgent', 'chosenModel', 'chosenEffort', 'allowAllCommands', 'clearContext', 'title', 'body']
+
+const TEAM_ISSUE_WRITES = (api) => ({
+  create: (input) => api.createIssue(input.teamId, pick(input, ISSUE_FIELDS)),
+  update: (input) => api.updateIssue(input.teamId, input.issueId, pick(input, ISSUE_FIELDS), input.version),
+  delete: ({ teamId, issueId, version }) => api.deleteIssue(teamId, issueId, version),
+  workOn: (input) => api.workOnIssue(input.teamId, input.issueId, pick(input, WORK_FIELDS)),
+  unlinkTask: ({ teamId, issueId, taskId }) => api.unlinkIssueTask(teamId, issueId, taskId),
+  addLink: ({ teamId, issueId, docId, url, title }) => api.addIssueLink(teamId, issueId, docId ? { docId } : { url, title }),
+  removeLink: ({ teamId, issueId, linkId }) => api.removeIssueLink(teamId, issueId, linkId),
+})
+
+/** Where a manageTeamIssues action shows: the issue's page (an update answers the issue, a create its detail,
+ *  workOn the detail inside), or the Projects page once it is deleted. */
+function issuePage(input = {}, result = null) {
+  if (!input.teamId) return '/'
+  const ident = result?.identifier || result?.issue?.identifier || result?.issue?.issue?.identifier || input.issueId
+  if (input.action === 'delete' || !ident) return projectPage({ teamId: input.teamId })
+  return `/teams/${seg(input.teamId)}/issues/${seg(ident)}`
+}
+
 /** A team's Projects page, or one project's. */
 const projectPage = ({ teamId, projectId } = {}) => (teamId ? `/teams/${seg(teamId)}/projects${projectId ? `/${seg(projectId)}` : ''}` : '/')
 
@@ -316,11 +347,11 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         '- "/workspaces/<id>" ("?filter=" as above); under it "/{board[/chat/<t>],analytics,settings}", ' +
         '"/settings/skills/<n>", "/tasks/{new,<t>}" + "/instances"|"/edit". Its ' +
         '"?tab=" general|automations|notifications|memories|presets|skills|sharing|slack|input|storage|danger.\n' +
-        '- "/events", "/events/hooks", "/workflows", "/pano", each + "/<id>"; "/{pano,events/hooks}/new", ' +
+        '- "/{events,events/hooks,workflows,pano}" each + "/<id>"; "/{pano,events/hooks}/new", ' +
         '"/{pano[/<id>],kanban}/chat/<w>/<t>".\n' +
         '- "/machines[/<id>]", "/sessions/<id>".\n' +
         '- "/extensions[/<n>/<page>]" (desktop).\n' +
-        '- "/team/new","/invitations","/settings" (account; ?tab=general|presets); team "/teams/<id>"+"/{tasks/*,kanban[/chat/<w>/<t>],skills*,workspaces/<w>/tasks/<t>,team-workspaces/<w>/settings,analytics,settings,{pano,projects}[/<id>]}"; ' +
+        '- "/team/new","/invitations","/settings" (account; ?tab=general|presets); team "/teams/<id>"+"/{tasks/*,kanban[/chat/<w>/<t>],skills*,workspaces/<w>/tasks/<t>,team-workspaces/<w>/settings,analytics,settings,{pano,projects,issues}[/<id>]}"; ' +
         'settings "?tab=members|invitations|activity|workspaces|danger".\n' +
         'Else refused.',
       properties: { path: str('An in-app path beginning with "/", e.g. "/workspaces/<workspaceId>/board".') },
@@ -1926,6 +1957,75 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       screen: after((input, result) => projectPage({ teamId: input.teamId,
         projectId: input.action === 'delete' ? '' : input.projectId || result?.project?.id })),
       run: dispatch(TEAM_PROJECT_WRITES(api), 'manageTeamProjects'),
+    }),
+    tool({
+      name: 'readTeamIssues',
+      description:
+        'Read a team\'s issues. action: search (q: words of a title or an identifier like PLT-12; project, milestone: IDs; status, ' +
+        'priority: comma-separated; assignee: "me", "unassigned" or a user ID; workedBy: "me" or a user ID; parent: an issue ID or ' +
+        '"none"; limit, cursor), get (issueId: an ID or PLT-12; with its parent, sub-issues and the tasks worked on it), history ' +
+        '(issueId; oldest first; limit, cursor).',
+      properties: {
+        action: { type: 'string', enum: Object.keys(TEAM_ISSUE_READS({})), description: 'What to read.' },
+        teamId: TEAM_ID,
+        issueId: str('An issue\'s ID, or its identifier such as PLT-12.'),
+        q: str('For search: words of a title, or an identifier.'),
+        project: str('For search: a project\'s ID.'),
+        milestone: str('For search: a milestone\'s ID.'),
+        status: str('For search: e.g. "ongoing,blocked".'),
+        priority: str('For search: e.g. "urgent,high".'),
+        assignee: str('For search: "me", "unassigned" or a user ID.'),
+        workedBy: str('For search: "me" or a user ID: one of their tasks worked on it.'),
+        parent: str('For search: an issue ID, or "none" for top-level issues.'),
+        limit: int('Page size, at most 50.'),
+        cursor: str('The nextCursor of the page before.'),
+      },
+      required: ['action', 'teamId'],
+      readOnly: true,
+      run: dispatch(TEAM_ISSUE_READS(api), 'readTeamIssues'),
+    }),
+    tool({
+      name: 'manageTeamIssues',
+      description:
+        'Change a team\'s issues; any member may. action: create (projectId, title; description, status, priority, milestoneId, ' +
+        'parentId, assigneeUserId, dueDate), update (issueId, version, the fields to change; "" clears an ID or the due date; the ' +
+        'status is refused while a task is open on it), delete (issueId, version), workOn (issueId, workspaceId: one of yours; ' +
+        'assignee, chosenAgent, chosenModel, chosenEffort, allowAllCommands, clearContext, title, body: starts a task on it there, one ' +
+        'open task at a time), unlinkTask (issueId, taskId), addLink (issueId; docId: a Pano doc, or url and an optional title), ' +
+        'removeLink (issueId, linkId: it stays removed when its tasks mention it again). A change from an old version is 409, ' +
+        'conflict: true: read again. Creating, and an issue\'s links past its cap, are refused with 429.',
+      properties: {
+        action: { type: 'string', enum: Object.keys(TEAM_ISSUE_WRITES({})), description: 'What to change.' },
+        teamId: TEAM_ID,
+        issueId: str('An issue\'s ID, as search or get reports it.'),
+        version: int('The issue\'s version, as get last reported it.'),
+        projectId: PROJECT_ID,
+        title: str('The issue\'s title, one line; for workOn, the task\'s.'),
+        description: str('Markdown.'),
+        status: str('backlog, notstarted, ongoing, blocked, completed or rejected.'),
+        priority: str('none, urgent, high, medium or low.'),
+        milestoneId: str('A milestone of its project; "" for none.'),
+        parentId: str('A top-level issue of the same project; "" for none.'),
+        assigneeUserId: str('A member\'s user ID; "" for none.'),
+        dueDate: str('A day, "2027-01-15"; "" for none.'),
+        sortOrder: { type: 'number', description: 'Its place in its status\'s column, lowest first.' },
+        workspaceId: WORKSPACE_ID,
+        assignee: str('For workOn: "agent" (the default) or "human".'),
+        chosenAgent: str('For workOn: the agent to run it.'),
+        chosenModel: str('For workOn: its model.'),
+        chosenEffort: str('For workOn: its reasoning level.'),
+        allowAllCommands: { type: 'boolean', description: 'For workOn.' },
+        clearContext: { type: 'boolean', description: 'For workOn.' },
+        body: str('For workOn: the task\'s body.'),
+        taskId: str('For unlinkTask: a task worked on it.'),
+        docId: str('For addLink: a Pano doc\'s ID.'),
+        url: str('For addLink: an http or https URL.'),
+        linkId: str('For removeLink: a link\'s ID, as get reports it.'),
+      },
+      required: ['action', 'teamId'],
+      destructive: true,
+      screen: after((input, result) => issuePage(input, result)),
+      run: dispatch(TEAM_ISSUE_WRITES(api), 'manageTeamIssues'),
     }),
     tool({
       name: 'manageTeamSkills',

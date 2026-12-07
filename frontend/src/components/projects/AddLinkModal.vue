@@ -4,7 +4,8 @@
   SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 -->
 
-<!-- Links a Pano doc or a URL to a project. The docs offered are the ones
+<!-- Links a Pano doc or a URL to a project, or with issueId to one of its
+     issues. The docs offered are the ones
      shared with the team and your own; picking one of yours that is not
      shared yet says that linking it shares it with the team, as it does. -->
 <template>
@@ -65,7 +66,7 @@ import FormField from '../FormField.vue';
 import LoadingState from '../LoadingState.vue';
 import ModalShell from '../ModalShell.vue';
 import SegmentedControl from '../SegmentedControl.vue';
-import { addProjectLink, listPanoDocs, listTeamPanoDocs } from '../../api';
+import { addIssueLink, addProjectLink, listPanoDocs, listTeamPanoDocs } from '../../api';
 import { LINK_ICON } from '../../composables/useTaskLinks';
 import { projectProblem } from '../../composables/useProjects';
 import { HELP, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../utils/formStyles';
@@ -73,8 +74,10 @@ import { HELP, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../utils/
 const props = defineProps({
   show: Boolean,
   teamId: { type: String, required: true },
-  projectId: { type: String, required: true },
-  // The project's links, so a doc already linked is shown so.
+  projectId: { type: String, default: '' },
+  // The issue the link goes on; '' for the project.
+  issueId: { type: String, default: '' },
+  // The project's or issue's links, so a doc already linked is shown so.
   links: { type: Array, default: () => [] },
 });
 const emit = defineEmits(['close', 'added']);
@@ -146,9 +149,10 @@ async function submit() {
   error.value = '';
   try {
     const body = kind.value === 'pano' ? { docId: docId.value } : { url: url.value.trim(), title: title.value.trim() };
-    emit('added', await addProjectLink(props.teamId, props.projectId, body));
+    emit('added', await (props.issueId ? addIssueLink(props.teamId, props.issueId, body) : addProjectLink(props.teamId, props.projectId, body)));
   } catch (err) {
-    error.value = projectProblem(err);
+    // An issue's cap counts the links removed from it too, so removing one makes no room.
+    error.value = projectProblem(err) + (props.issueId && err?.status === 429 ? '. Links removed from it count too.' : '');
   } finally {
     busy.value = false;
   }

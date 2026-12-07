@@ -120,11 +120,13 @@ type Caps struct {
 // Params are a controller's dependencies.
 type Params struct {
 	Repository Repository
-	Tasks      Tasks
-	IDGen      idgen.Service
-	PubSub     Publisher
-	Limiter    Limiter
-	Caps       Caps
+	// Agents names the agents the rows record; nil leaves the rows' names.
+	Agents  Agents
+	Tasks   Tasks
+	IDGen   idgen.Service
+	PubSub  Publisher
+	Limiter Limiter
+	Caps    Caps
 	// Origin is this server's, which a task's link to its issue names.
 	Origin string
 	// Now is the clock; nil is time.Now in UTC.
@@ -148,6 +150,9 @@ func New(p Params) Controller {
 		origin: strings.TrimRight(p.Origin, "/"), now: p.Now}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }
+	}
+	if p.Agents != nil {
+		c.repo = namedRepository{Repository: p.Repository, agents: p.Agents}
 	}
 	return c
 }
@@ -606,6 +611,14 @@ func (c *controller) WorkOnIssue(ctx context.Context, req entity.WorkOnIssueRequ
 	iss := issueEntity(r)
 	t := req.Task
 	t.WorkspaceID, t.Title, t.Body, t.Status, t.CronSchedule = req.WorkspaceID, iss.Title, c.taskBody(req.Ref.TeamID, iss), "notstarted", ""
+	if strings.TrimSpace(req.Title) != "" {
+		if t.Title, err = title(req.Title); err != nil {
+			return entity.WorkOnIssueResponse{}, invalid("a task's title is 1 to 255 characters on one line")
+		}
+	}
+	if req.Body != nil && strings.TrimSpace(*req.Body) != "" {
+		t.Body = *req.Body
+	}
 	t.CreatedBy = "human"
 	if entity.GetOrigin(ctx) == entity.OriginMCP {
 		t.CreatedBy = "agent"

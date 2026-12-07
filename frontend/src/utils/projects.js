@@ -185,6 +185,41 @@ export const lastWorker = (issue) => (issue.worker
   ? { owner: issue.worker, workspace: issue.workspaceName || '', agent: issue.agent || '' }
   : null);
 
+/** Whether a task's status is still open: not completed, rejected or archived. */
+export const isOpenTask = (status) => Boolean(status) && !['completed', 'rejected', 'archived'].includes(status);
+
+// The agents the issue screens name, by a word in the id an agent gave
+// itself ("claude-code", "codex-mcp-client"); any other is shown as it came.
+const AGENT_NAMES = [['claude', 'Claude Code'], ['codex', 'Codex'], ['gemini', 'Gemini CLI'], ['copilot', 'GitHub Copilot'], ['cursor', 'Cursor'], ['opencode', 'OpenCode']];
+
+/** "Claude Code" for "claude-code": an agent's name as people say it. */
+export function agentLabel(agent = '') {
+  const words = String(agent).toLowerCase().split(/[^a-z0-9]+/);
+  return AGENT_NAMES.find(([w]) => words.includes(w))?.[1] || agent;
+}
+
+/**
+ * The API's issue (a search row, or a detail's issue, parent or sub-issue) as
+ * the list, the board and the issue page take it: the one place the two
+ * shapes meet. Every field the API sends is kept, so a page can still read
+ * `version`, `projectId` or `description`.
+ *
+ * @returns {IssueRow & Record<string, unknown>}
+ */
+export function issueRowOf(api) {
+  return {
+    ...api,
+    parentId: api.parentId || '',
+    assignee: api.assignee || null,
+    worker: api.worker || null,
+    agent: agentLabel(api.agent || ''),
+    workspaceName: api.workspace?.name || '',
+    openTaskId: api.taskId && isOpenTask(api.taskStatus) ? api.taskId : '',
+    subIssues: api.subIssues ? { completed: api.subIssuesCompleted || 0, total: api.subIssues } : null,
+    milestone: api.milestoneId ? { id: api.milestoneId, name: api.milestoneName || '' } : null,
+  };
+}
+
 /** Whether an issue's status follows an open task, so no hand may move it. */
 export const followsTask = (issue) => Boolean(issue.openTaskId);
 
@@ -236,8 +271,9 @@ export function orderBetween(before, after) {
 /** "12m", "3h", "2d", "Nov 4": as short as a fixed slot at a row's end allows. */
 export function shortAgo(at, now = Date.now()) {
   const ms = now - new Date(at).getTime();
-  if (!(ms >= 0)) return '';
-  const m = Math.floor(ms / 60000);
+  if (Number.isNaN(ms)) return '';
+  // A time just ahead of this clock is the server's clock a little ahead: now.
+  const m = Math.floor(Math.max(ms, 0) / 60000);
   if (m < 1) return 'now';
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);

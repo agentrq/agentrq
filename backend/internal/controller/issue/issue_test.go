@@ -513,6 +513,31 @@ func TestIssueWorkOnIt(t *testing.T) {
 	if _, err := f.c.WorkOnIssue(f.ctx, entity.WorkOnIssueRequest{Ref: entity.IssueRef{UserID: alice, TeamID: 1, IssueID: 424242}, WorkspaceID: backend}); !errors.Is(err, entity.ErrNotFound) || f.tasks.got.Issue != nil {
 		t.Errorf("on no issue: %v, asked for a task %+v", err, f.tasks.got)
 	}
+	// A title and body of the person's own replace the issue's; a bad title is refused, a blank body keeps the issue's.
+	if _, err := f.c.WorkOnIssue(f.ctx, entity.WorkOnIssueRequest{Ref: ref(iss.ID), WorkspaceID: backend, Title: "two\nlines"}); !teamErr(err, entity.TeamInvalid, "task's title") {
+		t.Errorf("a bad title: %v", err)
+	}
+	if err := f.c.UnlinkTask(f.ctx, entity.IssueRef{UserID: alice, TeamID: 1, IssueID: iss.ID, ID: res.Task.ID}); err != nil {
+		t.Fatal(err)
+	}
+	body := "Only the login page."
+	if _, err := f.c.WorkOnIssue(f.ctx, entity.WorkOnIssueRequest{Ref: ref(iss.ID), WorkspaceID: backend, Title: "  ENG-1 Ship it  ", Body: &body}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.tasks.got.Task; got.Title != "ENG-1 Ship it" || got.Body != body {
+		t.Errorf("the task asked for %q %q", got.Title, got.Body)
+	}
+	cur, _ := f.c.GetIssue(f.ctx, ref(iss.ID))
+	if err := f.c.UnlinkTask(f.ctx, entity.IssueRef{UserID: alice, TeamID: 1, IssueID: iss.ID, ID: cur.Issue.TaskID}); err != nil {
+		t.Fatal(err)
+	}
+	blank := "  "
+	if _, err := f.c.WorkOnIssue(f.ctx, entity.WorkOnIssueRequest{Ref: ref(iss.ID), WorkspaceID: backend, Body: &blank}); err != nil || f.tasks.got.Task.Body != wantBody {
+		t.Errorf("a blank body: %q, %v", f.tasks.got.Task.Body, err)
+	}
+	if _, err := f.c.WorkOnIssue(f.ctx, entity.WorkOnIssueRequest{Ref: entity.IssueRef{UserID: alice, TeamID: 1, IssueID: 424242}, WorkspaceID: backend}); !errors.Is(err, entity.ErrNotFound) {
+		t.Errorf("on no issue: %v", err)
+	}
 	f.tasks.err = errDB
 	if _, err := f.c.WorkOnIssue(f.ctx, entity.WorkOnIssueRequest{Ref: ref(iss.ID), WorkspaceID: backend}); !errors.Is(err, errDB) {
 		t.Errorf("the task refused: %v", err)

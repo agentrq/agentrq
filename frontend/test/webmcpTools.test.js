@@ -203,6 +203,8 @@ describe('the catalogue as a whole', () => {
         'manageTeam',
         // A team's projects: it deletes a project with its milestones and links.
         'manageTeamProjects',
+        // A team's issues: it deletes an issue with its history.
+        'manageTeamIssues',
         // A team workspace's skills, grouped in one tool: it deletes a skill
         // or a file for every workspace in the team, and opts a workspace out.
         'manageTeamSkills',
@@ -699,6 +701,20 @@ describe('each tool calls the interface the way the UI does', () => {
     ['manageTeamProjects', { action: 'removeLink', teamId: 'tm1', projectId: 'p1', linkId: 'l1' }, 'removeProjectLink', ['tm1', 'p1', 'l1']],
     ['manageTeamProjects', { action: 'addWorkspace', teamId: 'tm1', projectId: 'p1', workspaceId: 'ws1' }, 'addProjectWorkspace', ['tm1', 'p1', 'ws1']],
     ['manageTeamProjects', { action: 'removeWorkspace', teamId: 'tm1', projectId: 'p1', workspaceId: 'ws1' }, 'removeProjectWorkspace', ['tm1', 'p1', 'ws1']],
+    ['readTeamIssues', { action: 'search', teamId: 'tm1' }, 'searchIssues', ['tm1', {}]],
+    ['readTeamIssues', { action: 'search', teamId: 'tm1', q: 'PLT-1', project: 'p1', assignee: 'me', workedBy: 'me', parent: 'none', limit: 5, cursor: 'c1' }, 'searchIssues',
+      ['tm1', { q: 'PLT-1', project: 'p1', assignee: 'me', workedBy: 'me', parent: 'none', limit: 5, cursor: 'c1' }]],
+    ['readTeamIssues', { action: 'get', teamId: 'tm1', issueId: 'PLT-1' }, 'getIssue', ['tm1', 'PLT-1']],
+    ['readTeamIssues', { action: 'history', teamId: 'tm1', issueId: 'i1' }, 'getIssueHistory', ['tm1', 'i1', { limit: 0, cursor: '' }]],
+    ['readTeamIssues', { action: 'history', teamId: 'tm1', issueId: 'i1', limit: 5, cursor: 'c1' }, 'getIssueHistory', ['tm1', 'i1', { limit: 5, cursor: 'c1' }]],
+    ['manageTeamIssues', { action: 'create', teamId: 'tm1', projectId: 'p1', title: 'Fix', priority: 'high' }, 'createIssue', ['tm1', { projectId: 'p1', title: 'Fix', priority: 'high' }]],
+    ['manageTeamIssues', { action: 'update', teamId: 'tm1', issueId: 'i1', status: 'blocked', sortOrder: 2, version: 3 }, 'updateIssue', ['tm1', 'i1', { status: 'blocked', sortOrder: 2 }, 3]],
+    ['manageTeamIssues', { action: 'delete', teamId: 'tm1', issueId: 'i1', version: 3 }, 'deleteIssue', ['tm1', 'i1', 3]],
+    ['manageTeamIssues', { action: 'workOn', teamId: 'tm1', issueId: 'i1', workspaceId: 'ws1', chosenAgent: 'claude' }, 'workOnIssue', ['tm1', 'i1', { workspaceId: 'ws1', chosenAgent: 'claude' }]],
+    ['manageTeamIssues', { action: 'unlinkTask', teamId: 'tm1', issueId: 'i1', taskId: 't1' }, 'unlinkIssueTask', ['tm1', 'i1', 't1']],
+    ['manageTeamIssues', { action: 'addLink', teamId: 'tm1', issueId: 'i1', docId: 'd1', url: 'https://ignored.test' }, 'addIssueLink', ['tm1', 'i1', { docId: 'd1' }]],
+    ['manageTeamIssues', { action: 'addLink', teamId: 'tm1', issueId: 'i1', url: 'https://x.test', title: 'X' }, 'addIssueLink', ['tm1', 'i1', { url: 'https://x.test', title: 'X' }]],
+    ['manageTeamIssues', { action: 'removeLink', teamId: 'tm1', issueId: 'i1', linkId: 'l1' }, 'removeIssueLink', ['tm1', 'i1', 'l1']],
     ['cloneTeamTask', { teamId: 'tm1', taskId: 't1', workspaceId: 'ws1' }, 'cloneTeamTask', ['tm1', 't1', 'ws1', 'human']],
     ['cloneTeamTask', { teamId: 'tm1', taskId: 't1', workspaceId: 'ws1', assignee: 'agent' }, 'cloneTeamTask', ['tm1', 't1', 'ws1', 'agent']],
   ];
@@ -745,7 +761,7 @@ describe('updateScheduledTask', () => {
 });
 
 describe('the grouped team tools', () => {
-  it.each(['readTeams', 'manageTeam', 'readTeamSkills', 'manageTeamSkills', 'readTeamProjects', 'manageTeamProjects'])('%s refuses an action it does not list, naming the ones it does', (name) => {
+  it.each(['readTeams', 'manageTeam', 'readTeamSkills', 'manageTeamSkills', 'readTeamProjects', 'manageTeamProjects', 'readTeamIssues', 'manageTeamIssues'])('%s refuses an action it does not list, naming the ones it does', (name) => {
     const found = build().find((t) => t.name === name);
 
     expect(() => found.execute({ action: 'explode' }, {})).toThrow(/takes an action of .*(list|rename|optIn|search|create)/);
@@ -776,6 +792,18 @@ describe('the grouped team tools', () => {
     expect(after({ action: 'create', teamId: 'tm1' }, { project: { id: 'p2' } })).toBe('/teams/tm1/projects/p2');
     expect(after({ action: 'create', teamId: 'tm1' }, undefined)).toBe('/teams/tm1/projects');
     expect(after({ action: 'delete', teamId: 'tm1', projectId: 'p1' })).toBe('/teams/tm1/projects');
+    expect(after({ action: 'get' })).toBe('/');
+  });
+
+  it('shows an issue change on its page, or the Projects page for one deleted', () => {
+    const after = build().find((t) => t.name === 'manageTeamIssues').screen.after;
+
+    expect(after({ action: 'update', teamId: 'tm1', issueId: 'i1' }, { identifier: 'PLT-1' })).toBe('/teams/tm1/issues/PLT-1');
+    expect(after({ action: 'create', teamId: 'tm1' }, { issue: { identifier: 'PLT-2' } })).toBe('/teams/tm1/issues/PLT-2');
+    expect(after({ action: 'workOn', teamId: 'tm1', issueId: 'i1' }, { issue: { issue: { identifier: 'PLT-3' } } })).toBe('/teams/tm1/issues/PLT-3');
+    expect(after({ action: 'unlinkTask', teamId: 'tm1', issueId: 'i/1' }, null)).toBe('/teams/tm1/issues/i%2F1');
+    expect(after({ action: 'create', teamId: 'tm1' }, undefined)).toBe('/teams/tm1/projects');
+    expect(after({ action: 'delete', teamId: 'tm1', issueId: 'i1' })).toBe('/teams/tm1/projects');
     expect(after({ action: 'get' })).toBe('/');
   });
 

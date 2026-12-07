@@ -35,6 +35,7 @@ type Issue struct {
 	SortOrder            float64         `json:"sortOrder"`
 	CreatedBy            TeamOwner       `json:"createdBy"`
 	CreatedByWorkspaceID string          `json:"createdByWorkspaceId,omitempty"`
+	TriggerID            string          `json:"triggerId,omitempty"`
 	TaskID               string          `json:"taskId,omitempty"`
 	TaskStatus           string          `json:"taskStatus,omitempty"`
 	Workspace            *IssueWorkspace `json:"workspace"`
@@ -173,6 +174,10 @@ type WorkOnIssueRequest struct {
 	ChosenAgent      string `json:"chosenAgent"`
 	ChosenModel      string `json:"chosenModel"`
 	ChosenEffort     string `json:"chosenEffort"`
+	// Title and Body replace the task's own when given: the issue's title,
+	// and its identifier, link and description.
+	Title string  `json:"title"`
+	Body  *string `json:"body"`
 }
 
 // WorkOnIssueResponse is the issue with the task started on it, the task as
