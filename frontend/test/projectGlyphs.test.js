@@ -11,7 +11,7 @@ import ProjectMark from '../src/components/projects/ProjectMark.vue';
 import {
   BREATHE, GlyphParts, MARK_NAMES, SIZES, TIMELINE, markGlyph, maskId, priorityGlyph, statusGlyph,
 } from '../src/utils/projectGlyphs';
-import { PROJECT_ICONS, PROJECT_STATUSES, PRIORITIES, projectIconOf } from '../src/utils/projects';
+import { PROJECT_ICONS, PROJECT_STATUSES, PRIORITIES, projectIconKey, projectIconOf } from '../src/utils/projects';
 
 const mounted = [];
 function mount(render) {
@@ -133,6 +133,18 @@ describe('priorityGlyph', () => {
     expect(dot.cx).toBe(size / 2);
   });
 
+  it.each(SIZES)('keeps urgent\'s "!" and base on whole pixels at %ipx, the base on the plates\' ground', (size) => {
+    const [mask, shape] = priorityGlyph('urgent', size, 'u');
+    const [[, stem], [, dot]] = mask[2][1][2];
+    expect([stem.y, stem.height, dot.cy - dot.r, dot.cy + dot.r].every(Number.isInteger)).toBe(true);
+    // 1px of the triangle between the stem and the dot, and under the dot.
+    expect(dot.cy - dot.r).toBe(stem.y + stem.height + 1);
+    const base = Number(shape[2][0][1].d.match(/L[\d.]+ ([\d.]+)Z$/)[1]) + 0.5;
+    expect(dot.cy + dot.r + 1).toBe(base);
+    const [, bottom] = priorityGlyph('low', size)[0];
+    expect(base).toBe(bottom.y + bottom.height);
+  });
+
   it('draws a ground line for none and anything it does not know', () => {
     for (const p of ['none', '', undefined, 'whatever']) {
       const [[tag, attrs]] = priorityGlyph(p, 14);
@@ -218,6 +230,9 @@ describe('projectIconOf', () => {
     expect(projectIconOf('cube').value).toBe('stack');
     expect(projectIconOf('rocket').value).toBe('stack');
     expect(projectIconOf(undefined).value).toBe('stack');
+    expect(projectIconKey('cube')).toBe('stack');
+    expect(projectIconKey('rocket')).toBe('rocket');
+    expect(projectIconKey('globe')).toBe('globe');
     expect(PROJECT_ICONS[0].value).toBe('stack');
     expect(PROJECT_ICONS).toHaveLength(14);
     expect(new Set(PROJECT_ICONS.map((i) => i.path)).size).toBe(14);

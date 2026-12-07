@@ -399,6 +399,17 @@ describe('EditProjectModal', () => {
     expect($$('[role=radio][data-test^=edit-icon-]')).toHaveLength(14);
   });
 
+  it('keeps an icon key this build does not know when only the name changes', async () => {
+    api.updateProject.mockResolvedValue({ id: 'p1', version: 8 });
+    await mount(EditProjectModal, props({ project: { ...project, icon: 'rocket' } }));
+    await flush();
+    // Drawn as the default, but no chip claims it.
+    expect($$('[role=radio][data-test^=edit-icon-][aria-checked=true]')).toHaveLength(0);
+    await type($('[data-test=edit-name]'), 'Sync 2');
+    await submit('form');
+    expect(api.updateProject).toHaveBeenCalledWith('t1', 'p1', expect.objectContaining({ name: 'Sync 2', icon: 'rocket' }), 7);
+  });
+
   it('saves what changed with the version it read, and hands the project back', async () => {
     api.updateProject.mockResolvedValue({ id: 'p1', version: 8 });
     const { emitted } = await mount(EditProjectModal, props({ project: { ...project, description: undefined } }));

@@ -65,9 +65,12 @@ export const PROJECT_ICONS = [
 // Keys stored before the set had its current names, and the icon each draws.
 const PROJECT_ICON_ALIASES = { cube: 'stack' };
 
+/** A stored key by its current name; a key this build does not know stays as it is. */
+export const projectIconKey = (key) => PROJECT_ICON_ALIASES[key] || key;
+
 /** The PROJECT_ICONS entry a stored key draws; the default for one it does not know. */
 export const projectIconOf = (key) => {
-  const value = PROJECT_ICON_ALIASES[key] || key;
+  const value = projectIconKey(key);
   return PROJECT_ICONS.find((i) => i.value === value) || PROJECT_ICONS[0];
 };
 

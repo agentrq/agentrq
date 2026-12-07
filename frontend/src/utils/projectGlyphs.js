@@ -101,10 +101,12 @@ export const statusGlyph = (status, size, id) => (STATUS[status] || STATUS.notst
 // Priorities: plates piled into a pyramid, one per step, 2px on whole pixels,
 // and at urgent the pile turns into a solid warning triangle.
 
+// The triangle's base, with its 1px edge, ends on the plates' ground; the
+// "!" is a stem and a dot on whole pixels, 1px apart and 1px above the base.
 const PILE = {
-  12: { plates: [[1, 9, 10], [2.5, 5, 7], [4, 1, 4]], ground: 9.5, tri: 'M6 1.25L11.25 10.5L0.75 10.5Z', stem: [5, 3.75, 3], dot: 8.75 },
-  14: { plates: [[2, 10, 10], [3.5, 6, 7], [5, 2, 4]], ground: 10.5, tri: 'M7 1.5L13 12L1 12Z', stem: [6, 4.75, 3.25], dot: 10 },
-  16: { plates: [[2, 12, 12], [4, 7, 8], [6, 2, 4]], ground: 12.5, tri: 'M8 1.5L15 13.5L1 13.5Z', stem: [7, 5.25, 4], dot: 11.5 },
+  12: { plates: [[1, 9, 10], [2.5, 5, 7], [4, 1, 4]], ground: 9.5, tri: 'M6 1.25L11.25 10.5L0.75 10.5Z', stem: [5, 4, 3], dot: 9 },
+  14: { plates: [[2, 10, 10], [3.5, 6, 7], [5, 2, 4]], ground: 10.5, tri: 'M7 1.5L13 11.5L1 11.5Z', stem: [6, 4, 4], dot: 10 },
+  16: { plates: [[2, 12, 12], [4, 7, 8], [6, 2, 4]], ground: 12.5, tri: 'M8 1.5L15 13.5L1 13.5Z', stem: [7, 5, 5], dot: 12 },
 };
 const STEPS = { low: 1, medium: 2, high: 3 };
 
