@@ -23,7 +23,8 @@
                      :path="route.fullPath" :version="appVersion" :copy-text="copyText"
                      :side-panel-open="sidePanel.state.open"
                      :tabs="isLoginPage ? [] : titleBarTabs" :overview="taskOverview" :inset="isCollapsed ? 64 : 256"
-                     @open-workspace="router.push(`/workspaces/${$event}`)"
+                     :forkable="!isTeamMode"
+                     @open-workspace="router.push(teamLink(`/workspaces/${$event}`))"
                      @fork-workspace="titleBarForks.startFork($event)"
                      @switch="switchToProfile" @remove="removeProfile" @add="addProfile"
                      @toggle-side-panel="sidePanel.toggle()" />
@@ -862,7 +863,13 @@ watch(() => workspaces.value.map((w) => w.id).join(), (ids) => { if (ids) loadTa
 
 const currentWorkspaceId = computed(() => routeWorkspaceId(route))
 const titleBarForks = useForkActions({ router, store: workspaceStore, toasts: useToasts() })
-const titleBarTabs = computed(() => (isMacDesktop.value ? workspaceTabs(workspaces.value, currentWorkspaceId.value) : []))
+// On a team page, the team's copy of the workspace and its shared forks: a team
+// workspace page then joins its tab as a Me one does, and starts at the same height.
+const titleBarTabs = computed(() => {
+  if (!isMacDesktop.value) return []
+  const list = isTeamMode.value ? teamStore.workspacesOf(teamId.value) : workspaces.value
+  return workspaceTabs(list, currentWorkspaceId.value)
+})
 
 /**
  * Enforce each workspace's retention limit, at most once a day.
@@ -1284,7 +1291,7 @@ const loadWorkspaces = () => workspaceStore.fetchWorkspaces()
 
 // Teams: the switch's list and badge, and the team on screen.
 const teamStore = useTeamStore()
-const { isTeamMode, team: currentTeam } = useTeamMode()
+const { teamId, isTeamMode, team: currentTeam, link: teamLink } = useTeamMode()
 // A browser agent's team change (createTeam, manageTeam) re-reads the list.
 onWebMCPChange(() => teamStore.load())
 // The sidebar and every view read this one list, so a browser agent creating,

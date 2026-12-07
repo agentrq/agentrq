@@ -16,7 +16,7 @@
          in; the space after them still drags the window. -->
     <div v-if="tabs.length" data-tabs-row :style="{ '--tabs-inset': `${inset}px` }"
          class="min-w-0 flex-1 self-stretch flex items-end md:ml-[max(0px,calc(var(--tabs-inset)-4.5rem))]">
-      <WorkspaceTabs :tabs="tabs" :overview="overview" @open="emit('open-workspace', $event)" @fork="emit('fork-workspace', $event)" />
+      <WorkspaceTabs :tabs="tabs" :overview="overview" :forkable="forkable" @open="emit('open-workspace', $event)" @fork="emit('fork-workspace', $event)" />
     </div>
     <p v-else class="min-w-0 flex-1 truncate text-xs font-semibold text-gray-600 dark:text-zinc-300" data-window-title :title="title">{{ title }}</p>
 
@@ -86,6 +86,8 @@ const props = defineProps({
   tabs: { type: Array, default: () => [] },
   /** Each workspace's task counts by id, for the tabs' status dots. */
   overview: { type: Map, default: () => new Map() },
+  /** Whether the tabs offer a + to fork; not on a team's read-only pages. */
+  forkable: { type: Boolean, default: true },
   /** Where the page starts from the window's left edge, past the sidebar, for the tabs to sit over it. */
   inset: { type: Number, default: 0 },
 })

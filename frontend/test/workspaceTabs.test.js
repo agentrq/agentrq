@@ -103,6 +103,12 @@ describe('WorkspaceTabs', () => {
     expect(onFork).toHaveBeenLastCalledWith(WORKSPACES[0])
   })
 
+  it('offers no + on a read-only page, such as a team’s', () => {
+    mount({ tabs: workspaceTabs(WORKSPACES, 'A'), forkable: false })
+    expect(el.querySelector('[data-test="title-bar-new-fork"]')).toBeNull()
+    expect(tabs()).toHaveLength(3)
+  })
+
   it('offers no + where a fork cannot be made', () => {
     const plus = () => el.querySelector('[data-test="title-bar-new-fork"]')
     mount()
