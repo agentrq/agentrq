@@ -203,6 +203,11 @@ func fromRepo(err error, identifier string) error {
 // emit publishes a change to an issue: the team's members are told on
 // their account stream, and telemetry counts it.
 func (c *controller) emit(ctx context.Context, action entity.Action, userID, teamID, issueID, workspaceID int64) {
+	c.publish(ctx, action, entity.ResourceTeamIssue, userID, teamID, issueID, workspaceID)
+}
+
+// publish publishes a change to a team's resource id.
+func (c *controller) publish(ctx context.Context, action entity.Action, resource entity.ResourceType, userID, teamID, id, workspaceID int64) {
 	if c.pubsub == nil {
 		return
 	}
@@ -214,8 +219,8 @@ func (c *controller) emit(ctx context.Context, action entity.Action, userID, tea
 		origin = entity.OriginAPI
 	}
 	_, _ = c.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
-		Action: action, UserID: userID, WorkspaceID: workspaceID, TeamID: teamID, ResourceType: entity.ResourceTeamIssue,
-		ResourceID: issueID, Actor: actor, Origin: origin,
+		Action: action, UserID: userID, WorkspaceID: workspaceID, TeamID: teamID, ResourceType: resource,
+		ResourceID: id, Actor: actor, Origin: origin,
 	}})
 }
 
@@ -428,20 +433,11 @@ func (c *controller) detail(ctx context.Context, userID int64, r base.IssueRow) 
 	for _, t := range tasks {
 		out.Tasks = append(out.Tasks, entity.IssueTask{
 			TaskID: t.TaskID, Title: t.Title, Status: t.Status, Owner: entity.TeamOwner{UserID: t.UserID, Name: t.OwnerName, Picture: t.OwnerPicture},
-			Workspace: entity.IssueWorkspace{WorkspaceID: t.WorkspaceID, TeamWorkspaceID: t.TeamWorkspaceID, Name: teamWorkspaceName(t)},
+			Workspace: entity.IssueWorkspace{WorkspaceID: t.WorkspaceID, TeamWorkspaceID: t.TeamWorkspaceID, Name: t.ShownIn()},
 			Agent:     t.AgentName, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		})
 	}
 	return out, nil
-}
-
-// teamWorkspaceName is where a task shows to the team: its team
-// workspace's name, else its workspace's.
-func teamWorkspaceName(t base.IssueTaskRow) string {
-	if t.TeamWorkspaceName != "" {
-		return t.TeamWorkspaceName
-	}
-	return t.WorkspaceName
 }
 
 func (c *controller) GetIssue(ctx context.Context, ref entity.IssueRef) (entity.IssueDetail, error) {
@@ -593,7 +589,7 @@ func (c *controller) WorkOnIssue(ctx context.Context, req entity.WorkOnIssueRequ
 		return entity.WorkOnIssueResponse{}, fromRepo(err, iss.Identifier)
 	}
 	if work.MappedWorkspace != 0 {
-		c.emit(ctx, entity.ActionProjectWorkspaceAdd, req.Ref.UserID, req.Ref.TeamID, work.ProjectID, work.MappedWorkspace)
+		c.publish(ctx, entity.ActionProjectWorkspaceAdd, entity.ResourceTeamProject, req.Ref.UserID, req.Ref.TeamID, work.ProjectID, work.MappedWorkspace)
 	}
 	c.emit(ctx, entity.ActionIssueWorkOn, req.Ref.UserID, req.Ref.TeamID, iss.ID, req.WorkspaceID)
 	out := entity.WorkOnIssueResponse{Task: created.Task, MappedWorkspace: work.MappedWorkspace}

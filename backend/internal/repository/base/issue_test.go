@@ -1417,7 +1417,7 @@ func TestIssueFollowEdges(t *testing.T) {
 	if err != nil || len(ids) != 1 || g.taskIssue(orphan.ID) != 0 {
 		t.Errorf("a task of an issue gone: %v, %v, on %d", ids, err, g.taskIssue(orphan.ID))
 	}
-	if got := (IssueTaskRow{WorkspaceName: "own"}).workspace(); got != "own" {
+	if got := (IssueTaskRow{WorkspaceName: "own"}).ShownIn(); got != "own" {
 		t.Errorf("a task in a workspace with no team name is in %q", got)
 	}
 }

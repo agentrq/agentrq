@@ -76,6 +76,7 @@ func registeredRoutes(t *testing.T) map[string]bool {
 	h.registerTeamRoutes()
 	h.registerTeamViewRoutes()
 	h.registerProjectRoutes()
+	h.registerIssueRoutes()
 	h.registerPublicHookRoutes()
 
 	routes := map[string]bool{}

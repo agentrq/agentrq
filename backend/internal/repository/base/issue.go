@@ -896,7 +896,7 @@ func (r *repository) CreateIssueTask(ctx context.Context, t model.Task, w IssueW
 		}
 		if open, err := openTaskOf(tx, iss.ID); !errors.Is(err, ErrNotFound) {
 			if err == nil {
-				err = &IssueOpenTask{OwnerName: open.OwnerName, WorkspaceName: open.workspace()}
+				err = &IssueOpenTask{OwnerName: open.OwnerName, WorkspaceName: open.ShownIn()}
 			}
 			return err
 		}
@@ -922,8 +922,8 @@ func (r *repository) CreateIssueTask(ctx context.Context, t model.Task, w IssueW
 	return out, err
 }
 
-// workspace names where a task works: its team workspace, else its own.
-func (t IssueTaskRow) workspace() string {
+// ShownIn names where a task works: its team workspace, else its own.
+func (t IssueTaskRow) ShownIn() string {
 	if t.TeamWorkspaceName != "" {
 		return t.TeamWorkspaceName
 	}

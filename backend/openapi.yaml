@@ -39,6 +39,7 @@ tags:
   - name: Teams
   - name: Team mode
   - name: Team projects
+  - name: Team issues
   - name: Workflows
   - name: Skills
   - name: Pano
@@ -4496,6 +4497,168 @@ paths:
         '403': { $ref: '#/components/responses/AccessDenied' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /teams/{teamId}/issues:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+    get:
+      tags: [Team issues]
+      summary: Search a team's issues
+      description: Any member. Ordered by `sortOrder`, then id; rows leave out `description`. An archived project's issues show only when `project` names it. 403 when the server turns projects off.
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: 'Words of a title, case ignored, or an identifier like `ENG-42`.' }
+        - { name: project, in: query, schema: { type: string }, description: Project ID. }
+        - { name: milestone, in: query, schema: { type: string }, description: Milestone ID. }
+        - { name: status, in: query, schema: { type: string }, description: 'A comma-separated list of `backlog`, `notstarted`, `ongoing`, `blocked`, `completed`, `rejected`.' }
+        - { name: priority, in: query, schema: { type: string }, description: 'A comma-separated list of `none`, `urgent`, `high`, `medium`, `low`.' }
+        - { name: assignee, in: query, schema: { type: string }, description: '`me`, `unassigned`, or a member''s user ID.' }
+        - { name: workedBy, in: query, schema: { type: string }, description: '`me` or a member''s user ID: issues one of their tasks works or worked on.' }
+        - { name: parent, in: query, schema: { type: string }, description: 'An issue ID, for its sub-issues; `none` for top-level issues only.' }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 }, description: 'At most 50; more is cut to 50.' }
+        - { name: cursor, in: query, schema: { type: string }, description: The `nextCursor` of the page before. }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchIssuesResponse' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Team issues]
+      summary: Create an issue
+      description: Any member, in a project of the team that is not archived (`projectId` and `title` required). It is numbered in the team, `ENG-42`, and keeps that identifier. A parent is a top-level issue in the same project; an assignee who is not a member is a 404. 429 at the project's cap of issues, or when the account creates more than 1 a second or 10 a minute.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IssueRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IssueResponse' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamRefused' }
+        '422': { $ref: '#/components/responses/TeamRefused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /teams/{teamId}/issues/{issueId}:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/IssueId'
+    get:
+      tags: [Team issues]
+      summary: Get an issue with its parent, sub-issues and tasks
+      description: By its ID or its identifier (`ENG-42`, any case).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IssueResponse' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Team issues]
+      summary: Change an issue
+      description: Any member, by its ID, from the issue's `version` (required). A field left out is kept; `""` clears an ID or the due date. Its status is not set by hand while a task is open on it (409). Moving it to another project keeps its identifier, moves its sub-issues and leaves a milestone of the old project; it is refused (409) while one of their tasks is in a workspace not on the new project, and 429 at that project's cap of issues.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IssueRequest' }
+      responses:
+        '200':
+          description: OK, at the new version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Issue' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamVersionConflict' }
+        '422': { $ref: '#/components/responses/TeamRefused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      tags: [Team issues]
+      summary: Delete an issue with its history
+      description: Any member, by its ID. Its tasks stop working on it; its sub-issues become top level.
+      parameters:
+        - $ref: '#/components/parameters/IssueVersion'
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamVersionConflict' }
+
+  /teams/{teamId}/issues/{issueId}/work:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/IssueId'
+    post:
+      tags: [Team issues]
+      summary: Work on an issue
+      description: 'Any member, in one of their workspaces: creates a task (the issue''s title; a body with its identifier, a link to its page and its description) that starts as notstarted, with the New Task form''s choices. A workspace not on the issue''s project is put on it in the same change, when it is shared with the team with its tasks visible. The caller becomes the assignee when it has none. 409 while another task is open on the issue, naming it; 429 at the project''s cap of workspaces or the task limit.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkOnIssueRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkOnIssueResponse' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamRefused' }
+        '422': { $ref: '#/components/responses/TeamRefused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /teams/{teamId}/issues/{issueId}/tasks/{taskId}:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/IssueId'
+      - { name: taskId, in: path, required: true, schema: { type: string }, description: Task ID (base62). }
+    delete:
+      tags: [Team issues]
+      summary: Take a task off an issue
+      description: Any member, by the issue's ID. The issue follows the tasks left; with none, it keeps its status, worker and agent.
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /teams/{teamId}/issues/{issueId}/history:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/IssueId'
+    get:
+      tags: [Team issues]
+      summary: Read an issue's history
+      description: Oldest first.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 }, description: 'At most 50; more is cut to 50.' }
+        - { name: cursor, in: query, schema: { type: string }, description: The `nextCursor` of the page before. }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IssueHistoryResponse' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /teams/{teamId}/pano:
     parameters:
       - $ref: '#/components/parameters/TeamId'
@@ -5066,6 +5229,18 @@ components:
       required: true
       schema: { type: string }
       description: Project ID (base62).
+    IssueId:
+      name: issueId
+      in: path
+      required: true
+      schema: { type: string }
+      description: 'Issue ID (base62); a read takes its identifier, `ENG-42`, too.'
+    IssueVersion:
+      name: version
+      in: query
+      required: true
+      schema: { type: integer, format: int64 }
+      description: The issue's version the change was made from.
     ProjectVersion:
       name: version
       in: query
@@ -6413,8 +6588,150 @@ components:
         createdByWorkspaceId: { type: string, description: The workspace whose agent created it; absent for a person. }
         version: { type: integer, format: int64 }
         counts: { type: object, additionalProperties: { type: integer }, description: Its issues by status; empty until issues exist. }
+        progress:
+          type: object
+          description: Its issues completed out of all but the rejected ones (`total`), and how many are rejected.
+          properties:
+            completed: { type: integer }
+            total: { type: integer }
+            rejected: { type: integer }
+        working:
+          type: object
+          description: The members with an open task on one of its issues, up to three, the latest active first, and how many there are.
+          properties:
+            people:
+              type: array
+              items: { $ref: '#/components/schemas/TeamOwner' }
+            total: { type: integer }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+    IssueWorkspace:
+      type: object
+      description: Where a task of the issue works, by the name it shows to the team.
+      properties:
+        workspaceId: { type: string }
+        teamWorkspaceId: { type: string, description: Absent when it shows in none. }
+        name: { type: string }
+    Issue:
+      type: object
+      properties:
+        id: { type: string }
+        teamId: { type: string }
+        number: { type: integer, format: int64 }
+        identifier: { type: string, description: 'The team''s key and its number, `ENG-42`; it never changes.' }
+        projectId: { type: string }
+        projectName: { type: string }
+        milestoneId: { type: string, description: Absent for none. }
+        milestoneName: { type: string }
+        parentId: { type: string, description: Absent for a top-level issue. }
+        title: { type: string }
+        description: { type: string, description: "Markdown; left out of a search's rows." }
+        status: { type: string, enum: [backlog, notstarted, ongoing, blocked, completed, rejected], description: Follows its task while one is open. }
+        priority: { type: string, enum: [none, urgent, high, medium, low] }
+        sortOrder: { type: number }
+        createdBy: { $ref: '#/components/schemas/TeamOwner' }
+        createdByWorkspaceId: { type: string, description: The workspace whose agent created it; absent for a person. }
+        taskId: { type: string, description: The task it follows; absent for none. }
+        taskStatus: { type: string }
+        workspace: { allOf: [{ $ref: '#/components/schemas/IssueWorkspace' }], nullable: true }
+        assignee: { allOf: [{ $ref: '#/components/schemas/TeamOwner' }], nullable: true }
+        worker: { allOf: [{ $ref: '#/components/schemas/TeamOwner' }], nullable: true, description: The last member to work on it. }
+        agent: { type: string, description: The last agent to work on it. }
+        dueDate: { type: string, description: 'A calendar day, `2027-01-15`; empty for none.' }
+        startedAt: { type: string, format: date-time, nullable: true }
+        completedAt: { type: string, format: date-time, nullable: true }
+        subIssues: { type: integer }
+        subIssuesCompleted: { type: integer }
+        version: { type: integer, format: int64 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    IssueTask:
+      type: object
+      properties:
+        taskId: { type: string }
+        title: { type: string }
+        status: { type: string }
+        owner: { $ref: '#/components/schemas/TeamOwner' }
+        workspace: { $ref: '#/components/schemas/IssueWorkspace' }
+        agent: { type: string, description: The last agent that moved it. }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    IssueResponse:
+      type: object
+      properties:
+        issue: { $ref: '#/components/schemas/Issue' }
+        parent: { allOf: [{ $ref: '#/components/schemas/Issue' }], nullable: true }
+        subIssues:
+          type: array
+          items: { $ref: '#/components/schemas/Issue' }
+        tasks:
+          type: array
+          description: The tasks that work or worked on it, newest first.
+          items: { $ref: '#/components/schemas/IssueTask' }
+    SearchIssuesResponse:
+      type: object
+      properties:
+        issues:
+          type: array
+          items: { $ref: '#/components/schemas/Issue' }
+        nextCursor: { type: string, description: Empty on the last page. }
+    IssueActivity:
+      type: object
+      properties:
+        id: { type: string }
+        issueId: { type: string }
+        action: { type: string, enum: [created, statusChanged, assigneeChanged, taskLinked, taskUnlinked, linkAdded, linkRemoved, priorityChanged, projectChanged, milestoneChanged, parentChanged, edited] }
+        actor: { $ref: '#/components/schemas/TeamOwner' }
+        byWorkspaceId: { type: string, description: The workspace whose agent made the change; absent for a person. }
+        agent: { type: string }
+        fromId: { type: string, description: 'The member, project, milestone, parent or task it moved from.' }
+        toId: { type: string }
+        from: { type: string, description: 'What it moved from, by name: a status, a priority, a member, a project, a milestone, a parent''s identifier.' }
+        to: { type: string }
+        taskId: { type: string, description: A linked or unlinked task. }
+        taskTitle: { type: string }
+        workspace: { type: string, description: The team workspace a linked or unlinked task shows in. }
+        createdAt: { type: string, format: date-time }
+    IssueHistoryResponse:
+      type: object
+      properties:
+        activities:
+          type: array
+          items: { $ref: '#/components/schemas/IssueActivity' }
+        nextCursor: { type: string, description: Empty on the last page. }
+    IssueRequest:
+      type: object
+      description: A field left out is kept (on a creation, its default); `""` clears an ID or the due date.
+      properties:
+        version: { type: integer, format: int64, description: Required on a change. }
+        title: { type: string, maxLength: 255 }
+        description: { type: string, description: 'Markdown, at most 64 KiB.' }
+        status: { type: string, enum: [backlog, notstarted, ongoing, blocked, completed, rejected] }
+        priority: { type: string, enum: [none, urgent, high, medium, low] }
+        projectId: { type: string }
+        milestoneId: { type: string }
+        parentId: { type: string }
+        assigneeUserId: { type: string }
+        dueDate: { type: string, description: 'A calendar day, `2027-01-15`.' }
+        sortOrder: { type: number }
+    WorkOnIssueRequest:
+      type: object
+      required: [workspaceId]
+      properties:
+        workspaceId: { type: string, description: One of your workspaces. }
+        assignee: { type: string, description: '`agent` (the default) or `human`.' }
+        allowAllCommands: { type: boolean }
+        clearContext: { type: boolean }
+        chosenAgent: { type: string }
+        chosenModel: { type: string }
+        chosenEffort: { type: string }
+    WorkOnIssueResponse:
+      type: object
+      properties:
+        issue: { $ref: '#/components/schemas/IssueResponse' }
+        task: { $ref: '#/components/schemas/TeamTask' }
+        workspace: { $ref: '#/components/schemas/TeamWorkspace' }
+        mappedWorkspaceId: { type: string, description: The workspace put on the project for it; absent for none. }
     ProjectMilestone:
       type: object
       properties:
