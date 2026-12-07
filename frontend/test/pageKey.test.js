@@ -40,6 +40,7 @@ describe('pageKey', () => {
       '/workflows/:id',
       '/teams/:teamId/skills/:name',
       '/teams/:teamId/projects/:projectId',
+      '/teams/:teamId/issues/:issueRef',
     ])
   })
 })

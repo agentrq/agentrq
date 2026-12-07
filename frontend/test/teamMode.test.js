@@ -129,6 +129,7 @@ describe('where the Me | Team switch goes', () => {
     expect(switchTarget(route('/teams/tm1/projects/p1'), 'tm2')).toEqual({ path: '/teams/tm2/projects' });
     expect(switchTarget(route('/teams/tm1/projects'), 'tm2')).toEqual({ path: '/teams/tm2/projects' });
     expect(switchTarget(route('/teams/tm1/projects/p1'), '').path).not.toContain('projects');
+    expect(switchTarget(route('/teams/tm1/issues/PLT-1'), 'tm2')).toEqual({ path: '/teams/tm2/projects' });
   });
 
   it('keeps a task list', () => {

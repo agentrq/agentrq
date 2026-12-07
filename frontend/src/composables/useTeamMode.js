@@ -129,8 +129,8 @@ export function switchTarget(route, teamId, { mine = [], shared = [], storage } 
   const into = (rest, query) => ({ path: teamId ? teamPath(teamId, rest) : rest, ...(query && { query }) });
   if (path.startsWith('/kanban')) return into('/kanban');
   if (path.startsWith('/pano')) return into('/pano');
-  // Only a team has projects: another team's, or Me's last page.
-  if (teamId && path.startsWith('/projects')) return into('/projects');
+  // Only a team has projects and issues: another team's projects, or Me's last page.
+  if (teamId && /^\/(projects|issues)(\/|$)/.test(path)) return into('/projects');
   // The workspace on screen: by its name in a team, by its id in Me.
   const wsId = /^\/workspaces\/([^/]+)/.exec(path)?.[1];
   const ws = wsId ? mine.find((w) => String(w.id) === wsId) : null;

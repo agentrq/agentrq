@@ -86,16 +86,15 @@
             <span class="w-6 @min-[48rem]:w-10 shrink-0 flex justify-center" data-test="project-lead">
               <OwnerAvatar v-if="p.lead" :owner="p.lead" size="sm" :title="`Lead: ${p.lead.name}`" />
             </span>
-            <!-- Who is working on its issues right now; issues arrive with
-                 the next part, and the slot is kept so nothing moves then. -->
+            <!-- Who is working on its issues right now: three faces, then +N. -->
             <span class="hidden @min-[48rem]:flex w-16 shrink-0 items-center pl-1" data-test="project-working">
-              <PeopleStack :people="p.working || []" />
+              <PeopleStack :people="workingPeople(p.working)" :total="p.working?.total || 0" />
             </span>
             <span class="hidden @min-[48rem]:block w-24 shrink-0 text-right text-[12px] tabular-nums [text-box:trim-both_cap_alphabetic]"
                   :class="overdue(p) ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-zinc-400'" data-test="project-target"
                   :title="p.targetDate ? `Target ${longDay(p.targetDate)}` : 'No target date'">{{ formatDay(p.targetDate) }}</span>
             <span class="w-20 @min-[48rem]:w-44 shrink-0 @min-[48rem]:pl-3">
-              <ProgressMeter :done="progressOf(p.counts).done" :total="progressOf(p.counts).total" />
+              <ProgressMeter v-bind="meterOf(p)" />
             </span>
           </router-link>
         </section>
@@ -110,7 +109,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import * as api from '../api';
 import LoadingState from '../components/LoadingState.vue';
@@ -123,14 +122,15 @@ import PriorityIcon from '../components/projects/PriorityIcon.vue';
 import ProgressMeter from '../components/projects/ProgressMeter.vue';
 import ProjectIcon from '../components/projects/ProjectIcon.vue';
 import StatusIcon from '../components/projects/StatusIcon.vue';
-import { PROJECT_FILTERS, groupProjects, loadAllProjects, overdue, useProjectEvents } from '../composables/useProjects';
+import { PROJECT_FILTERS, groupProjects, loadAllProjects, overdue, projectProgress, useProjectEvents, workingPeople } from '../composables/useProjects';
+import { debounced } from '../composables/useIssues';
 import { useShortcuts } from '../composables/useKeyboardShortcuts';
 import { lostTeam, useTeamMode } from '../composables/useTeamMode';
 import { useToasts } from '../composables/useToasts';
 import { useTeamStore } from '../stores/teamStore';
 import { useTooltipStore } from '../stores/tooltipStore';
 import { PRIMARY_BUTTON } from '../utils/formStyles';
-import { formatDay, longDay, progressOf, projectStatusLabel } from '../utils/projects';
+import { formatDay, longDay, projectStatusLabel } from '../utils/projects';
 
 const router = useRouter();
 const { teamId, team, link, leaveTeam } = useTeamMode();
@@ -245,6 +245,15 @@ useShortcuts({
   },
 });
 
-useProjectEvents(() => teamId.value, () => load({ quiet: true }));
+// An issue's change moves a project's progress and who is working on it:
+// read again once a burst of them settles.
+const loadSoon = debounced(() => load({ quiet: true }), 300);
+onBeforeUnmount(() => loadSoon.cancel());
+useProjectEvents(() => teamId.value, (ev) => (ev?.type?.startsWith('issue.') ? loadSoon() : load({ quiet: true })), { issues: true });
+// A row's meter: completed of all but the rejected, counted apart.
+function meterOf(p) {
+  const { done, total, rejected } = projectProgress(p);
+  return { done, total, rejected };
+}
 onMounted(load);
 </script>

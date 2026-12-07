@@ -88,7 +88,7 @@ const items = [
   // The board is the tasks page's other view, reached from its header.
   { label: 'Tasks', to: '/tasks/active', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2', active: () => (page().startsWith('/tasks/') || page().startsWith('/kanban')) && !route.query.workspace },
   // The team's projects, unless the server's admin turned them off.
-  { label: 'Projects', to: '/projects', projects: true, icon: 'M21 7.5l-9-5.25L3 7.5m18 0l-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9', active: () => page().startsWith('/projects') },
+  { label: 'Projects', to: '/projects', projects: true, icon: 'M21 7.5l-9-5.25L3 7.5m18 0l-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9', active: () => /^\/(projects|issues)(\/|$)/.test(page()) },
   { label: 'Pano', to: '/pano', transform: 'rotate(-5 12 12)', icon: 'M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM20 15h-4a1 1 0 0 0-1 1v4', active: () => page().startsWith('/pano') },
 ];
 

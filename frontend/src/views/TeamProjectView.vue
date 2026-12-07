@@ -7,8 +7,9 @@
 <!-- One project: its facts in the header, each saved as it is changed, with
      the version the page read, so a teammate's change is never silently
      overwritten; then its Overview: summary, description, progress,
-     milestones, the workspaces working on it and its links. A teammate's
-     change shows as it is made. Issues come with the next part. -->
+     milestones, the workspaces working on it and its links; or its Issues,
+     as a list or a board (`?tab=issues`). A teammate's change, or an agent's
+     moving an issue, shows as it is made. -->
 <template>
   <div class="@container flex-1 min-w-0 flex flex-col h-full overflow-y-auto custom-scrollbar" data-test="team-project">
     <LoadingState v-if="loading" class="py-20" />
@@ -79,16 +80,18 @@
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="TRASH" /></svg>
           </button>
           <div class="hidden @min-[48rem]:block ml-2">
-            <SegmentedControl :model-value="'overview'" :options="TABS" uppercase aria-label="Section" />
+            <SegmentedControl v-model="tab" :options="TABS" uppercase aria-label="Section" />
           </div>
         </div>
       </div>
       <!-- On a phone the sections sit under the header, across it, so the name keeps its room. -->
       <div class="@min-[48rem]:hidden px-4 -mt-2 mb-5">
-        <SegmentedControl :model-value="'overview'" :options="TABS" uppercase stretch aria-label="Section" />
+        <SegmentedControl v-model="tab" :options="TABS" uppercase stretch aria-label="Section" />
       </div>
 
-      <div class="px-4 pb-10 flex flex-col @min-[64rem]:flex-row gap-10" data-test="project-overview">
+      <IssuesTab v-if="tab === 'issues'" ref="issuesTab" class="px-4 pb-10" :team-id="teamId" :project-id="project.id" :members="members" :me="me" :milestones="milestones" />
+
+      <div v-else class="px-4 pb-10 flex flex-col @min-[64rem]:flex-row gap-10" data-test="project-overview">
         <div class="flex-1 min-w-0 space-y-8">
           <section>
             <p v-if="project.summary" class="text-[15px] leading-relaxed text-gray-800 dark:text-zinc-200" data-test="project-summary">{{ project.summary }}</p>
@@ -131,6 +134,11 @@
               <span class="text-xs text-gray-500 dark:text-zinc-400" data-test="progress-line">{{ progressLine }}</span>
             </div>
             <ProgressMeter :done="progress.done" :total="progress.total" bare />
+            <!-- Who has an open task on one of its issues right now. -->
+            <div v-if="working.length" class="mt-3 flex items-center gap-2 text-xs text-gray-500 dark:text-zinc-400" data-test="project-working-now">
+              <PeopleStack :people="working" :total="project.working?.total || 0" position="bottom" />
+              <span class="[text-box:trim-both_cap_alphabetic]">working on it now</span>
+            </div>
             <ul class="mt-3 grid grid-cols-2 gap-x-4 gap-y-1">
               <li v-for="s in ISSUE_STATUSES" :key="s.value" class="flex items-center gap-2 h-6 text-xs text-gray-600 dark:text-zinc-300">
                 <StatusIcon :status="s.value" />
@@ -184,13 +192,15 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import * as api from '../api';
 import DeleteModal from '../components/DeleteModal.vue';
 import LoadingState from '../components/LoadingState.vue';
 import MarkdownBody from '../components/MarkdownBody.vue';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
+import IssuesTab from '../components/projects/IssuesTab.vue';
+import PeopleStack from '../components/projects/PeopleStack.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import AddLinkModal from '../components/projects/AddLinkModal.vue';
 import AddWorkspaceModal from '../components/projects/AddWorkspaceModal.vue';
@@ -203,15 +213,16 @@ import ProgressMeter from '../components/projects/ProgressMeter.vue';
 import ProjectIcon from '../components/projects/ProjectIcon.vue';
 import PropertyMenu from '../components/projects/PropertyMenu.vue';
 import StatusIcon from '../components/projects/StatusIcon.vue';
-import { ACTIVE_STATUSES, CHANGED_ELSEWHERE, linkItems, projectProblem, useProjectEvents, workspaceGroups } from '../composables/useProjects';
+import { ACTIVE_STATUSES, CHANGED_ELSEWHERE, linkItems, projectProblem, projectProgress, useProjectEvents, workingPeople, workspaceGroups } from '../composables/useProjects';
+import { debounced } from '../composables/useIssues';
 import { WORKSPACE_ICON, useTeamMode } from '../composables/useTeamMode';
 import { useToasts } from '../composables/useToasts';
 import { useTooltipStore } from '../stores/tooltipStore';
-import { ISSUE_STATUSES, PRIORITIES, PROJECT_STATUSES, formatDay, longDay, progressOf } from '../utils/projects';
+import { ISSUE_STATUSES, PRIORITIES, PROJECT_STATUSES, formatDay, longDay } from '../utils/projects';
 
 const TABS = [
   { value: 'overview', label: 'Overview', test: 'tab-overview' },
-  { value: 'issues', label: 'Issues', test: 'tab-issues', disabled: true, tip: 'Issues come next' },
+  { value: 'issues', label: 'Issues', test: 'tab-issues' },
 ];
 const SECTION = 'text-xs font-semibold text-gray-800 dark:text-zinc-200 mb-2';
 const QUIET_ADD = 'inline-flex items-center gap-1.5 h-7 px-2 -mx-2 rounded-md text-xs text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-100 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25';
@@ -251,7 +262,14 @@ const tip = (e, text) => tooltip.show(e, text, 'bottom');
 const leads = computed(() => [{ value: '', label: 'No lead' }, ...members.value.map((m) => ({ value: m.userId, label: m.name || m.email, owner: m }))]);
 const archived = computed(() => project.value.status === 'archived');
 const isActive = computed(() => ACTIVE_STATUSES.includes(project.value.status));
-const progress = computed(() => progressOf(project.value.counts));
+const progress = computed(() => projectProgress(project.value));
+const working = computed(() => workingPeople(project.value.working));
+// The section on screen, in the address so a link or Back keeps it.
+const tab = computed({
+  get: () => (route.query.tab === 'issues' ? 'issues' : 'overview'),
+  set: (v) => router.replace({ query: { ...route.query, tab: v === 'issues' ? 'issues' : undefined } }),
+});
+const issuesTab = ref(null);
 const progressLine = computed(() => {
   const { done, total, rejected } = progress.value;
   if (!total && !rejected) return 'No issues yet';
@@ -406,11 +424,18 @@ async function removeWorkspace(w) {
 }
 
 // A teammate's change to this project reads it again; one that deleted it
-// leaves the page saying so.
+// leaves the page saying so. An issue's change moves its counts, and the
+// Issues tab's rows: both read again once a burst of changes settles.
+const reloadSoon = debounced(reload, 200);
+onBeforeUnmount(() => reloadSoon.cancel());
 useProjectEvents(() => teamId.value, (ev) => {
   if (ev?.type === 'project.deleted') {
     if (!deletedHere) project.value = null;
-  } else reload();
-}, { projectId: () => projectId });
+    return;
+  }
+  if (ev?.type?.startsWith('issue.')) reloadSoon();
+  else reload();
+  issuesTab.value?.reload();
+}, { projectId: () => projectId, issues: true });
 onMounted(load);
 </script>

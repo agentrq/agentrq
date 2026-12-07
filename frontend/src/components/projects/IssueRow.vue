@@ -15,13 +15,14 @@
   <component :is="to ? 'router-link' : 'button'" :to="to || undefined" :type="to ? undefined : 'button'"
              data-row data-test="issue-row" :data-depth="depth"
              class="group w-full flex items-center gap-2.5 h-9 pr-2 rounded-md text-left text-[13px] outline-none transition-colors min-w-0 hover:bg-gray-100 dark:hover:bg-zinc-800/60 focus-visible:bg-gray-100 dark:focus-visible:bg-zinc-800/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-900/10 dark:focus-visible:ring-white/15"
-             :class="depth ? 'pl-8' : 'pl-2'" @click="onClick">
+             :class="[depth ? 'pl-8' : 'pl-2', here ? 'bg-gray-50 dark:bg-zinc-800/40' : '']" :aria-current="here ? 'page' : undefined" @click="onClick">
     <span class="w-3.5 flex justify-center shrink-0"><PriorityIcon :priority="issue.priority" /></span>
     <span class="w-[3.25rem] shrink-0 truncate text-[12px] font-medium tabular-nums text-gray-400 dark:text-zinc-500 [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="issue-id">{{ issue.identifier }}</span>
     <StatusIcon :status="issue.status" />
     <span class="flex items-center gap-2 min-w-0 flex-1">
       <span class="truncate min-w-0 [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="issue-title"
             :class="closed ? 'text-gray-500 dark:text-zinc-500' : 'text-gray-900 dark:text-zinc-100'">{{ issue.title }}</span>
+      <span v-if="here" class="shrink-0 text-[11px] text-gray-400 dark:text-zinc-500 [text-box:trim-both_cap_alphabetic]" data-test="issue-here">This issue</span>
       <span v-if="subs" :class="['inline-flex', CHIP]" data-test="issue-subs" :title="subsTip">
         <SubIssueRing :completed="subs.completed" :total="subs.total" />
         <span class="tabular-nums [text-box:trim-both_cap_alphabetic]">{{ subs.completed }}/{{ subs.total }}</span>
@@ -56,6 +57,8 @@ const props = defineProps({
   to: { type: [String, Object], default: '' },
   // "now", for tests and a frozen screen.
   now: { type: Number, default: undefined },
+  // The issue whose page this is, among its parent's sub-issues.
+  here: Boolean,
 });
 const emit = defineEmits(['open']);
 

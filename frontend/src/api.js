@@ -2193,3 +2193,66 @@ export function addProjectWorkspace(teamId, projectId, workspaceId) {
 export function removeProjectWorkspace(teamId, projectId, workspaceId) {
   return teamCall(projectPath(teamId, projectId, `workspaces/${enc(workspaceId)}`), 'Failed to remove the workspace', { method: 'DELETE' });
 }
+
+// ── Team issues ─────────────────────────────────────────────────────────────
+// A team's issues, numbered in the team ("PLT-12"). Reads take the id or the
+// identifier; writes take the id and the `version` read (409, `conflict:
+// true`, when someone changed it since). Creating is limited per account
+// (429, naming the limit).
+
+const issuePath = (teamId, issueId, rest = '') => `/teams/${enc(teamId)}/issues/${enc(issueId)}${rest ? `/${rest}` : ''}`;
+
+// A page of issues, without descriptions: { issues, nextCursor }. `assignee`
+// is "me", "unassigned" or a user id; `workedBy` "me" or a user id; `parent`
+// an issue id or "none"; `status` and `priority` comma-separated.
+export function searchIssues(teamId, filters = {}) {
+  const params = new URLSearchParams();
+  for (const k of ['q', 'project', 'milestone', 'status', 'priority', 'assignee', 'workedBy', 'parent', 'limit', 'cursor']) {
+    if (filters[k]) params.append(k, filters[k]);
+  }
+  const query = params.toString();
+  return teamCall(`/teams/${enc(teamId)}/issues${query ? `?${query}` : ''}`, 'Failed to load the issues');
+}
+
+// { issue, parent, subIssues, tasks }, by id or identifier.
+export function getIssue(teamId, issueId) {
+  return teamCall(issuePath(teamId, issueId), 'Failed to load the issue');
+}
+
+// `fields`: projectId and title, required; description, status, priority,
+// milestoneId, parentId, assigneeUserId, dueDate. The issue as getIssue answers it.
+export function createIssue(teamId, fields) {
+  return teamCall(`/teams/${enc(teamId)}/issues`, 'Failed to create the issue', { method: 'POST', body: fields });
+}
+
+// Only the fields sent change; "" clears an id or the due date. The issue.
+export function updateIssue(teamId, issueId, fields, version) {
+  return teamCall(issuePath(teamId, issueId), 'Failed to save the issue', { method: 'PATCH', body: { ...fields, version } });
+}
+
+// Its tasks stop working on it; its sub-issues become top level.
+export function deleteIssue(teamId, issueId, version) {
+  return teamCall(atVersion(issuePath(teamId, issueId), version), 'Failed to delete the issue', { method: 'DELETE' });
+}
+
+// A task on the issue in one of your workspaces, put on its project when it
+// is not. `fields`: workspaceId; assignee, chosenAgent, chosenModel,
+// chosenEffort, allowAllCommands, clearContext, title, body.
+// { issue, task, workspace, mappedWorkspaceId }.
+export function workOnIssue(teamId, issueId, fields) {
+  return teamCall(issuePath(teamId, issueId, 'work'), 'Failed to start the task', { method: 'POST', body: fields });
+}
+
+// The task stops working on the issue, which keeps its status.
+export function unlinkIssueTask(teamId, issueId, taskId) {
+  return teamCall(issuePath(teamId, issueId, `tasks/${enc(taskId)}`), 'Failed to unlink the task', { method: 'DELETE' });
+}
+
+// What happened to it, oldest first: { activities, nextCursor }.
+export function getIssueHistory(teamId, issueId, { limit = 0, cursor = '' } = {}) {
+  const params = new URLSearchParams();
+  if (limit) params.append('limit', limit);
+  if (cursor) params.append('cursor', cursor);
+  const query = params.toString();
+  return teamCall(issuePath(teamId, issueId, `history${query ? `?${query}` : ''}`), 'Failed to load the history');
+}

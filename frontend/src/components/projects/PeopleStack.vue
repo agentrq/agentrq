@@ -37,6 +37,8 @@ const props = defineProps({
   // What they are doing, before their names in the tooltip.
   title: { type: String, default: 'Working on it now' },
   position: { type: String, default: 'top' },
+  // How many there are, when only some of them came: "+N" counts the rest.
+  total: { type: Number, default: 0 },
 });
 
 const tooltip = useTooltipStore();
@@ -47,9 +49,11 @@ const pointer = ref('');
 const faces = computed(() => props.people.filter((p, i) => !p.owner?.userId
   || props.people.findIndex((q) => q.owner?.userId === p.owner.userId) === i));
 const shown = computed(() => faces.value.slice(0, MAX));
-const more = computed(() => Math.max(0, faces.value.length - MAX));
+const more = computed(() => Math.max(0, Math.max(props.total, faces.value.length) - MAX));
+// Those the tooltip cannot name, when only some came.
+const unnamed = computed(() => Math.max(0, props.total - props.people.length));
 const nameOf = (p) => [p.owner?.name || p.owner?.email || 'Someone', p.workspace, p.agent].filter(Boolean).join(' · ');
-const tip = computed(() => `${props.title}: ${props.people.map(nameOf).join(', ')}`);
+const tip = computed(() => `${props.title}: ${props.people.map(nameOf).join(', ')}${unnamed.value ? ` and ${unnamed.value} more` : ''}`);
 
 const show = (e) => tooltip.show(e, tip.value, props.position);
 const hide = () => tooltip.hide();

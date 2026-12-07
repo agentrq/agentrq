@@ -302,6 +302,7 @@ describe('the navigate tool\'s map of the interface', () => {
     '/teams/tm1/skills/tdd',
     '/teams/tm1/projects',
     '/teams/tm1/projects/p1',
+    '/teams/tm1/issues/PLT-1',
     '/invitations',
     '/settings?tab=presets',
   ];
