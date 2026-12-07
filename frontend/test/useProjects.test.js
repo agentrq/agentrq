@@ -125,6 +125,19 @@ describe('a project\'s links and workspaces', () => {
     expect(linkItems()).toEqual([])
   })
 
+  it('keeps who found a link in a task\'s reply, and the task, and nothing of the kind for one added by hand', () => {
+    const by = { userId: 'u1' }
+    expect(linkItems([
+      { id: 'l1', url: 'https://x.test', title: 'X', addedBy: by, source: 'auto', agent: 'codex', workspace: 'api', fromTaskTitle: 'Fix it' },
+      { id: 'l2', docId: 'd1', title: 'Plan', addedBy: by, source: 'auto' },
+      { id: 'l3', url: 'https://y.test', title: 'Y', addedBy: by, source: 'manual', agent: 'codex' },
+    ])).toEqual([
+      { id: 'l1', kind: 'url', url: 'https://x.test', title: 'X', addedBy: by, found: true, agent: 'codex', workspace: 'api', fromTask: 'Fix it' },
+      { id: 'l2', kind: 'pano', targetId: 'd1', title: 'Plan', addedBy: by, found: true, agent: '', workspace: '', fromTask: '' },
+      { id: 'l3', kind: 'url', url: 'https://y.test', title: 'Y', addedBy: by },
+    ])
+  })
+
   it('puts each team workspace on one row, with each owner once, by name', () => {
     const ada = { userId: 'a' }
     const bea = { userId: 'b' }

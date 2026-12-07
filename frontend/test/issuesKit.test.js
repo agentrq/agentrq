@@ -183,6 +183,12 @@ describe('the history', () => {
     [{ action: 'taskUnlinked' }, 'unlinked its task in a workspace'],
     [{ action: 'linkAdded', to: 'https://x.test' }, 'linked https://x.test'],
     [{ action: 'linkRemoved', to: 'https://x.test' }, 'removed the link https://x.test'],
+    [{ action: 'linkAdded', linkTitle: 'r#12', linkUrl: 'https://x.test/12' }, 'linked r#12'],
+    [{ action: 'linkAdded', linkUrl: 'https://x.test/12' }, 'linked https://x.test/12'],
+    [{ action: 'linkAdded' }, 'linked a link'],
+    [{ action: 'linkRemoved', linkTitle: 'Spec', linkUrl: 'https://x.test/s' }, 'removed the link Spec'],
+    [{ action: 'linkRemoved', linkUrl: 'https://x.test/s' }, 'removed the link https://x.test/s'],
+    [{ action: 'linkRemoved' }, 'removed the link'],
     [{ action: 'somethingNew' }, 'edited it'],
   ])('says %j as "%s"', (activity, words) => {
     expect(historyPhrase(activity)).toBe(words);
@@ -191,6 +197,13 @@ describe('the history', () => {
   it('names the member who made a change, or someone', () => {
     expect(historyWho({ actor: ada })).toEqual({ name: 'Ada', where: '' });
     expect(historyWho({})).toEqual({ name: 'Someone', where: '' });
+  });
+
+  it('names an event trigger for the creation of an issue it created, and only that', () => {
+    expect(historyWho({ action: 'created', actor: ada }, {}, true)).toEqual({ name: "Ada's event trigger", where: '' });
+    expect(historyWho({ action: 'created' }, {}, true)).toEqual({ name: "A member's event trigger", where: '' });
+    expect(historyWho({ action: 'created', actor: ada }, {}, false)).toEqual({ name: 'Ada', where: '' });
+    expect(historyWho({ action: 'edited', actor: ada }, {}, true)).toEqual({ name: 'Ada', where: '' });
   });
 
   it('names the agent that made a change, in the workspace it worked in', () => {

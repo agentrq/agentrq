@@ -712,6 +712,9 @@ describe('each tool calls the interface the way the UI does', () => {
     ['manageTeamIssues', { action: 'delete', teamId: 'tm1', issueId: 'i1', version: 3 }, 'deleteIssue', ['tm1', 'i1', 3]],
     ['manageTeamIssues', { action: 'workOn', teamId: 'tm1', issueId: 'i1', workspaceId: 'ws1', chosenAgent: 'claude' }, 'workOnIssue', ['tm1', 'i1', { workspaceId: 'ws1', chosenAgent: 'claude' }]],
     ['manageTeamIssues', { action: 'unlinkTask', teamId: 'tm1', issueId: 'i1', taskId: 't1' }, 'unlinkIssueTask', ['tm1', 'i1', 't1']],
+    ['manageTeamIssues', { action: 'addLink', teamId: 'tm1', issueId: 'i1', docId: 'd1', url: 'https://ignored.test' }, 'addIssueLink', ['tm1', 'i1', { docId: 'd1' }]],
+    ['manageTeamIssues', { action: 'addLink', teamId: 'tm1', issueId: 'i1', url: 'https://x.test', title: 'X' }, 'addIssueLink', ['tm1', 'i1', { url: 'https://x.test', title: 'X' }]],
+    ['manageTeamIssues', { action: 'removeLink', teamId: 'tm1', issueId: 'i1', linkId: 'l1' }, 'removeIssueLink', ['tm1', 'i1', 'l1']],
     ['cloneTeamTask', { teamId: 'tm1', taskId: 't1', workspaceId: 'ws1' }, 'cloneTeamTask', ['tm1', 't1', 'ws1', 'human']],
     ['cloneTeamTask', { teamId: 'tm1', taskId: 't1', workspaceId: 'ws1', assignee: 'agent' }, 'cloneTeamTask', ['tm1', 't1', 'ws1', 'agent']],
   ];

@@ -9,7 +9,8 @@ import { signInAs } from '../lib/users.js'
 // A team's issues, walked by two members: Ada files an issue and a
 // sub-issue; Bea sets herself as its assignee; Ada works on it in her
 // workspace. The task's agent moves it, and the issue moves live on Bea's
-// board, where it cannot be dragged while the task is open; the task
+// board, where it cannot be dragged while the task is open. A link in the
+// agent's reply shows on the issue live; one removed stays removed. The task
 // completes and the issue with it, and its history shows each step, the
 // agent's in its workspace.
 
@@ -34,6 +35,17 @@ async function shots(page, name) {
   await theme(page, true)
   await page.waitForTimeout(250)
   await page.screenshot({ path: test.info().outputPath(`${name}-dark.png`), animations: 'disabled' })
+  await theme(page, false)
+}
+// One section, light and dark.
+async function sectionShots(page, loc, name) {
+  for (const b of await page.getByRole('button', { name: 'Dismiss' }).all()) await b.click().catch(() => {})
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(500)
+  await loc.screenshot({ path: test.info().outputPath(`${name}-light.png`), animations: 'disabled' })
+  await theme(page, true)
+  await page.waitForTimeout(250)
+  await loc.screenshot({ path: test.info().outputPath(`${name}-dark.png`), animations: 'disabled' })
   await theme(page, false)
 }
 const tall = async (loc) => Math.round((await loc.boundingBox()).height)
@@ -179,6 +191,43 @@ test('an issue filed by one member is worked on in another\'s workspace and foll
   const agent = await agentSession(ada, ws.id, { client: 'claude-code' })
   await agent('task', { action: 'updateStatus', payload: { taskId, status: 'ongoing' } })
   await expect(bea.getByTestId('board-col-ongoing').getByTestId('board-card').filter({ hasText: PLT1 })).toBeVisible()
+
+  // The agent's reply names a pull request: it shows on Ada's open issue
+  // page live, with the pull requests, saying which agent found it in which task.
+  const PR = 'https://github.com/agentrq/agentrq/pull/1758'
+  await agent('task', { action: 'reply', payload: { taskId, text: `Opened ${PR} for it.` } })
+  const links = ada.getByTestId('issue-links')
+  const prRow = links.getByTestId('links-pr').getByTestId('link-row')
+  await expect(prRow).toHaveCount(1)
+  await expect(prRow).toContainText('#1758')
+  await expect(prRow.getByTestId('link-from')).toHaveText(started.task.title)
+  await expect(prRow.getByTestId('link-by')).toHaveAttribute('title', `Found by Claude Code in ${ws.name}, in the task “${started.task.title}”`)
+  await expect(ada.getByTestId('history-row').filter({ hasText: 'linked' })).toHaveCount(1)
+
+  // Ada adds one by hand; only http and https are taken.
+  await links.getByTestId('issue-add-link').click()
+  const adding = ada.getByTestId('add-link-modal')
+  await adding.getByTestId('link-kind-url').click()
+  await adding.getByTestId('link-url').fill('ftp://example.com/spec')
+  await expect(adding.getByTestId('link-add')).toBeDisabled()
+  await adding.getByTestId('link-url').fill('https://example.com/spec')
+  await adding.getByTestId('link-title').fill('The spec')
+  await adding.getByTestId('link-add').click()
+  await expect(adding).toBeHidden()
+  const specRow = links.getByTestId('links-external').getByTestId('link-row')
+  await expect(specRow).toContainText('The spec')
+  await expect(specRow.getByTestId('link-by')).toHaveAttribute('title', 'Added by Ada')
+  await links.scrollIntoViewIfNeeded()
+  await sectionShots(ada, links, 'issue-links')
+
+  // Removed, the pull request stays removed when the agent names it again.
+  await prRow.hover()
+  await prRow.getByTestId('link-remove').click()
+  await expect(links.getByTestId('links-pr')).toHaveCount(0)
+  // The notes arriving shows the reply was read.
+  await agent('task', { action: 'reply', payload: { taskId, text: `Still ${PR}, and https://example.com/notes too.` } })
+  await expect(links.getByTestId('links-external').getByTestId('link-row')).toHaveCount(2)
+  await expect(links.getByTestId('links-pr')).toHaveCount(0)
   await shots(bea, 'issues-board')
 
   // Its status follows the task: the board will not move it.
@@ -241,6 +290,8 @@ test('an issue filed by one member is worked on in another\'s workspace and foll
   await ada.goto(`/teams/${team.id}/issues/PLT-1`)
   await expect(ada.getByTestId('issue-heading')).toBeVisible()
   await shots(ada, 'issue-phone')
+  await ada.getByTestId('issue-links').scrollIntoViewIfNeeded()
+  await sectionShots(ada, ada.getByTestId('issue-links'), 'issue-links-phone')
   await ada.getByTestId('work-open').click()
   await expect(ada.getByTestId('work-modal')).toBeVisible()
   await shots(ada, 'work-on-it-phone')

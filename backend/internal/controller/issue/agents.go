@@ -6,6 +6,7 @@ package issue
 
 import (
 	"context"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -53,6 +54,7 @@ func name[T any](ctx context.Context, agents Agents, rows []T, agent func(*T) (*
 func issueAgent(r *base.IssueRow) (*string, int64)            { return &r.AgentName, r.AgentID }
 func taskAgent(r *base.IssueTaskRow) (*string, int64)         { return &r.AgentName, r.AgentID }
 func activityAgent(r *base.IssueActivityRow) (*string, int64) { return &r.AgentName, r.AgentID }
+func linkAgent(r *base.IssueLinkRow) (*string, int64)         { return &r.AgentName, r.AgentID }
 
 func (r namedRepository) one(ctx context.Context, row base.IssueRow, err error) (base.IssueRow, error) {
 	if err != nil {
@@ -98,5 +100,11 @@ func (r namedRepository) ListIssueTasks(ctx context.Context, issueID int64) ([]b
 func (r namedRepository) ListIssueActivities(ctx context.Context, issueID int64, limit int, after int64) ([]base.IssueActivityRow, error) {
 	rows, err := r.Repository.ListIssueActivities(ctx, issueID, limit, after)
 	name(ctx, r.agents, rows, activityAgent)
+	return rows, err
+}
+
+func (r namedRepository) ListIssueLinks(ctx context.Context, issueID int64, now time.Time) ([]base.IssueLinkRow, error) {
+	rows, err := r.Repository.ListIssueLinks(ctx, issueID, now)
+	name(ctx, r.agents, rows, linkAgent)
 	return rows, err
 }

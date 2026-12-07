@@ -11,7 +11,7 @@ import { CHANGED_ELSEWHERE, workspaceCandidates } from './useProjects';
 import { PEOPLE, agentLabel, isOpenTask, issueRowOf, issueStatusLabel, priorityLabel } from '../utils/projects';
 
 /** One sentence on what an issue is, for a project that has none yet. */
-export const ISSUE_ABOUT = 'An issue is one piece of the project\'s work: a member files it, and an agent in one of your workspaces works on it, its status following the task.';
+export const ISSUE_ABOUT = 'An issue is one piece of the project\'s work: a member files it, and an agent in one of your workspaces works on it, its status following the task. Your supervisor can file issues and dispatch them to your workspaces too.';
 
 /**
  * The search a project's Issues tab asks for: its project, and the toolbar's
@@ -91,8 +91,8 @@ export function historyPhrase(a) {
     case 'parentChanged': return a.to ? `made it a sub-issue of ${a.to}` : 'made it a top-level issue';
     case 'taskLinked': return `started a task on it in ${a.workspace || 'a workspace'}`;
     case 'taskUnlinked': return `unlinked its task in ${a.workspace || 'a workspace'}`;
-    case 'linkAdded': return `linked ${a.to}`;
-    case 'linkRemoved': return `removed the link ${a.to}`;
+    case 'linkAdded': return `linked ${a.linkTitle || a.linkUrl || a.to || 'a link'}`;
+    case 'linkRemoved': return `removed the link ${a.linkTitle || a.linkUrl || a.to || ''}`.trimEnd();
     default: return 'edited it';
   }
 }
@@ -100,9 +100,11 @@ export function historyPhrase(a) {
 /**
  * Who a history row names: the agent, in the workspace it worked in, when an
  * agent made the change; else the member. `workspaces` names a workspace id
- * (the issue's tasks know theirs).
+ * (the issue's tasks know theirs). An issue an event trigger created was
+ * created by its owner's trigger, not the owner.
  */
-export function historyWho(a, workspaces = {}) {
+export function historyWho(a, workspaces = {}, triggered = false) {
+  if (a.action === 'created' && triggered) return { name: `${a.actor?.name || 'A member'}'s event trigger`, where: '' };
   if (!a.agent) return { name: a.actor?.name || 'Someone', where: '' };
   return { name: agentLabel(a.agent), where: workspaces[a.byWorkspaceId] || a.workspace || '' };
 }

@@ -240,6 +240,8 @@ const TEAM_ISSUE_WRITES = (api) => ({
   delete: ({ teamId, issueId, version }) => api.deleteIssue(teamId, issueId, version),
   workOn: (input) => api.workOnIssue(input.teamId, input.issueId, pick(input, WORK_FIELDS)),
   unlinkTask: ({ teamId, issueId, taskId }) => api.unlinkIssueTask(teamId, issueId, taskId),
+  addLink: ({ teamId, issueId, docId, url, title }) => api.addIssueLink(teamId, issueId, docId ? { docId } : { url, title }),
+  removeLink: ({ teamId, issueId, linkId }) => api.removeIssueLink(teamId, issueId, linkId),
 })
 
 /** Where a manageTeamIssues action shows: the issue's page (an update answers the issue, a create its detail,
@@ -1989,8 +1991,9 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         'parentId, assigneeUserId, dueDate), update (issueId, version, the fields to change; "" clears an ID or the due date; the ' +
         'status is refused while a task is open on it), delete (issueId, version), workOn (issueId, workspaceId: one of yours; ' +
         'assignee, chosenAgent, chosenModel, chosenEffort, allowAllCommands, clearContext, title, body: starts a task on it there, one ' +
-        'open task at a time), unlinkTask (issueId, taskId). A change from an old version is 409, conflict: true: read again. ' +
-        'Creating is limited (429).',
+        'open task at a time), unlinkTask (issueId, taskId), addLink (issueId; docId: a Pano doc, or url and an optional title), ' +
+        'removeLink (issueId, linkId: it stays removed when its tasks mention it again). A change from an old version is 409, ' +
+        'conflict: true: read again. Creating, and an issue\'s links past its cap, are refused with 429.',
       properties: {
         action: { type: 'string', enum: Object.keys(TEAM_ISSUE_WRITES({})), description: 'What to change.' },
         teamId: TEAM_ID,
@@ -2015,6 +2018,9 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         clearContext: { type: 'boolean', description: 'For workOn.' },
         body: str('For workOn: the task\'s body.'),
         taskId: str('For unlinkTask: a task worked on it.'),
+        docId: str('For addLink: a Pano doc\'s ID.'),
+        url: str('For addLink: an http or https URL.'),
+        linkId: str('For removeLink: a link\'s ID, as get reports it.'),
       },
       required: ['action', 'teamId'],
       destructive: true,

@@ -26,6 +26,7 @@ vi.mock('../src/api', async (importOriginal) => ({
   updateIssue: vi.fn(),
   deleteIssue: vi.fn(),
   unlinkIssueTask: vi.fn(),
+  removeIssueLink: vi.fn(),
 }));
 
 vi.mock('../src/useEventBus', async () => {
@@ -66,7 +67,8 @@ vi.mock('../src/components/projects/EditIssueModal.vue', () => standIn('EditIssu
 vi.mock('../src/components/DeleteModal.vue', () => standIn('DeleteModal', ['show', 'title', 'message', 'confirmLabel'], {
   keyOf: (p) => `delete:${p.title}`,
 }));
-vi.mock('../src/components/projects/LinkGroups.vue', () => standIn('LinkGroups', ['links', 'teamId', 'empty']));
+vi.mock('../src/components/projects/LinkGroups.vue', () => standIn('LinkGroups', ['links', 'teamId', 'empty', 'removable']));
+vi.mock('../src/components/projects/AddLinkModal.vue', () => standIn('AddLinkModal', ['show', 'teamId', 'issueId', 'links']));
 // A menu draws its icon slot for no option and for each option, as the real
 // one does for its button and its list.
 vi.mock('../src/components/projects/PropertyMenu.vue', () => standIn('PropertyMenu', ['modelValue', 'options', 'ariaLabel', 'placeholder', 'disabled', 'reason', 'lockedTip'], {
@@ -308,7 +310,10 @@ describe('TeamIssueView', () => {
     // No one named it: a placeholder face, and no day.
     expect(text($('[data-test="issue-created"]'))).toBe('? ·');
     expect($('[data-test="subissue-progress"]')).toBeNull();
-    expect($('[data-test="issue-links"]')).toBeNull();
+    // No links yet: the section stays, with its way to add one.
+    expect(text($('[data-test="issue-links"] h2'))).toBe('Links 0');
+    expect(stub('LinkGroups').props.links).toEqual([]);
+    expect($('[data-test="issue-add-link"]')).not.toBeNull();
     expect(text($('[data-test="issue-no-tasks"]'))).toContain('No one yet');
     expect($('[data-test="work-open"]').disabled).toBe(false);
     expect($('[data-test="work-open"]').getAttribute('aria-describedby')).toBeNull();
@@ -503,6 +508,53 @@ describe('TeamIssueView', () => {
     await mount();
     await emit('WorkOnIssueModal', 'started', { issue: { issue: { ...ISSUE, version: 4 } } });
     expect(toasts()).toEqual(['Task created in your workspace']);
+  });
+
+  it('adds a link through AddLinkModal and removes one, which the page reads again; a refused remove says why', async () => {
+    await mount();
+    // Set bare, as the template writes it: the stand-in takes it untyped.
+    expect(stub('LinkGroups').props.removable).toBe('');
+    expect(stub('AddLinkModal').props.show).toBe(false);
+    await click($('[data-test="issue-add-link"]'));
+    expect(stub('AddLinkModal').props).toMatchObject({ show: true, teamId: 't1', issueId: 'i1' });
+    expect(stub('AddLinkModal').props.links).toHaveLength(1);
+    await emit('AddLinkModal', 'close');
+    expect(stub('AddLinkModal').props.show).toBe(false);
+
+    await click($('[data-test="issue-add-link"]'));
+    const added = { id: 'l2', url: 'https://x.test/a', title: 'A', source: 'manual', addedBy: alice };
+    api.getIssue.mockResolvedValue(detail({ links: [detail().links[0], added] }));
+    const reads = api.getIssue.mock.calls.length;
+    await emit('AddLinkModal', 'added', added);
+    expect(stub('AddLinkModal').props.show).toBe(false);
+    expect(text($('[data-test="issue-links"] h2'))).toBe('Links 2');
+    await vi.waitFor(() => expect(api.getIssue.mock.calls.length).toBeGreaterThan(reads));
+
+    api.removeIssueLink.mockResolvedValue(undefined);
+    api.getIssue.mockResolvedValue(detail({ links: [added] }));
+    await emit('LinkGroups', 'remove', { id: 'l1' });
+    expect(api.removeIssueLink).toHaveBeenCalledWith('t1', 'i1', 'l1');
+    expect(stub('LinkGroups').props.links.map((l) => l.id)).toEqual(['l2']);
+
+    api.removeIssueLink.mockRejectedValueOnce(failure(500, 'failed to remove the link'));
+    await emit('LinkGroups', 'remove', { id: 'l2' });
+    expect(toasts()).toEqual(['Failed to remove the link']);
+    expect(stub('LinkGroups').props.links.map((l) => l.id)).toEqual(['l2']);
+  });
+
+  it('a link found in a task\'s reply carries the agent, its workspace and the task', async () => {
+    api.getIssue.mockResolvedValue(detail({ links: [{ id: 'l3', url: 'https://github.com/x/y/pull/3', title: 'r#3', source: 'auto', agent: 'claude-code', workspace: 'api', fromTaskTitle: 'Sync it', addedBy: bob }] }));
+    await mount();
+    expect(stub('LinkGroups').props.links).toEqual([{ id: 'l3', kind: 'url', url: 'https://github.com/x/y/pull/3', title: 'r#3', addedBy: bob, found: true, agent: 'claude-code', workspace: 'api', fromTask: 'Sync it' }]);
+  });
+
+  it('an issue an event trigger created says so in its byline and its history', async () => {
+    api.getIssue.mockResolvedValue(detail({ issue: { ...ISSUE, triggerId: 'e1' } }));
+    await mount();
+    expect(text($('[data-test="issue-created"]'))).toContain("Alice's event trigger ·");
+    const history = $$('[data-test="history-row"]').map(text);
+    expect(history[0]).toContain("Alice's event trigger created the issue");
+    expect(history[1]).toContain('Claude Code in api moved it to Ongoing');
   });
 
   it("unlinks a task through DeleteModal, saying whose it is, and a refused unlink says why", async () => {

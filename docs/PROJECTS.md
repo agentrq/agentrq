@@ -152,11 +152,12 @@ Only the title is required. You can also write a description (markdown), and cho
 
 ### An issue's page
 
-An issue opens at `/teams/<team>/issues/PLT-12`. The page shows the title and description, with the properties beside them: assignee, status, priority, milestone, project, parent, due date, and who created it and when. Change any of them in place. The pencil edits the title and description, and the bin deletes the issue, asking first.
+An issue opens at `/teams/<team>/issues/PLT-12`. The page shows the title and description, with the properties beside them: assignee, status, priority, milestone, project, parent, due date, and who created it and when ("Ada's event trigger" for an issue an event created, in its history too). Change any of them in place. The pencil edits the title and description, and the bin deletes the issue, asking first.
 
 - **Sub-issues**, one level deep, with how many are completed. **Add a sub-issue** files one under this issue. A sub-issue's page shows its parent's list instead, itself marked "This issue", and adds to the parent.
 - **Worked on by**: every task that worked on the issue, newest first, the open one on top, with its member, workspace, agent, status and date. A row opens its task in team mode. Any member can unlink a task from the issue, to free an issue whose task was abandoned: the task itself stays, and the issue keeps its status.
 - **Work on it in my workspace** opens a dialog that creates the next task. It says who the assignee will be ("You'll be the assignee", or "Assigned to Bea; that stays"). Your workspaces already on the project come first; one of your others shared with the team adds it to the project, and the dialog says so. With one workspace to offer, it is named instead of asked. The task's title and instructions start from the issue and can be changed, and you choose the agent as in New Task. While a task is open the button is off, and the page says whose workspace has it.
+- **Links**: what its tasks' replies mentioned and what members added, grouped as a task's Links panel (pull requests, issues, runs, Pano, tasks, external). A link found in a reply names its task beside it, and its agent and workspace on hover; one added by hand shows who added it. **Add a link** takes a Pano doc or an http or https URL; the ✕ removes one, and it stays removed when a task mentions it again. The section updates live as a task's agent replies. Past the issue's limit of links (removed ones count too) the dialog says so.
 - **History**: each change, who made it, and when an agent made it, which agent in which workspace ("Claude Code in agentrq-code moved it to Ongoing").
 
 **The status follows the task.** While a task is open the status cannot be set, and says "Follows Ada's open task". Once every task is closed you can set it by hand, and the page says "Its tasks are closed; set it by hand. The next change to a task sets it again."
@@ -177,4 +178,4 @@ The web app's WebMCP catalogue has the same actions (see [WebMCP](WEBMCP.md)):
 - `manageTeamProjects`: `create`, `update`, `delete`, `addMilestone`, `updateMilestone`, `deleteMilestone`, `addLink`, `removeLink`, `addWorkspace`, `removeWorkspace`. A change to a project or a milestone sends the `version` it read.
 - `manageTeam` `setIssueKey` sets the team's key, once.
 - `readTeamIssues`: `search` (by project, milestone, status, priority, assignee, who worked on it, parent and words of the title or the identifier, a page at a time), `get` (an issue with its parent, sub-issues and tasks) and `history`.
-- `manageTeamIssues`: `create`, `update`, `delete`, `workOn` (create its task in one of your workspaces) and `unlinkTask`. An update or a delete sends the `version` it read.
+- `manageTeamIssues`: `create`, `update`, `delete`, `workOn` (create its task in one of your workspaces), `unlinkTask`, `addLink` and `removeLink`. An update or a delete sends the `version` it read.

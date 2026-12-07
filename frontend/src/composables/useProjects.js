@@ -113,10 +113,18 @@ export function projectProblem(err) {
   return message.charAt(0).toUpperCase() + message.slice(1);
 }
 
-/** A project's links as LinkGroups draws them: a Pano doc by its id, anything else by its URL. */
-export const linkItems = (links = []) => links.map((l) => (l.docId
-  ? { id: l.id, kind: 'pano', targetId: l.docId, title: l.title, addedBy: l.addedBy }
-  : { id: l.id, kind: 'url', url: l.url, title: l.title, addedBy: l.addedBy }));
+/**
+ * A project's or an issue's links as LinkGroups draws them: a Pano doc by its
+ * id, anything else by its URL. An issue's link found in a task's reply also
+ * carries the agent, its workspace and the task it was found in.
+ */
+export const linkItems = (links = []) => links.map((l) => {
+  const item = l.docId
+    ? { id: l.id, kind: 'pano', targetId: l.docId, title: l.title, addedBy: l.addedBy }
+    : { id: l.id, kind: 'url', url: l.url, title: l.title, addedBy: l.addedBy };
+  if (l.source !== 'auto') return item;
+  return { ...item, found: true, agent: l.agent || '', workspace: l.workspace || '', fromTask: l.fromTaskTitle || '' };
+});
 
 /**
  * The workspaces working on a project, one row per team workspace, with

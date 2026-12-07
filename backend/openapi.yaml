@@ -6703,6 +6703,7 @@ components:
         sortOrder: { type: number }
         createdBy: { $ref: '#/components/schemas/TeamOwner' }
         createdByWorkspaceId: { type: string, description: The workspace whose agent created it; absent for a person. }
+        triggerId: { type: string, description: "The event whose trigger created it, for its owner, createdBy; absent otherwise." }
         taskId: { type: string, description: The task it follows; absent for none. }
         taskStatus: { type: string }
         workspace: { allOf: [{ $ref: '#/components/schemas/IssueWorkspace' }], nullable: true }

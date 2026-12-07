@@ -111,6 +111,8 @@ describe('the team API', () => {
     ['deleteIssue', ['tm1', 'i1', 3], 'DELETE', '/teams/tm1/issues/i1?version=3'],
     ['workOnIssue', ['tm1', 'i1', { workspaceId: 'ws1', assignee: 'agent' }], 'POST', '/teams/tm1/issues/i1/work', { workspaceId: 'ws1', assignee: 'agent' }],
     ['unlinkIssueTask', ['tm1', 'i1', 't 1'], 'DELETE', '/teams/tm1/issues/i1/tasks/t%201'],
+    ['addIssueLink', ['tm1', 'i1', { url: 'https://x.test', title: '' }], 'POST', '/teams/tm1/issues/i1/links', { url: 'https://x.test', title: '' }],
+    ['removeIssueLink', ['tm1', 'i1', 'l 1'], 'DELETE', '/teams/tm1/issues/i1/links/l%201'],
     ['getIssueHistory', ['tm1', 'i1'], 'GET', '/teams/tm1/issues/i1/history'],
     ['getIssueHistory', ['tm1', 'i1', { limit: 100, cursor: 'c2' }], 'GET', '/teams/tm1/issues/i1/history?limit=100&cursor=c2'],
     ['getIssueHistory', ['tm1', 'i1', { cursor: 'c2' }], 'GET', '/teams/tm1/issues/i1/history?cursor=c2'],

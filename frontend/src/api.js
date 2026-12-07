@@ -2256,6 +2256,17 @@ export function unlinkIssueTask(teamId, issueId, taskId) {
   return teamCall(issuePath(teamId, issueId, `tasks/${enc(taskId)}`), 'Failed to unlink the task', { method: 'DELETE' });
 }
 
+// Adds a Pano doc ({ docId }) or a URL ({ url, title }) to the issue: the
+// link. A link removed before comes back.
+export function addIssueLink(teamId, issueId, link) {
+  return teamCall(issuePath(teamId, issueId, 'links'), 'Failed to add the link', { method: 'POST', body: link });
+}
+
+// The link stays removed: its tasks mentioning it again do not bring it back.
+export function removeIssueLink(teamId, issueId, linkId) {
+  return teamCall(issuePath(teamId, issueId, `links/${enc(linkId)}`), 'Failed to remove the link', { method: 'DELETE' });
+}
+
 // What happened to it, oldest first: { activities, nextCursor }.
 export function getIssueHistory(teamId, issueId, { limit = 0, cursor = '' } = {}) {
   const params = new URLSearchParams();

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -78,6 +79,12 @@ func TestIssueRowsNameAnAgentTheJoinMissed(t *testing.T) {
 	history, err := r.ListIssueActivities(ctx, 1, 10, 0)
 	if err != nil || history[0].AgentName != "claude-code" {
 		t.Errorf("history: %+v, %v", history, err)
+	}
+	// A link found in the agent's first reply names it at once.
+	m.EXPECT().ListIssueLinks(any, any, any).Return([]base.IssueLinkRow{{IssueLink: model.IssueLink{ID: 1, AgentID: 7}}, {IssueLink: model.IssueLink{ID: 2}}}, nil)
+	links, err := r.ListIssueLinks(ctx, 1, time.Time{})
+	if err != nil || links[0].AgentName != "claude-code" || links[1].AgentName != "" {
+		t.Errorf("links: %+v, %v", links, err)
 	}
 
 	// Nothing to name asks nothing.

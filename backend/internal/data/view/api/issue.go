@@ -35,6 +35,7 @@ type Issue struct {
 	SortOrder            float64         `json:"sortOrder"`
 	CreatedBy            TeamOwner       `json:"createdBy"`
 	CreatedByWorkspaceID string          `json:"createdByWorkspaceId,omitempty"`
+	TriggerID            string          `json:"triggerId,omitempty"`
 	TaskID               string          `json:"taskId,omitempty"`
 	TaskStatus           string          `json:"taskStatus,omitempty"`
 	Workspace            *IssueWorkspace `json:"workspace"`

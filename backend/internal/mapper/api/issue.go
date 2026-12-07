@@ -200,7 +200,7 @@ func FromIssueEntityToView(i entity.Issue) view.Issue {
 		ProjectName: i.ProjectName, MilestoneID: idOrEmpty(i.MilestoneID), MilestoneName: i.MilestoneName,
 		ParentID: idOrEmpty(i.ParentID), Title: i.Title, Description: i.Description, Status: i.Status.String(),
 		Priority: i.Priority.String(), SortOrder: i.SortOrder, CreatedBy: fromTeamOwnerEntity(i.CreatedBy),
-		CreatedByWorkspaceID: idOrEmpty(i.CreatedByWorkspaceID), TaskID: idOrEmpty(i.TaskID), TaskStatus: i.TaskStatus,
+		CreatedByWorkspaceID: idOrEmpty(i.CreatedByWorkspaceID), TriggerID: idOrEmpty(i.TriggerID), TaskID: idOrEmpty(i.TaskID), TaskStatus: i.TaskStatus,
 		Assignee: fromOptionalTeamOwnerEntity(i.Assignee), Worker: fromOptionalTeamOwnerEntity(i.Worker), Agent: i.Agent,
 		DueDate: i.DueDate, StartedAt: i.StartedAt, CompletedAt: i.CompletedAt, SubIssues: i.SubIssues,
 		SubIssuesCompleted: i.SubIssuesCompleted, Version: i.Version, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt,

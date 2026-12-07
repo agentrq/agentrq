@@ -122,7 +122,7 @@
             <dt :class="PROP" class="@max-[64rem]:hidden">Created</dt>
             <dd class="min-w-0 @max-[64rem]:hidden flex items-center gap-1.5 h-7 text-gray-600 dark:text-zinc-300" data-test="issue-created">
               <OwnerAvatar :owner="issue.createdBy" size="sm" />
-              <span class="truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1" :title="moment(issue.createdAt)">{{ issue.createdBy?.name }} · {{ shortDate(issue.createdAt) }}</span>
+              <span class="truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1" :title="moment(issue.createdAt)">{{ issue.createdBy?.name }}{{ issue.triggerId ? '\'s event trigger' : '' }} · {{ shortDate(issue.createdAt) }}</span>
             </dd>
           </dl>
         </aside>
@@ -197,10 +197,14 @@
             <p v-if="!tasks.length" class="py-2 text-[12px] text-gray-500 dark:text-zinc-400" data-test="issue-no-tasks">No one yet. Work on it in one of your workspaces, and its agent picks it up.</p>
           </section>
 
-          <!-- What its tasks linked: drawn from whatever the issue brings, grouped as a task's Links panel. -->
-          <section v-if="links" data-test="issue-links">
+          <!-- What its tasks' replies linked, and what members added, grouped as a task's Links panel. A removed link stays removed. -->
+          <section data-test="issue-links">
             <h2 :class="SECTION">Links <span class="font-normal text-gray-400 dark:text-zinc-500 tabular-nums">{{ links.length }}</span></h2>
-            <LinkGroups :links="linkItems(links)" :team-id="teamId" empty="No links yet: the pull requests, runs and docs its tasks mention show here." />
+            <LinkGroups :links="linkItems(links)" :team-id="teamId" removable empty="No links yet: the pull requests, runs and docs its tasks mention show here." @remove="removeLink" />
+            <button type="button" :class="QUIET_ADD" class="mt-2" data-test="issue-add-link" @click="addingLink = true">
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" /></svg>
+              <span class="[text-box:trim-both_cap_alphabetic]">Add a link</span>
+            </button>
           </section>
 
           <section data-test="issue-history">
@@ -213,7 +217,7 @@
                   <OwnerAvatar v-else :owner="h.actor" size="sm" title="" />
                 </span>
                 <span class="min-w-0 flex-1 text-gray-600 dark:text-zinc-400 [text-box:trim-both_cap_alphabetic]">
-                  <span class="font-medium text-gray-900 dark:text-zinc-100">{{ historyWho(h, workspaceNames).name }}</span>
+                  <span class="font-medium text-gray-900 dark:text-zinc-100">{{ historyWho(h, workspaceNames, !!issue.triggerId).name }}</span>
                   <template v-if="historyWho(h, workspaceNames).where"> in {{ historyWho(h, workspaceNames).where }}</template>
                   {{ ' ' + historyPhrase(h) }}
                 </span>
@@ -228,6 +232,7 @@
                         @close="working = false" @started="onStarted" />
       <NewIssueModal :show="creating" :team-id="teamId" :project-id="issue.projectId" :parent-id="creatingParent" :members="members"
                      @close="creating = false" @created="onCreated" />
+      <AddLinkModal :show="addingLink" :team-id="teamId" :issue-id="issue.id" :links="links" @close="addingLink = false" @added="onLinkAdded" />
       <EditIssueModal :show="editing" :team-id="teamId" :issue="issue" @close="editing = false" @saved="onEdited" />
       <DeleteModal :show="deleting" title="Delete issue" :message="deleteMessage" confirm-label="Delete issue" @close="deleting = false" @confirm="remove" />
       <DeleteModal :show="!!unlinking" title="Unlink the task" :message="unlinkMessage" confirm-label="Unlink" @close="unlinking = null" @confirm="unlink" />
@@ -240,6 +245,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import * as api from '../api';
 import AgentIcon from '../components/AgentIcon.vue';
+import AddLinkModal from '../components/projects/AddLinkModal.vue';
 import DeleteModal from '../components/DeleteModal.vue';
 import LoadingState from '../components/LoadingState.vue';
 import MarkdownBody from '../components/MarkdownBody.vue';
@@ -291,7 +297,8 @@ const raw = ref(null);
 const parent = ref(null);
 const siblings = ref([]);
 const tasks = ref([]);
-const links = ref(null);
+const links = ref([]);
+const addingLink = ref(false);
 const history = ref([]);
 const project = ref(null);
 const projects = ref([]);
@@ -367,7 +374,7 @@ async function load({ quiet = false } = {}) {
     parent.value = detail.parent ? issueRowOf(detail.parent) : null;
     siblings.value = (parentDetail ? parentDetail.subIssues : detail.subIssues || []).map(issueRowOf);
     tasks.value = sortTasks(detail.tasks || []);
-    links.value = Array.isArray(detail.links) ? detail.links : null;
+    links.value = detail.links || [];
     history.value = history_;
     project.value = { ...proj.project, milestones: proj.milestones || [], workspaces: proj.workspaces || [] };
     projects.value = all.projects;
@@ -461,6 +468,23 @@ async function unlink() {
   try {
     await api.unlinkIssueTask(teamId.value, raw.value.id, t.taskId);
     tasks.value = tasks.value.filter((x) => x.taskId !== t.taskId);
+    reload();
+  } catch (err) {
+    notifyError(issueProblem(err));
+  }
+}
+
+function onLinkAdded(l) {
+  addingLink.value = false;
+  links.value = [...links.value.filter((x) => x.id !== l.id), l];
+  reload();
+}
+
+// Removed, it stays removed: a task mentioning it again does not bring it back.
+async function removeLink(item) {
+  try {
+    await api.removeIssueLink(teamId.value, raw.value.id, item.id);
+    links.value = links.value.filter((l) => l.id !== item.id);
     reload();
   } catch (err) {
     notifyError(issueProblem(err));

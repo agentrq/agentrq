@@ -170,6 +170,51 @@ describe('LinkGroups', () => {
     expect($('[data-test=links-pano]')).not.toBeNull();
   });
 
+  it('names the task a link was found in beside it, and who found it there in the tooltip', async () => {
+    const ada = { userId: 'u1', name: 'Ada' };
+    const { $$ } = mount({
+      links: [
+        { id: 'f1', kind: 'url', url: 'https://example.com/a', title: 'A', found: true, agent: 'claude-code', workspace: 'api', fromTask: 'Fix login', addedBy: ada },
+        { id: 'f2', kind: 'url', url: 'https://example.com/b', title: 'B', found: true, agent: 'codex', addedBy: ada },
+        { id: 'f3', kind: 'url', url: 'https://example.com/c', title: 'C', found: true, fromTask: 'Ship it', addedBy: ada },
+        { id: 'f4', kind: 'url', url: 'https://example.com/d', title: 'D', found: true },
+        { id: 'f5', kind: 'url', url: 'https://example.com/e', title: 'E' },
+      ],
+    });
+    await settle();
+    const rows = $$('[data-test=link-row]');
+    const by = (r) => r.querySelector('[data-test=link-by]');
+    expect(rows.map((r) => by(r).getAttribute('title'))).toEqual([
+      'Found by Claude Code in api, in the task “Fix login”',
+      'Found by Codex, in a task',
+      'Found in the task “Ship it” of Ada',
+      'Found in a task',
+      null,
+    ]);
+    // Read aloud as well as hovered, and nothing to read with no one named.
+    expect(by(rows[0]).getAttribute('aria-label')).toBe('Found by Claude Code in api, in the task “Fix login”');
+    expect(by(rows[0]).getAttribute('role')).toBe('img');
+    expect(by(rows[4]).getAttribute('role')).toBeNull();
+    const from = rows.map((r) => r.querySelector('[data-test=link-from]'));
+    expect(from[0].textContent).toBe('Fix login');
+    expect(from[0].getAttribute('title')).toBe('Found by Claude Code in api, in the task “Fix login”');
+    expect(from[0].className).toContain('truncate');
+    expect(from[2].textContent).toBe('Ship it');
+    expect([from[1], from[3], from[4]]).toEqual([null, null, null]);
+  });
+
+  it('leaves out a numbered link\'s title when it only says its repository and number again', async () => {
+    const { $$ } = mount({
+      links: [
+        { id: 'n1', kind: 'url', url: 'https://github.com/agentrq/agentrq/pull/1758', title: 'agentrq#1758' },
+        { id: 'n2', kind: 'url', url: 'https://github.com/agentrq/agentrq/pull/1759', title: 'Event triggers' },
+      ],
+    });
+    await settle();
+    const titles = $$('[data-test=link-row]').map((r) => r.querySelector('[data-test=link-title]')?.textContent ?? null);
+    expect(titles).toEqual([null, 'Event triggers']);
+  });
+
   it('says when there are none', async () => {
     const { $, state } = mount({ links: [links[4]] });
     await settle();

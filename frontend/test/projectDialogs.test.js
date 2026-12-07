@@ -16,6 +16,7 @@ vi.mock('../src/api', async (importOriginal) => ({
   listPanoDocs: vi.fn(),
   listTeamPanoDocs: vi.fn(),
   addProjectLink: vi.fn(),
+  addIssueLink: vi.fn(),
   fetchTeamWorkspaces: vi.fn(),
   addProjectWorkspace: vi.fn(),
   updateProject: vi.fn(),
@@ -269,6 +270,24 @@ describe('AddLinkModal', () => {
     await pickKind('link-kind-pano');
     expect($('[data-test=link-error]')).toBeNull();
     expect(document.activeElement).toBe($('[data-test=link-doc-search]'));
+  });
+
+  it('on an issue, adds the link there, and its cap says removed links count too', async () => {
+    api.addIssueLink.mockResolvedValueOnce({ id: 'l7', url: 'https://example.com/a' });
+    const { emitted } = await mount(AddLinkModal, { ...props(), projectId: '', issueId: 'i1' });
+    await pickKind('link-kind-url');
+    await type($('[data-test=link-url]'), 'https://example.com/a');
+    await submit('form');
+    expect(api.addIssueLink).toHaveBeenCalledWith('t1', 'i1', { url: 'https://example.com/a', title: '' });
+    expect(api.addProjectLink).not.toHaveBeenCalled();
+    expect(emitted.added).toEqual([{ id: 'l7', url: 'https://example.com/a' }]);
+
+    api.addIssueLink.mockRejectedValueOnce(failure(429, 'this issue has reached its limit of 500 links'));
+    await submit('form');
+    expect(text($('[data-test=link-error]'))).toBe('This issue has reached its limit of 500 links. Links removed from it count too.');
+    api.addIssueLink.mockRejectedValueOnce(failure(409, 'the issue shows this link already'));
+    await submit('form');
+    expect(text($('[data-test=link-error]'))).toBe('The issue shows this link already');
   });
 
   it('starts over each time it opens, and closes on Cancel', async () => {
