@@ -365,6 +365,9 @@ type WorkOnIssueRequest struct {
 	Ref         IssueRef
 	WorkspaceID int64
 	Task        Task
+	// BySupervisor says the supervisor's issue tool starts it, so the task
+	// is put down to the supervisor workspace, as its task tool's are.
+	BySupervisor bool
 }
 
 // WorkOnIssueResponse is the issue after the task started on it, the task,

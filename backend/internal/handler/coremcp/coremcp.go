@@ -56,6 +56,13 @@ type Params struct {
 	// OpenAIAppsChallenge is OpenAI's domain verification token for a plugin
 	// submission; empty serves none.
 	OpenAIAppsChallenge string
+	// Projects, Issues and Teams run the project and issue tools for the
+	// person's teams; RegisterTaskAgent names the supervisor's agent in what
+	// they write. Without them those tools answer that they are unavailable.
+	Projects          ProjectTools
+	Issues            IssueTools
+	Teams             TeamLister
+	RegisterTaskAgent RegisterTaskAgent
 	// TaskListeners hears of the task changes the supervisor listens to.
 	// Optional: the server keeps its own when nil.
 	TaskListeners *TaskListeners
@@ -109,6 +116,7 @@ func New(p Params) (Handler, error) {
 	srv.agents = p.Agents
 	srv.notifier = p.Notifier
 	srv.eventIssues = p.EventIssues
+	srv.projects, srv.issues, srv.teams, srv.registerAgent = p.Projects, p.Issues, p.Teams, p.RegisterTaskAgent
 	if p.Pano != nil {
 		srv.pano = p.Pano
 	}

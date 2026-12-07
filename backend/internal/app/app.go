@@ -797,6 +797,9 @@ func New(cfg Config) (*App, error) {
 		Pano:       agentPano,
 		ForkMerger: forkMerger,
 		Launcher:   launcher,
+		Projects:   projectCtrl,
+		Issues:     issueCtrl,
+		Teams:      teamCtrl,
 		Agents:     mcpManager,
 		Notifier:   mcpManager,
 		TokenSvc:   tokenSvc,
@@ -810,6 +813,7 @@ func New(cfg Config) (*App, error) {
 		OpenAIAppsChallenge: cfg.MCP.OpenAIAppsChallenge,
 		TaskListeners:       taskListeners,
 		EventIssues:         issueCtrl,
+		RegisterTaskAgent:   taskAgentCtrl.Register,
 	}); err != nil {
 		return nil, fmt.Errorf("coremcp handler: %w", err)
 	}

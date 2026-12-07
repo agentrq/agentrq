@@ -614,7 +614,8 @@ func (c *controller) WorkOnIssue(ctx context.Context, req entity.WorkOnIssueRequ
 		t.Assignee = "agent"
 	}
 	work := &entity.IssueWork{TeamID: req.Ref.TeamID, IssueID: iss.ID, MaxWorkspaces: int64(c.caps.MaxWorkspacesPerProject)}
-	created, err := c.tasks.CreateTask(ctx, entity.CreateTaskRequest{UserID: monoflake.ID(req.Ref.UserID).String(), Task: t, Issue: work})
+	created, err := c.tasks.CreateTask(ctx, entity.CreateTaskRequest{UserID: monoflake.ID(req.Ref.UserID).String(), Task: t, Issue: work,
+		BySupervisor: req.BySupervisor})
 	if err != nil {
 		return entity.WorkOnIssueResponse{}, fromRepo(err, iss.Identifier)
 	}

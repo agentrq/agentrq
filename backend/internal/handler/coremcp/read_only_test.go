@@ -28,6 +28,8 @@ var readActions = map[string][]string{
 	"workflows": {"list", "get", "getText", "listSteps", "listTasks"},
 	"machines":  {"list"},
 	"pano":      {"read"},
+	"project":   {"search", "get"},
+	"issue":     {"search", "get", "history"},
 }
 
 var writeActions = map[string][]string{
@@ -39,6 +41,8 @@ var writeActions = map[string][]string{
 	"workflows": {"create", "update", "delete", "replaceFromText", "createStep", "deleteStep"},
 	"machines":  {"createEnrolmentCode", "launchAgent", "stopAgent"},
 	"pano":      {"save", "edit", "comment", "attach", "delete"},
+	"project":   {"create", "update", "addMilestone", "updateMilestone", "addLink", "removeLink"},
+	"issue":     {"create", "update", "workOn", "addLink", "removeLink"},
 }
 
 func TestReadOnly_EveryActionIsClassified(t *testing.T) {
@@ -85,6 +89,12 @@ func TestReadOnly_RefusesEveryWrite(t *testing.T) {
 		},
 		"pano": func(a string, p map[string]any) (*mcp.CallToolResult, any, error) {
 			return s.handlePano(ctx, nil, mcpevent.PanoParams{Action: a, Payload: p})
+		},
+		"project": func(a string, p map[string]any) (*mcp.CallToolResult, any, error) {
+			return s.handleProjectTool(ctx, nil, ProjectToolParams{Action: a, Payload: p})
+		},
+		"issue": func(a string, p map[string]any) (*mcp.CallToolResult, any, error) {
+			return s.handleIssueTool(ctx, nil, IssueToolParams{Action: a, Payload: p})
 		},
 	}
 	for _, tool := range s.tools() {
