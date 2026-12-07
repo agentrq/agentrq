@@ -1127,3 +1127,67 @@ func TestProjectEveryStatementFailure(t *testing.T) {
 		t.Errorf("Error() = %q", got)
 	}
 }
+
+// A failure clearing a project's parts fails the change that ends what they
+// rest on, which then changes nothing.
+func TestProjectCleanUpFailuresFailTheChange(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		kind, table string
+		change      func(db *gorm.DB, r Repository) error
+	}{
+		"the team deleted": {"delete", "project_milestones", func(db *gorm.DB, r Repository) error {
+			_, err := r.DeleteTeam(ctx, 1, pjAlice, teamVersion(db, 1), act(), TeamSkillCopies{})
+			return err
+		}},
+		"a member removed": {"update", "projects", func(db *gorm.DB, r Repository) error {
+			_, _, _, err := r.RemoveTeamMember(ctx, 1, pjAlice, pjBob, teamVersion(db, 1), act(), 0, TeamSkillCopies{})
+			return err
+		}},
+		"a workspace holding its tasks back": {"delete", "project_workspaces", func(db *gorm.DB, r Repository) error {
+			s := model.WorkspaceShare{ID: testIDs(), TeamID: 1, WorkspaceID: pjBobs, UserID: pjBob, HideTasks: true, CreatedAt: teamT0}
+			_, _, err := r.SetWorkspaceShare(ctx, s, model.TeamWorkspace{ID: 52}, testIDs, teamVersion(db, 1), act())
+			return err
+		}},
+		"a workspace unshared": {"delete", "project_workspaces", func(db *gorm.DB, r Repository) error {
+			_, err := r.DeleteWorkspaceShare(ctx, pjBobs, 1, pjBob, teamVersion(db, 1), act(), TeamSkillCopies{})
+			return err
+		}},
+		"a workspace archived": {"delete", "project_workspaces", func(db *gorm.DB, r Repository) error {
+			var w model.Workspace
+			db.First(&w, pjBobs)
+			at := teamT0
+			w.ArchivedAt = &at
+			_, err := r.ArchiveWorkspace(ctx, w)
+			return err
+		}},
+		"a doc unshared": {"delete", "project_links", func(db *gorm.DB, r Repository) error {
+			_, err := r.DeletePanoDocShare(ctx, pjSpec, 1, pjBob, teamVersion(db, 1), act())
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := openTeamDB(t, sqlite.Open("file::memory:"))
+			if err := db.AutoMigrate(teamTables...); err != nil {
+				t.Fatal(err)
+			}
+			r := New(&mockDB{db: db})
+			if err := r.CreateTeam(ctx, model.Team{ID: 1, Name: "core", CreatedAt: teamT0}, model.TeamMember{ID: 1, TeamID: 1, UserID: pjAlice}, act()); err != nil {
+				t.Fatal(err)
+			}
+			projectSeed(t, db, "ENG")
+			p := projectWithParts(t, r)
+			if _, err := r.CreateProjectMilestone(ctx, model.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: p.ID, Name: "m"}, pjAlice, 0); err != nil {
+				t.Fatal(err)
+			}
+			before := teamVersion(db, 1)
+			failTeamStatement(t, db, c.kind, c.table, 0)
+			if err := c.change(db, r); !errors.Is(err, errTeamDB) {
+				t.Fatalf("returned %v, want the failure", err)
+			}
+			if got := teamVersion(db, 1); got != before {
+				t.Errorf("the team moved from version %d to %d", before, got)
+			}
+		})
+	}
+}

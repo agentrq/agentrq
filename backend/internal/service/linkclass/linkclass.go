@@ -84,8 +84,10 @@ var (
 	taskPaths   = []*regexp.Regexp{
 		regexp.MustCompile(`^/workspaces/([^/]+)/tasks/([^/]+)/?$`),
 		regexp.MustCompile(`^/tasks/[^/]+/([^/]+)/([^/]+)/?$`),
-		regexp.MustCompile(`^/teams/[^/]+/workspaces/([^/]+)/tasks/([^/]+)/?$`),
 	}
+	// A page under a team (`/teams/<id>/pano/<doc>`) is the same page as
+	// without it.
+	teamPrefix    = regexp.MustCompile(`^/teams/[^/]+/`)
 	issuePath     = regexp.MustCompile(`^/teams/([^/]+)/issues/([A-Z]{3}-\d+)/?$`)
 	panoPath      = regexp.MustCompile(`^/pano/([^/]+)/?$`)
 	pageExtension = regexp.MustCompile(`(?i)\.(?:html?|php|aspx?|jsp)$`)
@@ -124,15 +126,16 @@ func Classify(href, text, origin string) (Link, bool) {
 	}
 
 	if o, ok := resolve(origin, ""); ok && strings.ToLower(u.Scheme)+"://"+host == strings.ToLower(o.Scheme)+"://"+hostOf(o) {
+		page := teamPrefix.ReplaceAllLiteralString(path, "/")
 		for _, p := range taskPaths {
-			if m := p.FindStringSubmatch(path); m != nil && m[2] != "new" {
+			if m := p.FindStringSubmatch(page); m != nil && m[2] != "new" {
 				return Link{Kind: KindTask, Provider: ProviderAgentRQ, Key: m[1] + "/" + m[2], Label: or(title, m[2]), ID: m[2]}, true
 			}
 		}
 		if m := issuePath.FindStringSubmatch(path); m != nil {
 			return Link{Kind: KindIssue, Provider: ProviderAgentRQ, Key: m[1] + "/" + m[2], Label: or(title, m[2]), ID: m[2]}, true
 		}
-		if m := panoPath.FindStringSubmatch(path); m != nil && m[1] != "new" && m[1] != "chat" {
+		if m := panoPath.FindStringSubmatch(page); m != nil && m[1] != "new" && m[1] != "chat" {
 			return Link{Kind: KindPano, Provider: ProviderAgentRQ, Key: m[1], Label: or(title, m[1]), ID: m[1]}, true
 		}
 	}
