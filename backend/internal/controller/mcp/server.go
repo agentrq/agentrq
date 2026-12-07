@@ -2487,6 +2487,11 @@ func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTas
 // and the "tool calls" list only needs enough to identify what happened.
 const toolCallInputPreviewMaxLen = 2000
 
+// toolCallNameMaxLen fits a tool name in its varchar(128) column with the "…"
+// added: a native agent's name is its call's title, often a whole command,
+// and Postgres refuses the row when it is longer. Description keeps it whole.
+const toolCallNameMaxLen = 127
+
 // truncateForStorage keeps at most max bytes of s, backing off to the last
 // whole character so the cut is never invalid UTF-8, which Postgres refuses.
 func truncateForStorage(s string, max int) string {
@@ -2522,7 +2527,7 @@ func (ps *WorkspaceServer) storeToolCall(ctx context.Context, taskID int64, p ag
 		CreatedAt:    time.Now(),
 		TaskID:       taskID,
 		WorkspaceID:  ps.workspaceID,
-		ToolName:     p.ToolName,
+		ToolName:     truncateForStorage(p.ToolName, toolCallNameMaxLen),
 		Description:  p.Description,
 		InputPreview: truncateForStorage(p.InputPreview, toolCallInputPreviewMaxLen),
 		Status:       status,

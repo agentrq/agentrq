@@ -114,6 +114,26 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		}
 	})
 
+	t.Run("a tool name longer than its column is cut to fit, and its description kept whole", func(t *testing.T) {
+		rec := newEntryServer(t)
+		var stored entity.ToolCall
+		rec.ps.recordToolCall = func(ctx context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
+			stored = tc
+			tc.ID = 902
+			return tc, nil
+		}
+		title := "Run `" + strings.Repeat("ç", 300) + "`"
+		if got := rec.ps.RecordToolCall(ctx, 42, agentlink.ToolCall{ToolName: title, Description: title, Status: "completed"}); got != 902 {
+			t.Fatalf("the call was recorded as %d, want 902", got)
+		}
+		if n := utf8.RuneCountInString(stored.ToolName); n > 128 || !utf8.ValidString(stored.ToolName) || !strings.HasSuffix(stored.ToolName, "…") {
+			t.Fatalf("the stored name %q (%d characters) does not fit varchar(128)", stored.ToolName, n)
+		}
+		if stored.Description != title {
+			t.Fatalf("the description was cut to %q", stored.Description)
+		}
+	})
+
 	t.Run("a link's permission request takes over the row the link recorded, not a second one", func(t *testing.T) {
 		rec := newEntryServer(t)
 		rec.ps.recordToolCall = func(ctx context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
