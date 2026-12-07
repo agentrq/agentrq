@@ -96,23 +96,62 @@ The list groups the team's projects by status, the most active first: Ongoing, B
 
 The header shows the project's name and, under it, its properties: status, priority, lead, start and target dates. Change any of them in place, and the change is saved right away. The pencil edits the name, summary, description (markdown), icon and colour. The other two buttons archive the project (or restore an archived one, as Not started) and delete it. **Delete** asks first, and offers **Archive instead**.
 
-**Overview | Issues** switches between the two parts of the page. **Issues** is not open yet: issues come in the next part.
+**Overview | Issues** switches between the two parts of the page. The address keeps the choice (`?tab=issues`), so a link or a reload opens the same part.
 
 The Overview shows:
 
 - **The summary and the description**, the description drawn as markdown.
 - **Milestones**, each with its target date and progress. **Add a milestone** adds one. Click a milestone to rename it, change its date or description, or delete it.
-- **Progress**, from the project's issues by status. Until issues arrive it reads 0%.
+- **Progress**: how many of the project's issues are completed, out of all of them but the rejected ones, which are counted apart ("2 rejected not counted"). Under it, who is working on the project now: the people with an open task on one of its issues, three faces and then +N. The Projects page shows both on each row.
 - **Working on it**: the workspaces working on the project, one row per team workspace, with each owner. **Add my workspace** lists your workspaces that are shared with the team **with their tasks visible**. A fork is not listed, because its parent works for it. Only a workspace's owner takes it off a project.
 - **Links**: Pano docs and web pages, grouped. **Add a link** chooses a Pano doc (yours, or one already shared with the team) or a URL with a name. **Linking a doc of yours shares it with the team**, and the dialog says so before you add it. Removing the link later leaves the doc shared.
 
+### Issues
+
+The Issues part lists the project's issues, grouped by status, or shows them on a board, one column per status: **List | Board** switches, and the app remembers the choice. Each row shows the issue's priority, identifier, status, title, milestone and sub-issue count, then who has it (the assignee, or the member and agent working on it now) and how long ago it changed. Completed and Rejected start folded.
+
+- **Anyone** chooses whose issues show: **Mine** (assigned to you), **Worked on by me** (one of your tasks is or was on it), **Unassigned**, or any member.
+- **Any priority** and **Any milestone** narrow the list further.
+- **Search** matches the title, or the identifier: `plt-12` finds PLT-12.
+- **New issue** (or `C`) opens the dialog.
+
+With no issues yet, the part says what an issue is and offers **New issue**.
+
+On the board, drag a card to another column to set its status. An issue whose task is open cannot be dragged, because its status follows the task: pointed at, its card shows a lock that says so.
+
+#### Keys
+
+| Key | |
+|---|---|
+| `C` | New issue, on the Issues part and on an issue's page |
+| `/` | Search |
+| `↓` | From the search, to the first row or card |
+| `↑` `↓` | Move through the rows |
+| `Enter` | Open the issue |
+| `Esc` | Back to the search; from the search, clear it, then leave it |
+
+### A new issue
+
+Only the title is required. You can also write a description (markdown), and choose the project, milestone, parent, priority and assignee. It starts in the project, and under the issue, it was asked from. Choosing another project offers that project's milestones and issues. `Enter` in the title creates it, as does `Ctrl`+`Enter` (`⌘`+`Enter`) in the description.
+
+### An issue's page
+
+An issue opens at `/teams/<team>/issues/PLT-12`. The page shows the title and description, with the properties beside them: assignee, status, priority, milestone, project, parent, due date, and who created it and when. Change any of them in place. The pencil edits the title and description, and the bin deletes the issue, asking first.
+
+- **Sub-issues**, one level deep, with how many are completed. **Add a sub-issue** files one under this issue. A sub-issue's page shows its parent's list instead, itself marked "This issue", and adds to the parent.
+- **Worked on by**: every task that worked on the issue, newest first, the open one on top, with its member, workspace, agent, status and date. A row opens its task in team mode. A closed task you started can be taken off the issue.
+- **Work on it in my workspace** opens a dialog that creates the next task. It says who the assignee will be ("You'll be the assignee", or "Assigned to Bea; that stays"). Your workspaces already on the project come first; one of your others shared with the team adds it to the project, and the dialog says so. With one workspace to offer, it is named instead of asked. The task's title and instructions start from the issue and can be changed, and you choose the agent as in New Task. While a task is open the button is off, and the page says whose workspace has it.
+- **History**: each change, who made it, and when an agent made it, which agent in which workspace ("Claude Code in agentrq-code moved it to Ongoing").
+
+**The status follows the task.** While a task is open the status cannot be set, and says "Follows Ada's open task". Once every task is closed you can set it by hand, and the page says "Its tasks are closed; set it by hand. The next change to a task sets it again."
+
 #### Someone changed it meanwhile
 
-Every change to a project or a milestone is checked against the version you are looking at. If a teammate changed it after your page read it, your change is refused, never applied over theirs, and the page says **"Changed by someone else: reload to see it"** with a **Reload** button. The page normally reloads on its own as teammates make changes, so this happens only when two people change the same thing at the same moment.
+Every change to a project, a milestone or an issue is checked against the version you are looking at. If a teammate changed it after your page read it, your change is refused, never applied over theirs, and the page says **"Changed by someone else: reload to see it"** with a **Reload** button. Pages reload on their own as teammates make changes, without losing your place, your focus or what you are typing, so this happens only when two people change the same thing at the same moment.
 
 ### On a phone
 
-The list and the project page are one column. A project's properties fold under its title, and its milestones, progress, workspaces and links follow one another. Nothing is pinned to the bottom of the screen apart from the app's own Menu button. Dialogs open near the top of the screen, so the keyboard does not cover them.
+The list, the project page and an issue's page are one column. A project's or an issue's properties fold under its title, and its other parts follow one another. On the Issues part, the switch and the filters fold to icons; the board scrolls sideways a column at a time. Nothing is pinned to the bottom of the screen apart from the app's own Menu button. Dialogs open near the top of the screen, so the keyboard does not cover them.
 
 ### For agents
 
@@ -121,3 +160,5 @@ The web app's WebMCP catalogue has the same actions (see [WebMCP](WEBMCP.md)):
 - `readTeamProjects`: `search` (by name and status, a page at a time) and `get` (a project with its milestones, links and workspaces).
 - `manageTeamProjects`: `create`, `update`, `delete`, `addMilestone`, `updateMilestone`, `deleteMilestone`, `addLink`, `removeLink`, `addWorkspace`, `removeWorkspace`. A change to a project or a milestone sends the `version` it read.
 - `manageTeam` `setIssueKey` sets the team's key, once.
+- `readTeamIssues`: `search` (by project, milestone, status, priority, assignee, who worked on it, parent and words of the title or the identifier, a page at a time), `get` (an issue with its parent, sub-issues and tasks) and `history`.
+- `manageTeamIssues`: `create`, `update`, `delete`, `workOn` (create its task in one of your workspaces) and `unlinkTask`. An update or a delete sends the `version` it read.

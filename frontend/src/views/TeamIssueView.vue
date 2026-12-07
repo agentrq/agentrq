@@ -48,7 +48,7 @@
             <span class="text-gray-300 dark:text-zinc-600" aria-hidden="true">/</span>
             <span class="shrink-0 font-medium tabular-nums [text-box:trim-both_cap_alphabetic]" data-test="issue-ident">{{ issue.identifier }}</span>
           </nav>
-          <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 leading-tight break-words" data-test="issue-title">{{ issue.title }}</h1>
+          <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 leading-tight break-words" data-test="issue-heading">{{ issue.title }}</h1>
         </div>
         <div class="shrink-0 flex items-center gap-1">
           <button type="button" :class="ICON_BUTTON" aria-label="Edit issue" data-test="issue-edit" @mouseenter="tip($event, 'Edit title and description')" @mouseleave="tooltip.hide()" @click="editing = true">
@@ -145,7 +145,7 @@
               </span>
             </div>
             <div class="-mx-2">
-              <IssueRow v-for="s in siblings" :key="s.id" :issue="s" :to="issueLink(s)" :here="s.id === issue.id" />
+              <IssueRow v-for="s in siblings" :key="s.id" :issue="s" :to="issueLink(s)" :here="s.id === issue.id" :aged="false" />
             </div>
             <button type="button" :class="QUIET_ADD" class="mt-1" data-test="add-subissue" @click="addSubIssue">
               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" /></svg>

@@ -35,7 +35,7 @@
     </span>
     <!-- The pictures start the slot, so they make one column down the list. -->
     <span class="w-[2.375rem] shrink-0 flex items-center" data-test="issue-who"><IssuePerson :last="last" :assignee="issue.assignee || null" /></span>
-    <span class="w-9 shrink-0 text-right text-[11px] tabular-nums text-gray-400 dark:text-zinc-500 [text-box:trim-both_cap_alphabetic]"
+    <span v-if="aged" class="w-9 shrink-0 text-right text-[11px] tabular-nums text-gray-400 dark:text-zinc-500 [text-box:trim-both_cap_alphabetic]"
           :title="updatedTip" data-test="issue-updated">{{ ago }}</span>
   </component>
 </template>
@@ -59,6 +59,8 @@ const props = defineProps({
   now: { type: Number, default: undefined },
   // The issue whose page this is, among its parent's sub-issues.
   here: Boolean,
+  // How long since it changed, at the end; a sub-issue list leaves it out.
+  aged: { type: Boolean, default: true },
 });
 const emit = defineEmits(['open']);
 

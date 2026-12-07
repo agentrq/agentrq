@@ -115,6 +115,8 @@ const error = ref('');
 const projects = ref([]);
 const milestones = ref([]);
 const parents = ref([]);
+// The project the dialog last opened on, until someone picks another.
+let seeded = null;
 
 const projectOptions = computed(() => projects.value.map((p) => ({ value: p.id, label: p.name, icon: p.icon, color: p.color })));
 const milestoneOptions = computed(() => [{ value: '', label: 'No milestone' }, ...milestones.value.map((m) => ({ value: m.id, label: m.name }))]);
@@ -126,6 +128,7 @@ const canCreate = computed(() => !!title.value.trim() && !!projectId.value);
 watch(() => props.show, async (open) => {
   if (!open) return;
   title.value = ''; description.value = ''; priority.value = 'none'; assignee.value = ''; error.value = '';
+  seeded = props.projectId;
   projectId.value = props.projectId;
   parentId.value = props.parentId;
   milestoneId.value = '';
@@ -141,7 +144,9 @@ watch(() => props.show, async (open) => {
 // Another project: its own milestones and top-level issues, and what was
 // picked of the last one cleared.
 watch(projectId, (id) => {
-  if (!props.show) return;
+  // Opening sets the project it was asked from, and its parts are read there.
+  if (!props.show || id === seeded) return;
+  seeded = null;
   milestoneId.value = '';
   parentId.value = '';
   loadParts(id);

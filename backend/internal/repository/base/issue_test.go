@@ -255,7 +255,7 @@ func TestIssueFollowsItsTask(t *testing.T) {
 			t.Errorf("the row: %+v, %v", row, err)
 		}
 		tasks, err := g.r.ListIssueTasks(ctx, iss.ID)
-		if err != nil || len(tasks) != 1 || tasks[0].AgentName != "claude" || tasks[0].OwnerName != "Alice" || tasks[0].TeamWorkspaceName != "Backend" {
+		if err != nil || len(tasks) != 1 || tasks[0].AgentName != "claude" || tasks[0].AgentID == 0 || tasks[0].OwnerName != "Alice" || tasks[0].TeamWorkspaceName != "Backend" {
 			t.Errorf("its tasks: %+v, %v", tasks, err)
 		}
 	})

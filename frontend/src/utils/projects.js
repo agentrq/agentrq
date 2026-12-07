@@ -251,8 +251,9 @@ export function orderBetween(before, after) {
 /** "12m", "3h", "2d", "Nov 4": as short as a fixed slot at a row's end allows. */
 export function shortAgo(at, now = Date.now()) {
   const ms = now - new Date(at).getTime();
-  if (!(ms >= 0)) return '';
-  const m = Math.floor(ms / 60000);
+  if (Number.isNaN(ms)) return '';
+  // A time just ahead of this clock is the server's clock a little ahead: now.
+  const m = Math.floor(Math.max(ms, 0) / 60000);
   if (m < 1) return 'now';
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);

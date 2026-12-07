@@ -107,11 +107,13 @@ type Caps struct {
 // Params are a controller's dependencies.
 type Params struct {
 	Repository Repository
-	Tasks      Tasks
-	IDGen      idgen.Service
-	PubSub     Publisher
-	Limiter    Limiter
-	Caps       Caps
+	// Agents names the agents the rows record; nil leaves the rows' names.
+	Agents  Agents
+	Tasks   Tasks
+	IDGen   idgen.Service
+	PubSub  Publisher
+	Limiter Limiter
+	Caps    Caps
 	// Origin is this server's, which a task's link to its issue names.
 	Origin string
 	// Now is the clock; nil is time.Now in UTC.
@@ -135,6 +137,9 @@ func New(p Params) Controller {
 		origin: strings.TrimRight(p.Origin, "/"), now: p.Now}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }
+	}
+	if p.Agents != nil {
+		c.repo = namedRepository{Repository: p.Repository, agents: p.Agents}
 	}
 	return c
 }
