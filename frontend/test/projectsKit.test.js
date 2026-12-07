@@ -262,6 +262,7 @@ describe('PeopleStack', () => {
     expect($('[data-test=people-more]').textContent).toBe('+2');
     expect($('[data-test=people-stack]').getAttribute('aria-label')).toBe(full);
     expect($('[data-test=people-stack]').getAttribute('tabindex')).toBe('0');
+    expect($('[data-test=people-stack]').getAttribute('role')).toBe('img');
     expect($('[data-test=people-stack]').className).toContain('dark:focus-visible:ring-white/25');
     expect($('[data-test=people-more]').className).toContain('dark:text-zinc-400');
   });
@@ -277,6 +278,18 @@ describe('PeopleStack', () => {
     await nextTick();
     expect($('[data-test=people-stack]')).toBeNull();
     expect(mount(PeopleStack).$('[data-test=people-stack]')).toBeNull();
+  });
+
+  it('draws a person once, though they work in two workspaces, and names both', async () => {
+    const { $, $$, state } = mount(PeopleStack, {
+      people: [{ owner: ada, workspace: 'a' }, { owner: ada, workspace: 'b' }, { owner: bea }, { owner: cem }, { owner: null }],
+    });
+    expect($$('[data-test=owner-avatar]')).toHaveLength(3);
+    expect($('[data-test=people-more]').textContent).toBe('+1');
+    expect($('[data-test=people-stack]').getAttribute('aria-label')).toBe('Working on it now: Ada · a, Ada · b, Bea, Cem, Someone');
+    state.people = [{ owner: null }, { owner: null }];
+    await nextTick();
+    expect($$('[data-test=owner-avatar]')).toHaveLength(2);
   });
 
   it('shows the whole list in the tooltip on pointing and on focus', () => {
@@ -301,10 +314,14 @@ describe('PeopleStack', () => {
     let followed = 0;
     document.body.addEventListener('click', () => { followed += 1; });
 
+    // A browser's order for a tap: pointerdown, then the compatibility
+    // mouseenter and the focus, which both show the tip, then the click.
     const tap = () => {
       const down = new Event('pointerdown', { bubbles: true });
       down.pointerType = 'touch';
       stack.dispatchEvent(down);
+      stack.dispatchEvent(new MouseEvent('mouseenter'));
+      stack.dispatchEvent(new FocusEvent('focus'));
       const click = new MouseEvent('click', { bubbles: true, cancelable: true });
       stack.dispatchEvent(click);
       return click;
@@ -316,14 +333,17 @@ describe('PeopleStack', () => {
     expect(tip.visible).toBe(false);
     // Another tip on screen: the tap shows this one.
     tip.show({ currentTarget: stack }, 'something else');
-    tap();
+    const down = new Event('pointerdown', { bubbles: true });
+    down.pointerType = 'touch';
+    stack.dispatchEvent(down);
+    stack.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     expect(tip.text).toBe(full);
     expect(followed).toBe(0);
 
     // A mouse click goes on to the row.
-    const down = new Event('pointerdown', { bubbles: true });
-    down.pointerType = 'mouse';
-    stack.dispatchEvent(down);
+    const mouse = new Event('pointerdown', { bubbles: true });
+    mouse.pointerType = 'mouse';
+    stack.dispatchEvent(mouse);
     const click = new MouseEvent('click', { bubbles: true, cancelable: true });
     stack.dispatchEvent(click);
     expect(click.defaultPrevented).toBe(false);

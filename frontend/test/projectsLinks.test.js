@@ -126,6 +126,21 @@ describe('LinkGroups', () => {
     expect(JSON.parse($('[data-test=links-pano] [data-test=link-target]').getAttribute('data-to')).path).toBe('/pano/d1');
   });
 
+  it('reads a link to a page under a team as that page, not an external site', async () => {
+    const { $, $$ } = mount({
+      teamId: 'tm1',
+      links: [
+        { id: 't1', kind: 'url', url: `${window.location.origin}/teams/tm1/pano/d7`, title: 'Plan' },
+        { id: 't2', kind: 'url', url: `${window.location.origin}/teams/tm1/workspaces/w1/tasks/t3`, title: 'Fix login' },
+        { id: 't3', kind: 'url', url: `${window.location.origin}/teams/tm1`, title: 'Team home' },
+      ],
+    });
+    await settle();
+    expect($$('h3').map((e) => e.textContent)).toEqual(['Pano', 'Tasks', 'External']);
+    expect(JSON.parse($('[data-test=links-pano] [data-test=link-target]').getAttribute('data-to')).path).toBe('/teams/tm1/pano/d7');
+    expect(JSON.parse($('[data-test=links-task] [data-test=link-target]').getAttribute('data-to')).path).toBe('/teams/tm1/workspaces/w1/tasks/t3');
+  });
+
   it('draws any other link by its title and site, with the chain icon', async () => {
     const { $ } = mount({ links: [links[0], { id: 'x', kind: 'url', url: 'https://example.com/' }] });
     await settle();

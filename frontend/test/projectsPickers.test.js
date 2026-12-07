@@ -56,6 +56,7 @@ describe('PropertyMenu', () => {
     const b = trigger(r);
     expect(b.getAttribute('aria-label')).toBe('Status');
     expect(b.getAttribute('aria-haspopup')).toBe('listbox');
+    expect(b.getAttribute('role')).toBe('combobox');
     expect(b.getAttribute('aria-expanded')).toBe('false');
     expect(b.getAttribute('aria-disabled')).toBeNull();
     expect(b.className).toContain('h-7');
@@ -167,6 +168,70 @@ describe('PropertyMenu', () => {
     expect(r.state.modelValue).toBe('completed');
   });
 
+  it('keeps the active option in sight, on opening and as the keys move it', async () => {
+    const scroll = vi.fn();
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoView(opts) { scroll(this.querySelector(':scope > span').textContent.trim(), opts); };
+    try {
+      const r = statusMenu({ modelValue: 'blocked' });
+      trigger(r).click();
+      await nextTick();
+      await nextTick();
+      expect(scroll).toHaveBeenLastCalledWith('Blocked', { block: 'nearest' });
+      key(trigger(r), 'End');
+      await nextTick();
+      await nextTick();
+      expect(scroll).toHaveBeenLastCalledWith('Rejected', { block: 'nearest' });
+      const calls = scroll.mock.calls.length;
+      key(trigger(r), 'Escape');
+      await nextTick();
+      await nextTick();
+      expect(scroll.mock.calls.length).toBe(calls);
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+    // With nothing to pick, nothing is scrolled to; nor once it closed
+    // before the list was drawn.
+    const empty = statusMenu({ options: [] });
+    trigger(empty).click();
+    await nextTick();
+    await nextTick();
+    const quick = statusMenu();
+    trigger(quick).click();
+    key(trigger(quick), 'Escape');
+    await nextTick();
+    await nextTick();
+    expect(quick.$('[data-test=property-options]')).toBeNull();
+  });
+
+  it('a Space that picked does not click the trigger open again on its keyup', async () => {
+    const r = statusMenu();
+    const b = trigger(r);
+    const up = () => {
+      const e = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+      b.dispatchEvent(e);
+      return e;
+    };
+    // A Space that did not pick is left to the button.
+    expect(up().defaultPrevented).toBe(false);
+    key(b, 'ArrowDown');
+    await nextTick();
+    key(b, ' ');
+    await nextTick();
+    expect(r.$('[data-test=property-options]')).toBeNull();
+    expect(up().defaultPrevented).toBe(true);
+    expect(up().defaultPrevented).toBe(false);
+    // Nor does one after an Enter pick.
+    key(b, 'ArrowDown');
+    await nextTick();
+    key(b, 'Enter');
+    await nextTick();
+    expect(up().defaultPrevented).toBe(false);
+    const other = new KeyboardEvent('keyup', { key: 'a', bubbles: true, cancelable: true });
+    b.dispatchEvent(other);
+    expect(other.defaultPrevented).toBe(false);
+  });
+
   it('closes on Escape without letting a page behind it close too, and on Tab moving on', async () => {
     const r = statusMenu();
     const b = trigger(r);
@@ -248,10 +313,11 @@ describe('PropertyMenu', () => {
     expect(r.$('[data-test=property-lock]')).toBeNull();
     // Without a tip, leaving does not hide someone else's.
     const plain = statusMenu({ disabled: true });
-    tip.visible = true;
+    const plainTip = useTooltipStore(pinia);
+    plainTip.visible = true;
     trigger(plain).dispatchEvent(new MouseEvent('mouseenter'));
     trigger(plain).dispatchEvent(new MouseEvent('mouseleave'));
-    expect(useTooltipStore(pinia).visible).toBe(false);
+    expect(plainTip.visible).toBe(true);
     expect(plain.$('[data-test=property-reason]')).toBeNull();
     expect(trigger(plain).getAttribute('aria-describedby')).toBeNull();
   });

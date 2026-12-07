@@ -77,6 +77,9 @@ describe('calendar days', () => {
   it('reads only a real day', () => {
     expect(isDay('2027-01-15')).toBe(true);
     expect(isDay('2027-13-45')).toBe(false);
+    // Parsed, it rolls over to Mar 3: a day that does not exist is none.
+    expect(isDay('2027-02-31')).toBe(false);
+    expect(isDay('2028-02-29')).toBe(true);
     expect(isDay('2027-01-15T10:00')).toBe(false);
     expect(isDay('')).toBe(false);
     expect(isDay(null)).toBe(false);

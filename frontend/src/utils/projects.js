@@ -95,7 +95,8 @@ export function personTip({ last = null, assignee = null } = {}) {
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const dayOf = (d) => new Date(`${d}T00:00:00Z`);
-export const isDay = (d) => typeof d === 'string' && DAY.test(d) && !Number.isNaN(dayOf(d).getTime());
+// A day that exists: "2027-02-31" parses, as Mar 3, so it is read back.
+export const isDay = (d) => typeof d === 'string' && DAY.test(d) && !Number.isNaN(dayOf(d).getTime()) && dayOf(d).toISOString().slice(0, 10) === d;
 
 const pad = (n) => String(n).padStart(2, '0');
 

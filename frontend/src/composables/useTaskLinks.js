@@ -44,6 +44,8 @@ const GITLAB_ITEM = /^\/(.+)\/([^/]+)\/-\/(merge_requests|issues|work_items|pipe
 const GITLAB_KINDS = { merge_requests: 'pr', issues: 'issue', work_items: 'issue', pipelines: 'run' };
 const TASK_PATHS = [/^\/workspaces\/([^/]+)\/tasks\/([^/]+)\/?$/, /^\/tasks\/[^/]+\/([^/]+)\/([^/]+)\/?$/];
 const PANO_PATH = /^\/pano\/([^/]+)\/?$/;
+// A page under a team (`/teams/<id>/pano/<doc>`) is the same page as without it.
+const TEAM_PREFIX = /^\/teams\/[^/]+(?=\/)/;
 
 // Messages keep their objects while the task is open, so each is lexed once,
 // and again only if its text changes.
@@ -162,13 +164,14 @@ export function classifyLink(link, origin) {
 
   if (url.origin === origin) {
     const to = url.pathname + url.search + url.hash;
+    const path = url.pathname.replace(TEAM_PREFIX, '');
     for (const pattern of TASK_PATHS) {
-      const task = url.pathname.match(pattern);
+      const task = path.match(pattern);
       if (task && task[2] !== 'new') {
         return { kind: 'task', key: `${task[1]}/${task[2]}`, to, taskId: task[2], label: text || task[2] };
       }
     }
-    const pano = url.pathname.match(PANO_PATH);
+    const pano = path.match(PANO_PATH);
     if (pano && pano[1] !== 'new' && pano[1] !== 'chat') {
       return { kind: 'pano', key: pano[1], to, label: text || pano[1] };
     }

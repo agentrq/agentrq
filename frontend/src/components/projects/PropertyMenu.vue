@@ -15,8 +15,8 @@
      `reason` under it ("Follows its 2 tasks"), `lockedTip` in its tooltip.
      A status that follows its tasks is shown, not offered. -->
 <template>
-  <div ref="root" class="relative min-w-0" :class="field ? 'w-full' : 'inline-flex flex-col items-start'" @keydown="onKeydown">
-    <button ref="trigger" type="button" :aria-label="ariaLabel || null" aria-haspopup="listbox" :aria-expanded="open ? 'true' : 'false'"
+  <div ref="root" class="relative min-w-0" :class="field ? 'w-full' : 'inline-flex flex-col items-start'" @keydown="onKeydown" @keyup="onKeyup">
+    <button ref="trigger" type="button" role="combobox" :aria-label="ariaLabel || null" aria-haspopup="listbox" :aria-expanded="open ? 'true' : 'false'"
             :aria-controls="open ? listId : null" :aria-activedescendant="open && active >= 0 ? optionId(active) : null"
             :aria-disabled="disabled ? 'true' : null" :aria-describedby="reason ? reasonId : null" :data-test="dataTest"
             @click="toggle" @mouseenter="showTip" @mouseleave="hideTip" @focus="showTip" @blur="hideTip"
@@ -32,7 +32,7 @@
     <p v-if="reason" :id="reasonId" class="mt-0.5 text-[11px] leading-4 text-gray-400 dark:text-zinc-500" data-test="property-reason">{{ reason }}</p>
     <div v-if="open" :class="align === 'right' ? 'right-0' : 'left-0'" data-test="property-options"
          class="absolute top-full mt-1 z-[130] min-w-full w-52 max-w-[calc(100vw-2rem)] bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-700/70 rounded-xl shadow-[0_12px_32px_-8px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)] p-1">
-      <ul :id="listId" role="listbox" :aria-label="ariaLabel || null" class="max-h-64 overflow-y-auto custom-scrollbar">
+      <ul ref="list" :id="listId" role="listbox" :aria-label="ariaLabel || null" class="max-h-64 overflow-y-auto custom-scrollbar">
         <li v-for="(opt, i) in options" :id="optionId(i)" :key="String(opt.value)" role="option" :aria-selected="opt.value === modelValue ? 'true' : 'false'"
             @mousedown.prevent="pick(opt)" @mousemove="active = i" data-test="property-option"
             :class="i === active ? 'bg-gray-100 dark:bg-zinc-800' : ''"
@@ -47,7 +47,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, useId } from 'vue';
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { useTooltipStore } from '../../stores/tooltipStore';
 import { isTypeaheadKey, stepIndex, typeaheadIndex } from '../../composables/usePicker';
 
@@ -79,6 +79,7 @@ const optionId = (i) => `${id}-opt-${i}`;
 
 const root = ref(null);
 const trigger = ref(null);
+const list = ref(null);
 const open = ref(false);
 const active = ref(-1);
 const selected = computed(() => props.options.find((o) => o.value === props.modelValue) || null);
@@ -112,6 +113,15 @@ function pick(opt) {
   close();
 }
 
+// A button clicks on Space's keyup, after the keydown that picked and closed:
+// that click would open the menu again.
+let spaceUp = false;
+function onKeyup(e) {
+  if (e.key !== ' ' || !spaceUp) return;
+  spaceUp = false;
+  e.preventDefault();
+}
+
 function onKeydown(e) {
   if (!open.value) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -129,6 +139,7 @@ function onKeydown(e) {
     active.value = e.key === 'Home' ? 0 : n - 1;
   } else if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault();
+    spaceUp = e.key === ' ';
     if (props.options[active.value]) pick(props.options[active.value]);
     else close();
   } else if (e.key === 'Escape') {
@@ -143,5 +154,11 @@ function onKeydown(e) {
     if (i >= 0) active.value = i;
   }
 }
+// The active option kept in sight, on opening and as the keys move it: a
+// member list runs past the menu's height.
+watch([open, active], () => {
+  if (open.value) list.value.children[active.value]?.scrollIntoView?.({ block: 'nearest' });
+}, { flush: 'post' });
+
 onBeforeUnmount(() => document.removeEventListener('mousedown', onOutside));
 </script>
