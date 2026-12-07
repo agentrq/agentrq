@@ -8,6 +8,7 @@ import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import {
   clearWorkspaceData,
   estimateUsage,
+  forgetCachedCopy,
   forgetCachedTask,
   forgetTaskBytes,
   forgetEverything,
@@ -365,6 +366,33 @@ describe('forgetCachedTask', () => {
     expect(await forgetCachedTask(null, 't1', {})).toBe(false)
     expect(await forgetCachedTask(db, '', {})).toBe(false)
     expect(await forgetCachedTask(db, undefined, {})).toBe(false)
+    db.close()
+  })
+})
+
+describe('forgetCachedCopy', () => {
+  it('removes the copy under its own workspace and leaves the one under another', async () => {
+    // A merged fork's task, saved under the fork and again under the parent.
+    const db = await openCache({ userId: 'u1', factory })
+    await cacheTask(db, makeTask({ id: 'moved', workspaceId: 'fork' }), { storage: allOn })
+    await cacheTask(db, makeTask({ id: 'moved', workspaceId: 'ws1' }), { storage: allOn })
+    const posted = []
+    const worker = { controller: { postMessage: (m) => posted.push(m) } }
+
+    expect(await forgetCachedCopy(db, { id: 'moved', workspaceId: 'fork' }, { worker, KeyRange: IDBKeyRange })).toBe(true)
+
+    expect(await listCachedTasks(db, 'fork', IDBKeyRange)).toHaveLength(0)
+    expect(await listCachedTasks(db, 'ws1', IDBKeyRange)).toHaveLength(1)
+    expect(posted).toEqual([{ type: 'FORGET_TASK', workspaceId: 'fork', taskId: 'moved' }])
+    db.close()
+  })
+
+  it('does nothing without a database or a record', async () => {
+    const db = await openCache({ userId: 'u1', factory })
+
+    expect(await forgetCachedCopy(null, { id: 't1', workspaceId: 'ws1' })).toBe(false)
+    expect(await forgetCachedCopy(db, null)).toBe(false)
+    expect(await forgetCachedCopy(db, { workspaceId: 'ws1' })).toBe(false)
     db.close()
   })
 })

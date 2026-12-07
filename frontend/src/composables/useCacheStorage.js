@@ -222,8 +222,17 @@ export function forgetTaskBytes(workspaceId, taskId, options = {}) {
 export async function forgetCachedTask(db, taskId, options = {}) {
   if (!db || !taskId) return false;
 
-  const record = await findCachedTaskById(db, taskId);
-  if (!record) return false;
+  return forgetCachedCopy(db, await findCachedTaskById(db, taskId), options);
+}
+
+/**
+ * Forget one saved copy of a task: the one under `record.workspaceId`. A task
+ * saved under a workspace it has left is found by the finder, not by an event.
+ *
+ * @returns {Promise<boolean>} whether there was a copy to forget
+ */
+export async function forgetCachedCopy(db, record, options = {}) {
+  if (!db || !record?.id) return false;
 
   await deleteTasks(db, [record], options.KeyRange);
   forgetTaskBytes(record.workspaceId, record.id, options);

@@ -5,11 +5,13 @@
 import { describe, it, expect, vi } from 'vitest'
 
 import {
+  locateTask,
   looksLikeTaskId,
   matchTasks,
   resolveTaskById,
   taskRoute,
   taskWorkspaceName,
+  withoutStaleCopies,
 } from '../src/composables/useTaskFinder'
 
 const task = (id, title, extra = {}) => ({ id, title, ...extra })
@@ -189,5 +191,65 @@ describe('taskWorkspaceName', () => {
     expect(taskWorkspaceName(task('t1', 'x', { workspaceId: 'ws9' }), workspaces)).toBe('')
     expect(taskWorkspaceName(task('t1', 'x'), workspaces)).toBe('')
     expect(taskWorkspaceName(task('t1', 'x', { workspaceId: 'ws1' }), undefined)).toBe('')
+  })
+})
+
+describe('withoutStaleCopies', () => {
+  const workspaces = [{ id: 'parent' }, { id: 'other' }]
+
+  it('drops a copy under a workspace that is gone when another copy is listed', () => {
+    // A merged fork's task: saved under the fork, and under the parent since.
+    const rows = [
+      task('t1', 'x', { workspaceId: 'fork' }),
+      task('t2', 'y', { workspaceId: 'other' }),
+      task('t1', 'x', { workspaceId: 'parent' }),
+    ]
+    expect(withoutStaleCopies(rows, workspaces)).toEqual([rows[1], rows[2]])
+  })
+
+  it('keeps the only copy, so the finder can still look it up', () => {
+    const rows = [task('t1', 'x', { workspaceId: 'fork' })]
+    expect(withoutStaleCopies(rows, workspaces)).toEqual(rows)
+  })
+
+  it('keeps everything while the workspace list is not loaded', () => {
+    const rows = [task('t1', 'x', { workspaceId: 'fork' }), task('t1', 'x', { workspaceId: 'parent' })]
+    expect(withoutStaleCopies(rows, [])).toEqual(rows)
+    expect(withoutStaleCopies(rows, undefined)).toEqual(rows)
+    expect(withoutStaleCopies(undefined, workspaces)).toEqual([])
+  })
+})
+
+describe('locateTask', () => {
+  const workspaces = [{ id: 'parent' }, { id: 'other' }]
+
+  it('opens a task where it is saved when that workspace is listed', async () => {
+    const getTask = vi.fn()
+    expect(await locateTask(task('t1', 'x', { workspaceId: 'other' }), workspaces, getTask))
+      .toEqual({ route: '/workspaces/other/tasks/t1', stale: false })
+    expect(getTask).not.toHaveBeenCalled()
+  })
+
+  it('looks a task saved under a merged fork up by ID, and says the copy is stale', async () => {
+    const getTask = vi.fn(async (ws, id) => {
+      if (ws === 'parent') return { task: { id, workspaceId: 'parent' } }
+      throw new Error('not found')
+    })
+    expect(await locateTask(task('t1', 'x', { workspaceId: 'fork' }), workspaces, getTask))
+      .toEqual({ route: '/workspaces/parent/tasks/t1', stale: true })
+    expect(getTask).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the saved route when no listed workspace has the task', async () => {
+    const getTask = vi.fn(async () => { throw new Error('not found') })
+    expect(await locateTask(task('t1', 'x', { workspaceId: 'fork' }), workspaces, getTask))
+      .toEqual({ route: '/workspaces/fork/tasks/t1', stale: false })
+  })
+
+  it('does not look anything up while the workspace list is not loaded', async () => {
+    const getTask = vi.fn()
+    expect(await locateTask(task('t1', 'x', { workspaceId: 'fork' }), [], getTask))
+      .toEqual({ route: '/workspaces/fork/tasks/t1', stale: false })
+    expect(getTask).not.toHaveBeenCalled()
   })
 })
