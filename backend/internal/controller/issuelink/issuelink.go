@@ -18,6 +18,7 @@ package issuelink
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"time"
 	"unicode/utf8"
 
@@ -68,8 +69,11 @@ type Copier struct {
 	pubsub Publisher
 	ids    idgen.Service
 	origin string
-	max    int64
-	now    func() time.Time
+	// base is origin parsed, against which a relative link is resolved;
+	// nil when there is none.
+	base *url.URL
+	max  int64
+	now  func() time.Time
 }
 
 // New returns a copier.
@@ -77,6 +81,9 @@ func New(p Params) *Copier {
 	c := &Copier{repo: p.Repository, pubsub: p.PubSub, ids: p.IDGen, origin: p.Origin, max: int64(p.MaxLinksPerIssue), now: p.Now}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }
+	}
+	if u, err := url.Parse(p.Origin); err == nil && u.Host != "" {
+		c.base = u
 	}
 	return c
 }
@@ -141,7 +148,7 @@ func (c *Copier) links(t model.Task, ws, agent int64, texts []string) []model.Is
 	var out []model.IssueLink
 	seen := map[int64]bool{}
 	for _, text := range texts {
-		for _, u := range msglinks.URLs(text) {
+		for _, u := range msglinks.Resolved(text, c.base) {
 			if len(out) == msglinks.MaxURLs {
 				return out
 			}

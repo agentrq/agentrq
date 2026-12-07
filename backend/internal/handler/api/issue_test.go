@@ -227,7 +227,7 @@ func TestIssueRoutes(t *testing.T) {
 		body["workspace"].(map[string]any)["sharedName"] != "Backend" || body["issue"].(map[string]any)["issue"].(map[string]any)["identifier"] != "ENG-42" {
 		t.Errorf("the work answer is %v", body)
 	}
-	for what, b := range map[string]string{"not JSON": `[`, "no workspace": `{}`} {
+	for what, b := range map[string]string{"not JSON": `[`, "no workspace": `{}`, "a workspace id too large": `{"workspaceId":"zzzzzzzzzzzz"}`} {
 		status, body = call(t, app, bobID, http.MethodPost, issues+"/ENG-42/work", b)
 		expectStatus(t, "working on it with "+what, status, http.StatusBadRequest, body)
 	}

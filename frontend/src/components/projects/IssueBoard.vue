@@ -61,7 +61,7 @@
             <span v-if="followsTask(issue)" :id="`${uid}-lock-${issue.id}`" data-test="card-lock"
                   class="absolute top-2 right-2 p-1 text-gray-400 dark:text-zinc-500 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100 transition-opacity"
                   @mouseenter="tooltip.show($event, LOCKED_TIP, 'top')" @mouseleave="tooltip.hide()">
-              <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" /></svg>
+              <ProjectMark name="lock" :size="12" class="block w-3 h-3" />
               <span class="sr-only">{{ LOCKED_TIP }}</span>
             </span>
             <button v-else type="button" data-test="card-menu" :data-menu-for="issue.id" :aria-label="`Move ${issue.identifier}`" aria-haspopup="menu"
@@ -90,6 +90,7 @@ import ContextMenu from '../ContextMenu.vue';
 import IssuePerson from './IssuePerson.vue';
 import LoadMoreButton from '../LoadMoreButton.vue';
 import PriorityIcon from './PriorityIcon.vue';
+import ProjectMark from './ProjectMark.vue';
 import StatusIcon from './StatusIcon.vue';
 import SubIssueRing from './SubIssueRing.vue';
 import { ISSUE_STATUSES, LOCKED_TIP, bySortOrder, followsTask, issueStatusLabel, lastWorker, orderBetween } from '../../utils/projects';

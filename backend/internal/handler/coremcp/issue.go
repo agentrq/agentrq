@@ -128,10 +128,10 @@ func (s *WorkspaceServer) issueActions() []mcpevent.ToolAction {
 			WithDetails("Limited to 10 a minute per account, as on the page. Sub-issues are one level deep, in their parent's project.").
 			WithExample(`{"projectId": "0nCjb0R908y", "title": "Fix the login redirect", "priority": "high", "parentId": "0nDT2iTEWWq"}`),
 		mcpevent.NewToolAction("update", "Update an issue: only the fields sent change.", s.handleUpdateIssue).
-			WithDetails("Send the version you read. The assignee is a team member. The status is set by hand only while no task is open on the issue; while one is, it follows that task.").
+			WithDetails("Send the version you read; it is also refused when its sub-issues changed meanwhile: read it again and retry. The assignee is a team member. The status is set by hand only while no task is open on the issue; while one is, it follows that task.").
 			WithExample(`{"issueId": "ENG-42", "version": 3, "assigneeUserId": "0ZzhYQG2qtl"}`),
 		mcpevent.NewToolAction("workOn", "Start a task on an issue in one of the account's workspaces.", s.handleWorkOnIssue).
-			WithDetails("As the page's Work on it in my workspace: the workspace is shared with the team with its tasks visible, and is put on the project if it is not yet. The task carries the issue's identifier, title, description and link; the issue gets the person as its assignee if it has none, and follows the task from then on. Refused while another task is open on the issue.").
+			WithDetails("As the page's Work on it in my workspace: the workspace is shared with the team with its tasks visible, and is put on the project if it is not yet. The task carries the issue's identifier, title, description and link; the issue gets the person as its assignee if it has none, and follows the task from then on. Refused while another task is open on the issue, or when the issue moved to another project meanwhile: get it again and retry.").
 			WithExample(`{"issueId": "ENG-42", "workspaceId": "0ZzhYQG2qtl"}`),
 		mcpevent.NewToolAction("addLink", "Link a URL or a Pano doc to an issue.", s.handleAddIssueLink).
 			WithDetails("Links in its tasks' messages are copied onto it without a call. Send url or docId; one of the account's own Pano docs is shared with the team at the same time.").

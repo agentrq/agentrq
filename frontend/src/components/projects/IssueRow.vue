@@ -28,7 +28,7 @@
       </span>
       <!-- Wide enough only: on a phone the title needs the room. -->
       <span v-if="issue.milestone?.name" :class="CHIP" class="hidden @min-[48rem]:inline-flex" data-test="issue-milestone" :title="`Milestone: ${issue.milestone.name}`">
-        <svg class="w-3 h-3 shrink-0" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M6 1.5L10.5 6 6 10.5 1.5 6z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" /></svg>
+        <ProjectMark name="milestone" :size="12" class="w-3 h-3" />
         <span class="truncate max-w-28 [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ issue.milestone.name }}</span>
       </span>
     </span>
@@ -43,6 +43,7 @@
 import { computed } from 'vue';
 import IssuePerson from './IssuePerson.vue';
 import PriorityIcon from './PriorityIcon.vue';
+import ProjectMark from './ProjectMark.vue';
 import StatusIcon from './StatusIcon.vue';
 import SubIssueRing from './SubIssueRing.vue';
 import { lastWorker, moment, shortAgo } from '../../utils/projects';

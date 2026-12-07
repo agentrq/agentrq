@@ -1116,3 +1116,54 @@ func (l *limits) ListTeamActivities(ctx context.Context, teamID int64, limit int
 	l.asked = append(l.asked, limit)
 	return l.Repository.ListTeamActivities(ctx, teamID, limit, before)
 }
+
+// projectDrops is the teams told, in order, that their projects may have
+// lost parts.
+func (e *events) projectDrops() []int64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := []int64{}
+	for _, ev := range e.seen {
+		if ev.Action == entity.ActionProjectPartsDrop {
+			if ev.ResourceType != entity.ResourceTeamProject || ev.ResourceID != 0 {
+				panic(fmt.Sprintf("a project drop sent as %+v", ev))
+			}
+			out = append(out, ev.TeamID)
+		}
+	}
+	return out
+}
+
+// Every change that can take parts off a team's projects without a project
+// event of its own tells the team's open project pages: a member leaving or
+// removed, a workspace unshared or holding its tasks back, a doc unshared. A
+// change refused, or one that keeps the tasks shared, tells nobody.
+func TestChangesThatDropProjectPartsTellTheTeam(t *testing.T) {
+	each(t, func(f *fixture) {
+		f.db.Create(&model.Workspace{ID: 100, UserID: alice, Name: "backend"})
+		f.panoDoc(500, alice, "Spec")
+		drops := func(what string, want int) {
+			t.Helper()
+			if got := f.events.projectDrops(); len(got) != want || (want > 0 && got[want-1] != f.team) {
+				t.Errorf("after %s the teams told are %v, want %d of team %d", what, got, want, f.team)
+			}
+		}
+		must(f.c.ShareWorkspace(f.ctx, f.ch(alice), 100, allParts))
+		drops("a share with its tasks", 0)
+		must(f.c.ShareWorkspace(f.ctx, f.ch(alice), 100, entity.SharedParts{Memory: true}))
+		drops("holding the tasks back", 1)
+		must(f.c.UnshareWorkspace(f.ctx, f.ch(alice), 100))
+		drops("an unshare", 2)
+		expectNotFound(t, "unsharing twice", errOf(f.c.UnshareWorkspace(f.ctx, f.ch(alice), 100)))
+		must(f.c.SharePanoDoc(f.ctx, f.ch(alice), 500))
+		must(f.c.UnsharePanoDoc(f.ctx, f.ch(alice), 500))
+		drops("a doc unshared", 3)
+		expectNotFound(t, "unsharing the doc twice", errOf(f.c.UnsharePanoDoc(f.ctx, f.ch(alice), 500)))
+		must(f.c.RemoveMember(f.ctx, f.ch(alice), carol))
+		drops("a removal", 4)
+		expectOK(t, "Bob leaving", f.c.LeaveTeam(f.ctx, f.ch(bob)))
+		drops("a leave", 5)
+		expectNotFound(t, "removing Eve, not in the team", errOf(f.c.RemoveMember(f.ctx, f.ch(alice), eve)))
+		drops("the refusals", 5)
+	})
+}

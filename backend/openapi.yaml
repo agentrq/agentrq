@@ -4490,12 +4490,13 @@ paths:
     delete:
       tags: [Team projects]
       summary: Take your workspace off a project
-      description: Its owner only.
+      description: Its owner only. Refused (409) while a task in it works on one of the project's issues.
       responses:
         '204': { description: Done }
         '400': { $ref: '#/components/responses/InvalidPayload' }
         '403': { $ref: '#/components/responses/AccessDenied' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamRefused' }
 
   /teams/{teamId}/issues:
     parameters:
@@ -4604,7 +4605,7 @@ paths:
     post:
       tags: [Team issues]
       summary: Work on an issue
-      description: 'Any member, in one of their workspaces: creates a task (the issue''s title; a body with its identifier, a link to its page and its description) that starts as notstarted, with the New Task form''s choices. A workspace not on the issue''s project is put on it in the same change, when it is shared with the team with its tasks visible. The caller becomes the assignee when it has none. 409 while another task is open on the issue, naming it; 429 at the project''s cap of workspaces or the task limit.'
+      description: 'Any member, in one of their workspaces: creates a task (the issue''s title; a body with its identifier, a link to its page and its description) that starts as notstarted, with the New Task form''s choices. A workspace not on the issue''s project is put on it in the same change, when it is shared with the team with its tasks visible. The caller becomes the assignee when it has none. 409 while another task is open on the issue, naming it, or when the issue moved to another project meanwhile; 429 at the project''s cap of workspaces or the task limit.'
       requestBody:
         required: true
         content:
@@ -5422,6 +5423,7 @@ components:
         owner: { $ref: '#/components/schemas/TeamOwner' }
         forkOfId: { type: string, description: 'The parent, for a fork.' }
         teamWorkspaceId: { type: string, description: 'The team workspace it is shared into, whose skills are at `/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills`.' }
+        tasks: { type: boolean, description: 'Whether the team sees its tasks; only such a workspace can work on a project.' }
     TeamTask:
       description: A task in team mode. The `url` of each of its files, and of its messages' files, is the team's attachment route.
       allOf:

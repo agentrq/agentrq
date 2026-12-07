@@ -271,6 +271,19 @@ func (c *controller) emitIssues(ctx context.Context, userID, teamID int64, issue
 	}
 }
 
+// projectPartsDropped tells the team's open project pages to read again
+// after a change that may have taken parts off its projects, which sends
+// no project event of its own.
+func (c *controller) projectPartsDropped(ctx context.Context, userID, teamID int64) {
+	if c.pubsub == nil {
+		return
+	}
+	_, _ = c.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
+		Action: entity.ActionProjectPartsDrop, UserID: userID, TeamID: teamID, ResourceType: entity.ResourceTeamProject,
+		Actor: entity.ActorHuman, Origin: entity.OriginAPI,
+	}})
+}
+
 func (c *controller) ListTeams(ctx context.Context, userID int64) ([]entity.Team, error) {
 	rows, err := c.repo.ListTeamsForUser(ctx, userID)
 	if err != nil {
@@ -448,6 +461,7 @@ func (c *controller) RemoveMember(ctx context.Context, ch entity.TeamChange, mem
 		return purge, err
 	})
 	if err == nil {
+		c.projectPartsDropped(ctx, ch.UserID, ch.TeamID)
 		c.emitIssues(ctx, ch.UserID, ch.TeamID, touched.IDs())
 	}
 	return next, err

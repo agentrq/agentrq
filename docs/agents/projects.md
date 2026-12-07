@@ -16,12 +16,15 @@ A team's projects, their milestones, links and the workspaces working on them, a
 - **Only a workspace's owner puts it on a project or takes it off, and only for one shared with the team with its tasks visible.** A fork stands for its parent.
 - **A part goes in the same transaction as what it rests on.** That means team delete; a member leaving or removed (their lead, their workspaces, links to their docs); an unshare, or `SetWorkspaceShare` holding tasks back; workspace delete and archive; Pano doc delete (also the expiry sweep) and unshare. A new path that ends one of these must clear the parts too. `TestProjectPartsGoWithWhatTheyRestOn` lists them.
 - **Events go on the account stream as `team.project.created`, `team.project.deleted` or `team.project.updated`, with payload `{id, action}`.** Every change to a milestone, link or workspace is `updated`. Members are read at each event.
+- **A clean-up path sends `team.project.updated` with no `id`, and every open project page of the team reads again.** It sends no project event of its own: the team controller sends `ActionProjectPartsDrop` (never counted by telemetry) after a leave, removal, unshare, tasks held back or doc unshare, and the stream sends a workspace update or delete, or a Pano doc delete, to all of its owner's teams, since the shares that named them may be gone. Without it a teammate's open page keeps showing the removed lead, workspace or link.
 - **The repository's tests run on Postgres in CI only when their names match the `-run` filter** in `.github/workflows/backend.yml`. Name a new one `TestProject…` (or `…Issue…`).
 
 ## Issues
 
 - **An issue is numbered in its team, never its project.** Create locks the project, counts against `maxIssuesPerProject` (429), then upserts `team_issue_counters` with `RETURNING`. The identifier (`ENG-42`) stays when the issue moves; `number` is unique per team.
-- **Lock order is task rows, then the project row, then issue rows**, on every path. Anything else deadlocks against the task follower. `TestIssueChangesWaitForTheirLocks` holds each lock on Postgres.
+- **Lock order is task rows, then the project row, then issue rows in id order**, on every path, leave and team delete included. Anything else deadlocks against the task follower or an issue move. `TestIssueChangesWaitForTheirLocks` and `TestIssueLockOrderUnderConcurrency` hold each lock on Postgres.
+- **Work on it takes the team row, the workspace row, the project row and the workspace's row on the project before the issue's**, as adding a project workspace does. Leave, unshare, hidden tasks, archive, project delete and taking the workspace off then wait for it; a task linked from a workspace the team cannot read is the bug. It refuses (409) an issue moved meanwhile.
+- **A change worked out from rows read before its lock checks them again under it**: an issue move or delete refuses sub-issues added meanwhile (409), and a project delete unlinks tasks started on its issues while it waited.
 - **The issue follows its task inside `recordTaskStateTransition`, in the task's own transaction.** A task with `issue_id` 0 costs no extra statement; `TestIssueTaskWithoutAnIssueCostsNoStatement` counts them. A partial index serves `issue_id`, so a query on it must say `issue_id <> 0` (likewise `parent_id`, `milestone_id`) or the planner scans.
 - **One open task per issue, checked under the issue's row lock.** While one is open the status is not set by hand (409). Unlinking the last task keeps status, worker and agent. A cron task is never linked, and `CloneTask` never copies `issue_id`.
 - **Work on it creates the task through crud's `CreateTask`**, so every task rule holds, and maps the workspace onto the project in the same transaction.
@@ -33,6 +36,8 @@ A team's projects, their milestones, links and the workspaces working on them, a
 
 - **A task on an issue copies the links in its messages and its body onto the issue, from the controllers that save them** (`issuelink.Copier`, called with the task row they already hold). A repository message write knows no `issue_id`, and reading it there would cost every task a statement. A task on no issue returns before any statement; `TestATaskOnNoIssueSendsNoStatement` counts them. A new path that saves a message must call `FromMessage` too.
 - **The copy runs after the message commits and is best effort.** A failure is logged and never fails the message.
+- **A card updated in place copies only the card the update brings, and only from a message of that task**: `SystemGetMessage` reads any task's message, and the update reaching no row still returns nil, so without the check a task's issue gets another task's links.
+- **A relative link is resolved against the server's origin** (`msglinks.Resolved`), as the Links panel resolves it, so `[spec](/pano/…)` reaches the issue too.
 - **A removed link keeps its row with `removed_at` set, so the next mention does nothing** (`ON CONFLICT DO NOTHING` on `(issue_id, key_hash)`). Adding it back by hand clears `removed_at`. The cap counts removed rows too, under the issue's lock.
 - **A Pano doc is copied only while it is shared with the team,** read after the team's lock and the doc's row lock, as a project link reads it. A link to the issue's own page is skipped.
 - **Adding or removing a link changes no version**, so it never makes someone's edit conflict. It writes a `linkAdded` or `linkRemoved` history row and sends `team.issue.updated`.
@@ -120,7 +125,7 @@ Answers the detail:
 ### Workspaces
 
 - `POST …/:projectId/workspaces` `{"workspaceId":"…"}` (one of yours) → 201 `{"projectId","workspaceId","name","teamWorkspaceId","sharedName","owner","createdAt"}`. Adding one already on the project answers it as it is.
-- `DELETE …/workspaces/:workspaceId` → 204; its owner only.
+- `DELETE …/workspaces/:workspaceId` → 204; its owner only. 409 while a task in it works on one of the project's issues.
 
 ## REST (`/api/v1/teams/:teamId/issues`)
 
@@ -128,7 +133,7 @@ Reads take an id or the identifier (`ENG-42`, any case); writes take the id. Lim
 
 ### Search: `GET /teams/:teamId/issues?q=&project=&milestone=&status=&priority=&assignee=&workedBy=&parent=&limit=&cursor=`
 
-`q` is words of a title or an identifier. `status` and `priority` are comma-separated lists. `assignee` is `me`, `unassigned` or a user id; `workedBy` is `me` or a user id; `parent` is an issue id, or `none` for top-level issues. An archived project's issues show only when `project` names it. Rows leave out `description`.
+`q` is words of a title or an identifier; text shaped like one (`fix-2`) finds that issue and titles holding it. `status` and `priority` are comma-separated lists. `assignee` is `me`, `unassigned` or a user id; `workedBy` is `me` or a user id; `parent` is an issue id, or `none` for top-level issues. An archived project's issues show only when `project` names it. Rows leave out `description`.
 
 ```json
 {"issues":[{"id":"…","teamId":"…","number":42,"identifier":"ENG-42","projectId":"…","projectName":"Launch",
@@ -167,7 +172,7 @@ Answers the detail: `{"issue":{…},"parent":null,"subIssues":[],"tasks":[]}`, w
     "from":"backlog","to":"ongoing","createdAt":"…"}],"nextCursor":""}
   ```
 
-  `action` is created, statusChanged, assigneeChanged, taskLinked, taskUnlinked, priorityChanged, projectChanged, milestoneChanged, parentChanged, edited, linkAdded or linkRemoved. `fromId`/`toId` are present for a member, project, milestone or parent; `taskId`, `taskTitle` and `workspace` for a linked or unlinked task.
+  `action` is created, statusChanged, assigneeChanged, taskLinked, taskUnlinked, priorityChanged, projectChanged, milestoneChanged, parentChanged, edited, linkAdded or linkRemoved. `fromId`/`toId` are present for a member, project, milestone or parent; `taskId` and `workspace` for a linked or unlinked task, and `taskTitle` only while that task still works on the issue: once unlinked (its share ended or hid its tasks, its owner left) the title is its owner's again.
 
 ### Links
 

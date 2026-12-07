@@ -373,11 +373,11 @@ func (c *controller) SearchIssues(ctx context.Context, req entity.SearchIssuesRe
 	if req.Assignee.Unassigned {
 		f.AssigneeID = -1
 	}
+	// An identifier finds its issue, and any title holding the same text.
 	if key, n, ok := parseIdentifier(req.Q); ok {
 		f.Key, f.Number = key, n
-	} else {
-		f.TitleKey = strings.ToLower(strings.TrimSpace(req.Q))
 	}
+	f.TitleKey = strings.ToLower(strings.TrimSpace(req.Q))
 	rows, err := c.repo.SearchIssues(ctx, f)
 	if err != nil {
 		return entity.IssuePage{}, err

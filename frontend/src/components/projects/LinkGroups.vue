@@ -34,16 +34,16 @@
               <span v-if="l.site && l.site !== l.label" class="shrink-0 text-[12px] text-gray-400 dark:text-zinc-500 [text-box:trim-both_cap_alphabetic]" data-test="link-site">{{ l.site }}</span>
             </template>
           </component>
-          <span class="shrink-0 w-6 flex items-center justify-end" :title="l.foundBy || null" data-test="link-by">
-            <AgentIcon v-if="l.agent" :name="l.agent" />
-            <OwnerAvatar v-else-if="l.addedBy" :owner="l.addedBy" size="sm" title="" />
-          </span>
           <button v-if="removable" type="button" :aria-label="`Remove ${l.label || l.title || 'link'}`" data-test="link-remove"
-                  class="shrink-0 w-6 h-6 mr-1 flex items-center justify-center rounded text-gray-400 dark:text-zinc-500 hover:text-gray-800 dark:hover:text-zinc-100 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25"
+                  class="shrink-0 w-6 h-6 flex items-center justify-center rounded text-gray-400 dark:text-zinc-500 hover:text-gray-800 dark:hover:text-zinc-100 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25"
                   @click="emit('remove', l.source)">
             <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
           </button>
-          <span v-else class="w-2 shrink-0" aria-hidden="true"></span>
+          <!-- Last, so whoever found it sits on the column's edge, as a workspace's owner does beside it. -->
+          <span class="shrink-0 w-6 mr-2 flex items-center justify-end" :title="l.foundBy || null" data-test="link-by">
+            <AgentIcon v-if="l.agent" :name="l.agent" />
+            <OwnerAvatar v-else-if="l.addedBy" :owner="l.addedBy" size="sm" title="" />
+          </span>
         </li>
       </ul>
     </div>

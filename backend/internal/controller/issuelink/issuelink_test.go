@@ -126,6 +126,22 @@ func TestFromMessageWriterFromTheContext(t *testing.T) {
 	}
 }
 
+// A relative link is resolved against the server's origin, as the Links
+// panel resolves it; with no origin it is left out.
+func TestRelativeLinksResolveAgainstTheOrigin(t *testing.T) {
+	repo := &fakeRepo{}
+	doc := monoflake.ID(77).String()
+	newCopier(repo, nil, 0).FromMessage(context.Background(), task, model.Message{Text: "[spec](/pano/" + doc + ")"})
+	if len(repo.calls) != 1 || len(repo.calls[0].Links) != 1 || repo.calls[0].Links[0].TargetID != 77 {
+		t.Fatalf("copied %+v", repo.calls)
+	}
+	none := New(Params{Repository: repo, IDGen: &seq{}})
+	none.FromMessage(context.Background(), task, model.Message{Text: "[spec](/pano/" + doc + ")"})
+	if len(repo.calls) != 1 {
+		t.Errorf("copied with no origin %+v", repo.calls[1:])
+	}
+}
+
 func TestFromBodyCopiesItsLinks(t *testing.T) {
 	repo := &fakeRepo{}
 	c := newCopier(repo, nil, 0)

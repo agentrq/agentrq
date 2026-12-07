@@ -193,6 +193,12 @@ describe('LinkGroups', () => {
     expect(buttons[0].className).toContain('group-hover:opacity-100');
     expect(buttons[0].className).toContain('focus-visible:opacity-100');
     expect(buttons[0].className).toContain('pointer-coarse:opacity-100');
+    // Whoever found it ends the row, removable or not, so it lines up with
+    // the people of the lists beside it rather than a hidden button's width in.
+    for (const row of $$('[data-test=link-row]')) {
+      expect(row.lastElementChild.getAttribute('data-test')).toBe('link-by');
+      expect(row.lastElementChild.className).toContain('mr-2');
+    }
     buttons[1].click();
     expect(state.removed).toEqual([links[1]]);
   });

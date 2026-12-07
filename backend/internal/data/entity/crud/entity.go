@@ -2104,28 +2104,33 @@ const (
 	ActionProjectWorkspaceRemove Action = 181
 	// A team's issue key set, once. Emitted by the backend; workspace 0.
 	ActionTeamIssueKeySet Action = 182
+	// A team change that may have taken parts off its projects: a member
+	// leaving or removed, a workspace unshared or holding its tasks back, a
+	// doc unshared. Only tells open project pages to read again; telemetry
+	// never counts it, as the change is counted under its own action.
+	ActionProjectPartsDrop Action = 183
 	// A team's issue created, changed or deleted, a task started on one
 	// from it, or a task unlinked from one, by a member. Emitted by the
 	// backend; workspace 0, the issue's team in TeamID (the task's
 	// workspace for a task started on it).
-	ActionIssueCreate     Action = 183
-	ActionIssueUpdate     Action = 184
-	ActionIssueDelete     Action = 185
-	ActionIssueWorkOn     Action = 186
-	ActionIssueTaskUnlink Action = 187
+	ActionIssueCreate     Action = 184
+	ActionIssueUpdate     Action = 185
+	ActionIssueDelete     Action = 186
+	ActionIssueWorkOn     Action = 187
+	ActionIssueTaskUnlink Action = 188
 	// A team's issue, ResourceID, worked out again by a clean-up (a task
 	// deleted or moved, a workspace deleted or archived, a member leaving, a
 	// share ending or hiding its tasks): one event per issue, TeamID its team
 	// when the sender knows it. Sent to the members' streams only: not
 	// counted by telemetry, since no one acted on an issue.
-	ActionIssueSync Action = 188
+	ActionIssueSync Action = 189
 	// A link added to or removed from a team's issue by a member, or links
 	// copied onto it from a message or the body of one of its tasks (one
 	// event per message that added any). Emitted by the backend; workspace
 	// 0, or the task's for a copy; the issue's team in TeamID.
-	ActionIssueLinkAdd    Action = 189
-	ActionIssueLinkRemove Action = 190
-	ActionIssueLinkCopy   Action = 191
+	ActionIssueLinkAdd    Action = 190
+	ActionIssueLinkRemove Action = 191
+	ActionIssueLinkCopy   Action = 192
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2531,6 +2536,8 @@ func (a Action) String() string {
 		return "project_workspace_remove"
 	case ActionTeamIssueKeySet:
 		return "team_issue_key_set"
+	case ActionProjectPartsDrop:
+		return "project_parts_drop"
 	case ActionIssueCreate:
 		return "issue_create"
 	case ActionIssueUpdate:

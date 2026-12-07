@@ -28,6 +28,7 @@ const emit = defineEmits(['close']);
 const SCOPE_TITLES = {
   global: 'Anywhere',
   task: 'In a task',
+  projects: "On a team's Projects",
   issues: "In a project's issues",
 };
 

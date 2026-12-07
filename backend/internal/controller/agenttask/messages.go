@@ -128,6 +128,7 @@ func (c Controller) UpdateMessageMetadata(ctx context.Context, taskID int64, mes
 	}
 
 	b, _ := json.Marshal(metadata)
+	changed := b
 	update := make(map[string]any)
 	_ = json.Unmarshal(b, &update)
 	for k, v := range update {
@@ -139,8 +140,12 @@ func (c Controller) UpdateMessageMetadata(ctx context.Context, taskID int64, mes
 	if err == nil {
 		uid := c.uid()
 		latest, _ := c.Repo.GetTask(ctx, c.workspaceID, taskID, uid)
-		m.Metadata = b
-		c.Links.FromMessage(ctx, latest, m)
+		// Only a card this update brings: the text and an earlier card were
+		// read when written. A message of another task gives this one's
+		// issue nothing.
+		if m.TaskID == taskID {
+			c.Links.FromMessage(ctx, latest, model.Message{Sender: m.Sender, ByWorkspaceID: m.ByWorkspaceID, AgentID: m.AgentID, Metadata: changed})
+		}
 		c.publishTask(mapper.FromTaskEntityToEventView(modelMapper.FromTaskModelToTaskEntity(latest)))
 
 		// Slack and telemetry read it off the CRUD topic.
