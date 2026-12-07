@@ -17,6 +17,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	apiMapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
+	"github.com/agentrq/agentrq/backend/internal/service/mcphint"
 )
 
 // The project and issue tools: a workspace's agent works on the projects the
@@ -59,11 +60,26 @@ type TeamParts struct {
 	Shares   TeamShares
 }
 
-// SetTeamParts gives the project and issue tools their controllers. The
-// tools are listed either way, since the list is fixed when the server is
-// built; without them every call is refused.
+// SetTeamParts lists the project and issue tools, with their controllers,
+// and workspace get's projects. It is called only on a server with Projects
+// on, before the server is served: without it, neither the tools nor the
+// projects are listed.
 func (ps *WorkspaceServer) SetTeamParts(p TeamParts) {
 	ps.teamParts = &p
+	mcpSrv := ps.mcpServer
+	ps.addWorkspaceTool(mcpSrv)
+	mcp.AddTool(mcpSrv, &mcp.Tool{
+		Name:        "project",
+		Description: ProjectToolDescription,
+		Annotations: mcphint.Write("This workspace's team projects"),
+		InputSchema: ActionInputSchema[ProjectToolParams](ps.projectActions()),
+	}, ps.handleProject)
+	mcp.AddTool(mcpSrv, &mcp.Tool{
+		Name:        "issue",
+		Description: IssueToolDescription,
+		Annotations: mcphint.Write("Issues of this workspace's projects"),
+		InputSchema: ActionInputSchema[IssueToolParams](ps.issueActions()),
+	}, ps.handleIssue)
 }
 
 type (
@@ -619,7 +635,7 @@ func (ps *WorkspaceServer) handleUpdateIssue(ctx context.Context, req *mcp.CallT
 // workspace works on that are not archived, with their milestones, or
 // nothing when there are none or they cannot be read.
 func (ps *WorkspaceServer) workspaceProjects(ctx context.Context) string {
-	if ps.teamParts == nil {
+	if ps.teamParts == nil || ps.teamParts.Projects == nil {
 		return ""
 	}
 	projects, err := ps.teamParts.Projects.WorkspaceProjects(ctx, ps.ownerID(), ps.workspaceID, true)

@@ -41,7 +41,7 @@ func recordingServer(t *testing.T) (*WorkspaceServer, *[]string) {
 // Every action that takes a payload has an example, and the example is one
 // the action accepts: it decodes into the payload, with every required field.
 func TestTools_EveryExampleIsAPayloadItsActionTakes(t *testing.T) {
-	for _, tool := range (&WorkspaceServer{}).tools() {
+	for _, tool := range withProjects().tools() {
 		for _, a := range tool.Actions {
 			if a.payload.NumField() == 0 {
 				continue
@@ -72,7 +72,7 @@ func TestTools_EnumsMatchTheirActions(t *testing.T) {
 		enum, _ := action["enum"].([]any)
 		enums[tool["name"].(string)] = enum
 	}
-	for _, tool := range (&WorkspaceServer{}).tools() {
+	for _, tool := range withProjects().tools() {
 		want := []any{}
 		for _, a := range tool.Actions {
 			want = append(want, a.Name)
@@ -177,11 +177,11 @@ func TestHelpTool(t *testing.T) {
 
 	// An action with no payload says so, with what more there is to know.
 	text, _ = help("workspace.get")
-	if text != "Usage: workspace {\"action\": \"get\"}\n\nGet this workspace's title, mission description and team projects." {
+	if text != "Usage: workspace {\"action\": \"get\"}\n\nGet this workspace's title and mission description." {
 		t.Errorf("help workspace.get = %q", text)
 	}
 
-	if text, isErr := help("tasks"); !isErr || text != `there is no tool "tasks": the tools are task, memory, skills, workspace, siteTools, pano, project, issue` {
+	if text, isErr := help("tasks"); !isErr || text != `there is no tool "tasks": the tools are task, memory, skills, workspace, siteTools, pano` {
 		t.Errorf("help on an unknown tool answered %q (error %v)", text, isErr)
 	}
 	if len(*recorded) != 5 || (*recorded)[0] != "help" {
@@ -211,7 +211,7 @@ func TestTools_RetiredNamesStillAnswer(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if want := []string{"help", "issue", "memory", "pano", "project", "siteTools", "skills", "task", "workspace"}; !slices.Equal(names, want) {
+	if want := []string{"help", "memory", "pano", "siteTools", "skills", "task", "workspace"}; !slices.Equal(names, want) {
 		t.Errorf("the server lists %v, want %v", names, want)
 	}
 	for _, tc := range []struct {
@@ -232,4 +232,9 @@ func TestTools_RetiredNamesStillAnswer(t *testing.T) {
 			t.Errorf("%s %v answered %q (error %v), want an error starting %q", tc.name, tc.args, text, isErr, tc.want)
 		}
 	}
+}
+
+// withProjects is a server with Projects on, listing every tool.
+func withProjects() *WorkspaceServer {
+	return &WorkspaceServer{teamParts: &TeamParts{}}
 }

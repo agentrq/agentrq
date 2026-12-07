@@ -684,34 +684,99 @@ func TestWorkspaceIssues_HistoryNamesTheAgentAndTheWorkspace(t *testing.T) {
 	}
 }
 
-// The tools list on every workspace server, with project and issue reads
-// marked read-only and the writes not.
-func TestWorkspaceProjects_ToolsAreListedWithTheirHints(t *testing.T) {
-	cs := connectWorkspace(t)
-	listed, err := cs.ListTools(context.Background(), nil)
+// wpListed connects to ps and answers its tools by name, and its
+// instructions.
+func wpListed(t *testing.T, ps *WorkspaceServer) (map[string]*mcp.Tool, string) {
+	t.Helper()
+	ctx := context.Background()
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	ss, err := ps.MCPServer().Connect(ctx, serverTransport, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := 0
+	t.Cleanup(func() { _ = ss.Close() })
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "claude-code", Version: "2"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	listed, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := map[string]*mcp.Tool{}
 	for _, tool := range listed.Tools {
-		if tool.Name != "project" && tool.Name != "issue" {
+		tools[tool.Name] = tool
+	}
+	return tools, cs.InitializeResult().Instructions
+}
+
+// With Projects on, the server lists project and issue, their reads marked
+// read-only and the writes not, and workspace get tells of team projects.
+func TestWorkspaceProjects_ToolsAreListedWithTheirHints(t *testing.T) {
+	g := newWorkspaceProjectsRig(t)
+	ps := g.server(wpBackend, true)
+	tools, _ := wpListed(t, ps)
+	for _, name := range []string{"project", "issue"} {
+		tool := tools[name]
+		if tool == nil {
+			t.Errorf("%s is not listed", name)
 			continue
 		}
-		seen++
 		if tool.Annotations == nil || tool.Annotations.ReadOnlyHint || *tool.Annotations.DestructiveHint {
 			t.Errorf("%s annotations = %+v", tool.Name, tool.Annotations)
 		}
 	}
-	if seen != 2 {
-		t.Errorf("listed %d of project and issue", seen)
+	if d := tools["workspace"].Description; d != WorkspaceProjectsToolDescription {
+		t.Errorf("workspace description = %q", d)
 	}
-	g := newWorkspaceProjectsRig(t)
-	ps := g.server(wpBackend, true)
+	if text, _ := wpHelp(ps, "workspace.get"); !strings.Contains(text, "team projects") {
+		t.Errorf("help workspace.get = %q", text)
+	}
+	if text, _ := wpHelp(ps, ""); !strings.Contains(text, "project") || !strings.Contains(text, "issue") {
+		t.Errorf("help = %q", text)
+	}
 	for _, a := range append(ps.projectActions(), ps.issueActions()...) {
 		if want := a.Name == "get" || a.Name == "search"; a.Reads != want {
 			t.Errorf("%s reads = %v", a.Name, a.Reads)
 		}
 	}
+}
+
+// With Projects off the server never gets its team parts: it lists neither
+// tool, and neither workspace get, its description and help, nor the
+// server's instructions tell of projects, even for a workspace on one.
+func TestWorkspaceProjects_ProjectsOffListsNoneOfThem(t *testing.T) {
+	g := newWorkspaceProjectsRig(t)
+	ps := g.server(wpBackend, false)
+	tools, instructions := wpListed(t, ps)
+	for _, name := range []string{"project", "issue"} {
+		if tools[name] != nil {
+			t.Errorf("%s is listed with Projects off", name)
+		}
+	}
+	if tools["workspace"] == nil || tools["workspace"].Description != WorkspaceToolDescription {
+		t.Errorf("workspace tool = %+v", tools["workspace"])
+	}
+	if strings.Contains(strings.ToLower(instructions), "project") || strings.Contains(strings.ToLower(instructions), "issue") {
+		t.Errorf("instructions tell of projects: %q", instructions)
+	}
+	if text, _ := wpHelp(ps, "workspace.get"); strings.Contains(text, "project") {
+		t.Errorf("help workspace.get = %q", text)
+	}
+	if text, _ := wpHelp(ps, ""); strings.Contains(text, "project") || strings.Contains(text, "issue") {
+		t.Errorf("help = %q", text)
+	}
+	res, _, _ := ps.handleGetWorkspace(context.Background(), nil, nil)
+	if text := res.Content[0].(*mcp.TextContent).Text; strings.Contains(text, "Projects") || strings.Contains(text, "Launch") {
+		t.Errorf("workspace get = %q", text)
+	}
+}
+
+// wpHelp is the help tool's answer on ps for topic.
+func wpHelp(ps *WorkspaceServer, topic string) (string, bool) {
+	res, _, _ := ps.handleHelp(context.Background(), nil, HelpParams{Action: topic})
+	return res.Content[0].(*mcp.TextContent).Text, res.IsError
 }
 
 // A failed read answers its error, after access is settled.

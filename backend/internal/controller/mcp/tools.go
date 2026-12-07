@@ -9,11 +9,12 @@ import (
 	"fmt"
 
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
+	"github.com/agentrq/agentrq/backend/internal/service/mcphint"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 )
 
 // The workspace server's tools: task, memory, skills, workspace, siteTools
-// and pano, each an action and its payload, and help over all of them. Each
+// and pano, with project and issue when the server has Projects on, each an action and its payload, and help over all of them. Each
 // action is run by the handler of the tool it replaced, which still records
 // the call under that tool's name.
 
@@ -57,6 +58,10 @@ const (
 		"and follow its SKILL.md to the end; the rest of the message is what to do with it. " +
 		"Only if that finds nothing, search with q set to the name: q matches one piece of a name or description, not keywords, so a paraphrase like \"notes for a release\" finds nothing."
 	WorkspaceToolDescription = "This workspace. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
+		"get: the workspace's title and mission. publishEvent {name, taskId, payload}: publishes a named event so subscriber workspaces get their trigger tasks."
+	// WorkspaceProjectsToolDescription is the workspace tool's description
+	// on a server with Projects on.
+	WorkspaceProjectsToolDescription = "This workspace. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
 		"get: the workspace's title, mission and team projects. publishEvent {name, taskId, payload}: publishes a named event so subscriber workspaces get their trigger tasks."
 	SiteToolsToolDescription = "The WebMCP tools of websites the human shared with this workspace from the AgentRQ Chrome extension, run in their own Chrome. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
 		"search {q}: the sites and their tools' names, ranked or filtered; getDefinition {site, tool}: one tool's input schema, before you call it; call {taskId, site, tool, arguments}: runs it. " +
@@ -103,7 +108,7 @@ func (ps *WorkspaceServer) skillsActions() []ToolAction {
 
 func (ps *WorkspaceServer) workspaceActions() []ToolAction {
 	return []ToolAction{
-		NewToolAction("get", "Get this workspace's title, mission description and team projects.", func(ctx context.Context, req *mcp.CallToolRequest, _ GetWorkspaceParams) (*mcp.CallToolResult, any, error) {
+		NewToolAction("get", ps.workspaceGetSummary(), func(ctx context.Context, req *mcp.CallToolRequest, _ GetWorkspaceParams) (*mcp.CallToolResult, any, error) {
 			return ps.handleGetWorkspace(ctx, req, nil)
 		}),
 		NewToolAction("publishEvent", "Publish a named event, so subscriber workspaces get their trigger tasks.", ps.handlePublishEvent).
@@ -128,16 +133,44 @@ func (ps *WorkspaceServer) siteToolsActions() []ToolAction {
 
 // tools are the server's tools, as the help tool lists them.
 func (ps *WorkspaceServer) tools() []ActionTool {
-	return []ActionTool{
+	tools := []ActionTool{
 		{Name: "task", Summary: "This workspace's tasks, and talking to the human in them.", Actions: ps.taskActions()},
 		{Name: "memory", Summary: "Notes that outlive a task, shared by every agent here.", Actions: ps.memoryActions()},
 		{Name: "skills", Summary: "The skills this workspace can use.", Actions: ps.skillsActions()},
 		{Name: "workspace", Summary: "This workspace, and publishing its events.", Actions: ps.workspaceActions()},
 		{Name: "siteTools", Summary: "Websites the human shared from Chrome, and their tools.", Actions: ps.siteToolsActions()},
 		{Name: "pano", Summary: "Markdown docs every workspace of the account shares.", Actions: PanoActions(ps.pano, ps.userID, ps.contentID())},
-		{Name: "project", Summary: "The team projects this workspace works on, and their milestones.", Actions: ps.projectActions()},
-		{Name: "issue", Summary: "The issues of this workspace's projects.", Actions: ps.issueActions()},
 	}
+	if ps.teamParts == nil {
+		return tools
+	}
+	return append(tools,
+		ActionTool{Name: "project", Summary: "The team projects this workspace works on, and their milestones.", Actions: ps.projectActions()},
+		ActionTool{Name: "issue", Summary: "The issues of this workspace's projects.", Actions: ps.issueActions()})
+}
+
+// workspaceGetSummary is what workspace get says it answers: its team
+// projects too only when the server has Projects on.
+func (ps *WorkspaceServer) workspaceGetSummary() string {
+	if ps.teamParts == nil {
+		return "Get this workspace's title and mission description."
+	}
+	return "Get this workspace's title, mission description and team projects."
+}
+
+// addWorkspaceTool lists the workspace tool, telling of team projects only
+// when the server has Projects on.
+func (ps *WorkspaceServer) addWorkspaceTool(mcpSrv *mcp.Server) {
+	desc := WorkspaceToolDescription
+	if ps.teamParts != nil {
+		desc = WorkspaceProjectsToolDescription
+	}
+	mcp.AddTool(mcpSrv, &mcp.Tool{
+		Name:        "workspace",
+		Description: desc,
+		Annotations: mcphint.Write("This workspace and its events"),
+		InputSchema: ActionInputSchema[WorkspaceParams](ps.workspaceActions()),
+	}, ps.handleWorkspace)
 }
 
 // runTool runs one call of the action tool tool. An action records itself;

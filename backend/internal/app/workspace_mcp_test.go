@@ -55,7 +55,13 @@ type pinEnv struct {
 // connects.
 func newPinEnv(t *testing.T, clientName string, setup ...func(*model.Workspace)) *pinEnv {
 	t.Helper()
-	a := newTestApp(t)
+	// Projects on, as the default config has them.
+	return newPinEnvOn(t, newTestApp(t, func(c *Config) { c.Teams.MaxProjectsPerTeam = 100 }), clientName, setup...)
+}
+
+// newPinEnvOn is newPinEnv on the app a.
+func newPinEnvOn(t *testing.T, a *App, clientName string, setup ...func(*model.Workspace)) *pinEnv {
+	t.Helper()
 	repo := base.New(a.db)
 	ctx := context.Background()
 	if _, err := repo.CreateUser(ctx, model.User{ID: pinUserID, Email: "pins@example.com", Name: "Pins"}); err != nil {
@@ -415,5 +421,28 @@ more:
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("live events:\n got %s\nwant %s", strings.Join(got, "\n     "), strings.Join(want, "\n     "))
+	}
+}
+
+// With Projects off (maxProjectsPerTeam 0) the workspace server lists
+// neither project nor issue, and its workspace tool tells of no projects.
+func TestWorkspaceMCP_ProjectsOffListsNoProjectTools(t *testing.T) {
+	ag := newPinEnvOn(t, newTestApp(t), "claude-code").agent
+	var listed struct {
+		Tools []struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(ag.call("tools/list", map[string]any{}), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Tools) == 0 {
+		t.Fatal("no tools listed")
+	}
+	for _, tool := range listed.Tools {
+		if tool.Name == "project" || tool.Name == "issue" || strings.Contains(tool.Description, "projects") {
+			t.Errorf("Projects off lists %s: %q", tool.Name, tool.Description)
+		}
 	}
 }

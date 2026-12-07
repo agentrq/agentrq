@@ -606,12 +606,7 @@ func NewWorkspaceServer(
 		InputSchema: ActionInputSchema[SkillsParams](ps.skillsActions()),
 	}, ps.handleSkills)
 
-	mcp.AddTool(mcpSrv, &mcp.Tool{
-		Name:        "workspace",
-		Description: WorkspaceToolDescription,
-		Annotations: mcphint.Write("This workspace and its events"),
-		InputSchema: ActionInputSchema[WorkspaceParams](ps.workspaceActions()),
-	}, ps.handleWorkspace)
+	ps.addWorkspaceTool(mcpSrv)
 
 	mcp.AddTool(mcpSrv, &mcp.Tool{
 		Name:        "pano",
@@ -626,20 +621,6 @@ func NewWorkspaceServer(
 		Annotations: mcphint.OpenWorld(mcphint.Write("Shared websites' tools")),
 		InputSchema: ActionInputSchema[SiteToolsParams](ps.siteToolsActions()),
 	}, ps.handleSiteTools)
-
-	mcp.AddTool(mcpSrv, &mcp.Tool{
-		Name:        "project",
-		Description: ProjectToolDescription,
-		Annotations: mcphint.Write("This workspace's team projects"),
-		InputSchema: ActionInputSchema[ProjectToolParams](ps.projectActions()),
-	}, ps.handleProject)
-
-	mcp.AddTool(mcpSrv, &mcp.Tool{
-		Name:        "issue",
-		Description: IssueToolDescription,
-		Annotations: mcphint.Write("Issues of this workspace's projects"),
-		InputSchema: ActionInputSchema[IssueToolParams](ps.issueActions()),
-	}, ps.handleIssue)
 
 	mcp.AddTool(mcpSrv, &mcp.Tool{
 		Name:        "help",
@@ -2305,7 +2286,7 @@ const methodServerDiscover = "server/discover"
 // Everything the result carries — the advertised protocol revisions, the
 // capabilities, the tool set and the instructions — is fixed when the server is
 // constructed and never mutated afterwards (every AddTool call happens in
-// NewWorkspaceServer). The mcp package defaults the hint to 0, which the
+// NewWorkspaceServer, or in SetTeamParts, which runs before it is served). The mcp package defaults the hint to 0, which the
 // protocol defines as "immediately stale", so without this a client re-fetches static
 // configuration on every connection.
 //

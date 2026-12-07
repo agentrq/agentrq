@@ -44,6 +44,7 @@ func newProtocolTestServer(t *testing.T) *httptest.Server {
 		nil, nil, nil,
 		eventbus.New(), nil, nil, "icon", "name", "desc", nil, nil, nil, pub,
 	)
+	ps.SetTeamParts(TeamParts{}) // Projects on, as the default config has them
 	srv := httptest.NewServer(ps.Handler())
 	t.Cleanup(srv.Close)
 	return srv
