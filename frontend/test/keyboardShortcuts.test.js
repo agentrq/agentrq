@@ -7,6 +7,8 @@ import { createApp, h } from 'vue'
 
 import {
   SHORTCUTS,
+  SHORTCUT_SCOPES,
+  matchShortcuts,
   dispatchShortcut,
   shortcutHint,
   formatShortcut,
@@ -55,12 +57,16 @@ describe('SHORTCUTS', () => {
     expect(claimed).toEqual(['k'])
   })
 
-  it('binds no two shortcuts to the same key', () => {
-    // A duplicate would not error — `matchShortcut` takes the first match — so
-    // the second binding would simply never fire.
-    const keys = SHORTCUTS.map((s) => `${s.mod ? 'mod+' : ''}${s.key}`);
-
-    expect(keys).toEqual([...new Set(keys)]);
+  it('binds no two shortcuts to the same key on one screen, and never shadows one that works anywhere', () => {
+    // Within a scope a duplicate would not error, so the second binding would
+    // simply never fire; a global key must stay global everywhere.
+    const keyOf = (s) => `${s.mod ? 'mod+' : ''}${s.key}`;
+    for (const scope of SHORTCUT_SCOPES) {
+      const keys = SHORTCUTS.filter((s) => s.scope === scope).map(keyOf);
+      expect(keys).toEqual([...new Set(keys)]);
+    }
+    const global = SHORTCUTS.filter((s) => s.scope === 'global').map(keyOf);
+    for (const s of SHORTCUTS.filter((x) => x.scope !== 'global')) expect(global).not.toContain(keyOf(s));
   });
 
   it('leaves Cmd/Ctrl+W to the browser, which closes the tab with it', () => {
@@ -77,7 +83,7 @@ describe('SHORTCUTS', () => {
     for (const s of SHORTCUTS) {
       expect(s.id).toBeTruthy()
       expect(s.key).toBeTruthy()
-      expect(['global', 'task']).toContain(s.scope)
+      expect(SHORTCUT_SCOPES).toContain(s.scope)
     }
   })
 })
@@ -261,6 +267,27 @@ describe('shortcutHint', () => {
 })
 
 describe('dispatchShortcut', () => {
+  it('sends a key two screens share to the one that is listening', () => {
+    // C is Chat in a task and New issue on a project's issues.
+    expect(matchShortcuts(press('c')).map((s) => s.id)).toEqual(['chat-view', 'new-issue'])
+    expect(matchShortcuts({})).toEqual([])
+
+    const chat = vi.fn()
+    const issue = vi.fn()
+    const task = fakeLifecycle()
+    useShortcuts({ 'chat-view': chat }, task.options)
+    task.mount()
+    expect(dispatchShortcut(press('c'))).toBe('chat-view')
+
+    const issues = fakeLifecycle()
+    useShortcuts({ 'new-issue': issue, 'search-issues': vi.fn() }, issues.options)
+    issues.mount()
+    expect(dispatchShortcut(press('c'))).toBe('new-issue')
+    expect(dispatchShortcut(press('/'))).toBe('search-issues')
+    expect(chat).toHaveBeenCalledOnce()
+    expect(issue).toHaveBeenCalledOnce()
+  })
+
   it('does nothing when nobody is listening', () => {
     const event = press('n')
 

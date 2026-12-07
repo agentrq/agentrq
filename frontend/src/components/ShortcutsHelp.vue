@@ -27,6 +27,7 @@ const emit = defineEmits(['close']);
 const GROUPS = [
   { scope: 'global', title: 'Anywhere' },
   { scope: 'task', title: 'In a task' },
+  { scope: 'issues', title: "In a project's issues" },
 ];
 
 const groups = computed(() =>
