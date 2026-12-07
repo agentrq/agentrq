@@ -17,7 +17,7 @@
     <router-link v-for="item in items" :key="item.label" :to="link(item.to)"
                  @mouseenter="showTooltip($event, item.label)" @mouseleave="hideTooltip"
                  class="items-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
-                 :class="[item.desktopOnly ? 'hidden md:flex' : 'flex', expanded ? '' : 'justify-center', rowClass(item.active())]">
+                 :class="['flex', expanded ? '' : 'justify-center', rowClass(item.active())]">
       <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
         <path :transform="item.transform" stroke-linecap="round" stroke-linejoin="round" :d="item.icon" />
       </svg>
@@ -85,9 +85,9 @@ const settingsOf = (g) => !!g.teamWorkspaceId && page().startsWith(`/team-worksp
 const COG = 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 11-6 0 3 3 0 016 0z';
 
 const items = [
-  { label: 'Tasks', to: '/tasks/active', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2', active: () => page().startsWith('/tasks/') && !route.query.workspace },
+  // The board is the tasks page's other view, reached from its header.
+  { label: 'Tasks', to: '/tasks/active', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2', active: () => (page().startsWith('/tasks/') || page().startsWith('/kanban')) && !route.query.workspace },
   { label: 'Pano', to: '/pano', transform: 'rotate(-5 12 12)', icon: 'M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM20 15h-4a1 1 0 0 0-1 1v4', active: () => page().startsWith('/pano') },
-  { label: 'Kanban', to: '/kanban', desktopOnly: true, icon: 'M4 5a1 1 0 011-1h3a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM15 5a1 1 0 011-1h3a1 1 0 011 1v9a1 1 0 01-1 1h-3a1 1 0 01-1-1V5z', active: () => page().startsWith('/kanban') },
 ];
 
 const loaded = computed(() => teamId.value in store.workspacesByTeam);

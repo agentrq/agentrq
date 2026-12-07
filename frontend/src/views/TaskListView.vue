@@ -84,6 +84,8 @@
           </button>
         </div>
 
+        <!-- The team's board, in the same filters. Large screens only. -->
+        <TeamBoardToggle v-if="isTeamMode" />
         <!-- The team's analytics, or the team workspace's when one is picked. -->
         <button v-if="isTeamMode" data-test="team-analytics" @click="router.push(link({ path: '/analytics', query: teamWorkspace ? { workspace: teamWorkspace } : {} }))"
                 class="h-9.5 w-9.5 @max-[48rem]:h-8.5 @max-[48rem]:w-8.5 text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center shrink-0" title="Analytics">
@@ -273,6 +275,7 @@ import { useExtensionSurfaces } from '../composables/useExtensionSurfaces';
 import { cacheTasks, sharedCache } from '../composables/useCachedTasks';
 import { readAllCachedTasks, shouldPaintCache } from '../composables/useCachedReads';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
+import TeamBoardToggle from '../components/TeamBoardToggle.vue';
 import TeamTaskFilters from '../components/TeamTaskFilters.vue';
 import { useTeamStore } from '../stores/teamStore';
 import { lostTeam, teamEvent, teamSettings, useTeamMode } from '../composables/useTeamMode';

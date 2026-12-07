@@ -580,6 +580,8 @@ describe('KanbanBoardView across every workspace', () => {
     replace.mockClear()
     const { el, card } = await mount({ component: KanbanView, workspaces })
     expect(el.querySelector('h1').textContent.trim()).toBe('Kanban')
+    // Your own board: the sidebar has its Kanban, the header no toggle.
+    expect(el.querySelector('[data-test=team-board-toggle]')).toBe(null)
     expect(chip(card('Task a1')).textContent.trim()).toBe('alpha')
     expect(replace).not.toHaveBeenCalled()
   })
@@ -796,6 +798,14 @@ describe('the team\'s board (/teams/<id>/kanban)', () => {
     n1.click()
     expect(push).toHaveBeenCalledWith({ path: '/teams/tm1/workspaces/theirs/tasks/n1', query: { workspace: 'Backend' } })
     expect(updateTaskStatus).not.toHaveBeenCalled()
+  })
+
+  it('goes back to the team\'s task list from its pressed board button, in the same filter', async () => {
+    const { el } = await mount({ component: KanbanView, workspaces: [{ id: 'ws1', name: 'ops' }] })
+    const toggle = el.querySelector('[data-test=team-board-toggle]')
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    toggle.click()
+    expect(push).toHaveBeenLastCalledWith({ path: '/teams/tm1/tasks/active', query: { workspace: 'Backend' } })
   })
 
   it('ignores your own live updates, which are not the team\'s', async () => {

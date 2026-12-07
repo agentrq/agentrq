@@ -15,6 +15,8 @@
       </div>
       <div class="flex items-center gap-2 shrink-0">
         <ScheduledColumnToggle v-if="!route.params.taskId" :tall="isTeamMode" />
+        <!-- Back to the team's task list: the sidebar has no Kanban in team mode. -->
+        <TeamBoardToggle v-if="isTeamMode" />
         <TeamTaskFilters v-if="isTeamMode" />
         <NewTaskButton v-else />
       </div>
@@ -30,6 +32,7 @@ import { useViewport } from '../composables/useViewport';
 import KanbanBoardView from './KanbanBoardView.vue';
 import NewTaskButton from '../components/NewTaskButton.vue';
 import ScheduledColumnToggle from '../components/ScheduledColumnToggle.vue';
+import TeamBoardToggle from '../components/TeamBoardToggle.vue';
 import TeamTaskFilters from '../components/TeamTaskFilters.vue';
 import { useTeamMode } from '../composables/useTeamMode';
 

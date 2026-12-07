@@ -677,6 +677,17 @@ describe('the team\'s task list (/teams/<id>/tasks)', () => {
     expect(el.querySelector('[data-test=team-analytics]')).toBe(null)
   })
 
+  it('opens the team board in the same filters, and offers none on your own list', async () => {
+    route.query = { workspace: 'Backend', member: 'u2' }
+    let el = await mount(TaskListView)
+    el.querySelector('[data-test=team-board-toggle]').click()
+    expect(push).toHaveBeenLastCalledWith({ path: '/teams/tm1/kanban', query: { member: 'u2', workspace: 'Backend' } })
+    // Your own list keeps Kanban in the sidebar.
+    route.path = '/tasks/pending'
+    el = await mount(TaskListView)
+    expect(el.querySelector('[data-test=team-board-toggle]')).toBe(null)
+  })
+
   it('opens the skills of the team workspace on screen, and offers none across the team', async () => {
     let el = await mount(TaskListView)
     expect(el.querySelector('[data-test=team-skills-link]').getAttribute('title')).toBe('Skills')
