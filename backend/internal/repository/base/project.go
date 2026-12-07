@@ -503,11 +503,7 @@ func (r *repository) DeleteProject(ctx context.Context, ch ProjectChange) error 
 			return err
 		}
 		issues := tx.Model(&model.Issue{}).Select("id").Where("project_id = ? AND team_id = ?", ch.ProjectID, ch.TeamID)
-		tasks, err := lockTasks(tx.Model(&model.Task{}).Where("issue_id <> 0 AND issue_id IN (?)", issues))
-		if err != nil {
-			return err
-		}
-		if err := clearTaskIssues(tx, tasks); err != nil {
+		if _, err := lockTasks(tx.Model(&model.Task{}).Where("issue_id <> 0 AND issue_id IN (?)", issues)); err != nil {
 			return err
 		}
 		res := tx.Where("id = ? AND team_id = ? AND version = ?", ch.ProjectID, ch.TeamID, ch.Version).Delete(&model.Project{})
@@ -517,9 +513,10 @@ func (r *repository) DeleteProject(ctx context.Context, ch ProjectChange) error 
 		if res.RowsAffected == 0 {
 			return versionConflict(tx.Model(&model.Project{}).Where("id = ? AND team_id = ?", ch.ProjectID, ch.TeamID), "project")
 		}
-		// A task started on one of its issues meanwhile held the project's
-		// row, so it is in now, and leaves the issue too.
-		if tasks, err = lockTasks(tx.Model(&model.Task{}).Where("issue_id <> 0 AND issue_id IN (?)", issues)); err != nil {
+		// Read again: a task started on one of its issues meanwhile held the
+		// project's row, so it is in now, and leaves the issue too.
+		tasks, err := lockTasks(tx.Model(&model.Task{}).Where("issue_id <> 0 AND issue_id IN (?)", issues))
+		if err != nil {
 			return err
 		}
 		if err := clearTaskIssues(tx, tasks); err != nil {
