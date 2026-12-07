@@ -21,7 +21,9 @@ A team's projects, their milestones, links and the workspaces working on them, a
 ## Issues
 
 - **An issue is numbered in its team, never its project.** Create locks the project, counts against `maxIssuesPerProject` (429), then upserts `team_issue_counters` with `RETURNING`. The identifier (`ENG-42`) stays when the issue moves; `number` is unique per team.
-- **Lock order is task rows, then the project row, then issue rows**, on every path. Anything else deadlocks against the task follower. `TestIssueChangesWaitForTheirLocks` holds each lock on Postgres.
+- **Lock order is task rows, then the project row, then issue rows in id order**, on every path, leave and team delete included. Anything else deadlocks against the task follower or an issue move. `TestIssueChangesWaitForTheirLocks` and `TestIssueLockOrderUnderConcurrency` hold each lock on Postgres.
+- **Work on it takes the team row, the workspace row, the project row and the workspace's row on the project before the issue's**, as adding a project workspace does. Leave, unshare, hidden tasks, archive, project delete and taking the workspace off then wait for it; a task linked from a workspace the team cannot read is the bug. It refuses (409) an issue moved meanwhile.
+- **A change worked out from rows read before its lock checks them again under it**: an issue move or delete refuses sub-issues added meanwhile (409), and a project delete unlinks tasks started on its issues while it waited.
 - **The issue follows its task inside `recordTaskStateTransition`, in the task's own transaction.** A task with `issue_id` 0 costs no extra statement; `TestIssueTaskWithoutAnIssueCostsNoStatement` counts them. A partial index serves `issue_id`, so a query on it must say `issue_id <> 0` (likewise `parent_id`, `milestone_id`) or the planner scans.
 - **One open task per issue, checked under the issue's row lock.** While one is open the status is not set by hand (409). Unlinking the last task keeps status, worker and agent. A cron task is never linked, and `CloneTask` never copies `issue_id`.
 - **Work on it creates the task through crud's `CreateTask`**, so every task rule holds, and maps the workspace onto the project in the same transaction.
@@ -104,7 +106,7 @@ Answers the detail:
 ### Workspaces
 
 - `POST …/:projectId/workspaces` `{"workspaceId":"…"}` (one of yours) → 201 `{"projectId","workspaceId","name","teamWorkspaceId","sharedName","owner","createdAt"}`. Adding one already on the project answers it as it is.
-- `DELETE …/workspaces/:workspaceId` → 204; its owner only.
+- `DELETE …/workspaces/:workspaceId` → 204; its owner only. 409 while a task in it works on one of the project's issues.
 
 ## REST (`/api/v1/teams/:teamId/issues`)
 
@@ -112,7 +114,7 @@ Reads take an id or the identifier (`ENG-42`, any case); writes take the id. Lim
 
 ### Search: `GET /teams/:teamId/issues?q=&project=&milestone=&status=&priority=&assignee=&workedBy=&parent=&limit=&cursor=`
 
-`q` is words of a title or an identifier. `status` and `priority` are comma-separated lists. `assignee` is `me`, `unassigned` or a user id; `workedBy` is `me` or a user id; `parent` is an issue id, or `none` for top-level issues. An archived project's issues show only when `project` names it. Rows leave out `description`.
+`q` is words of a title or an identifier; text shaped like one (`fix-2`) finds that issue and titles holding it. `status` and `priority` are comma-separated lists. `assignee` is `me`, `unassigned` or a user id; `workedBy` is `me` or a user id; `parent` is an issue id, or `none` for top-level issues. An archived project's issues show only when `project` names it. Rows leave out `description`.
 
 ```json
 {"issues":[{"id":"…","teamId":"…","number":42,"identifier":"ENG-42","projectId":"…","projectName":"Launch",
@@ -151,7 +153,7 @@ Answers the detail: `{"issue":{…},"parent":null,"subIssues":[],"tasks":[]}`, w
     "from":"backlog","to":"ongoing","createdAt":"…"}],"nextCursor":""}
   ```
 
-  `action` is created, statusChanged, assigneeChanged, taskLinked, taskUnlinked, priorityChanged, projectChanged, milestoneChanged, parentChanged or edited. `fromId`/`toId` are present for a member, project, milestone or parent; `taskId`, `taskTitle` and `workspace` for a linked or unlinked task.
+  `action` is created, statusChanged, assigneeChanged, taskLinked, taskUnlinked, priorityChanged, projectChanged, milestoneChanged, parentChanged or edited. `fromId`/`toId` are present for a member, project, milestone or parent; `taskId` and `workspace` for a linked or unlinked task, and `taskTitle` only while that task still works on the issue: once unlinked (its share ended or hid its tasks, its owner left) the title is its owner's again.
 
 ### Work on it: `POST /teams/:teamId/issues/:issueId/work` → 201
 
