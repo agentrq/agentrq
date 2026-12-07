@@ -2074,6 +2074,9 @@ const (
 	// terminal: what turns the terminal yellow. Emitted by the backend, once
 	// per change, and notified when the workspace asks for it.
 	ActionSessionAsking Action = 170
+	// An issue report handed on to GitHub from the Report an issue dialog;
+	// browser-reported, since the report goes from the tab to GitHub.
+	ActionUIIssueReport Action = 171
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2161,6 +2164,8 @@ func ClientReportableAction(name string) (Action, bool) {
 		return ActionUIToolActivityInspect, true
 	case "ui_tool_activity_visibility":
 		return ActionUIToolActivityVisibility, true
+	case "ui_issue_report":
+		return ActionUIIssueReport, true
 	}
 	return 0, false
 }
@@ -2453,6 +2458,8 @@ func (a Action) String() string {
 		return "ui_tool_activity_visibility"
 	case ActionSessionAsking:
 		return "session_asking"
+	case ActionUIIssueReport:
+		return "ui_issue_report"
 	}
 	return "unknown"
 }

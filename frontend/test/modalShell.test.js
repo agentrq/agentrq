@@ -62,6 +62,12 @@ describe('ModalShell', () => {
     expect(dialog().querySelector('.modal-shell-card').className).toContain('max-w-lg')
   })
 
+  it('roomier on a large screen when large, for a form with much to fill in', () => {
+    mount({ large: true, wide: true })
+    const card = dialog().querySelector('.modal-shell-card')
+    expect(card.className).toContain('max-w-lg lg:max-w-3xl')
+  })
+
   it('as wide as the screen allows when full, for a diagram opened to read', () => {
     mount({ panel: true, full: true, wide: true })
     const card = dialog().querySelector('.modal-shell-card')

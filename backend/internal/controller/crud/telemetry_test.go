@@ -48,6 +48,7 @@ var clientReportable = map[string]entity.Action{
 	"ui_session_restart":          entity.ActionUISessionRestart,
 	"ui_tool_activity_inspect":    entity.ActionUIToolActivityInspect,
 	"ui_tool_activity_visibility": entity.ActionUIToolActivityVisibility,
+	"ui_issue_report":             entity.ActionUIIssueReport,
 }
 
 func TestClientReportableActionAllowsOnlyTheNamedActions(t *testing.T) {
