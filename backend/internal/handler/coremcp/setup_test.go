@@ -27,7 +27,7 @@ const setupEndpoint = "https://mcp.agentrq.com/mcp"
 func newSetupMux(t *testing.T) *http.ServeMux {
 	t.Helper()
 	mux := http.NewServeMux()
-	if _, err := New(Params{Mux: mux, TokenSvc: codeTokenSvc{}, BaseURL: "https://agentrq.com", Domain: "agentrq.com", MCPURL: setupEndpoint}); err != nil {
+	if _, err := New(Params{Mux: mux, TokenSvc: codeTokenSvc{}, BaseURL: "https://agentrq.com", Domain: "agentrq.com", MCPURL: setupEndpoint, ProjectsEnabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	return mux

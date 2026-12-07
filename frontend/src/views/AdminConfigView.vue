@@ -113,7 +113,7 @@ const CATEGORIES = [
   ['Security', ['auth', 'network', 'ssl', 'ddos', 'ratelimit']],
   ['Messaging', ['smtp', 'slack', 'webPush']],
   ['Storage', ['storage', 's3', 'artifacts']],
-  ['Features', ['skills', 'githubApp', 'gitlabApp', 'memory', 'pano', 'hooks', 'machines', 'account', 'teams']],
+  ['Features', ['skills', 'githubApp', 'gitlabApp', 'memory', 'pano', 'hooks', 'machines', 'account', 'teams', 'projects']],
   ['Protocols', ['mcp', 'pubsub']],
   ['Monitoring', ['sentry', 'sentryFrontend', 'prometheus', 'telemetry']],
 ]

@@ -68,6 +68,10 @@ type Params struct {
 	TaskListeners *TaskListeners
 	// EventIssues lists an event's issues for listTasks; nil lists none.
 	EventIssues EventIssues
+	// ProjectsEnabled is projects.enabled: off, the project and issue tools
+	// are not registered, and neither the instructions nor the setup page
+	// name them.
+	ProjectsEnabled bool
 }
 
 type Handler interface{}
@@ -80,6 +84,8 @@ type handler struct {
 	cimd          auth.CIMDResolver
 	baseURL       string
 	domain        string
+	// projectsEnabled lists the project and issue tools on the setup page.
+	projectsEnabled bool
 }
 
 func corsWrapper(h http.Handler) http.Handler {
@@ -110,7 +116,7 @@ func New(p Params) (Handler, error) {
 		cimd = auth.NewCIMDResolver()
 	}
 
-	srv := newServer(p.Crud, p.BaseURL, p.PubSub, cmp.Or(p.TaskListeners, NewTaskListeners()))
+	srv := newServer(p.Crud, p.BaseURL, p.PubSub, cmp.Or(p.TaskListeners, NewTaskListeners()), p.ProjectsEnabled)
 	srv.forks = p.ForkMerger
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
@@ -127,6 +133,8 @@ func New(p Params) (Handler, error) {
 		cimd:          cimd,
 		baseURL:       p.BaseURL,
 		domain:        p.Domain,
+
+		projectsEnabled: p.ProjectsEnabled,
 	}
 	h.revoked = newRevokedWorkspaces(func(ctx context.Context, since time.Time) ([]int64, error) {
 		return h.crud.ListRevokedWorkspaceIDs(ctx, since)
