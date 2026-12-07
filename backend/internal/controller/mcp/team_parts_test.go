@@ -514,6 +514,24 @@ func TestWorkspaceProjects_UpdateAndMilestones(t *testing.T) {
 	wpRefused(t, backend, "project", "updateMilestone", map[string]any{"projectId": launch, "milestoneId": "!!", "version": 1}, `milestoneId "!!" is not an id`)
 	wpRefused(t, backend, "project", "updateMilestone", map[string]any{"projectId": launch, "milestoneId": wpID(61), "version": 9, "name": "x"}, "(version now 1)")
 	wpRefused(t, backend, "project", "addMilestone", map[string]any{"projectId": launch, "name": ""}, "milestone")
+
+	// An archived project is read here, never changed or brought back.
+	old := wpID(wpOld)
+	wpOK(t, backend, "project", "get", map[string]any{"projectId": old})
+	for _, c := range []struct {
+		action  string
+		payload map[string]any
+	}{
+		{"update", map[string]any{"projectId": old, "version": 1, "status": "ongoing"}},
+		{"update", map[string]any{"projectId": old, "version": 1, "name": "Back"}},
+		{"addMilestone", map[string]any{"projectId": old, "name": "Later"}},
+		{"updateMilestone", map[string]any{"projectId": old, "milestoneId": wpID(61), "version": 1, "name": "x"}},
+	} {
+		wpRefused(t, backend, "project", c.action, c.payload, "this project is archived")
+	}
+	if g.db.Where("id = ? AND status = ? AND name <> ?", wpOld, model.ProjectStatusArchived, "Back").Find(&[]model.Project{}).RowsAffected != 1 {
+		t.Error("the archived project changed")
+	}
 }
 
 // Search reads only the workspace's open projects, an identifier included:

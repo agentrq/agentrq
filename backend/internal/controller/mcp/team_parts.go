@@ -130,7 +130,7 @@ const (
 	ProjectToolDescription = "The team projects this workspace works on, listed by workspace get, and their milestones. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
 		"get {projectId}: a project with its milestones, links, workspaces and version. " +
 		"create {name}: a project in a team this workspace is shared with (teamId when more than one), with this workspace on it; at most 10 a minute; a team without an issue key needs issueKey and teamVersion first. " +
-		"update {projectId, version}: changes only the fields sent; archiving is left to people. " +
+		"update {projectId, version}: changes only the fields sent; archiving, and changing an archived project, are left to people. " +
 		"addMilestone {projectId, name}, updateMilestone {projectId, milestoneId, version}. " +
 		"Any other project is not found. Nothing is deleted here."
 	IssueToolDescription = "The issues of this workspace's projects, named by id or identifier like ENG-42. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
@@ -151,7 +151,7 @@ func (ps *WorkspaceServer) projectActions() []ToolAction {
 			WithDetails("The team is the one this workspace is shared with with its tasks visible; send teamId when there is more than one. The lead is the workspace's owner unless leadUserId names another member. Limited to 10 a minute per account, as on the page. A team needs its issue key, 3 capital letters set once, before its first project: send issueKey and teamVersion when the refusal asks for them.").
 			WithExample(`{"name": "Launch", "summary": "Ship the public beta", "status": "notstarted", "targetDate": "2027-02-01"}`),
 		NewToolAction("update", "Update a project: only the fields sent change.", ps.handleUpdateProject).
-			WithDetails("Send the version you read; a change made since is refused with the version now, and you read it again. A project is archived only by people, on its page.").
+			WithDetails("Send the version you read; a change made since is refused with the version now, and you read it again. A project is archived, changed while archived, or brought back only by people, on its page.").
 			WithExample(`{"projectId": "0nCjb0R908y", "version": 2, "status": "ongoing"}`),
 		NewToolAction("addMilestone", "Add a milestone to a project.", ps.handleAddMilestone).
 			WithExample(`{"projectId": "0nCjb0R908y", "name": "Beta", "targetDate": "2027-01-20"}`),
@@ -193,6 +193,9 @@ var (
 	// errNoProject is a workspace on no project yet.
 	errNoProject = errors.New("this workspace is on no project: create one with project create, or ask for it to be added from a project's page")
 	errArchiving = errors.New("archiving a project is left to people, on its page, as deleting is: set another status")
+	// errArchived is a change to an archived project, which would bring
+	// it back or work on it under the people who put it away.
+	errArchived = errors.New("this project is archived: changing it, or bringing it back, is left to people, on its page")
 )
 
 // teamResult answers a refusal, telling a stale write the version now.
@@ -245,15 +248,29 @@ func (ps *WorkspaceServer) taskShares(ctx context.Context) ([]entity.WorkspaceSh
 // project is one of the projects this workspace works on, by its id, and
 // the ref a call on it takes; any other is not found.
 func (ps *WorkspaceServer) project(ctx context.Context, projectID string) (entity.ProjectRef, error) {
+	ref, _, err := ps.projectOf(ctx, projectID)
+	return ref, err
+}
+
+// openProject is project for a write: an archived project is refused.
+func (ps *WorkspaceServer) openProject(ctx context.Context, projectID string) (entity.ProjectRef, error) {
+	ref, p, err := ps.projectOf(ctx, projectID)
+	if err == nil && p.Status == entity.ProjectStatusArchived {
+		err = errArchived
+	}
+	return ref, err
+}
+
+// projectOf is project, with the project as the workspace's list has it.
+func (ps *WorkspaceServer) projectOf(ctx context.Context, projectID string) (entity.ProjectRef, entity.Project, error) {
 	if _, err := teamtools.PartID("projectId", projectID); err != nil {
-		return entity.ProjectRef{}, err
+		return entity.ProjectRef{}, entity.Project{}, err
 	}
 	projects, err := ps.reach(ctx)
 	if err != nil {
-		return entity.ProjectRef{}, err
+		return entity.ProjectRef{}, entity.Project{}, err
 	}
-	ref, _, err := ps.projectIn(ctx, projects, projectID)
-	return ref, err
+	return ps.projectIn(ctx, projects, projectID)
 }
 
 // projectIn is the project of projects, as reach read them, by its id, and
@@ -393,7 +410,7 @@ func (ps *WorkspaceServer) handleUpdateProject(ctx context.Context, req *mcp.Cal
 	if f == nil {
 		return teamResult(teamtools.ErrLeadID), nil, nil
 	}
-	ref, err := ps.project(ctx, args.ProjectID)
+	ref, err := ps.openProject(ctx, args.ProjectID)
 	if err != nil {
 		return teamResult(err), nil, nil
 	}
@@ -407,7 +424,7 @@ func (ps *WorkspaceServer) handleUpdateProject(ctx context.Context, req *mcp.Cal
 
 func (ps *WorkspaceServer) handleAddMilestone(ctx context.Context, req *mcp.CallToolRequest, args WorkspaceAddMilestoneParams) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "addProjectMilestone", clientIdentityFromRequest(req))
-	ref, err := ps.project(ctx, args.ProjectID)
+	ref, err := ps.openProject(ctx, args.ProjectID)
 	if err != nil {
 		return teamResult(err), nil, nil
 	}
@@ -420,7 +437,7 @@ func (ps *WorkspaceServer) handleAddMilestone(ctx context.Context, req *mcp.Call
 
 func (ps *WorkspaceServer) handleUpdateMilestone(ctx context.Context, req *mcp.CallToolRequest, args WorkspaceUpdateMilestoneParams) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "updateProjectMilestone", clientIdentityFromRequest(req))
-	ref, err := ps.project(ctx, args.ProjectID)
+	ref, err := ps.openProject(ctx, args.ProjectID)
 	if err == nil {
 		ref, err = args.MilestoneRef(ref)
 	}
