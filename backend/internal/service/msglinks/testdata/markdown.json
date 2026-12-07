@@ -1,0 +1,1096 @@
+{
+  "cases": [
+    {
+      "name": "fenced code to the end",
+      "markdown": "```\nhttps://a.com",
+      "links": []
+    },
+    {
+      "name": "fenced code at the end of a line",
+      "markdown": "```",
+      "links": []
+    },
+    {
+      "name": "tilde fence and a longer closing",
+      "markdown": "~~~\nhttps://a.com\n~~~~\nhttps://b.com",
+      "links": [
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "a backtick fence with a backtick in its info is no fence",
+      "markdown": "``` a`b\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "too short a fence",
+      "markdown": "``\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "fence closed at the end of input",
+      "markdown": "```\nx\n```",
+      "links": []
+    },
+    {
+      "name": "indented code with blank lines",
+      "markdown": "    a\n  \n\n    https://a.com\n\nhttps://b.com",
+      "links": [
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "indented code to the end with spaces",
+      "markdown": "    a\n   ",
+      "links": []
+    },
+    {
+      "name": "indented code with a tab",
+      "markdown": "\tcode https://a.com\n\nhttps://b.com",
+      "links": [
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "code after a list item's text joins it",
+      "markdown": "- a\n      https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "trailing blank lines after code",
+      "markdown": "    a\n\n\n\nhttps://b.com",
+      "links": [
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "heading with closing hashes",
+      "markdown": "# https://a.com ##\n## x#",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "heading of only hashes",
+      "markdown": "## ##",
+      "links": []
+    },
+    {
+      "name": "seven hashes is text",
+      "markdown": "####### https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "heading cut by a line separator",
+      "markdown": "# a https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "hr then text",
+      "markdown": "***\nhttps://a.com\n\n- - -",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "hr with other characters is text",
+      "markdown": "--- x https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "lazy blockquote",
+      "markdown": "> a\nhttps://a.com\n> b https://b.com",
+      "links": [
+        "https://a.com",
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "blockquote with an empty line",
+      "markdown": ">\n> https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "blockquote then a code block",
+      "markdown": "> ```\n> x\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "nested blockquote continued",
+      "markdown": "> > a\n> b https://a.com\n> > c https://b.com",
+      "links": [
+        "https://a.com",
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "blockquote holding a list, continued",
+      "markdown": "> - a\n> b\n- c https://a.com\n> - d https://b.com",
+      "links": [
+        "https://a.com",
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "blockquote setext line",
+      "markdown": "> a\n---\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "blockquote of a lone marker",
+      "markdown": "> 1.\n> https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "blockquote paragraph stops at a heading",
+      "markdown": "> a\n# https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "ordered list with a blank first line",
+      "markdown": "1.\n   https://a.com\n2) b",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "list item that starts blank, then a blank line",
+      "markdown": "-\n\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "list item with deep indent",
+      "markdown": "-      code https://a.com\n- b https://b.com",
+      "links": [
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "list item ended by a fence, heading, html, quote, hr",
+      "markdown": "- a\n```\nx https://x.com\n```\n- b\n# https://a.com\n- c\n<div>\n\n- d\n> https://b.com\n- e\n***\nhttps://c.com",
+      "links": [
+        "https://a.com",
+        "https://b.com",
+        "https://c.com"
+      ]
+    },
+    {
+      "name": "list item lazy continuation",
+      "markdown": "- a\nhttps://a.com\n- b\n\n  https://b.com\n\nc",
+      "links": [
+        "https://a.com",
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "list item after code does not continue",
+      "markdown": "-     code\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "list item after a blank line does not continue",
+      "markdown": "- a\n\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "list item after a heading line does not continue",
+      "markdown": "- # h\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "list item after a hr line does not continue",
+      "markdown": "- ***\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "list item after a fence line does not continue",
+      "markdown": "- ```\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "list with tabs",
+      "markdown": "-\ta https://a.com\n\t\tb https://b.com",
+      "links": [
+        "https://a.com",
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "too long an ordered marker",
+      "markdown": "1234567890. https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "marker without a space",
+      "markdown": "-https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "task item",
+      "markdown": "- [ ] https://a.com\n- [x] [t](https://b.com)\n- [ ]",
+      "links": [
+        "https://a.com",
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "task box holding a reference",
+      "markdown": "- [x] https://a.com\n\n[x]: https://def.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "html comment block",
+      "markdown": "<!-- https://a.com\n-->\nhttps://b.com\n\n<!-->\n\n<!--->\n\n<!-- open",
+      "links": [
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "processing instruction, declaration, cdata",
+      "markdown": "<?php https://a.com ?>\n\n<!DOCTYPE https://b.com>\n\n<![CDATA[ https://c.com ]]>\n\nhttps://d.com\n\n<?x\n\n<!X\n\n<![CDATA[",
+      "links": [
+        "https://d.com"
+      ]
+    },
+    {
+      "name": "raw html blocks",
+      "markdown": "<pre>\nhttps://a.com\n</pre>\n\n<script>https://b.com\n\n<STYLE>\nx</style>\n\nhttps://c.com\n\n<textarea>",
+      "links": []
+    },
+    {
+      "name": "open tag alone on a line",
+      "markdown": "<custom-el a=\"1\" b='2' c=3 d>\nhttps://a.com\n\nhttps://b.com",
+      "links": [
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "closing tag alone on a line",
+      "markdown": "</custom>\nhttps://a.com\n\nhttps://b.com",
+      "links": [
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "tag not alone on its line",
+      "markdown": "<custom> https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "bad tags are text",
+      "markdown": "<custom a=\"x\nb\">\n\n<pretty>\n\n</x y>\n\n<1>\n\n<x =>\n\n<x a='>\n\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "block tag with a newline",
+      "markdown": "<div\n\nhttps://a.com",
+      "links": []
+    },
+    {
+      "name": "block tag with blank lines",
+      "markdown": "<div>\n \n\t\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "block tag forms",
+      "markdown": "<div/>\nx\n\n<hr />\n\nhttps://a.com\n\n</ul>",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "not a block tag",
+      "markdown": "<divx>\n\n<Div2>\n\n<d",
+      "links": []
+    },
+    {
+      "name": "html stops a paragraph",
+      "markdown": "a https://a.com\n<div>\nhttps://b.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "a definition after a paragraph's text is text",
+      "markdown": "- a\n[r]: https://a.com\n\n[r]",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "definitions in forms",
+      "markdown": "[a]:\n  <https://a.com>\n[b]: https://b.com 'title\nmore'\n[c]: https://c.com (t)\n[d]: <https://d.com> \"x\\\" \\\"y\"\n\n[a] [b] [c] [d]",
+      "links": [
+        "https://a.com",
+        "https://b.com",
+        "https://c.com",
+        "https://d.com"
+      ]
+    },
+    {
+      "name": "definitions that are not",
+      "markdown": "[a]: <https://a.com> junk\n[b]: https://b.com 'x\n\ny'\n[c]: https://c.com (x(y))\n[ ]: https://d.com\n[e\\]: x\n[f]:\n[g\n\n[a] [b] [c]",
+      "links": [
+        "https://a.com",
+        "https://b.com",
+        "https://c.com",
+        "https://d.com"
+      ]
+    },
+    {
+      "name": "definition title on the next line",
+      "markdown": "[a]: https://a.com\n\"t\"\n\n[a]",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "definition with an escaped title quote that closes",
+      "markdown": "[a]: https://a.com \"x\\\"\n\n[a]",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "the first definition wins",
+      "markdown": "[a]: https://a.com\n[A]: https://b.com\n\n[a]",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "definition with a later angle",
+      "markdown": "[a]: <x>y>\n\n[a]",
+      "links": [
+        "x>y"
+      ]
+    },
+    {
+      "name": "definition with an escaped label",
+      "markdown": "[a\\]b]: https://a.com\n\n[a\\]b]",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "table forms",
+      "markdown": "a | b\n:- | -:\nhttps://a.com | c\n\n|x|\n|:-:|\n|https://b.com|\n\n| y |\n|---|\n\nhttps://c.com",
+      "links": [
+        "https://a.com",
+        "https://b.com",
+        "https://c.com"
+      ]
+    },
+    {
+      "name": "table whose columns differ is text",
+      "markdown": "| a | b |\n|---|\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "table delimiter without pipe or colon is a heading",
+      "markdown": "a\n---\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "table rows end",
+      "markdown": "|a|\n|-|\n|https://a.com|\n# h\n\n|a|\n|-|\n|x|\n    code https://b.com\n\n|a|\n|-|\n- https://c.com\n\n|a|\n|-|\n> https://d.com\n\n|a|\n|-|\n```\nhttps://e.com\n```\n\n|a|\n|-|\n<div>\n\n|a|\n|-|\n***\nhttps://f.com\n\n|a|\n|-|\nx https://g.com",
+      "links": [
+        "https://a.com",
+        "https://c.com",
+        "https://d.com",
+        "https://f.com",
+        "https://g.com"
+      ]
+    },
+    {
+      "name": "a table interrupts a paragraph",
+      "markdown": "text\n| a |\n|---|\n| https://a.com |",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "table with an escaped pipe and a long row",
+      "markdown": "|a|b|\n|-|-|\n|x\\|y|https://a.com|https://b.com|",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "table header line cut by a separator",
+      "markdown": "a b\n|---|\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "setext heading forms",
+      "markdown": "a\nb https://a.com\n===\n\nc\n- d\n---\n\ne\n    f\n===\nhttps://b.com\n\n<x>\n===\n\ng\n<x>\n===\n\nh\n|-|\n===",
+      "links": [
+        "https://a.com",
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "setext heading blocked",
+      "markdown": "a\n\n===\n\nb c\n===\n\n> x\n===\n\n1. x\n===\n\n#\n===\n\n```\n===\n```\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "setext heading after a blank continuation",
+      "markdown": "a\n  \n===",
+      "links": []
+    },
+    {
+      "name": "paragraph interruptions",
+      "markdown": "a\n1. https://a.com\n\nb\n2. https://b.com\n\nc\n# https://c.com\n\nd\n```\nhttps://x.com\n```\n\ne\n> https://d.com\n\nf\n  \ng https://e.com",
+      "links": [
+        "https://a.com",
+        "https://b.com",
+        "https://c.com",
+        "https://d.com",
+        "https://e.com"
+      ]
+    },
+    {
+      "name": "unicode spaces at the end of a list",
+      "markdown": "- a \nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "line separators",
+      "markdown": "a https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "escapes",
+      "markdown": "\\* \\_ \\https://a.com \\x",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "inline html",
+      "markdown": "<!--> <!---> <!-- x --> <!-- open https://a.com",
+      "links": []
+    },
+    {
+      "name": "inline closing tag and others",
+      "markdown": "</b > </1> <? x ?> <!X y> <![CDATA[ z ]]> <!x> <? open <![CDATA[ open https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "an anchor in any case",
+      "markdown": "<A href=\"x\">https://a.com</A> https://b.com",
+      "links": [
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "code spans",
+      "markdown": "``a`b`` ``` x `https://a.com` ``unclosed https://b.com",
+      "links": [
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "line breaks",
+      "markdown": "a  \nhttps://a.com\\\nhttps://b.com  \n  ",
+      "links": [
+        "https://a.com\\",
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "autolinks",
+      "markdown": "<mailto:a@b.co> <a+b.c-d:x> <ab:x y> <a:> <x@y> <x@-y.com> <u@b.c_> <a@b..c> <@b.co> <x@y.co",
+      "links": [
+        "mailto:a@b.co",
+        "a+b.c-d:x",
+        "mailto:x@-y.com",
+        "mailto:x@y.co"
+      ]
+    },
+    {
+      "name": "too long a scheme",
+      "markdown": "<aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:x>",
+      "links": []
+    },
+    {
+      "name": "bare addresses",
+      "markdown": "a@b.c.d_ x@y. x_@y.co_ u@v..w e@f.g-h a@b",
+      "links": [
+        "mailto:a@b.c",
+        "mailto:e@f.g-h"
+      ]
+    },
+    {
+      "name": "bare url forms",
+      "markdown": "http://-x www.-x.com https://_x www.a ftp://f.co https://",
+      "links": [
+        "http://-x",
+        "http://www.-x.com",
+        "http://www.a",
+        "ftp://f.co"
+      ]
+    },
+    {
+      "name": "backpedal",
+      "markdown": "https://a.com/x.) https://b.com/(x https://c.com/a&b https://d.com/x&amp;) https://e.com/x&amp;;; https://f.com/x(y).. https://g.com/.&a; https://h.com/(&amp;",
+      "links": [
+        "https://a.com/x",
+        "https://b.com/",
+        "https://c.com/a&b",
+        "https://d.com/x",
+        "https://e.com/x",
+        "https://f.com/x(y)",
+        "https://g.com/",
+        "https://h.com/"
+      ]
+    },
+    {
+      "name": "backtick cut",
+      "markdown": "https://a.com.`x` www.b.com`",
+      "links": [
+        "https://a.com",
+        "http://www.b.com"
+      ]
+    },
+    {
+      "name": "links in forms",
+      "markdown": "[a](<b>) [c](<d\\>) [e](<x\\>y>) [f](u \"t\") [g](u 't') [h](u (t)) [i](u\n\"t\") [j](\nu) [k]() [l]( ) [m](u\\)) [n](a)b) [o](a(b) [p](<x) [q](u \"t\" x) [r](u\t 'q\\'' ) [s](u (a\\)b))",
+      "links": [
+        "b",
+        "x>y",
+        "u",
+        "u",
+        "u",
+        "u",
+        "u",
+        "",
+        "",
+        "u)",
+        "a",
+        "a(b",
+        "u",
+        "u"
+      ]
+    },
+    {
+      "name": "link destinations with spaces before a paren",
+      "markdown": "[a](u ) [b](x )y)",
+      "links": [
+        "u",
+        "x"
+      ]
+    },
+    {
+      "name": "labels",
+      "markdown": "[a [b] c](u1) [a [b [c]]](u2) [x `]` y](u3) [z ``](u4) [w ``](u5)`` [v\\](u6) [t\\]](u7) [q`](u8)",
+      "links": [
+        "u1",
+        "u2",
+        "u3",
+        "u5",
+        "u7"
+      ]
+    },
+    {
+      "name": "a backtick label fallback that fails",
+      "markdown": "[a ``]`` ](u)",
+      "links": [
+        "u"
+      ]
+    },
+    {
+      "name": "unclosed labels",
+      "markdown": "[a [b [c [d] e",
+      "links": []
+    },
+    {
+      "name": "labels with escapes",
+      "markdown": "[a\\",
+      "links": []
+    },
+    {
+      "name": "images",
+      "markdown": "![a](u1) ![b [c](u2)](u3) ![x][r] ![y]\n\n[r]: u4\n[y]: u5",
+      "links": [
+        "u2"
+      ]
+    },
+    {
+      "name": "reference forms",
+      "markdown": "[a][r] [b][] [R] [c][missing] [d] [e][r]x [[r]](u)\n\n[r]: u1",
+      "links": [
+        "u1",
+        "u1",
+        "u1",
+        "u1"
+      ]
+    },
+    {
+      "name": "a reference link holding a link",
+      "markdown": "[[a](u2)][r]\n\n[r]: u1",
+      "links": [
+        "u2",
+        "u1"
+      ]
+    },
+    {
+      "name": "a reference label with a backtick",
+      "markdown": "[a `b][r]\n\n[r]: u1",
+      "links": [
+        "u1"
+      ]
+    },
+    {
+      "name": "emphasis",
+      "markdown": "*a https://a.com/x*y **b https://b.com/y**z _c https://c.com/z_w __d__ ***e*** *a **b** c* **x*",
+      "links": [
+        "https://a.com/x",
+        "https://b.com/y",
+        "https://c.com/z_w"
+      ]
+    },
+    {
+      "name": "emphasis rules",
+      "markdown": "a*https://a.com/x*b _a_https://b.com x_y_ *(https://c.com/q)*. a**(https://d.com/q)**b ** a** *🎉*https://e.com/x*",
+      "links": [
+        "https://a.com/x",
+        "https://b.com",
+        "https://c.com/q",
+        "https://d.com/q)**b",
+        "https://e.com/x"
+      ]
+    },
+    {
+      "name": "emphasis that skips an orphan",
+      "markdown": "*a __b *c__ https://a.com/x* __a **b _c** https://b.com/y__",
+      "links": [
+        "https://a.com/x",
+        "https://b.com/y"
+      ]
+    },
+    {
+      "name": "emphasis over masked text",
+      "markdown": "*a [b*](u) `c*` <d*> \\* [e*][r] https://a.com/x*\n\n[r]: u2",
+      "links": [
+        "u",
+        "u2",
+        "https://a.com/x"
+      ]
+    },
+    {
+      "name": "emphasis with links that are not",
+      "markdown": "*a [b*](u *c [d*][nope] https://a.com/x*",
+      "links": [
+        "https://a.com/x"
+      ]
+    },
+    {
+      "name": "emphasis by the rule of three",
+      "markdown": "*a**b* ***a*b** **a*b*** *a***b*** _a__b_",
+      "links": []
+    },
+    {
+      "name": "mid-run delimiters",
+      "markdown": "**a*b*c https://a.com/x* ***b** https://b.com/y*",
+      "links": [
+        "https://a.com/x",
+        "https://b.com/y"
+      ]
+    },
+    {
+      "name": "strikethrough",
+      "markdown": "~https://a.com/x~y ~~https://b.com/y~~z ~~~c~~~ ~ d~ a~(https://c.com/q)~b ~a ~~b~ c~~ ~~x~ y~~z~~",
+      "links": [
+        "https://a.com/x",
+        "https://b.com/y",
+        "https://c.com/q)~b"
+      ]
+    },
+    {
+      "name": "strikethrough rules",
+      "markdown": "~(a)~ ~a~(b) a~b~c (~a~) ~ab~~cd~ ~~(a)~~b",
+      "links": []
+    },
+    {
+      "name": "text before an address",
+      "markdown": "x a@b.co y\n  \nz",
+      "links": [
+        "mailto:a@b.co"
+      ]
+    },
+    {
+      "name": "astral characters",
+      "markdown": "🎉https://a.com 🎉  \nb",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "blank lines with spaces at the end",
+      "markdown": "a https://a.com\n\n   ",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "code joined to a list item's text, tab indented",
+      "markdown": "- a\n\t\tb https://a.com\n- c",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "a number that is no list marker",
+      "markdown": "a\n12x https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "a block tag followed by another character",
+      "markdown": "<p\tx>\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "raw tags interrupt a paragraph",
+      "markdown": "a\n<script>\nhttps://a.com\n</script>\n\nb\n<!-- c -->\nhttps://b.com",
+      "links": [
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "a tilde fence interrupts a paragraph",
+      "markdown": "a https://a.com\n~~~\nhttps://x.com\n~~~",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "a short table row",
+      "markdown": "|a|b|\n|-|-|\n|https://a.com|",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "a definition with nothing after it",
+      "markdown": "[a]:",
+      "links": []
+    },
+    {
+      "name": "a definition whose title never closes",
+      "markdown": "[a]: https://a.com 'x\n\n[a]",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "a definition whose paren title nests",
+      "markdown": "[a]: https://a.com (x(y))\n\n[a]",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "a definition whose title holds a blank line",
+      "markdown": "[a]: https://a.com 'x\n\ny'\n\n[a]",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "a definition with junk after it",
+      "markdown": "[a]: <https://a.com> junk\n\n[a]",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "a definition with an empty label",
+      "markdown": "[ ]: https://a.com\n\n[ ]",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "a definition with a broken label",
+      "markdown": "[e\\]: x\n\n[f\n\n[g]x: y",
+      "links": []
+    },
+    {
+      "name": "block tag attributes",
+      "markdown": "<custom-el data-x=\"1\" :y='2' _z=w/>\n\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "inline tags with bad values",
+      "markdown": "x <a b= <a b=> <a b=\"c\" <span d='e'>https://a.com</span>",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "masked references",
+      "markdown": "*a* ![x][r] [y][] [z](u) [w] [v][]( !y [q] [p](u2) *b*\n\n[r]: u3\n[w]: u4",
+      "links": [
+        "u",
+        "u4",
+        "u2"
+      ]
+    },
+    {
+      "name": "masked code",
+      "markdown": "*a `b* ``c` d* *e ``f`` g*",
+      "links": []
+    },
+    {
+      "name": "masked links",
+      "markdown": "*a [b `c` d](u\\) (x) y) e* *f [g `h](u2) i* *j [k](l(m) n* *o [p](q\\",
+      "links": [
+        "u\\",
+        "l(m"
+      ]
+    },
+    {
+      "name": "masked links with a broken paren group",
+      "markdown": "*a [b](c(d* *e [f](g(h\\)i) j*",
+      "links": []
+    },
+    {
+      "name": "an orphan that is not",
+      "markdown": "*__a__ b* *__x*y* c*",
+      "links": []
+    },
+    {
+      "name": "a left delimiter before punctuation",
+      "markdown": "*a *.b c*",
+      "links": []
+    },
+    {
+      "name": "nested strikethrough",
+      "markdown": "~a ~b~ c~ https://a.com/~x~",
+      "links": [
+        "https://a.com/~x"
+      ]
+    },
+    {
+      "name": "inline comments",
+      "markdown": "x <!--> <!---> <!-- y --> <!-- open https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "an address with an empty domain",
+      "markdown": "a@.com https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "a label closed by backticks",
+      "markdown": "[a ``](u)",
+      "links": [
+        "u"
+      ]
+    },
+    {
+      "name": "a label closed by backticks after a failed code span",
+      "markdown": "[a ``](u)``",
+      "links": [
+        "u"
+      ]
+    },
+    {
+      "name": "an escape at the end of a nested group",
+      "markdown": "[a [b\\",
+      "links": []
+    },
+    {
+      "name": "a title on the next line",
+      "markdown": "[a](u \n 't') [b](v\n't')",
+      "links": [
+        "u",
+        "v"
+      ]
+    },
+    {
+      "name": "empty and broken angle destinations",
+      "markdown": "[a](<>) [b](<c\\\nd>) [e](<f\\",
+      "links": [
+        ""
+      ]
+    },
+    {
+      "name": "more opening parens than closing",
+      "markdown": "[a](b((c) )",
+      "links": []
+    },
+    {
+      "name": "an astral character in a cut link",
+      "markdown": "[🎉](a)b) ![x](c)d)",
+      "links": [
+        "a"
+      ]
+    },
+    {
+      "name": "a lazy setext line in a quote",
+      "markdown": "> a https://a.com\n===\n\nhttps://b.com",
+      "links": [
+        "https://a.com",
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "a nested quote continued lazily",
+      "markdown": "> > a\nlazy https://a.com\n> > c https://b.com",
+      "links": [
+        "https://a.com",
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "a quote's list continued lazily",
+      "markdown": "> - a\nlazy https://a.com\n> - b https://b.com\n> c",
+      "links": [
+        "https://a.com",
+        "https://b.com"
+      ]
+    },
+    {
+      "name": "a quote ending in code",
+      "markdown": ">     code\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "a quote that starts lazy",
+      "markdown": "> a\nb\n> c https://a.com\nd",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "an astral character in a lazy list line",
+      "markdown": "- a\n🎉 b https://a.com\n- c",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "an html comment ends a list item",
+      "markdown": "- a\n<!-- x -->\nhttps://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "code joined to a quote's paragraph",
+      "markdown": "> a\n\tb https://a.com\n> c",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "a slash that does not close a tag",
+      "markdown": "<x / y>\n\nx <a / b> https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "an attribute at the end",
+      "markdown": "x <a b=",
+      "links": []
+    },
+    {
+      "name": "masked links that are not",
+      "markdown": "*a [b [c](d) e* *f [g",
+      "links": [
+        "d"
+      ]
+    },
+    {
+      "name": "a masked link with an escape",
+      "markdown": "*a [b](c\\d) e* https://a.com",
+      "links": [
+        "c\\d",
+        "https://a.com"
+      ]
+    },
+    {
+      "name": "a lazy setext line inside a quote",
+      "markdown": "> a\nb\n===\n> c https://a.com",
+      "links": [
+        "https://a.com"
+      ]
+    }
+  ]
+}
