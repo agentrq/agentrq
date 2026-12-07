@@ -178,6 +178,14 @@ func (c *controller) enabled() error {
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
+// limitOf is a cap and what it counts, as said in a refusal: "1 link", not "1 links".
+func limitOf(n int64, plural string) string {
+	if n == 1 {
+		return "1 " + strings.TrimSuffix(plural, "s")
+	}
+	return itoa(n) + " " + plural
+}
+
 // fromRepo turns the repository's refusals into the person's errors. An
 // issue whose open task blocks the change names it: "ENG-6 already has an
 // open task in Ada's agentrq-code".
@@ -188,13 +196,15 @@ func fromRepo(err error, identifier string) error {
 	}
 	var cr *base.ProjectCapReached
 	if errors.As(err, &cr) {
+		// Each says what frees room; removing a link frees none, since the
+		// links removed from an issue count too.
 		switch cr.Cap {
 		case base.CapIssues:
-			return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this project has reached its limit of " + itoa(cr.Limit) + " issues"}
+			return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this project has reached its limit of " + limitOf(cr.Limit, "issues") + ": delete one, or move one to another project, first"}
 		case base.CapIssueLinks:
-			return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this issue has reached its limit of " + itoa(cr.Limit) + " links"}
+			return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this issue has reached its limit of " + limitOf(cr.Limit, "links") + ", and the links removed from it count too"}
 		}
-		return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this project has reached its limit of " + itoa(cr.Limit) + " workspaces"}
+		return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this project has reached its limit of " + limitOf(cr.Limit, "workspaces") + ": take one off it first"}
 	}
 	var open *base.IssueOpenTask
 	if errors.As(err, &open) {

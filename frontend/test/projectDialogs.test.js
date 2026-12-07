@@ -282,9 +282,9 @@ describe('AddLinkModal', () => {
     expect(api.addProjectLink).not.toHaveBeenCalled();
     expect(emitted.added).toEqual([{ id: 'l7', url: 'https://example.com/a' }]);
 
-    api.addIssueLink.mockRejectedValueOnce(failure(429, 'this issue has reached its limit of 500 links'));
+    api.addIssueLink.mockRejectedValueOnce(failure(429, 'this issue has reached its limit of 500 links, and the links removed from it count too'));
     await submit('form');
-    expect(text($('[data-test=link-error]'))).toBe('This issue has reached its limit of 500 links. Links removed from it count too.');
+    expect(text($('[data-test=link-error]'))).toBe('This issue has reached its limit of 500 links, and the links removed from it count too');
     api.addIssueLink.mockRejectedValueOnce(failure(409, 'the issue shows this link already'));
     await submit('form');
     expect(text($('[data-test=link-error]'))).toBe('The issue shows this link already');

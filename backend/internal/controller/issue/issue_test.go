@@ -214,8 +214,10 @@ func TestIssueRefusalsFromTheRepository(t *testing.T) {
 		kind entity.TeamErrorKind
 		want string
 	}{
-		{&base.ProjectCapReached{Cap: base.CapIssues, Limit: 3}, entity.TeamThrottled, "limit of 3 issues"},
-		{&base.ProjectCapReached{Cap: base.CapProjectWorkspaces, Limit: 2}, entity.TeamThrottled, "limit of 2 workspaces"},
+		{&base.ProjectCapReached{Cap: base.CapIssues, Limit: 3}, entity.TeamThrottled, "this project has reached its limit of 3 issues: delete one, or move one to another project, first"},
+		{&base.ProjectCapReached{Cap: base.CapIssues, Limit: 1}, entity.TeamThrottled, "limit of 1 issue:"},
+		{&base.ProjectCapReached{Cap: base.CapIssueLinks, Limit: 1}, entity.TeamThrottled, "this issue has reached its limit of 1 link, and the links removed from it count too"},
+		{&base.ProjectCapReached{Cap: base.CapProjectWorkspaces, Limit: 2}, entity.TeamThrottled, "this project has reached its limit of 2 workspaces: take one off it first"},
 		{&base.IssueOpenTask{OwnerName: "Ada", WorkspaceName: "agentrq-code"}, entity.TeamConflict, "ENG-6 already has an open task in Ada's agentrq-code"},
 		{base.ErrProjectArchived, entity.TeamConflict, "archived"},
 		{base.ErrIssueParent, entity.TeamInvalid, "top-level issue"},

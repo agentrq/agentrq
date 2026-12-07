@@ -184,11 +184,13 @@ func TestProjectRefusalsFromTheRepository(t *testing.T) {
 		kind entity.TeamErrorKind
 		want string
 	}{
-		{&base.ProjectCapReached{Cap: base.CapProjects, Limit: 3}, entity.TeamThrottled, "limit of 3 projects: delete one"},
-		{&base.ProjectCapReached{Cap: base.CapActiveProjects, Limit: 2}, entity.TeamThrottled, "limit of 2 active projects: complete or archive"},
-		{&base.ProjectCapReached{Cap: base.CapProjectMilestones, Limit: 4}, entity.TeamThrottled, "limit of 4 milestones"},
-		{&base.ProjectCapReached{Cap: base.CapProjectLinks, Limit: 5}, entity.TeamThrottled, "limit of 5 links"},
-		{&base.ProjectCapReached{Cap: base.CapProjectWorkspaces, Limit: 6}, entity.TeamThrottled, "limit of 6 workspaces"},
+		{&base.ProjectCapReached{Cap: base.CapProjects, Limit: 3}, entity.TeamThrottled, "this team has reached its limit of 3 projects: delete one first"},
+		{&base.ProjectCapReached{Cap: base.CapActiveProjects, Limit: 2}, entity.TeamThrottled, "this team has reached its limit of 2 active projects: complete or archive one first"},
+		{&base.ProjectCapReached{Cap: base.CapActiveProjects, Limit: 1}, entity.TeamThrottled, "limit of 1 active project:"},
+		{&base.ProjectCapReached{Cap: base.CapProjectMilestones, Limit: 4}, entity.TeamThrottled, "this project has reached its limit of 4 milestones: delete one first"},
+		{&base.ProjectCapReached{Cap: base.CapProjectLinks, Limit: 5}, entity.TeamThrottled, "this project has reached its limit of 5 links: remove one first"},
+		{&base.ProjectCapReached{Cap: base.CapProjectLinks, Limit: 1}, entity.TeamThrottled, "limit of 1 link:"},
+		{&base.ProjectCapReached{Cap: base.CapProjectWorkspaces, Limit: 6}, entity.TeamThrottled, "this project has reached its limit of 6 workspaces: take one off it first"},
 		{base.ErrNoIssueKey, entity.TeamInvalid, "issue key first"},
 		{base.ErrIssueKeySet, entity.TeamConflict, "never changes"},
 		{base.ErrLeadNotMember, entity.TeamInvalid, "lead is a member"},

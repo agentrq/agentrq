@@ -151,8 +151,7 @@ async function submit() {
     const body = kind.value === 'pano' ? { docId: docId.value } : { url: url.value.trim(), title: title.value.trim() };
     emit('added', await (props.issueId ? addIssueLink(props.teamId, props.issueId, body) : addProjectLink(props.teamId, props.projectId, body)));
   } catch (err) {
-    // An issue's cap counts the links removed from it too, so removing one makes no room.
-    error.value = projectProblem(err) + (props.issueId && err?.status === 429 ? '. Links removed from it count too.' : '');
+    error.value = projectProblem(err);
   } finally {
     busy.value = false;
   }
