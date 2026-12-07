@@ -8,10 +8,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/getsentry/sentry-go"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
@@ -91,5 +93,58 @@ func TestLoggerMessages(t *testing.T) {
 	Logger.Warn(ctx, "migrating %s", "tasks")
 	if !strings.Contains(buf.String(), `"message":"[gorm] migrating tasks"`) {
 		t.Errorf("log %q", buf.String())
+	}
+}
+
+func withSentry(t *testing.T) *sentry.MockTransport {
+	t.Helper()
+	transport := &sentry.MockTransport{}
+	old := sentry.CurrentHub().Client()
+	t.Cleanup(func() { sentry.CurrentHub().BindClient(old) })
+	client, err := sentry.NewClient(sentry.ClientOptions{Dsn: "https://key@example.com/1", Transport: transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sentry.CurrentHub().BindClient(client)
+	return transport
+}
+
+// A failed query reaches Sentry with its caller and without its SQL; not
+// found, a cancelled query and a slow one do not.
+func TestLoggerReportsFailedQueries(t *testing.T) {
+	captureLog(t)
+	transport := withSentry(t)
+	ctx := context.Background()
+	slow := time.Now().Add(-time.Second)
+	Logger.Trace(ctx, time.Now(), query, gorm.ErrRecordNotFound)
+	Logger.Trace(ctx, time.Now(), query, fmt.Errorf("closed: %w", context.Canceled))
+	Logger.Trace(ctx, slow, query, nil)
+	Logger.Trace(ctx, time.Now(), query, errors.New("value too long for type character varying(128)"))
+
+	events := transport.Events()
+	if len(events) != 1 {
+		t.Fatalf("%d events reported, want 1", len(events))
+	}
+	e := events[0]
+	if len(e.Exception) == 0 || !strings.Contains(e.Exception[len(e.Exception)-1].Value, "value too long") {
+		t.Errorf("exception = %+v", e.Exception)
+	}
+	if e.Tags["component"] != "gorm" || e.Tags["caller"] == "" {
+		t.Errorf("tags = %v", e.Tags)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", e), "SELECT 1") {
+		t.Error("the SQL was sent")
+	}
+}
+
+// Without a Sentry client a failed query is only logged.
+func TestLoggerWithoutSentry(t *testing.T) {
+	old := sentry.CurrentHub().Client()
+	t.Cleanup(func() { sentry.CurrentHub().BindClient(old) })
+	sentry.CurrentHub().BindClient(nil)
+	buf := captureLog(t)
+	Logger.Trace(context.Background(), time.Now(), query, errors.New("boom"))
+	if !strings.Contains(buf.String(), "query failed") {
+		t.Errorf("not logged: %q", buf.String())
 	}
 }

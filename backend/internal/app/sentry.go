@@ -57,8 +57,9 @@ func frontendSentry(c SentryConfig, cfgSvc config.Service) handlerapi.Sentry {
 }
 
 // startSentry starts the client, its release the app's version and its
-// environment the config's. Only panics are reported: a log line, even at
-// Error, is not, as most are an expected failure already answered.
+// environment the config's. Panics and failed queries (dbconn.Logger) are
+// reported; a log line, even at Error, is not, as most are an expected
+// failure already answered.
 func startSentry(c SentryConfig, cfgSvc config.Service) error {
 	if !c.Enabled {
 		return nil
