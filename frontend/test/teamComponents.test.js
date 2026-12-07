@@ -7,6 +7,7 @@
 // sharing, cloning, and the team's skills. Mounted for real, against a
 // mocked API.
 
+import { TIMELINE } from '../src/utils/projectGlyphs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createApp, defineComponent, h, nextTick, ref } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
@@ -471,10 +472,11 @@ describe('the team sidebar', () => {
     expect(api.fetchTeamWorkspaces).toHaveBeenCalledWith('tm1');
 
     // No Kanban: the board is a button on the team's tasks page.
-    expect(text($('[data-test=team-sidebar]'))).toMatch(/^Team Tasks Pano Workspaces /);
+    expect(text($('[data-test=team-sidebar]'))).toMatch(/^Team Tasks Projects Pano Workspaces /);
     const links = [...$$('[data-test=team-sidebar] > a'), ...$$('[data-test=team-workspace]')].map((a) => [text(a), a.getAttribute('href')]);
     expect(links).toEqual([
       ['Tasks', '/teams/tm1/tasks/active'],
+      ['Projects', '/teams/tm1/projects'],
       ['Pano', '/teams/tm1/pano'],
       ['Backend C D +1', '/teams/tm1/tasks/active?workspace=Backend'],
       ['docs B F', '/teams/tm1/tasks/active?workspace=docs'],
@@ -486,8 +488,8 @@ describe('the team sidebar', () => {
     expect($$('[data-test=team-workspace]')[0].className).toContain('pr-7');
     expect($$('[data-test=team-workspace]')[1].className).toContain('pr-2');
     // The Pano icon tilts as it does in the Me sidebar; the others stay upright.
-    const tilt = $$('[data-test=team-sidebar] > a path').slice(0, 2).map((p) => p.getAttribute('transform'));
-    expect(tilt).toEqual([null, 'rotate(-5 12 12)']);
+    const tilt = $$('[data-test=team-sidebar] > a path').slice(0, 3).map((p) => p.getAttribute('transform'));
+    expect(tilt).toEqual([null, null, 'rotate(-5 12 12)']);
     expect($$('[data-test=team-sidebar] > a')[0].classList.contains('bg-gray-200')).toBe(true);
 
     const first = $$('[data-test=team-sidebar] > a')[0];
@@ -1379,5 +1381,38 @@ describe('a team\'s analytics', () => {
     api.fetchTeamStats.mockRejectedValueOnce(failure(404));
     await mount(TeamAnalyticsView, { path: '/teams/tm1/analytics' });
     expect(here().path).toBe('/');
+  });
+});
+
+describe('a team\'s Projects in the navigation', () => {
+  it('shows Projects, lit on a project\'s page, and hides it where the server has projects off', async () => {
+    api.fetchTeamWorkspaces.mockResolvedValue({ workspaces: [] });
+    await mount(TeamSidebar, { path: '/teams/tm1/projects/p1', props: { showTooltip: vi.fn(), hideTooltip: vi.fn() } });
+    const projects = () => $$('[data-test=team-sidebar] > a').find((a) => text(a) === 'Projects');
+    expect(projects().classList.contains('bg-gray-200')).toBe(true);
+    // Work laid out over time, on the projects icons' 16px grid and 1px line.
+    expect(projects().querySelector('svg').getAttribute('viewBox')).toBe('0 0 16 16');
+    expect(projects().querySelector('svg').getAttribute('stroke-width')).toBe('1');
+    expect(projects().querySelector('path').getAttribute('d')).toBe(TIMELINE);
+    const tasks = $$('[data-test=team-sidebar] > a').find((a) => text(a) === 'Tasks');
+    expect(tasks.querySelector('svg').getAttribute('viewBox')).toBe('0 0 24 24');
+
+    useTeamStore().teams = [{ id: 'tm1', name: 'Core', version: 1, projectsEnabled: false }];
+    await flush();
+    expect(projects()).toBe(undefined);
+    expect($$('[data-test=team-sidebar] > a').map(text)).toEqual(['Tasks', 'Pano']);
+  });
+
+  it('drops "(read-only)" from the bar on the Projects pages only, which members change', async () => {
+    rememberTeam('tm1');
+    await mount(TeamModeBar, { path: '/teams/tm1/projects', props: { name: 'Core' } });
+    expect(text($('[data-test=team-mode-bar]'))).toBe('Viewing Core Manage Back to Me');
+    expect($('[data-test=team-bar-read-only]')).toBe(null);
+    await router.push('/teams/tm1/projects/p1');
+    await flush();
+    expect($('[data-test=team-bar-read-only]')).toBe(null);
+    await router.push('/teams/tm1/projectsx');
+    await flush();
+    expect(text($('[data-test=team-bar-read-only]'))).toBe('(read-only)');
   });
 });

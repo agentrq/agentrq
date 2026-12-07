@@ -69,11 +69,11 @@ const VIEWS = [
   { value: 'list', label: 'List', test: 'view-list', icon: 'M4 6h16M4 12h16M4 18h16' },
   { value: 'board', label: 'Board', test: 'view-board', icon: 'M4 5h4v14H4zM10 5h4v9h-4zM16 5h4v11h-4z' },
 ];
-// What each picker folds to: a person, bars, a diamond.
+// What each picker folds to: a person, a pile of plates, a pennant.
 const ICONS = {
   who: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z',
-  priority: 'M5 20v-5M12 20V10M19 20V4',
-  milestone: 'M12 3l9 9-9 9-9-9z',
+  priority: 'M4 19h16M7 14h10M10 9h4',
+  milestone: 'M5 21V3M5 4h14l-3 4.5 3 4.5H5',
 };
 const PRIORITY_CHOICES = [{ value: '', label: 'Any priority' }, ...PRIORITIES.map((p) => ({ value: p.value, label: priorityLabel(p.value) }))];
 

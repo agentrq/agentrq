@@ -42,6 +42,7 @@ const GITHUB_KINDS = { pull: 'pr', issues: 'issue', 'actions/runs': 'run' };
 // self-hosted GitLab is recognised too; the namespace may hold subgroups.
 const GITLAB_ITEM = /^\/(.+)\/([^/]+)\/-\/(merge_requests|issues|work_items|pipelines)\/(\d+)(?:\/|$)/;
 const GITLAB_KINDS = { merge_requests: 'pr', issues: 'issue', work_items: 'issue', pipelines: 'run' };
+// A teammate's task in team mode is the same task (TEAM_PREFIX drops the team).
 const TASK_PATHS = [/^\/workspaces\/([^/]+)\/tasks\/([^/]+)\/?$/, /^\/tasks\/[^/]+\/([^/]+)\/([^/]+)\/?$/];
 // A team's issue, by its identifier (`ENG-42`).
 const ISSUE_PATH = /^\/teams\/([^/]+)\/issues\/([A-Z]{3}-\d+)\/?$/;
@@ -173,6 +174,7 @@ export function classifyLink(link, origin) {
         return { kind: 'task', key: `${task[1]}/${task[2]}`, to, taskId: task[2], label: text || task[2] };
       }
     }
+    // An issue path keeps its team, so it is read before the prefix is dropped.
     const issue = url.pathname.match(ISSUE_PATH);
     if (issue) {
       return { kind: 'issue', key: `${issue[1]}/${issue[2]}`, to, label: text || issue[2] };

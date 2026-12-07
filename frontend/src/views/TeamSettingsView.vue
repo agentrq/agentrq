@@ -17,6 +17,7 @@
         <TeamNameEditor :team="team" input-class="text-lg md:text-2xl h-9 font-black" />
       </h1>
       <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">Team settings · {{ members.length }} {{ members.length === 1 ? 'member' : 'members' }}</p>
+      <TeamIssueKey :team="team" />
     </div>
 
     <div class="flex-1 px-4 pb-20 min-w-0">
@@ -164,6 +165,7 @@ import InviteLinkModal from '../components/InviteLinkModal.vue';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
 import TeamNameEditor from '../components/TeamNameEditor.vue';
+import TeamIssueKey from '../components/projects/TeamIssueKey.vue';
 import WorkspaceSharing from '../components/WorkspaceSharing.vue';
 
 const TABS = [

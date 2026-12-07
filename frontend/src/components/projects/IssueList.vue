@@ -26,13 +26,17 @@
                   @open="emit('open', $event)" />
       </div>
     </section>
-    <p v-if="!groups.length" class="px-2 py-6 text-[12px] text-gray-500 dark:text-zinc-400" data-test="issue-list-empty">{{ emptyText }}</p>
+    <div v-if="!groups.length" class="px-2 py-10 flex flex-col items-center text-center" data-test="issue-list-empty">
+      <ProjectMark name="no-issues" :size="48" class="w-12 h-12 text-gray-300 dark:text-zinc-600" />
+      <p class="mt-3 text-[12px] text-gray-500 dark:text-zinc-400">{{ emptyText }}</p>
+    </div>
   </div>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, useId } from 'vue';
 import IssueRow from './IssueRow.vue';
+import ProjectMark from './ProjectMark.vue';
 import StatusIcon from './StatusIcon.vue';
 import { ISSUE_STATUSES, issueStatusLabel, nestIssues } from '../../utils/projects';
 import { useFocusFollows } from '../../composables/useFocusFollows';

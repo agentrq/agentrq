@@ -269,7 +269,7 @@ describe('shortcutHint', () => {
 describe('dispatchShortcut', () => {
   it('sends a key two screens share to the one that is listening', () => {
     // C is Chat in a task and New issue on a project's issues.
-    expect(matchShortcuts(press('c')).map((s) => s.id)).toEqual(['chat-view', 'new-issue'])
+    expect(matchShortcuts(press('c')).map((s) => s.id)).toEqual(['chat-view', 'new-project', 'new-issue'])
     expect(matchShortcuts({})).toEqual([])
 
     const chat = vi.fn()
@@ -317,6 +317,16 @@ describe('dispatchShortcut', () => {
     const unclaimed = press('n')
     expect(dispatchShortcut(unclaimed)).toBeNull()
     expect(unclaimed.preventDefault).not.toHaveBeenCalled()
+  })
+
+  it('gives a key two scopes share to the one listening for it', () => {
+    const newProject = vi.fn()
+    const { options, mount } = fakeLifecycle()
+    useShortcuts({ 'new-project': newProject }, options)
+    mount()
+
+    expect(dispatchShortcut(press('c'))).toBe('new-project')
+    expect(newProject).toHaveBeenCalledOnce()
   })
 
   it('reports a shortcut that actually ran', () => {

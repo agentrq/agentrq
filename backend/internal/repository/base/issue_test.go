@@ -858,6 +858,11 @@ func TestIssueHistoryNamesItsValues(t *testing.T) {
 		if _, err := g.r.UpdateIssue(ctx, issueChange(iss.ID, row.Version), IssueUpdate{MilestoneID: ref(int64(75)), ParentID: &parent.ID}, 0); err != nil {
 			t.Fatal(err)
 		}
+		// A linked task's title shows while it works on the issue.
+		linked, err := g.r.ListIssueActivities(ctx, iss.ID, 3, 0)
+		if err != nil || len(linked) != 3 || linked[2].TaskTitle != "t" {
+			t.Fatalf("while linked: %+v, %v", linked, err)
+		}
 		if err := g.r.UnlinkIssueTask(ctx, issueChange(iss.ID, 0), task.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -872,13 +877,14 @@ func TestIssueHistoryNamesItsValues(t *testing.T) {
 		want := []string{
 			"created:>#0>0[|] by Alice",
 			"assigneeChanged:>Alice#0>0[|] by Alice",
-			"taskLinked:>#0>0[t|Backend] by Alice",
+			"taskLinked:>#0>0[|Backend] by Alice",
 			"statusChanged:>#0>0[|] by Alice",
 			"statusChanged:>#0>0[|] by Alice",
 			"projectChanged:P>Q#0>0[|] by Alice",
 			"parentChanged:>#0>" + fmt.Sprint(parent.Number) + "[|] by Alice",
 			"milestoneChanged:>Beta#0>0[|] by Alice",
-			"taskUnlinked:>#0>0[t|Backend] by Alice",
+			// Off the issue, the task's title is its owner's again.
+			"taskUnlinked:>#0>0[|Backend] by Alice",
 		}
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Errorf("history\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

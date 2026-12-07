@@ -14,7 +14,8 @@
       <span class="flex items-center gap-1 min-w-0">
         <span class="shrink-0">Viewing</span>
         <span class="min-w-0 flex font-semibold text-gray-900 dark:text-white"><TeamNameEditor :team="team" :fallback="name" input-class="text-[11px] h-5" /></span>
-        <span class="shrink-0">(read-only)</span>
+        <!-- A team's projects are its members' to change. -->
+        <span v-if="!editable" class="shrink-0" data-test="team-bar-read-only">(read-only)</span>
       </span>
       <router-link :to="teamSettings(teamId)" data-test="team-bar-manage" class="ml-auto shrink-0 font-semibold text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-white">Manage</router-link>
       <router-link :to="backToMe" @click="rememberTeam('')" class="shrink-0 font-semibold text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-white">Back to Me</router-link>
@@ -33,7 +34,7 @@
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { rememberTeam } from '../stores/teamStore';
-import { switchTarget, teamSettings, useTeamMode } from '../composables/useTeamMode';
+import { mePath, switchTarget, teamSettings, useTeamMode } from '../composables/useTeamMode';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import TeamNameEditor from './TeamNameEditor.vue';
 
@@ -43,6 +44,8 @@ const route = useRoute();
 const router = useRouter();
 const { team, teamId } = useTeamMode();
 const joined = computed(() => route.query.joined === '1');
+// The Projects pages, which are not read-only.
+const editable = computed(() => /^\/projects(\/|$)/.test(mePath(route.path)));
 const workspaces = useWorkspaceStore();
 
 // Me, on the page matching this one, as the switch's Me does.

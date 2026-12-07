@@ -26,6 +26,9 @@ type TeamWorkspace struct {
 	// TeamWorkspaceID is the team workspace it is shared into, whose
 	// skills are at /teams/:teamId/team-workspaces/:teamWorkspaceId/skills.
 	TeamWorkspaceID string `json:"teamWorkspaceId,omitempty"`
+	// Tasks is whether the team sees its tasks: only such a workspace can
+	// work on a project.
+	Tasks bool `json:"tasks"`
 }
 
 // ListTeamWorkspacesResponse is a team's workspaces, by shared name.
