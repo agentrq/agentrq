@@ -20,7 +20,7 @@
   <!-- The drawing, and only the drawing. Everything around it is the block's,
        which is what keeps a diagram looking like every other block on the page. -->
   <div v-else-if="frame" class="px-4 py-3 overflow-x-auto custom-scrollbar">
-    <DrawerFrame :key="frame" :src="frame" :url="url" :source="source" :wide="wide" @failed="$emit('failed', $event)" />
+    <DrawerFrame :key="frame" :src="frame" :url="url" :source="source" :wide="wide" :light="light" @failed="$emit('failed', $event)" />
   </div>
 
   <p v-else class="px-3 py-2.5 text-[11px] text-gray-400 dark:text-zinc-500">Drawing…</p>
@@ -43,6 +43,7 @@ const props = defineProps({
   frame: { type: String, default: '' },
   url: { type: String, default: '' },
   wide: Boolean,
+  light: Boolean,
 });
 defineEmits(['failed']);
 

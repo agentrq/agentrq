@@ -26,7 +26,7 @@
       </div>
     </figcaption>
 
-    <DiagramView :view="view" :source="source" :error="error" :frame="frame" :url="url" @failed="onFailed" />
+    <DiagramView :view="view" :source="source" :error="error" :frame="frame" :url="url" :light="light" @failed="onFailed" />
 
     <!-- On the body: a message is clipped and contained, and a dialog inside it
          would be too. -->
@@ -73,6 +73,8 @@ const props = defineProps({
   format: { type: String, required: true },
   source: { type: String, required: true },
   label: { type: String, default: '' },
+  /** In a Pano doc, whose paper stays light in the dark theme. Its dialog does not. */
+  light: Boolean,
 });
 
 const drawers = createDrawerSource();

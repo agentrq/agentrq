@@ -223,6 +223,15 @@ html, body, #app {
 .pano-paper .md-body pre, .dark .pano-paper .md-body pre { background: rgba(255,255,255,0.45); color: inherit; border-color: rgba(0,0,0,0.1); }
 .pano-paper .rich-block, .dark .pano-paper .rich-block { background: rgba(255,255,255,0.45); border-color: rgba(0,0,0,0.1); color: inherit; }
 .pano-paper .rich-head, .dark .pano-paper .rich-head { background: rgba(0,0,0,0.04); border-color: rgba(0,0,0,0.08); }
+/* A diagram's controls keep the light look on the paper, whatever the theme. */
+.dark .pano-paper .rich-lang { background: rgba(24,24,27,0.05); color: #71717a; }
+.dark .pano-paper .rich-btn { color: #71717a; }
+.dark .pano-paper .rich-btn:hover, .dark .pano-paper .rich-btn:focus-visible { color: #18181b; background: rgba(24,24,27,0.06); }
+.dark .pano-paper .rich-gutter { color: rgba(24,24,27,0.35); }
+.dark .pano-paper .segment-block { background: rgba(0,0,0,0.04); border-color: rgba(0,0,0,0.06); }
+.dark .pano-paper .segment-slide { background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.05), 0 0 0 1px rgba(0,0,0,0.06); }
+.dark .pano-paper .segment-block label { color: #6b7280; }
+.dark .pano-paper .segment-block label:has(input:checked) { color: #111827; }
 .pano-paper .md-body blockquote { border-left-color: rgba(0,0,0,0.25); color: inherit; opacity: 0.8; font-style: italic; }
 .pano-paper .md-body li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.5em; }
 .pano-paper .md-body li > input[type="checkbox"] { appearance: none; width: 1.05em; height: 1.05em; margin: 0 0.55em 0 0; vertical-align: -0.16em; border: 1.5px solid currentColor; border-radius: 9999px; opacity: 0.55; cursor: pointer; background: transparent center / 70% no-repeat; }

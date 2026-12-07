@@ -17,6 +17,7 @@ import { AGENTRQ_CATALOG_ID, BASIC_CATALOG_ID, validateMessages } from '../src/a
 import { mountPanoA2ui, usePanoA2ui } from '../src/composables/usePanoA2ui.js'
 import { panoColor } from '../src/composables/usePano.js'
 import { renderMarkdown } from '../src/utils/markdown.js'
+import { useThemeStore } from '../src/stores/themeStore.js'
 
 setActivePinia(createPinia())
 
@@ -116,6 +117,47 @@ describe('mountPanoA2ui', () => {
     expect(qa(el, 'pano-a2ui')).toHaveLength(0)
     expect(el.querySelector('[data-pano-a2ui-host]')).toBeNull()
     expect(pres[0].hidden).toBe(false)
+  })
+
+  it('draws mermaid and math as chat does, their source one click away', async () => {
+    const { el, unmount } = body(['- [ ] item', '```mermaid\ngraph TD;\n  A-->B;\n```', '```math\n\\frac{a}{b}\n```', '```js\nx\n```'].join('\n\n'))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    await nextTick()
+    expect(qa(el, 'diagram-label').map((l) => l.textContent.trim())).toEqual(['mermaid', 'math'])
+    expect([...el.querySelectorAll('iframe')].map((f) => f.getAttribute('sandbox'))).toEqual(['allow-scripts', 'allow-scripts'])
+    // Hidden, not removed: the checklist and the other code stay the markdown's.
+    expect([...el.querySelectorAll('.md-code')].map((pre) => pre.hidden)).toEqual([true, true, false])
+    expect(el.querySelector('input[type="checkbox"]')).not.toBeNull()
+
+    qa(el, 'diagram-view-code')[1].querySelector('input').click()
+    await nextTick()
+    expect(qa(el, 'diagram-block')[1].querySelector('pre code').textContent).toBe('\\frac{a}{b}')
+
+    unmount()
+    expect(qa(el, 'diagram-block')).toHaveLength(0)
+    expect([...el.querySelectorAll('.md-code')].every((pre) => !pre.hidden)).toBe(true)
+  })
+
+  it('draws a diagram light in the dark theme, as the paper stays light', async () => {
+    const theme = useThemeStore()
+    theme.theme = 'dark'
+    try {
+      const { el } = body('```math\nx^2\n```')
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      await nextTick()
+      const frame = el.querySelector('iframe')
+      const post = vi.spyOn(frame.contentWindow, 'postMessage').mockImplementation(() => {})
+      window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { type: 'ready' } }))
+      expect(post.mock.calls[0][0]).toMatchObject({ type: 'draw', source: 'x^2', theme: 'light', colour: '#18181b' })
+    } finally {
+      theme.theme = 'light'
+    }
+  })
+
+  it('leaves as code a diagram chat would not draw', () => {
+    const { el } = body(['```mermaid\n%%{init: {"securityLevel":"loose"}}%%\ngraph TD;\n```', '```math\n \n```'].join('\n\n'))
+    expect(qa(el, 'diagram-block')).toHaveLength(0)
+    expect([...el.querySelectorAll('.md-code')].every((pre) => !pre.hidden)).toBe(true)
   })
 
   it('has nothing to draw without a body', () => {

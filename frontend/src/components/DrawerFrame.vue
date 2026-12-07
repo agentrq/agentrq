@@ -29,7 +29,7 @@
  * where they are tested; a `.vue` file is not in the coverage include list and
  * logic here is logic nobody can check.
  */
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 
 import { drawerFrameUrl, DRAW_TIMEOUT_MS, FRAME_SANDBOX, readFrameMessage } from '../composables/useDrawerFrame';
@@ -43,12 +43,15 @@ const props = defineProps({
   src: { type: String, default: '' },
   /** In the dialog that opens it to read: the drawer draws it larger. */
   wide: Boolean,
+  /** On paper that stays light in the dark theme, a Pano doc's: drawn light. */
+  light: Boolean,
 });
 
 const emit = defineEmits(['failed', 'drawn']);
 
 const themeStore = useThemeStore();
-const { isDark } = storeToRefs(themeStore);
+const { isDark: appDark } = storeToRefs(themeStore);
+const isDark = computed(() => appDark.value && !props.light);
 
 const frame = ref(null);
 const height = ref(1);
