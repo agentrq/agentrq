@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -255,5 +256,21 @@ func TestWorker_FlushErrorDropsBatch(t *testing.T) {
 
 	if len(c.queue) != 0 {
 		t.Errorf("queue still holds %d records after Close", len(c.queue))
+	}
+}
+
+// A client's name and version are cut to their columns, so a long User-Agent
+// is recorded, and cached, rather than refused on every event.
+func TestRecordMCPClient_LongNameFits(t *testing.T) {
+	db := openMemDB(t, &model.MCPClient{})
+	c := New(Params{DB: &memDBConn{db: db}}).(*controller)
+
+	c.recordMCPClient(99, strings.Repeat("名", 300), strings.Repeat("v", 100))
+	var stored model.MCPClient
+	if err := db.First(&stored, 99).Error; err != nil {
+		t.Fatalf("client 99 was not stored: %v", err)
+	}
+	if utf8.RuneCountInString(stored.Name) != 255 || len(stored.Version) != 64 {
+		t.Errorf("stored name %d characters, version %d, want 255 and 64", utf8.RuneCountInString(stored.Name), len(stored.Version))
 	}
 }

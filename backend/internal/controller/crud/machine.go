@@ -14,6 +14,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	machinerules "github.com/agentrq/agentrq/backend/internal/controller/machine"
+	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
@@ -166,11 +167,7 @@ func (c *controller) EnrolMachine(ctx context.Context, req entity.EnrolMachineRe
 // hostname of a megabyte should be cut here rather than rejected by the
 // database as a server error.
 func trim(s string, max int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= max {
-		return s
-	}
-	return s[:max]
+	return column.Fit(strings.TrimSpace(s), max)
 }
 
 func firstNonEmpty(values ...string) string {

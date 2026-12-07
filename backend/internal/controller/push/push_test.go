@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -889,5 +890,25 @@ func TestEventTriggers(t *testing.T) {
 	b, _ := json.Marshal(entity.NotificationSettings{TaskReceivedMessage: true})
 	if got := eventTriggers(model.Workspace{NotificationSettings: b}); got != (pushTriggers{TaskReceivedMessage: true}) {
 		t.Fatalf("eventTriggers(stored) = %+v", got)
+	}
+}
+
+// A browser's User-Agent is cut to its column: in-app browsers send longer.
+func TestSaveSubscription_LongUserAgentFits(t *testing.T) {
+	c, mockRepo, mockIDGen := newTestController(t, Config{})
+	mockIDGen.EXPECT().NextID().Return(int64(1))
+	mockRepo.EXPECT().SavePushSubscription(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, sub model.PushSubscription) error {
+			if n := utf8.RuneCountInString(sub.UserAgent); n != 255 {
+				t.Errorf("user agent is %d characters, want 255", n)
+			}
+			return nil
+		},
+	)
+	if err := c.SaveSubscription(context.Background(), entity.SavePushSubscriptionRequest{
+		UserID: 1, WorkspaceID: 10, Endpoint: "https://push.example.com/sub", P256dh: "key", Auth: "auth",
+		UserAgent: strings.Repeat("ü", 400),
+	}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }

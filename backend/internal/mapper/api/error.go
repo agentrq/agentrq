@@ -98,6 +98,9 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	} else if errors.As(err, &teamErr) {
 		code = teamErrorStatus[teamErr.Kind]
 		msg = teamErr.Message
+	} else if errors.Is(err, entity.ErrInvalidAssignee) {
+		code = http.StatusUnprocessableEntity
+		msg = err.Error()
 	} else if errors.Is(err, entity.ErrTaskTitleLocked) || errors.Is(err, entity.ErrAnotherTaskOngoing) ||
 		errors.Is(err, entity.ErrTaskNotEditable) || errors.Is(err, entity.ErrSlackNotAuthorized) {
 		code = http.StatusConflict

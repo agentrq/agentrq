@@ -31,6 +31,7 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		{"a fork whose agent runs", entity.NewForkError(entity.ErrForkAgentRunning, "stop it"), http.StatusConflict, "stop it"},
 		{"any other fork refusal", entity.NewForkError(errors.New("other"), "never"), http.StatusUnprocessableEntity, "never"},
 		{"any other launch refusal", entity.NewLaunchError(errors.New("other"), "no"), http.StatusUnprocessableEntity, "no"},
+		{"an unknown assignee", entity.ErrInvalidAssignee, http.StatusUnprocessableEntity, entity.ErrInvalidAssignee.Error()},
 		{"a locked title", fmt.Errorf("rename: %w", entity.ErrTaskTitleLocked), http.StatusConflict, "rename: " + entity.ErrTaskTitleLocked.Error()},
 		{"another task ongoing", entity.ErrAnotherTaskOngoing, http.StatusConflict, entity.ErrAnotherTaskOngoing.Error()},
 		{"a task past editing", entity.ErrTaskNotEditable, http.StatusConflict, entity.ErrTaskNotEditable.Error()},
