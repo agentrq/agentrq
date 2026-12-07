@@ -40,6 +40,9 @@ const props = defineProps({
   large: Boolean,
   panel: Boolean,
   full: Boolean,
+  // On a phone, held near the top rather than centred, so the keyboard
+  // opening under a field never moves it.
+  anchored: Boolean,
 })
 const emit = defineEmits(['close', 'submit'])
 
@@ -54,11 +57,11 @@ useEscapeKey(() => {
 
 <template>
   <Teleport to="body" :disabled="!teleport">
-    <div v-if="show" class="modal-shell fixed inset-0 z-[120] flex justify-center p-4 overflow-y-auto" :class="panel ? 'items-start pt-[14vh]' : 'items-center'"
+    <div v-if="show" class="modal-shell fixed inset-0 z-[120] flex justify-center p-4 overflow-y-auto" :class="panel ? 'items-start pt-[14vh]' : anchored ? 'items-start sm:items-center pt-[8vh] sm:pt-4' : 'items-center'"
          role="dialog" aria-modal="true" :aria-labelledby="titleId" v-bind="$attrs">
       <div data-test="modal-backdrop" class="fixed inset-0 bg-gray-900/60 backdrop-blur-sm" aria-hidden="true" @click="emit('close')"></div>
       <component :is="as" class="modal-shell-card relative w-full bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-sm shadow-2xl text-left"
-                 :class="[full ? 'max-w-6xl' : large ? 'max-w-lg lg:max-w-3xl' : wide ? 'max-w-lg' : 'max-w-md', panel ? 'overflow-hidden' : 'my-auto']" @submit.prevent="emit('submit')">
+                 :class="[full ? 'max-w-6xl' : large ? 'max-w-lg lg:max-w-3xl' : wide ? 'max-w-lg' : 'max-w-md', panel ? 'overflow-hidden' : anchored ? 'sm:my-auto' : 'my-auto']" @submit.prevent="emit('submit')">
         <template v-if="panel">
           <div class="flex items-center justify-between gap-4 px-5 py-4 border-b border-gray-100 dark:border-zinc-800">
             <h2 :id="titleId" class="text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-zinc-100">{{ title }}</h2>

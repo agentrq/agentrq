@@ -5382,6 +5382,7 @@ components:
         owner: { $ref: '#/components/schemas/TeamOwner' }
         forkOfId: { type: string, description: 'The parent, for a fork.' }
         teamWorkspaceId: { type: string, description: 'The team workspace it is shared into, whose skills are at `/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills`.' }
+        tasks: { type: boolean, description: 'Whether the team sees its tasks; only such a workspace can work on a project.' }
     TeamTask:
       description: A task in team mode. The `url` of each of its files, and of its messages' files, is the team's attachment route.
       allOf:

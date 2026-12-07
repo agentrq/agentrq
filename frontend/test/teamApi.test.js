@@ -84,6 +84,20 @@ describe('the team API', () => {
     ['saveTeamWorkspaceSkillFile', ['tm1', 'tw1', 's1', 'SKILL.md', 'x', 3], 'PUT', '/teams/tm1/team-workspaces/tw1/skills/s1/files/SKILL.md', { content: 'x', version: 3 }],
     ['saveTeamWorkspaceSkillFile', ['tm1', 'tw1', 's1', 'new.md', 'x'], 'PUT', '/teams/tm1/team-workspaces/tw1/skills/s1/files/new.md', { content: 'x' }],
     ['deleteTeamWorkspaceSkillFile', ['tm1', 'tw1', 's1', 'new.md'], 'DELETE', '/teams/tm1/team-workspaces/tw1/skills/s1/files/new.md'],
+    ['setTeamIssueKey', ['tm1', 'PLT', 4], 'PATCH', '/teams/tm1', { issueKey: 'PLT', version: 4 }],
+    ['searchProjects', ['tm1'], 'GET', '/teams/tm1/projects'],
+    ['searchProjects', ['tm1', { q: 'git sync', status: 'ongoing,archived', limit: 50, cursor: 'c1' }], 'GET', '/teams/tm1/projects?q=git+sync&status=ongoing%2Carchived&limit=50&cursor=c1'],
+    ['getProject', ['tm1', 'p1'], 'GET', '/teams/tm1/projects/p1'],
+    ['createProject', ['tm1', { name: 'Ops', issueKey: 'PLT', teamVersion: 4 }], 'POST', '/teams/tm1/projects', { name: 'Ops', issueKey: 'PLT', teamVersion: 4 }],
+    ['updateProject', ['tm1', 'p1', { status: 'ongoing' }, 2], 'PATCH', '/teams/tm1/projects/p1', { status: 'ongoing', version: 2 }],
+    ['deleteProject', ['tm1', 'p1', 2], 'DELETE', '/teams/tm1/projects/p1?version=2'],
+    ['createMilestone', ['tm1', 'p1', { name: 'Schema' }], 'POST', '/teams/tm1/projects/p1/milestones', { name: 'Schema' }],
+    ['updateMilestone', ['tm1', 'p1', 'm1', { name: 'Tables' }, 3], 'PATCH', '/teams/tm1/projects/p1/milestones/m1', { name: 'Tables', version: 3 }],
+    ['deleteMilestone', ['tm1', 'p1', 'm1', 3], 'DELETE', '/teams/tm1/projects/p1/milestones/m1?version=3'],
+    ['addProjectLink', ['tm1', 'p1', { docId: 'd1' }], 'POST', '/teams/tm1/projects/p1/links', { docId: 'd1' }],
+    ['removeProjectLink', ['tm1', 'p1', 'l1'], 'DELETE', '/teams/tm1/projects/p1/links/l1'],
+    ['addProjectWorkspace', ['tm1', 'p1', 'ws1'], 'POST', '/teams/tm1/projects/p1/workspaces', { workspaceId: 'ws1' }],
+    ['removeProjectWorkspace', ['tm1', 'p1', 'ws1'], 'DELETE', '/teams/tm1/projects/p1/workspaces/ws1'],
   ];
 
   it.each(CASES)('%s(%j) is %s %s', async (name, args, method, path, body) => {

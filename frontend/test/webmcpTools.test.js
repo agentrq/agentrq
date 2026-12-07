@@ -201,6 +201,8 @@ describe('the catalogue as a whole', () => {
         // members, and unshares workspaces from teammates.
         'manageGitSync',
         'manageTeam',
+        // A team's projects: it deletes a project with its milestones and links.
+        'manageTeamProjects',
         // A team workspace's skills, grouped in one tool: it deletes a skill
         // or a file for every workspace in the team, and opts a workspace out.
         'manageTeamSkills',
@@ -682,6 +684,21 @@ describe('each tool calls the interface the way the UI does', () => {
     ['readTeams', { action: 'panoDoc', teamId: 'tm1', docId: 'd1' }, 'getTeamPanoDoc', ['tm1', 'd1']],
     ['manageTeam', { action: 'sharePano', docId: 'd1', teamId: 'tm1', version: 3 }, 'sharePanoDoc', ['d1', 'tm1', 3]],
     ['manageTeam', { action: 'unsharePano', docId: 'd1', teamId: 'tm1', version: 3 }, 'unsharePanoDoc', ['d1', 'tm1', 3]],
+    ['manageTeam', { action: 'setIssueKey', teamId: 'tm1', issueKey: 'PLT', version: 3 }, 'setTeamIssueKey', ['tm1', 'PLT', 3]],
+    ['readTeamProjects', { action: 'search', teamId: 'tm1' }, 'searchProjects', ['tm1', { q: '', status: '', limit: 0, cursor: '' }]],
+    ['readTeamProjects', { action: 'search', teamId: 'tm1', q: 'git', status: 'active', limit: 5, cursor: 'c1' }, 'searchProjects', ['tm1', { q: 'git', status: 'active', limit: 5, cursor: 'c1' }]],
+    ['readTeamProjects', { action: 'get', teamId: 'tm1', projectId: 'p1' }, 'getProject', ['tm1', 'p1']],
+    ['manageTeamProjects', { action: 'create', teamId: 'tm1', name: 'Ops', issueKey: 'PLT', teamVersion: 3 }, 'createProject', ['tm1', { name: 'Ops', issueKey: 'PLT', teamVersion: 3 }]],
+    ['manageTeamProjects', { action: 'update', teamId: 'tm1', projectId: 'p1', status: 'ongoing', version: 2 }, 'updateProject', ['tm1', 'p1', { status: 'ongoing' }, 2]],
+    ['manageTeamProjects', { action: 'delete', teamId: 'tm1', projectId: 'p1', version: 2 }, 'deleteProject', ['tm1', 'p1', 2]],
+    ['manageTeamProjects', { action: 'addMilestone', teamId: 'tm1', projectId: 'p1', name: 'Schema', targetDate: '2027-01-15' }, 'createMilestone', ['tm1', 'p1', { name: 'Schema', targetDate: '2027-01-15' }]],
+    ['manageTeamProjects', { action: 'updateMilestone', teamId: 'tm1', projectId: 'p1', milestoneId: 'm1', description: 'Tables', version: 4 }, 'updateMilestone', ['tm1', 'p1', 'm1', { description: 'Tables' }, 4]],
+    ['manageTeamProjects', { action: 'deleteMilestone', teamId: 'tm1', projectId: 'p1', milestoneId: 'm1', version: 4 }, 'deleteMilestone', ['tm1', 'p1', 'm1', 4]],
+    ['manageTeamProjects', { action: 'addLink', teamId: 'tm1', projectId: 'p1', docId: 'd1', url: 'https://ignored.test' }, 'addProjectLink', ['tm1', 'p1', { docId: 'd1' }]],
+    ['manageTeamProjects', { action: 'addLink', teamId: 'tm1', projectId: 'p1', url: 'https://x.test', title: 'X' }, 'addProjectLink', ['tm1', 'p1', { url: 'https://x.test', title: 'X' }]],
+    ['manageTeamProjects', { action: 'removeLink', teamId: 'tm1', projectId: 'p1', linkId: 'l1' }, 'removeProjectLink', ['tm1', 'p1', 'l1']],
+    ['manageTeamProjects', { action: 'addWorkspace', teamId: 'tm1', projectId: 'p1', workspaceId: 'ws1' }, 'addProjectWorkspace', ['tm1', 'p1', 'ws1']],
+    ['manageTeamProjects', { action: 'removeWorkspace', teamId: 'tm1', projectId: 'p1', workspaceId: 'ws1' }, 'removeProjectWorkspace', ['tm1', 'p1', 'ws1']],
     ['cloneTeamTask', { teamId: 'tm1', taskId: 't1', workspaceId: 'ws1' }, 'cloneTeamTask', ['tm1', 't1', 'ws1', 'human']],
     ['cloneTeamTask', { teamId: 'tm1', taskId: 't1', workspaceId: 'ws1', assignee: 'agent' }, 'cloneTeamTask', ['tm1', 't1', 'ws1', 'agent']],
   ];
@@ -728,10 +745,10 @@ describe('updateScheduledTask', () => {
 });
 
 describe('the grouped team tools', () => {
-  it.each(['readTeams', 'manageTeam', 'readTeamSkills', 'manageTeamSkills'])('%s refuses an action it does not list, naming the ones it does', (name) => {
+  it.each(['readTeams', 'manageTeam', 'readTeamSkills', 'manageTeamSkills', 'readTeamProjects', 'manageTeamProjects'])('%s refuses an action it does not list, naming the ones it does', (name) => {
     const found = build().find((t) => t.name === name);
 
-    expect(() => found.execute({ action: 'explode' }, {})).toThrow(/takes an action of .*(list|rename|optIn)/);
+    expect(() => found.execute({ action: 'explode' }, {})).toThrow(/takes an action of .*(list|rename|optIn|search|create)/);
     expect(() => found.execute(undefined, {})).toThrow('not undefined');
   });
 
@@ -750,6 +767,16 @@ describe('the grouped team tools', () => {
     expect(page({ action: 'sharePano', docId: 'd/1', teamId: 'tm1' })).toBe('/pano/d%2F1');
     expect(page({ action: 'unsharePano', docId: 'd1', teamId: 'tm1' })).toBe('/pano/d1');
     expect(page(undefined)).toBe('/teams//settings?tab=members');
+  });
+
+  it('shows a project change on its page, or the Projects page for one deleted', () => {
+    const after = build().find((t) => t.name === 'manageTeamProjects').screen.after;
+
+    expect(after({ action: 'update', teamId: 'tm1', projectId: 'p/1' })).toBe('/teams/tm1/projects/p%2F1');
+    expect(after({ action: 'create', teamId: 'tm1' }, { project: { id: 'p2' } })).toBe('/teams/tm1/projects/p2');
+    expect(after({ action: 'create', teamId: 'tm1' }, undefined)).toBe('/teams/tm1/projects');
+    expect(after({ action: 'delete', teamId: 'tm1', projectId: 'p1' })).toBe('/teams/tm1/projects');
+    expect(after({ action: 'get' })).toBe('/');
   });
 
   it('shows a team skill change on the workspace\'s Skills tab, or the team\'s Skills page', () => {

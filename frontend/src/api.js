@@ -2111,3 +2111,85 @@ export function listTeamPanoDocs(teamId) {
 export function getTeamPanoDoc(teamId, docId) {
   return teamCall(`/teams/${enc(teamId)}/pano/${enc(docId)}`, 'Failed to load the doc');
 }
+
+// ── Team projects ───────────────────────────────────────────────────────────
+// A team's projects, their milestones, links and workspaces
+// (docs/PROJECTS.md). Every change to a project or a milestone sends the
+// `version` it was read at and is refused (409, `conflict: true`) when someone
+// changed it since; a reached cap is 429 in the server's words, naming it.
+
+// The team's issue key, set once (3 capital letters): the team, at its new version.
+export function setTeamIssueKey(teamId, issueKey, version) {
+  return teamCall(`/teams/${enc(teamId)}`, 'Failed to set the issue key', { method: 'PATCH', body: { issueKey, version } });
+}
+
+// A page of the team's projects, without descriptions:
+// { projects, nextCursor, caps: { maxProjects, maxActiveProjects, projectCount, activeProjectCount } }.
+// `status` is comma-separated statuses, "active" or "all"; archived ones show only when named.
+export function searchProjects(teamId, { q = '', status = '', limit = 0, cursor = '' } = {}) {
+  const params = new URLSearchParams();
+  if (q) params.append('q', q);
+  if (status) params.append('status', status);
+  if (limit) params.append('limit', limit);
+  if (cursor) params.append('cursor', cursor);
+  const query = params.toString();
+  return teamCall(`/teams/${enc(teamId)}/projects${query ? `?${query}` : ''}`, 'Failed to load the projects');
+}
+
+// { project, milestones, links, workspaces, caps }.
+export function getProject(teamId, projectId) {
+  return teamCall(`/teams/${enc(teamId)}/projects/${enc(projectId)}`, 'Failed to load the project');
+}
+
+// `fields`: name, summary, description, icon, color, status, priority,
+// leadUserId, startDate, targetDate; with issueKey and teamVersion when the
+// team has no key yet. The project as getProject answers it.
+export function createProject(teamId, fields) {
+  return teamCall(`/teams/${enc(teamId)}/projects`, 'Failed to create the project', { method: 'POST', body: fields });
+}
+
+// Only the fields sent change; leadUserId or a date "" clears it. The project.
+export function updateProject(teamId, projectId, fields, version) {
+  return teamCall(`/teams/${enc(teamId)}/projects/${enc(projectId)}`, 'Failed to save the project', { method: 'PATCH', body: { ...fields, version } });
+}
+
+// With its milestones, links and workspaces.
+export function deleteProject(teamId, projectId, version) {
+  return teamCall(atVersion(`/teams/${enc(teamId)}/projects/${enc(projectId)}`, version), 'Failed to delete the project', { method: 'DELETE' });
+}
+
+const projectPath = (teamId, projectId, rest) => `/teams/${enc(teamId)}/projects/${enc(projectId)}/${rest}`;
+
+// `fields`: name, description, targetDate. The milestone.
+export function createMilestone(teamId, projectId, fields) {
+  return teamCall(projectPath(teamId, projectId, 'milestones'), 'Failed to add the milestone', { method: 'POST', body: fields });
+}
+
+export function updateMilestone(teamId, projectId, milestoneId, fields, version) {
+  return teamCall(projectPath(teamId, projectId, `milestones/${enc(milestoneId)}`), 'Failed to save the milestone', { method: 'PATCH', body: { ...fields, version } });
+}
+
+export function deleteMilestone(teamId, projectId, milestoneId, version) {
+  return teamCall(atVersion(projectPath(teamId, projectId, `milestones/${enc(milestoneId)}`), version), 'Failed to delete the milestone', { method: 'DELETE' });
+}
+
+// A Pano doc ({ docId }) or a URL ({ url, title }). Linking a doc of yours
+// shares it with the team. The link.
+export function addProjectLink(teamId, projectId, link) {
+  return teamCall(projectPath(teamId, projectId, 'links'), 'Failed to add the link', { method: 'POST', body: link });
+}
+
+// Removing a doc's link leaves the doc shared.
+export function removeProjectLink(teamId, projectId, linkId) {
+  return teamCall(projectPath(teamId, projectId, `links/${enc(linkId)}`), 'Failed to remove the link', { method: 'DELETE' });
+}
+
+// One of your workspaces shared with the team, its tasks visible.
+export function addProjectWorkspace(teamId, projectId, workspaceId) {
+  return teamCall(projectPath(teamId, projectId, 'workspaces'), 'Failed to add the workspace', { method: 'POST', body: { workspaceId } });
+}
+
+// Only its owner takes a workspace off a project.
+export function removeProjectWorkspace(teamId, projectId, workspaceId) {
+  return teamCall(projectPath(teamId, projectId, `workspaces/${enc(workspaceId)}`), 'Failed to remove the workspace', { method: 'DELETE' });
+}

@@ -96,6 +96,9 @@ func (c *controller) ShareWorkspace(ctx context.Context, ch entity.TeamChange, w
 		return entity.WorkspaceShare{}, fromRepo(err)
 	}
 	c.emit(ctx, entity.ActionWorkspaceShare, ch.UserID, workspaceID, ch.TeamID)
+	if !parts.Tasks {
+		c.projectPartsDropped(ctx, ch.UserID, ch.TeamID)
+	}
 	c.emitIssues(ctx, ch.UserID, ch.TeamID, touched.IDs())
 	out := shareEntity(s)
 	out.Version = next
@@ -115,6 +118,7 @@ func (c *controller) UnshareWorkspace(ctx context.Context, ch entity.TeamChange,
 		return nil, err
 	})
 	if err == nil {
+		c.projectPartsDropped(ctx, ch.UserID, ch.TeamID)
 		c.emitIssues(ctx, ch.UserID, ch.TeamID, touched.IDs())
 	}
 	return next, err
