@@ -339,7 +339,7 @@ Supervisor Agent 可连接全局 CoreMCP：
 }
 ```
 
-CoreMCP 使用 OAuth2，让管理型 Agent 在当前用户权限范围内查看和管理多个 Workspace。用 `workspace.fork` 分叉一个 Workspace，用 `workspace.mergeFork` 将分叉合并回父工作区。
+CoreMCP 使用 OAuth2，让管理型 Agent 在当前用户权限范围内查看和管理多个 Workspace。用 `workspace.fork` 分叉一个 Workspace，用 `workspace.mergeFork` 将分叉合并回父工作区。`project` 和 `issue` 工具管理当前用户所在团队的项目与 Issue：搜索（不含已归档项目）、读取、创建、更新、添加和移除链接，并用 `issue.workOn` 在用户自己的 Workspace 中为 Issue 创建任务，此后 Issue 跟随该任务的状态。详见 [docs/PROJECTS.md](docs/PROJECTS.md)（英文）。
 
 ## 官方扩展与集成
 

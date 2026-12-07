@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/linkclass"
 )
@@ -295,7 +296,7 @@ func (r *repository) RemoveIssueLink(ctx context.Context, ch IssueChange, linkID
 		if res.RowsAffected == 0 {
 			return ErrNotFound
 		}
-		return writeIssueActivity(tx, iss, issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, At: ch.At},
+		return writeIssueActivity(tx, iss, issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, AgentID: attribution.AgentOf(ctx).ID, At: ch.At},
 			model.IssueActionLinkRemoved, linkID, 0)
 	})
 }

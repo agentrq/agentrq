@@ -16,9 +16,10 @@ import (
 )
 
 // AgentPresence is the MCP manager: whether an agent is attached to a
-// workspace on this server, and the model it says it runs.
+// workspace on this server, what it is, and the model it says it runs.
 type AgentPresence interface {
 	IsAgentConnected(workspaceID int64) bool
+	AgentClient(workspaceID int64) *agentlink.ClientInfo
 	AgentModels(workspaceID int64) *agentlink.ModelsSnapshot
 }
 

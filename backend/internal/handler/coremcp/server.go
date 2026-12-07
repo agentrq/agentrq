@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -39,6 +40,12 @@ type WorkspaceServer struct {
 	pubsub       pubsub.Service
 	listeners    *TaskListeners
 	skills       *mcpskill.Set
+	// projects, issues and teams run the project and issue tools;
+	// registerAgent names the supervisor's agent in what they write.
+	projects      ProjectTools
+	issues        IssueTools
+	teams         TeamLister
+	registerAgent RegisterTaskAgent
 }
 
 // ForkMerger is forkmerge.Merger: the merge REST runs too, so mergeFork stops
@@ -68,6 +75,7 @@ const (
 		"- `events`, `workflows`: let one workspace's task start tasks in another.\n" +
 		"- `machines`: agentrqd machines; launch or stop their agents.\n" +
 		"- `pano`: markdown docs every workspace shares.\n" +
+		"- `project`, `issue`: the person's teams' projects and issues; `issue` workOn starts a task on one.\n" +
 		"IDs come from list and get results; never guess one.\n" +
 		"The skill at skill://agentrq/SKILL.md (skills/list, resources/read) is the full supervisor guide."
 )
@@ -177,11 +185,18 @@ var errTitleRequired = errors.New("title is required")
 var errSinceRequired = errors.New("since is required: an RFC3339 time, like 2026-10-26T09:00:00Z, or the now of your last changes call")
 
 func errorResponse(err error) *mcp.CallToolResult {
+	text := err.Error()
+	// A stale write is told the version now, which REST sends as a field of
+	// its own.
+	var stale *entity.TeamVersionError
+	if errors.As(err, &stale) {
+		text = fmt.Sprintf("%s (version now %d)", text, stale.Version)
+	}
 	return &mcp.CallToolResult{
 		IsError: true,
 		Content: []mcp.Content{
 			&mcp.TextContent{
-				Text: err.Error(),
+				Text: text,
 			},
 		},
 	}
@@ -444,6 +459,8 @@ func (s *WorkspaceServer) registerTools() {
 	mcp.AddTool(s.server, &mcp.Tool{Name: "workflows", Description: workflowsToolDescription, Annotations: mcphint.Overwrite("Manage workflows"), InputSchema: mcpevent.ActionInputSchema[WorkflowsToolParams](s.workflowsActions())}, s.handleWorkflowsTool)
 	mcp.AddTool(s.server, &mcp.Tool{Name: "machines", Description: machinesToolDescription, Annotations: mcphint.Overwrite("Manage machines and agents"), InputSchema: mcpevent.ActionInputSchema[MachinesToolParams](s.machinesActions())}, s.handleMachinesTool)
 	s.registerPanoTools()
+	mcp.AddTool(s.server, &mcp.Tool{Name: "project", Description: projectToolDescription, Annotations: mcphint.Overwrite("Manage a team's projects"), InputSchema: mcpevent.ActionInputSchema[ProjectToolParams](s.projectActions())}, s.handleProjectTool)
+	mcp.AddTool(s.server, &mcp.Tool{Name: "issue", Description: issueToolDescription, Annotations: mcphint.Overwrite("Manage a team's issues"), InputSchema: mcpevent.ActionInputSchema[IssueToolParams](s.issueActions())}, s.handleIssueTool)
 	mcp.AddTool(s.server, &mcp.Tool{Name: "help", Description: helpToolDescription, Annotations: mcphint.Read("How to call these tools")}, s.handleHelpTool)
 	s.server.AddReceivingMiddleware(mcpevent.ActionToolsMiddleware(actionToolNames, legacyTools))
 	s.server.AddReceivingMiddleware(s.readOnlyToolsMiddleware)

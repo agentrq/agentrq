@@ -25,6 +25,8 @@ type fakePresence struct {
 
 func (f fakePresence) IsAgentConnected(id int64) bool { return f.connected[id] }
 
+func (f fakePresence) AgentClient(int64) *agentlink.ClientInfo { return nil }
+
 func (f fakePresence) AgentModels(id int64) *agentlink.ModelsSnapshot {
 	if m, ok := f.models[id]; ok {
 		return &agentlink.ModelsSnapshot{CurrentModel: m}

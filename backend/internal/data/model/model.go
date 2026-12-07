@@ -1217,6 +1217,25 @@ const (
 	SubActionIDMCPFollowUpTask
 	// The workspace task tool's updateBody action.
 	SubActionIDMCPUpdateTaskBody
+	// CoreMCP's project and issue tools: their help, and each action.
+	SubActionIDMCPProject
+	SubActionIDMCPIssue
+	SubActionIDMCPSearchProjects
+	SubActionIDMCPGetProject
+	SubActionIDMCPCreateProject
+	SubActionIDMCPUpdateProject
+	SubActionIDMCPAddProjectMilestone
+	SubActionIDMCPUpdateProjectMilestone
+	SubActionIDMCPAddProjectLink
+	SubActionIDMCPRemoveProjectLink
+	SubActionIDMCPSearchIssues
+	SubActionIDMCPGetIssue
+	SubActionIDMCPCreateIssue
+	SubActionIDMCPUpdateIssue
+	SubActionIDMCPWorkOnIssue
+	SubActionIDMCPIssueHistory
+	SubActionIDMCPAddIssueLink
+	SubActionIDMCPRemoveIssueLink
 )
 
 // ForkSettings is the one list of what a workspace fork inherits from its
