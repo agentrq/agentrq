@@ -37,7 +37,7 @@ func resetDB(t *testing.T) (*gorm.DB, Repository) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	tables := append([]any{&model.Workspace{}, &model.Message{}, &model.SkillShare{}, &model.PanoDoc{}, &model.TeamManagementActivity{}, &model.Project{}, &model.ProjectLink{}, &model.Issue{}, &model.IssueActivity{}, &model.IssueLink{}}, workspaceIDTables...)
+	tables := append([]any{&model.Workspace{}, &model.Message{}, &model.SkillShare{}, &model.PanoDoc{}, &model.TeamManagementActivity{}, &model.Project{}, &model.ProjectLink{}, &model.Issue{}, &model.IssueActivity{}, &model.IssueLink{}, &model.IssueBlocker{}}, workspaceIDTables...)
 	if err := db.AutoMigrate(tables...); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -82,6 +82,9 @@ func resetDB(t *testing.T) (*gorm.DB, Repository) {
 		// Its agent's issue link, and another account's.
 		&model.IssueLink{ID: 1, TeamID: 1, IssueID: 1, KeyHash: 1, AddedByUserID: rsUser, ByWorkspaceID: rsOld},
 		&model.IssueLink{ID: 2, TeamID: 1, IssueID: 1, KeyHash: 2, AddedByUserID: rsUser + 1, ByWorkspaceID: rsOld},
+		// Its agent's edge between issues, and another account's.
+		&model.IssueBlocker{IssueID: 1, BlockerID: 2, TeamID: 1, CreatedByUserID: rsUser, CreatedByWorkspaceID: rsOld},
+		&model.IssueBlocker{IssueID: 2, BlockerID: 1, TeamID: 1, CreatedByUserID: rsUser + 1, CreatedByWorkspaceID: rsOld},
 	}
 	for _, r := range rows {
 		if err := db.Create(r).Error; err != nil {
@@ -207,6 +210,11 @@ func TestResetWorkspaceID_MovesEveryRowNamingTheWorkspace(t *testing.T) {
 	if issueLinks[0].ByWorkspaceID != rsNew || issueLinks[1].ByWorkspaceID != rsOld {
 		t.Errorf("the issue links name %d and %d, want %d and %d", issueLinks[0].ByWorkspaceID, issueLinks[1].ByWorkspaceID, rsNew, rsOld)
 	}
+	var edges []model.IssueBlocker
+	db.Order("issue_id").Find(&edges)
+	if len(edges) != 2 || edges[0].CreatedByWorkspaceID != rsNew || edges[1].CreatedByWorkspaceID != rsOld {
+		t.Errorf("the issue blockers name %+v, want %d and %d", edges, rsNew, rsOld)
+	}
 
 	var delegated model.Task
 	db.First(&delegated, 700)
@@ -320,6 +328,7 @@ func TestResetWorkspaceID_CoversEveryColumnNamingAWorkspace(t *testing.T) {
 		"Issue.CreatedByWorkspaceID":               true,
 		"IssueActivity.ByWorkspaceID":              true,
 		"IssueLink.ByWorkspaceID":                  true,
+		"IssueBlocker.CreatedByWorkspaceID":        true,
 	}
 	for _, m := range workspaceIDTables {
 		covered[reflect.TypeOf(m).Elem().Name()+".WorkspaceID"] = true

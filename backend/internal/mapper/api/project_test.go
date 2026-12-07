@@ -98,7 +98,7 @@ func TestProjectEntitiesRender(t *testing.T) {
 			{ID: 6, ProjectID: 1, Kind: entity.LinkKindRun, Provider: entity.LinkProviderGitHub, URL: "https://x.io", Title: "run", AddedBy: owner, ByWorkspaceID: 100, CreatedAt: at},
 		},
 		Workspaces:  []entity.ProjectWorkspace{{ProjectID: 1, WorkspaceID: 100, Name: "backend", TeamWorkspaceID: 50, SharedName: "Backend", Owner: owner, CreatedAt: at}},
-		Caps:        entity.ProjectCaps{MaxMilestones: 1, MaxLinks: 2, MaxWorkspaces: 3, MaxIssues: 4, MaxLinksPerIssue: 5},
+		Caps:        entity.ProjectCaps{MaxMilestones: 1, MaxLinks: 2, MaxWorkspaces: 3, MaxIssues: 4, MaxLinksPerIssue: 5, MaxBlockersPerIssue: 6},
 		TeamVersion: 9,
 	}
 	detail := `{"project":{"id":"00000000001","teamId":"0000000000A","name":"","summary":"","icon":"","color":"gray","status":"unknown",` +
@@ -112,7 +112,7 @@ func TestProjectEntitiesRender(t *testing.T) {
 		`"addedBy":{"userId":"00000000002","name":"Bob","picture":"b"},"byWorkspaceId":"0000000001c","createdAt":"2026-12-01T09:00:00Z"}],` +
 		`"workspaces":[{"projectId":"00000000001","workspaceId":"0000000001c","name":"backend","teamWorkspaceId":"0000000000o","sharedName":"Backend",` +
 		`"owner":{"userId":"00000000002","name":"Bob","picture":"b"},"createdAt":"2026-12-01T09:00:00Z"}],` +
-		`"caps":{"maxMilestones":1,"maxLinks":2,"maxWorkspaces":3,"maxIssues":4,"maxLinksPerIssue":5},"teamVersion":9}`
+		`"caps":{"maxMilestones":1,"maxLinks":2,"maxWorkspaces":3,"maxIssues":4,"maxLinksPerIssue":5,"maxBlockersPerIssue":6},"teamVersion":9}`
 	for name, c := range map[string]struct{ got, want string }{
 		"a project": {string(FromProjectEntityToHTTPResponse(p)), project},
 		"a detail":  {string(FromProjectDetailEntityToHTTPResponse(d)), detail},

@@ -23,6 +23,7 @@ type ProjectsConfig struct {
 	MaxLinksPerProject      int  `yaml:"maxLinksPerProject"`
 	MaxWorkspacesPerProject int  `yaml:"maxWorkspacesPerProject"`
 	MaxLinksPerIssue        int  `yaml:"maxLinksPerIssue"`
+	MaxBlockersPerIssue     int  `yaml:"maxBlockersPerIssue"`
 	// How many projects, and apart from them issues, one account may create
 	// in a minute, at most one a second; 0 is no limit. Issues an event
 	// creates are not counted.
@@ -42,6 +43,7 @@ func checkProjects(c ProjectsConfig) error {
 		{"projects.maxLinksPerProject", c.MaxLinksPerProject},
 		{"projects.maxWorkspacesPerProject", c.MaxWorkspacesPerProject},
 		{"projects.maxLinksPerIssue", c.MaxLinksPerIssue},
+		{"projects.maxBlockersPerIssue", c.MaxBlockersPerIssue},
 		{"projects.maxCreatesPerMinute", c.MaxCreatesPerMinute},
 	} {
 		if n.v < 0 {
@@ -62,6 +64,7 @@ func projectCaps(c ProjectsConfig) project.Caps {
 		MaxLinksPerProject:       c.MaxLinksPerProject,
 		MaxWorkspacesPerProject:  c.MaxWorkspacesPerProject,
 		MaxLinksPerIssue:         c.MaxLinksPerIssue,
+		MaxBlockersPerIssue:      c.MaxBlockersPerIssue,
 	}
 }
 
@@ -72,5 +75,6 @@ func issueCaps(c ProjectsConfig) issue.Caps {
 		MaxIssuesPerProject:     c.MaxIssuesPerProject,
 		MaxWorkspacesPerProject: c.MaxWorkspacesPerProject,
 		MaxLinksPerIssue:        c.MaxLinksPerIssue,
+		MaxBlockersPerIssue:     c.MaxBlockersPerIssue,
 	}
 }

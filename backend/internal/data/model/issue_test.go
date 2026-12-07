@@ -18,14 +18,14 @@ func TestIssueEnums(t *testing.T) {
 			seen[name] = true
 		}
 	}
-	for a := IssueActionUnknown + 1; a <= IssueActionEdited; a++ {
+	for a := IssueActionUnknown + 1; a <= IssueActionBlocksRemoved; a++ {
 		if name := a.String(); name == "unknown" || seen[name] {
 			t.Errorf("action %d is named %q", a, name)
 		} else {
 			seen[name] = true
 		}
 	}
-	if (IssueStatusRejected+1).String() != "unknown" || (IssueActionEdited+1).String() != "unknown" {
+	if (IssueStatusRejected+1).String() != "unknown" || (IssueActionBlocksRemoved+1).String() != "unknown" {
 		t.Error("an unknown value has a name")
 	}
 	for src, want := range map[IssueLinkSource]string{IssueLinkSourceUnknown: "unknown", IssueLinkSourceManual: "manual", IssueLinkSourceAuto: "auto"} {

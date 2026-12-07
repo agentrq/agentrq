@@ -4,13 +4,13 @@ The issues of this workspace's projects, named by id or identifier (`ENG-42`). A
 
 Work on an issue happens through the task on it: report there, and its status follows the task. Use `create` for a finding outside your task, after a `search` finds none like it: one issue per finding.
 
-- `search`: `q` (title words or an identifier), `projectId`, `milestoneId`, `status`, `priority`, `assignee` (me, unassigned, a user id), `workedBy`, `parentId` (an issue, or none), `limit`, `cursor`. Never archived projects.
+- `search`: `q` (title words or an identifier), `projectId`, `milestoneId`, `status`, `priority`, `assignee` (me, unassigned, a user id), `workedBy`, `parentId` (an issue, or none), `blocked` (true or false), `limit`, `cursor`. Never archived projects. Rows' `blockedByOpen` counts open blockers; `openBlockers` names the first 3.
 Examples:
 ```json
 { "action": "search", "payload": { "q": "login", "status": "backlog,notstarted" } }
 ```
 
-- `get`: `issueId`; sub-issues, the tasks that worked on it, links, `version`.
+- `get`: `issueId`; sub-issues, the tasks that worked on it, links, `blockedBy`, `blocks`, `version`.
 Examples:
 ```json
 { "action": "get", "payload": { "issueId": "ENG-42" } }

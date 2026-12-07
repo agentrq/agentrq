@@ -105,6 +105,9 @@ type ProjectCaps struct {
 	MaxWorkspaces    int64 `json:"maxWorkspaces"`
 	MaxIssues        int64 `json:"maxIssues"`
 	MaxLinksPerIssue int64 `json:"maxLinksPerIssue"`
+	// MaxBlockersPerIssue is how many issues one issue may wait on; 0 is no
+	// cap.
+	MaxBlockersPerIssue int64 `json:"maxBlockersPerIssue"`
 }
 
 // SearchProjectsResponse is a page of a team's projects; nextCursor is ""

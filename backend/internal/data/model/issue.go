@@ -88,6 +88,14 @@ const (
 	IssueActionMilestoneChanged
 	IssueActionParentChanged
 	IssueActionEdited
+	// IssueActionBlockedByAdded and IssueActionBlockedByRemoved are on the
+	// waiting issue, the blocker's id in ToValue or FromValue;
+	// IssueActionBlocksAdded and IssueActionBlocksRemoved on the blocker,
+	// the waiting issue's id.
+	IssueActionBlockedByAdded
+	IssueActionBlockedByRemoved
+	IssueActionBlocksAdded
+	IssueActionBlocksRemoved
 )
 
 func (a IssueAction) String() string {
@@ -116,9 +124,21 @@ func (a IssueAction) String() string {
 		return "parentChanged"
 	case IssueActionEdited:
 		return "edited"
+	case IssueActionBlockedByAdded:
+		return "blockedByAdded"
+	case IssueActionBlockedByRemoved:
+		return "blockedByRemoved"
+	case IssueActionBlocksAdded:
+		return "blocksAdded"
+	case IssueActionBlocksRemoved:
+		return "blocksRemoved"
 	}
 	return "unknown"
 }
+
+// OpenIssueStatuses are the statuses of an issue not done yet: a blocker in
+// one of them still holds the issue waiting on it.
+var OpenIssueStatuses = []IssueStatus{IssueStatusBacklog, IssueStatusNotStarted, IssueStatusOngoing, IssueStatusBlocked}
 
 // Issue is a piece of a team's project, numbered across the team: Number is
 // the 42 of ENG-42, kept when the issue moves to another project. TitleKey
@@ -229,4 +249,16 @@ type IssueLink struct {
 	AgentID       int64           `gorm:"not null;default:0"`
 	RemovedAt     *time.Time
 	CreatedAt     time.Time
+}
+
+// IssueBlocker is an issue of a team waiting on another of the same team:
+// IssueID is blocked by BlockerID. The edges never close a loop. Written by
+// a member (CreatedByUserID), or their agent from CreatedByWorkspaceID.
+type IssueBlocker struct {
+	IssueID              int64 `gorm:"primaryKey;autoIncrement:false"`
+	BlockerID            int64 `gorm:"primaryKey;autoIncrement:false;index:idx_issue_blockers_blocker_id"`
+	TeamID               int64 `gorm:"not null;index:idx_issue_blockers_team_id"`
+	CreatedByUserID      int64 `gorm:"not null;default:0"`
+	CreatedByWorkspaceID int64 `gorm:"not null;default:0"`
+	CreatedAt            time.Time
 }

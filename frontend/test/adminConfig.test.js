@@ -361,7 +361,7 @@ describe('AdminConfigView', () => {
 
   it('shows Projects right after Teams, its switch first and its caps in sections, and saves an edit as numbers', async () => {
     const projects = {
-      enabled: true, maxActivePerTeam: 20, maxCreatesPerMinute: 10, maxIssuesPerProject: 2000, maxLinksPerIssue: 500,
+      enabled: true, maxActivePerTeam: 20, maxCreatesPerMinute: 10, maxIssuesPerProject: 2000, maxLinksPerIssue: 500, maxBlockersPerIssue: 50,
       maxLinksPerProject: 100, maxMilestonesPerProject: 50, maxPerTeam: 100, maxWorkspacesPerProject: 50, maxFuture: 1,
     }
     const seen = serve({
@@ -378,11 +378,11 @@ describe('AdminConfigView', () => {
     // The switch, then a setting no section names, then the sections in order.
     const ids = [...q(el, 'config-panel').querySelectorAll('[data-test^="config-projects."]')].map((e) => e.dataset.test.slice('config-projects.'.length))
     expect(ids).toEqual(['enabled', 'maxFuture', 'maxPerTeam', 'maxActivePerTeam', 'maxIssuesPerProject', 'maxMilestonesPerProject',
-      'maxWorkspacesPerProject', 'maxLinksPerProject', 'maxLinksPerIssue', 'maxCreatesPerMinute'])
+      'maxWorkspacesPerProject', 'maxLinksPerProject', 'maxLinksPerIssue', 'maxBlockersPerIssue', 'maxCreatesPerMinute'])
     const sections = qa(el, 'config-section')
     // Headed by what each cap counts in, never by the block's own name.
     expect(sections.map((s) => s.querySelector('legend').textContent.trim())).toEqual(['Per team', 'Per project', 'Per issue', 'Creation rate'])
-    expect(sections.map((s) => s.querySelectorAll('input').length)).toEqual([2, 4, 1, 1])
+    expect(sections.map((s) => s.querySelectorAll('input').length)).toEqual([2, 4, 2, 1])
     expect(sections[3].textContent).toContain('by each instance on its own')
     // Each setting says what its 0 means.
     for (const key of Object.keys(projects).filter((k) => k.startsWith('max') && k !== 'maxFuture')) {

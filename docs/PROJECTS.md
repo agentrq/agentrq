@@ -49,6 +49,8 @@ While its task runs, **the issue follows it**: started, blocked, completed or re
 
 **An event can create issues.** On an event's page, a trigger can name one of your teams' projects instead of a workspace: each time the event fires, an issue is created in that project, not started, with the trigger's title and description (`{{EVENT_SUBJECT}}`, `{{EVENT_PAYLOAD}}` and `{{EVENT_FAQ}}` filled in), and you as its creator. The event's Runs tab lists the issues it created. An archived project gets none until it is unarchived; deleting the project, or leaving the team, deletes the trigger.
 
+**An issue can be blocked by other issues** of the same team, in any of its projects. It stays blocked by one until that one is completed or rejected; its own status never changes by itself. An issue shows what it is blocked by, open ones first, and what it blocks, and searches can keep only the issues blocked by an open one, or only those blocked by none. Blockers never go round in a loop: when `ENG-3` is already blocked by `ENG-9`, directly or through others, `ENG-9` cannot be blocked by `ENG-3`, and the refusal names the chain. Starting work on a blocked issue is allowed; you are told which issues it still waits on.
+
 Every change is kept in the issue's history: who changed what, from what, to what.
 
 **An issue collects its links.** When an agent's reply, a card or a message on a task working on the issue holds a link, such as a pull request, a run or a Pano doc, the issue shows it too, with the task and the agent it came from. So does the body of a task started from the issue. A Pano doc is shown only while it is shared with the team. You can add a link by hand or remove one; a removed link stays removed when it is mentioned again, until you add it back.
@@ -63,6 +65,7 @@ Your supervisor agent works on every project of your teams, as you do on the pag
 - create and update projects, their milestones and links, and file and update issues, sub-issues included; the assignee is a member, and the status is set by hand only while no task is open on the issue;
 - start work on an issue in one of your workspaces shared with the team (`workOn`), as **Work on it in my workspace** does; the issue then follows that task;
 - add and remove an issue's links;
+- mark an issue blocked by another, or no longer blocked by it (`addBlocker`, `removeBlocker`), and find blocked issues; `workOn` names the open issues one is still blocked by;
 - read an issue's history.
 
 It cannot delete anything: projects, milestones and issues are deleted from the page. What it creates or changes is recorded as your supervisor workspace and its agent, and its creations count against the same limits as yours. When you are in more than one team it names the team; when two of your teams use the same key, it names the team with the identifier.
@@ -78,11 +81,11 @@ It works on an issue through the task on it, files an issue for a finding outsid
 
 ## When someone leaves
 
-When a member leaves or is removed, their projects and issues stay. Projects they led have no lead, issues assigned to them have no assignee, their workspaces leave the team's projects, and links to the docs they shared go with the shares. When a task is deleted, or its workspace is deleted, archived, unshared or holds its tasks back, the task stops working on its issue. Deleting a project deletes its issues; deleting an issue makes its sub-issues top level. Deleting the team deletes its projects.
+When a member leaves or is removed, their projects and issues stay. Projects they led have no lead, issues assigned to them have no assignee, their workspaces leave the team's projects, and links to the docs they shared go with the shares. When a task is deleted, or its workspace is deleted, archived, unshared or holds its tasks back, the task stops working on its issue. Deleting a project deletes its issues; deleting an issue makes its sub-issues top level, and it stops blocking, or being blocked by, any other. Deleting the team deletes its projects.
 
 ## Limits
 
-The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), how many milestones, links, workspaces and issues one project may hold, and how many links one issue may hold, removed ones included. Each account may create one project a second and ten a minute by default, and as many issues apart from them; issues an event creates do not count, but stop once the project holds its most. A change past a limit is refused, naming it. An admin can also turn projects off. The admin sets all of these on `/admin/config`, under **Projects**, or with the `AGENTRQ_PROJECTS_*` env vars: see [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#projects).
+The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), how many milestones, links, workspaces and issues one project may hold, how many links one issue may hold, removed ones included, and how many issues one issue may be blocked by (50 by default). Each account may create one project a second and ten a minute by default, and as many issues apart from them; issues an event creates do not count, but stop once the project holds its most. A change past a limit is refused, naming it. An admin can also turn projects off. The admin sets all of these on `/admin/config`, under **Projects**, or with the `AGENTRQ_PROJECTS_*` env vars: see [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#projects).
 
 ## In the app
 

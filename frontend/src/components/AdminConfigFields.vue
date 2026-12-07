@@ -220,7 +220,7 @@ const SECTIONS = {
     sections: [
       { title: 'Per team', help: 'How many projects one team may have.', keys: ['maxPerTeam', 'maxActivePerTeam'] },
       { title: 'Per project', help: 'What one project may hold.', keys: ['maxIssuesPerProject', 'maxMilestonesPerProject', 'maxWorkspacesPerProject', 'maxLinksPerProject'] },
-      { title: 'Per issue', help: 'What one issue may hold.', keys: ['maxLinksPerIssue'] },
+      { title: 'Per issue', help: 'What one issue may hold.', keys: ['maxLinksPerIssue', 'maxBlockersPerIssue'] },
       { title: 'Creation rate', help: 'How fast one account may create projects and issues.', keys: ['maxCreatesPerMinute'] },
     ],
   },

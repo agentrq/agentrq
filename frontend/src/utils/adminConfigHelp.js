@@ -159,6 +159,7 @@ export const CONFIG_HELP = {
   'projects.maxIssuesPerProject': 'The most issues one project may hold, those an event creates included. 0 is no cap.',
   'projects.maxLinksPerProject': 'The most links one project may hold. 0 is no cap.',
   'projects.maxLinksPerIssue': 'The most links one issue may hold, those copied from its tasks\' messages included. 0 is no cap.',
+  'projects.maxBlockersPerIssue': 'The most issues one issue may be blocked by. 0 is no cap.',
   'projects.maxCreatesPerMinute': 'The projects one account may create in a minute, and as many issues, at most one a second. Issues an event creates are not counted. 0 is no limit. Counted in memory, by each instance on its own.',
 
   mcp: 'The MCP servers agents connect to.',

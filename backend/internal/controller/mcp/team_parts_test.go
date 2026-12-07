@@ -126,7 +126,7 @@ func newWorkspaceProjectsRig(t *testing.T) *wpRig {
 	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{},
 		&model.TeamWorkspace{}, &model.Task{}, &model.TaskStateTransition{}, &model.Agent{}, &model.PanoDoc{}, &model.PanoDocShare{},
 		&model.TeamManagementActivity{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{},
-		&model.Issue{}, &model.IssueActivity{}, &model.TeamIssueCounter{}, &model.IssueLink{}); err != nil {
+		&model.Issue{}, &model.IssueActivity{}, &model.TeamIssueCounter{}, &model.IssueLink{}, &model.IssueBlocker{}); err != nil {
 		t.Fatal(err)
 	}
 	share := func(id, team, ws, user int64, hide bool) *model.WorkspaceShare {
@@ -607,6 +607,53 @@ func TestWorkspaceIssues_SearchStaysInTheWorkspacesProjects(t *testing.T) {
 	wpRefused(t, g.server(wpBare, true), "issue", "search", map[string]any{}, "this workspace is on no project")
 	g.db.Exec("DROP TABLE project_workspaces")
 	wpRefused(t, backend, "issue", "search", map[string]any{}, "project_workspaces")
+}
+
+// get and search carry the read-only blocker fields REST gives, and search
+// takes the blocked filter; a blocker in a project the workspace is not on
+// keeps its identifier and status but not its title. There is no write.
+func TestWorkspaceIssues_BlockersAreReadOnly(t *testing.T) {
+	g := newWorkspaceProjectsRig(t)
+	for _, row := range []any{
+		&model.Issue{ID: 46, TeamID: wpCore, Number: 10, ProjectID: wpLaunch, Title: "Launch signup", TitleKey: "launch signup", Status: model.IssueStatusBacklog, Version: 1, CreatorUserID: wpAlice, SortOrder: 4},
+		&model.IssueBlocker{IssueID: 44, BlockerID: 46, TeamID: wpCore, CreatedAt: wpT0}, // ENG-9 waits on ENG-10
+		&model.IssueBlocker{IssueID: 44, BlockerID: 43, TeamID: wpCore, CreatedAt: wpT0}, // and on Other's ENG-8
+	} {
+		if err := g.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	backend := g.server(wpBackend, true)
+	got := wpOK(t, backend, "issue", "get", map[string]any{"issueId": "ENG-9"})
+	by, _ := got["blockedBy"].([]any)
+	titles := map[string]any{}
+	for _, b := range by {
+		m := b.(map[string]any)
+		titles[m["identifier"].(string)] = m["title"]
+		if m["status"] != "backlog" {
+			t.Errorf("blocker %v: status %v", m["identifier"], m["status"])
+		}
+	}
+	if len(by) != 2 || titles["ENG-10"] != "Launch signup" || titles["ENG-8"] != "" {
+		t.Errorf("get ENG-9 blockedBy = %v, want ENG-10 titled and ENG-8 untitled", by)
+	}
+	blocks := wpOK(t, backend, "issue", "get", map[string]any{"issueId": "ENG-10"})["blocks"].([]any)
+	if len(blocks) != 1 || blocks[0].(map[string]any)["identifier"] != "ENG-9" || blocks[0].(map[string]any)["title"] != "Launch login" {
+		t.Errorf("get ENG-10 blocks = %v", blocks)
+	}
+
+	page := wpOK(t, backend, "issue", "search", map[string]any{"blocked": true})
+	if got := wpIdentifiers(page); !slices.Equal(got, []string{"ENG-9"}) {
+		t.Fatalf("search blocked = %v, want ENG-9", got)
+	}
+	row := page["issues"].([]any)[0].(map[string]any)
+	if row["blockedByOpen"] != float64(2) || !slices.Equal(row["openBlockers"].([]any), []any{"ENG-8", "ENG-10"}) {
+		t.Errorf("row = blockedByOpen %v, openBlockers %v", row["blockedByOpen"], row["openBlockers"])
+	}
+	if got := wpIdentifiers(wpOK(t, backend, "issue", "search", map[string]any{"blocked": false})); !slices.Equal(got, []string{"ENG-10"}) {
+		t.Errorf("search not blocked = %v, want ENG-10", got)
+	}
+	wpRefused(t, backend, "issue", "addBlocker", map[string]any{"issueId": "ENG-9", "blockerId": "ENG-10"}, "addBlocker")
 }
 
 // get reads an issue of the workspace's projects, by id or identifier, an

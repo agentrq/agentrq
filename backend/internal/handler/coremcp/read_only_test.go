@@ -42,7 +42,7 @@ var writeActions = map[string][]string{
 	"machines":  {"createEnrolmentCode", "launchAgent", "stopAgent"},
 	"pano":      {"save", "edit", "comment", "attach", "delete"},
 	"project":   {"create", "update", "addMilestone", "updateMilestone", "addLink", "removeLink"},
-	"issue":     {"create", "update", "workOn", "addLink", "removeLink"},
+	"issue":     {"create", "update", "workOn", "addLink", "removeLink", "addBlocker", "removeBlocker"},
 }
 
 func TestReadOnly_EveryActionIsClassified(t *testing.T) {

@@ -364,6 +364,7 @@ A team's projects, milestones and issues (see [PROJECTS.md](PROJECTS.md)). The s
 | `AGENTRQ_PROJECTS_MAX_LINKS_PER_PROJECT` | `100` | Most links one project may hold. `0` is no cap. |
 | `AGENTRQ_PROJECTS_MAX_WORKSPACES_PER_PROJECT` | `50` | Most workspaces one project may have on it. `0` is no cap. |
 | `AGENTRQ_PROJECTS_MAX_LINKS_PER_ISSUE` | `500` | Most links one issue may hold, those copied from its tasks' messages included. `0` is no cap. |
+| `AGENTRQ_PROJECTS_MAX_BLOCKERS_PER_ISSUE` | `50` | Most issues one issue may be blocked by. `0` is no cap. |
 | `AGENTRQ_PROJECTS_MAX_CREATES_PER_MINUTE` | `10` | Projects one account may create in a minute, and as many issues apart from them, at most one a second. Issues an event creates are not counted. `0` is no limit. |
 
 A reached cap or limit answers 429, naming it. Lowering a cap leaves what already exists as it is.

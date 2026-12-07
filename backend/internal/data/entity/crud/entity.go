@@ -2144,6 +2144,12 @@ const (
 	// issue's team in TeamID. Sent to the members' streams as a created
 	// issue, and counted apart from the issues people and agents create.
 	ActionIssueTriggered Action = 193
+	// An issue of a team made to wait on another of the team, or to stop
+	// waiting on it, by a member or their agent. Emitted by the backend for
+	// the waiting issue (the blocker's page gets ActionIssueSync); workspace
+	// 0, the issue's team in TeamID.
+	ActionIssueBlockerAdd    Action = 194
+	ActionIssueBlockerRemove Action = 195
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2563,6 +2569,10 @@ func (a Action) String() string {
 		return "issue_task_unlink"
 	case ActionIssueSync:
 		return "issue_sync"
+	case ActionIssueBlockerAdd:
+		return "issue_blocker_add"
+	case ActionIssueBlockerRemove:
+		return "issue_blocker_remove"
 	case ActionIssueLinkAdd:
 		return "issue_link_add"
 	case ActionIssueLinkRemove:

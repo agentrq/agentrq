@@ -81,7 +81,9 @@ type IssueRow struct {
 // the team but archived ones. TitleKey is lowercased words of a title, and
 // Number an issue's number with Key its team's key (ENG-42); with both, an
 // issue matching either; AssigneeID -1 is unassigned;
-// TopLevel leaves sub-issues out. Limit of them after the issue After.
+// TopLevel leaves sub-issues out; Blocked, when set, keeps the issues
+// waiting on an open blocker (true) or on none (false). Limit of them after
+// the issue After.
 type IssueFilter struct {
 	TeamID    int64
 	ProjectID int64
@@ -97,6 +99,7 @@ type IssueFilter struct {
 	TitleKey       string
 	Key            string
 	Number         int64
+	Blocked        *bool
 	Limit          int
 	After          int64
 }
@@ -335,10 +338,6 @@ func (r *repository) CreateIssue(ctx context.Context, iss model.Issue, maxIssues
 		if err := lockOpenProject(tx, iss.TeamID, iss.ProjectID, 1, maxIssues); err != nil {
 			return err
 		}
-		var err error
-		if iss.Number, err = nextIssueNumber(tx, iss.TeamID); err != nil {
-			return err
-		}
 		if iss.ParentID != 0 {
 			parent, err := lockIssue(tx, iss.ParentID)
 			if errors.Is(err, ErrNotFound) {
@@ -350,6 +349,12 @@ func (r *repository) CreateIssue(ctx context.Context, iss model.Issue, maxIssues
 			if err := checkParent(parent, iss.ID, iss.TeamID, iss.ProjectID); err != nil {
 				return err
 			}
+		}
+		// The counter row after the parent's: an edge between issues holds
+		// their rows, then this one.
+		var err error
+		if iss.Number, err = nextIssueNumber(tx, iss.TeamID); err != nil {
+			return err
 		}
 		if err := checkMilestone(tx, iss.ProjectID, iss.MilestoneID); err != nil {
 			return err
@@ -446,6 +451,13 @@ func (r *repository) SearchIssues(ctx context.Context, f IssueFilter) ([]IssueRo
 	case f.TitleKey != "":
 		q = q.Where(`issues.title_key LIKE ? ESCAPE '\'`, "%"+likeEscaper.Replace(f.TitleKey)+"%")
 	}
+	if f.Blocked != nil {
+		if *f.Blocked {
+			q = q.Where(openBlockers, model.OpenIssueStatuses)
+		} else {
+			q = q.Where("NOT "+openBlockers, model.OpenIssueStatuses)
+		}
+	}
 	if f.After != 0 {
 		after, err := first[model.Issue](r.conn(ctx).Select("id, sort_order").Where("id = ? AND team_id = ?", f.After, f.TeamID))
 		if errors.Is(err, ErrNotFound) {
@@ -522,8 +534,8 @@ func (r *repository) ListIssueActivities(ctx context.Context, issueID int64, lim
 		Joins("LEFT JOIN projects AS tp ON tp.id = issue_activities.to_value AND issue_activities.action = ?", model.IssueActionProjectChanged).
 		Joins("LEFT JOIN project_milestones AS fm ON fm.id = issue_activities.from_value AND issue_activities.action = ?", model.IssueActionMilestoneChanged).
 		Joins("LEFT JOIN project_milestones AS tm ON tm.id = issue_activities.to_value AND issue_activities.action = ?", model.IssueActionMilestoneChanged).
-		Joins("LEFT JOIN issues AS fi ON fi.id = issue_activities.from_value AND issue_activities.action = ?", model.IssueActionParentChanged).
-		Joins("LEFT JOIN issues AS ti ON ti.id = issue_activities.to_value AND issue_activities.action = ?", model.IssueActionParentChanged).
+		Joins("LEFT JOIN issues AS fi ON fi.id = issue_activities.from_value AND issue_activities.action IN ?", issueValueActions).
+		Joins("LEFT JOIN issues AS ti ON ti.id = issue_activities.to_value AND issue_activities.action IN ?", issueValueActions).
 		Joins("LEFT JOIN tasks AS lt ON (lt.id = issue_activities.to_value AND issue_activities.action = ?) "+
 			"OR (lt.id = issue_activities.from_value AND issue_activities.action = ?)", linked, unlinked).
 		Joins("LEFT JOIN issue_links AS li ON li.issue_id = issue_activities.issue_id AND ((li.id = issue_activities.to_value AND issue_activities.action = ?) "+
@@ -535,6 +547,10 @@ func (r *repository) ListIssueActivities(ctx context.Context, issueID int64, lim
 		Order("issue_activities.id ASC").Limit(limit).Scan(&rows).Error
 	return rows, err
 }
+
+// issueValueActions are the history actions whose values are issues.
+var issueValueActions = []model.IssueAction{model.IssueActionParentChanged, model.IssueActionBlockedByAdded,
+	model.IssueActionBlockedByRemoved, model.IssueActionBlocksAdded, model.IssueActionBlocksRemoved}
 
 // ProjectIssueCounts counts the projects' issues by status.
 func (r *repository) ProjectIssueCounts(ctx context.Context, projectIDs []int64) ([]ProjectIssueCount, error) {
@@ -846,7 +862,8 @@ func sameDay(a, b *time.Time) bool {
 
 // DeleteIssue deletes a team's issue from ch.Version, as a member: the rows
 // of its tasks first, which are unlinked; then its own. Its sub-issues
-// become top level in the same project; its history goes with it.
+// become top level in the same project; its history and its edges to other
+// issues, both ways, go with it.
 func (r *repository) DeleteIssue(ctx context.Context, ch IssueChange) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := member(tx, ch.TeamID, ch.UserID); err != nil {
@@ -899,7 +916,10 @@ func (r *repository) DeleteIssue(ctx context.Context, ch IssueChange) error {
 		if err := tx.Where("issue_id = ?", iss.ID).Delete(&model.IssueLink{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("id = ?", iss.ID).Delete(&model.Issue{}).Error
+		if err := tx.Where("id = ?", iss.ID).Delete(&model.Issue{}).Error; err != nil {
+			return err
+		}
+		return deleteIssueBlockers(tx, []int64{iss.ID})
 	})
 }
 

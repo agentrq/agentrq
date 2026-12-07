@@ -619,6 +619,10 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDIssueLinkCopy
 	case entity.ActionIssueTriggered:
 		action = model.ActionIDIssueTriggered
+	case entity.ActionIssueBlockerAdd:
+		action = model.ActionIDIssueBlockerAdd
+	case entity.ActionIssueBlockerRemove:
+		action = model.ActionIDIssueBlockerRemove
 	default:
 		return 0, false
 	}
@@ -730,6 +734,8 @@ var subActionIDByToolName = map[string]uint8{
 	"issueHistory":           model.SubActionIDMCPIssueHistory,
 	"addIssueLink":           model.SubActionIDMCPAddIssueLink,
 	"removeIssueLink":        model.SubActionIDMCPRemoveIssueLink,
+	"addIssueBlocker":        model.SubActionIDMCPAddIssueBlocker,
+	"removeIssueBlocker":     model.SubActionIDMCPRemoveIssueBlocker,
 
 	"resource:new-workspace-guide":  model.SubActionIDMCPResourceNewWorkspaceGuide,
 	"resource:agentrqd-setup-guide": model.SubActionIDMCPResourceAgentrqdSetupGuide,

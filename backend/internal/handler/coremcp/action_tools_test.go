@@ -45,6 +45,8 @@ func TestActionTools_EveryExampleRunsTheToolItReplaced(t *testing.T) {
 		"issueHistory":           {Tool: "issue", Action: "history"},
 		"addIssueLink":           {Tool: "issue", Action: "addLink"},
 		"removeIssueLink":        {Tool: "issue", Action: "removeLink"},
+		"addIssueBlocker":        {Tool: "issue", Action: "addBlocker"},
+		"removeIssueBlocker":     {Tool: "issue", Action: "removeBlocker"},
 	}
 	var recorded string
 	fps := &fakePubSub{onPublish: func(req pubsub.PublishRequest) {

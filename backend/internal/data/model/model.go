@@ -1094,6 +1094,10 @@ const (
 	ActionIDIssueLinkRemove
 	ActionIDIssueLinkCopy
 	ActionIDIssueTriggered
+	// An issue of a team made to wait on another, or to stop waiting on it;
+	// emitted by the backend.
+	ActionIDIssueBlockerAdd
+	ActionIDIssueBlockerRemove
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,
@@ -1240,6 +1244,8 @@ const (
 	SubActionIDMCPIssueHistory
 	SubActionIDMCPAddIssueLink
 	SubActionIDMCPRemoveIssueLink
+	SubActionIDMCPAddIssueBlocker
+	SubActionIDMCPRemoveIssueBlocker
 )
 
 // ForkSettings is the one list of what a workspace fork inherits from its

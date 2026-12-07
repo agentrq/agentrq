@@ -135,8 +135,8 @@ const (
 		"Any other project is not found. Nothing is deleted here. " +
 		"Create a project or a milestone only when your task asks for one."
 	IssueToolDescription = "The issues of this workspace's projects, named by id or identifier like ENG-42. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
-		"search {q, projectId, status, assignee, workedBy, parentId}: issues of projects that are not archived. " +
-		"get {issueId}: an issue with its sub-issues, the tasks that worked on it, links and version. " +
+		"search {q, projectId, status, assignee, workedBy, parentId, blocked}: issues of projects that are not archived. " +
+		"get {issueId}: an issue with its sub-issues, the tasks that worked on it, links, blockedBy, blocks and version. " +
 		"create {title}: in projectId, else the project of the issue your task is on, else this workspace's only project; parentId makes a sub-issue; at most 10 a minute. " +
 		"update {issueId, version}: changes only the fields sent; status is refused while a task is open on it, since it follows that task. " +
 		"An issue of any other project is not found. Nothing is deleted here. " +
@@ -167,10 +167,10 @@ func (ps *WorkspaceServer) projectActions() []ToolAction {
 func (ps *WorkspaceServer) issueActions() []ToolAction {
 	return []ToolAction{
 		NewToolAction("search", "Find issues of this workspace's projects by title words or identifier, and filters.", ps.handleSearchIssues).
-			WithDetails("Issues of archived projects are never listed; get still reads one. Without projectId it searches every project of the workspace in one team: send projectId when they are in more than one. Rows leave the description out.").
+			WithDetails("Issues of archived projects are never listed; get still reads one. Without projectId it searches every project of the workspace in one team: send projectId when they are in more than one. Rows leave the description out. blockedByOpen counts the open issues (backlog, notstarted, ongoing or blocked) each is blocked by, and openBlockers gives the identifiers of the first three; blocked: true keeps only those with one, false those with none.").
 			WithExample(`{"q": "login", "status": "backlog,notstarted", "assignee": "unassigned"}`).
 			ReadOnly(),
-		NewToolAction("get", "Get an issue with its parent, sub-issues, the tasks that worked on it and its links.", ps.handleGetIssue).
+		NewToolAction("get", "Get an issue with its parent, sub-issues, the tasks that worked on it, its links, and the issues it is blocked by and blocks.", ps.handleGetIssue).
 			WithExample(`{"issueId": "ENG-42"}`).
 			ReadOnly(),
 		NewToolAction("create", "File an issue in one of this workspace's projects; with parentId, a sub-issue.", ps.handleCreateIssue).
@@ -520,11 +520,30 @@ func (ps *WorkspaceServer) issue(ctx context.Context, issue string) (entity.Issu
 		if err != nil {
 			return entity.IssueRef{}, entity.IssueDetail{}, err
 		}
-		if slices.ContainsFunc(projects, func(p entity.WorkspaceProject) bool { return p.Project.ID == d.Issue.ProjectID }) {
+		if inReach(projects, d.Issue.ProjectID) {
+			d.BlockedBy, d.Blocks = titledInReach(projects, d.BlockedBy), titledInReach(projects, d.Blocks)
 			return entity.IssueRef{UserID: ps.ownerID(), TeamID: team, IssueID: d.Issue.ID}, d, nil
 		}
 	}
 	return entity.IssueRef{}, entity.IssueDetail{}, entity.ErrNotFound
+}
+
+// inReach is whether project is one of projects.
+func inReach(projects []entity.WorkspaceProject, project int64) bool {
+	return slices.ContainsFunc(projects, func(p entity.WorkspaceProject) bool { return p.Project.ID == project })
+}
+
+// titledInReach are an issue's blockers, or the issues it blocks, with the
+// title of each in a project the workspace is not on left out: the agent
+// sees that it waits, and on what, but reads no more of another project
+// than a search row's openBlockers gives.
+func titledInReach(projects []entity.WorkspaceProject, edges []entity.IssueBlocker) []entity.IssueBlocker {
+	for i := range edges {
+		if !inReach(projects, edges[i].ProjectID) {
+			edges[i].Title = ""
+		}
+	}
+	return edges
 }
 
 func (ps *WorkspaceServer) handleSearchIssues(ctx context.Context, req *mcp.CallToolRequest, args WorkspaceSearchIssuesParams) (*mcp.CallToolResult, any, error) {

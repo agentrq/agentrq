@@ -22,7 +22,7 @@ import (
 // issueTables are the tables a task's life touches, on top of the team's.
 var issueTables = []any{&model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{}, &model.SlackTaskThread{},
 	&model.TaskStateTransition{}, &model.TaskLatency{}, &model.SiteShare{}, &model.ForkFolder{}, &model.Preset{},
-	&model.WorkspaceGitSync{}, &model.AgentNote{}, &model.PanoDocTask{}, &model.IssueLink{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.Agent{}}
+	&model.WorkspaceGitSync{}, &model.AgentNote{}, &model.PanoDocTask{}, &model.IssueLink{}, &model.IssueBlocker{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.Agent{}}
 
 // issueRig is a team 1 with the key ENG, the project tests' people and
 // workspaces, and a project P with Alice's backend on it.
@@ -1211,6 +1211,10 @@ func TestIssueEveryStatementFailure(t *testing.T) {
 		f.lone = g.issue(t, g.p.ID, "Lone", nil)
 		g.mustWorkOn(t, ctx, f.parent.ID, pjBobs, pjBob)
 		g.mustWorkOn(t, ctx, f.sub.ID, pjBackend, pjAlice)
+		// The parent waits on Lone, and on an issue of another project.
+		g.block(t, f.parent.ID, f.lone.ID)
+		q := newProject(t, g.r, "Elsewhere", model.ProjectStatusOngoing)
+		g.block(t, f.parent.ID, g.issue(t, q.ID, "Elsewhere", nil).ID)
 		return f
 	}
 	for name, call := range map[string]step{
@@ -1369,6 +1373,38 @@ func TestIssueEveryStatementFailure(t *testing.T) {
 			newFamily(t, g)
 			arm()
 			return g.r.DeleteProjectMilestone(ctx, projectChange(g.p.ID, 76, 1))
+		},
+		"a blocker added": func(t *testing.T, g issueRig, arm func()) error {
+			f := newFamily(t, g)
+			arm()
+			return g.r.AddIssueBlocker(ctx, issueChange(f.sub.ID, 0), f.lone.ID, 9)
+		},
+		"a loop refused": func(t *testing.T, g issueRig, arm func()) error {
+			f := newFamily(t, g)
+			arm()
+			err := g.r.AddIssueBlocker(ctx, issueChange(f.lone.ID, 0), f.parent.ID, 9)
+			if cycle := new(IssueBlockerCycle); errors.As(err, &cycle) {
+				return nil
+			}
+			return err
+		},
+		"a blocker removed": func(t *testing.T, g issueRig, arm func()) error {
+			f := newFamily(t, g)
+			arm()
+			return g.r.RemoveIssueBlocker(ctx, issueChange(f.parent.ID, 0), f.lone.ID)
+		},
+		"blocker reads": func(t *testing.T, g issueRig, arm func()) error {
+			f := newFamily(t, g)
+			blocked := true
+			arm()
+			if _, _, err := g.r.ListIssueBlockers(ctx, f.parent.ID); err != nil {
+				return err
+			}
+			if _, err := g.r.SearchIssues(ctx, IssueFilter{TeamID: 1, Blocked: &blocked, Limit: 9}); err != nil {
+				return err
+			}
+			_, err := g.r.CountOpenBlockers(ctx, []int64{f.parent.ID})
+			return err
 		},
 		"a workspace in use taken off": func(t *testing.T, g issueRig, arm func()) error {
 			newFamily(t, g)

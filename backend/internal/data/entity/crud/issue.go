@@ -79,6 +79,10 @@ const (
 	IssueActionMilestoneChanged
 	IssueActionParentChanged
 	IssueActionEdited
+	IssueActionBlockedByAdded
+	IssueActionBlockedByRemoved
+	IssueActionBlocksAdded
+	IssueActionBlocksRemoved
 )
 
 func (a IssueAction) String() string {
@@ -107,6 +111,14 @@ func (a IssueAction) String() string {
 		return "parentChanged"
 	case IssueActionEdited:
 		return "edited"
+	case IssueActionBlockedByAdded:
+		return "blockedByAdded"
+	case IssueActionBlockedByRemoved:
+		return "blockedByRemoved"
+	case IssueActionBlocksAdded:
+		return "blocksAdded"
+	case IssueActionBlocksRemoved:
+		return "blocksRemoved"
 	}
 	return "unknown"
 }
@@ -123,7 +135,8 @@ type IssueWorkspace struct {
 // Identifier is the team's key and the number, ENG-42. Worker is the last
 // person to work on it (the current task's owner), Agent the last agent;
 // Workspace is the current task's. SubIssues and SubIssuesCompleted count
-// its sub-issues. Description is empty in a search's rows.
+// its sub-issues; BlockedByOpen the open issues it waits on. Description is
+// empty in a search's rows.
 type Issue struct {
 	ID                   int64
 	TeamID               int64
@@ -153,10 +166,50 @@ type Issue struct {
 	CompletedAt          *time.Time
 	SubIssues            int64
 	SubIssuesCompleted   int64
+	BlockedByOpen        int64
+	OpenBlockers         []string // the first three open blockers' identifiers, by number
 	Version              int64
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 }
+
+// IssueBlocker is an issue at the other end of a "blocked by" edge: one the
+// issue waits on, or one waiting on it. It is open while its status is
+// backlog, notstarted, ongoing or blocked.
+type IssueBlocker struct {
+	ID         int64
+	Identifier string
+	Title      string
+	Status     IssueStatus
+	ProjectID  int64
+}
+
+// Open is whether the issue is not done yet: a blocker that is still holds
+// the issues waiting on it.
+func (b IssueBlocker) Open() bool {
+	switch b.Status {
+	case IssueStatusBacklog, IssueStatusNotStarted, IssueStatusOngoing, IssueStatusBlocked:
+		return true
+	}
+	return false
+}
+
+// IssueBlockerRequest makes the issue Ref.IssueID wait on Blocker, or stop
+// waiting on it: an issue of the same team by its id or its identifier.
+type IssueBlockerRequest struct {
+	Ref     IssueRef
+	Blocker IssueRef
+}
+
+// IssueCycleError refuses an edge that would close a loop: Path is the
+// identifiers from the blocker to the issue that would wait on it, each
+// already waiting on the next.
+type IssueCycleError struct {
+	Message string
+	Path    []string
+}
+
+func (e *IssueCycleError) Error() string { return e.Message }
 
 // IssueTask is a task working on an issue, as the issue page lists it.
 type IssueTask struct {
@@ -171,13 +224,16 @@ type IssueTask struct {
 }
 
 // IssueDetail is an issue with its parent, sub-issues and the tasks that
-// worked on it, newest first.
+// worked on it, newest first; the issues it waits on (BlockedBy) and those
+// waiting on it (Blocks), open ones first.
 type IssueDetail struct {
 	Issue     Issue
 	Parent    *Issue
 	SubIssues []Issue
 	Tasks     []IssueTask
 	Links     []IssueLink
+	BlockedBy []IssueBlocker
+	Blocks    []IssueBlocker
 }
 
 // IssueLinkSource is how a link reached an issue: added by a member, or
@@ -282,7 +338,8 @@ type IssueAssignee struct {
 // identifier like ENG-42; any of Statuses and Priorities; in a project
 // (none: every project of the team but archived ones), milestone or under a
 // parent (TopLevel: none of the sub-issues); assigned to, or worked on by
-// (WorkedBy, a member); Limit of them after Cursor, an issue id.
+// (WorkedBy, a member); waiting on an open blocker or not (Blocked, when
+// set); Limit of them after Cursor, an issue id.
 type SearchIssuesRequest struct {
 	UserID    int64
 	TeamID    int64
@@ -297,6 +354,7 @@ type SearchIssuesRequest struct {
 	Priorities  []IssuePriority
 	Assignee    IssueAssignee
 	WorkedBy    int64
+	Blocked     *bool
 	Limit       int
 	Cursor      int64
 }

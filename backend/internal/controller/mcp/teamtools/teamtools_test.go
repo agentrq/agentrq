@@ -43,6 +43,22 @@ func TestFieldGroupsReadAsThePagesDo(t *testing.T) {
 	if rq := (IssueFilter{Q: "login", Limit: 5}).Request(1, 2); rq == nil || rq.Limit != 5 || rq.TeamID != 2 {
 		t.Errorf("IssueFilter.Request = %+v", rq)
 	}
+	if rq := (IssueFilter{Blocked: ptr(true)}).Request(1, 2); rq == nil || rq.Blocked == nil || !*rq.Blocked {
+		t.Errorf("IssueFilter.Request(blocked) = %+v", rq)
+	}
+	if rq := (IssueFilter{Blocked: ptr(false)}).Request(1, 2); rq == nil || rq.Blocked == nil || *rq.Blocked {
+		t.Errorf("IssueFilter.Request(not blocked) = %+v", rq)
+	}
+	if rq := (IssueFilter{}).Request(1, 2); rq == nil || rq.Blocked != nil {
+		t.Errorf("IssueFilter.Request() = %+v, want no blocked filter", rq)
+	}
+	ref := entity.IssueRef{UserID: 1, TeamID: 2, IssueID: 3}
+	if rq, err := (IssueBlocker{BlockerID: "ENG-3"}).Request(ref); err != nil || rq.Ref != ref || rq.Blocker.Key != "ENG" || rq.Blocker.Number != 3 || rq.Blocker.TeamID != 2 {
+		t.Errorf("IssueBlocker.Request = %+v, %v", rq, err)
+	}
+	if _, err := (IssueBlocker{BlockerID: "!!"}).Request(ref); err == nil || err.Error() != `blockerId "!!" is neither an id nor an identifier like ENG-3` {
+		t.Errorf("IssueBlocker.Request(!!) refused with %v", err)
+	}
 	if rq := (IssueFilter{Status: "nope"}).Request(1, 2); rq != nil {
 		t.Errorf("a bad status read %+v", rq)
 	}
@@ -70,6 +86,9 @@ func TestRefsAndIDs(t *testing.T) {
 	}
 	if _, err := PartID("projectId", "!!"); err == nil || err.Error() != `projectId "!!" is not an id` {
 		t.Errorf("PartID refused with %v", err)
+	}
+	if BoolQuery(nil) != "" || BoolQuery(ptr(true)) != "true" || BoolQuery(ptr(false)) != "false" {
+		t.Error("BoolQuery")
 	}
 	if LimitText(0) != "" || LimitText(7) != "7" {
 		t.Error("LimitText")

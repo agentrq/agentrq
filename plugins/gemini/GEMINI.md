@@ -104,7 +104,8 @@ one action's payload with an example.
     account is in more than one. `project` searches, reads, creates and updates projects,
     their milestones and links. `issue` searches, reads, creates (`parentId` for a
     sub-issue) and updates issues, named by id or identifier (`ENG-42`), adds and removes
-    their links, and reads their `history`. `issue.workOn` starts a task on an issue in one of the person's workspaces
+    their links, marks one blocked by another of the team (`addBlocker`, `removeBlocker`;
+    never a loop), and reads their `history`. `issue.workOn` starts a task on an issue in one of the person's workspaces
     (`workspaceId`), after which the issue's status follows that task. Search never lists
     archived projects or their issues, nothing is deleted here, and creating is limited
     to 10 a minute.

@@ -17,7 +17,8 @@ type IssueWorkspace struct {
 // Issue is a team's issue. identifier is the team's key and its number,
 // ENG-42, and never changes. status follows its task while one is open;
 // worker and agent are the last to work on it, workspace where its current
-// task is. description is left out of a search's rows.
+// task is. blockedByOpen counts the open issues it waits on. description
+// is left out of a search's rows.
 type Issue struct {
 	ID                   string          `json:"id"`
 	TeamID               string          `json:"teamId"`
@@ -47,6 +48,8 @@ type Issue struct {
 	CompletedAt          *time.Time      `json:"completedAt"`
 	SubIssues            int64           `json:"subIssues"`
 	SubIssuesCompleted   int64           `json:"subIssuesCompleted"`
+	BlockedByOpen        int64           `json:"blockedByOpen"`
+	OpenBlockers         []string        `json:"openBlockers"`
 	Version              int64           `json:"version"`
 	CreatedAt            time.Time       `json:"createdAt"`
 	UpdatedAt            time.Time       `json:"updatedAt"`
@@ -65,13 +68,43 @@ type IssueTask struct {
 }
 
 // IssueResponse is an issue with its parent, its sub-issues and its tasks,
-// newest first.
+// newest first; the issues it is blocked by and those it blocks, open ones
+// first.
 type IssueResponse struct {
-	Issue     Issue       `json:"issue"`
-	Parent    *Issue      `json:"parent"`
-	SubIssues []Issue     `json:"subIssues"`
-	Tasks     []IssueTask `json:"tasks"`
-	Links     []IssueLink `json:"links"`
+	Issue     Issue          `json:"issue"`
+	Parent    *Issue         `json:"parent"`
+	SubIssues []Issue        `json:"subIssues"`
+	Tasks     []IssueTask    `json:"tasks"`
+	Links     []IssueLink    `json:"links"`
+	BlockedBy []IssueBlocker `json:"blockedBy"`
+	Blocks    []IssueBlocker `json:"blocks"`
+}
+
+// IssueBlocker is an issue at the other end of a "blocked by" edge. It is
+// open while its status is backlog, notstarted, ongoing or blocked.
+type IssueBlocker struct {
+	ID         string `json:"id"`
+	Identifier string `json:"identifier"`
+	Title      string `json:"title"`
+	Status     string `json:"status"`
+	ProjectID  string `json:"projectId"`
+}
+
+// IssueBlockerRequest names the issue another waits on: its id, or its
+// identifier like ENG-3.
+type IssueBlockerRequest struct {
+	BlockerID string `json:"blockerId"`
+}
+
+// IssueCycleResponse refuses an edge that would close a loop: path is the
+// identifiers from the blocker to the issue that would wait on it, each
+// already waiting on the next.
+type IssueCycleResponse struct {
+	Error struct {
+		Message string   `json:"message"`
+		Code    string   `json:"code"`
+		Path    []string `json:"path"`
+	} `json:"error"`
 }
 
 // IssueLink is an issue's link, as the issue page's Links section groups
@@ -188,4 +221,7 @@ type WorkOnIssueResponse struct {
 	Task              TeamTask      `json:"task"`
 	Workspace         TeamWorkspace `json:"workspace"`
 	MappedWorkspaceID string        `json:"mappedWorkspaceId,omitempty"`
+	// OpenBlockers are the issues it still waits on: the task started
+	// anyway.
+	OpenBlockers []IssueBlocker `json:"openBlockers,omitempty"`
 }

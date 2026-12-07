@@ -485,9 +485,15 @@ func clearTaskIssues(tx *gorm.DB, tasks []model.Task) error {
 }
 
 // deleteProjectParts deletes a project's milestones, links, workspaces and
-// event triggers, and its issues with their history.
+// event triggers, and its issues with their history and their edges to
+// other issues, both ways: those after the issues, which an edge added
+// meanwhile held.
 func deleteProjectParts(tx *gorm.DB, projectID int64) error {
 	if err := deleteProjectTriggers(tx, projectID); err != nil {
+		return err
+	}
+	var ids []int64
+	if err := tx.Model(&model.Issue{}).Where("project_id = ?", projectID).Order("id").Pluck("id", &ids).Error; err != nil {
 		return err
 	}
 	issues := tx.Model(&model.Issue{}).Select("id").Where("project_id = ?", projectID)
@@ -502,7 +508,15 @@ func deleteProjectParts(tx *gorm.DB, projectID int64) error {
 			return err
 		}
 	}
-	return nil
+	// An issue moved out of the project meanwhile was not deleted, and keeps
+	// its edges.
+	var kept []int64
+	if len(ids) > 0 {
+		if err := tx.Model(&model.Issue{}).Where("id IN ?", ids).Pluck("id", &kept).Error; err != nil {
+			return err
+		}
+	}
+	return deleteIssueBlockers(tx, slices.DeleteFunc(ids, func(id int64) bool { return slices.Contains(kept, id) }))
 }
 
 // deleteTeamProjects deletes a team's projects with their milestones,
@@ -529,7 +543,7 @@ func deleteTeamProjects(tx *gorm.DB, teamID int64) error {
 	if err := onIssues().UpdateColumn("issue_id", 0).Error; err != nil {
 		return err
 	}
-	for _, m := range []any{&model.IssueActivity{}, &model.IssueLink{}, &model.Issue{}, &model.TeamIssueCounter{}, &model.ProjectMilestone{},
+	for _, m := range []any{&model.IssueActivity{}, &model.IssueLink{}, &model.Issue{}, &model.IssueBlocker{}, &model.TeamIssueCounter{}, &model.ProjectMilestone{},
 		&model.ProjectLink{}, &model.ProjectWorkspace{}} {
 		if err := tx.Where("team_id = ?", teamID).Delete(m).Error; err != nil {
 			return err

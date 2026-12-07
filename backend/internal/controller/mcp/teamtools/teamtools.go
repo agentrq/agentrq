@@ -12,6 +12,7 @@ package teamtools
 import (
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/mustafaturan/monoflake"
 
@@ -91,12 +92,18 @@ type (
 		Assignee    string `json:"assignee,omitempty" jsonschema:"me, unassigned, or a member's user id"`
 		WorkedBy    string `json:"workedBy,omitempty" jsonschema:"me, or a member's user id: one of their tasks worked on it"`
 		ParentID    string `json:"parentId,omitempty" jsonschema:"An issue's id for its sub-issues, or none for top-level issues only"`
+		Blocked     *bool  `json:"blocked,omitempty" jsonschema:"true: issues blocked by an open issue; false: issues blocked by none"`
 		Limit       int    `json:"limit,omitempty" jsonschema:"At most this many, 20 by default and 50 at most"`
 		Cursor      string `json:"cursor,omitempty" jsonschema:"nextCursor of the page before"`
 	}
 	// OneIssue names an issue.
 	OneIssue struct {
 		IssueID string `json:"issueId" jsonschema:"The issue's id, or its identifier like ENG-42"`
+	}
+	// IssueBlocker is an issue and the issue it waits on.
+	IssueBlocker struct {
+		IssueID   string `json:"issueId" jsonschema:"The issue that waits: its id, or its identifier like ENG-42"`
+		BlockerID string `json:"blockerId" jsonschema:"The issue it waits on, of the same team: its id, or its identifier like ENG-3"`
 	}
 	// NewIssue is an issue's fields as a create sets them, but its project.
 	NewIssue struct {
@@ -134,7 +141,7 @@ var (
 	// ErrIssueIDs is an issue field that is not an id.
 	ErrIssueIDs = errors.New("projectId, milestoneId, parentId and assigneeUserId are ids, or empty to clear one")
 	// ErrIssueFilter is a search filter that does not parse.
-	ErrIssueFilter = errors.New("a filter is not valid: ids are ids, status and priority name theirs, assignee is me, unassigned or a member, workedBy me or a member, parentId an issue or none")
+	ErrIssueFilter = errors.New("a filter is not valid: ids are ids, status and priority name theirs, assignee is me, unassigned or a member, workedBy me or a member, parentId an issue or none, blocked true or false")
 	// ErrArchivedIssues is a search of an archived project's issues.
 	ErrArchivedIssues = errors.New("search never lists the issues of an archived project: get one by its id or identifier")
 )
@@ -179,8 +186,18 @@ func (m MilestoneEdit) MilestoneRef(ref entity.ProjectRef) (entity.ProjectRef, e
 func (f IssueFilter) Request(userID, teamID int64) *entity.SearchIssuesRequest {
 	query := map[string]string{"q": f.Q, "project": f.ProjectID, "milestone": f.MilestoneID, "status": f.Status,
 		"priority": f.Priority, "assignee": f.Assignee, "workedBy": f.WorkedBy, "parent": f.ParentID,
-		"limit": LimitText(f.Limit), "cursor": f.Cursor}
+		"blocked": BoolQuery(f.Blocked), "limit": LimitText(f.Limit), "cursor": f.Cursor}
 	return apiMapper.FromHTTPRequestToSearchIssuesRequestEntity(func(name string) string { return query[name] }, userID, teamID)
+}
+
+// Request is the edge from the issue that waits, ref as writes take it, to
+// its blocker by id or identifier.
+func (b IssueBlocker) Request(ref entity.IssueRef) (entity.IssueBlockerRequest, error) {
+	rq := apiMapper.FromIssueBlockerRequestViewToIssueBlockerRequestEntity(view.IssueBlockerRequest{BlockerID: b.BlockerID}, ref)
+	if rq == nil {
+		return entity.IssueBlockerRequest{}, fmt.Errorf("blockerId %q is neither an id nor an identifier like ENG-3", b.BlockerID)
+	}
+	return *rq, nil
 }
 
 // Fields is the create's fields in projectID; nil when an id is not one.
@@ -223,6 +240,15 @@ func LimitText(n int) string {
 		return ""
 	}
 	return fmt.Sprint(n)
+}
+
+// BoolQuery is an optional flag as a search's query names it: "" when it
+// is not sent.
+func BoolQuery(b *bool) string {
+	if b == nil {
+		return ""
+	}
+	return strconv.FormatBool(*b)
 }
 
 // Searchable refuses a search of an archived project's issues, which the

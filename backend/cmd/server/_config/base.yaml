@@ -198,7 +198,8 @@ teams:
 # ones included, and at most maxActivePerTeam active ones (not archived, completed
 # or rejected). A project holds at most maxIssuesPerProject issues,
 # maxMilestonesPerProject milestones, maxLinksPerProject links and
-# maxWorkspacesPerProject workspaces, and an issue maxLinksPerIssue links. One
+# maxWorkspacesPerProject workspaces, and an issue maxLinksPerIssue links and waits
+# on at most maxBlockersPerIssue other issues. One
 # account may create maxCreatesPerMinute projects, and as many issues, a minute, at
 # most one a second; issues an event creates are not counted. Every 0 is no cap.
 # Lowering a cap leaves what exists as it is.
@@ -211,6 +212,7 @@ projects:
   maxLinksPerProject: ${AGENTRQ_PROJECTS_MAX_LINKS_PER_PROJECT:100}
   maxWorkspacesPerProject: ${AGENTRQ_PROJECTS_MAX_WORKSPACES_PER_PROJECT:50}
   maxLinksPerIssue: ${AGENTRQ_PROJECTS_MAX_LINKS_PER_ISSUE:500}
+  maxBlockersPerIssue: ${AGENTRQ_PROJECTS_MAX_BLOCKERS_PER_ISSUE:50}
   maxCreatesPerMinute: ${AGENTRQ_PROJECTS_MAX_CREATES_PER_MINUTE:10}
 
 # The token OpenAI gives a plugin submission to prove the MCP server's domain,
