@@ -130,6 +130,46 @@ export function taskRoute(task, workspaceId) {
   return `/workspaces/${ws}/tasks/${task.id}`;
 }
 
+/** Whether `workspaces` is loaded and does not list the task's workspace. */
+function inMissingWorkspace(task, workspaces) {
+  const list = workspaces || [];
+  return list.length > 0 && !list.some((w) => w.id === task?.workspaceId);
+}
+
+/**
+ * The rows to list, without a task's copy saved under a workspace that is gone
+ * when another copy of it is listed too. A merged fork's task is saved under
+ * the fork until this device misses or catches the move, and under the parent
+ * once the parent's list loads.
+ *
+ * @param {Array<{ id: string, workspaceId?: string }>} tasks
+ * @param {Array<{ id: string }>} [workspaces]
+ */
+export function withoutStaleCopies(tasks, workspaces) {
+  const list = Array.isArray(tasks) ? tasks : [];
+  const live = new Set(list.filter((t) => !inMissingWorkspace(t, workspaces)).map((t) => t.id));
+  return list.filter((t) => !inMissingWorkspace(t, workspaces) || !live.has(t.id));
+}
+
+/**
+ * Where to open a task the finder listed. A copy saved under a workspace that
+ * is no longer the user's (a merged fork, or a move this device missed) is
+ * looked up by ID, and opened where it lives now; `stale` then says the saved
+ * copy should go.
+ *
+ * @param {{ id: string, workspaceId?: string }} task
+ * @param {Array<{ id: string }>} [workspaces]
+ * @param {(workspaceId: string, taskId: string) => Promise<any>} getTask
+ * @returns {Promise<{ route: string, stale: boolean }>}
+ */
+export async function locateTask(task, workspaces, getTask) {
+  if (inMissingWorkspace(task, workspaces)) {
+    const found = await resolveTaskById(task.id, workspaces.map((w) => w.id), getTask);
+    if (found) return { route: taskRoute(found.task, found.workspaceId), stale: true };
+  }
+  return { route: taskRoute(task), stale: false };
+}
+
 /**
  * The name of the workspace a task belongs to, or '' when it is not one of
  * `workspaces`: the finder lists tasks from every workspace, and a title alone

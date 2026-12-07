@@ -17,8 +17,9 @@ import { useRoute, useRouter } from 'vue-router';
 
 import { fetchGlobalTasks, getTask, TELEMETRY_UI_SEARCH, TELEMETRY_UI_SEARCH_OPEN } from '../api';
 import { createOncePerEpisode, recordUiAction } from '../composables/useUiTelemetry';
-import { looksLikeTaskId, matchTasks, resolveTaskById, taskRoute, taskWorkspaceName } from '../composables/useTaskFinder';
+import { locateTask, looksLikeTaskId, matchTasks, resolveTaskById, taskRoute, taskWorkspaceName, withoutStaleCopies } from '../composables/useTaskFinder';
 import { searchCachedTasks } from '../composables/useCachedReads';
+import { forgetCachedCopy } from '../composables/useCacheStorage';
 import { sharedCache } from '../composables/useCachedTasks';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 
@@ -78,7 +79,7 @@ async function runSearch() {
   if (asked !== query.value) return;
 
   searchedLocally.value = local !== null;
-  results.value = local ?? matchTasks(tasks.value, asked);
+  results.value = withoutStaleCopies(local ?? matchTasks(tasks.value, asked), workspaceStore.workspaces);
 }
 
 /**
@@ -162,12 +163,14 @@ function move(delta) {
   highlighted.value = (highlighted.value + delta + count) % count;
 }
 
-function open(task) {
+async function open(task) {
+  const located = await locateTask(task, workspaceStore.workspaces, getTask);
+  if (located.stale) forgetCachedCopy(sharedCache(), task);
   // Before navigating: the route is what attributes the report, and it is
   // about to become the task's own page.
   recordUiAction(TELEMETRY_UI_SEARCH_OPEN, route);
   emit('close');
-  router.push(taskRoute(task));
+  router.push(located.route);
 }
 
 async function submit() {
