@@ -271,6 +271,7 @@ export default defineConfig({
         'src/components/ToolCallInspector.vue',
         'src/components/DiffView.vue',
         'src/utils/projects.js',
+        'src/utils/projectGlyphs.js',
         'src/components/projects/*.vue',
         'src/composables/useProjects.js',
         'src/views/TeamProjectsView.vue',

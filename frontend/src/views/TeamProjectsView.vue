@@ -26,7 +26,7 @@
 
     <!-- The admin turned Projects off: the team is still yours, so it says so rather than leaving it. -->
     <div v-else-if="off" class="px-4 py-16 flex flex-col items-center text-center" data-test="projects-off">
-      <ProjectIcon icon="cube" color="gray" size="lg" />
+      <ProjectMark name="no-projects" :size="48" class="w-12 h-12 text-gray-300 dark:text-zinc-600" />
       <p class="mt-3 max-w-sm text-[13px] text-gray-600 dark:text-zinc-300">This server's admin has turned Projects off for every team.</p>
     </div>
 
@@ -38,7 +38,7 @@
 
     <!-- No project yet: what one is, and the way to start. -->
     <div v-else-if="!projects.length" class="px-4 py-16 flex flex-col items-center text-center" data-test="projects-none">
-      <ProjectIcon icon="cube" color="gray" size="lg" />
+      <ProjectMark name="no-projects" :size="48" class="w-12 h-12 text-gray-300 dark:text-zinc-600" />
       <p class="mt-3 max-w-sm text-[13px] text-gray-600 dark:text-zinc-300">
         A project gathers the team's work towards one goal: its milestones, links and the workspaces working on it, with its progress in one place.
       </p>
@@ -122,6 +122,7 @@ import PeopleStack from '../components/projects/PeopleStack.vue';
 import PriorityIcon from '../components/projects/PriorityIcon.vue';
 import ProgressMeter from '../components/projects/ProgressMeter.vue';
 import ProjectIcon from '../components/projects/ProjectIcon.vue';
+import ProjectMark from '../components/projects/ProjectMark.vue';
 import StatusIcon from '../components/projects/StatusIcon.vue';
 import { PROJECT_FILTERS, groupProjects, loadAllProjects, overdue, useProjectEvents } from '../composables/useProjects';
 import { useShortcuts } from '../composables/useKeyboardShortcuts';

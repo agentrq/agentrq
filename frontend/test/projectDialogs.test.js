@@ -392,6 +392,13 @@ describe('EditProjectModal', () => {
     expect(document.activeElement).toBe($('[data-test=edit-name]'));
   });
 
+  it('shows a project stored with the cube as the stack, its icon now', async () => {
+    await mount(EditProjectModal, props({ project: { ...project, icon: 'cube' } }));
+    await flush();
+    expect($('[data-test=edit-icon-stack]').getAttribute('aria-checked')).toBe('true');
+    expect($$('[role=radio][data-test^=edit-icon-]')).toHaveLength(14);
+  });
+
   it('saves what changed with the version it read, and hands the project back', async () => {
     api.updateProject.mockResolvedValue({ id: 'p1', version: 8 });
     const { emitted } = await mount(EditProjectModal, props({ project: { ...project, description: undefined } }));

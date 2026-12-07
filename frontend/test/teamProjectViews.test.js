@@ -272,6 +272,7 @@ describe('TeamProjectsView', () => {
     api.fetchUser.mockResolvedValue(null);
     await mountList();
     expect(text($('[data-test="projects-none"]'))).toContain('A project gathers the team');
+    expect($('[data-test="projects-none"] [data-mark=no-projects]')).not.toBeNull();
     expect(stub('NewProjectModal').props.members).toEqual([]);
     expect(stub('NewProjectModal').props.me).toBe('');
 
@@ -491,6 +492,7 @@ describe('TeamProjectsView', () => {
     api.searchProjects.mockRejectedValue(failure(403, 'projects are turned off on this server'));
     await mountList();
     expect(text($('[data-test="projects-off"]'))).toContain('turned Projects off');
+    expect($('[data-test="projects-off"] [data-mark=no-projects]')).not.toBeNull();
     expect(router.currentRoute.value.path).toBe('/teams/t1/projects');
     expect(toasts()).toEqual([]);
     expect(api.getTeam).toHaveBeenCalledWith('t1');
@@ -557,10 +559,14 @@ describe('TeamProjectView', () => {
     expect(text($('[data-test="project-milestones"] h2'))).toBe('Milestones 3');
     const rows = $$('[data-test="milestone-row"]');
     expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual(['Edit milestone Alpha', 'Edit milestone Beta', 'Edit milestone GA']);
-    // A milestone all done is a filled diamond.
-    expect(rows[0].querySelector('path').getAttribute('class')).toContain('fill-gray-500');
-    expect(rows[1].querySelector('path').getAttribute('class')).toContain('fill-none');
-    expect(rows[2].querySelector('path').getAttribute('class')).toContain('fill-none');
+    // A milestone all done is a filled pennant, grey, and #aec477 in dark as the meter.
+    const flag = (r) => r.querySelector('[data-test=milestone-flag]');
+    expect(rows[0].querySelector('[data-mark=milestone]').getAttribute('class')).toContain('dark:text-[#aec477]');
+    expect(flag(rows[0]).getAttribute('fill-opacity')).toBe('1');
+    for (const r of [rows[1], rows[2]]) {
+      expect(r.querySelector('[data-mark=milestone]').getAttribute('class')).toContain('text-gray-400');
+      expect(flag(r).getAttribute('fill-opacity')).toBe('0.18');
+    }
     expect(rows[0].querySelector('[title="First cut"]')).not.toBeNull();
     expect(rows[1].querySelector('[title="No target date"]')).not.toBeNull();
     expect(text(rows[2].querySelector('[data-test="progress-count"]'))).toBe('0 / 0');
@@ -888,6 +894,7 @@ describe('TeamProjectView', () => {
     api.getProject.mockRejectedValue(failure(404));
     await mountProject();
     expect(text($('[data-test="project-missing"] h1'))).toBe('Project not found');
+    expect($('[data-test="project-missing"] [data-mark=no-projects]')).not.toBeNull();
     expect(toasts()).toEqual([]);
   });
 
