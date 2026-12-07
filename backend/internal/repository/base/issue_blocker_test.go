@@ -282,7 +282,10 @@ func TestIssueBlockersGoWithTheirIssues(t *testing.T) {
 		}
 
 		// The project: B's edge to C (in Q) goes, and C is touched; D's to E,
-		// both in Q, stays.
+		// both in Q, stays. F's to B, both in P, goes, and neither deleted
+		// issue is touched.
+		f := g.issue(t, g.p.ID, "F", nil)
+		g.block(t, f.ID, b.ID)
 		ctx, touched = WithTouchedIssues(context.Background())
 		pr, _ := g.r.GetProject(ctx, pjAlice, 1, g.p.ID)
 		if err := g.r.DeleteProject(ctx, projectChange(g.p.ID, 0, pr.Version)); err != nil {
