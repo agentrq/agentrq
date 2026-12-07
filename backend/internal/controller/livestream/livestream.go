@@ -27,7 +27,8 @@ import (
 // the web app reacts to. It is the one way a change made by the supervisor's
 // MCP, which has no stream of its own, reaches the screen.
 func ForwardCRUDEvent(ctx context.Context, repo base.Repository, agents lastTaskAgents, bus *eventbus.Bus, ev entity.CRUDEvent) {
-	if publishWorkspaceListChange(bus, ev) || publishPanoChange(bus, ev) || publishTeamSkillChange(ctx, repo, bus, ev) || publishTeamProjectChange(ctx, repo, bus, ev) {
+	if publishWorkspaceListChange(bus, ev) || publishPanoChange(bus, ev) || publishTeamSkillChange(ctx, repo, bus, ev) ||
+		publishTeamProjectChange(ctx, repo, bus, ev) || publishTeamIssueChange(ctx, repo, bus, ev) {
 		return
 	}
 	ws, err := repo.SystemGetWorkspace(ctx, ev.WorkspaceID)
@@ -77,6 +78,10 @@ func ForwardCRUDEvent(ctx context.Context, repo base.Repository, agents lastTask
 			// the readers of the workspace the event names.
 			if t.WorkspaceID == ev.WorkspaceID {
 				publishToTeams(ctx, repo, bus, t.WorkspaceID, evt)
+			}
+			// The issue it works on followed it, in the change's transaction.
+			if t.IssueID != 0 {
+				publishIssueUpdates(ctx, repo, bus, []int64{t.IssueID})
 			}
 		}
 	}
@@ -268,6 +273,85 @@ func publishTeamProjectChange(ctx context.Context, repo teamMembers, bus *eventb
 		}
 	}
 	return true
+}
+
+// teamIssueEvents name the event an issue change is sent as, after the team
+// prefix; any other change to an issue is "issue.updated".
+var teamIssueEvents = map[entity.Action]string{
+	entity.ActionIssueCreate: "issue.created",
+	entity.ActionIssueDelete: "issue.deleted",
+}
+
+// publishTeamIssueChange tells every member of the team with their account
+// stream open that one of its issues changed, so an open board, list or
+// issue page reads it again. A clean-up's event that names no team is sent
+// to the issue's, by publishIssueUpdates.
+func publishTeamIssueChange(ctx context.Context, repo issueTeams, bus *eventbus.Bus, ev entity.CRUDEvent) bool {
+	if ev.ResourceType != entity.ResourceTeamIssue {
+		return false
+	}
+	if ev.ResourceID == 0 || !bus.AnyUserSubscribed() {
+		return true
+	}
+	if ev.TeamID == 0 {
+		publishIssueUpdates(ctx, repo, bus, []int64{ev.ResourceID})
+		return true
+	}
+	members, err := repo.ListTeamMembers(ctx, ev.TeamID)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("team", ev.TeamID).Msg("[teams] failed to list a team's members for an issue change")
+		return true
+	}
+	name, ok := teamIssueEvents[ev.Action]
+	if !ok {
+		name = "issue.updated"
+	}
+	publishToMembers(bus, members, eventbus.Event{Type: teamEventPrefix + name, TeamID: monoflake.ID(ev.TeamID).String(),
+		Payload: map[string]string{"id": monoflake.ID(ev.ResourceID).String(), "action": ev.Action.String()}})
+	return true
+}
+
+// issueTeams is the part of the repository that names issues' teams.
+type issueTeams interface {
+	teamMembers
+	ListIssueTeams(ctx context.Context, issueIDs []int64) ([]model.Issue, error)
+}
+
+// publishIssueUpdates sends team.issue.updated for each issue to every
+// member of its team with their account stream open: an issue that moved
+// with its task, or that a clean-up worked out again. An issue gone since is
+// left out.
+func publishIssueUpdates(ctx context.Context, repo issueTeams, bus *eventbus.Bus, issueIDs []int64) {
+	if len(issueIDs) == 0 || !bus.AnyUserSubscribed() {
+		return
+	}
+	rows, err := repo.ListIssueTeams(ctx, issueIDs)
+	if err != nil {
+		zlog.Warn().Err(err).Msg("[teams] failed to read the teams of changed issues")
+		return
+	}
+	members := map[int64][]base.TeamMemberWithUser{}
+	for _, iss := range rows {
+		ms, ok := members[iss.TeamID]
+		if !ok {
+			if ms, err = repo.ListTeamMembers(ctx, iss.TeamID); err != nil {
+				zlog.Warn().Err(err).Int64("team", iss.TeamID).Msg("[teams] failed to list a team's members for an issue change")
+				continue
+			}
+			members[iss.TeamID] = ms
+		}
+		publishToMembers(bus, ms, eventbus.Event{Type: teamEventPrefix + "issue.updated", TeamID: monoflake.ID(iss.TeamID).String(),
+			Payload: map[string]string{"id": monoflake.ID(iss.ID).String(), "action": entity.ActionIssueUpdate.String()}})
+	}
+}
+
+// publishToMembers puts evt on the stream of each member who has one open.
+func publishToMembers(bus *eventbus.Bus, members []base.TeamMemberWithUser, evt eventbus.Event) {
+	for _, m := range members {
+		if userID := monoflake.ID(m.UserID).String(); bus.UserSubscribed(userID) {
+			bus.Publish(0, userID, evt)
+		}
+	}
 }
 
 // panoChangedEvent tells an open Pano board to read the Pano again.

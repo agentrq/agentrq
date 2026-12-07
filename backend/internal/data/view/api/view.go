@@ -349,6 +349,8 @@ type (
 		// CreatedByWorkspaceID is the workspace that delegated the task through
 		// the supervisor's task tool.
 		CreatedByWorkspaceID string `json:"createdByWorkspaceId,omitempty"`
+		// IssueID is the team issue the task works on.
+		IssueID string `json:"issueId,omitempty"`
 		// Agent is the agent that last changed the task's status, as it
 		// named itself: the one working on it, or the one that did.
 		Agent string `json:"agent,omitempty"`

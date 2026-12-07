@@ -37,7 +37,7 @@ func resetDB(t *testing.T) (*gorm.DB, Repository) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	tables := append([]any{&model.Workspace{}, &model.Message{}, &model.SkillShare{}, &model.PanoDoc{}, &model.TeamManagementActivity{}, &model.Project{}, &model.ProjectLink{}}, workspaceIDTables...)
+	tables := append([]any{&model.Workspace{}, &model.Message{}, &model.SkillShare{}, &model.PanoDoc{}, &model.TeamManagementActivity{}, &model.Project{}, &model.ProjectLink{}, &model.Issue{}, &model.IssueActivity{}}, workspaceIDTables...)
 	if err := db.AutoMigrate(tables...); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -74,6 +74,11 @@ func resetDB(t *testing.T) (*gorm.DB, Repository) {
 		&model.Project{ID: 2, TeamID: 1, Name: "b", CreatedByUserID: rsUser + 1, CreatedByWorkspaceID: rsOld},
 		&model.ProjectLink{ID: 1, TeamID: 1, ProjectID: 1, KeyHash: 1, UserID: rsUser, ByWorkspaceID: rsOld},
 		&model.ProjectLink{ID: 2, TeamID: 1, ProjectID: 1, KeyHash: 2, UserID: rsUser + 1, ByWorkspaceID: rsOld},
+		// Its agent's issue and history row, and another account's.
+		&model.Issue{ID: 1, TeamID: 1, Number: 1, ProjectID: 1, Title: "a", CreatorUserID: rsUser, CreatedByWorkspaceID: rsOld},
+		&model.Issue{ID: 2, TeamID: 1, Number: 2, ProjectID: 1, Title: "b", CreatorUserID: rsUser + 1, CreatedByWorkspaceID: rsOld},
+		&model.IssueActivity{ID: 1, TeamID: 1, IssueID: 1, ActorUserID: rsUser, ByWorkspaceID: rsOld},
+		&model.IssueActivity{ID: 2, TeamID: 1, IssueID: 1, ActorUserID: rsUser + 1, ByWorkspaceID: rsOld},
 	}
 	for _, r := range rows {
 		if err := db.Create(r).Error; err != nil {
@@ -186,6 +191,15 @@ func TestResetWorkspaceID_MovesEveryRowNamingTheWorkspace(t *testing.T) {
 			projects[0].CreatedByWorkspaceID, projects[1].CreatedByWorkspaceID, links[0].ByWorkspaceID, links[1].ByWorkspaceID, rsNew, rsOld)
 	}
 
+	var issues []model.Issue
+	db.Order("id").Find(&issues)
+	var history []model.IssueActivity
+	db.Order("id").Find(&history)
+	if issues[0].CreatedByWorkspaceID != rsNew || issues[1].CreatedByWorkspaceID != rsOld || history[0].ByWorkspaceID != rsNew || history[1].ByWorkspaceID != rsOld {
+		t.Errorf("the issues name %d and %d, their history %d and %d, want %d and %d each",
+			issues[0].CreatedByWorkspaceID, issues[1].CreatedByWorkspaceID, history[0].ByWorkspaceID, history[1].ByWorkspaceID, rsNew, rsOld)
+	}
+
 	var delegated model.Task
 	db.First(&delegated, 700)
 	if delegated.CreatedByWorkspaceID != rsNew {
@@ -295,6 +309,8 @@ func TestResetWorkspaceID_CoversEveryColumnNamingAWorkspace(t *testing.T) {
 		"TeamManagementActivity.TargetWorkspaceID": true,
 		"Project.CreatedByWorkspaceID":             true,
 		"ProjectLink.ByWorkspaceID":                true,
+		"Issue.CreatedByWorkspaceID":               true,
+		"IssueActivity.ByWorkspaceID":              true,
 	}
 	for _, m := range workspaceIDTables {
 		covered[reflect.TypeOf(m).Elem().Name()+".WorkspaceID"] = true

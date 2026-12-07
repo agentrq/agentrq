@@ -50,7 +50,7 @@ type (
 		// agent work-dequeue query (ClaimNextTask / GetNextTask): workspace_id, user_id,
 		// status. Column order mirrors the query. assignee and sort_order are left out
 		// deliberately to keep the index small.
-		UserID      int64  `gorm:"index:idx_tasks_user_id;index:idx_tasks_dequeue,priority:2;index:idx_tasks_user_id_updated_at,priority:1"`
+		UserID      int64  `gorm:"index:idx_tasks_user_id;index:idx_tasks_dequeue,priority:2;index:idx_tasks_user_id_updated_at,priority:1;index:idx_tasks_user_id_issue_id,priority:1,where:issue_id <> 0"`
 		WorkspaceID int64  `gorm:"index:idx_tasks_workspace_id;index:idx_tasks_dequeue,priority:1"`
 		CreatedBy   string `gorm:"type:varchar(16)"`                                       // "human" | "agent"
 		Assignee    string `gorm:"type:varchar(16)"`                                       // "human" | "agent"
@@ -110,6 +110,11 @@ type (
 		AgentID       int64
 		AgentModelID  int64
 		AgentEffortID int64
+		// IssueID is the team issue the task works on, 0 for none. It is set
+		// only when the task is created from the issue, and cleared when the
+		// task stops counting for it. Both indexes hold linked tasks only:
+		// an issue's tasks, and the issues a member worked on.
+		IssueID int64 `gorm:"not null;default:0;index:idx_tasks_issue_id,where:issue_id <> 0;index:idx_tasks_user_id_issue_id,priority:2"`
 	}
 
 	// TaskAttachment names an attachment of a task or of one of its
@@ -1073,6 +1078,13 @@ const (
 	ActionIDProjectWorkspaceAdd
 	ActionIDProjectWorkspaceRemove
 	ActionIDTeamIssueKeySet
+	// A team's issue created, changed, deleted, worked on or a task
+	// unlinked from it; emitted by the backend.
+	ActionIDIssueCreate
+	ActionIDIssueUpdate
+	ActionIDIssueDelete
+	ActionIDIssueWorkOn
+	ActionIDIssueTaskUnlink
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

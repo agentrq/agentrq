@@ -601,6 +601,16 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDProjectWorkspaceRemove
 	case entity.ActionTeamIssueKeySet:
 		action = model.ActionIDTeamIssueKeySet
+	case entity.ActionIssueCreate:
+		action = model.ActionIDIssueCreate
+	case entity.ActionIssueUpdate:
+		action = model.ActionIDIssueUpdate
+	case entity.ActionIssueDelete:
+		action = model.ActionIDIssueDelete
+	case entity.ActionIssueWorkOn:
+		action = model.ActionIDIssueWorkOn
+	case entity.ActionIssueTaskUnlink:
+		action = model.ActionIDIssueTaskUnlink
 	default:
 		return 0, false
 	}

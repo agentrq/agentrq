@@ -223,6 +223,20 @@ type Repository interface {
 	AddProjectWorkspace(ctx context.Context, pw model.ProjectWorkspace, max int64) (ProjectWorkspaceRow, error)
 	ListProjectWorkspaces(ctx context.Context, projectID int64) ([]ProjectWorkspaceRow, error)
 	RemoveProjectWorkspace(ctx context.Context, ch ProjectChange) error
+	ProjectIssueCounts(ctx context.Context, projectIDs []int64) ([]ProjectIssueCount, error)
+	ProjectWorkers(ctx context.Context, projectIDs []int64) ([]ProjectWorkerRow, error)
+	CreateIssue(ctx context.Context, iss model.Issue, maxIssues int64) (IssueRow, error)
+	GetIssue(ctx context.Context, userID, teamID, issueID int64) (IssueRow, error)
+	GetIssueByNumber(ctx context.Context, userID, teamID, number int64) (IssueRow, error)
+	SearchIssues(ctx context.Context, f IssueFilter) ([]IssueRow, error)
+	CountSubIssues(ctx context.Context, parentIDs []int64) ([]SubIssueCount, error)
+	ListIssueTasks(ctx context.Context, issueID int64) ([]IssueTaskRow, error)
+	ListIssueActivities(ctx context.Context, issueID int64, limit int, after int64) ([]IssueActivityRow, error)
+	UpdateIssue(ctx context.Context, ch IssueChange, u IssueUpdate, maxIssues int64) (IssueRow, error)
+	DeleteIssue(ctx context.Context, ch IssueChange) error
+	CreateIssueTask(ctx context.Context, t model.Task, w IssueWork) (IssueWorkResult, error)
+	UnlinkIssueTask(ctx context.Context, ch IssueChange, taskID int64) error
+	ListIssueTeams(ctx context.Context, issueIDs []int64) ([]model.Issue, error)
 	ListTeamPanoDocs(ctx context.Context, teamID int64, now time.Time) ([]TeamPanoDocRow, error)
 	PanoDocOwnerInTeam(ctx context.Context, userID, teamID, docID int64) (PanoDocOwner, error)
 	SharedPanoDocOwner(ctx context.Context, userID, docID int64) (PanoDocOwner, error)
@@ -700,7 +714,12 @@ func (r *repository) ArchiveWorkspace(ctx context.Context, p model.Workspace) (m
 			return err
 		}
 		if p.ArchivedAt != nil {
-			// Teammates can no longer read it, so it leaves the projects.
+			// Teammates can no longer read it, so it leaves the projects,
+			// and its tasks their issues.
+			if _, err := unlinkTasks(tx, tx.Model(&model.Task{}).Where("workspace_id = ?", p.ID),
+				issueActor{UserID: p.UserID, At: *p.ArchivedAt}); err != nil {
+				return err
+			}
 			if err := tx.Where("workspace_id = ?", p.ID).Delete(&model.ProjectWorkspace{}).Error; err != nil {
 				return err
 			}
@@ -731,6 +750,12 @@ func (r *repository) DeleteWorkspace(ctx context.Context, id int64, userID int64
 
 // deleteWorkspaceRows deletes a workspace and everything in it, inside tx.
 func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
+	// 0. Its tasks leave the issues they work on, which are worked out again.
+	if _, err := unlinkTasks(tx, tx.Model(&model.Task{}).Where("workspace_id = ?", id),
+		issueActor{UserID: userID, At: time.Now().UTC()}); err != nil {
+		return err
+	}
+
 	// 1. Delete everything that references any task in this workspace.
 	//    Tool calls matter as much as messages here: they carry the same
 	//    foreign key to tasks.id, so leaving them would refuse the delete
@@ -908,6 +933,13 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 			return err
 		}
 		if err := tx.Model(&model.ProjectLink{}).Where("user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
+			return err
+		}
+		// The issues its agent created, and the changes it made to any.
+		if err := tx.Model(&model.Issue{}).Where("creator_user_id = ? AND created_by_workspace_id = ?", userID, oldID).UpdateColumn("created_by_workspace_id", newID).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.IssueActivity{}).Where("actor_user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
 			return err
 		}
 
@@ -1269,6 +1301,11 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 				Update("workspace_id", res.WorkspaceID).Error; err != nil {
 				return err
 			}
+			// Moved to a workspace not on its issue's project, it stops
+			// working on the issue.
+			if err := leaveIssueOnMove(tx, &res); err != nil {
+				return err
+			}
 		}
 		if prev.Status == res.Status {
 			return nil
@@ -1299,6 +1336,13 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 // longer exists is never going to be read again.
 func (r *repository) DeleteTask(ctx context.Context, workspaceID, taskID int64, userID int64) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		// 0. Off its issue first, the task's row before the issue's, so the
+		// issue is worked out from the tasks left.
+		if _, err := unlinkTasks(tx, tx.Model(&model.Task{}).Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID),
+			issueActor{UserID: userID, At: time.Now().UTC()}); err != nil {
+			return err
+		}
+
 		// 1. Delete everything that references this task
 		if err := tx.Where("task_id = ?", taskID).Delete(&model.Message{}).Error; err != nil {
 			return err

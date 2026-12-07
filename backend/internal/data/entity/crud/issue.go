@@ -1,0 +1,340 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package crud
+
+import (
+	"errors"
+	"time"
+)
+
+// IssueStatus is an issue's status: the task statuses plus backlog. 0 is
+// unknown: a name the API does not know parses to it, and the controller
+// refuses it. Appended, never renumbered.
+type IssueStatus uint8
+
+const (
+	IssueStatusUnknown IssueStatus = iota
+	IssueStatusBacklog
+	IssueStatusNotStarted
+	IssueStatusOngoing
+	IssueStatusBlocked
+	IssueStatusCompleted
+	IssueStatusRejected
+)
+
+func (s IssueStatus) String() string {
+	switch s {
+	case IssueStatusBacklog:
+		return "backlog"
+	case IssueStatusNotStarted:
+		return "notstarted"
+	case IssueStatusOngoing:
+		return "ongoing"
+	case IssueStatusBlocked:
+		return "blocked"
+	case IssueStatusCompleted:
+		return "completed"
+	case IssueStatusRejected:
+		return "rejected"
+	}
+	return "unknown"
+}
+
+// ParseIssueStatus reads a status's name; unknown for any other.
+func ParseIssueStatus(name string) IssueStatus {
+	switch name {
+	case "backlog":
+		return IssueStatusBacklog
+	case "notstarted":
+		return IssueStatusNotStarted
+	case "ongoing":
+		return IssueStatusOngoing
+	case "blocked":
+		return IssueStatusBlocked
+	case "completed":
+		return IssueStatusCompleted
+	case "rejected":
+		return IssueStatusRejected
+	}
+	return IssueStatusUnknown
+}
+
+// IssueAction is what a row of an issue's history records. Appended, never
+// renumbered.
+type IssueAction uint8
+
+const (
+	IssueActionUnknown IssueAction = iota
+	IssueActionCreated
+	IssueActionStatusChanged
+	IssueActionAssigneeChanged
+	IssueActionTaskLinked
+	IssueActionTaskUnlinked
+	IssueActionLinkAdded
+	IssueActionLinkRemoved
+	IssueActionPriorityChanged
+	IssueActionProjectChanged
+	IssueActionMilestoneChanged
+	IssueActionParentChanged
+	IssueActionEdited
+)
+
+func (a IssueAction) String() string {
+	switch a {
+	case IssueActionCreated:
+		return "created"
+	case IssueActionStatusChanged:
+		return "statusChanged"
+	case IssueActionAssigneeChanged:
+		return "assigneeChanged"
+	case IssueActionTaskLinked:
+		return "taskLinked"
+	case IssueActionTaskUnlinked:
+		return "taskUnlinked"
+	case IssueActionLinkAdded:
+		return "linkAdded"
+	case IssueActionLinkRemoved:
+		return "linkRemoved"
+	case IssueActionPriorityChanged:
+		return "priorityChanged"
+	case IssueActionProjectChanged:
+		return "projectChanged"
+	case IssueActionMilestoneChanged:
+		return "milestoneChanged"
+	case IssueActionParentChanged:
+		return "parentChanged"
+	case IssueActionEdited:
+		return "edited"
+	}
+	return "unknown"
+}
+
+// IssueWorkspace is where an issue's current task, or a task of an issue,
+// works: the task's workspace and the team workspace it shows in.
+type IssueWorkspace struct {
+	WorkspaceID     int64
+	TeamWorkspaceID int64
+	Name            string
+}
+
+// Issue is a team's issue as its members see it, with what a row shows.
+// Identifier is the team's key and the number, ENG-42. Worker is the last
+// person to work on it (the current task's owner), Agent the last agent;
+// Workspace is the current task's. SubIssues and SubIssuesCompleted count
+// its sub-issues. Description is empty in a search's rows.
+type Issue struct {
+	ID                   int64
+	TeamID               int64
+	Number               int64
+	Identifier           string
+	ProjectID            int64
+	ProjectName          string
+	MilestoneID          int64
+	MilestoneName        string
+	ParentID             int64
+	Title                string
+	Description          string
+	Status               IssueStatus
+	Priority             IssuePriority
+	SortOrder            float64
+	CreatedBy            TeamOwner
+	CreatedByWorkspaceID int64
+	TriggerID            int64
+	TaskID               int64
+	TaskStatus           string
+	Workspace            *IssueWorkspace
+	Assignee             *TeamOwner
+	Worker               *TeamOwner
+	Agent                string
+	DueDate              Day
+	StartedAt            *time.Time
+	CompletedAt          *time.Time
+	SubIssues            int64
+	SubIssuesCompleted   int64
+	Version              int64
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+}
+
+// IssueTask is a task working on an issue, as the issue page lists it.
+type IssueTask struct {
+	TaskID    int64
+	Title     string
+	Status    string
+	Owner     TeamOwner
+	Workspace IssueWorkspace
+	Agent     string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// IssueDetail is an issue with its parent, sub-issues and the tasks that
+// worked on it, newest first.
+type IssueDetail struct {
+	Issue     Issue
+	Parent    *Issue
+	SubIssues []Issue
+	Tasks     []IssueTask
+}
+
+// IssueActivity is a row of an issue's history. From and To are the values
+// it moved between, by name: a status, a priority, a member, a project, a
+// milestone, a parent's identifier; TaskID and TaskTitle for a linked task.
+type IssueActivity struct {
+	ID            int64
+	IssueID       int64
+	Action        IssueAction
+	Actor         TeamOwner
+	ByWorkspaceID int64
+	Agent         string
+	FromID        int64
+	ToID          int64
+	From          string
+	To            string
+	TaskID        int64
+	TaskTitle     string
+	Workspace     string
+	CreatedAt     time.Time
+}
+
+// IssueActivityPage is a page of an issue's history; NextCursor is 0 on the
+// last.
+type IssueActivityPage struct {
+	Activities []IssueActivity
+	NextCursor int64
+}
+
+// IssuePage is a page of a team's issues; NextCursor is 0 on the last.
+type IssuePage struct {
+	Issues     []Issue
+	NextCursor int64
+}
+
+// IssueAssignee picks issues by assignee: anyone (none set), unassigned, or
+// a member (Me resolved to the caller by the mapper).
+type IssueAssignee struct {
+	Unassigned bool
+	UserID     int64
+}
+
+// SearchIssuesRequest searches a team's issues: Q in their titles, or an
+// identifier like ENG-42; any of Statuses and Priorities; in a project
+// (none: every project of the team but archived ones), milestone or under a
+// parent (TopLevel: none of the sub-issues); assigned to, or worked on by
+// (WorkedBy, a member); Limit of them after Cursor, an issue id.
+type SearchIssuesRequest struct {
+	UserID      int64
+	TeamID      int64
+	Q           string
+	ProjectID   int64
+	MilestoneID int64
+	ParentID    int64
+	TopLevel    bool
+	Statuses    []IssueStatus
+	Priorities  []IssuePriority
+	Assignee    IssueAssignee
+	WorkedBy    int64
+	Limit       int
+	Cursor      int64
+}
+
+// IssueFields are an issue's settable fields. On an update a nil field is
+// left as it is; on a create it takes its default. 0 clears an id (no
+// milestone, no parent, no assignee); "" clears the due date.
+type IssueFields struct {
+	Title          *string
+	Description    *string
+	Status         *string
+	Priority       *string
+	ProjectID      *int64
+	MilestoneID    *int64
+	ParentID       *int64
+	AssigneeUserID *int64
+	DueDate        *Day
+	SortOrder      *float64
+}
+
+// CreateIssueRequest creates an issue in a team's project (Fields.ProjectID).
+type CreateIssueRequest struct {
+	UserID int64
+	TeamID int64
+	Fields IssueFields
+}
+
+// UpdateIssueRequest changes an issue from Version.
+type UpdateIssueRequest struct {
+	UserID  int64
+	TeamID  int64
+	IssueID int64
+	Version int64
+	Fields  IssueFields
+}
+
+// IssueRef names a team's issue, by its id or its identifier (Key, Number),
+// as the member UserID; ID is a part of it (a task), Version the one read,
+// for a change; Limit and Cursor page its history.
+type IssueRef struct {
+	UserID  int64
+	TeamID  int64
+	IssueID int64
+	Key     string
+	Number  int64
+	ID      int64
+	Version int64
+	Limit   int
+	Cursor  int64
+}
+
+// WorkOnIssueRequest starts a task on an issue in one of the caller's
+// workspaces, put on the issue's project if it is not yet. Task carries the
+// New Task form's choices: assignee, agent, model, reasoning level, allow
+// all commands and clear context.
+type WorkOnIssueRequest struct {
+	Ref         IssueRef
+	WorkspaceID int64
+	Task        Task
+}
+
+// WorkOnIssueResponse is the issue after the task started on it, the task,
+// and the workspace put on the project, 0 for none.
+type WorkOnIssueResponse struct {
+	Issue           IssueDetail
+	Task            Task
+	Workspace       TeamWorkspace
+	MappedWorkspace int64
+}
+
+// IssueWork makes a new task work on an issue (CreateTaskRequest.Issue): a
+// team's issue, and the cap on its project's workspaces, for a workspace
+// put on it.
+type IssueWork struct {
+	TeamID        int64
+	IssueID       int64
+	MaxWorkspaces int64
+	// MappedWorkspace and ProjectID are filled in once the task is created:
+	// the workspace put on the project, 0 for none.
+	MappedWorkspace int64
+	ProjectID       int64
+}
+
+// ProjectProgress is how far a project's issues are: completed out of all
+// but rejected (Total), and how many are rejected.
+type ProjectProgress struct {
+	Completed int64
+	Total     int64
+	Rejected  int64
+}
+
+// ProjectPeople are the members working on a project now, the owners of
+// open tasks of its issues: up to three, the latest active first, and how
+// many there are.
+type ProjectPeople struct {
+	People []TeamOwner
+	Total  int64
+}
+
+// ErrIssueTaskStatus refuses a task for an issue that would not start as
+// notstarted: a cron task cannot work on an issue.
+var ErrIssueTaskStatus = errors.New("a task working on an issue starts as notstarted, never as a cron")

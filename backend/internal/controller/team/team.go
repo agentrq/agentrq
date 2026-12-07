@@ -257,6 +257,20 @@ func (c *controller) emit(ctx context.Context, action entity.Action, userID, wor
 	}})
 }
 
+// emitIssues tells the team's members that a clean-up worked its issues out
+// again: tasks unlinked, an assignee cleared. Not counted by telemetry.
+func (c *controller) emitIssues(ctx context.Context, userID, teamID int64, issueIDs []int64) {
+	if c.pubsub == nil {
+		return
+	}
+	for _, id := range issueIDs {
+		_, _ = c.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
+			Action: entity.ActionIssueSync, UserID: userID, TeamID: teamID, ResourceType: entity.ResourceTeamIssue,
+			ResourceID: id, Actor: entity.ActorHuman, Origin: entity.OriginAPI,
+		}})
+	}
+}
+
 func (c *controller) ListTeams(ctx context.Context, userID int64) ([]entity.Team, error) {
 	rows, err := c.repo.ListTeamsForUser(ctx, userID)
 	if err != nil {
@@ -423,11 +437,15 @@ func (c *controller) ListMembers(ctx context.Context, userID, teamID int64) (ent
 // them under the team's lock.
 func (c *controller) RemoveMember(ctx context.Context, ch entity.TeamChange, memberID int64) (int64, error) {
 	var next int64
+	tctx, touched := base.WithTouchedIssues(ctx)
 	err := c.keeping(ctx, base.TeamSkillsLeaving{TeamID: ch.TeamID, UserID: memberID}, func(keep base.TeamSkillCopies) ([]string, error) {
-		n, _, purge, err := c.repo.RemoveTeamMember(ctx, ch.TeamID, ch.UserID, memberID, ch.Version, c.activity(), c.ids.NextID(), keep)
+		n, _, purge, err := c.repo.RemoveTeamMember(tctx, ch.TeamID, ch.UserID, memberID, ch.Version, c.activity(), c.ids.NextID(), keep)
 		next = n
 		return purge, err
 	})
+	if err == nil {
+		c.emitIssues(ctx, ch.UserID, ch.TeamID, touched.IDs())
+	}
 	return next, err
 }
 

@@ -178,6 +178,15 @@ func New(p Params) Controller {
 	}
 }
 
+// emitIssueSyncs tells the members of each issue's team that a clean-up
+// worked it out again. Not counted by telemetry.
+func (c *controller) emitIssueSyncs(ctx context.Context, userID int64, issueIDs []int64) {
+	for _, id := range issueIDs {
+		c.emitEvent(ctx, entity.CRUDEvent{Action: entity.ActionIssueSync, UserID: userID, ResourceType: entity.ResourceTeamIssue,
+			ResourceID: id, Actor: entity.ActorHuman})
+	}
+}
+
 func (c *controller) emitEvent(ctx context.Context, e entity.CRUDEvent) {
 	if c.pubsub == nil {
 		return

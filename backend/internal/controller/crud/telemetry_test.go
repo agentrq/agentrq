@@ -158,6 +158,7 @@ func (s *stubLimiter) AllowTask(int64) bool        { return true }
 func (s *stubLimiter) AllowMessage(int64) bool     { return true }
 func (s *stubLimiter) AllowSkillImport(int64) bool { return s.allowed > 0 }
 func (s *stubLimiter) AllowProject(int64) bool     { return s.allowed > 0 }
+func (s *stubLimiter) AllowIssue(int64) bool       { return s.allowed > 0 }
 func (s *stubLimiter) AllowTelemetry(int64) bool {
 	if s.allowed <= 0 {
 		return false

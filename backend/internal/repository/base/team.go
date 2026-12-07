@@ -391,7 +391,7 @@ func (r *repository) RemoveTeamMember(ctx context.Context, teamID, callerID, use
 		if err := tx.Where("id = ?", m.ID).Delete(&model.TeamMember{}).Error; err != nil {
 			return err
 		}
-		if err := dropMemberProjects(tx, teamID, userID, act.CreatedAt); err != nil {
+		if err := dropMemberProjects(tx, teamID, callerID, userID, act.CreatedAt); err != nil {
 			return err
 		}
 		var shared []int64
@@ -751,7 +751,7 @@ func (r *repository) SetWorkspaceShare(ctx context.Context, s model.WorkspaceSha
 		}
 		if s.HideTasks {
 			// Its tasks held back, the team can no longer follow its work.
-			if err := dropWorkspaceProjects(tx, s.TeamID, s.WorkspaceID); err != nil {
+			if err := dropWorkspaceProjects(tx, s.TeamID, s.WorkspaceID, s.UserID, s.UpdatedAt); err != nil {
 				return err
 			}
 		}
@@ -870,7 +870,7 @@ func (r *repository) DeleteWorkspaceShare(ctx context.Context, workspaceID, team
 		if err := dropTeamSkillChoices(tx, teamID, []int64{workspaceID}); err != nil {
 			return err
 		}
-		if err := dropWorkspaceProjects(tx, teamID, workspaceID); err != nil {
+		if err := dropWorkspaceProjects(tx, teamID, workspaceID, userID, act.CreatedAt); err != nil {
 			return err
 		}
 		act.TeamID, act.ActorUserID, act.Action, act.TargetWorkspaceID = teamID, userID, model.TeamActivityWorkspaceUnshared, &workspaceID
