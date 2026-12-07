@@ -187,8 +187,10 @@ type (
 		PayloadGuidelines string `gorm:"type:text"`
 	}
 
-	// EventTrigger subscribes a workspace to an Event; when the event fires, a task
-	// is created in the target workspace using the stored template.
+	// EventTrigger subscribes a workspace, or a team's project, to an Event;
+	// when the event fires, a task is created in the target workspace, or an
+	// issue in the project, using the stored template. It names one of the
+	// two, never both: the other is 0.
 	EventTrigger struct {
 		ID               int64 `gorm:"primaryKey;autoIncrement:false"`
 		CreatedAt        time.Time
@@ -202,6 +204,7 @@ type (
 		CronSchedule     string `gorm:"type:varchar(64)"`
 		AllowAllCommands bool   `gorm:"default:false"`
 		EmitEventID      int64  `gorm:"index:idx_event_triggers_emit_event_id"` // event this trigger's task emits on completion
+		ProjectID        int64  `gorm:"not null;default:0;index:idx_event_triggers_project_id,where:project_id <> 0"`
 	}
 
 	// Workflow is a named, self-contained graph of events and workspaces
@@ -1090,6 +1093,7 @@ const (
 	ActionIDIssueLinkAdd
 	ActionIDIssueLinkRemove
 	ActionIDIssueLinkCopy
+	ActionIDIssueTriggered
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

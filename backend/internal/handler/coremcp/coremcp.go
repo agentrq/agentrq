@@ -66,6 +66,8 @@ type Params struct {
 	// TaskListeners hears of the task changes the supervisor listens to.
 	// Optional: the server keeps its own when nil.
 	TaskListeners *TaskListeners
+	// EventIssues lists an event's issues for listTasks; nil lists none.
+	EventIssues EventIssues
 }
 
 type Handler interface{}
@@ -113,6 +115,7 @@ func New(p Params) (Handler, error) {
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
 	srv.notifier = p.Notifier
+	srv.eventIssues = p.EventIssues
 	srv.projects, srv.issues, srv.teams, srv.registerAgent = p.Projects, p.Issues, p.Teams, p.RegisterTaskAgent
 	if p.Pano != nil {
 		srv.pano = p.Pano

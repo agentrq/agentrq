@@ -478,6 +478,7 @@ func New(cfg Config) (*App, error) {
 		GitSync:          gitsync.New(),
 		GitQueue:         gitQueue,
 		MemoryPeers:      teamview.MemoryPeersFor(repo),
+		ProjectsEnabled:  cfg.Teams.MaxProjectsPerTeam > 0,
 	})
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.
@@ -707,6 +708,7 @@ func New(cfg Config) (*App, error) {
 		Repository: repo,
 		PubSub:     pubsubSvc,
 		IDGen:      ids,
+		Issues:     issueCtrl,
 	})
 	if err := eventConsumer.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start event consumer")
@@ -810,6 +812,7 @@ func New(cfg Config) (*App, error) {
 
 		OpenAIAppsChallenge: cfg.MCP.OpenAIAppsChallenge,
 		TaskListeners:       taskListeners,
+		EventIssues:         issueCtrl,
 		RegisterTaskAgent:   taskAgentCtrl.Register,
 	}); err != nil {
 		return nil, fmt.Errorf("coremcp handler: %w", err)

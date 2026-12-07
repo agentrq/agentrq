@@ -617,6 +617,8 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDIssueLinkRemove
 	case entity.ActionIssueLinkCopy:
 		action = model.ActionIDIssueLinkCopy
+	case entity.ActionIssueTriggered:
+		action = model.ActionIDIssueTriggered
 	default:
 		return 0, false
 	}

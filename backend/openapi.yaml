@@ -2785,11 +2785,18 @@ paths:
                     items: { $ref: '#/components/schemas/EventTrigger' }
     post:
       tags: [Events]
-      summary: Subscribe a workspace to an event
+      summary: Subscribe a workspace or a team's project to an event
       description: |
         `{{EVENT_PAYLOAD}}` and `{{EVENT_FAQ}}` are substituted into `body`
         when the trigger fires. The title is static text and is never
         substituted.
+
+        A trigger names `workspaceId` (a task is created there) or
+        `projectId` (an issue is created in that team project, in
+        notstarted, as the trigger's owner), never both. A trigger into a
+        project takes no `emitEventId`; its assignee, schedule and command
+        rule are not stored. The caller must be in the project's team, and
+        the project not archived (409).
       requestBody:
         required: true
         content:
@@ -2804,6 +2811,9 @@ paths:
                 type: object
                 properties:
                   eventTrigger: { $ref: '#/components/schemas/EventTrigger' }
+        '403': { description: 'Projects are turned off on this server (a trigger into a project)' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: The project is archived }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /events/{id}/triggers/{triggerID}:
@@ -2842,13 +2852,25 @@ paths:
       - $ref: '#/components/parameters/EventId'
     get:
       tags: [Events]
-      summary: Tasks spawned by this event
+      summary: Tasks and issues spawned by this event
+      description: |
+        The tasks the event's triggers created, and the issues they created
+        in the team projects the caller is in, newest first. Issues come
+        without their descriptions.
       responses:
         '200':
           description: OK
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/TaskList' }
+              schema:
+                type: object
+                properties:
+                  tasks:
+                    type: array
+                    items: { $ref: '#/components/schemas/Task' }
+                  issues:
+                    type: array
+                    items: { $ref: '#/components/schemas/Issue' }
 
   # ── Hooks ───────────────────────────────────────────────────────────────────
   /hooks:
@@ -6543,10 +6565,15 @@ components:
         id: { type: string }
         createdAt: { type: string, format: date-time }
         eventId: { type: string }
-        workspaceId: { type: string }
+        workspaceId:
+          type: string
+          description: The workspace a task is created in; absent for a trigger into a project.
+        projectId:
+          type: string
+          description: The team project an issue is created in; absent for a trigger into a workspace.
         title: { type: string }
         body: { type: string }
-        assignee: { type: string, enum: [human, agent] }
+        assignee: { type: string, enum: [human, agent, ""] }
         cronSchedule: { type: string }
         allowAllCommands: { type: boolean }
         emitEventId:
@@ -6557,8 +6584,10 @@ components:
 
     EventTriggerInput:
       type: object
+      description: Names `workspaceId` or `projectId`, never both.
       properties:
         workspaceId: { type: string }
+        projectId: { type: string }
         title: { type: string }
         body: { type: string }
         assignee: { type: string, enum: [human, agent] }

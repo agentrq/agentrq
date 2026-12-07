@@ -84,6 +84,13 @@ function errorFor(control) {
   const ids = (control.getAttribute('aria-describedby') || '').split(' ')
   return ids.map((id) => document.getElementById(id)).find((n) => n?.dataset.test === 'field-error') ?? null
 }
+// Picks a workspace (w:<id>) or a project (p:<id>) in the trigger's one picker.
+async function pickTarget(el, value) {
+  q(el, 'trigger-target').click()
+  await flush()
+  el.querySelector(`[data-test="trigger-target-option"][data-value="${value}"]`).click()
+  await flush()
+}
 function type(input, value) {
   input.value = value
   input.dispatchEvent(new Event('input'))
@@ -248,17 +255,14 @@ describe('EventTriggerForm', () => {
 
   it('starts at the workspace, and says what is missing under each field', async () => {
     const { el, onSubmit } = await form()
-    expect(document.activeElement).toBe(q(el, 'trigger-workspace'))
+    expect(document.activeElement).toBe(q(el, 'trigger-target'))
     q(el, 'trigger-submit').click()
     await flush()
-    expect(errorFor(q(el, 'trigger-workspace')).textContent.trim()).toBe('Pick the workspace that gets the task.')
+    expect(errorFor(q(el, 'trigger-target')).textContent.trim()).toBe('Pick the workspace or the project that gets it.')
     expect(errorFor(q(el, 'trigger-title')).textContent.trim()).toBe('Give the task a title.')
-    expect(document.activeElement).toBe(q(el, 'trigger-workspace'))
-    const select = q(el, 'trigger-workspace')
-    select.value = 'w2'
-    select.dispatchEvent(new Event('change'))
-    await flush()
-    expect(errorFor(select)).toBeNull()
+    expect(document.activeElement).toBe(q(el, 'trigger-target'))
+    await pickTarget(el, 'w:w2')
+    expect(errorFor(q(el, 'trigger-target'))).toBeNull()
     q(el, 'trigger-submit').click()
     await flush()
     expect(document.activeElement).toBe(q(el, 'trigger-title'))
@@ -307,9 +311,7 @@ describe('EventTriggerForm', () => {
 
   it('warns of YOLO, and never sends it for a human', async () => {
     const { el, onSubmit } = await form()
-    const select = q(el, 'trigger-workspace')
-    select.value = 'w1'
-    select.dispatchEvent(new Event('change'))
+    await pickTarget(el, 'w:w1')
     type(q(el, 'trigger-title'), '  Triage it  ')
     expect(q(el, 'trigger-yolo-warning')).toBeNull()
     const on = q(el, 'trigger-yolo-on').querySelector('input')
@@ -490,9 +492,7 @@ describe('EventDetailView', () => {
     q(el, 'triggers-empty-add').click()
     await flush()
     expect(q(el, 'trigger-add')).toBeNull()
-    const select = q(el, 'trigger-workspace')
-    select.value = 'w1'
-    select.dispatchEvent(new Event('change'))
+    await pickTarget(el, 'w:w1')
     type(q(el, 'trigger-title'), 'New one')
     q(el, 'trigger-submit').click()
     await flush()

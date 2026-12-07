@@ -92,8 +92,8 @@ func FromHTTPRequestToCreateEventTriggerRequestEntity(c fiber.Ctx) *entity.Creat
 	if err := json.Unmarshal(c.BodyRaw(), &payload); err != nil {
 		return nil
 	}
-	workspaceID := monoflake.IDFromBase62(payload.WorkspaceID).Int64()
-	if payload.Title == "" || workspaceID == 0 {
+	workspaceID, projectID, ok := triggerTarget(payload.WorkspaceID, payload.ProjectID)
+	if payload.Title == "" || !ok {
 		return nil
 	}
 	assignee := payload.Assignee
@@ -109,6 +109,7 @@ func FromHTTPRequestToCreateEventTriggerRequestEntity(c fiber.Ctx) *entity.Creat
 		CronSchedule:     payload.CronSchedule,
 		AllowAllCommands: payload.AllowAllCommands,
 		EmitEventID:      monoflake.IDFromBase62(payload.EmitEventID).Int64(),
+		ProjectID:        projectID,
 	}
 }
 
@@ -126,8 +127,8 @@ func FromHTTPRequestToUpdateEventTriggerRequestEntity(c fiber.Ctx) *entity.Updat
 	if err := json.Unmarshal(c.BodyRaw(), &payload); err != nil {
 		return nil
 	}
-	workspaceID := monoflake.IDFromBase62(payload.WorkspaceID).Int64()
-	if payload.Title == "" || workspaceID == 0 {
+	workspaceID, projectID, ok := triggerTarget(payload.WorkspaceID, payload.ProjectID)
+	if payload.Title == "" || !ok {
 		return nil
 	}
 	assignee := payload.Assignee
@@ -143,6 +144,7 @@ func FromHTTPRequestToUpdateEventTriggerRequestEntity(c fiber.Ctx) *entity.Updat
 		CronSchedule:     payload.CronSchedule,
 		AllowAllCommands: payload.AllowAllCommands,
 		EmitEventID:      monoflake.IDFromBase62(payload.EmitEventID).Int64(),
+		ProjectID:        projectID,
 	}
 }
 
@@ -181,7 +183,12 @@ func FromListTasksFromEventResponseEntityToHTTPResponse(rs *entity.ListTasksFrom
 	for i, t := range rs.Tasks {
 		tasks[i] = FromEntityTaskToView(t)
 	}
-	payload, _ := json.Marshal(view.ListTasksResponse{Tasks: tasks})
+	issues := make([]view.Issue, len(rs.Issues))
+	for i, iss := range rs.Issues {
+		issues[i] = FromIssueEntityToView(iss)
+		issues[i].Description = ""
+	}
+	payload, _ := json.Marshal(view.EventTasksResponse{Tasks: tasks, Issues: issues})
 	return payload
 }
 
@@ -197,12 +204,21 @@ func fromEntityEventToView(e entity.Event) view.Event {
 	}
 }
 
+// triggerTarget reads a trigger's workspace and project ids: exactly one of
+// them, a valid id, or not ok.
+func triggerTarget(workspace, project string) (int64, int64, bool) {
+	w, p := monoflake.IDFromBase62(workspace).Int64(), monoflake.IDFromBase62(project).Int64()
+	if w < 0 || p < 0 || (w == 0) == (p == 0) {
+		return 0, 0, false
+	}
+	return w, p, true
+}
+
 func fromEntityEventTriggerToView(t entity.EventTrigger) view.EventTrigger {
 	v := view.EventTrigger{
 		ID:               monoflake.ID(t.ID).String(),
 		CreatedAt:        t.CreatedAt,
 		EventID:          monoflake.ID(t.EventID).String(),
-		WorkspaceID:      monoflake.ID(t.WorkspaceID).String(),
 		Title:            t.Title,
 		Body:             t.Body,
 		Assignee:         t.Assignee,
@@ -211,6 +227,12 @@ func fromEntityEventTriggerToView(t entity.EventTrigger) view.EventTrigger {
 	}
 	if t.EmitEventID != 0 {
 		v.EmitEventID = monoflake.ID(t.EmitEventID).String()
+	}
+	if t.WorkspaceID != 0 {
+		v.WorkspaceID = monoflake.ID(t.WorkspaceID).String()
+	}
+	if t.ProjectID != 0 {
+		v.ProjectID = monoflake.ID(t.ProjectID).String()
 	}
 	return v
 }

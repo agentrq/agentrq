@@ -47,6 +47,8 @@ An issue is one piece of a project's work. It is numbered across the team, `ENG-
 
 While its task runs, **the issue follows it**: started, blocked, completed or rejected, the issue's status changes with the task's, and the issue shows who and which agent worked on it. An issue has one open task at a time, and its status cannot be set by hand while that task is open. Take the task off the issue and the issue keeps its status.
 
+**An event can create issues.** On an event's page, a trigger can name one of your teams' projects instead of a workspace: each time the event fires, an issue is created in that project, not started, with the trigger's title and description (`{{EVENT_SUBJECT}}`, `{{EVENT_PAYLOAD}}` and `{{EVENT_FAQ}}` filled in), and you as its creator. The event's Runs tab lists the issues it created. An archived project gets none until it is unarchived; deleting the project, or leaving the team, deletes the trigger.
+
 Every change is kept in the issue's history: who changed what, from what, to what.
 
 **An issue collects its links.** When an agent's reply, a card or a message on a task working on the issue holds a link, such as a pull request, a run or a Pano doc, the issue shows it too, with the task and the agent it came from. So does the body of a task started from the issue. A Pano doc is shown only while it is shared with the team. You can add a link by hand or remove one; a removed link stays removed when it is mentioned again, until you add it back.
@@ -71,7 +73,7 @@ When a member leaves or is removed, their projects and issues stay. Projects the
 
 ## Limits
 
-The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), how many milestones, links, workspaces and issues one project may hold, and how many links one issue may hold, removed ones included. Each account may create one issue a second and ten a minute. A change past a limit is refused, naming it. An admin can also turn projects off. See [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#teams).
+The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), how many milestones, links, workspaces and issues one project may hold, and how many links one issue may hold, removed ones included. Each account may create one issue a second and ten a minute; issues an event creates do not count, but stop once the project holds its most. A change past a limit is refused, naming it. An admin can also turn projects off. See [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#teams).
 
 ## In the app
 

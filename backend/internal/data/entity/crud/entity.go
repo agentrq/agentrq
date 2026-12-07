@@ -1337,6 +1337,9 @@ type (
 		CronSchedule     string
 		AllowAllCommands bool
 		EmitEventID      int64
+		// ProjectID is the team's project the trigger creates an issue in,
+		// when WorkspaceID is 0.
+		ProjectID int64
 	}
 
 	CreateEventTriggerRequest struct {
@@ -1348,6 +1351,7 @@ type (
 		CronSchedule     string
 		AllowAllCommands bool
 		EmitEventID      int64
+		ProjectID        int64
 		UserID           string
 	}
 
@@ -1383,6 +1387,7 @@ type (
 		CronSchedule     string
 		AllowAllCommands bool
 		EmitEventID      int64
+		ProjectID        int64
 	}
 
 	UpdateEventTriggerResponse struct {
@@ -1401,6 +1406,9 @@ type (
 
 	ListTasksFromEventResponse struct {
 		Tasks []Task
+		// Issues are the ones the event's triggers created in team
+		// projects the user is in.
+		Issues []Issue
 	}
 
 	// Workflow entities (experimental)
@@ -2131,6 +2139,11 @@ const (
 	ActionIssueLinkAdd    Action = 190
 	ActionIssueLinkRemove Action = 191
 	ActionIssueLinkCopy   Action = 192
+	// A team's issue created by an event's trigger into its project, as the
+	// trigger's owner. Emitted by the event consumer; workspace 0, the
+	// issue's team in TeamID. Sent to the members' streams as a created
+	// issue, and counted apart from the issues people and agents create.
+	ActionIssueTriggered Action = 193
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2556,6 +2569,8 @@ func (a Action) String() string {
 		return "issue_link_remove"
 	case ActionIssueLinkCopy:
 		return "issue_link_copy"
+	case ActionIssueTriggered:
+		return "issue_triggered"
 	}
 	return "unknown"
 }

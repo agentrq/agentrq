@@ -174,6 +174,7 @@ const TEAM_READS = (api) => ({
   panoDocs: ({ teamId }) => api.listTeamPanoDocs(teamId),
   panoDoc: ({ teamId, docId }) => api.getTeamPanoDoc(teamId, docId),
   teamWorkspace: ({ teamId, teamWorkspaceId }) => api.getTeamWorkspace(teamId, teamWorkspaceId),
+  projects: ({ teamId, q = '', status = '', limit = 0, cursor = '' }) => api.searchProjects(teamId, { q, status, limit, cursor }),
 })
 
 // A change to a team names the version it was read at; the server refuses one
@@ -1482,30 +1483,34 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
     tool({
       name: 'createEventTrigger',
       description:
-        'Add a trigger, so publishing this event creates a task. In the body, {{EVENT_PAYLOAD}} ' +
+        'Add a trigger, so publishing this event creates a task in a workspace, or an issue in a team\'s project: ' +
+        'name workspaceId or projectId, never both. An issue takes no assignee, cronSchedule, allowAllCommands or emitEventId. ' +
+        'In the body, {{EVENT_PAYLOAD}} ' +
         'and {{EVENT_FAQ}} are replaced with what the publisher sent; in the title, only {{EVENT_SUBJECT}}, ' +
         "the event's one-line subject that a hook sets, such as Jira issue ABC-1234.",
       properties: {
         eventId: str('The event to trigger on.'),
         workspaceId: str('Where the task is created.'),
-        title: str('Task title, which may use {{EVENT_SUBJECT}}; nothing else is substituted.'),
-        body: str('Task body, which may use {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}.'),
+        projectId: str('A team\'s project, from readTeams projects, where an issue is created instead.'),
+        title: str('Task or issue title, which may use {{EVENT_SUBJECT}}; nothing else is substituted.'),
+        body: str('Task body or issue description, which may use {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}.'),
         assignee: str('"agent" or "human". Defaults to "agent".'),
         cronSchedule: str('Optional cron expression.'),
         allowAllCommands: bool('Let the created task run commands unprompted.'),
         emitEventId: str('Optional second event published when the created task completes.'),
       },
-      required: ['eventId', 'workspaceId', 'title'],
+      required: ['eventId', 'title'],
       screen: before(eventPage),
       run: ({ eventId, ...trigger }) => api.createEventTrigger(eventId, trigger),
     }),
     tool({
       name: 'updateEventTrigger',
-      description: 'Change what a trigger creates.',
+      description: 'Change what a trigger creates, and where: workspaceId for a task or projectId for an issue, never both.',
       properties: {
         eventId: str('The event the trigger belongs to.'),
         triggerId: str('The trigger being changed.'),
         workspaceId: str('Where the task is created.'),
+        projectId: str('A team\'s project, from readTeams projects, where an issue is created instead.'),
         title: str('Task title.'),
         body: str('Task body.'),
         assignee: str('"agent" or "human".'),
@@ -1513,7 +1518,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         allowAllCommands: bool('Let the created task run commands unprompted.'),
         emitEventId: str('Optional second event published on completion.'),
       },
-      required: ['eventId', 'triggerId', 'workspaceId', 'title'],
+      required: ['eventId', 'triggerId', 'title'],
       screen: before(eventPage),
       run: ({ eventId, triggerId, ...trigger }) => api.updateEventTrigger(eventId, triggerId, trigger),
     }),
@@ -1528,7 +1533,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
     }),
     tool({
       name: 'listEventTasks',
-      description: 'Tasks that were spawned by an event.',
+      description: 'Tasks that were spawned by an event, and the issues it created in projects.',
       properties: { eventId: str('The event ID.') },
       required: ['eventId'],
       readOnly: true,
@@ -1783,13 +1788,16 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         'A team\'s shared work, read-only: workspaces (each with the sharedName it shows under), ' +
         'tasks (status, workspace, member), task (taskId), analytics (range; workspace: one team workspace), ' +
         'panoDocs (docs members shared), panoDoc (docId). panoShares (docId: the teams a doc of yours is shared with). ' +
-        'teamWorkspace (teamWorkspaceId: its mission and self-learning note).',
+        'teamWorkspace (teamWorkspaceId: its mission and self-learning note). ' +
+        'projects (a page of them; q, status, limit, cursor): an event trigger\'s projectId.',
       properties: {
         action: { type: 'string', enum: Object.keys(TEAM_READS({})), description: 'What to read.' },
         ...TEAM_FIELDS,
         teamWorkspaceId: TEAM_WORKSPACE_ID,
         taskId: TASK_ID,
-        status: str('Comma-separated task statuses to keep, e.g. "ongoing,blocked".'),
+        status: str('Comma-separated task statuses to keep, e.g. "ongoing,blocked". For projects: statuses, "active" or "all"; archived ones only when named.'),
+        q: str('For projects: words in the name.'),
+        cursor: str('For projects: nextCursor of the page before.'),
         workspace: str('A team workspace\'s sharedName, as the workspaces action reports it: only its tasks or analytics.'),
         range: str('For analytics: a range such as "7d" or "30d". Defaults to "7d".'),
         member: str('A member\'s user ID: only their tasks.'),

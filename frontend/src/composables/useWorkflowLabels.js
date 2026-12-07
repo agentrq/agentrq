@@ -68,8 +68,9 @@ export function nodeTooltip(node) {
  * node itself only has room for the first half.
  */
 function taskLine(target) {
+  const where = target?.projectId ? 'Project' : 'Workspace';
   const title = target?.title?.trim();
-  return title ? `Workspace · creates "${title}"` : 'Workspace';
+  return title ? `${where} · creates "${title}"` : where;
 }
 
 function scheduleLine(target) {

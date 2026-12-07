@@ -1346,9 +1346,18 @@ export async function fetchEventTriggers(eventId) {
   return res.json();
 }
 
-export async function createEventTrigger(eventId, { workspaceId, title, body, assignee = 'agent', cronSchedule = '', allowAllCommands = false, emitEventId = '' }) {
+// A trigger names a workspace, where it creates a task, or a team's project,
+// where it creates an issue; never both. An issue has no assignee, schedule,
+// YOLO mode or event to fire, so a project's trigger sends none.
+function triggerPayload({ workspaceId = '', projectId = '', title, body, assignee = 'agent', cronSchedule = '', allowAllCommands = false, emitEventId = '' }) {
+  if (projectId) return { projectId, title, body };
   const payload = { workspaceId, title, body, assignee, cronSchedule, allowAllCommands };
   if (emitEventId) payload.emitEventId = emitEventId;
+  return payload;
+}
+
+export async function createEventTrigger(eventId, trigger) {
+  const payload = triggerPayload(trigger);
   const res = await apiFetch(`${API_BASE_URL}/events/${eventId}/triggers`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1358,9 +1367,8 @@ export async function createEventTrigger(eventId, { workspaceId, title, body, as
   return res.json();
 }
 
-export async function updateEventTrigger(eventId, triggerId, { workspaceId, title, body, assignee = 'agent', cronSchedule = '', allowAllCommands = false, emitEventId = '' }) {
-  const payload = { workspaceId, title, body, assignee, cronSchedule, allowAllCommands };
-  if (emitEventId) payload.emitEventId = emitEventId;
+export async function updateEventTrigger(eventId, triggerId, trigger) {
+  const payload = triggerPayload(trigger);
   const res = await apiFetch(`${API_BASE_URL}/events/${eventId}/triggers/${triggerId}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },

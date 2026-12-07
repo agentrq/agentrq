@@ -450,9 +450,12 @@ func clearTaskIssues(tx *gorm.DB, tasks []model.Task) error {
 	return tx.Model(&model.Task{}).Where("id IN ?", ids).UpdateColumn("issue_id", 0).Error
 }
 
-// deleteProjectParts deletes a project's milestones, links and workspaces,
-// and its issues with their history.
+// deleteProjectParts deletes a project's milestones, links, workspaces and
+// event triggers, and its issues with their history.
 func deleteProjectParts(tx *gorm.DB, projectID int64) error {
+	if err := deleteProjectTriggers(tx, projectID); err != nil {
+		return err
+	}
 	issues := tx.Model(&model.Issue{}).Select("id").Where("project_id = ?", projectID)
 	if err := tx.Where("issue_id IN (?)", issues).Delete(&model.IssueActivity{}).Error; err != nil {
 		return err
@@ -469,16 +472,21 @@ func deleteProjectParts(tx *gorm.DB, projectID int64) error {
 }
 
 // deleteTeamProjects deletes a team's projects with their milestones,
-// links, workspaces and issues, and takes its members' tasks off those
-// issues, as the team goes; the tasks stay, they are their owners'. The
-// tasks' rows are taken first, as every change to tasks and projects takes
-// them. Then the projects go: a part or issue being added holds its
+// links, workspaces, event triggers and issues, and takes its members' tasks
+// off those issues, as the team goes; the tasks stay, they are their owners'.
+// The tasks' rows are taken first, as every change to tasks and projects
+// takes them. Then the projects go: a part or issue being added holds its
 // project's row, so it commits before that delete and is deleted after it.
+// Their event triggers go just before them, found through them; saving one
+// holds the team's row, which the team's delete holds already.
 func deleteTeamProjects(tx *gorm.DB, teamID int64) error {
 	onIssues := func() *gorm.DB {
 		return tx.Model(&model.Task{}).Where("issue_id <> 0 AND issue_id IN (?)", teamIssues(tx, teamID))
 	}
 	if _, err := lockTasks(onIssues()); err != nil {
+		return err
+	}
+	if err := deleteTeamProjectTriggers(tx, teamID, 0); err != nil {
 		return err
 	}
 	if err := tx.Where("team_id = ?", teamID).Delete(&model.Project{}).Error; err != nil {
@@ -888,9 +896,10 @@ func (r *repository) RemoveProjectWorkspace(ctx context.Context, ch ProjectChang
 // dropMemberProjects clears what a member leaving the team held on its
 // projects: their tasks on its issues (unlinked, put down to callerID), their
 // assignments and their being an issue's worker, their lead, their
-// workspaces, and the links to their Pano docs shared with it. Run it before
-// their shares go. The rows go in the one order: the tasks', the projects',
-// then every issue's it changes, in id order.
+// workspaces, their event triggers into its projects, and the links to their
+// Pano docs shared with it. Run it before their shares go. The rows go in the
+// one order: the tasks', the projects', then every issue's it changes, in id
+// order.
 func dropMemberProjects(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error {
 	mine := func() *gorm.DB {
 		return tx.Model(&model.Task{}).Where("user_id = ? AND issue_id <> 0 AND issue_id IN (?)", userID, teamIssues(tx, teamID))
@@ -951,6 +960,9 @@ func dropMemberProjects(tx *gorm.DB, teamID, callerID, userID int64, at time.Tim
 		}
 	}
 	if err := tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&model.ProjectWorkspace{}).Error; err != nil {
+		return err
+	}
+	if err := deleteTeamProjectTriggers(tx, teamID, userID); err != nil {
 		return err
 	}
 	docs := tx.Model(&model.PanoDocShare{}).Select("doc_id").Where("team_id = ? AND user_id = ?", teamID, userID)

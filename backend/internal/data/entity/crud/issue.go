@@ -322,6 +322,17 @@ type CreateIssueRequest struct {
 	Fields IssueFields
 }
 
+// TriggeredIssueRequest creates an issue in a project for an event's
+// trigger, as its owner, UserID: TriggerID is the event's id, as a
+// triggered task's is.
+type TriggeredIssueRequest struct {
+	UserID      int64
+	ProjectID   int64
+	TriggerID   int64
+	Title       string
+	Description string
+}
+
 // UpdateIssueRequest changes an issue from Version.
 type UpdateIssueRequest struct {
 	UserID  int64

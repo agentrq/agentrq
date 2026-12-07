@@ -273,6 +273,8 @@ export default defineConfig({
         'src/utils/projects.js',
         'src/utils/projectGlyphs.js',
         'src/components/projects/*.vue',
+        'src/components/TriggerTargetPicker.vue',
+        'src/composables/useTriggerProjects.js',
         'src/composables/useProjects.js',
         'src/views/TeamProjectsView.vue',
         'src/views/TeamProjectView.vue',

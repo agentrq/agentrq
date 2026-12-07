@@ -68,12 +68,15 @@ type Controller interface {
 	// RemoveLink hides the link ref.ID for good: the next mention of it
 	// does not bring it back.
 	RemoveLink(ctx context.Context, ref entity.IssueRef) error
+	Triggers
 }
 
 // Repository is what the controller reads and writes.
 type Repository interface {
 	GetTeamMember(ctx context.Context, teamID, userID int64) (model.TeamMember, error)
 	CreateIssue(ctx context.Context, iss model.Issue, maxIssues int64) (base.IssueRow, error)
+	CreateTriggeredIssue(ctx context.Context, iss model.Issue, maxIssues int64) (base.IssueRow, error)
+	ListEventIssues(ctx context.Context, userID, eventID int64) ([]base.IssueRow, error)
 	GetIssue(ctx context.Context, userID, teamID, issueID int64) (base.IssueRow, error)
 	GetIssueByNumber(ctx context.Context, userID, teamID, number int64) (base.IssueRow, error)
 	SearchIssues(ctx context.Context, f base.IssueFilter) ([]base.IssueRow, error)
