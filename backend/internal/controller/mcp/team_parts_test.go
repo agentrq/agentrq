@@ -555,6 +555,7 @@ func TestWorkspaceIssues_SearchStaysInTheWorkspacesProjects(t *testing.T) {
 	}
 	wpRefused(t, backend, "issue", "search", map[string]any{"projectId": wpID(wpOld)}, "search never lists the issues of an archived project")
 	wpRefused(t, backend, "issue", "search", map[string]any{"projectId": wpID(wpOther)}, "not found")
+	wpRefused(t, backend, "issue", "search", map[string]any{"projectId": "!!"}, `projectId "!!" is not an id`)
 	wpRefused(t, backend, "issue", "search", map[string]any{"status": "nope"}, "a filter is not valid")
 
 	both := g.server(wpBoth, true)
