@@ -15,6 +15,16 @@
 import { marked } from 'marked';
 
 import '../utils/markedAutolinks';
+import { GITHUB_MARK } from '../utils/githubConnect';
+
+// The GitLab mark, from Simple Icons (CC0).
+const GITLAB_MARK = 'm23.6004 9.5927-.0337-.0862L20.3.9814a.851.851 0 0 0-.3362-.405.8748.8748 0 0 0-.9997.0539.8748.8748 0 0 0-.29.4399l-2.2055 6.748H7.5375l-2.2057-6.748a.8573.8573 0 0 0-.29-.4412.8748.8748 0 0 0-.9997-.0537.8585.8585 0 0 0-.3362.4049L.4332 9.5015l-.0325.0862a6.0657 6.0657 0 0 0 2.0119 7.0105l.0113.0087.03.0213 4.976 3.7264 2.462 1.8633 1.4995 1.1321a1.0085 1.0085 0 0 0 1.2197 0l1.4995-1.1321 2.4619-1.8633 5.006-3.7489.0125-.01a6.0682 6.0682 0 0 0 2.0094-7.003z';
+
+/** The host's mark a numbered link (`classifyLink`'s `mark`) is drawn with, as a 24-unit path. */
+export const LINK_MARKS = { github: GITHUB_MARK, gitlab: GITLAB_MARK };
+
+/** The chain a link without a host's mark is drawn with, as a 24-unit stroke path. */
+export const LINK_ICON = 'M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1';
 
 /** The groups, in the order the panel lists them. */
 export const LINK_GROUPS = [
@@ -32,15 +42,12 @@ const GITHUB_KINDS = { pull: 'pr', issues: 'issue', 'actions/runs': 'run' };
 // self-hosted GitLab is recognised too; the namespace may hold subgroups.
 const GITLAB_ITEM = /^\/(.+)\/([^/]+)\/-\/(merge_requests|issues|work_items|pipelines)\/(\d+)(?:\/|$)/;
 const GITLAB_KINDS = { merge_requests: 'pr', issues: 'issue', work_items: 'issue', pipelines: 'run' };
-// A teammate's task in team mode is the same task, so it keys the same.
-const TASK_PATHS = [
-  /^\/workspaces\/([^/]+)\/tasks\/([^/]+)\/?$/,
-  /^\/tasks\/[^/]+\/([^/]+)\/([^/]+)\/?$/,
-  /^\/teams\/[^/]+\/workspaces\/([^/]+)\/tasks\/([^/]+)\/?$/,
-];
+const TASK_PATHS = [/^\/workspaces\/([^/]+)\/tasks\/([^/]+)\/?$/, /^\/tasks\/[^/]+\/([^/]+)\/([^/]+)\/?$/];
 // A team's issue, by its identifier (`ENG-42`).
 const ISSUE_PATH = /^\/teams\/([^/]+)\/issues\/([A-Z]{3}-\d+)\/?$/;
 const PANO_PATH = /^\/pano\/([^/]+)\/?$/;
+// A page under a team (`/teams/<id>/pano/<doc>`) is the same page as without it.
+const TEAM_PREFIX = /^\/teams\/[^/]+(?=\/)/;
 
 // Messages keep their objects while the task is open, so each is lexed once,
 // and again only if its text changes.
@@ -159,8 +166,9 @@ export function classifyLink(link, origin) {
 
   if (url.origin === origin) {
     const to = url.pathname + url.search + url.hash;
+    const path = url.pathname.replace(TEAM_PREFIX, '');
     for (const pattern of TASK_PATHS) {
-      const task = url.pathname.match(pattern);
+      const task = path.match(pattern);
       if (task && task[2] !== 'new') {
         return { kind: 'task', key: `${task[1]}/${task[2]}`, to, taskId: task[2], label: text || task[2] };
       }
@@ -169,7 +177,7 @@ export function classifyLink(link, origin) {
     if (issue) {
       return { kind: 'issue', key: `${issue[1]}/${issue[2]}`, to, label: text || issue[2] };
     }
-    const pano = url.pathname.match(PANO_PATH);
+    const pano = path.match(PANO_PATH);
     if (pano && pano[1] !== 'new' && pano[1] !== 'chat') {
       return { kind: 'pano', key: pano[1], to, label: text || pano[1] };
     }
@@ -219,6 +227,18 @@ export function taskLinks(task, { origin, taskId, panoDocs = [] }) {
     byKind[found.kind].push(found);
   }
 
-  const groups = LINK_GROUPS.map((g) => ({ ...g, links: byKind[g.kind] })).filter((g) => g.links.length);
+  return groupLinks(Object.values(byKind).flat());
+}
+
+/**
+ * Links already read (each with the `kind` `classifyLink` gives it) in
+ * `LINK_GROUPS`' groups and order, each group keeping the links' own order;
+ * an empty group is left out.
+ *
+ * @param {Array<{ kind: string }>} links
+ * @returns {{ total: number, groups: Array<{ kind: string, label: string, links: object[] }> }}
+ */
+export function groupLinks(links) {
+  const groups = LINK_GROUPS.map((g) => ({ ...g, links: links.filter((l) => l.kind === g.kind) })).filter((g) => g.links.length);
   return { total: groups.reduce((n, g) => n + g.links.length, 0), groups };
 }
