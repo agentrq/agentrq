@@ -9,6 +9,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/getsentry/sentry-go"
 	"github.com/rs/zerolog"
 	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
@@ -24,7 +25,8 @@ const (
 
 // Logger writes GORM's log through zlog, at GORM's default level. A lookup
 // that finds no row is not logged: it is an expected outcome, which the
-// repository returns as ErrNotFound.
+// repository returns as ErrNotFound. A failed query is also reported to
+// Sentry, when it is on, unless its caller cancelled it.
 var Logger logger.Interface = gormLogger{level: logger.Warn}
 
 type gormLogger struct {
@@ -57,9 +59,10 @@ func (l gormLogger) Trace(_ context.Context, begin time.Time, fc func() (string,
 	elapsed := time.Since(begin)
 	var ev *zerolog.Event
 	var msg string
+	failed := false
 	switch {
 	case err != nil && l.level >= logger.Error && !errors.Is(err, gorm.ErrRecordNotFound):
-		ev, msg = zlog.Error().Err(err), "query failed"
+		ev, msg, failed = zlog.Error().Err(err), "query failed", true
 	case elapsed > slowQuery && l.level >= logger.Warn:
 		ev, msg = zlog.Warn(), "slow query"
 	case l.level >= logger.Info:
@@ -70,5 +73,25 @@ func (l gormLogger) Trace(_ context.Context, begin time.Time, fc func() (string,
 	sql, rows := fc()
 	// FileWithLineNum must be called here: it skips a fixed number of frames
 	// to reach the repository method that ran the query.
-	ev.Str("caller", utils.FileWithLineNum()).Str("sql", sql).Int64("rows", rows).Dur("elapsed", elapsed).Msg(_logPrefix + msg)
+	caller := utils.FileWithLineNum()
+	ev.Str("caller", caller).Str("sql", sql).Int64("rows", rows).Dur("elapsed", elapsed).Msg(_logPrefix + msg)
+	if failed {
+		reportQueryError(err, caller)
+	}
+}
+
+// reportQueryError sends a failed query to Sentry, tagged with the repository
+// line that ran it. The SQL stays out: its values may be anybody's data. A
+// query its caller cancelled, such as a closed request's, is not a fault.
+// Sentry off, the hub's client is a no-op one, which sends nothing.
+func reportQueryError(err error, caller string) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	hub := sentry.CurrentHub()
+	hub.WithScope(func(scope *sentry.Scope) {
+		scope.SetTag("component", "gorm")
+		scope.SetTag("caller", caller)
+		hub.CaptureException(err)
+	})
 }
