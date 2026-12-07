@@ -112,6 +112,21 @@ describe('Toast', () => {
     expect(useToasts().toasts.value).toHaveLength(0)
   })
 
+  it('runs an action, under its own label, when the link is one', async () => {
+    const run = vi.fn()
+    useToasts().addToast('/home/me/Downloads/a.pdf', 'success', 'Downloaded a.pdf', null, { run, label: 'Show in folder' })
+    const el = await mount()
+
+    expect(el.querySelector('.toast').classList.contains('clickable')).toBe(true)
+    expect(el.querySelector('.toast-link').textContent).toBe('Show in folder')
+    el.querySelector('.toast').click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(push).not.toHaveBeenCalled()
+    expect(useToasts().toasts.value).toHaveLength(0)
+  })
+
   it('keeps the whole message on hover, since only two lines show', async () => {
     const long = 'word '.repeat(80).trim()
     useToasts().addToast(long, 'error', 'Error')

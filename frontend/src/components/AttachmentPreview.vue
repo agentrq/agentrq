@@ -36,8 +36,18 @@ useEscapeKey(() => {
   emit('close')
 })
 
-function download() {
-  return downloadAttachment(props.attachment, { source: props.src, fallback: props.publicLink || props.src })
+// The file is read whole before it is saved, which takes a while for a large
+// one: the button says so, and a second click waits for the first.
+const downloading = ref(false)
+
+async function download() {
+  if (downloading.value) return
+  downloading.value = true
+  try {
+    await downloadAttachment(props.attachment, { source: props.src, fallback: props.publicLink || props.src })
+  } finally {
+    downloading.value = false
+  }
 }
 
 async function copyLink() {
@@ -87,10 +97,12 @@ async function copyLink() {
              A click saves from that route instead, so the file keeps its name and type. -->
         <a :href="publicLink || src" :download="attachment.filename"
            :target="publicLink ? '_blank' : undefined" :rel="publicLink ? 'noopener noreferrer' : undefined" @click.prevent="download"
-           title="Download" aria-label="Download"
-           class="shrink-0 flex items-center gap-2 px-3 @min-[40rem]:px-4 py-2 rounded-sm bg-white text-black text-[10px] font-semibold hover:bg-gray-100 transition-all">
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-          <span class="hidden @min-[40rem]:inline">Download</span>
+           :title="downloading ? 'Downloading…' : 'Download'" aria-label="Download" :aria-busy="downloading"
+           class="shrink-0 flex items-center justify-center gap-2 @min-[40rem]:min-w-[8.5rem] px-3 @min-[40rem]:px-4 py-2 rounded-sm bg-white text-black text-[10px] font-semibold hover:bg-gray-100 transition-all"
+           :class="{ 'cursor-wait': downloading }">
+          <svg v-if="downloading" class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 12a8 8 0 018-8v8H4z" /></svg>
+          <svg v-else class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+          <span class="hidden @min-[40rem]:inline">{{ downloading ? 'Downloading…' : 'Download' }}</span>
         </a>
         <!-- The public link, never the signed-in route: in the desktop app that route is
              on app:// and would open in-app, not in the browser. -->

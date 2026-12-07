@@ -132,6 +132,42 @@ describe('Download', () => {
     button('Download').click()
     expect(downloadAttachment).toHaveBeenCalledWith(att, { source: SRC, fallback: SRC })
   })
+
+  it('says it is downloading until the file is saved, and ignores clicks meanwhile', async () => {
+    let finish
+    downloadAttachment.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    mount(file('text/csv'))
+    const link = button('Download')
+    expect(link.getAttribute('aria-busy')).toBe('false')
+
+    link.click()
+    await nextTick()
+    expect(link.getAttribute('aria-busy')).toBe('true')
+    expect(link.getAttribute('title')).toBe('Downloading…')
+    expect(link.textContent.trim()).toBe('Downloading…')
+    expect(link.classList.contains('cursor-wait')).toBe(true)
+    expect(link.querySelector('svg').classList.contains('animate-spin')).toBe(true)
+
+    link.click()
+    expect(downloadAttachment).toHaveBeenCalledTimes(1)
+
+    finish(true)
+    await vi.waitFor(() => expect(link.getAttribute('aria-busy')).toBe('false'))
+    expect(link.textContent.trim()).toBe('Download')
+    expect(link.querySelector('svg').classList.contains('animate-spin')).toBe(false)
+  })
+
+  it('lets the button go again when saving throws', async () => {
+    downloadAttachment.mockImplementationOnce(() => Promise.reject(new Error('no')))
+    mount(file('text/csv'))
+    const errors = []
+    app.config.errorHandler = (e) => errors.push(e)
+    button('Download').click()
+    await vi.waitFor(() => expect(errors).toHaveLength(1))
+    expect(button('Download').getAttribute('aria-busy')).toBe('false')
+    button('Download').click()
+    expect(downloadAttachment).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('Copy link', () => {

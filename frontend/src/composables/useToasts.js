@@ -24,6 +24,8 @@ let nextId = 0;
 export function useToasts() {
   // `link`, when given, is `{ taskId, workspaceId }` — where clicking the
   // toast (not its close button) should navigate. Falsy ids mean no link.
+  // `{ path }` navigates to a path and `{ run }` calls a function instead;
+  // either may carry a `label` for the link line.
   //
   // `card`, when given, is what a stream toast adds: `kind` (which status icon
   // and pill to show), `eyebrow` (the workspace it happened in) and, for a
