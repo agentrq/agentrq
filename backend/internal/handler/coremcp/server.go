@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -184,11 +185,18 @@ var errTitleRequired = errors.New("title is required")
 var errSinceRequired = errors.New("since is required: an RFC3339 time, like 2026-10-26T09:00:00Z, or the now of your last changes call")
 
 func errorResponse(err error) *mcp.CallToolResult {
+	text := err.Error()
+	// A stale write is told the version now, which REST sends as a field of
+	// its own.
+	var stale *entity.TeamVersionError
+	if errors.As(err, &stale) {
+		text = fmt.Sprintf("%s (version now %d)", text, stale.Version)
+	}
 	return &mcp.CallToolResult{
 		IsError: true,
 		Content: []mcp.Content{
 			&mcp.TextContent{
-				Text: err.Error(),
+				Text: text,
 			},
 		},
 	}

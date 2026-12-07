@@ -105,15 +105,20 @@ func (t *tpTeams) ListTeams(ctx context.Context, userID int64) ([]entity.Team, e
 	rows, err := t.repo.ListTeamsForUser(ctx, userID)
 	out := make([]entity.Team, len(rows))
 	for i, r := range rows {
-		out[i] = entity.Team{ID: r.ID, Name: r.Name, IssueKey: r.IssueKey}
+		out[i] = entity.Team{ID: r.ID, Name: r.Name, Version: r.Version, IssueKey: r.IssueKey}
 	}
 	return out, err
 }
 
-// tpAgents is a supervisor's agent running a model.
-type tpAgents struct{ models *agentlink.ModelsSnapshot }
+// tpAgents is a supervisor's agent running a model, and attached as
+// client when it is set.
+type tpAgents struct {
+	models *agentlink.ModelsSnapshot
+	client *agentlink.ClientInfo
+}
 
 func (a tpAgents) IsAgentConnected(int64) bool                 { return true }
+func (a tpAgents) AgentClient(int64) *agentlink.ClientInfo     { return a.client }
 func (a tpAgents) AgentModels(int64) *agentlink.ModelsSnapshot { return a.models }
 
 type tpRig struct {
@@ -378,7 +383,7 @@ func TestTeamParts_Projects(t *testing.T) {
 	if up["status"] != "ongoing" || up["lead"] != nil || up["version"] != float64(2) {
 		t.Errorf("updated %v", up)
 	}
-	g.refused(t, alice, "project", "update", map[string]any{"teamId": core, "projectId": pid, "version": 1, "name": "x"}, "")
+	g.refused(t, alice, "project", "update", map[string]any{"teamId": core, "projectId": pid, "version": 1, "name": "x"}, "someone changed this project: reload it and try again (version now 2)")
 	g.refused(t, alice, "project", "update", map[string]any{"teamId": core, "projectId": pid, "version": 2, "leadUserId": "!"}, "leadUserId is not a user id")
 	g.refused(t, alice, "project", "update", map[string]any{"projectId": pid, "version": 2}, "send teamId")
 
@@ -543,6 +548,9 @@ func TestTeamParts_Issues(t *testing.T) {
 	if d := g.ok(t, alice, "issue", "get", map[string]any{"issueId": "ENG-1", "teamId": id62(tpOps)}); d["issue"].(map[string]any)["title"] != "Ops login" {
 		t.Errorf("ops' ENG-1: %v", d)
 	}
+	if got := identifiers(g.ok(t, alice, "issue", "search", map[string]any{"q": "ENG-1", "teamId": id62(tpOps)}), "issues"); strings.Join(got, ",") != "ENG-1" {
+		t.Errorf("ops' ENG-1 searched: %v", got)
+	}
 
 	// Issues are created at most 10 a minute, as on the page.
 	g.limiter.issues = 0
@@ -588,7 +596,14 @@ func TestTeamParts_TeamOfACall(t *testing.T) {
 
 // A server built without the team controllers says so on every action.
 func TestTeamParts_UnavailableWithoutControllers(t *testing.T) {
-	s := &WorkspaceServer{}
+	g := newTeamPartsRig(t)
+	for _, s := range []*WorkspaceServer{{}, {issues: g.srv.issues, teams: g.srv.teams}, {issues: g.srv.issues, projects: g.srv.projects}} {
+		unavailable(t, s)
+	}
+}
+
+func unavailable(t *testing.T, s *WorkspaceServer) {
+	t.Helper()
 	ctx := as(tpBob)
 	for _, tool := range s.tools() {
 		if tool.Name != "project" && tool.Name != "issue" {
@@ -605,14 +620,18 @@ func TestTeamParts_UnavailableWithoutControllers(t *testing.T) {
 	}
 }
 
-// Who a write is recorded as: the supervisor workspace, and its agent when
-// the client named itself, with the model it runs.
+// Who a write is recorded as: the supervisor workspace, the first not
+// archived, and its agent when the client named itself, with the model it
+// runs. A write whose workspaces cannot be read is refused.
 func TestTeamParts_WritesAsTheSupervisor(t *testing.T) {
 	g := newTeamPartsRig(t)
 	ctx := as(tpAlice)
 	named := &mcp.CallToolRequest{Session: &mcp.ServerSession{}}
 	got := func(req *mcp.CallToolRequest) (int64, entity.TaskAgent) {
-		c := g.srv.asSupervisor(ctx, req)
+		c, err := g.srv.asSupervisor(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if entity.GetOrigin(c) != entity.OriginMCP {
 			t.Errorf("not an agent's write")
 		}
@@ -627,10 +646,18 @@ func TestTeamParts_WritesAsTheSupervisor(t *testing.T) {
 	if clientName(&mcp.CallToolRequest{}) != "" {
 		t.Errorf("a request without a session has a client")
 	}
-	g.crud.listErr = errors.New("down")
-	if ws, _ := got(nil); ws != 0 {
-		t.Errorf("workspaces unreadable: %d", ws)
+	if g.crud.listed.IncludeArchived {
+		t.Errorf("archived workspaces are read: %+v", g.crud.listed)
 	}
+	g.crud.workspaces = []entity.Workspace{{ID: tpSupervisor, Name: "supervisor"}, {ID: 8, Name: "supervisor"}}
+	if ws, _ := got(nil); ws != tpSupervisor {
+		t.Errorf("two named supervisor: %d, want the first", ws)
+	}
+	g.crud.listErr = errors.New("down")
+	if _, err := g.srv.asSupervisor(ctx, nil); err == nil || err.Error() != "down" {
+		t.Errorf("workspaces unreadable: %v", err)
+	}
+	g.refused(t, ctx, "issue", "create", map[string]any{"teamId": id62(tpCore), "projectId": id62(tpLaunch), "title": "x"}, "down")
 	g.crud.listErr = nil
 	g.crud.workspaces = []entity.Workspace{{ID: tpBackend, Name: "backend"}, {ID: 9, Name: "supervisor", ForkOfID: tpBackend}}
 	if ws, _ := got(nil); ws != 0 {
@@ -647,7 +674,8 @@ func TestTeamParts_TheSupervisorsAgent(t *testing.T) {
 	g.srv.server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			if call, ok := req.(*mcp.CallToolRequest); ok {
-				seen = append(seen, entity.GetTaskAgent(g.srv.asSupervisor(as(tpAlice), call)))
+				sctx, _ := g.srv.asSupervisor(as(tpAlice), call)
+				seen = append(seen, entity.GetTaskAgent(sctx))
 			}
 			return next(ctx, method, req)
 		}
@@ -668,14 +696,101 @@ func TestTeamParts_TheSupervisorsAgent(t *testing.T) {
 	t.Cleanup(func() { _ = cs.Close() })
 	help := &mcp.CallToolParams{Name: "help", Arguments: map[string]any{}}
 	_, _ = cs.CallTool(ctx, help)
+	// The client's own name wins over the agent attached to the supervisor.
+	g.srv.agents = tpAgents{client: &agentlink.ClientInfo{Name: "claude-code"}}
+	_, _ = cs.CallTool(ctx, help)
 	g.srv.agents = tpAgents{}
 	_, _ = cs.CallTool(ctx, help)
 	g.srv.agents = nil
 	_, _ = cs.CallTool(ctx, help)
 	g.srv.registerAgent = nil
 	_, _ = cs.CallTool(ctx, help)
-	want := []entity.TaskAgent{{Name: "gemini-cli", Model: "opus", ID: 77}, {Name: "gemini-cli", ID: 77}, {Name: "gemini-cli", ID: 77}, {}}
+	want := []entity.TaskAgent{{Name: "gemini-cli", Model: "opus", ID: 77}, {Name: "gemini-cli", ID: 77}, {Name: "gemini-cli", ID: 77},
+		{Name: "gemini-cli", ID: 77}, {}}
 	if fmt.Sprint(seen) != fmt.Sprint(want) {
 		t.Errorf("agents %+v\nwant %+v", seen, want)
+	}
+}
+
+// A call that carries no client name, as a tool call over the stateless
+// server from a client older than protocol 2026-07-28 does, names the agent
+// attached to the supervisor workspace, with the model it runs.
+func TestTeamParts_AnUnnamedClientIsTheSupervisorsAgent(t *testing.T) {
+	g := newTeamPartsRig(t)
+	g.srv.agents = tpAgents{models: &agentlink.ModelsSnapshot{CurrentModel: "opus"}, client: &agentlink.ClientInfo{Name: "claude-code"}}
+	ctx := as(tpAlice)
+	unnamed := &mcp.CallToolRequest{Session: &mcp.ServerSession{}}
+	c, err := g.srv.asSupervisor(ctx, unnamed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := entity.GetTaskAgent(c); got.Name != "claude-code" || got.Model != "opus" || got.ID != 77 {
+		t.Errorf("the agent: %+v", got)
+	}
+	// The history of what it files names that agent.
+	d := g.ok(t, ctx, "issue", "create", map[string]any{"teamId": id62(tpCore), "projectId": id62(tpLaunch), "title": "Unnamed client"})
+	var agentID int64
+	g.db.Model(&model.IssueActivity{}).Select("agent_id").Where("issue_id = ?", monoflake.IDFromBase62(d["issue"].(map[string]any)["id"].(string)).Int64()).Scan(&agentID)
+	if agentID != 77 {
+		t.Errorf("the history's agent: %d", agentID)
+	}
+}
+
+// A team's first project needs its issue key and the team's version, which
+// the refusal gives, since no tool here reads a team.
+func TestTeamParts_FirstProjectOfATeamWithoutAKey(t *testing.T) {
+	g := newTeamPartsRig(t)
+	alice, web := as(tpAlice), id62(tpWeb)
+	g.db.Model(&model.Team{}).Where("id = ?", tpWeb).Updates(map[string]any{"issue_key": "", "version": 3})
+	g.refused(t, alice, "project", "create", map[string]any{"teamId": web, "name": "Site"},
+		"set the team's issue key first: 3 capital letters, like ENG. The team has no issue key yet: send issueKey, 3 capital letters set once for good, with teamVersion 3")
+	g.refused(t, alice, "project", "create", map[string]any{"teamId": web, "name": "Site", "issueKey": "WEB", "teamVersion": 2}, "(version now 3)")
+	p := g.ok(t, alice, "project", "create", map[string]any{"teamId": web, "name": "Site", "issueKey": "WEB", "teamVersion": 3})
+	if p["project"].(map[string]any)["name"] != "Site" {
+		t.Errorf("created %v", p)
+	}
+	// A team with its key is refused as it is, and so is one whose teams
+	// cannot be read.
+	g.limiter.projects = 0
+	g.refused(t, alice, "project", "create", map[string]any{"teamId": web, "name": "Blog"}, "")
+	if res := g.call(alice, "project", "create", map[string]any{"teamId": web, "name": "Blog"}); strings.Contains(res.text, "teamVersion") {
+		t.Errorf("a team with its key: %q", res.text)
+	}
+	g.teams.err = errors.New("down")
+	g.db.Model(&model.Team{}).Where("id = ?", tpWeb).Update("issue_key", "")
+	if res := g.call(alice, "project", "create", map[string]any{"teamId": web, "name": "Blog"}); !res.isError || strings.Contains(res.text, "teamVersion") {
+		t.Errorf("teams unreadable: %+v", res)
+	}
+}
+
+// Every write is refused, and changes nothing, when the account's
+// workspaces cannot be read to say it is the supervisor's.
+func TestTeamParts_EveryWriteNeedsItsWorkspace(t *testing.T) {
+	g := newTeamPartsRig(t)
+	alice, core := as(tpAlice), id62(tpCore)
+	iss := g.ok(t, alice, "issue", "create", map[string]any{"teamId": core, "projectId": id62(tpLaunch), "title": "Fix login"})["issue"].(map[string]any)
+	g.crud.listErr = errors.New("workspaces down")
+	pid, one := id62(tpLaunch), id62(1)
+	for _, w := range []struct {
+		tool, action string
+		payload      map[string]any
+	}{
+		{"project", "create", map[string]any{"teamId": core, "name": "Beta"}},
+		{"project", "update", map[string]any{"teamId": core, "projectId": pid, "version": 1}},
+		{"project", "addMilestone", map[string]any{"teamId": core, "projectId": pid, "name": "M"}},
+		{"project", "updateMilestone", map[string]any{"teamId": core, "projectId": pid, "milestoneId": one, "version": 1}},
+		{"project", "addLink", map[string]any{"teamId": core, "projectId": pid, "url": "https://x.io"}},
+		{"project", "removeLink", map[string]any{"teamId": core, "projectId": pid, "linkId": one}},
+		{"issue", "create", map[string]any{"teamId": core, "projectId": pid, "title": "x"}},
+		{"issue", "update", map[string]any{"teamId": core, "issueId": iss["id"], "version": 1, "title": "y"}},
+		{"issue", "workOn", map[string]any{"teamId": core, "issueId": iss["id"], "workspaceId": id62(tpBackend)}},
+		{"issue", "addLink", map[string]any{"teamId": core, "issueId": iss["id"], "url": "https://x.io"}},
+		{"issue", "removeLink", map[string]any{"teamId": core, "issueId": iss["id"], "linkId": one}},
+	} {
+		g.refused(t, alice, w.tool, w.action, w.payload, "workspaces down")
+	}
+	g.crud.listErr = nil
+	if d := g.ok(t, alice, "issue", "get", map[string]any{"issueId": "ENG-8", "teamId": core}); d["issue"].(map[string]any)["version"] != float64(1) {
+		t.Errorf("a refused write changed the issue: %v", d)
 	}
 }

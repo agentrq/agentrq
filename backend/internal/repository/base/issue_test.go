@@ -1421,3 +1421,56 @@ func TestIssueFollowEdges(t *testing.T) {
 		t.Errorf("a task in a workspace with no team name is in %q", got)
 	}
 }
+
+// Every row a change writes to an issue's history names the agent its
+// request carries: creating, changing, working on, unlinking, removing a
+// link, and a deleted parent's sub-issue.
+func TestIssueHistoryNamesTheAgent(t *testing.T) {
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		g.db.Create(&model.Agent{ID: 79, Name: "claude-code"})
+		ctx := attribution.WithAgent(context.Background(), attribution.Agent{ID: 79})
+		iss, err := g.r.CreateIssue(ctx, model.Issue{ID: testIDs(), TeamID: 1, ProjectID: g.p.ID, Title: "Agent", TitleKey: "agent",
+			Status: model.IssueStatusBacklog, CreatorUserID: pjAlice, CreatedAt: teamT0, UpdatedAt: teamT0}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		title := "Agent's"
+		if _, err := g.r.UpdateIssue(ctx, issueChange(iss.ID, 1), IssueUpdate{Title: &title}, 0); err != nil {
+			t.Fatal(err)
+		}
+		task := g.mustWorkOn(t, ctx, iss.ID, pjBackend, pjAlice)
+		if err := g.r.UnlinkIssueTask(ctx, issueChange(iss.ID, 0), task.ID); err != nil {
+			t.Fatal(err)
+		}
+		l := urlLink("https://github.com/o/r/pull/1")
+		l.TeamID, l.IssueID = 1, iss.ID
+		row, _, err := g.r.AddIssueLink(context.Background(), l, 0, model.PanoDocShare{ID: testIDs(), CreatedAt: teamT0}, act(), teamT0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := g.r.RemoveIssueLink(ctx, issueChange(iss.ID, 0), row.ID); err != nil {
+			t.Fatal(err)
+		}
+		agents := func(id int64) []string {
+			var rows []model.IssueActivity
+			g.db.Where("issue_id = ?", id).Order("id").Find(&rows)
+			out := make([]string, len(rows))
+			for i, a := range rows {
+				out[i] = fmt.Sprintf("%s %d", a.Action, a.AgentID)
+			}
+			return out
+		}
+		// The link was added with no agent.
+		want := []string{"created 79", "edited 79", "assigneeChanged 79", "taskLinked 79", "statusChanged 79", "taskUnlinked 79", "linkAdded 0", "linkRemoved 79"}
+		if got := agents(iss.ID); strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("the history's agents %v\nwant %v", got, want)
+		}
+		sub := g.issue(t, g.p.ID, "Sub", func(i *model.Issue) { i.ParentID = iss.ID })
+		if err := g.r.DeleteIssue(ctx, issueChange(iss.ID, g.now(t, iss.ID).Version)); err != nil {
+			t.Fatal(err)
+		}
+		if got := agents(sub.ID); strings.Join(got, ",") != "created 0,parentChanged 79" {
+			t.Errorf("the sub-issue's agents %v", got)
+		}
+	})
+}

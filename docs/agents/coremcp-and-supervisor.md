@@ -113,3 +113,8 @@ usage-limit pause keeps the connection open and calls nothing, so only the
 screen agentrqd keeps shows it (`stream/activity.go`, sent with each
 heartbeat). `agentConnected` is filled per handler here, as in REST; a
 handler that skips it reads false for an agent at work.
+
+**A project or issue write is the supervisor's** (`asSupervisor`): the
+workspace crud's task path finds, and the client's own name, else the agent
+attached to that workspace. On this stateless server a client older than
+2026-07-28 names itself only in a handshake its tool calls never see.

@@ -118,6 +118,22 @@ func (s *WorkspaceServer) keyTeam(ctx context.Context, userID int64, key string)
 	return 0, fmt.Errorf("the key %s is used by more than one of this account's teams, %s: send teamId with it, or the issue's id", key, teamNames(with))
 }
 
+// keyHint adds to a refusal to create a team's project what its first one
+// needs while the team has no issue key: the team's version, which no tool
+// here reads otherwise. Any other refusal is answered as it is.
+func (s *WorkspaceServer) keyHint(ctx context.Context, userID, teamID int64, err error) error {
+	teams, lerr := s.teams.ListTeams(ctx, userID)
+	if lerr != nil {
+		return err
+	}
+	for _, t := range teams {
+		if t.ID == teamID && t.IssueKey == "" {
+			return fmt.Errorf("%w. The team has no issue key yet: send issueKey, 3 capital letters set once for good, with teamVersion %d", err, t.Version)
+		}
+	}
+	return err
+}
+
 // issueRef is the issue a call names, by its id or its identifier (ENG-42),
 // in the team it names, or for an identifier the team using its key.
 func (s *WorkspaceServer) issueRef(ctx context.Context, userID int64, teamID, issue string) (entity.IssueRef, error) {
@@ -149,37 +165,47 @@ func (s *WorkspaceServer) issueID(ctx context.Context, userID int64, teamID, iss
 }
 
 // asSupervisor attributes a write to the account's supervisor workspace,
-// and to its agent when the client named itself, as a task's writes are:
-// so a project or issue it creates, and the issue's history, say the
-// supervisor did it. It is also an agent's write, so a task it starts is
-// created by an agent.
-func (s *WorkspaceServer) asSupervisor(ctx context.Context, req *mcp.CallToolRequest) context.Context {
+// the one crud's task path finds (the first not archived), and to its
+// agent, as a task's writes are: so a project or issue it creates, and the
+// issue's history, say the supervisor did it. It is also an agent's write,
+// so a task it starts is created by an agent. The agent is the client's own
+// name, else the agent attached to the supervisor workspace: this server is
+// stateless, and a client older than protocol 2026-07-28 names itself only
+// in a handshake its tool calls never see. A write whose workspace cannot be
+// read is refused rather than put down to the person.
+func (s *WorkspaceServer) asSupervisor(ctx context.Context, req *mcp.CallToolRequest) (context.Context, error) {
 	ctx = entity.WithOrigin(ctx, entity.OriginMCP)
-	res, err := s.crud.ListWorkspaces(ctx, entity.ListWorkspacesRequest{UserID: getUserID(ctx), IncludeArchived: true})
+	res, err := s.crud.ListWorkspaces(ctx, entity.ListWorkspacesRequest{UserID: getUserID(ctx)})
 	if err != nil {
-		return ctx
+		return ctx, err
 	}
 	var sup int64
 	for _, w := range res.Workspaces {
 		if w.Name == agentlaunch.SupervisorWorkspaceName && w.ForkOfID == 0 {
 			sup = w.ID
+			break
 		}
 	}
 	if sup == 0 {
-		return ctx
+		return ctx, nil
 	}
 	ctx = entity.WithAgentWorkspace(ctx, sup)
-	name := clientName(req)
-	if name == "" || s.registerAgent == nil {
-		return ctx
+	if s.registerAgent == nil {
+		return ctx, nil
 	}
-	agent := entity.TaskAgent{Name: name}
+	agent := entity.TaskAgent{Name: clientName(req)}
 	if s.agents != nil {
+		if c := s.agents.AgentClient(sup); agent.Name == "" && c != nil {
+			agent.Name = c.Name
+		}
 		if m := s.agents.AgentModels(sup); m != nil {
 			agent.Model = m.CurrentModelName()
 		}
 	}
-	return entity.WithTaskAgent(ctx, s.registerAgent(ctx, agent))
+	if agent.Name == "" {
+		return ctx, nil
+	}
+	return entity.WithTaskAgent(ctx, s.registerAgent(ctx, agent)), nil
 }
 
 // clientName is the name the calling client gave itself, if it did.

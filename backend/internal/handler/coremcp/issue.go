@@ -234,7 +234,11 @@ func (s *WorkspaceServer) handleCreateIssue(ctx context.Context, req *mcp.CallTo
 	if f == nil {
 		return errorResponse(errIssueIDs), nil, nil
 	}
-	d, err := s.issues.CreateIssue(s.asSupervisor(ctx, req), entity.CreateIssueRequest{UserID: userID, TeamID: teamID, Fields: *f})
+	sctx, err := s.asSupervisor(ctx, req)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	d, err := s.issues.CreateIssue(sctx, entity.CreateIssueRequest{UserID: userID, TeamID: teamID, Fields: *f})
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
@@ -256,7 +260,11 @@ func (s *WorkspaceServer) handleUpdateIssue(ctx context.Context, req *mcp.CallTo
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	i, err := s.issues.UpdateIssue(s.asSupervisor(ctx, req), entity.UpdateIssueRequest{UserID: ref.UserID, TeamID: ref.TeamID,
+	sctx, err := s.asSupervisor(ctx, req)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	i, err := s.issues.UpdateIssue(sctx, entity.UpdateIssueRequest{UserID: ref.UserID, TeamID: ref.TeamID,
 		IssueID: ref.IssueID, Version: args.Version, Fields: *f})
 	if err != nil {
 		return errorResponse(err), nil, nil
@@ -280,7 +288,12 @@ func (s *WorkspaceServer) handleWorkOnIssue(ctx context.Context, req *mcp.CallTo
 	if rq == nil {
 		return errorResponse(fmt.Errorf("workspaceId %q is not an id: take one from workspace list", args.WorkspaceID)), nil, nil
 	}
-	res, err := s.issues.WorkOnIssue(s.asSupervisor(ctx, req), *rq)
+	sctx, err := s.asSupervisor(ctx, req)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	rq.BySupervisor = true
+	res, err := s.issues.WorkOnIssue(sctx, *rq)
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
@@ -322,7 +335,11 @@ func (s *WorkspaceServer) handleAddIssueLink(ctx context.Context, req *mcp.CallT
 	if rq == nil {
 		return errorResponse(fmt.Errorf("docId %q is not an id", args.DocID)), nil, nil
 	}
-	l, err := s.issues.AddLink(s.asSupervisor(ctx, req), *rq)
+	sctx, err := s.asSupervisor(ctx, req)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	l, err := s.issues.AddLink(sctx, *rq)
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
@@ -341,7 +358,11 @@ func (s *WorkspaceServer) handleRemoveIssueLink(ctx context.Context, req *mcp.Ca
 	if ref.ID, err = partID("linkId", args.LinkID); err != nil {
 		return errorResponse(err), nil, nil
 	}
-	if err := s.issues.RemoveLink(s.asSupervisor(ctx, req), ref); err != nil {
+	sctx, err := s.asSupervisor(ctx, req)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	if err := s.issues.RemoveLink(sctx, ref); err != nil {
 		return errorResponse(err), nil, nil
 	}
 	return textResponse("link removed"), nil, nil

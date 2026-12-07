@@ -226,10 +226,14 @@ func (s *WorkspaceServer) handleCreateProject(ctx context.Context, req *mcp.Call
 	if f == nil {
 		return errorResponse(errLeadID), nil, nil
 	}
-	d, err := s.projects.CreateProject(s.asSupervisor(ctx, req), entity.CreateProjectRequest{UserID: ref.UserID, TeamID: ref.TeamID,
-		Fields: *f, IssueKey: args.IssueKey, TeamVersion: args.TeamVersion})
+	sctx, err := s.asSupervisor(ctx, req)
 	if err != nil {
 		return errorResponse(err), nil, nil
+	}
+	d, err := s.projects.CreateProject(sctx, entity.CreateProjectRequest{UserID: ref.UserID, TeamID: ref.TeamID,
+		Fields: *f, IssueKey: args.IssueKey, TeamVersion: args.TeamVersion})
+	if err != nil {
+		return errorResponse(s.keyHint(ctx, ref.UserID, ref.TeamID, err)), nil, nil
 	}
 	return textResponse(string(apiMapper.FromProjectDetailEntityToHTTPResponse(d))), nil, nil
 }
@@ -248,7 +252,11 @@ func (s *WorkspaceServer) handleUpdateProject(ctx context.Context, req *mcp.Call
 	if f == nil {
 		return errorResponse(errLeadID), nil, nil
 	}
-	p, err := s.projects.UpdateProject(s.asSupervisor(ctx, req), entity.UpdateProjectRequest{UserID: ref.UserID, TeamID: ref.TeamID,
+	sctx, err := s.asSupervisor(ctx, req)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	p, err := s.projects.UpdateProject(sctx, entity.UpdateProjectRequest{UserID: ref.UserID, TeamID: ref.TeamID,
 		ProjectID: ref.ProjectID, Version: args.Version, Fields: *f})
 	if err != nil {
 		return errorResponse(err), nil, nil
@@ -262,7 +270,11 @@ func (s *WorkspaceServer) handleAddMilestone(ctx context.Context, req *mcp.CallT
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	m, err := s.projects.CreateMilestone(s.asSupervisor(ctx, req), ref, apiMapper.FromMilestoneRequestViewToMilestoneFieldsEntity(
+	sctx, err := s.asSupervisor(ctx, req)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	m, err := s.projects.CreateMilestone(sctx, ref, apiMapper.FromMilestoneRequestViewToMilestoneFieldsEntity(
 		view.MilestoneRequest{Name: &args.Name, Description: args.Description, TargetDate: args.TargetDate}))
 	if err != nil {
 		return errorResponse(err), nil, nil
@@ -280,7 +292,11 @@ func (s *WorkspaceServer) handleUpdateMilestone(ctx context.Context, req *mcp.Ca
 		return errorResponse(err), nil, nil
 	}
 	ref.Version = args.Version
-	m, err := s.projects.UpdateMilestone(s.asSupervisor(ctx, req), ref, apiMapper.FromMilestoneRequestViewToMilestoneFieldsEntity(
+	sctx, err := s.asSupervisor(ctx, req)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	m, err := s.projects.UpdateMilestone(sctx, ref, apiMapper.FromMilestoneRequestViewToMilestoneFieldsEntity(
 		view.MilestoneRequest{Name: args.Name, Description: args.Description, TargetDate: args.TargetDate, SortOrder: args.SortOrder}))
 	if err != nil {
 		return errorResponse(err), nil, nil
@@ -298,7 +314,11 @@ func (s *WorkspaceServer) handleAddProjectLink(ctx context.Context, req *mcp.Cal
 	if rq == nil {
 		return errorResponse(fmt.Errorf("docId %q is not an id", args.DocID)), nil, nil
 	}
-	l, err := s.projects.AddLink(s.asSupervisor(ctx, req), *rq)
+	sctx, err := s.asSupervisor(ctx, req)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	l, err := s.projects.AddLink(sctx, *rq)
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
@@ -314,7 +334,11 @@ func (s *WorkspaceServer) handleRemoveProjectLink(ctx context.Context, req *mcp.
 	if ref.ID, err = partID("linkId", args.LinkID); err != nil {
 		return errorResponse(err), nil, nil
 	}
-	if err := s.projects.RemoveLink(s.asSupervisor(ctx, req), ref); err != nil {
+	sctx, err := s.asSupervisor(ctx, req)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	if err := s.projects.RemoveLink(sctx, ref); err != nil {
 		return errorResponse(err), nil, nil
 	}
 	return textResponse("link removed"), nil, nil
