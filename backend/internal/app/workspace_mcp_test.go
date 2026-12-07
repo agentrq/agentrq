@@ -56,7 +56,22 @@ type pinEnv struct {
 func newPinEnv(t *testing.T, clientName string, setup ...func(*model.Workspace)) *pinEnv {
 	t.Helper()
 	// Projects on, as the default config has them.
-	return newPinEnvOn(t, newTestApp(t, func(c *Config) { c.Teams.MaxProjectsPerTeam = 100 }), clientName, setup...)
+	return newPinEnvOn(t, newTestAppProjects(t, "true"), clientName, setup...)
+}
+
+// newTestAppProjects is the test app with its projects block read through
+// the config, as main reads it, AGENTRQ_PROJECTS_ENABLED being enabled.
+func newTestAppProjects(t *testing.T, enabled string) *App {
+	t.Helper()
+	t.Setenv("AGENTRQ_PROJECTS_ENABLED", enabled)
+	return newTestApp(t, func(c *Config) {
+		if err := c.ConfigSvc.Populate("projects", &c.Projects); err != nil {
+			t.Fatal(err)
+		}
+		if c.Projects.Enabled != (enabled == "true") {
+			t.Fatalf("projects.enabled = %v from %q", c.Projects.Enabled, enabled)
+		}
+	})
 }
 
 // newPinEnvOn is newPinEnv on the app a.
@@ -424,10 +439,10 @@ more:
 	}
 }
 
-// With Projects off (maxProjectsPerTeam 0) the workspace server lists
+// With Projects off (projects.enabled false) the workspace server lists
 // neither project nor issue, and its workspace tool tells of no projects.
 func TestWorkspaceMCP_ProjectsOffListsNoProjectTools(t *testing.T) {
-	ag := newPinEnvOn(t, newTestApp(t), "claude-code").agent
+	ag := newPinEnvOn(t, newTestAppProjects(t, "false"), "claude-code").agent
 	var listed struct {
 		Tools []struct {
 			Name        string `json:"name"`

@@ -639,7 +639,7 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetAgentSessions(tasks.Sessions())
 		srv.SetTaskBodies(tasks.UpdateBody)
-		if cfg.Teams.MaxProjectsPerTeam > 0 {
+		if cfg.Projects.Enabled {
 			srv.SetTeamParts(mcp.TeamParts{Projects: projectCtrl, Issues: issueCtrl, Shares: teamCtrl})
 		}
 		srv.StartPoller(tasks)

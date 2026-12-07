@@ -112,6 +112,7 @@ type wpRig struct {
 	limiter *wpLimiter
 	shares  *wpShares
 	parts   TeamParts
+	ids     *wpSequence
 	// ongoing is the task the agent works on, as listTasks finds it.
 	ongoing []entity.Task
 }
@@ -195,16 +196,22 @@ func newWorkspaceProjectsRig(t *testing.T) *wpRig {
 	ids := &wpSequence{}
 	limiter := &wpLimiter{projects: 100, issues: 100}
 	shares := &wpShares{repo: repo}
-	caps := project.Caps{MaxProjectsPerTeam: 10, MaxActiveProjectsPerTeam: 10, MaxIssuesPerProject: 100, MaxMilestonesPerProject: 10,
-		MaxLinksPerProject: 10, MaxWorkspacesPerProject: 5, MaxLinksPerIssue: 10}
-	g := &wpRig{db: db, repo: repo, limiter: limiter, shares: shares}
-	g.parts = TeamParts{
-		Projects: project.New(project.Params{Repository: repo, IDGen: ids, Limiter: limiter, Caps: caps, Origin: "https://agentrq.example", Now: func() time.Time { return wpT0 }}),
-		Issues: issue.New(issue.Params{Repository: repo, IDGen: ids, Limiter: limiter, Origin: "https://agentrq.example",
-			Caps: issue.Caps{MaxProjectsPerTeam: 10, MaxIssuesPerProject: 100, MaxWorkspacesPerProject: 5}, Now: func() time.Time { return wpT0 }}),
-		Shares: shares,
-	}
+	g := &wpRig{db: db, repo: repo, limiter: limiter, shares: shares, ids: ids}
+	g.setCaps(project.Caps{Enabled: true, MaxProjectsPerTeam: 10, MaxActiveProjectsPerTeam: 10, MaxIssuesPerProject: 100, MaxMilestonesPerProject: 10,
+		MaxLinksPerProject: 10, MaxWorkspacesPerProject: 5, MaxLinksPerIssue: 10})
 	return g
+}
+
+// setCaps builds the rig's project and issue controllers with the caps of
+// the admin's projects settings.
+func (g *wpRig) setCaps(caps project.Caps) {
+	g.parts = TeamParts{
+		Projects: project.New(project.Params{Repository: g.repo, IDGen: g.ids, Limiter: g.limiter, Caps: caps, Origin: "https://agentrq.example", Now: func() time.Time { return wpT0 }}),
+		Issues: issue.New(issue.Params{Repository: g.repo, IDGen: g.ids, Limiter: g.limiter, Origin: "https://agentrq.example",
+			Caps: issue.Caps{Enabled: caps.Enabled, MaxIssuesPerProject: caps.MaxIssuesPerProject, MaxWorkspacesPerProject: caps.MaxWorkspacesPerProject,
+				MaxLinksPerIssue: caps.MaxLinksPerIssue}, Now: func() time.Time { return wpT0 }}),
+		Shares: g.shares,
+	}
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
@@ -471,6 +478,34 @@ func TestWorkspaceProjects_CreateKeepsTheLimits(t *testing.T) {
 	wpRefused(t, fresh2, "project", "create", map[string]any{"name": "First"}, "set the team's issue key first")
 	if res := wpCall(fresh2, "project", "create", map[string]any{"name": "First"}); strings.Contains(res.text, "teamVersion") {
 		t.Errorf("a failed team list still hinted: %s", res.text)
+	}
+}
+
+// Every cap's 0 is no cap: a team past the old caps still gets a project,
+// a milestone, an issue and the workspace on the project.
+func TestWorkspaceProjects_ZeroCapsAreNoCaps(t *testing.T) {
+	g := newWorkspaceProjectsRig(t)
+	g.setCaps(project.Caps{Enabled: true})
+	for i := 0; i < 12; i++ {
+		g.db.Create(&model.Project{ID: 500 + int64(i), TeamID: wpCore, Name: "filler", NameKey: "filler", Version: 1, CreatedByUserID: wpBob,
+			Status: model.ProjectStatusOngoing})
+	}
+	backend := g.server(wpBackend, true)
+	p := wpOK(t, backend, "project", "create", map[string]any{"name": "Past the caps"})["project"].(map[string]any)
+	m := wpOK(t, backend, "project", "addMilestone", map[string]any{"projectId": p["id"], "name": "GA"})
+	if m["name"] != "GA" {
+		t.Errorf("milestone = %v", m)
+	}
+	iss := wpOK(t, backend, "issue", "create", map[string]any{"title": "Filed", "projectId": p["id"]})["issue"].(map[string]any)
+	if iss["projectId"] != p["id"] {
+		t.Errorf("issue = %v", iss)
+	}
+	var made model.Project
+	if err := g.db.Where("name = ?", "Past the caps").First(&made).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n := g.db.Where("project_id = ? AND workspace_id = ?", made.ID, wpBackend).Find(&[]model.ProjectWorkspace{}).RowsAffected; n != 1 {
+		t.Errorf("the workspace is on the new project %d times", n)
 	}
 }
 
