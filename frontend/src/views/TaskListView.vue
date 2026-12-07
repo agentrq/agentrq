@@ -182,10 +182,11 @@
                     </div>
                   </div>
 
-                  <h3 :class="[ 'text-[13px] leading-relaxed truncate transition-colors', 
-                                 String(selectedTaskId) === String(task.id) ? 'text-gray-800 dark:text-zinc-200 font-bold' : 
-                                 task.status === 'completed' ? 'text-gray-500 dark:text-zinc-500 font-light' : 
-                                 'text-gray-700 dark:text-zinc-200 group-hover:text-black dark:group-hover:text-white font-semibold' ]">
+                  <!-- The same weight as a workspace's list (TaskFeed), selected or not. -->
+                  <h3 :class="[ 'text-[13px] leading-relaxed truncate transition-colors font-medium', 
+                                 String(selectedTaskId) === String(task.id) ? 'text-gray-800 dark:text-zinc-200' : 
+                                 task.status === 'completed' ? 'text-gray-500 dark:text-zinc-500' : 
+                                 'text-gray-700 dark:text-zinc-200 group-hover:text-black dark:group-hover:text-white' ]">
                     {{ task.title }}
                   </h3>
 

@@ -174,6 +174,17 @@ describe('the sidebar task list', () => {
     expect(rows(el)).not.toContain('task a1')
   })
 
+  it('draws every title at a workspace list\'s weight, the open one too', async () => {
+    route.params = { filter: 'notstarted', workspaceId: 'w1', taskId: 'a1' }
+    const el = await mount(TaskListView)
+    const titles = [...el.querySelectorAll('h3.truncate')]
+    expect(titles.length).toBeGreaterThan(1)
+    for (const h of titles) {
+      expect(h.classList.contains('font-medium')).toBe(true)
+      expect(h.className).not.toMatch(/font-(semibold|bold|light)/)
+    }
+  })
+
   it('closes the open task’s pane when that task is deleted', async () => {
     route.params = { filter: 'notstarted', workspaceId: 'w1', taskId: 'a1' }
     const el = await mount(TaskListView)
