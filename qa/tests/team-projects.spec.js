@@ -226,6 +226,12 @@ test('a project made by one member shows to the other as it is made, and the cap
   await ada.getByTestId('add-milestone').scrollIntoViewIfNeeded()
   await ada.screenshot({ path: test.info().outputPath('project-phone-scrolled-light.png'), animations: 'disabled' })
 
+  // A clean-up elsewhere sends no project event of its own: Ada stopping
+  // sharing her workspace still takes it off Bea's open page, with no reload.
+  await expect(bea.getByTestId('project-workspace').filter({ hasText: ws.name })).toBeVisible()
+  await ok(await ada.request.delete(`${API}/workspaces/${ws.id}/shares/${team.id}?version=${await versionOf(ada, team.id)}`), 'unsharing the workspace')
+  await expect(bea.getByTestId('project-workspace')).toHaveCount(0)
+
   await adaContext.close()
   await beaContext.close()
 })

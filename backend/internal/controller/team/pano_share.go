@@ -70,5 +70,9 @@ func (c *controller) UnsharePanoDoc(ctx context.Context, ch entity.TeamChange, d
 		return 0, err
 	}
 	next, err := c.repo.DeletePanoDocShare(ctx, docID, ch.TeamID, ch.UserID, ch.Version, c.panoActivity(d))
-	return next, fromRepo(err)
+	if err != nil {
+		return 0, fromRepo(err)
+	}
+	c.projectPartsDropped(ctx, ch.UserID, ch.TeamID)
+	return next, nil
 }

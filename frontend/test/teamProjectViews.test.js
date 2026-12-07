@@ -417,6 +417,20 @@ describe('TeamProjectsView', () => {
     expect(api.searchProjects).toHaveBeenCalledTimes(3);
   });
 
+  it('reads again when a clean-up elsewhere may have changed the projects', async () => {
+    // A member leaving or removed, a workspace unshared, holding its tasks
+    // back or archived, a doc unshared or deleted: the team hears it as a
+    // change naming no project.
+    await mountList();
+    expect(api.searchProjects).toHaveBeenCalledTimes(1);
+    api.searchProjects.mockResolvedValue({ projects: [LIST[1]], caps: {} });
+    await streamed({ type: 'team.project.updated', teamId: 't1', payload: { action: 'project_parts_drop' } });
+    expect(api.searchProjects).toHaveBeenCalledTimes(2);
+    expect($$('[data-test="project-name"]').map(text)).toEqual(['Sync engine']);
+    await streamed({ type: 'team.project.updated', teamId: 't1', payload: { action: 'workspace_update' } });
+    expect(api.searchProjects).toHaveBeenCalledTimes(3);
+  });
+
   it('only the latest of two overlapping reads is shown', async () => {
     api.searchProjects.mockResolvedValue({ projects: [LIST[0]], caps: {} });
     await mountList();
@@ -856,6 +870,14 @@ describe('TeamProjectView', () => {
 
     await reconnect();
     expect(api.getProject).toHaveBeenCalledTimes(3);
+
+    // A clean-up elsewhere names no project: every open one reads again.
+    api.getProject.mockResolvedValue(detail({ project: { ...PROJECT, name: 'Desktop 3' } }));
+    await streamed({ type: 'team.project.updated', teamId: 't1', payload: { action: 'project_parts_drop' } });
+    expect(api.getProject).toHaveBeenCalledTimes(4);
+    expect(text($('[data-test="project-title"]'))).toBe('Desktop 3');
+    await streamed({ type: 'team.project.updated', teamId: 't1', payload: { action: 'pano_delete' } });
+    expect(api.getProject).toHaveBeenCalledTimes(5);
 
     await streamed({ type: 'team.project.deleted', teamId: 't1', payload: { id: 'p1' } });
     expect(text($('[data-test="project-missing"] h1'))).toBe('Project not found');
