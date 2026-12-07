@@ -46,6 +46,10 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	if name == "" {
 		name = known.name
 	}
+	kind := deref(req.ToolCall.Kind)
+	if kind == "" {
+		kind = known.kind
+	}
 	if _, ours := workspaceTool(title, name, e.ownServers(), e.ws.ToolNames()); ours {
 		return requestPermissionResponse{Outcome: allowOwnTool(req.Options)}, nil
 	}
@@ -55,7 +59,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	row := s.proj.gate(req.ToolCall.ToolCallID)
 	if taskID := e.taskOf(s); row == 0 && taskID != 0 {
 		row = e.ws.RecordToolCall(ctx, taskID, agentlink.ToolCall{
-			ToolName: title, Description: title, InputPreview: inputPreview(rawInput), Status: "pending"})
+			ToolName: toolNameOf(name, kind, title), Description: title, InputPreview: inputPreview(rawInput), Status: "pending"})
 		s.proj.setRow(req.ToolCall.ToolCallID, row)
 	}
 	// What the request says of the call (its kind, files, a diff to approve)
@@ -88,7 +92,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 
 	e.ws.HandlePermissionRequest(ctx, e.linkID, agentlink.PermissionRequest{
 		RequestID: requestID, TaskID: b62(e.taskOf(s)),
-		ToolName: title, Description: title, InputPreview: inputPreview(rawInput), ToolCallRowID: row,
+		ToolName: toolNameOf(name, kind, title), Description: title, InputPreview: inputPreview(rawInput), ToolCallRowID: row,
 	})
 
 	var timeout <-chan time.Time
