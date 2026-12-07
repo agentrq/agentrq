@@ -261,6 +261,18 @@ func day(what string, d entity.Day) (*time.Time, error) {
 	return t, nil
 }
 
+// checkDescription refuses a description over 64 KiB, or holding a NUL,
+// which Postgres cannot store as text.
+func checkDescription(d string) error {
+	if len(d) > maxDescription {
+		return invalid("a description is at most 64 KiB")
+	}
+	if strings.ContainsRune(d, 0) {
+		return invalid("a description cannot hold a NUL character")
+	}
+	return nil
+}
+
 // columns are the project columns the fields set, checked.
 func projectColumns(f entity.ProjectFields) (map[string]any, error) {
 	set := map[string]any{}
@@ -279,8 +291,8 @@ func projectColumns(f entity.ProjectFields) (map[string]any, error) {
 		set["summary"] = s
 	}
 	if f.Description != nil {
-		if len(*f.Description) > maxDescription {
-			return nil, invalid("a description is at most 64 KiB")
+		if err := checkDescription(*f.Description); err != nil {
+			return nil, err
 		}
 		set["description"] = *f.Description
 	}
@@ -524,7 +536,7 @@ func (c *controller) CreateProject(ctx context.Context, req entity.CreateProject
 	if err != nil {
 		return entity.ProjectDetail{}, fromRepo(err)
 	}
-	if req.IssueKey != "" {
+	if next != 0 {
 		c.emit(ctx, entity.ActionTeamIssueKeySet, req.UserID, req.TeamID, 0, 0)
 	}
 	c.emit(ctx, entity.ActionProjectCreate, req.UserID, req.TeamID, p.ID, 0)
@@ -622,8 +634,8 @@ func milestoneColumns(f entity.MilestoneFields) (map[string]any, error) {
 		set["name"] = name
 	}
 	if f.Description != nil {
-		if len(*f.Description) > maxDescription {
-			return nil, invalid("a description is at most 64 KiB")
+		if err := checkDescription(*f.Description); err != nil {
+			return nil, err
 		}
 		set["description"] = *f.Description
 	}
@@ -711,11 +723,17 @@ func cut(s string, n int) string {
 	return string([]rune(s)[:n])
 }
 
+// oneLineTitle is a link's title on one line: every run of spaces and
+// control characters is one space.
+func oneLineTitle(s string) string {
+	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+}
+
 // linkModel is the link a request adds: a Pano doc, by its id or by its
 // link on this server, or a URL, classified as the Links panel does.
 func (c *controller) linkModel(req entity.AddProjectLinkRequest) (model.ProjectLink, error) {
 	l := model.ProjectLink{ID: c.ids.NextID(), TeamID: req.Ref.TeamID, ProjectID: req.Ref.ProjectID, UserID: req.Ref.UserID,
-		Title: cut(strings.Join(strings.Fields(req.Title), " "), maxTitle)}
+		Title: cut(oneLineTitle(req.Title), maxTitle)}
 	docID := req.DocID
 	switch {
 	case (req.URL == "") == (docID == 0):
@@ -807,13 +825,17 @@ func (c *controller) AddWorkspace(ctx context.Context, ref entity.ProjectRef) (e
 	if err := c.enabled(); err != nil {
 		return entity.ProjectWorkspace{}, err
 	}
+	id := c.ids.NextID()
 	row, err := c.repo.AddProjectWorkspace(ctx, model.ProjectWorkspace{
-		ID: c.ids.NextID(), TeamID: ref.TeamID, ProjectID: ref.ProjectID, WorkspaceID: ref.ID, UserID: ref.UserID, CreatedAt: c.now(),
+		ID: id, TeamID: ref.TeamID, ProjectID: ref.ProjectID, WorkspaceID: ref.ID, UserID: ref.UserID, CreatedAt: c.now(),
 	}, int64(c.caps.MaxWorkspacesPerProject))
 	if err != nil {
 		return entity.ProjectWorkspace{}, fromRepo(err)
 	}
-	c.emit(ctx, entity.ActionProjectWorkspaceAdd, ref.UserID, ref.TeamID, ref.ProjectID, row.WorkspaceID)
+	if row.ID == id {
+		// Not when it was on the project already: nothing changed.
+		c.emit(ctx, entity.ActionProjectWorkspaceAdd, ref.UserID, ref.TeamID, ref.ProjectID, row.WorkspaceID)
+	}
 	return mapper.FromProjectWorkspaceModelToEntity(row.ProjectWorkspace, row.Name, row.TeamWorkspaceID, row.SharedName, row.OwnerName, row.OwnerPicture), nil
 }
 

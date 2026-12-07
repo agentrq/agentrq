@@ -369,6 +369,10 @@ func (c *controller) SetIssueKey(ctx context.Context, ch entity.TeamChange, key 
 	if err != nil {
 		return entity.Team{}, fromRepo(err)
 	}
+	if next == 0 {
+		// The team has that key already: nothing changed.
+		return c.team(ctx, ch.TeamID)
+	}
 	c.emit(ctx, entity.ActionTeamIssueKeySet, ch.UserID, 0, ch.TeamID)
 	t, err := c.team(ctx, ch.TeamID)
 	if err != nil {
