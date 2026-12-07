@@ -2096,6 +2096,11 @@ const (
 	ActionProjectWorkspaceRemove Action = 181
 	// A team's issue key set, once. Emitted by the backend; workspace 0.
 	ActionTeamIssueKeySet Action = 182
+	// A team change that may have taken parts off its projects: a member
+	// leaving or removed, a workspace unshared or holding its tasks back, a
+	// doc unshared. Only tells open project pages to read again; telemetry
+	// never counts it, as the change is counted under its own action.
+	ActionProjectPartsDrop Action = 183
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2501,6 +2506,8 @@ func (a Action) String() string {
 		return "project_workspace_remove"
 	case ActionTeamIssueKeySet:
 		return "team_issue_key_set"
+	case ActionProjectPartsDrop:
+		return "project_parts_drop"
 	}
 	return "unknown"
 }

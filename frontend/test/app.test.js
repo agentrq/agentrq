@@ -91,6 +91,8 @@ describe('routes', () => {
       '/teams/:teamId/kanban/chat/:workspaceId/:taskId',
       '/teams/:teamId/skills',
       '/teams/:teamId/skills/:name',
+      '/teams/:teamId/projects',
+      '/teams/:teamId/projects/:projectId',
     ])
   })
 

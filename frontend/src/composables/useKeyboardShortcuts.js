@@ -121,8 +121,22 @@ export const SHORTCUTS = [
     hint: "The agent's reasoning and tool calls",
     scope: 'task',
   },
-  // A team project's issues. `C` is Chat in a task and New issue here: two
-  // screens, never both in front at once, and the newest registration wins.
+  // A team's Projects pages and a project's issues. `C` is Chat in a task,
+  // New project on the list and New issue in a project: screens never in
+  // front together, and the newest registration wins.
+  {
+    id: 'new-project',
+    key: 'c',
+    label: 'New project',
+    scope: 'projects',
+  },
+  {
+    id: 'focus-search',
+    key: '/',
+    label: 'Search',
+    hint: 'Then ↑ ↓ to move through the rows, Enter to open one, Esc to leave',
+    scope: 'projects',
+  },
   {
     id: 'search-issues',
     key: '/',
@@ -138,7 +152,7 @@ export const SHORTCUTS = [
 ];
 
 /** The scopes the help sheet groups by, in its order. */
-export const SHORTCUT_SCOPES = ['global', 'task', 'issues'];
+export const SHORTCUT_SCOPES = ['global', 'task', 'projects', 'issues'];
 
 /**
  * Which physical key stands for "the command modifier" here.

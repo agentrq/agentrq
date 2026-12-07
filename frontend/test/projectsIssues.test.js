@@ -851,7 +851,7 @@ describe('the keyboard help sheet', () => {
     // A heading for every scope the table has, in its order.
     const { SHORTCUT_SCOPES } = await import('../src/composables/useKeyboardShortcuts');
     const headings = [...document.querySelectorAll('[data-test=shortcuts-help] h4')].map((h) => h.textContent);
-    expect(headings).toEqual(['Anywhere', 'In a task', "In a project's issues"]);
+    expect(headings).toEqual(['Anywhere', 'In a task', "On a team's Projects", "In a project's issues"]);
     expect(headings.length).toBe(SHORTCUT_SCOPES.length);
   });
 });
