@@ -31,9 +31,9 @@ Subject to timely payment of all applicable subscription fees and compliance wit
 (a) Install and use the Software for Licensee’s internal business purposes;
 (b) Deploy and operate the Software in production environments;
 (c) If applicable, distribute the Software solely in object code form as an embedded or bundled component of Licensee’s proprietary application; and
-(d) Access, view, copy, and modify the source code of the Software, and create derivative works of it, for Licensee’s internal business purposes, and use the resulting Modified Software as permitted by subsections (a) through (c).
+(d) Access, view, copy, and modify the source code of the Software, and create derivative works of it, for Licensee’s internal business purposes, and use the resulting Modified Software as permitted by subsections (a) through (c), in each case subject to Section 4(d).
 
-Rights to source code are granted only as set out in subsection (d), and only during the Subscription Term.
+Rights to source code are granted only as set out in subsection (d), and only during the Subscription Term. Any breach of Section 4(d) immediately ends the rights granted in subsection (d).
 
 
 4. RESTRICTIONS
@@ -43,7 +43,7 @@ Licensee shall not, and shall not permit any third party to:
 (a) Access, view, copy, modify, adapt, translate, or create derivative works of the Software, except as permitted by Section 3(d);
 (b) Reverse engineer, decompile, disassemble, or otherwise attempt to discover the source code, underlying structure, or algorithms of the Software, except to the extent expressly permitted by applicable law notwithstanding this limitation;
 (c) Distribute, sublicense, rent, lease, sell, or resell the Software as a standalone product or as a competing or substantially similar development tool;
-(d) Remove or alter any proprietary notices or labels on the Software;
+(d) Remove, alter, obscure, or replace, in the Software or any Modified Software: (i) any proprietary notices or labels; (ii) any branding of Licensor or the Software, including names, logos, trademarks, and attribution notices; (iii) any copyright or license notice, or the text of this Agreement or any other license included with the Software; or (iv) any license key, license check, or technical protection measure described in Section 8.2;
 (e) Conduct or publish any performance or benchmark tests or analysis relating to the Software without Licensor’s prior written consent, except where prohibited by applicable law; or
 (f) Use the Software in violation of applicable laws or regulations.
 
