@@ -259,7 +259,7 @@ func TestMountACP(t *testing.T) {
 }
 
 // newTestApp builds the whole app the way main does, on a fresh SQLite file.
-func newTestApp(t *testing.T) *App {
+func newTestApp(t *testing.T, configure ...func(*Config)) *App {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("ENV", "development")
@@ -281,6 +281,9 @@ func newTestApp(t *testing.T) *App {
 		}
 	}
 	cfg.ConfigSvc = svc
+	for _, f := range configure {
+		f(&cfg)
+	}
 	cfg.Web = fstest.MapFS{
 		"index.html":    {Data: []byte(`<html><head></head><body><script src="./assets/app.js"></script></body></html>`)},
 		"assets/app.js": {Data: []byte("console.log(1)")},

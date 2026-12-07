@@ -7,6 +7,39 @@ import { basename, join } from 'node:path'
 import { batchAttachments, readAttachment, resolveOutputPath, writeAttachment } from './attachments.js'
 import { UserError } from './errors.js'
 
+/** A project's fields, by the option that sets each. */
+const PROJECT_FIELDS = { summary: 'summary', description: 'description', icon: 'icon', color: 'color', status: 'status',
+  priority: 'priority', lead: 'leadUserId', start: 'startDate', target: 'targetDate' }
+const PROJECT_OPTIONS = {
+  summary: { type: 'string', description: 'One line saying what it is for' },
+  description: { type: 'string', description: 'Markdown (@file or - for stdin)' },
+  icon: { type: 'string', description: 'One emoji' },
+  color: { type: 'string', description: 'gray, blue, purple, pink, red or sky' },
+  status: { type: 'string', description: 'backlog, notstarted, ongoing, blocked, completed or rejected' },
+  priority: { type: 'string', description: 'none, urgent, high, medium or low' },
+  lead: { type: 'string', description: "A team member's user id; empty clears it" },
+  start: { type: 'string', description: 'A day: 2027-01-15' },
+  target: { type: 'string', description: 'A day: 2027-02-01' },
+}
+/** A milestone's fields, by the option that sets each. */
+const MILESTONE_FIELDS = { description: 'description', target: 'targetDate' }
+const MILESTONE_OPTIONS = {
+  description: { type: 'string', description: 'What it delivers (@file or - for stdin)' },
+  target: { type: 'string', description: 'A day: 2027-01-20' },
+}
+/** An issue's fields, by the option that sets each. */
+const ISSUE_FIELDS = { description: 'description', status: 'status', priority: 'priority', milestone: 'milestoneId',
+  parent: 'parentId', assignee: 'assigneeUserId', due: 'dueDate' }
+const ISSUE_OPTIONS = {
+  description: { type: 'string', description: 'Markdown (@file or - for stdin)' },
+  status: { type: 'string', description: 'backlog, notstarted, ongoing, blocked, completed or rejected' },
+  priority: { type: 'string', description: 'none, urgent, high, medium or low' },
+  milestone: { type: 'string', description: "One of the project's milestones; empty clears it" },
+  parent: { type: 'string', description: 'A top-level issue of the same project; empty makes it top level' },
+  assignee: { type: 'string', description: "A team member's user id; empty clears it" },
+  due: { type: 'string', description: 'A day: 2027-01-15' },
+}
+
 /** Statuses the workspace accepts, mirrored from isValidTaskStatus on the backend. */
 export const TASK_STATUSES = ['notstarted', 'ongoing', 'completed', 'rejected', 'cron', 'blocked']
 
@@ -208,9 +241,9 @@ function panoVersion(value) {
 }
 
 /** A --version flag's value: a whole number, 1 or more. */
-function wholeVersion(value) {
+function wholeVersion(value, option = '--version') {
   const version = Number(value)
-  if (!Number.isInteger(version) || version < 1) throw new UserError('--version must be a whole number, 1 or more')
+  if (!Number.isInteger(version) || version < 1) throw new UserError(`${option} must be a whole number, 1 or more`)
   return version
 }
 
@@ -611,6 +644,156 @@ export const COMMANDS = [
     },
   },
   {
+    path: ['project', 'get'],
+    summary: 'Read one of the team projects this workspace works on, with its milestones and version',
+    usage: 'agentrq-ws project get <projectId>',
+    async run(ctx) {
+      return teamPart(ctx, 'project', 'get', { projectId: requirePositional(ctx.positionals, 0, 'projectId') })
+    },
+  },
+  {
+    path: ['project', 'create'],
+    summary: 'Create a project in the team this workspace is shared with, with this workspace on it',
+    usage: 'agentrq-ws project create <name> [--team ID] [--summary …] [--status S] [--target DAY] …',
+    options: {
+      team: { type: 'string', description: 'The team, when this workspace is shared with more than one' },
+      ...PROJECT_OPTIONS,
+      'issue-key': { type: 'string', description: "Only for a team's first project while it has no key: 3 capital letters" },
+      'team-version': { type: 'string', description: 'With --issue-key: the team version the refusal names' },
+    },
+    async run(ctx) {
+      const payload = { teamId: ctx.values.team, name: requirePositional(ctx.positionals, 0, 'name'), ...(await fieldsOf(ctx, PROJECT_FIELDS)) }
+      if (ctx.values['issue-key'] !== undefined) payload.issueKey = ctx.values['issue-key']
+      if (ctx.values['team-version'] !== undefined) payload.teamVersion = wholeVersion(ctx.values['team-version'], '--team-version')
+      return teamPart(ctx, 'project', 'create', payload)
+    },
+  },
+  {
+    path: ['project', 'update'],
+    summary: 'Change the fields of a project given; --version is the one you read',
+    usage: 'agentrq-ws project update <projectId> --version N [--name …] [--status S] …',
+    options: {
+      version: { type: 'string', short: 'v', description: 'The version you read; refused if the project changed since' },
+      name: { type: 'string', description: "The project's name" },
+      ...PROJECT_OPTIONS,
+    },
+    async run(ctx) {
+      const projectId = requirePositional(ctx.positionals, 0, 'projectId')
+      const fields = await fieldsOf(ctx, { name: 'name', ...PROJECT_FIELDS })
+      return teamPart(ctx, 'project', 'update', { projectId, version: requiredVersion(ctx), ...fields })
+    },
+  },
+  {
+    path: ['project', 'milestone', 'add'],
+    summary: 'Add a milestone to a project',
+    usage: 'agentrq-ws project milestone add <projectId> <name> [--description …] [--target DAY]',
+    options: MILESTONE_OPTIONS,
+    async run(ctx) {
+      const projectId = requirePositional(ctx.positionals, 0, 'projectId')
+      const name = requirePositional(ctx.positionals, 1, 'name')
+      return teamPart(ctx, 'project', 'addMilestone', { projectId, name, ...(await fieldsOf(ctx, MILESTONE_FIELDS)) })
+    },
+  },
+  {
+    path: ['project', 'milestone', 'update'],
+    summary: "Change the fields of a project's milestone given; --version is the milestone's you read",
+    usage: 'agentrq-ws project milestone update <projectId> <milestoneId> --version N [--name …] [--target DAY] [--sort-order N]',
+    options: {
+      version: { type: 'string', short: 'v', description: "The milestone's version you read" },
+      name: { type: 'string', description: "The milestone's name" },
+      'sort-order': { type: 'string', description: "Its place among the project's milestones" },
+      ...MILESTONE_OPTIONS,
+    },
+    async run(ctx) {
+      const projectId = requirePositional(ctx.positionals, 0, 'projectId')
+      const milestoneId = requirePositional(ctx.positionals, 1, 'milestoneId')
+      const payload = { projectId, milestoneId, version: requiredVersion(ctx), ...(await fieldsOf(ctx, { name: 'name', ...MILESTONE_FIELDS })) }
+      if (ctx.values['sort-order'] !== undefined) {
+        payload.sortOrder = Number(ctx.values['sort-order'])
+        if (!Number.isFinite(payload.sortOrder)) throw new UserError('--sort-order must be a number')
+      }
+      return teamPart(ctx, 'project', 'updateMilestone', payload)
+    },
+  },
+  {
+    path: ['project', 'help'],
+    summary: "Show the project tool's actions, or one action's payload",
+    usage: 'agentrq-ws project help [action]',
+    async run(ctx) {
+      return actionHelp(ctx, 'project')
+    },
+  },
+  {
+    path: ['issue', 'search'],
+    summary: "Find issues of this workspace's projects by title words or identifier, and filters",
+    usage: 'agentrq-ws issue search [q] [--project ID] [--status S,…] [--assignee me|unassigned|ID] …',
+    options: {
+      project: { type: 'string', description: "Only this project's issues" },
+      milestone: { type: 'string', description: "Only this milestone's issues" },
+      status: { type: 'string', description: 'Comma-separated statuses' },
+      priority: { type: 'string', description: 'Comma-separated priorities' },
+      assignee: { type: 'string', description: 'me, unassigned, or a user id' },
+      'worked-by': { type: 'string', description: 'me, or a user id: one of their tasks worked on it' },
+      parent: { type: 'string', description: "An issue's id for its sub-issues, or none for top-level issues" },
+      limit: { type: 'string', description: 'At most this many, 20 by default and 50 at most' },
+      cursor: { type: 'string', description: 'nextCursor of the page before' },
+    },
+    async run(ctx) {
+      const v = ctx.values
+      const payload = { q: ctx.positionals[0], projectId: v.project, milestoneId: v.milestone, status: v.status, priority: v.priority,
+        assignee: v.assignee, workedBy: v['worked-by'], parentId: v.parent, cursor: v.cursor }
+      if (v.limit !== undefined) {
+        payload.limit = Number(v.limit)
+        if (!Number.isInteger(payload.limit) || payload.limit < 1) throw new UserError('--limit must be a whole number, 1 or more')
+      }
+      return teamPart(ctx, 'issue', 'search', payload)
+    },
+  },
+  {
+    path: ['issue', 'get'],
+    summary: 'Read an issue by its id or identifier (ENG-42), with its sub-issues, tasks, links and version',
+    usage: 'agentrq-ws issue get <issueId>',
+    async run(ctx) {
+      return teamPart(ctx, 'issue', 'get', { issueId: requirePositional(ctx.positionals, 0, 'issueId') })
+    },
+  },
+  {
+    path: ['issue', 'create'],
+    summary: "File an issue in one of this workspace's projects; --parent makes a sub-issue",
+    usage: 'agentrq-ws issue create <title> [--project ID] [--description …] [--priority P] [--parent ID] …',
+    options: {
+      project: { type: 'string', description: "The project; left out, the project of your task's issue, else the workspace's only one" },
+      ...ISSUE_OPTIONS,
+    },
+    async run(ctx) {
+      const title = requirePositional(ctx.positionals, 0, 'title')
+      return teamPart(ctx, 'issue', 'create', { projectId: ctx.values.project, title, ...(await fieldsOf(ctx, ISSUE_FIELDS)) })
+    },
+  },
+  {
+    path: ['issue', 'update'],
+    summary: 'Change the fields of an issue given; --version is the one you read',
+    usage: 'agentrq-ws issue update <issueId> --version N [--title …] [--status S] [--assignee ID] …',
+    options: {
+      version: { type: 'string', short: 'v', description: 'The version you read; refused if the issue changed since' },
+      title: { type: 'string', description: "The issue's title" },
+      ...ISSUE_OPTIONS,
+    },
+    async run(ctx) {
+      const issueId = requirePositional(ctx.positionals, 0, 'issueId')
+      const fields = await fieldsOf(ctx, { title: 'title', ...ISSUE_FIELDS })
+      return teamPart(ctx, 'issue', 'update', { issueId, version: requiredVersion(ctx), ...fields })
+    },
+  },
+  {
+    path: ['issue', 'help'],
+    summary: "Show the issue tool's actions, or one action's payload",
+    usage: 'agentrq-ws issue help [action]',
+    async run(ctx) {
+      return actionHelp(ctx, 'issue')
+    },
+  },
+  {
     path: ['event', 'publish'],
     summary: 'Publish a named event',
     usage: 'agentrq-ws event publish <name> [--payload TEXT|@file|-] [--task ID] [--faq Q=A]...',
@@ -751,6 +934,31 @@ export const COMMANDS = [
     },
   },
 ]
+
+/** One project or issue call: these tools never took their fields beside action. */
+function teamPart(ctx, tool, action, payload) {
+  return ctx.client.callAction(tool, action, payload, [tool, { action, ...payload }])
+}
+
+/**
+ * The payload fields a command's options set, by option name: a description
+ * may come from @file or stdin, and an option left out is not sent.
+ */
+async function fieldsOf(ctx, fields) {
+  const out = {}
+  for (const [option, field] of Object.entries(fields)) {
+    const value = ctx.values[option]
+    if (value === undefined) continue
+    out[field] = option === 'description' ? await resolveText(value, { stdin: ctx.stdin, what: 'the description' }) : value
+  }
+  return out
+}
+
+/** --version, which a change needs. */
+function requiredVersion(ctx) {
+  if (ctx.values.version === undefined) throw new UserError('--version is required: the version you read')
+  return wholeVersion(ctx.values.version)
+}
 
 /** One action of a tool; an older server gets the tool it had for it, `legacy`. */
 function act(ctx, tool, action, payload, legacy) {

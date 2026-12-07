@@ -13,8 +13,8 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
+	"github.com/agentrq/agentrq/backend/internal/controller/mcp/teamtools"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	apiMapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
@@ -139,11 +139,10 @@ func (s *WorkspaceServer) keyHint(ctx context.Context, userID, teamID int64, err
 // issueRef is the issue a call names, by its id or its identifier (ENG-42),
 // in the team it names, or for an identifier the team using its key.
 func (s *WorkspaceServer) issueRef(ctx context.Context, userID int64, teamID, issue string) (entity.IssueRef, error) {
-	ref := apiMapper.FromPathToIssueRefEntity(issue, userID, 0, true)
-	if ref == nil {
-		return entity.IssueRef{}, fmt.Errorf("issueId %q is neither an issue's id nor an identifier like ENG-42", issue)
+	ref, err := teamtools.IssueRef(issue, userID)
+	if err != nil {
+		return entity.IssueRef{}, err
 	}
-	var err error
 	if ref.Key != "" && teamID == "" {
 		ref.TeamID, err = s.keyTeam(ctx, userID, ref.Key)
 	} else {

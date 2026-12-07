@@ -52,6 +52,7 @@ func workspaceServer() *mcp.Server {
 		nil, nil, nil,
 		eventbus.New(), nil, nil, "", "name", "desc", nil, nil, nil, nil,
 	)
+	ps.SetTeamParts(mcpevent.TeamParts{}) // Projects on, as the default config has them
 	return ps.MCPServer()
 }
 
