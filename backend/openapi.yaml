@@ -4536,6 +4536,7 @@ paths:
         - { name: assignee, in: query, schema: { type: string }, description: '`me`, `unassigned`, or a member''s user ID.' }
         - { name: workedBy, in: query, schema: { type: string }, description: '`me` or a member''s user ID: issues one of their tasks works or worked on.' }
         - { name: parent, in: query, schema: { type: string }, description: 'An issue ID, for its sub-issues; `none` for top-level issues only.' }
+        - { name: blocked, in: query, schema: { type: string, enum: ['true', 'false'] }, description: '`true`: issues blocked by an open issue (backlog, notstarted, ongoing or blocked); `false`: issues blocked by none.' }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 }, description: 'At most 50; more is cut to 50.' }
         - { name: cursor, in: query, schema: { type: string }, description: The `nextCursor` of the page before. }
       responses:
@@ -4722,6 +4723,59 @@ paths:
         '400': { $ref: '#/components/responses/InvalidPayload' }
         '403': { $ref: '#/components/responses/AccessDenied' }
         '404': { $ref: '#/components/responses/NotFound' }
+
+  /teams/{teamId}/issues/{issueId}/blockers:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/IssueId'
+    post:
+      tags: [Team issues]
+      summary: Mark an issue blocked by another
+      description: 'Any member, by the issue''s ID; the blocker by its ID or identifier (`ENG-3`), an issue of the same team in any of its projects. No version changes. 409 when the issue is already blocked by it; 422 for the issue itself, another team''s issue, or an edge that would close a loop, answered with `code: cycle` and the `path` already there, from the blocker to the issue; 429 at its cap of blockers.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IssueBlockerRequest' }
+      responses:
+        '201':
+          description: Created; the issue
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IssueResponse' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamRefused' }
+        '422':
+          description: Refused; a loop answers its path
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/ErrorResponse' }
+                  - { $ref: '#/components/schemas/IssueCycleResponse' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /teams/{teamId}/issues/{issueId}/blockers/{blockerId}:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/IssueId'
+      - { name: blockerId, in: path, required: true, schema: { type: string }, description: 'The blocker''s ID (base62) or identifier (`ENG-3`).' }
+    delete:
+      tags: [Team issues]
+      summary: Stop an issue being blocked by another
+      description: Any member, by the issue's ID.
+      responses:
+        '200':
+          description: OK; the issue
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IssueResponse' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/TeamRefused' }
 
   /teams/{teamId}/pano:
     parameters:
@@ -6715,6 +6769,7 @@ components:
         completedAt: { type: string, format: date-time, nullable: true }
         subIssues: { type: integer }
         subIssuesCompleted: { type: integer }
+        blockedByOpen: { type: integer, description: 'How many open issues (backlog, notstarted, ongoing or blocked) it is blocked by.' }
         version: { type: integer, format: int64 }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
@@ -6745,6 +6800,39 @@ components:
           type: array
           description: Its links, oldest first, without removed ones or expired Pano docs.
           items: { $ref: '#/components/schemas/IssueLink' }
+        blockedBy:
+          type: array
+          description: The issues it is blocked by, open ones first.
+          items: { $ref: '#/components/schemas/IssueBlocker' }
+        blocks:
+          type: array
+          description: The issues blocked by it, open ones first.
+          items: { $ref: '#/components/schemas/IssueBlocker' }
+    IssueBlocker:
+      type: object
+      properties:
+        id: { type: string }
+        identifier: { type: string }
+        title: { type: string }
+        status: { type: string, enum: [backlog, notstarted, ongoing, blocked, completed, rejected], description: 'Open while backlog, notstarted, ongoing or blocked.' }
+        projectId: { type: string }
+    IssueBlockerRequest:
+      type: object
+      required: [blockerId]
+      properties:
+        blockerId: { type: string, description: 'The blocker''s ID or identifier, `ENG-3`.' }
+    IssueCycleResponse:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            message: { type: string, description: 'ENG-3 already waits on ENG-9 (through ENG-5), so ENG-9 can''t wait on ENG-3' }
+            code: { type: string, enum: [cycle] }
+            path:
+              type: array
+              description: The identifiers from the blocker to the issue, each already blocked by the next.
+              items: { type: string }
     IssueLink:
       type: object
       properties:
@@ -6782,11 +6870,11 @@ components:
       properties:
         id: { type: string }
         issueId: { type: string }
-        action: { type: string, enum: [created, statusChanged, assigneeChanged, taskLinked, taskUnlinked, linkAdded, linkRemoved, priorityChanged, projectChanged, milestoneChanged, parentChanged, edited] }
+        action: { type: string, enum: [created, statusChanged, assigneeChanged, taskLinked, taskUnlinked, linkAdded, linkRemoved, priorityChanged, projectChanged, milestoneChanged, parentChanged, edited, blockedByAdded, blockedByRemoved, blocksAdded, blocksRemoved] }
         actor: { $ref: '#/components/schemas/TeamOwner' }
         byWorkspaceId: { type: string, description: The workspace whose agent made the change; absent for a person. }
         agent: { type: string }
-        fromId: { type: string, description: 'The member, project, milestone, parent or task it moved from.' }
+        fromId: { type: string, description: 'The member, project, milestone, parent, task or blocking issue it moved from.' }
         toId: { type: string }
         from: { type: string, description: 'What it moved from, by name: a status, a priority, a member, a project, a milestone, a parent''s identifier.' }
         to: { type: string }
@@ -6840,6 +6928,10 @@ components:
         task: { $ref: '#/components/schemas/TeamTask' }
         workspace: { $ref: '#/components/schemas/TeamWorkspace' }
         mappedWorkspaceId: { type: string, description: The workspace put on the project for it; absent for none. }
+        openBlockers:
+          type: array
+          description: The open issues it is still blocked by; the task started anyway. Absent for none.
+          items: { $ref: '#/components/schemas/IssueBlocker' }
     ProjectMilestone:
       type: object
       properties:
@@ -6891,6 +6983,7 @@ components:
         maxWorkspaces: { type: integer }
         maxIssues: { type: integer }
         maxLinksPerIssue: { type: integer }
+        maxBlockersPerIssue: { type: integer, description: How many issues one issue may be blocked by; 0 is no cap. }
     SearchProjectsResponse:
       type: object
       properties:

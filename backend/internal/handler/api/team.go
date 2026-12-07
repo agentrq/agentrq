@@ -73,6 +73,10 @@ func teamErrorBody(err error) ([]byte, int) {
 	if errors.As(err, &ve) {
 		return mapper.FromTeamVersionErrorToHTTPResponse(ve), fiber.StatusConflict
 	}
+	var ce *entity.IssueCycleError
+	if errors.As(err, &ce) {
+		return mapper.FromIssueCycleErrorToHTTPResponse(ce), fiber.StatusUnprocessableEntity
+	}
 	b, status := mapper.FromErrorToHTTPResponse(err)
 	if status >= fiber.StatusInternalServerError {
 		zlog.Error().Err(err).Msg("teams")

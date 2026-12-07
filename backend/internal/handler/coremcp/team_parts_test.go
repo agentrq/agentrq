@@ -140,7 +140,7 @@ func newTeamPartsRig(t *testing.T) *tpRig {
 	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{},
 		&model.TeamWorkspace{}, &model.Task{}, &model.TaskStateTransition{}, &model.Agent{}, &model.PanoDoc{}, &model.PanoDocShare{},
 		&model.TeamManagementActivity{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{},
-		&model.Issue{}, &model.IssueActivity{}, &model.TeamIssueCounter{}, &model.IssueLink{}); err != nil {
+		&model.Issue{}, &model.IssueActivity{}, &model.TeamIssueCounter{}, &model.IssueLink{}, &model.IssueBlocker{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range []any{

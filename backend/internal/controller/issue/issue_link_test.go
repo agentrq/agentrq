@@ -157,6 +157,7 @@ func TestIssueLinkRepositoryFailures(t *testing.T) {
 			m.EXPECT().GetIssue(any, any, any, any).Return(row, nil)
 			m.EXPECT().SearchIssues(any, any).Return(nil, nil)
 			m.EXPECT().CountSubIssues(any, any).Return(nil, nil).AnyTimes()
+			m.EXPECT().ListIssueBlockers(any, any).Return(nil, nil, nil)
 			m.EXPECT().ListIssueTasks(any, any).Return(nil, nil)
 			m.EXPECT().ListIssueLinks(any, any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetIssue(ctx, ref(5)); return err }},

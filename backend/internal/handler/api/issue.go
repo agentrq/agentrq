@@ -31,6 +31,8 @@ func (h *handler) registerIssueRoutes() {
 	r.Get("/:issueId/history", h.issueHistory())
 	r.Post("/:issueId/links", h.addIssueLink())
 	r.Delete("/:issueId/links/:linkId", h.removeIssueLink())
+	r.Post("/:issueId/blockers", h.addIssueBlocker())
+	r.Delete("/:issueId/blockers/:blockerId", h.removeIssueBlocker())
 }
 
 // issueRoute answers a request on the issue its path names, with fn's body
@@ -200,5 +202,40 @@ func (h *handler) removeIssueLink() fiber.Handler {
 		ctx, cancel := newContext(c)
 		defer cancel()
 		return nil, h.issues.RemoveLink(ctx, ref)
+	})
+}
+
+func (h *handler) addIssueBlocker() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		ids, ok := pathIDs(c, teamPathTeam...)
+		var v view.IssueBlockerRequest
+		if !ok || !mapper.FromHTTPRequestToProjectRequestView(c.Body(), &v) {
+			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
+		}
+		ref := mapper.FromPathToIssueRefEntity(c.Params("issueId"), sessionUser(c), ids[0], false)
+		if ref == nil {
+			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
+		}
+		rq := mapper.FromIssueBlockerRequestViewToIssueBlockerRequestEntity(v, *ref)
+		if rq == nil {
+			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
+		}
+		ctx, cancel := newContext(c)
+		defer cancel()
+		d, err := h.issues.AddBlocker(ctx, *rq)
+		return created(c, mapper.FromIssueDetailEntityToHTTPResponse(d), err)
+	}
+}
+
+func (h *handler) removeIssueBlocker() fiber.Handler {
+	return issueRoute(false, func(c fiber.Ctx, ref entity.IssueRef) ([]byte, error) {
+		rq := mapper.FromIssueBlockerRequestViewToIssueBlockerRequestEntity(view.IssueBlockerRequest{BlockerID: c.Params("blockerId")}, ref)
+		if rq == nil {
+			return nil, errBadRequest
+		}
+		ctx, cancel := newContext(c)
+		defer cancel()
+		d, err := h.issues.RemoveBlocker(ctx, *rq)
+		return mapper.FromIssueDetailEntityToHTTPResponse(d), err
 	})
 }

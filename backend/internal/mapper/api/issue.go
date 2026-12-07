@@ -82,7 +82,8 @@ func optionalID(q string) (int64, bool) {
 // issues: ?q= (words of a title, or an identifier), ?project=, ?milestone=,
 // ?status= and ?priority= (comma-separated), ?assignee= (me, unassigned or
 // a member), ?workedBy= (me or a member), ?parent= (an issue, or none for
-// top-level issues only), ?limit= and ?cursor=. nil when one is not valid.
+// top-level issues only), ?blocked= (true: waiting on an open issue; false:
+// on none), ?limit= and ?cursor=. nil when one is not valid.
 func FromHTTPRequestToSearchIssuesRequestEntity(query func(string) string, userID, teamID int64) *entity.SearchIssuesRequest {
 	rq := &entity.SearchIssuesRequest{UserID: userID, TeamID: teamID, Q: query("q")}
 	var ok bool
@@ -121,6 +122,14 @@ func FromHTTPRequestToSearchIssuesRequestEntity(query func(string) string, userI
 		if rq.ParentID, ok = optionalID(p); !ok {
 			return nil
 		}
+	}
+	switch b := query("blocked"); b {
+	case "":
+	case "true", "false":
+		blocked := b == "true"
+		rq.Blocked = &blocked
+	default:
+		return nil
 	}
 	if l := query("limit"); l != "" {
 		n, err := strconv.Atoi(l)
@@ -203,7 +212,7 @@ func FromIssueEntityToView(i entity.Issue) view.Issue {
 		CreatedByWorkspaceID: idOrEmpty(i.CreatedByWorkspaceID), TriggerID: idOrEmpty(i.TriggerID), TaskID: idOrEmpty(i.TaskID), TaskStatus: i.TaskStatus,
 		Assignee: fromOptionalTeamOwnerEntity(i.Assignee), Worker: fromOptionalTeamOwnerEntity(i.Worker), Agent: i.Agent,
 		DueDate: i.DueDate, StartedAt: i.StartedAt, CompletedAt: i.CompletedAt, SubIssues: i.SubIssues,
-		SubIssuesCompleted: i.SubIssuesCompleted, Version: i.Version, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt,
+		SubIssuesCompleted: i.SubIssuesCompleted, BlockedByOpen: i.BlockedByOpen, Version: i.Version, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt,
 	}
 	if i.Workspace != nil {
 		w := fromIssueWorkspaceEntity(*i.Workspace)
@@ -224,7 +233,8 @@ func fromIssueEntities(is []entity.Issue) []view.Issue {
 // tasks.
 func FromIssueDetailEntityToView(d entity.IssueDetail) view.IssueResponse {
 	out := view.IssueResponse{Issue: FromIssueEntityToView(d.Issue), SubIssues: fromIssueEntities(d.SubIssues),
-		Tasks: make([]view.IssueTask, len(d.Tasks)), Links: make([]view.IssueLink, len(d.Links))}
+		Tasks: make([]view.IssueTask, len(d.Tasks)), Links: make([]view.IssueLink, len(d.Links)),
+		BlockedBy: fromIssueBlockerEntities(d.BlockedBy), Blocks: fromIssueBlockerEntities(d.Blocks)}
 	for n, l := range d.Links {
 		out.Links[n] = FromIssueLinkEntityToView(l)
 	}
@@ -235,6 +245,14 @@ func FromIssueDetailEntityToView(d entity.IssueDetail) view.IssueResponse {
 	for n, t := range d.Tasks {
 		out.Tasks[n] = view.IssueTask{TaskID: id62(t.TaskID), Title: t.Title, Status: t.Status, Owner: fromTeamOwnerEntity(t.Owner),
 			Workspace: fromIssueWorkspaceEntity(t.Workspace), Agent: t.Agent, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}
+	}
+	return out
+}
+
+func fromIssueBlockerEntities(bs []entity.IssueBlocker) []view.IssueBlocker {
+	out := make([]view.IssueBlocker, len(bs))
+	for n, b := range bs {
+		out[n] = view.IssueBlocker{ID: id62(b.ID), Identifier: b.Identifier, Title: b.Title, Status: b.Status.String(), ProjectID: id62(b.ProjectID)}
 	}
 	return out
 }
@@ -271,7 +289,8 @@ func FromIssueActivityPageEntityToHTTPResponse(p entity.IssueActivityPage) []byt
 		// Only ids are rendered as ids: a status or a priority is its name.
 		switch a.Action {
 		case entity.IssueActionAssigneeChanged, entity.IssueActionProjectChanged, entity.IssueActionMilestoneChanged,
-			entity.IssueActionParentChanged, entity.IssueActionTaskLinked, entity.IssueActionTaskUnlinked:
+			entity.IssueActionParentChanged, entity.IssueActionTaskLinked, entity.IssueActionTaskUnlinked,
+			entity.IssueActionBlockedByAdded, entity.IssueActionBlockedByRemoved, entity.IssueActionBlocksAdded, entity.IssueActionBlocksRemoved:
 			out.Activities[n].FromID, out.Activities[n].ToID = idOrEmpty(a.FromID), idOrEmpty(a.ToID)
 		}
 	}
@@ -282,9 +301,16 @@ func FromIssueActivityPageEntityToHTTPResponse(p entity.IssueActivityPage) []byt
 // started on it, the task as team teamID sees it: its files through the
 // team's route.
 func FromWorkOnIssueResponseEntityToHTTPResponse(r entity.WorkOnIssueResponse, teamID int64) []byte {
+	var open []entity.IssueBlocker
+	for _, b := range r.Issue.BlockedBy {
+		if b.Open() {
+			open = append(open, b)
+		}
+	}
 	return marshal(view.WorkOnIssueResponse{
 		Issue: FromIssueDetailEntityToView(r.Issue), Task: FromTaskViewToTeamTaskView(FromEntityTaskToView(r.Task), r.Workspace, teamID),
 		Workspace: FromTeamWorkspaceEntityToView(r.Workspace), MappedWorkspaceID: idOrEmpty(r.MappedWorkspace),
+		OpenBlockers: fromIssueBlockerEntities(open),
 	})
 }
 
@@ -313,4 +339,23 @@ func FromIssueLinkEntityToView(l entity.IssueLink) view.IssueLink {
 // FromIssueLinkEntityToHTTPResponse renders an issue's link.
 func FromIssueLinkEntityToHTTPResponse(l entity.IssueLink) []byte {
 	return marshal(FromIssueLinkEntityToView(l))
+}
+
+// FromIssueBlockerRequestViewToIssueBlockerRequestEntity is the edge a
+// request names from the issue ref: its blocker by id or identifier (ENG-3);
+// nil when it is neither.
+func FromIssueBlockerRequestViewToIssueBlockerRequestEntity(v view.IssueBlockerRequest, ref entity.IssueRef) *entity.IssueBlockerRequest {
+	b := FromPathToIssueRefEntity(strings.TrimSpace(v.BlockerID), ref.UserID, ref.TeamID, true)
+	if b == nil {
+		return nil
+	}
+	return &entity.IssueBlockerRequest{Ref: ref, Blocker: *b}
+}
+
+// FromIssueCycleErrorToHTTPResponse renders the refusal of an edge that
+// would close a loop, with the chain already there.
+func FromIssueCycleErrorToHTTPResponse(e *entity.IssueCycleError) []byte {
+	var v view.IssueCycleResponse
+	v.Error.Message, v.Error.Code, v.Error.Path = e.Message, "cycle", e.Path
+	return marshal(v)
 }

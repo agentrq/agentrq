@@ -307,6 +307,8 @@ type ProjectCaps struct {
 	MaxWorkspaces    int64
 	MaxIssues        int64
 	MaxLinksPerIssue int64
+	// MaxBlockersPerIssue is how many issues one issue may wait on.
+	MaxBlockersPerIssue int64
 }
 
 // ProjectDetail is a project with its milestones, links and workspaces, and

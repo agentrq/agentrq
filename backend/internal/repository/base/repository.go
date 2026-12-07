@@ -241,6 +241,10 @@ type Repository interface {
 	CopyIssueLinks(ctx context.Context, c IssueLinkCopy) (int64, int, error)
 	AddIssueLink(ctx context.Context, l model.IssueLink, max int64, share model.PanoDocShare, shareAct model.TeamManagementActivity, now time.Time) (IssueLinkRow, bool, error)
 	RemoveIssueLink(ctx context.Context, ch IssueChange, linkID int64) error
+	AddIssueBlocker(ctx context.Context, ch IssueChange, blockerID, max int64) error
+	RemoveIssueBlocker(ctx context.Context, ch IssueChange, blockerID int64) error
+	ListIssueBlockers(ctx context.Context, issueID int64) (blockedBy, blocks []IssueBlockerRow, err error)
+	CountOpenBlockers(ctx context.Context, issueIDs []int64) ([]OpenBlockerCount, error)
 	ListTeamPanoDocs(ctx context.Context, teamID int64, now time.Time) ([]TeamPanoDocRow, error)
 	PanoDocOwnerInTeam(ctx context.Context, userID, teamID, docID int64) (PanoDocOwner, error)
 	SharedPanoDocOwner(ctx context.Context, userID, docID int64) (PanoDocOwner, error)
@@ -958,6 +962,9 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 			return err
 		}
 		if err := tx.Model(&model.IssueLink{}).Where("added_by_user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.IssueBlocker{}).Where("created_by_user_id = ? AND created_by_workspace_id = ?", userID, oldID).UpdateColumn("created_by_workspace_id", newID).Error; err != nil {
 			return err
 		}
 

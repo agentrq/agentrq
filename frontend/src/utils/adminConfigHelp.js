@@ -156,6 +156,7 @@ export const CONFIG_HELP = {
   'teams.maxLinksPerProject': 'The most links one project may hold. 0 is no cap.',
   'teams.maxWorkspacesPerProject': 'The most workspaces one project may have on it. 0 is no cap.',
   'teams.maxLinksPerIssue': 'The most links one issue may hold. 0 is no cap.',
+  'teams.maxBlockersPerIssue': 'The most issues one issue may be blocked by. 0 is no cap.',
 
   mcp: 'The MCP servers agents connect to.',
   'mcp.openaiAppsChallenge': 'The domain verification token for an OpenAI plugin submission, served at /.well-known/openai-apps-challenge. Empty serves 404.',

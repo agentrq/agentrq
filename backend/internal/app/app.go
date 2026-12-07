@@ -220,6 +220,7 @@ type (
 			MaxLinksPerProject       int `yaml:"maxLinksPerProject"`
 			MaxWorkspacesPerProject  int `yaml:"maxWorkspacesPerProject"`
 			MaxLinksPerIssue         int `yaml:"maxLinksPerIssue"`
+			MaxBlockersPerIssue      int `yaml:"maxBlockersPerIssue"`
 		} `yaml:"teams"`
 		MCP struct {
 			// OpenAI's domain verification token for a plugin submission.
@@ -524,6 +525,7 @@ func New(cfg Config) (*App, error) {
 			MaxLinksPerProject:       cfg.Teams.MaxLinksPerProject,
 			MaxWorkspacesPerProject:  cfg.Teams.MaxWorkspacesPerProject,
 			MaxLinksPerIssue:         cfg.Teams.MaxLinksPerIssue,
+			MaxBlockersPerIssue:      cfg.Teams.MaxBlockersPerIssue,
 		},
 	})
 	issueCtrl := issue.New(issue.Params{
@@ -539,6 +541,7 @@ func New(cfg Config) (*App, error) {
 			MaxIssuesPerProject:     cfg.Teams.MaxIssuesPerProject,
 			MaxWorkspacesPerProject: cfg.Teams.MaxWorkspacesPerProject,
 			MaxLinksPerIssue:        cfg.Teams.MaxLinksPerIssue,
+			MaxBlockersPerIssue:     cfg.Teams.MaxBlockersPerIssue,
 		},
 	})
 	startInvitationExpirySweep(appCtx, teamCtrl, invitationExpirySweep)
@@ -1500,6 +1503,7 @@ func checkLimits(cfg Config) error {
 		"teams.maxLinksPerProject":       cfg.Teams.MaxLinksPerProject,
 		"teams.maxWorkspacesPerProject":  cfg.Teams.MaxWorkspacesPerProject,
 		"teams.maxLinksPerIssue":         cfg.Teams.MaxLinksPerIssue,
+		"teams.maxBlockersPerIssue":      cfg.Teams.MaxBlockersPerIssue,
 	} {
 		if n < 0 {
 			return fmt.Errorf("%s: %d is negative", name, n)

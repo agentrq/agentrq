@@ -17,7 +17,7 @@ import (
 // panoDoc stores a Pano doc of the account's that lives a day past t0.
 func (f *fixture) panoDoc(id, userID int64, title string) {
 	f.t.Helper()
-	if err := f.db.AutoMigrate(&model.PanoDoc{}, &model.PanoFile{}, &model.PanoComment{}, &model.PanoDocTask{}, &model.PanoDocShare{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}, &model.Task{}, &model.Issue{}, &model.IssueActivity{}, &model.IssueLink{}, &model.TeamIssueCounter{}); err != nil {
+	if err := f.db.AutoMigrate(&model.PanoDoc{}, &model.PanoFile{}, &model.PanoComment{}, &model.PanoDocTask{}, &model.PanoDocShare{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}, &model.Task{}, &model.Issue{}, &model.IssueActivity{}, &model.IssueLink{}, &model.IssueBlocker{}, &model.TeamIssueCounter{}); err != nil {
 		f.t.Fatal(err)
 	}
 	if err := f.db.Create(&model.PanoDoc{ID: id, UserID: userID, Title: title, Markdown: "# " + title, CreatedAt: t0, UpdatedAt: t0, ExpiresAt: t0.Add(24 * time.Hour)}).Error; err != nil {

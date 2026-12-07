@@ -131,7 +131,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{},
 		&model.TeamWorkspace{}, &model.Task{}, &model.TaskStateTransition{}, &model.Agent{}, &model.Project{}, &model.ProjectMilestone{},
-		&model.ProjectWorkspace{}, &model.Issue{}, &model.IssueActivity{}, &model.IssueLink{}, &model.TeamIssueCounter{}, &model.PanoDoc{}, &model.PanoDocShare{}, &model.TeamManagementActivity{}); err != nil {
+		&model.ProjectWorkspace{}, &model.Issue{}, &model.IssueActivity{}, &model.IssueLink{}, &model.IssueBlocker{}, &model.TeamIssueCounter{}, &model.PanoDoc{}, &model.PanoDocShare{}, &model.TeamManagementActivity{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range []any{
@@ -379,7 +379,8 @@ func TestIssueLifecycle(t *testing.T) {
 	if err := f.c.DeleteIssue(f.ctx, entity.IssueRef{UserID: alice, TeamID: 1, IssueID: p.ID, Version: up.Version}); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.events.take(); got != fmt.Sprintf("issue_delete team_issue:%d team:1 ws:0", p.ID) {
+	// Its sub-issue lost its parent: its page reads it again.
+	if got := f.events.take(); got != fmt.Sprintf("issue_delete team_issue:%d team:1 ws:0,issue_sync team_issue:%d team:1 ws:0", p.ID, sub.Issue.ID) {
 		t.Errorf("published %s", got)
 	}
 	s, err := f.c.GetIssue(f.ctx, ref(sub.Issue.ID))
@@ -587,11 +588,19 @@ func TestIssueRepositoryFailures(t *testing.T) {
 			m.EXPECT().SearchIssues(any, any).Return([]base.IssueRow{{}}, nil)
 			m.EXPECT().CountSubIssues(any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetIssue(ctx, r); return err }},
+		"get, its blockers": {func(m *repository.MockRepository, _ *mockTasks) {
+			m.EXPECT().GetIssue(any, any, any, int64(5)).Return(row, nil)
+			m.EXPECT().GetIssue(any, any, any, int64(4)).Return(base.IssueRow{}, base.ErrNotFound)
+			m.EXPECT().SearchIssues(any, any).Return(nil, nil)
+			m.EXPECT().CountSubIssues(any, any).Return(nil, nil)
+			m.EXPECT().ListIssueBlockers(any, any).Return(nil, nil, errDB)
+		}, func(c Controller) error { _, err := c.GetIssue(ctx, r); return err }},
 		"get, its tasks": {func(m *repository.MockRepository, _ *mockTasks) {
 			m.EXPECT().GetIssue(any, any, any, int64(5)).Return(row, nil)
 			m.EXPECT().GetIssue(any, any, any, int64(4)).Return(base.IssueRow{}, base.ErrNotFound)
 			m.EXPECT().SearchIssues(any, any).Return(nil, nil)
 			m.EXPECT().CountSubIssues(any, any).Return(nil, nil)
+			m.EXPECT().ListIssueBlockers(any, any).Return(nil, nil, nil)
 			m.EXPECT().ListIssueTasks(any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetIssue(ctx, r); return err }},
 		"create": {func(m *repository.MockRepository, _ *mockTasks) {

@@ -110,7 +110,8 @@ type Publisher interface {
 
 // Caps are the admin's caps on teams' projects. MaxProjectsPerTeam 0 turns
 // projects off; any other 0 is no cap. MaxIssuesPerProject and
-// MaxLinksPerIssue are enforced by issues, and shown here.
+// MaxLinksPerIssue and MaxBlockersPerIssue are enforced by issues, and
+// shown here.
 type Caps struct {
 	MaxProjectsPerTeam       int
 	MaxActiveProjectsPerTeam int
@@ -119,6 +120,7 @@ type Caps struct {
 	MaxLinksPerProject       int
 	MaxWorkspacesPerProject  int
 	MaxLinksPerIssue         int
+	MaxBlockersPerIssue      int
 }
 
 // Params are a controller's dependencies.
@@ -404,7 +406,7 @@ func (c *controller) projectCaps() entity.ProjectCaps {
 	return entity.ProjectCaps{
 		MaxMilestones: int64(c.caps.MaxMilestonesPerProject), MaxLinks: int64(c.caps.MaxLinksPerProject),
 		MaxWorkspaces: int64(c.caps.MaxWorkspacesPerProject), MaxIssues: int64(c.caps.MaxIssuesPerProject),
-		MaxLinksPerIssue: int64(c.caps.MaxLinksPerIssue),
+		MaxLinksPerIssue: int64(c.caps.MaxLinksPerIssue), MaxBlockersPerIssue: int64(c.caps.MaxBlockersPerIssue),
 	}
 }
 
@@ -625,10 +627,14 @@ func (c *controller) DeleteProject(ctx context.Context, ref entity.ProjectRef) e
 	if ref.Version < 1 {
 		return invalid("a delete sends the project's version it was made from")
 	}
-	if err := c.repo.DeleteProject(ctx, change(ref, c.now())); err != nil {
+	tctx, touched := base.WithTouchedIssues(ctx)
+	if err := c.repo.DeleteProject(tctx, change(ref, c.now())); err != nil {
 		return fromRepo(err)
 	}
 	c.emit(ctx, entity.ActionProjectDelete, ref.UserID, ref.TeamID, ref.ProjectID, 0)
+	// Issues of other projects that waited on its issues, or that its issues
+	// waited on, lost them.
+	c.syncIssues(ctx, ref, touched.IDs())
 	return nil
 }
 
@@ -722,17 +728,23 @@ func (c *controller) DeleteMilestone(ctx context.Context, ref entity.ProjectRef)
 		return fromRepo(err)
 	}
 	c.emit(ctx, entity.ActionProjectMilestoneDelete, ref.UserID, ref.TeamID, ref.ProjectID, 0)
-	// Its issues lost it: their pages read them again. Not counted by
-	// telemetry.
-	if c.pubsub != nil {
-		for _, id := range touched.IDs() {
-			_, _ = c.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
-				Action: entity.ActionIssueSync, UserID: ref.UserID, TeamID: ref.TeamID, ResourceType: entity.ResourceTeamIssue,
-				ResourceID: id, Actor: entity.ActorHuman, Origin: entity.OriginAPI,
-			}})
-		}
-	}
+	// Its issues lost it.
+	c.syncIssues(ctx, ref, touched.IDs())
 	return nil
+}
+
+// syncIssues tells the team the issues changed, so their pages read them
+// again. Not counted by telemetry.
+func (c *controller) syncIssues(ctx context.Context, ref entity.ProjectRef, ids []int64) {
+	if c.pubsub == nil {
+		return
+	}
+	for _, id := range ids {
+		_, _ = c.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
+			Action: entity.ActionIssueSync, UserID: ref.UserID, TeamID: ref.TeamID, ResourceType: entity.ResourceTeamIssue,
+			ResourceID: id, Actor: entity.ActorHuman, Origin: entity.OriginAPI,
+		}})
+	}
 }
 
 // cut is s at most n characters.

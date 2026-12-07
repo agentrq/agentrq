@@ -354,6 +354,7 @@ A team's members read the workspaces they share with it. Invitations go by email
 | `AGENTRQ_TEAMS_MAX_LINKS_PER_PROJECT` | `100` | Most links one project may hold. `0` is no cap. |
 | `AGENTRQ_TEAMS_MAX_WORKSPACES_PER_PROJECT` | `50` | Most workspaces one project may have on it. `0` is no cap. |
 | `AGENTRQ_TEAMS_MAX_LINKS_PER_ISSUE` | `500` | Most links one issue may hold. `0` is no cap. |
+| `AGENTRQ_TEAMS_MAX_BLOCKERS_PER_ISSUE` | `50` | Most issues one issue may be blocked by. `0` is no cap. |
 
 A reached project cap answers 429, naming it. Lowering a cap leaves what already exists as it is.
 
