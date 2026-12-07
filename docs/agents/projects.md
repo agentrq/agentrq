@@ -6,11 +6,11 @@ A team's projects, their milestones, links and the workspaces working on them, a
 
 - **A project belongs to a team, and every member may do everything to it.** As in [teams.md](teams.md), a team or project the caller cannot see answers 404, never 403 or 409.
 - **Every write names the version it read**: a project's or milestone's `version`, or the team's `teamVersion` when a create sets the issue key. A mismatch answers 409 `{conflict, version}`, the message naming what changed. Membership is read inside the write's own transaction, never only in the controller.
-- **The team's issue key is exactly `[A-Z]{3}`, set once through `changeTeam` with an activity row, and never changed.** No project can be created until it is set. It is `varchar(3)`, not `char(3)`: Postgres pads `char` with spaces.
+- **The team's issue key is exactly `[A-Z]{3}`, set once through `changeTeam` with an activity row, and never changed.** Sending the key it has again changes nothing, its version included. No project can be created until it is set. It is `varchar(3)`, not `char(3)`: Postgres pads `char` with spaces.
 - **Enums are `uint8` in entity and model, `smallint` in SQL, mapped by `switch`, appended and never renumbered.** A stored number is the only record of what a value meant.
 - **Each cap is counted under a row lock, taken team first, then project.** Projects and active projects count under the team row (`lockTeam`, which takes the lock without changing the version). Milestones, links and workspaces count under the project row (`lockProject`). A reached cap answers 429 naming it. `maxProjectsPerTeam` 0 turns projects off: every route answers 403 and teams report `projectsEnabled: false`. Every other 0 means no cap.
 - **Reopening a project (setting an active status) or setting a lead takes the team lock first.** Otherwise two reopenings could pass the active cap together, or a lead could be set while their removal commits.
-- **Linking a Pano doc locks the team and the doc's row; adding a workspace locks the team and the workspace's row.** An unshare, archive or delete running at the same time then either waits or makes the add fail. That is also why `DeletePanoDoc` and `deleteWorkspaceRows` delete these parts *after* the row the add waits on.
+- **Linking a Pano doc locks the team and the doc's row; adding a workspace locks the team and the workspace's row.** An unshare, archive or delete running at the same time then either waits or makes the add fail. That is also why `DeletePanoDoc`, `deleteWorkspaceRows` and a team's delete (`deleteTeamProjects`) delete the parts *after* the row an add waits on: a milestone or link holds only its project's row.
 - **Linking a Pano doc you own shares it with the team in the same transaction**, through a lock-only share (not `changeTeam`, so the client sends no team version). Someone else's doc must already be shared with the team. Removing the link leaves the doc shared.
 - **A URL pointing to one of this server's Pano docs is stored as a doc link.** Every other URL is classified by `service/linkclass`, which mirrors `classifyLink` in `frontend/src/composables/useTaskLinks.js`; both are tested against `linkclass/testdata/classify.json`, so change both together. Only http and https URLs of at most 2048 characters are accepted. `key_hash` (xxhash of the link's key) keeps `/pull/12` and `/pull/12/files` from being two links.
 - **Only a workspace's owner puts it on a project or takes it off, and only for one shared with the team with its tasks visible.** A fork stands for its parent.
@@ -38,7 +38,7 @@ Dates are calendar days (`"2027-01-15"`; `""` for none). Ids are base62. A reque
 
 `GET /teams/:teamId` and the team list carry `"issueKey":"ENG"` (`""` until set) and `"projectsEnabled":true`.
 
-`PATCH /teams/:teamId` `{"issueKey":"ENG","version":3}` sets the key, alone or with `"name"`. Answers the team at its new version; 409 if a different key is already set.
+`PATCH /teams/:teamId` `{"issueKey":"ENG","version":3}` sets the key, alone or with `"name"`; a malformed key, or another than the team's, is refused before the rename. Answers the team at its new version; 409 if a different key is already set.
 
 ### Search: `GET /teams/:teamId/projects?q=&status=&limit=&cursor=`
 
