@@ -245,23 +245,35 @@ func (ps *WorkspaceServer) taskShares(ctx context.Context) ([]entity.WorkspaceSh
 // project is one of the projects this workspace works on, by its id, and
 // the ref a call on it takes; any other is not found.
 func (ps *WorkspaceServer) project(ctx context.Context, projectID string) (entity.ProjectRef, error) {
-	id, err := teamtools.PartID("projectId", projectID)
-	if err != nil {
+	if _, err := teamtools.PartID("projectId", projectID); err != nil {
 		return entity.ProjectRef{}, err
 	}
 	projects, err := ps.reach(ctx)
 	if err != nil {
 		return entity.ProjectRef{}, err
 	}
+	ref, _, err := ps.projectIn(ctx, projects, projectID)
+	return ref, err
+}
+
+// projectIn is the project of projects, as reach read them, by its id, and
+// the ref a call on it takes; any other is not found. Looking it up in the
+// list already read, rather than reading again, keeps one call's answer to
+// one list.
+func (ps *WorkspaceServer) projectIn(ctx context.Context, projects []entity.WorkspaceProject, projectID string) (entity.ProjectRef, entity.Project, error) {
+	id, err := teamtools.PartID("projectId", projectID)
+	if err != nil {
+		return entity.ProjectRef{}, entity.Project{}, err
+	}
 	for _, p := range projects {
 		if p.Project.ID == id {
-			return entity.ProjectRef{UserID: ps.ownerID(), TeamID: p.Project.TeamID, ProjectID: id}, nil
+			return entity.ProjectRef{UserID: ps.ownerID(), TeamID: p.Project.TeamID, ProjectID: id}, p.Project, nil
 		}
 	}
 	if len(projects) == 0 {
-		return entity.ProjectRef{}, ps.notReached(ctx)
+		return entity.ProjectRef{}, entity.Project{}, ps.notReached(ctx)
 	}
-	return entity.ProjectRef{}, entity.ErrNotFound
+	return entity.ProjectRef{}, entity.Project{}, entity.ErrNotFound
 }
 
 // asAgent attributes a write to this workspace and the calling agent, as a
@@ -502,15 +514,14 @@ func (ps *WorkspaceServer) handleSearchIssues(ctx context.Context, req *mcp.Call
 	}
 	in := openProjects(reach)
 	if args.ProjectID != "" {
-		ref, err := ps.project(ctx, args.ProjectID)
+		_, p, err := ps.projectIn(ctx, reach, args.ProjectID)
 		if err != nil {
 			return teamResult(err), nil, nil
 		}
-		i := slices.IndexFunc(reach, func(p entity.WorkspaceProject) bool { return p.Project.ID == ref.ProjectID })
-		if err := teamtools.Searchable(reach[i].Project); err != nil {
+		if err := teamtools.Searchable(p); err != nil {
 			return teamResult(err), nil, nil
 		}
-		in = reach[i : i+1]
+		in = []entity.WorkspaceProject{{Project: p}}
 	} else if ref, _ := teamtools.IssueRef(args.Q, ps.ownerID()); ref != nil && ref.Key != "" {
 		if in, err = keyed(in, ref.Key); err != nil {
 			return teamResult(err), nil, nil

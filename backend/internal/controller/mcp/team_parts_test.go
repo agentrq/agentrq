@@ -789,3 +789,30 @@ func TestWorkspaceProjects_AFailedReadIsAnswered(t *testing.T) {
 	g.db.Exec("DROP TABLE project_workspaces")
 	wpRefused(t, backend, "issue", "get", map[string]any{"issueId": "ENG-9"}, "project_workspaces")
 }
+
+// growingReach answers the workspace's projects without one the first
+// time, and with it after: a teammate adds the workspace to it meanwhile.
+type growingReach struct {
+	TeamProjects
+	calls int
+	added int64
+}
+
+func (g *growingReach) WorkspaceProjects(ctx context.Context, userID, workspaceID int64, milestones bool) ([]entity.WorkspaceProject, error) {
+	out, err := g.TeamProjects.WorkspaceProjects(ctx, userID, workspaceID, milestones)
+	if g.calls++; g.calls == 1 {
+		out = slices.DeleteFunc(out, func(p entity.WorkspaceProject) bool { return p.Project.ID == g.added })
+	}
+	return out, err
+}
+
+// A search answers from the one list of projects it read: a project the
+// workspace is put on while the call runs is not found, never a crash.
+func TestWorkspaceIssues_SearchReadsTheWorkspacesProjectsOnce(t *testing.T) {
+	g := newWorkspaceProjectsRig(t)
+	ps := g.server(wpBackend, false)
+	parts := g.parts
+	parts.Projects = &growingReach{TeamProjects: g.parts.Projects, added: wpLaunch}
+	ps.SetTeamParts(parts)
+	wpRefused(t, ps, "issue", "search", map[string]any{"projectId": wpID(wpLaunch)}, "not found")
+}
