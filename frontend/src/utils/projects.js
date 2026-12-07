@@ -230,11 +230,13 @@ export const sortBlockers = (list = []) => [...list.filter(isOpenBlocker), ...li
 
 /**
  * What a row's blocked mark says: "Blocked by PLT-3, PLT-7" from the open
- * blockers' identifiers, else their count; '' when nothing open holds it up.
+ * blockers' identifiers (a search row names three at most: the rest are
+ * "+2"), else their count; '' when nothing open holds it up.
  */
 export function blockedTip(issue) {
-  if (issue.openBlockers?.length) return `Blocked by ${issue.openBlockers.join(', ')}`;
   const n = issue.blockedByOpen || 0;
+  const named = issue.openBlockers || [];
+  if (named.length) return `Blocked by ${named.join(', ')}${n > named.length ? ` +${n - named.length}` : ''}`;
   if (!n) return '';
   return `Blocked by ${n} open ${n === 1 ? 'issue' : 'issues'}`;
 }

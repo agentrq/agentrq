@@ -39,14 +39,11 @@ export function issueQuery({ projectId = '', who = '', priority = '', milestone 
 export const filtered = ({ who = '', priority = '', milestone = '', blocked = '', q = '' } = {}) => Boolean(who || priority || milestone || blocked || q.trim());
 
 /**
- * An issue's blockers, as getIssue or a blocker change answers it:
- * `{ blockedBy, blocks }`, each open first. Read beside the issue, or on it.
+ * An issue's blockers, as getIssue or a blocker change answers them beside
+ * the issue: `{ blockedBy, blocks }`, each open first.
  */
 export function blockersOf(detail = {}) {
-  return {
-    blockedBy: sortBlockers(detail.blockedBy || detail.issue?.blockedBy || []),
-    blocks: sortBlockers(detail.blocks || detail.issue?.blocks || []),
-  };
+  return { blockedBy: sortBlockers(detail.blockedBy || []), blocks: sortBlockers(detail.blocks || []) };
 }
 
 /** Every issue `query` finds, page by page, as rows (`issueRowOf`). */
@@ -109,8 +106,8 @@ export function historyPhrase(a) {
     case 'taskUnlinked': return `unlinked its task in ${a.workspace || 'a workspace'}`;
     case 'linkAdded': return `linked ${a.linkTitle || a.linkUrl || a.to || 'a link'}`;
     case 'linkRemoved': return `removed the link ${a.linkTitle || a.linkUrl || a.to || ''}`.trimEnd();
-    case 'blockerAdded': return `marked it blocked by ${a.to || 'another issue'}`;
-    case 'blockerRemoved': return `marked it no longer blocked by ${a.from || a.to || 'another issue'}`;
+    case 'blockedByAdded': return `marked it blocked by ${a.to || 'another issue'}`;
+    case 'blockedByRemoved': return `marked it no longer blocked by ${a.from || a.to || 'another issue'}`;
     case 'blocksAdded': return `marked it as blocking ${a.to || 'another issue'}`;
     case 'blocksRemoved': return `marked it no longer blocking ${a.from || a.to || 'another issue'}`;
     default: return 'edited it';

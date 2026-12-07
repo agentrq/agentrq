@@ -100,6 +100,9 @@ describe('the blocked-by words', () => {
 
   it("names a row's open blockers, else counts them, else says nothing", () => {
     expect(blockedTip({ openBlockers: ['PLT-3', 'PLT-7'], blockedByOpen: 2 })).toBe('Blocked by PLT-3, PLT-7');
+    // A search row names three at most; the rest are counted.
+    expect(blockedTip({ openBlockers: ['PLT-3', 'PLT-5', 'PLT-7'], blockedByOpen: 5 })).toBe('Blocked by PLT-3, PLT-5, PLT-7 +2');
+    expect(blockedTip({ openBlockers: ['PLT-3'] })).toBe('Blocked by PLT-3');
     expect(blockedTip({ blockedByOpen: 1 })).toBe('Blocked by 1 open issue');
     expect(blockedTip({ openBlockers: [], blockedByOpen: 3 })).toBe('Blocked by 3 open issues');
     expect(blockedTip({})).toBe('');
@@ -115,9 +118,8 @@ describe('the blocked-by words', () => {
     expect(waitsOnNote()).toBe('');
   });
 
-  it('reads the blockers beside the issue or on it, open first', () => {
+  it('reads the blockers beside the issue, open first', () => {
     expect(blockersOf({ blockedBy: [P5, P3], blocks: [P7] })).toEqual({ blockedBy: [P3, P5], blocks: [P7] });
-    expect(blockersOf({ issue: { blockedBy: [P3], blocks: [P5] } })).toEqual({ blockedBy: [P3], blocks: [P5] });
     expect(blockersOf({ issue: {} })).toEqual({ blockedBy: [], blocks: [] });
     expect(blockersOf()).toEqual({ blockedBy: [], blocks: [] });
   });
@@ -131,11 +133,11 @@ describe('the blocked-by words', () => {
   });
 
   it('tells the history of a blocker added or removed, either way', () => {
-    expect(historyPhrase({ action: 'blockerAdded', to: 'PLT-3' })).toBe('marked it blocked by PLT-3');
-    expect(historyPhrase({ action: 'blockerAdded' })).toBe('marked it blocked by another issue');
-    expect(historyPhrase({ action: 'blockerRemoved', from: 'PLT-3' })).toBe('marked it no longer blocked by PLT-3');
-    expect(historyPhrase({ action: 'blockerRemoved', to: 'PLT-4' })).toBe('marked it no longer blocked by PLT-4');
-    expect(historyPhrase({ action: 'blockerRemoved' })).toBe('marked it no longer blocked by another issue');
+    expect(historyPhrase({ action: 'blockedByAdded', to: 'PLT-3' })).toBe('marked it blocked by PLT-3');
+    expect(historyPhrase({ action: 'blockedByAdded' })).toBe('marked it blocked by another issue');
+    expect(historyPhrase({ action: 'blockedByRemoved', from: 'PLT-3' })).toBe('marked it no longer blocked by PLT-3');
+    expect(historyPhrase({ action: 'blockedByRemoved', to: 'PLT-4' })).toBe('marked it no longer blocked by PLT-4');
+    expect(historyPhrase({ action: 'blockedByRemoved' })).toBe('marked it no longer blocked by another issue');
     expect(historyPhrase({ action: 'blocksAdded', to: 'PLT-7' })).toBe('marked it as blocking PLT-7');
     expect(historyPhrase({ action: 'blocksAdded' })).toBe('marked it as blocking another issue');
     expect(historyPhrase({ action: 'blocksRemoved', from: 'PLT-7' })).toBe('marked it no longer blocking PLT-7');

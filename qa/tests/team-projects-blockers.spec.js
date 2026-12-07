@@ -157,7 +157,7 @@ test('one member marks an issue blocked by another, the other sees it live, a lo
   // a loop, and is refused under the picker, naming its path.
   await ada.goto(`/teams/${team.id}/issues/PLT-3`)
   await expect(ada.getByTestId('issue-blocks').getByTestId('blocker-row')).toContainText('PLT-7')
-  await expect(ada.getByTestId('history-row').filter({ hasText: 'now blocks PLT-7' })).toHaveCount(1)
+  await expect(ada.getByTestId('history-row').filter({ hasText: 'Ada marked it as blocking PLT-7' })).toHaveCount(1)
   const own = ada.getByTestId('issue-blockedBy')
   await own.getByTestId('add-blockedBy').click()
   await own.getByTestId('property-search').fill('PLT-7')
