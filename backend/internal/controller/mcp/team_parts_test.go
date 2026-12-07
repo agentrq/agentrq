@@ -406,6 +406,14 @@ func TestWorkspaceProjects_CreateIsInTheSharedTeamWithTheWorkspaceOnIt(t *testin
 		t.Errorf("lead = %v", d["project"])
 	}
 	wpRefused(t, backend, "project", "create", map[string]any{"name": "x", "leadUserId": "!!"}, "leadUserId is not a user id")
+	// Nor is it made archived: archiving is left to people.
+	var before int64
+	g.db.Model(&model.Project{}).Count(&before)
+	wpRefused(t, backend, "project", "create", map[string]any{"name": "Shelved", "status": "archived"}, "archiving a project is left to people")
+	var after int64
+	if g.db.Model(&model.Project{}).Count(&after); after != before {
+		t.Errorf("an archived create made a project: %d, then %d", before, after)
+	}
 
 	// A fork's project is put on its parent, and names the fork.
 	d = wpOK(t, g.server(wpFork, true), "project", "create", map[string]any{"name": "From the fork"})

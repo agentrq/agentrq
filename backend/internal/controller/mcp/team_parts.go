@@ -344,6 +344,9 @@ func (ps *WorkspaceServer) handleCreateProject(ctx context.Context, req *mcp.Cal
 	if ps.teamParts == nil {
 		return teamResult(errNoTeamParts), nil, nil
 	}
+	if args.Status != nil && entity.ParseProjectStatus(*args.Status) == entity.ProjectStatusArchived {
+		return teamResult(errArchiving), nil, nil
+	}
 	f := args.NewProject.Fields()
 	if f == nil {
 		return teamResult(teamtools.ErrLeadID), nil, nil
