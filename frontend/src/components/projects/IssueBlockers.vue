@@ -91,13 +91,26 @@ const { notifyError } = useToasts();
 
 const found = ref(null);
 const refusal = ref(null);
+// What the field holds, and what `found` answers: they differ while typing
+// waits for the search.
+const asked = ref('');
+const answered = ref('');
 const key = computed(() => props.issue.identifier.split('-')[0]);
 const searchLabel = computed(() => `Title or ${key.value}-12`);
-const emptyText = computed(() => (found.value ? 'No issues match' : 'Searching…'));
-// This issue and those listed already are left out.
-const options = computed(() => (found.value || [])
-  .filter((i) => i.id !== props.issue.id && !props.list.some((b) => b.id === i.id))
-  .map((i) => ({ value: i.id, prefix: i.identifier, label: i.title, status: i.status })));
+const fresh = computed(() => answered.value.trim().toLowerCase() === asked.value.trim().toLowerCase());
+const emptyText = computed(() => (found.value && fresh.value ? 'No issues match' : 'Searching…'));
+// As the search matches: the identifier itself, or words of the title.
+const matches = (i, t) => i.identifier.toLowerCase() === t || i.title.toLowerCase().includes(t);
+// This issue and those listed already are left out. Until the search
+// answers what is typed, only the earlier answer's matches are offered, so
+// a quick Enter never picks an issue the words do not name.
+const options = computed(() => {
+  const t = asked.value.trim().toLowerCase();
+  return (found.value || [])
+    .filter((i) => fresh.value || matches(i, t))
+    .filter((i) => i.id !== props.issue.id && !props.list.some((b) => b.id === i.id))
+    .map((i) => ({ value: i.id, prefix: i.identifier, label: i.title, status: i.status }));
+});
 
 // Answers come back out of order as typing goes on: only the latest is shown.
 let latest = 0;
@@ -110,12 +123,14 @@ async function find(q) {
     if (id === latest) found.value = [];
     notifyError(issueProblem(err));
   }
+  if (id === latest) answered.value = q;
 }
 const findSoon = debounced(find, 150);
 onBeforeUnmount(() => findSoon.cancel());
 
 // Opening searches at once; typing, as it pauses.
 function search(q) {
+  asked.value = q;
   if (q) {
     findSoon(q);
     return;

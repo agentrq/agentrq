@@ -166,7 +166,8 @@ function onKeydown(e) {
     e.preventDefault();
     spaceUp = e.key === ' ';
     if (props.options[active.value]) pick(props.options[active.value]);
-    else close();
+    // A search with nothing to pick yet keeps what was typed.
+    else if (!props.searchable) close();
   } else if (e.key === 'Escape') {
     e.preventDefault();
     e.stopPropagation();

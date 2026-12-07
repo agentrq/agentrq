@@ -365,6 +365,37 @@ describe('IssueBlockers', () => {
     expect(r.changed).toEqual([{ detail: { issue: SELF, blockedBy: [P3, P7] }, own: true }]);
   });
 
+  it('while the search for what is typed is out, only the earlier answer\'s matches are offered, so a quick Enter adds the issue named', async () => {
+    const r = blockers();
+    await r.open();
+    const pending = deferred();
+    api.searchIssues.mockReturnValue(pending.promise);
+    // Typed and entered before the search for it has even left.
+    await type(r.$('[data-test=property-search]'), 'plt-9 ');
+    expect(r.$$('[data-test=property-option]').map(optionText)).toEqual(['PLT-9 Nine']);
+    api.addIssueBlocker.mockResolvedValue({ issue: SELF, blockedBy: [P3] });
+    key(r.$('[data-test=property-search]'), 'Enter');
+    await flush();
+    expect(api.addIssueBlocker).toHaveBeenCalledWith('t1', 'i12', 'b9');
+
+    // Words the earlier answer has no match for offer nothing, and say it is still searching.
+    api.searchIssues.mockResolvedValueOnce({ issues: [P7] });
+    await r.open();
+    expect(r.$$('[data-test=property-option]').map(optionText)).toEqual(['PLT-7 Auth']);
+    await type(r.$('[data-test=property-search]'), 'zzz');
+    expect(r.$$('[data-test=property-option]')).toHaveLength(0);
+    expect(r.$('[data-test=property-empty]').textContent).toBe('Searching…');
+    // Enter then picks nothing, and keeps the menu and what was typed.
+    key(r.$('[data-test=property-search]'), 'Enter');
+    await flush();
+    expect(api.addIssueBlocker).toHaveBeenCalledTimes(1);
+    expect(r.$('[data-test=property-search]').value).toBe('zzz');
+    await wait(200);
+    pending.resolve({ issues: [] });
+    await flush();
+    expect(r.$('[data-test=property-empty]').textContent).toBe('No issues match');
+  });
+
   it('a search that finds nothing says so, and one that fails says why and offers nothing', async () => {
     const r = blockers();
     api.searchIssues.mockResolvedValueOnce({});
