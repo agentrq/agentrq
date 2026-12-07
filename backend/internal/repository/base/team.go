@@ -39,10 +39,17 @@ var (
 // has replaced. Current is the team's version now.
 type TeamVersionConflict struct {
 	Current int64
+	// Of is what changed: the team when empty, else a project or a
+	// milestone, whose version Current is.
+	Of string
 }
 
 func (e *TeamVersionConflict) Error() string {
-	return fmt.Sprintf("the team changed: it is at version %d", e.Current)
+	of := e.Of
+	if of == "" {
+		of = "team"
+	}
+	return fmt.Sprintf("the %s changed: it is at version %d", of, e.Current)
 }
 
 // TeamWithCount is a team and how many members it has.
@@ -216,7 +223,7 @@ func (r *repository) GetTeam(ctx context.Context, id int64) (model.Team, error) 
 func (r *repository) ListTeamsForUser(ctx context.Context, userID int64) ([]TeamWithCount, error) {
 	rows := []TeamWithCount{}
 	err := r.conn(ctx).Model(&model.Team{}).
-		Select("teams.id, teams.created_at, teams.updated_at, teams.name, teams.version, "+
+		Select("teams.id, teams.created_at, teams.updated_at, teams.name, teams.version, teams.issue_key, "+
 			"(SELECT COUNT(*) FROM team_members AS all_members WHERE all_members.team_id = teams.id) AS member_count").
 		Joins("JOIN team_members ON team_members.team_id = teams.id").
 		Where("team_members.user_id = ?", userID).
@@ -268,7 +275,7 @@ func dropStaleExclusions(tx *gorm.DB, userIDs []int64) error {
 }
 
 // deleteTeamRows deletes a team with its members, invitations, team
-// workspaces and shares of workspaces and Pano docs,
+// workspaces, projects and shares of workspaces and Pano docs,
 // and the memory exclusions between members who share no other team, and
 // records it. Its activities stay.
 func deleteTeamRows(tx *gorm.DB, teamID int64, act model.TeamManagementActivity) ([]string, error) {
@@ -282,6 +289,9 @@ func deleteTeamRows(tx *gorm.DB, teamID int64, act model.TeamManagementActivity)
 	}
 	blobs, err := deleteTeamSkills(tx, teamID)
 	if err != nil {
+		return nil, err
+	}
+	if err := deleteTeamProjects(tx, teamID); err != nil {
 		return nil, err
 	}
 	for _, m := range []any{&model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.PanoDocShare{}, &model.TeamWorkspaceGitSync{}, &model.TeamWorkspace{}} {
@@ -360,7 +370,8 @@ func member(tx *gorm.DB, teamID, userID int64) (model.TeamMember, error) {
 
 // RemoveTeamMember is the caller, from version, removing a member, or leaving
 // when the member is the caller, and unsharing the member's workspaces and
-// Pano docs from the team, and dropping the memory exclusions between the member and anyone
+// Pano docs from the team, clearing their lead of its projects and taking
+// their workspaces and Pano docs off those, and dropping the memory exclusions between the member and anyone
 // they no longer share a team with. The last member to go deletes the team (deleted), recorded as
 // activity deletedID. ErrNotFound when the caller or the member is not in
 // the team.
@@ -378,6 +389,9 @@ func (r *repository) RemoveTeamMember(ctx context.Context, teamID, callerID, use
 			return err
 		}
 		if err := tx.Where("id = ?", m.ID).Delete(&model.TeamMember{}).Error; err != nil {
+			return err
+		}
+		if err := dropMemberProjects(tx, teamID, userID, act.CreatedAt); err != nil {
 			return err
 		}
 		var shared []int64
@@ -735,6 +749,12 @@ func (r *repository) SetWorkspaceShare(ctx context.Context, s model.WorkspaceSha
 				return res.Error
 			}
 		}
+		if s.HideTasks {
+			// Its tasks held back, the team can no longer follow its work.
+			if err := dropWorkspaceProjects(tx, s.TeamID, s.WorkspaceID); err != nil {
+				return err
+			}
+		}
 		if res.RowsAffected > 0 {
 			if err := record(tx, act); err != nil {
 				return err
@@ -848,6 +868,9 @@ func (r *repository) DeleteWorkspaceShare(ctx context.Context, workspaceID, team
 			return ErrNotFound
 		}
 		if err := dropTeamSkillChoices(tx, teamID, []int64{workspaceID}); err != nil {
+			return err
+		}
+		if err := dropWorkspaceProjects(tx, teamID, workspaceID); err != nil {
 			return err
 		}
 		act.TeamID, act.ActorUserID, act.Action, act.TargetWorkspaceID = teamID, userID, model.TeamActivityWorkspaceUnshared, &workspaceID

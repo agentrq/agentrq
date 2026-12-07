@@ -31,7 +31,7 @@ func skillDB(t *testing.T) *gorm.DB {
 	}
 	// The workspaces, shares and members are what a link's reads join.
 	if err := db.AutoMigrate(&model.Skill{}, &model.SkillFile{}, &model.TeamSkillChoice{}, &model.SkillShare{}, &model.WorkspaceSkill{},
-		&model.Workspace{}, &model.WorkspaceShare{}, &model.TeamMember{}); err != nil {
+		&model.Workspace{}, &model.WorkspaceShare{}, &model.TeamMember{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db
@@ -403,7 +403,7 @@ func TestDeleteSkill_RemovesItsWorkspacesToo(t *testing.T) {
 // the account.
 func TestDeleteWorkspace_KeepsTheAccountsSkills(t *testing.T) {
 	db := skillDB(t)
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{}, &model.SlackTaskThread{}, &model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.SiteShare{}, &model.ForkFolder{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.WorkspaceShare{}, &model.MemoryExclusion{}, &model.AgentNote{}, &model.PanoDocTask{}, &model.PanoDocShare{}, &model.EventTrigger{}, &model.WorkflowStep{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{}, &model.SlackTaskThread{}, &model.Task{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.SiteShare{}, &model.ForkFolder{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.WorkspaceShare{}, &model.MemoryExclusion{}, &model.AgentNote{}, &model.PanoDocTask{}, &model.PanoDocShare{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	r := New(&mockDB{db: db})

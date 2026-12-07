@@ -88,6 +88,12 @@ Each line says what the note will stop you getting wrong.
   revoked invitations. In team mode, the two checks every read starts from,
   why a teammate's task events carry a type of their own, and why a team's
   memory is an index built at each load.
+- **[Team projects](docs/agents/projects.md)** — projects, milestones, links
+  and project workspaces, with the full REST contract. Why every cap is
+  counted under a row lock, team before project; why a link or workspace add
+  locks what it rests on; every path that must clear a project's parts in its
+  own transaction; and why the link classifier is one fixture shared with
+  the frontend.
 - **[Built-in diagrams](docs/agents/diagrams.md)** — ```` ```mermaid ```` and
   ```` ```math ```` drawn on every platform. Why they draw in a sandboxed frame
   and not the page, and why that makes them classic scripts with inlined fonts.

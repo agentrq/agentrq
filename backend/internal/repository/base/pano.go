@@ -280,8 +280,8 @@ func (r *repository) AddPanoComment(ctx context.Context, userID int64, c model.P
 	})
 }
 
-// DeletePanoDoc deletes one of an account's docs with its files, comments and
-// shares, and returns the storage ids of its files for the caller to purge
+// DeletePanoDoc deletes one of an account's docs with its files, comments,
+// shares and the project links to it, and returns the storage ids of its files for the caller to purge
 // once this has committed.
 func (r *repository) DeletePanoDoc(ctx context.Context, userID, id int64) ([]string, error) {
 	var storageIDs []string
@@ -306,13 +306,16 @@ func (r *repository) DeletePanoDoc(ctx context.Context, userID, id int64) ([]str
 		if err := tx.Where("doc_id = ?", id).Delete(&model.PanoDocTask{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("doc_id = ?", id).Delete(&model.PanoDocShare{}).Error; err != nil {
-			return err
-		}
 		if err := tx.Delete(&model.PanoDoc{}, id).Error; err != nil {
 			return err
 		}
-		return nil
+		// After the doc's row, whose lock a project link waits on, as its
+		// share with a team does: one made before is deleted here, and none
+		// can be made after.
+		if err := tx.Where("doc_id = ?", id).Delete(&model.PanoDocShare{}).Error; err != nil {
+			return err
+		}
+		return dropPanoDocLinks(tx, 0, id)
 	})
 	return storageIDs, err
 }

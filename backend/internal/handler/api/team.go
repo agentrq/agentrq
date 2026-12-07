@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	teamctrl "github.com/agentrq/agentrq/backend/internal/controller/team"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -205,7 +206,31 @@ func (h *handler) renameTeam() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
+		if rq.Name == "" && rq.IssueKey != "" {
+			team, err := h.teams.SetIssueKey(ctx, ch, rq.IssueKey)
+			return mapper.FromTeamEntityToHTTPResponse(team), err
+		}
+		if rq.IssueKey != "" {
+			// A key it would refuse is refused before the rename, which would
+			// land without it. A key, once set, never changes.
+			if !teamctrl.IssueKeyPattern.MatchString(rq.IssueKey) {
+				return nil, &entity.TeamError{Kind: entity.TeamInvalid, Message: "an issue key is exactly 3 capital letters, like ENG"}
+			}
+			cur, err := h.teams.GetTeam(ctx, ch.UserID, ch.TeamID)
+			if err != nil {
+				return nil, err
+			}
+			if cur.IssueKey != "" && cur.IssueKey != rq.IssueKey {
+				return nil, &entity.TeamError{Kind: entity.TeamConflict, Message: "the team's issue key is set already and never changes"}
+			}
+		}
 		team, err := h.teams.RenameTeam(ctx, ch, rq.Name)
+		if err != nil || rq.IssueKey == "" {
+			return mapper.FromTeamEntityToHTTPResponse(team), err
+		}
+		// Renamed, then keyed from the version the rename made.
+		ch.Version = team.Version
+		team, err = h.teams.SetIssueKey(ctx, ch, rq.IssueKey)
 		return mapper.FromTeamEntityToHTTPResponse(team), err
 	})
 }

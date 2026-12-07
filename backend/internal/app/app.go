@@ -37,6 +37,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
+	"github.com/agentrq/agentrq/backend/internal/controller/project"
 	"github.com/agentrq/agentrq/backend/internal/controller/pub"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
 	"github.com/agentrq/agentrq/backend/internal/controller/siteshare"
@@ -208,6 +209,15 @@ type (
 			// Whether invitations are emailed when SMTP is set up; off, the
 			// inviter shares the link by hand.
 			EmailInvites bool `yaml:"emailInvites"`
+			// The caps on teams' projects. MaxProjectsPerTeam 0 turns
+			// projects off; any other 0 is no cap.
+			MaxProjectsPerTeam       int `yaml:"maxProjectsPerTeam"`
+			MaxActiveProjectsPerTeam int `yaml:"maxActiveProjectsPerTeam"`
+			MaxIssuesPerProject      int `yaml:"maxIssuesPerProject"`
+			MaxMilestonesPerProject  int `yaml:"maxMilestonesPerProject"`
+			MaxLinksPerProject       int `yaml:"maxLinksPerProject"`
+			MaxWorkspacesPerProject  int `yaml:"maxWorkspacesPerProject"`
+			MaxLinksPerIssue         int `yaml:"maxLinksPerIssue"`
 		} `yaml:"teams"`
 		MCP struct {
 			// OpenAI's domain verification token for a plugin submission.
@@ -493,6 +503,23 @@ func New(cfg Config) (*App, error) {
 		BaseURL:                 cfg.App.BaseURL,
 		MaxInvitesPerDay:        cfg.Teams.MaxInvitesPerDay,
 		MaxInvitesPerUserPerDay: cfg.Teams.MaxInvitesPerUserPerDay,
+		ProjectsEnabled:         cfg.Teams.MaxProjectsPerTeam > 0,
+	})
+	projectCtrl := project.New(project.Params{
+		Repository: repo,
+		IDGen:      ids,
+		PubSub:     pubsubSvc,
+		Limiter:    rateLimiter,
+		Origin:     cfg.App.BaseURL,
+		Caps: project.Caps{
+			MaxProjectsPerTeam:       cfg.Teams.MaxProjectsPerTeam,
+			MaxActiveProjectsPerTeam: cfg.Teams.MaxActiveProjectsPerTeam,
+			MaxIssuesPerProject:      cfg.Teams.MaxIssuesPerProject,
+			MaxMilestonesPerProject:  cfg.Teams.MaxMilestonesPerProject,
+			MaxLinksPerProject:       cfg.Teams.MaxLinksPerProject,
+			MaxWorkspacesPerProject:  cfg.Teams.MaxWorkspacesPerProject,
+			MaxLinksPerIssue:         cfg.Teams.MaxLinksPerIssue,
+		},
 	})
 	startInvitationExpirySweep(appCtx, teamCtrl, invitationExpirySweep)
 	teamViewCtrl := teamview.New(teamview.Params{
@@ -806,6 +833,7 @@ func New(cfg Config) (*App, error) {
 		Hooks:            hookCtrl,
 		Teams:            teamCtrl,
 		TeamView:         teamViewCtrl,
+		Projects:         projectCtrl,
 		AppConfig:        cfg.AppConfig,
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
 		OAuth2Logins:     oauth2Logins,
@@ -1374,6 +1402,10 @@ func migratedModels() []any {
 		&model.PanoDocShare{},
 		&model.TeamManagementActivity{},
 		&model.MemoryExclusion{},
+		&model.Project{},
+		&model.ProjectMilestone{},
+		&model.ProjectLink{},
+		&model.ProjectWorkspace{},
 	}
 }
 
@@ -1428,6 +1460,19 @@ func checkLimits(cfg Config) error {
 		return fmt.Errorf("teams.maxInvitesPerUserPerDay: %d is negative", cfg.Teams.MaxInvitesPerUserPerDay)
 	case cfg.Teams.MaxSkillsPerWorkspace < 0:
 		return fmt.Errorf("teams.maxSkillsPerWorkspace: %d is negative", cfg.Teams.MaxSkillsPerWorkspace)
+	}
+	for name, n := range map[string]int{
+		"teams.maxProjectsPerTeam":       cfg.Teams.MaxProjectsPerTeam,
+		"teams.maxActiveProjectsPerTeam": cfg.Teams.MaxActiveProjectsPerTeam,
+		"teams.maxIssuesPerProject":      cfg.Teams.MaxIssuesPerProject,
+		"teams.maxMilestonesPerProject":  cfg.Teams.MaxMilestonesPerProject,
+		"teams.maxLinksPerProject":       cfg.Teams.MaxLinksPerProject,
+		"teams.maxWorkspacesPerProject":  cfg.Teams.MaxWorkspacesPerProject,
+		"teams.maxLinksPerIssue":         cfg.Teams.MaxLinksPerIssue,
+	} {
+		if n < 0 {
+			return fmt.Errorf("%s: %d is negative", name, n)
+		}
 	}
 	return nil
 }

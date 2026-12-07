@@ -15,6 +15,9 @@ type Limiter interface {
 	AllowMessage(userID int64) bool
 	AllowTelemetry(userID int64) bool
 	AllowSkillImport(userID int64) bool
+	// AllowProject is a team project created by the account, a person's or
+	// an agent's: 1 a second and 10 a minute, as tasks are.
+	AllowProject(userID int64) bool
 }
 
 type rotatingBucket struct {
@@ -29,6 +32,7 @@ type limiter struct {
 	messageRequests   map[int64]*rotatingBucket
 	telemetryRequests map[int64]*rotatingBucket
 	importRequests    map[int64]*rotatingBucket
+	projectRequests   map[int64]*rotatingBucket
 }
 
 func New() Limiter {
@@ -38,6 +42,7 @@ func New() Limiter {
 		messageRequests:   make(map[int64]*rotatingBucket),
 		telemetryRequests: make(map[int64]*rotatingBucket),
 		importRequests:    make(map[int64]*rotatingBucket),
+		projectRequests:   make(map[int64]*rotatingBucket),
 	}
 }
 
@@ -129,6 +134,20 @@ func (l *limiter) AllowSkillImport(userID int64) bool {
 	}
 
 	return allow(rb, now, 1, 5)
+}
+
+func (l *limiter) AllowProject(userID int64) bool {
+	l.Lock()
+	defer l.Unlock()
+
+	now := time.Now().Unix()
+	rb, ok := l.projectRequests[userID]
+	if !ok {
+		rb = &rotatingBucket{}
+		l.projectRequests[userID] = rb
+	}
+
+	return allow(rb, now, 1, 10)
 }
 
 func allow(rb *rotatingBucket, now int64, maxSec int, maxMin int) bool {

@@ -206,6 +206,23 @@ type Repository interface {
 	SetPanoDocShare(ctx context.Context, s model.PanoDocShare, version int64, act model.TeamManagementActivity) (PanoDocShareWithTeam, int64, error)
 	ListPanoDocShares(ctx context.Context, docID, userID int64) ([]PanoDocShareWithTeam, error)
 	DeletePanoDocShare(ctx context.Context, docID, teamID, userID, version int64, act model.TeamManagementActivity) (int64, error)
+	SetTeamIssueKey(ctx context.Context, teamID, callerID, version int64, key string, act model.TeamManagementActivity) (int64, error)
+	CreateProject(ctx context.Context, p model.Project, issueKey string, teamVersion int64, keyAct model.TeamManagementActivity, maxProjects, maxActive int64) (ProjectRow, int64, error)
+	GetProject(ctx context.Context, userID, teamID, projectID int64) (ProjectRow, error)
+	SearchProjects(ctx context.Context, f ProjectFilter) ([]ProjectRow, error)
+	CountTeamProjects(ctx context.Context, teamID int64) (int64, int64, error)
+	UpdateProject(ctx context.Context, ch ProjectChange, columns map[string]any, maxActive int64) (ProjectRow, error)
+	DeleteProject(ctx context.Context, ch ProjectChange) error
+	CreateProjectMilestone(ctx context.Context, m model.ProjectMilestone, userID, max int64) (model.ProjectMilestone, error)
+	ListProjectMilestones(ctx context.Context, projectID int64) ([]model.ProjectMilestone, error)
+	UpdateProjectMilestone(ctx context.Context, ch ProjectChange, columns map[string]any) (model.ProjectMilestone, error)
+	DeleteProjectMilestone(ctx context.Context, ch ProjectChange) error
+	AddProjectLink(ctx context.Context, l model.ProjectLink, max int64, share model.PanoDocShare, shareAct model.TeamManagementActivity, now time.Time) (ProjectLinkRow, bool, error)
+	ListProjectLinks(ctx context.Context, projectID int64, now time.Time) ([]ProjectLinkRow, error)
+	RemoveProjectLink(ctx context.Context, ch ProjectChange) error
+	AddProjectWorkspace(ctx context.Context, pw model.ProjectWorkspace, max int64) (ProjectWorkspaceRow, error)
+	ListProjectWorkspaces(ctx context.Context, projectID int64) ([]ProjectWorkspaceRow, error)
+	RemoveProjectWorkspace(ctx context.Context, ch ProjectChange) error
 	ListTeamPanoDocs(ctx context.Context, teamID int64, now time.Time) ([]TeamPanoDocRow, error)
 	PanoDocOwnerInTeam(ctx context.Context, userID, teamID, docID int64) (PanoDocOwner, error)
 	SharedPanoDocOwner(ctx context.Context, userID, docID int64) (PanoDocOwner, error)
@@ -682,6 +699,12 @@ func (r *repository) ArchiveWorkspace(ctx context.Context, p model.Workspace) (m
 		if err := tx.Save(&p).Error; err != nil {
 			return err
 		}
+		if p.ArchivedAt != nil {
+			// Teammates can no longer read it, so it leaves the projects.
+			if err := tx.Where("workspace_id = ?", p.ID).Delete(&model.ProjectWorkspace{}).Error; err != nil {
+				return err
+			}
+		}
 		return deleteEventRouting(tx, p.ID)
 	})
 	if err != nil {
@@ -784,7 +807,9 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 	if res.RowsAffected == 0 {
 		return ErrNotFound
 	}
-	return nil
+	// 4. After the workspace's row, whose lock a project's add waits on: one
+	//    added before that is deleted here, and none can be after.
+	return tx.Where("workspace_id = ?", id).Delete(&model.ProjectWorkspace{}).Error
 }
 
 // supervisorWorkspaceName is the workspace whose agent agentrqd launches with
@@ -824,7 +849,7 @@ var workspaceIDTables = []any{
 	&model.Memory{}, &model.Skill{}, &model.WorkspaceSkill{}, &model.EventTrigger{}, &model.WorkflowStep{},
 	&model.PanoFile{}, &model.PanoComment{}, &model.PanoDocTask{}, &model.Session{}, &model.ForkFolder{},
 	&model.SiteShare{}, &model.SlackWorkspaceLink{}, &model.SlackTaskThread{}, &model.PushSubscription{}, &model.WorkspaceShare{},
-	&model.MemoryExclusion{}, &model.TeamSkillChoice{}, &model.Preset{}, &model.WorkspaceGitSync{},
+	&model.MemoryExclusion{}, &model.TeamSkillChoice{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.ProjectWorkspace{},
 	&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
 }
 
@@ -875,6 +900,13 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 			return err
 		}
 		if err := tx.Model(&model.TaskStateTransition{}).Where("user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
+			return err
+		}
+		// The projects its agent created, and the links it added, in any team.
+		if err := tx.Model(&model.Project{}).Where("created_by_user_id = ? AND created_by_workspace_id = ?", userID, oldID).UpdateColumn("created_by_workspace_id", newID).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.ProjectLink{}).Where("user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
 			return err
 		}
 

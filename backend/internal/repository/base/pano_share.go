@@ -95,6 +95,9 @@ func (r *repository) DeletePanoDocShare(ctx context.Context, docID, teamID, user
 		if res.RowsAffected == 0 {
 			return ErrNotFound
 		}
+		if err := dropPanoDocLinks(tx, teamID, docID); err != nil {
+			return err
+		}
 		act.TeamID, act.ActorUserID, act.Action = teamID, userID, model.TeamActivityPanoUnshared
 		return record(tx, act)
 	})

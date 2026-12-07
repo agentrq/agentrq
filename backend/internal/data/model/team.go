@@ -16,6 +16,10 @@ type Team struct {
 	UpdatedAt time.Time
 	Name      string `gorm:"type:varchar(128);not null"`
 	Version   int64  `gorm:"not null;default:1"`
+	// IssueKey is the ENG in an issue's ENG-42: exactly 3 capital letters,
+	// set once and never changed; empty until then, and no project can be
+	// created without it.
+	IssueKey string `gorm:"type:varchar(3);not null;default:''"`
 }
 
 // TeamMember is an account in a team.

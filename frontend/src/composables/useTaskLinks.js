@@ -43,6 +43,8 @@ const GITHUB_KINDS = { pull: 'pr', issues: 'issue', 'actions/runs': 'run' };
 const GITLAB_ITEM = /^\/(.+)\/([^/]+)\/-\/(merge_requests|issues|work_items|pipelines)\/(\d+)(?:\/|$)/;
 const GITLAB_KINDS = { merge_requests: 'pr', issues: 'issue', work_items: 'issue', pipelines: 'run' };
 const TASK_PATHS = [/^\/workspaces\/([^/]+)\/tasks\/([^/]+)\/?$/, /^\/tasks\/[^/]+\/([^/]+)\/([^/]+)\/?$/];
+// A team's issue, by its identifier (`ENG-42`).
+const ISSUE_PATH = /^\/teams\/([^/]+)\/issues\/([A-Z]{3}-\d+)\/?$/;
 const PANO_PATH = /^\/pano\/([^/]+)\/?$/;
 // A page under a team (`/teams/<id>/pano/<doc>`) is the same page as without it.
 const TEAM_PREFIX = /^\/teams\/[^/]+(?=\/)/;
@@ -170,6 +172,10 @@ export function classifyLink(link, origin) {
       if (task && task[2] !== 'new') {
         return { kind: 'task', key: `${task[1]}/${task[2]}`, to, taskId: task[2], label: text || task[2] };
       }
+    }
+    const issue = url.pathname.match(ISSUE_PATH);
+    if (issue) {
+      return { kind: 'issue', key: `${issue[1]}/${issue[2]}`, to, label: text || issue[2] };
     }
     const pano = path.match(PANO_PATH);
     if (pano && pano[1] !== 'new' && pano[1] !== 'chat') {

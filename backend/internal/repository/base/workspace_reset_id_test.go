@@ -37,7 +37,7 @@ func resetDB(t *testing.T) (*gorm.DB, Repository) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	tables := append([]any{&model.Workspace{}, &model.Message{}, &model.SkillShare{}, &model.PanoDoc{}, &model.TeamManagementActivity{}}, workspaceIDTables...)
+	tables := append([]any{&model.Workspace{}, &model.Message{}, &model.SkillShare{}, &model.PanoDoc{}, &model.TeamManagementActivity{}, &model.Project{}, &model.ProjectLink{}}, workspaceIDTables...)
 	if err := db.AutoMigrate(tables...); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -68,6 +68,12 @@ func resetDB(t *testing.T) (*gorm.DB, Repository) {
 		&model.PanoDoc{ID: 2, CreatedByWorkspaceID: rsOther, UpdatedByWorkspaceID: rsOld},
 		&model.TeamManagementActivity{ID: 1, TeamID: 1, Action: model.TeamActivityWorkspaceShared, TargetWorkspaceID: ptrTo(rsOld), Details: "{}"},
 		&model.TeamManagementActivity{ID: 2, TeamID: 1, Action: model.TeamActivityWorkspaceShared, TargetWorkspaceID: ptrTo(rsOther), Details: "{}"},
+		// Its agent's project and link, and another account's naming the
+		// same id, which no reset of this account's may touch.
+		&model.Project{ID: 1, TeamID: 1, Name: "a", CreatedByUserID: rsUser, CreatedByWorkspaceID: rsOld},
+		&model.Project{ID: 2, TeamID: 1, Name: "b", CreatedByUserID: rsUser + 1, CreatedByWorkspaceID: rsOld},
+		&model.ProjectLink{ID: 1, TeamID: 1, ProjectID: 1, KeyHash: 1, UserID: rsUser, ByWorkspaceID: rsOld},
+		&model.ProjectLink{ID: 2, TeamID: 1, ProjectID: 1, KeyHash: 2, UserID: rsUser + 1, ByWorkspaceID: rsOld},
 	}
 	for _, r := range rows {
 		if err := db.Create(r).Error; err != nil {
@@ -169,6 +175,15 @@ func TestResetWorkspaceID_MovesEveryRowNamingTheWorkspace(t *testing.T) {
 		t.Errorf("the Pano docs were written by %d/%d and %d/%d, want %d/%d and %d/%d",
 			docs[0].CreatedByWorkspaceID, docs[0].UpdatedByWorkspaceID, docs[1].CreatedByWorkspaceID, docs[1].UpdatedByWorkspaceID,
 			rsNew, rsNew, rsOther, rsNew)
+	}
+
+	var projects []model.Project
+	db.Order("id").Find(&projects)
+	var links []model.ProjectLink
+	db.Order("id").Find(&links)
+	if projects[0].CreatedByWorkspaceID != rsNew || projects[1].CreatedByWorkspaceID != rsOld || links[0].ByWorkspaceID != rsNew || links[1].ByWorkspaceID != rsOld {
+		t.Errorf("the projects name %d and %d, the links %d and %d, want %d and %d each",
+			projects[0].CreatedByWorkspaceID, projects[1].CreatedByWorkspaceID, links[0].ByWorkspaceID, links[1].ByWorkspaceID, rsNew, rsOld)
 	}
 
 	var delegated model.Task
@@ -278,6 +293,8 @@ func TestResetWorkspaceID_CoversEveryColumnNamingAWorkspace(t *testing.T) {
 		"Message.ByWorkspaceID":                    true,
 		"TaskStateTransition.ByWorkspaceID":        true,
 		"TeamManagementActivity.TargetWorkspaceID": true,
+		"Project.CreatedByWorkspaceID":             true,
+		"ProjectLink.ByWorkspaceID":                true,
 	}
 	for _, m := range workspaceIDTables {
 		covered[reflect.TypeOf(m).Elem().Name()+".WorkspaceID"] = true

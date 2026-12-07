@@ -175,6 +175,12 @@ hooks:
 # 0 turns invitations off. One account may create at most maxInvitesPerUserPerDay
 # across all its teams in the same window; 0 is no per-account cap.
 # A team workspace holds at most maxSkillsPerWorkspace skills; 0 is the default, 100.
+# A team has at most maxProjectsPerTeam projects, archived ones included; 0 turns
+# projects off. At most maxActiveProjectsPerTeam of them are active (not archived,
+# completed or rejected). A project holds at most maxIssuesPerProject issues,
+# maxMilestonesPerProject milestones, maxLinksPerProject links and
+# maxWorkspacesPerProject workspaces, and an issue maxLinksPerIssue links. Each of
+# those 0 is no cap. Lowering a cap leaves what exists as it is.
 # The most agents one account may run on one machine. A machine's page can set
 # a lower cap, never a higher one; 0 is no cap, and then a machine's page may set
 # any. agentrqd keeps --max-per-profile too.
@@ -192,6 +198,13 @@ teams:
   maxInvitesPerUserPerDay: ${AGENTRQ_TEAMS_MAX_INVITES_PER_USER_PER_DAY:20}
   emailInvites: ${AGENTRQ_TEAMS_EMAIL_INVITES:true}
   maxSkillsPerWorkspace: ${AGENTRQ_TEAMS_MAX_SKILLS_PER_WORKSPACE:100}
+  maxProjectsPerTeam: ${AGENTRQ_TEAMS_MAX_PROJECTS_PER_TEAM:100}
+  maxActiveProjectsPerTeam: ${AGENTRQ_TEAMS_MAX_ACTIVE_PROJECTS_PER_TEAM:20}
+  maxIssuesPerProject: ${AGENTRQ_TEAMS_MAX_ISSUES_PER_PROJECT:2000}
+  maxMilestonesPerProject: ${AGENTRQ_TEAMS_MAX_MILESTONES_PER_PROJECT:50}
+  maxLinksPerProject: ${AGENTRQ_TEAMS_MAX_LINKS_PER_PROJECT:100}
+  maxWorkspacesPerProject: ${AGENTRQ_TEAMS_MAX_WORKSPACES_PER_PROJECT:50}
+  maxLinksPerIssue: ${AGENTRQ_TEAMS_MAX_LINKS_PER_ISSUE:500}
 
 # The token OpenAI gives a plugin submission to prove the MCP server's domain,
 # served at /.well-known/openai-apps-challenge. Empty serves 404.

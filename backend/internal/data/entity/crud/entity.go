@@ -1604,6 +1604,7 @@ const (
 	ResourceHookRegistration
 	ResourceTeam
 	ResourceTeamSkill
+	ResourceTeamProject
 )
 
 func (r ResourceType) String() string {
@@ -1630,6 +1631,8 @@ func (r ResourceType) String() string {
 		return "team"
 	case ResourceTeamSkill:
 		return "team_skill"
+	case ResourceTeamProject:
+		return "team_project"
 	}
 	return "unknown"
 }
@@ -2077,6 +2080,22 @@ const (
 	// An issue report handed on to GitHub from the Report an issue dialog;
 	// browser-reported, since the report goes from the tab to GitHub.
 	ActionUIIssueReport Action = 171
+	// A team's project created, changed or deleted, a milestone of one
+	// created, changed or deleted, a link or a workspace added to one or
+	// taken off, by a member. Emitted by the backend; workspace 0, the
+	// project's team in TeamID (the workspace for a workspace's).
+	ActionProjectCreate          Action = 172
+	ActionProjectUpdate          Action = 173
+	ActionProjectDelete          Action = 174
+	ActionProjectMilestoneCreate Action = 175
+	ActionProjectMilestoneUpdate Action = 176
+	ActionProjectMilestoneDelete Action = 177
+	ActionProjectLinkAdd         Action = 178
+	ActionProjectLinkRemove      Action = 179
+	ActionProjectWorkspaceAdd    Action = 180
+	ActionProjectWorkspaceRemove Action = 181
+	// A team's issue key set, once. Emitted by the backend; workspace 0.
+	ActionTeamIssueKeySet Action = 182
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2460,6 +2479,28 @@ func (a Action) String() string {
 		return "session_asking"
 	case ActionUIIssueReport:
 		return "ui_issue_report"
+	case ActionProjectCreate:
+		return "project_create"
+	case ActionProjectUpdate:
+		return "project_update"
+	case ActionProjectDelete:
+		return "project_delete"
+	case ActionProjectMilestoneCreate:
+		return "project_milestone_create"
+	case ActionProjectMilestoneUpdate:
+		return "project_milestone_update"
+	case ActionProjectMilestoneDelete:
+		return "project_milestone_delete"
+	case ActionProjectLinkAdd:
+		return "project_link_add"
+	case ActionProjectLinkRemove:
+		return "project_link_remove"
+	case ActionProjectWorkspaceAdd:
+		return "project_workspace_add"
+	case ActionProjectWorkspaceRemove:
+		return "project_workspace_remove"
+	case ActionTeamIssueKeySet:
+		return "team_issue_key_set"
 	}
 	return "unknown"
 }
