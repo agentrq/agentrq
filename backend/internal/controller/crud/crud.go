@@ -66,6 +66,10 @@ type (
 		// TaskAgents names the agents in a task's history. Nil leaves them
 		// unnamed.
 		TaskAgents TaskAgentNames
+		// ProjectsEnabled is whether teams may have projects
+		// (teams.maxProjectsPerTeam > 0); without them no event trigger
+		// creates issues in one.
+		ProjectsEnabled bool
 	}
 
 	// TaskAgentNames is the part of the taskagent controller a task's
@@ -108,13 +112,14 @@ type (
 	}
 
 	controller struct {
-		idgen      idgen.Service
-		repository base.Repository
-		storage    storage.Service
-		image      image.Service
-		avatars    avatar.Service
-		pubsub     pubsub.Service
-		limiter    ratelimit.Limiter
+		projectsEnabled bool
+		idgen           idgen.Service
+		repository      base.Repository
+		storage         storage.Service
+		image           image.Service
+		avatars         avatar.Service
+		pubsub          pubsub.Service
+		limiter         ratelimit.Limiter
 
 		skillStorage storage.Service
 		panoStorage  storage.Service
@@ -154,13 +159,14 @@ func New(p Params) Controller {
 		panoStorage = p.Storage
 	}
 	return &controller{
-		idgen:      p.IDGen,
-		repository: p.Repository,
-		storage:    p.Storage,
-		image:      p.Image,
-		avatars:    p.Avatars,
-		pubsub:     p.PubSub,
-		limiter:    p.Limiter,
+		projectsEnabled: p.ProjectsEnabled,
+		idgen:           p.IDGen,
+		repository:      p.Repository,
+		storage:         p.Storage,
+		image:           p.Image,
+		avatars:         p.Avatars,
+		pubsub:          p.PubSub,
+		limiter:         p.Limiter,
 
 		skillStorage:     skillStorage,
 		panoStorage:      panoStorage,

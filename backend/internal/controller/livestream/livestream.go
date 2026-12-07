@@ -278,8 +278,9 @@ func publishTeamProjectChange(ctx context.Context, repo teamMembers, bus *eventb
 // teamIssueEvents name the event an issue change is sent as, after the team
 // prefix; any other change to an issue is "issue.updated".
 var teamIssueEvents = map[entity.Action]string{
-	entity.ActionIssueCreate: "issue.created",
-	entity.ActionIssueDelete: "issue.deleted",
+	entity.ActionIssueCreate:    "issue.created",
+	entity.ActionIssueTriggered: "issue.created",
+	entity.ActionIssueDelete:    "issue.deleted",
 }
 
 // publishTeamIssueChange tells every member of the team with their account

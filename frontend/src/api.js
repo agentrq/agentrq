@@ -1346,9 +1346,18 @@ export async function fetchEventTriggers(eventId) {
   return res.json();
 }
 
-export async function createEventTrigger(eventId, { workspaceId, title, body, assignee = 'agent', cronSchedule = '', allowAllCommands = false, emitEventId = '' }) {
+// A trigger names a workspace, where it creates a task, or a team's project,
+// where it creates an issue; never both. An issue has no assignee, schedule,
+// YOLO mode or event to fire, so a project's trigger sends none.
+function triggerPayload({ workspaceId = '', projectId = '', title, body, assignee = 'agent', cronSchedule = '', allowAllCommands = false, emitEventId = '' }) {
+  if (projectId) return { projectId, title, body };
   const payload = { workspaceId, title, body, assignee, cronSchedule, allowAllCommands };
   if (emitEventId) payload.emitEventId = emitEventId;
+  return payload;
+}
+
+export async function createEventTrigger(eventId, trigger) {
+  const payload = triggerPayload(trigger);
   const res = await apiFetch(`${API_BASE_URL}/events/${eventId}/triggers`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1358,9 +1367,8 @@ export async function createEventTrigger(eventId, { workspaceId, title, body, as
   return res.json();
 }
 
-export async function updateEventTrigger(eventId, triggerId, { workspaceId, title, body, assignee = 'agent', cronSchedule = '', allowAllCommands = false, emitEventId = '' }) {
-  const payload = { workspaceId, title, body, assignee, cronSchedule, allowAllCommands };
-  if (emitEventId) payload.emitEventId = emitEventId;
+export async function updateEventTrigger(eventId, triggerId, trigger) {
+  const payload = triggerPayload(trigger);
   const res = await apiFetch(`${API_BASE_URL}/events/${eventId}/triggers/${triggerId}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -2110,4 +2118,17 @@ export function listTeamPanoDocs(teamId) {
 // route (see teamFileUrl); no comments or tasks, which stay the owner's.
 export function getTeamPanoDoc(teamId, docId) {
   return teamCall(`/teams/${enc(teamId)}/pano/${enc(docId)}`, 'Failed to load the doc');
+}
+
+// A page of the team's projects, without descriptions:
+// { projects, nextCursor, caps: { maxProjects, maxActiveProjects, projectCount, activeProjectCount } }.
+// `status` is comma-separated statuses, "active" or "all"; archived ones show only when named.
+export function searchProjects(teamId, { q = '', status = '', limit = 0, cursor = '' } = {}) {
+  const params = new URLSearchParams();
+  if (q) params.append('q', q);
+  if (status) params.append('status', status);
+  if (limit) params.append('limit', limit);
+  if (cursor) params.append('cursor', cursor);
+  const query = params.toString();
+  return teamCall(`/teams/${enc(teamId)}/projects${query ? `?${query}` : ''}`, 'Failed to load the projects');
 }

@@ -456,7 +456,7 @@ func TestDeleteWorkspace_DeletesItsTriggersAndSteps(t *testing.T) {
 // are swept separately; only a live workspace keeps its rows.
 func TestSystemDeleteOrphanedEventRouting(t *testing.T) {
 	db := deleteTaskDB(t)
-	if err := db.AutoMigrate(&model.Workspace{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}, &model.Task{}, &model.Issue{}, &model.IssueActivity{}, &model.TeamIssueCounter{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.TeamMember{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}, &model.Task{}, &model.Issue{}, &model.IssueActivity{}, &model.TeamIssueCounter{}); err != nil {
 		t.Fatalf("migrate workspace: %v", err)
 	}
 	now := time.Now()

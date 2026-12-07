@@ -93,7 +93,7 @@ Event-driven agent-to-agent communication wired through three layers:
 
 - **Models** (`internal/data/model`):
   - `Event` — name (unique per user), payloadGuidelines, FAQ JSON.
-  - `EventTrigger` — workspaceID, title, body, assignee, allowAllCommands, **emitEventId** (optional: which event the spawned task should publish on completion).
+  - `EventTrigger` — workspaceID **or** projectID (never both), title, body, assignee, allowAllCommands, **emitEventId** (optional: which event the spawned task should publish on completion; refused on a project trigger).
   - `Task.EventID` — links a task to an event it should publish when completed.
 
 - **PubSub topic**: `PubSubTopicEvents = 3` (see `internal/data/entity/crud/entity.go`). Payload: `EventPublishedPayload{EventID, Name, Subject, Payload, FAQ}`.
@@ -102,12 +102,13 @@ Event-driven agent-to-agent communication wired through three layers:
   - `renderTemplate` substitutes `{{EVENT_PAYLOAD}}` and `{{EVENT_FAQ}}` in the task body; `renderTitle` substitutes only `{{EVENT_SUBJECT}}` (a hook's one-line subject) in the title, cuts it to 255 characters, and falls back to the event's name when the placeholder leaves it empty.
   - If `trigger.EmitEventID != 0`, appends the `service/eventinstruction` line, `[On completion, before marking this task completed: call workspace {action: "publishEvent", payload: {name: …, taskId: …, payload: …, faq: […]}}]`, to the body and sets `Task.EventID = trigger.EmitEventID` (event chaining).
   - Triggered tasks always start as `notstarted`; `CronSchedule` on `EventTrigger` is ignored at fire time.
+  - A trigger with `ProjectID != 0` creates an issue instead, through `issue.Triggers.CreateTriggeredIssue` (title through `renderTitle`, description through `renderTemplate`, cut to 64 KiB): not started, `TriggerID` = the event, the owner as creator, telemetry `issue_triggered`. An archived project, a team the owner left, or a full project is skipped and logged.
 
 - **MCP tool** `workspace` action `publishEvent`: looks up event by name via `PublishEventFunc` callback (wired in `app.go`), publishes to topic 3 with agent-supplied payload.
 
 - **Task event publishing is agent-driven**: there is no automatic publish on completion. The task-create handler injects that same instruction into the MCP channel notification so the agent publishes the linked event explicitly with a real payload before completing. (`updateStatusFunc` in `app.go` only emits CRUD/telemetry events on completion; it does not publish to the events topic.)
 
-- **REST routes** (`internal/handler/api/event.go`): events CRUD + `/events/:id/triggers` CRUD + `GET /events/:id/tasks`. **Do not register these in the stdlib `mux`** — only SSE routes (`/api/v1/workspaces/{id}/events`) and pub-stats belong there. All events CRUD is handled by Fiber.
+- **REST routes** (`internal/handler/api/event.go`): events CRUD + `/events/:id/triggers` CRUD (with `workspaceId` or `projectId`) + `GET /events/:id/tasks` (`{tasks, issues}`). **Do not register these in the stdlib `mux`** — only SSE routes (`/api/v1/workspaces/{id}/events`) and pub-stats belong there. All events CRUD is handled by Fiber.
 
 - **Routing pitfall**: the stdlib `mux` in `app.go` takes precedence over Fiber for exact path matches. Adding `mux.Handle("/api/v1/events", ...)` would silently shadow the Fiber CRUD handler and cause all requests to hang (the SSE stream writer never delivers a JSON body).
 

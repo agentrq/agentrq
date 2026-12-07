@@ -25,6 +25,15 @@ type (
 		Repository base.Repository
 		PubSub     pubsub.Service
 		IDGen      idgen.Service
+		// Issues creates the issues of triggers into a project. Nil skips
+		// those triggers.
+		Issues IssueCreator
+	}
+
+	// IssueCreator creates an issue for a trigger into a project, as
+	// issue.Triggers does.
+	IssueCreator interface {
+		CreateTriggeredIssue(ctx context.Context, req entity.TriggeredIssueRequest) (entity.Issue, error)
 	}
 
 	Controller interface {
@@ -35,6 +44,7 @@ type (
 		repo   base.Repository
 		pubsub pubsub.Service
 		ids    idgen.Service
+		issues IssueCreator
 	}
 )
 
@@ -43,6 +53,7 @@ func New(p Params) Controller {
 		repo:   p.Repository,
 		pubsub: p.PubSub,
 		ids:    p.IDGen,
+		issues: p.Issues,
 	}
 }
 
@@ -55,9 +66,9 @@ func (c *controller) Start(ctx context.Context) error {
 	// Deleting or archiving a workspace removes its triggers and steps, but
 	// rows left behind before either did would be drawn and skipped forever.
 	if n, err := c.repo.SystemDeleteOrphanedEventRouting(ctx); err != nil {
-		zlog.Warn().Err(err).Msg("[event-consumer] failed to delete triggers and steps of deleted or archived workspaces")
+		zlog.Warn().Err(err).Msg("[event-consumer] failed to delete orphaned triggers and steps")
 	} else if n > 0 {
-		zlog.Info().Int64("rows", n).Msg("[event-consumer] deleted triggers and steps of deleted or archived workspaces")
+		zlog.Info().Int64("rows", n).Msg("[event-consumer] deleted orphaned triggers and steps")
 	}
 
 	zlog.Info().Msg("[event-consumer] started controller")
@@ -113,6 +124,10 @@ func (c *controller) processEvent(ctx context.Context, ev entity.EventPublishedP
 		// subscriber is outside the workflow, so its own chain continues
 		// through global triggers; inheriting the workflow would drag an
 		// unrelated pipeline into a graph that never declared it.
+		if trigger.ProjectID != 0 {
+			c.createTriggeredIssue(ctx, trigger, ev, faqText)
+			continue
+		}
 		c.createTriggeredTask(ctx, trigger, ev, faqText)
 	}
 }
@@ -206,6 +221,34 @@ func (c *controller) createTriggeredTask(ctx context.Context, trigger model.Even
 			Origin:       entity.OriginAPI,
 		},
 	})
+}
+
+// createTriggeredIssue creates the issue of a trigger into a project, as its
+// owner, with the event's id in its trigger id as a triggered task has. It
+// takes no "emit an event on completion": events are one account's, and the
+// member who picks the issue up may be someone else. An archived project, or
+// one whose team the owner left, is refused and skipped.
+func (c *controller) createTriggeredIssue(ctx context.Context, trigger model.EventTrigger, ev entity.EventPublishedPayload, faqText string) {
+	title := renderTitle(trigger.Title, ev)
+	if title == "" {
+		zlog.Warn().Int64("triggerID", trigger.ID).Msg("[event-consumer] rendered title is empty, skipping")
+		return
+	}
+	if c.issues == nil {
+		zlog.Warn().Int64("triggerID", trigger.ID).Msg("[event-consumer] issues are not wired, skipping a trigger into a project")
+		return
+	}
+	_, err := c.issues.CreateTriggeredIssue(ctx, entity.TriggeredIssueRequest{
+		UserID:      trigger.UserID,
+		ProjectID:   trigger.ProjectID,
+		TriggerID:   trigger.EventID,
+		Title:       title,
+		Description: renderTemplate(trigger.Body, ev.Payload, faqText),
+	})
+	if err != nil {
+		zlog.Info().Err(err).Int64("triggerID", trigger.ID).Int64("projectID", trigger.ProjectID).
+			Msg("[event-consumer] no issue created, skipping")
+	}
 }
 
 // targetWorkspace resolves the workspace a trigger or step creates its task in.

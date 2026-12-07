@@ -47,6 +47,8 @@ An issue is one piece of a project's work. It is numbered across the team, `ENG-
 
 While its task runs, **the issue follows it**: started, blocked, completed or rejected, the issue's status changes with the task's, and the issue shows who and which agent worked on it. An issue has one open task at a time, and its status cannot be set by hand while that task is open. Take the task off the issue and the issue keeps its status.
 
+**An event can create issues.** On an event's page, a trigger can name one of your teams' projects instead of a workspace: each time the event fires, an issue is created in that project, not started, with the trigger's title and description (`{{EVENT_SUBJECT}}`, `{{EVENT_PAYLOAD}}` and `{{EVENT_FAQ}}` filled in), and you as its creator. The event's Runs tab lists the issues it created. An archived project gets none until it is unarchived; deleting the project, or leaving the team, deletes the trigger.
+
 Every change is kept in the issue's history: who changed what, from what, to what.
 
 A project shows how many of its issues are done, and who is working on them now.
@@ -57,4 +59,4 @@ When a member leaves or is removed, their projects and issues stay. Projects the
 
 ## Limits
 
-The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), and how many milestones, links, workspaces and issues one project may hold. Each account may create one issue a second and ten a minute. A change past a limit is refused, naming it. An admin can also turn projects off. See [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#teams).
+The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), and how many milestones, links, workspaces and issues one project may hold. Each account may create one issue a second and ten a minute; issues an event creates do not count, but stop once the project holds its most. A change past a limit is refused, naming it. An admin can also turn projects off. See [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#teams).

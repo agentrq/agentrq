@@ -271,6 +271,8 @@ export default defineConfig({
         'src/components/DiffView.vue',
         'src/utils/projects.js',
         'src/components/projects/*.vue',
+        'src/components/TriggerTargetPicker.vue',
+        'src/composables/useTriggerProjects.js',
         'src/stores/tooltipStore.js',
       ],
       reporter: ['text', 'lcov'],

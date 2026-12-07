@@ -145,7 +145,7 @@ type Issue struct {
 	CreatorUserID        int64 `gorm:"not null;default:0"`
 	CreatedByWorkspaceID int64 `gorm:"not null;default:0"`
 	// TriggerID is the event whose trigger created it, as on a task.
-	TriggerID      int64      `gorm:"not null;default:0"`
+	TriggerID      int64      `gorm:"not null;default:0;index:idx_issues_trigger_id,where:trigger_id <> 0"`
 	TaskID         int64      `gorm:"not null;default:0"`
 	AssigneeUserID int64      `gorm:"not null;default:0;index:idx_issues_team_id_assignee_user_id,priority:2,where:assignee_user_id <> 0"`
 	WorkerUserID   int64      `gorm:"not null;default:0"`
