@@ -150,7 +150,7 @@ export const CONFIG_HELP = {
   'teams.emailInvites': 'Emails invitations when SMTP is set up. Off, the person inviting shares the link themselves.',
   'teams.maxSkillsPerWorkspace': 'The most skills a team workspace may hold. 0 uses the default, 100.',
 
-  projects: 'Projects, milestones and issues for teams. Caps are counted in the database, so across all instances; lowering one leaves what exists as it is.',
+  projects: 'Projects, milestones and issues for teams. Caps are counted in the database, so across all instances, and lowering one leaves what exists as it is; the creation rate is counted by each instance on its own.',
   'projects.enabled': 'Lets teams have projects and issues. Off, teams have no Projects entry and every projects and issues request is refused; nothing stored is deleted. On by default.',
   'projects.maxPerTeam': 'The most projects one team may have, archived ones included. 0 is no cap.',
   'projects.maxActivePerTeam': 'The most projects one team may have that are not archived, completed or rejected; reopening one over it is refused too. 0 is no cap.',

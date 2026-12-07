@@ -373,14 +373,17 @@ describe('AdminConfigView', () => {
     expect(tabs.slice(tabs.indexOf('Teams'), tabs.indexOf('Teams') + 2)).toEqual(['Teams', 'Projects'])
     await openTab(el, 'projects')
     expect(q(el, 'config-block-help').textContent).toContain('across all instances')
+    expect(q(el, 'config-block-help').textContent).toContain('the creation rate is counted by each instance on its own')
 
     // The switch, then a setting no section names, then the sections in order.
     const ids = [...q(el, 'config-panel').querySelectorAll('[data-test^="config-projects."]')].map((e) => e.dataset.test.slice('config-projects.'.length))
-    expect(ids).toEqual(['enabled', 'maxFuture', 'maxPerTeam', 'maxActivePerTeam', 'maxMilestonesPerProject', 'maxWorkspacesPerProject',
-      'maxIssuesPerProject', 'maxLinksPerProject', 'maxLinksPerIssue', 'maxCreatesPerMinute'])
+    expect(ids).toEqual(['enabled', 'maxFuture', 'maxPerTeam', 'maxActivePerTeam', 'maxIssuesPerProject', 'maxMilestonesPerProject',
+      'maxWorkspacesPerProject', 'maxLinksPerProject', 'maxLinksPerIssue', 'maxCreatesPerMinute'])
     const sections = qa(el, 'config-section')
-    expect(sections.map((s) => s.querySelector('legend').textContent.trim())).toEqual(['Projects', 'Issues', 'Links', 'Creation rate'])
-    expect(sections[2].querySelectorAll('input').length).toBe(2)
+    // Headed by what each cap counts in, never by the block's own name.
+    expect(sections.map((s) => s.querySelector('legend').textContent.trim())).toEqual(['Per team', 'Per project', 'Per issue', 'Creation rate'])
+    expect(sections.map((s) => s.querySelectorAll('input').length)).toEqual([2, 4, 1, 1])
+    expect(sections[3].textContent).toContain('by each instance on its own')
     // Each setting says what its 0 means.
     for (const key of Object.keys(projects).filter((k) => k.startsWith('max') && k !== 'maxFuture')) {
       const input = q(el, `config-projects.${key}`)

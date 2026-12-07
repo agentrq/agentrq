@@ -218,9 +218,9 @@ const SECTIONS = {
   projects: {
     off: 'Projects are off. These limits apply again once they are turned on.',
     sections: [
-      { title: 'Projects', help: 'How many projects a team keeps, and what one project holds.', keys: ['maxPerTeam', 'maxActivePerTeam', 'maxMilestonesPerProject', 'maxWorkspacesPerProject'] },
-      { title: 'Issues', help: 'How many issues one project holds.', keys: ['maxIssuesPerProject'] },
-      { title: 'Links', help: 'How many links a project or an issue holds.', keys: ['maxLinksPerProject', 'maxLinksPerIssue'] },
+      { title: 'Per team', help: 'How many projects one team may have.', keys: ['maxPerTeam', 'maxActivePerTeam'] },
+      { title: 'Per project', help: 'What one project may hold.', keys: ['maxIssuesPerProject', 'maxMilestonesPerProject', 'maxWorkspacesPerProject', 'maxLinksPerProject'] },
+      { title: 'Per issue', help: 'What one issue may hold.', keys: ['maxLinksPerIssue'] },
       { title: 'Creation rate', help: 'How fast one account may create projects and issues.', keys: ['maxCreatesPerMinute'] },
     ],
   },
