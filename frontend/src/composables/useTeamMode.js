@@ -119,7 +119,8 @@ export function lastPage(teamId, storage = globalThis.sessionStorage) {
 /**
  * Where the Me | Team switch takes the page on screen, `route`, into team
  * `teamId` ('' for Me): the same page when both modes have it (Kanban, Pano,
- * a task list, a workspace yours or shared under its name), else the last page
+ * a task list, a workspace yours or shared under its name; Projects from one
+ * team to another), else the last page
  * seen there in this tab, else that mode's home. `mine` is your workspaces,
  * `shared` the target team's.
  */
@@ -128,6 +129,8 @@ export function switchTarget(route, teamId, { mine = [], shared = [], storage } 
   const into = (rest, query) => ({ path: teamId ? teamPath(teamId, rest) : rest, ...(query && { query }) });
   if (path.startsWith('/kanban')) return into('/kanban');
   if (path.startsWith('/pano')) return into('/pano');
+  // Only a team has projects: another team's, or Me's last page.
+  if (teamId && path.startsWith('/projects')) return into('/projects');
   // The workspace on screen: by its name in a team, by its id in Me.
   const wsId = /^\/workspaces\/([^/]+)/.exec(path)?.[1];
   const ws = wsId ? mine.find((w) => String(w.id) === wsId) : null;

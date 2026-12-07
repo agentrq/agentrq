@@ -27,8 +27,12 @@ import (
 // the web app reacts to. It is the one way a change made by the supervisor's
 // MCP, which has no stream of its own, reaches the screen.
 func ForwardCRUDEvent(ctx context.Context, repo base.Repository, agents lastTaskAgents, bus *eventbus.Bus, ev entity.CRUDEvent) {
-	if publishWorkspaceListChange(bus, ev) || publishPanoChange(bus, ev) || publishTeamSkillChange(ctx, repo, bus, ev) ||
-		publishTeamProjectChange(ctx, repo, bus, ev) || publishTeamIssueChange(ctx, repo, bus, ev) {
+	if publishWorkspaceListChange(bus, ev) || publishPanoChange(bus, ev) {
+		publishOwnerTeamsProjectChange(ctx, repo, bus, ev)
+		return
+	}
+	if publishTeamSkillChange(ctx, repo, bus, ev) || publishTeamProjectChange(ctx, repo, bus, ev) ||
+		publishTeamIssueChange(ctx, repo, bus, ev) {
 		return
 	}
 	ws, err := repo.SystemGetWorkspace(ctx, ev.WorkspaceID)
@@ -248,31 +252,74 @@ var teamProjectEvents = map[entity.Action]string{
 
 // publishTeamProjectChange tells every member of the team with their
 // account stream open that one of its projects changed, so an open
-// Projects page or project page reads it again.
+// Projects page or project page reads it again. A change naming no project,
+// one that may have taken parts off any of them, is sent without an id, which
+// every open project page of the team reads again for.
 func publishTeamProjectChange(ctx context.Context, repo teamMembers, bus *eventbus.Bus, ev entity.CRUDEvent) bool {
 	if ev.ResourceType != entity.ResourceTeamProject {
 		return false
-	}
-	if !bus.AnyUserSubscribed() {
-		return true
-	}
-	members, err := repo.ListTeamMembers(ctx, ev.TeamID)
-	if err != nil {
-		zlog.Warn().Err(err).Int64("team", ev.TeamID).Msg("[teams] failed to list a team's members for a project change")
-		return true
 	}
 	name, ok := teamProjectEvents[ev.Action]
 	if !ok {
 		name = "project.updated"
 	}
-	evt := eventbus.Event{Type: teamEventPrefix + name, TeamID: monoflake.ID(ev.TeamID).String(),
-		Payload: map[string]string{"id": monoflake.ID(ev.ResourceID).String(), "action": ev.Action.String()}}
+	payload := map[string]string{"action": ev.Action.String()}
+	if ev.ResourceID != 0 {
+		payload["id"] = monoflake.ID(ev.ResourceID).String()
+	}
+	sendToTeam(ctx, repo, bus, ev.TeamID, eventbus.Event{Type: teamEventPrefix + name, TeamID: monoflake.ID(ev.TeamID).String(), Payload: payload})
+	return true
+}
+
+// sendToTeam puts evt on the stream of every member of the team with theirs
+// open, reading the team only when someone has one open.
+func sendToTeam(ctx context.Context, repo teamMembers, bus *eventbus.Bus, teamID int64, evt eventbus.Event) {
+	if !bus.AnyUserSubscribed() {
+		return
+	}
+	members, err := repo.ListTeamMembers(ctx, teamID)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("team", teamID).Msg("[teams] failed to list a team's members for a project change")
+		return
+	}
 	for _, m := range members {
 		if userID := monoflake.ID(m.UserID).String(); bus.UserSubscribed(userID) {
 			bus.Publish(0, userID, evt)
 		}
 	}
-	return true
+}
+
+// ownerTeams is the part of the repository that lists an account's teams
+// and their members.
+type ownerTeams interface {
+	teamMembers
+	ListTeamsForUser(ctx context.Context, userID int64) ([]base.TeamWithCount, error)
+}
+
+// publishOwnerTeamsProjectChange tells the teams of a workspace's or a doc's
+// owner that their projects may have changed: an archive or delete takes the
+// workspace or the doc off every project, a rename shows on them, and the
+// shares that named the teams may already be gone with it.
+func publishOwnerTeamsProjectChange(ctx context.Context, repo ownerTeams, bus *eventbus.Bus, ev entity.CRUDEvent) {
+	switch {
+	case ev.ResourceType == entity.ResourceWorkspace && (ev.Action == entity.ActionWorkspaceUpdate || ev.Action == entity.ActionWorkspaceDelete):
+	case ev.ResourceType == entity.ResourcePano && ev.Action == entity.ActionPanoDelete:
+	default:
+		return
+	}
+	if !bus.AnyUserSubscribed() {
+		return
+	}
+	teams, err := repo.ListTeamsForUser(ctx, ev.UserID)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("user", ev.UserID).Msg("[teams] failed to list an owner's teams for a project change")
+		return
+	}
+	for _, t := range teams {
+		teamID := monoflake.ID(t.ID).String()
+		sendToTeam(ctx, repo, bus, t.ID, eventbus.Event{Type: teamEventPrefix + "project.updated", TeamID: teamID,
+			Payload: map[string]string{"action": ev.Action.String()}})
+	}
 }
 
 // teamIssueEvents name the event an issue change is sent as, after the team

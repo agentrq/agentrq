@@ -300,6 +300,8 @@ describe('the navigate tool\'s map of the interface', () => {
     '/teams/tm1/kanban/chat/ws1/t1',
     '/teams/tm1/skills',
     '/teams/tm1/skills/tdd',
+    '/teams/tm1/projects',
+    '/teams/tm1/projects/p1',
     '/invitations',
     '/settings?tab=presets',
   ];

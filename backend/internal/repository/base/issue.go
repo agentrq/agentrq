@@ -78,7 +78,8 @@ type IssueRow struct {
 
 // IssueFilter searches a team's issues. ProjectID 0 reads every project of
 // the team but archived ones. TitleKey is lowercased words of a title, and
-// Number an issue's number with Key its team's key (ENG-42); AssigneeID -1 is unassigned;
+// Number an issue's number with Key its team's key (ENG-42); with both, an
+// issue matching either; AssigneeID -1 is unassigned;
 // TopLevel leaves sub-issues out. Limit of them after the issue After.
 type IssueFilter struct {
 	TeamID         int64
@@ -425,10 +426,14 @@ func (r *repository) SearchIssues(ctx context.Context, f IssueFilter) ([]IssueRo
 		worked := r.conn(ctx).Model(&model.Task{}).Select("issue_id").Where("user_id = ? AND issue_id <> 0", f.WorkedByUserID)
 		q = q.Where("issues.id IN (?)", worked)
 	}
-	if f.Number != 0 {
+	switch {
+	case f.Number != 0 && f.TitleKey != "":
+		// Text shaped like an identifier, "fix-2", may be title words too.
+		q = q.Where(`((issues.number = ? AND teams.issue_key = ?) OR issues.title_key LIKE ? ESCAPE '\')`,
+			f.Number, f.Key, "%"+likeEscaper.Replace(f.TitleKey)+"%")
+	case f.Number != 0:
 		q = q.Where("issues.number = ? AND teams.issue_key = ?", f.Number, f.Key)
-	}
-	if f.TitleKey != "" {
+	case f.TitleKey != "":
 		q = q.Where(`issues.title_key LIKE ? ESCAPE '\'`, "%"+likeEscaper.Replace(f.TitleKey)+"%")
 	}
 	if f.After != 0 {
@@ -479,7 +484,9 @@ func (r *repository) ListIssueTasks(ctx context.Context, issueID int64) ([]Issue
 }
 
 // ListIssueActivities returns up to limit rows of an issue's history,
-// oldest first, after the row After.
+// oldest first, after the row After. A task's title is read only while the
+// task still works on the issue: one taken off it, as its share ended or
+// hid its tasks or its owner left, is no longer the team's to read.
 func (r *repository) ListIssueActivities(ctx context.Context, issueID int64, limit int, after int64) ([]IssueActivityRow, error) {
 	rows := []IssueActivityRow{}
 	member, linked, unlinked := model.IssueActionAssigneeChanged, model.IssueActionTaskLinked, model.IssueActionTaskUnlinked
@@ -488,7 +495,8 @@ func (r *repository) ListIssueActivities(ctx context.Context, issueID int64, lim
 			"COALESCE(agents.name, '') AS agent_name, "+
 			"COALESCE(fu.name, fp.name, fm.name, '') AS from_name, COALESCE(tu.name, tp.name, tm.name, '') AS to_name, "+
 			"COALESCE(fi.number, 0) AS from_number, COALESCE(ti.number, 0) AS to_number, "+
-			"COALESCE(lt.title, '') AS task_title, COALESCE(team_workspaces.name, '') AS team_workspace_name").
+			"CASE WHEN lt.issue_id = issue_activities.issue_id THEN lt.title ELSE '' END AS task_title, "+
+			"COALESCE(team_workspaces.name, '') AS team_workspace_name").
 		Joins("JOIN issues ON issues.id = issue_activities.issue_id").
 		Joins("LEFT JOIN users AS actors ON actors.id = issue_activities.actor_user_id").
 		Joins("LEFT JOIN agents ON agents.id = issue_activities.agent_id AND issue_activities.agent_id <> 0").
@@ -567,6 +575,21 @@ func subIssueIDs(tx *gorm.DB, issueID int64) ([]int64, error) {
 	var ids []int64
 	err := tx.Model(&model.Issue{}).Where("parent_id <> 0 AND parent_id = ?", issueID).Order("id").Pluck("id", &ids).Error
 	return ids, err
+}
+
+// sameSubIssues refuses a change worked out from sub-issues read before the
+// issue's row was held, when they are no longer its sub-issues: one added
+// meanwhile under the issue, which holds its parent's row, would be left in
+// the old project, or two levels down.
+func sameSubIssues(tx *gorm.DB, iss model.Issue, read []int64) error {
+	now, err := subIssueIDs(tx, iss.ID)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(now, read) {
+		return &TeamVersionConflict{Current: iss.Version, Of: "issue"}
+	}
+	return nil
 }
 
 // lockIssues holds the issues' rows, in id order, and returns them by id.
@@ -654,6 +677,9 @@ func (r *repository) UpdateIssue(ctx context.Context, ch IssueChange, u IssueUpd
 		iss := locked[ch.IssueID]
 		if iss.Version != ch.Version {
 			return &TeamVersionConflict{Current: iss.Version, Of: "issue"}
+		}
+		if err := sameSubIssues(tx, iss, subs); err != nil {
+			return err
 		}
 		who := issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, At: ch.At}
 		set, history, err := issueChanges(tx, iss, u, project, len(subs) > 0, locked)
@@ -815,21 +841,30 @@ func (r *repository) DeleteIssue(ctx context.Context, ch IssueChange) error {
 		if err != nil {
 			return err
 		}
-		iss, err := lockIssue(tx, ch.IssueID)
+		subs, err := subIssueIDs(tx, ch.IssueID)
 		if err != nil {
 			return err
 		}
+		// The issue's row and its sub-issues', in id order, as every change
+		// to several issues takes them.
+		locked, err := lockIssues(tx, slices.Sorted(slices.Values(append([]int64{ch.IssueID}, subs...))))
+		if err != nil {
+			return err
+		}
+		iss, ok := locked[ch.IssueID]
+		if !ok {
+			return ErrNotFound
+		}
 		if iss.Version != ch.Version {
 			return &TeamVersionConflict{Current: iss.Version, Of: "issue"}
+		}
+		if err := sameSubIssues(tx, iss, subs); err != nil {
+			return err
 		}
 		if len(tasks) > 0 {
 			if err := tx.Model(&model.Task{}).Where("issue_id <> 0 AND issue_id = ?", iss.ID).UpdateColumn("issue_id", 0).Error; err != nil {
 				return err
 			}
-		}
-		subs, err := subIssueIDs(tx, iss.ID)
-		if err != nil {
-			return err
 		}
 		who := issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, At: ch.At}
 		for _, id := range subs {
@@ -847,30 +882,36 @@ func (r *repository) DeleteIssue(ctx context.Context, ch IssueChange) error {
 	})
 }
 
-// workspaceOnProject is the workspace a task in workspaceID works for on a
-// project (its parent, for a fork), and whether it is on the project.
-func workspaceOnProject(tx *gorm.DB, workspaceID, projectID int64) (int64, bool, error) {
+// projectWorkspaceOf is the workspace a task in workspaceID works for on a
+// project: its parent, for a fork.
+func projectWorkspaceOf(tx *gorm.DB, workspaceID int64) (int64, error) {
 	ws, err := first[model.Workspace](tx.Select("id, fork_of_id").Where("id = ?", workspaceID))
 	if err != nil {
-		return 0, false, err
+		return 0, err
 	}
 	if ws.ForkOfID != 0 {
-		workspaceID = ws.ForkOfID
+		return ws.ForkOfID, nil
 	}
-	var n int64
-	err = tx.Model(&model.ProjectWorkspace{}).Where("project_id = ? AND workspace_id = ?", projectID, workspaceID).Count(&n).Error
-	return workspaceID, n > 0, err
+	return ws.ID, nil
 }
 
 // CreateIssueTask creates t, a task working on a team's issue, as its
-// owner, a member. A workspace not on the issue's project yet is put on it
-// first, as AddProjectWorkspace puts one: the team's row, the share with
-// its tasks visible, the project's row and its cap. Then the issue's row,
-// refused while it has an open task; its owner becomes the assignee when it
-// has none; and the issue follows the task from its first status.
+// owner, a member. It holds, in this order, the team's row (as
+// AddProjectWorkspace does, so a member leaving, a share ending or hiding its
+// tasks, or the team going waits for it), the workspace's (an archive
+// waits), the project's (a delete waits) and the workspace's row on the
+// project (taking it off waits). A workspace not on the project yet is put
+// on it, as AddProjectWorkspace puts one: the share with its tasks visible,
+// and the project's cap. Then the issue's row, refused while it has an open
+// task or once it has moved to another project; its owner becomes the
+// assignee when it has none; and the issue follows the task from its first
+// status.
 func (r *repository) CreateIssueTask(ctx context.Context, t model.Task, w IssueWork) (IssueWorkResult, error) {
 	var out IssueWorkResult
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockTeam(tx, w.TeamID); err != nil {
+			return err
+		}
 		if _, err := member(tx, w.TeamID, t.UserID); err != nil {
 			return err
 		}
@@ -879,20 +920,36 @@ func (r *repository) CreateIssueTask(ctx context.Context, t model.Task, w IssueW
 			return err
 		}
 		out.ProjectID = ref.ProjectID
-		mapID, on, err := workspaceOnProject(tx, t.WorkspaceID, ref.ProjectID)
+		mapID, err := projectWorkspaceOf(tx, t.WorkspaceID)
 		if err != nil {
 			return err
 		}
-		if !on {
-			if err := mapProjectWorkspace(tx, model.ProjectWorkspace{ID: w.MapID, TeamID: w.TeamID, ProjectID: ref.ProjectID,
-				WorkspaceID: mapID, UserID: t.UserID, CreatedAt: w.At}, w.MaxWorkspaces); err != nil {
-				return err
+		if err := lockRow(tx.Model(&model.Workspace{}).Where("id = ? AND archived_at IS NULL", mapID)); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return ErrWorkspaceTasksHidden
 			}
+			return err
+		}
+		if err := lockProject(tx, w.TeamID, ref.ProjectID); err != nil {
+			return err
+		}
+		err = lockRow(tx.Model(&model.ProjectWorkspace{}).Where("project_id = ? AND workspace_id = ?", ref.ProjectID, mapID))
+		if errors.Is(err, ErrNotFound) {
+			err = mapProjectWorkspace(tx, model.ProjectWorkspace{ID: w.MapID, TeamID: w.TeamID, ProjectID: ref.ProjectID,
+				WorkspaceID: mapID, UserID: t.UserID, CreatedAt: w.At}, w.MaxWorkspaces)
 			out.MappedWorkspace = mapID
+		}
+		if err != nil {
+			return err
 		}
 		iss, err := lockIssue(tx, w.IssueID)
 		if err != nil {
 			return err
+		}
+		if iss.ProjectID != ref.ProjectID {
+			// Moved to another project meanwhile, which this workspace
+			// may not be on.
+			return &TeamVersionConflict{Current: iss.Version, Of: "issue"}
 		}
 		if open, err := openTaskOf(tx, iss.ID); !errors.Is(err, ErrNotFound) {
 			if err == nil {
@@ -931,12 +988,10 @@ func (t IssueTaskRow) ShownIn() string {
 }
 
 // mapProjectWorkspace puts a workspace on a project as AddProjectWorkspace
-// does, in the caller's transaction: the team's row, the share with its
-// tasks visible, then the project's row for the cap (max, 0 for none).
+// does, in the caller's transaction, which holds the team's row and the
+// project's: the share with its tasks visible, then the project's cap (max,
+// 0 for none).
 func mapProjectWorkspace(tx *gorm.DB, pw model.ProjectWorkspace, max int64) error {
-	if err := lockTeam(tx, pw.TeamID); err != nil {
-		return err
-	}
 	var n int64
 	if err := tx.Model(&model.WorkspaceShare{}).
 		Joins("JOIN workspaces ON workspaces.id = workspace_shares.workspace_id AND workspaces.archived_at IS NULL").
@@ -947,9 +1002,6 @@ func mapProjectWorkspace(tx *gorm.DB, pw model.ProjectWorkspace, max int64) erro
 	}
 	if n == 0 {
 		return ErrWorkspaceTasksHidden
-	}
-	if err := lockProject(tx, pw.TeamID, pw.ProjectID); err != nil {
-		return err
 	}
 	if max > 0 {
 		if err := tx.Model(&model.ProjectWorkspace{}).Where("project_id = ?", pw.ProjectID).Count(&n).Error; err != nil {

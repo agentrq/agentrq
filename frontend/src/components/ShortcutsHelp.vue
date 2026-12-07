@@ -14,7 +14,7 @@
  */
 import { computed } from 'vue';
 
-import { SHORTCUTS, formatShortcut } from '../composables/useKeyboardShortcuts';
+import { SHORTCUTS, SHORTCUT_SCOPES, formatShortcut } from '../composables/useKeyboardShortcuts';
 import ModalShell from './ModalShell.vue';
 
 const props = defineProps({
@@ -24,15 +24,19 @@ const props = defineProps({
 });
 const emit = defineEmits(['close']);
 
-const GROUPS = [
-  { scope: 'global', title: 'Anywhere' },
-  { scope: 'task', title: 'In a task' },
-];
+// A heading for each of the table's scopes, in its order.
+const SCOPE_TITLES = {
+  global: 'Anywhere',
+  task: 'In a task',
+  projects: "On a team's Projects",
+  issues: "In a project's issues",
+};
 
 const groups = computed(() =>
-  GROUPS.map((group) => ({
-    ...group,
-    items: SHORTCUTS.filter((s) => s.scope === group.scope).map((s) => ({
+  SHORTCUT_SCOPES.map((scope) => ({
+    scope,
+    title: SCOPE_TITLES[scope],
+    items: SHORTCUTS.filter((s) => s.scope === scope).map((s) => ({
       ...s,
       combo: formatShortcut(s, { mac: props.mac }),
     })),

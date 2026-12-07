@@ -72,10 +72,10 @@ func TestTeamTaskFilesLinkThroughTheTeam(t *testing.T) {
 // A team's workspace, task and task page carry the shared name the team
 // workspace is matched by, and never a group.
 func TestTeamWorkspaceCarriesItsSharedName(t *testing.T) {
-	w := entity.TeamWorkspace{ID: 2, Name: "api fork", ForkOfID: 1, SharedName: "api", OwnerID: 3, OwnerName: "Bob", OwnerPicture: "b"}
+	w := entity.TeamWorkspace{ID: 2, Name: "api fork", ForkOfID: 1, SharedName: "api", OwnerID: 3, OwnerName: "Bob", OwnerPicture: "b", Tasks: true}
 	b := string(FromTeamWorkspaceEntitiesToHTTPResponse([]entity.TeamWorkspace{w, {ID: 1, Name: "api", SharedName: "api"}}))
-	if want := `{"workspaces":[{"id":"00000000002","name":"api fork","sharedName":"api","owner":{"userId":"00000000003","name":"Bob","picture":"b"},"forkOfId":"00000000001"},` +
-		`{"id":"00000000001","name":"api","sharedName":"api","owner":{"userId":"00000000000","name":"","picture":""}}]}`; b != want {
+	if want := `{"workspaces":[{"id":"00000000002","name":"api fork","sharedName":"api","owner":{"userId":"00000000003","name":"Bob","picture":"b"},"forkOfId":"00000000001","tasks":true},` +
+		`{"id":"00000000001","name":"api","sharedName":"api","owner":{"userId":"00000000000","name":"","picture":""},"tasks":false}]}`; b != want {
 		t.Errorf("the workspaces render\n %s\nwant\n %s", b, want)
 	}
 	if got := FromTaskViewToTeamTaskView(view.Task{ID: "T"}, w, 10); got.SharedName != "api" || got.Owner.Name != "Bob" {
