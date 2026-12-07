@@ -92,6 +92,14 @@ func blockerPath(tx *gorm.DB, from, to int64) ([]int64, error) {
 		Scan(&edges).Error; err != nil {
 		return nil, err
 	}
+	// The edges read after the walk always hold its path: they are under the
+	// same lock.
+	return shortestPath(edges, from, to), nil
+}
+
+// shortestPath is the shortest chain of edges from from to to, as issue
+// ids from from to to, found breadth first; nil when there is none.
+func shortestPath(edges []model.IssueBlocker, from, to int64) []int64 {
 	next := map[int64][]int64{}
 	for _, e := range edges {
 		next[e.IssueID] = append(next[e.IssueID], e.BlockerID)
@@ -112,14 +120,12 @@ func blockerPath(tx *gorm.DB, from, to int64) ([]int64, error) {
 					path = append(path, p)
 				}
 				slices.Reverse(path)
-				return path, nil
+				return path
 			}
 			queue = append(queue, n)
 		}
 	}
-	// The edges read after the walk always hold its path: they are under the
-	// same lock.
-	return nil, errors.New("the blockers' path was not found")
+	return nil
 }
 
 // lockEdge holds an edge's two issues, in id order, and the team's counter

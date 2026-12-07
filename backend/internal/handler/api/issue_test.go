@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -47,7 +48,10 @@ func eng42Detail() entity.IssueDetail {
 	return entity.IssueDetail{Issue: eng42(), Parent: &parent, SubIssues: []entity.Issue{{ID: 43, Identifier: "ENG-43"}},
 		Tasks: []entity.IssueTask{{TaskID: 9, Title: "Ship", Status: "ongoing", Owner: entity.TeamOwner{UserID: 1, Name: "Alice"},
 			Workspace: entity.IssueWorkspace{WorkspaceID: 100, Name: "backend"}, Agent: "claude", CreatedAt: issueT0, UpdatedAt: issueT0}},
-		Links: []entity.IssueLink{prLink()}}
+		Links: []entity.IssueLink{prLink()},
+		BlockedBy: []entity.IssueBlocker{{ID: 40, Identifier: "ENG-40", Title: "Auth", Status: entity.IssueStatusOngoing, ProjectID: 500},
+			{ID: 39, Identifier: "ENG-39", Title: "Old", Status: entity.IssueStatusCompleted, ProjectID: 500}},
+		Blocks: []entity.IssueBlocker{{ID: 44, Identifier: "ENG-44", Title: "Next", Status: entity.IssueStatusBacklog, ProjectID: 501}}}
 }
 
 func (f *fakeIssues) SearchIssues(_ context.Context, rq entity.SearchIssuesRequest) (entity.IssuePage, error) {
@@ -363,4 +367,88 @@ func TestIssueLinkRoutes(t *testing.T) {
 	f.err = entity.ErrNotFound
 	status, body = call(t, app, bobID, http.MethodDelete, issues+"/"+id42+"/links/"+monoflake.ID(77).String(), "")
 	expectStatus(t, "removing a link not found", status, http.StatusNotFound, body)
+}
+
+func TestIssueBlockerRoutes(t *testing.T) {
+	f := &fakeIssues{}
+	app := issueApp(f)
+	bobID := monoflake.ID(2).String()
+	issues := "/teams/" + monoflake.ID(7).String() + "/issues"
+	id42, id40 := monoflake.ID(42).String(), monoflake.ID(40).String()
+
+	// The detail carries both directions; the work answer its open blockers.
+	status, body := call(t, app, bobID, http.MethodGet, issues+"/ENG-42", "")
+	expectStatus(t, "reading the issue", status, http.StatusOK, body)
+	by := body["blockedBy"].([]any)
+	first := by[0].(map[string]any)
+	if len(by) != 2 || first["id"] != id40 || first["identifier"] != "ENG-40" || first["title"] != "Auth" || first["status"] != "ongoing" ||
+		first["projectId"] != monoflake.ID(500).String() || body["blocks"].([]any)[0].(map[string]any)["identifier"] != "ENG-44" {
+		t.Errorf("the detail is %v", body)
+	}
+	status, body = call(t, app, bobID, http.MethodPost, issues+"/ENG-42/work", `{"workspaceId":"`+monoflake.ID(100).String()+`"}`)
+	expectStatus(t, "working on it", status, http.StatusCreated, body)
+	if open := body["openBlockers"].([]any); len(open) != 1 || open[0].(map[string]any)["identifier"] != "ENG-40" {
+		t.Errorf("the open blockers are %v", body["openBlockers"])
+	}
+
+	// Add, by id or identifier.
+	status, body = call(t, app, bobID, http.MethodPost, issues+"/"+id42+"/blockers", `{"blockerId":" `+id40+` "}`)
+	expectStatus(t, "adding a blocker", status, http.StatusCreated, body)
+	if b := f.blocker; b.Ref.IssueID != 42 || b.Ref.UserID != 2 || b.Ref.TeamID != 7 || b.Blocker.IssueID != 40 {
+		t.Errorf("added %+v", b)
+	}
+	status, body = call(t, app, bobID, http.MethodPost, issues+"/"+id42+"/blockers", `{"blockerId":"eng-40"}`)
+	expectStatus(t, "adding a blocker by identifier", status, http.StatusCreated, body)
+	if b := f.blocker.Blocker; b.Key != "ENG" || b.Number != 40 {
+		t.Errorf("added %+v", b)
+	}
+	for what, c := range map[string]struct{ path, body string }{
+		"not JSON":               {issues + "/" + id42 + "/blockers", `[`},
+		"no blocker":             {issues + "/" + id42 + "/blockers", `{}`},
+		"a blocker that is none": {issues + "/" + id42 + "/blockers", `{"blockerId":"!"}`},
+		"by its identifier":      {issues + "/ENG-42/blockers", `{"blockerId":"` + id40 + `"}`},
+		"in a team that is no":   {"/teams/!/issues/" + id42 + "/blockers", `{"blockerId":"` + id40 + `"}`},
+	} {
+		status, body = call(t, app, bobID, http.MethodPost, c.path, c.body)
+		expectStatus(t, "adding "+what, status, http.StatusBadRequest, body)
+	}
+
+	// Remove.
+	status, body = call(t, app, bobID, http.MethodDelete, issues+"/"+id42+"/blockers/"+id40, "")
+	expectStatus(t, "removing a blocker", status, http.StatusOK, body)
+	if b := f.blocker; b.Ref.IssueID != 42 || b.Blocker.IssueID != 40 || body["issue"].(map[string]any)["identifier"] != "ENG-42" {
+		t.Errorf("removed %+v, answered %v", b, body)
+	}
+	status, body = call(t, app, bobID, http.MethodDelete, issues+"/"+id42+"/blockers/!", "")
+	expectStatus(t, "removing a blocker that is none", status, http.StatusBadRequest, body)
+
+	// A loop is refused naming its path.
+	f.err = &entity.IssueCycleError{Message: "ENG-40 already waits on ENG-42, so ENG-42 can't wait on ENG-40", Path: []string{"ENG-40", "ENG-42"}}
+	status, body = call(t, app, bobID, http.MethodPost, issues+"/"+id42+"/blockers", `{"blockerId":"`+id40+`"}`)
+	e, _ := body["error"].(map[string]any)
+	if status != http.StatusUnprocessableEntity || e["code"] != "cycle" || e["message"] != f.err.Error() || len(e["path"].([]any)) != 2 {
+		t.Errorf("a loop answered %d %v", status, body)
+	}
+	f.err = entity.ErrNotFound
+	status, body = call(t, app, bobID, http.MethodDelete, issues+"/"+id42+"/blockers/"+id40, "")
+	expectStatus(t, "removing a blocker not found", status, http.StatusNotFound, body)
+}
+
+func TestIssueSearchBlockedQuery(t *testing.T) {
+	f := &fakeIssues{}
+	app := issueApp(f)
+	issues := "/teams/" + monoflake.ID(7).String() + "/issues"
+	for q, want := range map[string]string{"": "<nil>", "?blocked=true": "true", "?blocked=false": "false"} {
+		status, body := call(t, app, monoflake.ID(2).String(), http.MethodGet, issues+q, "")
+		expectStatus(t, "searching "+q, status, http.StatusOK, body)
+		got := "<nil>"
+		if f.search.Blocked != nil {
+			got = fmt.Sprint(*f.search.Blocked)
+		}
+		if got != want {
+			t.Errorf("%q asked for blocked %s", q, got)
+		}
+	}
+	status, body := call(t, app, monoflake.ID(2).String(), http.MethodGet, issues+"?blocked=yes", "")
+	expectStatus(t, "searching blocked=yes", status, http.StatusBadRequest, body)
 }

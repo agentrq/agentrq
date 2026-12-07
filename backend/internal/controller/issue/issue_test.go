@@ -686,6 +686,8 @@ func TestIssueHistoryNamesItsValues(t *testing.T) {
 		{base.IssueActivityRow{IssueActivity: model.IssueActivity{Action: model.IssueActionParentChanged, FromValue: 0, ToValue: 7}, ToNumber: 4}, "parentChanged >ENG-4"},
 		{base.IssueActivityRow{IssueActivity: model.IssueActivity{Action: model.IssueActionTaskLinked, ToValue: 9}, TaskTitle: "t", TeamWorkspaceName: "Docs"}, "taskLinked > task 9 t in Docs"},
 		{base.IssueActivityRow{IssueActivity: model.IssueActivity{Action: model.IssueActionTaskUnlinked, FromValue: 9}, TaskTitle: "t"}, "taskUnlinked > task 9 t in "},
+		{base.IssueActivityRow{IssueActivity: model.IssueActivity{Action: model.IssueActionBlockedByRemoved, FromValue: 7}}, "blockedByRemoved >"},
+		{base.IssueActivityRow{IssueActivity: model.IssueActivity{Action: model.IssueActionBlocksRemoved, FromValue: 7}, FromNumber: 5}, "blocksRemoved ENG-5>"},
 		{base.IssueActivityRow{IssueActivity: model.IssueActivity{Action: model.IssueActionProjectChanged, FromValue: 1, ToValue: 2}, FromName: "P", ToName: "Q"}, "projectChanged P>Q"},
 	} {
 		a := activityEntity(key, c.row)

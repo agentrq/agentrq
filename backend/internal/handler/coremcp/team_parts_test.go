@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -795,4 +796,49 @@ func TestTeamParts_EveryWriteNeedsItsWorkspace(t *testing.T) {
 	if d := g.ok(t, alice, "issue", "get", map[string]any{"issueId": "ENG-8", "teamId": core}); d["issue"].(map[string]any)["version"] != float64(1) {
 		t.Errorf("a refused write changed the issue: %v", d)
 	}
+}
+
+// The supervisor makes one issue wait on another, by id or identifier,
+// sees it in get, search and workOn, and is refused a loop with its path.
+func TestTeamParts_IssueBlockers(t *testing.T) {
+	g := newTeamPartsRig(t)
+	bob := as(tpBob)
+	create := func(title string) map[string]any {
+		return g.ok(t, bob, "issue", "create", map[string]any{"projectId": id62(tpLaunch), "title": title})["issue"].(map[string]any)
+	}
+	a, b := create("Ship it"), create("Fix login")
+	an, bn := a["identifier"].(string), b["identifier"].(string)
+
+	d := g.ok(t, bob, "issue", "addBlocker", map[string]any{"issueId": an, "blockerId": strings.ToLower(bn)})
+	if by := d["blockedBy"].([]any); len(by) != 1 || by[0].(map[string]any)["identifier"] != bn || d["issue"].(map[string]any)["blockedByOpen"] != float64(1) {
+		t.Fatalf("added: %v", d)
+	}
+	if d := g.ok(t, bob, "issue", "get", map[string]any{"issueId": bn}); identifiers(d, "blocks")[0] != an {
+		t.Errorf("%s blocks %v", bn, d["blocks"])
+	}
+	if got := identifiers(g.ok(t, bob, "issue", "search", map[string]any{"projectId": id62(tpLaunch), "blocked": true}), "issues"); strings.Join(got, ",") != an {
+		t.Errorf("blocked: %v", got)
+	}
+	if got := identifiers(g.ok(t, bob, "issue", "search", map[string]any{"projectId": id62(tpLaunch), "blocked": false}), "issues"); slices.Contains(got, an) {
+		t.Errorf("not blocked: %v", got)
+	}
+	g.refused(t, bob, "issue", "addBlocker", map[string]any{"issueId": bn, "blockerId": a["id"]},
+		an+" already waits on "+bn+", so "+bn+" can't wait on "+an)
+	g.refused(t, bob, "issue", "addBlocker", map[string]any{"issueId": an, "blockerId": "!"}, `blockerId "!" is neither an id nor an identifier`)
+	g.refused(t, bob, "issue", "addBlocker", map[string]any{"issueId": "ENG-99", "blockerId": bn}, "not found")
+
+	work := g.ok(t, bob, "issue", "workOn", map[string]any{"issueId": an, "workspaceId": id62(tpDocs)})
+	if open := work["openBlockers"].([]any); len(open) != 1 || open[0].(map[string]any)["identifier"] != bn {
+		t.Errorf("work on a blocked issue: %v", work["openBlockers"])
+	}
+
+	d = g.ok(t, bob, "issue", "removeBlocker", map[string]any{"issueId": an, "blockerId": b["id"]})
+	if len(d["blockedBy"].([]any)) != 0 {
+		t.Errorf("removed: %v", d)
+	}
+	g.refused(t, bob, "issue", "removeBlocker", map[string]any{"issueId": an, "blockerId": b["id"]}, "not found")
+
+	// A write whose supervisor workspace cannot be read is refused.
+	g.crud.listErr = errors.New("down")
+	g.refused(t, bob, "issue", "addBlocker", map[string]any{"issueId": an, "blockerId": bn}, "down")
 }

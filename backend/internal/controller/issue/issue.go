@@ -771,7 +771,9 @@ func activityEntity(key string, a base.IssueActivityRow) entity.IssueActivity {
 	case model.IssueActionPriorityChanged:
 		out.From = mapper.FromIssuePriorityModelToEntity(model.IssuePriority(a.FromValue)).String()
 		out.To = mapper.FromIssuePriorityModelToEntity(model.IssuePriority(a.ToValue)).String()
-	case model.IssueActionParentChanged:
+	case model.IssueActionParentChanged, model.IssueActionBlockedByAdded, model.IssueActionBlockedByRemoved,
+		model.IssueActionBlocksAdded, model.IssueActionBlocksRemoved:
+		// The other issue, by its identifier: a deleted one names none.
 		out.From, out.To = "", ""
 		if a.FromNumber != 0 {
 			out.From = mapper.IssueIdentifier(key, a.FromNumber)

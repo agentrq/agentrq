@@ -527,3 +527,40 @@ func TestIssueBlockerQueryPlans(t *testing.T) {
 		}
 	})
 }
+
+func TestIssueBlockerShortestPath(t *testing.T) {
+	edges := []model.IssueBlocker{{IssueID: 1, BlockerID: 2}, {IssueID: 2, BlockerID: 3}, {IssueID: 1, BlockerID: 4},
+		{IssueID: 4, BlockerID: 3}, {IssueID: 3, BlockerID: 5}, {IssueID: 5, BlockerID: 2}}
+	for _, c := range []struct {
+		from, to int64
+		want     []int64
+	}{
+		{1, 2, []int64{1, 2}},
+		{1, 5, []int64{1, 2, 3, 5}},
+		{3, 2, []int64{3, 5, 2}},
+		{2, 1, nil},
+		{6, 1, nil},
+	} {
+		if got := shortestPath(edges, c.from, c.to); !slices.Equal(got, c.want) {
+			t.Errorf("%d to %d: %v, want %v", c.from, c.to, got, c.want)
+		}
+	}
+}
+
+// An edge write of a team whose counter row is gone is refused: the row
+// is the lock two adds at once meet on.
+func TestIssueBlockerWithoutTheCounterRow(t *testing.T) {
+	forEachIssueDB(t, func(t *testing.T, g issueRig) {
+		a := g.issue(t, g.p.ID, "A", nil)
+		b := g.issue(t, g.p.ID, "B", nil)
+		if err := g.db.Exec("DELETE FROM team_issue_counters").Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := g.r.AddIssueBlocker(context.Background(), issueChange(a.ID, 0), b.ID, 0); !errors.Is(err, ErrNotFound) {
+			t.Errorf("got %v, want not found", err)
+		}
+		if got := g.edges(t); len(got) != 0 {
+			t.Errorf("edges %v", got)
+		}
+	})
+}
