@@ -132,13 +132,16 @@ const (
 		"create {name}: a project in a team this workspace is shared with (teamId when more than one), with this workspace on it; at most 10 a minute; a team without an issue key needs issueKey and teamVersion first. " +
 		"update {projectId, version}: changes only the fields sent; archiving, and changing an archived project, are left to people. " +
 		"addMilestone {projectId, name}, updateMilestone {projectId, milestoneId, version}. " +
-		"Any other project is not found. Nothing is deleted here."
+		"Any other project is not found. Nothing is deleted here. " +
+		"Create a project or a milestone only when your task asks for one."
 	IssueToolDescription = "The issues of this workspace's projects, named by id or identifier like ENG-42. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
 		"search {q, projectId, status, assignee, workedBy, parentId}: issues of projects that are not archived. " +
 		"get {issueId}: an issue with its sub-issues, the tasks that worked on it, links and version. " +
 		"create {title}: in projectId, else the project of the issue your task is on, else this workspace's only project; parentId makes a sub-issue; at most 10 a minute. " +
 		"update {issueId, version}: changes only the fields sent; status is refused while a task is open on it, since it follows that task. " +
-		"An issue of any other project is not found. Nothing is deleted here."
+		"An issue of any other project is not found. Nothing is deleted here. " +
+		"Work on an issue happens through the task on it: report there, and its status follows the task. " +
+		"create is for a finding outside your task: search for it first, and file one issue per finding."
 )
 
 func (ps *WorkspaceServer) projectActions() []ToolAction {
@@ -148,12 +151,13 @@ func (ps *WorkspaceServer) projectActions() []ToolAction {
 			WithExample(`{"projectId": "0nCjb0R908y"}`).
 			ReadOnly(),
 		NewToolAction("create", "Create a project in a team this workspace is shared with, and put this workspace on it.", ps.handleCreateProject).
-			WithDetails("The team is the one this workspace is shared with with its tasks visible; send teamId when there is more than one. The lead is the workspace's owner unless leadUserId names another member. Limited to 10 a minute per account, as on the page. A team needs its issue key, 3 capital letters set once, before its first project: send issueKey and teamVersion when the refusal asks for them.").
+			WithDetails("Only when your task asks for a project. The team is the one this workspace is shared with with its tasks visible; send teamId when there is more than one. The lead is the workspace's owner unless leadUserId names another member. Limited to 10 a minute per account, as on the page. A team needs its issue key, 3 capital letters set once, before its first project: send issueKey and teamVersion when the refusal asks for them.").
 			WithExample(`{"name": "Launch", "summary": "Ship the public beta", "status": "notstarted", "targetDate": "2027-02-01"}`),
 		NewToolAction("update", "Update a project: only the fields sent change.", ps.handleUpdateProject).
 			WithDetails("Send the version you read; a change made since is refused with the version now, and you read it again. A project is archived, changed while archived, or brought back only by people, on its page.").
 			WithExample(`{"projectId": "0nCjb0R908y", "version": 2, "status": "ongoing"}`),
 		NewToolAction("addMilestone", "Add a milestone to a project.", ps.handleAddMilestone).
+			WithDetails("Only when your task asks for a milestone.").
 			WithExample(`{"projectId": "0nCjb0R908y", "name": "Beta", "targetDate": "2027-01-20"}`),
 		NewToolAction("updateMilestone", "Update a milestone: only the fields sent change.", ps.handleUpdateMilestone).
 			WithExample(`{"projectId": "0nCjb0R908y", "milestoneId": "0nCmX7TfquC", "version": 1, "name": "Beta 1"}`),
@@ -170,7 +174,7 @@ func (ps *WorkspaceServer) issueActions() []ToolAction {
 			WithExample(`{"issueId": "ENG-42"}`).
 			ReadOnly(),
 		NewToolAction("create", "File an issue in one of this workspace's projects; with parentId, a sub-issue.", ps.handleCreateIssue).
-			WithDetails("Without projectId it goes in the project of the issue your task is on, else in the workspace's only project. Limited to 10 a minute per account, as on the page. Sub-issues are one level deep, in their parent's project.").
+			WithDetails("For a finding outside your task: search for it first, and file one issue per finding. Without projectId it goes in the project of the issue your task is on, else in the workspace's only project. Limited to 10 a minute per account, as on the page. Sub-issues are one level deep, in their parent's project.").
 			WithExample(`{"title": "Fix the login redirect", "priority": "high", "parentId": "0nDT2iTEWWq"}`),
 		NewToolAction("update", "Update an issue: only the fields sent change.", ps.handleUpdateIssue).
 			WithDetails("Send the version you read; it is also refused when its sub-issues changed meanwhile: read it again and retry. The assignee is a team member. The status is set by hand only while no task is open on the issue; while one is, your own included, it follows that task. An issue stays in its project.").

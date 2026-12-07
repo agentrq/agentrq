@@ -69,12 +69,12 @@ It cannot delete anything: projects, milestones and issues are deleted from the 
 
 ## A workspace's agent can
 
-An agent works on the projects its workspace is on, through its own `project` and `issue` tools, as the workspace's owner. `workspace get` lists those projects, with their milestones; a fork works on its parent's. Any other project, and its issues, is not found to it, even in the same team, and so is everything once the workspace is unshared from the team or holds its tasks back. The agent can:
+When the server has Projects on, an agent works on the projects its workspace is on, through its own `project` and `issue` tools, as the workspace's owner. `workspace get` lists those projects, with their milestones; a fork works on its parent's. Any other project, and its issues, is not found to it, even in the same team, and so is everything once the workspace is unshared from the team or holds its tasks back. The agent can:
 
 - read a project, create one in the team the workspace is shared with (the workspace is put on it, and you are its lead unless the agent names another member), update it, and add and update its milestones;
 - find issues by words of a title or an identifier, read one, file one or a sub-issue (in the project of the issue its task is on when it names none, or the workspace's only project), and update one; the status is set by hand only while no task is open on the issue, so an agent never sets its own issue's status.
 
-It cannot delete anything, archive a project, move an issue to another project, change links or which workspaces are on a project, or start work on an issue. A workspace on no project is told how to get onto one: share it with a team, then create a project there or add it from a project's page. What it creates or changes is recorded as the workspace and its agent, and counts against the same limits as yours.
+It works on an issue through the task on it, files an issue for a finding outside its task only after searching for it, one per finding, and creates a project or milestone only when its task asks. It cannot delete anything, archive a project or change an archived one, move an issue to another project, change links or which workspaces are on a project, or start work on an issue. A workspace on no project is told how to get onto one: share it with a team, then create a project there or add it from a project's page. What it creates or changes is recorded as the workspace and its agent, and counts against the same limits as yours.
 
 ## When someone leaves
 

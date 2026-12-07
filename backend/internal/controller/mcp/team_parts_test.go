@@ -842,3 +842,41 @@ func TestWorkspaceIssues_SearchReadsTheWorkspacesProjectsOnce(t *testing.T) {
 	ps.SetTeamParts(parts)
 	wpRefused(t, ps, "issue", "search", map[string]any{"projectId": wpID(wpLaunch)}, "not found")
 }
+
+// The tools and the skill say when to use them: work on an issue goes
+// through its task, an issue is filed for a finding outside the task after
+// a search, one per finding, and projects and milestones are made only
+// when a task asks.
+func TestWorkspaceProjects_TheToolsSayWhenToUseThem(t *testing.T) {
+	issueMD, err := builtinSkillFiles.ReadFile("skills/agentrq/references/issue.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectMD, err := builtinSkillFiles.ReadFile("skills/agentrq/references/project.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill, err := builtinSkillFiles.ReadFile("skills/agentrq/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ where, text, says string }{
+		{"the issue tool", IssueToolDescription, "through the task on it"},
+		{"the issue tool", IssueToolDescription, "a finding outside your task: search for it first, and file one issue per finding"},
+		{"issue.md", string(issueMD), "through the task on it"},
+		{"issue.md", string(issueMD), "a finding outside your task, after a `search` finds none like it: one issue per finding"},
+		{"the project tool", ProjectToolDescription, "only when your task asks for one"},
+		{"project.md", string(projectMD), "only when your task asks for one"},
+		{"SKILL.md", string(skill), "| `project` | Projects, if a task asks |"},
+		{"SKILL.md", string(skill), "| `issue` | Findings outside the task |"},
+	} {
+		if !strings.Contains(c.text, c.says) {
+			t.Errorf("%s does not say %q", c.where, c.says)
+		}
+	}
+	for _, d := range []string{ProjectToolDescription, IssueToolDescription} {
+		if len(d) >= 2048 {
+			t.Errorf("a description is %d bytes, over 2 KB: %q", len(d), d)
+		}
+	}
+}
