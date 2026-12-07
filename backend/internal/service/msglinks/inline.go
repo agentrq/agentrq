@@ -5,6 +5,7 @@
 package msglinks
 
 import (
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -27,6 +28,7 @@ func (l *lexer) inlineTokens(src string) []string {
 		return masked
 	}
 	email := emailRuns(src)
+	var ticks tickRuns
 	var links []string
 	prev, keepPrev := noPrev, false
 	for pos := 0; pos < len(src); {
@@ -58,7 +60,7 @@ func (l *lexer) inlineTokens(src string) []string {
 			pos += n
 			continue
 		}
-		if n := matchCodespan(rest); n > 0 {
+		if n := ticks.codespan(src, pos); n > 0 {
 			pos += n
 			continue
 		}
@@ -76,8 +78,10 @@ func (l *lexer) inlineTokens(src string) []string {
 			pos += n
 			continue
 		}
-		if !l.inLink {
-			if n, href := matchURL(rest); n > 0 {
+		if !l.inLink && l.work <= l.budget {
+			n, href, scanned := matchURL(rest, &l.steps)
+			l.work += scanned
+			if n > 0 {
 				links = append(links, href)
 				pos += n
 				continue
@@ -185,25 +189,40 @@ func matchInlineHTML(s string) int {
 	return 0
 }
 
-// matchCodespan is a code span: a run of backticks to the next run as long.
-func matchCodespan(s string) int {
-	if s == "" || s[0] != '`' {
+// tickRuns indexes a source's runs of backticks by length, built when a code
+// span is first looked for: an opening run whose closing run never comes would
+// otherwise be searched for to the end, once per opening run.
+type tickRuns struct {
+	built bool
+	at    map[int][]int // a run's length to where each run that long starts
+}
+
+// codespan is a code span at pos: a run of backticks to the next run as long.
+func (t *tickRuns) codespan(src string, pos int) int {
+	if src[pos] != '`' {
 		return 0
 	}
-	run := countByte(s, 0, '`')
-	for j := run; j < len(s); {
-		c := strings.IndexByte(s[j:], '`')
-		if c < 0 {
-			return 0
+	if !t.built {
+		t.built, t.at = true, map[int][]int{}
+		for i := 0; i < len(src); {
+			if src[i] != '`' {
+				i++
+				continue
+			}
+			n := countByte(src, i, '`')
+			t.at[n] = append(t.at[n], i)
+			i += n
 		}
-		q := j + c
-		r := countByte(s, q, '`')
-		if r == run {
-			return q + r
-		}
-		j = q + r
 	}
-	return 0
+	// The run is counted from pos, which an escaped backtick may put inside a
+	// longer one; the closing run starts after it.
+	run := countByte(src, pos, '`')
+	starts := t.at[run]
+	k := sort.SearchInts(starts, pos+run)
+	if k == len(starts) {
+		return 0
+	}
+	return starts[k] + run - pos
 }
 
 // matchBr is `^( {2,}|\\)\n(?!\s*$)`.
@@ -337,8 +356,9 @@ func matchInlineText(src string, pos int, email []bool) int {
 
 // matchURL is GFM's bare URL, or a bare address: its length and href, after
 // the trailing punctuation is given back and markedAutolinks.js has cut it at
-// a backtick.
-func matchURL(s string) (int, string) {
+// a backtick, and how far it looked. A URL cut short is read again from where
+// it stops, so that reach is work.
+func matchURL(s string, steps *[]backpedalStep) (int, string, int) {
 	prefix := ""
 	for _, p := range []string{"https://", "http://", "ftp://"} {
 		if _, ok := cutPrefixFold(s, p); ok {
@@ -363,25 +383,26 @@ func matchURL(s string) (int, string) {
 		}
 		end += n
 	}
-	raw := backpedal(s[:end])
+	raw := backpedal(s[:end], steps)
 	if cut := strings.IndexByte(raw, '`'); cut >= 0 {
 		raw = strings.TrimRight(raw[:cut], "?!.,:*_~")
 	}
 	if prefix == "www." {
-		return len(raw), "http://" + raw
+		return len(raw), "http://" + raw, end
 	}
-	return len(raw), raw
+	return len(raw), raw, end
 }
 
 // matchBareEmail is GFM's bare address:
-// `[A-Za-z0-9._+-]+(@)[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])`.
-func matchBareEmail(s string) (int, string) {
+// `[A-Za-z0-9._+-]+(@)[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])`,
+// and how far it looked.
+func matchBareEmail(s string) (int, string, int) {
 	at := 0
 	for at < len(s) && (isASCIIAlnum(s[at]) || strings.IndexByte("._+-", s[at]) >= 0) {
 		at++
 	}
 	if at == 0 || at == len(s) || s[at] != '@' {
-		return 0, ""
+		return 0, "", at
 	}
 	domainChar := func(c byte) bool { return isASCIIAlnum(c) || c == '-' || c == '_' }
 	j := at + 1
@@ -389,25 +410,32 @@ func matchBareEmail(s string) (int, string) {
 		j++
 	}
 	if j == at+1 {
-		return 0, ""
+		return 0, "", j
 	}
 	// Each dotted part must end in a letter or digit; the address ends after
 	// the last such part of an unbroken chain.
-	end := -1
+	end, reach := -1, j
 	for k := j; k < len(s) && s[k] == '.'; {
 		r := k + 1
 		for r < len(s) && domainChar(s[r]) {
 			r++
 		}
+		reach = r
 		if r == k+1 || !isASCIIAlnum(s[r-1]) {
 			break
 		}
 		end, k = r, r
 	}
 	if end < 0 {
-		return 0, ""
+		return 0, "", reach
 	}
-	return end, "mailto:" + s[:end]
+	return end, "mailto:" + s[:end], reach
+}
+
+// backpedalStep is one part of a bare URL that backpedal has read.
+type backpedalStep struct {
+	start, end int
+	run        bool // a run of trailing punctuation
 }
 
 func isBackpedalStop(c byte) bool { return strings.IndexByte("?!.,:;*_'\"~)", c) >= 0 }
@@ -416,13 +444,11 @@ func isBackpedalStop(c byte) bool { return strings.IndexByte("?!.,:;*_'\"~)", c)
 // `/(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)]+(?!$))+/`
 // applied until the URL stops changing. Run naively each pass is linear and
 // may take one character, so this scans once and, when the URL is cut, goes
-// back only as far as the cut can change.
-func backpedal(s string) string {
-	type step struct {
-		start, end int
-		run        bool // a run of trailing punctuation
-	}
-	var steps []step
+// back only as far as the cut can change. buf is reused from URL to URL.
+func backpedal(s string, buf *[]backpedalStep) string {
+	type step = backpedalStep
+	steps := (*buf)[:0]
+	defer func() { *buf = steps }()
 	n, i := len(s), 0
 	cut := func(c int) {
 		n, i = c, c

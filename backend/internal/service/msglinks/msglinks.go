@@ -19,11 +19,14 @@ const (
 	// MaxURLLength drops a longer URL, in bytes.
 	MaxURLLength = 2048
 
-	// workPerByte and minWork bound the search for emphasis's end: no message
-	// in the fixtures comes near, while marked itself takes seconds on 100 KB
-	// of unclosed asterisks.
+	// workPerByte and minWork bound the search for where emphasis, a link or
+	// a bare URL ends: no message in the fixtures comes near, while marked
+	// itself takes seconds on 100 KB of unclosed asterisks.
 	workPerByte = 64
 	minWork     = 1 << 16
+	// nestPerByte bounds the text quotes and lists read again at each level:
+	// marked itself overflows its stack on a few thousand nested quotes.
+	nestPerByte = 8
 )
 
 // URLs returns the http and https URLs a reader sees in a markdown message, in
@@ -72,7 +75,12 @@ func readLinks(markdown string) []string {
 }
 
 func read(markdown string) ([]string, *lexer) {
-	l := &lexer{defs: map[string]string{}, top: true, budget: workPerByte*len(markdown) + minWork}
+	l := &lexer{
+		defs:       map[string]string{},
+		top:        true,
+		budget:     workPerByte*len(markdown) + minWork,
+		nestBudget: nestPerByte*len(markdown) + minWork,
+	}
 	src := strings.ReplaceAll(strings.ReplaceAll(markdown, "\r\n", "\n"), "\r", "\n")
 	tokens := l.blockTokens(src, nil, false)
 	for _, item := range l.queue {

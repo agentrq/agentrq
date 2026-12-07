@@ -1091,6 +1091,40 @@
       "links": [
         "https://a.com"
       ]
+    },
+    {
+      "name": "a nested quote of only a definition reads on",
+      "markdown": ">> [r]: x\na https://q.com",
+      "links": [
+        "https://q.com"
+      ]
+    },
+    {
+      "name": "a nested quote of only blanks reads on",
+      "markdown": "> >\t\nsee https://e.com",
+      "links": [
+        "https://e.com"
+      ]
+    },
+    {
+      "name": "a definition alone in a nested quote is still defined",
+      "markdown": ">> [r]: x\n[r] https://q.com",
+      "links": [
+        "x",
+        "https://q.com"
+      ]
+    },
+    {
+      "name": "a list indent cutting an emoji in two leaves half of it",
+      "markdown": "+ >\n!😀#\n[y]: <https://q.com>",
+      "links": [
+        "https://q.com"
+      ]
+    },
+    {
+      "name": "half an astral character does not start a heading",
+      "markdown": "* <v>\n|𝒳#\n[a](https://z.com)",
+      "links": []
     }
   ]
 }

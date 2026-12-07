@@ -94,7 +94,7 @@ func bulletLineAt(s string, i int) bool {
 
 func (l *lexer) list(src string) *block {
 	bull, ok := listStart(src)
-	if !ok {
+	if !ok || l.nested > l.nestBudget {
 		return nil
 	}
 	ordered := len(bull) > 1
@@ -163,6 +163,7 @@ func (l *lexer) list(src string) *block {
 	lastItem := items[len(items)-1]
 	lastItem.text = jsTrimEnd(lastItem.text)
 	t := &block{kind: blockList, raw: jsTrimEnd(listRaw.String())}
+	l.nested += len(t.raw)
 	tasks := make([]bool, len(items))
 	for i, it := range items {
 		l.top = false
@@ -171,13 +172,17 @@ func (l *lexer) list(src string) *block {
 		tasks[i] = isTaskItem(it.text) && len(tokens) > 0 &&
 			(tokens[0].kind == blockText || tokens[0].kind == blockParagraph)
 	}
+	// marked looks for each task's text from the end of the queue; the texts
+	// it passed did not match and have not changed, so the next look starts
+	// where the last one stopped.
+	next := len(l.queue) - 1
 	for _, task := range tasks {
 		if !task {
 			continue
 		}
-		for i := len(l.queue) - 1; i >= 0; i-- {
-			if src := l.queue[i].text(); isTaskItem(src) {
-				l.queue[i].src = trimTaskBox(src)
+		for ; next >= 0; next-- {
+			if src := l.queue[next].text(); isTaskItem(src) {
+				l.queue[next].src = trimTaskBox(src)
 				break
 			}
 		}
@@ -256,9 +261,10 @@ func indentSetext(s string) string {
 
 func (l *lexer) blockquote(src string) *block {
 	n := matchBlockquote(src)
-	if n == 0 {
+	if n == 0 || l.nested > l.nestBudget {
 		return nil
 	}
+	l.nested += n
 	lines := strings.Split(rtrim(src[:n], '\n'), "\n")
 	var raw, text strings.Builder
 	join := func(b *strings.Builder, s string) {
@@ -295,14 +301,18 @@ func (l *lexer) blockquote(src string) *block {
 		l.top = true
 		tokens = l.blockTokens(currentText, tokens, true)
 		l.top = top
-		// Lines are left only after a paragraph's lazy line, so a token is there.
-		if len(lines) == 0 || len(tokens) == 0 {
+		if len(lines) == 0 {
 			break
+		}
+		// A quote of only blank lines, or of a repeated definition, leaves no
+		// token: marked reads on.
+		if len(tokens) == 0 {
+			continue
 		}
 		last := tokens[len(tokens)-1]
 		if last.kind == blockQuote {
 			continuation := strings.Join(lines, "\n")
-			if next := l.blockquote(last.raw + "\n" + unquote(continuation)); next != nil {
+			if next := l.blockquote(last.fullRaw() + "\n" + unquote(continuation)); next != nil {
 				tokens[len(tokens)-1] = next
 				raw.WriteString("\n" + continuation)
 				reset(&text, upTo(text.String(), text.Len()-len(last.text))+next.text)
@@ -315,13 +325,14 @@ func (l *lexer) blockquote(src string) *block {
 			}
 			continue
 		}
-		newText := last.raw + "\n" + strings.Join(lines, "\n")
+		lastRaw := last.fullRaw()
+		newText := lastRaw + "\n" + strings.Join(lines, "\n")
 		next := l.list(newText)
 		lines = nil
 		if next != nil {
 			tokens[len(tokens)-1] = next
-			reset(&raw, upTo(raw.String(), raw.Len()-len(last.raw))+next.raw)
-			reset(&text, upTo(text.String(), text.Len()-len(last.raw))+next.raw)
+			reset(&raw, upTo(raw.String(), raw.Len()-len(lastRaw))+next.raw)
+			reset(&text, upTo(text.String(), text.Len()-len(lastRaw))+next.raw)
 			lines = strings.Split(from(newText, len(next.raw)), "\n")
 		}
 	}

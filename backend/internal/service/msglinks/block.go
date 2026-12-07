@@ -34,6 +34,14 @@ type block struct {
 	item     *inlineItem   // the inline text of a paragraph, text or heading
 	cells    []*inlineItem // a table's header cells, then its rows' cells
 	children []*block
+	// newlines is how many blank lines marked adds to raw after the block;
+	// counted, as a definition repeated many times adds one each.
+	newlines int
+}
+
+// fullRaw is raw with the blank lines marked gives it after the block.
+func (b *block) fullRaw() string {
+	return b.raw + strings.Repeat("\n", b.newlines)
 }
 
 // inlineItem is one entry of marked's inline queue: text the inline lexer
@@ -61,10 +69,17 @@ type lexer struct {
 	top         bool
 	inLink      bool
 	linkEmitted bool
-	// work counts the steps spent looking for where emphasis ends, which
-	// marked repeats from every opening delimiter; past budget, no more
-	// emphasis is looked for, so a message costs time in line with its length.
+	// work counts the steps spent looking for where emphasis, a link or a
+	// bare URL ends, which marked repeats from every place one may start;
+	// past budget, no more is looked for, so a message costs time in line
+	// with its length.
 	work, budget int
+	// nested counts the bytes that quotes and lists hand to the block lexer
+	// again, once per level; past nestBudget, no deeper quote or list is
+	// read, so neither time nor memory grows with the square of the depth.
+	nested, nestBudget int
+	// steps is backpedal's buffer, kept so a URL read again costs no memory.
+	steps []backpedalStep
 }
 
 func (l *lexer) inline(src string) *inlineItem {
@@ -80,6 +95,10 @@ func (l *lexer) popQueued() {
 }
 
 func (l *lexer) blockTokens(src string, tokens []*block, lastParagraphClipped bool) []*block {
+	// A setext heading searched for from a line and not found is not found
+	// from any later line the search passed either: remember where it stopped,
+	// as the length of src left there.
+	noLheading := -1
 	for src != "" {
 		var last *block
 		if len(tokens) > 0 {
@@ -87,7 +106,7 @@ func (l *lexer) blockTokens(src string, tokens []*block, lastParagraphClipped bo
 		}
 		if n := matchSpace(src); n > 0 {
 			if n == 1 && last != nil {
-				last.raw += "\n"
+				last.newlines++
 			} else {
 				tokens = append(tokens, &block{kind: blockSpace, raw: src[:n]})
 			}
@@ -151,10 +170,16 @@ func (l *lexer) blockTokens(src string, tokens []*block, lastParagraphClipped bo
 			src = from(src, len(t.raw))
 			continue
 		}
-		if n, text, ok := matchLheading(src); ok {
-			tokens = append(tokens, &block{kind: blockHeading, raw: src[:n], item: l.inline(text)})
-			src = src[n:]
-			continue
+		if len(src) < noLheading || noLheading < 0 {
+			n, text, stop := matchLheading(src)
+			if n > 0 {
+				tokens = append(tokens, &block{kind: blockHeading, raw: src[:n], item: l.inline(text)})
+				src = src[n:]
+				continue
+			}
+			if stop >= 0 {
+				noLheading = len(src) - stop
+			}
 		}
 		if l.top {
 			// The space rule took every newline, so a paragraph starts here.
@@ -700,15 +725,18 @@ func lheadingBlocked(s string, i int, next bool) bool {
 	return strings.Contains(line, "|") && strings.Trim(line, " :-|") == ""
 }
 
-// matchLheading is a setext heading: the text up to a `===` or `---` line.
-func matchLheading(s string) (int, string, bool) {
+// matchLheading is a setext heading: the text up to a `===` or `---` line,
+// its length and text. Without one, stop is where the search ended, or -1
+// if it never left the first line's start.
+func matchLheading(s string) (n int, text string, stop int) {
 	if lheadingBlocked(s, 0, false) {
-		return 0, "", false
+		return 0, "", -1
 	}
-	for i := 0; i < len(s); {
+	i := 0
+	for i < len(s) {
 		if i > 0 && s[i] == '\n' {
 			if end, ok := setextUnderline(s, i+1); ok {
-				return end, jsTrim(s[:i]), true
+				return end, jsTrim(s[:i]), 0
 			}
 		}
 		r, n := runeAt(s, i)
@@ -721,7 +749,7 @@ func matchLheading(s string) (int, string, bool) {
 		}
 		i += n
 	}
-	return 0, "", false
+	return 0, "", i
 }
 
 // setextUnderline is ` {0,3}(=+|-+) *(?:\n+|$)` at i: the end of its line.

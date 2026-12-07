@@ -136,8 +136,14 @@ func skipBytes(s string, i int, set string) int {
 	return i
 }
 
-// sliceUnits is JavaScript's `s.slice(n)`: n counts UTF-16 code units.
-func sliceUnits(s string, n int) string {
+// loneSurrogate stands for the low half of a character JavaScript's slice cut
+// in two: like that half, it is one code unit and in none of the classes.
+const loneSurrogate = "\ue000"
+
+// unitIndex is the byte index n UTF-16 code units into s, and whether that
+// falls inside a character JavaScript stores as two units: then the index is
+// after it.
+func unitIndex(s string, n int) (int, bool) {
 	i := 0
 	for n > 0 && i < len(s) {
 		r, size := runeAt(s, i)
@@ -147,6 +153,15 @@ func sliceUnits(s string, n int) string {
 			n--
 		}
 		i += size
+	}
+	return i, n < 0
+}
+
+// sliceUnits is JavaScript's `s.slice(n)`: n counts UTF-16 code units.
+func sliceUnits(s string, n int) string {
+	i, split := unitIndex(s, n)
+	if split {
+		return loneSurrogate + s[i:]
 	}
 	return s[i:]
 }

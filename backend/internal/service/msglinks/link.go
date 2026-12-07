@@ -129,8 +129,8 @@ func titleRest(s string, i int) (int, bool) {
 }
 
 // linkDestination is `\(\s*(href)(?:…(title))?\s*\)` after the label's `]` at
-// k: the link's end and its href as written.
-func linkDestination(s string, k int) (int, string, bool) {
+// k: the link's end and its href as written. It charges how far it looked.
+func (l *lexer) linkDestination(s string, k int) (int, string, bool) {
 	if k+1 >= len(s) || s[k+1] != '(' {
 		return 0, "", false
 	}
@@ -146,6 +146,9 @@ func linkDestination(s string, k int) (int, string, bool) {
 	for r < len(s) && s[r] != ' ' && s[r] != '\t' && s[r] != '\n' && s[r] >= 0x20 {
 		r++
 	}
+	// The scan and the walk back each reach r; a link that is not one, such as
+	// each `[a](` of many, is looked for again from the next bracket.
+	l.work += 2 * (r - p)
 	if r > p {
 		if end, ok := titleRest(s, r); ok {
 			return end, s[p:r], true
@@ -236,7 +239,8 @@ func utf16Len(s string) int {
 
 // prefixUnits is `s.substring(0, n)` with n in UTF-16 code units.
 func prefixUnits(s string, n int) string {
-	return s[:len(s)-len(sliceUnits(s, n))]
+	i, _ := unitIndex(s, n)
+	return s[:i]
 }
 
 func (l *lexer) link(s string) (int, []string, bool) {
@@ -244,12 +248,12 @@ func (l *lexer) link(s string) (int, []string, bool) {
 	if strings.HasPrefix(s, "![") {
 		i, image = 1, true
 	}
-	if i >= len(s) || s[i] != '[' {
+	if i >= len(s) || s[i] != '[' || l.work > l.budget {
 		return 0, nil, false
 	}
 	href := ""
 	k, end, ok := matchLabel(s, i+1, func(k int) (int, bool) {
-		end, h, ok := linkDestination(s, k)
+		end, h, ok := l.linkDestination(s, k)
 		href = h
 		return end, ok
 	})
@@ -337,10 +341,12 @@ func (l *lexer) reflink(s string) (int, []string, bool) {
 	return end, links, true
 }
 
+var unescapeBrackets = strings.NewReplacer(`\[`, "[", `\]`, "]")
+
 // outputLink lexes a link's text with bare URLs off. A link whose text holds
 // another link is not one, and the inner link is kept instead.
 func (l *lexer) outputLink(label, href string, image bool) ([]string, bool) {
-	text := strings.NewReplacer(`\[`, "[", `\]`, "]").Replace(label)
+	text := unescapeBrackets.Replace(label)
 	l.inLink = true
 	outer := l.linkEmitted
 	l.linkEmitted = false
