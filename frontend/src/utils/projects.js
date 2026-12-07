@@ -22,7 +22,7 @@ export const PROJECT_STATUSES = [
 
 export const ISSUE_STATUSES = PROJECT_STATUSES.filter((s) => s.value !== 'archived');
 
-// Linear's scale, most pressing first.
+// The priority scale, most pressing first.
 export const PRIORITIES = [
   { value: 'urgent', label: 'Urgent' },
   { value: 'high', label: 'High' },
