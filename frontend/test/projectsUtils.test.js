@@ -22,7 +22,7 @@ describe('the Team Projects words', () => {
     expect(issueStatusLabel(undefined)).toBe('');
   });
 
-  it('has Linear\'s priority scale, none when there is none', () => {
+  it('has the priority scale, most pressing first, none when there is none', () => {
     expect(PRIORITIES.map((p) => p.value)).toEqual(['urgent', 'high', 'medium', 'low', 'none']);
     expect(priorityLabel('high')).toBe('High');
     expect(priorityLabel('')).toBe('No priority');
