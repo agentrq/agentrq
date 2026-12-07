@@ -33,6 +33,8 @@ A team's projects, their milestones, links and the workspaces working on them, a
 
 - **A task on an issue copies the links in its messages and its body onto the issue, from the controllers that save them** (`issuelink.Copier`, called with the task row they already hold). A repository message write knows no `issue_id`, and reading it there would cost every task a statement. A task on no issue returns before any statement; `TestATaskOnNoIssueSendsNoStatement` counts them. A new path that saves a message must call `FromMessage` too.
 - **The copy runs after the message commits and is best effort.** A failure is logged and never fails the message.
+- **A card updated in place copies only the card the update brings, and only from a message of that task**: `SystemGetMessage` reads any task's message, and the update reaching no row still returns nil, so without the check a task's issue gets another task's links.
+- **A relative link is resolved against the server's origin** (`msglinks.Resolved`), as the Links panel resolves it, so `[spec](/pano/…)` reaches the issue too.
 - **A removed link keeps its row with `removed_at` set, so the next mention does nothing** (`ON CONFLICT DO NOTHING` on `(issue_id, key_hash)`). Adding it back by hand clears `removed_at`. The cap counts removed rows too, under the issue's lock.
 - **A Pano doc is copied only while it is shared with the team,** read after the team's lock and the doc's row lock, as a project link reads it. A link to the issue's own page is skipped.
 - **Adding or removing a link changes no version**, so it never makes someone's edit conflict. It writes a `linkAdded` or `linkRemoved` history row and sends `team.issue.updated`.

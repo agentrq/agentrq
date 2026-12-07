@@ -10,7 +10,10 @@
 // messages through marked itself.
 package msglinks
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
 const (
 	// MaxURLs is how many links one message gives at most: it bounds what a
@@ -33,12 +36,24 @@ const (
 // the order they first appear, each once, at most MaxURLs of them. A URL in a
 // code span or a code block is not one, nor is one in raw HTML.
 func URLs(markdown string) []string {
+	return Resolved(markdown, nil)
+}
+
+// Resolved is URLs with each relative href resolved against base, as the
+// Links panel resolves it against the server's origin; a nil base leaves
+// them out, as URLs does.
+func Resolved(markdown string, base *url.URL) []string {
 	if markdown == "" {
 		return nil
 	}
 	var urls []string
 	seen := map[string]bool{}
 	for _, href := range readLinks(markdown) {
+		if !isWebURL(href) && base != nil {
+			if ref, err := url.Parse(href); err == nil {
+				href = base.ResolveReference(ref).String()
+			}
+		}
 		if !isWebURL(href) || len(href) > MaxURLLength || seen[href] {
 			continue
 		}

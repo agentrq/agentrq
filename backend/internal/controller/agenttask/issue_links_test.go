@@ -88,7 +88,7 @@ func TestMessagesOnAnIssueCopyTheirLinks(t *testing.T) {
 	t.Run("a card updated in place", func(t *testing.T) {
 		e := newEnv(t, model.Workspace{})
 		c, rec := withLinks(e)
-		e.repo.EXPECT().SystemGetMessage(ctx, int64(555)).Return(model.Message{ID: 555, Sender: "agent", Metadata: datatypes.JSON(`{}`)}, nil)
+		e.repo.EXPECT().SystemGetMessage(ctx, int64(555)).Return(model.Message{ID: 555, TaskID: 101, Sender: "agent", Metadata: datatypes.JSON(`{}`)}, nil)
 		e.repo.EXPECT().UpdateMessageMetadata(ctx, int64(101), int64(555), gomock.Any()).Return(nil)
 		e.repo.EXPECT().GetTask(ctx, memParent, int64(101), memUser).Return(row, nil)
 		card := map[string]any{"messages": []any{map[string]any{"createSurface": map[string]any{"components": []any{
@@ -97,5 +97,40 @@ func TestMessagesOnAnIssueCopyTheirLinks(t *testing.T) {
 			t.Fatal(err)
 		}
 		one(t, rec, pr, 0)
+	})
+
+	// An update with no card copies nothing again: the message's text and
+	// its earlier card were copied when written.
+	t.Run("an update with no card", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		c, rec := withLinks(e)
+		old := `{"messages":[{"createSurface":{"components":[{"component":"Text","text":"` + pr + `"}]}}]}`
+		e.repo.EXPECT().SystemGetMessage(ctx, int64(555)).Return(model.Message{ID: 555, TaskID: 101, Sender: "agent", Text: pr, Metadata: datatypes.JSON(old)}, nil)
+		e.repo.EXPECT().UpdateMessageMetadata(ctx, int64(101), int64(555), gomock.Any()).Return(nil)
+		e.repo.EXPECT().GetTask(ctx, memParent, int64(101), memUser).Return(row, nil)
+		if err := c.UpdateMessageMetadata(ctx, 101, 555, map[string]any{"usage": 1}); err != nil {
+			t.Fatal(err)
+		}
+		if len(rec.got) != 0 {
+			t.Errorf("copied %+v", rec.got)
+		}
+	})
+
+	// A message of another task, which the update does not reach, gives
+	// this task's issue none of its links.
+	t.Run("another task's message", func(t *testing.T) {
+		e := newEnv(t, model.Workspace{})
+		c, rec := withLinks(e)
+		e.repo.EXPECT().SystemGetMessage(ctx, int64(556)).Return(model.Message{ID: 556, TaskID: 202, Sender: "human", Text: "secret " + pr}, nil)
+		e.repo.EXPECT().UpdateMessageMetadata(ctx, int64(101), int64(556), gomock.Any()).Return(nil)
+		e.repo.EXPECT().GetTask(ctx, memParent, int64(101), memUser).Return(row, nil)
+		card := map[string]any{"messages": []any{map[string]any{"createSurface": map[string]any{"components": []any{
+			map[string]any{"component": "Text", "text": pr}}}}}}
+		if err := c.UpdateMessageMetadata(ctx, 101, 556, card); err != nil {
+			t.Fatal(err)
+		}
+		if len(rec.got) != 0 {
+			t.Errorf("copied %+v", rec.got)
+		}
 	})
 }

@@ -157,7 +157,8 @@ func (r *repository) CopyIssueLinks(ctx context.Context, c IssueLinkCopy) (teamI
 			if err := tx.Model(&model.IssueLink{}).Where("issue_id = ?", self.ID).Count(&n).Error; err != nil {
 				return err
 			}
-			room = c.Max - n
+			// An issue over a cap the admin lowered has no room left.
+			room = max(c.Max-n, 0)
 		}
 		own := self.ownLinkHash()
 		for _, l := range c.Links {
@@ -231,10 +232,15 @@ func (r *repository) AddIssueLink(ctx context.Context, l model.IssueLink, max in
 			return ErrIssueLinkExists
 		case err == nil:
 			l.ID = old.ID
-			if err := tx.Model(&model.IssueLink{}).Where("id = ?", old.ID).Updates(map[string]any{
+			back := map[string]any{
 				"removed_at": (*time.Time)(nil), "source": model.IssueLinkSourceManual, "added_by_user_id": l.AddedByUserID,
 				"by_workspace_id": l.ByWorkspaceID, "agent_id": l.AgentID, "from_task_id": int64(0),
-			}).Error; err != nil {
+			}
+			// The title given now, as for a new link.
+			if l.Title != "" {
+				back["title"] = l.Title
+			}
+			if err := tx.Model(&model.IssueLink{}).Where("id = ?", old.ID).Updates(back).Error; err != nil {
 				return err
 			}
 		case !errors.Is(err, ErrNotFound):

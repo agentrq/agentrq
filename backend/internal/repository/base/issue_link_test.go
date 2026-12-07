@@ -99,6 +99,10 @@ func TestIssueLinksCopyRules(t *testing.T) {
 		if n := g.copyLinks(t, iss.ID, 2, urlLink("https://github.com/o/r/pull/2")); n != 0 {
 			t.Errorf("past the cap added %d", n)
 		}
+		// A cap lowered below what the issue holds has no room either.
+		if n := g.copyLinks(t, iss.ID, 1, urlLink("https://github.com/o/r/pull/2")); n != 0 {
+			t.Errorf("past a lowered cap added %d", n)
+		}
 		// Room for one adds the first new one only.
 		if n := g.copyLinks(t, iss.ID, 3, urlLink("https://github.com/o/r/pull/2"), urlLink("https://github.com/o/r/pull/3")); n != 1 {
 			t.Errorf("with room for one added %d", n)
@@ -170,6 +174,7 @@ func TestIssueLinksAddAndRemoveByHand(t *testing.T) {
 		if err != nil || shared || row.Title != "Fix it" || row.Source != model.IssueLinkSourceManual || row.AdderName != "Alice" {
 			t.Fatalf("add: %+v %v %v", row, shared, err)
 		}
+		prRow := row
 		if _, _, err := add(urlLink(pr.URL), 0); !errors.Is(err, ErrIssueLinkExists) {
 			t.Errorf("again: %v", err)
 		}
@@ -203,6 +208,14 @@ func TestIssueLinksAddAndRemoveByHand(t *testing.T) {
 		if err != nil || back.ID != row.ID || back.Source != model.IssueLinkSourceManual {
 			t.Errorf("added back: %+v %v", back, err)
 		}
+		// A URL added back takes the title given now.
+		if err := g.r.RemoveIssueLink(ctx, ch, prRow.ID); err != nil {
+			t.Fatal(err)
+		}
+		pr.Title = "Shipped"
+		if back, _, err := add(pr, 0); err != nil || back.ID != prRow.ID || back.Title != "Shipped" {
+			t.Errorf("a URL added back: %+v %v", back, err)
+		}
 		// Not a member, or another team's issue.
 		stranger := urlLink("https://github.com/o/r/pull/3")
 		stranger.AddedByUserID = pjCarol
@@ -231,7 +244,7 @@ func TestIssueLinksAddAndRemoveByHand(t *testing.T) {
 		if _, _, err := g.r.AddIssueLink(ctx, missing, 0, model.PanoDocShare{}, act(), teamT0); !errors.Is(err, ErrNotFound) {
 			t.Errorf("no issue: %v", err)
 		}
-		if h := g.history(iss.ID); len(h) != 5 {
+		if h := g.history(iss.ID); len(h) != 7 {
 			t.Errorf("history %v", h)
 		}
 	})
