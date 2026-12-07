@@ -257,6 +257,7 @@ export default defineConfig({
         'src/components/DateTimeInput.vue',
         'src/views/TeamAnalyticsView.vue',
         'src/components/TeamWorkspaceActions.vue',
+        'src/components/TeamBoardToggle.vue',
         'src/views/TeamMemoryView.vue',
         'src/views/InvitationsView.vue',
         'src/views/InvitationAcceptView.vue',

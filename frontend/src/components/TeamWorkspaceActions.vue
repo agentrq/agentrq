@@ -5,7 +5,8 @@
 -->
 
 <!-- The controls at the right of a team page's title, like a workspace's own:
-     the find-task hint, the task lists by status, then analytics and skills,
+     the find-task hint, the task lists by status, then the board (large
+     screens only), analytics and skills,
      the current one pressed. All for the team workspace in ?workspace=, or
      the whole team. Skills only with a workspace: a team has none of its own. -->
 <template>
@@ -43,8 +44,8 @@
 
     <button v-for="b in buttons" :key="b.id" :data-test="b.test" :title="b.title" :aria-label="b.title"
             @click="go(b.path)"
-            class="h-8 w-8 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 border rounded-lg transition-all shadow-sm flex items-center justify-center"
-            :class="b.id === current ? 'bg-gray-100 dark:bg-zinc-800 text-black dark:text-white border-black dark:border-white' : 'text-gray-500 dark:text-zinc-400 bg-white dark:bg-zinc-900 border-gray-100 dark:border-zinc-800'">
+            class="h-8 w-8 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 border rounded-lg transition-all shadow-sm items-center justify-center"
+            :class="[b.largeOnly ? 'hidden lg:flex' : 'flex', b.id === current ? 'bg-gray-100 dark:bg-zinc-800 text-black dark:text-white border-black dark:border-white' : 'text-gray-500 dark:text-zinc-400 bg-white dark:bg-zinc-900 border-gray-100 dark:border-zinc-800']">
       <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" :d="b.icon" /></svg>
     </button>
   </div>
@@ -78,6 +79,7 @@ const STATUSES = [
   { id: 'scheduled', label: 'Scheduled', icon: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z' },
 ];
 const ALL = [
+  { id: 'kanban', test: 'team-board-toggle', title: 'Kanban board', path: '/kanban', largeOnly: true, icon: 'M4 5a1 1 0 011-1h3a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM15 5a1 1 0 011-1h3a1 1 0 011 1v9a1 1 0 01-1 1h-3a1 1 0 01-1-1V5z' },
   { id: 'analytics', test: 'team-analytics', title: 'Analytics', path: '/analytics', icon: 'M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z' },
   { id: 'skills', test: 'team-skills-link', title: 'Skills', path: '/skills', icon: 'M12 11.5v9M12 11.5c-2-1.3-4.5-2-7.5-2V19c3 0 5.5.7 7.5 2M12 11.5c2-1.3 4.5-2 7.5-2V19c-3 0-5.5.7-7.5 2M15.5 1.5c.3 1.6 1.4 2.7 3 3-1.6.3-2.7 1.4-3 3-.3-1.6-1.4-2.7-3-3 1.6-.3 2.7-1.4 3-3zM8 3.5c.2.9.6 1.3 1.5 1.5-.9.2-1.3.6-1.5 1.5-.2-.9-.6-1.3-1.5-1.5.9-.2 1.3-.6 1.5-1.5z' },
 ];

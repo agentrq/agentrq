@@ -65,6 +65,7 @@ import TeamSidebar from '../src/components/TeamSidebar.vue';
 import TeamModeBar from '../src/components/TeamModeBar.vue';
 import TeamNameEditor from '../src/components/TeamNameEditor.vue';
 import TeamTaskFilters from '../src/components/TeamTaskFilters.vue';
+import TeamBoardToggle from '../src/components/TeamBoardToggle.vue';
 import ItemPicker from '../src/components/ItemPicker.vue';
 import OwnerAvatar from '../src/components/OwnerAvatar.vue';
 import WorkspaceSharing from '../src/components/WorkspaceSharing.vue';
@@ -469,13 +470,12 @@ describe('the team sidebar', () => {
     await mount(TeamSidebar, { path: '/teams/tm1/tasks/active', props: { showTooltip, hideTooltip } });
     expect(api.fetchTeamWorkspaces).toHaveBeenCalledWith('tm1');
 
-    // The same order as the Me sidebar: Pano, then Kanban.
-    expect(text($('[data-test=team-sidebar]'))).toMatch(/^Team Tasks Pano Kanban Workspaces /);
+    // No Kanban: the board is a button on the team's tasks page.
+    expect(text($('[data-test=team-sidebar]'))).toMatch(/^Team Tasks Pano Workspaces /);
     const links = [...$$('[data-test=team-sidebar] > a'), ...$$('[data-test=team-workspace]')].map((a) => [text(a), a.getAttribute('href')]);
     expect(links).toEqual([
       ['Tasks', '/teams/tm1/tasks/active'],
       ['Pano', '/teams/tm1/pano'],
-      ['Kanban', '/teams/tm1/kanban'],
       ['Backend C D +1', '/teams/tm1/tasks/active?workspace=Backend'],
       ['docs B F', '/teams/tm1/tasks/active?workspace=docs'],
     ]);
@@ -486,9 +486,8 @@ describe('the team sidebar', () => {
     expect($$('[data-test=team-workspace]')[0].className).toContain('pr-7');
     expect($$('[data-test=team-workspace]')[1].className).toContain('pr-2');
     // The Pano icon tilts as it does in the Me sidebar; the others stay upright.
-    const tilt = $$('[data-test=team-sidebar] > a path').slice(0, 3).map((p) => p.getAttribute('transform'));
-    expect(tilt).toEqual([null, 'rotate(-5 12 12)', null]);
-    expect($$('[data-test=team-sidebar] > a')[2].className).toContain('hidden md:flex');
+    const tilt = $$('[data-test=team-sidebar] > a path').slice(0, 2).map((p) => p.getAttribute('transform'));
+    expect(tilt).toEqual([null, 'rotate(-5 12 12)']);
     expect($$('[data-test=team-sidebar] > a')[0].classList.contains('bg-gray-200')).toBe(true);
 
     const first = $$('[data-test=team-sidebar] > a')[0];
@@ -501,7 +500,9 @@ describe('the team sidebar', () => {
 
     for (const [path, label] of [
       ['/teams/tm1/tasks/active?workspace=docs', 'docs B F'],
-      ['/teams/tm1/kanban', 'Kanban'],
+      // The board is the tasks page's other view.
+      ['/teams/tm1/kanban', 'Tasks'],
+      ['/teams/tm1/kanban?workspace=docs', 'docs B F'],
       ['/teams/tm1/pano/d1', 'Pano'],
       ['/teams/tm1/team-workspaces/t1/settings', 'Backend C D +1'],
       ['/teams/tm1/team-workspaces/t2/settings', null],
@@ -824,6 +825,30 @@ describe('the team task filters', () => {
     await click($('[data-test=team-filter-workspace-option][data-value=""]'));
     expect(here().fullPath).toBe('/teams/tm1/kanban');
     expect(text($('[data-test=team-filter-member]'))).toBe('All members');
+  });
+});
+
+describe('the team board toggle', () => {
+  it('opens the board from the task list in the same filters, and comes back pressed', async () => {
+    await mount(TeamBoardToggle, { path: '/teams/tm1/tasks/ongoing?member=u1&workspace=api&other=x' });
+    const toggle = () => $('[data-test=team-board-toggle]');
+    expect(toggle().getAttribute('title')).toBe('Kanban board');
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+    // Large screens only.
+    expect(toggle().className).toContain('hidden lg:flex');
+    await click(toggle());
+    expect(here().fullPath).toBe('/teams/tm1/kanban?member=u1&workspace=api');
+    expect(toggle().getAttribute('title')).toBe('List view');
+    expect(toggle().getAttribute('aria-pressed')).toBe('true');
+    expect(toggle().classList.contains('border-black')).toBe(true);
+    await click(toggle());
+    expect(here().fullPath).toBe('/teams/tm1/tasks/active?member=u1&workspace=api');
+  });
+
+  it('carries no empty filter', async () => {
+    await mount(TeamBoardToggle, { path: '/teams/tm1/kanban?member=&workspace=api' });
+    await click($('[data-test=team-board-toggle]'));
+    expect(here().fullPath).toBe('/teams/tm1/tasks/active?workspace=api');
   });
 });
 
@@ -1296,6 +1321,18 @@ describe('a team\'s analytics', () => {
     expect($('[data-test=team-skills-link]')).toBe(null);
     await click($('[data-test=team-actions-status-completed]'));
     expect(here().fullPath).toBe('/teams/tm1/tasks/completed');
+  });
+
+  it('opens the board of the team workspace on screen, on a large screen only', async () => {
+    await mount(TeamWorkspaceActions, { path: '/teams/tm1/skills?workspace=Backend', props: { current: 'skills' } });
+    const board = $('[data-test=team-board-toggle]');
+    expect(board.getAttribute('title')).toBe('Kanban board');
+    expect(board.className).toContain('hidden lg:flex');
+    expect(board.classList.contains('border-black')).toBe(false);
+    // The others show at every width.
+    expect($('[data-test=team-analytics]').classList.contains('hidden')).toBe(false);
+    await click(board);
+    expect(here().fullPath).toBe('/teams/tm1/kanban?workspace=Backend');
   });
 
   it('on a phone: the search opens the palette, and the statuses fold behind a toggle that closes on a pick', async () => {
