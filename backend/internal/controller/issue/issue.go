@@ -68,6 +68,10 @@ type Controller interface {
 	// RemoveLink hides the link ref.ID for good: the next mention of it
 	// does not bring it back.
 	RemoveLink(ctx context.Context, ref entity.IssueRef) error
+	// AddBlocker makes the issue wait on another of its team, and answers
+	// the issue; RemoveBlocker stops it waiting.
+	AddBlocker(ctx context.Context, req entity.IssueBlockerRequest) (entity.IssueDetail, error)
+	RemoveBlocker(ctx context.Context, req entity.IssueBlockerRequest) (entity.IssueDetail, error)
 	Triggers
 }
 
@@ -90,6 +94,10 @@ type Repository interface {
 	ListIssueLinks(ctx context.Context, issueID int64, now time.Time) ([]base.IssueLinkRow, error)
 	AddIssueLink(ctx context.Context, l model.IssueLink, max int64, share model.PanoDocShare, shareAct model.TeamManagementActivity, now time.Time) (base.IssueLinkRow, bool, error)
 	RemoveIssueLink(ctx context.Context, ch base.IssueChange, linkID int64) error
+	AddIssueBlocker(ctx context.Context, ch base.IssueChange, blockerID, max int64) error
+	RemoveIssueBlocker(ctx context.Context, ch base.IssueChange, blockerID int64) error
+	ListIssueBlockers(ctx context.Context, issueID int64) ([]base.IssueBlockerRow, []base.IssueBlockerRow, error)
+	CountOpenBlockers(ctx context.Context, issueIDs []int64) ([]base.OpenBlockerCount, error)
 }
 
 // Tasks creates the task that works on an issue, as any task is created:
@@ -115,6 +123,7 @@ type Caps struct {
 	MaxIssuesPerProject     int
 	MaxWorkspacesPerProject int
 	MaxLinksPerIssue        int
+	MaxBlockersPerIssue     int
 }
 
 // Params are a controller's dependencies.
@@ -207,6 +216,8 @@ func fromRepo(err error, identifier string) error {
 			return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this project has reached its limit of " + limitOf(cr.Limit, "issues") + ": delete one, or move one to another project, first"}
 		case base.CapIssueLinks:
 			return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this issue has reached its limit of " + limitOf(cr.Limit, "links") + ", and the links removed from it count too"}
+		case base.CapIssueBlockers:
+			return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this issue already waits on its limit of " + limitOf(cr.Limit, "issues") + ": remove one of its blockers first"}
 		}
 		return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this project has reached its limit of " + limitOf(cr.Limit, "workspaces") + ": take one off it first"}
 	}
@@ -233,6 +244,12 @@ func fromRepo(err error, identifier string) error {
 		return invalid(entity.ErrIssueTaskStatus.Error())
 	case errors.Is(err, base.ErrIssueLinkExists):
 		return conflict("the issue has this link already")
+	case errors.Is(err, base.ErrIssueBlockerExists):
+		return conflict("the issue already waits on that one")
+	case errors.Is(err, base.ErrIssueBlockerSelf):
+		return invalid("an issue can't wait on itself")
+	case errors.Is(err, base.ErrIssueBlockerTeam):
+		return invalid("an issue waits only on issues of its own team")
 	}
 	return err
 }
@@ -356,6 +373,30 @@ func (c *controller) withSubIssues(ctx context.Context, issues []entity.Issue) e
 	return nil
 }
 
+// withCounts counts the issues' sub-issues and the open issues each waits
+// on: one grouped query each for the whole page.
+func (c *controller) withCounts(ctx context.Context, issues []entity.Issue) error {
+	if err := c.withSubIssues(ctx, issues); err != nil {
+		return err
+	}
+	ids := make([]int64, len(issues))
+	for i, iss := range issues {
+		ids[i] = iss.ID
+	}
+	counts, err := c.repo.CountOpenBlockers(ctx, ids)
+	if err != nil {
+		return err
+	}
+	by := make(map[int64]int64, len(counts))
+	for _, n := range counts {
+		by[n.IssueID] = n.N
+	}
+	for i := range issues {
+		issues[i].BlockedByOpen = by[issues[i].ID]
+	}
+	return nil
+}
+
 // identifierPattern is an identifier as a search's text: ENG-42, any case.
 var identifierPattern = regexp.MustCompile(`^([A-Za-z]{3})-([0-9]{1,18})$`)
 
@@ -388,7 +429,7 @@ func (c *controller) SearchIssues(ctx context.Context, req entity.SearchIssuesRe
 	}
 	limit := pageLimit(req.Limit)
 	f := base.IssueFilter{
-		TeamID: req.TeamID, ProjectID: req.ProjectID, MilestoneID: req.MilestoneID, ParentID: req.ParentID, TopLevel: req.TopLevel,
+		TeamID: req.TeamID, ProjectID: req.ProjectID, MilestoneID: req.MilestoneID, ParentID: req.ParentID, TopLevel: req.TopLevel, Blocked: req.Blocked,
 		Statuses: mapper.FromIssueStatusEntitiesToModels(req.Statuses), Priorities: mapper.FromIssuePriorityEntitiesToModels(req.Priorities),
 		AssigneeID: req.Assignee.UserID, WorkedByUserID: req.WorkedBy, Limit: limit + 1, After: req.Cursor,
 	}
@@ -414,7 +455,7 @@ func (c *controller) SearchIssues(ctx context.Context, req entity.SearchIssuesRe
 		iss.Description = ""
 		out.Issues = append(out.Issues, iss)
 	}
-	if err := c.withSubIssues(ctx, out.Issues); err != nil {
+	if err := c.withCounts(ctx, out.Issues); err != nil {
 		return entity.IssuePage{}, err
 	}
 	return out, nil
@@ -463,6 +504,14 @@ func (c *controller) detail(ctx context.Context, userID int64, r base.IssueRow) 
 		return entity.IssueDetail{}, err
 	}
 	out.Issue = issue[0]
+	if out.BlockedBy, out.Blocks, err = c.blockers(ctx, r); err != nil {
+		return entity.IssueDetail{}, err
+	}
+	for _, b := range out.BlockedBy {
+		if b.Open() {
+			out.Issue.BlockedByOpen++
+		}
+	}
 	tasks, err := c.repo.ListIssueTasks(ctx, r.ID)
 	if err != nil {
 		return entity.IssueDetail{}, err
@@ -579,7 +628,7 @@ func (c *controller) UpdateIssue(ctx context.Context, req entity.UpdateIssueRequ
 	}
 	c.emit(ctx, entity.ActionIssueUpdate, req.UserID, req.TeamID, req.IssueID, 0)
 	out := []entity.Issue{issueEntity(row)}
-	if err := c.withSubIssues(ctx, out); err != nil {
+	if err := c.withCounts(ctx, out); err != nil {
 		return entity.Issue{}, err
 	}
 	return out[0], nil
@@ -592,10 +641,15 @@ func (c *controller) DeleteIssue(ctx context.Context, ref entity.IssueRef) error
 	if ref.Version < 1 {
 		return invalid("a delete sends the issue's version it was made from")
 	}
-	if err := c.repo.DeleteIssue(ctx, c.change(ctx, ref.UserID, ref.TeamID, ref.IssueID, ref.Version)); err != nil {
+	tctx, touched := base.WithTouchedIssues(ctx)
+	if err := c.repo.DeleteIssue(tctx, c.change(ctx, ref.UserID, ref.TeamID, ref.IssueID, ref.Version)); err != nil {
 		return fromRepo(err, "")
 	}
 	c.emit(ctx, entity.ActionIssueDelete, ref.UserID, ref.TeamID, ref.IssueID, 0)
+	// The issues it waited on, or that waited on it, lost it.
+	for _, id := range touched.IDs() {
+		c.emit(ctx, entity.ActionIssueSync, ref.UserID, ref.TeamID, id, 0)
+	}
 	return nil
 }
 

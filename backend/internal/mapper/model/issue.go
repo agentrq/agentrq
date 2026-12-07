@@ -95,6 +95,14 @@ func FromIssueActionModelToEntity(a model.IssueAction) entity.IssueAction {
 		return entity.IssueActionParentChanged
 	case model.IssueActionEdited:
 		return entity.IssueActionEdited
+	case model.IssueActionBlockedByAdded:
+		return entity.IssueActionBlockedByAdded
+	case model.IssueActionBlockedByRemoved:
+		return entity.IssueActionBlockedByRemoved
+	case model.IssueActionBlocksAdded:
+		return entity.IssueActionBlocksAdded
+	case model.IssueActionBlocksRemoved:
+		return entity.IssueActionBlocksRemoved
 	}
 	return entity.IssueActionUnknown
 }

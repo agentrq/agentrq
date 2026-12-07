@@ -20,13 +20,14 @@ import (
 // fakeIssues records what the routes asked for and answers with err, or
 // with the issue ENG-42.
 type fakeIssues struct {
-	search entity.SearchIssuesRequest
-	ref    entity.IssueRef
-	create entity.CreateIssueRequest
-	update entity.UpdateIssueRequest
-	work   entity.WorkOnIssueRequest
-	link   entity.AddIssueLinkRequest
-	err    error
+	search  entity.SearchIssuesRequest
+	ref     entity.IssueRef
+	create  entity.CreateIssueRequest
+	update  entity.UpdateIssueRequest
+	work    entity.WorkOnIssueRequest
+	link    entity.AddIssueLinkRequest
+	blocker entity.IssueBlockerRequest
+	err     error
 }
 
 var issueT0 = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
@@ -110,6 +111,16 @@ func (f *fakeIssues) AddLink(_ context.Context, rq entity.AddIssueLinkRequest) (
 func (f *fakeIssues) RemoveLink(_ context.Context, ref entity.IssueRef) error {
 	f.ref = ref
 	return f.err
+}
+
+func (f *fakeIssues) AddBlocker(_ context.Context, rq entity.IssueBlockerRequest) (entity.IssueDetail, error) {
+	f.blocker = rq
+	return eng42Detail(), f.err
+}
+
+func (f *fakeIssues) RemoveBlocker(_ context.Context, rq entity.IssueBlockerRequest) (entity.IssueDetail, error) {
+	f.blocker = rq
+	return eng42Detail(), f.err
 }
 
 func issueApp(f *fakeIssues) *fiber.App {

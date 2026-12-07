@@ -191,7 +191,8 @@ func FromProjectDetailEntityToHTTPResponse(e entity.ProjectDetail) []byte {
 		Project: FromProjectEntityToView(e.Project), Milestones: make([]view.ProjectMilestone, len(e.Milestones)),
 		Links: make([]view.ProjectLink, len(e.Links)), Workspaces: make([]view.ProjectWorkspace, len(e.Workspaces)),
 		Caps: view.ProjectCaps{MaxMilestones: e.Caps.MaxMilestones, MaxLinks: e.Caps.MaxLinks, MaxWorkspaces: e.Caps.MaxWorkspaces,
-			MaxIssues: e.Caps.MaxIssues, MaxLinksPerIssue: e.Caps.MaxLinksPerIssue},
+			MaxIssues: e.Caps.MaxIssues, MaxLinksPerIssue: e.Caps.MaxLinksPerIssue,
+			MaxBlockersPerIssue: e.Caps.MaxBlockersPerIssue},
 		TeamVersion: e.TeamVersion,
 	}
 	for i, m := range e.Milestones {

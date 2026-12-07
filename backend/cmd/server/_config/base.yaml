@@ -179,8 +179,9 @@ hooks:
 # projects off. At most maxActiveProjectsPerTeam of them are active (not archived,
 # completed or rejected). A project holds at most maxIssuesPerProject issues,
 # maxMilestonesPerProject milestones, maxLinksPerProject links and
-# maxWorkspacesPerProject workspaces, and an issue maxLinksPerIssue links. Each of
-# those 0 is no cap. Lowering a cap leaves what exists as it is.
+# maxWorkspacesPerProject workspaces, and an issue maxLinksPerIssue links and waits
+# on at most maxBlockersPerIssue other issues. Each of those 0 is no cap. Lowering
+# a cap leaves what exists as it is.
 # The most agents one account may run on one machine. A machine's page can set
 # a lower cap, never a higher one; 0 is no cap, and then a machine's page may set
 # any. agentrqd keeps --max-per-profile too.
@@ -205,6 +206,7 @@ teams:
   maxLinksPerProject: ${AGENTRQ_TEAMS_MAX_LINKS_PER_PROJECT:100}
   maxWorkspacesPerProject: ${AGENTRQ_TEAMS_MAX_WORKSPACES_PER_PROJECT:50}
   maxLinksPerIssue: ${AGENTRQ_TEAMS_MAX_LINKS_PER_ISSUE:500}
+  maxBlockersPerIssue: ${AGENTRQ_TEAMS_MAX_BLOCKERS_PER_ISSUE:50}
 
 # The token OpenAI gives a plugin submission to prove the MCP server's domain,
 # served at /.well-known/openai-apps-challenge. Empty serves 404.

@@ -20,19 +20,20 @@ func TestIssueEnumNames(t *testing.T) {
 	if IssueStatusUnknown.String() != "unknown" || (IssueStatusRejected+1).String() != "unknown" || ParseIssueStatus("done") != IssueStatusUnknown {
 		t.Error("an unknown status has a name, or a name an unknown status")
 	}
-	for a := IssueActionUnknown + 1; a <= IssueActionEdited; a++ {
+	for a := IssueActionUnknown + 1; a <= IssueActionBlocksRemoved; a++ {
 		if name := a.String(); name == "unknown" || seen[name] {
 			t.Errorf("action %d is named %q", a, name)
 		} else {
 			seen[name] = true
 		}
 	}
-	if (IssueActionEdited + 1).String() != "unknown" {
+	if (IssueActionBlocksRemoved + 1).String() != "unknown" {
 		t.Error("an unknown action has a name")
 	}
 	for a, want := range map[Action]string{ActionIssueCreate: "issue_create", ActionIssueUpdate: "issue_update", ActionIssueDelete: "issue_delete",
 		ActionIssueWorkOn: "issue_work_on", ActionIssueTaskUnlink: "issue_task_unlink", ActionIssueSync: "issue_sync",
-		ActionIssueLinkAdd: "issue_link_add", ActionIssueLinkRemove: "issue_link_remove", ActionIssueLinkCopy: "issue_link_copy"} {
+		ActionIssueLinkAdd: "issue_link_add", ActionIssueLinkRemove: "issue_link_remove", ActionIssueLinkCopy: "issue_link_copy",
+		ActionIssueBlockerAdd: "issue_blocker_add", ActionIssueBlockerRemove: "issue_blocker_remove"} {
 		if a.String() != want {
 			t.Errorf("action %d is %q, want %q", a, a.String(), want)
 		}

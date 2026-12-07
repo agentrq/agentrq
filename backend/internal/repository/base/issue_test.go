@@ -22,7 +22,7 @@ import (
 // issueTables are the tables a task's life touches, on top of the team's.
 var issueTables = []any{&model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{}, &model.SlackTaskThread{},
 	&model.TaskStateTransition{}, &model.TaskLatency{}, &model.SiteShare{}, &model.ForkFolder{}, &model.Preset{},
-	&model.WorkspaceGitSync{}, &model.AgentNote{}, &model.PanoDocTask{}, &model.IssueLink{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.Agent{}}
+	&model.WorkspaceGitSync{}, &model.AgentNote{}, &model.PanoDocTask{}, &model.IssueLink{}, &model.IssueBlocker{}, &model.EventTrigger{}, &model.WorkflowStep{}, &model.Agent{}}
 
 // issueRig is a team 1 with the key ENG, the project tests' people and
 // workspaces, and a project P with Alice's backend on it.

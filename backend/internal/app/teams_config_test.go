@@ -47,6 +47,7 @@ type teamsConfig = struct {
 	MaxLinksPerProject       int  `yaml:"maxLinksPerProject"`
 	MaxWorkspacesPerProject  int  `yaml:"maxWorkspacesPerProject"`
 	MaxLinksPerIssue         int  `yaml:"maxLinksPerIssue"`
+	MaxBlockersPerIssue      int  `yaml:"maxBlockersPerIssue"`
 }
 
 const (
@@ -104,6 +105,15 @@ func TestTeamsPerUserInviteCapComesFromTheEnv(t *testing.T) {
 	}
 }
 
+func TestTeamsBlockersPerIssueCapDefaultsToFifty(t *testing.T) {
+	if got := loadTeams(t, "AGENTRQ_TEAMS_MAX_BLOCKERS_PER_ISSUE", "").MaxBlockersPerIssue; got != 50 {
+		t.Errorf("teams.maxBlockersPerIssue = %d with no env, want 50", got)
+	}
+	if got := loadTeams(t, "AGENTRQ_TEAMS_MAX_BLOCKERS_PER_ISSUE", "0").MaxBlockersPerIssue; got != 0 {
+		t.Errorf("teams.maxBlockersPerIssue = %d with 0, want 0 (no cap)", got)
+	}
+}
+
 func TestNewRefusesANegativeInviteCap(t *testing.T) {
 	for key, set := range map[string]func(*Config){
 		"teams.maxInvitesPerDay":         func(c *Config) { c.Teams.MaxInvitesPerDay = -1 },
@@ -116,6 +126,7 @@ func TestNewRefusesANegativeInviteCap(t *testing.T) {
 		"teams.maxLinksPerProject":       func(c *Config) { c.Teams.MaxLinksPerProject = -1 },
 		"teams.maxWorkspacesPerProject":  func(c *Config) { c.Teams.MaxWorkspacesPerProject = -1 },
 		"teams.maxLinksPerIssue":         func(c *Config) { c.Teams.MaxLinksPerIssue = -1 },
+		"teams.maxBlockersPerIssue":      func(c *Config) { c.Teams.MaxBlockersPerIssue = -1 },
 	} {
 		t.Run(key, func(t *testing.T) {
 			var cfg Config
