@@ -281,7 +281,8 @@ const mineIn = (g) => g.workspaces.filter((w) => String(w.owner?.userId) === Str
 const deleteMessage = computed(() => {
   const issues = progress.value.total + progress.value.rejected;
   const goes = issues ? `Its ${issues === 1 ? 'issue' : `${issues} issues`}, milestones and links` : 'Its milestones and links';
-  return `Delete ${project.value.name} for the whole team? ${goes} go with it. Archiving keeps it, out of the way.`;
+  // An archived project is already out of the way, and the dialog offers no Archive.
+  return `Delete ${project.value.name} for the whole team? ${goes} go with it.${archived.value ? '' : ' Archiving keeps it, out of the way.'}`;
 });
 
 // Reads overlap (a teammate's change while the first is out): only the latest may write.
@@ -349,7 +350,9 @@ function save(fields) {
   return run;
 }
 
+// The tip under the pointer named what the button did; it now does the other.
 function toggleArchive() {
+  tooltip.hide();
   return save({ status: archived.value ? 'notstarted' : 'archived' });
 }
 

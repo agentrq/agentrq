@@ -282,9 +282,9 @@ describe('AddLinkModal', () => {
     expect(api.addProjectLink).not.toHaveBeenCalled();
     expect(emitted.added).toEqual([{ id: 'l7', url: 'https://example.com/a' }]);
 
-    api.addIssueLink.mockRejectedValueOnce(failure(429, 'this issue has reached its limit of 500 links'));
+    api.addIssueLink.mockRejectedValueOnce(failure(429, 'this issue has reached its limit of 500 links, and the links removed from it count too'));
     await submit('form');
-    expect(text($('[data-test=link-error]'))).toBe('This issue has reached its limit of 500 links. Links removed from it count too.');
+    expect(text($('[data-test=link-error]'))).toBe('This issue has reached its limit of 500 links, and the links removed from it count too');
     api.addIssueLink.mockRejectedValueOnce(failure(409, 'the issue shows this link already'));
     await submit('form');
     expect(text($('[data-test=link-error]'))).toBe('The issue shows this link already');
@@ -621,6 +621,16 @@ describe('NewProjectModal', () => {
     await mount(NewProjectModal, props({ caps: { maxActiveProjects: 3, activeProjectCount: 3 } }));
     expect(text($('[data-test=project-cap]'))).toBe('This team has reached its limit of 3 active projects.');
     expect(text($('[data-test=new-project-modal]'))).toContain('Complete or archive one first');
+  });
+
+  it('at a cap of one, says it in the singular', async () => {
+    await mount(NewProjectModal, props({ caps: { maxProjects: 1, projectCount: 1 } }));
+    expect(text($('[data-test=project-cap]'))).toBe('This team has reached its limit of 1 project.');
+  });
+
+  it('at a cap of one active project, says it in the singular', async () => {
+    await mount(NewProjectModal, props({ caps: { maxActiveProjects: 1, activeProjectCount: 1 } }));
+    expect(text($('[data-test=project-cap]'))).toBe('This team has reached its limit of 1 active project.');
   });
 
   it('a team with no key sets one with its first project, from a suggestion, sending the team\'s version', async () => {

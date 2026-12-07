@@ -277,7 +277,7 @@ func lockOpenProject(tx *gorm.DB, teamID, projectID, n, max int64) error {
 		return err
 	}
 	if have+n > max {
-		return &ProjectCapReached{Cap: CapIssues, Limit: max}
+		return &ProjectCapReached{Cap: CapIssues, Limit: max, Need: n}
 	}
 	return nil
 }

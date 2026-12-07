@@ -161,7 +161,7 @@ func TestProjectRoutes(t *testing.T) {
 		t.Errorf("the milestone answered %v", body)
 	}
 	status, body = call(t, app, bobID, http.MethodPost, one+"/milestones", `{"name":"GA"}`)
-	if status != http.StatusTooManyRequests || errorMessage(body) != "this project has reached its limit of 1 milestones" {
+	if status != http.StatusTooManyRequests || errorMessage(body) != "this project has reached its limit of 1 milestone: delete one first" {
 		t.Errorf("a second milestone answered %d %v", status, body)
 	}
 	status, body = call(t, app, bobID, http.MethodPost, one+"/milestones", `[`)

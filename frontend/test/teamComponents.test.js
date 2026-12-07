@@ -628,6 +628,22 @@ describe('the picker', () => {
     expect(document.activeElement).toBe(trigger());
   });
 
+  it('keeps one face slot on every row once any row has a face, hidden from the row\'s name', async () => {
+    await pick(people);
+    await click(trigger());
+    const slots = options().map((o) => o.querySelector('[data-test=picker-avatar]'));
+    // The row with no one keeps the slot, empty, so its name starts where the others do.
+    expect(slots.every((s) => s && s.className.includes('w-4') && s.getAttribute('aria-hidden') === 'true')).toBe(true);
+    expect(slots[0].children.length).toBe(0);
+    expect(slots[1].querySelector('[data-test=owner-avatar]')).not.toBe(null);
+  });
+
+  it('draws no face slot in a list without faces', async () => {
+    await pick(many);
+    await click(trigger());
+    expect($$('[data-test=picker-avatar]').length).toBe(0);
+  });
+
   it('draws a team workspace with its owners, a few and a count', async () => {
     const owners = [alice, bob, { userId: 'u3', name: 'Cy' }, { userId: 'u4', name: 'Di' }];
     await pick([{ value: '', label: 'All workspaces' }, { value: 'api', label: 'api', owners }], { align: 'right' }, 'api');

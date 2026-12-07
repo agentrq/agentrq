@@ -117,7 +117,7 @@ func TestIssueTriggeredRefusals(t *testing.T) {
 	if _, err := capped.CreateTriggeredIssue(f.ctx, req(func(*entity.TriggeredIssueRequest) {})); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := capped.CreateTriggeredIssue(f.ctx, req(func(*entity.TriggeredIssueRequest) {})); !teamErr(err, entity.TeamThrottled, "limit of 1 issues") {
+	if _, err := capped.CreateTriggeredIssue(f.ctx, req(func(*entity.TriggeredIssueRequest) {})); !teamErr(err, entity.TeamThrottled, "limit of 1 issue:") {
 		t.Errorf("a full project: %v", err)
 	}
 

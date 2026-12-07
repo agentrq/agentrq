@@ -49,7 +49,7 @@ describe('PropertyMenu', () => {
   });
   const trigger = (r) => r.$('[data-test=property-menu]');
   const options = (r) => r.$$('[data-test=property-option]');
-  const activeLabel = (r) => r.el.querySelector(`#${CSS.escape(trigger(r).getAttribute('aria-activedescendant'))} > span`).textContent.trim();
+  const activeLabel = (r) => r.el.querySelector(`#${CSS.escape(trigger(r).getAttribute('aria-activedescendant'))} > span:not([aria-hidden])`).textContent.trim();
 
   it('shows the value with its icon, quiet until opened', () => {
     const r = statusMenu();
@@ -65,6 +65,34 @@ describe('PropertyMenu', () => {
     expect(b.querySelector('[data-test=status-icon]').getAttribute('aria-label')).toBe('Ongoing');
     expect(r.$('[data-test=property-options]')).toBeNull();
     expect(r.$('[data-test=property-lock]')).toBeNull();
+  });
+
+  it('puts each choice\'s icon in a fixed slot, out of its name', async () => {
+    const r = statusMenu();
+    trigger(r).click();
+    await nextTick();
+    const slots = r.$$('[data-test=property-option-icon]');
+    expect(slots.length).toBe(ISSUE_STATUSES.length);
+    expect(slots.every((s) => s.getAttribute('aria-hidden') === 'true' && s.className.includes('w-4'))).toBe(true);
+    expect(slots[0].querySelector('[data-test=status-icon]')).not.toBeNull();
+  });
+
+  it('keeps the slot for a choice with no icon, and draws none without the icon slot', async () => {
+    const milestones = [{ value: '', label: 'No milestone' }, { value: 'm1', label: 'Pages' }];
+    const r = mount(PropertyMenu, { modelValue: '', options: milestones, ariaLabel: 'Milestone' }, {
+      icon: ({ option }) => (option?.value ? h('i', { 'data-test': 'flag' }) : null),
+    });
+    trigger(r).click();
+    await nextTick();
+    const slots = r.$$('[data-test=property-option-icon]');
+    expect(slots.length).toBe(2);
+    expect(slots[0].querySelector('[data-test=flag]')).toBeNull();
+    expect(slots[1].querySelector('[data-test=flag]')).not.toBeNull();
+
+    const bare = mount(PropertyMenu, { modelValue: '', options: milestones, ariaLabel: 'Plain' });
+    bare.$$('[data-test=property-menu]').at(-1).click();
+    await nextTick();
+    expect(bare.$$('[data-test=property-option-icon]').length).toBe(0);
   });
 
   it('opens on a click at the current value, picks with the mouse, and gives focus back', async () => {

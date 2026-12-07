@@ -199,18 +199,25 @@ func fromRepo(err error) error {
 
 // capMessage says which cap a change reached, and what frees room.
 func capMessage(cr *base.ProjectCapReached) string {
-	n := itoa(cr.Limit)
 	switch cr.Cap {
 	case base.CapProjects:
-		return "this team has reached its limit of " + n + " projects: delete one first"
+		return "this team has reached its limit of " + limitOf(cr.Limit, "projects") + ": delete one first"
 	case base.CapActiveProjects:
-		return "this team has reached its limit of " + n + " active projects: complete or archive one first"
+		return "this team has reached its limit of " + limitOf(cr.Limit, "active projects") + ": complete or archive one first"
 	case base.CapProjectMilestones:
-		return "this project has reached its limit of " + n + " milestones"
+		return "this project has reached its limit of " + limitOf(cr.Limit, "milestones") + ": delete one first"
 	case base.CapProjectLinks:
-		return "this project has reached its limit of " + n + " links"
+		return "this project has reached its limit of " + limitOf(cr.Limit, "links") + ": remove one first"
 	}
-	return "this project has reached its limit of " + n + " workspaces"
+	return "this project has reached its limit of " + limitOf(cr.Limit, "workspaces") + ": take one off it first"
+}
+
+// limitOf is a cap and what it counts, as said in a refusal: "1 link", not "1 links".
+func limitOf(n int64, plural string) string {
+	if n == 1 {
+		return "1 " + strings.TrimSuffix(plural, "s")
+	}
+	return itoa(n) + " " + plural
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

@@ -91,6 +91,7 @@ vi.mock('../src/components/projects/DayButton.vue', () => standIn('DayButton', [
 
 import * as api from '../src/api';
 import { useToasts } from '../src/composables/useToasts';
+import { useTooltipStore } from '../src/stores/tooltipStore';
 import TeamProjectsView from '../src/views/TeamProjectsView.vue';
 import TeamProjectView from '../src/views/TeamProjectView.vue';
 
@@ -676,12 +677,18 @@ describe('TeamProjectView', () => {
     const archive = $('[data-test="project-archive"]');
     expect(archive.getAttribute('aria-label')).toBe('Archive project');
     archive.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(useTooltipStore().text).toBe('Archive');
     archive.dispatchEvent(new MouseEvent('mouseleave'));
+    expect(useTooltipStore().visible).toBe(false);
+    archive.dispatchEvent(new MouseEvent('mouseenter'));
+    // The tip under the pointer would name what the button no longer does.
     await click(archive);
+    expect(useTooltipStore().visible).toBe(false);
     expect(api.updateProject).toHaveBeenLastCalledWith('t1', 'p1', { status: 'archived' }, 4);
     expect(archive.getAttribute('aria-label')).toBe('Unarchive project');
-    // Archived, there is nothing to archive instead.
+    // Archived, there is nothing to archive instead, and the delete says nothing of it.
     expect(stub('DeleteModal').props.alternativeLabel).toBe('');
+    expect(stub('DeleteModal').props.message).toBe('Delete Desktop for the whole team? Its 6 issues, milestones and links go with it.');
 
     archive.dispatchEvent(new MouseEvent('mouseenter'));
     await click(archive);

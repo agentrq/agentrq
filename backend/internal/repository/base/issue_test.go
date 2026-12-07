@@ -636,8 +636,10 @@ func TestIssueUpdateMovesAndChecks(t *testing.T) {
 			t.Fatalf("moving with a task elsewhere: %v", err)
 		}
 		g.db.Create(&model.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: q.ID, WorkspaceID: pjBackend, UserID: pjAlice})
-		if _, err := g.r.UpdateIssue(ctx, issueChange(parent.ID, 1), IssueUpdate{ProjectID: &q.ID}, 1); !capReached(err, CapIssues, 1) {
-			t.Errorf("moving two past Q's cap of one: %v", err)
+		_, err := g.r.UpdateIssue(ctx, issueChange(parent.ID, 1), IssueUpdate{ProjectID: &q.ID}, 1)
+		var full *ProjectCapReached
+		if !capReached(err, CapIssues, 1) || !errors.As(err, &full) || full.Need != 2 {
+			t.Errorf("moving two past Q's cap of one: %v, want a need of 2", err)
 		}
 		g.db.Create(&model.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: archived.ID, WorkspaceID: pjBackend, UserID: pjAlice})
 		if _, err := g.r.UpdateIssue(ctx, issueChange(parent.ID, 1), IssueUpdate{ProjectID: &archived.ID}, 0); !errors.Is(err, ErrProjectArchived) {

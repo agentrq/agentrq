@@ -70,6 +70,9 @@ export function capReached(caps = {}) {
   return '';
 }
 
+/** A cap and what it counts, as the server says it in a refusal: "1 project", not "1 projects". */
+export const limitOf = (n, plural) => (n === 1 ? `1 ${plural.replace(/s$/, '')}` : `${n} ${plural}`);
+
 /** Every one of the team's projects, archived ones too, page by page. Each
  *  status is named: the API's `all` means no filter, so `all,archived` would
  *  ask for the archived ones alone. */

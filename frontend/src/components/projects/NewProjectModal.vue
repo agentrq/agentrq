@@ -16,11 +16,11 @@
     </template>
 
     <template v-if="cap === 'projects'">
-      <p data-test="project-cap">This team has reached its limit of {{ caps.maxProjects }} projects.</p>
+      <p data-test="project-cap">This team has reached its limit of {{ limitOf(caps.maxProjects, 'projects') }}.</p>
       <p>Archived projects count too. Delete one the team no longer needs, or ask your server's admin to raise the limit.</p>
     </template>
     <template v-else-if="cap === 'active'">
-      <p data-test="project-cap">This team has reached its limit of {{ caps.maxActiveProjects }} active projects.</p>
+      <p data-test="project-cap">This team has reached its limit of {{ limitOf(caps.maxActiveProjects, 'active projects') }}.</p>
       <p>Complete or archive one first, or ask your server's admin to raise the limit.</p>
     </template>
 
@@ -108,7 +108,7 @@ import StatusIcon from './StatusIcon.vue';
 import { createProject } from '../../api';
 import { HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../utils/formStyles';
 import { PRIORITIES, PROJECT_ICONS, PROJECT_STATUSES } from '../../utils/projects';
-import { KEY_PATTERN, capReached, projectProblem, suggestKey, typedKey } from '../../composables/useProjects';
+import { KEY_PATTERN, capReached, limitOf, projectProblem, suggestKey, typedKey } from '../../composables/useProjects';
 
 const props = defineProps({
   show: Boolean,

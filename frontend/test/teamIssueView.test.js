@@ -559,12 +559,14 @@ describe('TeamIssueView', () => {
 
   it("unlinks a task through DeleteModal, saying whose it is, and a refused unlink says why", async () => {
     api.unlinkIssueTask.mockResolvedValue(undefined);
+    api.getIssue.mockResolvedValue(detail({ issue: { ...ISSUE, taskId: 'k1', taskStatus: 'ongoing' } }));
     await mount();
     const [openUnlink] = $$('[data-test="issue-task-unlink"]');
     hover(openUnlink);
     await click(openUnlink);
     expect(stub('delete:Unlink the task').props.show).toBe(true);
-    expect(stub('delete:Unlink the task').props.message).toBe("Bob's task in api stops working on PLT-12. The task itself stays, and the issue keeps its status.");
+    // Another task stays linked: the issue follows it, not the status it had.
+    expect(stub('delete:Unlink the task').props.message).toBe("Bob's task in api stops working on PLT-12. The task itself stays, and the issue follows its other tasks again.");
     await emit('delete:Unlink the task', 'close');
     expect(stub('delete:Unlink the task').props.show).toBe(false);
     expect(stub('delete:Unlink the task').props.message).toBe('');
@@ -581,11 +583,31 @@ describe('TeamIssueView', () => {
     expect(toasts()).toEqual(['Failed to unlink the task']);
   });
 
-  it("a task with no owner or workspace is unlinked as its, in its workspace", async () => {
+  it('unlinking a task the issue does not follow says the issue keeps its status', async () => {
+    api.getIssue.mockResolvedValue(detail({ issue: { ...ISSUE, taskId: 'k1', taskStatus: 'ongoing' } }));
+    await mount();
+    const unlinks = $$('[data-test="issue-task-unlink"]');
+    expect(unlinks).toHaveLength(2);
+    await click(unlinks[1]);
+    expect(stub('delete:Unlink the task').props.message).toBe("Alice's task in web stops working on PLT-12. The task itself stays, and the issue keeps its status.");
+  });
+
+  it("the last task, with no owner or workspace, is unlinked as the task, in its workspace, and the issue keeps its status", async () => {
     api.getIssue.mockResolvedValue(detail({ tasks: [{ ...DONE_TASK, owner: undefined, workspace: { workspaceId: 'w9' } }] }));
     await mount();
     await click($('[data-test="issue-task-unlink"]'));
-    expect(stub('delete:Unlink the task').props.message).toBe("Its's task in its workspace stops working on PLT-12. The task itself stays, and the issue keeps its status.");
+    expect(stub('delete:Unlink the task').props.message).toBe('The task in its workspace stops working on PLT-12. The task itself stays, and the issue keeps its status.');
+  });
+
+  it('keeps an empty milestone and parent in the icon column, and gives the due date its calendar', async () => {
+    api.getIssue.mockResolvedValue(detail({ issue: { ...detail().issue, milestoneId: '', parentId: '' } }));
+    await mount();
+    const empties = $$('[data-test="menu-option"][data-value=""]');
+    // Assignee, milestone and parent each offer an empty choice, drawn with a mark of the icon's size.
+    expect(empties).toHaveLength(3);
+    for (const e of empties) expect(e.firstElementChild?.getAttribute('aria-hidden')).toBe('true');
+    expect(empties.filter((e) => e.firstElementChild.className === 'w-3.5 h-3.5 shrink-0')).toHaveLength(2);
+    expect($('[data-test="due-icon"]').getAttribute('aria-hidden')).toBe('true');
   });
 
   it('deletes through DeleteModal and goes back to the project', async () => {
