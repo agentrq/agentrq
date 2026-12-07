@@ -73,7 +73,7 @@ func ParseProjectStatus(name string) ProjectStatus {
 	return ProjectStatusUnknown
 }
 
-// IssuePriority is a project's or an issue's priority, on Linear's scale;
+// IssuePriority is a project's or an issue's priority, from urgent to low, or none;
 // none is the zero value. Appended, never renumbered.
 type IssuePriority uint8
 

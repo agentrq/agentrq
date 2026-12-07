@@ -912,6 +912,64 @@ func TestProjectPartsCannotOutliveWhatTheyRestOnUnderConcurrency(t *testing.T) {
 	}
 }
 
+// A milestone or a link added to a project while its team goes holds the
+// project's row, not the team's: the team's delete waits for it on the
+// project, and must still delete it after.
+func TestProjectPartsAddedWhileTheTeamGoesGoWithIt(t *testing.T) {
+	ctx := context.Background()
+	for name, part := range map[string]func(projectID int64) any{
+		"a milestone": func(projectID int64) any {
+			return &model.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: projectID, Name: "m"}
+		},
+		"a link": func(projectID int64) any {
+			return &model.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: projectID, Kind: model.LinkKindExternal, KeyHash: 7}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+				if db.Dialector.Name() != "postgres" {
+					t.Skip("SQLite takes one writer at a time")
+				}
+				projectSeed(t, db, "ENG")
+				p := newProject(t, r, "P", model.ProjectStatusOngoing)
+				tx := db.Begin()
+				if err := tx.Exec("UPDATE projects SET id = id WHERE id = ?", p.ID).Error; err != nil {
+					tx.Rollback()
+					t.Fatal(err)
+				}
+				if err := tx.Create(part(p.ID)).Error; err != nil {
+					tx.Rollback()
+					t.Fatal(err)
+				}
+				done := make(chan error, 1)
+				go func() {
+					_, err := r.DeleteTeam(ctx, 1, pjAlice, teamVersion(db, 1), act(), TeamSkillCopies{})
+					done <- err
+				}()
+				time.Sleep(200 * time.Millisecond) // the delete waits on the project by now
+				if err := tx.Commit().Error; err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatal("the team's delete never finished")
+				}
+				for _, m := range []any{&model.ProjectMilestone{}, &model.ProjectLink{}} {
+					var n int64
+					db.Model(m).Where("team_id = 1").Count(&n)
+					if n != 0 {
+						t.Errorf("%d rows of %T outlived the team", n, m)
+					}
+				}
+			})
+		})
+	}
+}
+
 // failNthStatement makes the nth statement of any kind sent to db once armed
 // fail with errTeamDB, counting them in seen; remove undoes it.
 func failNthStatement(t *testing.T, db *gorm.DB, n int, armed *bool, seen *int) (remove func()) {

@@ -45,7 +45,7 @@ func (s ProjectStatus) String() string {
 // counts: every one but archived, completed and rejected.
 var ActiveProjectStatuses = []ProjectStatus{ProjectStatusBacklog, ProjectStatusNotStarted, ProjectStatusOngoing, ProjectStatusBlocked}
 
-// IssuePriority is a project's or an issue's priority, on Linear's scale.
+// IssuePriority is a project's or an issue's priority, from urgent to low, or none.
 // Appended, never renumbered.
 type IssuePriority uint8
 

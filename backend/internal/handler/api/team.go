@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	teamctrl "github.com/agentrq/agentrq/backend/internal/controller/team"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -208,6 +209,10 @@ func (h *handler) renameTeam() fiber.Handler {
 		if rq.Name == "" && rq.IssueKey != "" {
 			team, err := h.teams.SetIssueKey(ctx, ch, rq.IssueKey)
 			return mapper.FromTeamEntityToHTTPResponse(team), err
+		}
+		if rq.IssueKey != "" && !teamctrl.IssueKeyPattern.MatchString(rq.IssueKey) {
+			// Refused before the rename, which would land without it.
+			return nil, &entity.TeamError{Kind: entity.TeamInvalid, Message: "an issue key is exactly 3 capital letters, like ENG"}
 		}
 		team, err := h.teams.RenameTeam(ctx, ch, rq.Name)
 		if err != nil || rq.IssueKey == "" {

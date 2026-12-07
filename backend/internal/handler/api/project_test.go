@@ -253,17 +253,17 @@ func TestTeamIssueKeyRoute(t *testing.T) {
 	expectStatus(t, "a key in small letters", status, http.StatusUnprocessableEntity, body)
 	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"name":"platform","issueKey":"EN","version":1}`)
 	expectStatus(t, "a rename with a bad key", status, http.StatusUnprocessableEntity, body)
-	// The rename landed; the key did not.
-	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"name":"platform 2","issueKey":"PLT","version":2}`)
-	if status != http.StatusOK || body["name"] != "platform 2" || body["issueKey"] != "PLT" || body["version"] != float64(4) {
+	// Neither landed: the bad key is refused before the rename.
+	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"name":"platform 2","issueKey":"PLT","version":1}`)
+	if status != http.StatusOK || body["name"] != "platform 2" || body["issueKey"] != "PLT" || body["version"] != float64(3) {
 		t.Errorf("a rename and a key answered %d %v", status, body)
 	}
-	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"issueKey":"ENG","version":4}`)
+	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"issueKey":"ENG","version":3}`)
 	if status != http.StatusConflict || errorMessage(body) != "the team's issue key is set already and never changes" {
 		t.Errorf("another key answered %d %v", status, body)
 	}
-	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"issueKey":"PLT","version":4}`)
-	if status != http.StatusOK || body["issueKey"] != "PLT" || body["version"] != float64(5) {
+	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"issueKey":"PLT","version":3}`)
+	if status != http.StatusOK || body["issueKey"] != "PLT" || body["version"] != float64(4) {
 		t.Errorf("the same key again answered %d %v", status, body)
 	}
 }

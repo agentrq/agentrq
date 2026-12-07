@@ -432,9 +432,11 @@ func deleteProjectParts(tx *gorm.DB, projectID int64) error {
 }
 
 // deleteTeamProjects deletes a team's projects with their milestones,
-// links and workspaces, as the team goes.
+// links and workspaces, as the team goes. The projects go first: a part
+// being added holds its project's row, so it commits before that delete
+// and is deleted after it.
 func deleteTeamProjects(tx *gorm.DB, teamID int64) error {
-	for _, m := range []any{&model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}, &model.Project{}} {
+	for _, m := range []any{&model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}} {
 		if err := tx.Where("team_id = ?", teamID).Delete(m).Error; err != nil {
 			return err
 		}

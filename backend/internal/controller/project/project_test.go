@@ -389,7 +389,7 @@ func TestProjectLifecycle(t *testing.T) {
 		t.Errorf("the same pull request again: %v", err)
 	}
 	named := lref
-	named.URL, named.Title = "https://example.com/spec", "  The   spec  "
+	named.URL, named.Title = "https://example.com/spec", "  The \x00\x1b  spec  "
 	if l, err := f.c.AddLink(f.ctx, named); err != nil || l.Kind != entity.LinkKindExternal || l.Provider != entity.LinkProviderOther || l.Title != "The spec" {
 		t.Errorf("a named URL: %+v, %v", l, err)
 	}
