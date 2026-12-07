@@ -21,12 +21,15 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-// edges are the team's edges, "waiting<blocker" by number, in order.
+// edges are the team's edges, "waiting<blocker" by number, in order; an
+// edge left to a deleted issue shows it as 0, so a clean-up that misses one
+// side is seen.
 func (g issueRig) edges(t *testing.T) []string {
 	t.Helper()
 	var rows []struct{ W, B int64 }
-	if err := g.db.Raw("SELECT w.number AS w, b.number AS b FROM issue_blockers JOIN issues AS w ON w.id = issue_blockers.issue_id " +
-		"JOIN issues AS b ON b.id = issue_blockers.blocker_id ORDER BY w.number, b.number").Scan(&rows).Error; err != nil {
+	if err := g.db.Raw("SELECT COALESCE(w.number, 0) AS w, COALESCE(b.number, 0) AS b FROM issue_blockers " +
+		"LEFT JOIN issues AS w ON w.id = issue_blockers.issue_id LEFT JOIN issues AS b ON b.id = issue_blockers.blocker_id " +
+		"ORDER BY w, b").Scan(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
 	out := make([]string, len(rows))
