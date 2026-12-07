@@ -224,6 +224,7 @@ func TestProjectFieldsAreChecked(t *testing.T) {
 		"a key, no version":  {entity.CreateProjectRequest{IssueKey: "ENG", Fields: entity.ProjectFields{Name: ptr("a")}}, "team's version"},
 		"a long summary":     {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("a"), Summary: ptr(strings.Repeat("s", 256))}}, "at most 255"},
 		"a long description": {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("a"), Description: ptr(strings.Repeat("d", 64<<10+1))}}, "64 KiB"},
+		"a NUL":              {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("a"), Description: ptr("a\x00b")}}, "NUL"},
 		"a long icon":        {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("a"), Icon: ptr(strings.Repeat("i", 33))}}, "at most 32"},
 		"a bad colour":       {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("a"), Color: ptr("green")}}, "colour"},
 		"a bad status":       {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("a"), Status: ptr("done")}}, "status"},
@@ -257,6 +258,7 @@ func TestProjectFieldsAreChecked(t *testing.T) {
 		"no name":            {entity.MilestoneFields{}, "needs a name"},
 		"an empty name":      {entity.MilestoneFields{Name: ptr("")}, "1 to 128"},
 		"a long description": {entity.MilestoneFields{Name: ptr("m"), Description: ptr(strings.Repeat("d", 64<<10+1))}, "64 KiB"},
+		"a NUL":              {entity.MilestoneFields{Name: ptr("m"), Description: ptr("a\x00b")}, "NUL"},
 		"a bad date":         {entity.MilestoneFields{Name: ptr("m"), TargetDate: ptr("soon")}, "calendar day"},
 	} {
 		if _, err := f.c.CreateMilestone(f.ctx, ref, c.f); !teamErr(err, entity.TeamInvalid, c.want) {
@@ -332,6 +334,19 @@ func TestProjectLifecycle(t *testing.T) {
 	// A second, by Alice; the key is set, so none is sent.
 	f.create(t, "Docs", "completed")
 	f.events.take()
+	// The key the team has, sent again from a stale version, changes nothing.
+	third, err := f.c.CreateProject(f.ctx, entity.CreateProjectRequest{UserID: alice, TeamID: 1, IssueKey: "ENG", TeamVersion: 1,
+		Fields: entity.ProjectFields{Name: ptr("Third"), Status: ptr("archived")}})
+	if err != nil || third.TeamVersion != 0 {
+		t.Fatalf("the key again: team version %d, %v", third.TeamVersion, err)
+	}
+	if got := f.events.take(); fmt.Sprint(got) != fmt.Sprintf("[project_create team_project:%d human]", third.Project.ID) {
+		t.Errorf("the key again published %v", got)
+	}
+	if err := f.c.DeleteProject(f.ctx, entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: third.Project.ID, Version: 1}); err != nil {
+		t.Fatal(err)
+	}
+	f.events.take()
 
 	page, err := f.c.SearchProjects(f.ctx, entity.SearchProjectsRequest{UserID: bob, TeamID: 1, Limit: 1})
 	if err != nil || len(page.Projects) != 1 || page.Projects[0].ID != p.ID || page.Projects[0].Description != "" || page.NextCursor != p.ID {
@@ -389,7 +404,7 @@ func TestProjectLifecycle(t *testing.T) {
 		t.Errorf("the same pull request again: %v", err)
 	}
 	named := lref
-	named.URL, named.Title = "https://example.com/spec", "  The   spec  "
+	named.URL, named.Title = "https://example.com/spec", "  The \x00\x1b  spec  "
 	if l, err := f.c.AddLink(f.ctx, named); err != nil || l.Kind != entity.LinkKindExternal || l.Provider != entity.LinkProviderOther || l.Title != "The spec" {
 		t.Errorf("a named URL: %+v, %v", l, err)
 	}
@@ -427,6 +442,14 @@ func TestProjectLifecycle(t *testing.T) {
 	}
 	if _, err := f.c.AddWorkspace(f.ctx, entity.ProjectRef{UserID: bob, TeamID: 1, ProjectID: p.ID, ID: backend}); !errors.Is(err, base.ErrNotFound) {
 		t.Errorf("someone else's workspace: %v", err)
+	}
+	// Adding it again changes nothing, and tells no one.
+	f.events.take()
+	if again, err := f.c.AddWorkspace(f.ctx, entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: p.ID, ID: backend}); err != nil || again.WorkspaceID != backend {
+		t.Errorf("AddWorkspace again = %+v, %v", again, err)
+	}
+	if got := f.events.take(); len(got) != 0 {
+		t.Errorf("adding it again published %v", got)
 	}
 
 	got, err := f.c.GetProject(f.ctx, ref)
