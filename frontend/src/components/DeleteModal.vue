@@ -28,6 +28,11 @@ const props = defineProps({
   confirmText: {
     type: String,
     default: ''
+  },
+  // A gentler way out offered beside the delete, as "Archive instead".
+  alternativeLabel: {
+    type: String,
+    default: ''
   }
 })
 
@@ -37,7 +42,7 @@ import { DANGER_BUTTON, FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import ModalShell from './ModalShell.vue';
 const { toKebabCase } = useFormat();
 
-const emit = defineEmits(['close', 'confirm'])
+const emit = defineEmits(['close', 'confirm', 'alternative'])
 const typed = ref('')
 // Empty each time it opens, so a name typed once is not still there.
 watch(() => props.show, () => { typed.value = '' })
@@ -53,7 +58,8 @@ const confirmDelete = () => {
 </script>
 
 <template>
-  <ModalShell :show="show" :title="title" danger @close="closeModal">
+  <!-- A third button needs the wider dialog, or its words break in two. -->
+  <ModalShell :show="show" :title="title" danger :wide="!!alternativeLabel" @close="closeModal">
     <template #icon><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg></template>
     <p v-if="message">{{ message }}</p>
     <p v-else>
@@ -66,7 +72,8 @@ const confirmDelete = () => {
     </label>
     <template #footer>
       <button type="button" @click="closeModal" :class="SECONDARY_BUTTON">Cancel</button>
-      <button type="button" @click="confirmDelete" :disabled="!!confirmText && typed !== confirmText" :class="DANGER_BUTTON">
+      <button v-if="alternativeLabel" type="button" data-test="delete-alternative" @click="emit('alternative')" :class="SECONDARY_BUTTON" class="whitespace-nowrap">{{ alternativeLabel }}</button>
+      <button type="button" @click="confirmDelete" :disabled="!!confirmText && typed !== confirmText" :class="DANGER_BUTTON" class="whitespace-nowrap">
         {{ confirmLabel }}
       </button>
     </template>

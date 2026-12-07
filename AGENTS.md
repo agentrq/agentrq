@@ -114,6 +114,9 @@ Each line says what the note will stop you getting wrong.
 - **[The Pano](docs/agents/pano.md)** — the account's shared markdown docs.
   Why a file must be linked to be stored, why agents have no search, and
   what workspace 0 means.
+- **[Reading links from a message](docs/agents/links.md)** — the server's
+  reader must match the Links panel's marked, and the shared fixture is the
+  contract: regenerate it from marked, never fit it to Go.
 - **[Storage and public links](docs/agents/storage.md)** — every attachment and
   skill file has a public link that is its only credential, predictable by
   design. Why the three checks on the unauthenticated `/storage/` route must
