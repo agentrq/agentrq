@@ -12,7 +12,7 @@
 <template>
   <ModalShell :show="show" :title="cap ? 'Project limit reached' : 'New project'" as="form" :large="!cap" anchored data-test="new-project-modal" @close="emit('close')" @submit="submit">
     <template #icon>
-      <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="CUBE" /></svg>
+      <svg class="w-5 h-5" fill="none" viewBox="-1 -1 16 16" stroke="currentColor" stroke-width="1" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="STACK" /></svg>
     </template>
 
     <template v-if="cap === 'projects'">
@@ -124,7 +124,7 @@ const props = defineProps({
 // created: the new project's detail; teamChanged: the key was taken, or someone changed the team.
 const emit = defineEmits(['close', 'created', 'teamChanged']);
 const uid = useId();
-const CUBE = PROJECT_ICONS[0].path;
+const STACK = PROJECT_ICONS[0].path;
 
 // A new project is not created archived.
 const STATUSES = PROJECT_STATUSES.filter((s) => s.value !== 'archived');

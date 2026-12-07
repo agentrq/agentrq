@@ -135,16 +135,16 @@ describe('issue helpers', () => {
 });
 
 describe('SubIssueRing', () => {
-  it('fills by the share done, and draws no arc for none', () => {
+  it('is a parent branching into a child at 12px, whatever the count, which the chip writes', () => {
     const { $, state } = mount(SubIssueRing, { completed: 1, total: 2 });
-    expect($('[data-test=sub-arc]').getAttribute('stroke-dasharray')).toBe('14.9 30');
-    state.completed = 5;
-    return tick().then(() => {
-      expect($('[data-test=sub-arc]').getAttribute('stroke-dasharray')).toBe('29.8 30');
-      state.completed = 0;
-      state.total = 0;
-      return tick();
-    }).then(() => expect($('[data-test=sub-arc]')).toBeNull());
+    const mark = $('[data-test=sub-ring]');
+    expect(mark.getAttribute('data-mark')).toBe('subissue');
+    expect(mark.getAttribute('viewBox')).toBe('0 0 12 12');
+    expect(mark.getAttribute('class')).toContain('w-3 h-3');
+    expect(mark.getAttribute('aria-hidden')).toBe('true');
+    expect(mark.getAttribute('data-completed')).toBe('1');
+    state.completed = 2;
+    return tick().then(() => expect($('[data-test=sub-ring]').getAttribute('data-completed')).toBe('2'));
   });
 });
 
@@ -261,6 +261,7 @@ describe('IssueList', () => {
   it('says so when nothing matches', async () => {
     const { $, state } = mount(IssueList, { issues: [] });
     expect($('[data-test=issue-list-empty]').textContent).toBe('No issues match.');
+    expect($('[data-test=issue-list-empty] [data-mark=no-issues]').getAttribute('viewBox')).toBe('0 0 48 48');
     state.emptyText = 'No issues yet.';
     await tick();
     expect($('[data-test=issue-list-empty]').textContent).toBe('No issues yet.');

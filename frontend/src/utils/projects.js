@@ -42,17 +42,37 @@ export const PROJECT_COLORS = [
   { value: 'gray', label: 'Gray', text: 'text-gray-500 dark:text-zinc-400' },
 ];
 
-// A project's icons, as 24-unit outline paths, the app's Heroicons stroke.
+// A project's icons, as outline paths on a 14px grid with a 1px line, the
+// language of the status icons (projectGlyphs.js). The first is the default.
+// A key once stored keeps its name: `cube` from before draws the stack.
 export const PROJECT_ICONS = [
-  { value: 'cube', label: 'Cube', path: 'M21 7.5l-9-5.25L3 7.5m18 0l-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9' },
-  { value: 'desktop', label: 'Desktop', path: 'M9 17.25v1.007a3 3 0 01-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0115 18.257V17.25m6-12V15a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 15V5.25m18 0A2.25 2.25 0 0018.75 3H5.25A2.25 2.25 0 003 5.25m18 0V12a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 12V5.25' },
-  { value: 'exchange', label: 'Exchange', path: 'M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5' },
-  { value: 'book', label: 'Book', path: 'M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25' },
-  { value: 'sync', label: 'Sync', path: 'M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99' },
-  { value: 'machine', label: 'Machine', path: 'M21.75 17.25v-.228a4.5 4.5 0 00-.12-1.03l-2.268-9.64a3.375 3.375 0 00-3.285-2.602H7.923a3.375 3.375 0 00-3.285 2.602l-2.268 9.64a4.5 4.5 0 00-.12 1.03v.228m19.5 0a3 3 0 01-3 3H5.25a3 3 0 01-3-3m19.5 0a3 3 0 00-3-3H5.25a3 3 0 00-3 3m16.5 0h.008v.008h-.008v-.008zm-3 0h.008v.008h-.008v-.008z' },
-  { value: 'bolt', label: 'Bolt', path: 'M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75z' },
-  { value: 'globe', label: 'Globe', path: 'M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0121 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0112 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 013 12c0-1.605.42-3.113 1.157-4.418' },
+  { value: 'stack', label: 'Stack', path: 'M7 1.5L12.5 4.25L7 7L1.5 4.25Z M1.5 7L7 9.75L12.5 7 M1.5 9.75L7 12.5L12.5 9.75' },
+  { value: 'desktop', label: 'Desktop', path: 'M3 2.5H11A1.5 1.5 0 0 1 12.5 4V8A1.5 1.5 0 0 1 11 9.5H3A1.5 1.5 0 0 1 1.5 8V4A1.5 1.5 0 0 1 3 2.5Z M7 9.5V12.5 M4.5 12.5H9.5' },
+  { value: 'exchange', label: 'Exchange', path: 'M2.5 4.5H11.5 M9 2L11.5 4.5L9 7 M11.5 9.5H2.5 M5 7L2.5 9.5L5 12' },
+  { value: 'book', label: 'Book', path: 'M7 3.5C5.75 2.75 4 2.5 1.5 2.5V11C4 11 5.75 11.25 7 12C8.25 11.25 10 11 12.5 11V2.5C10 2.5 8.25 2.75 7 3.5Z M7 3.5V12' },
+  { value: 'sync', label: 'Sync', path: 'M2.5 6.5A4.5 4.5 0 0 1 10.75 4.25 M11.5 1.5V4.5H8.5 M11.5 7.5A4.5 4.5 0 0 1 3.25 9.75 M2.5 12.5V9.5H5.5' },
+  { value: 'machine', label: 'Machine', path: 'M2.5 1.5H11.5A1 1 0 0 1 12.5 2.5V5.5A1 1 0 0 1 11.5 6.5H2.5A1 1 0 0 1 1.5 5.5V2.5A1 1 0 0 1 2.5 1.5Z M2.5 7.5H11.5A1 1 0 0 1 12.5 8.5V11.5A1 1 0 0 1 11.5 12.5H2.5A1 1 0 0 1 1.5 11.5V8.5A1 1 0 0 1 2.5 7.5Z M4 4H4.01 M4 10H4.01 M8.5 4H10.5 M8.5 10H10.5' },
+  { value: 'bolt', label: 'Bolt', path: 'M8 1.5L3 8H6.75L6 12.5L11 6H7.25Z' },
+  { value: 'globe', label: 'Globe', path: 'M12.5 7A5.5 5.5 0 1 1 1.5 7A5.5 5.5 0 1 1 12.5 7Z M7 1.5C5.6 3 4.75 4.9 4.75 7S5.6 11 7 12.5C8.4 11 9.25 9.1 9.25 7S8.4 3 7 1.5Z M1.5 7H12.5' },
+  { value: 'target', label: 'Target', path: 'M12.5 7A5.5 5.5 0 1 1 1.5 7A5.5 5.5 0 1 1 12.5 7Z M9.5 7A2.5 2.5 0 1 1 4.5 7A2.5 2.5 0 1 1 9.5 7Z M7 7H7.01' },
+  { value: 'flask', label: 'Flask', path: 'M5.5 1.5H8.5 M6 1.5V5.25L2.6 11.1A1 1 0 0 0 3.45 12.5H10.55A1 1 0 0 0 11.4 11.1L8 5.25V1.5 M3.9 9H10.1' },
+  { value: 'bug', label: 'Bug', path: 'M10 8.5A3 3.5 0 0 1 4 8.5V7A3 3 0 0 1 10 7Z M5.25 4.5A1.75 1.75 0 0 1 8.75 4.5 M7 6V12 M4 7.5H1.5 M10 7.5H12.5 M4.25 10.5L2.25 12 M9.75 10.5L11.75 12 M4.5 4.25L2.75 2.5 M9.5 4.25L11.25 2.5' },
+  { value: 'spark', label: 'Spark', path: 'M7 1.5C7.35 4.55 9.45 6.65 12.5 7C9.45 7.35 7.35 9.45 7 12.5C6.65 9.45 4.55 7.35 1.5 7C4.55 6.65 6.65 4.55 7 1.5Z' },
+  { value: 'terminal', label: 'Terminal', path: 'M3 2.5H11A1.5 1.5 0 0 1 12.5 4V10A1.5 1.5 0 0 1 11 11.5H3A1.5 1.5 0 0 1 1.5 10V4A1.5 1.5 0 0 1 3 2.5Z M4.5 5.5L6.5 7L4.5 8.5 M8 8.5H10' },
+  { value: 'chat', label: 'Chat', path: 'M3 2.5H11A1.5 1.5 0 0 1 12.5 4V8.5A1.5 1.5 0 0 1 11 10H6.5L3.5 12.5V10H3A1.5 1.5 0 0 1 1.5 8.5V4A1.5 1.5 0 0 1 3 2.5Z' },
 ];
+
+// Keys stored before the set had its current names, and the icon each draws.
+const PROJECT_ICON_ALIASES = { cube: 'stack' };
+
+/** A stored key by its current name; a key this build does not know stays as it is. */
+export const projectIconKey = (key) => PROJECT_ICON_ALIASES[key] || key;
+
+/** The PROJECT_ICONS entry a stored key draws; the default for one it does not know. */
+export const projectIconOf = (key) => {
+  const value = projectIconKey(key);
+  return PROJECT_ICONS.find((i) => i.value === value) || PROJECT_ICONS[0];
+};
 
 const labelIn = (list) => (value) => list.find((s) => s.value === value)?.label || value || '';
 export const projectStatusLabel = labelIn(PROJECT_STATUSES);

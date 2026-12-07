@@ -16,6 +16,7 @@
 
     <!-- The admin turned Projects off: the team is still yours, so it says so rather than leaving it. -->
     <div v-else-if="off" class="px-4 py-20 flex flex-col items-center text-center" data-test="projects-off">
+      <ProjectMark name="no-projects" :size="48" class="mb-3 w-12 h-12 text-gray-300 dark:text-zinc-600" />
       <h1 class="text-lg font-black text-gray-800 dark:text-zinc-200">Projects are turned off</h1>
       <p class="mt-1 text-xs text-gray-500 dark:text-zinc-400">This server's admin has turned Projects off for every team.</p>
     </div>
@@ -29,6 +30,7 @@
 
     <!-- Not in the team, deleted, or never there. -->
     <div v-else-if="!project" class="px-4 py-20 flex flex-col items-center text-center" data-test="project-missing">
+      <ProjectMark name="no-projects" :size="48" class="mb-3 w-12 h-12 text-gray-300 dark:text-zinc-600" />
       <h1 class="text-lg font-black text-gray-800 dark:text-zinc-200">Project not found</h1>
       <p class="mt-1 text-xs text-gray-500 dark:text-zinc-400">It was deleted, or it is not one of this team's.</p>
       <router-link :to="link('/projects')" class="mt-4 text-xs font-semibold text-gray-900 dark:text-zinc-100 underline underline-offset-2" data-test="project-missing-back">Back to Projects</router-link>
@@ -109,10 +111,8 @@
               <li v-for="m in milestones" :key="m.id">
                 <button type="button" class="w-full flex items-center gap-3 h-9 px-2 rounded-md text-left outline-none hover:bg-gray-100 dark:hover:bg-zinc-800/60 focus-visible:bg-gray-100 dark:focus-visible:bg-zinc-800/60 min-w-0"
                         :aria-label="`Edit milestone ${m.name}`" data-test="milestone-row" @click="openMilestone(m)">
-                  <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 14 14" aria-hidden="true">
-                    <path d="M7 1.5L12.5 7 7 12.5 1.5 7z" stroke-width="1.4" stroke-linejoin="round"
-                          :class="m.done && m.done === m.total ? 'fill-gray-500 stroke-gray-500 dark:fill-[#aec477] dark:stroke-[#aec477]' : 'fill-none stroke-gray-400 dark:stroke-zinc-500'" />
-                  </svg>
+                  <ProjectMark name="milestone" :size="14" :full="!!m.done && m.done === m.total" class="w-3.5 h-3.5"
+                               :class="m.done && m.done === m.total ? 'text-gray-500 dark:text-[#aec477]' : 'text-gray-400 dark:text-zinc-500'" />
                   <span class="flex-1 min-w-0 truncate text-[13px] text-gray-900 dark:text-zinc-100 [text-box:trim-both_cap_alphabetic] py-1 -my-1" :title="m.description || null">{{ m.name }}</span>
                   <span class="w-24 shrink-0 text-right text-[12px] tabular-nums text-gray-500 dark:text-zinc-400 [text-box:trim-both_cap_alphabetic]" :title="m.targetDate ? `Target ${longDay(m.targetDate)}` : 'No target date'">{{ formatDay(m.targetDate) }}</span>
                   <span class="w-28 @min-[48rem]:w-44 shrink-0 pl-2"><ProgressMeter :done="m.done || 0" :total="m.total || 0" /></span>
@@ -211,6 +211,7 @@ import MilestoneModal from '../components/projects/MilestoneModal.vue';
 import PriorityIcon from '../components/projects/PriorityIcon.vue';
 import ProgressMeter from '../components/projects/ProgressMeter.vue';
 import ProjectIcon from '../components/projects/ProjectIcon.vue';
+import ProjectMark from '../components/projects/ProjectMark.vue';
 import PropertyMenu from '../components/projects/PropertyMenu.vue';
 import StatusIcon from '../components/projects/StatusIcon.vue';
 import { ACTIVE_STATUSES, CHANGED_ELSEWHERE, linkItems, projectProblem, projectProgress, useProjectEvents, workingPeople, workspaceGroups } from '../composables/useProjects';

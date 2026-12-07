@@ -1926,7 +1926,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         name: str('The project\'s or the milestone\'s name.'),
         summary: str('One line on what the project delivers.'),
         description: str('Markdown.'),
-        icon: str('cube, desktop, exchange, book, sync, machine, bolt or globe.'),
+        icon: str('stack, desktop, exchange, book, sync, machine, bolt, globe, target, flask, bug, spark, terminal or chat.'),
         color: str('gray, blue, purple, pink, red or sky.'),
         status: str('backlog, notstarted, ongoing, blocked, completed, rejected or archived.'),
         priority: str('none, urgent, high, medium or low.'),
