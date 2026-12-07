@@ -588,6 +588,17 @@ describe('TeamIssueView', () => {
     expect(stub('delete:Unlink the task').props.message).toBe("Its's task in its workspace stops working on PLT-12. The task itself stays, and the issue keeps its status.");
   });
 
+  it('keeps an empty milestone and parent in the icon column, and gives the due date its calendar', async () => {
+    api.getIssue.mockResolvedValue(detail({ issue: { ...detail().issue, milestoneId: '', parentId: '' } }));
+    await mount();
+    const empties = $$('[data-test="menu-option"][data-value=""]');
+    // Assignee, milestone and parent each offer an empty choice, drawn with a mark of the icon's size.
+    expect(empties).toHaveLength(3);
+    for (const e of empties) expect(e.firstElementChild?.getAttribute('aria-hidden')).toBe('true');
+    expect(empties.filter((e) => e.firstElementChild.className === 'w-3.5 h-3.5 shrink-0')).toHaveLength(2);
+    expect($('[data-test="due-icon"]').getAttribute('aria-hidden')).toBe('true');
+  });
+
   it('deletes through DeleteModal and goes back to the project', async () => {
     api.deleteIssue.mockResolvedValue(undefined);
     await mount();

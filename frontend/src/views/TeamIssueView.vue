@@ -96,7 +96,7 @@
             <dd class="min-w-0">
               <PropertyMenu :model-value="issue.milestoneId || ''" :options="milestoneOptions" aria-label="Milestone" placeholder="No milestone" data-test="issue-milestone"
                             @update:model-value="save({ milestoneId: $event })">
-                <template #icon="{ option }"><MilestoneIcon v-if="option?.value" /></template>
+                <template #icon="{ option }"><MilestoneIcon v-if="option?.value" /><span v-else :class="NO_ICON" aria-hidden="true"></span></template>
               </PropertyMenu>
             </dd>
 
@@ -112,12 +112,14 @@
               <PropertyMenu :model-value="issue.parentId" :options="parentOptions" aria-label="Parent" placeholder="No parent" data-test="issue-parent"
                             :disabled="!!issue.subIssues" :locked-tip="issue.subIssues ? PARENT_LOCKED_TIP : ''"
                             @update:model-value="save({ parentId: $event })">
-                <template #icon="{ option }"><StatusIcon v-if="option?.status" :status="option.status" /></template>
+                <template #icon="{ option }"><StatusIcon v-if="option?.status" :status="option.status" /><span v-else :class="NO_ICON" aria-hidden="true"></span></template>
               </PropertyMenu>
             </dd>
 
             <dt :class="PROP">Due date</dt>
-            <dd class="min-w-0 h-7 flex items-center"><DayButton class="-ml-1" :model-value="issue.dueDate" label="Due date" placeholder="No due date" :past-warning="!closed" @update:model-value="save({ dueDate: $event })" /></dd>
+            <dd class="min-w-0 h-7 flex items-center gap-2">
+              <svg class="w-3.5 h-3.5 shrink-0 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true" data-test="due-icon"><path stroke-linecap="round" stroke-linejoin="round" :d="CALENDAR" /></svg>
+              <DayButton class="-ml-1" :model-value="issue.dueDate" label="Due date" placeholder="No due date" :past-warning="!closed" @update:model-value="save({ dueDate: $event })" /></dd>
 
             <dt :class="PROP" class="@max-[64rem]:hidden">Created</dt>
             <dd class="min-w-0 @max-[64rem]:hidden flex items-center gap-1.5 h-7 text-gray-600 dark:text-zinc-300" data-test="issue-created">
@@ -275,6 +277,9 @@ import { ISSUE_STATUSES, PRIORITIES, agentLabel, isOpenTask, issueRowOf, issueSt
 const SECTION = 'text-xs font-semibold text-gray-800 dark:text-zinc-200 mb-2';
 const SECTION_ROW = 'flex items-center justify-between gap-3 mb-2 min-h-7';
 const PROP = 'text-gray-500 dark:text-zinc-400 h-7 flex items-center';
+// An empty property keeps its icon's 14px, so every value starts in one column.
+const NO_ICON = 'w-3.5 h-3.5 shrink-0';
+const CALENDAR = 'M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 012.25-2.25h13.5A2.25 2.25 0 0121 7.5v11.25m-18 0A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75m-18 0v-7.5A2.25 2.25 0 015.25 9h13.5A2.25 2.25 0 0121 11.25v7.5';
 const QUIET_ADD = 'inline-flex items-center gap-1.5 h-7 px-2 -mx-2 rounded-md text-xs text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-100 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25';
 const ICON_BUTTON = 'w-8 h-8 flex items-center justify-center rounded-md text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-100 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25';
 const PENCIL = 'M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125';
