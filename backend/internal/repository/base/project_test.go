@@ -1399,7 +1399,14 @@ func TestProjectsOfAWorkspace(t *testing.T) {
 		ctx := context.Background()
 		a := newProject(t, r, "A", model.ProjectStatusOngoing)
 		b := newProject(t, r, "B", model.ProjectStatusArchived)
-		newProject(t, r, "C", model.ProjectStatusOngoing)
+		c := newProject(t, r, "C", model.ProjectStatusOngoing)
+		// Rows that pair a workspace with someone who does not own it, as
+		// no write here makes: they put neither on C.
+		for _, w := range []struct{ ws, user int64 }{{pjBackend, pjBob}, {pjBobs, pjAlice}} {
+			if err := db.Create(&model.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: c.ID, WorkspaceID: w.ws, UserID: w.user, CreatedAt: teamT0}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
 		for _, p := range []int64{b.ID, a.ID} {
 			if _, err := r.AddProjectWorkspace(ctx, model.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p, WorkspaceID: pjBackend, UserID: pjAlice}, 0); err != nil {
 				t.Fatal(err)
@@ -1421,10 +1428,11 @@ func TestProjectsOfAWorkspace(t *testing.T) {
 			ws, user int64
 			want     string
 		}{
-			"its own":        {pjBackend, pjAlice, "A:ENG B:ENG"},
-			"a fork":         {pjFork, pjAlice, "A:ENG B:ENG"},
-			"on none":        {pjPrivate, pjAlice, ""},
-			"someone else's": {pjBackend, pjBob, ""},
+			"its own":         {pjBackend, pjAlice, "A:ENG B:ENG"},
+			"a fork":          {pjFork, pjAlice, "A:ENG B:ENG"},
+			"on none":         {pjPrivate, pjAlice, ""},
+			"someone else's":  {pjBackend, pjBob, ""},
+			"not its owner's": {pjBobs, pjAlice, ""},
 		} {
 			if got := names(c.ws, c.user); got != c.want {
 				t.Errorf("%s: %q, want %q", name, got, c.want)
