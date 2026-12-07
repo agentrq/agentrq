@@ -1060,6 +1060,19 @@ const (
 	ActionIDSessionAsking
 	// An issue report handed on to GitHub; browser-reported.
 	ActionIDUIIssueReport
+	// A team's project, its milestones, links and workspaces changed, and a
+	// team's issue key set; emitted by the backend.
+	ActionIDProjectCreate
+	ActionIDProjectUpdate
+	ActionIDProjectDelete
+	ActionIDProjectMilestoneCreate
+	ActionIDProjectMilestoneUpdate
+	ActionIDProjectMilestoneDelete
+	ActionIDProjectLinkAdd
+	ActionIDProjectLinkRemove
+	ActionIDProjectWorkspaceAdd
+	ActionIDProjectWorkspaceRemove
+	ActionIDTeamIssueKeySet
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

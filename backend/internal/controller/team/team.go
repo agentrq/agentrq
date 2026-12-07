@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -53,6 +54,8 @@ type Controller interface {
 	CreateTeam(ctx context.Context, userID int64, name string) (entity.Team, error)
 	GetTeam(ctx context.Context, userID, teamID int64) (entity.Team, error)
 	RenameTeam(ctx context.Context, ch entity.TeamChange, name string) (entity.Team, error)
+	// SetIssueKey sets the team's issue key, 3 capital letters, once.
+	SetIssueKey(ctx context.Context, ch entity.TeamChange, key string) (entity.Team, error)
 	DeleteTeam(ctx context.Context, ch entity.TeamChange) error
 
 	ListMembers(ctx context.Context, userID, teamID int64) (entity.TeamMembers, error)
@@ -112,6 +115,7 @@ type Repository interface {
 	ListTeamsForUser(ctx context.Context, userID int64) ([]base.TeamWithCount, error)
 	CountTeamMembers(ctx context.Context, teamID int64) (int64, error)
 	RenameTeam(ctx context.Context, teamID, callerID, version int64, name string, act model.TeamManagementActivity) (int64, error)
+	SetTeamIssueKey(ctx context.Context, teamID, callerID, version int64, key string, act model.TeamManagementActivity) (int64, error)
 	DeleteTeam(ctx context.Context, teamID, callerID, version int64, act model.TeamManagementActivity, keep base.TeamSkillCopies) ([]string, error)
 	GetTeamMember(ctx context.Context, teamID, userID int64) (model.TeamMember, error)
 	ListTeamMembers(ctx context.Context, teamID int64) ([]base.TeamMemberWithUser, error)
@@ -169,6 +173,9 @@ type Params struct {
 	// MaxInvitesPerUserPerDay is how many invitations one account may create
 	// in any 24 hours, across all its teams; 0 is no such cap.
 	MaxInvitesPerUserPerDay int
+	// ProjectsEnabled is whether teams may have projects
+	// (teams.maxProjectsPerTeam above 0), which the team's answers say.
+	ProjectsEnabled bool
 	// Now is the clock; nil is time.Now in UTC.
 	Now func() time.Time
 }
@@ -182,6 +189,7 @@ type controller struct {
 	baseURL   string
 	maxInvite int
 	maxByUser int
+	projects  bool
 	now       func() time.Time
 }
 
@@ -190,7 +198,7 @@ func New(p Params) Controller {
 	c := &controller{
 		repo: p.Repository, ids: p.IDGen, pubsub: p.PubSub, skills: p.Skills, mailer: p.Mailer,
 		baseURL: strings.TrimRight(p.BaseURL, "/"), maxInvite: p.MaxInvitesPerDay,
-		maxByUser: p.MaxInvitesPerUserPerDay, now: p.Now,
+		maxByUser: p.MaxInvitesPerUserPerDay, projects: p.ProjectsEnabled, now: p.Now,
 	}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }
@@ -207,7 +215,7 @@ func teamErr(kind entity.TeamErrorKind, format string, a ...any) error {
 func fromRepo(err error) error {
 	var vc *base.TeamVersionConflict
 	if errors.As(err, &vc) {
-		return &entity.TeamVersionError{Version: vc.Current}
+		return &entity.TeamVersionError{Version: vc.Current, Of: vc.Of}
 	}
 	var ti *base.TeamTextInUse
 	if errors.As(err, &ti) {
@@ -256,7 +264,8 @@ func (c *controller) ListTeams(ctx context.Context, userID int64) ([]entity.Team
 	}
 	out := make([]entity.Team, len(rows))
 	for i, t := range rows {
-		out[i] = entity.Team{ID: t.ID, Name: t.Name, Version: t.Version, MemberCount: t.MemberCount, CreatedAt: t.CreatedAt}
+		out[i] = entity.Team{ID: t.ID, Name: t.Name, Version: t.Version, MemberCount: t.MemberCount, CreatedAt: t.CreatedAt,
+			IssueKey: t.IssueKey, ProjectsEnabled: c.projects}
 	}
 	return out, nil
 }
@@ -275,7 +284,7 @@ func (c *controller) CreateTeam(ctx context.Context, userID int64, name string) 
 		return entity.Team{}, err
 	}
 	c.emit(ctx, entity.ActionTeamCreate, userID, 0, team.ID)
-	return entity.Team{ID: team.ID, Name: name, Version: 1, MemberCount: 1, CreatedAt: now}, nil
+	return entity.Team{ID: team.ID, Name: name, Version: 1, MemberCount: 1, CreatedAt: now, ProjectsEnabled: c.projects}, nil
 }
 
 // member is base.ErrNotFound unless the account is in the team.
@@ -294,7 +303,8 @@ func (c *controller) team(ctx context.Context, teamID int64) (entity.Team, error
 	if err != nil {
 		return entity.Team{}, err
 	}
-	return entity.Team{ID: t.ID, Name: t.Name, Version: t.Version, MemberCount: n, CreatedAt: t.CreatedAt}, nil
+	return entity.Team{ID: t.ID, Name: t.Name, Version: t.Version, MemberCount: n, CreatedAt: t.CreatedAt,
+		IssueKey: t.IssueKey, ProjectsEnabled: c.projects}, nil
 }
 
 func (c *controller) GetTeam(ctx context.Context, userID, teamID int64) (entity.Team, error) {
@@ -326,6 +336,31 @@ func (c *controller) RenameTeam(ctx context.Context, ch entity.TeamChange, name 
 		return entity.Team{}, err
 	}
 	t.Name, t.Version = name, next
+	return t, nil
+}
+
+// IssueKeyPattern is a team's issue key: exactly 3 capital letters.
+var IssueKeyPattern = regexp.MustCompile(`^[A-Z]{3}$`)
+
+// SetIssueKey sets the team's issue key, once: one already set is never
+// changed, and asking for it again changes nothing.
+func (c *controller) SetIssueKey(ctx context.Context, ch entity.TeamChange, key string) (entity.Team, error) {
+	if !IssueKeyPattern.MatchString(key) {
+		return entity.Team{}, teamErr(entity.TeamInvalid, "an issue key is exactly 3 capital letters, like ENG")
+	}
+	next, err := c.repo.SetTeamIssueKey(ctx, ch.TeamID, ch.UserID, ch.Version, key, c.activity())
+	if errors.Is(err, base.ErrIssueKeySet) {
+		return entity.Team{}, teamErr(entity.TeamConflict, "the team's issue key is set already and never changes")
+	}
+	if err != nil {
+		return entity.Team{}, fromRepo(err)
+	}
+	c.emit(ctx, entity.ActionTeamIssueKeySet, ch.UserID, 0, ch.TeamID)
+	t, err := c.team(ctx, ch.TeamID)
+	if err != nil {
+		return entity.Team{}, err
+	}
+	t.Version = next
 	return t, nil
 }
 

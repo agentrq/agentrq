@@ -579,6 +579,28 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDSessionAsking
 	case entity.ActionUIIssueReport:
 		action = model.ActionIDUIIssueReport
+	case entity.ActionProjectCreate:
+		action = model.ActionIDProjectCreate
+	case entity.ActionProjectUpdate:
+		action = model.ActionIDProjectUpdate
+	case entity.ActionProjectDelete:
+		action = model.ActionIDProjectDelete
+	case entity.ActionProjectMilestoneCreate:
+		action = model.ActionIDProjectMilestoneCreate
+	case entity.ActionProjectMilestoneUpdate:
+		action = model.ActionIDProjectMilestoneUpdate
+	case entity.ActionProjectMilestoneDelete:
+		action = model.ActionIDProjectMilestoneDelete
+	case entity.ActionProjectLinkAdd:
+		action = model.ActionIDProjectLinkAdd
+	case entity.ActionProjectLinkRemove:
+		action = model.ActionIDProjectLinkRemove
+	case entity.ActionProjectWorkspaceAdd:
+		action = model.ActionIDProjectWorkspaceAdd
+	case entity.ActionProjectWorkspaceRemove:
+		action = model.ActionIDProjectWorkspaceRemove
+	case entity.ActionTeamIssueKeySet:
+		action = model.ActionIDTeamIssueKeySet
 	default:
 		return 0, false
 	}

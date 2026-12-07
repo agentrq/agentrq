@@ -280,8 +280,8 @@ func (r *repository) AddPanoComment(ctx context.Context, userID int64, c model.P
 	})
 }
 
-// DeletePanoDoc deletes one of an account's docs with its files, comments and
-// shares, and returns the storage ids of its files for the caller to purge
+// DeletePanoDoc deletes one of an account's docs with its files, comments,
+// shares and the project links to it, and returns the storage ids of its files for the caller to purge
 // once this has committed.
 func (r *repository) DeletePanoDoc(ctx context.Context, userID, id int64) ([]string, error) {
 	var storageIDs []string
@@ -307,6 +307,9 @@ func (r *repository) DeletePanoDoc(ctx context.Context, userID, id int64) ([]str
 			return err
 		}
 		if err := tx.Where("doc_id = ?", id).Delete(&model.PanoDocShare{}).Error; err != nil {
+			return err
+		}
+		if err := dropPanoDocLinks(tx, 0, id); err != nil {
 			return err
 		}
 		if err := tx.Delete(&model.PanoDoc{}, id).Error; err != nil {

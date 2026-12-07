@@ -14,6 +14,10 @@ type Team struct {
 	Version     int64     `json:"version"`
 	MemberCount int64     `json:"memberCount"`
 	CreatedAt   time.Time `json:"createdAt"`
+	// IssueKey is the team's 3-letter issue key, "" until it is set.
+	IssueKey string `json:"issueKey"`
+	// ProjectsEnabled is whether the server lets teams have projects.
+	ProjectsEnabled bool `json:"projectsEnabled"`
 }
 
 // ListTeamsResponse is the account's teams.
@@ -26,6 +30,9 @@ type ListTeamsResponse struct {
 type TeamNameRequest struct {
 	Name    string `json:"name"`
 	Version int64  `json:"version"`
+	// IssueKey sets the team's issue key, once; on a PATCH, with or without
+	// a name.
+	IssueKey string `json:"issueKey,omitempty"`
 }
 
 // TeamVersionRequest is a team change that sends only the version it was

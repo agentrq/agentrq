@@ -20,7 +20,7 @@ import (
 func revokeDB(t *testing.T, name string) (*gorm.DB, Repository) {
 	t.Helper()
 	db := deleteTaskDB(t)
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Skill{}, &model.SkillFile{}, &model.TeamSkillChoice{}, &model.WorkspaceSkill{}, &model.SiteShare{}, &model.ForkFolder{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.WorkspaceShare{}, &model.MemoryExclusion{}, &model.AgentNote{}, &model.RevokedWorkspace{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Skill{}, &model.SkillFile{}, &model.TeamSkillChoice{}, &model.WorkspaceSkill{}, &model.SiteShare{}, &model.ForkFolder{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.WorkspaceShare{}, &model.MemoryExclusion{}, &model.AgentNote{}, &model.RevokedWorkspace{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	now := time.Now()

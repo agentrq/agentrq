@@ -149,6 +149,13 @@ export const CONFIG_HELP = {
   'teams.maxInvitesPerUserPerDay': 'The invitations one account may create in any 24 hours, across all its teams. 0 is no such cap.',
   'teams.emailInvites': 'Emails invitations when SMTP is set up. Off, the person inviting shares the link themselves.',
   'teams.maxSkillsPerWorkspace': 'The most skills a team workspace may hold. 0 uses the default, 100.',
+  'teams.maxProjectsPerTeam': 'The most projects one team may have, archived ones included. 0 turns projects off.',
+  'teams.maxActiveProjectsPerTeam': 'The most projects one team may have that are not archived, completed or rejected. 0 is no such cap.',
+  'teams.maxIssuesPerProject': 'The most issues one project may hold. 0 is no cap.',
+  'teams.maxMilestonesPerProject': 'The most milestones one project may hold. 0 is no cap.',
+  'teams.maxLinksPerProject': 'The most links one project may hold. 0 is no cap.',
+  'teams.maxWorkspacesPerProject': 'The most workspaces one project may have on it. 0 is no cap.',
+  'teams.maxLinksPerIssue': 'The most links one issue may hold. 0 is no cap.',
 
   mcp: 'The MCP servers agents connect to.',
   'mcp.openaiAppsChallenge': 'The domain verification token for an OpenAI plugin submission, served at /.well-known/openai-apps-challenge. Empty serves 404.',

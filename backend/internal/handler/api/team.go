@@ -205,7 +205,17 @@ func (h *handler) renameTeam() fiber.Handler {
 		}
 		ctx, cancel := newContext(c)
 		defer cancel()
+		if rq.Name == "" && rq.IssueKey != "" {
+			team, err := h.teams.SetIssueKey(ctx, ch, rq.IssueKey)
+			return mapper.FromTeamEntityToHTTPResponse(team), err
+		}
 		team, err := h.teams.RenameTeam(ctx, ch, rq.Name)
+		if err != nil || rq.IssueKey == "" {
+			return mapper.FromTeamEntityToHTTPResponse(team), err
+		}
+		// Renamed, then keyed from the version the rename made.
+		ch.Version = team.Version
+		team, err = h.teams.SetIssueKey(ctx, ch, rq.IssueKey)
 		return mapper.FromTeamEntityToHTTPResponse(team), err
 	})
 }

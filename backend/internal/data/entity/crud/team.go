@@ -13,6 +13,10 @@ type Team struct {
 	Version     int64
 	MemberCount int64
 	CreatedAt   time.Time
+	// IssueKey is the team's 3-letter issue key, empty until it is set.
+	IssueKey string
+	// ProjectsEnabled is whether the server lets teams have projects.
+	ProjectsEnabled bool
 }
 
 // TeamMember is an account in a team.
@@ -220,10 +224,16 @@ func (e *TeamError) Error() string { return e.Message }
 // replaced; Version is the team's now.
 type TeamVersionError struct {
 	Version int64
+	// Of is what changed: a team when empty, or a project or a milestone.
+	Of string
 }
 
 func (e *TeamVersionError) Error() string {
-	return "someone changed this team: reload it and try again"
+	of := e.Of
+	if of == "" {
+		of = "team"
+	}
+	return "someone changed this " + of + ": reload it and try again"
 }
 
 // GetStatsOfWorkspacesRequest asks for the workspace statistics summed over

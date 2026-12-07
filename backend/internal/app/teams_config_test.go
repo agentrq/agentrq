@@ -36,10 +36,17 @@ func loadTeams(t *testing.T, name, env string) teamsConfig {
 }
 
 type teamsConfig = struct {
-	MaxInvitesPerDay        int  `yaml:"maxInvitesPerDay"`
-	MaxInvitesPerUserPerDay int  `yaml:"maxInvitesPerUserPerDay"`
-	MaxSkillsPerWorkspace   int  `yaml:"maxSkillsPerWorkspace"`
-	EmailInvites            bool `yaml:"emailInvites"`
+	MaxInvitesPerDay         int  `yaml:"maxInvitesPerDay"`
+	MaxInvitesPerUserPerDay  int  `yaml:"maxInvitesPerUserPerDay"`
+	MaxSkillsPerWorkspace    int  `yaml:"maxSkillsPerWorkspace"`
+	EmailInvites             bool `yaml:"emailInvites"`
+	MaxProjectsPerTeam       int  `yaml:"maxProjectsPerTeam"`
+	MaxActiveProjectsPerTeam int  `yaml:"maxActiveProjectsPerTeam"`
+	MaxIssuesPerProject      int  `yaml:"maxIssuesPerProject"`
+	MaxMilestonesPerProject  int  `yaml:"maxMilestonesPerProject"`
+	MaxLinksPerProject       int  `yaml:"maxLinksPerProject"`
+	MaxWorkspacesPerProject  int  `yaml:"maxWorkspacesPerProject"`
+	MaxLinksPerIssue         int  `yaml:"maxLinksPerIssue"`
 }
 
 const (
@@ -99,9 +106,16 @@ func TestTeamsPerUserInviteCapComesFromTheEnv(t *testing.T) {
 
 func TestNewRefusesANegativeInviteCap(t *testing.T) {
 	for key, set := range map[string]func(*Config){
-		"teams.maxInvitesPerDay":        func(c *Config) { c.Teams.MaxInvitesPerDay = -1 },
-		"teams.maxInvitesPerUserPerDay": func(c *Config) { c.Teams.MaxInvitesPerUserPerDay = -1 },
-		"teams.maxSkillsPerWorkspace":   func(c *Config) { c.Teams.MaxSkillsPerWorkspace = -1 },
+		"teams.maxInvitesPerDay":         func(c *Config) { c.Teams.MaxInvitesPerDay = -1 },
+		"teams.maxInvitesPerUserPerDay":  func(c *Config) { c.Teams.MaxInvitesPerUserPerDay = -1 },
+		"teams.maxSkillsPerWorkspace":    func(c *Config) { c.Teams.MaxSkillsPerWorkspace = -1 },
+		"teams.maxProjectsPerTeam":       func(c *Config) { c.Teams.MaxProjectsPerTeam = -1 },
+		"teams.maxActiveProjectsPerTeam": func(c *Config) { c.Teams.MaxActiveProjectsPerTeam = -1 },
+		"teams.maxIssuesPerProject":      func(c *Config) { c.Teams.MaxIssuesPerProject = -1 },
+		"teams.maxMilestonesPerProject":  func(c *Config) { c.Teams.MaxMilestonesPerProject = -1 },
+		"teams.maxLinksPerProject":       func(c *Config) { c.Teams.MaxLinksPerProject = -1 },
+		"teams.maxWorkspacesPerProject":  func(c *Config) { c.Teams.MaxWorkspacesPerProject = -1 },
+		"teams.maxLinksPerIssue":         func(c *Config) { c.Teams.MaxLinksPerIssue = -1 },
 	} {
 		t.Run(key, func(t *testing.T) {
 			var cfg Config

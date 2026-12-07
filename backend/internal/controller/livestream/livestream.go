@@ -27,7 +27,7 @@ import (
 // the web app reacts to. It is the one way a change made by the supervisor's
 // MCP, which has no stream of its own, reaches the screen.
 func ForwardCRUDEvent(ctx context.Context, repo base.Repository, agents lastTaskAgents, bus *eventbus.Bus, ev entity.CRUDEvent) {
-	if publishWorkspaceListChange(bus, ev) || publishPanoChange(bus, ev) || publishTeamSkillChange(ctx, repo, bus, ev) {
+	if publishWorkspaceListChange(bus, ev) || publishPanoChange(bus, ev) || publishTeamSkillChange(ctx, repo, bus, ev) || publishTeamProjectChange(ctx, repo, bus, ev) {
 		return
 	}
 	ws, err := repo.SystemGetWorkspace(ctx, ev.WorkspaceID)
@@ -225,6 +225,43 @@ func publishTeamSkillChange(ctx context.Context, repo teamMembers, bus *eventbus
 	}
 	evt := eventbus.Event{Type: teamEventPrefix + teamSkillEvents[ev.Action], TeamID: monoflake.ID(ev.TeamID).String(),
 		Payload: map[string]string{"id": monoflake.ID(ev.ResourceID).String()}}
+	for _, m := range members {
+		if userID := monoflake.ID(m.UserID).String(); bus.UserSubscribed(userID) {
+			bus.Publish(0, userID, evt)
+		}
+	}
+	return true
+}
+
+// teamProjectEvents name the event a project change is sent as, after the
+// team prefix; any other change to a project, its milestones, links or
+// workspaces, is "project.updated".
+var teamProjectEvents = map[entity.Action]string{
+	entity.ActionProjectCreate: "project.created",
+	entity.ActionProjectDelete: "project.deleted",
+}
+
+// publishTeamProjectChange tells every member of the team with their
+// account stream open that one of its projects changed, so an open
+// Projects page or project page reads it again.
+func publishTeamProjectChange(ctx context.Context, repo teamMembers, bus *eventbus.Bus, ev entity.CRUDEvent) bool {
+	if ev.ResourceType != entity.ResourceTeamProject {
+		return false
+	}
+	if !bus.AnyUserSubscribed() {
+		return true
+	}
+	members, err := repo.ListTeamMembers(ctx, ev.TeamID)
+	if err != nil {
+		zlog.Warn().Err(err).Int64("team", ev.TeamID).Msg("[teams] failed to list a team's members for a project change")
+		return true
+	}
+	name, ok := teamProjectEvents[ev.Action]
+	if !ok {
+		name = "project.updated"
+	}
+	evt := eventbus.Event{Type: teamEventPrefix + name, TeamID: monoflake.ID(ev.TeamID).String(),
+		Payload: map[string]string{"id": monoflake.ID(ev.ResourceID).String(), "action": ev.Action.String()}}
 	for _, m := range members {
 		if userID := monoflake.ID(m.UserID).String(); bus.UserSubscribed(userID) {
 			bus.Publish(0, userID, evt)

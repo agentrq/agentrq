@@ -38,6 +38,7 @@ tags:
   - name: Hooks
   - name: Teams
   - name: Team mode
+  - name: Team projects
   - name: Workflows
   - name: Skills
   - name: Pano
@@ -4257,6 +4258,244 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/TeamRefused' }
 
+  /teams/{teamId}/projects:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+    get:
+      tags: [Team projects]
+      summary: Search a team's projects
+      description: Any member. Ordered by `sortOrder`, then id; rows leave out `description`. 403 when the server turns projects off.
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: 'Text in the project''s name, case ignored.' }
+        - name: status
+          in: query
+          schema: { type: string, default: all }
+          description: '`all` (every status but archived), `active` (backlog, notstarted, ongoing, blocked), `archived`, or a comma-separated list of statuses.'
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 }, description: 'At most 50; more is cut to 50.' }
+        - { name: cursor, in: query, schema: { type: string }, description: The `nextCursor` of the page before. }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchProjectsResponse' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Team projects]
+      summary: Create a project
+      description: Any member. The team needs an issue key first; a team with none sets it here with `issueKey` and the team's `teamVersion`. 429 when a cap is reached or the account creates too many too fast.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectResponse' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamVersionConflict' }
+        '422': { $ref: '#/components/responses/TeamRefused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /teams/{teamId}/projects/{projectId}:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags: [Team projects]
+      summary: Get a project with its milestones, links, workspaces and caps
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectResponse' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Team projects]
+      summary: Change a project
+      description: Any member, from the project's `version` (required). A field left out is kept. 409 with the project's version when it changed first; 429 when reopening it would pass the active-project cap.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectRequest' }
+      responses:
+        '200':
+          description: OK, at the new version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamVersionConflict' }
+        '422': { $ref: '#/components/responses/TeamRefused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      tags: [Team projects]
+      summary: Delete a project with its milestones, links and workspaces
+      parameters:
+        - $ref: '#/components/parameters/ProjectVersion'
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamVersionConflict' }
+
+  /teams/{teamId}/projects/{projectId}/milestones:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      tags: [Team projects]
+      summary: Add a milestone to a project
+      description: Any member; it goes last. 429 when the project has its cap of milestones.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MilestoneRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectMilestone' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/TeamRefused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /teams/{teamId}/projects/{projectId}/milestones/{milestoneId}:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/ProjectId'
+      - { name: milestoneId, in: path, required: true, schema: { type: string }, description: Milestone ID (base62). }
+    patch:
+      tags: [Team projects]
+      summary: Change a milestone
+      description: From the milestone's `version` (required); 409 with its version when it changed first.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MilestoneRequest' }
+      responses:
+        '200':
+          description: OK, at the new version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectMilestone' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamVersionConflict' }
+        '422': { $ref: '#/components/responses/TeamRefused' }
+    delete:
+      tags: [Team projects]
+      summary: Delete a milestone
+      parameters:
+        - $ref: '#/components/parameters/ProjectVersion'
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamVersionConflict' }
+
+  /teams/{teamId}/projects/{projectId}/links:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      tags: [Team projects]
+      summary: Link a Pano doc or a URL to a project
+      description: 'Exactly one of `docId` and `url`. A doc of your own is shared with the team in the same change; anyone else''s must already be shared with it. A URL is http or https, at most 2048 characters; one to a Pano doc on this server is linked as that doc. 409 when the project already has the link; 429 at its cap of links.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectLinkRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectLink' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamRefused' }
+        '422': { $ref: '#/components/responses/TeamRefused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /teams/{teamId}/projects/{projectId}/links/{linkId}:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/ProjectId'
+      - { name: linkId, in: path, required: true, schema: { type: string }, description: Link ID (base62). }
+    delete:
+      tags: [Team projects]
+      summary: Remove a link
+      description: Any member. A Pano doc stays shared with the team.
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /teams/{teamId}/projects/{projectId}/workspaces:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      tags: [Team projects]
+      summary: Put one of your workspaces on a project
+      description: Its owner only, for a workspace shared with the team with its tasks visible; a fork puts its parent. Adding one already on the project answers it as it is. 429 at the project's cap of workspaces.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectWorkspaceRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectWorkspace' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/TeamRefused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /teams/{teamId}/projects/{projectId}/workspaces/{workspaceId}:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/ProjectId'
+      - { name: workspaceId, in: path, required: true, schema: { type: string }, description: Workspace ID (base62). }
+    delete:
+      tags: [Team projects]
+      summary: Take your workspace off a project
+      description: Its owner only.
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /teams/{teamId}/pano:
     parameters:
       - $ref: '#/components/parameters/TeamId'
@@ -4821,6 +5060,18 @@ components:
       required: true
       schema: { type: integer, format: int64, minimum: 1 }
       description: The team's version the change is made from (400 when missing).
+    ProjectId:
+      name: projectId
+      in: path
+      required: true
+      schema: { type: string }
+      description: Project ID (base62).
+    ProjectVersion:
+      name: version
+      in: query
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
+      description: The version of what the change deletes (400 when missing).
     TeamUserId:
       name: userId
       in: path
@@ -6134,12 +6385,147 @@ components:
         version: { type: integer, format: int64, description: Counts the team's changes; every change sends the version it was made from. }
         memberCount: { type: integer }
         createdAt: { type: string, format: date-time }
+        issueKey: { type: string, description: 'The three capital letters its issues are keyed by; empty until set, then fixed.' }
+        projectsEnabled: { type: boolean, description: Whether the server turns projects on. }
     TeamNameRequest:
       type: object
-      required: [name]
       properties:
+        name: { type: string, minLength: 1, maxLength: 128, description: Renames the team; may be left out to set only the key. }
+        version: { type: integer, format: int64, description: Required. }
+        issueKey: { type: string, pattern: '^[A-Z]{3}$', description: Sets the team's issue key. Once only; 409 after. }
+    Project:
+      type: object
+      properties:
+        id: { type: string }
+        teamId: { type: string }
+        name: { type: string }
+        summary: { type: string }
+        description: { type: string, description: "Markdown; left out of a search's rows." }
+        icon: { type: string }
+        color: { type: string, enum: [gray, blue, purple, pink, red, sky] }
+        status: { type: string, enum: [backlog, notstarted, ongoing, blocked, archived, completed, rejected] }
+        priority: { type: string, enum: [none, urgent, high, medium, low] }
+        lead: { allOf: [{ $ref: '#/components/schemas/TeamOwner' }], nullable: true }
+        startDate: { type: string, description: 'A calendar day, `2027-01-15`; empty for none.' }
+        targetDate: { type: string, description: 'A calendar day, `2027-01-15`; empty for none.' }
+        sortOrder: { type: number }
+        createdBy: { $ref: '#/components/schemas/TeamOwner' }
+        createdByWorkspaceId: { type: string, description: The workspace whose agent created it; absent for a person. }
+        version: { type: integer, format: int64 }
+        counts: { type: object, additionalProperties: { type: integer }, description: Its issues by status; empty until issues exist. }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ProjectMilestone:
+      type: object
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        name: { type: string }
+        description: { type: string }
+        targetDate: { type: string }
+        sortOrder: { type: number }
+        version: { type: integer, format: int64 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ProjectLink:
+      type: object
+      properties:
+        id: { type: string }
+        projectId: { type: string }
+        kind: { type: string, enum: [task, pullRequest, issue, run, pano, external] }
+        provider: { type: string, enum: [agentrq, github, gitlab, other] }
+        url: { type: string, description: Absent for a Pano doc. }
+        docId: { type: string, description: The Pano doc's ID; absent for a URL. }
+        title: { type: string, description: A Pano doc's title as it is now. }
+        addedBy: { $ref: '#/components/schemas/TeamOwner' }
+        byWorkspaceId: { type: string }
+        createdAt: { type: string, format: date-time }
+    ProjectWorkspace:
+      type: object
+      properties:
+        projectId: { type: string }
+        workspaceId: { type: string }
+        name: { type: string }
+        teamWorkspaceId: { type: string }
+        sharedName: { type: string }
+        owner: { $ref: '#/components/schemas/TeamOwner' }
+        createdAt: { type: string, format: date-time }
+    ProjectTeamCaps:
+      type: object
+      properties:
+        maxProjects: { type: integer }
+        maxActiveProjects: { type: integer, description: 0 is no separate cap. }
+        projectCount: { type: integer }
+        activeProjectCount: { type: integer }
+    ProjectCaps:
+      type: object
+      description: The caps a project is held to; 0 is no cap.
+      properties:
+        maxMilestones: { type: integer }
+        maxLinks: { type: integer }
+        maxWorkspaces: { type: integer }
+        maxIssues: { type: integer }
+        maxLinksPerIssue: { type: integer }
+    SearchProjectsResponse:
+      type: object
+      properties:
+        projects:
+          type: array
+          items: { $ref: '#/components/schemas/Project' }
+        nextCursor: { type: string, description: Empty on the last page. }
+        caps: { $ref: '#/components/schemas/ProjectTeamCaps' }
+    ProjectResponse:
+      type: object
+      properties:
+        project: { $ref: '#/components/schemas/Project' }
+        milestones:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectMilestone' }
+        links:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectLink' }
+        workspaces:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectWorkspace' }
+        caps: { $ref: '#/components/schemas/ProjectCaps' }
+        teamVersion: { type: integer, format: int64, description: The team's version after a creation that set its issue key. }
+    ProjectRequest:
+      type: object
+      description: A field left out is kept (on a create, its default). `leadUserId` or a date empty clears it.
+      properties:
+        version: { type: integer, format: int64, description: Required to change. }
         name: { type: string, minLength: 1, maxLength: 128 }
-        version: { type: integer, format: int64, description: Required to rename. }
+        summary: { type: string, maxLength: 255 }
+        description: { type: string, maxLength: 65536 }
+        icon: { type: string, maxLength: 32 }
+        color: { type: string, enum: [gray, blue, purple, pink, red, sky] }
+        status: { type: string, enum: [backlog, notstarted, ongoing, blocked, archived, completed, rejected] }
+        priority: { type: string, enum: [none, urgent, high, medium, low] }
+        leadUserId: { type: string, description: A member's account ID. }
+        startDate: { type: string }
+        targetDate: { type: string }
+        sortOrder: { type: number }
+        issueKey: { type: string, pattern: '^[A-Z]{3}$', description: 'On a create, sets the team''s key when it has none.' }
+        teamVersion: { type: integer, format: int64, description: 'The team''s version, with `issueKey`.' }
+    MilestoneRequest:
+      type: object
+      properties:
+        version: { type: integer, format: int64, description: Required to change. }
+        name: { type: string, minLength: 1, maxLength: 128 }
+        description: { type: string }
+        targetDate: { type: string }
+        sortOrder: { type: number }
+    ProjectLinkRequest:
+      type: object
+      properties:
+        url: { type: string, maxLength: 2048 }
+        docId: { type: string }
+        title: { type: string, maxLength: 255, description: Names a URL; otherwise it is named from the URL. }
+    ProjectWorkspaceRequest:
+      type: object
+      required: [workspaceId]
+      properties:
+        workspaceId: { type: string }
     TeamVersionRequest:
       type: object
       required: [version]

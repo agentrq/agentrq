@@ -23,8 +23,9 @@ func TestResourceTypeString(t *testing.T) {
 		ResourceHookRegistration: "hook_registration",
 		ResourceTeam:             "team",
 		ResourceTeamSkill:        "team_skill",
+		ResourceTeamProject:      "team_project",
 		0:                        "unknown",
-		ResourceTeamSkill + 1:    "unknown",
+		ResourceTeamProject + 1:  "unknown",
 	} {
 		if got := r.String(); got != want {
 			t.Errorf("ResourceType(%d) = %q, want %q", r, got, want)

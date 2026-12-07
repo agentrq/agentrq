@@ -248,3 +248,13 @@ func TestLimiter_AllowSkillImport(t *testing.T) {
 		t.Error("each user has their own budget")
 	}
 }
+
+func TestLimiter_AllowProject(t *testing.T) {
+	l := New()
+	if !l.AllowProject(7) || l.AllowProject(7) {
+		t.Fatal("want one project a second")
+	}
+	if !l.AllowProject(8) {
+		t.Error("each user has their own budget")
+	}
+}

@@ -7,6 +7,7 @@ package api
 import (
 	"context"
 	"errors"
+	"github.com/agentrq/agentrq/backend/internal/controller/project"
 	"net"
 	"net/http"
 	"net/url"
@@ -78,6 +79,8 @@ type (
 		Teams     teamctrl.Controller
 		// TeamView is team mode: a team's shared work, read-only.
 		TeamView teamview.Controller
+		// Projects is a team's projects, milestones, links and workspaces.
+		Projects project.Controller
 		// AppConfig is the stored config, for the admin pages; nil, they have
 		// no config page.
 		AppConfig appconfig.Controller
@@ -141,6 +144,7 @@ type (
 		hooks            hookctrl.Controller
 		teams            teamctrl.Controller
 		teamView         teamview.Controller
+		projects         project.Controller
 		appConfig        appconfig.Controller
 		loginIcons       loginicon.Controller
 		oauth2Logins     []OAuth2Login
@@ -194,6 +198,7 @@ func New(p Params) (Handler, error) {
 		hooks:            p.Hooks,
 		teams:            p.Teams,
 		teamView:         p.TeamView,
+		projects:         p.Projects,
 		appConfig:        p.AppConfig,
 		loginIcons:       p.LoginIcons,
 		oauth2Logins:     p.OAuth2Logins,
@@ -237,6 +242,7 @@ func New(p Params) (Handler, error) {
 	h.registerHookRoutes()
 	h.registerTeamRoutes()
 	h.registerTeamViewRoutes()
+	h.registerProjectRoutes()
 	h.registerSessionRoutes()
 	h.registerAgentLaunchRoutes()
 	h.registerBrowserRoutes()
