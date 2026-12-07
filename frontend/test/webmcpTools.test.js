@@ -201,6 +201,8 @@ describe('the catalogue as a whole', () => {
         // members, and unshares workspaces from teammates.
         'manageGitSync',
         'manageTeam',
+        // A team's projects: it deletes a project with its milestones and links.
+        'manageTeamProjects',
         // A team workspace's skills, grouped in one tool: it deletes a skill
         // or a file for every workspace in the team, and opts a workspace out.
         'manageTeamSkills',

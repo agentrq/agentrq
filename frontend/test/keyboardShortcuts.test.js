@@ -55,12 +55,16 @@ describe('SHORTCUTS', () => {
     expect(claimed).toEqual(['k'])
   })
 
-  it('binds no two shortcuts to the same key', () => {
-    // A duplicate would not error — `matchShortcut` takes the first match — so
-    // the second binding would simply never fire.
-    const keys = SHORTCUTS.map((s) => `${s.mod ? 'mod+' : ''}${s.key}`);
-
-    expect(keys).toEqual([...new Set(keys)]);
+  it('binds no two shortcuts on one screen to the same key', () => {
+    // A duplicate on one screen would not error — the first handler wins — so
+    // the second binding would simply never fire. Scopes other than global are
+    // never on screen together, so `C` is a task's chat view and a Projects
+    // page's New project.
+    const keyOf = (s) => `${s.mod ? 'mod+' : ''}${s.key}`;
+    for (const scope of new Set(SHORTCUTS.map((s) => s.scope))) {
+      const keys = SHORTCUTS.filter((s) => s.scope === 'global' || s.scope === scope).map(keyOf);
+      expect(keys, scope).toEqual([...new Set(keys)]);
+    }
   });
 
   it('leaves Cmd/Ctrl+W to the browser, which closes the tab with it', () => {
@@ -77,7 +81,7 @@ describe('SHORTCUTS', () => {
     for (const s of SHORTCUTS) {
       expect(s.id).toBeTruthy()
       expect(s.key).toBeTruthy()
-      expect(['global', 'task']).toContain(s.scope)
+      expect(['global', 'task', 'projects']).toContain(s.scope)
     }
   })
 })
@@ -290,6 +294,16 @@ describe('dispatchShortcut', () => {
     const unclaimed = press('n')
     expect(dispatchShortcut(unclaimed)).toBeNull()
     expect(unclaimed.preventDefault).not.toHaveBeenCalled()
+  })
+
+  it('gives a key two scopes share to the one listening for it', () => {
+    const newProject = vi.fn()
+    const { options, mount } = fakeLifecycle()
+    useShortcuts({ 'new-project': newProject }, options)
+    mount()
+
+    expect(dispatchShortcut(press('c'))).toBe('new-project')
+    expect(newProject).toHaveBeenCalledOnce()
   })
 
   it('reports a shortcut that actually ran', () => {

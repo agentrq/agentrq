@@ -110,6 +110,7 @@ const PANO_DOC = {
 // under the 256 tools a shared site may announce, and teams alone are ~30
 // calls. Each action is one `api.js` function; `run` picks it.
 const TEAM_ID = str('The team ID, as listTeams reports it.')
+const PROJECT_ID = str('A project\'s ID, as readTeamProjects search reports it.')
 // A team is managed on its settings page, open on one tab.
 const teamPage = ({ teamId } = {}, tab = 'members') => `/teams/${seg(teamId)}/settings?tab=${tab}`
 // A team workspace's settings page, open on one tab.
@@ -179,6 +180,7 @@ const TEAM_READS = (api) => ({
 // made over someone else's (409, conflict: true, with the current version).
 const TEAM_WRITES = (api) => ({
   rename: ({ teamId, name, version }) => api.renameTeam(teamId, name, version),
+  setIssueKey: ({ teamId, issueKey, version }) => api.setTeamIssueKey(teamId, issueKey, version),
   delete: ({ teamId, version }) => api.deleteTeam(teamId, version),
   removeMember: ({ teamId, userId, version }) => api.removeTeamMember(teamId, userId, version),
   leave: ({ teamId, version }) => api.leaveTeam(teamId, version),
@@ -195,6 +197,32 @@ const TEAM_WRITES = (api) => ({
   teamWorkspace: ({ teamId, teamWorkspaceId, version, mission, selfLearningLoopNote, fromWorkspaceId }) =>
     api.setTeamWorkspace(teamId, teamWorkspaceId, version, { mission, selfLearningLoopNote, fromWorkspaceId }),
 })
+
+// A team's projects: Linear-like plans its members' workspaces work on.
+const TEAM_PROJECT_READS = (api) => ({
+  search: ({ teamId, q = '', status = '', limit = 0, cursor = '' }) => api.searchProjects(teamId, { q, status, limit, cursor }),
+  get: ({ teamId, projectId }) => api.getProject(teamId, projectId),
+})
+
+// The fields of a project a create or an update sends; one left out is left as it is.
+const PROJECT_FIELDS = ['name', 'summary', 'description', 'icon', 'color', 'status', 'priority', 'leadUserId', 'startDate', 'targetDate']
+const pick = (input, keys) => Object.fromEntries(keys.filter((k) => input[k] !== undefined).map((k) => [k, input[k]]))
+
+const TEAM_PROJECT_WRITES = (api) => ({
+  create: (input) => api.createProject(input.teamId, pick(input, [...PROJECT_FIELDS, 'issueKey', 'teamVersion'])),
+  update: (input) => api.updateProject(input.teamId, input.projectId, pick(input, PROJECT_FIELDS), input.version),
+  delete: ({ teamId, projectId, version }) => api.deleteProject(teamId, projectId, version),
+  addMilestone: (input) => api.createMilestone(input.teamId, input.projectId, pick(input, ['name', 'description', 'targetDate'])),
+  updateMilestone: (input) => api.updateMilestone(input.teamId, input.projectId, input.milestoneId, pick(input, ['name', 'description', 'targetDate']), input.version),
+  deleteMilestone: ({ teamId, projectId, milestoneId, version }) => api.deleteMilestone(teamId, projectId, milestoneId, version),
+  addLink: ({ teamId, projectId, docId, url, title }) => api.addProjectLink(teamId, projectId, docId ? { docId } : { url, title }),
+  removeLink: ({ teamId, projectId, linkId }) => api.removeProjectLink(teamId, projectId, linkId),
+  addWorkspace: ({ teamId, projectId, workspaceId }) => api.addProjectWorkspace(teamId, projectId, workspaceId),
+  removeWorkspace: ({ teamId, projectId, workspaceId }) => api.removeProjectWorkspace(teamId, projectId, workspaceId),
+})
+
+/** A team's Projects page, or one project's. */
+const projectPage = ({ teamId, projectId } = {}) => (teamId ? `/teams/${seg(teamId)}/projects${projectId ? `/${seg(projectId)}` : ''}` : '/')
 
 /** Where a manageTeam action shows: the page that holds what it changes. */
 function teamWritePage(input = {}) {
@@ -280,7 +308,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
     tool({
       name: 'navigate',
       description:
-        'Go to an in-app path (?query ok); IDs: getCurrentPage/lists.\n' +
+        'Go to an in-app path (?query ok); IDs: getCurrentPage, lists.\n' +
         '- "/" workspaces, "/workspaces/new".\n' +
         '- "/kanban", "/tasks/<filter>" (active|notstarted|pending|ongoing|completed|scheduled) of all ' +
         'workspaces; + "/<w>/<t>[/instances]".\n' +
@@ -291,7 +319,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         '"/{pano[/<id>],kanban}/chat/<w>/<t>".\n' +
         '- "/machines[/<id>]", "/sessions/<id>".\n' +
         '- "/extensions[/<n>/<page>]" (desktop).\n' +
-        '- "/team/new", "/invitations", "/settings" (account; ?tab=general|presets); team: "/teams/<id>" + "/{tasks/*,kanban[/chat/<w>/<t>],skills*,workspaces/<w>/tasks/<t>,team-workspaces/<w>/settings,analytics,settings,pano[/<id>]}"; ' +
+        '- "/team/new","/invitations","/settings" (account; ?tab=general|presets); team "/teams/<id>"+"/{tasks/*,kanban[/chat/<w>/<t>],skills*,workspaces/<w>/tasks/<t>,team-workspaces/<w>/settings,analytics,settings,{pano,projects}[/<id>]}"; ' +
         'settings "?tab=members|invitations|activity|workspaces|danger".\n' +
         'Else refused.',
       properties: { path: str('An in-app path beginning with "/", e.g. "/workspaces/<workspaceId>/board".') },
@@ -1786,7 +1814,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
     tool({
       name: 'manageTeam',
       description:
-        'Change a team; any member may. action: rename (name), delete, removeMember (userId), leave, ' +
+        'Change a team; any member may. action: rename (name), setIssueKey (issueKey: 3 capital letters, once), delete, removeMember (userId), leave, ' +
         'invite (email; at most a few per team per day, 429 past it), revokeInvitation (invitationId), ' +
         'share/unshare (workspaceId: one of yours; share takes tasks, memory, false to hold that back, and sets them on a shared one), accept (token or invitationId), decline (invitationId), ' +
         'teammateMemory (workspaceId: one of yours, userId, included: whether its agent\'s memory index lists that teammate\'s memory), ' +
@@ -1798,6 +1826,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         ...TEAM_FIELDS,
         version: int('The team\'s version, as get, members or invitations last reported it.'),
         name: str('The team\'s new name, for rename.'),
+        issueKey: str('For setIssueKey: 3 capital letters, like ENG; it can never be changed.'),
         email: str('The email to invite.'),
         included: bool('For teammateMemory: true to include the teammate\'s memory, false to leave it out. Defaults to true.'),
         tasks: bool('For share: false holds the workspace\'s tasks back from the team. Defaults to true.'),
@@ -1830,6 +1859,65 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       required: ['action'],
       readOnly: true,
       run: dispatch(TEAM_SKILL_READS(api), 'readTeamSkills'),
+    }),
+    tool({
+      name: 'readTeamProjects',
+      description:
+        'Read a team\'s projects. action: search (q: a name; status: comma-separated statuses, "active" or "all", archived only ' +
+        'when named; limit, cursor: the nextCursor of the page before; with the team\'s caps and counts), get (projectId: with its ' +
+        'description, milestones, links, workspaces and caps).',
+      properties: {
+        action: { type: 'string', enum: Object.keys(TEAM_PROJECT_READS({})), description: 'What to read.' },
+        teamId: TEAM_ID,
+        projectId: PROJECT_ID,
+        q: str('For search: matches a project\'s name, ignoring case.'),
+        status: str('For search: e.g. "active", "all", "archived" or "ongoing,blocked".'),
+        limit: int('For search: page size, at most 50. Defaults to 20.'),
+        cursor: str('For search: the nextCursor of the page before.'),
+      },
+      required: ['action', 'teamId'],
+      readOnly: true,
+      run: dispatch(TEAM_PROJECT_READS(api), 'readTeamProjects'),
+    }),
+    tool({
+      name: 'manageTeamProjects',
+      description:
+        'Change a team\'s projects; any member may. action: create (name; summary, description, icon, color, status, priority, ' +
+        'leadUserId, startDate, targetDate; issueKey and teamVersion when the team has no issue key yet), update (projectId, ' +
+        'version, the fields to change; "" clears leadUserId or a date), delete (projectId, version), addMilestone (name, ' +
+        'description, targetDate), updateMilestone/deleteMilestone (milestoneId, version), addLink (docId: a Pano doc, one of yours ' +
+        'is shared with the team; or url and title), removeLink (linkId), addWorkspace/removeWorkspace (workspaceId: one of yours ' +
+        'shared with the team, tasks visible). A change from an old version is refused with 409, conflict: true: read again, then ' +
+        'retry. A reached cap is 429.',
+      properties: {
+        action: { type: 'string', enum: Object.keys(TEAM_PROJECT_WRITES({})), description: 'What to change.' },
+        teamId: TEAM_ID,
+        projectId: PROJECT_ID,
+        version: int('The project\'s version, or the milestone\'s for a milestone, as get last reported it.'),
+        name: str('The project\'s or the milestone\'s name.'),
+        summary: str('One line on what the project delivers.'),
+        description: str('Markdown.'),
+        icon: str('cube, desktop, exchange, book, sync, machine, bolt or globe.'),
+        color: str('gray, blue, purple, pink, red or sky.'),
+        status: str('backlog, notstarted, ongoing, blocked, completed, rejected or archived.'),
+        priority: str('none, urgent, high, medium or low.'),
+        leadUserId: str('A member\'s user ID; "" for no lead.'),
+        startDate: str('A day, "2027-01-15"; "" for none.'),
+        targetDate: str('A day, "2027-01-15"; "" for none.'),
+        issueKey: str('For create, when the team has none: 3 capital letters, set for good.'),
+        teamVersion: int('For create with issueKey: the team\'s version, from readTeams get.'),
+        milestoneId: str('A milestone\'s ID, as get reports it.'),
+        docId: str('For addLink: a Pano doc\'s ID.'),
+        url: str('For addLink: an http or https URL.'),
+        title: str('For addLink: the URL\'s name.'),
+        linkId: str('For removeLink: a link\'s ID, as get reports it.'),
+        workspaceId: WORKSPACE_ID,
+      },
+      required: ['action', 'teamId'],
+      destructive: true,
+      screen: after((input, result) => projectPage({ teamId: input.teamId,
+        projectId: input.action === 'delete' ? '' : input.projectId || result?.project?.id })),
+      run: dispatch(TEAM_PROJECT_WRITES(api), 'manageTeamProjects'),
     }),
     tool({
       name: 'manageTeamSkills',

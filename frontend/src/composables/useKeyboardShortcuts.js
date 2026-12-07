@@ -121,6 +121,21 @@ export const SHORTCUTS = [
     hint: "The agent's reasoning and tool calls",
     scope: 'task',
   },
+  // A team's Projects pages. `C` is the task's chat view there; a key is
+  // shared by scopes that are never on screen together.
+  {
+    id: 'new-project',
+    key: 'c',
+    label: 'New project',
+    scope: 'projects',
+  },
+  {
+    id: 'focus-search',
+    key: '/',
+    label: 'Search',
+    hint: 'Then ↑ ↓ to move through the rows, Enter to open one, Esc to leave',
+    scope: 'projects',
+  },
 ];
 
 /**
@@ -179,8 +194,19 @@ export function isTypingTarget(target) {
  * @param {KeyboardEvent} event
  * @param {{ mac?: boolean, shortcuts?: typeof SHORTCUTS }} [options]
  */
-export function matchShortcut(event, { mac = false, shortcuts = SHORTCUTS } = {}) {
-  if (!event?.key) return null;
+export function matchShortcut(event, options = {}) {
+  return matchShortcuts(event, options)[0] ?? null;
+}
+
+/**
+ * Every shortcut a key event stands for, in the table's order: one key may
+ * serve two scopes never on screen together, as `C` does.
+ *
+ * @param {KeyboardEvent} event
+ * @param {{ mac?: boolean, shortcuts?: typeof SHORTCUTS }} [options]
+ */
+export function matchShortcuts(event, { mac = false, shortcuts = SHORTCUTS } = {}) {
+  if (!event?.key) return [];
 
   const modPressed = mac ? Boolean(event.metaKey) : Boolean(event.ctrlKey);
   const otherMod = mac ? Boolean(event.ctrlKey) : Boolean(event.metaKey);
@@ -189,23 +215,21 @@ export function matchShortcut(event, { mac = false, shortcuts = SHORTCUTS } = {}
   const clean = !otherMod && !event.altKey;
   const shift = Boolean(event.shiftKey);
 
-  return (
-    shortcuts.find((s) => {
-      if (event.key.toLowerCase() !== s.key) return false;
+  return shortcuts.filter((s) => {
+    if (event.key.toLowerCase() !== s.key) return false;
 
-      // A chord the table declares outright, like Cmd+K. Shift is pinned so
-      // Cmd+Shift+K is not silently the same shortcut.
-      if (s.mod) return modPressed && clean && !shift;
+    // A chord the table declares outright, like Cmd+K. Shift is pinned so
+    // Cmd+Shift+K is not silently the same shortcut.
+    if (s.mod) return modPressed && clean && !shift;
 
-      // A bare letter is only ever bare. A held modifier means the keystroke
-      // belongs to the browser or the system — Cmd+M minimises a window — and
-      // answering to it here would fire the shortcut on the way past.
-      //
-      // `?` is Shift+/ on most layouts, so Shift is judged by the resulting
-      // character rather than by the flag.
-      return !modPressed && !typing && clean;
-    }) ?? null
-  );
+    // A bare letter is only ever bare. A held modifier means the keystroke
+    // belongs to the browser or the system — Cmd+M minimises a window — and
+    // answering to it here would fire the shortcut on the way past.
+    //
+    // `?` is Shift+/ on most layouts, so Shift is judged by the resulting
+    // character rather than by the flag.
+    return !modPressed && !typing && clean;
+  });
 }
 
 /**
@@ -290,18 +314,18 @@ export function resetShortcuts() {
  * @returns {string | null} the id that ran, for tests and callers
  */
 export function dispatchShortcut(event, { onUse, ...options } = {}) {
-  const shortcut = matchShortcut(event, options);
-  if (!shortcut) return null;
+  const matched = matchShortcuts(event, options);
+  if (!matched.length) return null;
   // The topmost handler has already had this keypress; a second listener
   // seeing the same event is the same press, not another one.
   if (answered.has(event)) return null;
 
   for (let i = registrations.length - 1; i >= 0; i -= 1) {
-    const handler = registrations[i][shortcut.id];
-    if (!handler) continue;
+    const shortcut = matched.find((s) => registrations[i][s.id]);
+    if (!shortcut) continue;
     event.preventDefault?.();
     answered.add(event);
-    handler(event);
+    registrations[i][shortcut.id](event);
     onUse?.(shortcut.id);
     return shortcut.id;
   }

@@ -471,10 +471,11 @@ describe('the team sidebar', () => {
     expect(api.fetchTeamWorkspaces).toHaveBeenCalledWith('tm1');
 
     // No Kanban: the board is a button on the team's tasks page.
-    expect(text($('[data-test=team-sidebar]'))).toMatch(/^Team Tasks Pano Workspaces /);
+    expect(text($('[data-test=team-sidebar]'))).toMatch(/^Team Tasks Projects Pano Workspaces /);
     const links = [...$$('[data-test=team-sidebar] > a'), ...$$('[data-test=team-workspace]')].map((a) => [text(a), a.getAttribute('href')]);
     expect(links).toEqual([
       ['Tasks', '/teams/tm1/tasks/active'],
+      ['Projects', '/teams/tm1/projects'],
       ['Pano', '/teams/tm1/pano'],
       ['Backend C D +1', '/teams/tm1/tasks/active?workspace=Backend'],
       ['docs B F', '/teams/tm1/tasks/active?workspace=docs'],
@@ -486,8 +487,8 @@ describe('the team sidebar', () => {
     expect($$('[data-test=team-workspace]')[0].className).toContain('pr-7');
     expect($$('[data-test=team-workspace]')[1].className).toContain('pr-2');
     // The Pano icon tilts as it does in the Me sidebar; the others stay upright.
-    const tilt = $$('[data-test=team-sidebar] > a path').slice(0, 2).map((p) => p.getAttribute('transform'));
-    expect(tilt).toEqual([null, 'rotate(-5 12 12)']);
+    const tilt = $$('[data-test=team-sidebar] > a path').slice(0, 3).map((p) => p.getAttribute('transform'));
+    expect(tilt).toEqual([null, null, 'rotate(-5 12 12)']);
     expect($$('[data-test=team-sidebar] > a')[0].classList.contains('bg-gray-200')).toBe(true);
 
     const first = $$('[data-test=team-sidebar] > a')[0];

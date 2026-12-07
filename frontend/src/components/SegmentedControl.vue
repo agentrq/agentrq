@@ -21,8 +21,9 @@ import { useTooltipStore } from '../stores/tooltipStore'
 
 const picked = defineModel({ type: [String, Number, Boolean], default: '' })
 const props = defineProps({
-  // { value, label, test?, tip?, id? }; `test` becomes the pill's data-test,
-  // `tip` the tooltip shown on pointing at it, and `id` its radio's id.
+  // { value, label, test?, tip?, id?, disabled? }; `test` becomes the pill's
+  // data-test, `tip` the tooltip shown on pointing at it (and why, for a
+  // disabled one), and `id` its radio's id.
   options: { type: Array, required: true },
   uppercase: Boolean,
   // Inside the task chat: its smaller toggle, as Agent | Human there.
@@ -83,8 +84,10 @@ function hideTip(option) {
       class="inline-flex min-w-0 items-center justify-center gap-1 px-5 py-1.5 rounded-md text-[10px] font-semibold border cursor-pointer select-none transition-all has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gray-900/20 dark:has-[:focus-visible]:ring-white/20"
       :class="[uppercase && 'uppercase', stretch && 'flex-1', option.value === picked
         ? 'bg-white dark:bg-zinc-800 text-gray-900 dark:text-white shadow-sm border-gray-200 dark:border-zinc-700'
-        : 'text-gray-500 dark:text-zinc-500 border-transparent hover:text-gray-800 dark:hover:text-zinc-300']">
-      <input type="radio" :id="option.id" :name="name" :value="String(option.value)" :checked="option.value === picked" class="sr-only" @change="pick(option)" @keydown.enter.prevent />
+        : option.disabled
+          ? 'text-gray-400 dark:text-zinc-600 border-transparent !cursor-default'
+          : 'text-gray-500 dark:text-zinc-500 border-transparent hover:text-gray-800 dark:hover:text-zinc-300']">
+      <input type="radio" :id="option.id" :name="name" :value="String(option.value)" :checked="option.value === picked" :disabled="option.disabled" class="sr-only" @change="pick(option)" @keydown.enter.prevent />
       <slot :option="option" :on="option.value === picked">{{ option.label }}</slot>
     </label>
   </div>

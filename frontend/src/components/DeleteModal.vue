@@ -28,6 +28,11 @@ const props = defineProps({
   confirmText: {
     type: String,
     default: ''
+  },
+  // A gentler way out offered beside the delete, as "Archive instead".
+  alternativeLabel: {
+    type: String,
+    default: ''
   }
 })
 
@@ -37,7 +42,7 @@ import { DANGER_BUTTON, FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import ModalShell from './ModalShell.vue';
 const { toKebabCase } = useFormat();
 
-const emit = defineEmits(['close', 'confirm'])
+const emit = defineEmits(['close', 'confirm', 'alternative'])
 const typed = ref('')
 // Empty each time it opens, so a name typed once is not still there.
 watch(() => props.show, () => { typed.value = '' })
@@ -66,6 +71,7 @@ const confirmDelete = () => {
     </label>
     <template #footer>
       <button type="button" @click="closeModal" :class="SECONDARY_BUTTON">Cancel</button>
+      <button v-if="alternativeLabel" type="button" data-test="delete-alternative" @click="emit('alternative')" :class="SECONDARY_BUTTON">{{ alternativeLabel }}</button>
       <button type="button" @click="confirmDelete" :disabled="!!confirmText && typed !== confirmText" :class="DANGER_BUTTON">
         {{ confirmLabel }}
       </button>
