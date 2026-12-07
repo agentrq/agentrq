@@ -509,8 +509,9 @@ func TestIssueWorkOnIt(t *testing.T) {
 	if got := f.events.take(); got != fmt.Sprintf("issue_work_on team_issue:%d team:1 ws:%d", iss.ID, backend) {
 		t.Errorf("published %s", got)
 	}
-	if _, err := f.c.WorkOnIssue(f.ctx, entity.WorkOnIssueRequest{Ref: entity.IssueRef{UserID: alice, TeamID: 1, IssueID: 424242}, WorkspaceID: backend}); !errors.Is(err, entity.ErrNotFound) {
-		t.Errorf("on no issue: %v", err)
+	f.tasks.got = entity.CreateTaskRequest{}
+	if _, err := f.c.WorkOnIssue(f.ctx, entity.WorkOnIssueRequest{Ref: entity.IssueRef{UserID: alice, TeamID: 1, IssueID: 424242}, WorkspaceID: backend}); !errors.Is(err, entity.ErrNotFound) || f.tasks.got.Issue != nil {
+		t.Errorf("on no issue: %v, asked for a task %+v", err, f.tasks.got)
 	}
 	f.tasks.err = errDB
 	if _, err := f.c.WorkOnIssue(f.ctx, entity.WorkOnIssueRequest{Ref: ref(iss.ID), WorkspaceID: backend}); !errors.Is(err, errDB) {
