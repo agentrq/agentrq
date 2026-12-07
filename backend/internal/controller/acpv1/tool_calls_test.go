@@ -36,7 +36,7 @@ func TestToolCallRows(t *testing.T) {
 		a.update("sess-1", `{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed"}`)
 		a.sync(l)
 		calls, statuses := rec.rows()
-		want := []recordedCall{{42, 100, agentlink.ToolCall{ToolName: "Read a.go", Description: "Read a.go", InputPreview: `{"path":"a.go"}`, Status: "running"}}}
+		want := []recordedCall{{42, 100, agentlink.ToolCall{ToolName: "Read", Description: "Read a.go", InputPreview: `{"path":"a.go"}`, Status: "running"}}}
 		if !slices.Equal(calls, want) {
 			t.Fatalf("the rows recorded were %+v, want %+v", calls, want)
 		}
@@ -214,5 +214,23 @@ func TestClip(t *testing.T) {
 				t.Errorf("clip = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A row is named by the agent's tool name, else the call's kind, else a
+// one-word title; a title that is a whole command is no name.
+func TestToolNameOf(t *testing.T) {
+	cases := []struct{ name, kind, title, want string }{
+		{"Bash", "execute", "ls -la", "Bash"},
+		{"", "execute", "python3 - <<'PY'\nprint(1)\nPY", "Execute"},
+		{"", "switch_mode", "Plan", "Switch Mode"},
+		{"", "other", "mcp__agentrq__task", "mcp__agentrq__task"},
+		{"", "", "grep -rn foo .", "Unknown Tool"},
+		{"", "made_up", "", "Unknown Tool"},
+	}
+	for _, c := range cases {
+		if got := toolNameOf(c.name, c.kind, c.title); got != c.want {
+			t.Errorf("toolNameOf(%q, %q, %q) = %q, want %q", c.name, c.kind, c.title, got, c.want)
+		}
 	}
 }

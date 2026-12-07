@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -67,6 +68,32 @@ func (tc toolCall) label() string {
 		if l != "" {
 			return l
 		}
+	}
+	return "Unknown Tool"
+}
+
+// toolKindNames names a call by its ACP kind; "other" says nothing.
+var toolKindNames = map[string]string{
+	"read": "Read", "edit": "Edit", "delete": "Delete", "move": "Move", "search": "Search",
+	"execute": "Execute", "think": "Think", "fetch": "Fetch", "switch_mode": "Switch Mode",
+}
+
+// toolName names a call's row: the agent's name for the tool, else its kind,
+// else its title when that is one word, as an MCP tool's is. A title is often
+// the whole command, which the description keeps; it is no name.
+func (tc toolCall) toolName() string {
+	return toolNameOf(tc.name, tc.kind, tc.title)
+}
+
+func toolNameOf(name, kind, title string) string {
+	if name != "" {
+		return name
+	}
+	if n, ok := toolKindNames[kind]; ok {
+		return n
+	}
+	if title != "" && !strings.ContainsFunc(title, unicode.IsSpace) {
+		return title
 	}
 	return "Unknown Tool"
 }
@@ -687,7 +714,7 @@ func (e *engineV1) recordCall(s *session, tc toolCall, status string) int64 {
 	case status == "" || taskID == 0:
 	case tc.row == 0:
 		row := e.ws.RecordToolCall(e.ctx, taskID, agentlink.ToolCall{
-			ToolName: tc.label(), Description: tc.label(), InputPreview: inputPreview(tc.rawInput), Status: status, Output: output})
+			ToolName: tc.toolName(), Description: tc.label(), InputPreview: inputPreview(tc.rawInput), Status: status, Output: output})
 		s.proj.setRow(tc.id, row)
 		return row
 	case status != "running":
