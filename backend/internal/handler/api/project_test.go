@@ -42,7 +42,7 @@ func projectServer(t *testing.T, maxProjects int) *fiber.App {
 	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{}, &model.TeamWorkspace{},
 		&model.PanoDoc{}, &model.PanoDocShare{}, &model.TeamManagementActivity{},
 		&model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{},
-		&model.Task{}, &model.Issue{}, &model.IssueActivity{}, &model.TeamIssueCounter{}, &model.EventTrigger{}); err != nil {
+		&model.Task{}, &model.Issue{}, &model.IssueActivity{}, &model.IssueLink{}, &model.TeamIssueCounter{}, &model.EventTrigger{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range []any{

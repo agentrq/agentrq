@@ -9,6 +9,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/linkclass"
 )
 
 // FromProjectStatusEntityToModel is a status as stored; unknown for any
@@ -268,4 +269,36 @@ func FromProjectWorkspaceModelToEntity(w model.ProjectWorkspace, name string, te
 		ProjectID: w.ProjectID, WorkspaceID: w.WorkspaceID, Name: name, TeamWorkspaceID: teamWorkspaceID, SharedName: sharedName,
 		Owner: owner(w.UserID, ownerName, ownerPicture), CreatedAt: w.CreatedAt,
 	}
+}
+
+// FromLinkClassKindToLinkKindModel is the stored kind of a link the
+// classifier read; a Pano doc's is never asked for, being stored by its id.
+func FromLinkClassKindToLinkKindModel(k linkclass.Kind) model.LinkKind {
+	switch k {
+	case linkclass.KindTask:
+		return model.LinkKindTask
+	case linkclass.KindPullRequest:
+		return model.LinkKindPullRequest
+	case linkclass.KindIssue:
+		return model.LinkKindIssue
+	case linkclass.KindRun:
+		return model.LinkKindRun
+	case linkclass.KindPano:
+		return model.LinkKindPano
+	}
+	return model.LinkKindExternal
+}
+
+// FromLinkClassProviderToLinkProviderModel is the stored provider of a link
+// the classifier read.
+func FromLinkClassProviderToLinkProviderModel(p linkclass.Provider) model.LinkProvider {
+	switch p {
+	case linkclass.ProviderAgentRQ:
+		return model.LinkProviderAgentRQ
+	case linkclass.ProviderGitHub:
+		return model.LinkProviderGitHub
+	case linkclass.ProviderGitLab:
+		return model.LinkProviderGitLab
+	}
+	return model.LinkProviderOther
 }

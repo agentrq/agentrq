@@ -34,6 +34,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
+	"github.com/agentrq/agentrq/backend/internal/service/linkclass"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 )
 
@@ -62,6 +63,11 @@ type Controller interface {
 	UnlinkTask(ctx context.Context, ref entity.IssueRef) error
 	// ListHistory is a page of the issue's history, oldest first.
 	ListHistory(ctx context.Context, ref entity.IssueRef) (entity.IssueActivityPage, error)
+	// AddLink adds a Pano doc or a URL to the issue, by hand.
+	AddLink(ctx context.Context, req entity.AddIssueLinkRequest) (entity.IssueLink, error)
+	// RemoveLink hides the link ref.ID for good: the next mention of it
+	// does not bring it back.
+	RemoveLink(ctx context.Context, ref entity.IssueRef) error
 	Triggers
 }
 
@@ -81,6 +87,9 @@ type Repository interface {
 	DeleteIssue(ctx context.Context, ch base.IssueChange) error
 	UnlinkIssueTask(ctx context.Context, ch base.IssueChange, taskID int64) error
 	TeamWorkspaceInfo(ctx context.Context, workspaceID int64) (base.TeamWorkspaceRow, error)
+	ListIssueLinks(ctx context.Context, issueID int64, now time.Time) ([]base.IssueLinkRow, error)
+	AddIssueLink(ctx context.Context, l model.IssueLink, max int64, share model.PanoDocShare, shareAct model.TeamManagementActivity, now time.Time) (base.IssueLinkRow, bool, error)
+	RemoveIssueLink(ctx context.Context, ch base.IssueChange, linkID int64) error
 }
 
 // Tasks creates the task that works on an issue, as any task is created:
@@ -105,6 +114,7 @@ type Caps struct {
 	MaxProjectsPerTeam      int
 	MaxIssuesPerProject     int
 	MaxWorkspacesPerProject int
+	MaxLinksPerIssue        int
 }
 
 // Params are a controller's dependencies.
@@ -173,8 +183,11 @@ func fromRepo(err error, identifier string) error {
 	}
 	var cr *base.ProjectCapReached
 	if errors.As(err, &cr) {
-		if cr.Cap == base.CapIssues {
+		switch cr.Cap {
+		case base.CapIssues:
 			return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this project has reached its limit of " + itoa(cr.Limit) + " issues"}
+		case base.CapIssueLinks:
+			return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this issue has reached its limit of " + itoa(cr.Limit) + " links"}
 		}
 		return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this project has reached its limit of " + itoa(cr.Limit) + " workspaces"}
 	}
@@ -199,6 +212,8 @@ func fromRepo(err error, identifier string) error {
 		return invalid("share the workspace with the team, with its tasks visible, before working on an issue in it")
 	case errors.Is(err, entity.ErrIssueTaskStatus):
 		return invalid(entity.ErrIssueTaskStatus.Error())
+	case errors.Is(err, base.ErrIssueLinkExists):
+		return conflict("the issue has this link already")
 	}
 	return err
 }
@@ -440,7 +455,19 @@ func (c *controller) detail(ctx context.Context, userID int64, r base.IssueRow) 
 			Agent:     t.AgentName, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
 		})
 	}
+	links, err := c.repo.ListIssueLinks(ctx, r.ID, c.now())
+	if err != nil {
+		return entity.IssueDetail{}, err
+	}
+	out.Links = make([]entity.IssueLink, len(links))
+	for i, l := range links {
+		out.Links[i] = issueLinkEntity(l)
+	}
 	return out, nil
+}
+
+func issueLinkEntity(l base.IssueLinkRow) entity.IssueLink {
+	return mapper.FromIssueLinkModelToEntity(l.IssueLink, l.AdderName, l.AdderPicture, l.AgentName, l.WorkspaceName, l.FromTaskTitle)
 }
 
 func (c *controller) GetIssue(ctx context.Context, ref entity.IssueRef) (entity.IssueDetail, error) {
@@ -675,6 +702,104 @@ func activityEntity(key string, a base.IssueActivityRow) entity.IssueActivity {
 		if a.Action == model.IssueActionTaskUnlinked {
 			out.TaskID = a.FromValue
 		}
+	case model.IssueActionLinkAdded, model.IssueActionLinkRemoved:
+		out.LinkID, out.LinkTitle, out.LinkURL = a.ToValue, a.LinkTitle, a.LinkURL
+		out.LinkKind = mapper.FromLinkKindModelToEntity(a.LinkKind)
+		if a.Action == model.IssueActionLinkRemoved {
+			out.LinkID = a.FromValue
+		}
 	}
 	return out
+}
+
+// maxLinkTitle is the longest title a link is stored with, in characters.
+const maxLinkTitle = 255
+
+// linkTitle is a link's title on one line, at most maxLinkTitle characters:
+// every run of spaces and control characters is one space.
+func linkTitle(s string) string {
+	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	if utf8.RuneCountInString(s) > maxLinkTitle {
+		s = string([]rune(s)[:maxLinkTitle])
+	}
+	return s
+}
+
+// linkModel is the link a request adds to issue r: a Pano doc, by its id or
+// by its link on this server, or a URL, classified as the Links panel does.
+// A link to the issue itself is refused.
+func (c *controller) linkModel(req entity.AddIssueLinkRequest, r base.IssueRow) (model.IssueLink, error) {
+	l := model.IssueLink{ID: c.ids.NextID(), TeamID: r.TeamID, IssueID: r.ID, AddedByUserID: req.Ref.UserID, Title: linkTitle(req.Title)}
+	docID := req.DocID
+	switch {
+	case (req.URL == "") == (docID == 0):
+		return l, invalid("a link is a Pano doc or a URL")
+	case req.URL != "":
+		if !linkclass.Valid(req.URL) {
+			return l, invalid("a link is an http or https URL of at most 2048 characters")
+		}
+		found, _ := linkclass.Classify(req.URL, req.Title, c.origin)
+		if found.Kind != linkclass.KindPano {
+			own := linkclass.IssueKey(monoflake.ID(r.TeamID).String(), mapper.IssueIdentifier(r.TeamKey, r.Number))
+			if found.Kind == linkclass.KindIssue && found.Key == own {
+				return l, invalid("an issue does not link to itself")
+			}
+			l.Kind, l.Provider = mapper.FromLinkClassKindToLinkKindModel(found.Kind), mapper.FromLinkClassProviderToLinkProviderModel(found.Provider)
+			l.URL, l.KeyHash = req.URL, linkclass.KeyHash(found.Key)
+			if l.Title == "" {
+				l.Title = linkTitle(found.Label)
+			}
+			if found.Kind == linkclass.KindTask {
+				if id := monoflake.IDFromBase62(found.ID).Int64(); id > 0 {
+					l.TargetID = id
+				}
+			}
+			return l, nil
+		}
+		// A link to one of this server's Pano docs links the doc.
+		if docID = monoflake.IDFromBase62(found.ID).Int64(); docID <= 0 {
+			return l, invalid("the link names no Pano doc")
+		}
+	}
+	l.Kind, l.Provider, l.TargetID = model.LinkKindPano, model.LinkProviderAgentRQ, docID
+	l.KeyHash = linkclass.KeyHash(monoflake.ID(docID).String())
+	return l, nil
+}
+
+func (c *controller) AddLink(ctx context.Context, req entity.AddIssueLinkRequest) (entity.IssueLink, error) {
+	if err := c.enabled(); err != nil {
+		return entity.IssueLink{}, err
+	}
+	r, err := c.get(ctx, req.Ref)
+	if err != nil {
+		return entity.IssueLink{}, err
+	}
+	l, err := c.linkModel(req, r)
+	if err != nil {
+		return entity.IssueLink{}, err
+	}
+	now := c.now()
+	l.ByWorkspaceID = entity.GetAgentWorkspace(ctx)
+	share := model.PanoDocShare{ID: c.ids.NextID(), CreatedAt: now}
+	act := model.TeamManagementActivity{ID: c.ids.NextID(), CreatedAt: now}
+	row, shared, err := c.repo.AddIssueLink(ctx, l, int64(c.caps.MaxLinksPerIssue), share, act, now)
+	if err != nil {
+		return entity.IssueLink{}, fromRepo(err, "")
+	}
+	if shared {
+		c.publish(ctx, entity.ActionPanoShare, entity.ResourceTeamProject, req.Ref.UserID, req.Ref.TeamID, 0, 0)
+	}
+	c.emit(ctx, entity.ActionIssueLinkAdd, req.Ref.UserID, req.Ref.TeamID, r.ID, 0)
+	return issueLinkEntity(row), nil
+}
+
+func (c *controller) RemoveLink(ctx context.Context, ref entity.IssueRef) error {
+	if err := c.enabled(); err != nil {
+		return err
+	}
+	if err := c.repo.RemoveIssueLink(ctx, c.change(ctx, ref.UserID, ref.TeamID, ref.IssueID, 0), ref.ID); err != nil {
+		return err
+	}
+	c.emit(ctx, entity.ActionIssueLinkRemove, ref.UserID, ref.TeamID, ref.IssueID, 0)
+	return nil
 }

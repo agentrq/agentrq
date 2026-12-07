@@ -25,6 +25,7 @@ type fakeIssues struct {
 	create entity.CreateIssueRequest
 	update entity.UpdateIssueRequest
 	work   entity.WorkOnIssueRequest
+	link   entity.AddIssueLinkRequest
 	err    error
 }
 
@@ -44,7 +45,8 @@ func eng42Detail() entity.IssueDetail {
 	parent.ID, parent.Identifier = 41, "ENG-41"
 	return entity.IssueDetail{Issue: eng42(), Parent: &parent, SubIssues: []entity.Issue{{ID: 43, Identifier: "ENG-43"}},
 		Tasks: []entity.IssueTask{{TaskID: 9, Title: "Ship", Status: "ongoing", Owner: entity.TeamOwner{UserID: 1, Name: "Alice"},
-			Workspace: entity.IssueWorkspace{WorkspaceID: 100, Name: "backend"}, Agent: "claude", CreatedAt: issueT0, UpdatedAt: issueT0}}}
+			Workspace: entity.IssueWorkspace{WorkspaceID: 100, Name: "backend"}, Agent: "claude", CreatedAt: issueT0, UpdatedAt: issueT0}},
+		Links: []entity.IssueLink{prLink()}}
 }
 
 func (f *fakeIssues) SearchIssues(_ context.Context, rq entity.SearchIssuesRequest) (entity.IssuePage, error) {
@@ -89,7 +91,25 @@ func (f *fakeIssues) ListHistory(_ context.Context, ref entity.IssueRef) (entity
 	return entity.IssueActivityPage{NextCursor: 3, Activities: []entity.IssueActivity{
 		{ID: 1, IssueID: 42, Action: entity.IssueActionStatusChanged, Actor: entity.TeamOwner{UserID: 1, Name: "Alice"}, FromID: 1, ToID: 3, From: "backlog", To: "ongoing", CreatedAt: issueT0},
 		{ID: 2, IssueID: 42, Action: entity.IssueActionTaskLinked, Actor: entity.TeamOwner{UserID: 1}, ByWorkspaceID: 100, Agent: "claude", ToID: 9, TaskID: 9, TaskTitle: "Ship", Workspace: "Backend", CreatedAt: issueT0},
+		{ID: 3, IssueID: 42, Action: entity.IssueActionLinkAdded, Actor: entity.TeamOwner{UserID: 1}, LinkID: 77, LinkKind: entity.LinkKindPullRequest,
+			LinkTitle: "r#12", LinkURL: "https://github.com/o/r/pull/12", CreatedAt: issueT0},
 	}}, f.err
+}
+
+func prLink() entity.IssueLink {
+	return entity.IssueLink{ID: 77, IssueID: 42, Kind: entity.LinkKindPullRequest, Provider: entity.LinkProviderGitHub,
+		URL: "https://github.com/o/r/pull/12", Title: "r#12", Source: entity.IssueLinkSourceAuto, FromTaskID: 9, FromTaskTitle: "Ship",
+		AddedBy: entity.TeamOwner{UserID: 1, Name: "Alice"}, ByWorkspaceID: 100, Agent: "claude", Workspace: "Backend", CreatedAt: issueT0}
+}
+
+func (f *fakeIssues) AddLink(_ context.Context, rq entity.AddIssueLinkRequest) (entity.IssueLink, error) {
+	f.link = rq
+	return prLink(), f.err
+}
+
+func (f *fakeIssues) RemoveLink(_ context.Context, ref entity.IssueRef) error {
+	f.ref = ref
+	return f.err
 }
 
 func issueApp(f *fakeIssues) *fiber.App {
@@ -257,4 +277,76 @@ func TestIssueRoutes(t *testing.T) {
 	if status != http.StatusConflict || body["version"] != float64(4) {
 		t.Errorf("a stale update answered %d %v", status, body)
 	}
+}
+
+func TestIssueLinkRoutes(t *testing.T) {
+	f := &fakeIssues{}
+	app := issueApp(f)
+	bobID := monoflake.ID(2).String()
+	issues := "/teams/" + monoflake.ID(7).String() + "/issues"
+	id42 := monoflake.ID(42).String()
+
+	// The detail and the history carry them.
+	status, body := call(t, app, bobID, http.MethodGet, issues+"/ENG-42", "")
+	expectStatus(t, "reading the issue", status, http.StatusOK, body)
+	links := body["links"].([]any)
+	l := links[0].(map[string]any)
+	if len(links) != 1 || l["kind"] != "pullRequest" || l["provider"] != "github" || l["source"] != "auto" || l["fromTaskTitle"] != "Ship" ||
+		l["workspace"] != "Backend" || l["agent"] != "claude" || l["docId"] != nil || l["fromTaskId"] != monoflake.ID(9).String() {
+		t.Errorf("the links are %v", links)
+	}
+	status, body = call(t, app, bobID, http.MethodGet, issues+"/ENG-42/history", "")
+	expectStatus(t, "reading the history", status, http.StatusOK, body)
+	third := body["activities"].([]any)[2].(map[string]any)
+	if third["action"] != "linkAdded" || third["linkId"] != monoflake.ID(77).String() || third["linkKind"] != "pullRequest" ||
+		third["linkTitle"] != "r#12" || third["linkUrl"] != "https://github.com/o/r/pull/12" {
+		t.Errorf("the link's history is %v", third)
+	}
+
+	// Add.
+	status, body = call(t, app, bobID, http.MethodPost, issues+"/"+id42+"/links", `{"url":" https://github.com/o/r/pull/12 ","title":"Fix"}`)
+	expectStatus(t, "adding a link", status, http.StatusCreated, body)
+	if f.link.Ref.IssueID != 42 || f.link.Ref.UserID != 2 || f.link.Ref.TeamID != 7 || f.link.URL != "https://github.com/o/r/pull/12" ||
+		f.link.Title != "Fix" || body["id"] != monoflake.ID(77).String() {
+		t.Errorf("added %+v, answered %v", f.link, body)
+	}
+	status, body = call(t, app, bobID, http.MethodPost, issues+"/"+id42+"/links", `{"docId":"`+monoflake.ID(70).String()+`"}`)
+	expectStatus(t, "adding a doc", status, http.StatusCreated, body)
+	if f.link.DocID != 70 {
+		t.Errorf("added %+v", f.link)
+	}
+	for what, path := range map[string]string{
+		"not JSON":             issues + "/" + id42 + "/links",
+		"a doc that is no id":  issues + "/" + id42 + "/links",
+		"by its identifier":    issues + "/ENG-42/links",
+		"in a team that is no": "/teams/!/issues/" + id42 + "/links",
+	} {
+		b := `{"url":"https://x.io"}`
+		switch what {
+		case "not JSON":
+			b = `[`
+		case "a doc that is no id":
+			b = `{"docId":"!"}`
+		}
+		status, body = call(t, app, bobID, http.MethodPost, path, b)
+		expectStatus(t, "adding "+what, status, http.StatusBadRequest, body)
+	}
+
+	// Remove.
+	status, _ = call(t, app, bobID, http.MethodDelete, issues+"/"+id42+"/links/"+monoflake.ID(77).String(), "")
+	if status != http.StatusNoContent || f.ref.IssueID != 42 || f.ref.ID != 77 || f.ref.UserID != 2 {
+		t.Errorf("removing: %d %+v", status, f.ref)
+	}
+	status, body = call(t, app, bobID, http.MethodDelete, issues+"/"+id42+"/links/!", "")
+	expectStatus(t, "removing a link that is no id", status, http.StatusBadRequest, body)
+
+	// Refusals answer as a team's do.
+	f.err = &entity.TeamError{Kind: entity.TeamConflict, Message: "the issue has this link already"}
+	status, body = call(t, app, bobID, http.MethodPost, issues+"/"+id42+"/links", `{"url":"https://x.io"}`)
+	if status != http.StatusConflict || errorMessage(body) != "the issue has this link already" {
+		t.Errorf("a link again answered %d %v", status, body)
+	}
+	f.err = entity.ErrNotFound
+	status, body = call(t, app, bobID, http.MethodDelete, issues+"/"+id42+"/links/"+monoflake.ID(77).String(), "")
+	expectStatus(t, "removing a link not found", status, http.StatusNotFound, body)
 }

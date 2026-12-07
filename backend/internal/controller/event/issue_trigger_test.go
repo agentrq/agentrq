@@ -149,7 +149,7 @@ func TestProjectTriggerEndToEnd(t *testing.T) {
 	}
 	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{},
 		&model.TeamWorkspace{}, &model.Task{}, &model.Agent{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{},
-		&model.ProjectWorkspace{}, &model.Issue{}, &model.IssueActivity{}, &model.TeamIssueCounter{}, &model.EventTrigger{},
+		&model.ProjectWorkspace{}, &model.Issue{}, &model.IssueActivity{}, &model.IssueLink{}, &model.TeamIssueCounter{}, &model.EventTrigger{},
 		&model.WorkflowStep{}); err != nil {
 		t.Fatal(err)
 	}

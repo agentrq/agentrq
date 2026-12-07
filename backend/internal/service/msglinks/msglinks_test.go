@@ -6,6 +6,7 @@ package msglinks
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
@@ -56,6 +57,17 @@ func TestURLs(t *testing.T) {
 	assert.Nil(t, URLs(""))
 	assert.Equal(t, []string{"https://a.example.com/x"}, URLs("see https://a.example.com/x.\r\nthen\rmore"))
 	assert.Empty(t, URLs("[a](https:///no-host) [b](http://) [c](/relative)"))
+}
+
+// A relative href resolves against the server's origin, as the Links panel
+// resolves it; what still is no web URL stays out.
+func TestResolved(t *testing.T) {
+	base, err := url.Parse("https://app.x.io")
+	require.NoError(t, err)
+	assert.Nil(t, Resolved("", base))
+	assert.Equal(t, []string{"https://app.x.io/pano/abc", "https://app.x.io/workspaces/w/tasks/t", "https://b.x.io/y", "https://a.example.com/x"},
+		Resolved("[spec](/pano/abc) [t](workspaces/w/tasks/t) [c](//b.x.io/y) https://a.example.com/x [again](/pano/abc) "+
+			"[m](mailto:a@x.io) [j](javascript:alert(1)) [h](https:///no-host) [bad](%zz)", base))
 }
 
 // testdata/markdown.json pins marked's own reading, every href before the URL

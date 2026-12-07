@@ -460,6 +460,9 @@ func deleteProjectParts(tx *gorm.DB, projectID int64) error {
 	if err := tx.Where("issue_id IN (?)", issues).Delete(&model.IssueActivity{}).Error; err != nil {
 		return err
 	}
+	if err := tx.Where("issue_id IN (?)", issues).Delete(&model.IssueLink{}).Error; err != nil {
+		return err
+	}
 	for _, m := range []any{&model.Issue{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}} {
 		if err := tx.Where("project_id = ?", projectID).Delete(m).Error; err != nil {
 			return err
@@ -492,7 +495,7 @@ func deleteTeamProjects(tx *gorm.DB, teamID int64) error {
 	if err := onIssues().UpdateColumn("issue_id", 0).Error; err != nil {
 		return err
 	}
-	for _, m := range []any{&model.IssueActivity{}, &model.Issue{}, &model.TeamIssueCounter{}, &model.ProjectMilestone{},
+	for _, m := range []any{&model.IssueActivity{}, &model.IssueLink{}, &model.Issue{}, &model.TeamIssueCounter{}, &model.ProjectMilestone{},
 		&model.ProjectLink{}, &model.ProjectWorkspace{}} {
 		if err := tx.Where("team_id = ?", teamID).Delete(m).Error; err != nil {
 			return err
@@ -644,6 +647,43 @@ func projectLinkRows(tx *gorm.DB, now time.Time) *gorm.DB {
 		Where("(project_links.kind <> ? OR pano_docs.expires_at > ?)", model.LinkKindPano, now)
 }
 
+// linkPanoDoc readies a member's link to a Pano doc in a team, under the
+// team's lock and the doc's, so an unshare or a delete cannot leave the
+// link behind: the doc must not have expired at now, and be userID's own or
+// shared with the team. Their own doc is shared with the team here, recorded
+// with shareAct; shared reports a share made. It returns the doc's title.
+func linkPanoDoc(tx *gorm.DB, teamID, userID, docID int64, now time.Time, share model.PanoDocShare, shareAct model.TeamManagementActivity) (title string, shared bool, err error) {
+	if err := lockTeam(tx, teamID); err != nil {
+		return "", false, err
+	}
+	if err := lockRow(tx.Model(&model.PanoDoc{}).Where("id = ? AND expires_at > ?", docID, now)); err != nil {
+		return "", false, err
+	}
+	d, err := first[model.PanoDoc](tx.Select("id, user_id, title").Where("id = ?", docID))
+	if err != nil {
+		return "", false, err
+	}
+	if _, err := member(tx, teamID, userID); err != nil {
+		return "", false, err
+	}
+	if d.UserID != userID {
+		_, err := first[model.PanoDocShare](tx.Where("team_id = ? AND doc_id = ?", teamID, docID))
+		return d.Title, false, err
+	}
+	share.TeamID, share.DocID, share.UserID = teamID, docID, userID
+	res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&share)
+	if res.Error != nil {
+		return "", false, res.Error
+	}
+	if res.RowsAffected > 0 {
+		shareAct.TeamID, shareAct.ActorUserID, shareAct.Action = teamID, userID, model.TeamActivityPanoShared
+		if err := record(tx, shareAct); err != nil {
+			return "", false, err
+		}
+	}
+	return d.Title, res.RowsAffected > 0, nil
+}
+
 // AddProjectLink adds a link to a team's project as its adder, a member,
 // last, unless the project has it (ErrProjectLinkExists) or max links (0 is
 // no cap), counted under the project's lock. A Pano doc is linked only if it
@@ -653,43 +693,17 @@ func projectLinkRows(tx *gorm.DB, now time.Time) *gorm.DB {
 // same change, recorded with shareAct; shared reports a share made.
 func (r *repository) AddProjectLink(ctx context.Context, l model.ProjectLink, max int64, share model.PanoDocShare, shareAct model.TeamManagementActivity, now time.Time) (out ProjectLinkRow, shared bool, err error) {
 	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		own := false
 		if l.Kind == model.LinkKindPano {
-			if err := lockTeam(tx, l.TeamID); err != nil {
-				return err
-			}
-			if err := lockRow(tx.Model(&model.PanoDoc{}).Where("id = ? AND expires_at > ?", l.TargetID, now)); err != nil {
-				return err
-			}
-			d, err := first[model.PanoDoc](tx.Select("id, user_id, title").Where("id = ?", l.TargetID))
+			title, made, err := linkPanoDoc(tx, l.TeamID, l.UserID, l.TargetID, now, share, shareAct)
 			if err != nil {
 				return err
 			}
 			if l.Title == "" {
-				l.Title = d.Title
+				l.Title = title
 			}
-			own = d.UserID == l.UserID
-		}
-		if _, err := member(tx, l.TeamID, l.UserID); err != nil {
+			shared = made
+		} else if _, err := member(tx, l.TeamID, l.UserID); err != nil {
 			return err
-		}
-		switch {
-		case own:
-			share.TeamID, share.DocID, share.UserID = l.TeamID, l.TargetID, l.UserID
-			res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&share)
-			if res.Error != nil {
-				return res.Error
-			}
-			if shared = res.RowsAffected > 0; shared {
-				shareAct.TeamID, shareAct.ActorUserID, shareAct.Action = l.TeamID, l.UserID, model.TeamActivityPanoShared
-				if err := record(tx, shareAct); err != nil {
-					return err
-				}
-			}
-		case l.Kind == model.LinkKindPano:
-			if _, err := first[model.PanoDocShare](tx.Where("team_id = ? AND doc_id = ?", l.TeamID, l.TargetID)); err != nil {
-				return err
-			}
 		}
 		if err := lockProject(tx, l.TeamID, l.ProjectID); err != nil {
 			return err
@@ -952,7 +966,10 @@ func dropMemberProjects(tx *gorm.DB, teamID, callerID, userID int64, at time.Tim
 		return err
 	}
 	docs := tx.Model(&model.PanoDocShare{}).Select("doc_id").Where("team_id = ? AND user_id = ?", teamID, userID)
-	return tx.Where("team_id = ? AND kind = ? AND target_id IN (?)", teamID, model.LinkKindPano, docs).Delete(&model.ProjectLink{}).Error
+	if err := tx.Where("team_id = ? AND kind = ? AND target_id IN (?)", teamID, model.LinkKindPano, docs).Delete(&model.ProjectLink{}).Error; err != nil {
+		return err
+	}
+	return tx.Where("target_id <> 0 AND team_id = ? AND kind = ? AND target_id IN (?)", teamID, model.LinkKindPano, docs).Delete(&model.IssueLink{}).Error
 }
 
 // dropWorkspaceProjects takes a workspace off the team's projects, when its
@@ -965,11 +982,18 @@ func dropWorkspaceProjects(tx *gorm.DB, teamID, workspaceID, userID int64, at ti
 	return tx.Where("team_id = ? AND workspace_id = ?", teamID, workspaceID).Delete(&model.ProjectWorkspace{}).Error
 }
 
-// dropPanoDocLinks removes the links to a Pano doc, in one team when teamID
-// is set (an unshare), or in every team (the doc deleted).
+// dropPanoDocLinks removes the project and issue links to a Pano doc, in
+// one team when teamID is set (an unshare), or in every team (the doc
+// deleted).
 func dropPanoDocLinks(tx *gorm.DB, teamID, docID int64) error {
-	if teamID != 0 {
-		return tx.Where("team_id = ? AND kind = ? AND target_id = ?", teamID, model.LinkKindPano, docID).Delete(&model.ProjectLink{}).Error
+	for _, m := range []any{&model.ProjectLink{}, &model.IssueLink{}} {
+		q := tx.Where("target_id <> 0 AND target_id = ? AND kind = ?", docID, model.LinkKindPano)
+		if teamID != 0 {
+			q = q.Where("team_id = ?", teamID)
+		}
+		if err := q.Delete(m).Error; err != nil {
+			return err
+		}
 	}
-	return tx.Where("target_id = ? AND kind = ?", docID, model.LinkKindPano).Delete(&model.ProjectLink{}).Error
+	return nil
 }
