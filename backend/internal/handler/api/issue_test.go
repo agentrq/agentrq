@@ -193,9 +193,12 @@ func TestIssueRoutes(t *testing.T) {
 	}
 
 	// Work on it.
-	status, body = call(t, app, bobID, http.MethodPost, issues+"/ENG-42/work", `{"workspaceId":"`+wsID+`","assignee":"agent","chosenAgent":"claude","chosenModel":"opus","chosenEffort":"high","allowAllCommands":true,"clearContext":true}`)
+	status, body = call(t, app, bobID, http.MethodPost, issues+"/ENG-42/work", `{"workspaceId":"`+wsID+`","assignee":"agent","chosenAgent":"claude","chosenModel":"opus","chosenEffort":"high","allowAllCommands":true,"clearContext":true,"title":"Fix it","body":"Just this"}`)
 	expectStatus(t, "working on it", status, http.StatusCreated, body)
 	w := f.work
+	if w.Title != "Fix it" || w.Body == nil || *w.Body != "Just this" {
+		t.Errorf("work asked for title %q body %v", w.Title, w.Body)
+	}
 	if w.Ref.Key != "ENG" || w.Ref.Number != 42 || w.Ref.UserID != 2 || w.WorkspaceID != 100 || w.Task.ChosenAgent != "claude" || w.Task.ChosenModel != "opus" ||
 		w.Task.ChosenEffort != "high" || !w.Task.AllowAllCommands || !w.Task.ClearContext || w.Task.Assignee != "agent" {
 		t.Errorf("work asked for %+v", w)

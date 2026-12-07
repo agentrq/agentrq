@@ -576,6 +576,14 @@ func (c *controller) WorkOnIssue(ctx context.Context, req entity.WorkOnIssueRequ
 	iss := issueEntity(r)
 	t := req.Task
 	t.WorkspaceID, t.Title, t.Body, t.Status, t.CronSchedule = req.WorkspaceID, iss.Title, c.taskBody(req.Ref.TeamID, iss), "notstarted", ""
+	if strings.TrimSpace(req.Title) != "" {
+		if t.Title, err = title(req.Title); err != nil {
+			return entity.WorkOnIssueResponse{}, invalid("a task's title is 1 to 255 characters on one line")
+		}
+	}
+	if req.Body != nil && strings.TrimSpace(*req.Body) != "" {
+		t.Body = *req.Body
+	}
 	t.CreatedBy = "human"
 	if entity.GetOrigin(ctx) == entity.OriginMCP {
 		t.CreatedBy = "agent"

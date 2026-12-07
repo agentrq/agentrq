@@ -295,6 +295,10 @@ type WorkOnIssueRequest struct {
 	Ref         IssueRef
 	WorkspaceID int64
 	Task        Task
+	// Title and Body, when given, replace the task's own: the issue's
+	// title, and its identifier, link and description.
+	Title string
+	Body  *string
 }
 
 // WorkOnIssueResponse is the issue after the task started on it, the task,

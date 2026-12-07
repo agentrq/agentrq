@@ -6726,6 +6726,8 @@ components:
         chosenAgent: { type: string }
         chosenModel: { type: string }
         chosenEffort: { type: string }
+        title: { type: string, description: 'The task''s title; the issue''s when left out or empty.' }
+        body: { type: string, description: 'The task''s body; when left out or empty, the issue''s identifier, a link to it and its description.' }
     WorkOnIssueResponse:
       type: object
       properties:

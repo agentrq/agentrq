@@ -174,7 +174,7 @@ func FromWorkOnIssueRequestViewToWorkOnIssueRequestEntity(v view.WorkOnIssueRequ
 	return &entity.WorkOnIssueRequest{Ref: ref, WorkspaceID: ws, Task: entity.Task{
 		Assignee: v.Assignee, AllowAllCommands: v.AllowAllCommands, ClearContext: v.ClearContext,
 		ChosenAgent: v.ChosenAgent, ChosenModel: v.ChosenModel, ChosenEffort: v.ChosenEffort,
-	}}
+	}, Title: v.Title, Body: v.Body}
 }
 
 func fromTeamOwnerEntity(o entity.TeamOwner) view.TeamOwner {
