@@ -37,7 +37,10 @@
             @mousedown.prevent="pick(opt)" @mousemove="active = i" data-test="property-option"
             :class="i === active ? 'bg-gray-100 dark:bg-zinc-800' : ''"
             class="flex items-center gap-2 h-8 px-2 rounded-md text-xs text-gray-800 dark:text-zinc-100 cursor-pointer select-none min-w-0">
-          <slot name="icon" :option="opt" />
+          <!-- A fixed slot, empty for a choice with no icon ("No milestone"),
+               so every name starts in the same place. The icon is decoration:
+               the choice is named by its label alone. -->
+          <span v-if="$slots.icon" class="w-4 h-4 shrink-0 flex items-center justify-center" aria-hidden="true" data-test="property-option-icon"><slot name="icon" :option="opt" /></span>
           <span class="flex-1 min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1" :class="opt.value === modelValue ? 'font-semibold' : 'font-medium'">{{ opt.label }}</span>
           <svg v-if="opt.value === modelValue" class="w-3.5 h-3.5 shrink-0 text-gray-900 dark:text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true" data-test="property-check"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>
         </li>

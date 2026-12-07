@@ -36,7 +36,10 @@
           <span class="w-3.5 shrink-0 text-gray-900 dark:text-white">
             <svg v-if="it.value === modelValue" data-test="picker-check" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>
           </span>
-          <span v-if="it.owner" class="shrink-0 flex"><OwnerAvatar :owner="it.owner" /></span>
+          <!-- One slot for a face, kept by the rows without one, so every
+               name starts in the same place; the face is decoration, its
+               name is the row's. -->
+          <span v-if="avatars" class="w-4 h-4 shrink-0 flex" aria-hidden="true" data-test="picker-avatar"><OwnerAvatar v-if="it.owner" :owner="it.owner" /></span>
           <span class="flex-1 min-w-0 truncate" :class="it.value === modelValue ? 'font-semibold' : 'font-medium'">{{ it.label }}</span>
           <span v-if="it.owners?.length" class="shrink-0 flex -space-x-1">
             <OwnerAvatar v-for="o in it.owners.slice(0, 3)" :key="o.userId ?? o.name" :owner="o" />
@@ -83,6 +86,7 @@ const active = ref(-1);
 
 const selected = computed(() => props.items.find((it) => it.value === props.modelValue) || null);
 const searchable = computed(() => props.items.length > SEARCH_THRESHOLD);
+const avatars = computed(() => props.items.some((it) => it.owner));
 const shown = computed(() => filterPickerItems(props.items, query.value));
 
 // Typing a letter in a list with no search box: the letters typed within a
