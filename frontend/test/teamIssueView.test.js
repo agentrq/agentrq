@@ -564,7 +564,8 @@ describe('TeamIssueView', () => {
     hover(openUnlink);
     await click(openUnlink);
     expect(stub('delete:Unlink the task').props.show).toBe(true);
-    expect(stub('delete:Unlink the task').props.message).toBe("Bob's task in api stops working on PLT-12. The task itself stays, and the issue keeps its status.");
+    // Another task stays linked: the issue follows it, not the status it had.
+    expect(stub('delete:Unlink the task').props.message).toBe("Bob's task in api stops working on PLT-12. The task itself stays, and the issue follows its other tasks again.");
     await emit('delete:Unlink the task', 'close');
     expect(stub('delete:Unlink the task').props.show).toBe(false);
     expect(stub('delete:Unlink the task').props.message).toBe('');
@@ -581,11 +582,11 @@ describe('TeamIssueView', () => {
     expect(toasts()).toEqual(['Failed to unlink the task']);
   });
 
-  it("a task with no owner or workspace is unlinked as its, in its workspace", async () => {
+  it("the last task, with no owner or workspace, is unlinked as the task, in its workspace, and the issue keeps its status", async () => {
     api.getIssue.mockResolvedValue(detail({ tasks: [{ ...DONE_TASK, owner: undefined, workspace: { workspaceId: 'w9' } }] }));
     await mount();
     await click($('[data-test="issue-task-unlink"]'));
-    expect(stub('delete:Unlink the task').props.message).toBe("Its's task in its workspace stops working on PLT-12. The task itself stays, and the issue keeps its status.");
+    expect(stub('delete:Unlink the task').props.message).toBe('The task in its workspace stops working on PLT-12. The task itself stays, and the issue keeps its status.');
   });
 
   it('keeps an empty milestone and parent in the icon column, and gives the due date its calendar', async () => {
