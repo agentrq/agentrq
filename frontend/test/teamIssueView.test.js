@@ -559,6 +559,7 @@ describe('TeamIssueView', () => {
 
   it("unlinks a task through DeleteModal, saying whose it is, and a refused unlink says why", async () => {
     api.unlinkIssueTask.mockResolvedValue(undefined);
+    api.getIssue.mockResolvedValue(detail({ issue: { ...ISSUE, taskId: 'k1', taskStatus: 'ongoing' } }));
     await mount();
     const [openUnlink] = $$('[data-test="issue-task-unlink"]');
     hover(openUnlink);
@@ -580,6 +581,15 @@ describe('TeamIssueView', () => {
     await click($('[data-test="issue-task-unlink"]'));
     await emit('delete:Unlink the task', 'confirm');
     expect(toasts()).toEqual(['Failed to unlink the task']);
+  });
+
+  it('unlinking a task the issue does not follow says the issue keeps its status', async () => {
+    api.getIssue.mockResolvedValue(detail({ issue: { ...ISSUE, taskId: 'k1', taskStatus: 'ongoing' } }));
+    await mount();
+    const unlinks = $$('[data-test="issue-task-unlink"]');
+    expect(unlinks).toHaveLength(2);
+    await click(unlinks[1]);
+    expect(stub('delete:Unlink the task').props.message).toBe("Alice's task in web stops working on PLT-12. The task itself stays, and the issue keeps its status.");
   });
 
   it("the last task, with no owner or workspace, is unlinked as the task, in its workspace, and the issue keeps its status", async () => {

@@ -350,7 +350,8 @@ const workspaceNames = computed(() => Object.fromEntries(tasks.value.map((t) => 
 const deleteMessage = computed(() => `Delete ${issue.value.identifier} for the whole team? Its history goes with it. Its tasks stay, and stop working on it${siblings.value.length && !parent.value ? '; its sub-issues become top-level issues' : ''}.`);
 const unlinkMessage = computed(() => (unlinking.value
   ? `${unlinking.value.owner?.name ? `${unlinking.value.owner.name}'s task` : 'The task'} in ${unlinking.value.workspace.name || 'its workspace'} stops working on ${issue.value.identifier}. The task itself stays, and the issue ${
-    tasks.value.length > 1 ? 'follows its other tasks again' : 'keeps its status'}.`
+    // It follows another only when the one leaving is the one it follows, and one is left.
+    tasks.value.length > 1 && unlinking.value.taskId === issue.value.taskId ? 'follows its other tasks again' : 'keeps its status'}.`
   : ''));
 
 const shortDate = (at) => (at ? new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '');
