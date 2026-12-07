@@ -345,6 +345,57 @@ describe('IssuesTab', () => {
     expect($$('[data-test="card"]').map((c) => c.textContent)).toEqual(['First:ongoing', 'Second:backlog']);
   });
 
+  it('a second drop before the first is saved is sent from the version the first made', async () => {
+    localStorage.setItem(VIEW_KEY, 'board');
+    const first = deferred();
+    api.updateIssue.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ version: 5, updatedAt: 'b' });
+    await mount();
+    await emit('IssueBoard', 'move', { issue: stub('IssueBoard').props.issues[0], status: 'completed', sortOrder: 5 });
+    await emit('IssueBoard', 'move', { issue: stub('IssueBoard').props.issues[0], status: 'blocked', sortOrder: 6 });
+    expect(api.updateIssue).toHaveBeenCalledTimes(1);
+    expect($$('[data-test="card"]').map((c) => c.textContent)).toEqual(['First:blocked', 'Second:backlog']);
+
+    first.resolve({ version: 4, updatedAt: 'a' });
+    await flush();
+    expect(api.updateIssue).toHaveBeenNthCalledWith(2, 't1', 'i1', { status: 'blocked', sortOrder: 6 }, 4);
+    expect(stub('IssueBoard').props.issues[0]).toMatchObject({ status: 'blocked', sortOrder: 6, version: 5 });
+    expect($('[data-test="issues-conflict"]')).toBeNull();
+  });
+
+  it('a refused move puts back only its own card, keeping what changed meanwhile', async () => {
+    localStorage.setItem(VIEW_KEY, 'board');
+    const first = deferred();
+    api.updateIssue.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ version: 2, updatedAt: 'b' });
+    await mount();
+    const [one, two] = stub('IssueBoard').props.issues;
+    await emit('IssueBoard', 'move', { issue: one, status: 'completed', sortOrder: 5 });
+    await emit('IssueBoard', 'move', { issue: two, status: 'blocked', sortOrder: 2 });
+    first.reject(failure(422, 'no'));
+    await flush();
+    expect($$('[data-test="card"]').map((c) => c.textContent)).toEqual(['First:ongoing', 'Second:blocked']);
+    expect(api.updateIssue).toHaveBeenNthCalledWith(2, 't1', 'i2', { status: 'blocked', sortOrder: 2 }, 1);
+  });
+
+  it('a read that left before a save answered keeps the saved row, and takes a newer one', async () => {
+    localStorage.setItem(VIEW_KEY, 'board');
+    api.updateIssue.mockResolvedValueOnce({ version: 4, updatedAt: 'a' });
+    await mount();
+    await emit('IssueBoard', 'move', { issue: stub('IssueBoard').props.issues[0], status: 'completed', sortOrder: 5 });
+    // The server's rows as they were before the save, and a teammate's newer PLT-2.
+    api.searchIssues.mockResolvedValueOnce(page([issue(), issue({ id: 'i2', identifier: 'PLT-2', title: 'Second', status: 'blocked', version: 2 })]));
+    await emit('IssuesToolbar', 'update:priority', 'high');
+    expect($$('[data-test="card"]').map((c) => c.textContent)).toEqual(['First:completed', 'Second:blocked']);
+    expect(stub('IssueBoard').props.issues[0].version).toBe(4);
+  });
+
+  it('a card the board passes on that the tab no longer holds is still saved from its own version', async () => {
+    localStorage.setItem(VIEW_KEY, 'board');
+    api.updateIssue.mockResolvedValueOnce({ version: 8, updatedAt: 'a' });
+    await mount();
+    await emit('IssueBoard', 'move', { issue: issue({ id: 'gone', version: 7 }), status: 'completed', sortOrder: 5 });
+    expect(api.updateIssue).toHaveBeenCalledWith('t1', 'gone', { status: 'completed', sortOrder: 5 }, 7);
+  });
+
   it('↓ from the search reaches the first row, and the first card on the board', async () => {
     await mount();
     const down = await key($('[data-test="issue-search"]'), 'ArrowDown');

@@ -499,6 +499,8 @@ describe('MilestoneModal', () => {
     state.show = true;
     await flush();
     expect(text($('[data-test=milestone-modal] h3'))).toBe('New milestone');
+    // Its icon is drawn, not left as an unknown element.
+    expect($('[data-test=milestone-modal] svg[data-mark=milestone]')).not.toBeNull();
     expect($('[data-test=milestone-delete]')).toBeNull();
     expect(text($('[data-test=milestone-save]'))).toBe('Add milestone');
     expect($('[data-test=milestone-save]').disabled).toBe(true);

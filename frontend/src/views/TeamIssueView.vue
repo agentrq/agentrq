@@ -110,14 +110,14 @@
             <dt :class="PROP">Parent</dt>
             <dd class="min-w-0">
               <PropertyMenu :model-value="issue.parentId" :options="parentOptions" aria-label="Parent" placeholder="No parent" data-test="issue-parent"
-                            :disabled="!!issue.subIssues" :locked-tip="issue.subIssues ? 'It has sub-issues of its own: one level only' : ''"
+                            :disabled="!!issue.subIssues" :locked-tip="issue.subIssues ? PARENT_LOCKED_TIP : ''"
                             @update:model-value="save({ parentId: $event })">
                 <template #icon="{ option }"><StatusIcon v-if="option?.status" :status="option.status" /></template>
               </PropertyMenu>
             </dd>
 
             <dt :class="PROP">Due date</dt>
-            <dd class="min-w-0 h-7 flex items-center"><DayButton :model-value="issue.dueDate" label="Due date" placeholder="No due date" :past-warning="!closed" @update:model-value="save({ dueDate: $event })" /></dd>
+            <dd class="min-w-0 h-7 flex items-center"><DayButton class="-ml-1" :model-value="issue.dueDate" label="Due date" placeholder="No due date" :past-warning="!closed" @update:model-value="save({ dueDate: $event })" /></dd>
 
             <dt :class="PROP" class="@max-[64rem]:hidden">Created</dt>
             <dd class="min-w-0 @max-[64rem]:hidden flex items-center gap-1.5 h-7 text-gray-600 dark:text-zinc-300" data-test="issue-created">
@@ -175,8 +175,9 @@
                     <OwnerAvatar :owner="t.owner" size="sm" title="" />
                     <span class="truncate text-gray-900 dark:text-zinc-100 [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ t.owner?.name }}</span>
                   </span>
-                  <span class="w-28 @min-[48rem]:w-40 shrink-0 truncate text-gray-500 dark:text-zinc-400 [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="issue-task-workspace">{{ t.workspace.name }}</span>
-                  <span class="flex-1 min-w-0 flex items-center gap-1.5">
+                  <!-- On a phone the agent keeps its whole name and the workspace takes what is left. -->
+                  <span class="flex-1 min-w-0 @min-[40rem]:flex-none @min-[40rem]:w-28 @min-[48rem]:w-40 shrink @min-[40rem]:shrink-0 truncate text-gray-500 dark:text-zinc-400 [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="issue-task-workspace">{{ t.workspace.name }}</span>
+                  <span class="shrink-0 @min-[40rem]:shrink @min-[40rem]:flex-1 min-w-0 flex items-center gap-1.5" data-test="issue-task-agent">
                     <template v-if="t.agent">
                       <AgentIcon :name="t.agent" />
                       <span class="truncate text-gray-700 dark:text-zinc-300 [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ agentLabel(t.agent) }}</span>
@@ -257,7 +258,8 @@ import StatusIcon from '../components/projects/StatusIcon.vue';
 import WorkOnIssueModal from '../components/projects/WorkOnIssueModal.vue';
 import { CHANGED_ELSEWHERE, linkItems, loadAllProjects, useProjectEvents } from '../composables/useProjects';
 import { debounced, historyPhrase, historyWho, issueProblem, loadAllIssues, loadHistory, openTaskNote, sortTasks } from '../composables/useIssues';
-import { useShortcuts } from '../composables/useKeyboardShortcuts';
+import { isTypingTarget, useShortcuts } from '../composables/useKeyboardShortcuts';
+import { useEscapeKey } from '../composables/useEscapeKey';
 import { useTeamMode } from '../composables/useTeamMode';
 import { useToasts } from '../composables/useToasts';
 import { useTooltipStore } from '../stores/tooltipStore';
@@ -272,7 +274,10 @@ const ICON_BUTTON = 'w-8 h-8 flex items-center justify-center rounded-md text-gr
 const PENCIL = 'M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125';
 const TRASH = 'M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0';
 const UNLINK = 'M13.181 8.68a4.503 4.503 0 011.903 6.405m-9.768-2.782L3.56 14.06a4.5 4.5 0 006.364 6.365l3.129-3.129m5.614-5.615l1.757-1.757a4.5 4.5 0 00-6.364-6.365l-4.5 4.5c-.258.26-.479.541-.661.84m1.903 6.405a4.495 4.495 0 01-1.242-.88 4.483 4.483 0 01-1.062-1.683m6.587 2.345l5.907 5.907m-5.907-5.907L8.898 8.898M2.991 2.99L8.898 8.9';
-const STATUS_LOCKED_TIP = 'The status follows the open task. Once it is closed, set it here, or unlink the task.';
+// Two short lines: the properties sit at the window's right edge, and a tip
+// centred over one must not run off it.
+const STATUS_LOCKED_TIP = 'Follows the open task: once it closes,\nset it here, or unlink the task.';
+const PARENT_LOCKED_TIP = 'It has sub-issues of its own:\none level only';
 
 const route = useRoute();
 const router = useRouter();
@@ -311,7 +316,7 @@ const projectLink = computed(() => link({ path: `/projects/${issue.value.project
 const openTask = computed(() => tasks.value.find((t) => isOpenTask(t.status)) || null);
 const openNote = computed(() => openTaskNote(issue.value.identifier, tasks.value));
 const statusReason = computed(() => {
-  if (openTask.value) return `Follows ${openTask.value.owner?.name || 'its'}'s open task`;
+  if (openTask.value) return openTask.value.owner?.name ? `Follows ${openTask.value.owner.name}'s open task` : 'Follows its open task';
   return tasks.value.length ? 'Its tasks are closed; set it by hand. The next change to a task sets it again.' : '';
 });
 const assignees = computed(() => [{ value: '', label: 'Unassigned' }, ...members.value.map((m) => ({ value: m.userId, label: m.name || m.email, owner: m }))]);
@@ -486,6 +491,15 @@ useShortcuts({
     creatingParent.value = '';
     creating.value = true;
   },
+});
+
+// Esc goes back where the issue was opened from (its project's issues, most
+// often), once no dialog, menu or field on the page has it.
+useEscapeKey(() => {
+  if (working.value || creating.value || editing.value || deleting.value || unlinking.value || isTypingTarget(document.activeElement)) return false;
+  if (window.history.state?.back) router.back();
+  else router.push(raw.value ? projectLink.value : link('/projects'));
+  return true;
 });
 
 onMounted(load);

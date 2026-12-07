@@ -133,7 +133,9 @@ watch(() => props.show, async (open) => {
   error.value = '';
   assignee.value = 'agent';
   choice.value = null;
-  title.value = `${props.issue.identifier} ${props.issue.title}`;
+  // A task's title is at most 255 characters, as an issue's is: the identifier
+  // in front of a long title is cut at the end.
+  title.value = [...`${props.issue.identifier} ${props.issue.title}`].slice(0, 255).join('');
   loading.value = true;
   // Read again: a share made in another tab counts, and the agent picker reads your workspaces.
   const [origin] = await Promise.all([

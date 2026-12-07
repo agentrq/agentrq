@@ -487,6 +487,14 @@ describe('WorkOnIssueModal', () => {
     api.workOnIssue.mockResolvedValue({ task: { id: 'tk1' } });
   });
 
+  it('cuts the title at the 255 characters a task takes when the identifier makes it longer', async () => {
+    const long = `${'é'.repeat(250)}🙂xyz`;
+    await mount(WorkOnIssueModal, props({ issue: { ...issue, title: long } }));
+    const value = $('[data-test=work-title]').value;
+    expect([...value]).toHaveLength(255);
+    expect(value).toBe(`PLT-6 ${'é'.repeat(249)}`);
+  });
+
   it('waits for your workspaces, then fills the title and the instructions from the issue', async () => {
     const origin = pending();
     api.serverOrigin.mockReturnValueOnce(origin.promise);

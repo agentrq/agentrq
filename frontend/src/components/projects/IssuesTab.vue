@@ -110,7 +110,9 @@ async function load({ quiet = false } = {}) {
       projectId: props.projectId, who: who.value, priority: priority.value, milestone: milestone.value, q: query.value,
     }));
     if (id !== latest) return;
-    issues.value = rows;
+    // A row the tab saved since this read left is newer than the read's.
+    const held = new Map(issues.value.map((i) => [i.id, i]));
+    issues.value = rows.map((r) => (held.get(r.id)?.version > r.version ? held.get(r.id) : r));
     failed.value = '';
   } catch (err) {
     if (id !== latest) return;
@@ -135,18 +137,29 @@ function reload() {
 watch([who, priority, milestone], () => load({ quiet: true }));
 watch(query, () => reloadSoon());
 
-// A card moved on the board: shown where it was dropped, then saved.
-async function move({ issue, status, sortOrder }) {
-  const before = issues.value;
-  issues.value = before.map((i) => (i.id === issue.id ? { ...i, status, sortOrder } : i));
-  try {
-    const saved = await api.updateIssue(props.teamId, issue.id, { status, sortOrder }, issue.version);
-    issues.value = issues.value.map((i) => (i.id === issue.id ? { ...i, version: saved.version, updatedAt: saved.updatedAt } : i));
-  } catch (err) {
-    issues.value = before;
-    if (err.status === 409 && err.conflict) conflict.value = true;
-    else notifyError(issueProblem(err));
-  }
+// A card moved on the board: shown where it was dropped, then saved, one
+// move after another, so a second drop is sent from the version the first
+// made. A refused move puts back only that card, as it was before it.
+const place = (id, fields) => {
+  issues.value = issues.value.map((i) => (i.id === id ? { ...i, ...fields } : i));
+};
+let moving = Promise.resolve();
+function move({ issue, status, sortOrder }) {
+  const held = issues.value.find((i) => i.id === issue.id) || issue;
+  const was = { status: held.status, sortOrder: held.sortOrder };
+  place(issue.id, { status, sortOrder });
+  moving = moving.then(async () => {
+    const version = (issues.value.find((i) => i.id === issue.id) || issue).version;
+    try {
+      const saved = await api.updateIssue(props.teamId, issue.id, { status, sortOrder }, version);
+      place(issue.id, { version: saved.version, updatedAt: saved.updatedAt });
+    } catch (err) {
+      place(issue.id, was);
+      if (err.status === 409 && err.conflict) conflict.value = true;
+      else notifyError(issueProblem(err));
+    }
+  });
+  return moving;
 }
 
 function onCreated(detail) {

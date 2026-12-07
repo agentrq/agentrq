@@ -43,6 +43,7 @@ import { nextTick, ref, watch } from 'vue';
 import FieldError from '../FieldError.vue';
 import FormField from '../FormField.vue';
 import ModalShell from '../ModalShell.vue';
+import ProjectMark from './ProjectMark.vue';
 import { createMilestone, deleteMilestone, updateMilestone } from '../../api';
 import { projectProblem } from '../../composables/useProjects';
 import { PRIMARY_BUTTON, QUIET_DANGER_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../utils/formStyles';

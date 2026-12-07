@@ -243,14 +243,14 @@ describe('TeamIssueView', () => {
     expect(stub('menu:Parent').props.options.map((o) => o.value)).toEqual(['', 'i9']);
     // With sub-issues of its own, it can't become one.
     expect(stub('menu:Parent').props.disabled).toBe(true);
-    expect(stub('menu:Parent').props.lockedTip).toBe('It has sub-issues of its own: one level only');
+    expect(stub('menu:Parent').props.lockedTip).toBe('It has sub-issues of its own:\none level only');
     expect(stub('day:Due date').props.modelValue).toBe('2026-12-20');
     expect(stub('day:Due date').props.pastWarning).toBe(true);
 
     // Status follows the open task.
     expect(stub('menu:Status').props.disabled).toBe(true);
     expect(stub('menu:Status').props.reason).toBe("Follows Bob's open task");
-    expect(stub('menu:Status').props.lockedTip).toContain('The status follows the open task');
+    expect(stub('menu:Status').props.lockedTip).toBe('Follows the open task: once it closes,\nset it here, or unlink the task.');
 
     // Sub-issues: the rejected one not counted.
     expect(text($('[data-test="subissue-progress"]'))).toBe('1 of 2 completed');
@@ -337,7 +337,7 @@ describe('TeamIssueView', () => {
   it('an open task whose owner has no name is still followed', async () => {
     api.getIssue.mockResolvedValue(detail({ tasks: [{ ...OPEN_TASK, owner: undefined }] }));
     await mount();
-    expect(stub('menu:Status').props.reason).toBe("Follows its's open task");
+    expect(stub('menu:Status').props.reason).toBe('Follows its open task');
   });
 
   it("a project the issue is in but the list doesn't hold is offered from the page's own read", async () => {
@@ -725,5 +725,47 @@ describe('TeamIssueView', () => {
     expect(options('project')[0].querySelector('svg')).not.toBeNull();
     expect(options('parent')[0].querySelector('svg')).toBeNull();
     expect(options('parent')[1].querySelector('svg')).not.toBeNull();
+  });
+  it('Esc goes back where the issue was opened from, else to its project\'s issues', async () => {
+    await mount();
+    const back = vi.spyOn(router, 'back').mockImplementation(() => {});
+    window.history.replaceState({ back: '/teams/t1/projects/p1?tab=issues' }, '');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    await flush();
+    expect(back).toHaveBeenCalledTimes(1);
+
+    window.history.replaceState(null, '');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    await flush();
+    expect(router.currentRoute.value.fullPath).toBe('/teams/t1/projects/p1?tab=issues');
+  });
+
+  it('Esc leaves an issue that is not there for Projects', async () => {
+    window.history.replaceState(null, '');
+    api.getIssue.mockRejectedValue(failure(404));
+    await mount();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    await flush();
+    expect(router.currentRoute.value.fullPath).toBe('/teams/t1/projects');
+  });
+
+  it('Esc is left alone while typing, or with a dialog of the page open', async () => {
+    window.history.replaceState(null, '');
+    await mount();
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+    field.focus();
+    const typing = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    window.dispatchEvent(typing);
+    await flush();
+    expect(typing.defaultPrevented).toBe(false);
+    field.remove();
+    for (const [open, close] of [['issue-edit', 'EditIssueModal'], ['issue-delete', null], ['add-subissue', 'NewIssueModal']]) {
+      await click($(`[data-test=${open}]`));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+      await flush();
+      expect(router.currentRoute.value.fullPath, open).toBe('/teams/t1/issues/PLT-12');
+      if (close) await emit(close, 'close');
+    }
   });
 });
