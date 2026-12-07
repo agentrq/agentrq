@@ -39,6 +39,12 @@ type WorkspaceServer struct {
 	pubsub       pubsub.Service
 	listeners    *TaskListeners
 	skills       *mcpskill.Set
+	// projects, issues and teams run the project and issue tools;
+	// registerAgent names the supervisor's agent in what they write.
+	projects      ProjectTools
+	issues        IssueTools
+	teams         TeamLister
+	registerAgent RegisterTaskAgent
 }
 
 // ForkMerger is forkmerge.Merger: the merge REST runs too, so mergeFork stops
@@ -444,6 +450,8 @@ func (s *WorkspaceServer) registerTools() {
 	mcp.AddTool(s.server, &mcp.Tool{Name: "workflows", Description: workflowsToolDescription, Annotations: mcphint.Overwrite("Manage workflows"), InputSchema: mcpevent.ActionInputSchema[WorkflowsToolParams](s.workflowsActions())}, s.handleWorkflowsTool)
 	mcp.AddTool(s.server, &mcp.Tool{Name: "machines", Description: machinesToolDescription, Annotations: mcphint.Overwrite("Manage machines and agents"), InputSchema: mcpevent.ActionInputSchema[MachinesToolParams](s.machinesActions())}, s.handleMachinesTool)
 	s.registerPanoTools()
+	mcp.AddTool(s.server, &mcp.Tool{Name: "project", Description: projectToolDescription, Annotations: mcphint.Overwrite("Manage a team's projects"), InputSchema: mcpevent.ActionInputSchema[ProjectToolParams](s.projectActions())}, s.handleProjectTool)
+	mcp.AddTool(s.server, &mcp.Tool{Name: "issue", Description: issueToolDescription, Annotations: mcphint.Write("Manage a team's issues"), InputSchema: mcpevent.ActionInputSchema[IssueToolParams](s.issueActions())}, s.handleIssueTool)
 	mcp.AddTool(s.server, &mcp.Tool{Name: "help", Description: helpToolDescription, Annotations: mcphint.Read("How to call these tools")}, s.handleHelpTool)
 	s.server.AddReceivingMiddleware(mcpevent.ActionToolsMiddleware(actionToolNames, legacyTools))
 	s.server.AddReceivingMiddleware(s.readOnlyToolsMiddleware)

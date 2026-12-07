@@ -63,6 +63,8 @@ export const SUPERVISOR_TOOLS = Object.freeze([
   'machines',
   'help',
   'pano',
+  'project',
+  'issue',
 ])
 
 const actions = (...names) => Object.freeze([...names, 'help'])
@@ -133,6 +135,17 @@ export const SUPERVISOR_ACTIONS = Object.freeze({
   ),
   machines: actions('list', 'createEnrolmentCode', 'launchAgent', 'stopAgent'),
   pano: PANO_ACTIONS,
+  project: actions(
+    'search',
+    'get',
+    'create',
+    'update',
+    'addMilestone',
+    'updateMilestone',
+    'addLink',
+    'removeLink',
+  ),
+  issue: actions('search', 'get', 'create', 'update', 'workOn', 'history'),
 })
 
 /**

@@ -240,6 +240,8 @@ func (s *WorkspaceServer) tools() []mcpevent.ActionTool {
 		{Name: "workflows", Summary: "Graphs of events and the workspaces they hand off to.", Actions: s.workflowsActions()},
 		{Name: "machines", Summary: "Machines running agentrqd, and the agents on them.", Actions: s.machinesActions()},
 		{Name: "pano", Summary: "Markdown docs every workspace of the account shares.", Actions: mcpevent.PanoActions(nil, "", 0)},
+		{Name: "project", Summary: "A team's projects, their milestones and links.", Actions: s.projectActions()},
+		{Name: "issue", Summary: "A team's issues, and starting work on one.", Actions: s.issueActions()},
 	}
 }
 
@@ -336,4 +338,4 @@ var legacyTools = map[string]mcpevent.LegacyTool{
 }
 
 // actionToolNames are the tools a flat call to is folded into a payload.
-var actionToolNames = []string{"workspace", "task", "memory", "skills", "events", "workflows", "machines", "pano"}
+var actionToolNames = []string{"workspace", "task", "memory", "skills", "events", "workflows", "machines", "pano", "project", "issue"}

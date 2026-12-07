@@ -17,8 +17,8 @@ hand each to the workspace whose agent is suited to it, and keep the human in th
 
 ## Calling the tools
 
-There are nine: `workspace`, `task`, `memory`, `skills`, `events`, `workflows`,
-`machines`, `pano` and `help`. Each takes two inputs, `action` and `payload` (the
+There are eleven: `workspace`, `task`, `memory`, `skills`, `events`, `workflows`,
+`machines`, `pano`, `project`, `issue` and `help`. Each takes two inputs, `action` and `payload` (the
 action's fields), e.g. `task {"action": "listAll", "payload": {"status": "blocked"}}`.
 Ask `help` rather than guessing a payload: with no input it lists every tool and its
 actions, `{"action": "events"}` one tool's actions, and `{"action": "events.createTrigger"}`
@@ -99,6 +99,15 @@ one action's payload with an example.
     pass a doc's `id` in the task that needs it.
     From a shell, `npx -y @agentrq/agentrq-ws@latest pano save|read|comment|attach|delete`
     moves the markdown and files through disk rather than your context, saving tokens.
+
+14. **Team projects and issues** belong to the person's teams; send `teamId` when the
+    account is in more than one. `project` searches, reads, creates and updates projects,
+    their milestones and links. `issue` searches, reads, creates (`parentId` for a
+    sub-issue) and updates issues, named by id or identifier (`ENG-42`), and reads their
+    `history`. `issue.workOn` starts a task on an issue in one of the person's workspaces
+    (`workspaceId`), after which the issue's status follows that task. Search never lists
+    archived projects or their issues, nothing is deleted here, and creating is limited
+    to 10 a minute.
 
 The server also offers the guides `agentrq://guides/new-workspace` and
 `agentrq://guides/agentrqd-setup`, and the prompts `new-workspace`, `setup-agentrqd` and

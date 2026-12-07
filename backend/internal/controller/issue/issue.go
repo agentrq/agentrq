@@ -584,7 +584,10 @@ func (c *controller) WorkOnIssue(ctx context.Context, req entity.WorkOnIssueRequ
 		t.Assignee = "agent"
 	}
 	work := &entity.IssueWork{TeamID: req.Ref.TeamID, IssueID: iss.ID, MaxWorkspaces: int64(c.caps.MaxWorkspacesPerProject)}
-	created, err := c.tasks.CreateTask(ctx, entity.CreateTaskRequest{UserID: monoflake.ID(req.Ref.UserID).String(), Task: t, Issue: work})
+	// The supervisor's task is recorded as its workspace's, as its task
+	// tool's are, so the issue's history names it.
+	created, err := c.tasks.CreateTask(ctx, entity.CreateTaskRequest{UserID: monoflake.ID(req.Ref.UserID).String(), Task: t, Issue: work,
+		BySupervisor: entity.GetAgentWorkspace(ctx) != 0})
 	if err != nil {
 		return entity.WorkOnIssueResponse{}, fromRepo(err, iss.Identifier)
 	}

@@ -29,6 +29,13 @@ A team's projects, their milestones, links and the workspaces working on them, a
 - **Events are `team.issue.created`, `team.issue.deleted` and `team.issue.updated`, `{id, action}`, to every member.** A task's event also sends `team.issue.updated` for its issue.
 - **Writes take the issue's id; only reads accept the identifier.** A write names the row and the version it read, as everywhere here; a link someone pastes is a read.
 
+## Agent tools (CoreMCP only; `handler/coremcp/project.go`, `issue.go`, `team_parts.go`)
+
+- **The supervisor's `project` and `issue` tools call the same controllers as REST**, so every rule, cap and limit holds; there are no deletes and no task linking. The workspace MCP has no project tools yet.
+- **`teamId` is required once the account is in two teams; an identifier picks its team by key, and is refused, naming both, when two of the caller's teams share the key.**
+- **Search never lists archived projects or their issues.** The repository shows an archived project's issues when the search names it, so the tool refuses that search itself.
+- **Writes go through `asSupervisor`** (supervisor workspace, client's name as the agent, `OriginMCP`). The repository stamps the agent on every history row from `attribution.AgentOf`; a `workOn` from an agent creates the task `BySupervisor`, so its rows name the workspace.
+
 ## REST (`/api/v1/teams/:teamId/projects`)
 
 Dates are calendar days (`"2027-01-15"`; `""` for none). Ids are base62. A request field left out is kept, or takes its default on a create. A DELETE takes `?version=`. Every refusal is `{"error":{"message","code"}}`; a 409 version conflict adds `"conflict":true,"version":N`.

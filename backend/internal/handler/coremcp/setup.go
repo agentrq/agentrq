@@ -76,6 +76,8 @@ var setupTools = []toolSummary{
 	{"workflows", "Build workflows out of events and the workspaces they hand off to."},
 	{"machines", "Enrol machines running agentrqd and launch or stop their agents."},
 	{"pano", "Read and write the account's shared markdown docs."},
+	{"project", "Plan a team's projects, their milestones and links."},
+	{"issue", "File, find and start work on a team's issues."},
 	{"help", "How to call the tools above."},
 }
 

@@ -28,6 +28,21 @@ func TestActionTools_EveryExampleRunsTheToolItReplaced(t *testing.T) {
 		"taskChanges":     {Tool: "task", Action: "changes"},
 		"followUpTask":    {Tool: "task", Action: "followUp"},
 		"updateTaskBody":  {Tool: "task", Action: "updateBody"},
+
+		"searchProjects":         {Tool: "project", Action: "search"},
+		"getProject":             {Tool: "project", Action: "get"},
+		"createProject":          {Tool: "project", Action: "create"},
+		"updateProject":          {Tool: "project", Action: "update"},
+		"addProjectMilestone":    {Tool: "project", Action: "addMilestone"},
+		"updateProjectMilestone": {Tool: "project", Action: "updateMilestone"},
+		"addProjectLink":         {Tool: "project", Action: "addLink"},
+		"removeProjectLink":      {Tool: "project", Action: "removeLink"},
+		"searchIssues":           {Tool: "issue", Action: "search"},
+		"getIssue":               {Tool: "issue", Action: "get"},
+		"createIssue":            {Tool: "issue", Action: "create"},
+		"updateIssue":            {Tool: "issue", Action: "update"},
+		"workOnIssue":            {Tool: "issue", Action: "workOn"},
+		"issueHistory":           {Tool: "issue", Action: "history"},
 	}
 	var recorded string
 	fps := &fakePubSub{onPublish: func(req pubsub.PublishRequest) {
@@ -216,7 +231,7 @@ func TestActionTools_RetiredNamesStillAnswer(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if want := []string{"events", "help", "machines", "memory", "pano", "skills", "task", "workflows", "workspace"}; !slices.Equal(names, want) {
+	if want := []string{"events", "help", "issue", "machines", "memory", "pano", "project", "skills", "task", "workflows", "workspace"}; !slices.Equal(names, want) {
 		t.Errorf("the supervisor lists %v, want %v", names, want)
 	}
 

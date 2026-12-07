@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -356,7 +357,7 @@ func (r *repository) CreateIssue(ctx context.Context, iss model.Issue, maxIssues
 		if err := tx.Create(&iss).Error; err != nil {
 			return err
 		}
-		who := issueActor{UserID: iss.CreatorUserID, WorkspaceID: iss.CreatedByWorkspaceID, At: iss.CreatedAt}
+		who := issueActor{UserID: iss.CreatorUserID, WorkspaceID: iss.CreatedByWorkspaceID, AgentID: attribution.AgentOf(ctx).ID, At: iss.CreatedAt}
 		if err := writeIssueActivity(tx, iss, who, model.IssueActionCreated, 0, 0); err != nil {
 			return err
 		}
@@ -655,7 +656,7 @@ func (r *repository) UpdateIssue(ctx context.Context, ch IssueChange, u IssueUpd
 		if iss.Version != ch.Version {
 			return &TeamVersionConflict{Current: iss.Version, Of: "issue"}
 		}
-		who := issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, At: ch.At}
+		who := issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, AgentID: attribution.AgentOf(ctx).ID, At: ch.At}
 		set, history, err := issueChanges(tx, iss, u, project, len(subs) > 0, locked)
 		if err != nil {
 			return err
@@ -831,7 +832,7 @@ func (r *repository) DeleteIssue(ctx context.Context, ch IssueChange) error {
 		if err != nil {
 			return err
 		}
-		who := issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, At: ch.At}
+		who := issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, AgentID: attribution.AgentOf(ctx).ID, At: ch.At}
 		for _, id := range subs {
 			if err := updateIssue(tx, id, map[string]any{"parent_id": int64(0)}, ch.At); err != nil {
 				return err
@@ -900,7 +901,7 @@ func (r *repository) CreateIssueTask(ctx context.Context, t model.Task, w IssueW
 			}
 			return err
 		}
-		who := issueActor{UserID: t.UserID, WorkspaceID: t.CreatedByWorkspaceID, At: w.At}
+		who := issueActor{UserID: t.UserID, WorkspaceID: t.CreatedByWorkspaceID, AgentID: attribution.AgentOf(ctx).ID, At: w.At}
 		if iss.AssigneeUserID == 0 {
 			if err := updateIssue(tx, iss.ID, map[string]any{"assignee_user_id": t.UserID}, w.At); err != nil {
 				return err
@@ -974,7 +975,7 @@ func (r *repository) UnlinkIssueTask(ctx context.Context, ch IssueChange, taskID
 			return err
 		}
 		issues, err := unlinkTasks(tx, tx.Model(&model.Task{}).Where("id = ? AND issue_id = ?", taskID, ch.IssueID),
-			issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, At: ch.At})
+			issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, AgentID: attribution.AgentOf(ctx).ID, At: ch.At})
 		if err != nil {
 			return err
 		}

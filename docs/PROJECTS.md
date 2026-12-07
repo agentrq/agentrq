@@ -51,6 +51,17 @@ Every change is kept in the issue's history: who changed what, from what, to wha
 
 A project shows how many of its issues are done, and who is working on them now.
 
+## Your supervisor can
+
+Your supervisor agent works on every project of your teams, as you do on the page, through its `project` and `issue` tools:
+
+- find projects and issues, by words of a name or title or by an identifier like `ENG-42`; archived projects and their issues are left out of its searches, though it can still open one by its id;
+- create and update projects, their milestones and links, and file and update issues, sub-issues included; the assignee is a member, and the status is set by hand only while no task is open on the issue;
+- start work on an issue in one of your workspaces shared with the team (`workOn`), as **Work on it in my workspace** does; the issue then follows that task;
+- read an issue's history.
+
+It cannot delete anything: projects, milestones and issues are deleted from the page. What it creates or changes is recorded as your supervisor workspace and its agent, and its creations count against the same limits as yours. When you are in more than one team it names the team; when two of your teams use the same key, it names the team with the identifier.
+
 ## When someone leaves
 
 When a member leaves or is removed, their projects and issues stay. Projects they led have no lead, issues assigned to them have no assignee, their workspaces leave the team's projects, and links to the docs they shared go with the shares. When a task is deleted, or its workspace is deleted, archived, unshared or holds its tasks back, the task stops working on its issue. Deleting a project deletes its issues; deleting an issue makes its sub-issues top level. Deleting the team deletes its projects.
