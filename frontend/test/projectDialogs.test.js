@@ -623,6 +623,16 @@ describe('NewProjectModal', () => {
     expect(text($('[data-test=new-project-modal]'))).toContain('Complete or archive one first');
   });
 
+  it('at a cap of one, says it in the singular', async () => {
+    await mount(NewProjectModal, props({ caps: { maxProjects: 1, projectCount: 1 } }));
+    expect(text($('[data-test=project-cap]'))).toBe('This team has reached its limit of 1 project.');
+  });
+
+  it('at a cap of one active project, says it in the singular', async () => {
+    await mount(NewProjectModal, props({ caps: { maxActiveProjects: 1, activeProjectCount: 1 } }));
+    expect(text($('[data-test=project-cap]'))).toBe('This team has reached its limit of 1 active project.');
+  });
+
   it('a team with no key sets one with its first project, from a suggestion, sending the team\'s version', async () => {
     api.createProject.mockResolvedValue({ project: { id: 'p1' } });
     const { state, emitted } = await mount(NewProjectModal, props({ show: false }));

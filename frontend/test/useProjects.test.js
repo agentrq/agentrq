@@ -23,7 +23,7 @@ vi.mock('../src/useEventBus', async () => {
 })
 
 import {
-  ACTIVE_STATUSES, CHANGED_ELSEWHERE, KEY_PATTERN, PROJECT_GROUP_ORDER, capReached, groupProjects, inFilter,
+  ACTIVE_STATUSES, CHANGED_ELSEWHERE, KEY_PATTERN, PROJECT_GROUP_ORDER, capReached, groupProjects, limitOf, inFilter,
   linkItems, loadAllProjects, overdue, projectProblem, suggestKey, typedKey, useProjectEvents, workspaceCandidates,
   workspaceGroups,
 } from '../src/composables/useProjects'
@@ -86,6 +86,12 @@ describe('the list', () => {
     expect(capReached({ maxProjects: 8, projectCount: 3, maxActiveProjects: 3, activeProjectCount: 2 })).toBe('')
     expect(capReached({ maxProjects: 0, projectCount: 3, maxActiveProjects: 0, activeProjectCount: 3 })).toBe('')
     expect(capReached()).toBe('')
+  })
+
+  it('names a cap in the right number, as the server does', () => {
+    expect(limitOf(1, 'active projects')).toBe('1 active project')
+    expect(limitOf(2, 'projects')).toBe('2 projects')
+    expect(limitOf(0, 'projects')).toBe('0 projects')
   })
 
   it('reads every page, naming every status, since the API reads `all` as no filter', async () => {
