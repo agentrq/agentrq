@@ -210,9 +210,19 @@ func (h *handler) renameTeam() fiber.Handler {
 			team, err := h.teams.SetIssueKey(ctx, ch, rq.IssueKey)
 			return mapper.FromTeamEntityToHTTPResponse(team), err
 		}
-		if rq.IssueKey != "" && !teamctrl.IssueKeyPattern.MatchString(rq.IssueKey) {
-			// Refused before the rename, which would land without it.
-			return nil, &entity.TeamError{Kind: entity.TeamInvalid, Message: "an issue key is exactly 3 capital letters, like ENG"}
+		if rq.IssueKey != "" {
+			// A key it would refuse is refused before the rename, which would
+			// land without it. A key, once set, never changes.
+			if !teamctrl.IssueKeyPattern.MatchString(rq.IssueKey) {
+				return nil, &entity.TeamError{Kind: entity.TeamInvalid, Message: "an issue key is exactly 3 capital letters, like ENG"}
+			}
+			cur, err := h.teams.GetTeam(ctx, ch.UserID, ch.TeamID)
+			if err != nil {
+				return nil, err
+			}
+			if cur.IssueKey != "" && cur.IssueKey != rq.IssueKey {
+				return nil, &entity.TeamError{Kind: entity.TeamConflict, Message: "the team's issue key is set already and never changes"}
+			}
 		}
 		team, err := h.teams.RenameTeam(ctx, ch, rq.Name)
 		if err != nil || rq.IssueKey == "" {

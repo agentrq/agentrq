@@ -258,12 +258,19 @@ func TestTeamIssueKeyRoute(t *testing.T) {
 	if status != http.StatusOK || body["name"] != "platform 2" || body["issueKey"] != "PLT" || body["version"] != float64(3) {
 		t.Errorf("a rename and a key answered %d %v", status, body)
 	}
-	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"issueKey":"ENG","version":3}`)
+	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"name":"platform 3","issueKey":"ENG","version":3}`)
 	if status != http.StatusConflict || errorMessage(body) != "the team's issue key is set already and never changes" {
 		t.Errorf("another key answered %d %v", status, body)
 	}
+	// Neither landed: the team keeps its name.
+	if _, got := call(t, app, aliceID, http.MethodGet, team, ""); got["name"] != "platform 2" || got["version"] != float64(3) {
+		t.Errorf("after another key with a rename, the team is %v", got)
+	}
+	status, body = call(t, app, daveID, http.MethodPatch, team, `{"name":"mine","issueKey":"PLT","version":3}`)
+	expectStatus(t, "a stranger's rename and key", status, http.StatusNotFound, body)
 	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"issueKey":"PLT","version":3}`)
-	if status != http.StatusOK || body["issueKey"] != "PLT" || body["version"] != float64(4) {
+	// Changing nothing, it leaves the team's version as it was.
+	if status != http.StatusOK || body["issueKey"] != "PLT" || body["version"] != float64(3) {
 		t.Errorf("the same key again answered %d %v", status, body)
 	}
 }
