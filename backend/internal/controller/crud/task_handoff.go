@@ -87,6 +87,7 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 		if err := c.repository.CreateMessage(ctx, msg); err != nil {
 			return nil, err
 		}
+		c.issueLinks.FromMessage(ctx, m, msg)
 		c.emitEvent(ctx, entity.CRUDEvent{Action: entity.ActionMessageCreate, WorkspaceID: req.WorkspaceID, UserID: uid,
 			ResourceType: entity.ResourceMessage, ResourceID: msg.ID, Actor: entity.ActorHuman})
 	}

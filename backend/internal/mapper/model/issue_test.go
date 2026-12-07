@@ -28,6 +28,11 @@ func TestIssueEnumsMapByName(t *testing.T) {
 			t.Errorf("action %v maps to %v", a, e)
 		}
 	}
+	for src := model.IssueLinkSourceUnknown; src <= model.IssueLinkSourceAuto+1; src++ {
+		if e := FromIssueLinkSourceModelToEntity(src); e.String() != src.String() {
+			t.Errorf("source %v maps to %v", src, e)
+		}
+	}
 	if got := FromIssueStatusEntitiesToModels([]entity.IssueStatus{entity.IssueStatusOngoing}); len(got) != 1 || got[0] != model.IssueStatusOngoing {
 		t.Errorf("statuses map to %v", got)
 	}

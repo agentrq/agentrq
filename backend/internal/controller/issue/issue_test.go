@@ -131,7 +131,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{},
 		&model.TeamWorkspace{}, &model.Task{}, &model.TaskStateTransition{}, &model.Agent{}, &model.Project{}, &model.ProjectMilestone{},
-		&model.ProjectWorkspace{}, &model.Issue{}, &model.IssueActivity{}, &model.TeamIssueCounter{}); err != nil {
+		&model.ProjectWorkspace{}, &model.Issue{}, &model.IssueActivity{}, &model.IssueLink{}, &model.TeamIssueCounter{}, &model.PanoDoc{}, &model.PanoDocShare{}, &model.TeamManagementActivity{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range []any{

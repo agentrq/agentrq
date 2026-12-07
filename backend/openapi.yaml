@@ -2785,11 +2785,18 @@ paths:
                     items: { $ref: '#/components/schemas/EventTrigger' }
     post:
       tags: [Events]
-      summary: Subscribe a workspace to an event
+      summary: Subscribe a workspace or a team's project to an event
       description: |
         `{{EVENT_PAYLOAD}}` and `{{EVENT_FAQ}}` are substituted into `body`
         when the trigger fires. The title is static text and is never
         substituted.
+
+        A trigger names `workspaceId` (a task is created there) or
+        `projectId` (an issue is created in that team project, in
+        notstarted, as the trigger's owner), never both. A trigger into a
+        project takes no `emitEventId`; its assignee, schedule and command
+        rule are not stored. The caller must be in the project's team, and
+        the project not archived (409).
       requestBody:
         required: true
         content:
@@ -2804,6 +2811,9 @@ paths:
                 type: object
                 properties:
                   eventTrigger: { $ref: '#/components/schemas/EventTrigger' }
+        '403': { description: 'Projects are turned off on this server (a trigger into a project)' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: The project is archived }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /events/{id}/triggers/{triggerID}:
@@ -2842,13 +2852,25 @@ paths:
       - $ref: '#/components/parameters/EventId'
     get:
       tags: [Events]
-      summary: Tasks spawned by this event
+      summary: Tasks and issues spawned by this event
+      description: |
+        The tasks the event's triggers created, and the issues they created
+        in the team projects the caller is in, newest first. Issues come
+        without their descriptions.
       responses:
         '200':
           description: OK
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/TaskList' }
+              schema:
+                type: object
+                properties:
+                  tasks:
+                    type: array
+                    items: { $ref: '#/components/schemas/Task' }
+                  issues:
+                    type: array
+                    items: { $ref: '#/components/schemas/Issue' }
 
   # ── Hooks ───────────────────────────────────────────────────────────────────
   /hooks:
@@ -4656,6 +4678,47 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/IssueHistoryResponse' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /teams/{teamId}/issues/{issueId}/links:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/IssueId'
+    post:
+      tags: [Team issues]
+      summary: Link a Pano doc or a URL to an issue
+      description: 'By hand; the links in the messages and the body of its tasks are copied on by the server. Exactly one of `docId` and `url`. A doc of your own is shared with the team in the same change; anyone else''s must already be shared with it. A URL is http or https, at most 2048 characters; one to a Pano doc on this server is linked as that doc, and one to the issue itself is refused. A link removed before is shown again. 409 when the issue already shows the link; 429 at its cap of links, removed ones included.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IssueLinkRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IssueLink' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamRefused' }
+        '422': { $ref: '#/components/responses/TeamRefused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /teams/{teamId}/issues/{issueId}/links/{linkId}:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/IssueId'
+      - { name: linkId, in: path, required: true, schema: { type: string }, description: Link ID (base62). }
+    delete:
+      tags: [Team issues]
+      summary: Remove a link from an issue
+      description: 'Any member. The link is hidden for good: a later mention in one of its tasks does not bring it back, and it still counts toward the cap. A Pano doc stays shared with the team.'
+      responses:
+        '204': { description: Done }
         '400': { $ref: '#/components/responses/InvalidPayload' }
         '403': { $ref: '#/components/responses/AccessDenied' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -6502,10 +6565,15 @@ components:
         id: { type: string }
         createdAt: { type: string, format: date-time }
         eventId: { type: string }
-        workspaceId: { type: string }
+        workspaceId:
+          type: string
+          description: The workspace a task is created in; absent for a trigger into a project.
+        projectId:
+          type: string
+          description: The team project an issue is created in; absent for a trigger into a workspace.
         title: { type: string }
         body: { type: string }
-        assignee: { type: string, enum: [human, agent] }
+        assignee: { type: string, enum: [human, agent, ""] }
         cronSchedule: { type: string }
         allowAllCommands: { type: boolean }
         emitEventId:
@@ -6516,8 +6584,10 @@ components:
 
     EventTriggerInput:
       type: object
+      description: Names `workspaceId` or `projectId`, never both.
       properties:
         workspaceId: { type: string }
+        projectId: { type: string }
         title: { type: string }
         body: { type: string }
         assignee: { type: string, enum: [human, agent] }
@@ -6670,6 +6740,35 @@ components:
           type: array
           description: The tasks that work or worked on it, newest first.
           items: { $ref: '#/components/schemas/IssueTask' }
+        links:
+          type: array
+          description: Its links, oldest first, without removed ones or expired Pano docs.
+          items: { $ref: '#/components/schemas/IssueLink' }
+    IssueLink:
+      type: object
+      properties:
+        id: { type: string }
+        issueId: { type: string }
+        kind: { type: string, enum: [task, pullRequest, issue, run, pano, external] }
+        provider: { type: string, enum: [agentrq, github, gitlab, other] }
+        url: { type: string, description: Absent for a Pano doc. }
+        docId: { type: string, description: The Pano doc's ID; absent for a URL. }
+        taskId: { type: string, description: The task a task link names. }
+        title: { type: string, description: 'The link''s name: a Pano doc''s title as it is now.' }
+        source: { type: string, enum: [manual, auto], description: 'Added by a member, or copied from one of its tasks.' }
+        fromTaskId: { type: string, description: The task an auto link was found in. }
+        fromTaskTitle: { type: string, description: 'That task''s title, while it still works on the issue.' }
+        addedBy: { $ref: '#/components/schemas/TeamOwner' }
+        byWorkspaceId: { type: string, description: The workspace whose agent added or wrote it. }
+        agent: { type: string, description: The agent that wrote it. }
+        workspace: { type: string, description: The team workspace that agent's workspace shows in. }
+        createdAt: { type: string, format: date-time }
+    IssueLinkRequest:
+      type: object
+      properties:
+        url: { type: string, maxLength: 2048 }
+        title: { type: string, description: 'A URL''s name; its page''s, built from the URL, otherwise.' }
+        docId: { type: string }
     SearchIssuesResponse:
       type: object
       properties:
@@ -6693,6 +6792,10 @@ components:
         taskId: { type: string, description: A linked or unlinked task. }
         taskTitle: { type: string }
         workspace: { type: string, description: The team workspace a linked or unlinked task shows in. }
+        linkId: { type: string, description: An added or removed link. }
+        linkKind: { type: string, enum: [task, pullRequest, issue, run, pano, external] }
+        linkTitle: { type: string }
+        linkUrl: { type: string, description: Absent for a Pano doc. }
         createdAt: { type: string, format: date-time }
     IssueHistoryResponse:
       type: object

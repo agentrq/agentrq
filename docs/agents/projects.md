@@ -1,4 +1,4 @@
-# Team projects and issues (`controller/project`, `controller/issue`, `repository/base/project.go`, `issue.go`, `issue_follow.go`)
+# Team projects and issues (`controller/project`, `controller/issue`, `controller/issuelink`, `repository/base/project.go`, `issue.go`, `issue_follow.go`, `issue_link.go`)
 
 A team's projects, their milestones, links and the workspaces working on them, and the issues in them.
 
@@ -15,6 +15,7 @@ A team's projects, their milestones, links and the workspaces working on them, a
 - **A URL pointing to one of this server's Pano docs is stored as a doc link.** Every other URL is classified by `service/linkclass`, which mirrors `classifyLink` in `frontend/src/composables/useTaskLinks.js`; both are tested against `linkclass/testdata/classify.json`, so change both together. Only http and https URLs of at most 2048 characters are accepted. `key_hash` (xxhash of the link's key) keeps `/pull/12` and `/pull/12/files` from being two links.
 - **Only a workspace's owner puts it on a project or takes it off, and only for one shared with the team with its tasks visible.** A fork stands for its parent.
 - **A part goes in the same transaction as what it rests on.** That means team delete; a member leaving or removed (their lead, their workspaces, links to their docs); an unshare, or `SetWorkspaceShare` holding tasks back; workspace delete and archive; Pano doc delete (also the expiry sweep) and unshare. A new path that ends one of these must clear the parts too. `TestProjectPartsGoWithWhatTheyRestOn` lists them.
+- **An event trigger into a project is one of its parts** ([events note](events.md)): project delete, team delete and the owner leaving delete it in the same transaction; archiving keeps it.
 - **Events go on the account stream as `team.project.created`, `team.project.deleted` or `team.project.updated`, with payload `{id, action}`.** Every change to a milestone, link or workspace is `updated`. Members are read at each event.
 - **A clean-up path sends `team.project.updated` with no `id`, and every open project page of the team reads again.** It sends no project event of its own: the team controller sends `ActionProjectPartsDrop` (never counted by telemetry) after a leave, removal, unshare, tasks held back or doc unshare, and the stream sends a workspace update or delete, or a Pano doc delete, to all of its owner's teams, since the shares that named them may be gone. Without it a teammate's open page keeps showing the removed lead, workspace or link.
 - **The repository's tests run on Postgres in CI only when their names match the `-run` filter** in `.github/workflows/backend.yml`. Name a new one `TestProject…` (or `…Issue…`).
@@ -31,6 +32,24 @@ A team's projects, their milestones, links and the workspaces working on them, a
 - **Every clean-up that ends a task, workspace, share or membership clears its issue parts in its own transaction** (task delete and move, workspace delete and archive, unshare and hidden tasks, leave, team delete) and reports them through `base.WithTouchedIssues`. The controller emits one `ActionIssueSync` per issue, which telemetry does not count. A new path that unlinks tasks must do both.
 - **Events are `team.issue.created`, `team.issue.deleted` and `team.issue.updated`, `{id, action}`, to every member.** A task's event also sends `team.issue.updated` for its issue.
 - **Writes take the issue's id; only reads accept the identifier.** A write names the row and the version it read, as everywhere here; a link someone pastes is a read.
+
+## Issue links
+
+- **A task on an issue copies the links in its messages and its body onto the issue, from the controllers that save them** (`issuelink.Copier`, called with the task row they already hold). A repository message write knows no `issue_id`, and reading it there would cost every task a statement. A task on no issue returns before any statement; `TestATaskOnNoIssueSendsNoStatement` counts them. A new path that saves a message must call `FromMessage` too.
+- **The copy runs after the message commits and is best effort.** A failure is logged and never fails the message.
+- **A card updated in place copies only the card the update brings, and only from a message of that task**: `SystemGetMessage` reads any task's message, and the update reaching no row still returns nil, so without the check a task's issue gets another task's links.
+- **A relative link is resolved against the server's origin** (`msglinks.Resolved`), as the Links panel resolves it, so `[spec](/pano/…)` reaches the issue too.
+- **A removed link keeps its row with `removed_at` set, so the next mention does nothing** (`ON CONFLICT DO NOTHING` on `(issue_id, key_hash)`). Adding it back by hand clears `removed_at`. The cap counts removed rows too, under the issue's lock.
+- **A Pano doc is copied only while it is shared with the team,** read after the team's lock and the doc's row lock, as a project link reads it. A link to the issue's own page is skipped.
+- **Adding or removing a link changes no version**, so it never makes someone's edit conflict. It writes a `linkAdded` or `linkRemoved` history row and sends `team.issue.updated`.
+- **A link goes with what it rests on, in the same transaction**: the issue, its project, the team, the doc (deleted or unshared), a leaving member's docs, and a linked task (deleted, alone or with its workspace). `TestIssueLinksGoWithWhatTheyRestOn` lists them.
+
+## Agent tools (CoreMCP only; `handler/coremcp/project.go`, `issue.go`, `team_parts.go`)
+
+- **The supervisor's `project` and `issue` tools call the same controllers as REST**, so every rule, cap and limit holds; there are no deletes and no task linking. The workspace MCP has no project tools yet.
+- **`teamId` is required once the account is in two teams; an identifier picks its team by key, and is refused, naming both, when two of the caller's teams share the key.**
+- **Search never lists archived projects or their issues.** The repository shows an archived project's issues when the search names it, so the tool refuses that search itself.
+- **Writes go through `asSupervisor`** (supervisor workspace, client's name as the agent, `OriginMCP`). The repository stamps the agent on every history row from `attribution.AgentOf`; a `workOn` from an agent creates the task `BySupervisor`, so its rows name the workspace.
 
 ## REST (`/api/v1/teams/:teamId/projects`)
 
@@ -154,7 +173,23 @@ Answers the detail: `{"issue":{…},"parent":null,"subIssues":[],"tasks":[]}`, w
     "from":"backlog","to":"ongoing","createdAt":"…"}],"nextCursor":""}
   ```
 
-  `action` is created, statusChanged, assigneeChanged, taskLinked, taskUnlinked, priorityChanged, projectChanged, milestoneChanged, parentChanged or edited. `fromId`/`toId` are present for a member, project, milestone or parent; `taskId` and `workspace` for a linked or unlinked task, and `taskTitle` only while that task still works on the issue: once unlinked (its share ended or hid its tasks, its owner left) the title is its owner's again.
+  `action` is created, statusChanged, assigneeChanged, taskLinked, taskUnlinked, priorityChanged, projectChanged, milestoneChanged, parentChanged, edited, linkAdded or linkRemoved. `fromId`/`toId` are present for a member, project, milestone or parent; `taskId` and `workspace` for a linked or unlinked task, and `taskTitle` only while that task still works on the issue: once unlinked (its share ended or hid its tasks, its owner left) the title is its owner's again.
+
+### Links
+
+The detail's `links` are oldest first, without removed links or expired docs:
+
+```json
+{"id":"…","issueId":"…","kind":"pullRequest","provider":"github","url":"https://github.com/o/r/pull/12","title":"r#12",
+ "source":"auto","fromTaskId":"…","fromTaskTitle":"Fix login","addedBy":{"userId":"…","name":"Bob","picture":""},
+ "byWorkspaceId":"…","agent":"claude","workspace":"Backend","createdAt":"…"}
+```
+
+`source` is manual or auto. `fromTaskTitle` is set while that task still works on the issue. A doc link has `docId` and no `url`; a task link has `taskId` too.
+
+- `POST …/:issueId/links` with exactly one of `{"url":"…","title":""}` and `{"docId":"…"}` → 201, the link. 409 when the issue shows it already; 422 for the issue's own page.
+- `DELETE …/:issueId/links/:linkId` → 204.
+- The history's `linkAdded` and `linkRemoved` carry `linkId`, `linkKind`, `linkTitle` and `linkUrl`.
 
 ### Work on it: `POST /teams/:teamId/issues/:issueId/work` → 201
 

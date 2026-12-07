@@ -237,6 +237,10 @@ type Repository interface {
 	CreateIssueTask(ctx context.Context, t model.Task, w IssueWork) (IssueWorkResult, error)
 	UnlinkIssueTask(ctx context.Context, ch IssueChange, taskID int64) error
 	ListIssueTeams(ctx context.Context, issueIDs []int64) ([]model.Issue, error)
+	ListIssueLinks(ctx context.Context, issueID int64, now time.Time) ([]IssueLinkRow, error)
+	CopyIssueLinks(ctx context.Context, c IssueLinkCopy) (int64, int, error)
+	AddIssueLink(ctx context.Context, l model.IssueLink, max int64, share model.PanoDocShare, shareAct model.TeamManagementActivity, now time.Time) (IssueLinkRow, bool, error)
+	RemoveIssueLink(ctx context.Context, ch IssueChange, linkID int64) error
 	ListTeamPanoDocs(ctx context.Context, teamID int64, now time.Time) ([]TeamPanoDocRow, error)
 	PanoDocOwnerInTeam(ctx context.Context, userID, teamID, docID int64) (PanoDocOwner, error)
 	SharedPanoDocOwner(ctx context.Context, userID, docID int64) (PanoDocOwner, error)
@@ -477,8 +481,17 @@ type Repository interface {
 	UpdateEventTrigger(ctx context.Context, id int64, userID int64, t model.EventTrigger) (model.EventTrigger, error)
 	DeleteEventTrigger(ctx context.Context, id int64, userID int64) error
 	// SystemDeleteOrphanedEventRouting deletes the triggers and workflow steps
-	// whose workspace is deleted or archived, returning how many rows went.
+	// whose workspace is deleted or archived, and the triggers into a project
+	// that is deleted or whose team their owner left, returning how many
+	// rows went. A trigger into an archived project stays, as the project's
+	// other parts do.
 	SystemDeleteOrphanedEventRouting(ctx context.Context) (int64, error)
+	// CreateTriggeredIssue creates an event trigger's issue in its project's
+	// team, as CreateIssue does.
+	CreateTriggeredIssue(ctx context.Context, iss model.Issue, maxIssues int64) (IssueRow, error)
+	// ListEventIssues is the issues an event's triggers created, in the
+	// teams userID is in.
+	ListEventIssues(ctx context.Context, userID, eventID int64) ([]IssueRow, error)
 	ListTasksByTriggerID(ctx context.Context, triggerID int64, userID int64) ([]model.Task, error)
 
 	// Workflows
@@ -782,6 +795,10 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.PanoDocTask{}).Error; err != nil {
 		return err
 	}
+	// Issues' links naming its tasks: links to tasks that are gone.
+	if err := tx.Where("target_id <> 0 AND kind = ? AND target_id IN (?)", model.LinkKindTask, taskIDs).Delete(&model.IssueLink{}).Error; err != nil {
+		return err
+	}
 	// Skills belong to the account and stay; only their being on here goes.
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.WorkspaceSkill{}).Error; err != nil {
 		return err
@@ -938,6 +955,9 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 			return err
 		}
 		if err := tx.Model(&model.IssueActivity{}).Where("actor_user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.IssueLink{}).Where("added_by_user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
 			return err
 		}
 
@@ -1361,6 +1381,10 @@ func (r *repository) DeleteTask(ctx context.Context, workspaceID, taskID int64, 
 			return err
 		}
 		if err := tx.Where("task_id = ?", taskID).Delete(&model.PanoDocTask{}).Error; err != nil {
+			return err
+		}
+		// Issues' links naming it: a link to a task that is gone.
+		if err := tx.Where("target_id <> 0 AND target_id = ? AND kind = ?", taskID, model.LinkKindTask).Delete(&model.IssueLink{}).Error; err != nil {
 			return err
 		}
 
@@ -2621,12 +2645,22 @@ func (r *repository) SystemDeleteOrphanedEventRouting(ctx context.Context) (int6
 	var deleted int64
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		workspaceIDs := tx.Model(&model.Workspace{}).Select("id").Where("archived_at IS NULL")
-		for _, m := range []any{&model.EventTrigger{}, &model.WorkflowStep{}} {
-			res := tx.Where("workspace_id NOT IN (?)", workspaceIDs).Delete(m)
-			if res.Error != nil {
-				return res.Error
+		// A trigger into a project names no workspace: it goes when its
+		// project does, or its owner leaves the project's team.
+		for _, res := range []func() *gorm.DB{
+			func() *gorm.DB {
+				return tx.Where("project_id = 0 AND workspace_id NOT IN (?)", workspaceIDs).Delete(&model.EventTrigger{})
+			},
+			func() *gorm.DB {
+				return tx.Where("workspace_id NOT IN (?)", workspaceIDs).Delete(&model.WorkflowStep{})
+			},
+			func() *gorm.DB { return deleteOrphanedProjectTriggers(tx) },
+		} {
+			r := res()
+			if r.Error != nil {
+				return r.Error
 			}
-			deleted += res.RowsAffected
+			deleted += r.RowsAffected
 		}
 		return nil
 	})
@@ -2639,7 +2673,7 @@ func (r *repository) SystemDeleteOrphanedEventRouting(ctx context.Context) (int6
 // ── EventTriggers ──────────────────────────────────────────────────────────────
 
 func (r *repository) CreateEventTrigger(ctx context.Context, t model.EventTrigger) (model.EventTrigger, error) {
-	if err := r.conn(ctx).Create(&t).Error; err != nil {
+	if err := saveEventTrigger(r.conn(ctx), t, (*gorm.DB).Create); err != nil {
 		return model.EventTrigger{}, err
 	}
 	return t, nil
@@ -2695,8 +2729,9 @@ func (r *repository) UpdateEventTrigger(ctx context.Context, id int64, userID in
 	existing.CronSchedule = t.CronSchedule
 	existing.AllowAllCommands = t.AllowAllCommands
 	existing.EmitEventID = t.EmitEventID
+	existing.ProjectID = t.ProjectID
 	existing.UpdatedAt = time.Now()
-	if err := r.conn(ctx).Save(&existing).Error; err != nil {
+	if err := saveEventTrigger(r.conn(ctx), existing, (*gorm.DB).Save); err != nil {
 		return model.EventTrigger{}, err
 	}
 	return existing, nil

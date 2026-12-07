@@ -177,6 +177,59 @@ type IssueDetail struct {
 	Parent    *Issue
 	SubIssues []Issue
 	Tasks     []IssueTask
+	Links     []IssueLink
+}
+
+// IssueLinkSource is how a link reached an issue: added by a member, or
+// copied from one of its tasks.
+type IssueLinkSource uint8
+
+const (
+	IssueLinkSourceUnknown IssueLinkSource = iota
+	IssueLinkSourceManual
+	IssueLinkSourceAuto
+)
+
+func (s IssueLinkSource) String() string {
+	switch s {
+	case IssueLinkSourceManual:
+		return "manual"
+	case IssueLinkSourceAuto:
+		return "auto"
+	}
+	return "unknown"
+}
+
+// IssueLink is an issue's link: a Pano doc (DocID) or a URL. FromTaskID is
+// the task an auto link was found in, FromTaskTitle its title while it
+// still works on the issue; AddedBy the member, or that task's owner;
+// Agent and Workspace the agent and team workspace that wrote it.
+type IssueLink struct {
+	ID            int64
+	IssueID       int64
+	Kind          LinkKind
+	Provider      LinkProvider
+	URL           string
+	DocID         int64
+	TaskID        int64
+	Title         string
+	Source        IssueLinkSource
+	FromTaskID    int64
+	FromTaskTitle string
+	AddedBy       TeamOwner
+	ByWorkspaceID int64
+	Agent         string
+	Workspace     string
+	CreatedAt     time.Time
+}
+
+// AddIssueLinkRequest adds a Pano doc (DocID) or a URL, with an optional
+// title, to a team's issue (Ref.IssueID).
+type AddIssueLinkRequest struct {
+	Ref   IssueRef
+	URL   string
+	Title string
+	DocID int64
 }
 
 // IssueActivity is a row of an issue's history. From and To are the values
@@ -196,7 +249,13 @@ type IssueActivity struct {
 	TaskID        int64
 	TaskTitle     string
 	Workspace     string
-	CreatedAt     time.Time
+	// LinkID, LinkKind, LinkTitle and LinkURL are an added or removed
+	// link's.
+	LinkID    int64
+	LinkKind  LinkKind
+	LinkTitle string
+	LinkURL   string
+	CreatedAt time.Time
 }
 
 // IssueActivityPage is a page of an issue's history; NextCursor is 0 on the
@@ -263,6 +322,17 @@ type CreateIssueRequest struct {
 	Fields IssueFields
 }
 
+// TriggeredIssueRequest creates an issue in a project for an event's
+// trigger, as its owner, UserID: TriggerID is the event's id, as a
+// triggered task's is.
+type TriggeredIssueRequest struct {
+	UserID      int64
+	ProjectID   int64
+	TriggerID   int64
+	Title       string
+	Description string
+}
+
 // UpdateIssueRequest changes an issue from Version.
 type UpdateIssueRequest struct {
 	UserID  int64
@@ -299,6 +369,9 @@ type WorkOnIssueRequest struct {
 	// title, and its identifier, link and description.
 	Title string
 	Body  *string
+	// BySupervisor says the supervisor's issue tool starts it, so the task
+	// is put down to the supervisor workspace, as its task tool's are.
+	BySupervisor bool
 }
 
 // WorkOnIssueResponse is the issue after the task started on it, the task,

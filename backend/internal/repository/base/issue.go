@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
@@ -128,8 +129,8 @@ type IssueTaskRow struct {
 
 // IssueActivityRow is a row of an issue's history with names for its ids:
 // the actor and agent; the members, projects or milestones it moved between
-// (FromName, ToName); the parents' numbers; and a linked task's title and
-// team workspace.
+// (FromName, ToName); the parents' numbers; a linked task's title and team
+// workspace; and an added or removed link's kind, title and URL.
 type IssueActivityRow struct {
 	model.IssueActivity
 	ActorName         string
@@ -141,6 +142,9 @@ type IssueActivityRow struct {
 	ToNumber          int64
 	TaskTitle         string
 	TeamWorkspaceName string
+	LinkKind          model.LinkKind
+	LinkTitle         string
+	LinkURL           string
 }
 
 // ProjectIssueCount is how many of a project's issues are in a status.
@@ -358,7 +362,7 @@ func (r *repository) CreateIssue(ctx context.Context, iss model.Issue, maxIssues
 		if err := tx.Create(&iss).Error; err != nil {
 			return err
 		}
-		who := issueActor{UserID: iss.CreatorUserID, WorkspaceID: iss.CreatedByWorkspaceID, At: iss.CreatedAt}
+		who := issueActor{UserID: iss.CreatorUserID, WorkspaceID: iss.CreatedByWorkspaceID, AgentID: attribution.AgentOf(ctx).ID, At: iss.CreatedAt}
 		if err := writeIssueActivity(tx, iss, who, model.IssueActionCreated, 0, 0); err != nil {
 			return err
 		}
@@ -502,7 +506,8 @@ func (r *repository) ListIssueActivities(ctx context.Context, issueID int64, lim
 			"COALESCE(fu.name, fp.name, fm.name, '') AS from_name, COALESCE(tu.name, tp.name, tm.name, '') AS to_name, "+
 			"COALESCE(fi.number, 0) AS from_number, COALESCE(ti.number, 0) AS to_number, "+
 			"CASE WHEN lt.issue_id = issue_activities.issue_id THEN lt.title ELSE '' END AS task_title, "+
-			"COALESCE(team_workspaces.name, '') AS team_workspace_name").
+			"COALESCE(team_workspaces.name, '') AS team_workspace_name, "+
+			"COALESCE(li.kind, 0) AS link_kind, COALESCE(li.title, '') AS link_title, COALESCE(li.url, '') AS link_url").
 		Joins("JOIN issues ON issues.id = issue_activities.issue_id").
 		Joins("LEFT JOIN users AS actors ON actors.id = issue_activities.actor_user_id").
 		Joins("LEFT JOIN agents ON agents.id = issue_activities.agent_id AND issue_activities.agent_id <> 0").
@@ -516,6 +521,8 @@ func (r *repository) ListIssueActivities(ctx context.Context, issueID int64, lim
 		Joins("LEFT JOIN issues AS ti ON ti.id = issue_activities.to_value AND issue_activities.action = ?", model.IssueActionParentChanged).
 		Joins("LEFT JOIN tasks AS lt ON (lt.id = issue_activities.to_value AND issue_activities.action = ?) "+
 			"OR (lt.id = issue_activities.from_value AND issue_activities.action = ?)", linked, unlinked).
+		Joins("LEFT JOIN issue_links AS li ON li.issue_id = issue_activities.issue_id AND ((li.id = issue_activities.to_value AND issue_activities.action = ?) "+
+			"OR (li.id = issue_activities.from_value AND issue_activities.action = ?))", model.IssueActionLinkAdded, model.IssueActionLinkRemoved).
 		Joins("LEFT JOIN workspaces AS curws ON curws.id = lt.workspace_id").
 		Joins("LEFT JOIN workspace_shares ON "+shareOfWorkspace).
 		Joins("LEFT JOIN team_workspaces ON team_workspaces.id = workspace_shares.team_workspace_id").
@@ -687,7 +694,7 @@ func (r *repository) UpdateIssue(ctx context.Context, ch IssueChange, u IssueUpd
 		if err := sameSubIssues(tx, iss, subs); err != nil {
 			return err
 		}
-		who := issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, At: ch.At}
+		who := issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, AgentID: attribution.AgentOf(ctx).ID, At: ch.At}
 		set, history, err := issueChanges(tx, iss, u, project, len(subs) > 0, locked)
 		if err != nil {
 			return err
@@ -872,7 +879,7 @@ func (r *repository) DeleteIssue(ctx context.Context, ch IssueChange) error {
 				return err
 			}
 		}
-		who := issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, At: ch.At}
+		who := issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, AgentID: attribution.AgentOf(ctx).ID, At: ch.At}
 		for _, id := range subs {
 			if err := updateIssue(tx, id, map[string]any{"parent_id": int64(0)}, ch.At); err != nil {
 				return err
@@ -882,6 +889,9 @@ func (r *repository) DeleteIssue(ctx context.Context, ch IssueChange) error {
 			}
 		}
 		if err := tx.Where("issue_id = ?", iss.ID).Delete(&model.IssueActivity{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("issue_id = ?", iss.ID).Delete(&model.IssueLink{}).Error; err != nil {
 			return err
 		}
 		return tx.Where("id = ?", iss.ID).Delete(&model.Issue{}).Error
@@ -963,7 +973,7 @@ func (r *repository) CreateIssueTask(ctx context.Context, t model.Task, w IssueW
 			}
 			return err
 		}
-		who := issueActor{UserID: t.UserID, WorkspaceID: t.CreatedByWorkspaceID, At: w.At}
+		who := issueActor{UserID: t.UserID, WorkspaceID: t.CreatedByWorkspaceID, AgentID: attribution.AgentOf(ctx).ID, At: w.At}
 		if iss.AssigneeUserID == 0 {
 			if err := updateIssue(tx, iss.ID, map[string]any{"assignee_user_id": t.UserID}, w.At); err != nil {
 				return err
@@ -1032,7 +1042,7 @@ func (r *repository) UnlinkIssueTask(ctx context.Context, ch IssueChange, taskID
 			return err
 		}
 		issues, err := unlinkTasks(tx, tx.Model(&model.Task{}).Where("id = ? AND issue_id = ?", taskID, ch.IssueID),
-			issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, At: ch.At})
+			issueActor{UserID: ch.UserID, WorkspaceID: ch.ByWorkspaceID, AgentID: attribution.AgentOf(ctx).ID, At: ch.At})
 		if err != nil {
 			return err
 		}

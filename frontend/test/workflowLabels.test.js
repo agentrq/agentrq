@@ -100,6 +100,16 @@ describe('nodeTooltip', () => {
     ].join('\n'))
   })
 
+  // A trigger into a team's project creates an issue there, not a task in a
+  // workspace.
+  it('names a project for a global trigger into one', () => {
+    expect(nodeTooltip({
+      kind: 'global',
+      label: 'Checkout',
+      trigger: { projectId: 'p1', title: 'Triage' },
+    })).toBe(['Checkout', 'Project · creates "Triage"', 'Global subscriber · always runs on this event'].join('\n'))
+  })
+
   it('has nothing to say about a node that is not there', () => {
     expect(nodeTooltip(null)).toBe('')
     expect(nodeTooltip({ kind: 'something-else', label: 'mystery' })).toBe('mystery')

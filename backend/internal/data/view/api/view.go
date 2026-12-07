@@ -576,6 +576,14 @@ type (
 		Tasks []Task `json:"tasks"`
 	}
 
+	// EventTasksResponse is what an event's triggers created: tasks, and
+	// issues in the team projects the caller is in, newest first, without
+	// their descriptions.
+	EventTasksResponse struct {
+		Tasks  []Task  `json:"tasks"`
+		Issues []Issue `json:"issues"`
+	}
+
 	RespondToTaskRequest struct {
 		Response TaskResponse `json:"response"`
 	}
@@ -1027,11 +1035,14 @@ type (
 
 	// EventTrigger views
 
+	// EventTrigger creates a task in WorkspaceID, or an issue in a team's
+	// project, ProjectID: one of the two, the other left out.
 	EventTrigger struct {
 		ID               string    `json:"id"`
 		CreatedAt        time.Time `json:"createdAt"`
 		EventID          string    `json:"eventId"`
-		WorkspaceID      string    `json:"workspaceId"`
+		WorkspaceID      string    `json:"workspaceId,omitempty"`
+		ProjectID        string    `json:"projectId,omitempty"`
 		Title            string    `json:"title"`
 		Body             string    `json:"body"`
 		Assignee         string    `json:"assignee"`
@@ -1041,7 +1052,8 @@ type (
 	}
 
 	CreateEventTriggerRequest struct {
-		WorkspaceID      string `json:"workspaceId"`
+		WorkspaceID      string `json:"workspaceId,omitempty"`
+		ProjectID        string `json:"projectId,omitempty"`
 		Title            string `json:"title"`
 		Body             string `json:"body"`
 		Assignee         string `json:"assignee"`
@@ -1055,7 +1067,8 @@ type (
 	}
 
 	UpdateEventTriggerRequest struct {
-		WorkspaceID      string `json:"workspaceId"`
+		WorkspaceID      string `json:"workspaceId,omitempty"`
+		ProjectID        string `json:"projectId,omitempty"`
 		Title            string `json:"title"`
 		Body             string `json:"body"`
 		Assignee         string `json:"assignee"`

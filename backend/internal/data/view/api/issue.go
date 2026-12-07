@@ -70,6 +70,42 @@ type IssueResponse struct {
 	Parent    *Issue      `json:"parent"`
 	SubIssues []Issue     `json:"subIssues"`
 	Tasks     []IssueTask `json:"tasks"`
+	Links     []IssueLink `json:"links"`
+}
+
+// IssueLink is an issue's link, as the issue page's Links section groups
+// it: a Pano doc (docId, its title now) or a URL. kind is task,
+// pullRequest, issue, run, pano or external; provider agentrq, github,
+// gitlab or other; source manual or auto. taskId is the task a task link
+// names. fromTaskId is the task an auto link was found in, fromTaskTitle
+// its title while it still works on the issue. addedBy is the member, or
+// that task's owner; agent and workspace the agent and team workspace that
+// wrote it.
+type IssueLink struct {
+	ID            string    `json:"id"`
+	IssueID       string    `json:"issueId"`
+	Kind          string    `json:"kind"`
+	Provider      string    `json:"provider"`
+	URL           string    `json:"url,omitempty"`
+	DocID         string    `json:"docId,omitempty"`
+	TaskID        string    `json:"taskId,omitempty"`
+	Title         string    `json:"title"`
+	Source        string    `json:"source"`
+	FromTaskID    string    `json:"fromTaskId,omitempty"`
+	FromTaskTitle string    `json:"fromTaskTitle,omitempty"`
+	AddedBy       TeamOwner `json:"addedBy"`
+	ByWorkspaceID string    `json:"byWorkspaceId,omitempty"`
+	Agent         string    `json:"agent,omitempty"`
+	Workspace     string    `json:"workspace,omitempty"`
+	CreatedAt     time.Time `json:"createdAt"`
+}
+
+// IssueLinkRequest adds a Pano doc (docId) or a URL to an issue; title is
+// the URL's name, its page's otherwise.
+type IssueLinkRequest struct {
+	URL   string `json:"url"`
+	Title string `json:"title"`
+	DocID string `json:"docId"`
 }
 
 // SearchIssuesResponse is a page of a team's issues; nextCursor is empty on
@@ -97,6 +133,10 @@ type IssueActivity struct {
 	TaskID        string    `json:"taskId,omitempty"`
 	TaskTitle     string    `json:"taskTitle,omitempty"`
 	Workspace     string    `json:"workspace,omitempty"`
+	LinkID        string    `json:"linkId,omitempty"`
+	LinkKind      string    `json:"linkKind,omitempty"`
+	LinkTitle     string    `json:"linkTitle,omitempty"`
+	LinkURL       string    `json:"linkUrl,omitempty"`
 	CreatedAt     time.Time `json:"createdAt"`
 }
 

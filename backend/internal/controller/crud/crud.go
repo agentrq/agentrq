@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/issuelink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -66,6 +67,14 @@ type (
 		// TaskAgents names the agents in a task's history. Nil leaves them
 		// unnamed.
 		TaskAgents TaskAgentNames
+		// ProjectsEnabled is whether teams may have projects
+		// (teams.maxProjectsPerTeam > 0); without them no event trigger
+		// creates issues in one.
+		ProjectsEnabled bool
+		// IssueLinks copies the links of a message, or of a new task's
+		// body, on a task working on a team's issue onto the issue; nil
+		// copies none.
+		IssueLinks *issuelink.Copier
 	}
 
 	// TaskAgentNames is the part of the taskagent controller a task's
@@ -108,13 +117,14 @@ type (
 	}
 
 	controller struct {
-		idgen      idgen.Service
-		repository base.Repository
-		storage    storage.Service
-		image      image.Service
-		avatars    avatar.Service
-		pubsub     pubsub.Service
-		limiter    ratelimit.Limiter
+		projectsEnabled bool
+		idgen           idgen.Service
+		repository      base.Repository
+		storage         storage.Service
+		image           image.Service
+		avatars         avatar.Service
+		pubsub          pubsub.Service
+		limiter         ratelimit.Limiter
 
 		skillStorage storage.Service
 		panoStorage  storage.Service
@@ -136,6 +146,7 @@ type (
 		gitBreakerMu   sync.Mutex
 		gitBreakers    map[string]gitBreaker
 		memoryPeers    MemoryPeers
+		issueLinks     *issuelink.Copier
 	}
 
 	// MemoryPeers lists the members' workspaces whose memory userID's
@@ -154,13 +165,14 @@ func New(p Params) Controller {
 		panoStorage = p.Storage
 	}
 	return &controller{
-		idgen:      p.IDGen,
-		repository: p.Repository,
-		storage:    p.Storage,
-		image:      p.Image,
-		avatars:    p.Avatars,
-		pubsub:     p.PubSub,
-		limiter:    p.Limiter,
+		projectsEnabled: p.ProjectsEnabled,
+		idgen:           p.IDGen,
+		repository:      p.Repository,
+		storage:         p.Storage,
+		image:           p.Image,
+		avatars:         p.Avatars,
+		pubsub:          p.PubSub,
+		limiter:         p.Limiter,
 
 		skillStorage:     skillStorage,
 		panoStorage:      panoStorage,
@@ -175,6 +187,7 @@ func New(p Params) Controller {
 		gitSyncNotify:    make(chan struct{}, 1),
 		gitSyncDelay:     gitSyncDelay,
 		memoryPeers:      p.MemoryPeers,
+		issueLinks:       p.IssueLinks,
 	}
 }
 
