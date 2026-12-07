@@ -5,7 +5,8 @@
 -->
 
 <!-- The bar over a list or a board of issues: List | Board, whose issues,
-     which priority and milestone, a search, and New issue. Every control is
+     which priority (and, under its separator, blocked or not) and
+     milestone, a search, and New issue. Every control is
      38px, the app's toolbar height; in a container under 48rem the pickers
      and the layout fold to icons, 34px as the phone's buttons, and the
      search takes the room left. `/` focuses the search (Esc clears it, then
@@ -20,7 +21,8 @@
       </template>
     </SegmentedControl>
     <ItemPicker v-model="who" :items="whoChoices" aria-label="Whose issues" :icon="ICONS.who" data-test="filter-who" class="max-w-[10rem]" />
-    <ItemPicker v-model="priority" :items="PRIORITY_CHOICES" aria-label="Priority" :icon="ICONS.priority" data-test="filter-priority" class="max-w-[9rem]" />
+    <ItemPicker v-model="priority" v-model:extra-value="blocked" :items="PRIORITY_CHOICES" :extra="BLOCKED_CHOICES" aria-label="Priority and blocked"
+                :icon="ICONS.priority" data-test="filter-priority" class="max-w-[10rem]" />
     <ItemPicker v-model="milestone" :items="milestoneChoices" aria-label="Milestone" :icon="ICONS.milestone" data-test="filter-milestone" class="max-w-[10rem]" />
     <label class="relative flex-1 @min-[48rem]:flex-none @min-[48rem]:w-44 @min-[64rem]:w-56 min-w-0">
       <svg class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 dark:text-zinc-500 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
@@ -44,6 +46,7 @@ import PageActionButton from '../PageActionButton.vue';
 import SegmentedControl from '../SegmentedControl.vue';
 import { PEOPLE, PRIORITIES, priorityLabel } from '../../utils/projects';
 import { useShortcuts } from '../../composables/useKeyboardShortcuts';
+import { BLOCKED } from '../../composables/useIssues';
 
 const props = defineProps({
   // The team's members, [{ userId, name, picture? }], you among them.
@@ -61,6 +64,8 @@ const view = defineModel('view', { type: String, default: 'list' });
 const who = defineModel('who', { type: String, default: '' });
 // '' any, or a priority's name.
 const priority = defineModel('priority', { type: String, default: '' });
+// '' either, or one of BLOCKED: waiting on an open issue, or not.
+const blocked = defineModel('blocked', { type: String, default: '' });
 // '' any, or a milestone's id.
 const milestone = defineModel('milestone', { type: String, default: '' });
 const query = defineModel('query', { type: String, default: '' });
@@ -75,6 +80,7 @@ const ICONS = {
   priority: 'M4 19h16M7 14h10M10 9h4',
   milestone: 'M5 21V3M5 4h14l-3 4.5 3 4.5H5',
 };
+const BLOCKED_CHOICES = [{ value: BLOCKED.yes, label: 'Blocked' }, { value: BLOCKED.no, label: 'Not blocked' }];
 const PRIORITY_CHOICES = [{ value: '', label: 'Any priority' }, ...PRIORITIES.map((p) => ({ value: p.value, label: priorityLabel(p.value) }))];
 
 // Mine is who is assigned, not who happens to be working; Worked on by me is

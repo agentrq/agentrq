@@ -58,6 +58,11 @@
         </div>
       </fieldset>
 
+      <!-- Waiting is a warning, never a refusal: who starts decides. -->
+      <p v-if="waitsOn" class="flex items-center gap-1.5 text-xs text-gray-600 dark:text-zinc-300" data-test="work-waits">
+        <BlockedMark :label="waitsOn" decorative />
+        <span class="[text-box:trim-both_cap_alphabetic]">{{ waitsOn }}</span>
+      </p>
       <FieldError v-if="error" :message="error" data-test="work-error" />
     </div>
 
@@ -71,6 +76,7 @@
 <script setup>
 import { computed, ref, useId, watch } from 'vue';
 import AgentPickerChip from '../AgentPickerChip.vue';
+import BlockedMark from './BlockedMark.vue';
 import FieldError from '../FieldError.vue';
 import FormField from '../FormField.vue';
 import LaunchTargetInput from '../LaunchTargetInput.vue';
@@ -84,6 +90,7 @@ import { WORKSPACE_ICON, teamSettings } from '../../composables/useTeamMode';
 import { issueProblem, workBody, workChoices } from '../../composables/useIssues';
 import { useTeamStore } from '../../stores/teamStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
+import { waitsOnNote } from '../../utils/projects';
 
 const props = defineProps({
   show: Boolean,
@@ -95,6 +102,8 @@ const props = defineProps({
   projectWorkspaces: { type: Array, default: () => [] },
   // Your userId.
   me: { type: String, default: '' },
+  // What it is blocked by, [{ identifier, status }]: the open ones are said before it starts.
+  blockedBy: { type: Array, default: () => [] },
 });
 // started: what workOnIssue answered.
 const emit = defineEmits(['close', 'started']);
@@ -126,6 +135,7 @@ const assigneeNote = computed(() => {
   if (!a) return 'You\'ll be the assignee';
   return String(a.userId) === String(props.me) ? '' : `Assigned to ${a.name || 'someone else'}; that stays`;
 });
+const waitsOn = computed(() => waitsOnNote(props.blockedBy));
 const canSubmit = computed(() => !!picked.value && !!title.value.trim());
 
 watch(() => props.show, async (open) => {

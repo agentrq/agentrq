@@ -1773,6 +1773,8 @@ async function teamError(res, fallback) {
     err.conflict = true;
     err.version = body.version;
   }
+  // A refused "blocked by" that would close a loop names the loop.
+  if (Array.isArray(body?.error?.path)) err.path = body.error.path;
   return err;
 }
 
@@ -2212,17 +2214,19 @@ const issuePath = (teamId, issueId, rest = '') => `/teams/${enc(teamId)}/issues/
 
 // A page of issues, without descriptions: { issues, nextCursor }. `assignee`
 // is "me", "unassigned" or a user id; `workedBy` "me" or a user id; `parent`
-// an issue id or "none"; `status` and `priority` comma-separated.
+// an issue id or "none"; `status` and `priority` comma-separated; `blocked`
+// "true" (an open blocker) or "false". Each row counts its open blockers,
+// `blockedByOpen`.
 export function searchIssues(teamId, filters = {}) {
   const params = new URLSearchParams();
-  for (const k of ['q', 'project', 'milestone', 'status', 'priority', 'assignee', 'workedBy', 'parent', 'limit', 'cursor']) {
+  for (const k of ['q', 'project', 'milestone', 'status', 'priority', 'assignee', 'workedBy', 'parent', 'blocked', 'limit', 'cursor']) {
     if (filters[k]) params.append(k, filters[k]);
   }
   const query = params.toString();
   return teamCall(`/teams/${enc(teamId)}/issues${query ? `?${query}` : ''}`, 'Failed to load the issues');
 }
 
-// { issue, parent, subIssues, tasks }, by id or identifier.
+// { issue, parent, subIssues, tasks, blockedBy, blocks }, by id or identifier.
 export function getIssue(teamId, issueId) {
   return teamCall(issuePath(teamId, issueId), 'Failed to load the issue');
 }
@@ -2265,6 +2269,19 @@ export function addIssueLink(teamId, issueId, link) {
 // The link stays removed: its tasks mentioning it again do not bring it back.
 export function removeIssueLink(teamId, issueId, linkId) {
   return teamCall(issuePath(teamId, issueId, `links/${enc(linkId)}`), 'Failed to remove the link', { method: 'DELETE' });
+}
+
+// Marks the issue blocked by another of the team's (`blockerId`: an id or
+// "PLT-3"): the issue as getIssue answers it. 409 when it already is; 422
+// for itself, another team's or a loop, the loop named in `path`; 429 at the
+// cap of blockers an issue may have.
+export function addIssueBlocker(teamId, issueId, blockerId) {
+  return teamCall(issuePath(teamId, issueId, 'blockers'), 'Failed to add the blocker', { method: 'POST', body: { blockerId } });
+}
+
+// The issue no longer waits on `blockerId`: the issue as getIssue answers it.
+export function removeIssueBlocker(teamId, issueId, blockerId) {
+  return teamCall(issuePath(teamId, issueId, `blockers/${enc(blockerId)}`), 'Failed to remove the blocker', { method: 'DELETE' });
 }
 
 // What happened to it, oldest first: { activities, nextCursor }.

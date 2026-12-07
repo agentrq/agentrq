@@ -8,17 +8,21 @@
  */
 
 import { CHANGED_ELSEWHERE, workspaceCandidates } from './useProjects';
-import { PEOPLE, agentLabel, isOpenTask, issueRowOf, issueStatusLabel, priorityLabel } from '../utils/projects';
+import { PEOPLE, agentLabel, isOpenTask, issueRowOf, issueStatusLabel, priorityLabel, sortBlockers } from '../utils/projects';
 
 /** One sentence on what an issue is, for a project that has none yet. */
 export const ISSUE_ABOUT = 'An issue is one piece of the project\'s work: a member files it, and an agent in one of your workspaces works on it, its status following the task. Your supervisor can file issues and dispatch them to your workspaces too.';
 
+/** The filter menu's own choices after its separator: has an open blocker, or not. */
+export const BLOCKED = { yes: 'blocked', no: 'notblocked' };
+
 /**
  * The search a project's Issues tab asks for: its project, and the toolbar's
  * choices. `who` is '' (anyone), PEOPLE.mine (assigned to me), PEOPLE.worked
- * (one of my tasks worked on it), PEOPLE.unassigned, or a member's userId.
+ * (one of my tasks worked on it), PEOPLE.unassigned, or a member's userId;
+ * `blocked` '' or one of BLOCKED.
  */
-export function issueQuery({ projectId = '', who = '', priority = '', milestone = '', q = '' } = {}) {
+export function issueQuery({ projectId = '', who = '', priority = '', milestone = '', blocked = '', q = '' } = {}) {
   const query = { project: projectId };
   if (who === PEOPLE.mine) query.assignee = 'me';
   else if (who === PEOPLE.worked) query.workedBy = 'me';
@@ -26,12 +30,21 @@ export function issueQuery({ projectId = '', who = '', priority = '', milestone 
   else if (who) query.assignee = who;
   if (priority) query.priority = priority;
   if (milestone) query.milestone = milestone;
+  if (blocked) query.blocked = String(blocked === BLOCKED.yes);
   if (q.trim()) query.q = q.trim();
   return query;
 }
 
 /** Whether the toolbar narrows the issues at all. */
-export const filtered = ({ who = '', priority = '', milestone = '', q = '' } = {}) => Boolean(who || priority || milestone || q.trim());
+export const filtered = ({ who = '', priority = '', milestone = '', blocked = '', q = '' } = {}) => Boolean(who || priority || milestone || blocked || q.trim());
+
+/**
+ * An issue's blockers, as getIssue or a blocker change answers them beside
+ * the issue: `{ blockedBy, blocks }`, each open first.
+ */
+export function blockersOf(detail = {}) {
+  return { blockedBy: sortBlockers(detail.blockedBy || []), blocks: sortBlockers(detail.blocks || []) };
+}
 
 /** Every issue `query` finds, page by page, as rows (`issueRowOf`). */
 export async function loadAllIssues(api, teamId, query) {
@@ -93,6 +106,10 @@ export function historyPhrase(a) {
     case 'taskUnlinked': return `unlinked its task in ${a.workspace || 'a workspace'}`;
     case 'linkAdded': return `linked ${a.linkTitle || a.linkUrl || a.to || 'a link'}`;
     case 'linkRemoved': return `removed the link ${a.linkTitle || a.linkUrl || a.to || ''}`.trimEnd();
+    case 'blockedByAdded': return `marked it blocked by ${a.to || 'another issue'}`;
+    case 'blockedByRemoved': return `marked it no longer blocked by ${a.from || a.to || 'another issue'}`;
+    case 'blocksAdded': return `marked it as blocking ${a.to || 'another issue'}`;
+    case 'blocksRemoved': return `marked it no longer blocking ${a.from || a.to || 'another issue'}`;
     default: return 'edited it';
   }
 }

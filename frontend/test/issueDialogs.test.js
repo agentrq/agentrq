@@ -583,6 +583,19 @@ describe('WorkOnIssueModal', () => {
     expect(!!$('[data-test=work-assignee-note] [data-test=owner-avatar]')).toBe(!!assignee);
   });
 
+  it('warns, above the button, of what it waits on that is still open, and still lets you start', async () => {
+    await mount(WorkOnIssueModal, props({ blockedBy: [{ identifier: 'PLT-3', status: 'ongoing' }, { identifier: 'PLT-4', status: 'completed' }] }));
+    const note = $('[data-test=work-waits]');
+    expect(text(note.lastElementChild)).toBe('Waits on PLT-3 (Ongoing). You can still start.');
+    expect(note.querySelector('[data-test=blocked-mark]').getAttribute('aria-hidden')).toBe('true');
+    expect($('[data-test=work-submit]').disabled).toBe(false);
+  });
+
+  it('says nothing of blockers when none is open', async () => {
+    await mount(WorkOnIssueModal, props({ blockedBy: [{ identifier: 'PLT-4', status: 'rejected' }] }));
+    expect($('[data-test=work-waits]')).toBeNull();
+  });
+
   it('says nothing about the assignee when it is you', async () => {
     await mount(WorkOnIssueModal, props({ issue: { ...issue, assignee: mine } }));
     expect($('[data-test=work-assignee-note]')).toBeNull();

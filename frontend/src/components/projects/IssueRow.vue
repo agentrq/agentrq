@@ -4,7 +4,8 @@
   SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 -->
 
-<!-- One issue on one line: priority, identifier, status, title, its
+<!-- One issue on one line: priority, identifier, status, the blocked mark
+     while it waits on an open issue, title, its
      sub-issues and milestone, then who is on it and when it last changed.
      Each sits in a slot of its own width, so a column of rows lines up and
      nothing moves when a value changes length; text is trimmed to its cap
@@ -19,6 +20,8 @@
     <span class="w-3.5 flex justify-center shrink-0"><PriorityIcon :priority="issue.priority" /></span>
     <span class="w-[3.25rem] shrink-0 truncate text-[12px] font-medium tabular-nums text-gray-400 dark:text-zinc-500 [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="issue-id">{{ issue.identifier }}</span>
     <StatusIcon :status="issue.status" />
+    <!-- Kept when empty, so a mark arriving moves nothing. -->
+    <span class="w-3.5 -ml-1 shrink-0 flex justify-center" data-test="issue-blocked-slot"><BlockedMark v-if="blocked" :label="blocked" /></span>
     <span class="flex items-center gap-2 min-w-0 flex-1">
       <span class="truncate min-w-0 [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="issue-title"
             :class="closed ? 'text-gray-500 dark:text-zinc-500' : 'text-gray-900 dark:text-zinc-100'">{{ issue.title }}</span>
@@ -42,12 +45,13 @@
 
 <script setup>
 import { computed } from 'vue';
+import BlockedMark from './BlockedMark.vue';
 import IssuePerson from './IssuePerson.vue';
 import PriorityIcon from './PriorityIcon.vue';
 import ProjectMark from './ProjectMark.vue';
 import StatusIcon from './StatusIcon.vue';
 import SubIssueRing from './SubIssueRing.vue';
-import { lastWorker, moment, shortAgo } from '../../utils/projects';
+import { blockedTip, lastWorker, moment, shortAgo } from '../../utils/projects';
 
 const props = defineProps({
   // An IssueRow (utils/projects.js).
@@ -68,6 +72,7 @@ const emit = defineEmits(['open']);
 const CHIP = 'items-center gap-1 h-5 px-1.5 shrink-0 rounded border border-gray-200 dark:border-zinc-700 text-[11px] text-gray-500 dark:text-zinc-400';
 
 const closed = computed(() => ['completed', 'rejected'].includes(props.issue.status));
+const blocked = computed(() => blockedTip(props.issue));
 const subs = computed(() => (props.issue.subIssues?.total ? props.issue.subIssues : null));
 const subsTip = computed(() => `${subs.value.completed} of ${subs.value.total} sub-issues completed`);
 const last = computed(() => lastWorker(props.issue));

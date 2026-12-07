@@ -8,7 +8,11 @@
      a person's avatar (`owner`) or the avatars of everyone it belongs to
      (`owners`), the chosen one is ticked, and a long list gets a search box.
      Arrows, Home/End, Enter, Escape and typing a letter work as in a select.
-     While it is open a letter is the picker's, never a page shortcut's. -->
+     While it is open a letter is the picker's, never a page shortcut's.
+     `extra` adds choices of a second kind under a separator (a filter menu's
+     Blocked / Not blocked), picked apart from the first: each kind keeps
+     its own tick, the second's in `extraValue`, and picking it again
+     clears it. The button names both. -->
 <template>
   <div ref="root" class="relative" :class="block ? 'w-full' : 'inline-block min-w-0 max-w-[12rem]'" :data-shortcuts="open ? 'off' : null" @keydown="onKeydown">
     <button ref="trigger" type="button" :data-test="dataTest" :aria-label="ariaLabel" aria-haspopup="listbox" :aria-expanded="open"
@@ -18,7 +22,7 @@
       <span v-if="selected?.owner" class="shrink-0 flex"><OwnerAvatar :owner="selected.owner" /></span>
       <span v-else-if="selected?.owners?.length" class="shrink-0 flex -space-x-1"><OwnerAvatar v-for="o in selected.owners.slice(0, 3)" :key="o.userId ?? o.name" :owner="o" /></span>
       <svg v-else-if="icon" data-test="picker-icon" class="hidden @max-[48rem]:block w-4 h-4 shrink-0 text-gray-500 dark:text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" :d="icon" /></svg>
-      <span class="flex-1 min-w-0 truncate text-left" :class="[selected ? '' : 'text-gray-400 dark:text-zinc-500', icon ? '@max-[48rem]:hidden' : '']">{{ selected?.label || placeholder }}</span>
+      <span class="flex-1 min-w-0 truncate text-left" :class="[label ? '' : 'text-gray-400 dark:text-zinc-500', icon ? '@max-[48rem]:hidden' : '']" data-test="picker-label">{{ label || placeholder }}</span>
       <svg class="w-3 h-3 shrink-0 text-gray-400 dark:text-zinc-500 transition-transform" :class="[open ? 'rotate-180' : '', icon ? '@max-[48rem]:hidden' : '']" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
     </button>
 
@@ -28,25 +32,29 @@
       <input v-if="searchable" ref="search" v-model="query" type="text" :data-test="`${dataTest}-search`" placeholder="Search" aria-label="Search" autocomplete="off"
              class="w-full mb-1 px-2 py-1.5 text-xs bg-gray-50 dark:bg-zinc-800/60 border border-gray-200 dark:border-zinc-700 rounded-md text-gray-900 dark:text-zinc-100 placeholder-gray-400 dark:placeholder-zinc-500 outline-none focus:border-gray-400 dark:focus:border-zinc-500" />
       <ul ref="list" role="listbox" :aria-label="ariaLabel" class="max-h-64 overflow-y-auto custom-scrollbar">
-        <li v-for="(it, i) in shown" :key="it.value" role="option" :aria-selected="it.value === modelValue"
-            :data-test="`${dataTest}-option`" :data-value="it.value" :data-active="i === active"
-            @click="pick(it)" @mousemove="active = i"
-            :class="i === active ? 'bg-gray-100 dark:bg-zinc-800' : ''"
-            class="flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-gray-800 dark:text-zinc-100 cursor-pointer select-none">
-          <span class="w-3.5 shrink-0 text-gray-900 dark:text-white">
-            <svg v-if="it.value === modelValue" data-test="picker-check" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>
-          </span>
-          <!-- One slot for a face, kept by the rows without one, so every
-               name starts in the same place; the face is decoration, its
-               name is the row's. -->
-          <span v-if="avatars" class="w-4 h-4 shrink-0 flex" aria-hidden="true" data-test="picker-avatar"><OwnerAvatar v-if="it.owner" :owner="it.owner" /></span>
-          <span class="flex-1 min-w-0 truncate" :class="it.value === modelValue ? 'font-semibold' : 'font-medium'">{{ it.label }}</span>
-          <span v-if="it.owners?.length" class="shrink-0 flex -space-x-1">
-            <OwnerAvatar v-for="o in it.owners.slice(0, 3)" :key="o.userId ?? o.name" :owner="o" />
-            <span v-if="it.owners.length > 3" class="text-[9px] text-gray-400 dark:text-zinc-500 pl-1.5">+{{ it.owners.length - 3 }}</span>
-          </span>
-        </li>
-        <li v-if="shown.length === 0" data-test="picker-empty" class="px-2 py-1.5 text-xs text-gray-400 dark:text-zinc-500">No match</li>
+        <template v-for="(it, i) in rows" :key="`${it.extra ? 'x' : 'm'}${it.value}`">
+          <!-- A listbox holds only options: the line is drawn, not announced. -->
+          <li v-if="it.extra && i === shown.length" role="none" aria-hidden="true" class="my-1 h-px bg-gray-100 dark:bg-zinc-800" data-test="picker-separator"></li>
+          <li role="option" :aria-selected="checked(it)" :data-index="i"
+              :data-test="`${dataTest}-option`" :data-value="it.value" :data-active="i === active"
+              @click="pick(it)" @mousemove="active = i"
+              :class="i === active ? 'bg-gray-100 dark:bg-zinc-800' : ''"
+              class="flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-gray-800 dark:text-zinc-100 cursor-pointer select-none">
+            <span class="w-3.5 shrink-0 text-gray-900 dark:text-white">
+              <svg v-if="checked(it)" data-test="picker-check" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>
+            </span>
+            <!-- One slot for a face, kept by the rows without one, so every
+                 name starts in the same place; the face is decoration, its
+                 name is the row's. -->
+            <span v-if="avatars" class="w-4 h-4 shrink-0 flex" aria-hidden="true" data-test="picker-avatar"><OwnerAvatar v-if="it.owner" :owner="it.owner" /></span>
+            <span class="flex-1 min-w-0 truncate" :class="checked(it) ? 'font-semibold' : 'font-medium'">{{ it.label }}</span>
+            <span v-if="it.owners?.length" class="shrink-0 flex -space-x-1">
+              <OwnerAvatar v-for="o in it.owners.slice(0, 3)" :key="o.userId ?? o.name" :owner="o" />
+              <span v-if="it.owners.length > 3" class="text-[9px] text-gray-400 dark:text-zinc-500 pl-1.5">+{{ it.owners.length - 3 }}</span>
+            </span>
+          </li>
+        </template>
+        <li v-if="rows.length === 0" data-test="picker-empty" class="px-2 py-1.5 text-xs text-gray-400 dark:text-zinc-500">No match</li>
       </ul>
     </div>
   </div>
@@ -73,8 +81,12 @@ const props = defineProps({
   // The menu's edge: 'right' for a picker near the right of the screen.
   align: { type: String, default: 'left' },
   disabled: { type: Boolean, default: false },
+  // Choices of a second kind, [{ value, label }], under a separator.
+  extra: { type: Array, default: () => [] },
+  // The chosen one of `extra`; '' for none.
+  extraValue: { type: String, default: '' },
 });
-const emit = defineEmits(['update:modelValue']);
+const emit = defineEmits(['update:modelValue', 'update:extraValue']);
 
 const root = ref(null);
 const trigger = ref(null);
@@ -88,6 +100,15 @@ const selected = computed(() => props.items.find((it) => it.value === props.mode
 const searchable = computed(() => props.items.length > SEARCH_THRESHOLD);
 const avatars = computed(() => props.items.some((it) => it.owner));
 const shown = computed(() => filterPickerItems(props.items, query.value));
+const extraSelected = computed(() => props.extra.find((it) => it.value === props.extraValue) || null);
+// Every row the keys move through: the first kind's, then the second's.
+const rows = computed(() => [...shown.value, ...filterPickerItems(props.extra, query.value).map((it) => ({ ...it, extra: true }))]);
+const checked = (it) => (it.extra ? it.value === props.extraValue : it.value === props.modelValue);
+// "High · Blocked"; the second kind alone when the first is its "any".
+const label = computed(() => {
+  if (!extraSelected.value) return selected.value?.label || '';
+  return selected.value?.value ? `${selected.value.label} · ${extraSelected.value.label}` : extraSelected.value.label;
+});
 
 // Typing a letter in a list with no search box: the letters typed within a
 // moment, as a select reads them.
@@ -119,13 +140,14 @@ function close(refocus = true) {
 const toggle = () => (open.value ? close() : show());
 
 function pick(it) {
-  emit('update:modelValue', it.value);
+  if (it.extra) emit('update:extraValue', it.value === props.extraValue ? '' : it.value);
+  else emit('update:modelValue', it.value);
   close();
 }
 
 // The active row kept in sight as the arrows move it.
 function reveal() {
-  const el = list.value?.children?.[active.value];
+  const el = list.value?.querySelector(`[data-index="${active.value}"]`);
   el?.scrollIntoView?.({ block: 'nearest' });
 }
 
@@ -142,7 +164,7 @@ function onKeydown(e) {
     }
     return;
   }
-  const n = shown.value.length;
+  const n = rows.value.length;
   switch (e.key) {
     case 'Escape':
       // One Escape closes the menu, never the dialog around it.
@@ -163,7 +185,7 @@ function onKeydown(e) {
       return;
     case 'Enter':
       e.preventDefault();
-      if (shown.value[active.value]) pick(shown.value[active.value]);
+      if (rows.value[active.value]) pick(rows.value[active.value]);
       return;
     case 'Tab':
       close(false);
@@ -175,14 +197,14 @@ function onKeydown(e) {
       {
         // A word typed out stays on its item; one letter again moves on.
         const from = typed.length > 1 ? active.value - 1 : active.value;
-        const i = typeaheadIndex(shown.value, typed, from);
+        const i = typeaheadIndex(rows.value, typed, from);
         if (i >= 0) move(i);
       }
   }
 }
 
 // The search narrows the list: the first match is the one Enter picks.
-watch(query, () => { active.value = shown.value.length ? 0 : -1; });
+watch(query, () => { active.value = rows.value.length ? 0 : -1; });
 
 onBeforeUnmount(() => document.removeEventListener('mousedown', onOutside));
 </script>

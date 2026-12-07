@@ -12,6 +12,7 @@ import IssueRow from '../src/components/projects/IssueRow.vue';
 import IssueList from '../src/components/projects/IssueList.vue';
 import IssueBoard from '../src/components/projects/IssueBoard.vue';
 import IssuesToolbar from '../src/components/projects/IssuesToolbar.vue';
+import ItemPicker from '../src/components/ItemPicker.vue';
 import SubIssueRing from '../src/components/projects/SubIssueRing.vue';
 import { useTooltipStore } from '../src/stores/tooltipStore';
 import { resetShortcuts } from '../src/composables/useKeyboardShortcuts';
@@ -162,6 +163,21 @@ describe('IssueRow', () => {
     expect($('[data-test=issue-subs]')).toBeNull();
     expect($('[data-test=issue-milestone]')).toBeNull();
     expect($('[data-test=issue-who]').classList.contains('w-[2.375rem]')).toBe(true);
+  });
+
+  it('keeps a slot after the status for the blocked mark, filled only while an open blocker holds it up', async () => {
+    const r = mount(IssueRow, { issue: issue(), now: NOW });
+    const slot = r.$('[data-test=issue-blocked-slot]');
+    expect(slot.classList.contains('w-3.5')).toBe(true);
+    expect(slot.previousElementSibling.getAttribute('data-test')).toBe('status-icon');
+    expect(slot.querySelector('[data-test=blocked-mark]')).toBeNull();
+    r.state.issue = issue({ blockedByOpen: 2, openBlockers: ['PLT-3', 'PLT-7'] });
+    await nextTick();
+    const mark = r.$('[data-test=issue-blocked-slot] [data-test=blocked-mark]');
+    expect(mark.getAttribute('aria-label')).toBe('Blocked by PLT-3, PLT-7');
+    const tip = useTooltipStore(r.pinia);
+    mark.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(tip.text).toBe('Blocked by PLT-3, PLT-7');
   });
 
   it('shows the sub-issue chip and the milestone chip when they apply, and greys a closed title', () => {
@@ -393,6 +409,17 @@ describe('IssueBoard', () => {
     const card = cards($$, 'ongoing')[0];
     expect(card.querySelector('[data-test=card-subs]').textContent).toBe('2/3');
     expect(card.querySelector('[data-test=issue-person]')).not.toBeNull();
+  });
+
+  it('marks a card held up by an open blocker in a slot kept after its identifier, above the card\'s link', () => {
+    const { $$ } = mount(IssueBoard, { issues: [issue({ id: 'a', status: 'notstarted', blockedByOpen: 1, openBlockers: ['PLT-9'] }), issue({ id: 'b', status: 'notstarted' })] });
+    const [held, free] = cards($$, 'notstarted').map((c) => c.querySelector('[data-test=card-blocked-slot]'));
+    expect(held.classList.contains('z-[1]')).toBe(true);
+    const mark = held.querySelector('[data-test=blocked-mark]');
+    expect(mark.getAttribute('aria-label')).toBe('Blocked by PLT-9');
+    expect(mark.getAttribute('data-size')).toBe('12');
+    expect(free.classList.contains('w-3')).toBe(true);
+    expect(free.querySelector('[data-test=blocked-mark]')).toBeNull();
   });
 
   it('opens a card by emitting, or by a link when told how', async () => {
@@ -720,7 +747,7 @@ describe('IssueBoard', () => {
 describe('IssuesToolbar', () => {
   // The toolbar as a page holds it: every choice in a ref of its own.
   function mountToolbar(extra = {}) {
-    const model = { view: ref('list'), who: ref(''), priority: ref(''), milestone: ref(''), query: ref('') };
+    const model = { view: ref('list'), who: ref(''), priority: ref(''), blocked: ref(''), milestone: ref(''), query: ref('') };
     const onNew = vi.fn();
     const Page = defineComponent({
       setup() {
@@ -774,12 +801,77 @@ describe('IssuesToolbar', () => {
     const { $, $$, model } = mountToolbar();
     $('[data-test=filter-priority]').click();
     await tick();
-    expect(options($$, 'filter-priority')).toEqual(['Any priority', 'Urgent', 'High', 'Medium', 'Low', 'No priority']);
+    expect(options($$, 'filter-priority')).toEqual(['Any priority', 'Urgent', 'High', 'Medium', 'Low', 'No priority', 'Blocked', 'Not blocked']);
     $$('[data-test=filter-priority-option]')[1].click();
     await tick();
     expect(model.priority.value).toBe('urgent');
     await choose($, $$, 'filter-milestone', 'Beta');
     expect(model.milestone.value).toBe('m1');
+  });
+
+  it('filters by blocked or not under the priority menu\'s separator, apart from the priority, and again clears it', async () => {
+    const { $, $$, model } = mountToolbar();
+    const button = $('[data-test=filter-priority]');
+    expect(button.getAttribute('aria-label')).toBe('Priority and blocked');
+    button.click();
+    await tick();
+    const sep = $('[data-test=picker-separator]');
+    // Only options in a listbox: the line is not announced.
+    expect(sep.getAttribute('role')).toBe('none');
+    expect(sep.getAttribute('aria-hidden')).toBe('true');
+    expect([...sep.parentElement.children].every((c) => ['option', 'none'].includes(c.getAttribute('role')))).toBe(true);
+    expect(sep.nextElementSibling.dataset.value).toBe('blocked');
+    $$('[data-test=filter-priority-option]').find((o) => label(o) === 'Blocked').click();
+    await tick();
+    expect(model.blocked.value).toBe('blocked');
+    expect(model.priority.value).toBe('');
+    expect($('[data-test=filter-priority] [data-test=picker-label]').textContent).toBe('Blocked');
+
+    await choose($, $$, 'filter-priority', 'High');
+    expect(model.priority.value).toBe('high');
+    expect(model.blocked.value).toBe('blocked');
+    expect($('[data-test=filter-priority] [data-test=picker-label]').textContent).toBe('High · Blocked');
+    $('[data-test=filter-priority]').click();
+    await tick();
+    const ticked = $$('[data-test=filter-priority-option]').filter((o) => o.getAttribute('aria-selected') === 'true').map(label);
+    expect(ticked).toEqual(['High', 'Blocked']);
+    $('[data-test=filter-priority]').click();
+    await tick();
+
+    await choose($, $$, 'filter-priority', 'Blocked');
+    expect(model.blocked.value).toBe('');
+    expect($('[data-test=filter-priority] [data-test=picker-label]').textContent).toBe('High');
+    await choose($, $$, 'filter-priority', 'Not blocked');
+    expect(model.blocked.value).toBe('notblocked');
+  });
+
+  it('names the second kind alone when nothing of the first is chosen, and a search finds both kinds', async () => {
+    const items = Array.from({ length: 12 }, (_, i) => ({ value: `v${i}`, label: `Item ${i}` }));
+    const { $, $$ } = mount(ItemPicker, { modelValue: 'gone', items, extra: [{ value: 'blocked', label: 'Blocked' }], extraValue: 'blocked', placeholder: 'Pick' });
+    expect($('[data-test=picker-label]').textContent).toBe('Blocked');
+    $('[data-test=picker]').click();
+    await tick();
+    const field = $('[data-test=picker-search]');
+    field.value = 'blo';
+    field.dispatchEvent(new Event('input'));
+    await tick();
+    expect($$('[data-test=picker-option]').map((o) => o.dataset.value)).toEqual(['blocked']);
+    expect($('[data-test=picker-separator]')).not.toBeNull();
+  });
+
+  it('reaches Blocked and Not blocked with the keys, past the separator', async () => {
+    const { $, $$, model } = mountToolbar();
+    const button = $('[data-test=filter-priority]');
+    button.focus();
+    key(button, 'ArrowDown');
+    await tick();
+    key(button, 'End');
+    await tick();
+    const active = $$('[data-test=filter-priority-option]').find((o) => o.dataset.active === 'true');
+    expect(label(active)).toBe('Not blocked');
+    key(button, 'Enter');
+    await tick();
+    expect(model.blocked.value).toBe('notblocked');
   });
 
   it('folds each picker to an icon on a narrow page', () => {

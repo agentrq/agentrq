@@ -704,6 +704,7 @@ describe('each tool calls the interface the way the UI does', () => {
     ['readTeamIssues', { action: 'search', teamId: 'tm1' }, 'searchIssues', ['tm1', {}]],
     ['readTeamIssues', { action: 'search', teamId: 'tm1', q: 'PLT-1', project: 'p1', assignee: 'me', workedBy: 'me', parent: 'none', limit: 5, cursor: 'c1' }, 'searchIssues',
       ['tm1', { q: 'PLT-1', project: 'p1', assignee: 'me', workedBy: 'me', parent: 'none', limit: 5, cursor: 'c1' }]],
+    ['readTeamIssues', { action: 'search', teamId: 'tm1', blocked: 'true' }, 'searchIssues', ['tm1', { blocked: 'true' }]],
     ['readTeamIssues', { action: 'get', teamId: 'tm1', issueId: 'PLT-1' }, 'getIssue', ['tm1', 'PLT-1']],
     ['readTeamIssues', { action: 'history', teamId: 'tm1', issueId: 'i1' }, 'getIssueHistory', ['tm1', 'i1', { limit: 0, cursor: '' }]],
     ['readTeamIssues', { action: 'history', teamId: 'tm1', issueId: 'i1', limit: 5, cursor: 'c1' }, 'getIssueHistory', ['tm1', 'i1', { limit: 5, cursor: 'c1' }]],
@@ -715,6 +716,8 @@ describe('each tool calls the interface the way the UI does', () => {
     ['manageTeamIssues', { action: 'addLink', teamId: 'tm1', issueId: 'i1', docId: 'd1', url: 'https://ignored.test' }, 'addIssueLink', ['tm1', 'i1', { docId: 'd1' }]],
     ['manageTeamIssues', { action: 'addLink', teamId: 'tm1', issueId: 'i1', url: 'https://x.test', title: 'X' }, 'addIssueLink', ['tm1', 'i1', { url: 'https://x.test', title: 'X' }]],
     ['manageTeamIssues', { action: 'removeLink', teamId: 'tm1', issueId: 'i1', linkId: 'l1' }, 'removeIssueLink', ['tm1', 'i1', 'l1']],
+    ['manageTeamIssues', { action: 'addBlocker', teamId: 'tm1', issueId: 'i1', blockerId: 'PLT-3' }, 'addIssueBlocker', ['tm1', 'i1', 'PLT-3']],
+    ['manageTeamIssues', { action: 'removeBlocker', teamId: 'tm1', issueId: 'i1', blockerId: 'i3' }, 'removeIssueBlocker', ['tm1', 'i1', 'i3']],
     ['cloneTeamTask', { teamId: 'tm1', taskId: 't1', workspaceId: 'ws1' }, 'cloneTeamTask', ['tm1', 't1', 'ws1', 'human']],
     ['cloneTeamTask', { teamId: 'tm1', taskId: 't1', workspaceId: 'ws1', assignee: 'agent' }, 'cloneTeamTask', ['tm1', 't1', 'ws1', 'agent']],
   ];

@@ -217,7 +217,41 @@ export function issueRowOf(api) {
     openTaskId: api.taskId && isOpenTask(api.taskStatus) ? api.taskId : '',
     subIssues: api.subIssues ? { completed: api.subIssuesCompleted || 0, total: api.subIssues } : null,
     milestone: api.milestoneId ? { id: api.milestoneId, name: api.milestoneName || '' } : null,
+    blockedByOpen: api.blockedByOpen || 0,
+    openBlockers: api.openBlockers || [],
   };
+}
+
+/** Whether a blocker still holds an issue up: until it is completed or rejected. */
+export const isOpenBlocker = (b) => !['completed', 'rejected'].includes(b.status);
+
+/** Blockers in reading order: the open ones first, each group as it came. */
+export const sortBlockers = (list = []) => [...list.filter(isOpenBlocker), ...list.filter((b) => !isOpenBlocker(b))];
+
+/**
+ * What a row's blocked mark says: "Blocked by PLT-3, PLT-7" from the open
+ * blockers' identifiers (a row names three at most: the rest are "+2");
+ * '' when nothing open holds it up.
+ */
+export function blockedTip(issue) {
+  const named = issue.openBlockers || [];
+  if (!named.length) return '';
+  const more = (issue.blockedByOpen || 0) - named.length;
+  return `Blocked by ${named.join(', ')}${more > 0 ? ` +${more}` : ''}`;
+}
+
+/**
+ * The Work on it dialog's warning: "Waits on PLT-3 (Ongoing). You can still
+ * start.", the first two open blockers named, the rest counted; '' with none.
+ */
+export function waitsOnNote(blockers = []) {
+  const open = blockers.filter(isOpenBlocker);
+  if (!open.length) return '';
+  const named = open.slice(0, 2).map((b) => `${b.identifier} (${issueStatusLabel(b.status)})`);
+  const rest = open.length - named.length;
+  let list = named.join(rest ? ', ' : ' and ');
+  if (rest) list += ` and ${rest} more`;
+  return `Waits on ${list}. You can still start.`;
 }
 
 /** Whether an issue's status follows an open task, so no hand may move it. */

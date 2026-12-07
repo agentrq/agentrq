@@ -35,7 +35,7 @@ const standIn = vi.hoisted(() => async (name, props, { draw = () => null } = {})
   };
 });
 
-vi.mock('../src/components/projects/IssuesToolbar.vue', () => standIn('IssuesToolbar', ['view', 'who', 'priority', 'milestone', 'query', 'members', 'me', 'milestones'], {
+vi.mock('../src/components/projects/IssuesToolbar.vue', () => standIn('IssuesToolbar', ['view', 'who', 'priority', 'blocked', 'milestone', 'query', 'members', 'me', 'milestones'], {
   draw: (p, hh) => [hh('input', { 'data-test': 'issue-search' }), hh('span', { 'data-test': 'toolbar-other', tabindex: 0 })],
 }));
 vi.mock('../src/components/projects/IssueList.vue', () => standIn('IssueList', ['issues', 'linkOf', 'emptyText'], {
@@ -204,23 +204,25 @@ describe('IssuesTab', () => {
     expect(api.searchIssues).toHaveBeenLastCalledWith('t1', expect.objectContaining({ assignee: 'me', priority: 'urgent' }));
     await emit('IssuesToolbar', 'update:milestone', 'm1');
     expect(api.searchIssues).toHaveBeenLastCalledWith('t1', expect.objectContaining({ milestone: 'm1' }));
-    expect(api.searchIssues).toHaveBeenCalledTimes(3);
+    await emit('IssuesToolbar', 'update:blocked', 'blocked');
+    expect(api.searchIssues).toHaveBeenLastCalledWith('t1', expect.objectContaining({ milestone: 'm1', blocked: 'true' }));
+    expect(api.searchIssues).toHaveBeenCalledTimes(4);
     // The quiet read keeps the rows on screen.
     expect($('[data-test="issues-tab"]').textContent).not.toContain('Loading');
 
     await emit('IssuesToolbar', 'update:query', 'cra');
     await emit('IssuesToolbar', 'update:query', 'crash');
-    expect(api.searchIssues).toHaveBeenCalledTimes(3);
+    expect(api.searchIssues).toHaveBeenCalledTimes(4);
     await wait(250);
     await flush();
-    expect(api.searchIssues).toHaveBeenCalledTimes(4);
+    expect(api.searchIssues).toHaveBeenCalledTimes(5);
     expect(api.searchIssues).toHaveBeenLastCalledWith('t1', expect.objectContaining({ q: 'crash' }));
   });
 
   it('with nothing found under a filter, says no issues match rather than offering the first', async () => {
     await mount();
     api.searchIssues.mockResolvedValue(page([]));
-    await emit('IssuesToolbar', 'update:priority', 'low');
+    await emit('IssuesToolbar', 'update:blocked', 'notblocked');
     expect($('[data-test="issues-empty"]')).toBeNull();
     expect($('[data-test="list-empty"]').textContent).toBe('No issues match.');
   });

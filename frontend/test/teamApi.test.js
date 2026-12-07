@@ -104,6 +104,9 @@ describe('the team API', () => {
       workedBy: 'u2', parent: 'none', limit: 50, cursor: 'c1', other: 'x', unused: '',
     }], 'GET', '/teams/tm1/issues?q=log+in&project=p1&milestone=m1&status=ongoing%2Cblocked&priority=high&assignee=me&workedBy=u2&parent=none&limit=50&cursor=c1'],
     ['searchIssues', ['tm1', { project: 'p1', cursor: '' }], 'GET', '/teams/tm1/issues?project=p1'],
+    ['searchIssues', ['tm1', { project: 'p1', blocked: 'false' }], 'GET', '/teams/tm1/issues?project=p1&blocked=false'],
+    ['addIssueBlocker', ['tm1', 'i1', 'PLT-3'], 'POST', '/teams/tm1/issues/i1/blockers', { blockerId: 'PLT-3' }],
+    ['removeIssueBlocker', ['tm1', 'i1', 'b 3'], 'DELETE', '/teams/tm1/issues/i1/blockers/b%203'],
     ['getIssue', ['tm1', 'PLT-12'], 'GET', '/teams/tm1/issues/PLT-12'],
     ['getIssue', ['tm1', 'a/b'], 'GET', '/teams/tm1/issues/a%2Fb'],
     ['createIssue', ['tm1', { projectId: 'p1', title: 'Login' }], 'POST', '/teams/tm1/issues', { projectId: 'p1', title: 'Login' }],
@@ -154,6 +157,18 @@ describe('the team API', () => {
     expect(err.status).toBe(409);
     expect(err.conflict).toBe(true);
     expect(err.version).toBe(7);
+  });
+
+  it('reads a refused loop: its message, and the path it would close', async () => {
+    fetch.mockResolvedValueOnce({
+      ok: false,
+      status: 422,
+      json: async () => ({ error: { code: 'cycle', message: "PLT-3 already waits on PLT-9, so PLT-9 can't wait on PLT-3", path: ['PLT-3', 'PLT-9'] } }),
+    });
+    const err = await api.addIssueBlocker('tm1', 'i9', 'PLT-3').catch((e) => e);
+    expect(err.message).toBe("PLT-3 already waits on PLT-9, so PLT-9 can't wait on PLT-3");
+    expect(err.status).toBe(422);
+    expect(err.path).toEqual(['PLT-3', 'PLT-9']);
   });
 
   it('throws a stale save\'s message, with its status, so the editor can offer a reload', async () => {

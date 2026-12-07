@@ -98,6 +98,32 @@ const STATUS = {
 export const statusGlyph = (status, size, id) => (STATUS[status] || STATUS.notstarted)(sizeOf(size), id);
 
 // ---------------------------------------------------------------------------
+// The blocked mark: the frame holding a pause, an issue waiting on another
+// that is still open. Unlike the blocked status (a solid frame with a bar),
+// it is drawn in line, so the two read apart beside each other. Its bars
+// are 2px on whole pixels, 2px apart, centred on the frame.
+
+const PAUSE = {
+  12: { x: [3, 7], y: 4, height: 4 },
+  14: { x: [4, 8], y: 5, height: 4 },
+  16: { x: [5, 9], y: 5, height: 6 },
+};
+
+/**
+ * The blocked mark's master at a size.
+ *
+ * @param {number} size 12, 14 or 16; anything else is 14
+ */
+export function blockedGlyph(size) {
+  const s = sizeOf(size);
+  const { x, y, height } = PAUSE[s];
+  return [
+    line(hexFrame(s).outline),
+    ...x.map((bx) => ['rect', { x: bx, y, width: 2, height, rx: 0.5, fill: 'currentColor', 'data-test': 'blocked-bar' }]),
+  ];
+}
+
+// ---------------------------------------------------------------------------
 // Priorities: plates piled into a pyramid, one per step, 2px on whole pixels,
 // and at urgent the pile turns into a solid warning triangle.
 
