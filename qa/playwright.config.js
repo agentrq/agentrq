@@ -75,7 +75,7 @@ export default defineConfig({
         // Low, so teams.spec.js reaches a team's daily invitation cap.
         AGENTRQ_TEAMS_MAX_INVITES_PER_DAY: '2',
         // Low, so team-projects.spec.js reaches a team's project cap.
-        AGENTRQ_TEAMS_MAX_PROJECTS_PER_TEAM: '8',
+        AGENTRQ_PROJECTS_MAX_PER_TEAM: '8',
         // The admin sign-in allows one try per client every ten minutes; each
         // test names a client of its own with X-Real-IP, believed from here.
         AGENTRQ_TRUSTED_PROXIES: '127.0.0.1,::1',

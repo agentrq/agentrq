@@ -176,7 +176,7 @@ func newTeamPartsRig(t *testing.T) *tpRig {
 	repo := base.New(tpConn{db})
 	ids := &tpSequence{}
 	limiter := &tpLimiter{projects: 100, issues: 100}
-	caps := project.Caps{MaxProjectsPerTeam: 10, MaxActiveProjectsPerTeam: 10, MaxIssuesPerProject: 100, MaxMilestonesPerProject: 10,
+	caps := project.Caps{Enabled: true, MaxProjectsPerTeam: 10, MaxActiveProjectsPerTeam: 10, MaxIssuesPerProject: 100, MaxMilestonesPerProject: 10,
 		MaxLinksPerProject: 10, MaxWorkspacesPerProject: 5, MaxLinksPerIssue: 10}
 	tasks := &tpTasks{repo: repo, ids: ids}
 	teams := &tpTeams{repo: repo}
@@ -185,7 +185,7 @@ func newTeamPartsRig(t *testing.T) *tpRig {
 		crud:     crud,
 		projects: project.New(project.Params{Repository: repo, IDGen: ids, Limiter: limiter, Caps: caps, Origin: "https://agentrq.example", Now: func() time.Time { return tpT0 }}),
 		issues: issue.New(issue.Params{Repository: repo, Tasks: tasks, IDGen: ids, Limiter: limiter, Origin: "https://agentrq.example",
-			Caps: issue.Caps{MaxProjectsPerTeam: 10, MaxIssuesPerProject: 100, MaxWorkspacesPerProject: 5}, Now: func() time.Time { return tpT0 }}),
+			Caps: issue.Caps{Enabled: true, MaxIssuesPerProject: 100, MaxWorkspacesPerProject: 5}, Now: func() time.Time { return tpT0 }}),
 		teams: teams,
 		registerAgent: func(_ context.Context, a entity.TaskAgent) entity.TaskAgent {
 			db.Save(&model.Agent{ID: 77, Name: a.Name})

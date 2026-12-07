@@ -73,11 +73,11 @@ When a member leaves or is removed, their projects and issues stay. Projects the
 
 ## Limits
 
-The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), how many milestones, links, workspaces and issues one project may hold, and how many links one issue may hold, removed ones included. Each account may create one issue a second and ten a minute; issues an event creates do not count, but stop once the project holds its most. A change past a limit is refused, naming it. An admin can also turn projects off. See [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#teams).
+The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), how many milestones, links, workspaces and issues one project may hold, and how many links one issue may hold, removed ones included. Each account may create one project a second and ten a minute by default, and as many issues apart from them; issues an event creates do not count, but stop once the project holds its most. A change past a limit is refused, naming it. An admin can also turn projects off. The admin sets all of these on `/admin/config`, under **Projects**, or with the `AGENTRQ_PROJECTS_*` env vars: see [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#projects).
 
 ## In the app
 
-Projects are on for every team unless the server's admin turns them off with `AGENTRQ_TEAMS_MAX_PROJECTS_PER_TEAM=0`. When they are off, the team has no **Projects** entry.
+Projects are on for every team unless the server's admin turns them off (the **Enabled** switch under **Projects** on `/admin/config`, or `AGENTRQ_PROJECTS_ENABLED=false`). When they are off, the team has no **Projects** entry, and nothing stored is deleted.
 
 ### The Projects page
 
@@ -106,7 +106,7 @@ The list groups the team's projects by status, the most active first: Ongoing, B
 
 **The team's issue key.** Every issue of a team will be numbered with the team's key, such as `PLT-12`. A team without a key is asked for one at the top of its first project's dialog. The suggested key comes from the team's name ("Platform" gives `PLT`). A key is 3 capital letters and **can never be changed**, so that no issue's identifier ever changes. A team can also set its key in its settings, under the team's name, and the key shows there read-only after that.
 
-**Limits.** By default a team can have at most 100 projects, archived ones included, and at most 20 active ones (Backlog, Not started, Ongoing or Blocked). When the team is at a limit, **New project** explains which limit it is and its number instead of showing the form. Delete a project, or complete or archive one, to make room, or ask the server's admin to raise the limit (`AGENTRQ_TEAMS_MAX_PROJECTS_PER_TEAM`, `AGENTRQ_TEAMS_MAX_ACTIVE_PROJECTS_PER_TEAM`). A project has at most 50 milestones, 100 links and 50 workspaces.
+**Limits.** By default a team can have at most 100 projects, archived ones included, and at most 20 active ones (Backlog, Not started, Ongoing or Blocked). When the team is at a limit, **New project** explains which limit it is and its number instead of showing the form. Delete a project, or complete or archive one, to make room, or ask the server's admin to raise the limit (`AGENTRQ_PROJECTS_MAX_PER_TEAM`, `AGENTRQ_PROJECTS_MAX_ACTIVE_PER_TEAM`). A project has at most 50 milestones, 100 links and 50 workspaces.
 
 ### A project's page
 

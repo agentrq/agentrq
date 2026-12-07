@@ -108,10 +108,10 @@ type Publisher interface {
 	Publish(ctx context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error)
 }
 
-// Caps are the admin's caps that issues meet. MaxProjectsPerTeam 0 turns
-// projects, and so issues, off; any other 0 is no cap.
+// Caps are the admin's settings that issues meet: Enabled off turns
+// projects, and so issues, off; each cap's 0 is no cap.
 type Caps struct {
-	MaxProjectsPerTeam      int
+	Enabled                 bool
 	MaxIssuesPerProject     int
 	MaxWorkspacesPerProject int
 	MaxLinksPerIssue        int
@@ -170,7 +170,7 @@ func conflict(msg string) error {
 var errOff = &entity.TeamError{Kind: entity.TeamForbidden, Message: "projects are turned off on this server"}
 
 func (c *controller) enabled() error {
-	if c.caps.MaxProjectsPerTeam <= 0 {
+	if !c.caps.Enabled {
 		return errOff
 	}
 	return nil
