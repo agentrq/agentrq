@@ -100,10 +100,11 @@ test('one member marks an issue blocked by another, the other sees it live, a lo
   await expect(search).toHaveAttribute('placeholder', 'Title or PLT-12')
   // The issue itself is never offered.
   await expect(blockedBy.getByTestId('property-option').filter({ hasText: 'PLT-7' })).toHaveCount(0)
-  await search.fill('PLT-3')
-  await expect(blockedBy.getByTestId('property-option')).toHaveCount(1)
-  await expect(blockedBy.getByTestId('property-option')).toContainText('Schema for issue blockers')
+  // Typed and entered at once, before the search for it answers: the
+  // issue typed is the one added, never the first of the opening list.
+  await expect(blockedBy.getByTestId('property-option').first()).toBeVisible()
   const adding = nextResponse(ada, 'POST', `/teams/${team.id}/issues/${plt7.id}/blockers`)
+  await search.pressSequentially('PLT-3')
   await search.press('Enter')
   expect((await adding).status()).toBe(201)
   await expect(blockedBy.getByTestId('add-blockedBy')).toBeFocused()
@@ -193,8 +194,11 @@ test('one member marks an issue blocked by another, the other sees it live, a lo
 
   // PLT-6 removed with its labelled button; then PLT-3 completed: the mark
   // leaves Bea's board as it happens, and PLT-7's line goes with it.
-  await ada.getByRole('button', { name: 'Remove PLT-6 from blocked by' }).click()
+  // With the keys: the focus stays in the list, on the row left.
+  await ada.getByRole('button', { name: 'Remove PLT-6 from blocked by' }).focus()
+  await ada.keyboard.press('Enter')
   await expect(ada.getByTestId('issue-blockedBy').getByTestId('blocker-row')).toHaveCount(1)
+  await expect(ada.getByTestId('issue-blockedBy').getByTestId('blocker-row')).toBeFocused()
   await expect(card(bea, 'PLT-7').getByTestId('blocked-mark')).toHaveAttribute('aria-label', 'Blocked by PLT-3')
   await ok(await ada.request.patch(`${API}/teams/${team.id}/issues/${plt3.id}`, { data: { status: 'completed', version: (await ok(await ada.request.get(`${API}/teams/${team.id}/issues/${plt3.id}`), 'reading PLT-3')).issue.version } }), 'completing PLT-3')
   await expect(card(bea, 'PLT-7').getByTestId('blocked-mark')).toHaveCount(0)
