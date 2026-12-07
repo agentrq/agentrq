@@ -786,6 +786,8 @@ func TestTeamParts_EveryWriteNeedsItsWorkspace(t *testing.T) {
 		{"issue", "workOn", map[string]any{"teamId": core, "issueId": iss["id"], "workspaceId": id62(tpBackend)}},
 		{"issue", "addLink", map[string]any{"teamId": core, "issueId": iss["id"], "url": "https://x.io"}},
 		{"issue", "removeLink", map[string]any{"teamId": core, "issueId": iss["id"], "linkId": one}},
+		{"issue", "addBlocker", map[string]any{"teamId": core, "issueId": iss["id"], "blockerId": one}},
+		{"issue", "removeBlocker", map[string]any{"teamId": core, "issueId": iss["id"], "blockerId": one}},
 	} {
 		g.refused(t, alice, w.tool, w.action, w.payload, "workspaces down")
 	}

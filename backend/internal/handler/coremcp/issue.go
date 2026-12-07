@@ -36,6 +36,7 @@ type (
 		Assignee    string `json:"assignee,omitempty" jsonschema:"me, unassigned, or a member's user id"`
 		WorkedBy    string `json:"workedBy,omitempty" jsonschema:"me, or a member's user id: one of their tasks worked on it"`
 		ParentID    string `json:"parentId,omitempty" jsonschema:"An issue's id for its sub-issues, or none for top-level issues only"`
+		Blocked     string `json:"blocked,omitempty" jsonschema:"true: issues blocked by an open issue; false: issues blocked by none"`
 		Limit       int    `json:"limit,omitempty" jsonschema:"At most this many, 20 by default and 50 at most"`
 		Cursor      string `json:"cursor,omitempty" jsonschema:"nextCursor of the page before"`
 	}
@@ -92,6 +93,11 @@ type (
 		IssueID string `json:"issueId" jsonschema:"The issue's id, or its identifier like ENG-42"`
 		LinkID  string `json:"linkId" jsonschema:"The link's id, from the issue's get"`
 	}
+	IssueBlockerParams struct {
+		TeamID    string `json:"teamId,omitempty" jsonschema:"The team; needed only for an id when the account is in more than one team"`
+		IssueID   string `json:"issueId" jsonschema:"The issue that waits: its id, or its identifier like ENG-42"`
+		BlockerID string `json:"blockerId" jsonschema:"The issue it waits on, of the same team: its id, or its identifier like ENG-3"`
+	}
 	IssueHistoryParams struct {
 		TeamID  string `json:"teamId,omitempty" jsonschema:"The team; needed only for an id when the account is in more than one team"`
 		IssueID string `json:"issueId" jsonschema:"The issue's id, or its identifier like ENG-42"`
@@ -107,18 +113,19 @@ type (
 const issueToolDescription = "File, find and dispatch a team's issues. An issue is in a project (see the project tool) and is named by its id or its identifier, like ENG-42; " +
 	"once a task works on it, its status follows that task. " + twoInputs +
 	"Every action takes teamId when the account is in more than one team, except with an identifier, whose key names the team. " +
-	"search (q: title words or an identifier, projectId, milestoneId, status, priority, assignee, workedBy, parentId, limit, cursor): issues of projects that are not archived. " +
-	"get (issueId): one issue with its parent, sub-issues and the tasks that worked on it. " +
+	"search (q: title words or an identifier, projectId, milestoneId, status, priority, assignee, workedBy, parentId, blocked, limit, cursor): issues of projects that are not archived; blockedByOpen counts the open issues each is blocked by. " +
+	"get (issueId): one issue with its parent, sub-issues, the tasks that worked on it, blockedBy and blocks. " +
 	"create (projectId, title, and optional description, status, priority, milestoneId, parentId for a sub-issue, assigneeUserId, dueDate): at most 10 a minute. " +
 	"update (issueId, version): changes only the fields sent; status is refused while a task is open on it. " +
-	"workOn (issueId, workspaceId): starts a task on it in one of the account's workspaces shared with the team, refused while another is open. " +
+	"workOn (issueId, workspaceId): starts a task on it in one of the account's workspaces shared with the team, refused while another is open; the answer's openBlockers lists the open issues it is still blocked by. " +
 	"addLink (issueId, url or docId) and removeLink (issueId, linkId): links its tasks' messages do not already bring; a removed link stays removed. " +
+	"addBlocker and removeBlocker (issueId, blockerId): the issue is blocked by another of the team until that one is completed or rejected; one that would close a loop is refused, naming it. " +
 	"history (issueId): what changed, and who did it. Issues are deleted only from the page."
 
 func (s *WorkspaceServer) issueActions() []mcpevent.ToolAction {
 	return []mcpevent.ToolAction{
 		mcpevent.NewToolAction("search", "Find a team's issues by title words or identifier, and filters.", s.handleSearchIssues).
-			WithDetails("Issues of archived projects are never listed; get still reads one. Rows leave the description out.").
+			WithDetails("Issues of archived projects are never listed; get still reads one. Rows leave the description out. blockedByOpen counts the open issues (backlog, notstarted, ongoing or blocked) each is blocked by; blocked: true keeps only those with one, false those with none.").
 			WithExample(`{"q": "login", "status": "backlog,notstarted", "assignee": "unassigned"}`).
 			ReadOnly(),
 		mcpevent.NewToolAction("get", "Get an issue with its parent, sub-issues and the tasks that worked on it.", s.handleGetIssue).
@@ -131,13 +138,18 @@ func (s *WorkspaceServer) issueActions() []mcpevent.ToolAction {
 			WithDetails("Send the version you read; it is also refused when its sub-issues changed meanwhile: read it again and retry. The assignee is a team member. The status is set by hand only while no task is open on the issue; while one is, it follows that task.").
 			WithExample(`{"issueId": "ENG-42", "version": 3, "assigneeUserId": "0ZzhYQG2qtl"}`),
 		mcpevent.NewToolAction("workOn", "Start a task on an issue in one of the account's workspaces.", s.handleWorkOnIssue).
-			WithDetails("As the page's Work on it in my workspace: the workspace is shared with the team with its tasks visible, and is put on the project if it is not yet. The task carries the issue's identifier, title, description and link; the issue gets the person as its assignee if it has none, and follows the task from then on. Refused while another task is open on the issue, or when the issue moved to another project meanwhile: get it again and retry.").
+			WithDetails("As the page's Work on it in my workspace: the workspace is shared with the team with its tasks visible, and is put on the project if it is not yet. The task carries the issue's identifier, title, description and link; the issue gets the person as its assignee if it has none, and follows the task from then on. Refused while another task is open on the issue, or when the issue moved to another project meanwhile: get it again and retry. An issue still blocked by open issues starts all the same: openBlockers in the answer names them, and you decide whether the work can go on.").
 			WithExample(`{"issueId": "ENG-42", "workspaceId": "0ZzhYQG2qtl"}`),
 		mcpevent.NewToolAction("addLink", "Link a URL or a Pano doc to an issue.", s.handleAddIssueLink).
 			WithDetails("Links in its tasks' messages are copied onto it without a call. Send url or docId; one of the account's own Pano docs is shared with the team at the same time.").
 			WithExample(`{"issueId": "ENG-42", "url": "https://github.com/o/r/pull/12"}`),
 		mcpevent.NewToolAction("removeLink", "Remove a link from an issue; a later mention of it does not bring it back.", s.handleRemoveIssueLink).
 			WithExample(`{"issueId": "ENG-42", "linkId": "0nCwjwkkEqK"}`),
+		mcpevent.NewToolAction("addBlocker", "Mark an issue blocked by another issue of the same team.", s.handleAddIssueBlocker).
+			WithDetails("The issue waits on blockerId until that one is completed or rejected; its own status does not change. Refused when it is already blocked by it, for the issue itself, for another team's issue, at the cap of blockers, and when blockerId already waits on the issue, directly or through others: the refusal names that chain.").
+			WithExample(`{"issueId": "ENG-42", "blockerId": "ENG-3"}`),
+		mcpevent.NewToolAction("removeBlocker", "Stop an issue being blocked by another.", s.handleRemoveIssueBlocker).
+			WithExample(`{"issueId": "ENG-42", "blockerId": "ENG-3"}`),
 		mcpevent.NewToolAction("history", "Read an issue's history, oldest first: who changed what, with which agent.", s.handleIssueHistory).
 			WithExample(`{"issueId": "ENG-42"}`).
 			ReadOnly(),
@@ -178,11 +190,11 @@ func (s *WorkspaceServer) handleSearchIssues(ctx context.Context, req *mcp.CallT
 		return errorResponse(err), nil, nil
 	}
 	query := map[string]string{"q": args.Q, "project": args.ProjectID, "milestone": args.MilestoneID, "status": args.Status,
-		"priority": args.Priority, "assignee": args.Assignee, "workedBy": args.WorkedBy, "parent": args.ParentID,
+		"priority": args.Priority, "assignee": args.Assignee, "workedBy": args.WorkedBy, "parent": args.ParentID, "blocked": args.Blocked,
 		"limit": limitText(args.Limit), "cursor": args.Cursor}
 	rq := apiMapper.FromHTTPRequestToSearchIssuesRequestEntity(func(name string) string { return query[name] }, userID, teamID)
 	if rq == nil {
-		return errorResponse(errors.New("a filter is not valid: ids are ids, status and priority name theirs, assignee is me, unassigned or a member, workedBy me or a member, parentId an issue or none")), nil, nil
+		return errorResponse(errors.New("a filter is not valid: ids are ids, status and priority name theirs, assignee is me, unassigned or a member, workedBy me or a member, parentId an issue or none, blocked true or false")), nil, nil
 	}
 	// The repository leaves archived projects out unless the search names
 	// one; here it never lists them.
@@ -366,4 +378,53 @@ func (s *WorkspaceServer) handleRemoveIssueLink(ctx context.Context, req *mcp.Ca
 		return errorResponse(err), nil, nil
 	}
 	return textResponse("link removed"), nil, nil
+}
+
+// issueBlocker reads an edge's two issues: the one that waits, as writes
+// take it, and its blocker by id or identifier.
+func (s *WorkspaceServer) issueBlocker(ctx context.Context, args IssueBlockerParams) (entity.IssueBlockerRequest, error) {
+	ref, err := s.issueID(ctx, caller(ctx), args.TeamID, args.IssueID)
+	if err != nil {
+		return entity.IssueBlockerRequest{}, err
+	}
+	rq := apiMapper.FromIssueBlockerRequestViewToIssueBlockerRequestEntity(view.IssueBlockerRequest{BlockerID: args.BlockerID}, ref)
+	if rq == nil {
+		return entity.IssueBlockerRequest{}, fmt.Errorf("blockerId %q is neither an id nor an identifier like ENG-3", args.BlockerID)
+	}
+	return *rq, nil
+}
+
+func (s *WorkspaceServer) handleAddIssueBlocker(ctx context.Context, req *mcp.CallToolRequest, args IssueBlockerParams) (*mcp.CallToolResult, any, error) {
+	return s.changeIssueBlocker(ctx, req, args, "addIssueBlocker", func(c context.Context, rq entity.IssueBlockerRequest) (entity.IssueDetail, error) {
+		return s.issues.AddBlocker(c, rq)
+	})
+}
+
+func (s *WorkspaceServer) handleRemoveIssueBlocker(ctx context.Context, req *mcp.CallToolRequest, args IssueBlockerParams) (*mcp.CallToolResult, any, error) {
+	return s.changeIssueBlocker(ctx, req, args, "removeIssueBlocker", func(c context.Context, rq entity.IssueBlockerRequest) (entity.IssueDetail, error) {
+		return s.issues.RemoveBlocker(c, rq)
+	})
+}
+
+// changeIssueBlocker runs an edge change as the supervisor, and answers the
+// issue that waits as it is now.
+func (s *WorkspaceServer) changeIssueBlocker(ctx context.Context, req *mcp.CallToolRequest, args IssueBlockerParams, name string,
+	change func(context.Context, entity.IssueBlockerRequest) (entity.IssueDetail, error)) (*mcp.CallToolResult, any, error) {
+	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, name, 0)
+	if err := s.issuesReady(); err != nil {
+		return errorResponse(err), nil, nil
+	}
+	rq, err := s.issueBlocker(ctx, args)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	sctx, err := s.asSupervisor(ctx, req)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	d, err := change(sctx, rq)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	return textResponse(string(apiMapper.FromIssueDetailEntityToHTTPResponse(d))), nil, nil
 }

@@ -1244,6 +1244,8 @@ const (
 	SubActionIDMCPIssueHistory
 	SubActionIDMCPAddIssueLink
 	SubActionIDMCPRemoveIssueLink
+	SubActionIDMCPAddIssueBlocker
+	SubActionIDMCPRemoveIssueBlocker
 )
 
 // ForkSettings is the one list of what a workspace fork inherits from its

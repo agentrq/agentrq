@@ -145,7 +145,18 @@ export const SUPERVISOR_ACTIONS = Object.freeze({
     'addLink',
     'removeLink',
   ),
-  issue: actions('search', 'get', 'create', 'update', 'workOn', 'addLink', 'removeLink', 'history'),
+  issue: actions(
+    'search',
+    'get',
+    'create',
+    'update',
+    'workOn',
+    'addLink',
+    'removeLink',
+    'addBlocker',
+    'removeBlocker',
+    'history',
+  ),
 })
 
 /**
