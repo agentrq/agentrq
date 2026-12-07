@@ -258,6 +258,13 @@ func TestIssueFollowsItsTask(t *testing.T) {
 		if err != nil || len(tasks) != 1 || tasks[0].AgentName != "claude" || tasks[0].AgentID == 0 || tasks[0].OwnerName != "Alice" || tasks[0].TeamWorkspaceName != "Backend" {
 			t.Errorf("its tasks: %+v, %v", tasks, err)
 		}
+		// A new agent, its name not in its table yet, moves it: the row names
+		// none, never the agent before it, so the controller can name it.
+		g.status(t, attribution.WithAgent(ctx, attribution.Agent{ID: 78}), task.ID, "ongoing", 7)
+		tasks, err = g.r.ListIssueTasks(ctx, iss.ID)
+		if err != nil || len(tasks) != 1 || tasks[0].AgentID != 78 || tasks[0].AgentName != "" {
+			t.Errorf("its tasks after an unnamed agent: %+v, %v", tasks, err)
+		}
 	})
 }
 
