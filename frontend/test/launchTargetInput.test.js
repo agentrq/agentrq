@@ -182,6 +182,15 @@ describe('LaunchTargetInput', () => {
     expect(el.querySelector('[data-test=launch-target-menu]')).toBe(null)
   })
 
+  it('focus leaving as the field is taken away, a dialog closing round it, is no error', async () => {
+    const { field } = await mount({ modelValue: 'w1' })
+    field.focus()
+    app.unmount()
+    app = null
+    // A browser sends focusout from an element it removes, after Vue has let go of it.
+    expect(() => field.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }))).not.toThrow()
+  })
+
   it('shows fifty at a time and says how many more', async () => {
     const many = Array.from({ length: 53 }, (_, i) => ({ id: `m${i}`, name: `box-${i}` }))
     const { el, field, options } = await mount({ items: many, icon: MACHINE_ICON, dataTest: 'machines' })

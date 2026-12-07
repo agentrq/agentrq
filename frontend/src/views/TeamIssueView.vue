@@ -171,11 +171,11 @@
                 <router-link :to="link(`/workspaces/${t.workspace.workspaceId}/tasks/${t.taskId}`)" :title="t.title"
                              class="flex-1 min-w-0 flex items-center gap-2.5 h-9 px-2 rounded-md text-[13px] outline-none hover:bg-gray-100 dark:hover:bg-zinc-800/60 focus-visible:bg-gray-100 dark:focus-visible:bg-zinc-800/60">
                   <StatusIcon :status="t.status" />
-                  <span class="w-[4.5rem] @min-[48rem]:w-24 shrink-0 flex items-center gap-1.5 min-w-0">
+                  <span class="max-w-24 @min-[40rem]:max-w-none @min-[40rem]:w-[4.5rem] @min-[48rem]:w-24 shrink-0 flex items-center gap-1.5 min-w-0">
                     <OwnerAvatar :owner="t.owner" size="sm" title="" />
                     <span class="truncate text-gray-900 dark:text-zinc-100 [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ t.owner?.name }}</span>
                   </span>
-                  <!-- On a phone the agent keeps its whole name and the workspace takes what is left. -->
+                  <!-- On a phone the member and agent keep their names and the workspace takes what is left. -->
                   <span class="flex-1 min-w-0 @min-[40rem]:flex-none @min-[40rem]:w-28 @min-[48rem]:w-40 shrink @min-[40rem]:shrink-0 truncate text-gray-500 dark:text-zinc-400 [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="issue-task-workspace">{{ t.workspace.name }}</span>
                   <span class="shrink-0 @min-[40rem]:shrink @min-[40rem]:flex-1 min-w-0 flex items-center gap-1.5" data-test="issue-task-agent">
                     <template v-if="t.agent">

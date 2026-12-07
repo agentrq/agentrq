@@ -152,8 +152,9 @@ function onKeydown(e) {
   }
 }
 
-// Focus leaving the field and its list closes the list.
+// Focus leaving the field and its list closes the list. A field taken away
+// with its dialog still sends one, after it is gone: nothing is left to close.
 function onFocusOut(e) {
-  if (!root.value.contains(e.relatedTarget)) close();
+  if (root.value && !root.value.contains(e.relatedTarget)) close();
 }
 </script>
