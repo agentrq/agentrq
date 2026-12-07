@@ -149,13 +149,12 @@ type ProjectIssueCount struct {
 }
 
 // ProjectWorkerRow is a member working on a project now: the owner of an
-// open task of one of its issues, last active at LastAt.
+// open task of one of its issues; the latest active come first.
 type ProjectWorkerRow struct {
 	ProjectID int64
 	UserID    int64
 	Name      string
 	Picture   string
-	LastAt    time.Time
 }
 
 // IssueChange is a change to an issue, as a member, from the version they

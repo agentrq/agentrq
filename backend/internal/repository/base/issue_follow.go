@@ -103,7 +103,7 @@ func lockTasks(q *gorm.DB) ([]model.Task, error) {
 // issueTasks are the tasks working on the issue.
 func issueTasks(tx *gorm.DB, issueID int64) ([]issueTask, error) {
 	rows := []issueTask{}
-	err := tx.Model(&model.Task{}).Select("id, user_id, status, updated_at").Where("issue_id = ?", issueID).Scan(&rows).Error
+	err := tx.Model(&model.Task{}).Select("id, user_id, status, updated_at").Where("issue_id <> 0 AND issue_id = ?", issueID).Scan(&rows).Error
 	return rows, err
 }
 

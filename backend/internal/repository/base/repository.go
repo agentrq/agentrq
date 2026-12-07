@@ -715,9 +715,8 @@ func (r *repository) ArchiveWorkspace(ctx context.Context, p model.Workspace) (m
 		}
 		if p.ArchivedAt != nil {
 			// Teammates can no longer read it, so it leaves the projects,
-			// and its tasks their issues.
-			if _, err := unlinkTasks(tx, tx.Model(&model.Task{}).Where("workspace_id = ?", p.ID),
-				issueActor{UserID: p.UserID, At: *p.ArchivedAt}); err != nil {
+			// and its tasks and its forks' their issues.
+			if err := unlinkWorkspaceTasks(tx, p.ID, 0, issueActor{UserID: p.UserID, At: *p.ArchivedAt}); err != nil {
 				return err
 			}
 			if err := tx.Where("workspace_id = ?", p.ID).Delete(&model.ProjectWorkspace{}).Error; err != nil {
@@ -750,9 +749,9 @@ func (r *repository) DeleteWorkspace(ctx context.Context, id int64, userID int64
 
 // deleteWorkspaceRows deletes a workspace and everything in it, inside tx.
 func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
-	// 0. Its tasks leave the issues they work on, which are worked out again.
-	if _, err := unlinkTasks(tx, tx.Model(&model.Task{}).Where("workspace_id = ?", id),
-		issueActor{UserID: userID, At: time.Now().UTC()}); err != nil {
+	// 0. Its tasks and its forks' leave the issues they work on, which are
+	// worked out again: a fork works for its parent on a project.
+	if err := unlinkWorkspaceTasks(tx, id, 0, issueActor{UserID: userID, At: time.Now().UTC()}); err != nil {
 		return err
 	}
 

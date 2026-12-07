@@ -99,7 +99,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{},
+	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{}, &model.Task{}, &model.Issue{}, &model.IssueActivity{}, &model.TeamIssueCounter{},
 		&model.TeamWorkspace{}, &model.PanoDoc{}, &model.PanoDocShare{}, &model.TeamManagementActivity{},
 		&model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}); err != nil {
 		t.Fatal(err)
@@ -521,19 +521,47 @@ func TestProjectRepositoryFailures(t *testing.T) {
 		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
 		"get, its milestones": {func(r *repository.MockRepository) {
 			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, nil)
+			r.EXPECT().ProjectWorkers(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectMilestones(any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
 		"get, its links": {func(r *repository.MockRepository) {
 			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, nil)
+			r.EXPECT().ProjectWorkers(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectMilestones(any, any).Return([]model.ProjectMilestone{{ID: 1}}, nil)
 			r.EXPECT().ListProjectLinks(any, any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
 		"get, its workspaces": {func(r *repository.MockRepository) {
 			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, nil)
+			r.EXPECT().ProjectWorkers(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectMilestones(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectLinks(any, any, any).Return([]base.ProjectLinkRow{{}}, nil)
 			r.EXPECT().ListProjectWorkspaces(any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
+		"get, its issues counted": {func(r *repository.MockRepository) {
+			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
+		"get, the people working on it": {func(r *repository.MockRepository) {
+			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, nil)
+			r.EXPECT().ProjectWorkers(any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
+		"search, its issues counted": {func(r *repository.MockRepository) {
+			r.EXPECT().GetTeamMember(any, any, any).Return(model.TeamMember{}, nil)
+			r.EXPECT().SearchProjects(any, any).Return([]base.ProjectRow{row}, nil)
+			r.EXPECT().CountTeamProjects(any, any).Return(int64(1), int64(1), nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.SearchProjects(ctx, entity.SearchProjectsRequest{}); return err }},
+		"update, its issues counted": {func(r *repository.MockRepository) {
+			r.EXPECT().UpdateProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, errDB)
+		}, func(c Controller) error {
+			_, err := c.UpdateProject(ctx, entity.UpdateProjectRequest{Version: 1, Fields: entity.ProjectFields{Name: ptr("P")}})
+			return err
+		}},
 		"create": {func(r *repository.MockRepository) {
 			r.EXPECT().CreateProject(any, any, any, any, any, any, any).Return(base.ProjectRow{}, int64(0), errDB)
 		}, func(c Controller) error {
@@ -542,6 +570,8 @@ func TestProjectRepositoryFailures(t *testing.T) {
 		}},
 		"create, reading it back": {func(r *repository.MockRepository) {
 			r.EXPECT().CreateProject(any, any, any, any, any, any, any).Return(row, int64(0), nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, nil)
+			r.EXPECT().ProjectWorkers(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectMilestones(any, any).Return(nil, errDB)
 		}, func(c Controller) error {
 			_, err := c.CreateProject(ctx, entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("P")}})
