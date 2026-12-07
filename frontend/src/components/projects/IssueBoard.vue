@@ -15,10 +15,11 @@
      and its ⋯ menu (or a right-click) moves it to another column. On a
      phone, where nothing drags, the columns scroll sideways one at a time
      and the ⋯ is always shown. Completed and Rejected show their first few,
-     the rest a click away. -->
+     the rest a click away. A status this build does not know yet gets a
+     column of its own at the end, so no issue goes missing. -->
 <template>
   <div class="flex gap-3 min-h-0 overflow-x-auto custom-scrollbar pb-2 @max-[48rem]:snap-x @max-[48rem]:snap-mandatory @max-[48rem]:gap-2"
-       data-test="issue-board" @keydown="onKeydown">
+       data-test="issue-board" ref="root" @keydown="onKeydown">
     <section v-for="col in columns" :key="col.status" :data-test="`board-col-${col.status}`" :aria-labelledby="`${uid}-${col.status}`"
              class="flex-1 min-w-[11rem] @max-[48rem]:min-w-[82%] @max-[48rem]:snap-start flex flex-col min-h-0 rounded-xl transition-colors"
              :class="over?.status === col.status ? 'bg-gray-100/80 dark:bg-zinc-800/40' : ''"
@@ -32,18 +33,20 @@
         <li v-for="(issue, i) in col.shown" :key="issue.id" class="relative"
             @dragover.prevent.stop="onCardOver($event, col, i)">
           <span v-if="over?.status === col.status && over.index === i" class="absolute -top-[5px] inset-x-1 h-0.5 rounded-full bg-gray-400 dark:bg-zinc-500" data-test="drop-line" aria-hidden="true"></span>
-          <div data-test="board-card" :data-locked="followsTask(issue) || null" :draggable="followsTask(issue) ? 'false' : 'true'"
+          <div data-test="board-card" :data-focus-key="issue.id" :data-locked="followsTask(issue) || null" draggable="true"
                class="group relative p-3 rounded-xl bg-gray-100 dark:bg-zinc-800 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-gray-900/20 dark:has-[:focus-visible]:ring-white/25"
                :class="[followsTask(issue) ? 'hover:bg-gray-200/70 dark:hover:bg-zinc-700/70' : 'cursor-grab active:cursor-grabbing hover:bg-gray-200 dark:hover:bg-zinc-700', dragging?.id === issue.id ? 'opacity-40' : '']"
-               @dragstart="onDragstart($event, issue)" @dragend="endDrag" @contextmenu="onContextmenu($event, issue)">
+               @dragstart="onDragstart($event, issue)" @dragend="endDrag" @contextmenu="onContextmenu($event, issue)"
+               @mouseleave="followsTask(issue) && tooltip.hide()">
             <div class="flex items-center gap-2 h-4 pr-5">
               <PriorityIcon :priority="issue.priority" />
               <span class="text-[11px] font-medium tabular-nums text-gray-400 dark:text-zinc-500 [text-box:trim-both_cap_alphabetic]">{{ issue.identifier }}</span>
             </div>
             <!-- The whole card opens it: the title's ::after covers the card,
                  under the menu and the people, which sit above it. -->
+            <!-- Not draggable itself: a drag is the card's, never the link's URL. -->
             <component :is="linkOf ? 'router-link' : 'button'" :to="linkOf ? linkOf(issue) : undefined" :type="linkOf ? undefined : 'button'"
-                       data-card data-test="card-open" :aria-describedby="followsTask(issue) ? `${uid}-lock-${issue.id}` : undefined"
+                       draggable="false" data-card data-test="card-open" :aria-describedby="followsTask(issue) ? `${uid}-lock-${issue.id}` : undefined"
                        class="mt-2 block w-full text-left text-[13px] leading-snug line-clamp-2 outline-none after:absolute after:inset-0 after:rounded-xl after:content-['']"
                        :class="CLOSED.includes(issue.status) ? 'text-gray-500 dark:text-zinc-500' : 'text-gray-800 dark:text-zinc-100'"
                        @click="!linkOf && emit('open', issue)">{{ issue.title }}</component>
@@ -82,6 +85,7 @@
 
 <script setup>
 import { computed, nextTick, reactive, ref, useId } from 'vue';
+import { useFocusFollows } from '../../composables/useFocusFollows';
 import ContextMenu from '../ContextMenu.vue';
 import IssuePerson from './IssuePerson.vue';
 import LoadMoreButton from '../LoadMoreButton.vue';
@@ -109,8 +113,14 @@ const dragging = ref(null);
 // Where a dragged card would land: its column and its place in the shown cards.
 const over = ref(null);
 const announce = ref('');
+const root = ref(null);
+useFocusFollows(root);
 
-const columns = computed(() => ISSUE_STATUSES.map(({ value: status }) => {
+const KNOWN = ISSUE_STATUSES.map((s) => s.value);
+const columns = computed(() => [
+  ...KNOWN,
+  ...new Set(props.issues.map((i) => i.status).filter((s) => !KNOWN.includes(s))),
+].map((status) => {
   const issues = props.issues.filter((i) => i.status === status).sort(bySortOrder);
   // Folded only when that hides more than one card.
   const fold = CLOSED.includes(status) && !opened[status] && issues.length > FOLD_AT + 1;
@@ -136,7 +146,10 @@ function moveTo(issue, col, index) {
 
 function onDragstart(e, issue) {
   if (followsTask(issue)) {
+    // Refused, and says why where the lock is, until the pointer leaves.
     e.preventDefault();
+    const lock = e.currentTarget.querySelector('[data-test=card-lock]');
+    tooltip.show({ currentTarget: lock }, LOCKED_TIP, 'top');
     return;
   }
   dragging.value = issue;
@@ -165,13 +178,17 @@ function drop(col) {
   const issue = dragging.value;
   const index = over.value?.status === col.status ? over.value.index : col.shown.length;
   endDrag();
-  if (issue) moveTo(issue, col, index);
+  if (!issue) return;
+  // Into a folded column: unfold it, so the card is seen where it landed.
+  if (col.hidden) opened[col.status] = true;
+  moveTo(issue, col, index);
 }
 
 // --- The ⋯ menu ---------------------------------------------------------------
 
 const menu = ref(null);
-const MENU_W = 200;
+// ContextMenu's widest, so its right edge meets the ⋯ and stays on screen.
+const MENU_W = 280;
 const MENU_H = 240;
 function placeMenu(issue, x, y, keyboard) {
   const left = Math.max(8, Math.min(x, window.innerWidth - MENU_W - 8));
@@ -213,10 +230,19 @@ function onMenuSelect(status) {
 
 // --- Keys -------------------------------------------------------------------
 
-// ↑ ↓ within a column, ← → to the next column with cards, at the same height.
+// ↑ ↓ within a column, ← → to the next column with cards, at the same height;
+// Shift+F10 or the menu key opens the card's menu, its first choice focused.
 function onKeydown(e) {
   const card = e.target.closest('[data-card]');
   if (!card || e.altKey || e.ctrlKey || e.metaKey) return;
+  if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+    const button = card.parentElement.querySelector('[data-test=card-menu]');
+    if (!button) return;
+    e.preventDefault();
+    const r = button.getBoundingClientRect();
+    placeMenu(props.issues.find((i) => i.id === button.dataset.menuFor), r.right - MENU_W, r.bottom + 4, true);
+    return;
+  }
   const grid = [...e.currentTarget.querySelectorAll('section')]
     .map((s) => [...s.querySelectorAll('[data-card]')])
     .filter((c) => c.length);

@@ -179,15 +179,17 @@ export const bySortOrder = (a, b) => (a.sortOrder || 0) - (b.sortOrder || 0);
 /**
  * A status's issues in reading order, each sub-issue right under its parent
  * when the parent is among them, one step in. A sub-issue whose parent is
- * elsewhere (another status, filtered out) stands at the top level.
+ * elsewhere (another status, filtered out) stands at the top level, and so
+ * does one whose parent is itself nested: one level, and nothing dropped.
  *
  * @param {IssueRow[]} issues
  * @returns {{ issue: IssueRow, depth: 0 | 1 }[]}
  */
 export function nestIssues(issues) {
   const sorted = [...issues].sort(bySortOrder);
-  const here = new Set(sorted.map((i) => i.id));
-  const nested = (i) => i.parentId && i.parentId !== i.id && here.has(i.parentId);
+  const here = new Map(sorted.map((i) => [i.id, i]));
+  const top = (i) => !here.has(i.parentId);
+  const nested = (i) => !top(i) && top(here.get(i.parentId));
   const out = [];
   for (const issue of sorted) {
     if (nested(issue)) continue;

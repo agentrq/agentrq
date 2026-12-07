@@ -95,6 +95,15 @@ describe('issue helpers', () => {
     expect(nestIssues([])).toEqual([]);
   });
 
+  it('drops no issue whose parent is itself a sub-issue, or that loops back on another', () => {
+    const a = { id: 'a', sortOrder: 1 };
+    const b = { id: 'b', parentId: 'a', sortOrder: 2 };
+    const c = { id: 'c', parentId: 'b', sortOrder: 3 };
+    const x = { id: 'x', parentId: 'y', sortOrder: 4 };
+    const y = { id: 'y', parentId: 'x', sortOrder: 5 };
+    expect(nestIssues([c, b, a, y, x]).map((r) => `${r.issue.id}${r.depth}`)).toEqual(['a0', 'b1', 'c0', 'x0', 'y0']);
+  });
+
   it('finds the order between two neighbours, past one, or alone', () => {
     expect(orderBetween({ sortOrder: 1 }, { sortOrder: 2 })).toBe(1.5);
     expect(orderBetween({}, {})).toBe(0);
@@ -306,6 +315,46 @@ describe('IssueList', () => {
     expect(at()).toBe(-1);
   });
 
+  it('keeps the focus on a row a live update moves to another group, without scrolling', async () => {
+    const list = sample();
+    const { $, $$, state } = mount(IssueList, { issues: list, now: NOW });
+    const row = (id) => $$('[data-test=issue-row]').find((r) => r.getAttribute('data-focus-key') === id);
+    row('b1').focus();
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    state.issues = list.map((i) => (i.id === 'b1' ? { ...i, status: 'ongoing' } : i));
+    await tick();
+    expect(document.activeElement).toBe(row('b1'));
+    expect($('[data-test=issue-group-ongoing]').contains(document.activeElement)).toBe(true);
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+
+    // Into a folded group: nowhere to go, so nothing is focused for it.
+    state.issues = state.issues.map((i) => (i.id === 'b1' ? { ...i, status: 'completed' } : i));
+    await tick();
+    expect(row('b1')).toBeUndefined();
+    // Focus on a group's toggle, or outside the list, is left alone.
+    $('[data-test=issue-group-ongoing] [data-test=issue-group-toggle]').focus();
+    state.issues = [...state.issues];
+    await tick();
+    expect(document.activeElement.getAttribute('data-test')).toBe('issue-group-toggle');
+    document.activeElement.blur();
+    state.issues = [...state.issues];
+    await tick();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('counts the time on by the minute when not given "now"', async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      const { $ } = mount(IssueList, { issues: [issue({ status: 'backlog', updatedAt: ago(5) })] });
+      expect($('[data-test=issue-updated]').textContent).toBe('5m');
+      vi.advanceTimersByTime(60_000);
+      await tick();
+      expect($('[data-test=issue-updated]').textContent).toBe('6m');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('has no row to move to when every group is folded', () => {
     const { $ } = mount(IssueList, { issues: [issue({ status: 'completed' })] });
     expect(key($('[data-test=issue-list]'), 'ArrowDown')).toBe(true);
@@ -364,7 +413,8 @@ describe('IssueBoard', () => {
     const { $, $$, pinia } = mount(IssueBoard, { issues: board() }, { onMove });
     const card = cards($$, 'ongoing')[0];
     expect(card.getAttribute('data-locked')).toBe('true');
-    expect(card.getAttribute('draggable')).toBe('false');
+    // The title is never dragged on its own: a link would drag its URL.
+    expect(card.querySelector('[data-test=card-open]').getAttribute('draggable')).toBe('false');
     expect(card.querySelector('[data-test=card-menu]')).toBeNull();
     const lock = card.querySelector('[data-test=card-lock]');
     expect(lock.textContent).toBe(LOCKED_TIP);
@@ -378,8 +428,17 @@ describe('IssueBoard', () => {
     lock.dispatchEvent(new MouseEvent('mouseleave'));
     expect(tooltip.visible).toBe(false);
 
+    // A drag is refused, and the lock says why until the pointer leaves the card.
     const start = drag(card, 'dragstart');
     expect(start.defaultPrevented).toBe(true);
+    expect(tooltip.visible).toBe(true);
+    expect(tooltip.text).toBe(LOCKED_TIP);
+    card.dispatchEvent(new MouseEvent('mouseleave'));
+    expect(tooltip.visible).toBe(false);
+    // Leaving a card that can move hides no one's tooltip.
+    tooltip.show({ currentTarget: lock }, 'other', 'top');
+    cards($$, 'notstarted')[0].dispatchEvent(new MouseEvent('mouseleave'));
+    expect(tooltip.visible).toBe(true);
     drag(col($, 'completed'), 'dragover');
     drag(col($, 'completed'), 'drop');
     await tick();
@@ -510,6 +569,61 @@ describe('IssueBoard', () => {
     expect(cards($$, 'completed').length).toBe(6);
   });
 
+  it('unfolds a folded column a card is dropped into, so it is seen where it landed', async () => {
+    const onMove = vi.fn();
+    const done = Array.from({ length: 6 }, (_, i) => issue({ status: 'completed', sortOrder: i }));
+    const moving = issue({ status: 'ongoing' });
+    const { $, $$ } = mount(IssueBoard, { issues: [...done, moving] }, { onMove });
+    drag(cards($$, 'ongoing')[0], 'dragstart');
+    drag(col($, 'completed'), 'dragover');
+    drag(col($, 'completed'), 'drop');
+    expect(onMove).toHaveBeenLastCalledWith({ issue: moving, status: 'completed', sortOrder: 3.5 });
+    await tick();
+    expect(cards($$, 'completed').length).toBe(6);
+    expect(col($, 'completed').querySelector('[data-test=board-more]')).toBeNull();
+  });
+
+  it('gives a status this build does not know a column of its own at the end', () => {
+    const { $, $$ } = mount(IssueBoard, { issues: [...board(), issue({ status: 'inreview' }), issue({ status: 'inreview' })] });
+    expect($$('section').map((s) => s.getAttribute('data-test')).slice(-2)).toEqual(['board-col-rejected', 'board-col-inreview']);
+    expect(col($, 'inreview').querySelector('h3').textContent).toBe('inreview');
+    expect(cards($$, 'inreview').length).toBe(2);
+  });
+
+  it('opens a card\'s menu from Shift+F10 or the menu key, its first choice focused', async () => {
+    const { $$ } = mount(IssueBoard, { issues: board() });
+    const open = cards($$, 'notstarted')[1].querySelector('[data-card]');
+    const button = cards($$, 'notstarted')[1].querySelector('[data-test=card-menu]');
+    vi.spyOn(button, 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 124, left: 300, right: 324 });
+    open.focus();
+    expect(key(open, 'F10', { shiftKey: true })).toBe(false);
+    await tick();
+    let menu = document.querySelector('[role=menu]');
+    expect(menu.style.left).toBe('44px');
+    expect(document.activeElement).toBe(menu.querySelector('[role=menuitem]'));
+    key(document.activeElement, 'Escape');
+    await tick();
+    expect(document.querySelector('[role=menu]')).toBeNull();
+    expect(key(open, 'ContextMenu')).toBe(false);
+    await tick();
+    menu = document.querySelector('[role=menu]');
+    expect(menu.textContent).toContain('Here now');
+    // A locked card has no menu: the key is left to the browser.
+    const locked = cards($$, 'ongoing')[0].querySelector('[data-card]');
+    expect(key(locked, 'ContextMenu')).toBe(true);
+  });
+
+  it('keeps the focus on a card a live update moves to another column', async () => {
+    const list = board();
+    const { $$, state } = mount(IssueBoard, { issues: list });
+    const open = (id) => $$('[data-test=board-card]').find((c) => c.getAttribute('data-focus-key') === id).querySelector('[data-card]');
+    open('b').focus();
+    state.issues = list.map((i) => (i.id === 'b' ? { ...i, status: 'blocked' } : i));
+    await tick();
+    expect(document.activeElement).toBe(open('b'));
+    expect(cards($$, 'blocked')[0].contains(document.activeElement)).toBe(true);
+  });
+
   it("moves a card from its ⋯ menu, to the end of the column picked, and gives the focus back", async () => {
     const onMove = vi.fn();
     const list = board();
@@ -521,7 +635,8 @@ describe('IssueBoard', () => {
     button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
     await tick();
     const menu = document.querySelector('[role=menu]');
-    expect(menu.style.left).toBe('124px');
+    // Its right edge meets the ⋯'s: the menu is up to 280px wide.
+    expect(menu.style.left).toBe('44px');
     expect(menu.style.top).toBe('128px');
     const items = [...menu.querySelectorAll('[role=menuitem]')];
     expect(items.map((b) => b.textContent.trim())).toEqual(['Move to Backlog', 'Move to Not startedHere now', 'Move to Ongoing', 'Move to Blocked', 'Move to Completed', 'Move to Rejected']);
@@ -544,7 +659,7 @@ describe('IssueBoard', () => {
     expect(e.defaultPrevented).toBe(true);
     await tick();
     const menu = document.querySelector('[role=menu]');
-    expect(menu.style.left).toBe(`${window.innerWidth - 208}px`);
+    expect(menu.style.left).toBe(`${window.innerWidth - 288}px`);
     expect(menu.style.top).toBe(`${window.innerHeight - 250}px`);
     menu.querySelectorAll('[role=menuitem]')[0].click();
     expect(onMove).toHaveBeenCalledWith({ issue: list[0], status: 'backlog', sortOrder: 0 });
@@ -703,6 +818,19 @@ describe('IssuesToolbar', () => {
     expect($('[data-test=new-issue]').getAttribute('aria-label')).toBe('New issue');
   });
 
+  it('leaves a letter typed in an open picker to the picker, not to New issue', async () => {
+    const { $, onNew } = mountToolbar();
+    $('[data-test=filter-who]').click();
+    await tick();
+    key($('[data-test=filter-who]'), 'c');
+    expect(onNew).not.toHaveBeenCalled();
+    // Closed again, C is New issue once more.
+    key($('[data-test=filter-who]'), 'Escape');
+    await tick();
+    key($('[data-test=filter-who]'), 'c');
+    expect(onNew).toHaveBeenCalledOnce();
+  });
+
   it('draws the controls with no members or milestones yet', async () => {
     const { $, $$ } = mountToolbar({ members: [], milestones: [] });
     $('[data-test=filter-milestone]').click();
@@ -720,5 +848,10 @@ describe('the keyboard help sheet', () => {
     expect(text).toContain("In a project's issues");
     expect(text).toContain('Search issues');
     expect(text).toContain('New issue');
+    // A heading for every scope the table has, in its order.
+    const { SHORTCUT_SCOPES } = await import('../src/composables/useKeyboardShortcuts');
+    const headings = [...document.querySelectorAll('[data-test=shortcuts-help] h4')].map((h) => h.textContent);
+    expect(headings).toEqual(['Anywhere', 'In a task', "In a project's issues"]);
+    expect(headings.length).toBe(SHORTCUT_SCOPES.length);
   });
 });

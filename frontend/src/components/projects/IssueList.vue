@@ -8,9 +8,10 @@
      group is not shown; Completed and Rejected start folded, with their
      counts, since they only grow. Sub-issues sit under their parent.
      Keys: ↑ ↓ (or j k) walk the rows, Home End jump, Enter opens one, Esc
-     leaves the list. -->
+     leaves the list. A row a live update moves keeps the focus, and the
+     times count on by the minute. -->
 <template>
-  <div class="space-y-5" data-test="issue-list" @keydown="onKeydown">
+  <div ref="root" class="space-y-5" data-test="issue-list" @keydown="onKeydown">
     <section v-for="g in groups" :key="g.status" :data-test="`issue-group-${g.status}`" :aria-labelledby="`${uid}-${g.status}`">
       <button :id="`${uid}-${g.status}`" type="button" data-test="issue-group-toggle"
               class="flex items-center gap-2 h-8 px-2 rounded-md text-xs text-gray-800 dark:text-zinc-200 hover:bg-gray-50 dark:hover:bg-zinc-800/40 outline-none focus-visible:bg-gray-100 dark:focus-visible:bg-zinc-800/60"
@@ -21,7 +22,7 @@
         <span class="text-gray-400 dark:text-zinc-500 tabular-nums [text-box:trim-both_cap_alphabetic]" data-test="issue-group-count">{{ g.rows.length }}</span>
       </button>
       <div v-if="!folded[g.status]" class="mt-0.5">
-        <IssueRow v-for="r in g.rows" :key="r.issue.id" :issue="r.issue" :depth="r.depth" :to="linkOf ? linkOf(r.issue) : ''" :now="now"
+        <IssueRow v-for="r in g.rows" :key="r.issue.id" :issue="r.issue" :depth="r.depth" :to="linkOf ? linkOf(r.issue) : ''" :now="now ?? tick" :data-focus-key="r.issue.id"
                   @open="emit('open', $event)" />
       </div>
     </section>
@@ -30,10 +31,11 @@
 </template>
 
 <script setup>
-import { computed, reactive, useId } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, useId } from 'vue';
 import IssueRow from './IssueRow.vue';
 import StatusIcon from './StatusIcon.vue';
 import { ISSUE_STATUSES, issueStatusLabel, nestIssues } from '../../utils/projects';
+import { useFocusFollows } from '../../composables/useFocusFollows';
 
 const props = defineProps({
   // IssueRow[] (utils/projects.js), already filtered.
@@ -41,11 +43,17 @@ const props = defineProps({
   // issue => a router location, so rows are links; none: they emit `open`.
   linkOf: { type: Function, default: null },
   emptyText: { type: String, default: 'No issues match.' },
+  // "now", for tests and a frozen screen; none: the clock, a tick a minute.
   now: { type: Number, default: undefined },
 });
 const emit = defineEmits(['open']);
 
 const uid = useId();
+const root = ref(null);
+useFocusFollows(root);
+const tick = ref(Date.now());
+const timer = setInterval(() => { tick.value = Date.now(); }, 60_000);
+onBeforeUnmount(() => clearInterval(timer));
 const folded = reactive({ completed: true, rejected: true });
 // A status this build does not know yet goes last, as it came.
 const groups = computed(() => {
