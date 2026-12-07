@@ -140,6 +140,7 @@ func TestActionString(t *testing.T) {
 		{ActionACPV1SessionRestart, "acp_v1_session_restart"},
 		{ActionACPV1TurnStreamed, "acp_v1_turn_streamed"},
 		{ActionSessionAsking, "session_asking"},
+		{ActionUIIssueReport, "ui_issue_report"},
 		{ActionA2UIReply, "a2ui_reply"},
 		{ActionA2UIAction, "a2ui_action"},
 		{ActionA2UIElicit, "a2ui_elicit"},

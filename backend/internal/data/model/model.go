@@ -1058,6 +1058,8 @@ const (
 	ActionIDUIToolActivityVisibility
 	// A session's agent began waiting on a person; emitted by the backend.
 	ActionIDSessionAsking
+	// An issue report handed on to GitHub; browser-reported.
+	ActionIDUIIssueReport
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

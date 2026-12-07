@@ -343,6 +343,17 @@
         <!-- Sidebar Footer -->
         <div class="mt-auto px-2 pt-4 space-y-0.5">
 
+          <!-- Report an issue: a dialog that fills GitHub's new-issue form -->
+          <button type="button" data-test="report-issue" @click="openOverlay('report-issue')"
+             @mouseenter="(isCollapsed && !isMobileMenuOpen) && showTooltip($event, 'Report an issue')" @mouseleave="hideTooltip"
+             class="w-full flex items-center gap-2.5 px-2 py-1.5 text-xs rounded-md text-gray-400 dark:text-zinc-600 hover:bg-gray-200 dark:hover:bg-zinc-800 hover:text-gray-900 dark:hover:text-white transition-colors"
+             :class="(isCollapsed && !isMobileMenuOpen) ? 'justify-center' : ''">
+            <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0zM13.5 12a1.5 1.5 0 11-3 0 1.5 1.5 0 013 0z" />
+            </svg>
+            <span v-if="!isCollapsed || isMobileMenuOpen" class="flex-1 text-left leading-4">Report an issue</span>
+          </button>
+
           <!-- Docs, a row like the nav's own, with the version beside it -->
           <a href="https://agentrq.com/docs" target="_blank" rel="noopener noreferrer"
              @mouseenter="(isCollapsed && !isMobileMenuOpen) && showTooltip($event, 'Docs')" @mouseleave="hideTooltip"
@@ -522,6 +533,8 @@
     <WorkspaceSwitcher :show="overlay === 'new-task'" for-new-task :overview="taskOverview" @close="closeOverlay()" />
     <MachineSwitcher :show="overlay === 'machines'" :current-machine-id="currentMachineId(route)" @close="closeOverlay()" />
     <ShortcutsHelp :show="overlay === 'help'" :mac="isMacKeyboard" @close="closeOverlay()" />
+    <ReportIssueModal :show="overlay === 'report-issue'" :version="appVersion" :platform="platformStore.platform"
+                      @sent="recordUiAction(TELEMETRY_UI_ISSUE_REPORT, route)" @close="closeOverlay()" />
 
     <!-- What a shortcut drew. It is here rather than in a view because `x` then
          a key works wherever you are, so what it opens has to as well. -->
@@ -546,7 +559,7 @@ import { useRegisterSW } from 'virtual:pwa-register/vue'
 import { progressLabel } from './desktop/useDesktopUpdates'
 import { withUpdateProgress } from './composables/usePwaUpdateProgress'
 import { loadTimeFormat } from './composables/useTimeFormat'
-import { fetchUser, fetchWorkspaces, API_BASE_URL, TELEMETRY_UI_COPY_CODE, TELEMETRY_UI_COPY_LINK, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_SIDE_PANEL_OPEN, TELEMETRY_UI_SIDE_PANEL_LINK } from './api'
+import { fetchUser, fetchWorkspaces, API_BASE_URL, TELEMETRY_UI_COPY_CODE, TELEMETRY_UI_COPY_LINK, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_SIDE_PANEL_OPEN, TELEMETRY_UI_SIDE_PANEL_LINK, TELEMETRY_UI_ISSUE_REPORT } from './api'
 // The whole module, because the WebMCP catalogue mirrors it function for
 // function — naming each one here would be a second list to keep in step.
 import * as api from './api'
@@ -602,6 +615,7 @@ import { forgetCachedTask, forgetEverything } from './composables/useCacheStorag
 import { SWEEP_INTERVAL_MS, sweepIfDue, whenIdle } from './composables/useCacheRetention'
 import CommandPalette from './components/CommandPalette.vue'
 import ShortcutsHelp from './components/ShortcutsHelp.vue'
+import ReportIssueModal from './components/ReportIssueModal.vue'
 import WorkspaceSwitcher from './components/WorkspaceSwitcher.vue'
 import MachineSwitcher from './components/MachineSwitcher.vue'
 import { currentMachineId } from './composables/useMachineSwitcher'
@@ -859,7 +873,8 @@ function startRetentionSweep(db) {
 
 /**
  * Which full-screen overlay is up, if any: 'palette', 'switcher', 'new-task'
- * (the switcher, picking where a new task goes), 'machines' or 'help'.
+ * (the switcher, picking where a new task goes), 'machines', 'help' or
+ * 'report-issue'.
  *
  * One value rather than a flag each, because they are mutually exclusive and
  * every opener would otherwise have to remember to close the other two — a

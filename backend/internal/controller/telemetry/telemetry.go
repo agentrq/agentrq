@@ -576,6 +576,8 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDUIToolActivityVisibility
 	case entity.ActionSessionAsking:
 		action = model.ActionIDSessionAsking
+	case entity.ActionUIIssueReport:
+		action = model.ActionIDUIIssueReport
 	default:
 		return 0, false
 	}
