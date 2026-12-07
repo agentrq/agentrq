@@ -816,8 +816,12 @@ func TestTeamParts_IssueBlockers(t *testing.T) {
 	if d := g.ok(t, bob, "issue", "get", map[string]any{"issueId": bn}); identifiers(d, "blocks")[0] != an {
 		t.Errorf("%s blocks %v", bn, d["blocks"])
 	}
-	if got := identifiers(g.ok(t, bob, "issue", "search", map[string]any{"projectId": id62(tpLaunch), "blocked": true}), "issues"); strings.Join(got, ",") != an {
+	blocked := g.ok(t, bob, "issue", "search", map[string]any{"projectId": id62(tpLaunch), "blocked": true})
+	if got := identifiers(blocked, "issues"); strings.Join(got, ",") != an {
 		t.Errorf("blocked: %v", got)
+	}
+	if row := blocked["issues"].([]any)[0].(map[string]any); fmt.Sprint(row["openBlockers"]) != "["+bn+"]" || row["blockedByOpen"] != float64(1) {
+		t.Errorf("the blocked row names %v (%v open)", row["openBlockers"], row["blockedByOpen"])
 	}
 	if got := identifiers(g.ok(t, bob, "issue", "search", map[string]any{"projectId": id62(tpLaunch), "blocked": false}), "issues"); slices.Contains(got, an) {
 		t.Errorf("not blocked: %v", got)

@@ -51,7 +51,7 @@ A team's projects, their milestones, links and the workspaces working on them, a
 - **`maxBlockersPerIssue` (default 50, 0 = none) is counted under the same locks**; 429.
 - **An edge goes in the same transaction as either of its issues** (issue, project and team delete), deleted after the issues so an add holding a row commits first. The other issue is reported through `WithTouchedIssues`; no history row is written on it.
 - **Adding or removing an edge changes no version.** It writes a history row on both issues and sends `team.issue.updated` for both. The waiting issue's own status never changes by itself.
-- **`blockedByOpen` on a page of rows is one grouped query** (`CountOpenBlockers`), served by `idx_issue_blockers_blocker_id` and the primary key; `TestIssueBlockerQueryPlans` holds both on Postgres.
+- **`blockedByOpen` and `openBlockers` on a page of rows are one window query** (`CountOpenBlockers`), never one per row; `TestIssueOpenBlockersOfAPageInOneStatement` counts it, and `TestIssueBlockerQueryPlans` holds its index on Postgres.
 
 ## Agent tools (CoreMCP only; `handler/coremcp/project.go`, `issue.go`, `team_parts.go`)
 
@@ -143,7 +143,7 @@ Reads take an id or the identifier (`ENG-42`, any case); writes take the id. Lim
 
 ### Search: `GET /teams/:teamId/issues?q=&project=&milestone=&status=&priority=&assignee=&workedBy=&parent=&blocked=&limit=&cursor=`
 
-`q` is words of a title or an identifier; text shaped like one (`fix-2`) finds that issue and titles holding it. `status` and `priority` are comma-separated lists. `assignee` is `me`, `unassigned` or a user id; `workedBy` is `me` or a user id; `parent` is an issue id, or `none` for top-level issues. `blocked` is `true` (blocked by an open issue) or `false` (by none). `blockedByOpen` counts a row's open blockers (backlog, notstarted, ongoing or blocked). An archived project's issues show only when `project` names it. Rows leave out `description`.
+`q` is words of a title or an identifier; text shaped like one (`fix-2`) finds that issue and titles holding it. `status` and `priority` are comma-separated lists. `assignee` is `me`, `unassigned` or a user id; `workedBy` is `me` or a user id; `parent` is an issue id, or `none` for top-level issues. `blocked` is `true` (blocked by an open issue) or `false` (by none). `blockedByOpen` counts a row's open blockers (backlog, notstarted, ongoing or blocked), and `openBlockers` names the first three by number (`[]` when none). An archived project's issues show only when `project` names it. Rows leave out `description`.
 
 ```json
 {"issues":[{"id":"…","teamId":"…","number":42,"identifier":"ENG-42","projectId":"…","projectName":"Launch",
