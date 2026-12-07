@@ -237,6 +237,7 @@ func TestDeleteTask_RollsBackWhenAChildDeleteFails(t *testing.T) {
 		{"tool calls", &model.ToolCall{}},
 		{"slack thread", &model.SlackTaskThread{}},
 		{"pano doc tasks", &model.PanoDocTask{}},
+		{"issue links", &model.IssueLink{}},
 	} {
 		t.Run(drop.name, func(t *testing.T) {
 			db := deleteTaskDB(t)
@@ -281,6 +282,7 @@ func TestDeleteWorkspace_RollsBackWhenAChildDeleteFails(t *testing.T) {
 		{"presets", &model.Preset{}},
 		{"git syncs", &model.WorkspaceGitSync{}},
 		{"pano doc tasks", &model.PanoDocTask{}},
+		{"issue links", &model.IssueLink{}},
 		{"event triggers", &model.EventTrigger{}},
 		{"workflow steps", &model.WorkflowStep{}},
 		{"tasks", &model.Task{}},

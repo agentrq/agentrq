@@ -28,6 +28,11 @@ func TestIssueEnums(t *testing.T) {
 	if (IssueStatusRejected+1).String() != "unknown" || (IssueActionEdited+1).String() != "unknown" {
 		t.Error("an unknown value has a name")
 	}
+	for src, want := range map[IssueLinkSource]string{IssueLinkSourceUnknown: "unknown", IssueLinkSourceManual: "manual", IssueLinkSourceAuto: "auto"} {
+		if src.String() != want {
+			t.Errorf("source %d is %q, want %q", src, src.String(), want)
+		}
+	}
 	for task, want := range map[string]IssueStatus{"notstarted": IssueStatusNotStarted, "ongoing": IssueStatusOngoing, "blocked": IssueStatusBlocked,
 		"completed": IssueStatusCompleted, "done": IssueStatusCompleted, "rejected": IssueStatusRejected, "cron": IssueStatusUnknown} {
 		if got := IssueStatusOfTask(task); got != want {
