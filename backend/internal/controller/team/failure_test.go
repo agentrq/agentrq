@@ -56,6 +56,13 @@ func (f failing) RenameTeam(ctx context.Context, teamID, callerID, version int64
 	return f.Repository.RenameTeam(ctx, teamID, callerID, version, name, act)
 }
 
+func (f failing) SetTeamIssueKey(ctx context.Context, teamID, callerID, version int64, key string, act model.TeamManagementActivity) (int64, error) {
+	if f.method == "SetTeamIssueKey" {
+		return 0, errDB
+	}
+	return f.Repository.SetTeamIssueKey(ctx, teamID, callerID, version, key, act)
+}
+
 func (f failing) DeleteTeam(ctx context.Context, teamID, callerID, version int64, act model.TeamManagementActivity, keep base.TeamSkillCopies) ([]string, error) {
 	if f.method == "DeleteTeam" {
 		return nil, errDB
@@ -280,6 +287,11 @@ func TestRepositoryFailuresReachTheCaller(t *testing.T) {
 		{"reading the renamed team", "", func(f *fixture) error {
 			f.c.(*controller).repo = failing{f.repo, "CountTeamMembers"}
 			return errOf(f.c.RenameTeam(f.ctx, f.ch(alice), "x"))
+		}},
+		{"setting the issue key", "SetTeamIssueKey", func(f *fixture) error { return errOf(f.c.SetIssueKey(f.ctx, f.ch(alice), "ENG")) }},
+		{"reading the keyed team", "", func(f *fixture) error {
+			f.c.(*controller).repo = failing{f.repo, "CountTeamMembers"}
+			return errOf(f.c.SetIssueKey(f.ctx, f.ch(alice), "ENG"))
 		}},
 		{"deleting a team", "DeleteTeam", func(f *fixture) error { return f.c.DeleteTeam(f.ctx, f.ch(alice)) }},
 		{"listing members", "ListTeamMembers", func(f *fixture) error { return errOf(f.c.ListMembers(f.ctx, alice, f.team)) }},
