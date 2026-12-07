@@ -136,6 +136,26 @@ test('a project made by one member shows to the other as it is made, and the cap
   const stale = await ada.request.patch(`${API}/teams/${team.id}/projects/${projectId}`, { data: { priority: 'low', version: created.project.version } })
   expect(stale.status()).toBe(409)
 
+  // Bea renames it while Ada's Edit dialog is open: Ada's page reads the new
+  // version live, but her form still shows the old name, so saving it is a
+  // conflict, never the old name put back over Bea's.
+  await ada.getByTestId('project-edit').click()
+  const edit = ada.getByTestId('edit-project-modal')
+  await expect(edit.getByTestId('edit-name')).toHaveValue('Team projects')
+  const current = (await ok(await bea.request.get(`${API}/teams/${team.id}/projects/${projectId}`), 'Bea reading the project')).project
+  await ok(await bea.request.patch(`${API}/teams/${team.id}/projects/${projectId}`, { data: { name: 'Team projects (Bea)', version: current.version } }), 'Bea renaming')
+  await expect(ada.getByTestId('project-title')).toHaveText('Team projects (Bea)')
+  await edit.getByTestId('edit-summary').fill('A summary from Ada')
+  const refusedEdit = nextResponse(ada, 'PATCH', `/teams/${team.id}/projects/${projectId}`)
+  await edit.getByTestId('edit-save').click()
+  expect((await refusedEdit).status()).toBe(409)
+  await expect(edit).toContainText('Changed by someone else')
+  await edit.getByRole('button', { name: 'Cancel' }).click()
+  await expect(ada.getByTestId('project-title')).toHaveText('Team projects (Bea)')
+  const named = (await ok(await bea.request.get(`${API}/teams/${team.id}/projects/${projectId}`), 'reading it again')).project
+  await ok(await bea.request.patch(`${API}/teams/${team.id}/projects/${projectId}`, { data: { name: 'Team projects', version: named.version } }), 'Bea renaming it back')
+  await expect(ada.getByTestId('project-title')).toHaveText('Team projects')
+
   // More of the team's work, for the list: statuses, leads, dates.
   const seed = [
     { name: 'Git Sync for teams', icon: 'sync', color: 'sky', status: 'ongoing', priority: 'medium', leadUserId: beaWho.userId, targetDate: day(20) },

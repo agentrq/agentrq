@@ -248,6 +248,9 @@ describe('DeleteModal, with a gentler way out', () => {
     await nextTick()
     const alt = document.querySelector('[data-test="delete-alternative"]')
     expect(alt.textContent.trim()).toBe('Archive instead')
+    // Three buttons get the wider dialog, and none breaks its words in two.
+    expect(document.querySelector('.max-w-lg'), 'the wide dialog').not.toBe(null)
+    expect(alt.className).toContain('whitespace-nowrap')
     alt.click()
     expect(onAlternative).toHaveBeenCalledTimes(1)
     expect(onConfirm).not.toHaveBeenCalled()
@@ -257,6 +260,7 @@ describe('DeleteModal, with a gentler way out', () => {
     mount(() => h(DeleteModal, { show: true, title: 'Delete', message: 'Sure?' }))
     await nextTick()
     expect(document.querySelector('[data-test="delete-alternative"]')).toBe(null)
+    expect(document.querySelector('.max-w-lg'), 'the usual width').toBe(null)
   })
 })
 
