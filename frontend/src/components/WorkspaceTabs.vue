@@ -27,7 +27,7 @@
       <span class="truncate">{{ tab.label }}</span>
     </button>
     <!-- A new tab is a new fork of the parent, named in the sidebar's dialog. -->
-    <button v-if="canFork(parent)" type="button" data-tauri-drag-region="false" data-test="title-bar-new-fork"
+    <button v-if="forkable && canFork(parent)" type="button" data-tauri-drag-region="false" data-test="title-bar-new-fork"
             @click="emit('fork', parent)" :title="`Fork ${parent.name}`" :aria-label="`Fork ${parent.name}`"
             class="mb-0.5 ml-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-400 dark:text-zinc-500 hover:bg-gray-200 dark:hover:bg-zinc-800/60 hover:text-gray-900 dark:hover:text-zinc-50 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-300 dark:focus-visible:ring-zinc-600">
       <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -48,6 +48,8 @@ const props = defineProps({
   tabs: { type: Array, default: () => [] },
   /** Each workspace's task counts by id, from the task overview. */
   overview: { type: Map, default: () => new Map() },
+  /** Whether to offer the + that forks the parent; not on a team's read-only pages. */
+  forkable: { type: Boolean, default: true },
 })
 const emit = defineEmits(['open', 'fork'])
 

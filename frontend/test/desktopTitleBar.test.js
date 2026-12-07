@@ -232,6 +232,12 @@ describe('workspace tabs', () => {
     expect(onForkWorkspace).toHaveBeenCalledWith(TABS[0].workspace)
   })
 
+  it('passes on that the tabs may not fork, on a team’s read-only pages', () => {
+    mount({ tabs: TABS, forkable: false })
+    expect(tabButtons()).toHaveLength(2)
+    expect(el.querySelector('[data-test="title-bar-new-fork"]')).toBeNull()
+  })
+
   it('starts the tabs where the page starts', async () => {
     const { state } = mount({ tabs: TABS })
     const row = el.querySelector('[data-tabs-row]')
