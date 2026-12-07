@@ -1,0 +1,628 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package project
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"github.com/golang/mock/gomock"
+	"github.com/mustafaturan/monoflake"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
+	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+)
+
+// Alice and Bob are in team 1; Carol is in no team.
+const (
+	alice, bob, carol = int64(1), int64(2), int64(3)
+	backend           = int64(100) // Alice's, shared with team 1 with its tasks
+	plan              = int64(7)   // Alice's Pano doc
+	origin            = "https://agentrq.example"
+)
+
+var t0 = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+var errDB = errors.New("database unavailable")
+
+type testConn struct{ db *gorm.DB }
+
+func (c testConn) Conn(context.Context) *gorm.DB { return c.db }
+func (c testConn) Close(context.Context)         {}
+
+type sequence struct{ n atomic.Int64 }
+
+func (s *sequence) NextID() int64 { return 1000 + s.n.Add(1) }
+
+// events records what was published.
+type events struct {
+	mu   sync.Mutex
+	seen []entity.CRUDEvent
+}
+
+func (e *events) Publish(_ context.Context, rq pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.seen = append(e.seen, rq.Event.(entity.CRUDEvent))
+	return &pubsub.PublishResponse{}, nil
+}
+
+// take is what was published since the last take, one line each:
+// "action resource:id actor".
+func (e *events) take() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := []string{}
+	for _, ev := range e.seen {
+		out = append(out, fmt.Sprintf("%s %s:%d %s", ev.Action, ev.ResourceType, ev.ResourceID, actorName(ev.Actor)))
+	}
+	e.seen = nil
+	return out
+}
+
+// limiter lets n projects through, then none.
+type limiter struct{ n int }
+
+func (l *limiter) AllowProject(int64) bool { l.n--; return l.n >= 0 }
+
+func caps() Caps {
+	return Caps{MaxProjectsPerTeam: 10, MaxActiveProjectsPerTeam: 5, MaxIssuesPerProject: 100, MaxMilestonesPerProject: 3,
+		MaxLinksPerProject: 4, MaxWorkspacesPerProject: 2, MaxLinksPerIssue: 7}
+}
+
+type fixture struct {
+	ctx    context.Context
+	db     *gorm.DB
+	c      Controller
+	events *events
+}
+
+// newFixture is team 1 with no issue key, its members, Alice's shared
+// workspace and her doc, behind a controller with caps().
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{TranslateError: true, Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{},
+		&model.TeamWorkspace{}, &model.PanoDoc{}, &model.PanoDocShare{}, &model.TeamManagementActivity{},
+		&model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []any{
+		&model.User{ID: alice, Email: "a@x.io", Name: "Alice", Picture: "a.png"},
+		&model.User{ID: bob, Email: "b@x.io", Name: "Bob"},
+		&model.User{ID: carol, Email: "c@x.io", Name: "Carol"},
+		&model.Team{ID: 1, Name: "core", Version: 1, CreatedAt: t0},
+		&model.TeamMember{ID: 1, TeamID: 1, UserID: alice},
+		&model.TeamMember{ID: 2, TeamID: 1, UserID: bob},
+		&model.Workspace{ID: backend, UserID: alice, Name: "backend"},
+		&model.TeamWorkspace{ID: 50, TeamID: 1, Name: "Backend", NameKey: "backend"},
+		&model.WorkspaceShare{ID: 1, TeamID: 1, WorkspaceID: backend, UserID: alice, TeamWorkspaceID: 50},
+		&model.PanoDoc{ID: plan, UserID: alice, Title: "plan", ExpiresAt: t0.Add(time.Hour)},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ev := &events{}
+	c := New(Params{Repository: base.New(testConn{db}), IDGen: &sequence{}, PubSub: ev, Limiter: &limiter{n: 100},
+		Caps: caps(), Origin: origin + "/", Now: func() time.Time { return t0 }})
+	return &fixture{ctx: context.Background(), db: db, c: c, events: ev}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// teamErr reports whether err is a TeamError of kind whose message holds
+// want.
+func teamErr(err error, kind entity.TeamErrorKind, want string) bool {
+	var te *entity.TeamError
+	return errors.As(err, &te) && te.Kind == kind && strings.Contains(te.Message, want)
+}
+
+// create makes a project in team 1 as Alice, setting the key ENG if the team
+// has none.
+func (f *fixture) create(t *testing.T, name, status string) entity.ProjectDetail {
+	t.Helper()
+	var key string
+	var version int64
+	var team model.Team
+	f.db.First(&team, 1)
+	if team.IssueKey == "" {
+		key, version = "ENG", team.Version
+	}
+	d, err := f.c.CreateProject(f.ctx, entity.CreateProjectRequest{UserID: alice, TeamID: 1, IssueKey: key, TeamVersion: version,
+		Fields: entity.ProjectFields{Name: ptr(name), Status: ptr(status)}})
+	if err != nil {
+		t.Fatalf("create %s: %v", name, err)
+	}
+	return d
+}
+
+func TestProjectsTurnedOffRefuseEverything(t *testing.T) {
+	c := New(Params{Caps: Caps{MaxProjectsPerTeam: 0, MaxLinksPerProject: 5}})
+	ctx := context.Background()
+	ref := entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: 2, Version: 1}
+	_, e1 := c.SearchProjects(ctx, entity.SearchProjectsRequest{})
+	_, e2 := c.GetProject(ctx, ref)
+	_, e3 := c.CreateProject(ctx, entity.CreateProjectRequest{})
+	_, e4 := c.UpdateProject(ctx, entity.UpdateProjectRequest{})
+	e5 := c.DeleteProject(ctx, ref)
+	_, e6 := c.CreateMilestone(ctx, ref, entity.MilestoneFields{})
+	_, e7 := c.UpdateMilestone(ctx, ref, entity.MilestoneFields{})
+	e8 := c.DeleteMilestone(ctx, ref)
+	_, e9 := c.AddLink(ctx, entity.AddProjectLinkRequest{})
+	e10 := c.RemoveLink(ctx, ref)
+	_, e11 := c.AddWorkspace(ctx, ref)
+	e12 := c.RemoveWorkspace(ctx, ref)
+	for i, err := range []error{e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12} {
+		if !teamErr(err, entity.TeamForbidden, "turned off") {
+			t.Errorf("call %d returned %v, want projects turned off", i+1, err)
+		}
+	}
+}
+
+func TestProjectRefusalsFromTheRepository(t *testing.T) {
+	other := errors.New("other")
+	for _, c := range []struct {
+		in   error
+		kind entity.TeamErrorKind
+		want string
+	}{
+		{&base.ProjectCapReached{Cap: base.CapProjects, Limit: 3}, entity.TeamThrottled, "limit of 3 projects: delete one"},
+		{&base.ProjectCapReached{Cap: base.CapActiveProjects, Limit: 2}, entity.TeamThrottled, "limit of 2 active projects: complete or archive"},
+		{&base.ProjectCapReached{Cap: base.CapProjectMilestones, Limit: 4}, entity.TeamThrottled, "limit of 4 milestones"},
+		{&base.ProjectCapReached{Cap: base.CapProjectLinks, Limit: 5}, entity.TeamThrottled, "limit of 5 links"},
+		{&base.ProjectCapReached{Cap: base.CapProjectWorkspaces, Limit: 6}, entity.TeamThrottled, "limit of 6 workspaces"},
+		{base.ErrNoIssueKey, entity.TeamInvalid, "issue key first"},
+		{base.ErrIssueKeySet, entity.TeamConflict, "never changes"},
+		{base.ErrLeadNotMember, entity.TeamInvalid, "lead is a member"},
+		{base.ErrProjectLinkExists, entity.TeamConflict, "has this link already"},
+		{base.ErrWorkspaceTasksHidden, entity.TeamInvalid, "tasks visible"},
+	} {
+		if got := fromRepo(c.in); !teamErr(got, c.kind, c.want) {
+			t.Errorf("fromRepo(%v) = %v, want a %v saying %q", c.in, got, c.kind, c.want)
+		}
+	}
+	var ve *entity.TeamVersionError
+	if got := fromRepo(&base.TeamVersionConflict{Current: 4, Of: "milestone"}); !errors.As(got, &ve) || ve.Version != 4 || ve.Of != "milestone" {
+		t.Errorf("a conflict became %v", got)
+	}
+	if got := fromRepo(other); got != other {
+		t.Errorf("another error became %v", got)
+	}
+}
+
+func TestProjectFieldsAreChecked(t *testing.T) {
+	f := newFixture(t)
+	long := strings.Repeat("x", 129)
+	for name, c := range map[string]struct {
+		rq   entity.CreateProjectRequest
+		want string
+	}{
+		"no name":            {entity.CreateProjectRequest{}, "needs a name"},
+		"an empty name":      {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("  ")}}, "1 to 128 characters"},
+		"a long name":        {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr(long)}}, "1 to 128 characters"},
+		"two lines":          {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("a\nb")}}, "one line"},
+		"a bad key":          {entity.CreateProjectRequest{IssueKey: "eng", Fields: entity.ProjectFields{Name: ptr("a")}}, "3 capital letters"},
+		"a short key":        {entity.CreateProjectRequest{IssueKey: "EN", Fields: entity.ProjectFields{Name: ptr("a")}}, "3 capital letters"},
+		"a key, no version":  {entity.CreateProjectRequest{IssueKey: "ENG", Fields: entity.ProjectFields{Name: ptr("a")}}, "team's version"},
+		"a long summary":     {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("a"), Summary: ptr(strings.Repeat("s", 256))}}, "at most 255"},
+		"a long description": {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("a"), Description: ptr(strings.Repeat("d", 64<<10+1))}}, "64 KiB"},
+		"a long icon":        {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("a"), Icon: ptr(strings.Repeat("i", 33))}}, "at most 32"},
+		"a bad colour":       {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("a"), Color: ptr("green")}}, "colour"},
+		"a bad status":       {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("a"), Status: ptr("done")}}, "status"},
+		"a bad priority":     {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("a"), Priority: ptr("p1")}}, "priority"},
+		"a bad start":        {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("a"), StartDate: ptr("tomorrow")}}, "start date is a calendar day"},
+		"a bad target":       {entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("a"), TargetDate: ptr("2027-13-01")}}, "target date is a calendar day"},
+	} {
+		c.rq.UserID, c.rq.TeamID = alice, 1
+		if _, err := f.c.CreateProject(f.ctx, c.rq); !teamErr(err, entity.TeamInvalid, c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+	p := f.create(t, "P", "ongoing")
+	ref := entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: p.Project.ID}
+	if _, err := f.c.UpdateProject(f.ctx, entity.UpdateProjectRequest{UserID: alice, TeamID: 1, ProjectID: p.Project.ID, Fields: entity.ProjectFields{Name: ptr("x")}}); !teamErr(err, entity.TeamInvalid, "version") {
+		t.Errorf("an update with no version: %v", err)
+	}
+	if _, err := f.c.UpdateProject(f.ctx, entity.UpdateProjectRequest{UserID: alice, TeamID: 1, ProjectID: p.Project.ID, Version: 1}); !teamErr(err, entity.TeamInvalid, "sets nothing") {
+		t.Errorf("an update setting nothing: %v", err)
+	}
+	if _, err := f.c.UpdateProject(f.ctx, entity.UpdateProjectRequest{UserID: alice, TeamID: 1, ProjectID: p.Project.ID, Version: 1, Fields: entity.ProjectFields{Color: ptr("x")}}); !teamErr(err, entity.TeamInvalid, "colour") {
+		t.Errorf("an update with a bad colour: %v", err)
+	}
+	if err := f.c.DeleteProject(f.ctx, ref); !teamErr(err, entity.TeamInvalid, "version") {
+		t.Errorf("a delete with no version: %v", err)
+	}
+	for name, c := range map[string]struct {
+		f    entity.MilestoneFields
+		want string
+	}{
+		"no name":            {entity.MilestoneFields{}, "needs a name"},
+		"an empty name":      {entity.MilestoneFields{Name: ptr("")}, "1 to 128"},
+		"a long description": {entity.MilestoneFields{Name: ptr("m"), Description: ptr(strings.Repeat("d", 64<<10+1))}, "64 KiB"},
+		"a bad date":         {entity.MilestoneFields{Name: ptr("m"), TargetDate: ptr("soon")}, "calendar day"},
+	} {
+		if _, err := f.c.CreateMilestone(f.ctx, ref, c.f); !teamErr(err, entity.TeamInvalid, c.want) {
+			t.Errorf("milestone %s: %v, want %q", name, err, c.want)
+		}
+	}
+	if _, err := f.c.UpdateMilestone(f.ctx, ref, entity.MilestoneFields{Name: ptr("m")}); !teamErr(err, entity.TeamInvalid, "version") {
+		t.Errorf("a milestone update with no version: %v", err)
+	}
+	ref.Version = 1
+	if _, err := f.c.UpdateMilestone(f.ctx, ref, entity.MilestoneFields{}); !teamErr(err, entity.TeamInvalid, "sets nothing") {
+		t.Errorf("a milestone update setting nothing: %v", err)
+	}
+	if _, err := f.c.UpdateMilestone(f.ctx, ref, entity.MilestoneFields{Name: ptr("")}); !teamErr(err, entity.TeamInvalid, "1 to 128") {
+		t.Errorf("a milestone update with no name: %v", err)
+	}
+	ref.Version = 0
+	if err := f.c.DeleteMilestone(f.ctx, ref); !teamErr(err, entity.TeamInvalid, "version") {
+		t.Errorf("a milestone delete with no version: %v", err)
+	}
+	for name, c := range map[string]struct {
+		rq   entity.AddProjectLinkRequest
+		want string
+	}{
+		"neither":               {entity.AddProjectLinkRequest{}, "a Pano doc or a URL"},
+		"both":                  {entity.AddProjectLinkRequest{URL: "https://x.io", DocID: plan}, "a Pano doc or a URL"},
+		"not http":              {entity.AddProjectLinkRequest{URL: "ftp://x.io/a"}, "http or https"},
+		"a doc link with no id": {entity.AddProjectLinkRequest{URL: origin + "/pano/000"}, "names no Pano doc"},
+		"a doc link past an id": {entity.AddProjectLinkRequest{URL: origin + "/pano/zzzzzzzzzzzzzzzzzzzz"}, "names no Pano doc"},
+	} {
+		c.rq.Ref = ref
+		if _, err := f.c.AddLink(f.ctx, c.rq); !teamErr(err, entity.TeamInvalid, c.want) {
+			t.Errorf("link %s: %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+func TestProjectCreationIsThrottled(t *testing.T) {
+	f := newFixture(t)
+	f.c.(*controller).limiter = &limiter{n: 1}
+	f.create(t, "first", "backlog")
+	_, err := f.c.CreateProject(f.ctx, entity.CreateProjectRequest{UserID: alice, TeamID: 1, Fields: entity.ProjectFields{Name: ptr("second")}})
+	if !teamErr(err, entity.TeamThrottled, "too many projects") {
+		t.Errorf("a creation past the rate returned %v", err)
+	}
+}
+
+func TestProjectLifecycle(t *testing.T) {
+	f := newFixture(t)
+	// An agent of Alice's workspace creates the first project, setting the
+	// team's key.
+	agent := entity.WithAgentWorkspace(entity.WithOrigin(f.ctx, entity.OriginMCP), backend)
+	d, err := f.c.CreateProject(agent, entity.CreateProjectRequest{UserID: alice, TeamID: 1, IssueKey: "ENG", TeamVersion: 1, Fields: entity.ProjectFields{
+		Name: ptr(" Launch "), Summary: ptr("ship it"), Description: ptr("# Plan"), Icon: ptr("🚀"), Color: ptr("blue"),
+		Priority: ptr("high"), LeadUserID: ptr(bob), StartDate: ptr("2027-01-04"), TargetDate: ptr("2027-02-01"),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := d.Project
+	if p.Name != "Launch" || p.Status != entity.ProjectStatusBacklog || p.Color != entity.ProjectColorBlue || p.Priority != entity.IssuePriorityHigh ||
+		p.Lead == nil || p.Lead.Name != "Bob" || p.StartDate != "2027-01-04" || p.TargetDate != "2027-02-01" || p.CreatedByWorkspaceID != backend ||
+		p.Description != "# Plan" || d.TeamVersion != 2 {
+		t.Errorf("created %+v (team version %d)", p, d.TeamVersion)
+	}
+	if d.Caps != (entity.ProjectCaps{MaxMilestones: 3, MaxLinks: 4, MaxWorkspaces: 2, MaxIssues: 100, MaxLinksPerIssue: 7}) || len(d.Milestones)+len(d.Links)+len(d.Workspaces) != 0 {
+		t.Errorf("the new project's parts: %+v", d)
+	}
+	if got := f.events.take(); fmt.Sprint(got) != fmt.Sprintf("[team_issue_key_set team:1 agent project_create team_project:%d agent]", p.ID) {
+		t.Errorf("published %v", got)
+	}
+
+	// A second, by Alice; the key is set, so none is sent.
+	f.create(t, "Docs", "completed")
+	f.events.take()
+
+	page, err := f.c.SearchProjects(f.ctx, entity.SearchProjectsRequest{UserID: bob, TeamID: 1, Limit: 1})
+	if err != nil || len(page.Projects) != 1 || page.Projects[0].ID != p.ID || page.Projects[0].Description != "" || page.NextCursor != p.ID {
+		t.Fatalf("the first page: %+v, %v", page, err)
+	}
+	if page.Caps != (entity.ProjectTeamCaps{MaxProjects: 10, MaxActiveProjects: 5, ProjectCount: 2, ActiveProjectCount: 1}) {
+		t.Errorf("caps %+v", page.Caps)
+	}
+	page, err = f.c.SearchProjects(f.ctx, entity.SearchProjectsRequest{UserID: bob, TeamID: 1, Cursor: page.NextCursor, Q: " DOC "})
+	if err != nil || len(page.Projects) != 1 || page.Projects[0].Name != "Docs" || page.NextCursor != 0 {
+		t.Errorf("the next page: %+v, %v", page, err)
+	}
+	page, err = f.c.SearchProjects(f.ctx, entity.SearchProjectsRequest{UserID: bob, TeamID: 1, Limit: 500, Statuses: []entity.ProjectStatus{entity.ProjectStatusArchived}})
+	if err != nil || len(page.Projects) != 0 {
+		t.Errorf("archived: %+v, %v", page, err)
+	}
+	if _, err := f.c.SearchProjects(f.ctx, entity.SearchProjectsRequest{UserID: carol, TeamID: 1}); !errors.Is(err, base.ErrNotFound) {
+		t.Errorf("a stranger's search: %v", err)
+	}
+
+	ref := entity.ProjectRef{UserID: bob, TeamID: 1, ProjectID: p.ID}
+	up, err := f.c.UpdateProject(f.ctx, entity.UpdateProjectRequest{UserID: bob, TeamID: 1, ProjectID: p.ID, Version: 1, Fields: entity.ProjectFields{
+		Status: ptr("ongoing"), LeadUserID: ptr(int64(0)), StartDate: ptr(""), SortOrder: ptr(0.5),
+	}})
+	if err != nil || up.Version != 2 || up.Status != entity.ProjectStatusOngoing || up.Lead != nil || up.StartDate != "" || up.SortOrder != 0.5 {
+		t.Fatalf("UpdateProject = %+v, %v", up, err)
+	}
+	var ve *entity.TeamVersionError
+	if _, err := f.c.UpdateProject(f.ctx, entity.UpdateProjectRequest{UserID: bob, TeamID: 1, ProjectID: p.ID, Version: 1, Fields: entity.ProjectFields{Name: ptr("x")}}); !errors.As(err, &ve) || ve.Version != 2 || ve.Of != "project" {
+		t.Errorf("a stale update: %v", err)
+	}
+
+	m, err := f.c.CreateMilestone(f.ctx, ref, entity.MilestoneFields{Name: ptr("Beta"), Description: ptr("first"), TargetDate: ptr("2027-01-20")})
+	if err != nil || m.Name != "Beta" || m.Description != "first" || m.TargetDate != "2027-01-20" || m.Version != 1 {
+		t.Fatalf("CreateMilestone = %+v, %v", m, err)
+	}
+	mref := ref
+	mref.ID, mref.Version = m.ID, 1
+	if m, err = f.c.UpdateMilestone(f.ctx, mref, entity.MilestoneFields{Name: ptr("Beta 1"), Description: ptr(""), TargetDate: ptr(""), SortOrder: ptr(2.0)}); err != nil || m.Name != "Beta 1" || m.TargetDate != "" {
+		t.Errorf("UpdateMilestone = %+v, %v", m, err)
+	}
+	if _, err := f.c.UpdateMilestone(f.ctx, mref, entity.MilestoneFields{Name: ptr("x")}); !errors.As(err, &ve) || ve.Of != "milestone" {
+		t.Errorf("a stale milestone update: %v", err)
+	}
+
+	lref := entity.AddProjectLinkRequest{Ref: ref}
+	pr := lref
+	pr.URL = "https://github.com/agentrq/agentrq/pull/12/files"
+	l, err := f.c.AddLink(f.ctx, pr)
+	if err != nil || l.Kind != entity.LinkKindPullRequest || l.Provider != entity.LinkProviderGitHub || l.Title != "agentrq#12" || l.AddedBy.Name != "Bob" {
+		t.Errorf("a pull request: %+v, %v", l, err)
+	}
+	pr.URL = "https://github.com/agentrq/agentrq/pull/12"
+	if _, err := f.c.AddLink(f.ctx, pr); !teamErr(err, entity.TeamConflict, "already") {
+		t.Errorf("the same pull request again: %v", err)
+	}
+	named := lref
+	named.URL, named.Title = "https://example.com/spec", "  The   spec  "
+	if l, err := f.c.AddLink(f.ctx, named); err != nil || l.Kind != entity.LinkKindExternal || l.Provider != entity.LinkProviderOther || l.Title != "The spec" {
+		t.Errorf("a named URL: %+v, %v", l, err)
+	}
+	f.events.take()
+	// Alice links her doc by its link on this server: it is shared with the
+	// team as it is.
+	doc := entity.AddProjectLinkRequest{Ref: entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: p.ID}, URL: origin + "/pano/" + monoflake.ID(plan).String()}
+	l, err = f.c.AddLink(f.ctx, doc)
+	if err != nil || l.Kind != entity.LinkKindPano || l.DocID != plan || l.Title != "plan" || l.URL != "" {
+		t.Fatalf("a doc by its link: %+v, %v", l, err)
+	}
+	if got := f.events.take(); fmt.Sprint(got) != fmt.Sprintf("[pano_share team:1 human project_link_add team_project:%d human]", p.ID) {
+		t.Errorf("published %v", got)
+	}
+	doc.URL, doc.DocID = "", plan
+	if _, err := f.c.AddLink(f.ctx, doc); !teamErr(err, entity.TeamConflict, "already") {
+		t.Errorf("the doc by its id again: %v", err)
+	}
+	if _, err := f.c.AddLink(f.ctx, lref); !teamErr(err, entity.TeamInvalid, "") {
+		t.Errorf("an empty link: %v", err)
+	}
+	many := lref
+	many.URL, many.Title = "https://example.com/more", strings.Repeat("é", 300)
+	if l, err := f.c.AddLink(f.ctx, many); err != nil || len([]rune(l.Title)) != 255 {
+		t.Errorf("a long title: %d characters, %v", len([]rune(l.Title)), err)
+	}
+	many.URL = "https://example.com/most"
+	if _, err := f.c.AddLink(f.ctx, many); !teamErr(err, entity.TeamThrottled, "limit of 4 links") {
+		t.Errorf("a link past the cap: %v", err)
+	}
+
+	w, err := f.c.AddWorkspace(f.ctx, entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: p.ID, ID: backend})
+	if err != nil || w.WorkspaceID != backend || w.SharedName != "Backend" || w.Owner.Name != "Alice" {
+		t.Fatalf("AddWorkspace = %+v, %v", w, err)
+	}
+	if _, err := f.c.AddWorkspace(f.ctx, entity.ProjectRef{UserID: bob, TeamID: 1, ProjectID: p.ID, ID: backend}); !errors.Is(err, base.ErrNotFound) {
+		t.Errorf("someone else's workspace: %v", err)
+	}
+
+	got, err := f.c.GetProject(f.ctx, ref)
+	if err != nil || len(got.Milestones) != 1 || len(got.Links) != 4 || len(got.Workspaces) != 1 || got.Links[2].DocID != plan {
+		t.Fatalf("GetProject = %+v, %v", got, err)
+	}
+	if _, err := f.c.GetProject(f.ctx, entity.ProjectRef{UserID: carol, TeamID: 1, ProjectID: p.ID}); !errors.Is(err, base.ErrNotFound) {
+		t.Errorf("a stranger's GetProject: %v", err)
+	}
+
+	f.events.take()
+	if err := f.c.RemoveWorkspace(f.ctx, entity.ProjectRef{UserID: bob, TeamID: 1, ProjectID: p.ID, ID: backend}); !errors.Is(err, base.ErrNotFound) {
+		t.Errorf("someone else taking it off: %v", err)
+	}
+	if err := f.c.RemoveWorkspace(f.ctx, entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: p.ID, ID: backend}); err != nil {
+		t.Error(err)
+	}
+	lr := ref
+	lr.ID = got.Links[0].ID
+	if err := f.c.RemoveLink(f.ctx, lr); err != nil {
+		t.Error(err)
+	}
+	if err := f.c.RemoveLink(f.ctx, lr); !errors.Is(err, base.ErrNotFound) {
+		t.Errorf("removing it again: %v", err)
+	}
+	mref.Version = 2
+	if err := f.c.DeleteMilestone(f.ctx, mref); err != nil {
+		t.Error(err)
+	}
+	if err := f.c.DeleteMilestone(f.ctx, mref); !errors.Is(err, base.ErrNotFound) {
+		t.Errorf("deleting the milestone again: %v", err)
+	}
+	ref.Version = 2
+	if err := f.c.DeleteProject(f.ctx, ref); err != nil {
+		t.Error(err)
+	}
+	if err := f.c.DeleteProject(f.ctx, ref); !errors.Is(err, base.ErrNotFound) {
+		t.Errorf("deleting it again: %v", err)
+	}
+	want := fmt.Sprintf("[project_workspace_remove team_project:%[1]d human project_link_remove team_project:%[1]d human "+
+		"project_milestone_delete team_project:%[1]d human project_delete team_project:%[1]d human]", p.ID)
+	if got := f.events.take(); fmt.Sprint(got) != want {
+		t.Errorf("published %v\nwant %s", got, want)
+	}
+}
+
+func TestProjectCapsAreTheAdmins(t *testing.T) {
+	f := newFixture(t)
+	p := f.create(t, "P", "ongoing").Project
+	ref := entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: p.ID}
+	for i := 0; i < 3; i++ {
+		if _, err := f.c.CreateMilestone(f.ctx, ref, entity.MilestoneFields{Name: ptr("m")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.c.CreateMilestone(f.ctx, ref, entity.MilestoneFields{Name: ptr("m")}); !teamErr(err, entity.TeamThrottled, "limit of 3 milestones") {
+		t.Errorf("a fourth milestone: %v", err)
+	}
+	for i := 0; i < 4; i++ {
+		f.create(t, fmt.Sprint("active ", i), "ongoing")
+	}
+	_, err := f.c.CreateProject(f.ctx, entity.CreateProjectRequest{UserID: alice, TeamID: 1, Fields: entity.ProjectFields{Name: ptr("x"), Status: ptr("ongoing")}})
+	if !teamErr(err, entity.TeamThrottled, "limit of 5 active projects") {
+		t.Errorf("a sixth active project: %v", err)
+	}
+}
+
+// Every read or write that fails in the repository returns that failure.
+func TestProjectRepositoryFailures(t *testing.T) {
+	ctx := context.Background()
+	row := base.ProjectRow{Project: model.Project{ID: 5, TeamID: 1, Name: "P", Version: 1}}
+	ref := entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: 5, ID: 9, Version: 1}
+	any := gomock.Any()
+	for name, c := range map[string]struct {
+		expect func(r *repository.MockRepository)
+		call   func(c Controller) error
+	}{
+		"search, the member": {func(r *repository.MockRepository) {
+			r.EXPECT().GetTeamMember(any, any, any).Return(model.TeamMember{}, errDB)
+		}, func(c Controller) error { _, err := c.SearchProjects(ctx, entity.SearchProjectsRequest{}); return err }},
+		"search, the rows": {func(r *repository.MockRepository) {
+			r.EXPECT().GetTeamMember(any, any, any).Return(model.TeamMember{}, nil)
+			r.EXPECT().SearchProjects(any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.SearchProjects(ctx, entity.SearchProjectsRequest{}); return err }},
+		"search, the counts": {func(r *repository.MockRepository) {
+			r.EXPECT().GetTeamMember(any, any, any).Return(model.TeamMember{}, nil)
+			r.EXPECT().SearchProjects(any, any).Return(nil, nil)
+			r.EXPECT().CountTeamProjects(any, any).Return(int64(0), int64(0), errDB)
+		}, func(c Controller) error { _, err := c.SearchProjects(ctx, entity.SearchProjectsRequest{}); return err }},
+		"get": {func(r *repository.MockRepository) {
+			r.EXPECT().GetProject(any, any, any, any).Return(base.ProjectRow{}, errDB)
+		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
+		"get, its milestones": {func(r *repository.MockRepository) {
+			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ListProjectMilestones(any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
+		"get, its links": {func(r *repository.MockRepository) {
+			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ListProjectMilestones(any, any).Return([]model.ProjectMilestone{{ID: 1}}, nil)
+			r.EXPECT().ListProjectLinks(any, any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
+		"get, its workspaces": {func(r *repository.MockRepository) {
+			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ListProjectMilestones(any, any).Return(nil, nil)
+			r.EXPECT().ListProjectLinks(any, any, any).Return([]base.ProjectLinkRow{{}}, nil)
+			r.EXPECT().ListProjectWorkspaces(any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
+		"create": {func(r *repository.MockRepository) {
+			r.EXPECT().CreateProject(any, any, any, any, any, any, any).Return(base.ProjectRow{}, int64(0), errDB)
+		}, func(c Controller) error {
+			_, err := c.CreateProject(ctx, entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("P")}})
+			return err
+		}},
+		"create, reading it back": {func(r *repository.MockRepository) {
+			r.EXPECT().CreateProject(any, any, any, any, any, any, any).Return(row, int64(0), nil)
+			r.EXPECT().ListProjectMilestones(any, any).Return(nil, errDB)
+		}, func(c Controller) error {
+			_, err := c.CreateProject(ctx, entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("P")}})
+			return err
+		}},
+		"update": {func(r *repository.MockRepository) {
+			r.EXPECT().UpdateProject(any, any, any, any).Return(base.ProjectRow{}, errDB)
+		}, func(c Controller) error {
+			_, err := c.UpdateProject(ctx, entity.UpdateProjectRequest{Version: 1, Fields: entity.ProjectFields{Name: ptr("P")}})
+			return err
+		}},
+		"delete": {func(r *repository.MockRepository) {
+			r.EXPECT().DeleteProject(any, any).Return(errDB)
+		}, func(c Controller) error { return c.DeleteProject(ctx, ref) }},
+		"add a milestone": {func(r *repository.MockRepository) {
+			r.EXPECT().CreateProjectMilestone(any, any, any, any).Return(model.ProjectMilestone{}, errDB)
+		}, func(c Controller) error {
+			_, err := c.CreateMilestone(ctx, ref, entity.MilestoneFields{Name: ptr("m")})
+			return err
+		}},
+		"change a milestone": {func(r *repository.MockRepository) {
+			r.EXPECT().UpdateProjectMilestone(any, any, any).Return(model.ProjectMilestone{}, errDB)
+		}, func(c Controller) error {
+			_, err := c.UpdateMilestone(ctx, ref, entity.MilestoneFields{Name: ptr("m")})
+			return err
+		}},
+		"delete a milestone": {func(r *repository.MockRepository) {
+			r.EXPECT().DeleteProjectMilestone(any, any).Return(errDB)
+		}, func(c Controller) error { return c.DeleteMilestone(ctx, ref) }},
+		"add a link": {func(r *repository.MockRepository) {
+			r.EXPECT().AddProjectLink(any, any, any, any, any, any).Return(base.ProjectLinkRow{}, false, errDB)
+		}, func(c Controller) error {
+			_, err := c.AddLink(ctx, entity.AddProjectLinkRequest{Ref: ref, URL: "https://x.io"})
+			return err
+		}},
+		"remove a link": {func(r *repository.MockRepository) {
+			r.EXPECT().RemoveProjectLink(any, any).Return(errDB)
+		}, func(c Controller) error { return c.RemoveLink(ctx, ref) }},
+		"add a workspace": {func(r *repository.MockRepository) {
+			r.EXPECT().AddProjectWorkspace(any, any, any).Return(base.ProjectWorkspaceRow{}, errDB)
+		}, func(c Controller) error { _, err := c.AddWorkspace(ctx, ref); return err }},
+		"remove a workspace": {func(r *repository.MockRepository) {
+			r.EXPECT().RemoveProjectWorkspace(any, any).Return(errDB)
+		}, func(c Controller) error { return c.RemoveWorkspace(ctx, ref) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mc := gomock.NewController(t)
+			r := repository.NewMockRepository(mc)
+			c.expect(r)
+			// No publisher, limiter or clock: the controller does without.
+			ctrl := New(Params{Repository: r, IDGen: &sequence{}, Caps: caps()})
+			if err := c.call(ctrl); !errors.Is(err, errDB) {
+				t.Errorf("returned %v, want the failure", err)
+			}
+		})
+	}
+}
+
+func actorName(a entity.Actor) string {
+	if a == entity.ActorAgent {
+		return "agent"
+	}
+	return "human"
+}
+
+func TestProjectLinkKindsAndProviders(t *testing.T) {
+	f := newFixture(t)
+	p := f.create(t, "P", "ongoing").Project
+	ref := entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: p.ID}
+	f.c.(*controller).caps.MaxLinksPerProject = 0
+	for url, want := range map[string]string{
+		"https://github.com/o/r/issues/3":           "issue github",
+		"https://github.com/o/r/actions/runs/9":     "run github",
+		"https://gitlab.com/g/p/-/merge_requests/4": "pullRequest gitlab",
+		origin + "/workspaces/abc/tasks/def":        "task agentrq",
+		origin + "/teams/abc/issues/ENG-12":         "issue agentrq",
+		"https://example.com/a":                     "external other",
+	} {
+		l, err := f.c.AddLink(f.ctx, entity.AddProjectLinkRequest{Ref: ref, URL: url})
+		if got := l.Kind.String() + " " + l.Provider.String(); err != nil || got != want {
+			t.Errorf("%s: %q, %v; want %q", url, got, err, want)
+		}
+	}
+}

@@ -214,7 +214,7 @@ type ProjectLink struct {
 	Kind      LinkKind     `gorm:"type:smallint;not null;default:0"`
 	Provider  LinkProvider `gorm:"type:smallint;not null;default:0"`
 	URL       string       `gorm:"type:varchar(2048);not null;default:''"`
-	TargetID  int64        `gorm:"not null;default:0;index:idx_project_links_target_id,where:target_id <> 0"`
+	TargetID  int64        `gorm:"not null;default:0;index:idx_project_links_target_id"`
 	KeyHash   int64        `gorm:"not null;uniqueIndex:uk_project_links_project_id_key_hash,priority:2"`
 	Title     string       `gorm:"type:varchar(255);not null;default:''"`
 	// UserID is the member who added it; ByWorkspaceID the workspace whose
