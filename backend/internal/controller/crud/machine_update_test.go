@@ -204,17 +204,20 @@ func TestRestoredIsStickyAcrossLaterReports(t *testing.T) {
 	}
 }
 
-// A daemon's version reports are cut to their column; a daemon is not
-// necessarily one of ours.
-func TestRecordedVersionsFit(t *testing.T) {
-	long, want := strings.Repeat("9", 100), strings.Repeat("9", 64)
+// A daemon's version reports over their column are refused, not cut: a cut
+// version names some other release, which an approved update would install.
+func TestRecordedVersionsTooLongAreRefused(t *testing.T) {
 	env := newTestController(t)
-	env.repo.EXPECT().RecordAvailableVersion(gomock.Any(), int64(11), want).Return(nil)
-	env.repo.EXPECT().RecordMachineVersion(gomock.Any(), int64(11), want).Return(nil)
-	if err := env.controller.RecordAvailableVersion(t.Context(), entity.RecordAvailableVersionRequest{MachineID: 11, Version: long}); err != nil {
-		t.Fatal(err)
+	for _, v := range []string{strings.Repeat("9", 65), "1.0\xff"} {
+		if err := env.controller.RecordAvailableVersion(t.Context(), entity.RecordAvailableVersionRequest{MachineID: 11, Version: v}); !errors.Is(err, errVersionTooLong) {
+			t.Errorf("available version %q: err = %v, want errVersionTooLong", v, err)
+		}
+		if err := env.controller.RecordMachineVersion(t.Context(), entity.RecordMachineVersionRequest{MachineID: 11, Version: v}); !errors.Is(err, errVersionTooLong) {
+			t.Errorf("machine version %q: err = %v, want errVersionTooLong", v, err)
+		}
 	}
-	if err := env.controller.RecordMachineVersion(t.Context(), entity.RecordMachineVersionRequest{MachineID: 11, Version: long}); err != nil {
+	env.repo.EXPECT().RecordMachineVersion(gomock.Any(), int64(11), strings.Repeat("9", 64)).Return(nil)
+	if err := env.controller.RecordMachineVersion(t.Context(), entity.RecordMachineVersionRequest{MachineID: 11, Version: strings.Repeat("9", 64)}); err != nil {
 		t.Fatal(err)
 	}
 }

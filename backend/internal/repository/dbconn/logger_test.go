@@ -111,7 +111,7 @@ func withSentry(t *testing.T) *sentry.MockTransport {
 }
 
 // A failed query reaches Sentry with its caller and without its SQL; not
-// found, a cancelled query and a slow one do not.
+// found, a cancelled query, a duplicate key and a slow one do not.
 func TestLoggerReportsFailedQueries(t *testing.T) {
 	captureLog(t)
 	transport := withSentry(t)
@@ -119,6 +119,7 @@ func TestLoggerReportsFailedQueries(t *testing.T) {
 	slow := time.Now().Add(-time.Second)
 	Logger.Trace(ctx, time.Now(), query, gorm.ErrRecordNotFound)
 	Logger.Trace(ctx, time.Now(), query, fmt.Errorf("closed: %w", context.Canceled))
+	Logger.Trace(ctx, time.Now(), query, fmt.Errorf("insert: %w", gorm.ErrDuplicatedKey))
 	Logger.Trace(ctx, slow, query, nil)
 	Logger.Trace(ctx, time.Now(), query, errors.New("value too long for type character varying(128)"))
 
@@ -158,13 +159,13 @@ func TestLoggerLeavesValuesOut(t *testing.T) {
 	}
 	buf := captureLog(t)
 	var n int
-	db.Raw("SELECT ? + 1", 41).Scan(&n)
+	db.Raw("SELECT ? + 1", 987654320).Scan(&n)
 	db.Exec("INSERT INTO missing (secret) VALUES (?)", "python3 - <<'PY'")
 	got := buf.String()
-	if n != 42 {
-		t.Fatalf("the query answered %d, want 42: its values must still reach the database", n)
+	if n != 987654321 {
+		t.Fatalf("the query answered %d, want 987654321: its values must still reach the database", n)
 	}
-	if strings.Contains(got, "41") || strings.Contains(got, "python3") {
+	if strings.Contains(got, "987654320") || strings.Contains(got, "python3") {
 		t.Errorf("a value was logged: %s", got)
 	}
 	if !strings.Contains(got, `"sql":"SELECT ? + 1"`) || !strings.Contains(got, "query failed") {

@@ -10,11 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mustafaturan/monoflake"
 
 	machinerules "github.com/agentrq/agentrq/backend/internal/controller/machine"
-	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
@@ -147,12 +147,26 @@ func toMetricsView(m model.Machine) *entity.MachineMetricsView {
 	return v
 }
 
+// maxVersionLen is a version's varchar(64) column. A longer version is
+// refused, never cut: a cut one names some other release, and an update
+// approved to it cannot be taken back.
+const maxVersionLen = 64
+
+var errVersionTooLong = fmt.Errorf("a version is at most %d characters of valid UTF-8", maxVersionLen)
+
+func fitsVersion(v string) bool {
+	return utf8.ValidString(v) && utf8.RuneCountInString(v) <= maxVersionLen
+}
+
 // RecordAvailableVersion stores a release a daemon has found, or clears it.
 func (c *controller) RecordAvailableVersion(ctx context.Context, req entity.RecordAvailableVersionRequest) error {
 	if req.MachineID == 0 {
 		return fmt.Errorf("invalid machine id")
 	}
-	return c.repository.RecordAvailableVersion(ctx, req.MachineID, column.Fit(req.Version, 64))
+	if !fitsVersion(req.Version) {
+		return errVersionTooLong
+	}
+	return c.repository.RecordAvailableVersion(ctx, req.MachineID, req.Version)
 }
 
 // ApproveMachineUpdate reads the machine an approval is for.
@@ -228,7 +242,10 @@ func (c *controller) RecordMachineVersion(ctx context.Context, req entity.Record
 	if req.MachineID == 0 {
 		return fmt.Errorf("invalid machine id")
 	}
-	return c.repository.RecordMachineVersion(ctx, req.MachineID, column.Fit(req.Version, 64))
+	if !fitsVersion(req.Version) {
+		return errVersionTooLong
+	}
+	return c.repository.RecordMachineVersion(ctx, req.MachineID, req.Version)
 }
 
 // RecordMachineMetrics stores the latest snapshot and nothing historical.

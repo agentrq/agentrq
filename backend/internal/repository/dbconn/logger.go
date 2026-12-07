@@ -94,14 +94,16 @@ func (l gormLogger) Trace(_ context.Context, begin time.Time, fc func() (string,
 }
 
 // reportQueryError sends a failed query to Sentry, tagged with the repository
-// line that ran it. The SQL stays out: its values may be anybody's data. A
-// query its caller cancelled, such as a closed request's, is not a fault.
+// line that ran it. The SQL stays out: its values may be anybody's data. Not
+// a fault: a query its caller cancelled, such as a closed request's, and a
+// duplicate key, which the repository answers as a conflict. A hub of its
+// own, since the global one's scope stack is shared by every goroutine.
 // Sentry off, the hub's client is a no-op one, which sends nothing.
 func reportQueryError(err error, caller string) {
-	if errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, gorm.ErrDuplicatedKey) {
 		return
 	}
-	hub := sentry.CurrentHub()
+	hub := sentry.CurrentHub().Clone()
 	hub.WithScope(func(scope *sentry.Scope) {
 		scope.SetTag("component", "gorm")
 		scope.SetTag("caller", caller)

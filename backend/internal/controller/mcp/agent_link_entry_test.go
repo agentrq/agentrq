@@ -99,6 +99,25 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		}
 	})
 
+	t.Run("allow always on a native call saves its title, so another command of its kind still asks", func(t *testing.T) {
+		rec := newEntryServer(t)
+		rec.ps.HandlePermissionRequest(ctx, "acp1:a", agentlink.PermissionRequest{
+			RequestID: "acp1:a:s1:t7", TaskID: task42, ToolName: "Execute", RuleName: "git status",
+			Description: "git status", InputPreview: "{}",
+		})
+		name := rec.ps.requestTools["acp1:a:s1:t7"]
+		if rule := rec.ps.buildAutoAllowRule(name, rec.ps.requestParams["acp1:a:s1:t7"]); rule != "git status" {
+			t.Fatalf("allow always would save %q, want the title git status", rule)
+		}
+		rec.ps.autoAllowedTools = []string{"git status"}
+		if rec.ps.checkAutoAllow(agentlink.PermissionRequest{ToolName: "Execute", RuleName: "rm -rf ~"}.AutoAllowName(), "{}") {
+			t.Fatal("another command of the same kind was allowed by the saved rule")
+		}
+		if !rec.ps.checkAutoAllow(agentlink.PermissionRequest{ToolName: "Execute", RuleName: "git status"}.AutoAllowName(), "{}") {
+			t.Fatal("the command the rule was saved for still asks")
+		}
+	})
+
 	t.Run("a link's permission request records its tool call against the request", func(t *testing.T) {
 		rec := newEntryServer(t)
 		rec.ps.recordToolCall = func(ctx context.Context, tc entity.ToolCall) (entity.ToolCall, error) {
@@ -126,7 +145,7 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		if got := rec.ps.RecordToolCall(ctx, 42, agentlink.ToolCall{ToolName: title, Description: title, Status: "completed"}); got != 902 {
 			t.Fatalf("the call was recorded as %d, want 902", got)
 		}
-		if n := utf8.RuneCountInString(stored.ToolName); n > 128 || !utf8.ValidString(stored.ToolName) || !strings.HasSuffix(stored.ToolName, "…") {
+		if n := utf8.RuneCountInString(stored.ToolName); n != 128 || !utf8.ValidString(stored.ToolName) {
 			t.Fatalf("the stored name %q (%d characters) does not fit varchar(128)", stored.ToolName, n)
 		}
 		if stored.Description != title {
