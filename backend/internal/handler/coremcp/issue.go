@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/mustafaturan/monoflake"
 
@@ -36,7 +37,7 @@ type (
 		Assignee    string `json:"assignee,omitempty" jsonschema:"me, unassigned, or a member's user id"`
 		WorkedBy    string `json:"workedBy,omitempty" jsonschema:"me, or a member's user id: one of their tasks worked on it"`
 		ParentID    string `json:"parentId,omitempty" jsonschema:"An issue's id for its sub-issues, or none for top-level issues only"`
-		Blocked     string `json:"blocked,omitempty" jsonschema:"true: issues blocked by an open issue; false: issues blocked by none"`
+		Blocked     *bool  `json:"blocked,omitempty" jsonschema:"true: issues blocked by an open issue; false: issues blocked by none"`
 		Limit       int    `json:"limit,omitempty" jsonschema:"At most this many, 20 by default and 50 at most"`
 		Cursor      string `json:"cursor,omitempty" jsonschema:"nextCursor of the page before"`
 	}
@@ -190,7 +191,7 @@ func (s *WorkspaceServer) handleSearchIssues(ctx context.Context, req *mcp.CallT
 		return errorResponse(err), nil, nil
 	}
 	query := map[string]string{"q": args.Q, "project": args.ProjectID, "milestone": args.MilestoneID, "status": args.Status,
-		"priority": args.Priority, "assignee": args.Assignee, "workedBy": args.WorkedBy, "parent": args.ParentID, "blocked": args.Blocked,
+		"priority": args.Priority, "assignee": args.Assignee, "workedBy": args.WorkedBy, "parent": args.ParentID, "blocked": boolQuery(args.Blocked),
 		"limit": limitText(args.Limit), "cursor": args.Cursor}
 	rq := apiMapper.FromHTTPRequestToSearchIssuesRequestEntity(func(name string) string { return query[name] }, userID, teamID)
 	if rq == nil {
@@ -427,4 +428,13 @@ func (s *WorkspaceServer) changeIssueBlocker(ctx context.Context, req *mcp.CallT
 		return errorResponse(err), nil, nil
 	}
 	return textResponse(string(apiMapper.FromIssueDetailEntityToHTTPResponse(d))), nil, nil
+}
+
+// boolQuery is an optional flag as a search's query names it: "" when it
+// is not sent.
+func boolQuery(b *bool) string {
+	if b == nil {
+		return ""
+	}
+	return strconv.FormatBool(*b)
 }
