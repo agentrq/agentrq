@@ -37,6 +37,19 @@ func (l gormLogger) LogMode(level logger.LogLevel) logger.Interface {
 	return gormLogger{level: level}
 }
 
+// Scan logs through GORM's recorder, which asks this package-wide filter, not
+// the Logger's: without it a Raw(...).Scan query is logged with its values.
+func init() {
+	logger.RecorderParamsFilter = gormLogger{}.ParamsFilter
+}
+
+// ParamsFilter keeps a query's values out of what is logged: its SQL keeps
+// the placeholders. The values are anybody's data, such as a tool call's
+// input; the statement and its caller are enough to find a fault.
+func (l gormLogger) ParamsFilter(_ context.Context, sql string, _ ...any) (string, []any) {
+	return sql, nil
+}
+
 func (l gormLogger) Info(_ context.Context, msg string, args ...any) {
 	if l.level >= logger.Info {
 		zlog.Info().Msgf(_logPrefix+msg, args...)
