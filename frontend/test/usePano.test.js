@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { timeFormat } from '../src/composables/useTimeFormat';
+import { useToasts } from '../src/composables/useToasts';
 import { describe, it, expect, vi } from 'vitest';
 import { reactive } from 'vue';
 
@@ -23,6 +24,12 @@ import {
   isOwnPanoDoc,
   isPanoChatRoute,
   linkPanoFiles,
+  copyPanoImage,
+  onPanoImageClick,
+  panoImageHref,
+  panoImageButtons,
+  panoImagePng,
+  usePanoImageClick,
   panoChatTask,
   panoSupervisor,
   usePanoChat,
@@ -221,6 +228,164 @@ describe('pointing links at the doc\'s files', () => {
     { filename: 'a b.txt', url: 'https://x/storage/ab' },
     { filename: 'nourl.txt' },
   ];
+
+  it('opens an image on its own, resolved against the server, unless a link holds it', () => {
+    const holder = document.createElement('div');
+    holder.innerHTML = '<img src="/storage/a"><img src="https://cdn/b.png"><a href="x"><img src="c"></a><img><img src="data:image/png;base64,AA"><img src="http://[bad"><p>t</p>';
+    const [rel, abs, linked, none, data, bad] = holder.querySelectorAll('img');
+    expect(panoImageHref(rel, 'https://srv')).toBe('https://srv/storage/a');
+    expect(panoImageHref(abs, 'https://srv')).toBe('https://cdn/b.png');
+    expect(panoImageHref(linked, 'https://srv')).toBe('');
+    expect(panoImageHref(none, 'https://srv')).toBe('');
+    expect(panoImageHref(data, 'https://srv')).toBe('');
+    expect(panoImageHref(bad, 'https://srv')).toBe('');
+    expect(panoImageHref(holder.querySelector('p'), 'https://srv')).toBe('');
+    expect(panoImageHref(null, 'https://srv')).toBe('');
+  });
+
+  it('opens a clicked image in a new window, and leaves any other click alone', async () => {
+    const holder = document.createElement('div');
+    holder.innerHTML = '<img src="/storage/a"><a href="x"><img src="c"></a><img src="data:image/png;base64,AA"><p>t</p>';
+    const [img, linked, data] = holder.querySelectorAll('img');
+    const deps = { serverOrigin: async () => 'https://srv', open: vi.fn() };
+    await onPanoImageClick({ target: img }, deps);
+    expect(deps.open).toHaveBeenCalledWith('https://srv/storage/a');
+    await onPanoImageClick({ target: linked }, deps);
+    await onPanoImageClick({ target: data }, deps);
+    expect(onPanoImageClick({ target: holder.querySelector('p') }, deps)).toBe(null);
+    expect(onPanoImageClick({ target: null }, deps)).toBe(null);
+    expect(deps.open).toHaveBeenCalledTimes(1);
+    const windowOpen = vi.spyOn(window, 'open').mockReturnValue(null);
+    try {
+      await onPanoImageClick({ target: img }, { serverOrigin: deps.serverOrigin });
+      expect(windowOpen).toHaveBeenCalledWith('https://srv/storage/a', '_blank', 'noopener');
+    } finally {
+      windowOpen.mockRestore();
+    }
+  });
+
+  describe('an image\'s buttons', () => {
+    const doc = () => {
+      const holder = document.createElement('div');
+      holder.innerHTML = panoImageButtons('<p><img src="/storage/a" alt="a"></p><a href="x"><img src="c"></a><img><img src="data:image/png;base64,AA">');
+      const button = (kind) => holder.querySelector(`[data-pano-image="${kind}"] path`);
+      return { holder, button };
+    };
+    const deps = (more = {}) => ({
+      serverOrigin: async () => 'https://srv',
+      open: vi.fn(),
+      copyText: vi.fn(async () => {}),
+      copyImage: vi.fn(async () => {}),
+      notify: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+      ...more,
+    });
+
+    it('go on each image a click opens, after it, and on no other', () => {
+      expect(panoImageButtons('<p>x</p>')).toBe('<p>x</p>');
+      const { holder } = doc();
+      const frames = holder.querySelectorAll('.pano-image');
+      expect(frames.length).toBe(1);
+      expect(frames[0].firstElementChild.outerHTML).toBe('<img src="/storage/a" alt="a">');
+      expect([...frames[0].querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Copy image', 'Copy link', 'Open image']);
+      expect(holder.querySelector('a > img')).not.toBe(null);
+    });
+
+    it('open the image', async () => {
+      const d = deps();
+      await onPanoImageClick({ target: doc().button('open') }, d);
+      expect(d.open).toHaveBeenCalledWith('https://srv/storage/a');
+    });
+
+    it('copy its link, and say why when they cannot', async () => {
+      const d = deps();
+      await onPanoImageClick({ target: doc().button('link') }, d);
+      expect(d.copyText).toHaveBeenCalledWith('https://srv/storage/a');
+      expect(d.notify.success).toHaveBeenCalledWith('Link copied');
+      expect(d.copyImage).not.toHaveBeenCalled();
+      d.copyText.mockRejectedValueOnce(new Error('denied')).mockRejectedValueOnce({});
+      await onPanoImageClick({ target: doc().button('link') }, d);
+      await onPanoImageClick({ target: doc().button('link') }, d);
+      expect(d.notify.error.mock.calls).toEqual([['denied'], ['Could not copy']]);
+    });
+
+    it('copy the image, or its link where the image cannot be read', async () => {
+      const d = deps();
+      await onPanoImageClick({ target: doc().button('copy') }, d);
+      expect(d.copyImage).toHaveBeenCalledWith(new URL('/storage/a', window.location.href).href);
+      expect(d.notify.success).toHaveBeenCalledWith('Image copied');
+      expect(d.copyText).not.toHaveBeenCalled();
+      d.copyImage.mockRejectedValueOnce(new Error('cors'));
+      await onPanoImageClick({ target: doc().button('copy') }, d);
+      expect(d.copyText).toHaveBeenCalledWith('https://srv/storage/a');
+      expect(d.notify.info).toHaveBeenCalledWith("The image itself can't be copied here, so its link was copied instead");
+      d.copyImage.mockRejectedValueOnce(new Error('cors'));
+      d.copyText.mockRejectedValueOnce(new Error('denied'));
+      await onPanoImageClick({ target: doc().button('copy') }, d);
+      expect(d.notify.error).toHaveBeenCalledWith('denied');
+    });
+
+    it('copy with the app\'s clipboard and toasts', async () => {
+      const write = vi.fn(async () => {});
+      window.agentrq = { clipboard: { write } };
+      try {
+        const toasts = useToasts();
+        await usePanoImageClick(async () => 'https://srv')({ target: doc().button('link') });
+        expect(write).toHaveBeenCalledWith('https://srv/storage/a');
+        expect(toasts.toasts.value.at(-1)).toMatchObject({ type: 'success', message: 'Link copied' });
+        await usePanoImageClick(async () => 'https://srv')({ target: doc().button('copy') });
+        expect(toasts.toasts.value.at(-1)).toMatchObject({ type: 'info' });
+      } finally {
+        delete window.agentrq;
+      }
+    });
+  });
+
+  describe('copying an image', () => {
+    it('writes a PNG still to come, at once', async () => {
+      const write = vi.fn(async () => {});
+      class Item { constructor(parts) { this.parts = parts; } }
+      const png = Promise.resolve('png');
+      const toPng = vi.fn(() => png);
+      await copyPanoImage('https://srv/a', { clipboard: { write }, Item, toPng });
+      expect(toPng).toHaveBeenCalledWith('https://srv/a');
+      expect(write.mock.calls[0][0][0].parts).toEqual({ 'image/png': png });
+    });
+
+    it('refuses where the window has no clipboard for images', async () => {
+      await expect(copyPanoImage('a', { clipboard: {}, Item: class {} })).rejects.toThrow('This window cannot copy images');
+      await expect(copyPanoImage('a', { clipboard: { write() {} }, Item: undefined })).rejects.toThrow('This window cannot copy images');
+      await expect(copyPanoImage('a')).rejects.toThrow('This window cannot copy images');
+    });
+
+    it('reads the image as a PNG, converting any other type', async () => {
+      const png = new Blob(['p'], { type: 'image/png' });
+      const jpeg = new Blob(['j'], { type: 'image/jpeg' });
+      const fetchStub = vi.fn();
+      vi.stubGlobal('fetch', fetchStub);
+      vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 3, height: 2 })));
+      const drawImage = vi.fn();
+      const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage });
+      const toBlob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob');
+      try {
+        fetchStub.mockResolvedValueOnce({ ok: false, status: 403 });
+        await expect(panoImagePng('a')).rejects.toThrow('Could not read the image (403)');
+        fetchStub.mockResolvedValueOnce({ ok: true, blob: async () => png });
+        expect(await panoImagePng('a')).toBe(png);
+        const out = new Blob(['o'], { type: 'image/png' });
+        toBlob.mockImplementationOnce(function (done, type) { expect([this.width, this.height, type]).toEqual([3, 2, 'image/png']); done(out); });
+        fetchStub.mockResolvedValueOnce({ ok: true, blob: async () => jpeg });
+        expect(await panoImagePng('a')).toBe(out);
+        expect(drawImage).toHaveBeenCalledWith({ width: 3, height: 2 }, 0, 0);
+        toBlob.mockImplementationOnce((done) => done(null));
+        fetchStub.mockResolvedValueOnce({ ok: true, blob: async () => jpeg });
+        await expect(panoImagePng('a')).rejects.toThrow('Could not convert the image');
+      } finally {
+        getContext.mockRestore();
+        toBlob.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    });
+  });
 
   it('leaves the html as it is for a doc with no files', () => {
     expect(linkPanoFiles('<p>x</p>')).toBe('<p>x</p>');

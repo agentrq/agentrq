@@ -299,6 +299,20 @@ a.pano-assignee { cursor: pointer; }
 .dark .rich-gutter { color: rgba(255,255,255,0.3); }
 .rich-code > code, .md-body .rich-code > code, .dark .md-body .rich-code > code { flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 0; background: none; font-size: inherit; line-height: inherit; white-space: pre; word-break: normal; }
 
+/* A Pano doc's image, with its buttons at the bottom right: dark on whatever
+   the image is, so they read on a light or a dark picture alike. Where there
+   is hover they show on it, or on focus; a touch screen always shows them. */
+.pano-image { position: relative; display: inline-block; max-width: 100%; margin: 0.4em 0; vertical-align: top; }
+.md-body .pano-image > img { display: block; margin: 0; }
+.pano-image-tools { position: absolute; right: 0.5rem; bottom: 0.5rem; display: flex; gap: 0.25rem; transition: opacity 0.15s; }
+.pano-image-tool { display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; padding: 0; border: 0; border-radius: 6px; background: rgba(24,24,27,0.6); color: #fff; cursor: pointer; transition: background-color 0.15s; }
+.pano-image-tool svg { width: 14px; height: 14px; }
+.pano-image-tool:hover, .pano-image-tool:focus-visible { background: rgba(24,24,27,0.85); outline: none; }
+@media (hover: hover) {
+  .pano-image-tools { opacity: 0; }
+  .pano-image:hover .pano-image-tools, .pano-image:focus-within .pano-image-tools { opacity: 1; }
+}
+
 /* A markdown code block is a rich block; its <pre> loses the frame it had alone. */
 .md-body .md-code { margin: 0.75em 0; }
 .md-body .md-code > pre, .dark .md-body .md-code > pre, .pano-paper .md-body .md-code > pre, .dark .pano-paper .md-body .md-code > pre { margin: 0; background: none; border: 0; border-radius: 0; color: inherit; }

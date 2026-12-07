@@ -7,6 +7,8 @@ import { clampWidth } from './useSidePanel'
 import { useTaskOptions } from './useTaskOptions'
 import { useClearContext } from './useClearContext'
 import { withClock } from './useTimeFormat'
+import { useToasts } from './useToasts'
+import { writeClipboard } from './useMarkdownLinks'
 
 /**
  * The Pano: the account's board of markdown docs, written by every workspace's
@@ -144,6 +146,133 @@ export function linkPanoFiles(html, files = []) {
     }
   }
   return holder.innerHTML
+}
+
+/**
+ * Where a click on a doc's image opens it, or '' when it opens nothing: an
+ * image inside a link keeps the link's click. A relative src is resolved
+ * against the server, since in the desktop app the page's own origin would
+ * keep it in the app rather than hand it to the browser.
+ */
+export function panoImageHref(target, origin) {
+  const img = target?.closest?.('img')
+  const src = img?.getAttribute('src')
+  if (!src || img.closest('a')) return ''
+  try {
+    const url = new URL(src, origin)
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : ''
+  } catch {
+    return ''
+  }
+}
+
+const ICON = (paths) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`
+
+// The buttons in an image's bottom-right corner, in order: each one's kind,
+// what it says, and its icon (the diagram block's copy and expand).
+const IMAGE_TOOLS = [
+  ['copy', 'Copy image', ICON('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>')],
+  ['link', 'Copy link', ICON('<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>')],
+  ['open', 'Open image', ICON('<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>')],
+]
+
+/**
+ * Rendered markdown with copy, copy-link and enlarge buttons at the bottom
+ * right of each image a click opens (see panoImageHref). The image and its
+ * buttons share a frame, which is how a button finds its image.
+ */
+export function panoImageButtons(html) {
+  if (!html.includes('<img')) return html
+  const holder = document.createElement('div')
+  holder.innerHTML = html
+  const tools = IMAGE_TOOLS.map(([kind, label, icon]) =>
+    `<button type="button" class="pano-image-tool" data-pano-image="${kind}" title="${label}" aria-label="${label}">${icon}</button>`).join('')
+  for (const img of holder.querySelectorAll('img')) {
+    if (!panoImageHref(img, window.location.origin)) continue
+    const frame = document.createElement('span')
+    frame.className = 'pano-image'
+    img.replaceWith(frame)
+    frame.innerHTML = `<span class="pano-image-tools">${tools}</span>`
+    frame.prepend(img)
+  }
+  return holder.innerHTML
+}
+
+/**
+ * An image's bytes as a PNG, the one image type every clipboard takes. A
+ * cross-origin image the server gives no CORS for cannot be read, and fails.
+ */
+export async function panoImagePng(src) {
+  const res = await fetch(src)
+  if (!res.ok) throw new Error(`Could not read the image (${res.status})`)
+  const blob = await res.blob()
+  if (blob.type === 'image/png') return blob
+  const bitmap = await createImageBitmap(blob)
+  const canvas = document.createElement('canvas')
+  canvas.width = bitmap.width
+  canvas.height = bitmap.height
+  canvas.getContext('2d').drawImage(bitmap, 0, 0)
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((png) => (png ? resolve(png) : reject(new Error('Could not convert the image'))), 'image/png'))
+}
+
+/**
+ * Put an image on the clipboard. The item is made at once, holding the PNG
+ * still to come, since Safari takes a write only within the click.
+ */
+export function copyPanoImage(src, { clipboard = navigator.clipboard, Item = globalThis.ClipboardItem, toPng = panoImagePng } = {}) {
+  if (!clipboard?.write || !Item) return Promise.reject(new Error('This window cannot copy images'))
+  return clipboard.write([new Item({ 'image/png': toPng(src) })])
+}
+
+/**
+ * A click in a doc's body, if it was an image's or one of its buttons': the
+ * image itself, or Open image, opens it on its own (a new tab on the web, the
+ * system browser in the desktop app, whose shell sends every window.open
+ * there); Copy image puts it on the clipboard, or its link where the image
+ * cannot be read; Copy link copies its link. Null for any other click,
+ * decided before any await so the caller's other handlers still see the
+ * live event; else the action.
+ */
+export function onPanoImageClick(event, { serverOrigin, copyText, notify, copyImage = copyPanoImage, open = (href) => window.open(href, '_blank', 'noopener') }) {
+  const button = event.target?.closest?.('[data-pano-image]')
+  const img = button ? button.closest('.pano-image').querySelector('img') : event.target?.closest?.('img')
+  if (!img) return null
+  const kind = button?.dataset.panoImage ?? 'open'
+  const copying = kind === 'copy' && copyImage(img.currentSrc || img.src)
+  return serverOrigin().then(async (origin) => {
+    const href = panoImageHref(img, origin)
+    if (!href) return
+    if (kind === 'open') {
+      open(href)
+      return
+    }
+    try {
+      if (copying) {
+        try {
+          await copying
+          notify.success('Image copied')
+          return
+        } catch {
+          await copyText(href)
+          notify.info("The image itself can't be copied here, so its link was copied instead")
+          return
+        }
+      }
+      await copyText(href)
+      notify.success('Link copied')
+    } catch (err) {
+      notify.error(err.message || 'Could not copy')
+    }
+  })
+}
+
+/** The click handler a doc page gives its body, with the app's clipboard and toasts. */
+export function usePanoImageClick(serverOrigin) {
+  const { notifySuccess, notifyError, notifyInfo } = useToasts()
+  const notify = { success: notifySuccess, error: notifyError, info: notifyInfo }
+  const copyText = (text) => writeClipboard(text, { bridge: window.agentrq?.clipboard, clipboard: navigator.clipboard })
+  return (event) => onPanoImageClick(event, { serverOrigin, copyText, notify })
 }
 
 /** A date the way the Pano shows one: "Oct 13, 14:05", on the account's clock. */

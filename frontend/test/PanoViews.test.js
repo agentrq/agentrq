@@ -33,6 +33,7 @@ const api = vi.hoisted(() => ({
   fetchWorkflows: vi.fn(),
   fetchWorkspaceSession: vi.fn(),
   listPanoShares: vi.fn(),
+  serverOrigin: vi.fn(async () => 'https://srv'),
 }));
 vi.mock('../src/api', () => api);
 
@@ -923,6 +924,20 @@ describe('a doc', () => {
       expect(event.defaultPrevented).toBe(true);
       expect(api.updatePanoDoc).toHaveBeenCalledWith('d1', expect.objectContaining({ markdown: expect.stringContaining('- [ ] ship\n- [ ] test'), color: '', ttlDays: 0 }));
       expect(api.getPanoDoc).toHaveBeenCalledTimes(2);
+    });
+
+    it('opens an image of the note in a new window, from the image or its enlarge button', async () => {
+      const { el } = await mount('/pano/d1');
+      const windowOpen = vi.spyOn(window, 'open').mockReturnValue(null);
+      try {
+        await click($(el, 'pano-body').querySelector('img'));
+        expect(windowOpen).toHaveBeenCalledWith('https://x/storage/chart', '_blank', 'noopener');
+        await click($(el, 'pano-body').querySelector('[data-pano-image=open]'));
+        expect(windowOpen).toHaveBeenCalledTimes(2);
+        expect(api.updatePanoDoc).not.toHaveBeenCalled();
+      } finally {
+        windowOpen.mockRestore();
+      }
     });
 
     it('ignores a click elsewhere in the note, and says why a tick failed', async () => {
