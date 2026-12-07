@@ -112,6 +112,17 @@
           <p v-if="uploadErrors[key]" role="alert" data-test="config-upload-error" class="text-xs/5 text-red-600 dark:text-red-400 @xl:col-start-2">{{ uploadErrors[key] }}</p>
         </div>
       </template>
+
+      <p v-if="off" data-test="config-sections-off" class="py-3 text-xs/5 text-gray-500 dark:text-zinc-400">{{ off }}</p>
+      <!-- Settings that read best together, under a heading of their own; a block's switch stays above them. -->
+      <fieldset v-for="s in sections" :key="s.title" data-test="config-section" class="py-6 first:pt-0 last:pb-0">
+        <legend class="float-left w-full text-sm/6 font-semibold text-gray-900 dark:text-white">{{ s.title }}</legend>
+        <p class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ s.help }}</p>
+        <div class="clear-both mt-4 rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-white/[0.02] px-4 py-5 sm:px-6"
+          :class="off && 'opacity-60'">
+          <AdminConfigFields :fields="fields" :original="original" :path="path" :only="s.keys" />
+        </div>
+      </fieldset>
     </div>
   </div>
 </template>
@@ -139,6 +150,8 @@ const props = defineProps({
   // set from one being typed.
   original: { type: Object, required: true },
   path: { type: String, required: true },
+  // Only these settings, in this order: one section of the block.
+  only: { type: Array, default: null },
 })
 
 const SECRET = /secret|password|token|privatekey|apikey/i
@@ -195,8 +208,32 @@ const help = (key) => CONFIG_HELP[settingPath(key)]
  */
 const AFTER = { 'auth.mcpJwtSecret': 'apiJwtSecret' }
 
+/**
+ * Blocks whose settings read best in sections, by block: each section's
+ * heading, its line of help and its settings, in order. A setting no section
+ * names is shown above them, after the block's switch, so one a later release
+ * adds is never left out. off is said while the block's switch is off.
+ */
+const SECTIONS = {
+  projects: {
+    off: 'Projects are off. These limits apply again once they are turned on.',
+    sections: [
+      { title: 'Per team', help: 'How many projects one team may have.', keys: ['maxPerTeam', 'maxActivePerTeam'] },
+      { title: 'Per project', help: 'What one project may hold.', keys: ['maxIssuesPerProject', 'maxMilestonesPerProject', 'maxWorkspacesPerProject', 'maxLinksPerProject'] },
+      { title: 'Per issue', help: 'What one issue may hold.', keys: ['maxLinksPerIssue'] },
+      { title: 'Creation rate', help: 'How fast one account may create projects and issues.', keys: ['maxCreatesPerMinute'] },
+    ],
+  },
+}
+
+const sectioned = computed(() => (props.only ? null : SECTIONS[props.path]))
+const sections = computed(() => sectioned.value?.sections.filter((s) => s.keys.some((k) => k in props.fields)) ?? [])
+const off = computed(() => (sections.value.length && props.fields.enabled === false ? sectioned.value.off : ''))
+
 const orderedKeys = computed(() => {
-  const keys = Object.keys(props.fields).sort((a, b) => (b === 'enabled') - (a === 'enabled'))
+  if (props.only) return props.only.filter((k) => k in props.fields)
+  const inSections = new Set(sections.value.flatMap((s) => s.keys))
+  const keys = Object.keys(props.fields).filter((k) => !inSections.has(k)).sort((a, b) => (b === 'enabled') - (a === 'enabled'))
   for (const key of [...keys]) {
     const anchor = AFTER[settingPath(key)]
     if (!anchor || !keys.includes(anchor)) continue
@@ -255,7 +292,7 @@ const URLS = {
   ],
 }
 
-const urls = computed(() => URLS[props.path.replace(/\.\d+(?=\.|$)/g, '')]?.(props.fields) ?? [])
+const urls = computed(() => (props.only ? [] : URLS[props.path.replace(/\.\d+(?=\.|$)/g, '')]?.(props.fields) ?? []))
 
 const list = (key) => LISTS[settingPath(key)]
 const isList = (key, value) => Array.isArray(value) && !!list(key)

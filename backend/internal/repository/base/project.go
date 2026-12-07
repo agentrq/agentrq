@@ -272,7 +272,7 @@ func nextSortOrder(q *gorm.DB) (float64, error) {
 // CreateProject creates a team's project as its creator, a member, and
 // returns it. The team is locked first, so two creations cannot both pass
 // the caps: the team's projects (maxProjects) and its active ones
-// (maxActive, 0 is none). With issueKey, the team's key is set in the same
+// (maxActive), each 0 for none. With issueKey, the team's key is set in the same
 // change from teamVersion, and the team's new version returned (0 when it
 // has that key already, which changes nothing); without, a team with no key
 // refuses it (ErrNoIssueKey).
@@ -312,7 +312,7 @@ func (r *repository) CreateProject(ctx context.Context, p model.Project, issueKe
 		if err != nil {
 			return err
 		}
-		if n >= maxProjects {
+		if maxProjects > 0 && n >= maxProjects {
 			return &ProjectCapReached{Cap: CapProjects, Limit: maxProjects}
 		}
 		if activeProject(p.Status) {

@@ -80,7 +80,7 @@ type limiter struct{ n int }
 func (l *limiter) AllowProject(int64) bool { l.n--; return l.n >= 0 }
 
 func caps() Caps {
-	return Caps{MaxProjectsPerTeam: 10, MaxActiveProjectsPerTeam: 5, MaxIssuesPerProject: 100, MaxMilestonesPerProject: 3,
+	return Caps{Enabled: true, MaxProjectsPerTeam: 10, MaxActiveProjectsPerTeam: 5, MaxIssuesPerProject: 100, MaxMilestonesPerProject: 3,
 		MaxLinksPerProject: 4, MaxWorkspacesPerProject: 2, MaxLinksPerIssue: 7}
 }
 
@@ -155,7 +155,7 @@ func (f *fixture) create(t *testing.T, name, status string) entity.ProjectDetail
 }
 
 func TestProjectsTurnedOffRefuseEverything(t *testing.T) {
-	c := New(Params{Caps: Caps{MaxProjectsPerTeam: 0, MaxLinksPerProject: 5}})
+	c := New(Params{Caps: Caps{MaxProjectsPerTeam: 10, MaxLinksPerProject: 5}})
 	ctx := context.Background()
 	ref := entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: 2, Version: 1}
 	_, e1 := c.SearchProjects(ctx, entity.SearchProjectsRequest{})

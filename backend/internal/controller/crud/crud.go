@@ -68,7 +68,7 @@ type (
 		// unnamed.
 		TaskAgents TaskAgentNames
 		// ProjectsEnabled is whether teams may have projects
-		// (teams.maxProjectsPerTeam > 0); without them no event trigger
+		// (projects.enabled); without them no event trigger
 		// creates issues in one.
 		ProjectsEnabled bool
 		// IssueLinks copies the links of a message, or of a new task's

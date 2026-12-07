@@ -26,8 +26,8 @@ import (
 // projectServer is the team and project routes over the real controllers
 // and a SQLite database. Alice (1) and Bob (2) are in team 10, keyless at
 // version 1; Dave (3) is not. Alice's workspace 100 is shared with it, and
-// her doc 7 is not. maxProjects 0 turns projects off.
-func projectServer(t *testing.T, maxProjects int) *fiber.App {
+// her doc 7 is not. Off (enabled false), projects are turned off.
+func projectServer(t *testing.T, enabled bool) *fiber.App {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "p.db")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"),
 		&gorm.Config{TranslateError: true, Logger: logger.Default.LogMode(logger.Silent)})
@@ -63,9 +63,9 @@ func projectServer(t *testing.T, maxProjects int) *fiber.App {
 	}
 	repo := base.New(teamConn{db})
 	ids := &teamIDSequence{}
-	teams := teamctrl.New(teamctrl.Params{Repository: repo, IDGen: ids, Skills: keepNothing{}, BaseURL: "https://rq", ProjectsEnabled: maxProjects > 0})
+	teams := teamctrl.New(teamctrl.Params{Repository: repo, IDGen: ids, Skills: keepNothing{}, BaseURL: "https://rq", ProjectsEnabled: enabled})
 	projects := projectctrl.New(projectctrl.Params{Repository: repo, IDGen: ids, Origin: "https://rq",
-		Caps: projectctrl.Caps{MaxProjectsPerTeam: maxProjects, MaxMilestonesPerProject: 1}})
+		Caps: projectctrl.Caps{Enabled: enabled, MaxProjectsPerTeam: 5, MaxMilestonesPerProject: 1}})
 	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals("user_id", c.Get("X-Test-User"))
@@ -83,7 +83,7 @@ var (
 )
 
 func TestProjectRoutes(t *testing.T) {
-	app := projectServer(t, 5)
+	app := projectServer(t, true)
 	teams := "/teams/" + coreID + "/projects"
 
 	status, body := call(t, app, aliceID, http.MethodGet, "/teams/"+coreID, "")
@@ -232,7 +232,7 @@ func TestProjectRoutes(t *testing.T) {
 }
 
 func TestProjectRoutesWhenProjectsAreOff(t *testing.T) {
-	app := projectServer(t, 0)
+	app := projectServer(t, false)
 	status, body := call(t, app, aliceID, http.MethodGet, "/teams/"+coreID, "")
 	if status != http.StatusOK || body["projectsEnabled"] != false {
 		t.Errorf("the team reads %d %v", status, body)
@@ -248,7 +248,7 @@ func TestProjectRoutesWhenProjectsAreOff(t *testing.T) {
 // A team's issue key is set from the team's PATCH, alone or with a rename,
 // once.
 func TestTeamIssueKeyRoute(t *testing.T) {
-	app := projectServer(t, 5)
+	app := projectServer(t, true)
 	team := "/teams/" + coreID
 	status, body := call(t, app, aliceID, http.MethodPatch, team, `{"issueKey":"eng","version":1}`)
 	expectStatus(t, "a key in small letters", status, http.StatusUnprocessableEntity, body)

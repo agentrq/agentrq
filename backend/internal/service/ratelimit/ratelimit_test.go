@@ -11,7 +11,7 @@ import (
 )
 
 func TestLimiter_AllowWorkspace(t *testing.T) {
-	l := New()
+	l := New(10)
 	userID := int64(42)
 
 	if !l.AllowWorkspace(userID) {
@@ -30,7 +30,7 @@ func TestLimiter_AllowWorkspace(t *testing.T) {
 }
 
 func TestLimiter_AllowWorkspace_MinuteLimit(t *testing.T) {
-	l := New()
+	l := New(10)
 	userID := int64(4242)
 
 	// Max 2 per minute:
@@ -52,7 +52,7 @@ func TestLimiter_AllowWorkspace_MinuteLimit(t *testing.T) {
 }
 
 func TestLimiter_AllowTask(t *testing.T) {
-	l := New()
+	l := New(10)
 	userID := int64(43)
 
 	if !l.AllowTask(userID) {
@@ -92,7 +92,7 @@ func TestLimiter_AllowTask_MinuteLimit(t *testing.T) {
 }
 
 func TestLimiter_AllowMessage_SecondAndMinuteWindow(t *testing.T) {
-	l := New()
+	l := New(10)
 	userID := int64(100)
 
 	// 5 requests allowed per second
@@ -141,7 +141,7 @@ func TestLimiter_AllowMessage_MinuteLimit(t *testing.T) {
 }
 
 func TestLimiter_ThreadSafety(t *testing.T) {
-	l := New()
+	l := New(10)
 	var wg sync.WaitGroup
 	numWorkers := 50
 	requestsPerWorker := 100
@@ -227,7 +227,7 @@ func TestTelemetryBudgetFitsAMinuteOfInterfaceUse(t *testing.T) {
 }
 
 func TestLimiterExposesTelemetryBucketSeparately(t *testing.T) {
-	l := New()
+	l := New(10)
 	userID := int64(9911)
 
 	if !l.AllowTelemetry(userID) {
@@ -240,7 +240,7 @@ func TestLimiterExposesTelemetryBucketSeparately(t *testing.T) {
 }
 
 func TestLimiter_AllowSkillImport(t *testing.T) {
-	l := New()
+	l := New(10)
 	if !l.AllowSkillImport(7) || l.AllowSkillImport(7) {
 		t.Fatal("want one import a second")
 	}
@@ -250,7 +250,7 @@ func TestLimiter_AllowSkillImport(t *testing.T) {
 }
 
 func TestLimiter_AllowProject(t *testing.T) {
-	l := New()
+	l := New(10)
 	if !l.AllowProject(7) || l.AllowProject(7) {
 		t.Fatal("want one project a second")
 	}
@@ -260,7 +260,7 @@ func TestLimiter_AllowProject(t *testing.T) {
 }
 
 func TestLimiter_AllowIssue(t *testing.T) {
-	l := New()
+	l := New(10)
 	if !l.AllowIssue(7) || l.AllowIssue(7) {
 		t.Fatal("want one issue a second")
 	}
@@ -269,5 +269,35 @@ func TestLimiter_AllowIssue(t *testing.T) {
 	}
 	if !l.AllowTask(7) {
 		t.Error("issues have a budget of their own, apart from tasks'")
+	}
+}
+
+// projects.maxCreatesPerMinute is the minute's budget of projects and, apart,
+// of issues: two creations a second ago fill a budget of 2, not one of 10.
+func TestLimiter_CreatesPerMinuteIsTheSetting(t *testing.T) {
+	spent := func(l Limiter) Limiter {
+		now := time.Now().Unix()
+		for _, m := range []map[int64]*rotatingBucket{l.(*limiter).projectRequests, l.(*limiter).issueRequests} {
+			rb := &rotatingBucket{LastUpdate: now - 1}
+			rb.Buckets[(now-1)%60] = 2
+			m[7] = rb
+		}
+		return l
+	}
+	if l := spent(New(2)); l.AllowProject(7) || l.AllowIssue(7) {
+		t.Error("a third creation in a minute passed a budget of 2")
+	}
+	if l := spent(New(10)); !l.AllowProject(7) || !l.AllowIssue(7) {
+		t.Error("a third creation in a minute was refused a budget of 10")
+	}
+}
+
+// 0 is no limit: not even one a second.
+func TestLimiter_NoCreateLimitAtZero(t *testing.T) {
+	l := New(0)
+	for i := 0; i < 100; i++ {
+		if !l.AllowProject(7) || !l.AllowIssue(7) {
+			t.Fatalf("creation %d refused with no limit", i+1)
+		}
 	}
 }

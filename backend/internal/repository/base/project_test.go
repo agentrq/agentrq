@@ -188,14 +188,17 @@ func TestProjectCreateNeedsAKeyAndHoldsTheCaps(t *testing.T) {
 		if _, _, err := create(archived, "", 0, 3, 2); !capReached(err, CapProjects, 3) {
 			t.Errorf("a fourth project returned %v, want the projects cap", err)
 		}
+		if _, _, err := create(archived, "", 0, 0, 2); err != nil {
+			t.Errorf("a fourth project with no projects cap (0) returned %v", err)
+		}
 		carol := p
 		carol.LeadUserID = pjCarol
 		if _, _, err := create(carol, "", 0, 9, 0); !errors.Is(err, ErrLeadNotMember) {
 			t.Errorf("a lead from outside the team returned %v, want ErrLeadNotMember", err)
 		}
 		all, active, err := r.CountTeamProjects(ctx, 1)
-		if err != nil || all != 3 || active != 2 {
-			t.Errorf("CountTeamProjects = %d, %d, %v; want 3 and 2", all, active, err)
+		if err != nil || all != 4 || active != 2 {
+			t.Errorf("CountTeamProjects = %d, %d, %v; want 4 and 2", all, active, err)
 		}
 	})
 }

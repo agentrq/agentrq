@@ -11,6 +11,9 @@
   on `/admin/config`, whose forms are built from the stored JSON. A new
   startup check goes in `checkConfig` too, or an admin save can stop the next
   start.
+- **A feature is turned off by its block's `enabled`, never by a cap's 0**,
+  which always means no cap (`projects`). Moving a setting to another block
+  drops its stored value at the next start, so do it before it is released.
 - Env-only, never stored: `postgres`, `sqlite`, `idgen` (`envOnlyBlocks`) and
   `auth.rootAccessToken`, `auth.workspaceTokenKey` (`envOnlyFields`).
 - The outbound proxy (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`) is

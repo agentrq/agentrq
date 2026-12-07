@@ -16,10 +16,11 @@ type Limiter interface {
 	AllowTelemetry(userID int64) bool
 	AllowSkillImport(userID int64) bool
 	// AllowProject is a team project created by the account, a person's or
-	// an agent's: 1 a second and 10 a minute, as tasks are.
+	// an agent's: 1 a second and projects.maxCreatesPerMinute a minute.
 	AllowProject(userID int64) bool
-	// AllowIssue is a team issue created by the account: 1 a second and 10 a
-	// minute, a budget of its own, apart from tasks'.
+	// AllowIssue is a team issue created by the account: 1 a second and
+	// projects.maxCreatesPerMinute a minute, a budget of its own, apart
+	// from projects' and tasks'.
 	AllowIssue(userID int64) bool
 }
 
@@ -37,17 +38,23 @@ type limiter struct {
 	importRequests    map[int64]*rotatingBucket
 	projectRequests   map[int64]*rotatingBucket
 	issueRequests     map[int64]*rotatingBucket
+	// maxCreatesPerMinute is the projects, and the issues, one account may
+	// create in a minute; 0 is no limit.
+	maxCreatesPerMinute int
 }
 
-func New() Limiter {
+// New returns a limiter whose accounts may each create maxCreatesPerMinute
+// projects, and as many issues, in a minute; 0 is no limit on either.
+func New(maxCreatesPerMinute int) Limiter {
 	return &limiter{
-		workspaceRequests: make(map[int64]*rotatingBucket),
-		taskRequests:      make(map[int64]*rotatingBucket),
-		messageRequests:   make(map[int64]*rotatingBucket),
-		telemetryRequests: make(map[int64]*rotatingBucket),
-		importRequests:    make(map[int64]*rotatingBucket),
-		projectRequests:   make(map[int64]*rotatingBucket),
-		issueRequests:     make(map[int64]*rotatingBucket),
+		maxCreatesPerMinute: maxCreatesPerMinute,
+		workspaceRequests:   make(map[int64]*rotatingBucket),
+		taskRequests:        make(map[int64]*rotatingBucket),
+		messageRequests:     make(map[int64]*rotatingBucket),
+		telemetryRequests:   make(map[int64]*rotatingBucket),
+		importRequests:      make(map[int64]*rotatingBucket),
+		projectRequests:     make(map[int64]*rotatingBucket),
+		issueRequests:       make(map[int64]*rotatingBucket),
 	}
 }
 
@@ -142,6 +149,9 @@ func (l *limiter) AllowSkillImport(userID int64) bool {
 }
 
 func (l *limiter) AllowProject(userID int64) bool {
+	if l.maxCreatesPerMinute <= 0 {
+		return true
+	}
 	l.Lock()
 	defer l.Unlock()
 
@@ -152,10 +162,13 @@ func (l *limiter) AllowProject(userID int64) bool {
 		l.projectRequests[userID] = rb
 	}
 
-	return allow(rb, now, 1, 10)
+	return allow(rb, now, 1, l.maxCreatesPerMinute)
 }
 
 func (l *limiter) AllowIssue(userID int64) bool {
+	if l.maxCreatesPerMinute <= 0 {
+		return true
+	}
 	l.Lock()
 	defer l.Unlock()
 
@@ -166,7 +179,7 @@ func (l *limiter) AllowIssue(userID int64) bool {
 		l.issueRequests[userID] = rb
 	}
 
-	return allow(rb, now, 1, 10)
+	return allow(rb, now, 1, l.maxCreatesPerMinute)
 }
 
 func allow(rb *rotatingBucket, now int64, maxSec int, maxMin int) bool {

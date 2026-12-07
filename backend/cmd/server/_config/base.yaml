@@ -170,17 +170,6 @@ hooks:
   deliveryRetention: ${AGENTRQ_HOOKS_DELIVERY_RETENTION:7d}
   maxPayloadSize: ${AGENTRQ_HOOKS_MAX_PAYLOAD_SIZE:65536}
 
-# Teams let accounts read the workspaces their members share with them. A team may
-# create at most maxInvitesPerDay invitations in any 24 hours, revoked ones included;
-# 0 turns invitations off. One account may create at most maxInvitesPerUserPerDay
-# across all its teams in the same window; 0 is no per-account cap.
-# A team workspace holds at most maxSkillsPerWorkspace skills; 0 is the default, 100.
-# A team has at most maxProjectsPerTeam projects, archived ones included; 0 turns
-# projects off. At most maxActiveProjectsPerTeam of them are active (not archived,
-# completed or rejected). A project holds at most maxIssuesPerProject issues,
-# maxMilestonesPerProject milestones, maxLinksPerProject links and
-# maxWorkspacesPerProject workspaces, and an issue maxLinksPerIssue links. Each of
-# those 0 is no cap. Lowering a cap leaves what exists as it is.
 # The most agents one account may run on one machine. A machine's page can set
 # a lower cap, never a higher one; 0 is no cap, and then a machine's page may set
 # any. agentrqd keeps --max-per-profile too.
@@ -193,18 +182,36 @@ machines:
 account:
   maxExportsPerDay: ${AGENTRQ_ACCOUNT_MAX_EXPORTS_PER_DAY:2}
 
+# Teams let accounts read the workspaces their members share with them. A team may
+# create at most maxInvitesPerDay invitations in any 24 hours, revoked ones included;
+# 0 turns invitations off. One account may create at most maxInvitesPerUserPerDay
+# across all its teams in the same window; 0 is no per-account cap.
+# A team workspace holds at most maxSkillsPerWorkspace skills; 0 is the default, 100.
 teams:
   maxInvitesPerDay: ${AGENTRQ_TEAMS_MAX_INVITES_PER_DAY:10}
   maxInvitesPerUserPerDay: ${AGENTRQ_TEAMS_MAX_INVITES_PER_USER_PER_DAY:20}
   emailInvites: ${AGENTRQ_TEAMS_EMAIL_INVITES:true}
   maxSkillsPerWorkspace: ${AGENTRQ_TEAMS_MAX_SKILLS_PER_WORKSPACE:100}
-  maxProjectsPerTeam: ${AGENTRQ_TEAMS_MAX_PROJECTS_PER_TEAM:100}
-  maxActiveProjectsPerTeam: ${AGENTRQ_TEAMS_MAX_ACTIVE_PROJECTS_PER_TEAM:20}
-  maxIssuesPerProject: ${AGENTRQ_TEAMS_MAX_ISSUES_PER_PROJECT:2000}
-  maxMilestonesPerProject: ${AGENTRQ_TEAMS_MAX_MILESTONES_PER_PROJECT:50}
-  maxLinksPerProject: ${AGENTRQ_TEAMS_MAX_LINKS_PER_PROJECT:100}
-  maxWorkspacesPerProject: ${AGENTRQ_TEAMS_MAX_WORKSPACES_PER_PROJECT:50}
-  maxLinksPerIssue: ${AGENTRQ_TEAMS_MAX_LINKS_PER_ISSUE:500}
+
+# Teams' projects and issues. Off, teams have no Projects entry and every projects
+# and issues route answers 403. A team has at most maxPerTeam projects, archived
+# ones included, and at most maxActivePerTeam active ones (not archived, completed
+# or rejected). A project holds at most maxIssuesPerProject issues,
+# maxMilestonesPerProject milestones, maxLinksPerProject links and
+# maxWorkspacesPerProject workspaces, and an issue maxLinksPerIssue links. One
+# account may create maxCreatesPerMinute projects, and as many issues, a minute, at
+# most one a second; issues an event creates are not counted. Every 0 is no cap.
+# Lowering a cap leaves what exists as it is.
+projects:
+  enabled: ${AGENTRQ_PROJECTS_ENABLED:true}
+  maxPerTeam: ${AGENTRQ_PROJECTS_MAX_PER_TEAM:100}
+  maxActivePerTeam: ${AGENTRQ_PROJECTS_MAX_ACTIVE_PER_TEAM:20}
+  maxIssuesPerProject: ${AGENTRQ_PROJECTS_MAX_ISSUES_PER_PROJECT:2000}
+  maxMilestonesPerProject: ${AGENTRQ_PROJECTS_MAX_MILESTONES_PER_PROJECT:50}
+  maxLinksPerProject: ${AGENTRQ_PROJECTS_MAX_LINKS_PER_PROJECT:100}
+  maxWorkspacesPerProject: ${AGENTRQ_PROJECTS_MAX_WORKSPACES_PER_PROJECT:50}
+  maxLinksPerIssue: ${AGENTRQ_PROJECTS_MAX_LINKS_PER_ISSUE:500}
+  maxCreatesPerMinute: ${AGENTRQ_PROJECTS_MAX_CREATES_PER_MINUTE:10}
 
 # The token OpenAI gives a plugin submission to prove the MCP server's domain,
 # served at /.well-known/openai-apps-challenge. Empty serves 404.
