@@ -565,12 +565,14 @@ func (c *controller) CreateProject(ctx context.Context, req entity.CreateProject
 		c.emit(ctx, entity.ActionTeamIssueKeySet, req.UserID, req.TeamID, 0, 0)
 	}
 	c.emit(ctx, entity.ActionProjectCreate, req.UserID, req.TeamID, p.ID, 0)
-	if req.WorkspaceID != 0 {
-		c.emit(ctx, entity.ActionProjectWorkspaceAdd, req.UserID, req.TeamID, p.ID, req.WorkspaceID)
-	}
 	out, err := c.detail(ctx, row)
 	if err != nil {
 		return entity.ProjectDetail{}, err
+	}
+	// The workspace put on it, a fork's parent for a fork, as AddWorkspace
+	// names the stored one.
+	for _, w := range out.Workspaces {
+		c.emit(ctx, entity.ActionProjectWorkspaceAdd, req.UserID, req.TeamID, p.ID, w.WorkspaceID)
 	}
 	out.TeamVersion = next
 	return out, nil

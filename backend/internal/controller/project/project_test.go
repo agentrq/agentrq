@@ -768,6 +768,23 @@ func TestProjectCreatedFromAWorkspace(t *testing.T) {
 			t.Errorf("milestones %v: %+v", milestones, got[0].Milestones)
 		}
 	}
+	// A fork's project is put on its parent, and the event names the
+	// parent, as the stored row does.
+	f.db.Create(&model.Workspace{ID: 199, UserID: alice, Name: "backend fork", ForkOfID: backend})
+	f.events.mu.Lock()
+	f.events.seen = nil
+	f.events.mu.Unlock()
+	if _, err := f.c.CreateProject(f.ctx, entity.CreateProjectRequest{UserID: alice, TeamID: 1, WorkspaceID: 199,
+		Fields: entity.ProjectFields{Name: ptr("From the fork")}}); err != nil {
+		t.Fatal(err)
+	}
+	f.events.mu.Lock()
+	seen := f.events.seen
+	f.events.mu.Unlock()
+	if len(seen) != 2 || seen[1].Action != entity.ActionProjectWorkspaceAdd || seen[1].WorkspaceID != backend {
+		t.Errorf("a fork's create published %+v, want the parent added", seen)
+	}
+	f.events.take()
 	// Held back from the team, it has none.
 	f.db.Model(&model.WorkspaceShare{}).Where("id = 1").UpdateColumn("hide_tasks", true)
 	if got, err := f.c.WorkspaceProjects(f.ctx, alice, backend, true); err != nil || len(got) != 0 {
