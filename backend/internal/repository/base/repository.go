@@ -208,6 +208,7 @@ type Repository interface {
 	DeletePanoDocShare(ctx context.Context, docID, teamID, userID, version int64, act model.TeamManagementActivity) (int64, error)
 	SetTeamIssueKey(ctx context.Context, teamID, callerID, version int64, key string, act model.TeamManagementActivity) (int64, error)
 	CreateProject(ctx context.Context, p model.Project, issueKey string, teamVersion int64, keyAct model.TeamManagementActivity, maxProjects, maxActive int64) (ProjectRow, int64, error)
+	CreateProjectWithWorkspace(ctx context.Context, p model.Project, issueKey string, teamVersion int64, keyAct model.TeamManagementActivity, maxProjects, maxActive int64, pw model.ProjectWorkspace, maxWorkspaces int64) (ProjectRow, int64, error)
 	GetProject(ctx context.Context, userID, teamID, projectID int64) (ProjectRow, error)
 	SearchProjects(ctx context.Context, f ProjectFilter) ([]ProjectRow, error)
 	CountTeamProjects(ctx context.Context, teamID int64) (int64, int64, error)
@@ -222,6 +223,7 @@ type Repository interface {
 	RemoveProjectLink(ctx context.Context, ch ProjectChange) error
 	AddProjectWorkspace(ctx context.Context, pw model.ProjectWorkspace, max int64) (ProjectWorkspaceRow, error)
 	ListProjectWorkspaces(ctx context.Context, projectID int64) ([]ProjectWorkspaceRow, error)
+	ListWorkspaceProjects(ctx context.Context, workspaceID, userID int64) ([]WorkspaceProjectRow, error)
 	RemoveProjectWorkspace(ctx context.Context, ch ProjectChange) error
 	ProjectIssueCounts(ctx context.Context, projectIDs []int64) ([]ProjectIssueCount, error)
 	ProjectWorkers(ctx context.Context, projectIDs []int64) ([]ProjectWorkerRow, error)

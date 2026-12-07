@@ -388,7 +388,7 @@ func (c *controller) SearchIssues(ctx context.Context, req entity.SearchIssuesRe
 	}
 	limit := pageLimit(req.Limit)
 	f := base.IssueFilter{
-		TeamID: req.TeamID, ProjectID: req.ProjectID, MilestoneID: req.MilestoneID, ParentID: req.ParentID, TopLevel: req.TopLevel,
+		TeamID: req.TeamID, ProjectID: req.ProjectID, ProjectIDs: req.ProjectIDs, MilestoneID: req.MilestoneID, ParentID: req.ParentID, TopLevel: req.TopLevel,
 		Statuses: mapper.FromIssueStatusEntitiesToModels(req.Statuses), Priorities: mapper.FromIssuePriorityEntitiesToModels(req.Priorities),
 		AssigneeID: req.Assignee.UserID, WorkedByUserID: req.WorkedBy, Limit: limit + 1, After: req.Cursor,
 	}

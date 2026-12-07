@@ -168,3 +168,20 @@ type ProjectLinkRequest struct {
 type ProjectWorkspaceRequest struct {
 	WorkspaceID string `json:"workspaceId"`
 }
+
+// WorkspaceProject is a project a workspace works on, as its agent's
+// workspace get lists it.
+type WorkspaceProject struct {
+	ID         string                      `json:"id"`
+	Name       string                      `json:"name"`
+	TeamKey    string                      `json:"teamKey"`
+	Status     string                      `json:"status"`
+	Milestones []WorkspaceProjectMilestone `json:"milestones"`
+}
+
+// WorkspaceProjectMilestone is a milestone of a WorkspaceProject.
+type WorkspaceProjectMilestone struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	TargetDate string `json:"targetDate"`
+}

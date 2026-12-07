@@ -130,6 +130,8 @@ describe('serverName follows the bridge', () => {
     expect(section).toContain('mcp__acme__task')
     expect(section).toContain('mcp__acme__help')
     expect(section).toContain('mcp__acme__workspace')
+    expect(section).toContain('mcp__acme__project')
+    expect(section).toContain('mcp__acme__issue')
     expect(section).toContain('`updateStatus`')
     expect(section).not.toContain('mcp__agentrq__')
   })

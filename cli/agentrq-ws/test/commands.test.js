@@ -845,7 +845,7 @@ test('call-site-tool refuses invalid JSON, a missing task, site or tool', async 
 test('the CLI covers every tool the workspace server offers', () => {
   // The point of the package: anything an agent can do here, a person can do
   // from a shell. `call` is the catch-all, so a tool may be reached that way.
-  const covered = new Set(['task', 'memory', 'skills', 'workspace', 'siteTools', 'pano', 'help'])
+  const covered = new Set(['task', 'memory', 'skills', 'workspace', 'siteTools', 'pano', 'project', 'issue', 'help'])
   const source = readFileSync(new URL('../src/commands.js', import.meta.url), 'utf8')
   for (const tool of covered) {
     const called = [`callTool('${tool}'`, `callAction('${tool}'`, `act(ctx, '${tool}'`, `actionHelp(ctx, '${tool}'`]
@@ -1054,3 +1054,82 @@ test('tools help asks the help tool, about one tool or action when named', async
     { name: 'help', args: { action: 'memory.save' } },
   ])
 })
+
+test('project get, create and update send the fields given, and only those', async () => {
+  const client = stubClient()
+  await invoke('project get', { positionals: ['p1'], client })
+  await invoke('project create', {
+    positionals: ['Launch'],
+    values: { team: 't1', summary: 'Ship', description: '# Plan', status: 'notstarted', lead: 'u1', start: '2027-01-04', target: '2027-02-01', icon: '🚀', color: 'blue', priority: 'high', 'issue-key': 'ENG', 'team-version': '2' },
+    client,
+  })
+  await invoke('project create', { positionals: ['Bare'], client })
+  await invoke('project update', { positionals: ['p1'], values: { version: '3', name: 'Launch 2', status: 'ongoing' }, client })
+  assert.deepEqual(client.calls, [
+    { name: 'project', args: { action: 'get', projectId: 'p1' } },
+    { name: 'project', args: { action: 'create', teamId: 't1', name: 'Launch', summary: 'Ship', description: '# Plan', icon: '🚀', color: 'blue',
+      status: 'notstarted', priority: 'high', leadUserId: 'u1', startDate: '2027-01-04', targetDate: '2027-02-01', issueKey: 'ENG', teamVersion: 2 } },
+    { name: 'project', args: { action: 'create', teamId: undefined, name: 'Bare' } },
+    { name: 'project', args: { action: 'update', projectId: 'p1', version: 3, name: 'Launch 2', status: 'ongoing' } },
+  ])
+  // A server without payloads would get the fields beside the action.
+  assert.deepEqual(client.legacy[0], ['project', { action: 'get', projectId: 'p1' }])
+})
+
+test('project and issue changes need the version they read', async () => {
+  await assert.rejects(() => invoke('project update', { positionals: ['p1'] }), /--version is required/)
+  await assert.rejects(() => invoke('project milestone update', { positionals: ['p1', 'm1'] }), /--version is required/)
+  await assert.rejects(() => invoke('issue update', { positionals: ['ENG-1'], values: { version: '0' } }), /--version must be a whole number/)
+  await assert.rejects(() => invoke('project create', { positionals: ['x'], values: { 'team-version': 'two' } }), /--version must be a whole number/)
+  await assert.rejects(() => invoke('project get'), /missing required argument <projectId>/)
+})
+
+test('project milestones are added and changed', async () => {
+  const client = stubClient()
+  await invoke('project milestone add', { positionals: ['p1', 'Beta'], values: { target: '2027-01-20', description: '-' }, stdin: stdinOf('From stdin'), client })
+  await invoke('project milestone update', { positionals: ['p1', 'm1'], values: { version: '1', name: 'Beta 1', 'sort-order': '2.5' }, client })
+  await invoke('project milestone update', { positionals: ['p1', 'm1'], values: { version: '1' }, client })
+  await assert.rejects(() => invoke('project milestone update', { positionals: ['p1', 'm1'], values: { version: '1', 'sort-order': 'last' } }), /--sort-order must be a number/)
+  assert.deepEqual(client.calls, [
+    { name: 'project', args: { action: 'addMilestone', projectId: 'p1', name: 'Beta', description: 'From stdin', targetDate: '2027-01-20' } },
+    { name: 'project', args: { action: 'updateMilestone', projectId: 'p1', milestoneId: 'm1', version: 1, name: 'Beta 1', sortOrder: 2.5 } },
+    { name: 'project', args: { action: 'updateMilestone', projectId: 'p1', milestoneId: 'm1', version: 1 } },
+  ])
+})
+
+test('issue search, get, create and update reach the issue tool', async () => {
+  const client = stubClient()
+  await invoke('issue search', {
+    positionals: ['login'],
+    values: { project: 'p1', milestone: 'm1', status: 'backlog', priority: 'high', assignee: 'me', 'worked-by': 'me', parent: 'none', limit: '5', cursor: 'c1' },
+    client,
+  })
+  await invoke('issue search', { client })
+  await invoke('issue get', { positionals: ['ENG-42'], client })
+  await invoke('issue create', { positionals: ['Fix it'], values: { project: 'p1', parent: 'i1', priority: 'high', assignee: 'u1', due: '2027-01-15', milestone: 'm1', status: 'backlog' }, client })
+  await invoke('issue update', { positionals: ['ENG-42'], values: { version: '3', title: 'Fixed', description: '@' + writeTemp('body.md', 'From a file') }, client })
+  await assert.rejects(() => invoke('issue search', { values: { limit: '0' } }), /--limit must be a whole number/)
+  assert.deepEqual(client.calls, [
+    { name: 'issue', args: { action: 'search', q: 'login', projectId: 'p1', milestoneId: 'm1', status: 'backlog', priority: 'high', assignee: 'me', workedBy: 'me', parentId: 'none', cursor: 'c1', limit: 5 } },
+    { name: 'issue', args: { action: 'search', q: undefined, projectId: undefined, milestoneId: undefined, status: undefined, priority: undefined, assignee: undefined, workedBy: undefined, parentId: undefined, cursor: undefined } },
+    { name: 'issue', args: { action: 'get', issueId: 'ENG-42' } },
+    { name: 'issue', args: { action: 'create', projectId: 'p1', title: 'Fix it', status: 'backlog', priority: 'high', milestoneId: 'm1', parentId: 'i1', assigneeUserId: 'u1', dueDate: '2027-01-15' } },
+    { name: 'issue', args: { action: 'update', issueId: 'ENG-42', version: 3, title: 'Fixed', description: 'From a file' } },
+  ])
+})
+
+test('project help and issue help ask the server', async () => {
+  const client = stubClient()
+  await invoke('project help', { positionals: ['create'], client })
+  await invoke('issue help', { client })
+  assert.deepEqual(client.calls, [
+    { name: 'project', args: { action: 'help', payload: { topic: 'create' } } },
+    { name: 'issue', args: { action: 'help', payload: undefined } },
+  ])
+})
+
+function writeTemp(name, text) {
+  const path = join(scratch(), name)
+  writeFileSync(path, text)
+  return path
+}

@@ -135,6 +135,7 @@ type WorkspaceServer struct {
 	deleteMemory          DeleteMemoryFunc
 	skills                SkillStore
 	pano                  crud.PanoController
+	teamParts             *TeamParts
 	siteTools             SiteToolsBackend
 	recordToolCall        RecordToolCallFunc
 	updateToolCallStatus  UpdateToolCallStatusFunc
@@ -625,6 +626,20 @@ func NewWorkspaceServer(
 		Annotations: mcphint.OpenWorld(mcphint.Write("Shared websites' tools")),
 		InputSchema: ActionInputSchema[SiteToolsParams](ps.siteToolsActions()),
 	}, ps.handleSiteTools)
+
+	mcp.AddTool(mcpSrv, &mcp.Tool{
+		Name:        "project",
+		Description: ProjectToolDescription,
+		Annotations: mcphint.Write("This workspace's team projects"),
+		InputSchema: ActionInputSchema[ProjectToolParams](ps.projectActions()),
+	}, ps.handleProject)
+
+	mcp.AddTool(mcpSrv, &mcp.Tool{
+		Name:        "issue",
+		Description: IssueToolDescription,
+		Annotations: mcphint.Write("Issues of this workspace's projects"),
+		InputSchema: ActionInputSchema[IssueToolParams](ps.issueActions()),
+	}, ps.handleIssue)
 
 	mcp.AddTool(mcpSrv, &mcp.Tool{
 		Name:        "help",
@@ -2109,7 +2124,7 @@ func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.Call
 	}
 
 	content := fmt.Sprintf("Workspace: %s\nDescription: %s\n\nTask Statistics:\n- Not Started: %d\n- Ongoing: %d\n- Completed: %d\n- Rejected: %d\n- Blocked: %d",
-		name, desc, stats["notstarted"], stats["ongoing"], stats["completed"], stats["rejected"], stats["blocked"])
+		name, desc, stats["notstarted"], stats["ongoing"], stats["completed"], stats["rejected"], stats["blocked"]) + ps.workspaceProjects(ctx)
 
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: content}},
