@@ -433,6 +433,11 @@ func TestIssueSearchPagesAndFilters(t *testing.T) {
 		}
 	}
 	_ = c
+	// Text shaped like an identifier of no issue still finds titles.
+	f.create(t, "Bug-2 crash", nil)
+	if got := titles(search(entity.SearchIssuesRequest{Q: "bug-2"})); got != "Bug-2 crash" {
+		t.Errorf("bug-2: %q", got)
+	}
 	if _, err := f.c.SearchIssues(f.ctx, entity.SearchIssuesRequest{UserID: carol, TeamID: 1}); !errors.Is(err, entity.ErrNotFound) {
 		t.Errorf("a stranger searching: %v", err)
 	}
