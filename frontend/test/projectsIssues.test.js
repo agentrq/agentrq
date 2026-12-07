@@ -816,7 +816,10 @@ describe('IssuesToolbar', () => {
     button.click();
     await tick();
     const sep = $('[data-test=picker-separator]');
-    expect(sep.getAttribute('role')).toBe('separator');
+    // Only options in a listbox: the line is not announced.
+    expect(sep.getAttribute('role')).toBe('none');
+    expect(sep.getAttribute('aria-hidden')).toBe('true');
+    expect([...sep.parentElement.children].every((c) => ['option', 'none'].includes(c.getAttribute('role')))).toBe(true);
     expect(sep.nextElementSibling.dataset.value).toBe('blocked');
     $$('[data-test=filter-priority-option]').find((o) => label(o) === 'Blocked').click();
     await tick();

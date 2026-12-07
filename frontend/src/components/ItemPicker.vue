@@ -33,7 +33,8 @@
              class="w-full mb-1 px-2 py-1.5 text-xs bg-gray-50 dark:bg-zinc-800/60 border border-gray-200 dark:border-zinc-700 rounded-md text-gray-900 dark:text-zinc-100 placeholder-gray-400 dark:placeholder-zinc-500 outline-none focus:border-gray-400 dark:focus:border-zinc-500" />
       <ul ref="list" role="listbox" :aria-label="ariaLabel" class="max-h-64 overflow-y-auto custom-scrollbar">
         <template v-for="(it, i) in rows" :key="`${it.extra ? 'x' : 'm'}${it.value}`">
-          <li v-if="it.extra && i === shown.length" role="separator" class="my-1 h-px bg-gray-100 dark:bg-zinc-800" data-test="picker-separator"></li>
+          <!-- A listbox holds only options: the line is drawn, not announced. -->
+          <li v-if="it.extra && i === shown.length" role="none" aria-hidden="true" class="my-1 h-px bg-gray-100 dark:bg-zinc-800" data-test="picker-separator"></li>
           <li role="option" :aria-selected="checked(it)" :data-index="i"
               :data-test="`${dataTest}-option`" :data-value="it.value" :data-active="i === active"
               @click="pick(it)" @mousemove="active = i"
