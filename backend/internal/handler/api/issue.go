@@ -29,6 +29,8 @@ func (h *handler) registerIssueRoutes() {
 	r.Post("/:issueId/work", h.workOnIssue())
 	r.Delete("/:issueId/tasks/:taskId", h.unlinkIssueTask())
 	r.Get("/:issueId/history", h.issueHistory())
+	r.Post("/:issueId/links", h.addIssueLink())
+	r.Delete("/:issueId/links/:linkId", h.removeIssueLink())
 }
 
 // issueRoute answers a request on the issue its path names, with fn's body
@@ -165,5 +167,38 @@ func (h *handler) issueHistory() fiber.Handler {
 		defer cancel()
 		p, err := h.issues.ListHistory(ctx, ref)
 		return mapper.FromIssueActivityPageEntityToHTTPResponse(p), err
+	})
+}
+
+func (h *handler) addIssueLink() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		ids, ok := pathIDs(c, teamPathTeam...)
+		var v view.IssueLinkRequest
+		if !ok || !mapper.FromHTTPRequestToProjectRequestView(c.Body(), &v) {
+			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
+		}
+		ref := mapper.FromPathToIssueRefEntity(c.Params("issueId"), sessionUser(c), ids[0], false)
+		if ref == nil {
+			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
+		}
+		rq := mapper.FromIssueLinkRequestViewToAddIssueLinkRequestEntity(v, *ref)
+		if rq == nil {
+			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
+		}
+		ctx, cancel := newContext(c)
+		defer cancel()
+		l, err := h.issues.AddLink(ctx, *rq)
+		return created(c, mapper.FromIssueLinkEntityToHTTPResponse(l), err)
+	}
+}
+
+func (h *handler) removeIssueLink() fiber.Handler {
+	return issueRoute(false, func(c fiber.Ctx, ref entity.IssueRef) ([]byte, error) {
+		if ref.ID = monoflake.IDFromBase62(c.Params("linkId")).Int64(); ref.ID <= 0 {
+			return nil, errBadRequest
+		}
+		ctx, cancel := newContext(c)
+		defer cancel()
+		return nil, h.issues.RemoveLink(ctx, ref)
 	})
 }

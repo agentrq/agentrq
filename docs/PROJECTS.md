@@ -33,7 +33,7 @@ A project links to Pano docs and to anything with a URL. Pull requests, issues a
 
 - **A Pano doc of your own** is shared with the team as you link it, so every member can read it. Removing the link leaves it shared; unshare it from the doc.
 - **A teammate's doc** can be linked once it is shared with the team.
-- A link to a doc goes when the doc is deleted, expires or is unshared from the team.
+- A link to a doc goes when the doc is deleted, expires or is unshared from the team, on projects and issues alike.
 
 ## Workspaces
 
@@ -49,6 +49,8 @@ While its task runs, **the issue follows it**: started, blocked, completed or re
 
 Every change is kept in the issue's history: who changed what, from what, to what.
 
+**An issue collects its links.** When an agent's reply, a card or a message on a task working on the issue holds a link, such as a pull request, a run or a Pano doc, the issue shows it too, with the task and the agent it came from. So does the body of a task started from the issue. A Pano doc is shown only while it is shared with the team. You can add a link by hand or remove one; a removed link stays removed when it is mentioned again, until you add it back.
+
 A project shows how many of its issues are done, and who is working on them now.
 
 ## When someone leaves
@@ -57,7 +59,7 @@ When a member leaves or is removed, their projects and issues stay. Projects the
 
 ## Limits
 
-The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), and how many milestones, links, workspaces and issues one project may hold. Each account may create one issue a second and ten a minute. A change past a limit is refused, naming it. An admin can also turn projects off. See [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#teams).
+The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), how many milestones, links, workspaces and issues one project may hold, and how many links one issue may hold, removed ones included. Each account may create one issue a second and ten a minute. A change past a limit is refused, naming it. An admin can also turn projects off. See [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#teams).
 
 ## In the app
 

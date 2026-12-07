@@ -224,7 +224,10 @@ func fromIssueEntities(is []entity.Issue) []view.Issue {
 // tasks.
 func FromIssueDetailEntityToView(d entity.IssueDetail) view.IssueResponse {
 	out := view.IssueResponse{Issue: FromIssueEntityToView(d.Issue), SubIssues: fromIssueEntities(d.SubIssues),
-		Tasks: make([]view.IssueTask, len(d.Tasks))}
+		Tasks: make([]view.IssueTask, len(d.Tasks)), Links: make([]view.IssueLink, len(d.Links))}
+	for n, l := range d.Links {
+		out.Links[n] = FromIssueLinkEntityToView(l)
+	}
 	if d.Parent != nil {
 		p := FromIssueEntityToView(*d.Parent)
 		out.Parent = &p
@@ -259,7 +262,11 @@ func FromIssueActivityPageEntityToHTTPResponse(p entity.IssueActivityPage) []byt
 		out.Activities[n] = view.IssueActivity{
 			ID: id62(a.ID), IssueID: id62(a.IssueID), Action: a.Action.String(), Actor: fromTeamOwnerEntity(a.Actor),
 			ByWorkspaceID: idOrEmpty(a.ByWorkspaceID), Agent: a.Agent, From: a.From, To: a.To,
-			TaskID: idOrEmpty(a.TaskID), TaskTitle: a.TaskTitle, Workspace: a.Workspace, CreatedAt: a.CreatedAt,
+			TaskID: idOrEmpty(a.TaskID), TaskTitle: a.TaskTitle, Workspace: a.Workspace, LinkID: idOrEmpty(a.LinkID),
+			LinkTitle: a.LinkTitle, LinkURL: a.LinkURL, CreatedAt: a.CreatedAt,
+		}
+		if a.LinkID != 0 {
+			out.Activities[n].LinkKind = a.LinkKind.String()
 		}
 		// Only ids are rendered as ids: a status or a priority is its name.
 		switch a.Action {
@@ -279,4 +286,31 @@ func FromWorkOnIssueResponseEntityToHTTPResponse(r entity.WorkOnIssueResponse, t
 		Issue: FromIssueDetailEntityToView(r.Issue), Task: FromTaskViewToTeamTaskView(FromEntityTaskToView(r.Task), r.Workspace, teamID),
 		Workspace: FromTeamWorkspaceEntityToView(r.Workspace), MappedWorkspaceID: idOrEmpty(r.MappedWorkspace),
 	})
+}
+
+// FromIssueLinkRequestViewToAddIssueLinkRequestEntity is the link a request
+// adds; nil when its docId is not an id.
+func FromIssueLinkRequestViewToAddIssueLinkRequestEntity(v view.IssueLinkRequest, ref entity.IssueRef) *entity.AddIssueLinkRequest {
+	rq := &entity.AddIssueLinkRequest{Ref: ref, URL: strings.TrimSpace(v.URL), Title: v.Title}
+	if v.DocID != "" {
+		if rq.DocID = monoflake.IDFromBase62(v.DocID).Int64(); rq.DocID <= 0 {
+			return nil
+		}
+	}
+	return rq
+}
+
+// FromIssueLinkEntityToView is an issue's link as the API shows it.
+func FromIssueLinkEntityToView(l entity.IssueLink) view.IssueLink {
+	return view.IssueLink{
+		ID: id62(l.ID), IssueID: id62(l.IssueID), Kind: l.Kind.String(), Provider: l.Provider.String(), URL: l.URL,
+		DocID: idOrEmpty(l.DocID), TaskID: idOrEmpty(l.TaskID), Title: l.Title, Source: l.Source.String(),
+		FromTaskID: idOrEmpty(l.FromTaskID), FromTaskTitle: l.FromTaskTitle, AddedBy: fromTeamOwnerEntity(l.AddedBy),
+		ByWorkspaceID: idOrEmpty(l.ByWorkspaceID), Agent: l.Agent, Workspace: l.Workspace, CreatedAt: l.CreatedAt,
+	}
+}
+
+// FromIssueLinkEntityToHTTPResponse renders an issue's link.
+func FromIssueLinkEntityToHTTPResponse(l entity.IssueLink) []byte {
+	return marshal(FromIssueLinkEntityToView(l))
 }

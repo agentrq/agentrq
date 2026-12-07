@@ -33,6 +33,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/forkmerge"
 	"github.com/agentrq/agentrq/backend/internal/controller/hook"
 	"github.com/agentrq/agentrq/backend/internal/controller/issue"
+	"github.com/agentrq/agentrq/backend/internal/controller/issuelink"
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
@@ -456,7 +457,9 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("git sync queue: %w", err)
 	}
+	issueLinks := issueLinkCopier(cfg.Teams.MaxProjectsPerTeam, cfg.Teams.MaxLinksPerIssue, cfg.App.BaseURL, repo, pubsubSvc, ids)
 	crudCtrl := crud.New(crud.Params{
+		IssueLinks:       issueLinks,
 		IDGen:            ids,
 		Repository:       repo,
 		Storage:          storageSvc,
@@ -533,6 +536,7 @@ func New(cfg Config) (*App, error) {
 			MaxProjectsPerTeam:      cfg.Teams.MaxProjectsPerTeam,
 			MaxIssuesPerProject:     cfg.Teams.MaxIssuesPerProject,
 			MaxWorkspacesPerProject: cfg.Teams.MaxWorkspacesPerProject,
+			MaxLinksPerIssue:        cfg.Teams.MaxLinksPerIssue,
 		},
 	})
 	startInvitationExpirySweep(appCtx, teamCtrl, invitationExpirySweep)
@@ -592,7 +596,7 @@ func New(cfg Config) (*App, error) {
 		workspace, workspaceOwner, contentID := agentworkspace.Resolve(context.Background(), repo, workspaceID, userID)
 		agentWorkspace := agentworkspace.New(agentworkspace.Deps{Repo: repo, IDs: ids, PubSub: pubsubSvc, Changed: crudCtrl.GitSyncChanged}, workspaceID, contentID, workspaceOwner, workspace)
 		memory := agentWorkspace.Memory()
-		tasks := agenttask.New(agenttask.Deps{Repo: repo, PubSub: pubsubSvc, Bus: bus, IDs: ids, Writers: crudCtrl, Names: taskAgentCtrl}, workspaceID, workspaceOwner, workspace)
+		tasks := agenttask.New(agenttask.Deps{Repo: repo, PubSub: pubsubSvc, Bus: bus, IDs: ids, Writers: crudCtrl, Names: taskAgentCtrl, Links: issueLinks}, workspaceID, workspaceOwner, workspace)
 
 		srv := mcp.NewWorkspaceServer(
 			workspaceID,
@@ -1423,6 +1427,7 @@ func migratedModels() []any {
 		&model.ProjectWorkspace{},
 		&model.Issue{},
 		&model.IssueActivity{},
+		&model.IssueLink{},
 		&model.TeamIssueCounter{},
 	}
 }
@@ -1493,4 +1498,13 @@ func checkLimits(cfg Config) error {
 		}
 	}
 	return nil
+}
+
+// issueLinkCopier copies the links of a task's messages onto its team issue;
+// nil, copying none, while projects are off (maxProjects 0).
+func issueLinkCopier(maxProjects, maxLinks int, origin string, repo issuelink.Repository, ps issuelink.Publisher, ids idgen.Service) *issuelink.Copier {
+	if maxProjects <= 0 {
+		return nil
+	}
+	return issuelink.New(issuelink.Params{Repository: repo, PubSub: ps, IDGen: ids, Origin: origin, MaxLinksPerIssue: maxLinks})
 }

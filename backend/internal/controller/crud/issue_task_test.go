@@ -11,10 +11,44 @@ import (
 
 	"github.com/golang/mock/gomock"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/issuelink"
+
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	mock_idgen "github.com/agentrq/agentrq/backend/internal/service/mocks/idgen"
 )
+
+// issueCopies records what each copy of links onto an issue was given.
+type issueCopies struct{ got []base.IssueLinkCopy }
+
+func (c *issueCopies) CopyIssueLinks(_ context.Context, in base.IssueLinkCopy) (int64, int, error) {
+	c.got = append(c.got, in)
+	return 3, 0, nil
+}
+
+// A task started on an issue gives the issue the links in its body.
+func TestCreateTask_OnAnIssueCopiesItsBodysLinks(t *testing.T) {
+	e := newResetEnv(t)
+	ids := mock_idgen.NewMockService(gomock.NewController(t))
+	ids.EXPECT().NextID().Return(int64(77)).AnyTimes()
+	rec := &issueCopies{}
+	c := New(Params{IDGen: ids, Repository: e.repo, Storage: e.storage,
+		IssueLinks: issuelink.New(issuelink.Params{Repository: rec, IDGen: ids, Origin: "https://x.io"})})
+	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil).AnyTimes()
+	e.repo.EXPECT().CreateIssueTask(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, m model.Task, w base.IssueWork) (base.IssueWorkResult, error) {
+			m.IssueID = w.IssueID
+			return base.IssueWorkResult{Task: m}, nil
+		})
+	if _, err := c.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Issue: &entity.IssueWork{TeamID: 3, IssueID: 4},
+		Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "ENG-4", Body: "see https://github.com/o/r/issues/9"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.got) != 1 || rec.got[0].IssueID != 4 || len(rec.got[0].Links) != 1 || rec.got[0].Links[0].URL != "https://github.com/o/r/issues/9" {
+		t.Errorf("copied %+v", rec.got)
+	}
+}
 
 // A task working on an issue is created with the issue linked, in one
 // repository call, and starts not started; any other status is refused

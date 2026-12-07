@@ -1085,6 +1085,11 @@ const (
 	ActionIDIssueDelete
 	ActionIDIssueWorkOn
 	ActionIDIssueTaskUnlink
+	// A link added to or removed from a team's issue by a member, or links
+	// copied onto it from one of its tasks; emitted by the backend.
+	ActionIDIssueLinkAdd
+	ActionIDIssueLinkRemove
+	ActionIDIssueLinkCopy
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,
