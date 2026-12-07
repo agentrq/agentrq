@@ -70,17 +70,26 @@ Your supervisor agent works on every project of your teams, as you do on the pag
 
 It cannot delete anything: projects, milestones and issues are deleted from the page. What it creates or changes is recorded as your supervisor workspace and its agent, and its creations count against the same limits as yours. When you are in more than one team it names the team; when two of your teams use the same key, it names the team with the identifier.
 
+## A workspace's agent can
+
+When the server has Projects on, an agent works on the projects its workspace is on, through its own `project` and `issue` tools, as the workspace's owner. `workspace get` lists those projects, with their milestones; a fork works on its parent's. Any other project, and its issues, is not found to it, even in the same team, and so is everything once the workspace is unshared from the team or holds its tasks back. The agent can:
+
+- read a project, create one in the team the workspace is shared with (the workspace is put on it, and you are its lead unless the agent names another member), update it, and add and update its milestones;
+- find issues by words of a title or an identifier, read one, file one or a sub-issue (in the project of the issue its task is on when it names none, or the workspace's only project), and update one; the status is set by hand only while no task is open on the issue, so an agent never sets its own issue's status.
+
+It works on an issue through the task on it, files an issue for a finding outside its task only after searching for it, one per finding, and creates a project or milestone only when its task asks. It cannot delete anything, archive a project or change an archived one, move an issue to another project, change links or which workspaces are on a project, or start work on an issue. A workspace on no project is told how to get onto one: share it with a team, then create a project there or add it from a project's page. What it creates or changes is recorded as the workspace and its agent, and counts against the same limits as yours.
+
 ## When someone leaves
 
 When a member leaves or is removed, their projects and issues stay. Projects they led have no lead, issues assigned to them have no assignee, their workspaces leave the team's projects, and links to the docs they shared go with the shares. When a task is deleted, or its workspace is deleted, archived, unshared or holds its tasks back, the task stops working on its issue. Deleting a project deletes its issues; deleting an issue makes its sub-issues top level, and it stops blocking, or being blocked by, any other. Deleting the team deletes its projects.
 
 ## Limits
 
-The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), how many milestones, links, workspaces and issues one project may hold, how many links one issue may hold, removed ones included, and how many issues one issue may be blocked by (50 by default). Each account may create one issue a second and ten a minute; issues an event creates do not count, but stop once the project holds its most. A change past a limit is refused, naming it. An admin can also turn projects off. See [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#teams).
+The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), how many milestones, links, workspaces and issues one project may hold, how many links one issue may hold, removed ones included, and how many issues one issue may be blocked by (50 by default). Each account may create one project a second and ten a minute by default, and as many issues apart from them; issues an event creates do not count, but stop once the project holds its most. A change past a limit is refused, naming it. An admin can also turn projects off. The admin sets all of these on `/admin/config`, under **Projects**, or with the `AGENTRQ_PROJECTS_*` env vars: see [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#projects).
 
 ## In the app
 
-Projects are on for every team unless the server's admin turns them off with `AGENTRQ_TEAMS_MAX_PROJECTS_PER_TEAM=0`. When they are off, the team has no **Projects** entry.
+Projects are on for every team unless the server's admin turns them off (the **Enabled** switch under **Projects** on `/admin/config`, or `AGENTRQ_PROJECTS_ENABLED=false`). When they are off, the team has no **Projects** entry, and nothing stored is deleted.
 
 ### The Projects page
 
@@ -109,7 +118,7 @@ The list groups the team's projects by status, the most active first: Ongoing, B
 
 **The team's issue key.** Every issue of a team will be numbered with the team's key, such as `PLT-12`. A team without a key is asked for one at the top of its first project's dialog. The suggested key comes from the team's name ("Platform" gives `PLT`). A key is 3 capital letters and **can never be changed**, so that no issue's identifier ever changes. A team can also set its key in its settings, under the team's name, and the key shows there read-only after that.
 
-**Limits.** By default a team can have at most 100 projects, archived ones included, and at most 20 active ones (Backlog, Not started, Ongoing or Blocked). When the team is at a limit, **New project** explains which limit it is and its number instead of showing the form. Delete a project, or complete or archive one, to make room, or ask the server's admin to raise the limit (`AGENTRQ_TEAMS_MAX_PROJECTS_PER_TEAM`, `AGENTRQ_TEAMS_MAX_ACTIVE_PROJECTS_PER_TEAM`). A project has at most 50 milestones, 100 links and 50 workspaces.
+**Limits.** By default a team can have at most 100 projects, archived ones included, and at most 20 active ones (Backlog, Not started, Ongoing or Blocked). When the team is at a limit, **New project** explains which limit it is and its number instead of showing the form. Delete a project, or complete or archive one, to make room, or ask the server's admin to raise the limit (`AGENTRQ_PROJECTS_MAX_PER_TEAM`, `AGENTRQ_PROJECTS_MAX_ACTIVE_PER_TEAM`). A project has at most 50 milestones, 100 links and 50 workspaces.
 
 ### A project's page
 

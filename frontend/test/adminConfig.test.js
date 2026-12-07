@@ -359,6 +359,57 @@ describe('AdminConfigView', () => {
     expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { database: false, prometheus: true } })
   })
 
+  it('shows Projects right after Teams, its switch first and its caps in sections, and saves an edit as numbers', async () => {
+    const projects = {
+      enabled: true, maxActivePerTeam: 20, maxCreatesPerMinute: 10, maxIssuesPerProject: 2000, maxLinksPerIssue: 500, maxBlockersPerIssue: 50,
+      maxLinksPerProject: 100, maxMilestonesPerProject: 50, maxPerTeam: 100, maxWorkspacesPerProject: 50, maxFuture: 1,
+    }
+    const seen = serve({
+      [`GET ${CONFIGS}`]: [[{ configurations: [...blocks(), { key: 'projects', value: projects }] }, 200]],
+      [`PUT ${CONFIGS}/projects`]: [[{ key: 'projects', value: { ...projects, enabled: false, maxPerTeam: 0 } }, 200]],
+    })
+    const el = await mount()
+    const tabs = [...el.querySelectorAll('[role="tab"]')].map((t) => t.textContent.trim())
+    expect(tabs.slice(tabs.indexOf('Teams'), tabs.indexOf('Teams') + 2)).toEqual(['Teams', 'Projects'])
+    await openTab(el, 'projects')
+    expect(q(el, 'config-block-help').textContent).toContain('across all instances')
+    expect(q(el, 'config-block-help').textContent).toContain('the creation rate is counted by each instance on its own')
+
+    // The switch, then a setting no section names, then the sections in order.
+    const ids = [...q(el, 'config-panel').querySelectorAll('[data-test^="config-projects."]')].map((e) => e.dataset.test.slice('config-projects.'.length))
+    expect(ids).toEqual(['enabled', 'maxFuture', 'maxPerTeam', 'maxActivePerTeam', 'maxIssuesPerProject', 'maxMilestonesPerProject',
+      'maxWorkspacesPerProject', 'maxLinksPerProject', 'maxLinksPerIssue', 'maxBlockersPerIssue', 'maxCreatesPerMinute'])
+    const sections = qa(el, 'config-section')
+    // Headed by what each cap counts in, never by the block's own name.
+    expect(sections.map((s) => s.querySelector('legend').textContent.trim())).toEqual(['Per team', 'Per project', 'Per issue', 'Creation rate'])
+    expect(sections.map((s) => s.querySelectorAll('input').length)).toEqual([2, 4, 2, 1])
+    expect(sections[3].textContent).toContain('by each instance on its own')
+    // Each setting says what its 0 means.
+    for (const key of Object.keys(projects).filter((k) => k.startsWith('max') && k !== 'maxFuture')) {
+      const input = q(el, `config-projects.${key}`)
+      expect(document.getElementById(input.getAttribute('aria-describedby')).textContent).toMatch(/0 is no (cap|limit)\./)
+    }
+    expect(q(el, 'config-sections-off')).toBeNull()
+
+    // Off, the caps stay editable and say when they apply.
+    q(el, 'config-projects.enabled').click()
+    await nextTick()
+    expect(q(el, 'config-sections-off').textContent).toContain('Projects are off')
+    expect(sections[0].querySelector('div').className).toContain('opacity-60')
+    await type(q(el, 'config-projects.maxPerTeam'), '0')
+    q(el, 'config-save').click()
+    await settle()
+    expect(JSON.parse(seen.at(-1).init.body)).toEqual({ value: { ...projects, enabled: false, maxPerTeam: 0 } })
+  })
+
+  it('shows no sections on a Projects block that has none of their settings', async () => {
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [...blocks(), { key: 'projects', value: { enabled: false } }] }, 200]] })
+    const el = await mount()
+    await openTab(el, 'projects')
+    expect(qa(el, 'config-section')).toEqual([])
+    expect(q(el, 'config-sections-off')).toBeNull()
+  })
+
   it("shows a refused save's reason and keeps the edit", async () => {
     serve({
       [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]],

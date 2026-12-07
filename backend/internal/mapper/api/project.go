@@ -227,3 +227,17 @@ func FromProjectLinkEntityToHTTPResponse(l entity.ProjectLink) []byte {
 func FromProjectWorkspaceEntityToHTTPResponse(w entity.ProjectWorkspace) []byte {
 	return marshal(FromProjectWorkspaceEntityToView(w))
 }
+
+// FromWorkspaceProjectEntitiesToHTTPResponse is a workspace's projects as
+// its agent reads them.
+func FromWorkspaceProjectEntitiesToHTTPResponse(ps []entity.WorkspaceProject) []byte {
+	out := make([]view.WorkspaceProject, len(ps))
+	for i, p := range ps {
+		out[i] = view.WorkspaceProject{ID: id62(p.Project.ID), Name: p.Project.Name, TeamKey: p.TeamKey,
+			Status: p.Project.Status.String(), Milestones: make([]view.WorkspaceProjectMilestone, len(p.Milestones))}
+		for j, m := range p.Milestones {
+			out[i].Milestones[j] = view.WorkspaceProjectMilestone{ID: id62(m.ID), Name: m.Name, TargetDate: string(m.TargetDate)}
+		}
+	}
+	return marshal(out)
+}

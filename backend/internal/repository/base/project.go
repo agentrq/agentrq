@@ -272,7 +272,7 @@ func nextSortOrder(q *gorm.DB) (float64, error) {
 // CreateProject creates a team's project as its creator, a member, and
 // returns it. The team is locked first, so two creations cannot both pass
 // the caps: the team's projects (maxProjects) and its active ones
-// (maxActive, 0 is none). With issueKey, the team's key is set in the same
+// (maxActive), each 0 for none. With issueKey, the team's key is set in the same
 // change from teamVersion, and the team's new version returned (0 when it
 // has that key already, which changes nothing); without, a team with no key
 // refuses it (ErrNoIssueKey).
@@ -280,60 +280,92 @@ func (r *repository) CreateProject(ctx context.Context, p model.Project, issueKe
 	var out ProjectRow
 	var next int64
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		has := true // no key to set
 		var err error
-		if issueKey != "" {
-			has, err = hasIssueKey(tx, p.TeamID, p.CreatedByUserID, issueKey)
-		} else {
-			if err = lockTeam(tx, p.TeamID); err == nil {
-				_, err = member(tx, p.TeamID, p.CreatedByUserID)
-			}
-		}
-		if err != nil {
-			return err
-		}
-		if !has {
-			if next, err = changeTeam(tx, p.TeamID, p.CreatedByUserID, teamVersion, p.CreatedAt); err != nil {
-				return err
-			}
-			keyAct.ActorUserID = p.CreatedByUserID
-			if err := setIssueKey(tx, p.TeamID, issueKey, keyAct); err != nil {
-				return err
-			}
-		}
-		t, err := first[model.Team](tx.Where("id = ?", p.TeamID))
-		if err != nil {
-			return err
-		}
-		if t.IssueKey == "" {
-			return ErrNoIssueKey
-		}
-		n, err := countProjects(tx, p.TeamID, nil)
-		if err != nil {
-			return err
-		}
-		if n >= maxProjects {
-			return &ProjectCapReached{Cap: CapProjects, Limit: maxProjects}
-		}
-		if activeProject(p.Status) {
-			if err := checkActiveCap(tx, p.TeamID, maxActive); err != nil {
-				return err
-			}
-		}
-		if err := checkLead(tx, p.TeamID, p.LeadUserID); err != nil {
-			return err
-		}
-		if p.SortOrder, err = nextSortOrder(tx.Model(&model.Project{}).Where("team_id = ?", p.TeamID)); err != nil {
-			return err
-		}
-		p.Version = 1
-		if err := tx.Create(&p).Error; err != nil {
+		if next, err = createProject(tx, p, issueKey, teamVersion, keyAct, maxProjects, maxActive); err != nil {
 			return err
 		}
 		out, err = first[ProjectRow](projectRows(tx).Where("projects.id = ?", p.ID))
 		return err
 	})
 	return out, next, err
+}
+
+// CreateProjectWithWorkspace is CreateProject that also puts pw's
+// workspace on the new project in the same transaction, as
+// AddProjectWorkspace would with its cap maxWorkspaces: so a workspace not
+// shared with the team with its tasks visible refuses the project too
+// (ErrWorkspaceTasksHidden), and the project is never left without the
+// workspace that made it.
+func (r *repository) CreateProjectWithWorkspace(ctx context.Context, p model.Project, issueKey string, teamVersion int64, keyAct model.TeamManagementActivity, maxProjects, maxActive int64, pw model.ProjectWorkspace, maxWorkspaces int64) (ProjectRow, int64, error) {
+	var out ProjectRow
+	var next int64
+	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		if next, err = createProject(tx, p, issueKey, teamVersion, keyAct, maxProjects, maxActive); err != nil {
+			return err
+		}
+		pw.TeamID, pw.ProjectID, pw.UserID = p.TeamID, p.ID, p.CreatedByUserID
+		if _, err := addProjectWorkspace(tx, pw, maxWorkspaces); err != nil {
+			return err
+		}
+		out, err = first[ProjectRow](projectRows(tx).Where("projects.id = ?", p.ID))
+		return err
+	})
+	return out, next, err
+}
+
+// createProject creates p in tx, under the team's lock, as CreateProject
+// describes, and returns the team's new version when it set the key.
+func createProject(tx *gorm.DB, p model.Project, issueKey string, teamVersion int64, keyAct model.TeamManagementActivity, maxProjects, maxActive int64) (int64, error) {
+	var next int64
+	has := true // no key to set
+	var err error
+	if issueKey != "" {
+		has, err = hasIssueKey(tx, p.TeamID, p.CreatedByUserID, issueKey)
+	} else {
+		if err = lockTeam(tx, p.TeamID); err == nil {
+			_, err = member(tx, p.TeamID, p.CreatedByUserID)
+		}
+	}
+	if err != nil {
+		return 0, err
+	}
+	if !has {
+		if next, err = changeTeam(tx, p.TeamID, p.CreatedByUserID, teamVersion, p.CreatedAt); err != nil {
+			return 0, err
+		}
+		keyAct.ActorUserID = p.CreatedByUserID
+		if err := setIssueKey(tx, p.TeamID, issueKey, keyAct); err != nil {
+			return 0, err
+		}
+	}
+	t, err := first[model.Team](tx.Where("id = ?", p.TeamID))
+	if err != nil {
+		return 0, err
+	}
+	if t.IssueKey == "" {
+		return 0, ErrNoIssueKey
+	}
+	n, err := countProjects(tx, p.TeamID, nil)
+	if err != nil {
+		return 0, err
+	}
+	if maxProjects > 0 && n >= maxProjects {
+		return 0, &ProjectCapReached{Cap: CapProjects, Limit: maxProjects}
+	}
+	if activeProject(p.Status) {
+		if err := checkActiveCap(tx, p.TeamID, maxActive); err != nil {
+			return 0, err
+		}
+	}
+	if err := checkLead(tx, p.TeamID, p.LeadUserID); err != nil {
+		return 0, err
+	}
+	if p.SortOrder, err = nextSortOrder(tx.Model(&model.Project{}).Where("team_id = ?", p.TeamID)); err != nil {
+		return 0, err
+	}
+	p.Version = 1
+	return next, tx.Create(&p).Error
 }
 
 // GetProject is a team's project, for a member; ErrNotFound when the user
@@ -808,57 +840,91 @@ func projectWorkspaceRows(tx *gorm.DB) *gorm.DB {
 func (r *repository) AddProjectWorkspace(ctx context.Context, pw model.ProjectWorkspace, max int64) (ProjectWorkspaceRow, error) {
 	var out ProjectWorkspaceRow
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockTeam(tx, pw.TeamID); err != nil {
-			return err
-		}
-		if _, err := member(tx, pw.TeamID, pw.UserID); err != nil {
-			return err
-		}
-		ws, err := first[model.Workspace](tx.Where("id = ? AND user_id = ? AND archived_at IS NULL", pw.WorkspaceID, pw.UserID))
-		if err != nil {
-			return err
-		}
-		if ws.ForkOfID != 0 {
-			pw.WorkspaceID = ws.ForkOfID
-		}
-		if err := lockRow(tx.Model(&model.Workspace{}).Where("id = ? AND user_id = ? AND archived_at IS NULL", pw.WorkspaceID, pw.UserID)); err != nil {
-			return err
-		}
-		var n int64
-		if err := tx.Model(&model.WorkspaceShare{}).
-			Joins("JOIN workspaces ON workspaces.id = workspace_shares.workspace_id AND workspaces.archived_at IS NULL").
-			Where("workspace_shares.team_id = ? AND workspace_shares.workspace_id = ? AND workspace_shares.user_id = ? AND workspace_shares.hide_tasks = ?",
-				pw.TeamID, pw.WorkspaceID, pw.UserID, false).
-			Count(&n).Error; err != nil {
-			return err
-		}
-		if n == 0 {
-			return ErrWorkspaceTasksHidden
-		}
-		if err := lockProject(tx, pw.TeamID, pw.ProjectID); err != nil {
-			return err
-		}
-		read := projectWorkspaceRows(tx).Where("project_workspaces.project_id = ? AND project_workspaces.workspace_id = ?", pw.ProjectID, pw.WorkspaceID)
-		if out, err = first[ProjectWorkspaceRow](read); !errors.Is(err, ErrNotFound) {
-			// Already on it, or a failed read.
-			return err
-		}
-		if max > 0 {
-			if err := tx.Model(&model.ProjectWorkspace{}).Where("project_id = ?", pw.ProjectID).Count(&n).Error; err != nil {
-				return err
-			}
-			if n >= max {
-				return &ProjectCapReached{Cap: CapProjectWorkspaces, Limit: max}
-			}
-		}
-		if err := tx.Create(&pw).Error; err != nil {
-			return err
-		}
-		out, err = first[ProjectWorkspaceRow](projectWorkspaceRows(tx).
-			Where("project_workspaces.project_id = ? AND project_workspaces.workspace_id = ?", pw.ProjectID, pw.WorkspaceID))
+		var err error
+		out, err = addProjectWorkspace(tx, pw, max)
 		return err
 	})
 	return out, err
+}
+
+// addProjectWorkspace puts pw's workspace on its project in tx, under the
+// locks AddProjectWorkspace describes.
+func addProjectWorkspace(tx *gorm.DB, pw model.ProjectWorkspace, max int64) (ProjectWorkspaceRow, error) {
+	var out ProjectWorkspaceRow
+	if err := lockTeam(tx, pw.TeamID); err != nil {
+		return out, err
+	}
+	if _, err := member(tx, pw.TeamID, pw.UserID); err != nil {
+		return out, err
+	}
+	ws, err := first[model.Workspace](tx.Where("id = ? AND user_id = ? AND archived_at IS NULL", pw.WorkspaceID, pw.UserID))
+	if err != nil {
+		return out, err
+	}
+	if ws.ForkOfID != 0 {
+		pw.WorkspaceID = ws.ForkOfID
+	}
+	if err := lockRow(tx.Model(&model.Workspace{}).Where("id = ? AND user_id = ? AND archived_at IS NULL", pw.WorkspaceID, pw.UserID)); err != nil {
+		return out, err
+	}
+	var n int64
+	if err := tx.Model(&model.WorkspaceShare{}).
+		Joins("JOIN workspaces ON workspaces.id = workspace_shares.workspace_id AND workspaces.archived_at IS NULL").
+		Where("workspace_shares.team_id = ? AND workspace_shares.workspace_id = ? AND workspace_shares.user_id = ? AND workspace_shares.hide_tasks = ?",
+			pw.TeamID, pw.WorkspaceID, pw.UserID, false).
+		Count(&n).Error; err != nil {
+		return out, err
+	}
+	if n == 0 {
+		return out, ErrWorkspaceTasksHidden
+	}
+	if err := lockProject(tx, pw.TeamID, pw.ProjectID); err != nil {
+		return out, err
+	}
+	read := projectWorkspaceRows(tx).Where("project_workspaces.project_id = ? AND project_workspaces.workspace_id = ?", pw.ProjectID, pw.WorkspaceID)
+	if out, err = first[ProjectWorkspaceRow](read); !errors.Is(err, ErrNotFound) {
+		// Already on it, or a failed read.
+		return out, err
+	}
+	if max > 0 {
+		if err := tx.Model(&model.ProjectWorkspace{}).Where("project_id = ?", pw.ProjectID).Count(&n).Error; err != nil {
+			return out, err
+		}
+		if n >= max {
+			return out, &ProjectCapReached{Cap: CapProjectWorkspaces, Limit: max}
+		}
+	}
+	if err := tx.Create(&pw).Error; err != nil {
+		return out, err
+	}
+	return first[ProjectWorkspaceRow](projectWorkspaceRows(tx).
+		Where("project_workspaces.project_id = ? AND project_workspaces.workspace_id = ?", pw.ProjectID, pw.WorkspaceID))
+}
+
+// WorkspaceProjectRow is a project a workspace works on, with its team's
+// issue key.
+type WorkspaceProjectRow struct {
+	model.Project
+	TeamKey string
+}
+
+// ListWorkspaceProjects is the projects the owner's workspace is on, its
+// parent's for a fork, archived ones included, by team and then their order
+// on the team's list. It reads the mapping rows only: whether the team may
+// still read the workspace's tasks is the caller's to check.
+func (r *repository) ListWorkspaceProjects(ctx context.Context, workspaceID, userID int64) ([]WorkspaceProjectRow, error) {
+	rows := []WorkspaceProjectRow{}
+	on := r.conn(ctx).Model(&model.Workspace{}).
+		Select("CASE WHEN fork_of_id <> 0 THEN fork_of_id ELSE id END").
+		Where("id = ? AND user_id = ?", workspaceID, userID)
+	err := r.conn(ctx).Model(&model.Project{}).
+		Select("projects.*, teams.issue_key AS team_key").
+		Joins("JOIN project_workspaces ON project_workspaces.project_id = projects.id").
+		Joins("JOIN teams ON teams.id = projects.team_id").
+		Where("project_workspaces.workspace_id IN (?) AND project_workspaces.user_id = ?", on, userID).
+		Order("projects.team_id ASC, projects.sort_order ASC, projects.id ASC").
+		Scan(&rows).Error
+	return rows, err
 }
 
 // ListProjectWorkspaces is the workspaces working on a project, by their

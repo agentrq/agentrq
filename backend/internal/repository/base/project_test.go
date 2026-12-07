@@ -188,14 +188,17 @@ func TestProjectCreateNeedsAKeyAndHoldsTheCaps(t *testing.T) {
 		if _, _, err := create(archived, "", 0, 3, 2); !capReached(err, CapProjects, 3) {
 			t.Errorf("a fourth project returned %v, want the projects cap", err)
 		}
+		if _, _, err := create(archived, "", 0, 0, 2); err != nil {
+			t.Errorf("a fourth project with no projects cap (0) returned %v", err)
+		}
 		carol := p
 		carol.LeadUserID = pjCarol
 		if _, _, err := create(carol, "", 0, 9, 0); !errors.Is(err, ErrLeadNotMember) {
 			t.Errorf("a lead from outside the team returned %v, want ErrLeadNotMember", err)
 		}
 		all, active, err := r.CountTeamProjects(ctx, 1)
-		if err != nil || all != 3 || active != 2 {
-			t.Errorf("CountTeamProjects = %d, %d, %v; want 3 and 2", all, active, err)
+		if err != nil || all != 4 || active != 2 {
+			t.Errorf("CountTeamProjects = %d, %d, %v; want 4 and 2", all, active, err)
 		}
 	})
 }
@@ -1344,4 +1347,99 @@ func TestProjectCleanUpFailuresFailTheChange(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A project made with its workspace has it on, in one transaction: a
+// workspace the team cannot read leaves no project behind, and the caps
+// of both hold.
+func TestProjectCreateWithItsWorkspace(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		projectSeed(t, db, "")
+		ctx := context.Background()
+		create := func(ws, maxProjects, maxWorkspaces int64, key string, version int64) (ProjectRow, int64, error) {
+			id := testIDs()
+			return r.CreateProjectWithWorkspace(ctx, model.Project{ID: id, TeamID: 1, Name: "P", NameKey: "p", Status: model.ProjectStatusOngoing,
+				CreatedByUserID: pjAlice, CreatedAt: teamT0, UpdatedAt: teamT0}, key, version, act(), maxProjects, 0,
+				model.ProjectWorkspace{ID: testIDs(), WorkspaceID: ws, CreatedAt: teamT0}, maxWorkspaces)
+		}
+		count := func() (n int64) { db.Model(&model.Project{}).Where("team_id = 1").Count(&n); return }
+		if _, _, err := create(pjBackend, 10, 1, "", 0); !errors.Is(err, ErrNoIssueKey) {
+			t.Errorf("no key: %v", err)
+		}
+		p, next, err := create(pjFork, 10, 1, "ENG", 1)
+		if err != nil || next != 2 || p.TeamID != 1 {
+			t.Fatalf("created %+v, %d, %v", p, next, err)
+		}
+		on, err := r.ListProjectWorkspaces(ctx, p.ID)
+		if err != nil || len(on) != 1 || on[0].WorkspaceID != pjBackend || on[0].UserID != pjAlice {
+			t.Errorf("a fork's project is on %+v, %v; want its parent", on, err)
+		}
+		for name, c := range map[string]struct {
+			ws, maxProjects, maxWorkspaces int64
+			want                           func(error) bool
+		}{
+			"holding tasks back": {pjHidden, 10, 1, func(err error) bool { return errors.Is(err, ErrWorkspaceTasksHidden) }},
+			"not shared":         {pjPrivate, 10, 1, func(err error) bool { return errors.Is(err, ErrWorkspaceTasksHidden) }},
+			"someone else's":     {pjBobs, 10, 1, func(err error) bool { return errors.Is(err, ErrNotFound) }},
+			"past the cap":       {pjBackend, 1, 1, func(err error) bool { return capReached(err, CapProjects, 1) }},
+		} {
+			before := count()
+			if _, _, err := create(c.ws, c.maxProjects, c.maxWorkspaces, "", 0); !c.want(err) {
+				t.Errorf("%s: %v", name, err)
+			}
+			if count() != before {
+				t.Errorf("%s left a project behind", name)
+			}
+		}
+	})
+}
+
+// A workspace's projects are those it is on, a fork's its parent's, by
+// team and order, archived ones included, its owner's alone.
+func TestProjectsOfAWorkspace(t *testing.T) {
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		projectSeed(t, db, "ENG")
+		ctx := context.Background()
+		a := newProject(t, r, "A", model.ProjectStatusOngoing)
+		b := newProject(t, r, "B", model.ProjectStatusArchived)
+		c := newProject(t, r, "C", model.ProjectStatusOngoing)
+		// Rows that pair a workspace with someone who does not own it, as
+		// no write here makes: they put neither on C.
+		for _, w := range []struct{ ws, user int64 }{{pjBackend, pjBob}, {pjBobs, pjAlice}} {
+			if err := db.Create(&model.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: c.ID, WorkspaceID: w.ws, UserID: w.user, CreatedAt: teamT0}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, p := range []int64{b.ID, a.ID} {
+			if _, err := r.AddProjectWorkspace(ctx, model.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p, WorkspaceID: pjBackend, UserID: pjAlice}, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		names := func(ws, user int64) string {
+			t.Helper()
+			rows, err := r.ListWorkspaceProjects(ctx, ws, user)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := []string{}
+			for _, p := range rows {
+				out = append(out, p.Name+":"+p.TeamKey)
+			}
+			return strings.Join(out, " ")
+		}
+		for name, c := range map[string]struct {
+			ws, user int64
+			want     string
+		}{
+			"its own":         {pjBackend, pjAlice, "A:ENG B:ENG"},
+			"a fork":          {pjFork, pjAlice, "A:ENG B:ENG"},
+			"on none":         {pjPrivate, pjAlice, ""},
+			"someone else's":  {pjBackend, pjBob, ""},
+			"not its owner's": {pjBobs, pjAlice, ""},
+		} {
+			if got := names(c.ws, c.user); got != c.want {
+				t.Errorf("%s: %q, want %q", name, got, c.want)
+			}
+		}
+	})
 }

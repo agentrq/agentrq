@@ -8,11 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 
 	"github.com/mustafaturan/monoflake"
 
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	"github.com/agentrq/agentrq/backend/internal/controller/mcp/teamtools"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	apiMapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -28,49 +28,24 @@ import (
 
 type (
 	SearchIssuesParams struct {
-		TeamID      string `json:"teamId,omitempty" jsonschema:"The team; needed only when the account is in more than one team and q is not an identifier"`
-		Q           string `json:"q,omitempty" jsonschema:"Words of a title, or an identifier like ENG-42"`
-		ProjectID   string `json:"projectId,omitempty" jsonschema:"Only this project's issues"`
-		MilestoneID string `json:"milestoneId,omitempty" jsonschema:"Only this milestone's issues"`
-		Status      string `json:"status,omitempty" jsonschema:"Comma-separated: backlog, notstarted, ongoing, blocked, completed, rejected"`
-		Priority    string `json:"priority,omitempty" jsonschema:"Comma-separated: none, urgent, high, medium, low"`
-		Assignee    string `json:"assignee,omitempty" jsonschema:"me, unassigned, or a member's user id"`
-		WorkedBy    string `json:"workedBy,omitempty" jsonschema:"me, or a member's user id: one of their tasks worked on it"`
-		ParentID    string `json:"parentId,omitempty" jsonschema:"An issue's id for its sub-issues, or none for top-level issues only"`
-		Blocked     *bool  `json:"blocked,omitempty" jsonschema:"true: issues blocked by an open issue; false: issues blocked by none"`
-		Limit       int    `json:"limit,omitempty" jsonschema:"At most this many, 20 by default and 50 at most"`
-		Cursor      string `json:"cursor,omitempty" jsonschema:"nextCursor of the page before"`
+		TeamID string `json:"teamId,omitempty" jsonschema:"The team; needed only when the account is in more than one team and q is not an identifier"`
+		teamtools.IssueFilter
 	}
 	GetIssueParams struct {
-		TeamID  string `json:"teamId,omitempty" jsonschema:"The team; needed only for an id when the account is in more than one team"`
-		IssueID string `json:"issueId" jsonschema:"The issue's id, or its identifier like ENG-42"`
+		TeamID string `json:"teamId,omitempty" jsonschema:"The team; needed only for an id when the account is in more than one team"`
+		teamtools.OneIssue
 	}
 	CreateIssueParams struct {
-		TeamID         string  `json:"teamId,omitempty" jsonschema:"The team; needed only when the account is in more than one team"`
-		ProjectID      string  `json:"projectId" jsonschema:"The project it is in, which is not archived"`
-		Title          string  `json:"title" jsonschema:"The issue's title"`
-		Description    *string `json:"description,omitempty" jsonschema:"Markdown"`
-		Status         *string `json:"status,omitempty" jsonschema:"backlog (the default), notstarted, ongoing, blocked, completed or rejected"`
-		Priority       *string `json:"priority,omitempty" jsonschema:"none (the default), urgent, high, medium or low"`
-		MilestoneID    *string `json:"milestoneId,omitempty" jsonschema:"One of the project's milestones"`
-		ParentID       *string `json:"parentId,omitempty" jsonschema:"A top-level issue of the same project, making this one its sub-issue"`
-		AssigneeUserID *string `json:"assigneeUserId,omitempty" jsonschema:"A team member's user id"`
-		DueDate        *string `json:"dueDate,omitempty" jsonschema:"A day: 2027-01-15"`
+		TeamID    string `json:"teamId,omitempty" jsonschema:"The team; needed only when the account is in more than one team"`
+		ProjectID string `json:"projectId" jsonschema:"The project it is in, which is not archived"`
+		teamtools.NewIssue
 	}
 	UpdateIssueParams struct {
-		TeamID         string   `json:"teamId,omitempty" jsonschema:"The team; needed only for an id when the account is in more than one team"`
-		IssueID        string   `json:"issueId" jsonschema:"The issue's id, or its identifier like ENG-42"`
-		Version        int64    `json:"version" jsonschema:"The version you read: a change made since is refused, and you read it again"`
-		Title          *string  `json:"title,omitempty" jsonschema:"The issue's title"`
-		Description    *string  `json:"description,omitempty" jsonschema:"Markdown"`
-		Status         *string  `json:"status,omitempty" jsonschema:"backlog, notstarted, ongoing, blocked, completed or rejected; refused while a task is open on it, since it follows that task"`
-		Priority       *string  `json:"priority,omitempty" jsonschema:"none, urgent, high, medium or low"`
-		ProjectID      *string  `json:"projectId,omitempty" jsonschema:"Moves it, with its sub-issues, to another project of the team"`
-		MilestoneID    *string  `json:"milestoneId,omitempty" jsonschema:"One of its project's milestones; empty clears it"`
-		ParentID       *string  `json:"parentId,omitempty" jsonschema:"A top-level issue of the same project; empty makes it top level"`
-		AssigneeUserID *string  `json:"assigneeUserId,omitempty" jsonschema:"A team member's user id; empty clears it"`
-		DueDate        *string  `json:"dueDate,omitempty" jsonschema:"A day: 2027-01-15; empty clears it"`
-		SortOrder      *float64 `json:"sortOrder,omitempty" jsonschema:"Its place in its status's column"`
+		TeamID string `json:"teamId,omitempty" jsonschema:"The team; needed only for an id when the account is in more than one team"`
+		teamtools.IssueEdit
+		ProjectID *string `json:"projectId,omitempty" jsonschema:"Moves it, with its sub-issues, to another project of the team"`
+		teamtools.IssuePlanEdit
+		SortOrder *float64 `json:"sortOrder,omitempty" jsonschema:"Its place in its status's column"`
 	}
 	WorkOnIssueParams struct {
 		TeamID           string `json:"teamId,omitempty" jsonschema:"The team; needed only for an id when the account is in more than one team"`
@@ -95,9 +70,8 @@ type (
 		LinkID  string `json:"linkId" jsonschema:"The link's id, from the issue's get"`
 	}
 	IssueBlockerParams struct {
-		TeamID    string `json:"teamId,omitempty" jsonschema:"The team; needed only for an id when the account is in more than one team"`
-		IssueID   string `json:"issueId" jsonschema:"The issue that waits: its id, or its identifier like ENG-42"`
-		BlockerID string `json:"blockerId" jsonschema:"The issue it waits on, of the same team: its id, or its identifier like ENG-3"`
+		TeamID string `json:"teamId,omitempty" jsonschema:"The team; needed only for an id when the account is in more than one team"`
+		teamtools.IssueBlocker
 	}
 	IssueHistoryParams struct {
 		TeamID  string `json:"teamId,omitempty" jsonschema:"The team; needed only for an id when the account is in more than one team"`
@@ -169,8 +143,6 @@ func (s *WorkspaceServer) issuesReady() error {
 	return nil
 }
 
-var errIssueIDs = errors.New("projectId, milestoneId, parentId and assigneeUserId are ids, or empty to clear one")
-
 func (s *WorkspaceServer) handleSearchIssues(ctx context.Context, req *mcp.CallToolRequest, args SearchIssuesParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "searchIssues", 0)
 	if err := s.issuesReady(); err != nil {
@@ -190,12 +162,9 @@ func (s *WorkspaceServer) handleSearchIssues(ctx context.Context, req *mcp.CallT
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	query := map[string]string{"q": args.Q, "project": args.ProjectID, "milestone": args.MilestoneID, "status": args.Status,
-		"priority": args.Priority, "assignee": args.Assignee, "workedBy": args.WorkedBy, "parent": args.ParentID, "blocked": boolQuery(args.Blocked),
-		"limit": limitText(args.Limit), "cursor": args.Cursor}
-	rq := apiMapper.FromHTTPRequestToSearchIssuesRequestEntity(func(name string) string { return query[name] }, userID, teamID)
+	rq := args.IssueFilter.Request(userID, teamID)
 	if rq == nil {
-		return errorResponse(errors.New("a filter is not valid: ids are ids, status and priority name theirs, assignee is me, unassigned or a member, workedBy me or a member, parentId an issue or none, blocked true or false")), nil, nil
+		return errorResponse(teamtools.ErrIssueFilter), nil, nil
 	}
 	// The repository leaves archived projects out unless the search names
 	// one; here it never lists them.
@@ -204,8 +173,8 @@ func (s *WorkspaceServer) handleSearchIssues(ctx context.Context, req *mcp.CallT
 		if err != nil {
 			return errorResponse(err), nil, nil
 		}
-		if d.Project.Status == entity.ProjectStatusArchived {
-			return errorResponse(errors.New("search never lists the issues of an archived project: get one by its id or identifier")), nil, nil
+		if err := teamtools.Searchable(d.Project); err != nil {
+			return errorResponse(err), nil, nil
 		}
 	}
 	page, err := s.issues.SearchIssues(ctx, *rq)
@@ -241,11 +210,9 @@ func (s *WorkspaceServer) handleCreateIssue(ctx context.Context, req *mcp.CallTo
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	f := apiMapper.FromIssueRequestViewToIssueFieldsEntity(view.IssueRequest{Title: &args.Title, Description: args.Description,
-		Status: args.Status, Priority: args.Priority, ProjectID: &args.ProjectID, MilestoneID: args.MilestoneID, ParentID: args.ParentID,
-		AssigneeUserID: args.AssigneeUserID, DueDate: args.DueDate})
+	f := args.NewIssue.Fields(args.ProjectID)
 	if f == nil {
-		return errorResponse(errIssueIDs), nil, nil
+		return errorResponse(teamtools.ErrIssueIDs), nil, nil
 	}
 	sctx, err := s.asSupervisor(ctx, req)
 	if err != nil {
@@ -263,11 +230,9 @@ func (s *WorkspaceServer) handleUpdateIssue(ctx context.Context, req *mcp.CallTo
 	if err := s.issuesReady(); err != nil {
 		return errorResponse(err), nil, nil
 	}
-	f := apiMapper.FromIssueRequestViewToIssueFieldsEntity(view.IssueRequest{Title: args.Title, Description: args.Description,
-		Status: args.Status, Priority: args.Priority, ProjectID: args.ProjectID, MilestoneID: args.MilestoneID, ParentID: args.ParentID,
-		AssigneeUserID: args.AssigneeUserID, DueDate: args.DueDate, SortOrder: args.SortOrder})
+	f := teamtools.IssueChanges(args.IssueEdit, args.ProjectID, args.IssuePlanEdit, args.SortOrder)
 	if f == nil {
-		return errorResponse(errIssueIDs), nil, nil
+		return errorResponse(teamtools.ErrIssueIDs), nil, nil
 	}
 	ref, err := s.issueID(ctx, caller(ctx), args.TeamID, args.IssueID)
 	if err != nil {
@@ -324,7 +289,7 @@ func (s *WorkspaceServer) handleIssueHistory(ctx context.Context, req *mcp.CallT
 	}
 	ref.Limit = args.Limit
 	if args.Cursor != "" {
-		if ref.Cursor, err = partID("cursor", args.Cursor); err != nil {
+		if ref.Cursor, err = teamtools.PartID("cursor", args.Cursor); err != nil {
 			return errorResponse(err), nil, nil
 		}
 	}
@@ -368,7 +333,7 @@ func (s *WorkspaceServer) handleRemoveIssueLink(ctx context.Context, req *mcp.Ca
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	if ref.ID, err = partID("linkId", args.LinkID); err != nil {
+	if ref.ID, err = teamtools.PartID("linkId", args.LinkID); err != nil {
 		return errorResponse(err), nil, nil
 	}
 	sctx, err := s.asSupervisor(ctx, req)
@@ -388,11 +353,7 @@ func (s *WorkspaceServer) issueBlocker(ctx context.Context, args IssueBlockerPar
 	if err != nil {
 		return entity.IssueBlockerRequest{}, err
 	}
-	rq := apiMapper.FromIssueBlockerRequestViewToIssueBlockerRequestEntity(view.IssueBlockerRequest{BlockerID: args.BlockerID}, ref)
-	if rq == nil {
-		return entity.IssueBlockerRequest{}, fmt.Errorf("blockerId %q is neither an id nor an identifier like ENG-3", args.BlockerID)
-	}
-	return *rq, nil
+	return args.IssueBlocker.Request(ref)
 }
 
 func (s *WorkspaceServer) handleAddIssueBlocker(ctx context.Context, req *mcp.CallToolRequest, args IssueBlockerParams) (*mcp.CallToolResult, any, error) {
@@ -428,13 +389,4 @@ func (s *WorkspaceServer) changeIssueBlocker(ctx context.Context, req *mcp.CallT
 		return errorResponse(err), nil, nil
 	}
 	return textResponse(string(apiMapper.FromIssueDetailEntityToHTTPResponse(d))), nil, nil
-}
-
-// boolQuery is an optional flag as a search's query names it: "" when it
-// is not sent.
-func boolQuery(b *bool) string {
-	if b == nil {
-		return ""
-	}
-	return strconv.FormatBool(*b)
 }

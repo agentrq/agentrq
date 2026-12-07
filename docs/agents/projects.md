@@ -8,7 +8,7 @@ A team's projects, their milestones, links and the workspaces working on them, a
 - **Every write names the version it read**: a project's or milestone's `version`, or the team's `teamVersion` when a create sets the issue key. A mismatch answers 409 `{conflict, version}`, the message naming what changed. Membership is read inside the write's own transaction, never only in the controller.
 - **The team's issue key is exactly `[A-Z]{3}`, set once through `changeTeam` with an activity row, and never changed.** Sending the key it has again changes nothing, its version included. No project can be created until it is set. It is `varchar(3)`, not `char(3)`: Postgres pads `char` with spaces.
 - **Enums are `uint8` in entity and model, `smallint` in SQL, mapped by `switch`, appended and never renumbered.** A stored number is the only record of what a value meant.
-- **Each cap is counted under a row lock, taken team first, then project.** Projects and active projects count under the team row (`lockTeam`, which takes the lock without changing the version). Milestones, links and workspaces count under the project row (`lockProject`). A reached cap answers 429 naming it. `maxProjectsPerTeam` 0 turns projects off: every route answers 403 and teams report `projectsEnabled: false`. Every other 0 means no cap.
+- **Each cap is counted under a row lock, taken team first, then project.** Projects and active projects count under the team row (`lockTeam`, which takes the lock without changing the version). Milestones, links and workspaces count under the project row (`lockProject`). A reached cap answers 429 naming it. Every setting is in the `projects` config block: `projects.enabled` off makes every route answer 403 and teams report `projectsEnabled: false`; every cap's 0 is no cap, never "off".
 - **Reopening a project (setting an active status) or setting a lead takes the team lock first.** Otherwise two reopenings could pass the active cap together, or a lead could be set while their removal commits.
 - **Linking a Pano doc locks the team and the doc's row; adding a workspace locks the team and the workspace's row.** An unshare, archive or delete running at the same time then either waits or makes the add fail. That is also why `DeletePanoDoc`, `deleteWorkspaceRows` and a team's delete (`deleteTeamProjects`) delete the parts *after* the row an add waits on: a milestone or link holds only its project's row.
 - **Linking a Pano doc you own shares it with the team in the same transaction**, through a lock-only share (not `changeTeam`, so the client sends no team version). Someone else's doc must already be shared with the team. Removing the link leaves the doc shared.
@@ -53,12 +53,16 @@ A team's projects, their milestones, links and the workspaces working on them, a
 - **Adding or removing an edge changes no version.** It writes a history row on both issues and sends `team.issue.updated` for both. The waiting issue's own status never changes by itself.
 - **`blockedByOpen` and `openBlockers` on a page of rows are one window query** (`CountOpenBlockers`), never one per row; `TestIssueOpenBlockersOfAPageInOneStatement` counts it, and `TestIssueBlockerQueryPlans` holds its index on Postgres.
 
-## Agent tools (CoreMCP only; `handler/coremcp/project.go`, `issue.go`, `team_parts.go`)
+## Agent tools (`handler/coremcp/project.go`, `issue.go`, `team_parts.go`; `controller/mcp/team_parts.go`)
 
-- **The supervisor's `project` and `issue` tools call the same controllers as REST**, so every rule, cap and limit holds; there are no deletes and no task linking. The workspace MCP has no project tools yet.
-- **`teamId` is required once the account is in two teams; an identifier picks its team by key, and is refused, naming both, when two of the caller's teams share the key.**
-- **Search never lists archived projects or their issues.** The repository shows an archived project's issues when the search names it, so the tool refuses that search itself.
-- **Writes go through `asSupervisor`** (supervisor workspace, client's name as the agent, `OriginMCP`). The repository stamps the agent on every history row from `attribution.AgentOf`; a `workOn` from an agent creates the task `BySupervisor`, so its rows name the workspace.
+- **Both servers' `project` and `issue` tools call the same controllers as REST**, so every rule, cap and limit holds; there are no deletes. Their payload fields, the payload-to-entity mapping and the shared refusals live in `controller/mcp/teamtools`, embedded by each server's payloads: change a field there and both change. `payloadFields` flattens an embedded struct; never name an embedded type after one of its fields (the type's name shadows it).
+- **CoreMCP reaches every project of the person's teams.** `teamId` is required once the account is in two teams; an identifier picks its team by key, and is refused, naming both, when two of the caller's teams share the key. Writes go through `asSupervisor` (supervisor workspace, client's name as the agent, `OriginMCP`); a `workOn` from an agent creates the task `BySupervisor`, so its rows name the workspace.
+- **A workspace's agent reaches only the projects the workspace is on** (`project_workspaces`, a fork's parent's row), read again on every call by `WorkspaceProjects`, which also asks `CanReadTasksInTeam` per team: an unshare or hidden tasks hides them at once even if a mapping row is late to go. Anything else is `ErrNotFound`, as for someone outside the team. An issue is found by trying each mapped team, then its project must be mapped. It writes as the owner, with `WithAgentWorkspace` and the calling agent (`withTaskAgent`).
+- **A workspace's `project create` puts the workspace on the project in the same transaction** (`CreateProjectWithWorkspace` runs `addProjectWorkspace` after `createProject`), so the share check and the workspaces cap hold and the project is never left out of the agent's reach. It refuses `archived`, moves and `sortOrder`; archiving, links, workspaces, `workOn` and history stay with people and the supervisor.
+- **With Projects off (`projects.enabled` false) the workspace server lists no `project` or `issue`**, and neither `workspace get` nor its description mentions projects: `app.go` calls `SetTeamParts`, which adds both tools, only with Projects on. Tests that list every tool build the server with `SetTeamParts`. Name the server `mcpSrv` in an `AddTool` call there, or the plugin docs test misses the tool.
+- **Issue search with no `projectId` is held to the workspace's open projects through `ProjectIDs`**; without it the repository would read every project of the team. A workspace whose projects are in two teams names the project.
+- **Blockers are written only by the supervisor** (`addBlocker`, `removeBlocker`). The workspace's `issue` reads `blockedBy`, `blocks`, `blockedByOpen` and `openBlockers` through the same mappers, and filters on `blocked` through `teamtools.IssueFilter`.
+- **Search never lists archived projects or their issues.** The repository shows an archived project's issues when the search names it, so both tools refuse that search themselves (`teamtools.Searchable`).
 
 ## REST (`/api/v1/teams/:teamId/projects`)
 
@@ -95,13 +99,13 @@ Dates are calendar days (`"2027-01-15"`; `""` for none). Ids are base62. A reque
  "issueKey":"ENG","teamVersion":1}
 ```
 
-`name` is required. `issueKey` and `teamVersion` are needed only when the team has no key yet. Status defaults to backlog, priority to none. Limited to 10 a minute and 1 a second per account (429).
+`name` is required. `issueKey` and `teamVersion` are needed only when the team has no key yet. Status defaults to backlog, priority to none. Limited to `projects.maxCreatesPerMinute` (10) a minute and 1 a second per account (429); 0 is no limit.
 
 Answers the detail:
 
 ```json
 {"project":{…},"milestones":[],"links":[],"workspaces":[],
- "caps":{"maxMilestones":50,"maxLinks":100,"maxWorkspaces":50,"maxIssues":2000,"maxLinksPerIssue":500},
+ "caps":{"maxMilestones":50,"maxLinks":100,"maxWorkspaces":50,"maxIssues":2000,"maxLinksPerIssue":500,"maxBlockersPerIssue":50},
  "teamVersion":2}
 ```
 
@@ -165,9 +169,9 @@ Reads take an id or the identifier (`ENG-42`, any case); writes take the id. Lim
  "milestoneId":"…","parentId":"…","assigneeUserId":"…","dueDate":"2027-01-15"}
 ```
 
-`projectId` and `title` are required; the project is not archived. A parent is a top-level issue of the same project. Limited to 10 a minute and 1 a second per account (429).
+`projectId` and `title` are required; the project is not archived. A parent is a top-level issue of the same project. Limited to `projects.maxCreatesPerMinute` (10) a minute and 1 a second per account (429), a budget apart from projects'; 0 is no limit; issues an event creates are not counted.
 
-Answers the detail: `{"issue":{…},"parent":null,"subIssues":[],"tasks":[]}`, where a task is `{"taskId","title","status","owner","workspace","agent","createdAt","updatedAt"}`, newest first.
+Answers the detail: `{"issue":{…},"parent":null,"subIssues":[],"tasks":[]}`, each sub-issue row carrying its own `blockedByOpen` and `openBlockers` from the same grouped query a search runs, where a task is `{"taskId","title","status","owner","workspace","agent","createdAt","updatedAt"}`, newest first.
 
 ### One issue
 

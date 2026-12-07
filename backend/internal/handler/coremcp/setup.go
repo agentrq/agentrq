@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"html/template"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -79,6 +80,15 @@ var setupTools = []toolSummary{
 	{"project", "Plan a team's projects, their milestones and links."},
 	{"issue", "File, find and start work on a team's issues."},
 	{"help", "How to call the tools above."},
+}
+
+// setupToolsFor is setupTools, without the project and issue tools when
+// Projects is off.
+func setupToolsFor(projectsEnabled bool) []toolSummary {
+	if projectsEnabled {
+		return setupTools
+	}
+	return slices.DeleteFunc(slices.Clone(setupTools), func(t toolSummary) bool { return isProjectTool(t.Name) })
 }
 
 // serverManifest is the server's MCP Registry manifest (server.json) naming
@@ -168,7 +178,7 @@ func (h *handler) serveSetupPage(w http.ResponseWriter, r *http.Request) {
 	_ = setupTemplate.Execute(w, setupPageData{
 		Endpoint: oauthIdentityFor(r).resource,
 		Logo:     logo,
-		Tools:    setupTools,
+		Tools:    setupToolsFor(h.projectsEnabled),
 	})
 }
 

@@ -78,7 +78,7 @@ func TestWorkspaceServer_AdvertisesNoUnlistedField(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertUnadvertised(t, "tools/list", string(wire))
-	assertToolsUnadvertised(t, (&WorkspaceServer{}).tools())
+	assertToolsUnadvertised(t, withProjects().tools())
 	assertSkillsUnadvertised(t, builtinSkillFiles)
 }
 

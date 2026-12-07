@@ -80,7 +80,7 @@ type limiter struct{ n int }
 func (l *limiter) AllowProject(int64) bool { l.n--; return l.n >= 0 }
 
 func caps() Caps {
-	return Caps{MaxProjectsPerTeam: 10, MaxActiveProjectsPerTeam: 5, MaxIssuesPerProject: 100, MaxMilestonesPerProject: 3,
+	return Caps{Enabled: true, MaxProjectsPerTeam: 10, MaxActiveProjectsPerTeam: 5, MaxIssuesPerProject: 100, MaxMilestonesPerProject: 3,
 		MaxLinksPerProject: 4, MaxWorkspacesPerProject: 2, MaxLinksPerIssue: 7}
 }
 
@@ -155,7 +155,7 @@ func (f *fixture) create(t *testing.T, name, status string) entity.ProjectDetail
 }
 
 func TestProjectsTurnedOffRefuseEverything(t *testing.T) {
-	c := New(Params{Caps: Caps{MaxProjectsPerTeam: 0, MaxLinksPerProject: 5}})
+	c := New(Params{Caps: Caps{MaxProjectsPerTeam: 10, MaxLinksPerProject: 5}})
 	ctx := context.Background()
 	ref := entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: 2, Version: 1}
 	_, e1 := c.SearchProjects(ctx, entity.SearchProjectsRequest{})
@@ -651,6 +651,24 @@ func TestProjectRepositoryFailures(t *testing.T) {
 		"remove a workspace": {func(r *repository.MockRepository) {
 			r.EXPECT().RemoveProjectWorkspace(any, any).Return(errDB)
 		}, func(c Controller) error { return c.RemoveWorkspace(ctx, ref) }},
+		"a workspace's projects": {func(r *repository.MockRepository) {
+			r.EXPECT().ListWorkspaceProjects(any, any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.WorkspaceProjects(ctx, alice, backend, false); return err }},
+		"a workspace's projects, the team": {func(r *repository.MockRepository) {
+			r.EXPECT().ListWorkspaceProjects(any, any, any).Return([]base.WorkspaceProjectRow{{Project: row.Project}}, nil)
+			r.EXPECT().CanReadTasksInTeam(any, any, any, any).Return(false, errDB)
+		}, func(c Controller) error { _, err := c.WorkspaceProjects(ctx, alice, backend, false); return err }},
+		"a workspace's projects, their milestones": {func(r *repository.MockRepository) {
+			r.EXPECT().ListWorkspaceProjects(any, any, any).Return([]base.WorkspaceProjectRow{{Project: row.Project}}, nil)
+			r.EXPECT().CanReadTasksInTeam(any, any, any, any).Return(true, nil)
+			r.EXPECT().ListProjectMilestones(any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.WorkspaceProjects(ctx, alice, backend, true); return err }},
+		"create with a workspace": {func(r *repository.MockRepository) {
+			r.EXPECT().CreateProjectWithWorkspace(any, any, any, any, any, any, any, any, any).Return(base.ProjectRow{}, int64(0), errDB)
+		}, func(c Controller) error {
+			_, err := c.CreateProject(ctx, entity.CreateProjectRequest{UserID: alice, TeamID: 1, WorkspaceID: backend, Fields: entity.ProjectFields{Name: ptr("P")}})
+			return err
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mc := gomock.NewController(t)
@@ -717,5 +735,62 @@ func TestProjectIssuesAreCounted(t *testing.T) {
 	}
 	if five.Working.Total != 4 || len(five.Working.People) != 3 || five.Working.People[2].UserID != 3 || six.Working.Total != 0 || six.Working.People == nil {
 		t.Errorf("working %+v and %+v, want three of four, and nobody", five.Working, six.Working)
+	}
+}
+
+// A project made from a workspace has it on; the workspace's projects are
+// those its team may read, with their milestones when asked.
+func TestProjectCreatedFromAWorkspace(t *testing.T) {
+	f := newFixture(t)
+	f.create(t, "Other", "ongoing")
+	f.events.take()
+	d, err := f.c.CreateProject(f.ctx, entity.CreateProjectRequest{UserID: alice, TeamID: 1, WorkspaceID: backend,
+		Fields: entity.ProjectFields{Name: ptr("Launch"), Status: ptr("ongoing")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Workspaces) != 1 || d.Workspaces[0].WorkspaceID != backend {
+		t.Errorf("workspaces = %+v", d.Workspaces)
+	}
+	if got := f.events.take(); len(got) != 2 || !strings.HasPrefix(got[1], entity.ActionProjectWorkspaceAdd.String()) {
+		t.Errorf("events = %v", got)
+	}
+	if _, err := f.c.CreateMilestone(f.ctx, entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: d.Project.ID},
+		entity.MilestoneFields{Name: ptr("Beta")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, milestones := range []bool{false, true} {
+		got, err := f.c.WorkspaceProjects(f.ctx, alice, backend, milestones)
+		if err != nil || len(got) != 1 || got[0].Project.Name != "Launch" || got[0].TeamKey != "ENG" {
+			t.Fatalf("projects = %+v, %v", got, err)
+		}
+		if n := len(got[0].Milestones); milestones && n != 1 || !milestones && n != 0 {
+			t.Errorf("milestones %v: %+v", milestones, got[0].Milestones)
+		}
+	}
+	// A fork's project is put on its parent, and the event names the
+	// parent, as the stored row does.
+	f.db.Create(&model.Workspace{ID: 199, UserID: alice, Name: "backend fork", ForkOfID: backend})
+	f.events.mu.Lock()
+	f.events.seen = nil
+	f.events.mu.Unlock()
+	if _, err := f.c.CreateProject(f.ctx, entity.CreateProjectRequest{UserID: alice, TeamID: 1, WorkspaceID: 199,
+		Fields: entity.ProjectFields{Name: ptr("From the fork")}}); err != nil {
+		t.Fatal(err)
+	}
+	f.events.mu.Lock()
+	seen := f.events.seen
+	f.events.mu.Unlock()
+	if len(seen) != 2 || seen[1].Action != entity.ActionProjectWorkspaceAdd || seen[1].WorkspaceID != backend {
+		t.Errorf("a fork's create published %+v, want the parent added", seen)
+	}
+	f.events.take()
+	// Held back from the team, it has none.
+	f.db.Model(&model.WorkspaceShare{}).Where("id = 1").UpdateColumn("hide_tasks", true)
+	if got, err := f.c.WorkspaceProjects(f.ctx, alice, backend, true); err != nil || len(got) != 0 {
+		t.Errorf("held back: %+v, %v", got, err)
+	}
+	if _, err := New(Params{}).WorkspaceProjects(f.ctx, alice, backend, false); err == nil {
+		t.Error("projects turned off answered")
 	}
 }

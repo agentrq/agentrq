@@ -110,7 +110,7 @@ func (s *tasks) CreateTask(ctx context.Context, rq entity.CreateTaskRequest) (*e
 }
 
 func caps() Caps {
-	return Caps{MaxProjectsPerTeam: 10, MaxIssuesPerProject: 100, MaxWorkspacesPerProject: 5}
+	return Caps{Enabled: true, MaxIssuesPerProject: 100, MaxWorkspacesPerProject: 5}
 }
 
 type fixture struct {
@@ -189,7 +189,7 @@ func (f *fixture) create(t *testing.T, title string, set func(*entity.IssueField
 func ref(id int64) entity.IssueRef { return entity.IssueRef{UserID: alice, TeamID: 1, IssueID: id} }
 
 func TestIssuesTurnedOffRefuseEverything(t *testing.T) {
-	c := New(Params{Caps: Caps{}})
+	c := New(Params{Caps: Caps{MaxIssuesPerProject: 100}})
 	ctx := context.Background()
 	r := ref(1)
 	_, e1 := c.SearchIssues(ctx, entity.SearchIssuesRequest{})
@@ -587,6 +587,13 @@ func TestIssueRepositoryFailures(t *testing.T) {
 			m.EXPECT().GetIssue(any, any, any, int64(4)).Return(base.IssueRow{}, base.ErrNotFound)
 			m.EXPECT().SearchIssues(any, any).Return([]base.IssueRow{{}}, nil)
 			m.EXPECT().CountSubIssues(any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.GetIssue(ctx, r); return err }},
+		"get, its sub-issues' blockers": {func(m *repository.MockRepository, _ *mockTasks) {
+			m.EXPECT().GetIssue(any, any, any, int64(5)).Return(row, nil)
+			m.EXPECT().GetIssue(any, any, any, int64(4)).Return(base.IssueRow{}, base.ErrNotFound)
+			m.EXPECT().SearchIssues(any, any).Return([]base.IssueRow{{}}, nil)
+			m.EXPECT().CountSubIssues(any, any).Return(nil, nil)
+			m.EXPECT().CountOpenBlockers(any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetIssue(ctx, r); return err }},
 		"get, its blockers": {func(m *repository.MockRepository, _ *mockTasks) {
 			m.EXPECT().GetIssue(any, any, any, int64(5)).Return(row, nil)

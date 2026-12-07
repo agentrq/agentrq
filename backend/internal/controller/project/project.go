@@ -12,7 +12,8 @@
 //     in the write's own transaction.
 //   - The caps are the admin's: projects and active projects per team,
 //     milestones, links and workspaces per project, each counted under a
-//     row lock. maxProjectsPerTeam 0 turns projects off.
+//     row lock, 0 for none. With projects.enabled off, every request is
+//     refused.
 //   - Linking a Pano doc you own shares it with the team in the same change;
 //     removing the link leaves it shared.
 //   - Only a workspace's owner puts it on a project or takes it off, and
@@ -73,12 +74,20 @@ type Controller interface {
 	// workspaces, on the project or take it off.
 	AddWorkspace(ctx context.Context, ref entity.ProjectRef) (entity.ProjectWorkspace, error)
 	RemoveWorkspace(ctx context.Context, ref entity.ProjectRef) error
+
+	// WorkspaceProjects is the projects the owner's workspace is on, its
+	// parent's for a fork, archived ones included, in teams that may still
+	// read the workspace's tasks; with milestones, each one's milestones.
+	WorkspaceProjects(ctx context.Context, userID, workspaceID int64, milestones bool) ([]entity.WorkspaceProject, error)
 }
 
 // Repository is what the controller reads and writes.
 type Repository interface {
 	GetTeamMember(ctx context.Context, teamID, userID int64) (model.TeamMember, error)
 	CreateProject(ctx context.Context, p model.Project, issueKey string, teamVersion int64, keyAct model.TeamManagementActivity, maxProjects, maxActive int64) (base.ProjectRow, int64, error)
+	CreateProjectWithWorkspace(ctx context.Context, p model.Project, issueKey string, teamVersion int64, keyAct model.TeamManagementActivity, maxProjects, maxActive int64, pw model.ProjectWorkspace, maxWorkspaces int64) (base.ProjectRow, int64, error)
+	ListWorkspaceProjects(ctx context.Context, workspaceID, userID int64) ([]base.WorkspaceProjectRow, error)
+	CanReadTasksInTeam(ctx context.Context, userID, teamID, workspaceID int64) (bool, error)
 	GetProject(ctx context.Context, userID, teamID, projectID int64) (base.ProjectRow, error)
 	SearchProjects(ctx context.Context, f base.ProjectFilter) ([]base.ProjectRow, error)
 	CountTeamProjects(ctx context.Context, teamID int64) (int64, int64, error)
@@ -108,11 +117,11 @@ type Publisher interface {
 	Publish(ctx context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error)
 }
 
-// Caps are the admin's caps on teams' projects. MaxProjectsPerTeam 0 turns
-// projects off; any other 0 is no cap. MaxIssuesPerProject and
-// MaxLinksPerIssue and MaxBlockersPerIssue are enforced by issues, and
-// shown here.
+// Caps are the admin's projects settings: Enabled off turns projects off,
+// and each cap's 0 is no cap. MaxIssuesPerProject, MaxLinksPerIssue and
+// MaxBlockersPerIssue are enforced by issues, and shown here.
 type Caps struct {
+	Enabled                  bool
 	MaxProjectsPerTeam       int
 	MaxActiveProjectsPerTeam int
 	MaxIssuesPerProject      int
@@ -166,7 +175,7 @@ var errOff = &entity.TeamError{Kind: entity.TeamForbidden, Message: "projects ar
 
 // enabled refuses a request while projects are off.
 func (c *controller) enabled() error {
-	if c.caps.MaxProjectsPerTeam <= 0 {
+	if !c.caps.Enabled {
 		return errOff
 	}
 	return nil
@@ -542,8 +551,16 @@ func (c *controller) CreateProject(ctx context.Context, req entity.CreateProject
 	}
 	applyProjectColumns(&p, set)
 	act := model.TeamManagementActivity{ID: c.ids.NextID(), CreatedAt: now}
-	row, next, err := c.repo.CreateProject(ctx, p, req.IssueKey, req.TeamVersion, act,
-		int64(c.caps.MaxProjectsPerTeam), int64(c.caps.MaxActiveProjectsPerTeam))
+	var row base.ProjectRow
+	var next int64
+	if req.WorkspaceID != 0 {
+		pw := model.ProjectWorkspace{ID: c.ids.NextID(), WorkspaceID: req.WorkspaceID, CreatedAt: now}
+		row, next, err = c.repo.CreateProjectWithWorkspace(ctx, p, req.IssueKey, req.TeamVersion, act,
+			int64(c.caps.MaxProjectsPerTeam), int64(c.caps.MaxActiveProjectsPerTeam), pw, int64(c.caps.MaxWorkspacesPerProject))
+	} else {
+		row, next, err = c.repo.CreateProject(ctx, p, req.IssueKey, req.TeamVersion, act,
+			int64(c.caps.MaxProjectsPerTeam), int64(c.caps.MaxActiveProjectsPerTeam))
+	}
 	if err != nil {
 		return entity.ProjectDetail{}, fromRepo(err)
 	}
@@ -554,6 +571,11 @@ func (c *controller) CreateProject(ctx context.Context, req entity.CreateProject
 	out, err := c.detail(ctx, row)
 	if err != nil {
 		return entity.ProjectDetail{}, err
+	}
+	// The workspace put on it, a fork's parent for a fork, as AddWorkspace
+	// names the stored one.
+	for _, w := range out.Workspaces {
+		c.emit(ctx, entity.ActionProjectWorkspaceAdd, req.UserID, req.TeamID, p.ID, w.WorkspaceID)
 	}
 	out.TeamVersion = next
 	return out, nil
@@ -854,4 +876,41 @@ func (c *controller) RemoveWorkspace(ctx context.Context, ref entity.ProjectRef)
 	}
 	c.emit(ctx, entity.ActionProjectWorkspaceRemove, ref.UserID, ref.TeamID, ref.ProjectID, ref.ID)
 	return nil
+}
+
+func (c *controller) WorkspaceProjects(ctx context.Context, userID, workspaceID int64, milestones bool) ([]entity.WorkspaceProject, error) {
+	if err := c.enabled(); err != nil {
+		return nil, err
+	}
+	rows, err := c.repo.ListWorkspaceProjects(ctx, workspaceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	readable := map[int64]bool{}
+	out := []entity.WorkspaceProject{}
+	for _, r := range rows {
+		ok, seen := readable[r.TeamID]
+		if !seen {
+			if ok, err = c.repo.CanReadTasksInTeam(ctx, userID, r.TeamID, workspaceID); err != nil {
+				return nil, err
+			}
+			readable[r.TeamID] = ok
+		}
+		if !ok {
+			continue
+		}
+		wp := entity.WorkspaceProject{Project: projectEntity(base.ProjectRow{Project: r.Project}), TeamKey: r.TeamKey}
+		if milestones {
+			ms, err := c.repo.ListProjectMilestones(ctx, r.ID)
+			if err != nil {
+				return nil, err
+			}
+			wp.Milestones = make([]entity.ProjectMilestone, len(ms))
+			for i, m := range ms {
+				wp.Milestones[i] = mapper.FromProjectMilestoneModelToEntity(m)
+			}
+		}
+		out = append(out, wp)
+	}
+	return out, nil
 }

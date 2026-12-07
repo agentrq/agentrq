@@ -21,12 +21,15 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-// edges are the team's edges, "waiting<blocker" by number, in order.
+// edges are the team's edges, "waiting<blocker" by number, in order; an
+// edge left to a deleted issue shows it as 0, so a clean-up that misses one
+// side is seen.
 func (g issueRig) edges(t *testing.T) []string {
 	t.Helper()
 	var rows []struct{ W, B int64 }
-	if err := g.db.Raw("SELECT w.number AS w, b.number AS b FROM issue_blockers JOIN issues AS w ON w.id = issue_blockers.issue_id " +
-		"JOIN issues AS b ON b.id = issue_blockers.blocker_id ORDER BY w.number, b.number").Scan(&rows).Error; err != nil {
+	if err := g.db.Raw("SELECT COALESCE(w.number, 0) AS w, COALESCE(b.number, 0) AS b FROM issue_blockers " +
+		"LEFT JOIN issues AS w ON w.id = issue_blockers.issue_id LEFT JOIN issues AS b ON b.id = issue_blockers.blocker_id " +
+		"ORDER BY w, b").Scan(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
 	out := make([]string, len(rows))
@@ -279,7 +282,10 @@ func TestIssueBlockersGoWithTheirIssues(t *testing.T) {
 		}
 
 		// The project: B's edge to C (in Q) goes, and C is touched; D's to E,
-		// both in Q, stays.
+		// both in Q, stays. F's to B, both in P, goes, and neither deleted
+		// issue is touched.
+		f := g.issue(t, g.p.ID, "F", nil)
+		g.block(t, f.ID, b.ID)
 		ctx, touched = WithTouchedIssues(context.Background())
 		pr, _ := g.r.GetProject(ctx, pjAlice, 1, g.p.ID)
 		if err := g.r.DeleteProject(ctx, projectChange(g.p.ID, 0, pr.Version)); err != nil {

@@ -347,16 +347,27 @@ A team's members read the workspaces they share with it. Invitations go by email
 | `AGENTRQ_TEAMS_MAX_INVITES_PER_USER_PER_DAY` | `20` | Most invitations one account may create in any 24 hours across all its teams, revoked and declined ones included, so creating more teams sends no more. `0` is no per-account cap. Both caps apply: the first one reached answers 429, saying which. |
 | `AGENTRQ_TEAMS_EMAIL_INVITES` | `true` | Email each invitation when SMTP is set up. `false` sends none: the inviter shares the link by hand. Other emails are unaffected. |
 | `AGENTRQ_TEAMS_MAX_SKILLS_PER_WORKSPACE` | `100` | Most skills one team workspace may hold. An agent saving a new team skill over it is told to improve an existing skill or ask the human; a member importing is refused the same way. `0` is the default. |
-| `AGENTRQ_TEAMS_MAX_PROJECTS_PER_TEAM` | `100` | Most projects one team may have, archived ones included. `0` turns projects off: every project route answers 403 and teams report `projectsEnabled: false`. |
-| `AGENTRQ_TEAMS_MAX_ACTIVE_PROJECTS_PER_TEAM` | `20` | Most projects one team may have that are not archived, completed or rejected; reopening one over it is refused too. `0` is no such cap. |
-| `AGENTRQ_TEAMS_MAX_ISSUES_PER_PROJECT` | `2000` | Most issues one project may hold. `0` is no cap. |
-| `AGENTRQ_TEAMS_MAX_MILESTONES_PER_PROJECT` | `50` | Most milestones one project may hold. `0` is no cap. |
-| `AGENTRQ_TEAMS_MAX_LINKS_PER_PROJECT` | `100` | Most links one project may hold. `0` is no cap. |
-| `AGENTRQ_TEAMS_MAX_WORKSPACES_PER_PROJECT` | `50` | Most workspaces one project may have on it. `0` is no cap. |
-| `AGENTRQ_TEAMS_MAX_LINKS_PER_ISSUE` | `500` | Most links one issue may hold. `0` is no cap. |
-| `AGENTRQ_TEAMS_MAX_BLOCKERS_PER_ISSUE` | `50` | Most issues one issue may be blocked by. `0` is no cap. |
 
-A reached project cap answers 429, naming it. Lowering a cap leaves what already exists as it is.
+The server refuses to start on a negative value.
+
+### Projects
+
+A team's projects, milestones and issues (see [PROJECTS.md](PROJECTS.md)). The same settings show on `/admin/config` under **Projects**; after the first start, what is saved there wins over these env vars. Every cap is counted in the database, so across all instances; the create limit is counted in memory, by each instance on its own.
+
+| Variable | Default | Description |
+|---|---|---|
+| `AGENTRQ_PROJECTS_ENABLED` | `true` | Lets teams have projects and issues. `false` hides the **Projects** entry, every projects and issues route answers 403 and teams report `projectsEnabled: false`; nothing stored is deleted. |
+| `AGENTRQ_PROJECTS_MAX_PER_TEAM` | `100` | Most projects one team may have, archived ones included. `0` is no cap. |
+| `AGENTRQ_PROJECTS_MAX_ACTIVE_PER_TEAM` | `20` | Most projects one team may have that are not archived, completed or rejected; reopening one over it is refused too. `0` is no cap. |
+| `AGENTRQ_PROJECTS_MAX_ISSUES_PER_PROJECT` | `2000` | Most issues one project may hold, those an event creates included. `0` is no cap. |
+| `AGENTRQ_PROJECTS_MAX_MILESTONES_PER_PROJECT` | `50` | Most milestones one project may hold. `0` is no cap. |
+| `AGENTRQ_PROJECTS_MAX_LINKS_PER_PROJECT` | `100` | Most links one project may hold. `0` is no cap. |
+| `AGENTRQ_PROJECTS_MAX_WORKSPACES_PER_PROJECT` | `50` | Most workspaces one project may have on it. `0` is no cap. |
+| `AGENTRQ_PROJECTS_MAX_LINKS_PER_ISSUE` | `500` | Most links one issue may hold, those copied from its tasks' messages included. `0` is no cap. |
+| `AGENTRQ_PROJECTS_MAX_BLOCKERS_PER_ISSUE` | `50` | Most issues one issue may be blocked by. `0` is no cap. |
+| `AGENTRQ_PROJECTS_MAX_CREATES_PER_MINUTE` | `10` | Projects one account may create in a minute, and as many issues apart from them, at most one a second. Issues an event creates are not counted. `0` is no limit. |
+
+A reached cap or limit answers 429, naming it. Lowering a cap leaves what already exists as it is.
 
 The server refuses to start on a negative value.
 

@@ -113,7 +113,7 @@ func TestIssueTriggeredRefusals(t *testing.T) {
 	}
 
 	// Inside the project's issue cap.
-	capped, _ := f.triggered(Caps{MaxProjectsPerTeam: 10, MaxIssuesPerProject: 1})
+	capped, _ := f.triggered(Caps{Enabled: true, MaxIssuesPerProject: 1})
 	if _, err := capped.CreateTriggeredIssue(f.ctx, req(func(*entity.TriggeredIssueRequest) {})); err != nil {
 		t.Fatal(err)
 	}

@@ -242,11 +242,16 @@ type payloadField struct {
 
 // payloadFields are the fields help and a refusal name. A field tagged
 // mcp:"unlisted" is left out: one no longer advertised, still decoded so that
-// older callers sending it are not refused.
+// older callers sending it are not refused. An embedded struct's fields are
+// listed in its place, as JSON and the schema read them.
 func payloadFields(t reflect.Type) []payloadField {
 	var out []payloadField
 	for i := range t.NumField() {
 		f := t.Field(i)
+		if f.Anonymous && f.Type.Kind() == reflect.Struct && f.Tag.Get("json") == "" {
+			out = append(out, payloadFields(f.Type)...)
+			continue
+		}
 		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
 		if name == "" || name == "-" || f.Tag.Get("mcp") == "unlisted" {
 			continue

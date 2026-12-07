@@ -20,7 +20,7 @@ npx -y @agentrq/agentrq-ws@latest workspace
 
 An agent talks to its workspace over MCP, which is the right shape for an agent
 and the wrong shape for a person: every call is a JSON envelope, and every
-answer is tokens the agent pays for. The same seven tools are underneath this
+answer is tokens the agent pays for. The same nine tools are underneath this
 CLI, but a command is a line of shell and the answer is plain text.
 
 It is also the difference between reading an attachment and *handling* one — see
@@ -42,7 +42,7 @@ Node 20.6 or newer.
 
 | Command | What it does |
 | --- | --- |
-| `workspace` | Show the workspace title and mission |
+| `workspace` | Show the workspace title and mission, and the team projects it works on |
 | `task get <taskId>` | Fetch a task, with `--conversation` for its history |
 | `task next` | Take the next not-started task — **this dequeues the queue** |
 | `task create <title>` | Create a task, with `--clear-context` to send `/clear` to the agent first |
@@ -65,6 +65,17 @@ Node 20.6 or newer.
 | `pano attach <id> --file PATH…` | Attach files to a Pano doc; they need no link |
 | `pano delete <id>` | Delete a Pano doc |
 | `pano help [action]` | The server's help for its `pano` tool: every action, or one action's payload |
+| `project get <projectId>` | Read one of the team projects this workspace works on, with its milestones and `version` |
+| `project create <name>` | Create a project in the team this workspace is shared with (`--team` when more than one), with this workspace on it; `--summary`, `--description`, `--status`, `--priority`, `--lead`, `--start`, `--target`, and `--issue-key` with `--team-version` for a team's first project |
+| `project update <projectId> --version N` | Change only the fields given (`--name`, `--status`, `--target`, …); refused if the project changed since you read it. Archiving is left to people |
+| `project milestone add <projectId> <name>` | Add a milestone, with `--description` and `--target` |
+| `project milestone update <projectId> <milestoneId> --version N` | Change a milestone: `--name`, `--description`, `--target`, `--sort-order` |
+| `project help [action]` | The server's help for its `project` tool |
+| `issue search [q]` | Find issues of this workspace's projects by title words or identifier (`ENG-42`); `--project`, `--milestone`, `--status`, `--priority`, `--assignee`, `--worked-by`, `--parent`, `--limit`, `--cursor` |
+| `issue get <issueId>` | Read an issue by id or identifier, with its sub-issues, tasks, links and `version` |
+| `issue create <title>` | File an issue: in `--project`, else the project of your task's issue, else the workspace's only one; `--parent` makes a sub-issue |
+| `issue update <issueId> --version N` | Change only the fields given (`--title`, `--status`, `--assignee`, …); the status is refused while a task is open on the issue |
+| `issue help [action]` | The server's help for its `issue` tool |
 | `event publish <name>` | Publish a named event |
 | `ask <taskId> <message>` | Ask the human a question and wait; `--ui @card.json` asks with an A2UI v1.0 card whose Button answers |
 | `site-tools [q]` | List the websites shared with this workspace from the Chrome extension, and their tools' names and descriptions; `q` ranks the tools, `--pattern` filters them by a regular expression, `--limit`/`--offset` page |

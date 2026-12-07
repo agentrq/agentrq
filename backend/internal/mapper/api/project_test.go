@@ -143,3 +143,16 @@ func TestProjectRendersItsIssues(t *testing.T) {
 		t.Errorf("working %+v", v.Working)
 	}
 }
+
+func TestWorkspaceProjectsAsTheAgentReadsThem(t *testing.T) {
+	got := string(FromWorkspaceProjectEntitiesToHTTPResponse([]entity.WorkspaceProject{
+		{Project: entity.Project{ID: 5, Name: "Launch", Status: entity.ProjectStatusOngoing}, TeamKey: "ENG",
+			Milestones: []entity.ProjectMilestone{{ID: 6, Name: "Beta", TargetDate: "2027-01-07"}}},
+		{Project: entity.Project{ID: 7, Name: "Site", Status: entity.ProjectStatusBlocked}, TeamKey: "WEB"},
+	}))
+	want := `[{"id":"00000000005","name":"Launch","teamKey":"ENG","status":"ongoing","milestones":[{"id":"00000000006","name":"Beta","targetDate":"2027-01-07"}]},` +
+		`{"id":"00000000007","name":"Site","teamKey":"WEB","status":"blocked","milestones":[]}]`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}

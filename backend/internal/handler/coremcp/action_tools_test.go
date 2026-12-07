@@ -54,7 +54,7 @@ func TestActionTools_EveryExampleRunsTheToolItReplaced(t *testing.T) {
 			recorded = req.Event.(mcpevent.MCPEvent).ToolName
 		}
 	}}
-	srv := &WorkspaceServer{crud: &taskCrud{}, pubsub: fps}
+	srv := &WorkspaceServer{crud: &taskCrud{}, pubsub: fps, projectsEnabled: true}
 	// Every handler records the call before it reaches the controller, so a
 	// fake that does not answer it (a panic) still tells which handler ran.
 	run := func(tool string, a mcpevent.ToolAction, payload map[string]any) (res *mcp.CallToolResult) {
@@ -113,7 +113,7 @@ func TestActionTools_EveryExampleRunsTheToolItReplaced(t *testing.T) {
 // The enum each tool's schema offers is exactly its actions and help.
 func TestActionTools_EnumsAreTheirActions(t *testing.T) {
 	enums := actionEnums(t, NewServer(&mockEventCrud{}, "https://agentrq.example", nil).server)
-	for _, tool := range (&WorkspaceServer{}).tools() {
+	for _, tool := range (&WorkspaceServer{projectsEnabled: true}).tools() {
 		var names []string
 		for _, a := range tool.Actions {
 			names = append(names, a.Name)

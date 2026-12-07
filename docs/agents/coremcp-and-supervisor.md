@@ -118,3 +118,8 @@ handler that skips it reads false for an agent at work.
 workspace crud's task path finds, and the client's own name, else the agent
 attached to that workspace. On this stateless server a client older than
 2026-07-28 names itself only in a handshake its tool calls never see.
+
+**With `projects.enabled` off the `project` and `issue` tools do not exist**:
+not registered, and left out of the instructions, `help`, the setup page and
+the supervisor skill's tool table and references (`ProjectsEnabled`). A server built by hand has it false, so a test that
+walks `tools()` must set it or it checks nothing for them.
