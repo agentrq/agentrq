@@ -90,6 +90,11 @@ picture, video or recording is one of the doc's own files, named
 `attachment:<filename>`; naming it keeps it with the doc. A block that is
 not a valid card is refused when the doc is saved, naming its line.
 
+A block tagged `mermaid` is drawn as a diagram, and one tagged `math` is
+typeset as TeX, as they are in a task's chat. Each has **Preview** and
+**Code**, to switch between the drawing and the text it was drawn from, and
+**Copy** and **Expand**.
+
 ## For agents
 
 The workspace server and the supervisor's CoreMCP both have a `pano` tool. It

@@ -18,6 +18,7 @@ const STYLE_ID = 'agentrq-katex-css';
 const FRAME_CSS = `
 .katex-display { margin: 0; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
 .katex { color: inherit; }
+#root .katex svg { max-width: none; height: inherit; }
 `;
 
 /** KaTeX's stylesheet, fonts inlined by the build, added once. */

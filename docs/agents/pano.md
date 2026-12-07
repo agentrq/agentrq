@@ -91,5 +91,9 @@
   the checkbox handler after it sees a dead event. Copy image makes its
   `ClipboardItem` within the click (Safari), and falls back to the link where
   the image cannot be read: cross-origin storage has no CORS, nor the app.
+- **A fenced `mermaid` or `math` block is chat's `DiagramBlock`**, mounted
+  over its code block the same way, and refused by the same `builtInBlock`.
+  It takes `light`: the frame draws light and the controls keep their light
+  look in the dark theme, or the ink vanishes on the paper.
 - **Inside a doc the cards use only the note's tones (`ctx.pano`), never
   `dark:`**: the paper stays light in dark mode.

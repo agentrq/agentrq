@@ -289,6 +289,8 @@ describe('the math drawer', () => {
     const styles = doc.querySelectorAll('style');
     expect(styles).toHaveLength(1);
     expect(styles[0].textContent).toContain('a{}');
+    // The frame's `#root svg { height: auto }` would flatten KaTeX's radical sign.
+    expect(styles[0].textContent).toContain('#root .katex svg { max-width: none; height: inherit; }');
   });
 
   // As GitHub draws it: the dollar signs of `$$a$$` show.
