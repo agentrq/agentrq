@@ -158,9 +158,26 @@ describe('AddLinkModal', () => {
     expect(api.listTeamPanoDocs).toHaveBeenCalledWith('t1');
     const rows = $$('[data-test=link-doc]').map(text);
     expect(rows).toEqual(['My notes Yours', 'Roadmap Yours, shared', 'Team spec Linked', 'Untitled A teammate']);
-    expect(docRow('Team spec').getAttribute('aria-disabled')).toBe('true');
-    expect(docRow('My notes').getAttribute('aria-disabled')).toBeNull();
+    // Buttons, so the keyboard picks a doc too; a linked one cannot be.
+    expect(docRow('Team spec').tagName).toBe('BUTTON');
+    expect(docRow('Team spec').disabled).toBe(true);
+    expect(docRow('My notes').disabled).toBe(false);
     expect($('[data-test=link-add]').disabled).toBe(true);
+  });
+
+  it('keeps only the latest read when the dialog is reopened before the first answers', async () => {
+    const first = pending();
+    api.listPanoDocs.mockReturnValueOnce(first.promise);
+    const { state } = await mount(AddLinkModal, props());
+    state.show = false;
+    await flush();
+    api.listPanoDocs.mockResolvedValueOnce({ docs: [{ id: 'd9', title: 'Newer' }] });
+    state.show = true;
+    await flush();
+    first.resolve(mine);
+    await flush();
+    expect($$('[data-test=link-doc]').map(text)[0]).toBe('Newer Yours');
+    expect(docRow('My notes')).toBeUndefined();
   });
 
   it('names a teammate\'s doc by its owner', async () => {
@@ -194,11 +211,11 @@ describe('AddLinkModal', () => {
     await mount(AddLinkModal, props());
     expect($('[data-test=link-shares]')).toBeNull();
     await click(docRow('Team spec'));
-    expect(docRow('Team spec').getAttribute('aria-selected')).toBe('false');
+    expect(docRow('Team spec').getAttribute('aria-pressed')).toBe('false');
     expect($('[data-test=link-add]').disabled).toBe(true);
 
     await click(docRow('My notes'));
-    expect(docRow('My notes').getAttribute('aria-selected')).toBe('true');
+    expect(docRow('My notes').getAttribute('aria-pressed')).toBe('true');
     expect(text($('[data-test=link-shares]'))).toContain('Linking it shares it with the team');
     expect($('[data-test=link-add]').disabled).toBe(false);
 
@@ -393,6 +410,28 @@ describe('EditProjectModal', () => {
     await submit('form');
     expect(api.updateProject).toHaveBeenCalledWith('t1', 'p1', { name: 'Sync 2', summary: 'Both ways', description: 'Line one\nLine two', icon: 'globe', color: 'sky' }, 7);
     expect(emitted.saved).toEqual([{ id: 'p1', version: 8 }]);
+  });
+
+  it('saves from the version it was filled from, though the page has read a teammate\'s change since', async () => {
+    api.updateProject.mockRejectedValue(Object.assign(new Error('conflict'), { status: 409, conflict: true }));
+    const { state } = await mount(EditProjectModal, props());
+    // A teammate renames it: the page reads version 8 while the form shows 7.
+    state.project = { ...project, name: 'Sync (renamed)', version: 8 };
+    await flush();
+    expect($('[data-test=edit-name]').value).toBe('Sync');
+    await click($('[data-test=edit-icon-globe]'));
+    await submit('form');
+    expect(api.updateProject).toHaveBeenCalledWith('t1', 'p1', expect.objectContaining({ name: 'Sync', icon: 'globe' }), 7);
+    expect(text($('[data-test=edit-project-modal]'))).toContain('Changed by someone else: reload to see it');
+
+    // Opened again, it starts from the newer one.
+    state.show = false;
+    await flush();
+    state.show = true;
+    await flush();
+    expect($('[data-test=edit-name]').value).toBe('Sync (renamed)');
+    await submit('form');
+    expect(api.updateProject).toHaveBeenLastCalledWith('t1', 'p1', expect.objectContaining({ name: 'Sync (renamed)' }), 8);
   });
 
   it('says a lost race in words, and saves nothing without a name or twice at once', async () => {

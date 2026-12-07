@@ -445,18 +445,46 @@ describe('TeamProjectsView', () => {
     expect(toasts()).toEqual([]);
   });
 
-  it('a refused read says why', async () => {
-    api.searchProjects.mockRejectedValue(failure(500, 'Failed to load projects'));
+  it('a first read that fails says so, never "no projects yet", and Try again reads again', async () => {
+    api.searchProjects.mockRejectedValueOnce(failure(500, 'Failed to load projects'));
     await mountList();
+    expect(text($('[data-test="projects-failed"]'))).toContain("The projects didn't load: Failed to load projects");
+    expect($('[data-test="projects-none"]')).toBeNull();
+    expect(toasts()).toEqual([]);
+
+    await click($('[data-test="projects-retry"]'));
+    expect($('[data-test="projects-failed"]')).toBeNull();
+    expect($$('[data-test="project-row"]').length).toBeGreaterThan(0);
+  });
+
+  it('a later read that fails keeps the list and says why', async () => {
+    await mountList();
+    api.searchProjects.mockRejectedValueOnce(failure(500, 'Failed to load projects'));
+    await streamed({ type: 'team.project.updated', teamId: 't1', payload: { id: 'p1' } });
     expect(toasts()).toContain('Failed to load projects');
-    expect($('[data-test="projects-none"]')).not.toBeNull();
+    expect($('[data-test="projects-failed"]')).toBeNull();
+    expect($$('[data-test="project-row"]').length).toBeGreaterThan(0);
   });
 
   it('a team you are no longer in takes you back to Me', async () => {
-    api.searchProjects.mockRejectedValue(failure(403));
+    api.searchProjects.mockRejectedValue(failure(404));
     await mountList();
     expect(toasts()).toContain("You're no longer in that team");
     expect(router.currentRoute.value.path).toBe('/');
+  });
+
+  it('Projects turned off says so and keeps you in the team', async () => {
+    api.searchProjects.mockRejectedValue(failure(403, 'projects are turned off on this server'));
+    await mountList();
+    expect(text($('[data-test="projects-off"]'))).toContain('turned Projects off');
+    expect(router.currentRoute.value.path).toBe('/teams/t1/projects');
+    expect(toasts()).toEqual([]);
+    expect(api.getTeam).toHaveBeenCalledWith('t1');
+    // Nothing offers what the server refuses.
+    expect($('[data-test="new-project"]')).toBeNull();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true }));
+    await flush();
+    expect(stub('NewProjectModal').props.show).toBe(false);
   });
 });
 
@@ -665,7 +693,7 @@ describe('TeamProjectView', () => {
     del.dispatchEvent(new MouseEvent('mouseleave'));
     await click(del);
     expect(stub('DeleteModal').props.show).toBe(true);
-    expect(stub('DeleteModal').props.message).toBe('Delete Desktop for the whole team? Its 6 issues, milestones, links go with it. Archiving keeps it, out of the way.');
+    expect(stub('DeleteModal').props.message).toBe('Delete Desktop for the whole team? Its 6 issues, milestones and links go with it. Archiving keeps it, out of the way.');
 
     await emit('DeleteModal', 'close');
     expect(stub('DeleteModal').props.show).toBe(false);
@@ -680,7 +708,27 @@ describe('TeamProjectView', () => {
   it('a project with no issues names only its milestones and links in the delete', async () => {
     api.getProject.mockResolvedValue(detail({ project: { ...PROJECT, counts: {} } }));
     await mountProject();
-    expect(stub('DeleteModal').props.message).toBe('Delete Desktop for the whole team? Milestones, links go with it. Archiving keeps it, out of the way.');
+    expect(stub('DeleteModal').props.message).toBe('Delete Desktop for the whole team? Its milestones and links go with it. Archiving keeps it, out of the way.');
+  });
+
+  it('a project with one issue says so in the singular', async () => {
+    api.getProject.mockResolvedValue(detail({ project: { ...PROJECT, counts: { backlog: 1 } } }));
+    await mountProject();
+    expect(stub('DeleteModal').props.message).toBe('Delete Desktop for the whole team? Its issue, milestones and links go with it. Archiving keeps it, out of the way.');
+  });
+
+  it('its own delete, coming back on the stream, never shows "not found" on the way out', async () => {
+    api.getProject.mockResolvedValue(detail());
+    const gone = deferred();
+    api.deleteProject.mockReturnValue(gone.promise);
+    await mountProject();
+    await click($('[data-test="project-delete"]'));
+    await emit('DeleteModal', 'confirm');
+    // Before the server answers, a teammate's delete would still say so.
+    gone.resolve(undefined);
+    await flush();
+    await streamed({ type: 'team.project.deleted', teamId: 't1', payload: { id: 'p1' } });
+    expect($('[data-test="project-missing"]')).toBeNull();
   });
 
   it('Archive instead archives, and a refused delete says why', async () => {
@@ -821,17 +869,79 @@ describe('TeamProjectView', () => {
     expect(toasts()).toEqual([]);
   });
 
-  it('a team you are no longer in takes you back to Me', async () => {
-    api.getProject.mockRejectedValue(failure(403));
+  it('Projects turned off says so and keeps you in the team', async () => {
+    api.getProject.mockRejectedValue(failure(403, 'projects are turned off on this server'));
     await mountProject();
-    expect(toasts()).toContain("You're no longer in that team");
-    expect(router.currentRoute.value.path).toBe('/');
+    expect(text($('[data-test="projects-off"]'))).toContain('Projects are turned off');
+    expect($('[data-test="project-missing"]')).toBeNull();
+    expect(router.currentRoute.value.path).toBe('/teams/t1/projects/p1');
+    expect(toasts()).toEqual([]);
   });
 
-  it('a refused read says why', async () => {
-    api.getProject.mockRejectedValue(failure(500, 'Failed to load the project'));
+  it('a first read that fails says so, never "not found", and Try again reads again', async () => {
+    api.getProject.mockRejectedValueOnce(failure(500, 'failed to load the project'));
     await mountProject();
+    expect(text($('[data-test="project-failed"]'))).toContain('Failed to load the project');
+    expect($('[data-test="project-missing"]')).toBeNull();
+    expect(toasts()).toEqual([]);
+
+    api.getProject.mockResolvedValue(detail());
+    await click($('[data-test="project-retry"]'));
+    expect($('[data-test="project-failed"]')).toBeNull();
+    expect(text($('[data-test="project-title"]'))).toBe('Desktop');
+  });
+
+  it('a later read that fails keeps the page and says why', async () => {
+    api.getProject.mockResolvedValue(detail());
+    await mountProject();
+    api.getProject.mockRejectedValueOnce(failure(500, 'Failed to load the project'));
+    await streamed({ type: 'team.project.updated', teamId: 't1', payload: { id: 'p1' } });
     expect(toasts()).toEqual(['Failed to load the project']);
+    expect(text($('[data-test="project-title"]'))).toBe('Desktop');
+  });
+
+  it('two changes made before the first answers go one after the other, from the version each made', async () => {
+    api.getProject.mockResolvedValue(detail());
+    const first = deferred();
+    api.updateProject.mockImplementationOnce(() => first.promise)
+      .mockImplementation(async (team, id, fields, version) => ({ ...PROJECT, ...fields, version: version + 1 }));
+    await mountProject();
+
+    await emit('menu:Status', 'update:modelValue', 'blocked');
+    await emit('menu:Priority', 'update:modelValue', 'low');
+    expect(api.updateProject).toHaveBeenCalledTimes(1);
+    first.resolve({ ...PROJECT, status: 'blocked', version: 5 });
+    await flush();
+    expect(api.updateProject).toHaveBeenCalledTimes(2);
+    expect(api.updateProject).toHaveBeenLastCalledWith('t1', 'p1', { priority: 'low' }, 5);
+    expect($('[data-test="project-conflict"]')).toBeNull();
+    expect(stub('menu:Priority').props.modelValue).toBe('low');
+  });
+
+  it('a read that left before its own save answered never puts back the older version', async () => {
+    api.getProject.mockResolvedValue(detail());
+    api.updateProject.mockImplementation(async (team, id, fields, version) => ({ ...PROJECT, ...fields, version: version + 1 }));
+    await mountProject();
+
+    const stale = deferred();
+    api.getProject.mockReturnValueOnce(stale.promise);
+    await streamed({ type: 'team.project.updated', teamId: 't1', payload: { id: 'p1' } });
+    await emit('menu:Status', 'update:modelValue', 'blocked');
+    stale.resolve(detail());
+    await flush();
+    expect(stub('menu:Status').props.modelValue).toBe('blocked');
+    await emit('menu:Priority', 'update:modelValue', 'low');
+    expect(api.updateProject).toHaveBeenLastCalledWith('t1', 'p1', { priority: 'low' }, 5);
+  });
+
+  it('a description cleared in Edit project is gone, though the answer leaves it out', async () => {
+    api.getProject.mockResolvedValue(detail());
+    await mountProject();
+    expect($('[data-test="project-description"]')).not.toBeNull();
+    const { description, ...rest } = PROJECT;
+    await emit('EditProjectModal', 'saved', { ...rest, version: 5 });
+    expect($('[data-test="project-description"]')).toBeNull();
+    expect(stub('EditProjectModal').props.project.description).toBe('');
   });
 
   it('only the latest of two overlapping reads is shown', async () => {

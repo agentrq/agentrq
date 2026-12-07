@@ -19,13 +19,16 @@
       <template v-if="kind === 'pano'">
         <input ref="docSearch" v-model="q" type="search" placeholder="Search docs" aria-label="Search Pano docs" data-test="link-doc-search" :class="fieldClass(false)" />
         <LoadingState v-if="loadingDocs" class="py-6" />
-        <ul v-else class="max-h-60 overflow-y-auto custom-scrollbar -mx-2" role="listbox" aria-label="Pano docs" data-test="link-docs">
-          <li v-for="d in shownDocs" :key="d.id" role="option" :aria-selected="docId === d.id ? 'true' : 'false'" :aria-disabled="d.linked ? 'true' : null"
-              data-test="link-doc" :class="[docId === d.id ? 'bg-gray-100 dark:bg-zinc-800' : '', d.linked ? 'opacity-50 cursor-default' : 'cursor-pointer hover:bg-gray-100 dark:hover:bg-zinc-800/60']"
-              class="flex items-center gap-2 h-8 px-2 rounded-md text-[13px] min-w-0" @click="pickDoc(d)">
-            <svg class="w-3.5 h-3.5 shrink-0 text-gray-500 dark:text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path transform="rotate(-5 12 12)" stroke-linecap="round" stroke-linejoin="round" :d="PANO_ICON" /></svg>
-            <span class="flex-1 min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ d.title || 'Untitled' }}</span>
-            <span class="shrink-0 text-[11px] text-gray-400 dark:text-zinc-500">{{ d.linked ? 'Linked' : d.mine ? (d.shared ? 'Yours, shared' : 'Yours') : d.ownerName }}</span>
+        <ul v-else class="max-h-60 overflow-y-auto custom-scrollbar -mx-2" aria-label="Pano docs" data-test="link-docs">
+          <!-- Buttons, so a doc is picked from the keyboard as from the mouse. -->
+          <li v-for="d in shownDocs" :key="d.id">
+            <button type="button" :aria-pressed="docId === d.id ? 'true' : 'false'" :disabled="d.linked" data-test="link-doc"
+                    :class="[docId === d.id ? 'bg-gray-100 dark:bg-zinc-800' : '', d.linked ? 'opacity-50 cursor-default' : 'hover:bg-gray-100 dark:hover:bg-zinc-800/60']"
+                    class="w-full flex items-center gap-2 h-8 px-2 rounded-md text-[13px] text-left min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25" @click="pickDoc(d)">
+              <svg class="w-3.5 h-3.5 shrink-0 text-gray-500 dark:text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path transform="rotate(-5 12 12)" stroke-linecap="round" stroke-linejoin="round" :d="PANO_ICON" /></svg>
+              <span class="flex-1 min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ d.title || 'Untitled' }}</span>
+              <span class="shrink-0 text-[11px] text-gray-400 dark:text-zinc-500">{{ d.linked ? 'Linked' : d.mine ? (d.shared ? 'Yours, shared' : 'Yours') : d.ownerName }}</span>
+            </button>
           </li>
           <li v-if="!shownDocs.length" class="px-2 py-3 text-[12px] text-gray-500 dark:text-zinc-400" data-test="link-docs-empty">{{ q ? 'No doc matches.' : 'No Pano doc to link yet.' }}</li>
         </ul>
@@ -102,12 +105,16 @@ const picked = computed(() => docs.value.find((d) => d.id === docId.value));
 const sharesOnLink = computed(() => !!picked.value?.mine && !picked.value.shared);
 const ready = computed(() => (kind.value === 'pano' ? !!picked.value : /^https?:\/\/\S+$/i.test(url.value.trim())));
 
+// Reopening the dialog reads again: only the latest read may write.
+let latest = 0;
 async function loadDocs() {
+  const id = ++latest;
   loadingDocs.value = true;
   const [mine, team] = await Promise.all([
     listPanoDocs().catch(() => ({ docs: [] })),
     listTeamPanoDocs(props.teamId).catch(() => ({ docs: [] })),
   ]);
+  if (id !== latest) return;
   const shared = new Set((team.docs || []).map((d) => d.id));
   const own = (mine.docs || []).map((d) => ({ id: d.id, title: d.title, mine: true, shared: shared.has(d.id) }));
   const ownIds = new Set(own.map((d) => d.id));
@@ -130,7 +137,7 @@ watch(kind, async (k) => {
 });
 
 function pickDoc(d) {
-  if (!d.linked) docId.value = d.id;
+  docId.value = d.id;
 }
 
 async function submit() {

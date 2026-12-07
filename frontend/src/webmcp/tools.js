@@ -198,7 +198,7 @@ const TEAM_WRITES = (api) => ({
     api.setTeamWorkspace(teamId, teamWorkspaceId, version, { mission, selfLearningLoopNote, fromWorkspaceId }),
 })
 
-// A team's projects: Linear-like plans its members' workspaces work on.
+// A team's projects: the plans its members' workspaces work on.
 const TEAM_PROJECT_READS = (api) => ({
   search: ({ teamId, q = '', status = '', limit = 0, cursor = '' }) => api.searchProjects(teamId, { q, status, limit, cursor }),
   get: ({ teamId, projectId }) => api.getProject(teamId, projectId),

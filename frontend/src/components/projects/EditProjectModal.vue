@@ -87,11 +87,16 @@ const color = ref('gray');
 const busy = ref(false);
 const error = ref('');
 const nameInput = ref(null);
+// The version the form was filled from. The page reads the project again as
+// teammates change it, but the form keeps what it showed: saving it from the
+// newer version would put the old fields over their change unseen.
+let version = 0;
 
 watch(() => props.show, async (open) => {
   if (!open || !props.project) return;
   ({ name: name.value, summary: summary.value, icon: icon.value, color: color.value } = props.project);
   description.value = props.project.description || '';
+  version = props.project.version;
   error.value = '';
   await nextTick();
   nameInput.value?.focus();
@@ -103,7 +108,7 @@ async function submit() {
   error.value = '';
   try {
     const fields = { name: name.value.trim(), summary: summary.value.trim(), description: description.value, icon: icon.value, color: color.value };
-    emit('saved', await updateProject(props.teamId, props.project.id, fields, props.project.version));
+    emit('saved', await updateProject(props.teamId, props.project.id, fields, version));
   } catch (err) {
     error.value = projectProblem(err);
   } finally {

@@ -13,6 +13,19 @@
   <div class="@container flex-1 min-w-0 flex flex-col h-full overflow-y-auto custom-scrollbar" data-test="team-project">
     <LoadingState v-if="loading" class="py-20" />
 
+    <!-- The admin turned Projects off: the team is still yours, so it says so rather than leaving it. -->
+    <div v-else-if="off" class="px-4 py-20 flex flex-col items-center text-center" data-test="projects-off">
+      <h1 class="text-lg font-black text-gray-800 dark:text-zinc-200">Projects are turned off</h1>
+      <p class="mt-1 text-xs text-gray-500 dark:text-zinc-400">This server's admin has turned Projects off for every team.</p>
+    </div>
+
+    <!-- The read failed, which says nothing about the project: try again. -->
+    <div v-else-if="failed" class="px-4 py-20 flex flex-col items-center text-center" data-test="project-failed">
+      <h1 class="text-lg font-black text-gray-800 dark:text-zinc-200">The project didn't load</h1>
+      <p class="mt-1 text-xs text-gray-500 dark:text-zinc-400">{{ failed }}</p>
+      <button type="button" class="mt-4 text-xs font-semibold text-gray-900 dark:text-zinc-100 underline underline-offset-2" data-test="project-retry" @click="load()">Try again</button>
+    </div>
+
     <!-- Not in the team, deleted, or never there. -->
     <div v-else-if="!project" class="px-4 py-20 flex flex-col items-center text-center" data-test="project-missing">
       <h1 class="text-lg font-black text-gray-800 dark:text-zinc-200">Project not found</h1>
@@ -191,7 +204,7 @@ import ProjectIcon from '../components/projects/ProjectIcon.vue';
 import PropertyMenu from '../components/projects/PropertyMenu.vue';
 import StatusIcon from '../components/projects/StatusIcon.vue';
 import { ACTIVE_STATUSES, CHANGED_ELSEWHERE, linkItems, projectProblem, useProjectEvents, workspaceGroups } from '../composables/useProjects';
-import { WORKSPACE_ICON, lostTeam, useTeamMode } from '../composables/useTeamMode';
+import { WORKSPACE_ICON, useTeamMode } from '../composables/useTeamMode';
 import { useToasts } from '../composables/useToasts';
 import { useTooltipStore } from '../stores/tooltipStore';
 import { ISSUE_STATUSES, PRIORITIES, PROJECT_STATUSES, formatDay, longDay, progressOf } from '../utils/projects';
@@ -212,7 +225,7 @@ const TRASH = 'M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.02
 
 const route = useRoute();
 const router = useRouter();
-const { teamId, link, leaveTeam } = useTeamMode();
+const { teamId, link } = useTeamMode();
 const { notifyError, notifySuccess } = useToasts();
 const tooltip = useTooltipStore();
 const projectId = String(route.params.projectId);
@@ -225,6 +238,8 @@ const workspaces = ref([]);
 const members = ref([]);
 const me = ref('');
 const conflict = ref(false);
+const off = ref(false);
+const failed = ref('');
 const editing = ref(false);
 const deleting = ref(false);
 const addingLink = ref(false);
@@ -246,8 +261,8 @@ const groups = computed(() => workspaceGroups(workspaces.value));
 const mineIn = (g) => g.workspaces.filter((w) => String(w.owner?.userId) === String(me.value));
 const deleteMessage = computed(() => {
   const issues = progress.value.total + progress.value.rejected;
-  const parts = [issues ? `its ${issues} issues` : '', 'milestones', 'links'].filter(Boolean).join(', ');
-  return `Delete ${project.value.name} for the whole team? ${parts.charAt(0).toUpperCase() + parts.slice(1)} go with it. Archiving keeps it, out of the way.`;
+  const goes = issues ? `Its ${issues === 1 ? 'issue' : `${issues} issues`}, milestones and links` : 'Its milestones and links';
+  return `Delete ${project.value.name} for the whole team? ${goes} go with it. Archiving keeps it, out of the way.`;
 });
 
 // Reads overlap (a teammate's change while the first is out): only the latest may write.
@@ -262,20 +277,26 @@ async function load({ quiet = false } = {}) {
       api.fetchUser(),
     ]);
     if (id !== latest) return;
-    project.value = detail.project;
+    // A read that left before this page's own save answered is older than
+    // what the page holds: its version would make the next change a conflict.
+    if (!project.value || project.value.id !== detail.project.id || detail.project.version >= project.value.version) project.value = detail.project;
     milestones.value = detail.milestones || [];
     links.value = detail.links || [];
     workspaces.value = detail.workspaces || [];
     members.value = roster.members || [];
     me.value = user?.id || '';
     conflict.value = false;
+    failed.value = '';
   } catch (err) {
     if (id !== latest) return;
-    // The project is gone, or not this team's: the page says so. The team
-    // gone too is found out by the Projects page it links back to.
+    // The project is gone, or not this team's (404), the team's too: the page
+    // says so, and the Projects page it links back to finds out which.
+    // Projects turned off is 403 on every project route, and leaves the team
+    // as it is.
     if (err.status === 404) project.value = null;
-    else if (lostTeam(err)) leaveTeam();
-    else notifyError(err.message);
+    else if (err.status === 403) off.value = true;
+    else if (project.value) notifyError(err.message);
+    else failed.value = projectProblem(err);
   } finally {
     if (id === latest) loading.value = false;
   }
@@ -285,18 +306,28 @@ function reload() {
   return load({ quiet: true });
 }
 
+// The project as a change answered it. An empty description is left out of
+// the answer, so it is cleared here rather than kept from before.
+const merged = (saved) => ({ ...project.value, ...saved, description: saved.description ?? '' });
+
 // A change, made from the version the page read. One that lost to a
-// teammate's change is said, never retried over theirs.
-async function save(fields) {
-  try {
-    const saved = await api.updateProject(teamId.value, projectId, fields, project.value.version);
-    project.value = { ...project.value, ...saved };
-    return true;
-  } catch (err) {
-    if (err.status === 409 && err.conflict) conflict.value = true;
-    else notifyError(projectProblem(err));
-    return false;
-  }
+// teammate's change is said, never retried over theirs. Changes run one
+// after another, so a second made before the first answers is sent from the
+// version the first made, not refused as somebody else's.
+let saving = Promise.resolve();
+function save(fields) {
+  const run = saving.then(async () => {
+    try {
+      project.value = merged(await api.updateProject(teamId.value, projectId, fields, project.value.version));
+      return true;
+    } catch (err) {
+      if (err.status === 409 && err.conflict) conflict.value = true;
+      else notifyError(projectProblem(err));
+      return false;
+    }
+  });
+  saving = run;
+  return run;
 }
 
 function toggleArchive() {
@@ -308,10 +339,14 @@ async function archiveInstead() {
   await save({ status: 'archived' });
 }
 
+// Set once this page deleted the project, so its own delete, coming back on
+// the stream, does not show "not found" on the way out.
+let deletedHere = false;
 async function remove() {
   deleting.value = false;
   try {
     await api.deleteProject(teamId.value, projectId, project.value.version);
+    deletedHere = true;
     notifySuccess(`${project.value.name} deleted`);
     router.push(link('/projects'));
   } catch (err) {
@@ -322,7 +357,7 @@ async function remove() {
 
 function onEdited(saved) {
   editing.value = false;
-  project.value = { ...project.value, ...saved };
+  project.value = merged(saved);
 }
 
 function openMilestone(m) {
@@ -373,8 +408,9 @@ async function removeWorkspace(w) {
 // A teammate's change to this project reads it again; one that deleted it
 // leaves the page saying so.
 useProjectEvents(() => teamId.value, (ev) => {
-  if (ev?.type === 'project.deleted') project.value = null;
-  else reload();
+  if (ev?.type === 'project.deleted') {
+    if (!deletedHere) project.value = null;
+  } else reload();
 }, { projectId: () => projectId });
 onMounted(load);
 </script>

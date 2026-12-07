@@ -16,13 +16,25 @@
         <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Projects</h1>
         <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5 truncate">What the team is building, and how far each has come.</p>
       </div>
-      <PageActionButton data-test="new-project" aria-label="New project" aria-keyshortcuts="c" class="@max-[40rem]:w-8 @max-[40rem]:px-0 @max-[40rem]:justify-center"
+      <PageActionButton v-if="!off" data-test="new-project" aria-label="New project" aria-keyshortcuts="c" class="@max-[40rem]:w-8 @max-[40rem]:px-0 @max-[40rem]:justify-center"
                         @mouseenter="tooltip.show($event, 'New project · C', 'bottom')" @mouseleave="tooltip.hide()" @click="openNew">
         <span class="@max-[40rem]:hidden">New project</span>
       </PageActionButton>
     </div>
 
     <LoadingState v-if="loading" class="py-20" />
+
+    <!-- The admin turned Projects off: the team is still yours, so it says so rather than leaving it. -->
+    <div v-else-if="off" class="px-4 py-16 flex flex-col items-center text-center" data-test="projects-off">
+      <ProjectIcon icon="cube" color="gray" size="lg" />
+      <p class="mt-3 max-w-sm text-[13px] text-gray-600 dark:text-zinc-300">This server's admin has turned Projects off for every team.</p>
+    </div>
+
+    <!-- The read failed, which says nothing about the team's projects: try again. -->
+    <div v-else-if="failed" class="px-4 py-16 flex flex-col items-center text-center" data-test="projects-failed">
+      <p class="text-[13px] text-gray-600 dark:text-zinc-300">The projects didn't load: {{ failed }}</p>
+      <button type="button" class="mt-4 text-xs font-semibold text-gray-900 dark:text-zinc-100 underline underline-offset-2" data-test="projects-retry" @click="load()">Try again</button>
+    </div>
 
     <!-- No project yet: what one is, and the way to start. -->
     <div v-else-if="!projects.length" class="px-4 py-16 flex flex-col items-center text-center" data-test="projects-none">
@@ -134,6 +146,8 @@ const members = ref([]);
 const me = ref('');
 const loading = ref(true);
 const creating = ref(false);
+const off = ref(false);
+const failed = ref('');
 const search = ref(null);
 const rowsEl = ref(null);
 
@@ -159,10 +173,17 @@ async function load({ quiet = false } = {}) {
     caps.value = page.caps;
     members.value = roster.members || [];
     me.value = user?.id || '';
+    failed.value = '';
   } catch (err) {
     if (id !== latest) return;
-    if (lostTeam(err)) leaveTeam();
-    else notifyError(err.message);
+    // 403 is Projects turned off (a team you are not in is 404): the team's
+    // own read then hides Projects from its navigation.
+    if (err.status === 403) {
+      off.value = true;
+      refreshTeam();
+    } else if (lostTeam(err)) leaveTeam();
+    else if (projects.value.length) notifyError(err.message);
+    else failed.value = err.message;
   } finally {
     if (id === latest) loading.value = false;
   }
@@ -173,6 +194,7 @@ async function refreshTeam() {
 }
 
 function openNew() {
+  if (off.value) return;
   creating.value = true;
 }
 

@@ -223,6 +223,21 @@ describe('SegmentedControl, with an option not yet open', () => {
     expect(issues.className).not.toContain('hover:text-gray-800')
     expect(el.querySelector('[data-test="o"] input').disabled).toBe(false)
   })
+
+  it('does the same in the chat and block variants', async () => {
+    for (const variant of ['chat', 'block']) {
+      const el = mount(() => h(SegmentedControl, {
+        [variant]: true, modelValue: 'a',
+        options: [{ value: 'a', label: 'A', test: 'a' }, { value: 'b', label: 'B', test: 'b', disabled: true }],
+      }))
+      await nextTick()
+      const b = el.querySelector('[data-test="b"]')
+      expect(b.querySelector('input').disabled, variant).toBe(true)
+      expect(b.className, variant).toContain('cursor-default')
+      expect(el.querySelector('[data-test="a"] input').disabled, variant).toBe(false)
+      expect(el.querySelector('[data-test="a"]').className, variant).not.toContain('cursor-default')
+    }
+  })
 })
 
 describe('DeleteModal, with a gentler way out', () => {
