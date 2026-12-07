@@ -19,6 +19,7 @@
  * here, not a navigation — which also means the answer can differ by platform
  * without the markdown differing.
  */
+import { classifyLink } from './useTaskLinks';
 
 /** Where `renderMarkdown` parks the URL, and what the click handler looks for. */
 export const FILE_LINK_ATTR = 'data-file-url';
@@ -251,21 +252,45 @@ const SIGN_IN_PATH = '/api/v1/auth/';
  * @returns {string}
  */
 export function panelLinkFromEvent(event) {
-  if (event?.type !== 'click' || event.defaultPrevented) return '';
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return '';
-
-  const anchor = event.target?.closest?.('a[href]');
-  if (!anchor || anchor.hasAttribute('download') || !anchor.closest(`${MESSAGE_CONTENT_SELECTOR}, ${MESSAGE_LINKS_SELECTOR}`)) return '';
-
-  let url;
-  try {
-    url = new URL(anchor.getAttribute('href'), globalThis.location?.href);
-  } catch {
-    return '';
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+  const url = messageLinkFromEvent(event);
+  if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return '';
   // A relative link is the app itself, which the router already handles.
   if (url.origin === globalThis.location?.origin) return '';
   if (url.pathname.startsWith(SIGN_IN_PATH)) return '';
   return url.href;
+}
+
+/**
+ * The in-app path a click on a full link to this server's Pano doc or task
+ * asked for, or '' when the click is not one.
+ *
+ * In the desktop app the page's origin is not the server's, so a link like
+ * `https://app.agentrq.com/pano/…` would otherwise leave for the browser, which
+ * has no `at` cookie and shows the sign-in page. Links are recognised exactly
+ * as the task's Links panel recognises them.
+ *
+ * @param {MouseEvent} event
+ * @param {string} origin the server's origin, from `serverOrigin()`
+ * @returns {string}
+ */
+export function serverLinkFromEvent(event, origin) {
+  const url = messageLinkFromEvent(event);
+  if (!url || !origin) return '';
+  const link = classifyLink({ href: url.href }, origin);
+  return link?.kind === 'pano' || link?.kind === 'task' ? link.to : '';
+}
+
+// The URL a plain primary click on a link in rendered content asked for, or null.
+function messageLinkFromEvent(event) {
+  if (event?.type !== 'click' || event.defaultPrevented) return null;
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return null;
+
+  const anchor = event.target?.closest?.('a[href]');
+  if (!anchor || anchor.hasAttribute('download') || !anchor.closest(`${MESSAGE_CONTENT_SELECTOR}, ${MESSAGE_LINKS_SELECTOR}`)) return null;
+
+  try {
+    return new URL(anchor.getAttribute('href'), globalThis.location?.href);
+  } catch {
+    return null;
+  }
 }

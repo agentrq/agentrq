@@ -4,7 +4,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { panelLinkFromEvent } from '../src/composables/useMarkdownLinks'
+import { panelLinkFromEvent, serverLinkFromEvent } from '../src/composables/useMarkdownLinks'
 
 /** Rendered message content, the way MarkdownBody draws it. */
 function message(html) {
@@ -106,5 +106,36 @@ describe('panelLinkFromEvent', () => {
   it('ignores an address it cannot read', () => {
     const link = message('<a href="https://[bad">broken</a>').querySelector('a')
     expect(panelLinkFromEvent(click(link))).toBe('')
+  })
+})
+
+describe('serverLinkFromEvent', () => {
+  const SERVER = 'https://app.agentrq.com'
+
+  it('opens a full link to a Pano doc on the server in the app', () => {
+    const link = message('<a href="https://app.agentrq.com/pano/0mz71gOQbjY">plan</a>').querySelector('a')
+    expect(serverLinkFromEvent(click(link), SERVER)).toBe('/pano/0mz71gOQbjY')
+  })
+
+  it('opens a full link to a task on the server in the app, keeping its query and hash', () => {
+    const link = message('<a href="https://app.agentrq.com/workspaces/w1/tasks/t1?m=2#end">task</a>').querySelector('a')
+    expect(serverLinkFromEvent(click(link), SERVER)).toBe('/workspaces/w1/tasks/t1?m=2#end')
+  })
+
+  it('leaves another server\'s Pano, and any other page, to the side panel', () => {
+    const body = message([
+      '<a id="other" href="https://agentrq.example.org/pano/abc">o</a>',
+      '<a id="page" href="https://app.agentrq.com/settings">s</a>',
+      '<a id="mail" href="mailto:hi@example.com">m</a>',
+    ].join(''))
+    for (const id of ['other', 'page', 'mail']) {
+      expect(serverLinkFromEvent(click(body.querySelector(`#${id}`)), SERVER), id).toBe('')
+    }
+  })
+
+  it('does nothing before the server\'s address is known, or for a click that is not a plain one', () => {
+    const link = message('<a href="https://app.agentrq.com/pano/abc">plan</a>').querySelector('a')
+    expect(serverLinkFromEvent(click(link), '')).toBe('')
+    expect(serverLinkFromEvent(click(link, { metaKey: true }), SERVER)).toBe('')
   })
 })

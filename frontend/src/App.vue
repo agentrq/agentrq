@@ -578,6 +578,7 @@ import {
   isCodeCopyEvent,
   fileLinkFromEvent,
   panelLinkFromEvent,
+  serverLinkFromEvent,
   followFileLink,
   writeClipboard,
 } from './composables/useMarkdownLinks'
@@ -675,6 +676,13 @@ const stopSidePanelToggle = window.agentrq?.sidePanel?.onToggle?.(() => sidePane
 // An Extension's `ctx.panel.open`: one of its pages, or a web page.
 const stopSidePanelOpen = window.agentrq?.sidePanel?.onOpen?.((url) => sidePanel.open(url))
 
+// The server's address, which the desktop app's page origin is not: a full
+// link to one of its Pano docs or tasks is told apart by it.
+const desktopServerOrigin = ref('')
+if (platformStore.isDesktop) {
+  api.serverOrigin().then((origin) => { desktopServerOrigin.value = origin }).catch(() => {})
+}
+
 /** The clipboard, through the shell where there is one. */
 const copyText = (text) =>
   writeClipboard(text, { bridge: window.agentrq?.clipboard, clipboard: navigator.clipboard })
@@ -699,6 +707,15 @@ async function onMarkdownLinkActivate(event) {
     // Only a copy that worked: a refused clipboard is a failure to count, not
     // a use of the feature.
     if (copied.tone !== 'error') recordUiAction(code ? TELEMETRY_UI_COPY_CODE : TELEMETRY_UI_COPY_LINK, route)
+    return
+  }
+
+  // A full link to this server's Pano doc or task opens in the app: the
+  // browser it would leave for has no session, and shows the sign-in page.
+  const appPath = platformStore.isDesktop ? serverLinkFromEvent(event, desktopServerOrigin.value) : ''
+  if (appPath) {
+    event.preventDefault()
+    router.push(appPath)
     return
   }
 
