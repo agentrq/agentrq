@@ -176,7 +176,7 @@ const ISSUE = {
 };
 const SUBS = [
   { id: 's1', identifier: 'PLT-13', title: 'Part one', status: 'completed', priority: 'low' },
-  { id: 's2', identifier: 'PLT-14', title: 'Part two', status: 'ongoing', priority: 'none' },
+  { id: 's2', identifier: 'PLT-14', title: 'Part two', status: 'ongoing', priority: 'none', blockedByOpen: 1, openBlockers: ['PLT-3'] },
   { id: 's3', identifier: 'PLT-15', title: 'Dropped', status: 'rejected', priority: 'none' },
 ];
 const OPEN_TASK = { taskId: 'k1', title: 'Sync it', status: 'ongoing', owner: bob, workspace: { workspaceId: 'w2', name: 'api' }, agent: 'claude-code', createdAt: '2026-11-03T10:00:00Z' };
@@ -263,6 +263,8 @@ describe('TeamIssueView', () => {
     // Sub-issues: the rejected one not counted.
     expect(text($('[data-test="subissue-progress"]'))).toBe('1 of 2 completed');
     expect($$('[data-test="issue-subissues"] [data-test="issue-row"]')).toHaveLength(3);
+    // A sub-issue row carries its open blockers, named as the server sends them.
+    expect([...$$('[data-test="issue-subissues"] [data-test="blocked-mark"]')].map((m) => m.getAttribute('aria-label'))).toEqual(['Blocked by PLT-3']);
     expect($('[data-test="issue-subissues"] [aria-current="page"]')).toBeNull();
     expect(text($('[data-test="add-subissue"]'))).toBe('Add a sub-issue');
     expect($('[data-test="subissues-parent"]')).toBeNull();

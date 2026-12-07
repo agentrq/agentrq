@@ -98,13 +98,11 @@ describe('the blocked-by words', () => {
     expect(sortBlockers()).toEqual([]);
   });
 
-  it("names a row's open blockers, else counts them, else says nothing", () => {
+  it("names a row's open blockers, else says nothing", () => {
     expect(blockedTip({ openBlockers: ['PLT-3', 'PLT-7'], blockedByOpen: 2 })).toBe('Blocked by PLT-3, PLT-7');
     // A search row names three at most; the rest are counted.
     expect(blockedTip({ openBlockers: ['PLT-3', 'PLT-5', 'PLT-7'], blockedByOpen: 5 })).toBe('Blocked by PLT-3, PLT-5, PLT-7 +2');
     expect(blockedTip({ openBlockers: ['PLT-3'] })).toBe('Blocked by PLT-3');
-    expect(blockedTip({ blockedByOpen: 1 })).toBe('Blocked by 1 open issue');
-    expect(blockedTip({ openBlockers: [], blockedByOpen: 3 })).toBe('Blocked by 3 open issues');
     expect(blockedTip({})).toBe('');
     expect(issueRowOf({ id: 'i1', blockedByOpen: 2, openBlockers: ['PLT-3', 'PLT-7'] })).toMatchObject({ blockedByOpen: 2, openBlockers: ['PLT-3', 'PLT-7'] });
   });
@@ -442,10 +440,10 @@ describe('IssueBlockers', () => {
   it('the cap is refused in its own words, with no path', async () => {
     const r = blockers();
     await r.open();
-    api.addIssueBlocker.mockRejectedValue(failure(429, 'an issue can be blocked by at most 50 issues: remove one first'));
+    api.addIssueBlocker.mockRejectedValue(failure(429, 'this issue already waits on its limit of 50 issues: remove one of its blockers first'));
     key(r.$('[data-test=property-search]'), 'Enter');
     await flush();
-    expect(r.$('[data-test=field-error]').textContent).toContain('An issue can be blocked by at most 50 issues: remove one first');
+    expect(r.$('[data-test=field-error]').textContent).toBe('This issue already waits on its limit of 50 issues: remove one of its blockers first');
     expect(r.$('[data-test=blocker-path]')).toBeNull();
   });
 
