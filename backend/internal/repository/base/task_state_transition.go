@@ -119,7 +119,8 @@ func byIDs(db *gorm.DB, ids []int64) *gorm.DB {
 // into a closed state also records the task's latency, here rather than in
 // the callers, so no path can close a task without it. The agent that made
 // the change, if any, comes from the context, already registered, and so does
-// the workspace it works for.
+// the workspace it works for. A task working on an issue moves the issue with
+// it, in the same transaction (followTaskChange); any other costs nothing more.
 func recordTaskStateTransition(tx *gorm.DB, t model.Task, from, to model.TaskState) error {
 	agent := attribution.AgentOf(tx.Statement.Context)
 	if err := tx.Create(&model.TaskStateTransition{
@@ -132,6 +133,9 @@ func recordTaskStateTransition(tx *gorm.DB, t model.Task, from, to model.TaskSta
 		AgentModelID:  agent.ModelID,
 		ByWorkspaceID: attribution.Workspace(tx.Statement.Context),
 	}).Error; err != nil {
+		return err
+	}
+	if err := followTaskChange(tx, t); err != nil {
 		return err
 	}
 	if !isClosedTaskState(to) {
@@ -171,7 +175,7 @@ func hasRequestStatus(metadata []byte) bool {
 // only, so nothing that reads the status behaves differently for it.
 func syncNeedsInput(tx *gorm.DB, taskID int64) error {
 	var t model.Task
-	err := tx.Select("id, user_id, workspace_id, status").Where("id = ?", taskID).Take(&t).Error
+	err := tx.Select("id, user_id, workspace_id, status, issue_id").Where("id = ?", taskID).Take(&t).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
 	}

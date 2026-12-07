@@ -913,7 +913,7 @@ func TestRepository_GetDetailedUserStats(t *testing.T) {
 		t.Fatalf("failed to connect database: %v", err)
 	}
 
-	_ = db.AutoMigrate(&model.Telemetry{}, &model.Workspace{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{})
+	_ = db.AutoMigrate(&model.Telemetry{}, &model.Workspace{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}, &model.Task{}, &model.Issue{}, &model.IssueActivity{}, &model.TeamIssueCounter{})
 	repo := New(&mockDB{db: db})
 
 	ctx := context.Background()

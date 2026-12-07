@@ -130,6 +130,14 @@ func FromProjectEntityToView(p entity.Project) view.Project {
 		lead := fromTeamOwner(p.Lead.UserID, p.Lead.Name, p.Lead.Picture)
 		v.Lead = &lead
 	}
+	for st, n := range p.Counts {
+		v.Counts[st.String()] = n
+	}
+	v.Progress = view.ProjectProgress{Completed: p.Progress.Completed, Total: p.Progress.Total, Rejected: p.Progress.Rejected}
+	v.Working = view.ProjectPeople{People: make([]view.TeamOwner, len(p.Working.People)), Total: p.Working.Total}
+	for i, o := range p.Working.People {
+		v.Working.People[i] = fromTeamOwner(o.UserID, o.Name, o.Picture)
+	}
 	return v
 }
 

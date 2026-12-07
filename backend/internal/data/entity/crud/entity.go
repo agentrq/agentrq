@@ -393,6 +393,8 @@ type (
 		WorkflowDepth         int
 		CompletionTriggerType int16
 		CreatedByWorkspaceID  int64
+		// IssueID is the team issue the task works on, 0 for none.
+		IssueID int64
 		// AgentNoteID is the note the agent was last handed the task with,
 		// zero when none was recorded; AgentNote is its text, filled only by
 		// GetTask.
@@ -431,6 +433,9 @@ type (
 		// BySupervisor says the supervisor's task tool is creating it: the
 		// account's supervisor workspace is recorded as the one delegating it.
 		BySupervisor bool
+		// Issue, when set, is the team issue the task works on: the two are
+		// linked as the task is created, or neither is written.
+		Issue *IssueWork
 	}
 
 	CreateTaskResponse struct {
@@ -1605,6 +1610,7 @@ const (
 	ResourceTeam
 	ResourceTeamSkill
 	ResourceTeamProject
+	ResourceTeamIssue
 )
 
 func (r ResourceType) String() string {
@@ -1633,6 +1639,8 @@ func (r ResourceType) String() string {
 		return "team_skill"
 	case ResourceTeamProject:
 		return "team_project"
+	case ResourceTeamIssue:
+		return "team_issue"
 	}
 	return "unknown"
 }
@@ -2101,6 +2109,21 @@ const (
 	// doc unshared. Only tells open project pages to read again; telemetry
 	// never counts it, as the change is counted under its own action.
 	ActionProjectPartsDrop Action = 183
+	// A team's issue created, changed or deleted, a task started on one
+	// from it, or a task unlinked from one, by a member. Emitted by the
+	// backend; workspace 0, the issue's team in TeamID (the task's
+	// workspace for a task started on it).
+	ActionIssueCreate     Action = 184
+	ActionIssueUpdate     Action = 185
+	ActionIssueDelete     Action = 186
+	ActionIssueWorkOn     Action = 187
+	ActionIssueTaskUnlink Action = 188
+	// A team's issue, ResourceID, worked out again by a clean-up (a task
+	// deleted or moved, a workspace deleted or archived, a member leaving, a
+	// share ending or hiding its tasks): one event per issue, TeamID its team
+	// when the sender knows it. Sent to the members' streams only: not
+	// counted by telemetry, since no one acted on an issue.
+	ActionIssueSync Action = 189
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2508,6 +2531,18 @@ func (a Action) String() string {
 		return "team_issue_key_set"
 	case ActionProjectPartsDrop:
 		return "project_parts_drop"
+	case ActionIssueCreate:
+		return "issue_create"
+	case ActionIssueUpdate:
+		return "issue_update"
+	case ActionIssueDelete:
+		return "issue_delete"
+	case ActionIssueWorkOn:
+		return "issue_work_on"
+	case ActionIssueTaskUnlink:
+		return "issue_task_unlink"
+	case ActionIssueSync:
+		return "issue_sync"
 	}
 	return "unknown"
 }

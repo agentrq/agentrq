@@ -21,7 +21,7 @@ func workspaceDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.TaskStateTransition{}, &model.TaskLatency{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}, &model.Task{}, &model.Issue{}, &model.IssueActivity{}, &model.TeamIssueCounter{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	now := time.Now()

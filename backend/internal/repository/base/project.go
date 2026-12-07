@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -437,9 +438,26 @@ func (r *repository) UpdateProject(ctx context.Context, ch ProjectChange, column
 	return out, err
 }
 
-// deleteProjectParts deletes a project's milestones, links and workspaces.
+// clearTaskIssues takes the locked tasks off their issues, which are going.
+func clearTaskIssues(tx *gorm.DB, tasks []model.Task) error {
+	if len(tasks) == 0 {
+		return nil
+	}
+	ids := make([]int64, len(tasks))
+	for i, t := range tasks {
+		ids[i] = t.ID
+	}
+	return tx.Model(&model.Task{}).Where("id IN ?", ids).UpdateColumn("issue_id", 0).Error
+}
+
+// deleteProjectParts deletes a project's milestones, links and workspaces,
+// and its issues with their history.
 func deleteProjectParts(tx *gorm.DB, projectID int64) error {
-	for _, m := range []any{&model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}} {
+	issues := tx.Model(&model.Issue{}).Select("id").Where("project_id = ?", projectID)
+	if err := tx.Where("issue_id IN (?)", issues).Delete(&model.IssueActivity{}).Error; err != nil {
+		return err
+	}
+	for _, m := range []any{&model.Issue{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}} {
 		if err := tx.Where("project_id = ?", projectID).Delete(m).Error; err != nil {
 			return err
 		}
@@ -448,11 +466,26 @@ func deleteProjectParts(tx *gorm.DB, projectID int64) error {
 }
 
 // deleteTeamProjects deletes a team's projects with their milestones,
-// links and workspaces, as the team goes. The projects go first: a part
-// being added holds its project's row, so it commits before that delete
-// and is deleted after it.
+// links, workspaces and issues, and takes its members' tasks off those
+// issues, as the team goes; the tasks stay, they are their owners'. The
+// tasks' rows are taken first, as every change to tasks and projects takes
+// them. Then the projects go: a part or issue being added holds its
+// project's row, so it commits before that delete and is deleted after it.
 func deleteTeamProjects(tx *gorm.DB, teamID int64) error {
-	for _, m := range []any{&model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}} {
+	onIssues := func() *gorm.DB {
+		return tx.Model(&model.Task{}).Where("issue_id <> 0 AND issue_id IN (?)", teamIssues(tx, teamID))
+	}
+	if _, err := lockTasks(onIssues()); err != nil {
+		return err
+	}
+	if err := tx.Where("team_id = ?", teamID).Delete(&model.Project{}).Error; err != nil {
+		return err
+	}
+	if err := onIssues().UpdateColumn("issue_id", 0).Error; err != nil {
+		return err
+	}
+	for _, m := range []any{&model.IssueActivity{}, &model.Issue{}, &model.TeamIssueCounter{}, &model.ProjectMilestone{},
+		&model.ProjectLink{}, &model.ProjectWorkspace{}} {
 		if err := tx.Where("team_id = ?", teamID).Delete(m).Error; err != nil {
 			return err
 		}
@@ -461,10 +494,16 @@ func deleteTeamProjects(tx *gorm.DB, teamID int64) error {
 }
 
 // DeleteProject deletes a team's project from ch.Version, as a member, with
-// its milestones, links and workspaces.
+// its milestones, links, workspaces and issues: the rows of the tasks
+// working on its issues first, which are unlinked; then the project's, and
+// any task a change holding it started on one of them meanwhile.
 func (r *repository) DeleteProject(ctx context.Context, ch ProjectChange) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := member(tx, ch.TeamID, ch.UserID); err != nil {
+			return err
+		}
+		issues := tx.Model(&model.Issue{}).Select("id").Where("project_id = ? AND team_id = ?", ch.ProjectID, ch.TeamID)
+		if _, err := lockTasks(tx.Model(&model.Task{}).Where("issue_id <> 0 AND issue_id IN (?)", issues)); err != nil {
 			return err
 		}
 		res := tx.Where("id = ? AND team_id = ? AND version = ?", ch.ProjectID, ch.TeamID, ch.Version).Delete(&model.Project{})
@@ -473,6 +512,15 @@ func (r *repository) DeleteProject(ctx context.Context, ch ProjectChange) error 
 		}
 		if res.RowsAffected == 0 {
 			return versionConflict(tx.Model(&model.Project{}).Where("id = ? AND team_id = ?", ch.ProjectID, ch.TeamID), "project")
+		}
+		// Read again: a task started on one of its issues meanwhile held the
+		// project's row, so it is in now, and leaves the issue too.
+		tasks, err := lockTasks(tx.Model(&model.Task{}).Where("issue_id <> 0 AND issue_id IN (?)", issues))
+		if err != nil {
+			return err
+		}
+		if err := clearTaskIssues(tx, tasks); err != nil {
+			return err
 		}
 		return deleteProjectParts(tx, ch.ProjectID)
 	})
@@ -556,6 +604,17 @@ func (r *repository) DeleteProjectMilestone(ctx context.Context, ch ProjectChang
 		}
 		if res.RowsAffected == 0 {
 			return versionConflict(tx.Model(&model.ProjectMilestone{}).Where("id = ? AND project_id = ? AND team_id = ?", ch.ID, ch.ProjectID, ch.TeamID), "milestone")
+		}
+		// Its issues keep their project and lose the milestone, their rows
+		// taken in id order.
+		var ids []int64
+		if err := tx.Model(&model.Issue{}).Where("milestone_id <> 0 AND milestone_id = ?", ch.ID).Order("id").Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := updateIssue(tx, id, map[string]any{"milestone_id": int64(0)}, ch.At); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -789,27 +848,93 @@ func (r *repository) RemoveProjectWorkspace(ctx context.Context, ch ProjectChang
 		case err != nil && !errors.Is(err, ErrNotFound):
 			return err
 		}
-		res := tx.Where("project_id = ? AND team_id = ? AND workspace_id = ? AND user_id = ?", ch.ProjectID, ch.TeamID, workspaceID, ch.UserID).
-			Delete(&model.ProjectWorkspace{})
-		if res.Error != nil {
-			return res.Error
+		// The row first: a task being started in the workspace holds it, so
+		// it is counted once in.
+		row := tx.Model(&model.ProjectWorkspace{}).Where("project_id = ? AND team_id = ? AND workspace_id = ? AND user_id = ?",
+			ch.ProjectID, ch.TeamID, workspaceID, ch.UserID)
+		if err := lockRow(row); err != nil {
+			return err
 		}
-		if res.RowsAffected == 0 {
-			return ErrNotFound
+		var linked int64
+		if err := tx.Model(&model.Task{}).
+			Where("issue_id <> 0 AND issue_id IN (?)", tx.Model(&model.Issue{}).Select("id").Where("project_id = ?", ch.ProjectID)).
+			Where("workspace_id IN (?)", workspaceAndForks(tx, workspaceID)).Count(&linked).Error; err != nil {
+			return err
 		}
-		return nil
+		if linked > 0 {
+			return ErrProjectWorkspaceInUse
+		}
+		return tx.Where("project_id = ? AND team_id = ? AND workspace_id = ? AND user_id = ?", ch.ProjectID, ch.TeamID, workspaceID, ch.UserID).
+			Delete(&model.ProjectWorkspace{}).Error
 	})
 }
 
 // ── Clean-up ─────────────────────────────────────────────────────────────────
 
 // dropMemberProjects clears what a member leaving the team held on its
-// projects: their lead, their workspaces, and the links to their Pano docs
-// shared with it. Run it before their shares go.
-func dropMemberProjects(tx *gorm.DB, teamID, userID int64, at time.Time) error {
+// projects: their tasks on its issues (unlinked, put down to callerID), their
+// assignments and their being an issue's worker, their lead, their
+// workspaces, and the links to their Pano docs shared with it. Run it before
+// their shares go. The rows go in the one order: the tasks', the projects',
+// then every issue's it changes, in id order.
+func dropMemberProjects(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error {
+	mine := func() *gorm.DB {
+		return tx.Model(&model.Task{}).Where("user_id = ? AND issue_id <> 0 AND issue_id IN (?)", userID, teamIssues(tx, teamID))
+	}
+	tasks, err := lockTasks(mine())
+	if err != nil {
+		return err
+	}
 	if err := tx.Model(&model.Project{}).Where("team_id = ? AND lead_user_id = ?", teamID, userID).
 		Updates(map[string]any{"lead_user_id": 0, "version": gorm.Expr("version + 1"), "updated_at": at}).Error; err != nil {
 		return err
+	}
+	var assigned, worked []int64
+	if err := tx.Model(&model.Issue{}).Where("team_id = ? AND assignee_user_id <> 0 AND assignee_user_id = ?", teamID, userID).
+		Order("id").Pluck("id", &assigned).Error; err != nil {
+		return err
+	}
+	workedOn := func() error {
+		worked = nil
+		return tx.Model(&model.Issue{}).Where("team_id = ? AND worker_user_id = ?", teamID, userID).Order("id").Pluck("id", &worked).Error
+	}
+	if err := workedOn(); err != nil {
+		return err
+	}
+	lock := append(slices.Clone(assigned), worked...)
+	for _, t := range tasks {
+		lock = append(lock, t.IssueID)
+	}
+	slices.Sort(lock)
+	if _, err := lockIssues(tx, slices.Compact(lock)); err != nil {
+		return err
+	}
+	if _, err := unlinkTasks(tx, mine(), issueActor{UserID: callerID, At: at}); err != nil {
+		return err
+	}
+	// Still their issues once their tasks are off them, which keep their
+	// last worker when no task is left.
+	if err := workedOn(); err != nil {
+		return err
+	}
+	for _, id := range slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(assigned), worked...)))) {
+		set := map[string]any{}
+		if slices.Contains(assigned, id) {
+			set["assignee_user_id"] = int64(0)
+		}
+		if slices.Contains(worked, id) {
+			set["worker_user_id"] = int64(0)
+		}
+		if err := updateIssue(tx, id, set, at); err != nil {
+			return err
+		}
+		if !slices.Contains(assigned, id) {
+			continue
+		}
+		if err := writeIssueActivity(tx, model.Issue{ID: id, TeamID: teamID}, issueActor{UserID: callerID, At: at},
+			model.IssueActionAssigneeChanged, userID, 0); err != nil {
+			return err
+		}
 	}
 	if err := tx.Where("team_id = ? AND user_id = ?", teamID, userID).Delete(&model.ProjectWorkspace{}).Error; err != nil {
 		return err
@@ -819,8 +944,12 @@ func dropMemberProjects(tx *gorm.DB, teamID, userID int64, at time.Time) error {
 }
 
 // dropWorkspaceProjects takes a workspace off the team's projects, when its
-// share ends or starts holding its tasks back.
-func dropWorkspaceProjects(tx *gorm.DB, teamID, workspaceID int64) error {
+// share ends or starts holding its tasks back, and its tasks and its forks'
+// off the team's issues, put down to its owner, userID.
+func dropWorkspaceProjects(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error {
+	if err := unlinkWorkspaceTasks(tx, workspaceID, teamID, issueActor{UserID: userID, At: at}); err != nil {
+		return err
+	}
 	return tx.Where("team_id = ? AND workspace_id = ?", teamID, workspaceID).Delete(&model.ProjectWorkspace{}).Error
 }
 

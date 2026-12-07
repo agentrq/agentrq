@@ -1,8 +1,8 @@
 # Team projects
 
-A team's projects collect a piece of work in one place: what it is, who leads it, when it is due, the milestones on the way, the links that belong to it, and the workspaces whose agents work on it. Every member of the team sees and changes every project; there are no roles.
+A team's projects collect a piece of work in one place: what it is, who leads it, when it is due, the milestones on the way, the links that belong to it, the workspaces whose agents work on it, and its issues. Every member of the team sees and changes every project; there are no roles.
 
-[In the app](#in-the-app) describes the pages. The rest of this page describes how projects behave on the server, which is the same through the REST API (`/api/v1/teams/:teamId/projects`, in `backend/openapi.yaml`).
+[In the app](#in-the-app) describes the pages. The rest of this page describes how projects behave on the server, which is the same through the REST API (`/api/v1/teams/:teamId/projects` and `/api/v1/teams/:teamId/issues`, in `backend/openapi.yaml`).
 
 ## The issue key
 
@@ -39,13 +39,25 @@ A project links to Pano docs and to anything with a URL. Pull requests, issues a
 
 Put one of your workspaces on a project to show that its agent works on it. It must be shared with the team with its tasks visible; a fork counts as its parent. Only you can add your workspace or take it off. It leaves every project when you unshare it, hold its tasks back, archive or delete it, or leave the team.
 
+## Issues
+
+An issue is one piece of a project's work. It is numbered across the team, `ENG-42`, and keeps that identifier when it moves to another project. It has a title, a Markdown description, a status, a priority, an assignee, a due date, and may sit in one of the project's milestones. An issue may have sub-issues, one level deep.
+
+**Work on it** creates a task in one of your workspaces from the issue: its title, and a body with the identifier, a link back and the description, with the agent, model and effort you pick. A workspace not yet on the project is put on it. If the issue has no assignee, you become it.
+
+While its task runs, **the issue follows it**: started, blocked, completed or rejected, the issue's status changes with the task's, and the issue shows who and which agent worked on it. An issue has one open task at a time, and its status cannot be set by hand while that task is open. Take the task off the issue and the issue keeps its status.
+
+Every change is kept in the issue's history: who changed what, from what, to what.
+
+A project shows how many of its issues are done, and who is working on them now.
+
 ## When someone leaves
 
-When a member leaves or is removed, their projects stay. Projects they led have no lead, their workspaces leave the team's projects, and links to the docs they shared go with the shares. Deleting the team deletes its projects.
+When a member leaves or is removed, their projects and issues stay. Projects they led have no lead, issues assigned to them have no assignee, their workspaces leave the team's projects, and links to the docs they shared go with the shares. When a task is deleted, or its workspace is deleted, archived, unshared or holds its tasks back, the task stops working on its issue. Deleting a project deletes its issues; deleting an issue makes its sub-issues top level. Deleting the team deletes its projects.
 
 ## Limits
 
-The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), and how many milestones, links and workspaces one project may hold. A change past a limit is refused, naming it. An admin can also turn projects off. See [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#teams).
+The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), and how many milestones, links, workspaces and issues one project may hold. Each account may create one issue a second and ten a minute. A change past a limit is refused, naming it. An admin can also turn projects off. See [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#teams).
 
 ## In the app
 

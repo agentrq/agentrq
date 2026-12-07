@@ -32,6 +32,7 @@ import (
 	eventctrl "github.com/agentrq/agentrq/backend/internal/controller/event"
 	"github.com/agentrq/agentrq/backend/internal/controller/forkmerge"
 	"github.com/agentrq/agentrq/backend/internal/controller/hook"
+	"github.com/agentrq/agentrq/backend/internal/controller/issue"
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
@@ -521,6 +522,19 @@ func New(cfg Config) (*App, error) {
 			MaxLinksPerIssue:         cfg.Teams.MaxLinksPerIssue,
 		},
 	})
+	issueCtrl := issue.New(issue.Params{
+		Repository: repo,
+		Tasks:      crudCtrl,
+		IDGen:      ids,
+		PubSub:     pubsubSvc,
+		Limiter:    rateLimiter,
+		Origin:     cfg.App.BaseURL,
+		Caps: issue.Caps{
+			MaxProjectsPerTeam:      cfg.Teams.MaxProjectsPerTeam,
+			MaxIssuesPerProject:     cfg.Teams.MaxIssuesPerProject,
+			MaxWorkspacesPerProject: cfg.Teams.MaxWorkspacesPerProject,
+		},
+	})
 	startInvitationExpirySweep(appCtx, teamCtrl, invitationExpirySweep)
 	teamViewCtrl := teamview.New(teamview.Params{
 		Teams:      teamCtrl,
@@ -834,6 +848,7 @@ func New(cfg Config) (*App, error) {
 		Teams:            teamCtrl,
 		TeamView:         teamViewCtrl,
 		Projects:         projectCtrl,
+		Issues:           issueCtrl,
 		AppConfig:        cfg.AppConfig,
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
 		OAuth2Logins:     oauth2Logins,
@@ -1406,6 +1421,9 @@ func migratedModels() []any {
 		&model.ProjectMilestone{},
 		&model.ProjectLink{},
 		&model.ProjectWorkspace{},
+		&model.Issue{},
+		&model.IssueActivity{},
+		&model.TeamIssueCounter{},
 	}
 }
 

@@ -85,7 +85,8 @@ func (c *controller) ShareWorkspace(ctx context.Context, ch entity.TeamChange, w
 		"autoOptInSkills": onOff(parts.AutoOptInSkills), "teamMission": onOff(parts.TeamMission),
 		"teamSelfLearningNote": onOff(parts.TeamSelfLearningNote),
 	})
-	s, next, err := c.repo.SetWorkspaceShare(ctx, model.WorkspaceShare{
+	tctx, touched := base.WithTouchedIssues(ctx)
+	s, next, err := c.repo.SetWorkspaceShare(tctx, model.WorkspaceShare{
 		ID: c.ids.NextID(), TeamID: ch.TeamID, WorkspaceID: workspaceID, UserID: ch.UserID, CreatedAt: now, UpdatedAt: now,
 		HideTasks: !parts.Tasks, HideMemory: !parts.Memory, ManualTeamSkills: !parts.AutoOptInSkills,
 		OwnMission: !parts.TeamMission, OwnSelfLearningNote: !parts.TeamSelfLearningNote,
@@ -98,6 +99,7 @@ func (c *controller) ShareWorkspace(ctx context.Context, ch entity.TeamChange, w
 	if !parts.Tasks {
 		c.projectPartsDropped(ctx, ch.UserID, ch.TeamID)
 	}
+	c.emitIssues(ctx, ch.UserID, ch.TeamID, touched.IDs())
 	out := shareEntity(s)
 	out.Version = next
 	return out, nil
@@ -109,13 +111,15 @@ func (c *controller) UnshareWorkspace(ctx context.Context, ch entity.TeamChange,
 		return 0, err
 	}
 	var next int64
+	tctx, touched := base.WithTouchedIssues(ctx)
 	err = c.keeping(ctx, base.TeamSkillsLeaving{TeamID: ch.TeamID, WorkspaceID: workspaceID}, func(keep base.TeamSkillCopies) ([]string, error) {
 		var err error
-		next, err = c.repo.DeleteWorkspaceShare(ctx, workspaceID, ch.TeamID, ch.UserID, ch.Version, c.workspaceActivity(ws), keep)
+		next, err = c.repo.DeleteWorkspaceShare(tctx, workspaceID, ch.TeamID, ch.UserID, ch.Version, c.workspaceActivity(ws), keep)
 		return nil, err
 	})
 	if err == nil {
 		c.projectPartsDropped(ctx, ch.UserID, ch.TeamID)
+		c.emitIssues(ctx, ch.UserID, ch.TeamID, touched.IDs())
 	}
 	return next, err
 }

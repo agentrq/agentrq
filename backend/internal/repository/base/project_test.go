@@ -725,8 +725,8 @@ func TestProjectQueriesUseAnIndex(t *testing.T) {
 		{"a project's milestones", func() error { _, err := r.ListProjectMilestones(ctx, p.ID); return err }},
 		{"a project's links", func() error { _, err := r.ListProjectLinks(ctx, p.ID, teamT0); return err }},
 		{"a project's workspaces", func() error { _, err := r.ListProjectWorkspaces(ctx, p.ID); return err }},
-		{"a member's parts, as they leave", func() error { return dropMemberProjects(db, 1, pjBob, teamT0) }},
-		{"a workspace's projects", func() error { return dropWorkspaceProjects(db, 1, pjBobs) }},
+		{"a member's parts, as they leave", func() error { return dropMemberProjects(db, 1, pjBob, pjBob, teamT0) }},
+		{"a workspace's projects", func() error { return dropWorkspaceProjects(db, 1, pjBobs, pjBob, teamT0) }},
 		{"a doc's links", func() error { return dropPanoDocLinks(db, 0, pjSpec) }},
 		{"a doc's links in a team", func() error { return dropPanoDocLinks(db, 1, pjSpec) }},
 		{"a team's projects, as it goes", func() error { return deleteTeamProjects(db, 1) }},
@@ -1239,7 +1239,7 @@ func TestProjectEveryStatementFailure(t *testing.T) {
 		},
 		"a member's parts": func(db *gorm.DB, r Repository, p ProjectRow, arm func()) error {
 			arm()
-			return db.Transaction(func(tx *gorm.DB) error { return dropMemberProjects(tx, 1, pjBob, teamT0) })
+			return db.Transaction(func(tx *gorm.DB) error { return dropMemberProjects(tx, 1, pjBob, pjBob, teamT0) })
 		},
 		"a team's projects": func(db *gorm.DB, r Repository, p ProjectRow, arm func()) error {
 			arm()

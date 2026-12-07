@@ -24,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	hookctrl "github.com/agentrq/agentrq/backend/internal/controller/hook"
+	"github.com/agentrq/agentrq/backend/internal/controller/issue"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/project"
@@ -81,6 +82,8 @@ type (
 		TeamView teamview.Controller
 		// Projects is a team's projects, milestones, links and workspaces.
 		Projects project.Controller
+		// Issues is a team's issues and the tasks working on them.
+		Issues issue.Controller
 		// AppConfig is the stored config, for the admin pages; nil, they have
 		// no config page.
 		AppConfig appconfig.Controller
@@ -145,6 +148,7 @@ type (
 		teams            teamctrl.Controller
 		teamView         teamview.Controller
 		projects         project.Controller
+		issues           issue.Controller
 		appConfig        appconfig.Controller
 		loginIcons       loginicon.Controller
 		oauth2Logins     []OAuth2Login
@@ -199,6 +203,7 @@ func New(p Params) (Handler, error) {
 		teams:            p.Teams,
 		teamView:         p.TeamView,
 		projects:         p.Projects,
+		issues:           p.Issues,
 		appConfig:        p.AppConfig,
 		loginIcons:       p.LoginIcons,
 		oauth2Logins:     p.OAuth2Logins,
@@ -243,6 +248,7 @@ func New(p Params) (Handler, error) {
 	h.registerTeamRoutes()
 	h.registerTeamViewRoutes()
 	h.registerProjectRoutes()
+	h.registerIssueRoutes()
 	h.registerSessionRoutes()
 	h.registerAgentLaunchRoutes()
 	h.registerBrowserRoutes()

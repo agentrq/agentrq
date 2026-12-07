@@ -94,6 +94,8 @@ type Repository interface {
 	AddProjectWorkspace(ctx context.Context, pw model.ProjectWorkspace, max int64) (base.ProjectWorkspaceRow, error)
 	ListProjectWorkspaces(ctx context.Context, projectID int64) ([]base.ProjectWorkspaceRow, error)
 	RemoveProjectWorkspace(ctx context.Context, ch base.ProjectChange) error
+	ProjectIssueCounts(ctx context.Context, projectIDs []int64) ([]base.ProjectIssueCount, error)
+	ProjectWorkers(ctx context.Context, projectIDs []int64) ([]base.ProjectWorkerRow, error)
 }
 
 // Limiter holds back an account creating projects too fast.
@@ -189,6 +191,8 @@ func fromRepo(err error) error {
 		return &entity.TeamError{Kind: entity.TeamConflict, Message: "the project has this link already"}
 	case errors.Is(err, base.ErrWorkspaceTasksHidden):
 		return invalid("share the workspace with the team, with its tasks visible, before adding it to a project")
+	case errors.Is(err, base.ErrProjectWorkspaceInUse):
+		return &entity.TeamError{Kind: entity.TeamConflict, Message: "a task in the workspace works on one of the project's issues: unlink it from the issue first"}
 	}
 	return err
 }
@@ -345,6 +349,50 @@ func projectEntity(r base.ProjectRow) entity.Project {
 	return mapper.FromProjectModelToProjectEntity(r.Project, r.LeadName, r.LeadPicture, r.CreatorName, r.CreatorPicture)
 }
 
+// maxWorking is how many of the people working on a project its row shows.
+const maxWorking = 3
+
+// withIssues fills in what the projects' rows show of their issues: the
+// count of each status, progress (completed out of all but rejected), and
+// the people working on them now, the latest active first.
+func (c *controller) withIssues(ctx context.Context, ps []entity.Project) error {
+	ids := make([]int64, len(ps))
+	at := make(map[int64]int, len(ps))
+	for i := range ps {
+		ids[i], at[ps[i].ID] = ps[i].ID, i
+		ps[i].Counts = map[entity.IssueStatus]int64{}
+		ps[i].Working = entity.ProjectPeople{People: []entity.TeamOwner{}}
+	}
+	counts, err := c.repo.ProjectIssueCounts(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, n := range counts {
+		p := &ps[at[n.ProjectID]]
+		st := mapper.FromIssueStatusModelToEntity(n.Status)
+		p.Counts[st] += n.N
+		switch st {
+		case entity.IssueStatusRejected:
+			p.Progress.Rejected += n.N
+			continue
+		case entity.IssueStatusCompleted:
+			p.Progress.Completed += n.N
+		}
+		p.Progress.Total += n.N
+	}
+	workers, err := c.repo.ProjectWorkers(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, w := range workers {
+		p := &ps[at[w.ProjectID]]
+		if p.Working.Total++; p.Working.Total <= maxWorking {
+			p.Working.People = append(p.Working.People, entity.TeamOwner{UserID: w.UserID, Name: w.Name, Picture: w.Picture})
+		}
+	}
+	return nil
+}
+
 func (c *controller) projectCaps() entity.ProjectCaps {
 	return entity.ProjectCaps{
 		MaxMilestones: int64(c.caps.MaxMilestonesPerProject), MaxLinks: int64(c.caps.MaxLinksPerProject),
@@ -395,6 +443,9 @@ func (c *controller) SearchProjects(ctx context.Context, req entity.SearchProjec
 		p.Description = ""
 		out.Projects = append(out.Projects, p)
 	}
+	if err := c.withIssues(ctx, out.Projects); err != nil {
+		return entity.ProjectPage{}, err
+	}
 	return out, nil
 }
 
@@ -402,6 +453,11 @@ func (c *controller) SearchProjects(ctx context.Context, req entity.SearchProjec
 func (c *controller) detail(ctx context.Context, r base.ProjectRow) (entity.ProjectDetail, error) {
 	out := entity.ProjectDetail{Project: projectEntity(r), Caps: c.projectCaps(),
 		Milestones: []entity.ProjectMilestone{}, Links: []entity.ProjectLink{}, Workspaces: []entity.ProjectWorkspace{}}
+	one := []entity.Project{out.Project}
+	if err := c.withIssues(ctx, one); err != nil {
+		return entity.ProjectDetail{}, err
+	}
+	out.Project = one[0]
 	ms, err := c.repo.ListProjectMilestones(ctx, r.ID)
 	if err != nil {
 		return entity.ProjectDetail{}, err
@@ -548,7 +604,11 @@ func (c *controller) UpdateProject(ctx context.Context, req entity.UpdateProject
 		return entity.Project{}, fromRepo(err)
 	}
 	c.emit(ctx, entity.ActionProjectUpdate, req.UserID, req.TeamID, req.ProjectID, 0)
-	return projectEntity(row), nil
+	out := []entity.Project{projectEntity(row)}
+	if err := c.withIssues(ctx, out); err != nil {
+		return entity.Project{}, err
+	}
+	return out[0], nil
 }
 
 func (c *controller) DeleteProject(ctx context.Context, ref entity.ProjectRef) error {
@@ -650,10 +710,21 @@ func (c *controller) DeleteMilestone(ctx context.Context, ref entity.ProjectRef)
 	if ref.Version < 1 {
 		return invalid("a delete sends the milestone's version it was made from")
 	}
-	if err := c.repo.DeleteProjectMilestone(ctx, change(ref, c.now())); err != nil {
+	tctx, touched := base.WithTouchedIssues(ctx)
+	if err := c.repo.DeleteProjectMilestone(tctx, change(ref, c.now())); err != nil {
 		return fromRepo(err)
 	}
 	c.emit(ctx, entity.ActionProjectMilestoneDelete, ref.UserID, ref.TeamID, ref.ProjectID, 0)
+	// Its issues lost it: their pages read them again. Not counted by
+	// telemetry.
+	if c.pubsub != nil {
+		for _, id := range touched.IDs() {
+			_, _ = c.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
+				Action: entity.ActionIssueSync, UserID: ref.UserID, TeamID: ref.TeamID, ResourceType: entity.ResourceTeamIssue,
+				ResourceID: id, Actor: entity.ActorHuman, Origin: entity.OriginAPI,
+			}})
+		}
+	}
 	return nil
 }
 
@@ -786,7 +857,7 @@ func (c *controller) RemoveWorkspace(ctx context.Context, ref entity.ProjectRef)
 		return err
 	}
 	if err := c.repo.RemoveProjectWorkspace(ctx, change(ref, c.now())); err != nil {
-		return err
+		return fromRepo(err)
 	}
 	c.emit(ctx, entity.ActionProjectWorkspaceRemove, ref.UserID, ref.TeamID, ref.ProjectID, ref.ID)
 	return nil

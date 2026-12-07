@@ -99,7 +99,7 @@ func newFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{},
+	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{}, &model.Task{}, &model.Issue{}, &model.IssueActivity{}, &model.TeamIssueCounter{},
 		&model.TeamWorkspace{}, &model.PanoDoc{}, &model.PanoDocShare{}, &model.TeamManagementActivity{},
 		&model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}); err != nil {
 		t.Fatal(err)
@@ -194,6 +194,7 @@ func TestProjectRefusalsFromTheRepository(t *testing.T) {
 		{base.ErrLeadNotMember, entity.TeamInvalid, "lead is a member"},
 		{base.ErrProjectLinkExists, entity.TeamConflict, "has this link already"},
 		{base.ErrWorkspaceTasksHidden, entity.TeamInvalid, "tasks visible"},
+		{base.ErrProjectWorkspaceInUse, entity.TeamConflict, "unlink it from the issue first"},
 	} {
 		if got := fromRepo(c.in); !teamErr(got, c.kind, c.want) {
 			t.Errorf("fromRepo(%v) = %v, want a %v saying %q", c.in, got, c.kind, c.want)
@@ -464,6 +465,14 @@ func TestProjectLifecycle(t *testing.T) {
 	if err := f.c.RemoveWorkspace(f.ctx, entity.ProjectRef{UserID: bob, TeamID: 1, ProjectID: p.ID, ID: backend}); !errors.Is(err, base.ErrNotFound) {
 		t.Errorf("someone else taking it off: %v", err)
 	}
+	// While a task in it works on one of the project's issues, it stays.
+	busy := model.Issue{ID: 9001, TeamID: 1, ProjectID: p.ID, Number: 1, Title: "busy", MilestoneID: mref.ID, Version: 1}
+	f.db.Create(&busy)
+	f.db.Create(&model.Task{ID: 9002, UserID: alice, WorkspaceID: backend, Title: "t", Status: "ongoing", IssueID: busy.ID})
+	if err := f.c.RemoveWorkspace(f.ctx, entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: p.ID, ID: backend}); !teamErr(err, entity.TeamConflict, "unlink it") {
+		t.Errorf("taking off a workspace in use: %v", err)
+	}
+	f.db.Model(&model.Task{}).Where("id = ?", 9002).UpdateColumn("issue_id", 0)
 	if err := f.c.RemoveWorkspace(f.ctx, entity.ProjectRef{UserID: alice, TeamID: 1, ProjectID: p.ID, ID: backend}); err != nil {
 		t.Error(err)
 	}
@@ -489,8 +498,9 @@ func TestProjectLifecycle(t *testing.T) {
 	if err := f.c.DeleteProject(f.ctx, ref); !errors.Is(err, base.ErrNotFound) {
 		t.Errorf("deleting it again: %v", err)
 	}
+	// The milestone's issue lost it, and its page is told.
 	want := fmt.Sprintf("[project_workspace_remove team_project:%[1]d human project_link_remove team_project:%[1]d human "+
-		"project_milestone_delete team_project:%[1]d human project_delete team_project:%[1]d human]", p.ID)
+		"project_milestone_delete team_project:%[1]d human issue_sync team_issue:9001 human project_delete team_project:%[1]d human]", p.ID)
 	if got := f.events.take(); fmt.Sprint(got) != want {
 		t.Errorf("published %v\nwant %s", got, want)
 	}
@@ -544,19 +554,47 @@ func TestProjectRepositoryFailures(t *testing.T) {
 		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
 		"get, its milestones": {func(r *repository.MockRepository) {
 			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, nil)
+			r.EXPECT().ProjectWorkers(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectMilestones(any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
 		"get, its links": {func(r *repository.MockRepository) {
 			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, nil)
+			r.EXPECT().ProjectWorkers(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectMilestones(any, any).Return([]model.ProjectMilestone{{ID: 1}}, nil)
 			r.EXPECT().ListProjectLinks(any, any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
 		"get, its workspaces": {func(r *repository.MockRepository) {
 			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, nil)
+			r.EXPECT().ProjectWorkers(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectMilestones(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectLinks(any, any, any).Return([]base.ProjectLinkRow{{}}, nil)
 			r.EXPECT().ListProjectWorkspaces(any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
+		"get, its issues counted": {func(r *repository.MockRepository) {
+			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
+		"get, the people working on it": {func(r *repository.MockRepository) {
+			r.EXPECT().GetProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, nil)
+			r.EXPECT().ProjectWorkers(any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.GetProject(ctx, ref); return err }},
+		"search, its issues counted": {func(r *repository.MockRepository) {
+			r.EXPECT().GetTeamMember(any, any, any).Return(model.TeamMember{}, nil)
+			r.EXPECT().SearchProjects(any, any).Return([]base.ProjectRow{row}, nil)
+			r.EXPECT().CountTeamProjects(any, any).Return(int64(1), int64(1), nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.SearchProjects(ctx, entity.SearchProjectsRequest{}); return err }},
+		"update, its issues counted": {func(r *repository.MockRepository) {
+			r.EXPECT().UpdateProject(any, any, any, any).Return(row, nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, errDB)
+		}, func(c Controller) error {
+			_, err := c.UpdateProject(ctx, entity.UpdateProjectRequest{Version: 1, Fields: entity.ProjectFields{Name: ptr("P")}})
+			return err
+		}},
 		"create": {func(r *repository.MockRepository) {
 			r.EXPECT().CreateProject(any, any, any, any, any, any, any).Return(base.ProjectRow{}, int64(0), errDB)
 		}, func(c Controller) error {
@@ -565,6 +603,8 @@ func TestProjectRepositoryFailures(t *testing.T) {
 		}},
 		"create, reading it back": {func(r *repository.MockRepository) {
 			r.EXPECT().CreateProject(any, any, any, any, any, any, any).Return(row, int64(0), nil)
+			r.EXPECT().ProjectIssueCounts(any, any).Return(nil, nil)
+			r.EXPECT().ProjectWorkers(any, any).Return(nil, nil)
 			r.EXPECT().ListProjectMilestones(any, any).Return(nil, errDB)
 		}, func(c Controller) error {
 			_, err := c.CreateProject(ctx, entity.CreateProjectRequest{Fields: entity.ProjectFields{Name: ptr("P")}})
@@ -647,5 +687,33 @@ func TestProjectLinkKindsAndProviders(t *testing.T) {
 		if got := l.Kind.String() + " " + l.Provider.String(); err != nil || got != want {
 			t.Errorf("%s: %q, %v; want %q", url, got, err, want)
 		}
+	}
+}
+
+// A project's row counts its issues by status, its progress as completed of
+// all but the rejected ones, and shows three of the people working on it
+// with how many there are.
+func TestProjectIssuesAreCounted(t *testing.T) {
+	r := repository.NewMockRepository(gomock.NewController(t))
+	r.EXPECT().ProjectIssueCounts(gomock.Any(), []int64{5, 6}).Return([]base.ProjectIssueCount{
+		{ProjectID: 5, Status: model.IssueStatusCompleted, N: 2}, {ProjectID: 5, Status: model.IssueStatusOngoing, N: 3},
+		{ProjectID: 5, Status: model.IssueStatusRejected, N: 1}, {ProjectID: 6, Status: model.IssueStatusBacklog, N: 4},
+	}, nil)
+	r.EXPECT().ProjectWorkers(gomock.Any(), []int64{5, 6}).Return([]base.ProjectWorkerRow{
+		{ProjectID: 5, UserID: 1, Name: "A"}, {ProjectID: 5, UserID: 2, Name: "B"}, {ProjectID: 5, UserID: 3, Name: "C"}, {ProjectID: 5, UserID: 4, Name: "D"},
+	}, nil)
+	ps := []entity.Project{{ID: 5}, {ID: 6}}
+	if err := (&controller{repo: r}).withIssues(context.Background(), ps); err != nil {
+		t.Fatal(err)
+	}
+	five, six := ps[0], ps[1]
+	if five.Counts[entity.IssueStatusCompleted] != 2 || five.Counts[entity.IssueStatusRejected] != 1 || five.Counts[entity.IssueStatusOngoing] != 3 {
+		t.Errorf("counts %v", five.Counts)
+	}
+	if five.Progress != (entity.ProjectProgress{Completed: 2, Total: 5, Rejected: 1}) || six.Progress != (entity.ProjectProgress{Total: 4}) {
+		t.Errorf("progress %+v and %+v, want 2 of 5 with 1 rejected, and 0 of 4", five.Progress, six.Progress)
+	}
+	if five.Working.Total != 4 || len(five.Working.People) != 3 || five.Working.People[2].UserID != 3 || six.Working.Total != 0 || six.Working.People == nil {
+		t.Errorf("working %+v and %+v, want three of four, and nobody", five.Working, six.Working)
 	}
 }

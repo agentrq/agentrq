@@ -15,6 +15,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -181,7 +182,8 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 	attachments, _ := c.repository.GetWorkspaceAttachments(ctx, req.ID)
 
 	// 2. Delete from DB (repository handles cascaded DB delete)
-	if err := c.repository.DeleteWorkspace(ctx, req.ID, uid); err != nil {
+	tctx, touched := base.WithTouchedIssues(ctx)
+	if err := c.repository.DeleteWorkspace(tctx, req.ID, uid); err != nil {
 		return err
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
@@ -192,6 +194,7 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 		ResourceID:   req.ID,
 		Actor:        entity.ActorHuman,
 	})
+	c.emitIssueSyncs(ctx, uid, touched.IDs())
 
 	// 3. Purge storage files
 	for _, a := range attachments {
@@ -292,7 +295,8 @@ func (c *controller) ArchiveWorkspace(ctx context.Context, req entity.ArchiveWor
 	}
 	now := time.Now()
 	m.ArchivedAt = &now
-	updated, err := c.repository.ArchiveWorkspace(ctx, m)
+	tctx, touched := base.WithTouchedIssues(ctx)
+	updated, err := c.repository.ArchiveWorkspace(tctx, m)
 	if err == nil {
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionWorkspaceUpdate,
@@ -302,6 +306,7 @@ func (c *controller) ArchiveWorkspace(ctx context.Context, req entity.ArchiveWor
 			ResourceID:   updated.ID,
 			Actor:        entity.ActorHuman,
 		})
+		c.emitIssueSyncs(ctx, updated.UserID, touched.IDs())
 	}
 	return err
 }

@@ -741,6 +741,9 @@ func FromEntityTaskToView(t entity.Task) view.Task {
 	if t.CreatedByWorkspaceID != 0 {
 		res.CreatedByWorkspaceID = monoflake.ID(t.CreatedByWorkspaceID).String()
 	}
+	if t.IssueID != 0 {
+		res.IssueID = monoflake.ID(t.IssueID).String()
+	}
 	res.AgentNote = t.AgentNote
 	return res
 }

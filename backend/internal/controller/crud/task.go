@@ -180,10 +180,20 @@ func (c *controller) CreateTask(ctx context.Context, req entity.CreateTaskReques
 	}
 	putTaskChoice(&m, req.Task)
 	var created model.Task
-	if req.PanoDocID != 0 {
+	switch {
+	case req.Issue != nil:
+		if status != "notstarted" {
+			return nil, entity.ErrIssueTaskStatus
+		}
+		var done base.IssueWorkResult
+		done, err = c.repository.CreateIssueTask(ctx, m, base.IssueWork{
+			TeamID: req.Issue.TeamID, IssueID: req.Issue.IssueID, MapID: c.idgen.NextID(), MaxWorkspaces: req.Issue.MaxWorkspaces, At: now.UTC(),
+		})
+		created, req.Issue.MappedWorkspace, req.Issue.ProjectID = done.Task, done.MappedWorkspace, done.ProjectID
+	case req.PanoDocID != 0:
 		link := model.PanoDocTask{ID: c.idgen.NextID(), CreatedAt: now, UserID: userID, DocID: req.PanoDocID, TaskID: taskID, WorkspaceID: m.WorkspaceID}
 		created, err = c.repository.CreateTaskLinkingPanoDoc(ctx, m, link, now.UTC())
-	} else {
+	default:
 		created, err = c.repository.CreateTask(ctx, m)
 	}
 	if err != nil {
@@ -836,7 +846,9 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 	m.WorkspaceID = req.DestinationWorkspaceID
 	m.UpdatedAt = time.Now()
 
-	updated, err := c.repository.UpdateTask(ctx, m, "WorkspaceID")
+	// Moved to a workspace not on its issue's project, it leaves the issue.
+	tctx, touched := base.WithTouchedIssues(ctx)
+	updated, err := c.repository.UpdateTask(tctx, m, "WorkspaceID")
 	if err != nil {
 		return nil, err
 	}
@@ -870,6 +882,7 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 		ResourceID:   updated.ID,
 		Actor:        entity.ActorHuman,
 	})
+	c.emitIssueSyncs(ctx, updated.UserID, touched.IDs())
 
 	return &entity.MoveTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
@@ -1078,7 +1091,8 @@ func (c *controller) DeleteTask(ctx context.Context, req entity.DeleteTaskReques
 	docIDs, _ := c.repository.ListPanoDocIDsOfTask(ctx, uid, req.TaskID)
 
 	// 2. Delete from DB (repository handles cascaded message delete)
-	err = c.repository.DeleteTask(ctx, req.WorkspaceID, req.TaskID, uid)
+	tctx, touched := base.WithTouchedIssues(ctx)
+	err = c.repository.DeleteTask(tctx, req.WorkspaceID, req.TaskID, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -1092,6 +1106,7 @@ func (c *controller) DeleteTask(ctx context.Context, req entity.DeleteTaskReques
 		ResourceID:   req.TaskID,
 		Actor:        entity.ActorHuman,
 	})
+	c.emitIssueSyncs(ctx, uid, touched.IDs())
 
 	// 3. Purge storage files
 	for _, id := range attachmentIDs {

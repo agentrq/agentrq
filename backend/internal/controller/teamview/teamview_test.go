@@ -375,3 +375,16 @@ func TestCloneNote(t *testing.T) {
 		t.Errorf("a clone of a task with a body reads %q", body)
 	}
 }
+
+// A clone of a task working on an issue works on none: one task an issue is
+// open at a time, and the clone is the caller's own.
+func TestCloneWorksOnNoIssue(t *testing.T) {
+	f, c := newFake()
+	f.task.IssueID = 500
+	if _, err := c.CloneTask(context.Background(), entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
+		t.Fatal(err)
+	}
+	if f.created.Issue != nil {
+		t.Errorf("the clone works on issue %+v, want none", f.created.Issue)
+	}
+}

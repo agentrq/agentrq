@@ -258,3 +258,16 @@ func TestLimiter_AllowProject(t *testing.T) {
 		t.Error("each user has their own budget")
 	}
 }
+
+func TestLimiter_AllowIssue(t *testing.T) {
+	l := New()
+	if !l.AllowIssue(7) || l.AllowIssue(7) {
+		t.Fatal("want one issue a second")
+	}
+	if !l.AllowIssue(8) {
+		t.Error("each user has their own budget")
+	}
+	if !l.AllowTask(7) {
+		t.Error("issues have a budget of their own, apart from tasks'")
+	}
+}

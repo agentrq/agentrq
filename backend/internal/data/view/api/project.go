@@ -27,8 +27,25 @@ type Project struct {
 	CreatedByWorkspaceID string           `json:"createdByWorkspaceId,omitempty"`
 	Version              int64            `json:"version"`
 	Counts               map[string]int64 `json:"counts"`
+	Progress             ProjectProgress  `json:"progress"`
+	Working              ProjectPeople    `json:"working"`
 	CreatedAt            time.Time        `json:"createdAt"`
 	UpdatedAt            time.Time        `json:"updatedAt"`
+}
+
+// ProjectProgress is how far a project's issues are: completed out of all
+// but rejected (total), and how many are rejected.
+type ProjectProgress struct {
+	Completed int64 `json:"completed"`
+	Total     int64 `json:"total"`
+	Rejected  int64 `json:"rejected"`
+}
+
+// ProjectPeople are the members working on a project now, up to three of
+// them, the latest active first, and how many there are.
+type ProjectPeople struct {
+	People []TeamOwner `json:"people"`
+	Total  int64       `json:"total"`
 }
 
 // ProjectMilestone is a step of a project.

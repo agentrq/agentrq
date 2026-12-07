@@ -246,6 +246,11 @@ type Project struct {
 	Version              int64
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
+	// Counts are its issues by status; Progress and Working what its row
+	// shows of them.
+	Counts   map[IssueStatus]int64
+	Progress ProjectProgress
+	Working  ProjectPeople
 }
 
 // ProjectMilestone is a step of a project.
