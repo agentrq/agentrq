@@ -338,3 +338,6 @@ a.pano-assignee { cursor: pointer; }
 
 /* An ongoing status's ▶ breathing; it runs only under motion-safe (projectGlyphs.js). */
 @keyframes hex-breathe { 50% { opacity: 0.45; } }
+
+/* The blocked mark arriving on a row or a card, live; only under motion-safe (BlockedMark.vue). */
+@keyframes hex-arrive { from { opacity: 0; transform: scale(0.6); } }

@@ -223,7 +223,7 @@ const TEAM_PROJECT_WRITES = (api) => ({
 })
 
 // A team's issues, numbered in the team ("PLT-12").
-const ISSUE_FILTERS = ['q', 'project', 'milestone', 'status', 'priority', 'assignee', 'workedBy', 'parent', 'limit', 'cursor']
+const ISSUE_FILTERS = ['q', 'project', 'milestone', 'status', 'priority', 'assignee', 'workedBy', 'parent', 'blocked', 'limit', 'cursor']
 const TEAM_ISSUE_READS = (api) => ({
   search: (input) => api.searchIssues(input.teamId, pick(input, ISSUE_FILTERS)),
   get: ({ teamId, issueId }) => api.getIssue(teamId, issueId),
@@ -242,6 +242,8 @@ const TEAM_ISSUE_WRITES = (api) => ({
   unlinkTask: ({ teamId, issueId, taskId }) => api.unlinkIssueTask(teamId, issueId, taskId),
   addLink: ({ teamId, issueId, docId, url, title }) => api.addIssueLink(teamId, issueId, docId ? { docId } : { url, title }),
   removeLink: ({ teamId, issueId, linkId }) => api.removeIssueLink(teamId, issueId, linkId),
+  addBlocker: ({ teamId, issueId, blockerId }) => api.addIssueBlocker(teamId, issueId, blockerId),
+  removeBlocker: ({ teamId, issueId, blockerId }) => api.removeIssueBlocker(teamId, issueId, blockerId),
 })
 
 /** Where a manageTeamIssues action shows: the issue's page (an update answers the issue, a create its detail,
@@ -1963,7 +1965,8 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       description:
         'Read a team\'s issues. action: search (q: words of a title or an identifier like PLT-12; project, milestone: IDs; status, ' +
         'priority: comma-separated; assignee: "me", "unassigned" or a user ID; workedBy: "me" or a user ID; parent: an issue ID or ' +
-        '"none"; limit, cursor), get (issueId: an ID or PLT-12; with its parent, sub-issues and the tasks worked on it), history ' +
+        '"none"; blocked: "true" or "false", has an open blocker; limit, cursor), get (issueId: an ID or PLT-12; with its parent, ' +
+        'sub-issues, tasks, blockedBy and blocks), history ' +
         '(issueId; oldest first; limit, cursor).',
       properties: {
         action: { type: 'string', enum: Object.keys(TEAM_ISSUE_READS({})), description: 'What to read.' },
@@ -1977,6 +1980,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         assignee: str('For search: "me", "unassigned" or a user ID.'),
         workedBy: str('For search: "me" or a user ID: one of their tasks worked on it.'),
         parent: str('For search: an issue ID, or "none" for top-level issues.'),
+        blocked: str('For search: "true", waiting on an open issue, or "false".'),
         limit: int('Page size, at most 50.'),
         cursor: str('The nextCursor of the page before.'),
       },
@@ -1992,8 +1996,9 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         'status is refused while a task is open on it), delete (issueId, version), workOn (issueId, workspaceId: one of yours; ' +
         'assignee, chosenAgent, chosenModel, chosenEffort, allowAllCommands, clearContext, title, body: starts a task on it there, one ' +
         'open task at a time), unlinkTask (issueId, taskId), addLink (issueId; docId: a Pano doc, or url and an optional title), ' +
-        'removeLink (issueId, linkId: it stays removed when its tasks mention it again). A change from an old version is 409, ' +
-        'conflict: true: read again. Creating, and an issue\'s links past its cap, are refused with 429.',
+        'removeLink (issueId, linkId: it stays removed when its tasks mention it again), addBlocker (issueId, blockerId: an ID ' +
+        'or PLT-3 it waits on; 422 naming the path if it closes a loop), removeBlocker (issueId, blockerId). An old version is 409, ' +
+        'conflict: true: read again. Creating, and an issue\'s links or blockers past a cap, are refused with 429.',
       properties: {
         action: { type: 'string', enum: Object.keys(TEAM_ISSUE_WRITES({})), description: 'What to change.' },
         teamId: TEAM_ID,
@@ -2021,6 +2026,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         docId: str('For addLink: a Pano doc\'s ID.'),
         url: str('For addLink: an http or https URL.'),
         linkId: str('For removeLink: a link\'s ID, as get reports it.'),
+        blockerId: str('For addBlocker, removeBlocker: the issue it waits on, an ID or PLT-3.'),
       },
       required: ['action', 'teamId'],
       destructive: true,

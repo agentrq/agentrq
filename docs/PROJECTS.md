@@ -124,10 +124,10 @@ The Overview shows:
 
 ### Issues
 
-The Issues part lists the project's issues, grouped by status, or shows them on a board, one column per status: **List | Board** switches, and the app remembers the choice. Each row shows the issue's priority, identifier, status, title, milestone and sub-issue count, then who has it (the assignee, or the member and agent working on it now) and how long ago it changed. Completed and Rejected start folded.
+The Issues part lists the project's issues, grouped by status, or shows them on a board, one column per status: **List | Board** switches, and the app remembers the choice. Each row shows the issue's priority, identifier, status, title, milestone and sub-issue count, then who has it (the assignee, or the member and agent working on it now) and how long ago it changed. An issue waiting on another that is still open carries the blocked mark, a hexagon holding a pause, after its status (on the board, after its identifier); pointed at, it names them: "Blocked by PLT-3, PLT-7". Completed and Rejected start folded.
 
 - **Anyone** chooses whose issues show: **Mine** (assigned to you), **Worked on by me** (one of your tasks is or was on it), **Unassigned**, or any member.
-- **Any priority** and **Any milestone** narrow the list further.
+- **Any priority** and **Any milestone** narrow the list further. Under its line, the priority menu also offers **Blocked** (waiting on an open issue) and **Not blocked**, chosen apart from the priority; choosing it again clears it.
 - **Search** matches the title, or the identifier: `plt-12` finds PLT-12.
 - **New issue** (or `C`) opens the dialog.
 
@@ -154,6 +154,7 @@ Only the title is required. You can also write a description (markdown), and cho
 
 An issue opens at `/teams/<team>/issues/PLT-12`. The page shows the title and description, with the properties beside them: assignee, status, priority, milestone, project, parent, due date, and who created it and when ("Ada's event trigger" for an issue an event created, in its history too). Change any of them in place. The pencil edits the title and description, and the bin deletes the issue, asking first.
 
+- **Blocked by**, among the properties under Parent: the issues this one waits on, any of the team's, the open ones first and the completed or rejected ones greyed. **Add** searches the team by title or identifier (`PLT-3`). **Blocks** below it lists the issues waiting on this one, and adds the same way. Each row's ✕ removes it. An issue can never end up waiting on itself, however long the chain: the refusal shows under Add and names the chain ("PLT-3 already waits on PLT-9 (through PLT-5), so PLT-9 can't wait on PLT-3"), each issue in it a link. Past the limit of blockers an issue may have, Add says so. While anything it waits on is open, a line under the title says "Waiting on PLT-3 and 1 more". Nothing changes its status by itself, and **Work on it** still starts a task, saying first what it waits on ("Waits on PLT-3 (Ongoing). You can still start.").
 - **Sub-issues**, one level deep, with how many are completed. **Add a sub-issue** files one under this issue. A sub-issue's page shows its parent's list instead, itself marked "This issue", and adds to the parent.
 - **Worked on by**: every task that worked on the issue, newest first, the open one on top, with its member, workspace, agent, status and date. A row opens its task in team mode. Any member can unlink a task from the issue, to free an issue whose task was abandoned: the task itself stays, and the issue keeps its status.
 - **Work on it in my workspace** opens a dialog that creates the next task. It says who the assignee will be ("You'll be the assignee", or "Assigned to Bea; that stays"). Your workspaces already on the project come first; one of your others shared with the team adds it to the project, and the dialog says so. With one workspace to offer, it is named instead of asked. The task's title and instructions start from the issue and can be changed, and you choose the agent as in New Task. While a task is open the button is off, and the page says whose workspace has it.

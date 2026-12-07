@@ -6,8 +6,10 @@
 
 <!-- One issue, addressed by its identifier (/teams/<id>/issues/PLT-12): what
      it asks on the left, its properties on the right (under the title on a
-     phone), then its sub-issues, everyone who worked on it with their agent,
-     the links its tasks brought, and what happened to it. While a task is
+     phone), what it is blocked by and what it blocks among them, then its
+     sub-issues, everyone who worked on it with their agent, the links its
+     tasks brought, and what happened to it. While anything it waits on is
+     open, a line under the title says so. While a task is
      open the status is the task's, and the page says so where the status
      is. Each property is saved as it is changed, from the version the page
      read; a teammate's or an agent's change shows as it is made. -->
@@ -49,6 +51,11 @@
             <span class="shrink-0 font-medium tabular-nums [text-box:trim-both_cap_alphabetic]" data-test="issue-ident">{{ issue.identifier }}</span>
           </nav>
           <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 leading-tight break-words" data-test="issue-heading">{{ issue.title }}</h1>
+          <!-- While anything it waits on is open; its status stays its own. -->
+          <p v-if="waitingOn.length" class="mt-1.5 flex items-center gap-1.5 min-w-0 text-xs text-gray-500 dark:text-zinc-400" data-test="issue-waiting">
+            <BlockedMark :label="waitingTip" decorative />
+            <span class="min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">Waiting on <router-link :to="issueLink(waitingOn[0])" class="font-medium tabular-nums text-gray-800 dark:text-zinc-200 hover:underline" data-test="issue-waiting-first">{{ waitingOn[0].identifier }}</router-link><template v-if="waitingOn.length > 1"> and <button type="button" class="font-medium text-gray-800 dark:text-zinc-200 hover:underline outline-none focus-visible:underline" data-test="issue-waiting-more" :aria-label="`and ${waitingOn.length - 1} more: ${waitingTip}`" @click="showBlockers">{{ waitingOn.length - 1 }} more</button></template></span>
+          </p>
         </div>
         <div class="shrink-0 flex items-center gap-1">
           <button type="button" :class="ICON_BUTTON" aria-label="Edit issue" data-test="issue-edit" @mouseenter="tip($event, 'Edit title and description')" @mouseleave="tooltip.hide()" @click="editing = true">
@@ -115,6 +122,9 @@
                 <template #icon="{ option }"><StatusIcon v-if="option?.status" :status="option.status" /><span v-else :class="NO_ICON" aria-hidden="true"></span></template>
               </PropertyMenu>
             </dd>
+
+            <IssueBlockers :team-id="teamId" :issue="issue" kind="blockedBy" :list="blockers.blockedBy" :link-of="issueLink" @changed="onBlockersChanged" />
+            <IssueBlockers :team-id="teamId" :issue="issue" kind="blocks" :list="blockers.blocks" :link-of="issueLink" @changed="onBlockersChanged" />
 
             <dt :class="PROP">Due date</dt>
             <dd class="min-w-0 h-7 flex items-center gap-2">
@@ -230,7 +240,7 @@
         </div>
       </div>
 
-      <WorkOnIssueModal :show="working" :team-id="teamId" :issue="issue" :project-name="issue.projectName" :project-workspaces="project.workspaces" :me="me"
+      <WorkOnIssueModal :show="working" :team-id="teamId" :issue="issue" :project-name="issue.projectName" :project-workspaces="project.workspaces" :me="me" :blocked-by="blockers.blockedBy"
                         @close="working = false" @started="onStarted" />
       <NewIssueModal :show="creating" :team-id="teamId" :project-id="issue.projectId" :parent-id="creatingParent" :members="members"
                      @close="creating = false" @created="onCreated" />
@@ -248,12 +258,14 @@ import { useRoute, useRouter } from 'vue-router';
 import * as api from '../api';
 import AgentIcon from '../components/AgentIcon.vue';
 import AddLinkModal from '../components/projects/AddLinkModal.vue';
+import BlockedMark from '../components/projects/BlockedMark.vue';
 import DeleteModal from '../components/DeleteModal.vue';
 import LoadingState from '../components/LoadingState.vue';
 import MarkdownBody from '../components/MarkdownBody.vue';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
 import DayButton from '../components/projects/DayButton.vue';
 import EditIssueModal from '../components/projects/EditIssueModal.vue';
+import IssueBlockers from '../components/projects/IssueBlockers.vue';
 import IssueRow from '../components/projects/IssueRow.vue';
 import LinkGroups from '../components/projects/LinkGroups.vue';
 import MilestoneIcon from '../components/projects/MilestoneIcon.vue';
@@ -265,14 +277,14 @@ import PropertyMenu from '../components/projects/PropertyMenu.vue';
 import StatusIcon from '../components/projects/StatusIcon.vue';
 import WorkOnIssueModal from '../components/projects/WorkOnIssueModal.vue';
 import { CHANGED_ELSEWHERE, linkItems, loadAllProjects, useProjectEvents } from '../composables/useProjects';
-import { debounced, historyPhrase, historyWho, issueProblem, loadAllIssues, loadHistory, openTaskNote, sortTasks } from '../composables/useIssues';
+import { blockersOf, debounced, historyPhrase, historyWho, issueProblem, loadAllIssues, loadHistory, openTaskNote, sortTasks } from '../composables/useIssues';
 import { isTypingTarget, useShortcuts } from '../composables/useKeyboardShortcuts';
 import { useEscapeKey } from '../composables/useEscapeKey';
 import { useTeamMode } from '../composables/useTeamMode';
 import { useToasts } from '../composables/useToasts';
 import { useTooltipStore } from '../stores/tooltipStore';
 import { CHAT_SECONDARY_BUTTON } from '../utils/formStyles';
-import { ISSUE_STATUSES, PRIORITIES, agentLabel, isOpenTask, issueRowOf, issueStatusLabel, moment } from '../utils/projects';
+import { ISSUE_STATUSES, PRIORITIES, agentLabel, blockedTip, isOpenBlocker, isOpenTask, issueRowOf, issueStatusLabel, moment } from '../utils/projects';
 
 const SECTION = 'text-xs font-semibold text-gray-800 dark:text-zinc-200 mb-2';
 const SECTION_ROW = 'flex items-center justify-between gap-3 mb-2 min-h-7';
@@ -303,6 +315,7 @@ const parent = ref(null);
 const siblings = ref([]);
 const tasks = ref([]);
 const links = ref([]);
+const blockers = ref({ blockedBy: [], blocks: [] });
 const addingLink = ref(false);
 const history = ref([]);
 const project = ref(null);
@@ -327,6 +340,8 @@ const issueLink = (i) => link(`/issues/${i.identifier}`);
 const projectLink = computed(() => link({ path: `/projects/${issue.value.projectId}`, query: { tab: 'issues' } }));
 const openTask = computed(() => tasks.value.find((t) => isOpenTask(t.status)) || null);
 const openNote = computed(() => openTaskNote(issue.value.identifier, tasks.value));
+const waitingOn = computed(() => blockers.value.blockedBy.filter(isOpenBlocker));
+const waitingTip = computed(() => blockedTip({ openBlockers: waitingOn.value.map((b) => b.identifier) }));
 const statusReason = computed(() => {
   if (openTask.value) return openTask.value.owner?.name ? `Follows ${openTask.value.owner.name}'s open task` : 'Follows its open task';
   return tasks.value.length ? 'Its tasks are closed; set it by hand. The next change to a task sets it again.' : '';
@@ -382,6 +397,7 @@ async function load({ quiet = false } = {}) {
     siblings.value = (parentDetail ? parentDetail.subIssues : detail.subIssues || []).map(issueRowOf);
     tasks.value = sortTasks(detail.tasks || []);
     links.value = detail.links || [];
+    blockers.value = blockersOf(detail);
     history.value = history_;
     project.value = { ...proj.project, milestones: proj.milestones || [], workspaces: proj.workspaces || [] };
     projects.value = all.projects;
@@ -487,6 +503,20 @@ function onLinkAdded(l) {
   reload();
 }
 
+// A blocker added or removed here: this issue's own answer shows at once,
+// and the page reads again for the history and the other side's.
+function onBlockersChanged({ detail, own }) {
+  if (own) blockers.value = blockersOf(detail);
+  reload();
+}
+
+// "and 1 more" under the title: the list that names them, its first row focused.
+function showBlockers() {
+  const first = document.querySelector('[data-test="issue-blockedBy"] [data-test="blocker-row"]');
+  first.scrollIntoView?.({ block: 'nearest' });
+  first.focus();
+}
+
 // Removed, it stays removed: a task mentioning it again does not bring it back.
 async function removeLink(item) {
   try {
@@ -498,8 +528,9 @@ async function removeLink(item) {
   }
 }
 
-// A change to this issue, its parent, a sibling, or its project reads the
-// page again; this issue deleted leaves it saying so.
+// A change to this issue, its parent, a sibling, its project, or an issue
+// it waits on or holds up reads the page again; this issue deleted leaves
+// it saying so.
 useProjectEvents(() => teamId.value, (ev) => {
   const id = ev?.payload?.id;
   if (ev?.type === 'issue.deleted' && id === raw.value?.id) {
@@ -507,7 +538,8 @@ useProjectEvents(() => teamId.value, (ev) => {
     return;
   }
   if (!ev || ev.type === 'issue.created' || !id || id === raw.value?.id || id === parent.value?.id
-    || siblings.value.some((s) => s.id === id) || id === raw.value?.projectId) reloadSoon();
+    || siblings.value.some((s) => s.id === id) || id === raw.value?.projectId
+    || [...blockers.value.blockedBy, ...blockers.value.blocks].some((b) => b.id === id)) reloadSoon();
 }, { issues: true });
 
 // Add: a sub-issue of this one, or of its parent, one level only.

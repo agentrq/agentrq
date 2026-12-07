@@ -41,6 +41,8 @@
             <div class="flex items-center gap-2 h-4 pr-5">
               <PriorityIcon :priority="issue.priority" />
               <span class="text-[11px] font-medium tabular-nums text-gray-400 dark:text-zinc-500 [text-box:trim-both_cap_alphabetic]">{{ issue.identifier }}</span>
+              <!-- The column says the status; the mark keeps its slot after it, so nothing moves when it comes. -->
+              <span class="relative z-[1] w-3 shrink-0 flex" data-test="card-blocked-slot"><BlockedMark v-if="blockedTip(issue)" :label="blockedTip(issue)" :size="12" /></span>
             </div>
             <!-- The whole card opens it: the title's ::after covers the card,
                  under the menu and the people, which sit above it. -->
@@ -87,13 +89,14 @@
 import { computed, nextTick, reactive, ref, useId } from 'vue';
 import { useFocusFollows } from '../../composables/useFocusFollows';
 import ContextMenu from '../ContextMenu.vue';
+import BlockedMark from './BlockedMark.vue';
 import IssuePerson from './IssuePerson.vue';
 import LoadMoreButton from '../LoadMoreButton.vue';
 import PriorityIcon from './PriorityIcon.vue';
 import ProjectMark from './ProjectMark.vue';
 import StatusIcon from './StatusIcon.vue';
 import SubIssueRing from './SubIssueRing.vue';
-import { ISSUE_STATUSES, LOCKED_TIP, bySortOrder, followsTask, issueStatusLabel, lastWorker, orderBetween } from '../../utils/projects';
+import { ISSUE_STATUSES, LOCKED_TIP, blockedTip, bySortOrder, followsTask, issueStatusLabel, lastWorker, orderBetween } from '../../utils/projects';
 import { useTooltipStore } from '../../stores/tooltipStore';
 
 const props = defineProps({

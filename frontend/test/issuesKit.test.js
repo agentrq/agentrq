@@ -296,7 +296,7 @@ describe('the issue helpers', () => {
   it('makes a row of a bare issue, with nothing made up', () => {
     expect(issueRowOf({ id: 'i1', title: 'Login' })).toEqual({
       id: 'i1', title: 'Login', parentId: '', assignee: null, worker: null, agent: '', workspaceName: '',
-      openTaskId: '', subIssues: null, milestone: null,
+      openTaskId: '', subIssues: null, milestone: null, blockedByOpen: 0, openBlockers: [],
     });
   });
 

@@ -61,7 +61,13 @@ const standIn = vi.hoisted(() => async (name, props, { keyOf = () => name, draw 
   };
 });
 
-vi.mock('../src/components/projects/WorkOnIssueModal.vue', () => standIn('WorkOnIssueModal', ['show', 'teamId', 'issue', 'projectName', 'projectWorkspaces', 'me']));
+vi.mock('../src/components/projects/WorkOnIssueModal.vue', () => standIn('WorkOnIssueModal', ['show', 'teamId', 'issue', 'projectName', 'projectWorkspaces', 'me', 'blockedBy']));
+// Each list draws its rows as links, as the real one does, so focus can land on one.
+vi.mock('../src/components/projects/IssueBlockers.vue', () => standIn('IssueBlockers', ['teamId', 'issue', 'kind', 'list', 'linkOf'], {
+  keyOf: (p) => `blockers:${p.kind}`,
+  draw: (p, slots, hh) => [hh('div', { 'data-test': `issue-${p.kind}` },
+    p.list.map((b) => hh('a', { href: `#${b.identifier}`, 'data-test': 'blocker-row' }, b.identifier)))],
+}));
 vi.mock('../src/components/projects/NewIssueModal.vue', () => standIn('NewIssueModal', ['show', 'teamId', 'projectId', 'parentId', 'members']));
 vi.mock('../src/components/projects/EditIssueModal.vue', () => standIn('EditIssueModal', ['show', 'teamId', 'issue']));
 vi.mock('../src/components/DeleteModal.vue', () => standIn('DeleteModal', ['show', 'title', 'message', 'confirmLabel'], {
@@ -682,6 +688,80 @@ describe('TeamIssueView', () => {
     reg.connected.value = true;
     await settle();
     expect(api.getIssue).toHaveBeenCalledTimes(1);
+  });
+
+  describe('blocked by', () => {
+    const P3 = { id: 'b3', identifier: 'PLT-3', title: 'Schema', status: 'ongoing', projectId: 'p1' };
+    const P5 = { id: 'b5', identifier: 'PLT-5', title: 'Done one', status: 'completed', projectId: 'p1' };
+    const P7 = { id: 'b7', identifier: 'PLT-7', title: 'Auth', status: 'backlog', projectId: 'p3' };
+    const P20 = { id: 'b20', identifier: 'PLT-20', title: 'Waits on us', status: 'notstarted', projectId: 'p1' };
+
+    it('lists what it waits on, open first, and what it blocks, and the line under the title names the first', async () => {
+      api.getIssue.mockResolvedValue(detail({ blockedBy: [P5, P3, P7], blocks: [P20] }));
+      await mount();
+      expect(stub('blockers:blockedBy').props.list.map((b) => b.identifier)).toEqual(['PLT-3', 'PLT-7', 'PLT-5']);
+      expect(stub('blockers:blocks').props.list.map((b) => b.identifier)).toEqual(['PLT-20']);
+      expect(stub('blockers:blockedBy').props.issue.identifier).toBe('PLT-12');
+      expect(router.resolve(stub('blockers:blockedBy').props.linkOf(P3)).fullPath).toBe('/teams/t1/issues/PLT-3');
+      expect(stub('WorkOnIssueModal').props.blockedBy.map((b) => b.identifier)).toEqual(['PLT-3', 'PLT-7', 'PLT-5']);
+
+      expect(text($('[data-test="issue-waiting"]'))).toBe('Waiting on PLT-3 and 1 more');
+      expect($('[data-test="issue-waiting-first"]').getAttribute('href')).toBe('/teams/t1/issues/PLT-3');
+      expect($('[data-test="issue-waiting"] [data-test="blocked-mark"]').getAttribute('aria-hidden')).toBe('true');
+      const more = $('[data-test="issue-waiting-more"]');
+      expect(more.getAttribute('aria-label')).toBe('and 1 more: Blocked by PLT-3, PLT-7');
+      await click(more);
+      expect(document.activeElement).toBe($('[data-test="issue-blockedBy"] [data-test="blocker-row"]'));
+    });
+
+    it('one open blocker is named alone, and none open leaves no line', async () => {
+      api.getIssue.mockResolvedValue(detail({ blockedBy: [P3, P5] }));
+      await mount();
+      expect(text($('[data-test="issue-waiting"]'))).toBe('Waiting on PLT-3');
+      expect($('[data-test="issue-waiting-more"]')).toBeNull();
+      app.unmount();
+      el.remove();
+
+      api.getIssue.mockResolvedValue(detail({ blockedBy: [P5] }));
+      await mount();
+      expect($('[data-test="issue-waiting"]')).toBeNull();
+      expect(stub('blockers:blocks').props.list).toEqual([]);
+    });
+
+    it("a change made here shows this issue's answer at once and reads the page again; one on another issue only reads", async () => {
+      await mount();
+      expect($('[data-test="issue-waiting"]')).toBeNull();
+      api.getIssue.mockClear();
+      const answered = deferred();
+      api.getIssue.mockReturnValue(answered.promise);
+      await emit('blockers:blockedBy', 'changed', { detail: detail({ blockedBy: [P3] }), own: true });
+      expect(text($('[data-test="issue-waiting"]'))).toBe('Waiting on PLT-3');
+      expect(api.getIssue).toHaveBeenCalledTimes(1);
+      answered.resolve(detail({ blockedBy: [P3], blocks: [P20] }));
+      await flush();
+      expect(stub('blockers:blocks').props.list.map((b) => b.id)).toEqual(['b20']);
+
+      api.getIssue.mockClear();
+      api.getIssue.mockResolvedValue(detail({ blockedBy: [P3] }));
+      await emit('blockers:blocks', 'changed', { detail: { issue: { ...P20 }, blockedBy: [] }, own: false });
+      expect(api.getIssue).toHaveBeenCalledTimes(1);
+      expect(stub('blockers:blocks').props.list).toEqual([]);
+    });
+
+    it("follows a teammate's change to an issue it waits on or holds up, and clears the line when it completes", async () => {
+      api.getIssue.mockResolvedValue(detail({ blockedBy: [P3], blocks: [P20] }));
+      await mount();
+      for (const id of ['b3', 'b20']) {
+        api.getIssue.mockClear();
+        await streamed(issueEvent('issue.updated', id));
+        await settle();
+        expect(api.getIssue).toHaveBeenCalledTimes(1);
+      }
+      api.getIssue.mockResolvedValue(detail({ blockedBy: [{ ...P3, status: 'completed' }], blocks: [P20] }));
+      await streamed(issueEvent('issue.updated', 'b3'));
+      await settle();
+      expect($('[data-test="issue-waiting"]')).toBeNull();
+    });
   });
 
   it("a change to its parent reads a sub-issue's page again", async () => {

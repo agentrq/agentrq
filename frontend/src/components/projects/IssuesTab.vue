@@ -7,7 +7,8 @@
 <!-- A project's issues, as a list or a board, under the toolbar that narrows
      them. The server does the narrowing (Mine, Worked on by me, a member,
      priority, milestone, the search), so a teammate's change read again
-     shows what the filters ask for; the reading is quiet, keeps the focus
+     shows what the filters ask for (one that clears a blocker leaves
+     Blocked as it happens); the reading is quiet, keeps the focus
      and the scroll, and drops an answer older than the newest asked.
 
      A card dropped on the board is moved at once and saved from the version
@@ -17,7 +18,7 @@
      issue. -->
 <template>
   <div class="flex flex-col min-h-0 gap-4" data-test="issues-tab" @keydown="onKeydown">
-    <IssuesToolbar v-model:view="view" v-model:who="who" v-model:priority="priority" v-model:milestone="milestone" v-model:query="query"
+    <IssuesToolbar v-model:view="view" v-model:who="who" v-model:priority="priority" v-model:blocked="blocked" v-model:milestone="milestone" v-model:query="query"
                    :members="members" :me="me" :milestones="milestones" @new-issue="creating = true" />
 
     <div v-if="conflict" role="status" class="flex items-center gap-3 px-3 h-9 rounded-md bg-gray-100 dark:bg-zinc-800 text-xs text-gray-800 dark:text-zinc-100" data-test="issues-conflict">
@@ -82,6 +83,7 @@ const view = ref(stored === 'board' ? 'board' : 'list');
 const who = ref('');
 const priority = ref('');
 const milestone = ref('');
+const blocked = ref('');
 const query = ref('');
 const issues = ref([]);
 const loading = ref(true);
@@ -89,7 +91,7 @@ const failed = ref('');
 const conflict = ref(false);
 const creating = ref(false);
 
-const narrowed = computed(() => filtered({ who: who.value, priority: priority.value, milestone: milestone.value, q: query.value }));
+const narrowed = computed(() => filtered({ who: who.value, priority: priority.value, milestone: milestone.value, blocked: blocked.value, q: query.value }));
 const linkOf = (issue) => link(`/issues/${issue.identifier}`);
 
 watch(view, (v) => {
@@ -107,7 +109,7 @@ async function load({ quiet = false } = {}) {
   if (!quiet) loading.value = true;
   try {
     const rows = await loadAllIssues(api, props.teamId, issueQuery({
-      projectId: props.projectId, who: who.value, priority: priority.value, milestone: milestone.value, q: query.value,
+      projectId: props.projectId, who: who.value, priority: priority.value, milestone: milestone.value, blocked: blocked.value, q: query.value,
     }));
     if (id !== latest) return;
     // A row the tab saved since this read left is newer than the read's.
@@ -134,7 +136,7 @@ function reload() {
 }
 
 // A filter reads again at once, the search as typing pauses.
-watch([who, priority, milestone], () => load({ quiet: true }));
+watch([who, priority, milestone, blocked], () => load({ quiet: true }));
 watch(query, () => reloadSoon());
 
 // A card moved on the board: shown where it was dropped, then saved, one
