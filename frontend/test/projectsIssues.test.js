@@ -12,6 +12,7 @@ import IssueRow from '../src/components/projects/IssueRow.vue';
 import IssueList from '../src/components/projects/IssueList.vue';
 import IssueBoard from '../src/components/projects/IssueBoard.vue';
 import IssuesToolbar from '../src/components/projects/IssuesToolbar.vue';
+import ItemPicker from '../src/components/ItemPicker.vue';
 import SubIssueRing from '../src/components/projects/SubIssueRing.vue';
 import { useTooltipStore } from '../src/stores/tooltipStore';
 import { resetShortcuts } from '../src/composables/useKeyboardShortcuts';
@@ -839,6 +840,20 @@ describe('IssuesToolbar', () => {
     expect($('[data-test=filter-priority] [data-test=picker-label]').textContent).toBe('High');
     await choose($, $$, 'filter-priority', 'Not blocked');
     expect(model.blocked.value).toBe('notblocked');
+  });
+
+  it('names the second kind alone when nothing of the first is chosen, and a search finds both kinds', async () => {
+    const items = Array.from({ length: 12 }, (_, i) => ({ value: `v${i}`, label: `Item ${i}` }));
+    const { $, $$ } = mount(ItemPicker, { modelValue: 'gone', items, extra: [{ value: 'blocked', label: 'Blocked' }], extraValue: 'blocked', placeholder: 'Pick' });
+    expect($('[data-test=picker-label]').textContent).toBe('Blocked');
+    $('[data-test=picker]').click();
+    await tick();
+    const field = $('[data-test=picker-search]');
+    field.value = 'blo';
+    field.dispatchEvent(new Event('input'));
+    await tick();
+    expect($$('[data-test=picker-option]').map((o) => o.dataset.value)).toEqual(['blocked']);
+    expect($('[data-test=picker-separator]')).not.toBeNull();
   });
 
   it('reaches Blocked and Not blocked with the keys, past the separator', async () => {
