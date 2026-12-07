@@ -4659,6 +4659,47 @@ paths:
         '403': { $ref: '#/components/responses/AccessDenied' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /teams/{teamId}/issues/{issueId}/links:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/IssueId'
+    post:
+      tags: [Team issues]
+      summary: Link a Pano doc or a URL to an issue
+      description: 'By hand; the links in the messages and the body of its tasks are copied on by the server. Exactly one of `docId` and `url`. A doc of your own is shared with the team in the same change; anyone else''s must already be shared with it. A URL is http or https, at most 2048 characters; one to a Pano doc on this server is linked as that doc, and one to the issue itself is refused. A link removed before is shown again. 409 when the issue already shows the link; 429 at its cap of links, removed ones included.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IssueLinkRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IssueLink' }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/TeamRefused' }
+        '422': { $ref: '#/components/responses/TeamRefused' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /teams/{teamId}/issues/{issueId}/links/{linkId}:
+    parameters:
+      - $ref: '#/components/parameters/TeamId'
+      - $ref: '#/components/parameters/IssueId'
+      - { name: linkId, in: path, required: true, schema: { type: string }, description: Link ID (base62). }
+    delete:
+      tags: [Team issues]
+      summary: Remove a link from an issue
+      description: 'Any member. The link is hidden for good: a later mention in one of its tasks does not bring it back, and it still counts toward the cap. A Pano doc stays shared with the team.'
+      responses:
+        '204': { description: Done }
+        '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/AccessDenied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /teams/{teamId}/pano:
     parameters:
       - $ref: '#/components/parameters/TeamId'
@@ -6668,6 +6709,35 @@ components:
           type: array
           description: The tasks that work or worked on it, newest first.
           items: { $ref: '#/components/schemas/IssueTask' }
+        links:
+          type: array
+          description: Its links, oldest first, without removed ones or expired Pano docs.
+          items: { $ref: '#/components/schemas/IssueLink' }
+    IssueLink:
+      type: object
+      properties:
+        id: { type: string }
+        issueId: { type: string }
+        kind: { type: string, enum: [task, pullRequest, issue, run, pano, external] }
+        provider: { type: string, enum: [agentrq, github, gitlab, other] }
+        url: { type: string, description: Absent for a Pano doc. }
+        docId: { type: string, description: The Pano doc's ID; absent for a URL. }
+        taskId: { type: string, description: The task a task link names. }
+        title: { type: string, description: 'The link''s name: a Pano doc''s title as it is now.' }
+        source: { type: string, enum: [manual, auto], description: 'Added by a member, or copied from one of its tasks.' }
+        fromTaskId: { type: string, description: The task an auto link was found in. }
+        fromTaskTitle: { type: string, description: 'That task''s title, while it still works on the issue.' }
+        addedBy: { $ref: '#/components/schemas/TeamOwner' }
+        byWorkspaceId: { type: string, description: The workspace whose agent added or wrote it. }
+        agent: { type: string, description: The agent that wrote it. }
+        workspace: { type: string, description: The team workspace that agent's workspace shows in. }
+        createdAt: { type: string, format: date-time }
+    IssueLinkRequest:
+      type: object
+      properties:
+        url: { type: string, maxLength: 2048 }
+        title: { type: string, description: 'A URL''s name; its page''s, built from the URL, otherwise.' }
+        docId: { type: string }
     SearchIssuesResponse:
       type: object
       properties:
@@ -6691,6 +6761,10 @@ components:
         taskId: { type: string, description: A linked or unlinked task. }
         taskTitle: { type: string }
         workspace: { type: string, description: The team workspace a linked or unlinked task shows in. }
+        linkId: { type: string, description: An added or removed link. }
+        linkKind: { type: string, enum: [task, pullRequest, issue, run, pano, external] }
+        linkTitle: { type: string }
+        linkUrl: { type: string, description: Absent for a Pano doc. }
         createdAt: { type: string, format: date-time }
     IssueHistoryResponse:
       type: object

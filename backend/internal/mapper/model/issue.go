@@ -116,3 +116,32 @@ func FromIssueModelToIssueEntity(m model.Issue, key string) entity.Issue {
 func IssueIdentifier(key string, number int64) string {
 	return key + "-" + strconv.FormatInt(number, 10)
 }
+
+// FromIssueLinkSourceModelToEntity is how a link reached an issue.
+func FromIssueLinkSourceModelToEntity(s model.IssueLinkSource) entity.IssueLinkSource {
+	switch s {
+	case model.IssueLinkSourceManual:
+		return entity.IssueLinkSourceManual
+	case model.IssueLinkSourceAuto:
+		return entity.IssueLinkSourceAuto
+	}
+	return entity.IssueLinkSourceUnknown
+}
+
+// FromIssueLinkModelToEntity is a stored issue link, with who added it, the
+// agent and team workspace that wrote it, and the task it came from.
+func FromIssueLinkModelToEntity(l model.IssueLink, adderName, adderPicture, agent, workspace, fromTaskTitle string) entity.IssueLink {
+	e := entity.IssueLink{
+		ID: l.ID, IssueID: l.IssueID, Kind: FromLinkKindModelToEntity(l.Kind), Provider: FromLinkProviderModelToEntity(l.Provider),
+		URL: l.URL, Title: l.Title, Source: FromIssueLinkSourceModelToEntity(l.Source), FromTaskID: l.FromTaskID,
+		FromTaskTitle: fromTaskTitle, AddedBy: owner(l.AddedByUserID, adderName, adderPicture), ByWorkspaceID: l.ByWorkspaceID,
+		Agent: agent, Workspace: workspace, CreatedAt: l.CreatedAt,
+	}
+	switch l.Kind {
+	case model.LinkKindPano:
+		e.DocID = l.TargetID
+	case model.LinkKindTask:
+		e.TaskID = l.TargetID
+	}
+	return e
+}

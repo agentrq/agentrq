@@ -72,6 +72,7 @@ func (c Controller) Reply(ctx context.Context, chatID string, text string, attac
 	if err := c.Repo.CreateMessage(ctx, msg); err != nil {
 		return 0, err
 	}
+	c.Links.FromMessage(ctx, m, msg)
 
 	c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
 		PubSubID: entity.PubSubTopicCRUD,
@@ -96,14 +97,20 @@ func (c Controller) Reply(ctx context.Context, chatID string, text string, attac
 // makes of it. An edit is no new message: nothing is notified, and the page
 // only reloads the task.
 func (c Controller) EditMessage(ctx context.Context, taskID, messageID int64, edit func(entity.Message) (string, []byte, error)) error {
-	if _, err := c.task(ctx, taskID); err != nil {
+	t, err := c.task(ctx, taskID)
+	if err != nil {
 		return err
 	}
+	var edited model.Message
 	if err := c.Repo.EditMessage(ctx, taskID, messageID, func(m model.Message) (string, []byte, error) {
-		return edit(modelMapper.FromMessageModelToMessageEntity(m))
+		text, metadata, err := edit(modelMapper.FromMessageModelToMessageEntity(m))
+		edited = m
+		edited.Text, edited.Metadata = text, metadata
+		return text, metadata, err
 	}); err != nil {
 		return err
 	}
+	c.Links.FromMessage(ctx, t, edited)
 	if latest, err := c.Repo.GetTask(ctx, c.workspaceID, taskID, c.uid()); err == nil {
 		c.publishTask(c.taskView(ctx, latest))
 	}
@@ -115,7 +122,8 @@ func (c Controller) EditMessage(ctx context.Context, taskID, messageID int64, ed
 // cannot be read again, as it always was.
 func (c Controller) UpdateMessageMetadata(ctx context.Context, taskID int64, messageID int64, metadata any) error {
 	existing := make(map[string]any)
-	if m, err := c.Repo.SystemGetMessage(ctx, messageID); err == nil && len(m.Metadata) > 0 {
+	m, err := c.Repo.SystemGetMessage(ctx, messageID)
+	if err == nil && len(m.Metadata) > 0 {
 		_ = json.Unmarshal(m.Metadata, &existing)
 	}
 
@@ -127,10 +135,12 @@ func (c Controller) UpdateMessageMetadata(ctx context.Context, taskID int64, mes
 	}
 
 	b, _ = json.Marshal(existing)
-	err := c.Repo.UpdateMessageMetadata(ctx, taskID, messageID, b)
+	err = c.Repo.UpdateMessageMetadata(ctx, taskID, messageID, b)
 	if err == nil {
 		uid := c.uid()
 		latest, _ := c.Repo.GetTask(ctx, c.workspaceID, taskID, uid)
+		m.Metadata = b
+		c.Links.FromMessage(ctx, latest, m)
 		c.publishTask(mapper.FromTaskEntityToEventView(modelMapper.FromTaskModelToTaskEntity(latest)))
 
 		// Slack and telemetry read it off the CRUD topic.

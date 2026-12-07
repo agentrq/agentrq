@@ -7,6 +7,7 @@ A team's issues, named by id or identifier (`ENG-42`). An identifier finds its t
 - `create` — In a `projectId`, with a `title`; `parentId` makes it a sub-issue (one level). 10 a minute at most
 - `update` — Only the fields sent change, with the `version` you read. `assigneeUserId` is a team member. `status` is refused while a task is open on it: it follows that task
 - `workOn` — Start a task on it in one of the person's workspaces (`workspaceId` from `workspace.list`, shared with the team with tasks visible; put on the project if it is not). The issue follows that task from then on. Refused while another is open
+- `addLink`, `removeLink` — A `url` or Pano `docId` by hand (its tasks' links arrive alone); a removed link stays removed
 - `history` — Who changed what, with which agent
 
 To dispatch: `search`, then `workOn`, then follow the task with `task.changes`.

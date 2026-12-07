@@ -8,6 +8,8 @@
  * a name this file does not know is shown as it came, never dropped.
  */
 
+import { withClock } from '../composables/useTimeFormat';
+
 export const PROJECT_STATUSES = [
   { value: 'backlog', label: 'Backlog' },
   { value: 'notstarted', label: 'Not started' },
@@ -20,7 +22,7 @@ export const PROJECT_STATUSES = [
 
 export const ISSUE_STATUSES = PROJECT_STATUSES.filter((s) => s.value !== 'archived');
 
-// Linear's scale, most pressing first.
+// The priority scale, most pressing first.
 export const PRIORITIES = [
   { value: 'urgent', label: 'Urgent' },
   { value: 'high', label: 'High' },
@@ -117,3 +119,117 @@ export const longDay = (d) => (isDay(d)
 
 /** Whether a calendar day is before today. */
 export const isPast = (d, now = new Date()) => isDay(d) && d < today(now);
+
+// ---------------------------------------------------------------------------
+// Issues in a list or on a board.
+
+/**
+ * A member as the issue screens show one: a picture, else an initial.
+ *
+ * @typedef {object} IssueMember
+ * @property {string} userId
+ * @property {string} [name]
+ * @property {string} [email]
+ * @property {string} [picture]
+ */
+
+/**
+ * One issue as a list row or a board card takes it. Names follow the design
+ * (Pano 0nCjb0R908y); status and priority are names, never numbers.
+ *
+ * @typedef {object} IssueRow
+ * @property {string} id
+ * @property {string} identifier "PLT-12": the team's key and the issue's number in the team
+ * @property {string} title
+ * @property {string} status backlog, notstarted, ongoing, blocked, completed or rejected
+ * @property {string} priority urgent, high, medium, low or none
+ * @property {number} sortOrder its place in its status's column, lowest first
+ * @property {string} [parentId] the parent issue's id; "" or absent at the top level
+ * @property {IssueMember | null} [assignee] the member someone picked; Mine filters by it
+ * @property {IssueMember | null} [worker] the last person: the current task's owner, null before any task
+ * @property {string} [agent] the agent that last worked in the current task
+ * @property {string} [workspaceName] the current task's workspace
+ * @property {string} [openTaskId] the open task, while there is one: the status then follows it
+ * @property {{ completed: number, total: number }} [subIssues] for an issue with sub-issues
+ * @property {{ id: string, name: string } | null} [milestone]
+ * @property {string} updatedAt ISO time of its last change
+ */
+
+/**
+ * What IssuePerson shows for an issue: the last person, their workspace and
+ * agent, once work has started; null before.
+ *
+ * @param {IssueRow} issue
+ */
+export const lastWorker = (issue) => (issue.worker
+  ? { owner: issue.worker, workspace: issue.workspaceName || '', agent: issue.agent || '' }
+  : null);
+
+/** Whether an issue's status follows an open task, so no hand may move it. */
+export const followsTask = (issue) => Boolean(issue.openTaskId);
+
+/** The people filter's own choices; any other value is a member's userId, and '' is anyone. */
+export const PEOPLE = { mine: 'mine', worked: 'worked', unassigned: 'unassigned' };
+
+export const LOCKED_TIP = 'Its status follows its task, so it moves on its own';
+
+/** Lowest `sortOrder` first; equal ones keep the order they came in. */
+export const bySortOrder = (a, b) => (a.sortOrder || 0) - (b.sortOrder || 0);
+
+/**
+ * A status's issues in reading order, each sub-issue right under its parent
+ * when the parent is among them, one step in. A sub-issue whose parent is
+ * elsewhere (another status, filtered out) stands at the top level, and so
+ * does one whose parent is itself nested: one level, and nothing dropped.
+ *
+ * @param {IssueRow[]} issues
+ * @returns {{ issue: IssueRow, depth: 0 | 1 }[]}
+ */
+export function nestIssues(issues) {
+  const sorted = [...issues].sort(bySortOrder);
+  const here = new Map(sorted.map((i) => [i.id, i]));
+  const top = (i) => !here.has(i.parentId);
+  const nested = (i) => !top(i) && top(here.get(i.parentId));
+  const out = [];
+  for (const issue of sorted) {
+    if (nested(issue)) continue;
+    out.push({ issue, depth: 0 });
+    for (const sub of sorted) if (sub.parentId === issue.id && nested(sub)) out.push({ issue: sub, depth: 1 });
+  }
+  return out;
+}
+
+/**
+ * The `sortOrder` that puts an issue between two neighbours in a column:
+ * halfway, or a step past the one neighbour there is, or 0 alone.
+ *
+ * @param {IssueRow | undefined} before
+ * @param {IssueRow | undefined} after
+ */
+export function orderBetween(before, after) {
+  if (before && after) return ((before.sortOrder || 0) + (after.sortOrder || 0)) / 2;
+  if (before) return (before.sortOrder || 0) + 1;
+  if (after) return (after.sortOrder || 0) - 1;
+  return 0;
+}
+
+/** "12m", "3h", "2d", "Nov 4": as short as a fixed slot at a row's end allows. */
+export function shortAgo(at, now = Date.now()) {
+  const ms = now - new Date(at).getTime();
+  if (!(ms >= 0)) return '';
+  const m = Math.floor(ms / 60000);
+  if (m < 1) return 'now';
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h`;
+  const d = Math.floor(h / 24);
+  if (d < 30) return `${d}d`;
+  return new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+/** "Dec 6, 14:05", on the account's clock; "" for no time. */
+export function moment(at, format) {
+  const d = new Date(at);
+  if (!at || Number.isNaN(d.getTime())) return '';
+  return `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${d.toLocaleTimeString('en-US', withClock({ hour: '2-digit', minute: '2-digit' }, format))}`;
+}

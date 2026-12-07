@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/issuelink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -66,6 +67,10 @@ type (
 		// TaskAgents names the agents in a task's history. Nil leaves them
 		// unnamed.
 		TaskAgents TaskAgentNames
+		// IssueLinks copies the links of a message, or of a new task's
+		// body, on a task working on a team's issue onto the issue; nil
+		// copies none.
+		IssueLinks *issuelink.Copier
 	}
 
 	// TaskAgentNames is the part of the taskagent controller a task's
@@ -136,6 +141,7 @@ type (
 		gitBreakerMu   sync.Mutex
 		gitBreakers    map[string]gitBreaker
 		memoryPeers    MemoryPeers
+		issueLinks     *issuelink.Copier
 	}
 
 	// MemoryPeers lists the members' workspaces whose memory userID's
@@ -175,6 +181,7 @@ func New(p Params) Controller {
 		gitSyncNotify:    make(chan struct{}, 1),
 		gitSyncDelay:     gitSyncDelay,
 		memoryPeers:      p.MemoryPeers,
+		issueLinks:       p.IssueLinks,
 	}
 }
 

@@ -135,7 +135,7 @@ func newTeamPartsRig(t *testing.T) *tpRig {
 	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{},
 		&model.TeamWorkspace{}, &model.Task{}, &model.TaskStateTransition{}, &model.Agent{}, &model.PanoDoc{}, &model.PanoDocShare{},
 		&model.TeamManagementActivity{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{},
-		&model.Issue{}, &model.IssueActivity{}, &model.TeamIssueCounter{}); err != nil {
+		&model.Issue{}, &model.IssueActivity{}, &model.TeamIssueCounter{}, &model.IssueLink{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range []any{
@@ -499,6 +499,21 @@ func TestTeamParts_Issues(t *testing.T) {
 		t.Errorf("work on it: %v", work)
 	}
 	g.refused(t, alice, "issue", "workOn", map[string]any{"issueId": "ENG-8", "workspaceId": id62(tpBackend)}, "already has an open task")
+
+	// Links by hand; a removed one stays removed.
+	l := g.ok(t, alice, "issue", "addLink", map[string]any{"issueId": "ENG-8", "url": "https://github.com/o/r/pull/12"})
+	if l["kind"] != "pullRequest" || l["byWorkspaceId"] != id62(tpSupervisor) {
+		t.Errorf("link %v", l)
+	}
+	g.refused(t, alice, "issue", "addLink", map[string]any{"issueId": "ENG-8", "url": "https://github.com/o/r/pull/12/files"}, "already")
+	g.refused(t, alice, "issue", "addLink", map[string]any{"issueId": "ENG-8", "docId": "!"}, `docId "!" is not an id`)
+	g.refused(t, alice, "issue", "addLink", map[string]any{"issueId": "ENG-99", "url": "https://x.io"}, "not found")
+	if res := g.call(alice, "issue", "removeLink", map[string]any{"issueId": "ENG-8", "linkId": l["id"]}); res.isError || res.text != "link removed" {
+		t.Errorf("remove the link: %+v", res)
+	}
+	g.refused(t, alice, "issue", "removeLink", map[string]any{"issueId": "ENG-8", "linkId": id62(424242)}, "not found")
+	g.refused(t, alice, "issue", "removeLink", map[string]any{"issueId": "ENG-8", "linkId": "!"}, `linkId "!" is not an id`)
+	g.refused(t, alice, "issue", "removeLink", map[string]any{"issueId": "ENG-99", "linkId": l["id"]}, "not found")
 
 	// History, paged.
 	h := g.ok(t, alice, "issue", "history", map[string]any{"issueId": "ENG-8", "limit": 2})

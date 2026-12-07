@@ -80,6 +80,18 @@ type (
 		ChosenModel      string `json:"chosenModel,omitempty" jsonschema:"The model to run it with"`
 		ChosenEffort     string `json:"chosenEffort,omitempty" jsonschema:"The reasoning level to run it at"`
 	}
+	AddIssueLinkParams struct {
+		TeamID  string `json:"teamId,omitempty" jsonschema:"The team; needed only for an id when the account is in more than one team"`
+		IssueID string `json:"issueId" jsonschema:"The issue's id, or its identifier like ENG-42"`
+		URL     string `json:"url,omitempty" jsonschema:"An http or https URL, such as a pull request; send url or docId"`
+		DocID   string `json:"docId,omitempty" jsonschema:"A Pano doc's id: one of the account's is shared with the team at the same time"`
+		Title   string `json:"title,omitempty" jsonschema:"The link's title; worked out from the URL when left out"`
+	}
+	RemoveIssueLinkParams struct {
+		TeamID  string `json:"teamId,omitempty" jsonschema:"The team; needed only for an id when the account is in more than one team"`
+		IssueID string `json:"issueId" jsonschema:"The issue's id, or its identifier like ENG-42"`
+		LinkID  string `json:"linkId" jsonschema:"The link's id, from the issue's get"`
+	}
 	IssueHistoryParams struct {
 		TeamID  string `json:"teamId,omitempty" jsonschema:"The team; needed only for an id when the account is in more than one team"`
 		IssueID string `json:"issueId" jsonschema:"The issue's id, or its identifier like ENG-42"`
@@ -100,6 +112,7 @@ const issueToolDescription = "File, find and dispatch a team's issues. An issue 
 	"create (projectId, title, and optional description, status, priority, milestoneId, parentId for a sub-issue, assigneeUserId, dueDate): at most 10 a minute. " +
 	"update (issueId, version): changes only the fields sent; status is refused while a task is open on it. " +
 	"workOn (issueId, workspaceId): starts a task on it in one of the account's workspaces shared with the team, refused while another is open. " +
+	"addLink (issueId, url or docId) and removeLink (issueId, linkId): links its tasks' messages do not already bring; a removed link stays removed. " +
 	"history (issueId): what changed, and who did it. Issues are deleted only from the page."
 
 func (s *WorkspaceServer) issueActions() []mcpevent.ToolAction {
@@ -120,6 +133,11 @@ func (s *WorkspaceServer) issueActions() []mcpevent.ToolAction {
 		mcpevent.NewToolAction("workOn", "Start a task on an issue in one of the account's workspaces.", s.handleWorkOnIssue).
 			WithDetails("As the page's Work on it in my workspace: the workspace is shared with the team with its tasks visible, and is put on the project if it is not yet. The task carries the issue's identifier, title, description and link; the issue gets the person as its assignee if it has none, and follows the task from then on. Refused while another task is open on the issue.").
 			WithExample(`{"issueId": "ENG-42", "workspaceId": "0ZzhYQG2qtl"}`),
+		mcpevent.NewToolAction("addLink", "Link a URL or a Pano doc to an issue.", s.handleAddIssueLink).
+			WithDetails("Links in its tasks' messages are copied onto it without a call. Send url or docId; one of the account's own Pano docs is shared with the team at the same time.").
+			WithExample(`{"issueId": "ENG-42", "url": "https://github.com/o/r/pull/12"}`),
+		mcpevent.NewToolAction("removeLink", "Remove a link from an issue; a later mention of it does not bring it back.", s.handleRemoveIssueLink).
+			WithExample(`{"issueId": "ENG-42", "linkId": "0nCwjwkkEqK"}`),
 		mcpevent.NewToolAction("history", "Read an issue's history, oldest first: who changed what, with which agent.", s.handleIssueHistory).
 			WithExample(`{"issueId": "ENG-42"}`).
 			ReadOnly(),
@@ -289,4 +307,42 @@ func (s *WorkspaceServer) handleIssueHistory(ctx context.Context, req *mcp.CallT
 		return errorResponse(err), nil, nil
 	}
 	return textResponse(string(apiMapper.FromIssueActivityPageEntityToHTTPResponse(page))), nil, nil
+}
+
+func (s *WorkspaceServer) handleAddIssueLink(ctx context.Context, req *mcp.CallToolRequest, args AddIssueLinkParams) (*mcp.CallToolResult, any, error) {
+	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "addIssueLink", 0)
+	if err := s.issuesReady(); err != nil {
+		return errorResponse(err), nil, nil
+	}
+	ref, err := s.issueID(ctx, caller(ctx), args.TeamID, args.IssueID)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	rq := apiMapper.FromIssueLinkRequestViewToAddIssueLinkRequestEntity(view.IssueLinkRequest{URL: args.URL, DocID: args.DocID, Title: args.Title}, ref)
+	if rq == nil {
+		return errorResponse(fmt.Errorf("docId %q is not an id", args.DocID)), nil, nil
+	}
+	l, err := s.issues.AddLink(s.asSupervisor(ctx, req), *rq)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	return textResponse(string(apiMapper.FromIssueLinkEntityToHTTPResponse(l))), nil, nil
+}
+
+func (s *WorkspaceServer) handleRemoveIssueLink(ctx context.Context, req *mcp.CallToolRequest, args RemoveIssueLinkParams) (*mcp.CallToolResult, any, error) {
+	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "removeIssueLink", 0)
+	if err := s.issuesReady(); err != nil {
+		return errorResponse(err), nil, nil
+	}
+	ref, err := s.issueID(ctx, caller(ctx), args.TeamID, args.IssueID)
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	if ref.ID, err = partID("linkId", args.LinkID); err != nil {
+		return errorResponse(err), nil, nil
+	}
+	if err := s.issues.RemoveLink(s.asSupervisor(ctx, req), ref); err != nil {
+		return errorResponse(err), nil, nil
+	}
+	return textResponse("link removed"), nil, nil
 }

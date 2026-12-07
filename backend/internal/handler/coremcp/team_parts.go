@@ -42,6 +42,8 @@ type IssueTools interface {
 	UpdateIssue(ctx context.Context, req entity.UpdateIssueRequest) (entity.Issue, error)
 	WorkOnIssue(ctx context.Context, req entity.WorkOnIssueRequest) (entity.WorkOnIssueResponse, error)
 	ListHistory(ctx context.Context, ref entity.IssueRef) (entity.IssueActivityPage, error)
+	AddLink(ctx context.Context, req entity.AddIssueLinkRequest) (entity.IssueLink, error)
+	RemoveLink(ctx context.Context, ref entity.IssueRef) error
 }
 
 // TeamLister lists the teams an account is in.

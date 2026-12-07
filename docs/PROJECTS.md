@@ -33,7 +33,7 @@ A project links to Pano docs and to anything with a URL. Pull requests, issues a
 
 - **A Pano doc of your own** is shared with the team as you link it, so every member can read it. Removing the link leaves it shared; unshare it from the doc.
 - **A teammate's doc** can be linked once it is shared with the team.
-- A link to a doc goes when the doc is deleted, expires or is unshared from the team.
+- A link to a doc goes when the doc is deleted, expires or is unshared from the team, on projects and issues alike.
 
 ## Workspaces
 
@@ -49,6 +49,8 @@ While its task runs, **the issue follows it**: started, blocked, completed or re
 
 Every change is kept in the issue's history: who changed what, from what, to what.
 
+**An issue collects its links.** When an agent's reply, a card or a message on a task working on the issue holds a link, such as a pull request, a run or a Pano doc, the issue shows it too, with the task and the agent it came from. So does the body of a task started from the issue. A Pano doc is shown only while it is shared with the team. You can add a link by hand or remove one; a removed link stays removed when it is mentioned again, until you add it back.
+
 A project shows how many of its issues are done, and who is working on them now.
 
 ## Your supervisor can
@@ -58,6 +60,7 @@ Your supervisor agent works on every project of your teams, as you do on the pag
 - find projects and issues, by words of a name or title or by an identifier like `ENG-42`; archived projects and their issues are left out of its searches, though it can still open one by its id;
 - create and update projects, their milestones and links, and file and update issues, sub-issues included; the assignee is a member, and the status is set by hand only while no task is open on the issue;
 - start work on an issue in one of your workspaces shared with the team (`workOn`), as **Work on it in my workspace** does; the issue then follows that task;
+- add and remove an issue's links;
 - read an issue's history.
 
 It cannot delete anything: projects, milestones and issues are deleted from the page. What it creates or changes is recorded as your supervisor workspace and its agent, and its creations count against the same limits as yours. When you are in more than one team it names the team; when two of your teams use the same key, it names the team with the identifier.
@@ -68,4 +71,4 @@ When a member leaves or is removed, their projects and issues stay. Projects the
 
 ## Limits
 
-The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), and how many milestones, links, workspaces and issues one project may hold. Each account may create one issue a second and ten a minute. A change past a limit is refused, naming it. An admin can also turn projects off. See [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#teams).
+The server's admin sets how many projects a team may have, how many of them may be active (not completed, rejected or archived), how many milestones, links, workspaces and issues one project may hold, and how many links one issue may hold, removed ones included. Each account may create one issue a second and ten a minute. A change past a limit is refused, naming it. An admin can also turn projects off. See [SETUP_PRODUCTION.md](SETUP_PRODUCTION.md#teams).
