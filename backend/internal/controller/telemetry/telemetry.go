@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
@@ -824,8 +825,8 @@ func (c *controller) recordMCPClient(id int64, name, version string) {
 
 	err := c.db.Conn(context.Background()).Clauses(clause.OnConflict{DoNothing: true}).Create(&model.MCPClient{
 		ID:      id,
-		Name:    name,
-		Version: version,
+		Name:    column.Fit(name, 255),
+		Version: column.Fit(version, 64),
 	}).Error
 	if err != nil {
 		zlog.Error().Err(err).Int64("client_id", id).Msg("[telemetry] failed to record mcp client")

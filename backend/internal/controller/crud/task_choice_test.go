@@ -51,7 +51,7 @@ func TestCreateTask_KeepsTheChoiceAsIDs(t *testing.T) {
 		return m, nil
 	})
 	resp, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr,
-		Task: entity.Task{WorkspaceID: 1, Title: "t", ChosenAgent: " claude-acp ", ChosenModel: "opus", ChosenEffort: "high"}})
+		Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", ChosenAgent: " claude-acp ", ChosenModel: "opus", ChosenEffort: "high"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestCreateTask_NoAgentIsNoChoice(t *testing.T) {
 			agent = "claude-acp"
 		}
 		resp, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr,
-			Task: entity.Task{WorkspaceID: 1, Title: "t", ChosenAgent: agent, ChosenModel: "opus", ChosenEffort: "high"}})
+			Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", ChosenAgent: agent, ChosenModel: "opus", ChosenEffort: "high"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -105,7 +105,7 @@ func TestCreateTask_AgentWithoutALevel(t *testing.T) {
 		return m, nil
 	})
 	resp, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr,
-		Task: entity.Task{WorkspaceID: 1, Title: "t", ChosenAgent: "claude-acp", ChosenModel: "opus", ChosenEffort: "  "}})
+		Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", ChosenAgent: "claude-acp", ChosenModel: "opus", ChosenEffort: "  "}})
 	if err != nil {
 		t.Fatal(err)
 	}

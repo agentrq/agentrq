@@ -14,6 +14,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	machinerules "github.com/agentrq/agentrq/backend/internal/controller/machine"
+	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
@@ -151,7 +152,7 @@ func (c *controller) RecordAvailableVersion(ctx context.Context, req entity.Reco
 	if req.MachineID == 0 {
 		return fmt.Errorf("invalid machine id")
 	}
-	return c.repository.RecordAvailableVersion(ctx, req.MachineID, req.Version)
+	return c.repository.RecordAvailableVersion(ctx, req.MachineID, column.Fit(req.Version, 64))
 }
 
 // ApproveMachineUpdate reads the machine an approval is for.
@@ -227,7 +228,7 @@ func (c *controller) RecordMachineVersion(ctx context.Context, req entity.Record
 	if req.MachineID == 0 {
 		return fmt.Errorf("invalid machine id")
 	}
-	return c.repository.RecordMachineVersion(ctx, req.MachineID, req.Version)
+	return c.repository.RecordMachineVersion(ctx, req.MachineID, column.Fit(req.Version, 64))
 }
 
 // RecordMachineMetrics stores the latest snapshot and nothing historical.

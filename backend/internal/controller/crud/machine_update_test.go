@@ -6,7 +6,9 @@ package crud
 
 import (
 	"errors"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/golang/mock/gomock"
 	"github.com/mustafaturan/monoflake"
@@ -199,5 +201,40 @@ func TestRestoredIsStickyAcrossLaterReports(t *testing.T) {
 		MachineID: 7,
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A daemon's version reports are cut to their column; a daemon is not
+// necessarily one of ours.
+func TestRecordedVersionsFit(t *testing.T) {
+	long, want := strings.Repeat("9", 100), strings.Repeat("9", 64)
+	env := newTestController(t)
+	env.repo.EXPECT().RecordAvailableVersion(gomock.Any(), int64(11), want).Return(nil)
+	env.repo.EXPECT().RecordMachineVersion(gomock.Any(), int64(11), want).Return(nil)
+	if err := env.controller.RecordAvailableVersion(t.Context(), entity.RecordAvailableVersionRequest{MachineID: 11, Version: long}); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.controller.RecordMachineVersion(t.Context(), entity.RecordMachineVersionRequest{MachineID: 11, Version: long}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A machine's name is cut by characters: a byte cut split a CJK name, and
+// Postgres refused the rename.
+func TestTrimCutsByCharacters(t *testing.T) {
+	got := trim("  "+strings.Repeat("機", 130)+"  ", 128)
+	if !utf8.ValidString(got) || utf8.RuneCountInString(got) != 128 {
+		t.Errorf("trim gave %d characters (valid UTF-8: %v), want 128", utf8.RuneCountInString(got), utf8.ValidString(got))
+	}
+	if got := trim("  host  ", 128); got != "host" {
+		t.Errorf("trim = %q, want host", got)
+	}
+}
+
+// A git sync error is cut by characters to its column.
+func TestGitSyncErrorFits(t *testing.T) {
+	got := gitSyncError(errors.New(strings.Repeat("é", 600)))
+	if !utf8.ValidString(got) || utf8.RuneCountInString(got) != maxGitSyncError {
+		t.Errorf("error kept %d characters (valid UTF-8: %v), want %d", utf8.RuneCountInString(got), utf8.ValidString(got), maxGitSyncError)
 	}
 }

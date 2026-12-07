@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
+	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -105,7 +106,7 @@ func (c *controller) SaveSubscription(ctx context.Context, req entity.SavePushSu
 		Endpoint:    req.Endpoint,
 		P256dh:      req.P256dh,
 		Auth:        req.Auth,
-		UserAgent:   req.UserAgent,
+		UserAgent:   column.Fit(req.UserAgent, 255),
 		Types:       strings.Join(req.Types, ","),
 	}
 	return c.repo.SavePushSubscription(ctx, sub)

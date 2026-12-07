@@ -63,19 +63,19 @@ func TestCreateTask_Refusals(t *testing.T) {
 	t.Run("rate limited before anything is read", func(t *testing.T) {
 		e := newTestController(t)
 		e.controller.(*controller).limiter = &denyTaskLimiter{}
-		_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{WorkspaceID: 1}})
+		_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{Assignee: "agent", WorkspaceID: 1}})
 		wantErrText(t, "CreateTask", err, "rate limit exceeded")
 	})
 	t.Run("unknown status", func(t *testing.T) {
 		e := newTestController(t)
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
-		_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{WorkspaceID: 1, Status: "done"}})
+		_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Status: "done"}})
 		wantErrText(t, "CreateTask", err, "invalid task status: done")
 	})
 	t.Run("cron without a schedule", func(t *testing.T) {
 		e := newTestController(t)
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
-		_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{WorkspaceID: 1, Status: "cron"}})
+		_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Status: "cron"}})
 		wantErrText(t, "CreateTask", err, "cron_schedule is required")
 	})
 }
@@ -100,7 +100,7 @@ func TestCreateTask_CompletionTriggers(t *testing.T) {
 		e := newTestController(t)
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 		e.repo.EXPECT().GetWorkflow(gomock.Any(), int64(7), testUserID).Return(model.Workflow{ID: 7, Name: "release", StartEventID: 70}, nil)
-		saved, err := create(t, e, entity.Task{WorkflowID: 7})
+		saved, err := create(t, e, entity.Task{Assignee: "agent", WorkflowID: 7})
 		if err != nil {
 			t.Fatalf("CreateTask: %v", err)
 		}
@@ -111,7 +111,7 @@ func TestCreateTask_CompletionTriggers(t *testing.T) {
 	t.Run("an event fires itself", func(t *testing.T) {
 		e := newTestController(t)
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
-		saved, err := create(t, e, entity.Task{EventID: 80})
+		saved, err := create(t, e, entity.Task{Assignee: "agent", EventID: 80})
 		if err != nil {
 			t.Fatalf("CreateTask: %v", err)
 		}
@@ -124,7 +124,7 @@ func TestCreateTask_CompletionTriggers(t *testing.T) {
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 		e.idgen.EXPECT().NextID().Return(int64(42))
 		e.repo.EXPECT().GetWorkflow(gomock.Any(), int64(7), testUserID).Return(model.Workflow{}, base.ErrNotFound)
-		_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{WorkspaceID: 1, WorkflowID: 7}})
+		_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{Assignee: "agent", WorkspaceID: 1, WorkflowID: 7}})
 		wantErrText(t, "CreateTask", err, "workflow not found")
 	})
 	t.Run("a workflow with no start event", func(t *testing.T) {
@@ -132,7 +132,7 @@ func TestCreateTask_CompletionTriggers(t *testing.T) {
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 		e.idgen.EXPECT().NextID().Return(int64(42))
 		e.repo.EXPECT().GetWorkflow(gomock.Any(), int64(7), testUserID).Return(model.Workflow{ID: 7, Name: "release"}, nil)
-		_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{WorkspaceID: 1, WorkflowID: 7}})
+		_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{Assignee: "agent", WorkspaceID: 1, WorkflowID: 7}})
 		wantErrText(t, "CreateTask", err, `workflow "release" has no start event yet`)
 	})
 }
@@ -270,7 +270,7 @@ func TestUpdateTaskAssignee_RefusesAnUnknownAssignee(t *testing.T) {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1}, nil)
 	_, err := e.controller.UpdateTaskAssignee(context.Background(), entity.UpdateTaskAssigneeRequest{WorkspaceID: 1, TaskID: 10, Assignee: "robot", UserID: testUserIDStr})
-	wantErrText(t, "UpdateTaskAssignee", err, "invalid assignee: robot")
+	wantErrIs(t, "UpdateTaskAssignee", err, entity.ErrInvalidAssignee)
 }
 
 // Clearing a schedule turns the template into an ordinary task, to be started.
@@ -469,4 +469,15 @@ func TestGetGlobalTaskStats(t *testing.T) {
 	e.repo.EXPECT().GetGlobalTaskStats(gomock.Any(), testUserID).Return(int64(0), int64(0), errDBDown)
 	_, err = e.controller.GetGlobalTaskStats(context.Background(), testUserIDStr)
 	wantErrIs(t, "GetGlobalTaskStats", err, errDBDown)
+}
+
+// A task goes to a human or an agent: anything else, nothing included, is
+// refused before the workspace is read. Only the REST API leaves it to the
+// caller; every other path fills in its own default.
+func TestCreateTask_RefusesAnUnknownAssignee(t *testing.T) {
+	for _, assignee := range []string{"", "robot", "a-very-long-assignee"} {
+		e := newTestController(t)
+		_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr, Task: entity.Task{WorkspaceID: 1, Assignee: assignee}})
+		wantErrIs(t, "CreateTask "+assignee, err, entity.ErrInvalidAssignee)
+	}
 }

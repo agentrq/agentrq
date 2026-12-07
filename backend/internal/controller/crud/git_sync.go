@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -495,10 +496,7 @@ func gitSyncError(err error) string {
 	if errors.As(err, &se) {
 		msg = se.Message
 	}
-	if len(msg) > maxGitSyncError {
-		msg = msg[:maxGitSyncError]
-	}
-	return msg
+	return column.Fit(msg, maxGitSyncError)
 }
 
 // pushGitFiles pushes snap with the token row's provider gives its owner.

@@ -2006,6 +2006,8 @@ paths:
         hourly is rejected.
 
         `title` may be left out, and the task is then called `Untitled`.
+
+        `task.assignee` is required: `human` or `agent` (422 otherwise).
       requestBody:
         required: true
         content:

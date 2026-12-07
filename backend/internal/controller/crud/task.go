@@ -59,6 +59,9 @@ func (c *controller) CreateTask(ctx context.Context, req entity.CreateTaskReques
 		return nil, fmt.Errorf("rate limit exceeded")
 	}
 
+	if !validAssignee(req.Task.Assignee) {
+		return nil, entity.ErrInvalidAssignee
+	}
 	w, err := c.ensureActiveWorkspace(ctx, req.Task.WorkspaceID, req.UserID)
 	if err != nil {
 		return nil, err
@@ -747,8 +750,8 @@ func (c *controller) UpdateTaskAssignee(ctx context.Context, req entity.UpdateTa
 		return nil, err
 	}
 
-	if req.Assignee != "human" && req.Assignee != "agent" {
-		return nil, fmt.Errorf("invalid assignee: %s", req.Assignee)
+	if !validAssignee(req.Assignee) {
+		return nil, entity.ErrInvalidAssignee
 	}
 
 	m.Assignee = req.Assignee
@@ -1327,4 +1330,9 @@ func (c *controller) GetTaskOverview(ctx context.Context, userID string) (*entit
 func (c *controller) GetWorkspaceTaskCounts(ctx context.Context, req entity.GetWorkspaceTaskCountsRequest) (map[string]int64, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	return c.repository.GetWorkspaceTaskCountsByCategory(ctx, req.WorkspaceID, uid)
+}
+
+// validAssignee is who a task can be given to.
+func validAssignee(a string) bool {
+	return a == "human" || a == "agent"
 }

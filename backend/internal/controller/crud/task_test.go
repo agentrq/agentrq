@@ -42,7 +42,7 @@ func TestCreateTask_Success(t *testing.T) {
 
 	resp, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID: testUserIDStr,
-		Task:   entity.Task{WorkspaceID: 1, Title: "My task"},
+		Task:   entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "My task"},
 	})
 
 	if err != nil {
@@ -84,7 +84,7 @@ func TestCreateTask_BySupervisorRecordsTheSupervisorWorkspace(t *testing.T) {
 
 			resp, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 				UserID:       testUserIDStr,
-				Task:         entity.Task{WorkspaceID: 1, Title: "Delegated", CreatedBy: "agent"},
+				Task:         entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "Delegated", CreatedBy: "agent"},
 				BySupervisor: tc.bySupervisor,
 			})
 			if err != nil {
@@ -106,7 +106,7 @@ func TestCreateTask_BySupervisorFailsWhenTheLookupFails(t *testing.T) {
 
 	_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID:       testUserIDStr,
-		Task:         entity.Task{WorkspaceID: 1, Title: "Delegated", CreatedBy: "agent"},
+		Task:         entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "Delegated", CreatedBy: "agent"},
 		BySupervisor: true,
 	})
 	if err == nil || err.Error() != "database unavailable" {
@@ -133,7 +133,7 @@ func TestCreateTask_AgentInheritYOLO(t *testing.T) {
 
 	resp, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID: testUserIDStr,
-		Task:   entity.Task{WorkspaceID: 1, Title: "Agent Task", CreatedBy: "agent", AllowAllCommands: false},
+		Task:   entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "Agent Task", CreatedBy: "agent", AllowAllCommands: false},
 	})
 
 	if err != nil {
@@ -164,7 +164,7 @@ func TestCreateTask_HumanOverrideYOLO(t *testing.T) {
 
 	resp, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID: testUserIDStr,
-		Task:   entity.Task{WorkspaceID: 1, Title: "Human Task", CreatedBy: "human", AllowAllCommands: false},
+		Task:   entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "Human Task", CreatedBy: "human", AllowAllCommands: false},
 	})
 
 	if err != nil {
@@ -219,7 +219,7 @@ func TestCreateTask_BlankTitleIsUntitled(t *testing.T) {
 
 			resp, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 				UserID: testUserIDStr,
-				Task:   entity.Task{WorkspaceID: 1, Title: title, Body: "Fix the login page", CreatedBy: "human"},
+				Task:   entity.Task{Assignee: "agent", WorkspaceID: 1, Title: title, Body: "Fix the login page", CreatedBy: "human"},
 			})
 			if err != nil {
 				t.Fatalf("CreateTask returned %v, want the task created", err)
@@ -242,7 +242,7 @@ func TestCreateTask_ArchivedWorkspace(t *testing.T) {
 
 	_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID: testUserIDStr,
-		Task:   entity.Task{WorkspaceID: 1, Title: "t"},
+		Task:   entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t"},
 	})
 
 	if err == nil {
@@ -257,7 +257,7 @@ func TestCreateTask_InvalidCronSchedule(t *testing.T) {
 
 	_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID: testUserIDStr,
-		Task:   entity.Task{WorkspaceID: 1, Title: "t", Status: "cron", CronSchedule: "not-a-cron"},
+		Task:   entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", Status: "cron", CronSchedule: "not-a-cron"},
 	})
 
 	if err == nil {
@@ -276,7 +276,7 @@ func TestCreateTask_ValidCronSchedule(t *testing.T) {
 
 	resp, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID: testUserIDStr,
-		Task:   entity.Task{WorkspaceID: 1, Title: "t", Status: "cron", CronSchedule: "0 9 * * 1"},
+		Task:   entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", Status: "cron", CronSchedule: "0 9 * * 1"},
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -307,7 +307,7 @@ func TestCreateTask_AllowsSubHourlyCronWithHumanAudience(t *testing.T) {
 
 	resp, err := e.controller.CreateTask(ctx, entity.CreateTaskRequest{
 		UserID: testUserIDStr,
-		Task:   entity.Task{WorkspaceID: 1, Title: "t", CronSchedule: "*/15 * * * *"},
+		Task:   entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", CronSchedule: "*/15 * * * *"},
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -324,7 +324,7 @@ func TestCreateTask_RejectsSubHourlyCronWithoutHumanAudience(t *testing.T) {
 
 	_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID: testUserIDStr,
-		Task:   entity.Task{WorkspaceID: 1, Title: "t", CronSchedule: "*/15 * * * *"},
+		Task:   entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", CronSchedule: "*/15 * * * *"},
 	})
 	if err == nil {
 		t.Fatal("expected error for sub-hourly cron schedule without human audience")
@@ -343,7 +343,7 @@ func TestCreateTask_RepositoryError(t *testing.T) {
 
 	_, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID: testUserIDStr,
-		Task:   entity.Task{WorkspaceID: 1, Title: "t"},
+		Task:   entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t"},
 	})
 	if err == nil {
 		t.Fatal("expected error from repository")
@@ -1673,7 +1673,7 @@ func TestCreateTask_AgentInheritsClearContextDefault(t *testing.T) {
 
 	resp, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID: testUserIDStr,
-		Task:   entity.Task{WorkspaceID: 1, Title: "Agent Task", CreatedBy: "agent"},
+		Task:   entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "Agent Task", CreatedBy: "agent"},
 	})
 
 	if err != nil {
@@ -1706,7 +1706,7 @@ func TestCreateTask_HumanOverridesClearContextDefault(t *testing.T) {
 
 	resp, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID: testUserIDStr,
-		Task:   entity.Task{WorkspaceID: 1, Title: "Human Task", CreatedBy: "human", ClearContext: false},
+		Task:   entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "Human Task", CreatedBy: "human", ClearContext: false},
 	})
 
 	if err != nil {
@@ -1736,7 +1736,7 @@ func TestCreateTask_ClearContextAskedForExplicitly(t *testing.T) {
 
 	resp, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{
 		UserID: testUserIDStr,
-		Task:   entity.Task{WorkspaceID: 1, Title: "Human Task", CreatedBy: "human", ClearContext: true},
+		Task:   entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "Human Task", CreatedBy: "human", ClearContext: true},
 	})
 
 	if err != nil {
