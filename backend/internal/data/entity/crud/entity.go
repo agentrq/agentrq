@@ -3101,12 +3101,12 @@ var ErrNotFound = dataerr.ErrNotFound
 // value, for the same reason.
 var ErrVersionConflict = dataerr.ErrVersionConflict
 
-// ErrTaskTitleLocked refuses a rename past TaskTitleEditWindow. Its text is
-// shown to the person as it is.
 // ErrInvalidAssignee is a task given to neither "human" nor "agent": every
 // caller but the REST API fills in a default, so an empty one is refused too.
 var ErrInvalidAssignee = errors.New("assignee must be human or agent")
 
+// ErrTaskTitleLocked refuses a rename past TaskTitleEditWindow. Its text is
+// shown to the person as it is.
 var ErrTaskTitleLocked = errors.New("a task can only be renamed in the first 7 days after it was created")
 
 // ErrTaskStarted refuses a new body for a task that has started: its body is

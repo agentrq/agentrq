@@ -54,14 +54,15 @@ func (c *controller) ensureActiveWorkspace(ctx context.Context, id int64, userID
 }
 
 func (c *controller) CreateTask(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
+	// Refused before the limiter, so a malformed request costs no quota.
+	if !validAssignee(req.Task.Assignee) {
+		return nil, entity.ErrInvalidAssignee
+	}
 	userID := monoflake.IDFromBase62(req.UserID).Int64()
 	if c.limiter != nil && !c.limiter.AllowTask(userID) {
 		return nil, fmt.Errorf("rate limit exceeded")
 	}
 
-	if !validAssignee(req.Task.Assignee) {
-		return nil, entity.ErrInvalidAssignee
-	}
 	w, err := c.ensureActiveWorkspace(ctx, req.Task.WorkspaceID, req.UserID)
 	if err != nil {
 		return nil, err

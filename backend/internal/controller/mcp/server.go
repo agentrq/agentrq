@@ -26,6 +26,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/column"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -2357,7 +2358,7 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 			}
 
 			ps.requestToolsMu.Lock()
-			ps.requestTools[p.RequestID] = p.ToolName
+			ps.requestTools[p.RequestID] = p.AutoAllowName()
 			ps.requestToolsMu.Unlock()
 
 			ps.requestParamsMu.Lock()
@@ -2366,7 +2367,7 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 
 			// Check if tool is auto-allowed
 			ps.autoAllowedToolsMu.RLock()
-			isAutoAllowed := ps.checkAutoAllow(p.ToolName, p.InputPreview)
+			isAutoAllowed := ps.checkAutoAllow(p.AutoAllowName(), p.InputPreview)
 			ps.autoAllowedToolsMu.RUnlock()
 
 			// Resolve taskID: first from the payload, then from the session, then from the DB.
@@ -2487,10 +2488,9 @@ func (ps *WorkspaceServer) resolveTaskID(ctx context.Context, sessID, payloadTas
 // and the "tool calls" list only needs enough to identify what happened.
 const toolCallInputPreviewMaxLen = 2000
 
-// toolCallNameMaxLen fits a tool name in its varchar(128) column with the "…"
-// added: a native agent's name is its call's title, often a whole command,
-// and Postgres refuses the row when it is longer. Description keeps it whole.
-const toolCallNameMaxLen = 127
+// toolCallNameMaxLen is a tool name's varchar(128) column: an agent's name
+// for its tool has no limit of its own, and Postgres refuses a longer one.
+const toolCallNameMaxLen = 128
 
 // truncateForStorage keeps at most max bytes of s, backing off to the last
 // whole character so the cut is never invalid UTF-8, which Postgres refuses.
@@ -2527,7 +2527,7 @@ func (ps *WorkspaceServer) storeToolCall(ctx context.Context, taskID int64, p ag
 		CreatedAt:    time.Now(),
 		TaskID:       taskID,
 		WorkspaceID:  ps.workspaceID,
-		ToolName:     truncateForStorage(p.ToolName, toolCallNameMaxLen),
+		ToolName:     column.Fit(p.ToolName, toolCallNameMaxLen),
 		Description:  p.Description,
 		InputPreview: truncateForStorage(p.InputPreview, toolCallInputPreviewMaxLen),
 		Status:       status,
@@ -3105,7 +3105,7 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 	ps.permissionRequestsMu.Unlock()
 
 	ps.requestToolsMu.Lock()
-	ps.requestTools[p.RequestID] = p.ToolName
+	ps.requestTools[p.RequestID] = p.AutoAllowName()
 	ps.requestToolsMu.Unlock()
 
 	ps.requestParamsMu.Lock()
@@ -3114,7 +3114,7 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 
 	// Check if tool is auto-allowed (same logic as notificationMiddleware)
 	ps.autoAllowedToolsMu.RLock()
-	isAutoAllowed := ps.checkAutoAllow(p.ToolName, p.InputPreview)
+	isAutoAllowed := ps.checkAutoAllow(p.AutoAllowName(), p.InputPreview)
 	ps.autoAllowedToolsMu.RUnlock()
 
 	// Resolve taskID: first from the payload, then from the session, then from the DB.

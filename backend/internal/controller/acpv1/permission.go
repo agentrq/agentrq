@@ -93,6 +93,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	e.ws.HandlePermissionRequest(ctx, e.linkID, agentlink.PermissionRequest{
 		RequestID: requestID, TaskID: b62(e.taskOf(s)),
 		ToolName: toolNameOf(name, kind, title), Description: title, InputPreview: inputPreview(rawInput), ToolCallRowID: row,
+		RuleName: title,
 	})
 
 	var timeout <-chan time.Time

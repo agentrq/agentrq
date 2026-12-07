@@ -15,6 +15,19 @@ type PermissionRequest struct {
 	// ToolCallRowID is the row a link already recorded for this call, which
 	// the request takes over instead of recording the call a second time.
 	ToolCallRowID int64 `json:"-"`
+	// RuleName is what "allow always" rules match and save for the call, when
+	// ToolName is too coarse: a native ACP call's ToolName is its kind
+	// ("Execute"), and a rule on that would allow every command. Its title
+	// goes here instead, so a rule allows only the command it was given for.
+	RuleName string `json:"-"`
+}
+
+// AutoAllowName is the name "allow always" rules match for the request.
+func (p PermissionRequest) AutoAllowName() string {
+	if p.RuleName != "" {
+		return p.RuleName
+	}
+	return p.ToolName
 }
 
 // ToolCall is a tool call an agent ran without asking, recorded so the
