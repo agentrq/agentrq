@@ -12,6 +12,7 @@ import FormField from '../src/components/FormField.vue'
 import ChoiceCards from '../src/components/ChoiceCards.vue'
 import ToggleSwitch from '../src/components/ToggleSwitch.vue'
 import SegmentedControl from '../src/components/SegmentedControl.vue'
+import DeleteModal from '../src/components/DeleteModal.vue'
 import { FIELD, SWITCH, SWITCH_KNOB, fieldClass } from '../src/utils/formStyles'
 import { focusFirstInvalid, formKeyAction, submitHint } from '../src/utils/forms'
 
@@ -205,6 +206,42 @@ describe('SegmentedControl', () => {
     const slide = el.querySelector('[data-test="segment-slide"]')
     expect(slide.style.width, 'a third of the track').toMatch(/^calc\(0\.333+ \* \(100% - 4px\)\)$/)
     expect(slide.style.transform).toBe('translateX(0%)')
+  })
+})
+
+describe('SegmentedControl, with an option not yet open', () => {
+  it('shows it muted and never picks it', async () => {
+    const picked = ref('overview')
+    const el = mount(() => h(SegmentedControl, {
+      uppercase: true, modelValue: picked.value, 'onUpdate:modelValue': (v) => { picked.value = v },
+      options: [{ value: 'overview', label: 'Overview', test: 'o' }, { value: 'issues', label: 'Issues', test: 'i', disabled: true }],
+    }))
+    await nextTick()
+    const issues = el.querySelector('[data-test="i"]')
+    expect(issues.querySelector('input').disabled).toBe(true)
+    expect(issues.className).toContain('text-gray-400')
+    expect(issues.className).not.toContain('hover:text-gray-800')
+    expect(el.querySelector('[data-test="o"] input').disabled).toBe(false)
+  })
+})
+
+describe('DeleteModal, with a gentler way out', () => {
+  it('offers it beside the delete, and says which was pressed', async () => {
+    const onAlternative = vi.fn()
+    const onConfirm = vi.fn()
+    mount(() => h(DeleteModal, { show: true, title: 'Delete project', message: 'Gone for good.', alternativeLabel: 'Archive instead', onAlternative, onConfirm }))
+    await nextTick()
+    const alt = document.querySelector('[data-test="delete-alternative"]')
+    expect(alt.textContent.trim()).toBe('Archive instead')
+    alt.click()
+    expect(onAlternative).toHaveBeenCalledTimes(1)
+    expect(onConfirm).not.toHaveBeenCalled()
+  })
+
+  it('offers none unless asked', async () => {
+    mount(() => h(DeleteModal, { show: true, title: 'Delete', message: 'Sure?' }))
+    await nextTick()
+    expect(document.querySelector('[data-test="delete-alternative"]')).toBe(null)
   })
 })
 

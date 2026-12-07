@@ -34,6 +34,7 @@ async function shots(page, name) {
   await page.screenshot({ path: test.info().outputPath(`${name}-dark.png`), animations: 'disabled' })
   await theme(page, false)
 }
+const tall = async (loc) => Math.round((await loc.boundingBox()).height)
 const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10)
 
 test('a project made by one member shows to the other as it is made, and the cap stops the next', async ({ browser }) => {
@@ -127,6 +128,7 @@ test('a project made by one member shows to the other as it is made, and the cap
   await ada.getByTestId('project-status-menu').click()
   await ada.getByRole('option', { name: 'Ongoing' }).click()
   await expect(bea.getByTestId('project-status-menu')).toContainText('Ongoing')
+  for (const b of ['project-edit', 'project-archive', 'project-delete']) expect(await tall(ada.getByTestId(b))).toBe(32)
   await shots(ada, 'project')
   await shots(bea, 'project-bea')
 
@@ -155,6 +157,13 @@ test('a project made by one member shows to the other as it is made, and the cap
   await expect(ada.getByTestId('project-group-ongoing').getByTestId('project-row')).toHaveCount(2)
   await expect(ada.getByTestId('project-row').filter({ hasText: 'Desktop 1.0' }).getByTestId('project-target')).toHaveClass(/text-red-600/)
   await shots(ada, 'projects')
+  // Measured, not eyeballed: the toolbar's controls 38px, the page's button
+  // 32px, every row as tall as the next.
+  expect(await tall(ada.getByTestId('project-filters').getByRole('radiogroup'))).toBe(38)
+  expect(await tall(ada.getByTestId('project-search'))).toBe(38)
+  expect(await tall(ada.getByTestId('new-project'))).toBe(32)
+  const rowHeights = new Set(await Promise.all((await ada.getByTestId('project-row').all()).map(tall)))
+  expect(rowHeights.size).toBe(1)
   await ada.getByTestId('projects-all').click()
   await expect(ada.getByTestId('project-row')).toHaveCount(7)
   await ada.getByTestId('projects-active').click()
