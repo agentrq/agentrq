@@ -34,8 +34,8 @@
       <svg v-else-if="field" class="ml-auto w-3 h-3 shrink-0 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
     </button>
     <p v-if="reason" :id="reasonId" class="mt-0.5 text-[11px] leading-4 text-gray-400 dark:text-zinc-500" data-test="property-reason">{{ reason }}</p>
-    <div v-if="open" :class="align === 'right' ? 'right-0' : 'left-0'" data-test="property-options"
-         class="absolute top-full mt-1 z-[130] min-w-full w-52 max-w-[calc(100vw-2rem)] bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-700/70 rounded-xl shadow-[0_12px_32px_-8px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)] p-1">
+    <div v-if="open" :class="[align === 'right' ? 'right-0' : 'left-0', searchable ? 'w-72' : 'w-52']" data-test="property-options"
+         class="absolute top-full mt-1 z-[130] min-w-full max-w-[calc(100vw-2rem)] bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-700/70 rounded-xl shadow-[0_12px_32px_-8px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)] p-1">
       <input v-if="searchable" ref="searchField" v-model="query" type="text" role="combobox" aria-expanded="true" aria-autocomplete="list"
              :aria-label="searchLabel" :aria-controls="listId" :aria-activedescendant="active >= 0 ? optionId(active) : null"
              :placeholder="searchLabel" autocomplete="off" spellcheck="false" data-test="property-search"

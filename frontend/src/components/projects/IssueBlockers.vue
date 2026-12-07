@@ -8,8 +8,9 @@
      in the issue page's property list: the issues it waits on
      (`kind` blockedBy), or those waiting on it (blocks). Each is a compact
      row, its status, identifier and title, a link to it; the open ones come
-     first, the completed and rejected muted. A row's remove button shows on
-     hover or focus (always on a touch screen) and names what it removes.
+     first, the completed and rejected muted. A row's remove button shows
+     over the end of its title on hover or focus (beside it, always, on a
+     touch screen) and names what it removes.
 
      "+ Add" is the property menu with a search field: any issue of the
      team, by title or identifier, but this one and those listed already.
@@ -20,7 +21,7 @@
   <dt :class="PROP" :id="`${uid}-term`">{{ kind === 'blocks' ? 'Blocks' : 'Blocked by' }}</dt>
   <dd class="min-w-0" :data-test="`issue-${kind}`">
     <ul v-if="list.length" :aria-labelledby="`${uid}-term`" class="-mx-1.5">
-      <li v-for="b in list" :key="b.id" class="group flex items-center min-w-0" data-test="blocker">
+      <li v-for="b in list" :key="b.id" class="group relative flex items-center min-w-0" data-test="blocker">
         <router-link :to="linkOf(b)" :title="`${b.identifier} ${b.title}`" data-test="blocker-row" :data-open="isOpenBlocker(b) || null"
                      class="flex-1 min-w-0 flex items-center gap-1.5 h-7 px-1.5 rounded-md text-xs outline-none hover:bg-gray-100 dark:hover:bg-zinc-800 focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25">
           <StatusIcon :status="b.status" />
@@ -29,13 +30,14 @@
                 :class="isOpenBlocker(b) ? 'text-gray-800 dark:text-zinc-200' : 'text-gray-400 dark:text-zinc-500'">{{ b.title }}</span>
         </router-link>
         <button type="button" :aria-label="`Remove ${b.identifier} from ${kind === 'blocks' ? 'blocks' : 'blocked by'}`" data-test="blocker-remove"
-                class="shrink-0 w-6 h-6 flex items-center justify-center rounded text-gray-400 dark:text-zinc-500 hover:text-gray-800 dark:hover:text-zinc-100 hover:bg-gray-100 dark:hover:bg-zinc-800 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25"
+                class="absolute right-0.5 pointer-coarse:static shrink-0 w-6 h-6 flex items-center justify-center rounded bg-gray-100 dark:bg-zinc-800 pointer-coarse:bg-transparent text-gray-400 dark:text-zinc-500 hover:text-gray-800 dark:hover:text-zinc-100 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25"
                 @mouseenter="tooltip.show($event, 'Remove', 'top')" @mouseleave="tooltip.hide()" @click="remove(b)">
           <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
         </button>
       </li>
     </ul>
-    <PropertyMenu model-value="" :options="options" searchable :search-label="searchLabel" :empty-text="emptyText"
+    <!-- Its menu opens from the column's right edge, so it never runs off the screen's. -->
+    <PropertyMenu class="!flex w-full" align="right" model-value="" :options="options" searchable :search-label="searchLabel" :empty-text="emptyText"
                   :aria-label="kind === 'blocks' ? 'Add an issue it blocks' : 'Add an issue it is blocked by'" :data-test="`add-${kind}`"
                   @search="search" @update:model-value="add">
       <template #value>
