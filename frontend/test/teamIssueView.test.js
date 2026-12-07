@@ -790,8 +790,10 @@ describe('TeamIssueView', () => {
     await mount();
     const options = (label) => $$(`[data-test="issue-${label}"] [data-test="menu-option"]`);
     // Unassigned is a dashed ring; a teammate their face.
-    expect(options('assignee')[0].querySelector('.border-dashed')).not.toBeNull();
+    // Both 14px, as the other icons are, so every name starts in one column.
+    expect(options('assignee')[0].querySelector('.border-dashed').className).toContain('w-3.5 h-3.5');
     expect(options('assignee')[1].querySelector('.border-dashed')).toBeNull();
+    expect(options('assignee')[1].querySelector('[data-test="owner-avatar"] > span').className).toContain('w-3.5 h-3.5');
     expect(options('status')[0].querySelector('svg')).not.toBeNull();
     expect(options('priority')[0].querySelector('svg')).not.toBeNull();
     expect(options('milestone')[0].querySelector('svg')).toBeNull();
