@@ -203,16 +203,27 @@ test('one member marks an issue blocked by another, the other sees it live, a lo
   await expect(ada.getByTestId('issue-blockedBy').getByTestId('blocker-row')).not.toHaveAttribute('data-open', 'true')
   await shots(ada, 'blk-resolved', ada.getByTestId('issue-props'))
 
-  // On a phone: the properties fold under the title, the blockers with them.
-  await ada.setViewportSize({ width: 390, height: 844 })
+  // On a phone, with touch: the properties fold under the title, the
+  // blockers with them, and each row's remove button is always shown.
   await ok(await ada.request.post(`${API}/teams/${team.id}/issues/${plt7.id}/blockers`, { data: { blockerId: plt6.id } }), 'blocking PLT-7 on PLT-6 again')
-  await ada.reload()
-  await expect(ada.getByTestId('issue-waiting')).toHaveText('Waiting on PLT-6')
-  await shots(ada, 'blk-issue-phone')
-  await bea.setViewportSize({ width: 390, height: 844 })
-  await bea.getByTestId('view-list').click()
-  await expect(row(bea, 'PLT-7').getByTestId('blocked-mark')).toBeVisible()
-  await shots(bea, 'blk-list-phone')
+  const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }
+  const adaPhoneContext = await browser.newContext({ ...phone, storageState: await adaContext.storageState() })
+  const adaPhone = await adaPhoneContext.newPage()
+  await adaPhone.goto(`/teams/${team.id}/issues/PLT-7`)
+  await expect(adaPhone.getByTestId('issue-waiting')).toHaveText('Waiting on PLT-6')
+  await expect(adaPhone.getByRole('button', { name: 'Remove PLT-6 from blocked by' })).toBeVisible()
+  await shots(adaPhone, 'blk-issue-phone')
+  const beaPhoneContext = await browser.newContext({ ...phone, storageState: await beaContext.storageState() })
+  const beaPhone = await beaPhoneContext.newPage()
+  await beaPhone.goto(`/teams/${team.id}/projects/${projectId}?tab=issues`)
+  await beaPhone.getByTestId('view-list').click()
+  await expect(row(beaPhone, 'PLT-7').getByTestId('blocked-mark')).toBeVisible()
+  await shots(beaPhone, 'blk-list-phone')
+  await beaPhone.getByTestId('view-board').click()
+  await expect(card(beaPhone, 'PLT-7').getByTestId('blocked-mark')).toBeVisible()
+  await shots(beaPhone, 'blk-board-phone')
+  await adaPhoneContext.close()
+  await beaPhoneContext.close()
 
   await adaContext.close()
   await beaContext.close()
