@@ -670,17 +670,17 @@ func New(cfg Config) (*App, error) {
 	// The supervisor's listens to tasks, told of changes by the forwarder below.
 	taskListeners := handlercoremcp.NewTaskListeners()
 
-	// Central PubSub to EventBus SSE Forwarder
+	// Central PubSub to EventBus SSE Forwarder. It subscribes before New
+	// returns: from a goroutine, the first events could go before it listened.
+	forwarderSub, err := pubsubSvc.Subscribe(context.Background(), pubsub.SubscribeRequest{
+		PubSubID: entity.PubSubTopicCRUD,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("subscribe the SSE forwarder to pubsub (id:%d): %w", entity.PubSubTopicCRUD, err)
+	}
 	go func() {
-		sub, err := pubsubSvc.Subscribe(context.Background(), pubsub.SubscribeRequest{
-			PubSubID: entity.PubSubTopicCRUD,
-		})
-		if err != nil {
-			zlog.Error().Err(err).Msg("[app] failed to subscribe to CRUD topic for SSE forwarding")
-			return
-		}
 		zlog.Info().Msg("[app] started central SSE event forwarder")
-		for eventMsg := range sub.Events {
+		for eventMsg := range forwarderSub.Events {
 			event, ok := eventMsg.(entity.CRUDEvent)
 			if !ok {
 				continue
