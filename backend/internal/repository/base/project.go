@@ -43,10 +43,12 @@ const (
 
 // ProjectCapReached is a change refused by a cap: the team's projects or
 // active projects, or a project's milestones, links or workspaces. Limit is
-// the cap.
+// the cap; Need is how many the change would add, when it is issues moved
+// with their sub-issues, for whom one deleted may not make room.
 type ProjectCapReached struct {
 	Cap   string
 	Limit int64
+	Need  int64
 }
 
 func (e *ProjectCapReached) Error() string {

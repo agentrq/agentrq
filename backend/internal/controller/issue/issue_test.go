@@ -216,6 +216,9 @@ func TestIssueRefusalsFromTheRepository(t *testing.T) {
 	}{
 		{&base.ProjectCapReached{Cap: base.CapIssues, Limit: 3}, entity.TeamThrottled, "this project has reached its limit of 3 issues: delete one, or move one to another project, first"},
 		{&base.ProjectCapReached{Cap: base.CapIssues, Limit: 1}, entity.TeamThrottled, "limit of 1 issue:"},
+		{&base.ProjectCapReached{Cap: base.CapIssues, Limit: 1, Need: 1}, entity.TeamThrottled, "limit of 1 issue:"},
+		{&base.ProjectCapReached{Cap: base.CapIssues, Limit: 50, Need: 2}, entity.TeamThrottled, "this project's limit of 50 issues leaves too little room for this issue and its 1 sub-issue: delete some, or move some to another project, first"},
+		{&base.ProjectCapReached{Cap: base.CapIssues, Limit: 50, Need: 5}, entity.TeamThrottled, "this issue and its 4 sub-issues:"},
 		{&base.ProjectCapReached{Cap: base.CapIssueLinks, Limit: 1}, entity.TeamThrottled, "this issue has reached its limit of 1 link, and the links removed from it count too"},
 		{&base.ProjectCapReached{Cap: base.CapProjectWorkspaces, Limit: 2}, entity.TeamThrottled, "this project has reached its limit of 2 workspaces: take one off it first"},
 		{&base.IssueOpenTask{OwnerName: "Ada", WorkspaceName: "agentrq-code"}, entity.TeamConflict, "ENG-6 already has an open task in Ada's agentrq-code"},

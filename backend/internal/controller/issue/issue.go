@@ -200,6 +200,10 @@ func fromRepo(err error, identifier string) error {
 		// links removed from an issue count too.
 		switch cr.Cap {
 		case base.CapIssues:
+			if cr.Need > 1 {
+				// One deleted may not make room for an issue and its sub-issues.
+				return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this project's limit of " + limitOf(cr.Limit, "issues") + " leaves too little room for this issue and its " + limitOf(cr.Need-1, "sub-issues") + ": delete some, or move some to another project, first"}
+			}
 			return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this project has reached its limit of " + limitOf(cr.Limit, "issues") + ": delete one, or move one to another project, first"}
 		case base.CapIssueLinks:
 			return &entity.TeamError{Kind: entity.TeamThrottled, Message: "this issue has reached its limit of " + limitOf(cr.Limit, "links") + ", and the links removed from it count too"}
