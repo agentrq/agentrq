@@ -795,6 +795,7 @@ func New(cfg Config) (*App, error) {
 		TaskListeners:       taskListeners,
 		EventIssues:         issueCtrl,
 		RegisterTaskAgent:   taskAgentCtrl.Register,
+		ProjectsEnabled:     cfg.Projects.Enabled,
 	}); err != nil {
 		return nil, fmt.Errorf("coremcp handler: %w", err)
 	}

@@ -181,7 +181,7 @@ func newTeamPartsRig(t *testing.T) *tpRig {
 	tasks := &tpTasks{repo: repo, ids: ids}
 	teams := &tpTeams{repo: repo}
 	crud := &mockPanoCrud{workspaces: []entity.Workspace{{ID: tpBackend, Name: "backend"}, {ID: tpSupervisor, Name: "supervisor"}}}
-	srv := &WorkspaceServer{
+	srv := &WorkspaceServer{projectsEnabled: true,
 		crud:     crud,
 		projects: project.New(project.Params{Repository: repo, IDGen: ids, Limiter: limiter, Caps: caps, Origin: "https://agentrq.example", Now: func() time.Time { return tpT0 }}),
 		issues: issue.New(issue.Params{Repository: repo, Tasks: tasks, IDGen: ids, Limiter: limiter, Origin: "https://agentrq.example",
@@ -597,7 +597,7 @@ func TestTeamParts_TeamOfACall(t *testing.T) {
 // A server built without the team controllers says so on every action.
 func TestTeamParts_UnavailableWithoutControllers(t *testing.T) {
 	g := newTeamPartsRig(t)
-	for _, s := range []*WorkspaceServer{{}, {issues: g.srv.issues, teams: g.srv.teams}, {issues: g.srv.issues, projects: g.srv.projects}} {
+	for _, s := range []*WorkspaceServer{{projectsEnabled: true}, {projectsEnabled: true, issues: g.srv.issues, teams: g.srv.teams}, {projectsEnabled: true, issues: g.srv.issues, projects: g.srv.projects}} {
 		unavailable(t, s)
 	}
 }
