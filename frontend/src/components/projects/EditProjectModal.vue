@@ -67,7 +67,7 @@ import ProjectIcon from './ProjectIcon.vue';
 import { updateProject } from '../../api';
 import { projectProblem } from '../../composables/useProjects';
 import { LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../../utils/formStyles';
-import { PROJECT_COLORS, PROJECT_ICONS } from '../../utils/projects';
+import { PROJECT_COLORS, PROJECT_ICONS, projectIconKey } from '../../utils/projects';
 
 const props = defineProps({
   show: Boolean,
@@ -82,7 +82,7 @@ const CHIP = (on) => ['w-8 h-8 flex items-center justify-center rounded-md borde
 const name = ref('');
 const summary = ref('');
 const description = ref('');
-const icon = ref('cube');
+const icon = ref(PROJECT_ICONS[0].value);
 const color = ref('gray');
 const busy = ref(false);
 const error = ref('');
@@ -95,6 +95,9 @@ let version = 0;
 watch(() => props.show, async (open) => {
   if (!open || !props.project) return;
   ({ name: name.value, summary: summary.value, icon: icon.value, color: color.value } = props.project);
+  // A key stored before the set had its current names shows as the icon it
+  // draws; one this build does not know is kept, so saving never replaces it.
+  icon.value = projectIconKey(icon.value);
   description.value = props.project.description || '';
   version = props.project.version;
   error.value = '';

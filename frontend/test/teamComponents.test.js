@@ -7,6 +7,7 @@
 // sharing, cloning, and the team's skills. Mounted for real, against a
 // mocked API.
 
+import { TIMELINE } from '../src/utils/projectGlyphs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createApp, defineComponent, h, nextTick, ref } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
@@ -1389,6 +1390,12 @@ describe('a team\'s Projects in the navigation', () => {
     await mount(TeamSidebar, { path: '/teams/tm1/projects/p1', props: { showTooltip: vi.fn(), hideTooltip: vi.fn() } });
     const projects = () => $$('[data-test=team-sidebar] > a').find((a) => text(a) === 'Projects');
     expect(projects().classList.contains('bg-gray-200')).toBe(true);
+    // Work laid out over time, on the projects icons' 16px grid and 1px line.
+    expect(projects().querySelector('svg').getAttribute('viewBox')).toBe('0 0 16 16');
+    expect(projects().querySelector('svg').getAttribute('stroke-width')).toBe('1');
+    expect(projects().querySelector('path').getAttribute('d')).toBe(TIMELINE);
+    const tasks = $$('[data-test=team-sidebar] > a').find((a) => text(a) === 'Tasks');
+    expect(tasks.querySelector('svg').getAttribute('viewBox')).toBe('0 0 24 24');
 
     useTeamStore().teams = [{ id: 'tm1', name: 'Core', version: 1, projectsEnabled: false }];
     await flush();

@@ -335,3 +335,6 @@ a.pano-assignee { cursor: pointer; }
 @keyframes a2ui-changed { from { background-color: rgba(250, 204, 21, 0.35); } to { background-color: transparent; } }
 .a2ui-changed { animation: a2ui-changed 1.6s ease-out; border-radius: 4px; }
 @media (prefers-reduced-motion: reduce) { .a2ui-changed { animation: none; background-color: rgba(250, 204, 21, 0.2); } }
+
+/* An ongoing status's ▶ breathing; it runs only under motion-safe (projectGlyphs.js). */
+@keyframes hex-breathe { 50% { opacity: 0.45; } }

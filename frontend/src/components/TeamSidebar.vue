@@ -18,7 +18,7 @@
                  @mouseenter="showTooltip($event, item.label)" @mouseleave="hideTooltip"
                  class="items-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
                  :class="['flex', expanded ? '' : 'justify-center', rowClass(item.active())]">
-      <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+      <svg class="w-4 h-4 shrink-0" fill="none" :viewBox="item.grid ? `0 0 ${item.grid} ${item.grid}` : '0 0 24 24'" stroke="currentColor" :stroke-width="item.grid ? 1 : 1.5">
         <path :transform="item.transform" stroke-linecap="round" stroke-linejoin="round" :d="item.icon" />
       </svg>
       <span v-if="expanded">{{ item.label }}</span>
@@ -63,6 +63,7 @@ import { useRoute } from 'vue-router';
 import { useTeamStore } from '../stores/teamStore';
 import { lostTeam, mePath, teamWorkspaceList, teamWorkspaceSettings, useTeamMode } from '../composables/useTeamMode';
 import OwnerAvatar from './OwnerAvatar.vue';
+import { TIMELINE } from '../utils/projectGlyphs';
 
 defineProps({
   expanded: { type: Boolean, default: true },
@@ -87,8 +88,9 @@ const COG = 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1
 const items = [
   // The board is the tasks page's other view, reached from its header.
   { label: 'Tasks', to: '/tasks/active', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2', active: () => (page().startsWith('/tasks/') || page().startsWith('/kanban')) && !route.query.workspace },
-  // The team's projects, unless the server's admin turned them off.
-  { label: 'Projects', to: '/projects', projects: true, icon: 'M21 7.5l-9-5.25L3 7.5m18 0l-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9', active: () => page().startsWith('/projects') },
+  // The team's projects, unless the server's admin turned them off: work
+  // laid out over time, drawn on the projects icons' 16px grid.
+  { label: 'Projects', to: '/projects', projects: true, grid: 16, icon: TIMELINE, active: () => page().startsWith('/projects') },
   { label: 'Pano', to: '/pano', transform: 'rotate(-5 12 12)', icon: 'M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM20 15h-4a1 1 0 0 0-1 1v4', active: () => page().startsWith('/pano') },
 ];
 

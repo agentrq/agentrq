@@ -8,7 +8,8 @@
      the last person (16px) and the last agent (14px) beside them: the owner
      and agent of the open task, else of the most recent one, so a finished
      issue still shows who did it. Before any task, the assignee's picture,
-     or a dashed circle when nobody is assigned. Always 16px tall and as wide
+     or an empty seat when nobody is assigned; an agent without an icon of
+     its own, a small head. Always 16px tall and as wide
      as its content allows, so the row around it never moves. The tooltip,
      to the left so it stays on screen, says it in words:
      "Ada · agentrq-code · Claude Code. Assigned to Bea". -->
@@ -17,10 +18,11 @@
         @mouseenter="tooltip.show($event, tip, 'left')" @mouseleave="tooltip.hide()">
     <template v-if="last">
       <OwnerAvatar :owner="last.owner" size="sm" title="" aria-hidden="true" />
-      <AgentIcon v-if="last.agent" :name="last.agent" />
+      <AgentIcon v-if="last.agent && agentIconFor(last.agent)" :name="last.agent" />
+      <ProjectMark v-else-if="last.agent" name="agent" :size="14" class="w-3.5 h-3.5 text-gray-400 dark:text-zinc-500" data-test="agent-fallback" />
     </template>
     <OwnerAvatar v-else-if="assignee" :owner="assignee" size="sm" title="" aria-hidden="true" />
-    <span v-else data-test="unassigned" class="w-4 h-4 shrink-0 rounded-full border border-dashed border-gray-400 dark:border-zinc-500" aria-hidden="true"></span>
+    <ProjectMark v-else name="unassigned" :size="16" class="w-4 h-4 text-gray-400 dark:text-zinc-500" data-test="unassigned" />
     <span class="sr-only" data-test="issue-person-label">{{ tip }}</span>
   </span>
 </template>
@@ -29,6 +31,8 @@
 import { computed } from 'vue';
 import AgentIcon from '../AgentIcon.vue';
 import OwnerAvatar from '../OwnerAvatar.vue';
+import ProjectMark from './ProjectMark.vue';
+import { agentIconFor } from '../../composables/useAgentIcon';
 import { personTip } from '../../utils/projects';
 import { useTooltipStore } from '../../stores/tooltipStore';
 

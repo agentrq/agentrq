@@ -4,48 +4,31 @@
   SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 -->
 
-<!-- A project's or an issue's status at 14px, by the name the API sends, in
-     the colours a task's status already has: grey not yet started, green
-     under way and done, red blocked or turned down. The shape tells them
-     apart too, and the name is its label and tooltip, so it never reads by
-     colour alone. -->
+<!-- A project's or an issue's status, by the name the API sends, drawn on
+     the AgentRQ hexagon: open at the top in the backlog, empty not started,
+     a breathing ▶ ongoing, solid with a bar blocked, solid with a check
+     completed, an outline with a × rejected, a lid archived. It keeps the
+     colours a task's status has: grey waiting, green under way and done, red
+     blocked or turned down. The shape tells them apart too, and the name is
+     its label and tooltip, so it never reads by colour alone. -->
 <template>
-  <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 14 14" fill="none" :class="tone" role="img" :aria-label="label" :data-status="status" data-test="status-icon">
+  <svg :class="[box, tone]" class="shrink-0" :viewBox="`0 0 ${px} ${px}`" fill="none" role="img" :aria-label="label" :data-status="status" :data-size="px" data-test="status-icon">
     <title>{{ label }}</title>
-    <circle v-if="status === 'backlog'" cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="1.6 1.75" />
-    <template v-else-if="status === 'ongoing'">
-      <circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.5" />
-      <path d="M7 3.5a3.5 3.5 0 010 7z" fill="currentColor" />
-    </template>
-    <template v-else-if="status === 'blocked'">
-      <circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.5" />
-      <path d="M5.6 5v4M8.4 5v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-    </template>
-    <template v-else-if="status === 'completed'">
-      <circle cx="7" cy="7" r="6.25" fill="currentColor" />
-      <path d="M4.4 7.2l1.8 1.8 3.4-3.6" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="dark:stroke-zinc-900" />
-    </template>
-    <template v-else-if="status === 'rejected'">
-      <circle cx="7" cy="7" r="6.25" fill="currentColor" />
-      <path d="M5 5l4 4M9 5l-4 4" stroke="white" stroke-width="1.5" stroke-linecap="round" class="dark:stroke-zinc-900" />
-    </template>
-    <template v-else-if="status === 'archived'">
-      <rect x="1.5" y="2.5" width="11" height="3" rx="0.75" stroke="currentColor" stroke-width="1.3" />
-      <path d="M2.5 5.5v5a1 1 0 001 1h7a1 1 0 001-1v-5M5.5 8h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
-    </template>
-    <!-- Not started, and a status this build does not know yet. -->
-    <circle v-else cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1.5" />
+    <GlyphParts :parts="parts" />
   </svg>
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import { computed, useId } from 'vue';
 import { projectStatusLabel } from '../../utils/projects';
+import { GlyphParts, SIZES, maskId, statusGlyph } from '../../utils/projectGlyphs';
 
 const props = defineProps({
   // An issue's or a project's status by name: backlog, notstarted, ongoing,
   // blocked, completed, rejected, and archived for a project.
   status: { type: String, required: true },
+  // The master to draw: 12, 14 or 16px.
+  size: { type: Number, default: 14 },
 });
 
 const GREY = 'text-gray-400 dark:text-zinc-500';
@@ -55,6 +38,11 @@ const TONES = {
   blocked: 'text-red-500',
   rejected: 'text-red-400 dark:text-red-500/80',
 };
+const BOXES = { 12: 'w-3 h-3', 14: 'w-3.5 h-3.5', 16: 'w-4 h-4' };
+const uid = maskId(useId(), 'status');
+const px = computed(() => (SIZES.includes(props.size) ? props.size : 14));
+const box = computed(() => BOXES[px.value]);
 const tone = computed(() => TONES[props.status] || GREY);
 const label = computed(() => projectStatusLabel(props.status));
+const parts = computed(() => statusGlyph(props.status, px.value, uid));
 </script>

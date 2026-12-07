@@ -10,7 +10,7 @@
 <template>
   <ModalShell :show="show" :title="milestone ? 'Edit milestone' : 'New milestone'" as="form" anchored data-test="milestone-modal" @close="emit('close')" @submit="submit">
     <template #icon>
-      <svg class="w-5 h-5" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M7 1.5L12.5 7 7 12.5 1.5 7z" stroke-linejoin="round" /></svg>
+      <ProjectMark name="milestone" :size="14" class="w-5 h-5" />
     </template>
 
     <div class="space-y-5 text-gray-800 dark:text-zinc-200">

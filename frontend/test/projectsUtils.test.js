@@ -32,7 +32,8 @@ describe('the Team Projects words', () => {
   it('keeps the project palette off the status and meter colours', () => {
     expect(PROJECT_COLORS.map((c) => c.value)).toEqual(['blue', 'purple', 'pink', 'red', 'sky', 'gray']);
     for (const c of PROJECT_COLORS) expect(c.text).not.toMatch(/green|amber|orange|yellow|indigo|emerald|lime/);
-    expect(PROJECT_ICONS.map((i) => i.value)).toEqual(['cube', 'desktop', 'exchange', 'book', 'sync', 'machine', 'bolt', 'globe']);
+    expect(PROJECT_ICONS.map((i) => i.value)).toEqual(['stack', 'desktop', 'exchange', 'book', 'sync', 'machine', 'bolt', 'globe',
+      'target', 'flask', 'bug', 'spark', 'terminal', 'chat']);
   });
 });
 
