@@ -241,9 +241,9 @@ function panoVersion(value) {
 }
 
 /** A --version flag's value: a whole number, 1 or more. */
-function wholeVersion(value) {
+function wholeVersion(value, option = '--version') {
   const version = Number(value)
-  if (!Number.isInteger(version) || version < 1) throw new UserError('--version must be a whole number, 1 or more')
+  if (!Number.isInteger(version) || version < 1) throw new UserError(`${option} must be a whole number, 1 or more`)
   return version
 }
 
@@ -664,7 +664,7 @@ export const COMMANDS = [
     async run(ctx) {
       const payload = { teamId: ctx.values.team, name: requirePositional(ctx.positionals, 0, 'name'), ...(await fieldsOf(ctx, PROJECT_FIELDS)) }
       if (ctx.values['issue-key'] !== undefined) payload.issueKey = ctx.values['issue-key']
-      if (ctx.values['team-version'] !== undefined) payload.teamVersion = wholeVersion(ctx.values['team-version'])
+      if (ctx.values['team-version'] !== undefined) payload.teamVersion = wholeVersion(ctx.values['team-version'], '--team-version')
       return teamPart(ctx, 'project', 'create', payload)
     },
   },

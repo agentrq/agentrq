@@ -1080,7 +1080,7 @@ test('project and issue changes need the version they read', async () => {
   await assert.rejects(() => invoke('project update', { positionals: ['p1'] }), /--version is required/)
   await assert.rejects(() => invoke('project milestone update', { positionals: ['p1', 'm1'] }), /--version is required/)
   await assert.rejects(() => invoke('issue update', { positionals: ['ENG-1'], values: { version: '0' } }), /--version must be a whole number/)
-  await assert.rejects(() => invoke('project create', { positionals: ['x'], values: { 'team-version': 'two' } }), /--version must be a whole number/)
+  await assert.rejects(() => invoke('project create', { positionals: ['x'], values: { 'team-version': 'two' } }), /--team-version must be a whole number/)
   await assert.rejects(() => invoke('project get'), /missing required argument <projectId>/)
 })
 
