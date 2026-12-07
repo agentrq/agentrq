@@ -16,6 +16,8 @@
     { "href": "/workspaces/0nA/tasks/0nB", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nB", "label": "0nB" } },
     { "href": "https://agentrq.example/tasks/x/0nA/0nC", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nC", "label": "0nC" } },
     { "href": "https://agentrq.example/teams/0nT/workspaces/0nA/tasks/0nD", "text": "Bea's task", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nD", "label": "Bea's task" } },
+    { "href": "https://agentrq.example/teams/0nT/tasks/all/0nA/0nD", "want": { "kind": "task", "provider": "agentrq", "key": "0nA/0nD", "label": "0nD" } },
+    { "href": "https://agentrq.example/teams/0nT/pano/0nP", "text": "Plan", "want": { "kind": "pano", "provider": "agentrq", "key": "0nP", "label": "Plan" } },
     { "href": "https://agentrq.example/teams/0nT/issues/ENG-42", "want": { "kind": "issue", "provider": "agentrq", "key": "0nT/ENG-42", "label": "ENG-42" } },
     { "href": "https://agentrq.example/teams/0nT/issues/ENG-42/", "text": "Login bug", "want": { "kind": "issue", "provider": "agentrq", "key": "0nT/ENG-42", "label": "Login bug" } },
     { "href": "https://agentrq.example/teams/0nT/issues/eng-42", "want": { "kind": "external", "provider": "other", "key": "https://agentrq.example/teams/0nT/issues/eng-42", "label": "eng 42" } },
