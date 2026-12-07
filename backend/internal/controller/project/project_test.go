@@ -656,3 +656,31 @@ func TestProjectLinkKindsAndProviders(t *testing.T) {
 		}
 	}
 }
+
+// A project's row counts its issues by status, its progress as completed of
+// all but the rejected ones, and shows three of the people working on it
+// with how many there are.
+func TestProjectIssuesAreCounted(t *testing.T) {
+	r := repository.NewMockRepository(gomock.NewController(t))
+	r.EXPECT().ProjectIssueCounts(gomock.Any(), []int64{5, 6}).Return([]base.ProjectIssueCount{
+		{ProjectID: 5, Status: model.IssueStatusCompleted, N: 2}, {ProjectID: 5, Status: model.IssueStatusOngoing, N: 3},
+		{ProjectID: 5, Status: model.IssueStatusRejected, N: 1}, {ProjectID: 6, Status: model.IssueStatusBacklog, N: 4},
+	}, nil)
+	r.EXPECT().ProjectWorkers(gomock.Any(), []int64{5, 6}).Return([]base.ProjectWorkerRow{
+		{ProjectID: 5, UserID: 1, Name: "A"}, {ProjectID: 5, UserID: 2, Name: "B"}, {ProjectID: 5, UserID: 3, Name: "C"}, {ProjectID: 5, UserID: 4, Name: "D"},
+	}, nil)
+	ps := []entity.Project{{ID: 5}, {ID: 6}}
+	if err := (&controller{repo: r}).withIssues(context.Background(), ps); err != nil {
+		t.Fatal(err)
+	}
+	five, six := ps[0], ps[1]
+	if five.Counts[entity.IssueStatusCompleted] != 2 || five.Counts[entity.IssueStatusRejected] != 1 || five.Counts[entity.IssueStatusOngoing] != 3 {
+		t.Errorf("counts %v", five.Counts)
+	}
+	if five.Progress != (entity.ProjectProgress{Completed: 2, Total: 5, Rejected: 1}) || six.Progress != (entity.ProjectProgress{Total: 4}) {
+		t.Errorf("progress %+v and %+v, want 2 of 5 with 1 rejected, and 0 of 4", five.Progress, six.Progress)
+	}
+	if five.Working.Total != 4 || len(five.Working.People) != 3 || five.Working.People[2].UserID != 3 || six.Working.Total != 0 || six.Working.People == nil {
+		t.Errorf("working %+v and %+v, want three of four, and nobody", five.Working, six.Working)
+	}
+}

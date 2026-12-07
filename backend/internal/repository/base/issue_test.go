@@ -543,8 +543,8 @@ func TestIssueCleanUpsCollectTheIssues(t *testing.T) {
 		if none.IDs() != nil {
 			t.Error("a nil collector names issues")
 		}
-		touchIssue(nil, 1) //nolint:staticcheck // a nil context is ignored
-		touchIssue(ctx, 1)
+		TouchIssue(nil, 1) //nolint:staticcheck // a nil context is ignored
+		TouchIssue(ctx, 1)
 	})
 }
 

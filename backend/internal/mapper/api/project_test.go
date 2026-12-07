@@ -90,7 +90,7 @@ func TestProjectEntitiesRender(t *testing.T) {
 	project := `{"id":"00000000001","teamId":"0000000000A","name":"P","summary":"s","description":"d","icon":"i","color":"sky",` +
 		`"status":"ongoing","priority":"high","lead":{"userId":"00000000002","name":"Bob","picture":"b"},"startDate":"2027-01-04",` +
 		`"targetDate":"","sortOrder":2,"createdBy":{"userId":"00000000002","name":"Bob","picture":"b"},"createdByWorkspaceId":"0000000001c",` +
-		`"version":3,"counts":{},"createdAt":"2026-12-01T09:00:00Z","updatedAt":"2026-12-01T09:00:00Z"}`
+		`"version":3,"counts":{},"progress":{"completed":0,"total":0,"rejected":0},"working":{"people":[],"total":0},"createdAt":"2026-12-01T09:00:00Z","updatedAt":"2026-12-01T09:00:00Z"}`
 	d := entity.ProjectDetail{Project: entity.Project{ID: 1, TeamID: 10, CreatedBy: owner, CreatedAt: at, UpdatedAt: at},
 		Milestones: []entity.ProjectMilestone{{ID: 4, ProjectID: 1, Name: "Beta", TargetDate: "2027-01-20", SortOrder: 1, Version: 1, CreatedAt: at, UpdatedAt: at}},
 		Links: []entity.ProjectLink{
@@ -103,7 +103,7 @@ func TestProjectEntitiesRender(t *testing.T) {
 	}
 	detail := `{"project":{"id":"00000000001","teamId":"0000000000A","name":"","summary":"","icon":"","color":"gray","status":"unknown",` +
 		`"priority":"none","lead":null,"startDate":"","targetDate":"","sortOrder":0,"createdBy":{"userId":"00000000002","name":"Bob","picture":"b"},` +
-		`"version":0,"counts":{},"createdAt":"2026-12-01T09:00:00Z","updatedAt":"2026-12-01T09:00:00Z"},` +
+		`"version":0,"counts":{},"progress":{"completed":0,"total":0,"rejected":0},"working":{"people":[],"total":0},"createdAt":"2026-12-01T09:00:00Z","updatedAt":"2026-12-01T09:00:00Z"},` +
 		`"milestones":[{"id":"00000000004","projectId":"00000000001","name":"Beta","description":"","targetDate":"2027-01-20","sortOrder":1,"version":1,` +
 		`"createdAt":"2026-12-01T09:00:00Z","updatedAt":"2026-12-01T09:00:00Z"}],` +
 		`"links":[{"id":"00000000005","projectId":"00000000001","kind":"pano","provider":"agentrq","docId":"00000000007","title":"plan",` +
@@ -126,5 +126,20 @@ func TestProjectEntitiesRender(t *testing.T) {
 		if c.got != c.want {
 			t.Errorf("%s rendered\n %s\nwant\n %s", name, c.got, c.want)
 		}
+	}
+}
+
+// A project renders its issues' counts, its progress and the people
+// working on it.
+func TestProjectRendersItsIssues(t *testing.T) {
+	v := FromProjectEntityToView(entity.Project{ID: 5,
+		Counts:   map[entity.IssueStatus]int64{entity.IssueStatusCompleted: 2},
+		Progress: entity.ProjectProgress{Completed: 2, Total: 5, Rejected: 1},
+		Working:  entity.ProjectPeople{People: []entity.TeamOwner{{UserID: 7, Name: "Bob"}}, Total: 4}})
+	if v.Counts["completed"] != 2 || v.Progress != (view.ProjectProgress{Completed: 2, Total: 5, Rejected: 1}) {
+		t.Errorf("counts %v, progress %+v", v.Counts, v.Progress)
+	}
+	if v.Working.Total != 4 || len(v.Working.People) != 1 || v.Working.People[0].Name != "Bob" || v.Working.People[0].UserID == "" {
+		t.Errorf("working %+v", v.Working)
 	}
 }

@@ -1,6 +1,6 @@
-# Team projects (`controller/project`, `repository/base/project.go`)
+# Team projects and issues (`controller/project`, `controller/issue`, `repository/base/project.go`, `issue.go`, `issue_follow.go`)
 
-A team's projects, their milestones, links and the workspaces working on them. Issues (Part 2) build on these tables.
+A team's projects, their milestones, links and the workspaces working on them, and the issues in them.
 
 ## Rules
 
@@ -17,6 +17,17 @@ A team's projects, their milestones, links and the workspaces working on them. I
 - **A part goes in the same transaction as what it rests on.** That means team delete; a member leaving or removed (their lead, their workspaces, links to their docs); an unshare, or `SetWorkspaceShare` holding tasks back; workspace delete and archive; Pano doc delete (also the expiry sweep) and unshare. A new path that ends one of these must clear the parts too. `TestProjectPartsGoWithWhatTheyRestOn` lists them.
 - **Events go on the account stream as `team.project.created`, `team.project.deleted` or `team.project.updated`, with payload `{id, action}`.** Every change to a milestone, link or workspace is `updated`. Members are read at each event.
 - **The repository's tests run on Postgres in CI only when their names match the `-run` filter** in `.github/workflows/backend.yml`. Name a new one `TestProject…` (or `…Issue…`).
+
+## Issues
+
+- **An issue is numbered in its team, never its project.** Create locks the project, counts against `maxIssuesPerProject` (429), then upserts `team_issue_counters` with `RETURNING`. The identifier (`ENG-42`) stays when the issue moves; `number` is unique per team.
+- **Lock order is task rows, then the project row, then issue rows**, on every path. Anything else deadlocks against the task follower. `TestIssueChangesWaitForTheirLocks` holds each lock on Postgres.
+- **The issue follows its task inside `recordTaskStateTransition`, in the task's own transaction.** A task with `issue_id` 0 costs no extra statement; `TestIssueTaskWithoutAnIssueCostsNoStatement` counts them. A partial index serves `issue_id`, so a query on it must say `issue_id <> 0` (likewise `parent_id`, `milestone_id`) or the planner scans.
+- **One open task per issue, checked under the issue's row lock.** While one is open the status is not set by hand (409). Unlinking the last task keeps status, worker and agent. A cron task is never linked, and `CloneTask` never copies `issue_id`.
+- **Work on it creates the task through crud's `CreateTask`**, so every task rule holds, and maps the workspace onto the project in the same transaction.
+- **Every clean-up that ends a task, workspace, share or membership clears its issue parts in its own transaction** (task delete and move, workspace delete and archive, unshare and hidden tasks, leave, team delete) and reports them through `base.WithTouchedIssues`. The controller emits one `ActionIssueSync` per issue, which telemetry does not count. A new path that unlinks tasks must do both.
+- **Events are `team.issue.created`, `team.issue.deleted` and `team.issue.updated`, `{id, action}`, to every member.** A task's event also sends `team.issue.updated` for its issue.
+- **Writes take the issue's id; only reads accept the identifier.** A write names the row and the version it read, as everywhere here; a link someone pastes is a read.
 
 ## REST (`/api/v1/teams/:teamId/projects`)
 
@@ -37,12 +48,13 @@ Dates are calendar days (`"2027-01-15"`; `""` for none). Ids are base62. A reque
   "status":"ongoing","priority":"high","lead":{"userId":"…","name":"Bob","picture":""},
   "startDate":"2027-01-04","targetDate":"2027-02-01","sortOrder":1,
   "createdBy":{"userId":"…","name":"Alice","picture":""},"createdByWorkspaceId":"…",
-  "version":2,"counts":{},"createdAt":"…","updatedAt":"…"}],
+  "version":2,"counts":{"ongoing":2,"completed":3},"progress":{"completed":3,"total":5,"rejected":0},
+  "working":{"people":[{"userId":"…","name":"Bob","picture":""}],"total":1},"createdAt":"…","updatedAt":"…"}],
  "nextCursor":"",
  "caps":{"maxProjects":100,"maxActiveProjects":20,"projectCount":1,"activeProjectCount":1}}
 ```
 
-`color` is gray, blue, purple, pink, red or sky. `status` is backlog, notstarted, ongoing, blocked, archived, completed or rejected. `priority` is none, urgent, high, medium or low. `counts` is empty until issues exist. `createdByWorkspaceId` is absent when a person created the project.
+`color` is gray, blue, purple, pink, red or sky. `status` is backlog, notstarted, ongoing, blocked, archived, completed or rejected. `priority` is none, urgent, high, medium or low. `counts` is empty until issues exist. `progress` is completed issues of all but the rejected ones, which it counts apart. `working` is up to three members with an open task on one of its issues, the latest active first, and how many there are. `createdByWorkspaceId` is absent when a person created the project.
 
 ### Create: `POST /teams/:teamId/projects` → 201
 
@@ -93,3 +105,60 @@ Answers the detail:
 
 - `POST …/:projectId/workspaces` `{"workspaceId":"…"}` (one of yours) → 201 `{"projectId","workspaceId","name","teamWorkspaceId","sharedName","owner","createdAt"}`. Adding one already on the project answers it as it is.
 - `DELETE …/workspaces/:workspaceId` → 204; its owner only.
+
+## REST (`/api/v1/teams/:teamId/issues`)
+
+Reads take an id or the identifier (`ENG-42`, any case); writes take the id. Limits, refusals and dates are as for projects.
+
+### Search: `GET /teams/:teamId/issues?q=&project=&milestone=&status=&priority=&assignee=&workedBy=&parent=&limit=&cursor=`
+
+`q` is words of a title or an identifier. `status` and `priority` are comma-separated lists. `assignee` is `me`, `unassigned` or a user id; `workedBy` is `me` or a user id; `parent` is an issue id, or `none` for top-level issues. An archived project's issues show only when `project` names it. Rows leave out `description`.
+
+```json
+{"issues":[{"id":"…","teamId":"…","number":42,"identifier":"ENG-42","projectId":"…","projectName":"Launch",
+  "milestoneId":"…","milestoneName":"Beta","title":"Fix login","status":"ongoing","priority":"high","sortOrder":1,
+  "createdBy":{"userId":"…","name":"Alice","picture":""},"taskId":"…","taskStatus":"ongoing",
+  "workspace":{"workspaceId":"…","teamWorkspaceId":"…","name":"backend"},
+  "assignee":{"userId":"…","name":"Bob","picture":""},"worker":{"userId":"…","name":"Bob","picture":""},
+  "agent":"claude","dueDate":"","startedAt":"…","completedAt":null,"subIssues":2,"subIssuesCompleted":1,
+  "version":4,"createdAt":"…","updatedAt":"…"}],
+ "nextCursor":""}
+```
+
+`status` is backlog, notstarted, ongoing, blocked, completed or rejected; `priority` as for projects.
+
+### Create: `POST /teams/:teamId/issues` → 201
+
+```json
+{"projectId":"…","title":"Fix login","description":"…","status":"backlog","priority":"high",
+ "milestoneId":"…","parentId":"…","assigneeUserId":"…","dueDate":"2027-01-15"}
+```
+
+`projectId` and `title` are required; the project is not archived. A parent is a top-level issue of the same project. Limited to 10 a minute and 1 a second per account (429).
+
+Answers the detail: `{"issue":{…},"parent":null,"subIssues":[],"tasks":[]}`, where a task is `{"taskId","title","status","owner","workspace","agent","createdAt","updatedAt"}`, newest first.
+
+### One issue
+
+- `GET /teams/:teamId/issues/:issueId` → the detail.
+- `PATCH /teams/:teamId/issues/:issueId` `{"version":4,"status":"completed","assigneeUserId":""}` → the issue at its new version. `""` clears an id or the due date. A new `projectId` moves its sub-issues too and clears a milestone of the old project; 409 while one of their tasks is in a workspace not on the new project.
+- `DELETE /teams/:teamId/issues/:issueId?version=4` → 204; its tasks stop working on it, its sub-issues become top level.
+- `DELETE /teams/:teamId/issues/:issueId/tasks/:taskId` → 204.
+- `GET /teams/:teamId/issues/:issueId/history?limit=&cursor=` → oldest first:
+
+  ```json
+  {"activities":[{"id":"…","issueId":"…","action":"statusChanged","actor":{…},"agent":"claude",
+    "from":"backlog","to":"ongoing","createdAt":"…"}],"nextCursor":""}
+  ```
+
+  `action` is created, statusChanged, assigneeChanged, taskLinked, taskUnlinked, priorityChanged, projectChanged, milestoneChanged, parentChanged or edited. `fromId`/`toId` are present for a member, project, milestone or parent; `taskId`, `taskTitle` and `workspace` for a linked or unlinked task.
+
+### Work on it: `POST /teams/:teamId/issues/:issueId/work` → 201
+
+```json
+{"workspaceId":"…","assignee":"agent","allowAllCommands":false,"clearContext":false,
+ "chosenAgent":"…","chosenModel":"…","chosenEffort":"…"}
+```
+
+Answers `{"issue":{…detail},"task":{…team task},"workspace":{…team workspace},"mappedWorkspaceId":"…"}`. The task's title is the issue's; its body is the identifier, a link to the issue and its description. `mappedWorkspaceId` is present when the workspace was put on the project. 409 while another task is open on the issue, naming it.
+

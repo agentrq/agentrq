@@ -56,8 +56,8 @@ func (t *TouchedIssues) IDs() []int64 {
 	return out
 }
 
-// touchIssue puts the issue in the context's collector, if it has one.
-func touchIssue(ctx context.Context, id int64) {
+// TouchIssue puts the issue in the context's collector, if it has one.
+func TouchIssue(ctx context.Context, id int64) {
 	if ctx == nil {
 		return
 	}
@@ -164,7 +164,7 @@ func updateIssue(tx *gorm.DB, issueID int64, set map[string]any, at time.Time) e
 	if err := tx.Model(&model.Issue{}).Where("id = ?", issueID).Updates(set).Error; err != nil {
 		return err
 	}
-	touchIssue(tx.Statement.Context, issueID)
+	TouchIssue(tx.Statement.Context, issueID)
 	return nil
 }
 
@@ -266,7 +266,7 @@ func unlinkTasks(tx *gorm.DB, q *gorm.DB, who issueActor) ([]int64, error) {
 		if err := followTasks(tx, iss, who, 0); err != nil {
 			return nil, err
 		}
-		touchIssue(tx.Statement.Context, id)
+		TouchIssue(tx.Statement.Context, id)
 	}
 	return issues, nil
 }
