@@ -84,5 +84,12 @@
   Progress or List: the checklist and tables already do those. The page
   hides a block's `<pre>` behind its card, never replaces it: a body drawn
   again with the same HTML is not rewritten, and must find it again.
+- **A clicked image opens with `window.open` at an absolute URL**
+  (`onPanoImageClick`): the desktop shell sends that to the system browser, but
+  a relative one resolves to the app's own origin and stays in the app. It
+  decides synchronously whether the click was an image's, before any await, or
+  the checkbox handler after it sees a dead event. Copy image makes its
+  `ClipboardItem` within the click (Safari), and falls back to the link where
+  the image cannot be read: cross-origin storage has no CORS, nor the app.
 - **Inside a doc the cards use only the note's tones (`ctx.pano`), never
   `dark:`**: the paper stays light in dark mode.

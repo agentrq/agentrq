@@ -270,6 +270,20 @@ describe('a doc shared with the team', () => {
     }
   });
 
+  it('opens an image of the note in a new window, at its team link on the server', async () => {
+    api.getTeamPanoDoc.mockResolvedValue({ doc: DOC });
+    await mount(TeamPanoDocView, { path: '/teams/tm1/pano/d1' });
+    const windowOpen = vi.spyOn(window, 'open').mockReturnValue(null);
+    try {
+      await click($('[data-test=team-pano-body] img'));
+      expect(windowOpen).toHaveBeenCalledWith(`${window.location.origin}/api/v1/teams/tm1/pano/d1/files/f1`, '_blank', 'noopener');
+      await click($('[data-test=team-pano-body] [data-pano-image=open]'));
+      expect(windowOpen).toHaveBeenCalledTimes(2);
+    } finally {
+      windowOpen.mockRestore();
+    }
+  });
+
   it('draws an a2ui block as a card, its media by the team link', async () => {
     const card = '```a2ui\n' + JSON.stringify([
       { version: '1.0', createSurface: { surfaceId: 's', catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json' } },

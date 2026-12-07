@@ -17,7 +17,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import * as api from '../api'
 import {
-  usePanoDoc, panoAuthor, panoColor, panoDate, expiresLabel, linkPanoFiles, formatFileSize, isOwnPanoDoc,
+  usePanoDoc, panoAuthor, panoColor, panoDate, expiresLabel, linkPanoFiles, usePanoImageClick, panoImageButtons, formatFileSize, isOwnPanoDoc,
   panoCheckable, panoCheckboxIndex, formatMarkdown, panoAssignees, panoRelatedTasks, panoLinkedTasks, panoItemMenus, panoMentions,
   mentionQuery, mentionMatches, taskMentionQuery, taskMentionMatches, insertMention, commentMentions, PANO_COLORS, PANO_TASK_STATUSES,
 } from '../composables/usePano'
@@ -45,6 +45,7 @@ const { workspaces } = storeToRefs(useWorkspaceStore())
 // Shared with a team, a doc is read by its members; in none, there is no one to share with.
 const { teams } = storeToRefs(useTeamStore())
 const { notifySuccess, notifyError } = useToasts()
+const onImageClick = usePanoImageClick(api.serverOrigin)
 const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false })
 // The stream reopening (a drop, or the app back from the background) means
 // changes may have been missed, a task's status on an item among them, and
@@ -87,7 +88,7 @@ let deleting = false
 
 // Read only inside v-else-if="doc", so a doc is always there.
 const TASK_PATH = /^\/workspaces\/([^/]+)\/tasks\/([^/]+)$/
-const assigned = computed(() => panoAssignees(panoCheckable(linkPanoFiles(renderMarkdown(doc.value.markdown), doc.value.files))))
+const assigned = computed(() => panoAssignees(panoCheckable(panoImageButtons(linkPanoFiles(renderMarkdown(doc.value.markdown), doc.value.files)))))
 const body = computed(() => panoItemMenus(assigned.value))
 const relatedTasks = computed(() => (doc.value ? panoLinkedTasks(panoRelatedTasks(assigned.value), doc.value.tasks, workspaces.value) : []))
 // The related tasks' own titles, by path, read once each; a task that cannot be
@@ -183,10 +184,11 @@ async function format(kind) {
 }
 
 // A checkbox in the note checks its item off, and saves; an item's menu button
-// opens its menu, and an assignee opens its task.
+// opens its menu, an assignee opens its task, and an image opens on its own.
 // By the time a click is handled the box shows its new state; preventing the
 // default puts it back until the save comes through.
 async function onBodyClick(event) {
+  if (onImageClick(event)) return
   const chip = event.target.closest('[data-pano-task]')
   if (chip) {
     event.preventDefault()
@@ -486,7 +488,7 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
           </p>
           <PanoProgress :doc="doc" class="mt-4 max-w-sm" />
           <div class="my-5 border-t border-black/10"></div>
-          <div ref="bodyEl" data-test="pano-body" class="md-body text-[14px] break-words [&_img]:max-w-full [&_img]:rounded" v-html="body" @click="onBodyClick"></div>
+          <div ref="bodyEl" data-test="pano-body" class="md-body text-[14px] break-words [&_img]:max-w-full [&_img]:rounded [&_img]:cursor-zoom-in [&_a_img]:cursor-pointer" v-html="body" @click="onBodyClick"></div>
           <div v-if="itemMenu" v-click-outside="closeItemMenu" data-test="pano-item-menu" role="menu" @keydown.esc="closeItemMenu()"
             :style="{ top: `${itemMenu.top}px`, left: `${itemMenu.left}px` }"
             class="absolute z-30 w-64 max-h-72 overflow-y-auto custom-scrollbar bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-lg py-1 text-left shadow-lg">
