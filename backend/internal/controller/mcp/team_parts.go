@@ -210,6 +210,16 @@ func (ps *WorkspaceServer) noProject(ctx context.Context) error {
 	return errNoProject
 }
 
+// notReached is the answer for a project or an issue asked for by id when
+// the workspace reaches none: not found, and how to get one.
+func (ps *WorkspaceServer) notReached(ctx context.Context) error {
+	hint := ps.noProject(ctx)
+	if hint == errNoProjects || hint == errNoProject {
+		return fmt.Errorf("%w: %w", entity.ErrNotFound, hint)
+	}
+	return hint
+}
+
 // taskShares are the teams this workspace is shared with, its tasks visible.
 func (ps *WorkspaceServer) taskShares(ctx context.Context) ([]entity.WorkspaceShare, error) {
 	shares, err := ps.teamParts.Shares.ListShares(ctx, ps.ownerID(), ps.contentID())
@@ -233,7 +243,7 @@ func (ps *WorkspaceServer) project(ctx context.Context, projectID string) (entit
 		}
 	}
 	if len(projects) == 0 {
-		return entity.ProjectRef{}, ps.noProject(ctx)
+		return entity.ProjectRef{}, ps.notReached(ctx)
 	}
 	return entity.ProjectRef{}, entity.ErrNotFound
 }
@@ -442,7 +452,7 @@ func (ps *WorkspaceServer) issue(ctx context.Context, issue string) (entity.Issu
 		return entity.IssueRef{}, entity.IssueDetail{}, err
 	}
 	if len(projects) == 0 {
-		return entity.IssueRef{}, entity.IssueDetail{}, ps.noProject(ctx)
+		return entity.IssueRef{}, entity.IssueDetail{}, ps.notReached(ctx)
 	}
 	if ref.Key != "" {
 		if projects, err = keyed(projects, ref.Key); err != nil {
