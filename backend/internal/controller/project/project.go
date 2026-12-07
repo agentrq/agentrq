@@ -676,7 +676,7 @@ func (c *controller) linkModel(req entity.AddProjectLinkRequest) (model.ProjectL
 			return l, nil
 		}
 		// A link to one of this server's Pano docs links the doc.
-		if docID = monoflake.IDFromBase62(found.ID).Int64(); docID == 0 {
+		if docID = monoflake.IDFromBase62(found.ID).Int64(); docID <= 0 {
 			return l, invalid("the link names no Pano doc")
 		}
 	}

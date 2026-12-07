@@ -774,9 +774,6 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.TeamSkillChoice{}).Error; err != nil {
 		return err
 	}
-	if err := tx.Where("workspace_id = ?", id).Delete(&model.ProjectWorkspace{}).Error; err != nil {
-		return err
-	}
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.ForkFolder{}).Error; err != nil {
 		return err
 	}
@@ -810,7 +807,9 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 	if res.RowsAffected == 0 {
 		return ErrNotFound
 	}
-	return nil
+	// 4. After the workspace's row, whose lock a project's add waits on: one
+	//    added before that is deleted here, and none can be after.
+	return tx.Where("workspace_id = ?", id).Delete(&model.ProjectWorkspace{}).Error
 }
 
 // supervisorWorkspaceName is the workspace whose agent agentrqd launches with

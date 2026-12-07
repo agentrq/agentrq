@@ -228,6 +228,20 @@ func checkLead(tx *gorm.DB, teamID, leadID int64) error {
 	return nil
 }
 
+// lockRow holds the row q selects until the transaction ends, so a delete or
+// archive of it waits for the change that read it, or runs first and leaves
+// nothing to read. ErrNotFound when q selects none.
+func lockRow(q *gorm.DB) error {
+	res := q.UpdateColumn("id", gorm.Expr("id"))
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // nextSortOrder is one after the last of the rows q selects, so a new row
 // goes last.
 func nextSortOrder(q *gorm.DB) (float64, error) {
@@ -360,15 +374,17 @@ func versionConflict(q *gorm.DB, of string) error {
 }
 
 // UpdateProject sets a project's columns from ch.Version, as a member, and
-// returns it. A status that makes it active again, or a status set while
-// active, is counted against the team's active cap (maxActive, 0 is none)
-// under the team's lock, taken first. A lead must be in the team.
+// returns it. A status that makes it active again is counted against the
+// team's active cap (maxActive, 0 is none) under the team's lock, taken
+// first. A lead must be in the team, read under the same lock, so a removal
+// cannot land between the check and the write.
 func (r *repository) UpdateProject(ctx context.Context, ch ProjectChange, columns map[string]any, maxActive int64) (ProjectRow, error) {
 	var out ProjectRow
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		status, setsStatus := columns["status"].(model.ProjectStatus)
 		reopens := setsStatus && activeProject(status)
-		if reopens {
+		lead, setsLead := columns["lead_user_id"].(int64)
+		if reopens || setsLead && lead != 0 {
 			if err := lockTeam(tx, ch.TeamID); err != nil {
 				return err
 			}
@@ -385,10 +401,8 @@ func (r *repository) UpdateProject(ctx context.Context, ch ProjectChange, column
 				return err
 			}
 		}
-		if lead, ok := columns["lead_user_id"].(int64); ok {
-			if err := checkLead(tx, ch.TeamID, lead); err != nil {
-				return err
-			}
+		if err := checkLead(tx, ch.TeamID, lead); err != nil {
+			return err
 		}
 		set := map[string]any{"version": gorm.Expr("version + 1"), "updated_at": ch.At}
 		for k, v := range columns {
@@ -548,26 +562,28 @@ func projectLinkRows(tx *gorm.DB, now time.Time) *gorm.DB {
 // AddProjectLink adds a link to a team's project as its adder, a member,
 // last, unless the project has it (ErrProjectLinkExists) or max links (0 is
 // no cap), counted under the project's lock. A Pano doc is linked only if it
-// has not expired at now, and is the adder's own or shared with the team.
-// The adder's own doc is shared with the team in the same change, which
-// locks the team first, as a share does, and records it with shareAct;
-// shared reports a share made.
+// has not expired at now, and is the adder's own or shared with the team,
+// read under the team's lock and the doc's, so an unshare or a delete cannot
+// leave the link behind. The adder's own doc is shared with the team in the
+// same change, recorded with shareAct; shared reports a share made.
 func (r *repository) AddProjectLink(ctx context.Context, l model.ProjectLink, max int64, share model.PanoDocShare, shareAct model.TeamManagementActivity, now time.Time) (out ProjectLinkRow, shared bool, err error) {
 	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		own := false
 		if l.Kind == model.LinkKindPano {
-			d, err := first[model.PanoDoc](tx.Select("id, user_id, title").Where("id = ? AND expires_at > ?", l.TargetID, now))
+			if err := lockTeam(tx, l.TeamID); err != nil {
+				return err
+			}
+			if err := lockRow(tx.Model(&model.PanoDoc{}).Where("id = ? AND expires_at > ?", l.TargetID, now)); err != nil {
+				return err
+			}
+			d, err := first[model.PanoDoc](tx.Select("id, user_id, title").Where("id = ?", l.TargetID))
 			if err != nil {
 				return err
 			}
 			if l.Title == "" {
 				l.Title = d.Title
 			}
-			if own = d.UserID == l.UserID; own {
-				if err := lockTeam(tx, l.TeamID); err != nil {
-					return err
-				}
-			}
+			own = d.UserID == l.UserID
 		}
 		if _, err := member(tx, l.TeamID, l.UserID); err != nil {
 			return err
@@ -668,8 +684,9 @@ func projectWorkspaceRows(tx *gorm.DB) *gorm.DB {
 // team's project, the parent for a fork, unless the project has max of them
 // (0 is no cap). The workspace must be the owner's, not archived, and shared
 // with the team with its tasks visible (ErrWorkspaceTasksHidden), read under
-// the team's lock, so a share ending meanwhile cannot leave the row behind;
-// then the project's lock for the cap. Adding it again changes nothing.
+// the team's lock and the workspace's, so a share ending, or the workspace
+// archived or deleted, meanwhile cannot leave the row behind; then the
+// project's lock for the cap. Adding it again changes nothing.
 func (r *repository) AddProjectWorkspace(ctx context.Context, pw model.ProjectWorkspace, max int64) (ProjectWorkspaceRow, error) {
 	var out ProjectWorkspaceRow
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
@@ -685,6 +702,9 @@ func (r *repository) AddProjectWorkspace(ctx context.Context, pw model.ProjectWo
 		}
 		if ws.ForkOfID != 0 {
 			pw.WorkspaceID = ws.ForkOfID
+		}
+		if err := lockRow(tx.Model(&model.Workspace{}).Where("id = ? AND user_id = ? AND archived_at IS NULL", pw.WorkspaceID, pw.UserID)); err != nil {
+			return err
 		}
 		var n int64
 		if err := tx.Model(&model.WorkspaceShare{}).
@@ -741,8 +761,12 @@ func (r *repository) RemoveProjectWorkspace(ctx context.Context, ch ProjectChang
 			return err
 		}
 		workspaceID := ch.ID
-		if ws, err := first[model.Workspace](tx.Where("id = ? AND user_id = ?", ch.ID, ch.UserID)); err == nil && ws.ForkOfID != 0 {
+		ws, err := first[model.Workspace](tx.Where("id = ? AND user_id = ?", ch.ID, ch.UserID))
+		switch {
+		case err == nil && ws.ForkOfID != 0:
 			workspaceID = ws.ForkOfID
+		case err != nil && !errors.Is(err, ErrNotFound):
+			return err
 		}
 		res := tx.Where("project_id = ? AND team_id = ? AND workspace_id = ? AND user_id = ?", ch.ProjectID, ch.TeamID, workspaceID, ch.UserID).
 			Delete(&model.ProjectWorkspace{})
