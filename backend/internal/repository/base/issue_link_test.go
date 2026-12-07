@@ -121,6 +121,10 @@ func TestIssueLinksListNamesTheirWriters(t *testing.T) {
 		iss := g.issue(t, g.p.ID, "Names", nil)
 		task := g.mustWorkOn(t, ctx, iss.ID, pjFork, pjAlice)
 		g.db.Create(&model.Agent{ID: 77, Name: "coder"})
+		// The workspace is shared with another team too, under a name this
+		// team must not see.
+		g.db.Create(&model.TeamWorkspace{ID: 90, TeamID: 2, Name: "Elsewhere", NameKey: "elsewhere"})
+		g.db.Create(&model.WorkspaceShare{ID: 90, TeamID: 2, WorkspaceID: pjBackend, UserID: pjAlice, TeamWorkspaceID: 90})
 		l := urlLink("https://github.com/o/r/pull/9")
 		l.ByWorkspaceID, l.AgentID, l.FromTaskID = pjFork, 77, task.ID
 		g.copyLinks(t, iss.ID, 0, l)
@@ -236,6 +240,14 @@ func TestIssueLinksAddAndRemoveByHand(t *testing.T) {
 		if err := g.r.RemoveIssueLink(ctx, issueChange(999, 0), row.ID); !errors.Is(err, ErrNotFound) {
 			t.Errorf("no issue: %v", err)
 		}
+		// Through another issue, a link of this one is not found, and stays.
+		elsewhere := g.issue(t, g.p.ID, "Elsewhere", nil)
+		if err := g.r.RemoveIssueLink(ctx, issueChange(elsewhere.ID, 0), row.ID); !errors.Is(err, ErrNotFound) {
+			t.Errorf("removed through another issue: %v", err)
+		}
+		if got := g.shown(t, iss.ID); len(got) != 2 {
+			t.Errorf("shown after a remove through another issue %v", got)
+		}
 		if _, _, err := add(model.IssueLink{ID: testIDs(), Kind: model.LinkKindPano, TargetID: 999, AddedByUserID: pjAlice}, 0); !errors.Is(err, ErrNotFound) {
 			t.Errorf("no doc: %v", err)
 		}
@@ -255,38 +267,40 @@ func TestIssueLinksGoWithWhatTheyRestOn(t *testing.T) {
 	ctx := context.Background()
 	for name, c := range map[string]struct {
 		change func(t *testing.T, g issueRig, iss IssueRow, task model.Task) error
-		// left: the links left in the table.
-		left int64
+		// left: the team's links left in the table; others: whether another
+		// team's link to the same doc stays.
+		left   int64
+		others bool
 	}{
 		"Bob's doc is unshared": {func(t *testing.T, g issueRig, iss IssueRow, task model.Task) error {
 			_, err := g.r.DeletePanoDocShare(ctx, pjSpec, 1, pjBob, teamVersion(g.db, 1), act())
 			return err
-		}, 2},
+		}, 2, true},
 		"Bob's doc is deleted": {func(t *testing.T, g issueRig, iss IssueRow, task model.Task) error {
 			_, err := g.r.DeletePanoDoc(ctx, pjBob, pjSpec)
 			return err
-		}, 2},
+		}, 2, false},
 		"Bob leaves": {func(t *testing.T, g issueRig, iss IssueRow, task model.Task) error {
 			_, _, _, err := g.r.RemoveTeamMember(ctx, 1, pjAlice, pjBob, teamVersion(g.db, 1), act(), 0, TeamSkillCopies{})
 			return err
-		}, 2},
+		}, 2, true},
 		"the linked task is deleted": {func(t *testing.T, g issueRig, iss IssueRow, task model.Task) error {
 			return g.r.DeleteTask(ctx, task.WorkspaceID, task.ID, pjAlice)
-		}, 2},
+		}, 2, true},
 		"its workspace is deleted": {func(t *testing.T, g issueRig, iss IssueRow, task model.Task) error {
 			return g.r.DeleteWorkspace(ctx, pjBackend, pjAlice)
-		}, 2},
+		}, 2, true},
 		"the issue is deleted": {func(t *testing.T, g issueRig, iss IssueRow, task model.Task) error {
 			return g.r.DeleteIssue(ctx, issueChange(iss.ID, g.now(t, iss.ID).Version))
-		}, 0},
+		}, 0, true},
 		"the project is deleted": {func(t *testing.T, g issueRig, iss IssueRow, task model.Task) error {
 			pr, _ := g.r.GetProject(ctx, pjAlice, 1, g.p.ID)
 			return g.r.DeleteProject(ctx, projectChange(g.p.ID, 0, pr.Version))
-		}, 0},
+		}, 0, true},
 		"the team is deleted": {func(t *testing.T, g issueRig, iss IssueRow, task model.Task) error {
 			_, err := g.r.DeleteTeam(ctx, 1, pjAlice, teamVersion(g.db, 1), act(), TeamSkillCopies{})
 			return err
-		}, 0},
+		}, 0, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			forEachIssueDB(t, func(t *testing.T, g issueRig) {
@@ -298,13 +312,25 @@ func TestIssueLinksGoWithWhatTheyRestOn(t *testing.T) {
 				link := urlLink("https://x.io/task")
 				link.Kind, link.TargetID = model.LinkKindTask, task.ID
 				g.copyLinks(t, iss.ID, 0, urlLink("https://github.com/o/r/pull/1"), docLink(pjSpec), link)
+				// Another team's issue links the same doc, which Bob shares
+				// with it too.
+				other := docLink(pjSpec)
+				other.TeamID, other.IssueID = 2, 9999
+				if err := g.db.Create(&other).Error; err != nil {
+					t.Fatal(err)
+				}
 				if err := c.change(t, g, iss, task); err != nil {
 					t.Fatal(err)
 				}
 				var n int64
-				g.db.Model(&model.IssueLink{}).Count(&n)
+				g.db.Model(&model.IssueLink{}).Where("team_id = ?", 1).Count(&n)
 				if n != c.left {
 					t.Errorf("%d links left, want %d", n, c.left)
+				}
+				var others int64
+				g.db.Model(&model.IssueLink{}).Where("team_id = ?", 2).Count(&others)
+				if (others == 1) != c.others {
+					t.Errorf("another team's link left: %d, want it %v", others, c.others)
 				}
 			})
 		})
