@@ -98,6 +98,22 @@ describe('the team API', () => {
     ['removeProjectLink', ['tm1', 'p1', 'l1'], 'DELETE', '/teams/tm1/projects/p1/links/l1'],
     ['addProjectWorkspace', ['tm1', 'p1', 'ws1'], 'POST', '/teams/tm1/projects/p1/workspaces', { workspaceId: 'ws1' }],
     ['removeProjectWorkspace', ['tm1', 'p1', 'ws1'], 'DELETE', '/teams/tm1/projects/p1/workspaces/ws1'],
+    ['searchIssues', ['tm1'], 'GET', '/teams/tm1/issues'],
+    ['searchIssues', ['tm1', {
+      q: 'log in', project: 'p1', milestone: 'm1', status: 'ongoing,blocked', priority: 'high', assignee: 'me',
+      workedBy: 'u2', parent: 'none', limit: 50, cursor: 'c1', other: 'x', unused: '',
+    }], 'GET', '/teams/tm1/issues?q=log+in&project=p1&milestone=m1&status=ongoing%2Cblocked&priority=high&assignee=me&workedBy=u2&parent=none&limit=50&cursor=c1'],
+    ['searchIssues', ['tm1', { project: 'p1', cursor: '' }], 'GET', '/teams/tm1/issues?project=p1'],
+    ['getIssue', ['tm1', 'PLT-12'], 'GET', '/teams/tm1/issues/PLT-12'],
+    ['getIssue', ['tm1', 'a/b'], 'GET', '/teams/tm1/issues/a%2Fb'],
+    ['createIssue', ['tm1', { projectId: 'p1', title: 'Login' }], 'POST', '/teams/tm1/issues', { projectId: 'p1', title: 'Login' }],
+    ['updateIssue', ['tm1', 'i1', { status: 'blocked', milestoneId: '' }, 3], 'PATCH', '/teams/tm1/issues/i1', { status: 'blocked', milestoneId: '', version: 3 }],
+    ['deleteIssue', ['tm1', 'i1', 3], 'DELETE', '/teams/tm1/issues/i1?version=3'],
+    ['workOnIssue', ['tm1', 'i1', { workspaceId: 'ws1', assignee: 'agent' }], 'POST', '/teams/tm1/issues/i1/work', { workspaceId: 'ws1', assignee: 'agent' }],
+    ['unlinkIssueTask', ['tm1', 'i1', 't 1'], 'DELETE', '/teams/tm1/issues/i1/tasks/t%201'],
+    ['getIssueHistory', ['tm1', 'i1'], 'GET', '/teams/tm1/issues/i1/history'],
+    ['getIssueHistory', ['tm1', 'i1', { limit: 100, cursor: 'c2' }], 'GET', '/teams/tm1/issues/i1/history?limit=100&cursor=c2'],
+    ['getIssueHistory', ['tm1', 'i1', { cursor: 'c2' }], 'GET', '/teams/tm1/issues/i1/history?cursor=c2'],
   ];
 
   it.each(CASES)('%s(%j) is %s %s', async (name, args, method, path, body) => {

@@ -175,7 +175,7 @@
                     <OwnerAvatar :owner="t.owner" size="sm" title="" />
                     <span class="truncate text-gray-900 dark:text-zinc-100 [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ t.owner?.name }}</span>
                   </span>
-                  <span class="w-28 @min-[48rem]:w-40 shrink-0 truncate text-gray-500 dark:text-zinc-400 [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="issue-task-workspace">{{ t.workspace?.name }}</span>
+                  <span class="w-28 @min-[48rem]:w-40 shrink-0 truncate text-gray-500 dark:text-zinc-400 [text-box:trim-both_cap_alphabetic] py-1 -my-1" data-test="issue-task-workspace">{{ t.workspace.name }}</span>
                   <span class="flex-1 min-w-0 flex items-center gap-1.5">
                     <template v-if="t.agent">
                       <AgentIcon :name="t.agent" />
@@ -223,7 +223,7 @@
         </div>
       </div>
 
-      <WorkOnIssueModal :show="working" :team-id="teamId" :issue="issue" :project-name="issue.projectName" :project-workspaces="project?.workspaces || []" :me="me"
+      <WorkOnIssueModal :show="working" :team-id="teamId" :issue="issue" :project-name="issue.projectName" :project-workspaces="project.workspaces" :me="me"
                         @close="working = false" @started="onStarted" />
       <NewIssueModal :show="creating" :team-id="teamId" :project-id="issue.projectId" :parent-id="creatingParent" :members="members"
                      @close="creating = false" @created="onCreated" />
@@ -315,7 +315,7 @@ const statusReason = computed(() => {
   return tasks.value.length ? 'Its tasks are closed; set it by hand. The next change to a task sets it again.' : '';
 });
 const assignees = computed(() => [{ value: '', label: 'Unassigned' }, ...members.value.map((m) => ({ value: m.userId, label: m.name || m.email, owner: m }))]);
-const milestoneOptions = computed(() => [{ value: '', label: 'No milestone' }, ...(project.value?.milestones || []).map((m) => ({ value: m.id, label: m.name }))]);
+const milestoneOptions = computed(() => [{ value: '', label: 'No milestone' }, ...project.value.milestones.map((m) => ({ value: m.id, label: m.name }))]);
 const projectOptions = computed(() => {
   const list = projects.value.filter((p) => p.status !== 'archived' || p.id === issue.value.projectId);
   const known = list.some((p) => p.id === issue.value.projectId) ? [] : [{ id: issue.value.projectId, name: issue.value.projectName, ...project.value }];
@@ -329,10 +329,10 @@ const subProgress = computed(() => {
   return { done: counted.filter((s) => s.status === 'completed').length, total: counted.length };
 });
 // A workspace's name by its id, for an agent's line in the history.
-const workspaceNames = computed(() => Object.fromEntries(tasks.value.map((t) => [t.workspace?.workspaceId, t.workspace?.name])));
+const workspaceNames = computed(() => Object.fromEntries(tasks.value.map((t) => [t.workspace.workspaceId, t.workspace.name])));
 const deleteMessage = computed(() => `Delete ${issue.value.identifier} for the whole team? Its history goes with it. Its tasks stay, and stop working on it${siblings.value.length && !parent.value ? '; its sub-issues become top-level issues' : ''}.`);
 const unlinkMessage = computed(() => (unlinking.value
-  ? `${unlinking.value.owner?.name || 'Its'}'s task in ${unlinking.value.workspace?.name || 'its workspace'} stops working on ${issue.value.identifier}. The task itself stays, and the issue keeps its status.`
+  ? `${unlinking.value.owner?.name || 'Its'}'s task in ${unlinking.value.workspace.name || 'its workspace'} stops working on ${issue.value.identifier}. The task itself stays, and the issue keeps its status.`
   : ''));
 
 const shortDate = (at) => (at ? new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '');

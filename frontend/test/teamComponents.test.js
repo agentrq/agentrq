@@ -1389,6 +1389,10 @@ describe('a team\'s Projects in the navigation', () => {
     await mount(TeamSidebar, { path: '/teams/tm1/projects/p1', props: { showTooltip: vi.fn(), hideTooltip: vi.fn() } });
     const projects = () => $$('[data-test=team-sidebar] > a').find((a) => text(a) === 'Projects');
     expect(projects().classList.contains('bg-gray-200')).toBe(true);
+    // An issue's page is a part of Projects too.
+    await router.push('/teams/tm1/issues/PLT-12');
+    await flush();
+    expect(projects().classList.contains('bg-gray-200')).toBe(true);
 
     useTeamStore().teams = [{ id: 'tm1', name: 'Core', version: 1, projectsEnabled: false }];
     await flush();
@@ -1396,12 +1400,15 @@ describe('a team\'s Projects in the navigation', () => {
     expect($$('[data-test=team-sidebar] > a').map(text)).toEqual(['Tasks', 'Pano']);
   });
 
-  it('drops "(read-only)" from the bar on the Projects pages only, which members change', async () => {
+  it('drops "(read-only)" from the bar on the Projects and issue pages only, which members change', async () => {
     rememberTeam('tm1');
     await mount(TeamModeBar, { path: '/teams/tm1/projects', props: { name: 'Core' } });
     expect(text($('[data-test=team-mode-bar]'))).toBe('Viewing Core Manage Back to Me');
     expect($('[data-test=team-bar-read-only]')).toBe(null);
     await router.push('/teams/tm1/projects/p1');
+    await flush();
+    expect($('[data-test=team-bar-read-only]')).toBe(null);
+    await router.push('/teams/tm1/issues/PLT-12');
     await flush();
     expect($('[data-test=team-bar-read-only]')).toBe(null);
     await router.push('/teams/tm1/projectsx');

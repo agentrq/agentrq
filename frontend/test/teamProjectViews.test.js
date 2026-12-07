@@ -994,3 +994,112 @@ describe('TeamProjectView', () => {
     expect(text($('[data-test="project-title"]'))).toBe('Newest');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Issue changes, and the project page's Issues tab. The tab is the real one:
+// its read of the issues goes out through a stubbed fetch.
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe('TeamProjectsView, on an issue change', () => {
+  it("reads the projects again once a burst of issue changes settles, since they move a project's progress", async () => {
+    api.searchProjects.mockResolvedValue({ projects: LIST, caps: {} });
+    await mount(TeamProjectsView, '/teams/t1/projects');
+    expect(api.searchProjects).toHaveBeenCalledTimes(1);
+
+    await streamed({ type: 'team.issue.updated', teamId: 't1', payload: { id: 'i1' } });
+    await streamed({ type: 'team.issue.created', teamId: 't1', payload: { id: 'i2' } });
+    expect(api.searchProjects).toHaveBeenCalledTimes(1);
+    await pause(350);
+    await flush();
+    expect(api.searchProjects).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('TeamProjectView, the Issues tab', () => {
+  let issueReads;
+  beforeEach(() => {
+    issueReads = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (String(url).includes('/issues')) issueReads += 1;
+      return new Response(JSON.stringify({ issues: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('opens on the Issues tab from the address, and either section switch moves between the two', async () => {
+    api.getProject.mockResolvedValue(detail());
+    await mount(TeamProjectView, '/teams/t1/projects/p1?tab=issues');
+    expect($('[data-test="issues-tab"]')).not.toBeNull();
+    expect($('[data-test="project-overview"]')).toBeNull();
+    expect(issueReads).toBe(1);
+
+    // The wide header's switch, then the phone's.
+    const [wideOverview, phoneOverview] = $$('[data-test="tab-overview"] input');
+    wideOverview.dispatchEvent(new Event('change'));
+    await flush();
+    expect(router.currentRoute.value.query.tab).toBeUndefined();
+    expect($('[data-test="project-overview"]')).not.toBeNull();
+
+    const [, phoneIssues] = $$('[data-test="tab-issues"] input');
+    phoneIssues.dispatchEvent(new Event('change'));
+    await flush();
+    expect(router.currentRoute.value.query.tab).toBe('issues');
+    expect($('[data-test="issues-tab"]')).not.toBeNull();
+
+    phoneOverview.dispatchEvent(new Event('change'));
+    await flush();
+    expect(router.currentRoute.value.query.tab).toBeUndefined();
+  });
+
+  it("an issue's change reads the project and the open Issues tab again, once a burst settles", async () => {
+    api.getProject.mockResolvedValue(detail());
+    await mount(TeamProjectView, '/teams/t1/projects/p1?tab=issues');
+    expect(api.getProject).toHaveBeenCalledTimes(1);
+    expect(issueReads).toBe(1);
+
+    await streamed({ type: 'team.issue.updated', teamId: 't1', payload: { id: 'i1' } });
+    await streamed({ type: 'team.issue.updated', teamId: 't1', payload: { id: 'i2' } });
+    await pause(250);
+    await flush();
+    expect(api.getProject).toHaveBeenCalledTimes(2);
+    expect(issueReads).toBe(2);
+
+    // A change to the project itself reads it at once, and the tab once settled.
+    await streamed({ type: 'team.project.updated', teamId: 't1', payload: { id: 'p1' } });
+    expect(api.getProject).toHaveBeenCalledTimes(3);
+    await pause(250);
+    await flush();
+    expect(issueReads).toBe(3);
+  });
+
+  it('on the Overview, an issue change reads only the project', async () => {
+    api.getProject.mockResolvedValue(detail());
+    await mount(TeamProjectView, '/teams/t1/projects/p1');
+    await streamed({ type: 'team.issue.updated', teamId: 't1', payload: { id: 'i1' } });
+    await pause(250);
+    await flush();
+    expect(api.getProject).toHaveBeenCalledTimes(2);
+    expect(issueReads).toBe(0);
+  });
+});
+
+describe('TeamProjectView, who is working on it now', () => {
+  it('shows the people with an open task on its issues, with how many in all', async () => {
+    api.getProject.mockResolvedValue(detail({ project: { ...PROJECT, working: { people: [alice, bob], total: 3 } } }));
+    await mount(TeamProjectView, '/teams/t1/projects/p1');
+    expect(text($('[data-test="project-working-now"]'))).toContain('working on it now');
+  });
+
+  it('a count left out of the answer still shows the people', async () => {
+    api.getProject.mockResolvedValue(detail({ project: { ...PROJECT, working: { people: [alice] } } }));
+    await mount(TeamProjectView, '/teams/t1/projects/p1');
+    expect(text($('[data-test="project-working-now"]'))).toContain('working on it now');
+  });
+
+  it('with no one on it now, says nothing', async () => {
+    api.getProject.mockResolvedValue(detail({ project: { ...PROJECT, working: { people: [] } } }));
+    await mount(TeamProjectView, '/teams/t1/projects/p1');
+    expect($('[data-test="project-working-now"]')).toBeNull();
+  });
+});

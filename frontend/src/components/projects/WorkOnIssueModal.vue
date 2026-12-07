@@ -39,7 +39,7 @@
           <span class="font-semibold text-gray-700 dark:text-zinc-300">{{ picked.name }}</span> isn't working on {{ projectName }} yet. Working on it here adds it, so its agent can reach this project's issues.
         </p>
       </div>
-      <p v-else :class="HELP" data-test="work-single">
+      <p v-else-if="picked" :class="HELP" data-test="work-single">
         In <span class="font-semibold text-gray-700 dark:text-zinc-300">{{ picked.name }}</span><template v-if="picked.mapped">, your workspace on {{ projectName }}.</template><template v-else>, which this adds to {{ projectName }}.</template>
       </p>
 
@@ -119,7 +119,7 @@ const sharing = computed(() => teamSettings(props.teamId, 'workspaces'));
 const choices = computed(() => workChoices(teams.workspacesOf(props.teamId), props.me, props.projectWorkspaces));
 const items = computed(() => choices.value.map((w) => ({ id: w.id, name: w.name, note: w.mapped ? 'on this project' : 'adds it to the project' })));
 const picked = computed(() => choices.value.find((w) => w.id === workspaceId.value) || null);
-const workspace = computed(() => (workspaceId.value ? workspaces.getWorkspace(workspaceId.value) || null : null));
+const workspace = computed(() => workspaces.getWorkspace(workspaceId.value) || null);
 // Nobody's: it becomes yours. Someone else's: it stays theirs. Yours: nothing to say.
 const assigneeNote = computed(() => {
   const a = props.issue.assignee;
@@ -146,6 +146,12 @@ watch(() => props.show, async (open) => {
   workspaceId.value = choices.value[0]?.id || '';
   loading.value = false;
 }, { immediate: true });
+
+// A share made meanwhile (another tab, a teammate) changes the list: a
+// workspace no longer offered gives way to the first one that is.
+watch(choices, (list) => {
+  if (!list.some((w) => w.id === workspaceId.value)) workspaceId.value = list.length ? list[0].id : '';
+});
 
 async function submit() {
   if (!canSubmit.value || busy.value) return;
