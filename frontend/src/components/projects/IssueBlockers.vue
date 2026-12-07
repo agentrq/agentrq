@@ -19,7 +19,7 @@
      `changed` it emits. -->
 <template>
   <dt :class="PROP" :id="`${uid}-term`">{{ kind === 'blocks' ? 'Blocks' : 'Blocked by' }}</dt>
-  <dd class="min-w-0" :data-test="`issue-${kind}`">
+  <dd ref="value" class="min-w-0" :data-test="`issue-${kind}`">
     <ul v-if="list.length" :aria-labelledby="`${uid}-term`" class="-mx-1.5">
       <li v-for="b in list" :key="b.id" class="group relative flex items-center min-w-0" data-test="blocker">
         <router-link :to="linkOf(b)" :title="`${b.identifier} ${b.title}`" data-test="blocker-row" :data-open="isOpenBlocker(b) || null"
@@ -60,7 +60,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, useId } from 'vue';
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
 import * as api from '../../api';
 import FieldError from '../FieldError.vue';
 import PropertyMenu from './PropertyMenu.vue';
@@ -155,11 +155,26 @@ async function add(otherId) {
   }
 }
 
+// The row a removal took the focus from: once the list no longer holds it,
+// the focus goes to the row now in its place, else the one above, else Add,
+// never to the page's start.
+const value = ref(null);
+let removedAt = null;
+watch(() => props.list, (list) => {
+  if (!removedAt || list.some((b) => b.id === removedAt.id)) return;
+  const { index } = removedAt;
+  removedAt = null;
+  if (document.activeElement !== document.body) return;
+  const rows = value.value.querySelectorAll('[data-test="blocker-row"]');
+  (rows[Math.min(index, rows.length - 1)] || value.value.querySelector(`[data-test="add-${props.kind}"]`)).focus();
+}, { flush: 'post' });
+
 async function remove(b) {
   tooltip.hide();
   const [waiting, blocker] = edge(b.id);
   try {
     const detail = await api.removeIssueBlocker(props.teamId, waiting, blocker);
+    removedAt = { id: b.id, index: props.list.indexOf(b) };
     emit('changed', { detail, own: props.kind !== 'blocks' });
   } catch (err) {
     notifyError(issueProblem(err));

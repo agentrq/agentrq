@@ -470,6 +470,48 @@ describe('IssueBlockers', () => {
     expect(r.changed).toHaveLength(1);
   });
 
+  it('a removal hands the focus to the row now in its place, else the one above, else Add, once the list lets go of it', async () => {
+    const P9 = { id: 'b9', identifier: 'PLT-9', title: 'Nine', status: 'notstarted' };
+    const r = blockers({ list: [P3, P7, P9] });
+    api.removeIssueBlocker.mockResolvedValue({ issue: SELF });
+    const removeFocused = async (i) => {
+      r.removes()[i].focus();
+      r.removes()[i].click();
+      await flush();
+    };
+
+    await removeFocused(1);
+    // A read that still holds it (the page's own, from before) changes nothing yet.
+    r.state.list = [P3, P7, P9];
+    await flush();
+    r.state.list = [P3, P9];
+    await flush();
+    expect(document.activeElement).toBe(r.rows()[1]);
+    expect(document.activeElement.textContent).toContain('PLT-9');
+
+    await removeFocused(1);
+    r.state.list = [P3];
+    await flush();
+    expect(document.activeElement).toBe(r.rows()[0]);
+
+    await removeFocused(0);
+    r.state.list = [];
+    await flush();
+    expect(document.activeElement).toBe(r.add());
+
+    // Focus that went somewhere else meanwhile stays there.
+    r.state.list = [P3];
+    await flush();
+    const elsewhere = document.createElement('input');
+    document.body.appendChild(elsewhere);
+    r.removes()[0].click();
+    await flush();
+    elsewhere.focus();
+    r.state.list = [];
+    await flush();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
   it('Blocks adds and removes on the other issue, with this one as its blocker', async () => {
     const r = blockers({ kind: 'blocks', list: [P7] });
     expect(r.removes()[0].getAttribute('aria-label')).toBe('Remove PLT-7 from blocks');
