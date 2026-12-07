@@ -71,9 +71,8 @@
               <PropertyMenu :model-value="issue.assignee?.userId || ''" :options="assignees" aria-label="Assignee" placeholder="Unassigned" data-test="issue-assignee"
                             @update:model-value="save({ assigneeUserId: $event })">
                 <template #icon="{ option }">
-                  <!-- 14px, the icons' width, so the name starts in their column. -->
-                  <OwnerAvatar v-if="option?.owner" :owner="option.owner" size="xs" />
-                  <span v-else class="w-3.5 h-3.5 shrink-0 rounded-full border border-dashed border-gray-400 dark:border-zinc-500" aria-hidden="true"></span>
+                  <OwnerAvatar v-if="option?.owner" :owner="option.owner" size="sm" />
+                  <span v-else class="w-4 h-4 shrink-0 rounded-full border border-dashed border-gray-400 dark:border-zinc-500" aria-hidden="true"></span>
                 </template>
               </PropertyMenu>
             </dd>
