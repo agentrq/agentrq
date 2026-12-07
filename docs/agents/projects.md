@@ -167,7 +167,7 @@ Reads take an id or the identifier (`ENG-42`, any case); writes take the id. Lim
 
 `projectId` and `title` are required; the project is not archived. A parent is a top-level issue of the same project. Limited to `projects.maxCreatesPerMinute` (10) a minute and 1 a second per account (429), a budget apart from projects'; 0 is no limit; issues an event creates are not counted.
 
-Answers the detail: `{"issue":{…},"parent":null,"subIssues":[],"tasks":[]}`, where a task is `{"taskId","title","status","owner","workspace","agent","createdAt","updatedAt"}`, newest first.
+Answers the detail: `{"issue":{…},"parent":null,"subIssues":[],"tasks":[]}`, each sub-issue row carrying its own `blockedByOpen` and `openBlockers` from the same grouped query a search runs, where a task is `{"taskId","title","status","owner","workspace","agent","createdAt","updatedAt"}`, newest first.
 
 ### One issue
 

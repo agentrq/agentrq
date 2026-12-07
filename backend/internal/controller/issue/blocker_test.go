@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/golang/mock/gomock"
+	"gorm.io/gorm"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -250,5 +252,49 @@ func TestIssueRowsNameThreeOpenBlockers(t *testing.T) {
 	}
 	if page, _ := f.c.SearchIssues(f.ctx, entity.SearchIssuesRequest{UserID: alice, TeamID: 1, Blocked: ptr(false)}); len(page.Issues) != 5 || page.Issues[0].OpenBlockers != nil {
 		t.Errorf("the rows blocked by none %+v", page.Issues)
+	}
+}
+
+// The parent's page marks a blocked sub-issue as a search row does, from
+// one grouped query for all its sub-issues.
+func TestIssueSubIssuesNameTheirOpenBlockers(t *testing.T) {
+	f := newFixture(t)
+	parent := f.create(t, "Parent", nil).Issue // ENG-1
+	sub := func(title string) entity.Issue {
+		return f.create(t, title, func(x *entity.IssueFields) { x.ParentID = ptr(parent.ID) }).Issue
+	}
+	a, b := sub("A"), sub("B") // ENG-2, ENG-3
+	var blockers []int64
+	for _, title := range []string{"C", "D", "E", "F", "G"} { // ENG-4..8
+		blockers = append(blockers, f.create(t, title, nil).Issue.ID)
+	}
+	f.db.Model(&model.Issue{}).Where("id = ?", blockers[1]).Update("status", model.IssueStatusCompleted)
+	for _, id := range blockers {
+		if _, err := f.c.AddBlocker(f.ctx, blockerReq(a.ID, byID(id))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queries := 0
+	f.db.Callback().Row().After("gorm:row").Register("count_open_blockers", func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), "ROW_NUMBER() OVER (PARTITION BY issue_blockers.issue_id") {
+			queries++
+		}
+	})
+	d, err := f.c.GetIssue(f.ctx, ref(parent.ID))
+	if err != nil || len(d.SubIssues) != 2 {
+		t.Fatalf("the parent %+v, %v", d, err)
+	}
+	if queries != 1 {
+		t.Errorf("%d grouped queries for the sub-issues' blockers, want 1", queries)
+	}
+	got := map[int64]entity.Issue{}
+	for _, s := range d.SubIssues {
+		got[s.ID] = s
+	}
+	if s := got[a.ID]; s.BlockedByOpen != 4 || !reflect.DeepEqual(s.OpenBlockers, []string{"ENG-4", "ENG-6", "ENG-7"}) {
+		t.Errorf("the blocked sub-issue %d open, %v", s.BlockedByOpen, s.OpenBlockers)
+	}
+	if s := got[b.ID]; s.BlockedByOpen != 0 || s.OpenBlockers != nil {
+		t.Errorf("the free sub-issue %d open, %v", s.BlockedByOpen, s.OpenBlockers)
 	}
 }

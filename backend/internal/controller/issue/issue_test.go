@@ -588,6 +588,13 @@ func TestIssueRepositoryFailures(t *testing.T) {
 			m.EXPECT().SearchIssues(any, any).Return([]base.IssueRow{{}}, nil)
 			m.EXPECT().CountSubIssues(any, any).Return(nil, errDB)
 		}, func(c Controller) error { _, err := c.GetIssue(ctx, r); return err }},
+		"get, its sub-issues' blockers": {func(m *repository.MockRepository, _ *mockTasks) {
+			m.EXPECT().GetIssue(any, any, any, int64(5)).Return(row, nil)
+			m.EXPECT().GetIssue(any, any, any, int64(4)).Return(base.IssueRow{}, base.ErrNotFound)
+			m.EXPECT().SearchIssues(any, any).Return([]base.IssueRow{{}}, nil)
+			m.EXPECT().CountSubIssues(any, any).Return(nil, nil)
+			m.EXPECT().CountOpenBlockers(any, any).Return(nil, errDB)
+		}, func(c Controller) error { _, err := c.GetIssue(ctx, r); return err }},
 		"get, its blockers": {func(m *repository.MockRepository, _ *mockTasks) {
 			m.EXPECT().GetIssue(any, any, any, int64(5)).Return(row, nil)
 			m.EXPECT().GetIssue(any, any, any, int64(4)).Return(base.IssueRow{}, base.ErrNotFound)

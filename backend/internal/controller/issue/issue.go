@@ -379,6 +379,15 @@ func (c *controller) withCounts(ctx context.Context, issues []entity.Issue) erro
 	if err := c.withSubIssues(ctx, issues); err != nil {
 		return err
 	}
+	return c.withOpenBlockers(ctx, issues)
+}
+
+// withOpenBlockers counts the open issues each of the issues waits on, and
+// names the first of them: one grouped query for them all, none for none.
+func (c *controller) withOpenBlockers(ctx context.Context, issues []entity.Issue) error {
+	if len(issues) == 0 {
+		return nil
+	}
 	ids := make([]int64, len(issues))
 	for i, iss := range issues {
 		ids[i] = iss.ID
@@ -509,6 +518,10 @@ func (c *controller) detail(ctx context.Context, userID int64, r base.IssueRow) 
 		return entity.IssueDetail{}, err
 	}
 	out.Issue = issue[0]
+	// A blocked sub-issue shows its mark on its parent's page.
+	if err := c.withOpenBlockers(ctx, out.SubIssues); err != nil {
+		return entity.IssueDetail{}, err
+	}
 	if out.BlockedBy, out.Blocks, err = c.blockers(ctx, r); err != nil {
 		return entity.IssueDetail{}, err
 	}
