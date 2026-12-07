@@ -1,0 +1,164 @@
+<!--
+  Copyright 2026 Contextual, Inc. https://agentrq.com
+  This notice may not be modified or removed.
+  SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+-->
+
+<!-- A property edited where it is shown (status, priority, a member, a
+     milestone): the value is the button, quiet until pointed at, and a click
+     opens its choices under it, each with its icon from the `icon` slot.
+     Keys: ↑ ↓ (or Enter, Space) open it, ↑ ↓ Home End move, a letter jumps,
+     Enter or Space picks, Escape closes, Tab closes and moves on. `field`
+     gives it a form field's edge, for a dialog.
+
+     Disabled, it stays focusable and readable, never opens, and says why:
+     `reason` under it ("Follows its 2 tasks"), `lockedTip` in its tooltip.
+     A status that follows its tasks is shown, not offered. -->
+<template>
+  <div ref="root" class="relative min-w-0" :class="field ? 'w-full' : 'inline-flex flex-col items-start'" @keydown="onKeydown" @keyup="onKeyup">
+    <button ref="trigger" type="button" role="combobox" :aria-label="ariaLabel || null" aria-haspopup="listbox" :aria-expanded="open ? 'true' : 'false'"
+            :aria-controls="open ? listId : null" :aria-activedescendant="open && active >= 0 ? optionId(active) : null"
+            :aria-disabled="disabled ? 'true' : null" :aria-describedby="reason ? reasonId : null" :data-test="dataTest"
+            @click="toggle" @mouseenter="showTip" @mouseleave="hideTip" @focus="showTip" @blur="hideTip"
+            :class="[field ? FIELD_LOOK : INLINE_LOOK, disabled ? 'cursor-default' : '']"
+            class="flex items-center gap-2 min-w-0 text-gray-800 dark:text-zinc-200 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25 transition-colors">
+      <slot name="value" :selected="selected">
+        <slot name="icon" :option="selected" />
+        <span class="truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1" :class="selected ? '' : 'text-gray-400 dark:text-zinc-500'" data-test="property-value">{{ selected?.label || placeholder }}</span>
+      </slot>
+      <svg v-if="disabled" class="w-3 h-3 shrink-0 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true" data-test="property-lock"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" /></svg>
+      <svg v-else-if="field" class="ml-auto w-3 h-3 shrink-0 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
+    </button>
+    <p v-if="reason" :id="reasonId" class="mt-0.5 text-[11px] leading-4 text-gray-400 dark:text-zinc-500" data-test="property-reason">{{ reason }}</p>
+    <div v-if="open" :class="align === 'right' ? 'right-0' : 'left-0'" data-test="property-options"
+         class="absolute top-full mt-1 z-[130] min-w-full w-52 max-w-[calc(100vw-2rem)] bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-700/70 rounded-xl shadow-[0_12px_32px_-8px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)] p-1">
+      <ul ref="list" :id="listId" role="listbox" :aria-label="ariaLabel || null" class="max-h-64 overflow-y-auto custom-scrollbar">
+        <li v-for="(opt, i) in options" :id="optionId(i)" :key="String(opt.value)" role="option" :aria-selected="opt.value === modelValue ? 'true' : 'false'"
+            @mousedown.prevent="pick(opt)" @mousemove="active = i" data-test="property-option"
+            :class="i === active ? 'bg-gray-100 dark:bg-zinc-800' : ''"
+            class="flex items-center gap-2 h-8 px-2 rounded-md text-xs text-gray-800 dark:text-zinc-100 cursor-pointer select-none min-w-0">
+          <slot name="icon" :option="opt" />
+          <span class="flex-1 min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1" :class="opt.value === modelValue ? 'font-semibold' : 'font-medium'">{{ opt.label }}</span>
+          <svg v-if="opt.value === modelValue" class="w-3.5 h-3.5 shrink-0 text-gray-900 dark:text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true" data-test="property-check"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>
+        </li>
+      </ul>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
+import { useTooltipStore } from '../../stores/tooltipStore';
+import { isTypeaheadKey, stepIndex, typeaheadIndex } from '../../composables/usePicker';
+
+const props = defineProps({
+  modelValue: { type: [String, Number], default: '' },
+  // [{ value, label, ... }]: the slots get the whole option.
+  options: { type: Array, default: () => [] },
+  ariaLabel: { type: String, default: '' },
+  placeholder: { type: String, default: 'None' },
+  disabled: Boolean,
+  // Why it is disabled (or how it is set), in words under it.
+  reason: { type: String, default: '' },
+  // The tooltip of a disabled menu: how to change it after all.
+  lockedTip: { type: String, default: '' },
+  field: Boolean,
+  align: { type: String, default: 'left' },
+  dataTest: { type: String, default: 'property-menu' },
+});
+const emit = defineEmits(['update:modelValue']);
+const tooltip = useTooltipStore();
+
+const FIELD_LOOK = 'w-full h-[42px] pointer-coarse:min-h-11 px-3 rounded-lg border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 hover:border-gray-400 dark:hover:border-zinc-600 text-sm';
+const INLINE_LOOK = 'h-7 px-1.5 -mx-1.5 rounded-md text-xs hover:bg-gray-100 dark:hover:bg-zinc-800 aria-disabled:hover:bg-transparent';
+
+const id = useId();
+const listId = `${id}-list`;
+const reasonId = `${id}-reason`;
+const optionId = (i) => `${id}-opt-${i}`;
+
+const root = ref(null);
+const trigger = ref(null);
+const list = ref(null);
+const open = ref(false);
+const active = ref(-1);
+const selected = computed(() => props.options.find((o) => o.value === props.modelValue) || null);
+
+function showTip(e) {
+  if (props.disabled && props.lockedTip) tooltip.show(e, props.lockedTip, 'top');
+}
+const hideTip = () => {
+  if (props.lockedTip) tooltip.hide();
+};
+
+function onOutside(e) {
+  if (!root.value.contains(e.target)) close(false);
+}
+function show() {
+  if (props.disabled || open.value) return;
+  open.value = true;
+  // The current value, else the first; none when there is nothing to pick.
+  active.value = props.options.length ? Math.max(0, props.options.findIndex((o) => o.value === props.modelValue)) : -1;
+  document.addEventListener('mousedown', onOutside);
+}
+// Only ever called while open: the outside listener lives only as long.
+function close(refocus = true) {
+  open.value = false;
+  document.removeEventListener('mousedown', onOutside);
+  if (refocus) trigger.value.focus();
+}
+const toggle = () => (open.value ? close() : show());
+function pick(opt) {
+  if (opt.value !== props.modelValue) emit('update:modelValue', opt.value);
+  close();
+}
+
+// A button clicks on Space's keyup, after the keydown that picked and closed:
+// that click would open the menu again.
+let spaceUp = false;
+function onKeyup(e) {
+  if (e.key !== ' ' || !spaceUp) return;
+  spaceUp = false;
+  e.preventDefault();
+}
+
+function onKeydown(e) {
+  if (!open.value) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      show();
+    }
+    return;
+  }
+  const n = props.options.length;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    active.value = stepIndex(active.value, e.key === 'ArrowDown' ? 1 : -1, n);
+  } else if (e.key === 'Home' || e.key === 'End') {
+    e.preventDefault();
+    active.value = e.key === 'Home' ? 0 : n - 1;
+  } else if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    spaceUp = e.key === ' ';
+    if (props.options[active.value]) pick(props.options[active.value]);
+    else close();
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+  } else if (e.key === 'Tab') {
+    // Focus stays on the trigger, so Tab moves on from it as from any button.
+    close(false);
+  } else if (isTypeaheadKey(e)) {
+    const i = typeaheadIndex(props.options, e.key, active.value);
+    if (i >= 0) active.value = i;
+  }
+}
+// The active option kept in sight, on opening and as the keys move it: a
+// member list runs past the menu's height.
+watch([open, active], () => {
+  if (open.value) list.value.children[active.value]?.scrollIntoView?.({ block: 'nearest' });
+}, { flush: 'post' });
+
+onBeforeUnmount(() => document.removeEventListener('mousedown', onOutside));
+</script>

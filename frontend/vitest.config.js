@@ -269,6 +269,9 @@ export default defineConfig({
         'src/components/ToolActivityGroup.vue',
         'src/components/ToolCallInspector.vue',
         'src/components/DiffView.vue',
+        'src/utils/projects.js',
+        'src/components/projects/*.vue',
+        'src/stores/tooltipStore.js',
       ],
       reporter: ['text', 'lcov'],
       thresholds: {

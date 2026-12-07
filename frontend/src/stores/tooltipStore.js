@@ -4,6 +4,13 @@
 
 import { defineStore } from 'pinia'
 
+// How the tip sits against its point, by position; 'right' is the default.
+const TRANSFORMS = {
+  top: 'translate(-50%, -100%)',
+  bottom: 'translateX(-50%)',
+  left: 'translate(-100%, -50%)',
+};
+
 export const useTooltipStore = defineStore('tooltip', {
   state: () => ({
     visible: false,
@@ -23,6 +30,11 @@ export const useTooltipStore = defineStore('tooltip', {
       } else if (position === 'top') {
         top = rect.top - 8;
         left = rect.left + (rect.width / 2);
+      } else if (position === 'left') {
+        // For what sits at a row's right end, where a tip beside or centred
+        // over it would run off the window.
+        top = rect.top + (rect.height / 2);
+        left = rect.left - 12;
       } else {
         // default 'right'
         top = rect.top + (rect.height / 2);
@@ -34,7 +46,7 @@ export const useTooltipStore = defineStore('tooltip', {
       this.style = {
         top: `${top}px`,
         left: `${left}px`,
-        transform: position === 'top' ? 'translate(-50%, -100%)' : position === 'bottom' ? 'translateX(-50%)' : 'translateY(-50%)'
+        transform: TRANSFORMS[position] || 'translateY(-50%)'
       };
     },
     hide() {
