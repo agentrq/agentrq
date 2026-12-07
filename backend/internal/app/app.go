@@ -1439,6 +1439,7 @@ func migratedModels() []any {
 		&model.Issue{},
 		&model.IssueActivity{},
 		&model.IssueLink{},
+		&model.IssueBlocker{},
 		&model.TeamIssueCounter{},
 	}
 }

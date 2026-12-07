@@ -734,6 +734,8 @@ var subActionIDByToolName = map[string]uint8{
 	"issueHistory":           model.SubActionIDMCPIssueHistory,
 	"addIssueLink":           model.SubActionIDMCPAddIssueLink,
 	"removeIssueLink":        model.SubActionIDMCPRemoveIssueLink,
+	"addIssueBlocker":        model.SubActionIDMCPAddIssueBlocker,
+	"removeIssueBlocker":     model.SubActionIDMCPRemoveIssueBlocker,
 
 	"resource:new-workspace-guide":  model.SubActionIDMCPResourceNewWorkspaceGuide,
 	"resource:agentrqd-setup-guide": model.SubActionIDMCPResourceAgentrqdSetupGuide,
