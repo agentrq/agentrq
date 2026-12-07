@@ -160,11 +160,8 @@ func (c *Copier) links(t model.Task, ws, agent int64, texts []string) []model.Is
 // link is URL u as an issue stores it: a Pano doc by its id, anything else
 // by its URL and the key the Links panel gives it.
 func (c *Copier) link(t model.Task, u string) (model.IssueLink, bool) {
-	if !linkclass.Valid(u) {
-		return model.IssueLink{}, false
-	}
 	found, ok := linkclass.Classify(u, "", c.origin)
-	if !ok {
+	if !ok || !linkclass.Valid(u) {
 		return model.IssueLink{}, false
 	}
 	l := model.IssueLink{Kind: mapper.FromLinkClassKindToLinkKindModel(found.Kind), Provider: mapper.FromLinkClassProviderToLinkProviderModel(found.Provider),
