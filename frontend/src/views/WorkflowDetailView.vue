@@ -29,6 +29,7 @@ import { columnOffsets, enforceEdgeGaps, nodeWidth } from '../composables/useWor
 import DeleteModal from '../components/DeleteModal.vue';
 import LoadingState from '../components/LoadingState.vue';
 import { taskDotClass } from '../composables/useTaskStatusStyle';
+import { findTriggerProject, loadTriggerTeams } from '../composables/useTriggerProjects';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import LoadMoreButton from '../components/LoadMoreButton.vue';
 
@@ -97,6 +98,15 @@ function eventName(id) {
 
 function workspaceName(id) {
   return workspaceLabel(workspacesById.value, id);
+}
+
+// The person's teams and projects, read only once a global trigger names a
+// project: a trigger into one creates an issue there and has no workspace.
+const triggerTeams = ref([]);
+
+function triggerTargetName(trigger) {
+  if (!trigger.projectId) return workspaceName(trigger.workspaceId);
+  return findTriggerProject(triggerTeams.value, trigger.projectId)?.project.name ?? '(project out of reach)';
 }
 
 // stepsByEvent groups the fan-out for each event.
@@ -185,6 +195,7 @@ async function loadGlobalTriggers() {
   globalTriggers.value = Object.fromEntries(
     Object.entries(byEvent).filter(([, list]) => list.length > 0),
   );
+  if (Object.values(byEvent).some(list => list.some(t => t.projectId))) triggerTeams.value = await loadTriggerTeams();
 }
 
 /**
@@ -285,7 +296,7 @@ const graph = computed(() => {
           triggerId: trigger.id,
           trigger,
           eventId,
-          label: workspaceName(trigger.workspaceId),
+          label: triggerTargetName(trigger),
           column: source.column + 1,
           height: NODE_HEIGHT,
         };
@@ -1020,7 +1031,7 @@ onWebMCPChange(async () => {
                         : node.kind === 'global'
                         ? 'text-gray-500 dark:text-zinc-500 bg-gray-100 dark:bg-zinc-800'
                         : 'text-gray-600 dark:text-zinc-300 bg-gray-100 dark:bg-zinc-800'">
-                    {{ node.kind === 'event' || node.kind === 'global-event' ? 'event' : 'agent' }}
+                    {{ node.kind === 'event' || node.kind === 'global-event' ? 'event' : node.trigger?.projectId ? 'issue' : 'agent' }}
                   </span>
                   <span
                     @mouseenter="tooltipStore.show($event, nodeTooltip(node), 'top')"

@@ -12,7 +12,8 @@
      in a select; past a few choices the menu has a search box. -->
 <template>
   <div ref="root" class="relative w-full" @keydown="onKeydown">
-    <button :id="id" ref="trigger" type="button" data-test="trigger-target" aria-haspopup="listbox" :aria-expanded="open"
+    <button :id="id" ref="trigger" type="button" role="combobox" data-test="trigger-target" aria-haspopup="listbox" :aria-expanded="open ? 'true' : 'false'"
+            :aria-controls="open ? listId : null" :aria-activedescendant="open && !searchable && shown[active] ? optionId(active) : null"
             :aria-describedby="describedBy || null" :aria-invalid="invalid ? 'true' : null"
             :class="fieldClass(invalid)" class="flex items-center gap-2 text-left" @click="toggle">
       <ProjectIcon v-if="selected?.kind === 'project'" :icon="selected.icon" :color="selected.color" size="md" />
@@ -25,13 +26,14 @@
     <div v-if="open" data-test="trigger-target-menu"
          class="absolute top-full left-0 mt-1 z-[130] w-full min-w-[16rem] bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-700/70 rounded-xl shadow-[0_12px_32px_-8px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)] p-1">
       <input v-if="searchable" ref="search" v-model="query" type="text" data-test="trigger-target-search" placeholder="Search workspaces and projects"
-             aria-label="Search workspaces and projects" autocomplete="off"
+             aria-label="Search workspaces and projects" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="true"
+             :aria-controls="listId" :aria-activedescendant="shown[active] ? optionId(active) : null"
              class="w-full mb-1 px-2 py-1.5 text-xs bg-gray-50 dark:bg-zinc-800/60 border border-gray-200 dark:border-zinc-700 rounded-md text-gray-900 dark:text-zinc-100 placeholder-gray-400 dark:placeholder-zinc-500 outline-none focus:border-gray-400 dark:focus:border-zinc-500" />
-      <div ref="list" role="listbox" :aria-label="ariaLabel" class="max-h-72 overflow-y-auto custom-scrollbar">
+      <div ref="list" :id="listId" role="listbox" :aria-label="ariaLabel" class="max-h-72 overflow-y-auto custom-scrollbar">
         <div v-for="g in groups" :key="g.key" role="group" :aria-labelledby="`${id}-${g.key}`" data-test="trigger-target-group">
           <div :id="`${id}-${g.key}`" role="presentation"
                class="px-2 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-zinc-500 truncate">{{ g.label }}</div>
-          <div v-for="it in g.items" :key="it.value" role="option" :aria-selected="it.value === modelValue"
+          <div v-for="it in g.items" :id="optionId(it.index)" :key="it.value" role="option" :aria-selected="it.value === modelValue ? 'true' : 'false'"
                data-test="trigger-target-option" :data-value="it.value" :data-index="it.index" :data-active="it.index === active"
                :class="it.index === active ? 'bg-gray-100 dark:bg-zinc-800' : ''"
                class="flex items-center gap-2 px-2 py-1.5 rounded-md text-xs text-gray-800 dark:text-zinc-100 cursor-pointer select-none"
@@ -76,6 +78,11 @@ const props = defineProps({
   placeholder: { type: String, default: 'Select a workspace or a project…' },
 });
 const emit = defineEmits(['update:modelValue']);
+
+// The menu and the row the arrows are on, named for assistive technology:
+// focus stays on the button, or the search box, while the arrows move.
+const listId = computed(() => `${props.id}-list`);
+const optionId = (i) => `${props.id}-opt-${i}`;
 
 const root = ref(null);
 const trigger = ref(null);

@@ -120,8 +120,12 @@ func TestProjectEventTriggerSurvivesTheStartupSweep(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// Bob is no longer in the team.
+		// Bob is no longer in the team, but is still in another one: his
+		// trigger into this team's project goes all the same.
 		if err := g.db.Where("team_id = 1 AND user_id = ?", pjBob).Delete(&model.TeamMember{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := g.db.Create(&model.TeamMember{ID: 90, TeamID: 2, UserID: pjBob, CreatedAt: teamT0}).Error; err != nil {
 			t.Fatal(err)
 		}
 

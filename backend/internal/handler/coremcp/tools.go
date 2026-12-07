@@ -78,8 +78,9 @@ const (
 		"list, get (eventId), create (name, lowercase and unique, and payloadGuidelines telling the publisher what to send), update (eventId: its payloadGuidelines only; the name is fixed) and delete (eventId; its triggers stop firing). " +
 		"listTriggers (eventId), getTrigger, updateTrigger and deleteTrigger (triggerId) manage what happens when it fires. " +
 		"createTrigger (eventId, workspaceId, title, and a body that may carry {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}): emitEventId publishes a second event when the spawned task completes, and cronSchedule is at most hourly. " +
+		"A trigger may name projectId, one of the person's team projects, instead of workspaceId: it then creates an issue there. " +
 		"updateTrigger writes every field as given, so send the ones to keep as well. " +
-		"listTasks (eventId): the tasks it has spawned, to check that what was wired up is running."
+		"listTasks (eventId): the tasks it has spawned, and the issues it created in projects, to check that what was wired up is running."
 	workflowsToolDescription = "Design multi-step pipelines across workspaces. A workflow is a graph of events and the workspaces that react to them: each step creates a task in a workspace when its event fires, and can publish the next event when that task completes. " +
 		"Use it to build or read a whole chain at once; events holds the events themselves and single triggers. " + twoInputs +
 		"list, get (workflowId), create (name, description, and startEventId, the event that starts it), update (workflowId: only the fields sent change) and delete (workflowId, with its steps). " +

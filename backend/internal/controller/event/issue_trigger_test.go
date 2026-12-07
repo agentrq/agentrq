@@ -7,6 +7,7 @@ package event
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -97,6 +98,21 @@ func TestProcessEvent_ProjectTriggerSkips(t *testing.T) {
 	}
 }
 
+func TestIssueTitle(t *testing.T) {
+	long := strings.Repeat("é", maxTitleLength+5)
+	for in, want := range map[string]string{
+		"Deploy\tfailed":    "Deploy failed",
+		"  a\nb\x1b[0m c  ": "a b [0m c",
+		"plain":             "plain",
+		"\x00\x07":          "",
+		long:                strings.Repeat("é", maxTitleLength-1) + "…",
+	} {
+		if got := issueTitle(in); got != want {
+			t.Errorf("issueTitle(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestNew_WiresIssues(t *testing.T) {
 	issues := &fakeIssues{}
 	if got := New(Params{Issues: issues}).(*controller); got.issues != issues {
@@ -183,12 +199,20 @@ func TestProjectTriggerEndToEnd(t *testing.T) {
 		t.Fatalf("the event created %+v", made)
 	}
 
+	// A hook's subject with a control character still makes its issue, its
+	// title on one line: the issue's title check would refuse it otherwise.
+	c.processEvent(ctx, entity.EventPublishedPayload{EventID: 42, Name: "deploy", Subject: "v2\x1bbeta"})
+	var second model.Issue
+	if err := db.Where("number = 2").First(&second).Error; err != nil || second.Title != "Deploy v2 beta failed" {
+		t.Fatalf("a subject with a control character made %+v (%v)", second, err)
+	}
+
 	// An archived project gets none, and keeps its trigger.
 	if err := db.Model(&model.Project{}).Where("id = ?", project).Update("status", model.ProjectStatusArchived).Error; err != nil {
 		t.Fatal(err)
 	}
 	c.processEvent(ctx, entity.EventPublishedPayload{EventID: 42, Name: "deploy", Subject: "v1.3"})
-	if n := count(t, db.Model(&model.Issue{})); n != 1 {
+	if n := count(t, db.Model(&model.Issue{})); n != 2 {
 		t.Errorf("an archived project got an issue: %d issues", n)
 	}
 	if n, err := repo.SystemDeleteOrphanedEventRouting(ctx); err != nil || n != 0 {

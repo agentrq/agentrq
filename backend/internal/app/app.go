@@ -805,6 +805,7 @@ func New(cfg Config) (*App, error) {
 
 		OpenAIAppsChallenge: cfg.MCP.OpenAIAppsChallenge,
 		TaskListeners:       taskListeners,
+		EventIssues:         issueCtrl,
 	}); err != nil {
 		return nil, fmt.Errorf("coremcp handler: %w", err)
 	}

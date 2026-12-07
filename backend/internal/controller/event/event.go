@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -229,7 +230,7 @@ func (c *controller) createTriggeredTask(ctx context.Context, trigger model.Even
 // member who picks the issue up may be someone else. An archived project, or
 // one whose team the owner left, is refused and skipped.
 func (c *controller) createTriggeredIssue(ctx context.Context, trigger model.EventTrigger, ev entity.EventPublishedPayload, faqText string) {
-	title := renderTitle(trigger.Title, ev)
+	title := issueTitle(renderTitle(trigger.Title, ev))
 	if title == "" {
 		zlog.Warn().Int64("triggerID", trigger.ID).Msg("[event-consumer] rendered title is empty, skipping")
 		return
@@ -367,6 +368,23 @@ func renderTitle(s string, ev entity.EventPublishedPayload) string {
 		title = strings.TrimSpace(string(runes[:maxTitleLength-1])) + "…"
 	}
 	return title
+}
+
+// issueTitle puts a rendered title on one line, as an issue's title must be:
+// control characters, from the trigger or a hook's subject, become spaces,
+// and it is cut to maxTitleLength. A title the issue refused would lose
+// every event the trigger hears.
+func issueTitle(s string) string {
+	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)), " ")
+	if runes := []rune(s); len(runes) > maxTitleLength {
+		s = strings.TrimSpace(string(runes[:maxTitleLength-1])) + "…"
+	}
+	return s
 }
 
 // renderTemplate substitutes {{EVENT_PAYLOAD}} and {{EVENT_FAQ}} in s.

@@ -39,6 +39,13 @@ type WorkspaceServer struct {
 	pubsub       pubsub.Service
 	listeners    *TaskListeners
 	skills       *mcpskill.Set
+	eventIssues  EventIssues
+}
+
+// EventIssues lists the issues an event's triggers created in the teams a
+// user is in, as the event's page lists them.
+type EventIssues interface {
+	ListEventIssues(ctx context.Context, userID, eventID int64) ([]entity.Issue, error)
 }
 
 // ForkMerger is forkmerge.Merger: the merge REST runs too, so mergeFork stops

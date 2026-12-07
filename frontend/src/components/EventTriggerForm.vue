@@ -56,7 +56,8 @@ const form = reactive({
   target: targetOf(props.trigger),
   title: props.trigger?.title ?? '',
   body: props.trigger?.body ?? '',
-  assignee: props.trigger?.assignee ?? 'agent',
+  // A project's trigger stores no assignee: switched to a workspace, it is an agent's.
+  assignee: props.trigger?.assignee || 'agent',
   allowAllCommands: !!props.trigger?.allowAllCommands,
   emitEventId: props.trigger?.emitEventId ?? '',
 })

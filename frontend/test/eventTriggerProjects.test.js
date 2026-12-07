@@ -146,12 +146,20 @@ describe('TriggerTargetPicker', () => {
     keydown(button, 'x')
     await flush()
     expect(q(el, 'trigger-target-menu')).toBeNull()
+    expect(button.getAttribute('role')).toBe('combobox')
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(button.getAttribute('aria-controls')).toBeNull()
     keydown(button, 'ArrowDown')
     await flush()
     expect(activeValue(el)).toBe('w:w1')
+    // The row the arrows are on is the one a screen reader announces.
+    const announced = () => document.getElementById(button.getAttribute('aria-activedescendant'))?.dataset.value
+    expect(document.getElementById(button.getAttribute('aria-controls')).getAttribute('role')).toBe('listbox')
+    expect(announced()).toBe('w:w1')
     keydown(button, 'ArrowUp')
     await flush()
     expect(activeValue(el)).toBe('p:p3')
+    expect(announced()).toBe('p:p3')
     keydown(button, 'Home')
     await flush()
     expect(activeValue(el)).toBe('w:w1')
@@ -215,6 +223,9 @@ describe('TriggerTargetPicker', () => {
     await flush()
     expect(values(el)).toEqual(['p:x0', 'p:x1', 'p:x2', 'p:x3', 'p:x4', 'p:x5'])
     expect(activeValue(el)).toBe('p:x0')
+    // Focus is in the search box: it names the active row, the button does not.
+    expect(document.getElementById(search.getAttribute('aria-activedescendant')).dataset.value).toBe('p:x0')
+    expect(button.getAttribute('aria-activedescendant')).toBeNull()
     // In the search box, Home and End move the caret, and letters type.
     keydown(search, 'End')
     keydown(search, 'a')
@@ -223,6 +234,7 @@ describe('TriggerTargetPicker', () => {
     type(search, 'zzz')
     await flush()
     expect(q(el, 'trigger-target-empty').textContent.trim()).toBe('No match')
+    expect(search.getAttribute('aria-activedescendant')).toBeNull()
     keydown(search, 'Enter')
     await flush()
     expect(value.value).toBe('')
@@ -350,6 +362,20 @@ describe('EventTriggerForm into a project', () => {
     q(ws.el, 'trigger-submit').click()
     await flush()
     expect(ws.onSubmit).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'w2', assignee: 'human' }))
+  })
+
+  // The server stores no assignee on a project's trigger: moved to a
+  // workspace, it is an agent's, and the form keeps working.
+  it('moves a project trigger, stored with no assignee, to a workspace', async () => {
+    const { el, onSubmit } = await form({ trigger: { id: 'x', projectId: 'p1', title: 'Fix', body: '', assignee: '' } })
+    q(el, 'trigger-target').click()
+    await flush()
+    el.querySelector('[data-value="w:w1"]').click()
+    await flush()
+    expect(labels(el)).toContain('Who works on it')
+    q(el, 'trigger-submit').click()
+    await flush()
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'w1', assignee: 'agent' }))
   })
 })
 
