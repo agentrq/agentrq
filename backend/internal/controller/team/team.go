@@ -174,7 +174,7 @@ type Params struct {
 	// in any 24 hours, across all its teams; 0 is no such cap.
 	MaxInvitesPerUserPerDay int
 	// ProjectsEnabled is whether teams may have projects
-	// (teams.maxProjectsPerTeam above 0), which the team's answers say.
+	// (projects.enabled), which the team's answers say.
 	ProjectsEnabled bool
 	// Now is the clock; nil is time.Now in UTC.
 	Now func() time.Time

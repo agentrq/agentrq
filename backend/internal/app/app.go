@@ -211,17 +211,10 @@ type (
 			// Whether invitations are emailed when SMTP is set up; off, the
 			// inviter shares the link by hand.
 			EmailInvites bool `yaml:"emailInvites"`
-			// The caps on teams' projects. MaxProjectsPerTeam 0 turns
-			// projects off; any other 0 is no cap.
-			MaxProjectsPerTeam       int `yaml:"maxProjectsPerTeam"`
-			MaxActiveProjectsPerTeam int `yaml:"maxActiveProjectsPerTeam"`
-			MaxIssuesPerProject      int `yaml:"maxIssuesPerProject"`
-			MaxMilestonesPerProject  int `yaml:"maxMilestonesPerProject"`
-			MaxLinksPerProject       int `yaml:"maxLinksPerProject"`
-			MaxWorkspacesPerProject  int `yaml:"maxWorkspacesPerProject"`
-			MaxLinksPerIssue         int `yaml:"maxLinksPerIssue"`
 		} `yaml:"teams"`
-		MCP struct {
+		// Projects are teams' projects and issues.
+		Projects ProjectsConfig `yaml:"projects"`
+		MCP      struct {
 			// OpenAI's domain verification token for a plugin submission.
 			OpenAIAppsChallenge string `yaml:"openaiAppsChallenge"`
 		} `yaml:"mcp"`
@@ -451,13 +444,13 @@ func New(cfg Config) (*App, error) {
 		MCPSecret: cfg.Auth.MCPJWTSecret,
 	})
 
-	rateLimiter := svclimit.New()
+	rateLimiter := svclimit.New(cfg.Projects.MaxCreatesPerMinute)
 
 	gitQueue, err := newGitSyncQueue(cfg.Storage.StorageDir)
 	if err != nil {
 		return nil, fmt.Errorf("git sync queue: %w", err)
 	}
-	issueLinks := issueLinkCopier(cfg.Teams.MaxProjectsPerTeam, cfg.Teams.MaxLinksPerIssue, cfg.App.BaseURL, repo, pubsubSvc, ids)
+	issueLinks := issueLinkCopier(cfg.Projects.Enabled, cfg.Projects.MaxLinksPerIssue, cfg.App.BaseURL, repo, pubsubSvc, ids)
 	crudCtrl := crud.New(crud.Params{
 		IssueLinks:       issueLinks,
 		IDGen:            ids,
@@ -478,7 +471,7 @@ func New(cfg Config) (*App, error) {
 		GitSync:          gitsync.New(),
 		GitQueue:         gitQueue,
 		MemoryPeers:      teamview.MemoryPeersFor(repo),
-		ProjectsEnabled:  cfg.Teams.MaxProjectsPerTeam > 0,
+		ProjectsEnabled:  cfg.Projects.Enabled,
 	})
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.
@@ -508,7 +501,7 @@ func New(cfg Config) (*App, error) {
 		BaseURL:                 cfg.App.BaseURL,
 		MaxInvitesPerDay:        cfg.Teams.MaxInvitesPerDay,
 		MaxInvitesPerUserPerDay: cfg.Teams.MaxInvitesPerUserPerDay,
-		ProjectsEnabled:         cfg.Teams.MaxProjectsPerTeam > 0,
+		ProjectsEnabled:         cfg.Projects.Enabled,
 	})
 	projectCtrl := project.New(project.Params{
 		Repository: repo,
@@ -516,15 +509,7 @@ func New(cfg Config) (*App, error) {
 		PubSub:     pubsubSvc,
 		Limiter:    rateLimiter,
 		Origin:     cfg.App.BaseURL,
-		Caps: project.Caps{
-			MaxProjectsPerTeam:       cfg.Teams.MaxProjectsPerTeam,
-			MaxActiveProjectsPerTeam: cfg.Teams.MaxActiveProjectsPerTeam,
-			MaxIssuesPerProject:      cfg.Teams.MaxIssuesPerProject,
-			MaxMilestonesPerProject:  cfg.Teams.MaxMilestonesPerProject,
-			MaxLinksPerProject:       cfg.Teams.MaxLinksPerProject,
-			MaxWorkspacesPerProject:  cfg.Teams.MaxWorkspacesPerProject,
-			MaxLinksPerIssue:         cfg.Teams.MaxLinksPerIssue,
-		},
+		Caps:       projectCaps(cfg.Projects),
 	})
 	issueCtrl := issue.New(issue.Params{
 		Repository: repo,
@@ -534,12 +519,7 @@ func New(cfg Config) (*App, error) {
 		PubSub:     pubsubSvc,
 		Limiter:    rateLimiter,
 		Origin:     cfg.App.BaseURL,
-		Caps: issue.Caps{
-			MaxProjectsPerTeam:      cfg.Teams.MaxProjectsPerTeam,
-			MaxIssuesPerProject:     cfg.Teams.MaxIssuesPerProject,
-			MaxWorkspacesPerProject: cfg.Teams.MaxWorkspacesPerProject,
-			MaxLinksPerIssue:        cfg.Teams.MaxLinksPerIssue,
-		},
+		Caps:       issueCaps(cfg.Projects),
 	})
 	startInvitationExpirySweep(appCtx, teamCtrl, invitationExpirySweep)
 	teamViewCtrl := teamview.New(teamview.Params{
@@ -818,6 +798,7 @@ func New(cfg Config) (*App, error) {
 		TaskListeners:       taskListeners,
 		EventIssues:         issueCtrl,
 		RegisterTaskAgent:   taskAgentCtrl.Register,
+		ProjectsEnabled:     cfg.Projects.Enabled,
 	}); err != nil {
 		return nil, fmt.Errorf("coremcp handler: %w", err)
 	}
@@ -1495,26 +1476,13 @@ func checkLimits(cfg Config) error {
 	case cfg.Teams.MaxSkillsPerWorkspace < 0:
 		return fmt.Errorf("teams.maxSkillsPerWorkspace: %d is negative", cfg.Teams.MaxSkillsPerWorkspace)
 	}
-	for name, n := range map[string]int{
-		"teams.maxProjectsPerTeam":       cfg.Teams.MaxProjectsPerTeam,
-		"teams.maxActiveProjectsPerTeam": cfg.Teams.MaxActiveProjectsPerTeam,
-		"teams.maxIssuesPerProject":      cfg.Teams.MaxIssuesPerProject,
-		"teams.maxMilestonesPerProject":  cfg.Teams.MaxMilestonesPerProject,
-		"teams.maxLinksPerProject":       cfg.Teams.MaxLinksPerProject,
-		"teams.maxWorkspacesPerProject":  cfg.Teams.MaxWorkspacesPerProject,
-		"teams.maxLinksPerIssue":         cfg.Teams.MaxLinksPerIssue,
-	} {
-		if n < 0 {
-			return fmt.Errorf("%s: %d is negative", name, n)
-		}
-	}
-	return nil
+	return checkProjects(cfg.Projects)
 }
 
 // issueLinkCopier copies the links of a task's messages onto its team issue;
-// nil, copying none, while projects are off (maxProjects 0).
-func issueLinkCopier(maxProjects, maxLinks int, origin string, repo issuelink.Repository, ps issuelink.Publisher, ids idgen.Service) *issuelink.Copier {
-	if maxProjects <= 0 {
+// nil, copying none, while projects are off.
+func issueLinkCopier(enabled bool, maxLinks int, origin string, repo issuelink.Repository, ps issuelink.Publisher, ids idgen.Service) *issuelink.Copier {
+	if !enabled {
 		return nil
 	}
 	return issuelink.New(issuelink.Params{Repository: repo, PubSub: ps, IDGen: ids, Origin: origin, MaxLinksPerIssue: maxLinks})

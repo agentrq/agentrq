@@ -12,7 +12,8 @@
 //     in the write's own transaction.
 //   - The caps are the admin's: projects and active projects per team,
 //     milestones, links and workspaces per project, each counted under a
-//     row lock. maxProjectsPerTeam 0 turns projects off.
+//     row lock, 0 for none. With projects.enabled off, every request is
+//     refused.
 //   - Linking a Pano doc you own shares it with the team in the same change;
 //     removing the link leaves it shared.
 //   - Only a workspace's owner puts it on a project or takes it off, and
@@ -116,10 +117,11 @@ type Publisher interface {
 	Publish(ctx context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error)
 }
 
-// Caps are the admin's caps on teams' projects. MaxProjectsPerTeam 0 turns
-// projects off; any other 0 is no cap. MaxIssuesPerProject and
-// MaxLinksPerIssue are enforced by issues, and shown here.
+// Caps are the admin's projects settings: Enabled off turns projects off,
+// and each cap's 0 is no cap. MaxIssuesPerProject and MaxLinksPerIssue are
+// enforced by issues, and shown here.
 type Caps struct {
+	Enabled                  bool
 	MaxProjectsPerTeam       int
 	MaxActiveProjectsPerTeam int
 	MaxIssuesPerProject      int
@@ -172,7 +174,7 @@ var errOff = &entity.TeamError{Kind: entity.TeamForbidden, Message: "projects ar
 
 // enabled refuses a request while projects are off.
 func (c *controller) enabled() error {
-	if c.caps.MaxProjectsPerTeam <= 0 {
+	if !c.caps.Enabled {
 		return errOff
 	}
 	return nil

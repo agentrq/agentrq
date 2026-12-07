@@ -167,7 +167,7 @@ func TestProjectTriggerEndToEnd(t *testing.T) {
 	repo := base.New(e2eConn{db})
 	ids := &e2eIDs{}
 	issues := issue.New(issue.Params{Repository: repo, IDGen: ids, PubSub: &e2eEvents{},
-		Caps: issue.Caps{MaxProjectsPerTeam: 10, MaxIssuesPerProject: 100}})
+		Caps: issue.Caps{Enabled: true, MaxIssuesPerProject: 100}})
 	ctx := context.Background()
 	if _, err := repo.CreateEventTrigger(ctx, model.EventTrigger{ID: 9, EventID: 42, UserID: alice, ProjectID: project,
 		Title: "Deploy {{EVENT_SUBJECT}} failed", Body: "{{EVENT_PAYLOAD}}"}); err != nil {

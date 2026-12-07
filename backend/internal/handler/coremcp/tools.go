@@ -6,6 +6,7 @@ package coremcp
 
 import (
 	"context"
+	"slices"
 
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
@@ -232,7 +233,7 @@ func (s *WorkspaceServer) machinesActions() []mcpevent.ToolAction {
 
 // tools are the server's tools, as the help tool lists them.
 func (s *WorkspaceServer) tools() []mcpevent.ActionTool {
-	return []mcpevent.ActionTool{
+	tools := []mcpevent.ActionTool{
 		{Name: "workspace", Summary: "The account's workspaces, and their forks.", Actions: s.workspaceActions()},
 		{Name: "task", Summary: "The tasks of every workspace.", Actions: s.taskActions()},
 		{Name: "memory", Summary: "A workspace's memory, read-only.", Actions: s.memoryActions()},
@@ -244,6 +245,10 @@ func (s *WorkspaceServer) tools() []mcpevent.ActionTool {
 		{Name: "project", Summary: "A team's projects, their milestones and links.", Actions: s.projectActions()},
 		{Name: "issue", Summary: "A team's issues, and starting work on one.", Actions: s.issueActions()},
 	}
+	if !s.projectsEnabled {
+		tools = slices.DeleteFunc(tools, func(t mcpevent.ActionTool) bool { return isProjectTool(t.Name) })
+	}
+	return tools
 }
 
 // runTool runs one call of the action tool tool. An action records itself;
@@ -340,3 +345,12 @@ var legacyTools = map[string]mcpevent.LegacyTool{
 
 // actionToolNames are the tools a flat call to is folded into a payload.
 var actionToolNames = []string{"workspace", "task", "memory", "skills", "events", "workflows", "machines", "pano", "project", "issue"}
+
+// actionToolNames are actionToolNames, without the project and issue tools
+// when Projects is off.
+func (s *WorkspaceServer) actionToolNames() []string {
+	if s.projectsEnabled {
+		return actionToolNames
+	}
+	return slices.DeleteFunc(slices.Clone(actionToolNames), isProjectTool)
+}

@@ -46,7 +46,7 @@ var writeActions = map[string][]string{
 }
 
 func TestReadOnly_EveryActionIsClassified(t *testing.T) {
-	s := &WorkspaceServer{}
+	s := &WorkspaceServer{projectsEnabled: true}
 	for _, tool := range s.tools() {
 		var reads, writes []string
 		for _, a := range tool.Actions {
@@ -69,7 +69,7 @@ func TestReadOnly_EveryActionIsClassified(t *testing.T) {
 // connection before its handler runs. The fake answers nothing, so a handler
 // that ran would panic.
 func TestReadOnly_RefusesEveryWrite(t *testing.T) {
-	s := &WorkspaceServer{crud: &mockPanoCrud{workspaces: []entity.Workspace{{ID: testWorkspace, Name: "supervisor"}}}}
+	s := &WorkspaceServer{projectsEnabled: true, crud: &mockPanoCrud{workspaces: []entity.Workspace{{ID: testWorkspace, Name: "supervisor"}}}}
 	ctx := mcpevent.WithReadOnly(authedContext())
 	call := map[string]func(action string, payload map[string]any) (*mcp.CallToolResult, any, error){
 		"workspace": func(a string, p map[string]any) (*mcp.CallToolResult, any, error) {

@@ -8,10 +8,10 @@ import "testing"
 
 // Projects off copy no links; on, a copier is made.
 func TestIssueLinkCopierFollowsProjects(t *testing.T) {
-	if c := issueLinkCopier(0, 10, "https://x.io", nil, nil, nil); c != nil {
+	if c := issueLinkCopier(false, 10, "https://x.io", nil, nil, nil); c != nil {
 		t.Error("a copier with projects off")
 	}
-	if c := issueLinkCopier(1, 10, "https://x.io", nil, nil, nil); c == nil {
+	if c := issueLinkCopier(true, 10, "https://x.io", nil, nil, nil); c == nil {
 		t.Error("no copier with projects on")
 	}
 }
