@@ -56,14 +56,16 @@ const { toasts, removeToast } = useToasts();
 const router = useRouter();
 
 // Falsy ids mean the toast has nothing to link to — the same sentinel
-// useStreamToasts.toastFor uses for "no task".
+// useStreamToasts.toastFor uses for "no task". A link with `run` is an action
+// rather than a place, such as revealing a download.
 function hasLink(toast) {
-  return Boolean(toast.link?.path || (toast.link?.taskId && toast.link?.workspaceId));
+  return Boolean(toast.link?.run || toast.link?.path || (toast.link?.taskId && toast.link?.workspaceId));
 }
 
 function openLink(toast) {
   if (!hasLink(toast)) return;
   removeToast(toast.id);
+  if (toast.link.run) return toast.link.run();
   if (toast.link.path) return router.push(toast.link.path);
   router.push(`/workspaces/${toast.link.workspaceId}/tasks/${toast.link.taskId}`);
 }

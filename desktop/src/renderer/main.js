@@ -30,6 +30,7 @@ import { createPinia } from 'pinia'
 import { createAgentRQApp } from '@app/app'
 import { useThemeStore } from '@app/stores/themeStore'
 import { useToasts } from '@app/composables/useToasts'
+import { watchDesktopDownloads } from '@app/desktop/useDesktopDownloads'
 import ConnectionView from '@app/desktop/ConnectionView.vue'
 
 // A failure here means the shell could not answer, which is not something the
@@ -66,6 +67,10 @@ if (connection.configured) {
   // App.vue's existing "new version available" banner instead, which is both
   // the right affordance and identical to what the browser build shows.
   const { addToast, notifyInfo, notifySuccess, notifyError } = useToasts()
+
+  // The webview shows nothing when a download ends, so the page says where it went.
+  watchDesktopDownloads(window.agentrq.downloads, { addToast, notifyError })
+
   let lastUpdateStatus = null
   window.agentrq.updates?.onStatus((state) => {
     if (state.status === lastUpdateStatus) return

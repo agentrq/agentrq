@@ -123,6 +123,21 @@ export const agentrq = freeze({
     open: call('files_open', ['fileUrl']),
   },
 
+  downloads: {
+    /**
+     * A download the page started has ended: `{ id, path, ok }`. `path` is
+     * where it was saved, '' when the webview did not say.
+     */
+    onFinished: event('agentrq:downloads:finished'),
+    /**
+     * Show a finished download in the file manager. Only an `id` the shell
+     * issued crosses, so the page cannot name a path to reveal.
+     *
+     * @returns {Promise<boolean>} false when the id is unknown or the file is gone
+     */
+    reveal: call('downloads_reveal', ['id']),
+  },
+
   clipboard: {
     /**
      * Put text on the system clipboard.
