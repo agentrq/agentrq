@@ -469,16 +469,19 @@ func deleteProjectParts(tx *gorm.DB, projectID int64) error {
 
 // deleteTeamProjects deletes a team's projects with their milestones,
 // links, workspaces and issues, and takes its members' tasks off those
-// issues, as the team goes. The tasks stay: they are their owners'. The
-// projects go first: a part being added holds its project's row, so it
-// commits before that delete and is deleted after it.
+// issues, as the team goes; the tasks stay, they are their owners'. The
+// projects go first: a part or issue being added holds its project's row,
+// so it commits before that delete and is deleted after it.
 func deleteTeamProjects(tx *gorm.DB, teamID int64) error {
+	if err := tx.Where("team_id = ?", teamID).Delete(&model.Project{}).Error; err != nil {
+		return err
+	}
 	if err := tx.Model(&model.Task{}).Where("issue_id <> 0 AND issue_id IN (?)", teamIssues(tx, teamID)).
 		UpdateColumn("issue_id", 0).Error; err != nil {
 		return err
 	}
-	for _, m := range []any{&model.Project{}, &model.IssueActivity{}, &model.IssueLink{}, &model.Issue{}, &model.TeamIssueCounter{},
-		&model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}} {
+	for _, m := range []any{&model.IssueActivity{}, &model.IssueLink{}, &model.Issue{}, &model.TeamIssueCounter{}, &model.ProjectMilestone{},
+		&model.ProjectLink{}, &model.ProjectWorkspace{}} {
 		if err := tx.Where("team_id = ?", teamID).Delete(m).Error; err != nil {
 			return err
 		}
