@@ -115,9 +115,10 @@ func TestProjectIssueKeyIsSetOnce(t *testing.T) {
 		if got := lastActivity(db, 1); got != `team.issueKeySet 10 {"issueKey":"ENG"}` {
 			t.Errorf("recorded %q", got)
 		}
-		// The same key again records nothing; another is refused.
-		if _, err := r.SetTeamIssueKey(ctx, 1, pjAlice, 2, "ENG", act()); err != nil {
-			t.Errorf("setting the same key again returned %v", err)
+		// The same key again changes and records nothing, from any version;
+		// another is refused.
+		if next, err := r.SetTeamIssueKey(ctx, 1, pjAlice, 1, "ENG", act()); err != nil || next != 0 {
+			t.Errorf("setting the same key again returned %d, %v; want 0 and no error", next, err)
 		}
 		if n := len(activities(db, 1)); n != 2 {
 			t.Errorf("the log has %d rows, want the creation and one key", n)
@@ -127,8 +128,8 @@ func TestProjectIssueKeyIsSetOnce(t *testing.T) {
 		}
 		var team model.Team
 		db.First(&team, 1)
-		if team.IssueKey != "ENG" || team.Version != 3 {
-			t.Errorf("the team has key %q at version %d, want ENG at 3", team.IssueKey, team.Version)
+		if team.IssueKey != "ENG" || team.Version != 2 {
+			t.Errorf("the team has key %q at version %d, want ENG at 2", team.IssueKey, team.Version)
 		}
 	})
 }
@@ -171,8 +172,9 @@ func TestProjectCreateNeedsAKeyAndHoldsTheCaps(t *testing.T) {
 		if _, _, err := create(p, "OPS", 2, 3, 2); !errors.Is(err, ErrIssueKeySet) {
 			t.Errorf("another key on create returned %v, want ErrIssueKeySet", err)
 		}
-		second, next, err := create(p, "", 0, 3, 2)
-		if err != nil || next != 0 || second.SortOrder != 2 {
+		// The key it has, from a stale version, changes nothing on the team.
+		second, next, err := create(p, "ENG", 1, 3, 2)
+		if err != nil || next != 0 || second.SortOrder != 2 || teamVersion(db, 1) != 2 {
 			t.Fatalf("the second project: sort %v, next %d, %v", second.SortOrder, next, err)
 		}
 		if _, _, err := create(p, "", 0, 3, 2); !capReached(err, CapActiveProjects, 2) {
@@ -448,6 +450,9 @@ func TestProjectLinks(t *testing.T) {
 		}
 		if _, _, err := link(p.ID, pjAlice, model.LinkKindPullRequest, 0, 9, 3); !capReached(err, CapProjectLinks, 3) {
 			t.Errorf("a fourth link returned %v, want the links cap", err)
+		}
+		if _, _, err := link(p.ID, pjAlice, model.LinkKindPullRequest, 0, 1, 3); !errors.Is(err, ErrProjectLinkExists) {
+			t.Errorf("a link the project has, at the cap, returned %v, want ErrProjectLinkExists", err)
 		}
 
 		// A doc's title is the doc's now, and a doc that expired is left out.
@@ -906,6 +911,155 @@ func TestProjectPartsCannotOutliveWhatTheyRestOnUnderConcurrency(t *testing.T) {
 				wg.Wait()
 				if err == nil {
 					t.Error("the part was added though what it rests on went first")
+				}
+			})
+		})
+	}
+}
+
+// A member of one team reaches no other team's project, nor its milestones
+// or links, by naming their ids: in their own team's path or in the other's.
+func TestProjectAnotherTeamsPartsAreNotFound(t *testing.T) {
+	ctx := context.Background()
+	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+		projectSeed(t, db, "ENG")
+		p := newProject(t, r, "P", model.ProjectStatusOngoing)
+		p2 := newProject(t, r, "P2", model.ProjectStatusOngoing)
+		ops, _, err := r.CreateProject(ctx, model.Project{ID: testIDs(), TeamID: 2, Name: "ops", NameKey: "ops", Status: model.ProjectStatusOngoing,
+			CreatedByUserID: pjCarol, CreatedAt: teamT0, UpdatedAt: teamT0}, "", 0, act(), 9, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := r.CreateProjectMilestone(ctx, model.ProjectMilestone{ID: testIDs(), TeamID: 2, ProjectID: ops.ID, Name: "m"}, pjCarol, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, _, err := r.AddProjectLink(ctx, model.ProjectLink{ID: testIDs(), TeamID: 2, ProjectID: ops.ID, Kind: model.LinkKindExternal, KeyHash: 5, UserID: pjCarol}, 0, model.PanoDocShare{}, act(), teamT0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Alice's private workspace, shared with team 2 only.
+		if err := db.Create(&model.WorkspaceShare{ID: 9, TeamID: 2, WorkspaceID: pjPrivate, UserID: pjAlice}).Error; err != nil {
+			t.Fatal(err)
+		}
+		for name, call := range map[string]func() error{
+			"a milestone on their project": func() error {
+				_, err := r.CreateProjectMilestone(ctx, model.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: ops.ID, Name: "x"}, pjAlice, 0)
+				return err
+			},
+			"a link on their project": func() error {
+				_, _, err := r.AddProjectLink(ctx, model.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: ops.ID, Kind: model.LinkKindExternal, KeyHash: 6, UserID: pjAlice}, 0, model.PanoDocShare{}, act(), teamT0)
+				return err
+			},
+			"a workspace on their project": func() error {
+				_, err := r.AddProjectWorkspace(ctx, model.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: ops.ID, WorkspaceID: pjBackend, UserID: pjAlice}, 0)
+				return err
+			},
+			"their project changed": func() error {
+				_, err := r.UpdateProject(ctx, projectChange(ops.ID, 0, 1), map[string]any{"name": "mine"}, 0)
+				return err
+			},
+			"their project deleted": func() error { return r.DeleteProject(ctx, projectChange(ops.ID, 0, 1)) },
+			"their milestone changed, by its project": func() error {
+				_, err := r.UpdateProjectMilestone(ctx, projectChange(ops.ID, m.ID, 1), map[string]any{"name": "mine"})
+				return err
+			},
+			"their milestone changed, under ours": func() error {
+				_, err := r.UpdateProjectMilestone(ctx, projectChange(p.ID, m.ID, 1), map[string]any{"name": "mine"})
+				return err
+			},
+			"their milestone deleted, by its project": func() error {
+				return r.DeleteProjectMilestone(ctx, projectChange(ops.ID, m.ID, 1))
+			},
+			"their milestone deleted, under ours": func() error {
+				return r.DeleteProjectMilestone(ctx, projectChange(p.ID, m.ID, 1))
+			},
+			"their link removed, by its project": func() error { return r.RemoveProjectLink(ctx, projectChange(ops.ID, l.ID, 0)) },
+			"their link removed, under ours":     func() error { return r.RemoveProjectLink(ctx, projectChange(p.ID, l.ID, 0)) },
+		} {
+			if err := call(); !errors.Is(err, ErrNotFound) {
+				t.Errorf("%s returned %v, want ErrNotFound", name, err)
+			}
+		}
+		// A workspace shared with another team only is not shared with this one.
+		if _, err := r.AddProjectWorkspace(ctx, model.ProjectWorkspace{ID: testIDs(), TeamID: 1, ProjectID: p.ID, WorkspaceID: pjPrivate, UserID: pjAlice}, 0); !errors.Is(err, ErrWorkspaceTasksHidden) {
+			t.Errorf("a workspace shared with team 2 only returned %v, want ErrWorkspaceTasksHidden", err)
+		}
+		// Their project as a cursor reads nothing of ours.
+		if rows, err := r.SearchProjects(ctx, ProjectFilter{TeamID: 1, Statuses: model.ActiveProjectStatuses, Limit: 9, After: ops.ID}); err != nil || len(rows) != 0 {
+			t.Errorf("our projects after theirs: %d rows, %v; want none", len(rows), err)
+		}
+		// Nothing of theirs moved.
+		got, err := r.GetProject(ctx, pjCarol, 2, ops.ID)
+		if err != nil || got.Name != "ops" || got.Version != 1 {
+			t.Errorf("their project is %+v, %v", got, err)
+		}
+		if ms, _ := r.ListProjectMilestones(ctx, ops.ID); len(ms) != 1 || ms[0].Name != "m" || ms[0].Version != 1 {
+			t.Errorf("their milestones are %+v", ms)
+		}
+		if ls, _ := r.ListProjectLinks(ctx, ops.ID, teamT0); len(ls) != 1 {
+			t.Errorf("their links are %+v", ls)
+		}
+		for _, id := range []int64{p.ID, p2.ID} {
+			if ms, _ := r.ListProjectMilestones(ctx, id); len(ms) != 0 {
+				t.Errorf("our project %d has milestones %+v", id, ms)
+			}
+		}
+	})
+}
+
+// A milestone or a link added to a project while its team goes holds the
+// project's row, not the team's: the team's delete waits for it on the
+// project, and must still delete it after.
+func TestProjectPartsAddedWhileTheTeamGoesGoWithIt(t *testing.T) {
+	ctx := context.Background()
+	for name, part := range map[string]func(projectID int64) any{
+		"a milestone": func(projectID int64) any {
+			return &model.ProjectMilestone{ID: testIDs(), TeamID: 1, ProjectID: projectID, Name: "m"}
+		},
+		"a link": func(projectID int64) any {
+			return &model.ProjectLink{ID: testIDs(), TeamID: 1, ProjectID: projectID, Kind: model.LinkKindExternal, KeyHash: 7}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
+				if db.Dialector.Name() != "postgres" {
+					t.Skip("SQLite takes one writer at a time")
+				}
+				projectSeed(t, db, "ENG")
+				p := newProject(t, r, "P", model.ProjectStatusOngoing)
+				tx := db.Begin()
+				if err := tx.Exec("UPDATE projects SET id = id WHERE id = ?", p.ID).Error; err != nil {
+					tx.Rollback()
+					t.Fatal(err)
+				}
+				if err := tx.Create(part(p.ID)).Error; err != nil {
+					tx.Rollback()
+					t.Fatal(err)
+				}
+				done := make(chan error, 1)
+				go func() {
+					_, err := r.DeleteTeam(ctx, 1, pjAlice, teamVersion(db, 1), act(), TeamSkillCopies{})
+					done <- err
+				}()
+				time.Sleep(200 * time.Millisecond) // the delete waits on the project by now
+				if err := tx.Commit().Error; err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatal("the team's delete never finished")
+				}
+				for _, m := range []any{&model.ProjectMilestone{}, &model.ProjectLink{}} {
+					var n int64
+					db.Model(m).Where("team_id = 1").Count(&n)
+					if n != 0 {
+						t.Errorf("%d rows of %T outlived the team", n, m)
+					}
 				}
 			})
 		})

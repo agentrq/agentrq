@@ -121,8 +121,9 @@ export const SHORTCUTS = [
     hint: "The agent's reasoning and tool calls",
     scope: 'task',
   },
-  // A team's Projects pages. `C` is the task's chat view there; a key is
-  // shared by scopes that are never on screen together.
+  // A team's Projects pages and a project's issues. `C` is Chat in a task,
+  // New project on the list and New issue in a project: screens never in
+  // front together, and the newest registration wins.
   {
     id: 'new-project',
     key: 'c',
@@ -136,7 +137,22 @@ export const SHORTCUTS = [
     hint: 'Then ↑ ↓ to move through the rows, Enter to open one, Esc to leave',
     scope: 'projects',
   },
+  {
+    id: 'search-issues',
+    key: '/',
+    label: 'Search issues',
+    scope: 'issues',
+  },
+  {
+    id: 'new-issue',
+    key: 'c',
+    label: 'New issue',
+    scope: 'issues',
+  },
 ];
+
+/** The scopes the help sheet groups by, in its order. */
+export const SHORTCUT_SCOPES = ['global', 'task', 'projects', 'issues'];
 
 /**
  * Which physical key stands for "the command modifier" here.
@@ -199,8 +215,8 @@ export function matchShortcut(event, options = {}) {
 }
 
 /**
- * Every shortcut a key event stands for, in the table's order: one key may
- * serve two scopes never on screen together, as `C` does.
+ * Every shortcut a key event stands for, in table order: one key may mean a
+ * different thing on two screens (`C`), and whoever is listening decides.
  *
  * @param {KeyboardEvent} event
  * @param {{ mac?: boolean, shortcuts?: typeof SHORTCUTS }} [options]
@@ -314,14 +330,14 @@ export function resetShortcuts() {
  * @returns {string | null} the id that ran, for tests and callers
  */
 export function dispatchShortcut(event, { onUse, ...options } = {}) {
-  const matched = matchShortcuts(event, options);
-  if (!matched.length) return null;
+  const matches = matchShortcuts(event, options);
+  if (!matches.length) return null;
   // The topmost handler has already had this keypress; a second listener
   // seeing the same event is the same press, not another one.
   if (answered.has(event)) return null;
 
   for (let i = registrations.length - 1; i >= 0; i -= 1) {
-    const shortcut = matched.find((s) => registrations[i][s.id]);
+    const shortcut = matches.find((s) => registrations[i][s.id]);
     if (!shortcut) continue;
     event.preventDefault?.();
     answered.add(event);

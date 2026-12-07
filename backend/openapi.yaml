@@ -6393,7 +6393,7 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 128, description: Renames the team; may be left out to set only the key. }
         version: { type: integer, format: int64, description: Required. }
-        issueKey: { type: string, pattern: '^[A-Z]{3}$', description: Sets the team's issue key. Once only; 409 after. }
+        issueKey: { type: string, pattern: '^[A-Z]{3}$', description: 'Sets the team''s issue key, once: the key it has again changes nothing, another is 409.' }
     Project:
       type: object
       properties:
@@ -6489,7 +6489,7 @@ components:
           type: array
           items: { $ref: '#/components/schemas/ProjectWorkspace' }
         caps: { $ref: '#/components/schemas/ProjectCaps' }
-        teamVersion: { type: integer, format: int64, description: The team's version after a creation that set its issue key. }
+        teamVersion: { type: integer, format: int64, description: 'The team''s version after a creation that set its issue key; 0 when it set none.' }
     ProjectRequest:
       type: object
       description: A field left out is kept (on a create, its default). `leadUserId` or a date empty clears it.

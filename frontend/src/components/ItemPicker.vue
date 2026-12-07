@@ -7,9 +7,10 @@
 <!-- The app's own dropdown, in place of a native <select>: each item may carry
      a person's avatar (`owner`) or the avatars of everyone it belongs to
      (`owners`), the chosen one is ticked, and a long list gets a search box.
-     Arrows, Home/End, Enter, Escape and typing a letter work as in a select. -->
+     Arrows, Home/End, Enter, Escape and typing a letter work as in a select.
+     While it is open a letter is the picker's, never a page shortcut's. -->
 <template>
-  <div ref="root" class="relative" :class="block ? 'w-full' : 'inline-block min-w-0 max-w-[12rem]'" @keydown="onKeydown">
+  <div ref="root" class="relative" :class="block ? 'w-full' : 'inline-block min-w-0 max-w-[12rem]'" :data-shortcuts="open ? 'off' : null" @keydown="onKeydown">
     <button ref="trigger" type="button" :data-test="dataTest" :aria-label="ariaLabel" aria-haspopup="listbox" :aria-expanded="open"
             :disabled="disabled" @click="toggle"
             :class="[block ? 'h-9' : 'h-9.5', icon ? '@max-[48rem]:h-8.5 @max-[48rem]:justify-center' : '']"

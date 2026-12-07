@@ -7,7 +7,6 @@ package api
 import (
 	"context"
 	"errors"
-	"github.com/agentrq/agentrq/backend/internal/controller/project"
 	"net"
 	"net/http"
 	"net/url"
@@ -27,6 +26,7 @@ import (
 	hookctrl "github.com/agentrq/agentrq/backend/internal/controller/hook"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	"github.com/agentrq/agentrq/backend/internal/controller/project"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	teamctrl "github.com/agentrq/agentrq/backend/internal/controller/team"

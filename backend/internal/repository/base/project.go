@@ -131,22 +131,29 @@ func lockProject(tx *gorm.DB, teamID, projectID int64) error {
 	return nil
 }
 
-// setIssueKey gives the team its issue key, once, recording it. Setting the
-// key it already has changes and records nothing; another is ErrIssueKeySet.
-func setIssueKey(tx *gorm.DB, teamID int64, key string, act model.TeamManagementActivity) error {
-	res := tx.Exec("UPDATE teams SET issue_key = ? WHERE id = ? AND issue_key = ''", key, teamID)
-	if res.Error != nil {
-		return res.Error
+// hasIssueKey locks the team and reports whether it has key already, which
+// setting again changes nothing, the team's version included;
+// ErrIssueKeySet when it has another, whatever version the caller read.
+// ErrNotFound unless the caller is in the team.
+func hasIssueKey(tx *gorm.DB, teamID, callerID int64, key string) (bool, error) {
+	if err := lockTeam(tx, teamID); err != nil {
+		return false, err
 	}
-	if res.RowsAffected == 0 {
-		t, err := first[model.Team](tx.Where("id = ?", teamID))
-		if err != nil {
-			return err
-		}
-		if t.IssueKey == key {
-			return nil
-		}
-		return ErrIssueKeySet
+	if _, err := member(tx, teamID, callerID); err != nil {
+		return false, err
+	}
+	t, err := first[model.Team](tx.Where("id = ?", teamID))
+	if err == nil && t.IssueKey != "" && t.IssueKey != key {
+		err = ErrIssueKeySet
+	}
+	return t.IssueKey == key, err
+}
+
+// setIssueKey gives the team, which hasIssueKey found with none, its issue
+// key, recording it.
+func setIssueKey(tx *gorm.DB, teamID int64, key string, act model.TeamManagementActivity) error {
+	if err := tx.Exec("UPDATE teams SET issue_key = ? WHERE id = ?", key, teamID).Error; err != nil {
+		return err
 	}
 	act.TeamID, act.Action = teamID, model.TeamActivityIssueKeySet
 	act.Details = TeamActivityDetails(map[string]string{"issueKey": key})
@@ -154,11 +161,15 @@ func setIssueKey(tx *gorm.DB, teamID int64, key string, act model.TeamManagement
 }
 
 // SetTeamIssueKey sets the team's issue key from version, as a member, and
-// returns the new version. ErrIssueKeySet when it has another.
+// returns the new version; 0 when the team has that key already, which
+// changes nothing. ErrIssueKeySet when it has another.
 func (r *repository) SetTeamIssueKey(ctx context.Context, teamID, callerID, version int64, key string, act model.TeamManagementActivity) (int64, error) {
 	var next int64
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		var err error
+		has, err := hasIssueKey(tx, teamID, callerID, key)
+		if err != nil || has {
+			return err
+		}
 		if next, err = changeTeam(tx, teamID, callerID, version, act.CreatedAt); err != nil {
 			return err
 		}
@@ -259,26 +270,31 @@ func nextSortOrder(q *gorm.DB) (float64, error) {
 // returns it. The team is locked first, so two creations cannot both pass
 // the caps: the team's projects (maxProjects) and its active ones
 // (maxActive, 0 is none). With issueKey, the team's key is set in the same
-// change from teamVersion, and the team's new version returned; without, a
-// team with no key refuses it (ErrNoIssueKey).
+// change from teamVersion, and the team's new version returned (0 when it
+// has that key already, which changes nothing); without, a team with no key
+// refuses it (ErrNoIssueKey).
 func (r *repository) CreateProject(ctx context.Context, p model.Project, issueKey string, teamVersion int64, keyAct model.TeamManagementActivity, maxProjects, maxActive int64) (ProjectRow, int64, error) {
 	var out ProjectRow
 	var next int64
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		has := true // no key to set
 		var err error
 		if issueKey != "" {
+			has, err = hasIssueKey(tx, p.TeamID, p.CreatedByUserID, issueKey)
+		} else {
+			if err = lockTeam(tx, p.TeamID); err == nil {
+				_, err = member(tx, p.TeamID, p.CreatedByUserID)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		if !has {
 			if next, err = changeTeam(tx, p.TeamID, p.CreatedByUserID, teamVersion, p.CreatedAt); err != nil {
 				return err
 			}
 			keyAct.ActorUserID = p.CreatedByUserID
 			if err := setIssueKey(tx, p.TeamID, issueKey, keyAct); err != nil {
-				return err
-			}
-		} else {
-			if err := lockTeam(tx, p.TeamID); err != nil {
-				return err
-			}
-			if _, err := member(tx, p.TeamID, p.CreatedByUserID); err != nil {
 				return err
 			}
 		}
@@ -432,9 +448,11 @@ func deleteProjectParts(tx *gorm.DB, projectID int64) error {
 }
 
 // deleteTeamProjects deletes a team's projects with their milestones,
-// links and workspaces, as the team goes.
+// links and workspaces, as the team goes. The projects go first: a part
+// being added holds its project's row, so it commits before that delete
+// and is deleted after it.
 func deleteTeamProjects(tx *gorm.DB, teamID int64) error {
-	for _, m := range []any{&model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}, &model.Project{}} {
+	for _, m := range []any{&model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}} {
 		if err := tx.Where("team_id = ?", teamID).Delete(m).Error; err != nil {
 			return err
 		}
@@ -609,8 +627,15 @@ func (r *repository) AddProjectLink(ctx context.Context, l model.ProjectLink, ma
 		if err := lockProject(tx, l.TeamID, l.ProjectID); err != nil {
 			return err
 		}
+		// One the project has is that, not a cap reached.
+		var n int64
+		if err := tx.Model(&model.ProjectLink{}).Where("project_id = ? AND key_hash = ?", l.ProjectID, l.KeyHash).Count(&n).Error; err != nil {
+			return err
+		}
+		if n > 0 {
+			return ErrProjectLinkExists
+		}
 		if max > 0 {
-			var n int64
 			if err := tx.Model(&model.ProjectLink{}).Where("project_id = ?", l.ProjectID).Count(&n).Error; err != nil {
 				return err
 			}
@@ -622,12 +647,8 @@ func (r *repository) AddProjectLink(ctx context.Context, l model.ProjectLink, ma
 		if l.SortOrder, err = nextSortOrder(tx.Model(&model.ProjectLink{}).Where("project_id = ?", l.ProjectID)); err != nil {
 			return err
 		}
-		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&l)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return ErrProjectLinkExists
+		if err := tx.Create(&l).Error; err != nil {
+			return err
 		}
 		out, err = first[ProjectLinkRow](projectLinkRows(tx, now).Where("project_links.id = ?", l.ID))
 		return err
