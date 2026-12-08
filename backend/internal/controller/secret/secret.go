@@ -78,6 +78,7 @@ type Repository interface {
 	CreateSecretRequest(ctx context.Context, req model.SecretRequest) error
 	GetSecretRequest(ctx context.Context, tokenHash string, userID int64, now time.Time) (model.SecretRequest, error)
 	UseSecretRequest(ctx context.Context, id, userID int64, now time.Time) error
+	AnswerSecretRequest(ctx context.Context, id int64, now time.Time, s model.Secret) error
 	ListHookRegistrations(ctx context.Context, userID int64) ([]model.HookRegistration, error)
 }
 
@@ -264,11 +265,10 @@ func (c *controller) Answer(ctx context.Context, userID int64, token, value stri
 	if err != nil {
 		return entity.SecretRequest{}, err
 	}
-	// Claimed first: of two answers at once, only one saves.
-	if err := c.repo.UseSecretRequest(ctx, req.ID, userID, c.now()); err != nil {
-		return entity.SecretRequest{}, err
-	}
-	if err := c.put(ctx, userID, req.Name, sealed); err != nil {
+	// Claimed and saved in one transaction: of two answers at once only one
+	// saves, and a failed save leaves the link open to try again.
+	s := model.Secret{ID: c.ids.NextID(), UserID: userID, Name: req.Name, Value: sealed}
+	if err := c.repo.AnswerSecretRequest(ctx, req.ID, c.now(), s); err != nil {
 		return entity.SecretRequest{}, err
 	}
 	c.emit(ctx, entity.ActionSecretRequestSave, userID, req.WorkspaceID, req.ID)
@@ -285,28 +285,6 @@ func (c *controller) Decline(ctx context.Context, userID int64, token string) (e
 	}
 	c.emit(ctx, entity.ActionSecretRequestDecline, userID, req.WorkspaceID, req.ID)
 	return req, nil
-}
-
-// put keeps a sealed value under name: a new secret, or a new value of the
-// one kept. A request's answer is not held to the cap on the count: the
-// human asked for it and saw where it goes.
-func (c *controller) put(ctx context.Context, userID int64, name, sealed string) error {
-	s, err := c.repo.GetSecretByName(ctx, userID, name)
-	if err == nil {
-		return c.repo.SetSecretValue(ctx, s.ID, userID, sealed)
-	}
-	if !errors.Is(err, base.ErrNotFound) {
-		return err
-	}
-	err = c.repo.CreateSecret(ctx, model.Secret{ID: c.ids.NextID(), UserID: userID, Name: name, Value: sealed})
-	if !errors.Is(err, base.ErrSecretExists) {
-		return err
-	}
-	// Added meanwhile, by another tab: this value is the newer.
-	if s, err = c.repo.GetSecretByName(ctx, userID, name); err != nil {
-		return err
-	}
-	return c.repo.SetSecretValue(ctx, s.ID, userID, sealed)
 }
 
 func (c *controller) get(ctx context.Context, userID, id int64) (entity.Secret, error) {

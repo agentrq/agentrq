@@ -126,6 +126,28 @@ func (r *repository) UseSecretRequest(ctx context.Context, id, userID int64, now
 	return res.Error
 }
 
+// AnswerSecretRequest claims an open request and keeps s, its answer, under
+// its name, replacing the value kept, in one transaction: a request is spent
+// only with its value saved, and of two answers at once only one wins.
+// ErrNotFound is a request no longer open.
+func (r *repository) AnswerSecretRequest(ctx context.Context, id int64, now time.Time, s model.Secret) error {
+	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&model.SecretRequest{}).
+			Where("id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?", id, s.UserID, now).
+			Update("used_at", now)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "user_id"}, {Name: "name"}},
+			DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
+		}).Create(&s).Error
+	})
+}
+
 // DeleteSecretRequestsBefore removes the requests that expired before t.
 func (r *repository) DeleteSecretRequestsBefore(ctx context.Context, t time.Time) error {
 	return r.conn(ctx).Where("expires_at < ?", t).Delete(&model.SecretRequest{}).Error

@@ -190,6 +190,7 @@ type Repository interface {
 	CreateSecretRequest(ctx context.Context, req model.SecretRequest) error
 	GetSecretRequest(ctx context.Context, tokenHash string, userID int64, now time.Time) (model.SecretRequest, error)
 	UseSecretRequest(ctx context.Context, id, userID int64, now time.Time) error
+	AnswerSecretRequest(ctx context.Context, id int64, now time.Time, s model.Secret) error
 	DeleteSecretRequestsBefore(ctx context.Context, t time.Time) error
 
 	// Teams: groups of accounts that read the workspaces their members share

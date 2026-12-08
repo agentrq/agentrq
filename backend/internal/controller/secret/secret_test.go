@@ -29,9 +29,7 @@ type fakeRepo struct {
 	regs     []model.HookRegistration
 
 	listErr, countErr, getErr, byNameErr, listByNameErr, createErr, setErr, deleteErr error
-	createReqErr, getReqErr, useErr, regsErr                                          error
-	// raceName is a name another request adds just before CreateSecret.
-	raceName string
+	createReqErr, getReqErr, useErr, answerErr, regsErr                               error
 }
 
 func newRepo() *fakeRepo {
@@ -90,10 +88,6 @@ func (r *fakeRepo) ListSecretsByName(_ context.Context, userID int64, names []st
 func (r *fakeRepo) CreateSecret(ctx context.Context, s model.Secret) error {
 	if r.createErr != nil {
 		return r.createErr
-	}
-	if r.raceName == s.Name {
-		r.raceName = ""
-		r.secrets[999] = model.Secret{ID: 999, UserID: s.UserID, Name: s.Name, Value: "raced"}
 	}
 	if _, err := r.GetSecretByName(ctx, s.UserID, s.Name); err == nil {
 		return base.ErrSecretExists
@@ -157,6 +151,29 @@ func (r *fakeRepo) UseSecretRequest(_ context.Context, id, userID int64, now tim
 	}
 	q.UsedAt = &now
 	r.requests[id] = q
+	return nil
+}
+
+// AnswerSecretRequest is all or nothing, as the repository's transaction:
+// answerErr fails it with the request left open.
+func (r *fakeRepo) AnswerSecretRequest(_ context.Context, id int64, now time.Time, s model.Secret) error {
+	if r.answerErr != nil {
+		return r.answerErr
+	}
+	q, ok := r.requests[id]
+	if !ok || q.UserID != s.UserID || q.UsedAt != nil || !q.ExpiresAt.After(now) {
+		return base.ErrNotFound
+	}
+	q.UsedAt = &now
+	r.requests[id] = q
+	for kid, kept := range r.secrets {
+		if kept.UserID == s.UserID && kept.Name == s.Name {
+			kept.Value = s.Value
+			r.secrets[kid] = kept
+			return nil
+		}
+	}
+	r.secrets[s.ID] = s
 	return nil
 }
 
@@ -456,17 +473,24 @@ func TestRequest_ReadsAsGoneForAnyoneElseOrOnceUsed(t *testing.T) {
 	}
 }
 
-func TestAnswer_ARaceForTheNameKeepsTheNewValue(t *testing.T) {
+func TestAnswer_AFailedSaveLeavesTheLinkOpen(t *testing.T) {
 	ctx := context.Background()
 	repo := newRepo()
 	c, _ := newController(repo)
 	token := ask(c, t)
-	repo.raceName = "PD_SECRET"
-	if _, err := c.Answer(ctx, 1, token, "mine"); err != nil {
+	repo.answerErr = errDB
+	if _, err := c.Answer(ctx, 1, token, "mine"); !errors.Is(err, errDB) {
 		t.Fatalf("Answer = %v", err)
 	}
+	repo.answerErr = nil
+	if _, err := c.Answer(ctx, 1, token, "mine"); err != nil {
+		t.Fatalf("Answer, again = %v", err)
+	}
 	if v, _ := c.Values(ctx, 1, []string{"PD_SECRET"}); v["PD_SECRET"] != "mine" {
-		t.Fatalf("value = %q, want the answer's", v["PD_SECRET"])
+		t.Fatalf("value = %q", v["PD_SECRET"])
+	}
+	if _, err := c.Answer(ctx, 1, token, "again"); !errors.Is(err, base.ErrNotFound) {
+		t.Fatalf("a third answer = %v, want ErrNotFound", err)
 	}
 }
 
@@ -476,14 +500,12 @@ func TestAnswerAndDecline_Failures(t *testing.T) {
 		set     func(*fakeRepo)
 		decline bool
 	}{
-		"read request":   {set: func(r *fakeRepo) { r.getReqErr = errDB }},
-		"uses":           {set: func(r *fakeRepo) { r.regsErr = errDB; r.secrets[5] = model.Secret{ID: 5, UserID: 1, Name: "PD_SECRET"} }},
-		"exists":         {set: func(r *fakeRepo) { r.byNameErr = errDB }},
-		"use":            {set: func(r *fakeRepo) { r.useErr = errDB }},
-		"save":           {set: func(r *fakeRepo) { r.createErr = errDB }},
-		"set after race": {set: func(r *fakeRepo) { r.raceName = "PD_SECRET"; r.setErr = errDB }},
-		"decline read":   {set: func(r *fakeRepo) { r.getReqErr = errDB }, decline: true},
-		"decline use":    {set: func(r *fakeRepo) { r.useErr = errDB }, decline: true},
+		"read request": {set: func(r *fakeRepo) { r.getReqErr = errDB }},
+		"uses":         {set: func(r *fakeRepo) { r.regsErr = errDB; r.secrets[5] = model.Secret{ID: 5, UserID: 1, Name: "PD_SECRET"} }},
+		"exists":       {set: func(r *fakeRepo) { r.byNameErr = errDB }},
+		"save":         {set: func(r *fakeRepo) { r.answerErr = errDB }},
+		"decline read": {set: func(r *fakeRepo) { r.getReqErr = errDB }, decline: true},
+		"decline use":  {set: func(r *fakeRepo) { r.useErr = errDB }, decline: true},
 	} {
 		repo := newRepo()
 		c, _ := newController(repo)
@@ -499,41 +521,6 @@ func TestAnswerAndDecline_Failures(t *testing.T) {
 			t.Errorf("%s failing: %v, want it", name, err)
 		}
 	}
-	// A race whose winner cannot be read back.
-	repo := newRepo()
-	c, _ := newController(repo)
-	token := ask(c, t)
-	repo.raceName = "PD_SECRET"
-	calls := 0
-	// Read once by the request, once before the insert, then the winner.
-	wrapped := &byNameAfter{fakeRepo: repo, fail: func() bool { calls++; return calls > 2 }}
-	c = New(Params{Repository: wrapped, IDGen: &ids{n: 100}, TokenKey: key, Now: func() time.Time { return now }})
-	if _, err := c.Answer(ctx, 1, token, "v"); !errors.Is(err, errDB) {
-		t.Fatalf("a lost race unread = %v", err)
-	}
-	// A request answered while it exists but whose secret's name check fails
-	// on the save.
-	repo = newRepo()
-	c, _ = newController(repo)
-	token = ask(c, t)
-	calls = 0
-	c = New(Params{Repository: &byNameAfter{fakeRepo: repo, fail: func() bool { calls++; return calls > 1 }}, IDGen: &ids{n: 100}, TokenKey: key, Now: func() time.Time { return now }})
-	if _, err := c.Answer(ctx, 1, token, "v"); !errors.Is(err, errDB) {
-		t.Fatalf("a save whose lookup fails = %v", err)
-	}
-}
-
-// byNameAfter fails GetSecretByName once fail says so.
-type byNameAfter struct {
-	*fakeRepo
-	fail func() bool
-}
-
-func (b *byNameAfter) GetSecretByName(ctx context.Context, userID int64, name string) (model.Secret, error) {
-	if b.fail() {
-		return model.Secret{}, errDB
-	}
-	return b.fakeRepo.GetSecretByName(ctx, userID, name)
 }
 
 func TestNoPublisherSendsNothing(t *testing.T) {
