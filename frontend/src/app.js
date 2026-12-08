@@ -128,7 +128,9 @@ export const routes = [
   // The account's own settings (?tab=), which hold in every workspace.
   { path: '/settings', component: () => import('./views/AccountSettingsView.vue') },
   // An agent's request for a secret: the single-use link its question carries.
-  { path: '/secrets/request/:token', component: () => import('./views/SecretRequestView.vue'), meta: { remount: true } },
+  // Public, because it may be opened signed out: the page itself offers the
+  // sign-in, and takes the token out of the address bar.
+  { path: '/secrets/request/:token?', component: () => import('./views/SecretRequestView.vue'), meta: { public: true } },
   // An invitation link. Public, because it may be opened signed out: the page
   // itself offers the sign-in, and comes back here after it.
   { path: '/invite', component: () => import('./views/InvitationAcceptView.vue'), meta: { public: true } },

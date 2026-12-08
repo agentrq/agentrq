@@ -72,7 +72,7 @@ describe('routes', () => {
       '/teams/:teamId/team-workspaces/:teamWorkspaceId/settings',
       '/invitations',
       '/settings',
-      '/secrets/request/:token',
+      '/secrets/request/:token?',
       '/invite',
       '/sessions/:id',
       // GitHub's return from installing the GitHub App.
@@ -116,9 +116,9 @@ describe('routes', () => {
 
   // An invitation link may be opened signed out; the page offers the sign-in
   // itself and comes back to the link after it.
-  it('marks only the login route and the invitation link public', () => {
+  it('marks only the login route and the links that may be opened signed out public', () => {
     const publicRoutes = routes.filter((r) => r.meta?.public).map((r) => r.path)
-    expect(publicRoutes).toEqual(['/invite', '/login'])
+    expect(publicRoutes).toEqual(['/secrets/request/:token?', '/invite', '/login'])
   })
 
   it('lazy-loads every view, so no route pulls its component into the entry chunk', () => {

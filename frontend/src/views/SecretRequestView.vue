@@ -7,28 +7,56 @@
 <!-- An agent's request for a secret, /secrets/request/:token: the link its
      question carries, single use, for the account it was made for only. The
      value typed here is saved to the account's secrets; the agent is told
-     the name. Expired, used, another account's or unknown all read the same. -->
+     the name. Expired, used, another account's or unknown all read the same.
+     Public, so a signed-out visitor is offered the sign-in and comes back. The
+     token moves from the address bar to this tab's sessionStorage at once, so
+     it survives the sign-in without passing through its redirect_url, and
+     stays out of the history and the last page remembered. -->
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
-import { answerSecretRequest, declineSecretRequest, fetchSecretRequest, getWorkspace } from '../api'
-import { renderMarkdown } from '../utils/markdown'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { answerSecretRequest, declineSecretRequest, fetchSecretRequest, fetchUser, getTask, getWorkspace } from '../api'
+import { agentDisplayName } from '../composables/useAgentPicker'
 import { HELP, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
-import { usedBySentence, valueError } from '../utils/secrets'
+import { requestMessageHtml, usedBySentence, valueError } from '../utils/secrets'
 import FormField from '../components/FormField.vue'
 import LoadingState from '../components/LoadingState.vue'
 import SecretValueInput from '../components/SecretValueInput.vue'
 
 const route = useRoute()
-const token = route.params.token
+const router = useRouter()
 
-// loading, ready, saved, declined, gone or error.
+const TOKEN_KEY = 'agentrq:secret-request-token'
+const PAGE = '/secrets/request'
+
+function storage(fn) {
+  try {
+    return fn(window.sessionStorage)
+  } catch {
+    return null
+  }
+}
+
+// The link's token, kept for this tab, and the address bar without it.
+function takeToken() {
+  const fromLink = route.params.token
+  if (!fromLink) return storage((s) => s.getItem(TOKEN_KEY)) || ''
+  storage((s) => s.setItem(TOKEN_KEY, fromLink))
+  router.replace(PAGE)
+  return fromLink
+}
+const forget = () => storage((s) => s.removeItem(TOKEN_KEY))
+
+// loading, signedOut, ready, saved, declined, gone or error.
 const state = ref('loading')
+let token = ''
 const request = ref(null)
-const workspaceName = ref('')
+const workspace = ref(null)
+const task = ref(null)
 const value = ref('')
 const touched = ref(false)
-const busy = ref(false)
+// 'save' or 'decline' while one is sent.
+const busy = ref('')
 const err = ref('')
 const answer = ref(null)
 const now = ref(Date.now())
@@ -38,7 +66,15 @@ const minutesLeft = computed(() => Math.ceil((new Date(request.value.expiresAt).
 const expired = computed(() => state.value === 'ready' && minutesLeft.value <= 0)
 const shownState = computed(() => (expired.value ? 'gone' : state.value))
 const valueShown = computed(() => (touched.value ? valueError(value.value) : ''))
-const message = computed(() => renderMarkdown(request.value.message))
+// The agent's words, without links or images: nothing here leads elsewhere.
+const message = computed(() => requestMessageHtml(request.value.message))
+// Who asks: the agent that wrote the question, by the name the task page gives it.
+const asker = computed(() => {
+  const asked = task.value?.messages?.find((m) => m.metadata?.mode === 'secret' && m.metadata.url?.endsWith(`/${token}`))
+  const agent = asked?.agent || task.value?.chosenAgent
+  return agent ? agentDisplayName(workspace.value, agent) : 'An agent'
+})
+const heading = computed(() => (workspace.value ? `${asker.value} in ${workspace.value.name} asks for a secret` : `${asker.value} asks for a secret`))
 // Said under the field when the account keeps the name already.
 const replaces = computed(() => {
   const r = request.value
@@ -47,45 +83,81 @@ const replaces = computed(() => {
   return `You already have ${r.name}. Saving replaces its value${uses}.`
 })
 const taskLink = computed(() => `/workspaces/${request.value.workspaceId}/tasks/${request.value.taskId}`)
+const signInHref = computed(() => router.resolve({ path: '/login', query: { redirect_url: router.resolve(PAGE).href } }).href)
 
 async function load() {
+  state.value = 'loading'
+  err.value = ''
+  let signedIn
+  try {
+    signedIn = !!(await fetchUser())
+  } catch {
+    signedIn = false
+  }
+  if (!signedIn) {
+    state.value = token ? 'signedOut' : 'gone'
+    return
+  }
   try {
     request.value = await fetchSecretRequest(token)
     state.value = 'ready'
   } catch (e) {
-    if (e.status === 404) state.value = 'gone'
+    if (e.status === 404) gone()
     else {
       err.value = e.message
       state.value = 'error'
     }
     return
   }
-  // The workspace's name only adds to the card; without it the card still asks.
-  getWorkspace(request.value.workspaceId).then((w) => { workspaceName.value = w.name }, () => {})
+  // The workspace and task only add to the card; without them it still asks.
+  const { workspaceId, taskId } = request.value
+  getWorkspace(workspaceId).then((r) => { workspace.value = r.workspace }, () => {})
+  getTask(workspaceId, taskId).then((r) => { task.value = r.task }, () => {})
+}
+
+function gone() {
+  value.value = ''
+  forget()
+  state.value = 'gone'
 }
 
 async function act(declining) {
-  touched.value = true
-  if (busy.value || (!declining && valueShown.value)) return
-  busy.value = true
+  if (busy.value) return
+  if (!declining) {
+    touched.value = true
+    if (valueShown.value) return
+  }
+  busy.value = declining ? 'decline' : 'save'
   err.value = ''
   try {
     answer.value = declining ? await declineSecretRequest(token) : await answerSecretRequest(token, value.value)
     value.value = ''
+    forget()
     state.value = declining ? 'declined' : 'saved'
   } catch (e) {
-    if (e.status === 404) state.value = 'gone'
+    if (e.status === 404) gone()
     else err.value = e.message
   } finally {
-    busy.value = false
+    busy.value = ''
   }
 }
 
-onMounted(() => {
+function open() {
+  token = takeToken()
   load()
+}
+
+// A second link opened on this page takes its place.
+watch(() => route.params.token, (t) => { if (t) open() })
+
+onMounted(() => {
+  open()
   ticker = setInterval(() => { now.value = Date.now() }, 15000)
 })
-onBeforeUnmount(() => clearInterval(ticker))
+onBeforeUnmount(() => {
+  clearInterval(ticker)
+  value.value = ''
+})
 </script>
 
 <template>
@@ -94,16 +166,26 @@ onBeforeUnmount(() => clearInterval(ticker))
       data-test="secret-request" :data-state="shownState">
       <LoadingState v-if="shownState === 'loading'" label="Opening the request…" />
 
+      <template v-else-if="shownState === 'signedOut'">
+        <h1 class="text-xl font-black text-gray-900 dark:text-white leading-tight">An agent asks for a secret</h1>
+        <p class="text-sm text-gray-500 dark:text-zinc-400">Sign in to see the request.</p>
+        <a :href="signInHref" data-test="secret-request-sign-in" :class="PRIMARY_BUTTON">Sign in</a>
+      </template>
+
       <template v-else-if="shownState === 'ready'">
         <div class="space-y-1">
-          <h1 class="text-xl font-black text-gray-900 dark:text-white leading-tight">
-            {{ workspaceName ? `An agent in ${workspaceName} asks for a secret` : 'An agent asks for a secret' }}
-          </h1>
-          <p data-test="secret-request-expires" :class="HELP">Expires in {{ minutesLeft }} min</p>
+          <h1 data-test="secret-request-heading" class="text-xl font-black text-gray-900 dark:text-white leading-tight break-words">{{ heading }}</h1>
+          <p :class="HELP" class="min-w-0">
+            <template v-if="task">On <RouterLink :to="taskLink" data-test="secret-request-for" class="underline break-words">{{ task.title }}</RouterLink> · </template>
+            <span data-test="secret-request-expires">Expires in {{ minutesLeft }} min</span>
+          </p>
         </div>
-        <!-- renderMarkdown sanitises the agent's text. -->
+        <!-- Sanitised, its links and images taken out. -->
         <div v-if="request.message" data-test="secret-request-message" class="markdown-body text-sm text-gray-700 dark:text-zinc-300" v-html="message"></div>
-        <p class="text-sm font-bold font-mono text-gray-900 dark:text-white break-all" data-test="secret-request-name">{{ request.name }}</p>
+        <div class="space-y-1">
+          <p class="text-sm text-gray-700 dark:text-zinc-300">Saved as <span class="font-bold font-mono text-gray-900 dark:text-white break-all" data-test="secret-request-name">{{ request.name }}</span></p>
+          <p data-test="secret-request-private" :class="HELP">The agent gets the name, never the value.</p>
+        </div>
         <form class="space-y-4" @submit.prevent="act(false)">
           <FormField v-slot="f" label="Value" required :error="valueShown" :description="replaces">
             <SecretValueInput :id="f.id" v-model="value" :described-by="f.describedBy" :invalid="f.invalid" autofocus
@@ -111,18 +193,21 @@ onBeforeUnmount(() => clearInterval(ticker))
           </FormField>
           <p v-if="err" data-test="secret-request-error" class="text-sm text-red-600 dark:text-red-400">{{ err }}</p>
           <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-            <button type="button" data-test="secret-request-decline" :disabled="busy" :class="SECONDARY_BUTTON" @click="act(true)">Decline</button>
-            <button type="submit" data-test="secret-request-save" :disabled="busy" :class="PRIMARY_BUTTON">{{ busy ? 'Saving…' : 'Save to my secrets' }}</button>
+            <button type="button" data-test="secret-request-decline" :disabled="!!busy" :class="SECONDARY_BUTTON" @click="act(true)">{{ busy === 'decline' ? 'Declining…' : 'Decline' }}</button>
+            <button type="submit" data-test="secret-request-save" :disabled="!!busy" :class="PRIMARY_BUTTON">{{ busy === 'save' ? 'Saving…' : 'Save' }}</button>
           </div>
         </form>
       </template>
 
-      <template v-else-if="shownState === 'saved' || shownState === 'declined'">
-        <h1 class="text-xl font-black text-gray-900 dark:text-white leading-tight">{{ shownState === 'saved' ? 'Saved' : 'Declined' }}</h1>
+      <template v-else-if="shownState === 'saved'">
+        <h1 data-test="secret-request-done" class="text-xl font-black text-gray-900 dark:text-white leading-tight break-all">Saved as <span class="font-mono">{{ answer.name }}</span></h1>
+        <RouterLink :to="taskLink" data-test="secret-request-task" :class="PRIMARY_BUTTON">Back to the task</RouterLink>
+      </template>
+
+      <template v-else-if="shownState === 'declined'">
+        <h1 class="text-xl font-black text-gray-900 dark:text-white leading-tight">Declined</h1>
         <p data-test="secret-request-done" class="text-sm text-gray-500 dark:text-zinc-400">
-          <template v-if="shownState === 'saved'">The agent gets the name <span class="font-mono font-semibold text-gray-900 dark:text-white">{{ answer.name }}</span>, never the value.</template>
-          <template v-else>The agent is told you declined.</template>
-          <template v-if="!answer.agentWaiting"> It had stopped waiting, so it may ask again.</template>
+          The agent is told you declined.<template v-if="!answer.agentWaiting"> It had stopped waiting, so it may ask again.</template>
         </p>
         <RouterLink :to="taskLink" data-test="secret-request-task" :class="PRIMARY_BUTTON">Back to the task</RouterLink>
       </template>
@@ -133,7 +218,11 @@ onBeforeUnmount(() => clearInterval(ticker))
         <RouterLink to="/" class="inline-flex text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200 underline">Go to AgentRQ</RouterLink>
       </template>
 
-      <p v-else data-test="secret-request-error" class="text-sm text-red-600 dark:text-red-400">{{ err }}</p>
+      <template v-else>
+        <h1 class="text-xl font-black text-gray-900 dark:text-white leading-tight">Couldn't open the request</h1>
+        <p data-test="secret-request-error" class="text-sm text-red-600 dark:text-red-400">{{ err }}</p>
+        <button type="button" data-test="secret-request-retry" :class="SECONDARY_BUTTON" @click="load">Try again</button>
+      </template>
     </div>
   </div>
 </template>

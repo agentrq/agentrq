@@ -2,6 +2,9 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import DOMPurify from 'dompurify'
+import { marked } from 'marked'
+
 /** The account's secrets: names as the server takes them, and how uses read. */
 
 // The server's rule for a name, and its limits.
@@ -39,4 +42,13 @@ export function usedBySentence(uses = []) {
 export function requestToken(url) {
   const m = /\/secrets\/request\/([^/?#]+)/.exec(String(url || ''))
   return m ? m[1] : ''
+}
+
+/**
+ * An agent's question as HTML for the page a secret is typed on: sanitised,
+ * and with no link or image, so nothing there leads to another site or loads
+ * one. A link keeps its text.
+ */
+export function requestMessageHtml(text) {
+  return DOMPurify.sanitize(marked.parse(text || '', { breaks: true }), { FORBID_TAGS: ['a', 'img'] })
 }

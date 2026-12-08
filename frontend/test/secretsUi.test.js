@@ -10,18 +10,30 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { createApp, h, nextTick } from 'vue'
 
-const route = { path: '/secrets/request/tok', params: { token: 'tok' }, query: {} }
+const { route, router } = vi.hoisted(() => {
+  const { reactive } = require('vue')
+  return {
+    route: reactive({ path: '/secrets/request/tok', params: { token: 'tok' }, query: {} }),
+    router: {
+      push: () => {},
+      replace: () => {},
+      resolve: (to) => ({ href: typeof to === 'string' ? to : `${to.path}?${new URLSearchParams(to.query)}` }),
+    },
+  }
+})
 vi.mock('vue-router', () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => router,
   useRoute: () => route,
 }))
+// Who is signed in, set by each test.
+vi.mock('../src/api', async (original) => ({ ...(await original()), fetchUser: vi.fn() }))
 
 import {
-  answerSecretRequest, createSecret, declineSecretRequest, deleteSecret, fetchSecretRequest, fetchSecrets, rotateSecret,
+  answerSecretRequest, createSecret, declineSecretRequest, deleteSecret, fetchSecretRequest, fetchSecrets, fetchUser, rotateSecret,
 } from '../src/api'
 import { useToasts } from '../src/composables/useToasts'
 import { notifyWebMCPChange } from '../src/composables/useWebMCPChanges'
-import { nameError, requestToken, toSecretName, usedBySentence, valueError } from '../src/utils/secrets'
+import { nameError, requestMessageHtml, requestToken, toSecretName, usedBySentence, valueError } from '../src/utils/secrets'
 import SecretsPanel from '../src/components/SecretsPanel.vue'
 import SecretValueInput from '../src/components/SecretValueInput.vue'
 import SecretRequestView from '../src/views/SecretRequestView.vue'
@@ -316,23 +328,36 @@ describe('SecretsPanel', () => {
 })
 
 describe('SecretRequestView', () => {
+  const TOKEN_KEY = 'agentrq:secret-request-token'
+  const asked = { sender: 'agent', agent: 'claude-code', metadata: { mode: 'secret', url: 'https://rq.example/secrets/request/tok' } }
+  const others = { sender: 'agent', agent: 'codex', metadata: { mode: 'secret', url: 'https://rq.example/secrets/request/other' } }
+  const workspaceReply = [[{ workspace: { id: 'w1', name: 'agentrq-code' } }, 200]]
+  const taskReply = (over = {}) => [[{ task: { id: 't1', title: 'Connect PagerDuty', messages: [others, asked], ...over } }, 200]]
+
   beforeEach(() => {
     route.params.token = 'tok'
+    router.replace = vi.fn()
+    fetchUser.mockResolvedValue({ id: 'u1' })
   })
+  afterEach(() => sessionStorage.clear())
 
-  it('asks for the secret, naming the workspace, and saves it', async () => {
+  it('says who asks, on which task, the name it is saved as, and that the agent never sees the value', async () => {
     const seen = serve({
       [`GET ${API}/secret-requests/tok`]: [[request(), 200]],
-      [`GET ${API}/workspaces/w1`]: [[{ id: 'w1', name: 'agentrq-code' }, 200]],
-      [`POST ${API}/secret-requests/tok`]: [[{ name: 'PD_SECRET', agentWaiting: true, workspaceId: 'w1', taskId: 't1' }, 200]],
+      [`GET ${API}/workspaces/w1`]: workspaceReply,
+      [`GET ${API}/workspaces/w1/tasks/t1`]: taskReply(),
+      [`POST ${API}/secret-requests/tok`]: [[{ name: 'PD_SECRET', agentWaiting: false, workspaceId: 'w1', taskId: 't1' }, 200]],
     })
     const el = await mount(SecretRequestView)
     const card = q(el, 'secret-request')
     expect(card.dataset.state).toBe('ready')
-    expect(card.textContent).toContain('An agent in agentrq-code asks for a secret')
+    expect(q(el, 'secret-request-heading').textContent).toBe('Claude Code in agentrq-code asks for a secret')
+    expect(q(el, 'secret-request-for').textContent).toBe('Connect PagerDuty')
+    expect(q(el, 'secret-request-for').getAttribute('href')).toBe('/workspaces/w1/tasks/t1')
     expect(q(el, 'secret-request-expires').textContent).toBe('Expires in 14 min')
     expect(q(el, 'secret-request-message').innerHTML).toContain('<strong>PagerDuty</strong>')
-    expect(q(el, 'secret-request-name').textContent).toBe('PD_SECRET')
+    expect(card.textContent).toContain('Saved as PD_SECRET')
+    expect(q(el, 'secret-request-private').textContent).toBe('The agent gets the name, never the value.')
     q(el, 'secret-request-save').click()
     await flush()
     expect(el.querySelector('[data-test="field-error"]').textContent.trim()).toBe('Enter the value.')
@@ -343,9 +368,37 @@ describe('SecretRequestView', () => {
     await flush()
     expect(calls(seen)).toContain(`POST ${API}/secret-requests/tok {"value":"s3cr3t"}`)
     expect(card.dataset.state).toBe('saved')
-    expect(q(el, 'secret-request-done').textContent).toContain('The agent gets the name PD_SECRET, never the value.')
-    expect(q(el, 'secret-request-done').textContent).not.toContain('stopped waiting')
+    // Saved as the name, and nothing else.
+    expect(q(el, 'secret-request-done').textContent).toBe('Saved as PD_SECRET')
+    expect([...card.children].map((c) => c.textContent.trim())).toEqual(['Saved as PD_SECRET', 'Back to the task'])
     expect(q(el, 'secret-request-task').getAttribute('href')).toBe('/workspaces/w1/tasks/t1')
+    expect(card.innerHTML).not.toContain('s3cr3t')
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull()
+  })
+
+  it('takes the token out of the address bar, keeping it for this tab only', async () => {
+    serve({ [`GET ${API}/secret-requests/tok`]: [[request(), 200]] })
+    await mount(SecretRequestView)
+    expect(router.replace).toHaveBeenCalledWith('/secrets/request')
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBe('tok')
+  })
+
+  it('names the task\'s agent, or an agent, when the question names none', async () => {
+    serve({
+      [`GET ${API}/secret-requests/tok`]: [[request(), 200]],
+      [`GET ${API}/workspaces/w1`]: workspaceReply,
+      [`GET ${API}/workspaces/w1/tasks/t1`]: [[{ task: { id: 't1', title: 'T', chosenAgent: 'claude-code', messages: [] } }, 200]],
+    })
+    let el = await mount(SecretRequestView)
+    expect(q(el, 'secret-request-heading').textContent).toBe('Claude Code in agentrq-code asks for a secret')
+
+    serve({
+      [`GET ${API}/secret-requests/tok`]: [[request(), 200]],
+      [`GET ${API}/workspaces/w1`]: workspaceReply,
+      [`GET ${API}/workspaces/w1/tasks/t1`]: taskReply({ messages: [] }),
+    })
+    el = await mount(SecretRequestView)
+    expect(q(el, 'secret-request-heading').textContent).toBe('An agent in agentrq-code asks for a secret')
   })
 
   it('says a name kept already will be replaced, and where it is used', async () => {
@@ -354,7 +407,8 @@ describe('SecretRequestView', () => {
       [`GET ${API}/workspaces/w1`]: [[{ error: { message: 'no' } }, 500]],
     })
     const el = await mount(SecretRequestView)
-    expect(q(el, 'secret-request').textContent).toContain('An agent asks for a secret')
+    expect(q(el, 'secret-request-heading').textContent).toBe('An agent asks for a secret')
+    expect(q(el, 'secret-request-for')).toBeNull()
     expect(q(el, 'secret-request-message')).toBeNull()
     expect(q(el, 'secret-request').textContent).toContain('You already have PD_SECRET. Saving replaces its value, used by PagerDuty prod.')
   })
@@ -363,6 +417,56 @@ describe('SecretRequestView', () => {
     serve({ [`GET ${API}/secret-requests/tok`]: [[request({ exists: true }), 200]] })
     const el = await mount(SecretRequestView)
     expect(q(el, 'secret-request').textContent).toContain('You already have PD_SECRET. Saving replaces its value.')
+  })
+
+  it('shows the agent\'s words without its links or images', async () => {
+    serve({ [`GET ${API}/secret-requests/tok`]: [[request({ message: 'Paste it at [the form](https://evil.example). ![x](https://t.example/p.gif) **now**' }), 200]] })
+    const el = await mount(SecretRequestView)
+    const html = q(el, 'secret-request-message').innerHTML
+    expect(html).not.toMatch(/<a|<img|evil\.example|t\.example/)
+    expect(html).toContain('Paste it at the form.')
+    expect(html).toContain('<strong>now</strong>')
+    expect(requestMessageHtml(undefined)).toBe('')
+  })
+
+  it('offers the sign-in when signed out, and comes back to the request after it', async () => {
+    fetchUser.mockResolvedValue(null)
+    const seen = serve({ [`GET ${API}/secret-requests/tok`]: [[request(), 200]] })
+    let el = await mount(SecretRequestView)
+    expect(q(el, 'secret-request').dataset.state).toBe('signedOut')
+    expect(q(el, 'secret-request-sign-in').getAttribute('href')).toBe('/login?redirect_url=%2Fsecrets%2Frequest')
+    expect(calls(seen)).toEqual([])
+
+    // Back from the sign-in, at /secrets/request with no token in the URL.
+    fetchUser.mockResolvedValue({ id: 'u1' })
+    route.params.token = undefined
+    el = await mount(SecretRequestView)
+    expect(q(el, 'secret-request').dataset.state).toBe('ready')
+    expect(calls(seen)).toContain(`GET ${API}/secret-requests/tok`)
+  })
+
+  it('reads a failed sign-in check as signed out, and no token as a link gone', async () => {
+    fetchUser.mockRejectedValue(new Error('down'))
+    serve({})
+    let el = await mount(SecretRequestView)
+    expect(q(el, 'secret-request').dataset.state).toBe('signedOut')
+    sessionStorage.clear()
+    route.params.token = undefined
+    fetchUser.mockResolvedValue({ id: 'u1' })
+    el = await mount(SecretRequestView)
+    expect(q(el, 'secret-request').dataset.state).toBe('gone')
+  })
+
+  it('opens a second link in place of the first', async () => {
+    const seen = serve({ [`GET ${API}/secret-requests/tok`]: [[request(), 200]], [`GET ${API}/secret-requests/tok2`]: [[request({ name: 'OTHER' }), 200]] })
+    const el = await mount(SecretRequestView)
+    route.params.token = 'tok2'
+    await flush()
+    expect(q(el, 'secret-request-name').textContent).toBe('OTHER')
+    expect(calls(seen)).toContain(`GET ${API}/secret-requests/tok2`)
+    route.params.token = undefined
+    await flush()
+    expect(q(el, 'secret-request-name').textContent).toBe('OTHER')
   })
 
   it('declines, and says when the agent had stopped waiting', async () => {
@@ -375,6 +479,7 @@ describe('SecretRequestView', () => {
     await flush()
     expect(q(el, 'secret-request').dataset.state).toBe('declined')
     expect(q(el, 'secret-request-done').textContent).toContain('The agent is told you declined. It had stopped waiting, so it may ask again.')
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull()
   })
 
   it('reads a link that is gone, at once or on saving, the same way', async () => {
@@ -382,6 +487,7 @@ describe('SecretRequestView', () => {
     let el = await mount(SecretRequestView)
     expect(q(el, 'secret-request').dataset.state).toBe('gone')
     expect(q(el, 'secret-request-gone').textContent).toContain('This link has expired or was already used.')
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull()
 
     serve({ [`GET ${API}/secret-requests/tok`]: [[request(), 200]], [`POST ${API}/secret-requests/tok`]: [[{ error: { message: 'not found' } }, 404]] })
     el = await mount(SecretRequestView)
@@ -401,11 +507,15 @@ describe('SecretRequestView', () => {
     expect(q(el, 'secret-request').dataset.state).toBe('gone')
   })
 
-  it('says other failures, on reading and on saving', async () => {
-    serve({ [`GET ${API}/secret-requests/tok`]: [[{ error: { message: 'internal server error' } }, 500]] })
+  it('says a failed read with a retry, and a failed save beside the field', async () => {
+    serve({ [`GET ${API}/secret-requests/tok`]: [[{ error: { message: 'internal server error' } }, 500], [request(), 200]] })
     let el = await mount(SecretRequestView)
     expect(q(el, 'secret-request').dataset.state).toBe('error')
+    expect(q(el, 'secret-request').textContent).toContain('Couldn\'t open the request')
     expect(q(el, 'secret-request-error').textContent).toBe('Failed to read the request')
+    q(el, 'secret-request-retry').click()
+    await flush()
+    expect(q(el, 'secret-request').dataset.state).toBe('ready')
 
     serve({ [`GET ${API}/secret-requests/tok`]: [[request(), 200]], [`POST ${API}/secret-requests/tok`]: [[{ error: { message: 'value too long' } }, 422]] })
     el = await mount(SecretRequestView)
@@ -416,7 +526,16 @@ describe('SecretRequestView', () => {
     expect(q(el, 'secret-request-error').textContent).toBe('value too long')
   })
 
-  it('sends nothing while busy', async () => {
+  it('says a failed decline without asking for the value', async () => {
+    serve({ [`GET ${API}/secret-requests/tok`]: [[request(), 200]], [`POST ${API}/secret-requests/tok/decline`]: [[{ error: { message: 'internal server error' } }, 500]] })
+    const el = await mount(SecretRequestView)
+    q(el, 'secret-request-decline').click()
+    await flush()
+    expect(q(el, 'secret-request-error').textContent).toBe('Failed to decline the request')
+    expect(el.querySelector('[data-test="field-error"]')).toBeNull()
+  })
+
+  it('sends nothing while busy, and names what it is doing', async () => {
     let release
     const seen = serve({ [`GET ${API}/secret-requests/tok`]: [[request(), 200]] })
     const el = await mount(SecretRequestView)
@@ -426,11 +545,22 @@ describe('SecretRequestView', () => {
     })
     q(el, 'secret-request-decline').click()
     await flush()
-    expect(q(el, 'secret-request-save').textContent.trim()).toBe('Saving…')
+    expect(q(el, 'secret-request-decline').textContent.trim()).toBe('Declining…')
+    expect(q(el, 'secret-request-save').textContent.trim()).toBe('Save')
     q(el, 'secret-request-decline').click()
+    type(q(el, 'secret-value'), 'v')
+    q(el, 'secret-request-save').click()
     await flush()
     release()
     await flush()
     expect(seen.filter((s) => s.init.method === 'POST')).toHaveLength(1)
+
+    serve({ [`GET ${API}/secret-requests/tok`]: [[request(), 200]] })
+    const el2 = await mount(SecretRequestView)
+    fetch.mockImplementation(() => new Promise(() => {}))
+    type(q(el2, 'secret-value'), 'v')
+    q(el2, 'secret-request-save').click()
+    await flush()
+    expect(q(el2, 'secret-request-save').textContent.trim()).toBe('Saving…')
   })
 })
