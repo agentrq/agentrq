@@ -80,6 +80,8 @@ jobs:
         # edition; test/editionOpenSource.test.js runs core with the empty one.
         run: npm run test:coverage
 
+      # Both editions' bundles. Only the open-source one is published for now;
+      # the commercial one is built so a break in it shows up here first.
       - name: Build the commercial edition
         run: npx vite build --outDir dist-commercial --emptyOutDir
         env:
