@@ -159,6 +159,7 @@ describe('the catalogue as a whole', () => {
         'deleteEventTrigger',
         'deleteHook',
         'deleteHookRegistration',
+        'deleteSecret',
         // Not a delete, but the URL a provider was given stops working.
         'rotateHookToken',
         'deleteMachine',
@@ -287,6 +288,14 @@ describe('parity with the interface', () => {
     fetchAdminConfigurations: 'needs the operator session above; the same non-grant',
     updateAdminConfiguration: 'needs the operator session above; the same non-grant',
     uploadAdminLoginIcon: 'needs the operator session above; the same non-grant',
+    // A secret's value is the person's to type, on AgentRQ's own page; an
+    // agent never handles one. It asks by link instead (task elicit, mode
+    // "secret"), and these five are that page's calls.
+    createSecret: 'takes a secret\'s value, which no agent may handle',
+    rotateSecret: 'takes a secret\'s value, which no agent may handle',
+    fetchSecretRequest: 'reads a request by its single-use link, the person\'s credential',
+    answerSecretRequest: 'takes a secret\'s value, by the person\'s single-use link',
+    declineSecretRequest: 'answers by the person\'s single-use link, the same non-grant',
   };
 
   // The edition's calls too, which its tools mirror (src/edition.js).

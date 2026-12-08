@@ -1482,6 +1482,49 @@ export async function replayHookDelivery(id, deliveryId) {
   return hookJSON(`/registrations/${id}/deliveries/${deliveryId}/replay`, { method: 'POST' }, 'Failed to replay the delivery');
 }
 
+// ── Secrets ────────────────────────────────────────────────────────────────
+// The account's named secrets, for hook inputs. A value is sent, never read
+// back: every answer here names secrets and says where they are used.
+
+// A refusal carries its status, so a taken name reads apart from the rest.
+async function secretJSON(path, init, fallback) {
+  const res = await apiFetch(`${API_BASE_URL}${path}`, init);
+  if (!res.ok) throw Object.assign(await refusal(res, fallback), { status: res.status });
+  return res.status === 204 ? true : res.json();
+}
+
+// The account's secrets, by name, each with the registrations using it.
+export async function fetchSecrets() {
+  return secretJSON('/secrets', undefined, 'Failed to fetch secrets');
+}
+
+export async function createSecret({ name, value }) {
+  return secretJSON('/secrets', jsonInit('POST', { name, value }), 'Failed to add the secret');
+}
+
+// Gives a secret a new value; every hook input naming it reads the new one.
+export async function rotateSecret(id, value) {
+  return secretJSON(`/secrets/${id}`, jsonInit('PUT', { value }), 'Failed to save the new value');
+}
+
+export async function deleteSecret(id) {
+  return secretJSON(`/secrets/${id}`, { method: 'DELETE' }, 'Failed to delete the secret');
+}
+
+// An agent's request for a secret, by the token of its single-use link.
+export async function fetchSecretRequest(token) {
+  return secretJSON(`/secret-requests/${encodeURIComponent(token)}`, undefined, 'Failed to read the request');
+}
+
+// Saves the value asked for; the agent is told the secret's name only.
+export async function answerSecretRequest(token, value) {
+  return secretJSON(`/secret-requests/${encodeURIComponent(token)}`, jsonInit('POST', { value }), 'Failed to save the secret');
+}
+
+export async function declineSecretRequest(token) {
+  return secretJSON(`/secret-requests/${encodeURIComponent(token)}/decline`, { method: 'POST' }, 'Failed to decline the request');
+}
+
 export async function fetchEventTasks(eventId) {
   const res = await apiFetch(`${API_BASE_URL}/events/${eventId}/tasks`);
   if (!res.ok) throw new Error('Failed to fetch event tasks');
