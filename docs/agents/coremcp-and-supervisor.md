@@ -50,7 +50,7 @@ do; nothing else needs to be told it exists.
 a copy of the plugins' skill folder**: edit the plugin one and copy the folder
 over, or `plugin_docs_test.go` fails. `service/mcpskill` serves it, and the
 workspace server's skill too. Every file in it stays within 2000
-characters, a short SKILL.md and `references/`: split rather than grow one. Setting `Capabilities` drops the mcp package's
+characters, a short SKILL.md and `references/`: split rather than grow one. Without a tool, its row and reference are dropped; a line naming it elsewhere needs a `supervisorTrims` entry. Setting `Capabilities` drops the mcp package's
 default `logging`, so `skillsCapabilities` keeps it.
 
 **A new tool, resource or prompt here needs a telemetry line too** — see

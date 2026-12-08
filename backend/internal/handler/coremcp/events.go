@@ -47,7 +47,26 @@ type DeleteEventParams struct {
 	EventID string `json:"eventId" jsonschema:"Event ID (base62)"`
 }
 
+// CreateEventTriggerParams is a trigger into a workspace. A server whose
+// edition has team projects takes CreateProjectEventTriggerParams instead,
+// the same fields with projectId, so a server without them never offers it.
 type CreateEventTriggerParams struct {
+	EventID     string `json:"eventId" jsonschema:"The event this trigger listens to"`
+	WorkspaceID string `json:"workspaceId" jsonschema:"The workspace the task is created in"`
+	// ProjectID is never read from a payload here: see CreateProjectEventTriggerParams.
+	ProjectID        string `json:"-"`
+	Title            string `json:"title" jsonschema:"Task title. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
+	Body             string `json:"body,omitempty" jsonschema:"Task body. {{EVENT_PAYLOAD}} and {{EVENT_FAQ}} are replaced with what the publisher sent"`
+	Assignee         string `json:"assignee,omitempty" jsonschema:"enum: agent, human. Defaults to agent"`
+	CronSchedule     string `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule for the spawned task. Hourly granularity at most: the minute field must be a single fixed number"`
+	AllowAllCommands bool   `json:"allowAllCommands,omitempty" jsonschema:"Let the spawned task run commands without asking for permission"`
+	EmitEventID      string `json:"emitEventId,omitempty" jsonschema:"Event to publish when the spawned task completes. This is how one system hands off to the next"`
+}
+
+// CreateProjectEventTriggerParams is CreateEventTriggerParams with
+// projectId, which a server offers only beside the project tool. Its fields
+// match one for one, so one converts to the other.
+type CreateProjectEventTriggerParams struct {
 	EventID          string `json:"eventId" jsonschema:"The event this trigger listens to"`
 	WorkspaceID      string `json:"workspaceId,omitempty" jsonschema:"The workspace the task is created in. Name this or projectId, not both"`
 	ProjectID        string `json:"projectId,omitempty" jsonschema:"Commercial edition: a team project the trigger creates an issue in, not started, instead of a task in a workspace. Name this or workspaceId, not both; such a trigger takes no assignee, cronSchedule, allowAllCommands or emitEventId"`
@@ -67,7 +86,23 @@ type GetEventTriggerParams struct {
 	TriggerID string `json:"triggerId" jsonschema:"Event trigger ID (base62)"`
 }
 
+// UpdateEventTriggerParams rewrites a trigger into a workspace; see
+// CreateEventTriggerParams.
 type UpdateEventTriggerParams struct {
+	TriggerID   string `json:"triggerId" jsonschema:"Event trigger ID (base62)"`
+	WorkspaceID string `json:"workspaceId" jsonschema:"The workspace the task is created in"`
+	// ProjectID is never read from a payload here: see UpdateProjectEventTriggerParams.
+	ProjectID        string `json:"-"`
+	Title            string `json:"title" jsonschema:"Task title. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
+	Body             string `json:"body,omitempty" jsonschema:"Task body. {{EVENT_PAYLOAD}} and {{EVENT_FAQ}} are replaced with what the publisher sent"`
+	Assignee         string `json:"assignee,omitempty" jsonschema:"enum: agent, human. Defaults to agent"`
+	CronSchedule     string `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule for the spawned task, hourly at most"`
+	AllowAllCommands bool   `json:"allowAllCommands,omitempty" jsonschema:"Let the spawned task run commands without asking for permission"`
+	EmitEventID      string `json:"emitEventId,omitempty" jsonschema:"Event to publish when the spawned task completes"`
+}
+
+// UpdateProjectEventTriggerParams is UpdateEventTriggerParams with projectId.
+type UpdateProjectEventTriggerParams struct {
 	TriggerID        string `json:"triggerId" jsonschema:"Event trigger ID (base62)"`
 	WorkspaceID      string `json:"workspaceId,omitempty" jsonschema:"The workspace the task is created in. Name this or projectId, not both"`
 	ProjectID        string `json:"projectId,omitempty" jsonschema:"Commercial edition: a team project the trigger creates an issue in, not started, instead of a task in a workspace. Name this or workspaceId, not both; such a trigger takes no assignee, cronSchedule, allowAllCommands or emitEventId"`
@@ -167,6 +202,12 @@ func (s *WorkspaceServer) handleCreateEventTrigger(ctx context.Context, req *mcp
 	return textResponse(string(apiMapper.FromCreateEventTriggerResponseEntityToHTTPResponse(res))), nil, nil
 }
 
+// handleCreateProjectEventTrigger is handleCreateEventTrigger on a server
+// that offers projectId.
+func (s *WorkspaceServer) handleCreateProjectEventTrigger(ctx context.Context, req *mcp.CallToolRequest, args CreateProjectEventTriggerParams) (*mcp.CallToolResult, any, error) {
+	return s.handleCreateEventTrigger(ctx, req, CreateEventTriggerParams(args))
+}
+
 func (s *WorkspaceServer) handleListEventTriggers(ctx context.Context, req *mcp.CallToolRequest, args ListEventTriggersParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "listEventTriggers", 0)
 	res, err := s.crud.ListEventTriggers(ctx, entity.ListEventTriggersRequest{
@@ -209,6 +250,12 @@ func (s *WorkspaceServer) handleUpdateEventTrigger(ctx context.Context, req *mcp
 		return errorResponse(err), nil, nil
 	}
 	return textResponse(string(apiMapper.FromUpdateEventTriggerResponseEntityToHTTPResponse(res))), nil, nil
+}
+
+// handleUpdateProjectEventTrigger is handleUpdateEventTrigger on a server
+// that offers projectId.
+func (s *WorkspaceServer) handleUpdateProjectEventTrigger(ctx context.Context, req *mcp.CallToolRequest, args UpdateProjectEventTriggerParams) (*mcp.CallToolResult, any, error) {
+	return s.handleUpdateEventTrigger(ctx, req, UpdateEventTriggerParams(args))
 }
 
 func (s *WorkspaceServer) handleDeleteEventTrigger(ctx context.Context, req *mcp.CallToolRequest, args DeleteEventTriggerParams) (*mcp.CallToolResult, any, error) {

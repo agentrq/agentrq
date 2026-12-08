@@ -71,20 +71,76 @@ func TestWorkspaceServer_ServesTheWorkspaceSkill(t *testing.T) {
 		t.Fatalf("resources = %v, want %s with its description", list.Resources, workspaceSkillURI)
 	}
 
-	want, err := builtinSkillFiles.ReadFile("skills/agentrq/SKILL.md")
-	if err != nil {
-		t.Fatal(err)
-	}
+	// No extension, as in the open-source edition: the skill without the
+	// project and issue tools.
+	want := ps.builtinSkills().Files()[workspaceSkillURI]
 	rs, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: workspaceSkillURI})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rs.Contents) != 1 || rs.Contents[0].Text != string(want) {
+	if len(rs.Contents) != 1 || want == nil || rs.Contents[0].Text != string(want) {
 		t.Errorf("read %s = %+v, want the skill's SKILL.md", workspaceSkillURI, rs.Contents)
 	}
 
 	if len(counted) != 1 || counted[0].ToolName != "resource:agentrq" || counted[0].WorkspaceID != 100 {
 		t.Errorf("counted %+v, want one read of the agentrq skill in workspace 100", counted)
+	}
+}
+
+// The workspace skill names the project and issue tools only on a server
+// that has them: without them (the open-source edition) its table, its
+// references and the lines about them are gone; an extension adding them
+// brings back the plugins' skill word for word.
+func TestWorkspaceServer_SkillNamesOnlyItsTools(t *testing.T) {
+	ps := NewWorkspaceServer(
+		100, 0, "user", "http://localhost",
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+		eventbus.New(), nil, nil, "icon", "name", "desc", nil, nil, nil, nil,
+	)
+	ctx := context.Background()
+	read := func(cs *mcp.ClientSession, uri string) (string, error) {
+		rs, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri})
+		if err != nil {
+			return "", err
+		}
+		return rs.Contents[0].Text, nil
+	}
+
+	cs := connectTestServer(t, ps.MCPServer())
+	for _, uri := range []string{workspaceSkillURI, "skill://agentrq/references/workspace.md"} {
+		text, err := read(cs, uri)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, word := range []string{"project", "issue"} {
+			if strings.Contains(text, word) {
+				t.Errorf("without the tools, %s names %s:\n%s", uri, word, text)
+			}
+		}
+	}
+	for _, name := range []string{"project", "issue"} {
+		if _, err := read(cs, "skill://agentrq/references/"+name+".md"); err == nil {
+			t.Errorf("without the tools, the %s reference is served", name)
+		}
+	}
+	if ps.builtinSkills() != ps.builtinSkills() {
+		t.Error("the trimmed skills are loaded again on each call")
+	}
+
+	tool := func(name string) ExtraTool {
+		return ExtraTool{Name: name, Summary: name, Description: name, Actions: []ToolAction{NewToolAction("get", "Get one.", func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+			return textResult("ok"), nil, nil
+		})}}
+	}
+	ps.Extend(Extension{Tools: []ExtraTool{tool("project"), tool("issue")}})
+	if ps.builtinSkills() != builtinSkills {
+		t.Error("with every tool, the server does not serve the skill as built")
+	}
+	cs = connectTestServer(t, ps.MCPServer())
+	for name, file := range builtinSkills.Files() {
+		if text, err := read(cs, name); err != nil || text != string(file) {
+			t.Errorf("with the tools, %s = %v, want the plugins' file", name, err)
+		}
 	}
 }
 

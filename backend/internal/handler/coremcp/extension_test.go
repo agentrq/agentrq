@@ -6,8 +6,6 @@ package coremcp
 
 import (
 	"context"
-	"errors"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -142,31 +140,37 @@ func TestExtension_ProjectTools(t *testing.T) {
 		if !strings.Contains(text, "| `pano` |") || !strings.Contains(text, "| `help` |") {
 			t.Errorf("enabled=%v: the supervisor skill lost other tools:\n%s", enabled, text)
 		}
-	}
-}
 
-// brokenFS fails every read.
-type brokenFS struct{}
-
-func (brokenFS) Open(string) (fs.File, error) { return nil, fs.ErrPermission }
-
-func TestWithoutToolsPassesOnAReadError(t *testing.T) {
-	if _, err := withoutTools(brokenFS{}, []string{"project"}); !errors.Is(err, fs.ErrPermission) {
-		t.Fatalf("withoutTools = %v, want the read's error", err)
-	}
-	defer func() {
-		if recover() == nil {
-			t.Error("must did not panic on an error")
+		// A trigger may name a project only beside the project tool: the
+		// events tool, its help and its reference say so there alone.
+		for _, tool := range listed.Tools {
+			if tool.Name == "events" {
+				if got := strings.Contains(tool.Description, "projectId"); got != enabled {
+					t.Errorf("enabled=%v: the events tool's description names projectId = %v", enabled, got)
+				}
+				if strings.Contains(tool.Description, "edition") {
+					t.Errorf("enabled=%v: the events tool's description names an edition: %s", enabled, tool.Description)
+				}
+			}
 		}
-	}()
-	must(withoutTools(brokenFS{}, nil))
-}
-
-func TestMissingToolsPanicsWithoutTheSkill(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Error("missingTools did not panic without the supervisor skill")
+		for _, topic := range []string{"events.createTrigger", "events.updateTrigger"} {
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "help", Arguments: map[string]any{"action": topic}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(res.Content[0].(*mcp.TextContent).Text, "projectId"); got != enabled {
+				t.Errorf("enabled=%v: help %s names projectId = %v", enabled, topic, got)
+			}
 		}
-	}()
-	missingTools(brokenFS{}, nil)
+		events, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: "skill://agentrq/references/events.md"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(events.Contents[0].Text, "projectId"); got != enabled {
+			t.Errorf("enabled=%v: the events reference names projectId = %v", enabled, got)
+		}
+		if !strings.Contains(events.Contents[0].Text, "`listTriggers`") {
+			t.Errorf("enabled=%v: the events reference lost its other actions:\n%s", enabled, events.Contents[0].Text)
+		}
+	}
 }

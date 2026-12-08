@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
@@ -39,7 +40,7 @@ func TestCreateEventTrigger_NamesAProject(t *testing.T) {
 		got = req
 		return &entity.CreateEventTriggerResponse{EventTrigger: entity.EventTrigger{ID: 1, ProjectID: req.ProjectID}}, nil
 	}}
-	body := textOf(t, toolResult(eventServer(ctrl).handleCreateEventTrigger(authedContext(), nil, CreateEventTriggerParams{
+	body := textOf(t, toolResult(eventServer(ctrl).handleCreateProjectEventTrigger(authedContext(), nil, CreateProjectEventTriggerParams{
 		EventID: base62(testEventID), ProjectID: base62(testProjectID), Title: "Triage",
 	})))
 	if got.ProjectID != testProjectID || got.WorkspaceID != 0 {
@@ -56,7 +57,7 @@ func TestUpdateEventTrigger_KeepsItsProject(t *testing.T) {
 		got = req
 		return &entity.UpdateEventTriggerResponse{EventTrigger: entity.EventTrigger{ID: req.ID, ProjectID: req.ProjectID}}, nil
 	}}
-	textOf(t, toolResult(eventServer(ctrl).handleUpdateEventTrigger(authedContext(), nil, UpdateEventTriggerParams{
+	textOf(t, toolResult(eventServer(ctrl).handleUpdateProjectEventTrigger(authedContext(), nil, UpdateProjectEventTriggerParams{
 		TriggerID: base62(testTriggerID), ProjectID: base62(testProjectID), Title: "Triage again",
 	})))
 	if got.ProjectID != testProjectID || got.WorkspaceID != 0 || got.ID != testTriggerID {
@@ -100,5 +101,47 @@ func TestNew_BuildsTheExtension(t *testing.T) {
 	srv := h.(*handler).coremcpServer
 	if host != Host(srv) || srv.extension.Instructions == "" || h.(*handler).extension.Instructions == "" {
 		t.Errorf("host %v, extension %+v", host, srv.extension)
+	}
+}
+
+// Without the project tool a trigger's payload has no projectId: one sent
+// is refused by name, and the help offers only a workspace.
+func TestTriggerActions_TakeAProjectOnlyBesideTheProjectTool(t *testing.T) {
+	payload := map[string]any{"eventId": base62(testEventID), "projectId": base62(testProjectID), "title": "Triage"}
+	without := eventServer(&mockEventCrud{})
+	with := eventServer(&mockEventCrud{})
+	with.extension = fakeProjects(nil)
+	for _, name := range []string{"createTrigger", "updateTrigger"} {
+		p := map[string]any{}
+		for k, v := range payload {
+			p[k] = v
+		}
+		if name == "updateTrigger" {
+			delete(p, "eventId")
+			p["triggerId"] = base62(testTriggerID)
+		}
+		var plain, projects mcpevent.ToolAction
+		for _, a := range without.eventsActions() {
+			if a.Name == name {
+				plain = a
+			}
+		}
+		for _, a := range with.eventsActions() {
+			if a.Name == name {
+				projects = a
+			}
+		}
+		if err := plain.Accepts(p); err == nil || !strings.Contains(err.Error(), "projectId") {
+			t.Errorf("%s without the project tool accepts projectId: %v", name, err)
+		}
+		if err := projects.Accepts(p); err != nil {
+			t.Errorf("%s beside the project tool refuses projectId: %v", name, err)
+		}
+	}
+	if got := without.eventsDescription(); strings.Contains(got, "project") {
+		t.Errorf("the events tool without the project tool says %q", got)
+	}
+	if got := with.eventsDescription(); !strings.Contains(got, eventProjectsText) || !strings.Contains(got, eventIssuesText) {
+		t.Errorf("the events tool beside the project tool says %q", got)
 	}
 }

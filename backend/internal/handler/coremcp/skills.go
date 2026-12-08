@@ -7,10 +7,6 @@ package coremcp
 import (
 	"context"
 	"embed"
-	"io/fs"
-	"regexp"
-	"slices"
-	"testing/fstest"
 
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcpskill"
@@ -30,66 +26,21 @@ var builtinSkills = mcpskill.MustLoad(builtinSkillFiles, "skills")
 
 // skillsFor are the built-in skills a server with the tools named serves:
 // its supervisor skill names no tool the server does not have, neither in
-// its table of tools nor as a reference file.
+// its table of tools, as a reference file, nor in supervisorTrims.
 func skillsFor(tools []string) *mcpskill.Set {
-	missing := missingTools(builtinSkillFiles, tools)
-	if len(missing) == 0 {
+	if len(mcpskill.MissingTools(builtinSkillFiles, supervisorSkill, tools)) == 0 {
 		return builtinSkills
 	}
-	return mcpskill.MustLoad(must(withoutTools(builtinSkillFiles, missing)), "skills")
+	return mcpskill.ForTools(builtinSkillFiles, "skills", supervisorSkill, tools, supervisorTrims)
 }
 
 const supervisorSkill = "skills/agentrq/SKILL.md"
 
-// toolRow is a row of the supervisor skill's table of tools.
-var toolRow = regexp.MustCompile("(?m)^\\| `([a-zA-Z]+)` \\|.*\n")
-
-// missingTools are the tools the supervisor skill's table names that are
-// not among tools.
-func missingTools(fsys fs.FS, tools []string) []string {
-	b, err := fs.ReadFile(fsys, supervisorSkill)
-	if err != nil {
-		panic(err)
-	}
-	var missing []string
-	for _, m := range toolRow.FindAllSubmatch(b, -1) {
-		if name := string(m[1]); !slices.Contains(tools, name) {
-			missing = append(missing, name)
-		}
-	}
-	return missing
-}
-
-// withoutTools is the skills in fsys with the tools named taken out of the
-// supervisor skill: their rows of its table, and their reference files.
-func withoutTools(fsys fs.FS, tools []string) (fs.FS, error) {
-	files := fstest.MapFS{}
-	err := fs.WalkDir(fsys, ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || slices.ContainsFunc(tools, func(t string) bool { return name == "skills/agentrq/references/"+t+".md" }) {
-			return err
-		}
-		b, err := fs.ReadFile(fsys, name)
-		if name == supervisorSkill {
-			b = toolRow.ReplaceAllFunc(b, func(row []byte) []byte {
-				if slices.Contains(tools, string(toolRow.FindSubmatch(row)[1])) {
-					return nil
-				}
-				return row
-			})
-		}
-		files[name] = &fstest.MapFile{Data: b}
-		return err
-	})
-	return files, err
-}
-
-// must is fsys, or a panic: the skills built into the binary are read
-// before the server starts, and a broken one is a build bug.
-func must(fsys fs.FS, err error) fs.FS {
-	if err != nil {
-		panic(err)
-	}
-	return fsys
+// supervisorTrims are what the supervisor skill says of a tool outside its
+// table of tools and its reference file, taken out on a server without it.
+var supervisorTrims = []mcpskill.Trim{
+	{Tool: "project", File: "skills/agentrq/references/events.md",
+		Text: "\n  Name `projectId`, one of your teams' projects, instead of `workspaceId` to create an issue there, not started, each time; it takes no assignee, schedule or `emitEventId`"},
 }
 
 // skillsCapabilities are what the mcp package infers, plus the Skills

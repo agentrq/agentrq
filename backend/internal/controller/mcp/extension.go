@@ -46,6 +46,8 @@ func (ps *WorkspaceServer) Extend(e Extension) {
 			return ps.runTool(ctx, req, t.Name, t.Actions, p.Action, p.Payload)
 		})
 	}
+	// Served again, now with the rows and references of e's tools.
+	ps.serveBuiltinSkills(ps.mcpServer)
 }
 
 // workspaceGetMore is what an extension adds to workspace get.
