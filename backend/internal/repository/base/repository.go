@@ -1321,12 +1321,12 @@ func moveTaskAttachmentLinks(tx *gorm.DB, t *model.Task, fromID int64) error {
 		return nil
 	}
 	task := monoflake.ID(t.ID).String() + "/"
+	old, now := storage.AttachmentPrefix(from)+task, storage.AttachmentPrefix(to)+task
+	replace := gorm.Expr("REPLACE(attachments, ?, ?)", old, now)
 	// attachments is jsonb on Postgres, which has no REPLACE for it.
-	expr := "REPLACE(attachments, ?, ?)"
 	if tx.Dialector.Name() == "postgres" {
-		expr = "REPLACE(attachments::text, ?, ?)::jsonb"
+		replace = gorm.Expr("REPLACE(attachments::text, ?, ?)::jsonb", old, now)
 	}
-	replace := gorm.Expr(expr, storage.AttachmentPrefix(from)+task, storage.AttachmentPrefix(to)+task)
 	if err := tx.Model(&model.Task{}).Where("id = ?", t.ID).UpdateColumn("attachments", replace).Error; err != nil {
 		return err
 	}
