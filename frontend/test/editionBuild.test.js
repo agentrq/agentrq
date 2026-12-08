@@ -9,7 +9,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { EDITIONS, editionAlias, editionOf } from '../edition.vite.js'
+import { EDITIONS, editionAlias, editionGuard, editionOf } from '../edition.vite.js'
 import { MARKERS, checkBundle, markersIn } from '../scripts/edition-bundle.mjs'
 
 describe('the edition a build makes', () => {
@@ -29,6 +29,20 @@ describe('the edition a build makes', () => {
     expect(commercial.replacement).toMatch(/[/\\]src[/\\]commercial[/\\]index\.js$/)
     expect(editionAlias('open-source').replacement).toMatch(/[/\\]src[/\\]openSource\.js$/)
     expect(editionAlias().replacement).toBe(editionAlias(editionOf()).replacement)
+  })
+
+  it('fails an open-source build that loads any commercial file, however it got there', () => {
+    const inside = editionAlias('commercial').replacement.replace(/index\.js$/, 'utils/projects.js')
+    const ctx = { error: (msg) => { throw new Error(msg) } }
+    const load = (edition, id) => editionGuard(edition).load.call(ctx, id)
+    expect(editionGuard('open-source')).toMatchObject({ name: 'agentrq-edition-guard', enforce: 'pre' })
+    expect(() => load('open-source', inside)).toThrow(`the open-source edition loaded commercial code: ${inside}`)
+    // A Windows path, and a .vue part's query, are the same file.
+    expect(() => load('open-source', `${inside.replaceAll('/', '\\')}?vue&type=style`)).toThrow('loaded commercial code')
+    expect(load('commercial', inside)).toBeNull()
+    expect(load('open-source', editionAlias('open-source').replacement)).toBeNull()
+    expect(load('open-source', inside.replace('/commercial/', '/commercial-old/'))).toBeNull()
+    expect(load(undefined, editionAlias('open-source').replacement)).toBeNull()
   })
 })
 
