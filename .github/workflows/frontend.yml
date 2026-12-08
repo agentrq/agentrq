@@ -64,5 +64,9 @@ jobs:
         # desktop build depend on, where a regression breaks two apps at once.
         run: npm run test:coverage
 
+      # Both editions' bundles. Only the open-source one is published for now;
+      # the commercial one is built so a break in it shows up here first.
       - name: Build
-        run: npm run build
+        run: |
+          VITE_EDITION=commercial npm run build
+          npm run build
