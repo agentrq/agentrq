@@ -166,7 +166,9 @@ area they belong to — while adding a route, or a single API call.
   `backend/cmd/server/commercial.go` and `frontend/src/edition.js`: core reaches
   their features through `backend/internal/extension`, which does nothing while
   empty. No tag builds the open-source edition; `-tags commercial` and
-  `VITE_EDITION=commercial` the commercial one.
+  `VITE_EDITION=commercial` the commercial one. Only the open-source edition
+  is published (images and release binaries), and
+  `scripts/check-open-source-edition.sh` fails a publishing workflow otherwise.
 - **Never relax backend CORS to accommodate the desktop app.** It does not need
   it — see [the desktop note](docs/agents/desktop.md) — and doing so widens the
   attack surface of every deployment.

@@ -1,7 +1,7 @@
-# The edition: commercial (the default, what published images have always been)
-# or open-source. The Go stage builds with -tags commercial for the first, and
+# The edition: open-source (the default, and the only one published for now)
+# or commercial. The Go stage builds with -tags commercial for the second, and
 # the web stage reads it as VITE_EDITION.
-ARG EDITION=commercial
+ARG EDITION=open-source
 
 # Pinned to the BUILD platform, not the target, and that is the whole point of
 # this line. Under `buildx --platform linux/arm64` on an amd64 runner, an

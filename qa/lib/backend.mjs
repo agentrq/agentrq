@@ -27,7 +27,7 @@ if (process.env.QA_BACKEND_CMD) {
 } else {
   command = join(dataDir, 'agentrq-qa-server')
   args = []
-  // The commercial edition, as make dev and the published builds are.
+  // The commercial edition, as make dev runs, so the team-projects specs have it.
   execFileSync('go', ['build', '-tags', 'commercial', '-o', command, '.'], { stdio: 'inherit' })
 }
 

@@ -42,6 +42,9 @@ three rules:
 - The default build is the open-source edition. `go build -tags commercial`
   and `VITE_EDITION=commercial` build the commercial one (`make dev` runs it by
   default; `make dev EDITION=open-source` runs the other).
+- The published Docker images and release binaries are the open-source
+  edition. The commercial edition is built from source:
+  `docker build --build-arg EDITION=commercial .`, or `make server-commercial`.
 
 ## Extensions need none of this
 
