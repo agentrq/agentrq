@@ -1,0 +1,335 @@
+{
+  "desk-short-light": {
+    "rest": {
+      "title": {
+        "x": 81,
+        "y": 53,
+        "w": 963,
+        "h": 30
+      },
+      "work": {
+        "x": 1136,
+        "y": 33,
+        "w": 231,
+        "h": 32
+      },
+      "actions": {
+        "x": 1060,
+        "y": 33,
+        "w": 68,
+        "h": 32
+      },
+      "opacity": "0"
+    },
+    "hover": {
+      "title": {
+        "x": 81,
+        "y": 53,
+        "w": 963,
+        "h": 30
+      },
+      "work": {
+        "x": 1136,
+        "y": 33,
+        "w": 231,
+        "h": 32
+      },
+      "actions": {
+        "x": 1060,
+        "y": 33,
+        "w": 68,
+        "h": 32
+      },
+      "opacity": "1"
+    },
+    "focus": {
+      "title": {
+        "x": 81,
+        "y": 53,
+        "w": 963,
+        "h": 30
+      },
+      "work": {
+        "x": 1136,
+        "y": 33,
+        "w": 231,
+        "h": 32
+      },
+      "opacity": "1"
+    },
+    "titleMovedOnHover": false,
+    "titleMovedOnFocus": false,
+    "workMovedOnHover": false,
+    "workMovedOnFocus": false
+  },
+  "desk-short-dark": {
+    "rest": {
+      "title": {
+        "x": 81,
+        "y": 53,
+        "w": 963,
+        "h": 30
+      },
+      "work": {
+        "x": 1136,
+        "y": 33,
+        "w": 231,
+        "h": 32
+      },
+      "actions": {
+        "x": 1060,
+        "y": 33,
+        "w": 68,
+        "h": 32
+      },
+      "opacity": "0"
+    },
+    "hover": {
+      "title": {
+        "x": 81,
+        "y": 53,
+        "w": 963,
+        "h": 30
+      },
+      "work": {
+        "x": 1136,
+        "y": 33,
+        "w": 231,
+        "h": 32
+      },
+      "actions": {
+        "x": 1060,
+        "y": 33,
+        "w": 68,
+        "h": 32
+      },
+      "opacity": "1"
+    },
+    "focus": {
+      "title": {
+        "x": 81,
+        "y": 53,
+        "w": 963,
+        "h": 30
+      },
+      "work": {
+        "x": 1136,
+        "y": 33,
+        "w": 231,
+        "h": 32
+      },
+      "opacity": "1"
+    },
+    "titleMovedOnHover": false,
+    "titleMovedOnFocus": false,
+    "workMovedOnHover": false,
+    "workMovedOnFocus": false
+  },
+  "desk-long-light": {
+    "rest": {
+      "title": {
+        "x": 81,
+        "y": 53,
+        "w": 963,
+        "h": 60
+      },
+      "work": {
+        "x": 1136,
+        "y": 33,
+        "w": 231,
+        "h": 32
+      },
+      "actions": {
+        "x": 1060,
+        "y": 33,
+        "w": 68,
+        "h": 32
+      },
+      "opacity": "0"
+    },
+    "hover": {
+      "title": {
+        "x": 81,
+        "y": 53,
+        "w": 963,
+        "h": 60
+      },
+      "work": {
+        "x": 1136,
+        "y": 33,
+        "w": 231,
+        "h": 32
+      },
+      "actions": {
+        "x": 1060,
+        "y": 33,
+        "w": 68,
+        "h": 32
+      },
+      "opacity": "1"
+    },
+    "focus": {
+      "title": {
+        "x": 81,
+        "y": 53,
+        "w": 963,
+        "h": 60
+      },
+      "work": {
+        "x": 1136,
+        "y": 33,
+        "w": 231,
+        "h": 32
+      },
+      "opacity": "1"
+    },
+    "titleMovedOnHover": false,
+    "titleMovedOnFocus": false,
+    "workMovedOnHover": false,
+    "workMovedOnFocus": false
+  },
+  "desk-long-dark": {
+    "rest": {
+      "title": {
+        "x": 81,
+        "y": 53,
+        "w": 963,
+        "h": 60
+      },
+      "work": {
+        "x": 1136,
+        "y": 33,
+        "w": 231,
+        "h": 32
+      },
+      "actions": {
+        "x": 1060,
+        "y": 33,
+        "w": 68,
+        "h": 32
+      },
+      "opacity": "0"
+    },
+    "hover": {
+      "title": {
+        "x": 81,
+        "y": 53,
+        "w": 963,
+        "h": 60
+      },
+      "work": {
+        "x": 1136,
+        "y": 33,
+        "w": 231,
+        "h": 32
+      },
+      "actions": {
+        "x": 1060,
+        "y": 33,
+        "w": 68,
+        "h": 32
+      },
+      "opacity": "1"
+    },
+    "focus": {
+      "title": {
+        "x": 81,
+        "y": 53,
+        "w": 963,
+        "h": 60
+      },
+      "work": {
+        "x": 1136,
+        "y": 33,
+        "w": 231,
+        "h": 32
+      },
+      "opacity": "1"
+    },
+    "titleMovedOnHover": false,
+    "titleMovedOnFocus": false,
+    "workMovedOnHover": false,
+    "workMovedOnFocus": false
+  },
+  "sInPageField": {
+    "modal": false,
+    "value": "s"
+  },
+  "sInEditTitle": {
+    "workModal": false,
+    "endsWithS": true
+  },
+  "sOverEditDialogButton": {
+    "workModal": false
+  },
+  "sOverDeleteDialog": {
+    "workModal": false
+  },
+  "sFromPage": {
+    "workModal": true
+  },
+  "disabledTooltip": [],
+  "sWhileTaskOpen": {
+    "workModal": false
+  },
+  "describedBy": "issue-open-note",
+  "phone-long": {
+    "actionsOpacity": "1",
+    "heading": {
+      "x": 24,
+      "y": 93.5,
+      "w": 342,
+      "h": 90
+    },
+    "work": {
+      "x": 248,
+      "y": 53.5,
+      "w": 118,
+      "h": 32
+    },
+    "crumb": {
+      "x": 24,
+      "y": 62.5,
+      "w": 79,
+      "h": 14
+    },
+    "workLabel": "WORK ON IT",
+    "editTarget": {
+      "x": 172,
+      "y": 53.5,
+      "w": 32,
+      "h": 32
+    }
+  },
+  "phone-open-task": {
+    "actionsOpacity": "1",
+    "heading": {
+      "x": 24,
+      "y": 93.5,
+      "w": 342,
+      "h": 22.5
+    },
+    "work": {
+      "x": 248,
+      "y": 53.5,
+      "w": 118,
+      "h": 32
+    },
+    "crumb": {
+      "x": 24,
+      "y": 62.5,
+      "w": 79,
+      "h": 14
+    },
+    "workLabel": "WORK ON IT",
+    "editTarget": {
+      "x": 172,
+      "y": 53.5,
+      "w": 32,
+      "h": 32
+    }
+  },
+  "mid": {
+    "workLabel": "WORK ON IT IN MY WORKSPACE"
+  }
+}
