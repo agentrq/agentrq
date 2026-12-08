@@ -26,6 +26,7 @@ const getGitHubConnection = vi.fn()
 const getGitLabConnection = vi.fn()
 const fetchUser = vi.fn()
 const exportAccountData = vi.fn()
+const fetchSecrets = vi.fn()
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchAccountSettings: (...a) => fetchAccountSettings(...a),
@@ -36,6 +37,7 @@ vi.mock('../src/api', async (importOriginal) => ({
   getGitLabConnection: (...a) => getGitLabConnection(...a),
   fetchUser: (...a) => fetchUser(...a),
   exportAccountData: (...a) => exportAccountData(...a),
+  fetchSecrets: (...a) => fetchSecrets(...a),
   listWorkspacePresets: () => { throw new Error('the account page asked for a workspace\'s presets') },
 }))
 
@@ -141,6 +143,15 @@ describe('the account settings page', () => {
     await settle()
     expect(createAccountPreset).toHaveBeenCalledWith('retro', 'run the retro')
     expect(el.querySelectorAll('[data-test=preset-row]').length).toBe(2)
+  })
+
+  it('lists the account\'s secrets on Secrets', async () => {
+    fetchSecrets.mockResolvedValue({ secrets: [{ id: 's1', name: 'PD_SECRET', usedBy: [], updatedAt: new Date().toISOString() }] })
+    route.query = { tab: 'secrets' }
+    const { el, q } = await mount()
+    expect(q('settings-tab-secrets').getAttribute('aria-selected')).toBe('true')
+    expect(q('settings-secrets')).not.toBeNull()
+    expect([...el.querySelectorAll('[data-test=secret-name]')].map((n) => n.textContent)).toEqual(['PD_SECRET'])
   })
 
   it('opens General for a tab it does not have', async () => {

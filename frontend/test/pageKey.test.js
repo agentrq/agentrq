@@ -36,6 +36,7 @@ describe('pageKey', () => {
       '/pano/:docId/chat/:workspaceId/:taskId',
       '/teams/:teamId/pano/:docId',
       '/teams/:teamId/team-workspaces/:teamWorkspaceId/settings',
+      '/secrets/request/:token',
       '/sessions/:id',
       '/workflows/:id',
       '/teams/:teamId/skills/:name',

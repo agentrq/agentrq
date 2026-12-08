@@ -479,7 +479,20 @@
                      </div>
                    </template>
                    <template v-else>
-                     <template v-if="m.metadata.mode === 'form'">
+                     <!-- A secret is answered on its own page, never here: the value never enters the chat. -->
+                     <template v-if="m.metadata.mode === 'secret'">
+                       <p class="text-[11px] text-gray-600 dark:text-zinc-400">The agent asks for the secret <span class="font-mono font-semibold text-gray-900 dark:text-zinc-100 break-all">{{ m.metadata.secretName }}</span>. You enter it on AgentRQ's secure page; the agent gets only its name.</p>
+                       <div v-if="!isTeamMode" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
+                          <RouterLink :to="`/secrets/request/${requestToken(m.metadata.url)}`" data-test="elicit-secret-open" :class="CHAT_PRIMARY_BUTTON">
+                            Open the secure page
+                          </RouterLink>
+                          <button @click="submitElicitation(m, 'decline')" :disabled="!!workspace.archivedAt" data-test="elicit-secret-decline"
+                                  class="px-3 py-1.5 rounded-sm bg-white dark:bg-zinc-800 hover:bg-gray-50 dark:hover:bg-zinc-700 text-gray-700 dark:text-zinc-100 border border-gray-200 dark:border-zinc-700 text-[10px] font-semibold transition-all disabled:opacity-50 shadow-sm">
+                            Decline
+                          </button>
+                       </div>
+                     </template>
+                     <template v-else-if="m.metadata.mode === 'form'">
                        <div v-for="field in schemaFields(m)" :key="field.name" class="min-w-0">
                          <label class="text-[10px] font-semibold text-gray-700 dark:text-zinc-300">
                            {{ field.title || field.name }}<span v-if="(m.metadata.requestedSchema.required || []).includes(field.name)" class="text-red-500">*</span>
@@ -1148,6 +1161,7 @@ import A2uiSurface from '../components/a2ui/A2uiSurface.vue';
 import A2uiPinnedCard from '../components/a2ui/A2uiPinnedCard.vue';
 import { FOLDED_CARD, PIN_ICON, isProgressCard, useCardPins } from '../composables/useCardPins';
 import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, CHAT_SECONDARY_BUTTON, COUNT_BADGE, fieldClass } from '../utils/formStyles';
+import { requestToken } from '../utils/secrets';
 import DateTimeInput from '../components/DateTimeInput.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import { isCardMetadata } from '../a2ui/surface.js';

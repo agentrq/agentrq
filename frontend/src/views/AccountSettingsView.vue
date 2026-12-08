@@ -6,9 +6,9 @@
 
 <!-- The account's own settings, which hold in every workspace, laid out like a
      workspace's: the clock times are shown with, the presets every workspace
-     offers, the GitHub and GitLab accounts skills are imported from (a tab
-     only when the admin set up either), and who the account is, with the
-     download of all its data. The tab is the route's ?tab=, so a link opens
+     offers, the secrets hook inputs name, the GitHub and GitLab accounts
+     skills are imported from (a tab only when the admin set up either), and
+     who the account is, with the download of all its data. The tab is the route's ?tab=, so a link opens
      one. Each change applies at once; there is no Save. -->
 <template>
   <div class="flex flex-col h-full w-full min-w-0 bg-transparent overflow-y-auto custom-scrollbar" data-test="account-settings">
@@ -36,6 +36,7 @@
             </div>
 
             <WorkspacePresetsPanel v-else-if="tab === 'presets'" />
+            <SecretsPanel v-else-if="tab === 'secrets'" />
 
             <!-- Each connection hides itself when the admin has not set it up. -->
             <div v-else-if="tab === 'connections'" data-test="settings-connections" class="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
@@ -86,6 +87,7 @@ import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
 import { HELP, LABEL, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import WorkspacePresetsPanel from '../components/WorkspacePresetsPanel.vue';
+import SecretsPanel from '../components/SecretsPanel.vue';
 import { useToasts } from '../composables/useToasts';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
 import {
@@ -96,6 +98,7 @@ const ALL_TABS = [
   { id: 'general', label: 'General', icon: 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z M15 12a3 3 0 11-6 0 3 3 0 016 0z' },
   { id: 'presets', label: 'Presets', icon: 'M7 20l4-16m2 16l4-16M6 9h14M4 15h14' },
   { id: 'connections', label: 'Connections', icon: 'M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1' },
+  { id: 'secrets', label: 'Secrets', icon: 'M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z' },
   { id: 'profile', label: 'Profile', icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z' },
 ];
 

@@ -72,6 +72,7 @@ describe('routes', () => {
       '/teams/:teamId/team-workspaces/:teamWorkspaceId/settings',
       '/invitations',
       '/settings',
+      '/secrets/request/:token',
       '/invite',
       '/sessions/:id',
       // GitHub's return from installing the GitHub App.

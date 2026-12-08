@@ -1643,6 +1643,29 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       run: ({ registrationId, deliveryId }) => api.replayHookDelivery(registrationId, deliveryId),
     }),
 
+    // ---- Secrets -----------------------------------------------------------
+    // Names only: no tool reads or writes a secret's value. An agent that
+    // needs one asks the person by link (task elicit, mode "secret").
+    tool({
+      name: 'listSecrets',
+      description:
+        'The account\'s secrets by name, each with the hook registrations using it. Never a value. A hook ' +
+        'input takes {"secret": "NAME"} to use one.',
+      readOnly: true,
+      run: () => api.fetchSecrets(),
+    }),
+    tool({
+      name: 'deleteSecret',
+      description:
+        'Delete one of the account\'s secrets. Hook registrations using it reject their deliveries until the ' +
+        'input is set again. Cannot be undone.',
+      properties: { secretId: str('The secret ID.') },
+      required: ['secretId'],
+      destructive: true,
+      screen: before(() => '/settings?tab=secrets'),
+      run: ({ secretId }) => api.deleteSecret(secretId),
+    }),
+
     // ---- Workflows ---------------------------------------------------------
     tool({
       name: 'listWorkflows',
