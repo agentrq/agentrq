@@ -92,9 +92,10 @@ export function popoverPosition(anchor, menu, viewport, { side = 'above', align 
   top = Math.min(Math.max(top, POPOVER_MARGIN), Math.max(POPOVER_MARGIN, viewHeight - height - POPOVER_MARGIN));
 
   // Right edges aligned, the way an absolutely positioned `right-0` menu sat;
-  // or left edges. Shifted in from whichever edge it would cross.
+  // or left edges, unless that crosses the right edge, then right edges.
+  // Shifted in from whichever edge it would still cross.
   const rightmost = Math.max(POPOVER_MARGIN, viewWidth - menuWidth - POPOVER_MARGIN);
-  const start = align === 'left' ? anchor.left : anchor.right - menuWidth;
+  const start = align === 'left' && anchor.left <= rightmost ? anchor.left : anchor.right - menuWidth;
   const left = Math.min(Math.max(start, POPOVER_MARGIN), rightmost);
 
   return { top, left, maxHeight, placement: above ? 'above' : 'below' };

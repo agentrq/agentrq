@@ -83,6 +83,16 @@ describe('useAnchoredMenu', () => {
     expect(at(el)).toEqual({ left: 300, top: 128 + POPOVER_GAP });
   });
 
+  it('shares its trigger\'s right edge rather than run past the window\'s', async () => {
+    // The reported case: the assignee in the properties column by the right edge.
+    windowOf(1160, 760);
+    layout({ triggerBox: box(946, 140, 187) });
+    const m = mountMenu();
+    m.open.value = true;
+    await nextTick();
+    expect(at(m.menuEl()).left).toBe(946 + 187 - 208);
+  });
+
   it('moves in from the right edge instead of running past it', async () => {
     // The reported bug: a picker near the right edge of a narrow window.
     windowOf(390, 800);
