@@ -1,6 +1,6 @@
 # Team projects and issues (`backend/commercial/internal/`: `project`, `issue`, `issuelink`, `projectrepo`)
 
-**Commercial edition only.** Everything here builds with `-tags commercial` and reaches core through the registry in `internal/extension` (`projects.Edition`); core never imports it. The open-source server migrates no project table, answers the routes 404, offers no `project` or `issue` tool, logs one line for a `projects` config block, and treats a task's `issue_id` as a plain column; `internal/app/edition_test.go`, `repository/base/hooks_empty_test.go` and the workspace MCP golden file hold that with an empty registry. Columns on core tables (`tasks.issue_id`, `teams.issue_key`, triggers' `project_id`) and action numbers stay in core.
+**Commercial edition only.** It reaches core only through `internal/extension`, and core never imports it: an open-source server must show no trace of projects, which `internal/app/edition_test.go` holds with an empty registry.
 
 A team's projects, their milestones, links and the workspaces working on them, and the issues in them.
 
