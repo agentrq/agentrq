@@ -11,11 +11,15 @@ import {
   SPDX,
   SPDX_APACHE,
   SPDX_AGPL_ONLY,
+  SPDX_COMMERCIAL,
   carriesNotice,
   extensionOf,
+  failureReport,
+  isCommercial,
   isOurs,
   noticeFor,
   noticeLinesFor,
+  refusedLineFor,
   withNotice,
 } from '../src/copyright.js'
 
@@ -256,5 +260,143 @@ describe('withNotice', () => {
   it('leaves a file it does not mark exactly as it was', () => {
     expect(withNotice('{"a":1}', 'package.json')).toBe('{"a":1}')
     expect(withNotice(undefined, 'a.js')).toContain(NOTICE)
+  })
+})
+
+/**
+ * The commercial edition's folders are licensed only under LICENSE-COMMERCIAL.
+ * The dual line there would offer them under the AGPL as well, and the
+ * commercial-only line anywhere else would take the AGPL away from code that
+ * has it.
+ */
+describe('commercial only', () => {
+  const inside = ['backend/commercial/register.go', 'backend/commercial/internal/project/project.go', 'frontend/src/commercial/index.js', 'frontend/src/commercial/views/A.vue']
+  const outside = ['backend/internal/app/app.go', 'frontend/src/App.vue', 'desktop/src/main/index.js', 'daemon/a.go', 'cli/agentrq-ws/a.js']
+
+  it('names the commercial licence alone', () => {
+    expect(SPDX_COMMERCIAL).toBe('SPDX-License-Identifier: LicenseRef-AgentRQ-Commercial')
+  })
+
+  it('knows the two folders, and only those', () => {
+    for (const path of inside) expect(isCommercial(path), path).toBe(true)
+    for (const path of [...outside, 'backend/commercial.go', 'backend/cmd/server/commercial.go', 'frontend/commercial/a.js', 'frontend/src/commercial-old/a.js', undefined]) {
+      expect(isCommercial(path), path).toBe(false)
+    }
+  })
+
+  it('requires the commercial-only line in them', () => {
+    for (const path of inside) {
+      expect(noticeLinesFor(path), path).toEqual([...NOTICE_LINES, SPDX_COMMERCIAL])
+      expect(carriesNotice(noticeFor(path), path), path).toBe(true)
+    }
+  })
+
+  it('refuses the dual line in them', () => {
+    for (const path of inside) {
+      const dual = COMMENT[extensionOf(path)]([...NOTICE_LINES, SPDX])
+      expect(refusedLineFor(path), path).toBe(SPDX)
+      expect(carriesNotice(dual, path), path).toBe(false)
+      // Not even beside the right notice.
+      expect(carriesNotice(`${noticeFor(path)}\n// ${SPDX}`, path), path).toBe(false)
+    }
+  })
+
+  it('refuses the commercial-only line everywhere else', () => {
+    for (const path of outside) {
+      expect(refusedLineFor(path), path).toBe(SPDX_COMMERCIAL)
+      expect(carriesNotice(noticeFor('backend/commercial/a.go'), path), path).toBe(false)
+      expect(carriesNotice(`${noticeFor(path)}\n// ${SPDX_COMMERCIAL}`, path), path).toBe(false)
+    }
+    // In each comment form.
+    expect(carriesNotice(`${noticeFor('frontend/src/A.vue')}\n<!-- ${SPDX_COMMERCIAL} -->`, 'frontend/src/A.vue')).toBe(false)
+    expect(carriesNotice(`${noticeFor('backend/a.go')}\n# ${SPDX_COMMERCIAL}`, 'backend/a.go')).toBe(false)
+    expect(carriesNotice(`${noticeFor('backend/a.go')}\n * ${SPDX_COMMERCIAL}`, 'backend/a.go')).toBe(false)
+    expect(carriesNotice(`${noticeFor('backend/a.go')}\n/* ${SPDX_COMMERCIAL} */`, 'backend/a.go')).toBe(false)
+    expect(carriesNotice(`${noticeFor('frontend/src/a.js')}\n/** ${SPDX_COMMERCIAL} */`, 'frontend/src/a.js')).toBe(false)
+    expect(carriesNotice(`${noticeFor('backend/commercial/a.go')}\n/* ${SPDX} */`, 'backend/commercial/a.go')).toBe(false)
+  })
+
+  // A string that merely mentions the line, as this test does, is no licence line.
+  it('is not fooled by a mention of the line', () => {
+    const path = 'desktop/test/a.js'
+    expect(carriesNotice(`${noticeFor(path)}\nconst a = '${SPDX_COMMERCIAL}'`, path)).toBe(true)
+  })
+
+  it('writes the right header for the path with --fix', () => {
+    for (const path of inside) {
+      const fixed = withNotice('body\n', path)
+      expect(fixed, path).toBe(`${noticeFor(path)}\n\nbody\n`)
+      expect(carriesNotice(fixed, path), path).toBe(true)
+    }
+  })
+
+  // A file moved into a commercial folder with `git mv`, and one moved back out.
+  it("rewrites a moved file's header in place", () => {
+    for (const [from, to] of [
+      ['backend/internal/project/a.go', 'backend/commercial/internal/project/a.go'],
+      ['frontend/src/views/A.vue', 'frontend/src/commercial/views/A.vue'],
+      ['backend/commercial/internal/a.go', 'backend/internal/a.go'],
+      ['backend/commercial/internal/a.go', 'daemon/a.go'],
+      ['backend/commercial/internal/a.go', 'cli/agentrq-ws/a.js'],
+    ]) {
+      const moved = `${noticeFor(from)}\n\nbody\n`
+      const fixed = withNotice(moved, to)
+      expect(carriesNotice(moved, to), to).toBe(false)
+      expect(fixed, to).toBe(`${noticeFor(to)}\n\nbody\n`)
+      expect(withNotice(fixed, to), to).toBe(fixed)
+    }
+  })
+
+  it('upgrades an AGPL-only or a bare notice in a commercial folder', () => {
+    const path = 'backend/commercial/a.go'
+    for (const lines of [[...NOTICE_LINES, SPDX_AGPL_ONLY], NOTICE_LINES]) {
+      expect(withNotice(`${COMMENT['.go'](lines)}\n\nbody\n`, path)).toBe(`${noticeFor(path)}\n\nbody\n`)
+    }
+  })
+
+  // A stray refused line beside the right notice is dropped, so --fix always ends with a passing file.
+  it('drops a stray refused line', () => {
+    for (const [path, stray] of [
+      ['backend/a.go', `// ${SPDX_COMMERCIAL}`],
+      ['backend/commercial/a.go', `// ${SPDX}`],
+      ['cli/a.js', `// ${SPDX_COMMERCIAL}`],
+      ['backend/a.go', `/* ${SPDX_COMMERCIAL} */`],
+    ]) {
+      const fixed = withNotice(`${noticeFor(path)}\n${stray}\n\nbody\n`, path)
+      expect(fixed, path).toBe(`${noticeFor(path)}\n\nbody\n`)
+      expect(carriesNotice(fixed, path), path).toBe(true)
+    }
+    // And one with no notice at all is given one, without the stray line.
+    const path = 'backend/a.go'
+    expect(withNotice(`// ${SPDX_COMMERCIAL}\npackage a\n`, path)).toBe(`${noticeFor(path)}\n\npackage a\n`)
+  })
+})
+
+describe('failureReport', () => {
+  it('shows each failing file under the header its folder needs', () => {
+    const report = failureReport(['backend/commercial/a.go', 'backend/internal/b.go', 'frontend/src/commercial/c.js', 'daemon/d.go'])
+
+    expect(report).toContain('✗ 4 files without the copyright notice their folder needs:')
+    const sections = report.split('Expected, exactly:').slice(1)
+    expect(sections).toHaveLength(3)
+    const [commercial, agpl, apache] = sections
+    expect(commercial).toContain(`    ${SPDX_COMMERCIAL}`)
+    expect(commercial).toContain(`and never: ${SPDX}`)
+    expect(commercial).toContain('    backend/commercial/a.go\n    frontend/src/commercial/c.js')
+    expect(agpl).toContain(`    ${SPDX}`)
+    expect(agpl).toContain(`and never: ${SPDX_COMMERCIAL}`)
+    expect(agpl).toContain('    backend/internal/b.go')
+    expect(apache).toContain(`    ${SPDX_APACHE}`)
+    expect(apache).toContain('    daemon/d.go')
+    for (const section of sections) expect(section).toContain(`    ${NOTICE_LINES[0]}\n    ${NOTICE_LINES[1]}`)
+    expect(report.endsWith('Run: node desktop/scripts/copyright.mjs --fix')).toBe(true)
+  })
+
+  it('says one file, and cuts a long list short', () => {
+    expect(failureReport(['a.js'])).toContain('✗ 1 file without')
+    const many = Array.from({ length: 5 }, (_, n) => `backend/internal/${n}.go`)
+    const report = failureReport(many, 2)
+    expect(report).toContain('    backend/internal/1.go\n    … and 3 more')
+    expect(report).not.toContain('backend/internal/2.go')
   })
 })

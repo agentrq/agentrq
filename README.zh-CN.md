@@ -430,3 +430,5 @@ npx @deepseek-ai/dsh --profile agentrq-<workspace>
 5. PR 标题可以使用 `docs: add Simplified Chinese README`。
 
 许可证见英文 [README.md](README.md) 的 License 部分。
+
+商业版代码——[`backend/commercial/`](backend/commercial) 和 [`frontend/src/commercial/`](frontend/src/commercial)（目前是 Team Projects）——**仅**以[商业许可证](LICENSE-COMMERCIAL)授权，不适用 AGPL。源码在本仓库中公开可读；开源版构建（不带标签的 `go build`，以及不设 `VITE_EDITION=commercial` 的 Web 应用）不包含这些代码。
