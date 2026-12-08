@@ -104,6 +104,9 @@ const (
 	// HookForbidden is an account's own hook while the server does not
 	// allow them.
 	HookForbidden
+	// HookUnavailable is the hooks catalog, or a release it names, that
+	// could not be read.
+	HookUnavailable
 )
 
 // HookError is a hook refused, with a message for the person.

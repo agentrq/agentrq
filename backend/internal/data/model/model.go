@@ -1109,6 +1109,8 @@ const (
 	ActionIDSecretRequest
 	ActionIDSecretRequestSave
 	ActionIDSecretRequestDecline
+	// A hook installed from the hooks catalog; emitted by the backend.
+	ActionIDHookInstall
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,
