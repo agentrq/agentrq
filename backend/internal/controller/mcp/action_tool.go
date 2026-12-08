@@ -112,7 +112,6 @@ func (a ToolAction) WithDetails(details string) ToolAction {
 	return a
 }
 
-// ReadOnly is the action marked as one that changes nothing.
 // Accepts says whether payload is one the action takes: one it decodes
 // strictly, or none for an action that takes none.
 func (a ToolAction) Accepts(payload map[string]any) error {
@@ -125,6 +124,7 @@ func (a ToolAction) Accepts(payload map[string]any) error {
 	return decodePayload(payload, reflect.New(a.payload).Interface())
 }
 
+// ReadOnly is the action marked as one that changes nothing.
 func (a ToolAction) ReadOnly() ToolAction {
 	a.Reads = true
 	return a

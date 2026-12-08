@@ -149,7 +149,7 @@ func (r *Registry) Build(c Core) (Parts, error) {
 	return r.edition.Build(c)
 }
 
-// Serve is what the parts add on core's controllers; nothing without them.
+// Served is what the parts add on core's controllers; nothing without them.
 func (p Parts) Served(s Services) Served {
 	if p.Serve == nil {
 		return Served{}
