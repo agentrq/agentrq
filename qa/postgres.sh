@@ -25,7 +25,7 @@ fi
 docker exec "$pg" psql -U postgres -qc 'DROP DATABASE IF EXISTS agentrq WITH (FORCE)' -c 'CREATE DATABASE agentrq'
 
 # A static server for the container's Linux, on this machine's architecture:
-# the commercial edition, as make dev and the published builds are.
+# the commercial edition, as make dev runs.
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 (cd "$repo/backend/cmd/server" && CGO_ENABLED=0 GOOS=linux go build -tags commercial -o "$out/agentrq-server" .)

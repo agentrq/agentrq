@@ -433,4 +433,4 @@ npx @deepseek-ai/dsh --profile agentrq-<workspace>
 
 商业版代码——[`backend/commercial/`](backend/commercial) 和 [`frontend/src/commercial/`](frontend/src/commercial)（目前是 Team Projects）——**仅**以[商业许可证](LICENSE-COMMERCIAL)授权，不适用 AGPL。源码在本仓库中公开可读；开源版构建（不带标签的 `go build`，以及不设 `VITE_EDITION=commercial` 的 Web 应用）不包含这些代码。
 
-发布的 Docker 镜像和发行版二进制文件都是开源版。商业版需从源码构建：`docker build --build-arg EDITION=commercial .`，或使用 `go build -tags commercial ./cmd/server`，并以 `VITE_EDITION=commercial` 构建 Web 应用。
+发布的 Docker 镜像和发行版二进制文件都是开源版，唯一的例外是从 `dev` 分支构建、用于测试的 `dev-commercial` 镜像。除此之外，商业版需从源码构建：`docker build --build-arg EDITION=commercial .`，或使用 `go build -tags commercial ./cmd/server`，并以 `VITE_EDITION=commercial` 构建 Web 应用。

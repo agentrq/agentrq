@@ -625,6 +625,6 @@ AgentRQ is dual-licensed:
 
 The commercial edition's code — [`backend/commercial/`](backend/commercial) and [`frontend/src/commercial/`](frontend/src/commercial), today Team Projects — is licensed **only** under the [commercial licence](LICENSE-COMMERCIAL), not the AGPL. Its source is in this repository for anyone to read; the open-source build (`go build` with no tag, and the web app without `VITE_EDITION=commercial`) leaves it out.
 
-The published Docker images and release binaries are the open-source edition. The commercial edition is built from source: `docker build --build-arg EDITION=commercial .`, or `go build -tags commercial ./cmd/server` with the web app built with `VITE_EDITION=commercial`.
+The published Docker images and release binaries are the open-source edition. The one exception is the `dev-commercial` image, built from the `dev` branch for testing. Otherwise the commercial edition is built from source: `docker build --build-arg EDITION=commercial .`, or `go build -tags commercial ./cmd/server` with the web app built with `VITE_EDITION=commercial`.
 
 The [`agentrqd`](daemon) machine daemon, the desktop and `agentrqd` [install scripts](installers), and the separately published packages — the [`agentrq-ws`](cli/agentrq-ws) command-line client and the plugins under [`plugins/`](plugins) — keep their own Apache-2.0 licence.
