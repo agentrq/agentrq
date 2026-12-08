@@ -69,7 +69,7 @@ function typeName(e) {
   const typed = input.value
   name.value = toSecretName(typed)
   if (typed !== name.value) {
-    const caret = toSecretName(typed.slice(0, input.selectionStart ?? typed.length)).length
+    const caret = toSecretName(typed.slice(0, input.selectionStart)).length
     input.value = name.value
     input.setSelectionRange(caret, caret)
   }

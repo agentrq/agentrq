@@ -366,6 +366,17 @@ describe('SecretsPanel', () => {
     expect(qa(el, 'secret-row')).toHaveLength(0)
   })
 
+  it('keeps a row whose delete failed for another reason', async () => {
+    serve({ [`GET ${API}/secrets`]: [[{ secrets: [secret()] }, 200]], [`DELETE ${API}/secrets/s1`]: [[{ error: { message: 'down' } }, 500]] })
+    const el = await mount(SecretsPanel)
+    q(el, 'secret-delete').click()
+    await flush()
+    dialogButton('Delete').click()
+    await flush()
+    expect(toasts()).toEqual(['Failed to delete the secret'])
+    expect(qa(el, 'secret-row')).toHaveLength(1)
+  })
+
   it('says the limit, and offers no Add past it', async () => {
     const many = Array.from({ length: 100 }, (_, i) => secret({ id: `s${i}`, name: `S${i}` }))
     serve({ [`GET ${API}/secrets`]: [[{ secrets: many }, 200]] })
@@ -429,6 +440,14 @@ describe('SecretRequestView', () => {
     await mount(SecretRequestView)
     expect(router.replace).toHaveBeenCalledWith('/secrets/request')
     expect(sessionStorage.getItem(TOKEN_KEY)).toBe('tok')
+  })
+
+  it('opens the link when this tab\'s storage is blocked', async () => {
+    const blocked = { getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') }, removeItem: () => { throw new Error('blocked') }, clear: () => {} }
+    vi.stubGlobal('sessionStorage', blocked)
+    serve({ [`GET ${API}/secret-requests/tok`]: [[request(), 200]] })
+    const el = await mount(SecretRequestView)
+    expect(q(el, 'secret-request').dataset.state).toBe('ready')
   })
 
   it('names the task\'s agent, or an agent, when the question names none', async () => {
@@ -501,6 +520,10 @@ describe('SecretRequestView', () => {
     sessionStorage.clear()
     route.params.token = undefined
     fetchUser.mockResolvedValue({ id: 'u1' })
+    el = await mount(SecretRequestView)
+    expect(q(el, 'secret-request').dataset.state).toBe('gone')
+    // Signed out, with no link to come back to.
+    fetchUser.mockResolvedValue(null)
     el = await mount(SecretRequestView)
     expect(q(el, 'secret-request').dataset.state).toBe('gone')
   })
@@ -598,6 +621,8 @@ describe('SecretRequestView', () => {
     q(el, 'secret-request-decline').click()
     type(q(el, 'secret-value'), 'v')
     q(el, 'secret-request-save').click()
+    // Enter in the field submits the form, past the disabled buttons.
+    el.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }))
     await flush()
     release()
     await flush()
