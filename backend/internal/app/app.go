@@ -445,7 +445,7 @@ func New(cfg Config) (*App, error) {
 	rateLimiter := svclimit.New()
 
 	for _, block := range unreadBlocks(cfg.ConfigSvc, extension.Default().Blocks()) {
-		zlog.Info().Str("block", block).Str("edition", extension.Default().Edition()).Msg("[app] config block read by no part of this edition: ignored")
+		zlog.Info().Str("block", block).Str("edition", extension.Default().Edition()).Msg("[app] ignored a config block nothing in this edition reads")
 	}
 	// What the edition adds: nothing in the open-source one.
 	edition, err := extension.Default().Build(extension.Core{Config: cfg.ConfigSvc, DB: db, Repo: repo, IDs: ids, PubSub: pubsubSvc, Bus: bus, Origin: cfg.App.BaseURL})

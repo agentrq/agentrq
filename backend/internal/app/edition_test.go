@@ -76,7 +76,7 @@ func TestTheOpenSourceEditionStartsWithAProjectsBlock(t *testing.T) {
 
 	var lines []string
 	for _, l := range strings.Split(string(raw), "\n") {
-		if strings.Contains(l, "config block read by no part of this edition") {
+		if strings.Contains(l, "ignored a config block nothing in this edition reads") {
 			lines = append(lines, l)
 		}
 	}
