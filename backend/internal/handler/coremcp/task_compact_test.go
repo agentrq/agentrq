@@ -69,6 +69,10 @@ func (*busyTaskCrud) UpdateTaskAssignee(_ context.Context, req entity.UpdateTask
 	return &entity.UpdateTaskAssigneeResponse{Task: busyChangedTask(req.TaskID)}, nil
 }
 
+func (*busyTaskCrud) MoveTask(_ context.Context, req entity.MoveTaskRequest) (*entity.MoveTaskResponse, error) {
+	return &entity.MoveTaskResponse{Task: busyChangedTask(req.TaskID)}, nil
+}
+
 func (*busyTaskCrud) UpdateTaskAllowAllCommands(_ context.Context, req entity.UpdateTaskAllowAllCommandsRequest) (*entity.UpdateTaskAllowAllCommandsResponse, error) {
 	return &entity.UpdateTaskAllowAllCommandsResponse{Task: busyChangedTask(req.TaskID)}, nil
 }
@@ -98,6 +102,7 @@ func changingActions() []struct {
 		{"updateStatus", map[string]any{"workspaceId": ws, "taskId": task, "status": "ongoing"}},
 		{"updateSortingOrder", map[string]any{"workspaceId": ws, "taskId": task, "sortOrder": 1.5}},
 		{"updateAssignee", map[string]any{"workspaceId": ws, "taskId": task, "assignee": "agent"}},
+		{"move", map[string]any{"workspaceId": ws, "taskId": task, "toWorkspaceId": base62(testWorkspace + 1)}},
 		{"updateAllowAll", map[string]any{"workspaceId": ws, "taskId": task, "allowAll": true}},
 		{"updateBody", map[string]any{"workspaceId": ws, "taskId": task, "body": "b"}},
 		{"updateSchedule", map[string]any{"workspaceId": ws, "taskId": task, "title": "t"}},

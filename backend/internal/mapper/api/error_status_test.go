@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -36,6 +37,7 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 		{"another task ongoing", entity.ErrAnotherTaskOngoing, http.StatusConflict, entity.ErrAnotherTaskOngoing.Error()},
 		{"a task past editing", entity.ErrTaskNotEditable, http.StatusConflict, entity.ErrTaskNotEditable.Error()},
 		{"Slack not authorized", entity.ErrSlackNotAuthorized, http.StatusConflict, entity.ErrSlackNotAuthorized.Error()},
+		{"a refused move", &entity.MoveTaskError{Message: "only a not started task moves: this one is ongoing"}, http.StatusConflict, "only a not started task moves: this one is ongoing"},
 		{"rate limited", errors.New("rate limit exceeded"), http.StatusTooManyRequests, "rate limit exceeded"},
 		// Anything else never leaks its text.
 		{"anything else", errors.New("dial tcp 10.0.0.1: refused"), http.StatusInternalServerError, "internal server error"},
@@ -50,6 +52,19 @@ func TestFromErrorToHTTPResponse(t *testing.T) {
 				t.Errorf("body %s, want code %d and %q", body, tc.wantCode, tc.wantMsg)
 			}
 		})
+	}
+}
+
+// A task asked for under a workspace it left is a not found that says where
+// it is, so the page can follow it there; no other error names a workspace.
+func TestFromErrorToHTTPResponse_AMovedTaskNamesItsWorkspace(t *testing.T) {
+	body, code := FromErrorToHTTPResponse(&entity.TaskMovedError{WorkspaceID: 482467435371298817})
+	got := decodeResponse[httpError](t, body)
+	if code != http.StatusNotFound || got.Error.Message != "the task moved to another workspace" || got.Error.WorkspaceID != "0Zdhll2UkRl" {
+		t.Errorf("status %d, body %s; want 404 naming workspace 0Zdhll2UkRl", code, body)
+	}
+	if body, _ := FromErrorToHTTPResponse(entity.ErrNotFound); strings.Contains(string(body), "workspaceId") {
+		t.Errorf("a plain not found reads %s, want no workspace", body)
 	}
 }
 

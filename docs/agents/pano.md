@@ -43,6 +43,8 @@
 - **A fork merge moves the fork's links, and rewrites its items** to name and
   link the parent (`movePanoAssignees`): the overlay matches an item by its
   path, so one left on the deleted fork loses its assignee.
+- **A task move rewrites that task's items and links the same way**
+  (`movePanoTask`, inside `UpdateTask`'s transaction), for the same reason.
 - **Pings are spaced a second apart**: the server makes one task a second per
   account, so a comment mentioning two workspaces at once would 429 the second.
 - **`@workspace #task` in a comment posts on that task, and makes none**; a

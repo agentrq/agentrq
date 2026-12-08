@@ -268,11 +268,25 @@ func (c *controller) GetTaskPlan(ctx context.Context, req entity.GetTaskPlanRequ
 	}}, nil
 }
 
+// movedTask is err, a failed read of task taskID in workspace workspaceID,
+// as a TaskMovedError when the task is the account's in another workspace: a
+// link made before it moved.
+func (c *controller) movedTask(ctx context.Context, err error, workspaceID, taskID, userID int64) error {
+	if !errors.Is(err, base.ErrNotFound) {
+		return err
+	}
+	t, lookErr := c.repository.SystemGetTask(ctx, taskID)
+	if lookErr != nil || t.UserID != userID || t.WorkspaceID == workspaceID {
+		return err
+	}
+	return &entity.TaskMovedError{WorkspaceID: t.WorkspaceID}
+}
+
 func (c *controller) GetTask(ctx context.Context, req entity.GetTaskRequest) (*entity.GetTaskResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	m, err := c.repository.GetTask(ctx, req.WorkspaceID, req.TaskID, uid)
 	if err != nil {
-		return nil, err
+		return nil, c.movedTask(ctx, err, req.WorkspaceID, req.TaskID, uid)
 	}
 	rows, err := c.repository.ListTaskStateTransitions(ctx, m.ID)
 	if err != nil {
@@ -834,7 +848,7 @@ func (c *controller) UpdateTaskTitle(ctx context.Context, req entity.UpdateTaskT
 
 func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (*entity.MoveTaskResponse, error) {
 	if req.DestinationWorkspaceID == req.WorkspaceID {
-		return nil, fmt.Errorf("task is already in this workspace")
+		return nil, &entity.MoveTaskError{Message: "the task is already in this workspace"}
 	}
 	if _, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID); err != nil {
 		return nil, err
@@ -842,7 +856,10 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 	// Ownership of the destination is checked independently of the source so a
 	// task can never be moved into a workspace the caller doesn't own.
 	if _, err := c.ensureActiveWorkspace(ctx, req.DestinationWorkspaceID, req.UserID); err != nil {
-		return nil, err
+		if errors.Is(err, base.ErrNotFound) {
+			return nil, err
+		}
+		return nil, &entity.MoveTaskError{Message: "the workspace to move it to " + strings.TrimPrefix(err.Error(), "workspace ")}
 	}
 
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
@@ -850,13 +867,19 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 	if err != nil {
 		return nil, err
 	}
+	if req.OnlyNotStarted && m.Status != "notstarted" {
+		return nil, &entity.MoveTaskError{Message: notMovable(m.Status)}
+	}
 
+	now := time.Now()
 	m.WorkspaceID = req.DestinationWorkspaceID
-	m.UpdatedAt = time.Now()
+	m.UpdatedAt = now
+	// Last in its new queue, by the rule a new task joins one.
+	m.SortOrder = float64(now.UnixMilli()) / 1000.0
 
 	// Moved to a workspace not on its issue's project, it leaves the issue.
 	tctx, tell := base.Follow(c.follower, ctx)
-	updated, err := c.repository.UpdateTask(tctx, m, "WorkspaceID")
+	updated, err := c.repository.UpdateTask(tctx, m, "WorkspaceID", "SortOrder")
 	if err != nil {
 		return nil, err
 	}
@@ -883,16 +906,29 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 	}
 
 	c.emitEvent(ctx, entity.CRUDEvent{
-		Action:       entity.ActionTaskUpdate,
-		WorkspaceID:  updated.WorkspaceID,
-		UserID:       updated.UserID,
-		ResourceType: entity.ResourceTask,
-		ResourceID:   updated.ID,
-		Actor:        entity.ActorHuman,
+		Action:          entity.ActionTaskMove,
+		WorkspaceID:     updated.WorkspaceID,
+		FromWorkspaceID: req.WorkspaceID,
+		UserID:          updated.UserID,
+		ResourceType:    entity.ResourceTask,
+		ResourceID:      updated.ID,
+		Actor:           entity.ActorHuman,
 	})
 	tell(ctx, updated.UserID, 0)
 
 	return &entity.MoveTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
+}
+
+// notMovable is why a task of status may not move when only a not started
+// one may.
+func notMovable(status string) string {
+	switch status {
+	case "blocked":
+		return "only a not started task moves: this one is blocked, and its question or permission request stays with its workspace's agent"
+	case "cron":
+		return "only a not started task moves: this one is scheduled"
+	}
+	return "only a not started task moves: this one is " + status
 }
 
 func (c *controller) UpdateTaskAllowAllCommands(ctx context.Context, req entity.UpdateTaskAllowAllCommandsRequest) (*entity.UpdateTaskAllowAllCommandsResponse, error) {

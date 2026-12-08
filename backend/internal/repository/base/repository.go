@@ -1257,6 +1257,9 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 				Update("workspace_id", res.WorkspaceID).Error; err != nil {
 				return err
 			}
+			if err := movePanoTask(tx, res, prev.WorkspaceID); err != nil {
+				return err
+			}
 			if err := run(hooks.TaskMoved != nil, func() error { return hooks.TaskMoved(tx, &res) }); err != nil {
 				return err
 			}

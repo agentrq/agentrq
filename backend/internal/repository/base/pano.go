@@ -364,6 +364,47 @@ func movePanoAssignees(tx *gorm.DB, fork model.Workspace, parentID int64) error 
 		}).Error
 }
 
+// movePanoTask keeps the Pano docs linked to task t, just moved out of
+// workspace fromID, in step with it: the link's row is the task's workspace's,
+// deleted with it, and the overlay matches an assigned item by its path, so
+// an item left naming the old workspace loses its assignee.
+func movePanoTask(tx *gorm.DB, t model.Task, fromID int64) error {
+	if err := tx.Model(&model.PanoDocTask{}).Where("task_id = ?", t.ID).
+		Update("workspace_id", t.WorkspaceID).Error; err != nil {
+		return err
+	}
+	var docIDs []int64
+	if err := tx.Model(&model.PanoDocTask{}).Where("task_id = ?", t.ID).Pluck("doc_id", &docIDs).Error; err != nil {
+		return err
+	}
+	if len(docIDs) == 0 {
+		return nil
+	}
+	names := map[int64]string{}
+	var ws []model.Workspace
+	if err := tx.Select("id", "name").Where("id IN ?", []int64{fromID, t.WorkspaceID}).Find(&ws).Error; err != nil {
+		return err
+	}
+	for _, w := range ws {
+		names[w.ID] = panoLabel(w.Name)
+	}
+	task := "/tasks/" + monoflake.ID(t.ID).String() + ")"
+	titled := "/tasks/" + monoflake.ID(t.ID).String() + " "
+	from := "](/workspaces/" + monoflake.ID(fromID).String()
+	to := "](/workspaces/" + monoflake.ID(t.WorkspaceID).String()
+	// The stored text changes, so the version moves; updated_at does not, or
+	// the board would reorder. The name is rewritten only beside the link.
+	return tx.Model(&model.PanoDoc{}).Where("id IN ? AND user_id = ? AND markdown LIKE ?", docIDs, t.UserID, "%"+from[2:]+"/tasks/"+monoflake.ID(t.ID).String()+"%").
+		UpdateColumns(map[string]any{
+			"markdown": gorm.Expr("REPLACE(REPLACE(REPLACE(REPLACE(markdown, ?, ?), ?, ?), ?, ?), ?, ?)",
+				"[@"+names[fromID]+from+titled, "[@"+names[t.WorkspaceID]+to+titled,
+				"[@"+names[fromID]+from+task, "[@"+names[t.WorkspaceID]+to+task,
+				from+titled, to+titled,
+				from+task, to+task),
+			"version": gorm.Expr("version + 1"),
+		}).Error
+}
+
 // panoLabel is a workspace's name as an assigned item's link text, the way the
 // board writes it.
 var panoLabel = strings.NewReplacer("[", "", "]", "", "\n", "").Replace

@@ -709,6 +709,9 @@ type (
 		TaskID                 int64
 		DestinationWorkspaceID int64
 		UserID                 string
+		// OnlyNotStarted refuses a task that has started, or is scheduled:
+		// the supervisor's move, which rebalances queues.
+		OnlyNotStarted bool
 	}
 
 	MoveTaskResponse struct {
@@ -1017,6 +1020,8 @@ type (
 		// Hook labels a hook action on Prometheus: a built-in hook's name,
 		// "custom" for an account's own, "unknown" when it is not known.
 		Hook string `json:"hook,omitempty"`
+		// FromWorkspaceID is the workspace a moved task left.
+		FromWorkspaceID int64 `json:"fromWorkspaceId,omitempty"`
 	}
 
 	// Push subscription entities
@@ -2147,6 +2152,10 @@ const (
 	// 0, the issue's team in TeamID.
 	ActionIssueBlockerAdd    Action = 194
 	ActionIssueBlockerRemove Action = 195
+	// A task moved to another workspace of its account, by the person or the
+	// supervisor. WorkspaceID is the one it went to, FromWorkspaceID the one
+	// it left.
+	ActionTaskMove Action = 196
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2570,6 +2579,8 @@ func (a Action) String() string {
 		return "issue_blocker_add"
 	case ActionIssueBlockerRemove:
 		return "issue_blocker_remove"
+	case ActionTaskMove:
+		return "task_move"
 	case ActionIssueLinkAdd:
 		return "issue_link_add"
 	case ActionIssueLinkRemove:

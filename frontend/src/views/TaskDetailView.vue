@@ -2039,6 +2039,12 @@ async function load() {
       if (!agentWorking.value) sendNextQueued();
     });
   } catch(err) {
+    // Moved to another workspace since this link was made: open it there.
+    if (err.movedTo && err.movedTo !== workspaceId.value) {
+      const key = route.params.id ? 'id' : 'workspaceId';
+      await router.replace({ name: route.name, params: { ...route.params, [key]: err.movedTo }, query: route.query, hash: route.hash });
+      return load();
+    }
     console.error(err);
     notifyError("Failed to load task context: " + err.message);
   }

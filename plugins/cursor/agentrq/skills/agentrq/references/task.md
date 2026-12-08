@@ -11,6 +11,7 @@ Every action but `listAll` and `changes` takes `workspaceId`. Following tasks up
 ```json
 { "action": "updateBody", "payload": { "workspaceId": "0ZzhYQG2qtl", "taskId": "0kGogHmaqvZ", "body": "Also update the changelog." } }
 ```
-- `create`, `reply`, `respond` and the updates answer only the task's `id`, `workspaceId`, `title`, `status`, `assignee`, `updatedAt` (`reply` and `followUp` add `messageId`); `verbose: true`: the whole task.
+- `move` (`toWorkspaceId`) puts a **not started** task last in another workspace's queue, keeping its id and links; other statuses are refused.
+- `create`, `reply`, `respond`, `move` and the updates answer only the task's `id`, `workspaceId`, `title`, `status`, `assignee`, `updatedAt` (`reply` and `followUp` add `messageId`); `verbose: true`: the whole task.
 - `delete` removes a task and all it holds, for good; `rejected` stops a schedule, keeping its history.
 - `getAttachment`: its public link, base64 with `format=base64`, or a text file's text: `format=textContent`.

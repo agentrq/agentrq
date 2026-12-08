@@ -71,6 +71,10 @@ func (failingCrud) UpdateTaskAssignee(context.Context, entity.UpdateTaskAssignee
 	return nil, errStoreDown
 }
 
+func (failingCrud) MoveTask(context.Context, entity.MoveTaskRequest) (*entity.MoveTaskResponse, error) {
+	return nil, errStoreDown
+}
+
 func (failingCrud) UpdateTaskAllowAllCommands(context.Context, entity.UpdateTaskAllowAllCommandsRequest) (*entity.UpdateTaskAllowAllCommandsResponse, error) {
 	return nil, errStoreDown
 }
@@ -141,6 +145,9 @@ func TestServerHandlers_ReportAFailingStore(t *testing.T) {
 		}},
 		{"updateTaskAssignee", failingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
 			return srv.handleUpdateTaskAssignee(ctx, nil, UpdateTaskAssigneeParams{WorkspaceID: ws, TaskID: task, Assignee: "agent"})
+		}},
+		{"moveTask", failingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
+			return srv.handleMoveTask(ctx, nil, MoveTaskParams{WorkspaceID: ws, TaskID: task, ToWorkspaceID: ws})
 		}},
 		{"updateTaskAllowAll", failingCrud{}, func(ctx context.Context, srv *WorkspaceServer) (*mcp.CallToolResult, any, error) {
 			return srv.handleUpdateTaskAllowAll(ctx, nil, UpdateTaskAllowAllParams{WorkspaceID: ws, TaskID: task, AllowAll: true})

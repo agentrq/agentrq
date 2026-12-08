@@ -67,6 +67,10 @@ func TestNotifyTaskListeners(t *testing.T) {
 		{"permission answered", ev(entity.ResourceMessage, entity.ActionMessageUpdate, question), changed},
 		// Its row is gone: the event names its workspace, and nobody delegated it any more.
 		{"deleted", ev(entity.ResourceTask, entity.ActionTaskDelete, 999), [][3]int64{{memParent, 999, 0}}},
+		// The listens on the workspace it left hear of it too, once.
+		{"moved", entity.CRUDEvent{WorkspaceID: memParent, FromWorkspaceID: 55, UserID: memUser, ResourceType: entity.ResourceTask, Action: entity.ActionTaskMove, ResourceID: task},
+			[][3]int64{{memParent, task, supervisor}, {55, task, supervisor}}},
+		{"moved back before the event was read", entity.CRUDEvent{WorkspaceID: 55, FromWorkspaceID: memParent, UserID: memUser, ResourceType: entity.ResourceTask, Action: entity.ActionTaskMove, ResourceID: task}, changed},
 		{"message that is gone", ev(entity.ResourceMessage, entity.ActionMessageCreate, 999), nil},
 		{"not a task", ev(entity.ResourceWorkspace, entity.ActionWorkspaceUpdate, memParent), nil},
 	} {
