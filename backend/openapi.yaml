@@ -3092,7 +3092,7 @@ paths:
     get:
       tags: [Hooks]
       summary: The hooks catalog
-      description: 'The released hooks of the catalog the server reads (`hooks.catalogURL`), each marked with the hook of its name the account already has, its own or a built-in. Read again hourly. `enabled` is false when the server reads no catalog; `reachable` is false when it could not be read, and `hooks` is then empty.'
+      description: 'The released hooks of the catalog the server reads (`hooks.catalogURL`), each marked with the hook of its name the account already has, its own or a built-in. Read again hourly; while it cannot be read, the last read is used. `enabled` is false when the server reads no catalog; `reachable` is false when it could not be read and there is no earlier read, and `hooks` is then empty.'
       responses:
         '200':
           description: OK
@@ -3110,7 +3110,7 @@ paths:
     post:
       tags: [Hooks]
       summary: Install a hook from the catalog
-      description: 'Downloads the release of the hook''s catalog version, checks it against its published SHA-256 and its manifest against the catalog''s `hook.json`, and adds it as the account''s own hook, or upgrades the account''s own of its name. Nothing is stored unless every check passes. Needs `hooks.allowUserHooks`.'
+      description: 'Downloads the release of the hook''s catalog version, checks it against its published SHA-256 and its manifest against the catalog''s `hook.json`, and adds it as the account''s own hook, or upgrades the account''s own of its name when the catalog installed it; a hook of its name the catalog did not install is never replaced (409). Nothing is stored unless every check passes. Needs `hooks.allowUserHooks`.'
       responses:
         '200':
           description: The hook installed
@@ -3119,7 +3119,7 @@ paths:
               schema: { $ref: '#/components/schemas/Hook' }
         '403': { description: 'The server does not allow accounts their own hooks.' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: 'The hook is built in on this server, or an upgrade would break a registration.' }
+        '409': { description: 'The hook is built in on this server, a hook of its name was not installed from the catalog, or an upgrade would break a registration.' }
         '422': { description: 'The release does not match its SHA-256 or the catalog; the message says how.' }
         '502': { description: 'The catalog or the release could not be read.' }
 
@@ -6820,6 +6820,7 @@ components:
             hookId: { type: string }
             version: { type: string }
             builtIn: { type: boolean }
+            fromCatalog: { type: boolean, description: 'The catalog installed it, and so may upgrade it. One it did not, an upload or a hook shipped with the server, it never replaces.' }
 
     Secret:
       type: object

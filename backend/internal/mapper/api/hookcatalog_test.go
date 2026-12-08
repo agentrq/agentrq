@@ -18,13 +18,13 @@ func TestFromHookCatalogEntityToHTTPResponse(t *testing.T) {
 		Events:  []entity.HookEvent{{Name: "incident.triggered", Description: "Triggered"}},
 		Setup:   &entity.HookSetup{Vendor: "PagerDuty", Docs: "https://d", Steps: []entity.HookSetupStep{{Text: "Tick.", Events: []string{"a"}, Input: "secret", Template: "{}", Language: "json"}}},
 		DocsURL: "https://g", ReleaseTag: "pagerduty-v1.0.0", ReleaseURL: "https://r",
-		Installed: &entity.HookInstalled{HookID: 7, Version: "0.9.0"},
+		Installed: &entity.HookInstalled{HookID: 7, Version: "0.9.0", FromCatalog: true},
 	}}}))
 	want := `{"enabled":true,"reachable":true,"hooks":[{"name":"pagerduty","version":"1.0.0","description":"Incidents.","group":"software",` +
 		`"category":"developer-tools","icon":"data:x","inputs":[{"name":"secret","label":"Secret","type":"string","secret":true,"fromProvider":true,"required":true}],` +
 		`"events":[{"name":"incident.triggered","description":"Triggered"}],` +
 		`"setup":{"vendor":"PagerDuty","docs":"https://d","steps":[{"text":"Tick.","events":["a"],"input":"secret","template":"{}","language":"json"}]},` +
-		`"docsUrl":"https://g","release":{"tag":"pagerduty-v1.0.0","url":"https://r"},"installed":{"hookId":"` + monoflake.ID(7).String() + `","version":"0.9.0","builtIn":false}}]}`
+		`"docsUrl":"https://g","release":{"tag":"pagerduty-v1.0.0","url":"https://r"},"installed":{"hookId":"` + monoflake.ID(7).String() + `","version":"0.9.0","builtIn":false,"fromCatalog":true}}]}`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

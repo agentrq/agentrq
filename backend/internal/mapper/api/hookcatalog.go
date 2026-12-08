@@ -34,7 +34,8 @@ func FromHookCatalogEntityToHTTPResponse(e entity.HookCatalog) []byte {
 			}
 		}
 		if in := x.Installed; in != nil {
-			h.Installed = &view.HookInstalled{HookID: monoflake.ID(in.HookID).String(), Version: in.Version, BuiltIn: in.BuiltIn}
+			h.Installed = &view.HookInstalled{HookID: monoflake.ID(in.HookID).String(), Version: in.Version, BuiltIn: in.BuiltIn,
+				FromCatalog: in.FromCatalog}
 		}
 		v.Hooks[i] = h
 	}

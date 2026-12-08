@@ -47,6 +47,8 @@ type hooks struct {
 	available, ours []entity.Hook
 	listErr, putErr error
 	calls           []string
+	// sha is the SHA-256 an install answers with.
+	sha string
 }
 
 func (h *hooks) AllowsUserHooks() bool { return h.userHooks }
@@ -54,21 +56,19 @@ func (h *hooks) ListAvailable(context.Context, int64) ([]entity.Hook, error) {
 	return h.available, h.listErr
 }
 func (h *hooks) ListBuiltIns(context.Context) ([]entity.Hook, error) { return h.ours, h.listErr }
-func (h *hooks) put(call string, id int64) (entity.Hook, error) {
-	h.calls = append(h.calls, call)
-	return entity.Hook{ID: id, Name: "pagerduty"}, h.putErr
-}
-func (h *hooks) CreateOwn(_ context.Context, userID int64, _ []byte) (entity.Hook, error) {
-	return h.put(fmt.Sprintf("CreateOwn %d", userID), 50)
-}
-func (h *hooks) UpgradeOwn(_ context.Context, userID, id int64, _ []byte) (entity.Hook, error) {
-	return h.put(fmt.Sprintf("UpgradeOwn %d %d", userID, id), id)
-}
-func (h *hooks) CreateBuiltIn(context.Context, []byte) (entity.Hook, error) {
-	return h.put("CreateBuiltIn", 60)
-}
-func (h *hooks) UpgradeBuiltIn(_ context.Context, id int64, _ []byte) (entity.Hook, error) {
-	return h.put(fmt.Sprintf("UpgradeBuiltIn %d", id), id)
+
+// InstallRelease answers as the hook controller would: id 0 adds hook 50
+// for an account or 60 as a built-in; an upgrade keeps the id, and its sha.
+func (h *hooks) InstallRelease(_ context.Context, userID, id int64, _ []byte, source string) (entity.Hook, error) {
+	h.calls = append(h.calls, fmt.Sprintf("InstallRelease %d %d %s", userID, id, source))
+	out := entity.Hook{ID: id, Name: "pagerduty", SHA256: h.sha, Source: source}
+	switch {
+	case id == 0 && userID == 0:
+		out.ID = 60
+	case id == 0:
+		out.ID = 50
+	}
+	return out, h.putErr
 }
 
 type publisher struct{ events []entity.CRUDEvent }
@@ -262,16 +262,175 @@ func TestTheCatalogIsReadOnceAnHour(t *testing.T) {
 		t.Fatalf("index read %d times in the hour, want 1", n)
 	}
 	*f.now = f.now.Add(time.Hour)
-	f.cat.set(index, "")
-	got, err := f.c.List(ctx, 42)
-	if err != nil || !got.Enabled || got.Reachable || len(got.Entries) != 0 {
-		t.Fatalf("an unreachable catalog = %+v, %v", got, err)
-	}
 	f.cat.set(index, `{"manifestVersion": 1, "hooks": [{"manifest": "hooks/plain/hook.json"}]}`)
-	if got, _ := f.c.List(ctx, 42); !got.Reachable || len(got.Entries) != 1 {
-		t.Fatalf("the read after a failed one = %+v", got)
+	if got, _ := f.c.List(ctx, 42); !got.Reachable || len(got.Entries) != 1 || f.cat.read(index) != 2 {
+		t.Fatalf("the read an hour later = %+v, %d reads", got, f.cat.read(index))
 	}
 }
+
+func TestAFailedReadIsKeptForAMinute(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	index := "/o/r/main/mesher-hooks.json"
+	f.cat.set(index, "")
+	for range 3 {
+		got, err := f.c.List(ctx, 42)
+		if err != nil || !got.Enabled || got.Reachable || len(got.Entries) != 0 {
+			t.Fatalf("an unreachable catalog = %+v, %v", got, err)
+		}
+	}
+	if n := f.cat.read(index); n != 1 {
+		t.Fatalf("a catalog that is down was asked %d times in a minute, want 1", n)
+	}
+	f.cat.set(index, `{"manifestVersion": 1, "hooks": [{"manifest": "hooks/plain/hook.json"}]}`)
+	*f.now = f.now.Add(retryAfter)
+	if got, _ := f.c.List(ctx, 42); !got.Reachable || len(got.Entries) != 1 {
+		t.Fatalf("the read a minute after a failed one = %+v", got)
+	}
+}
+
+func TestTheLastGoodReadIsUsedWhileTheCatalogIsDown(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	index := "/o/r/main/mesher-hooks.json"
+	if _, err := f.c.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	*f.now = f.now.Add(time.Hour)
+	f.cat.set(index, "")
+	for range 2 {
+		got, err := f.c.List(ctx, 42)
+		if err != nil || !got.Reachable || len(got.Entries) != 2 {
+			t.Fatalf("the catalog while it is down = %+v, %v", got, err)
+		}
+	}
+	if n := f.cat.read(index); n != 2 {
+		t.Fatalf("index read %d times, want 2", n)
+	}
+	if _, err := f.c.InstallBuiltIn(ctx, "pagerduty"); err != nil {
+		t.Fatalf("an install while the catalog is down = %v", err)
+	}
+}
+
+func TestAHookLeftOutForAFetchIsReadAgainInAMinute(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	manifest := "/o/r/main/hooks/plain/hook.json"
+	body := f.cat.files[manifest]
+	f.cat.set(manifest, "")
+	if got, _ := f.c.load(ctx); len(got) != 1 {
+		t.Fatalf("read %+v", got)
+	}
+	f.cat.set(manifest, body)
+	*f.now = f.now.Add(retryAfter - time.Second)
+	if got, _ := f.c.load(ctx); len(got) != 1 {
+		t.Fatalf("read again too soon: %+v", got)
+	}
+	*f.now = f.now.Add(time.Second)
+	if got, _ := f.c.load(ctx); len(got) != 2 {
+		t.Fatalf("the hook left out was not read again: %+v", got)
+	}
+	// One refused, not unfetched, keeps the read for the hour.
+	f.cat.set("/o/r/main/mesher-hooks.json", `{"manifestVersion": 1, "hooks": [
+		{"manifest": "hooks/pagerduty/hook.json"}, {"manifest": "hooks/plain/hook.json"}]}`)
+	f.cat.set(manifest, "{")
+	*f.now = f.now.Add(time.Hour)
+	if got, _ := f.c.load(ctx); len(got) != 1 {
+		t.Fatalf("read %+v", got)
+	}
+	f.cat.set(manifest, body)
+	*f.now = f.now.Add(retryAfter)
+	if got, _ := f.c.load(ctx); len(got) != 1 {
+		t.Fatalf("a refused hook was read again within the hour: %+v", got)
+	}
+}
+
+func TestOneReadServesEveryoneWaiting(t *testing.T) {
+	f := setup(t)
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		f.cat.srv.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer slow.Close()
+	reads := 0
+	var mu sync.Mutex
+	f.c.client = &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/o/r/main/mesher-hooks.json" {
+			mu.Lock()
+			reads++
+			mu.Unlock()
+			r.URL.Host = slow.Listener.Addr().String()
+		}
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	var wg sync.WaitGroup
+	errs := make(chan error, 5)
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got, err := f.c.load(context.Background())
+			if err == nil && len(got) != 2 {
+				err = fmt.Errorf("read %d hooks", len(got))
+			}
+			errs <- err
+		}()
+	}
+	// Let them all queue up behind the first read, then let it finish.
+	for {
+		f.c.mu.Lock()
+		reading := f.c.reading != nil
+		f.c.mu.Unlock()
+		if reading {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("the index was read %d times for 5 callers at once, want 1", reads)
+	}
+
+	// A caller that gives up waiting leaves; the read goes on for the others.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.c.mu.Lock()
+	f.c.cached, f.c.reading = nil, make(chan struct{})
+	f.c.mu.Unlock()
+	if _, err := f.c.load(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a caller giving up = %v", err)
+	}
+	// One that had an earlier read uses it instead of waiting.
+	f.c.mu.Lock()
+	f.c.cached = []entity.HookCatalogEntry{{Name: "stale"}}
+	f.c.freshUntil = time.Time{}
+	f.c.mu.Unlock()
+	if got, err := f.c.load(context.Background()); err != nil || len(got) != 1 || got[0].Name != "stale" {
+		t.Fatalf("a read under way = %+v, %v", got, err)
+	}
+}
+
+func TestACallerLeavingDoesNotEndTheRead(t *testing.T) {
+	f := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got, err := f.c.load(ctx); err != nil || len(got) != 2 {
+		t.Fatalf("a read for a caller that left = %+v, %v", got, err)
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestACatalogTurnedOffListsNothing(t *testing.T) {
 	c := New(Params{Hooks: &hooks{}})
@@ -370,12 +529,15 @@ func TestIcons(t *testing.T) {
 	ctx := context.Background()
 	manifest, _ := f.c.inside(f.c.index, "hooks/pagerduty/hook.json")
 	f.cat.set("/o/r/main/hooks/pagerduty/icon.png", "png")
+	// Under hookrunner.MaxIconSize as a file, over it as a data: URI.
+	f.cat.set("/o/r/main/hooks/pagerduty/big.svg", strings.Repeat("x", hookrunner.MaxIconSize-100))
 	for ref, want := range map[string]string{
 		"icon.png":             "data:image/png;base64,cG5n",
 		"ICON.SVG":             "",
 		"icon.webp":            "",
 		"../../../../evil.svg": "",
 		"missing.svg":          "",
+		"big.svg":              "",
 	} {
 		if got := f.c.icon(ctx, manifest, ref); got != want {
 			t.Errorf("icon(%q) = %q, want %q", ref, got, want)
@@ -385,7 +547,8 @@ func TestIcons(t *testing.T) {
 
 func TestInsideRefusesPathsOutOfTheCatalog(t *testing.T) {
 	f := setup(t)
-	for _, ref := range []string{"%zz", "/o/r/main/x.json", "//other.example.com/x", "https://example.com/x", "../x.json"} {
+	for _, ref := range []string{"%zz", "/o/r/main/x.json", "//other.example.com/x", "https://example.com/x", "../x.json",
+		"%2e%2e/%2e%2e/other/main/hook.json", "hooks/%2E%2E/%2e%2e/../x.json", "hooks%2f..%2f..%2fx.json"} {
 		if _, err := f.c.inside(f.c.index, ref); err == nil {
 			t.Errorf("inside(%q) accepted", ref)
 		}
@@ -398,21 +561,158 @@ func TestInsideRefusesPathsOutOfTheCatalog(t *testing.T) {
 }
 
 func TestSetupOf(t *testing.T) {
-	if setupOf(nil) != nil || setupOf(&setupJSON{Vendor: "X"}) != nil {
-		t.Fatal("no steps should be no setup")
+	inputs := []hookrunner.Input{{Name: "secret", Secret: true}, {Name: "services"}}
+	good := `{"vendor": "PagerDuty", "docs": "https://example.com/docs", "steps": [
+		{"text": "Paste **the URL**.", "copy": "{{url}}?s={{input.services}}"},
+		{"text": "Tick.", "events": ["incident.triggered"]},
+		{"text": "Paste the secret.", "input": "secret"},
+		{"text": "Body.", "template": "{\"s\": \"{{input.services}}\"}", "language": "json"}]}`
+	got, err := setupOf(json.RawMessage(good), inputs)
+	if err != nil || got.Vendor != "PagerDuty" || len(got.Steps) != 4 || got.Steps[0].Copy != "{{url}}?s={{input.services}}" ||
+		got.Steps[1].Events[0] != "incident.triggered" || got.Steps[2].Input != "secret" || got.Steps[3].Language != "json" {
+		t.Fatalf("setupOf = %+v, %v", got, err)
 	}
-	s := &setupJSON{Docs: "http://example.com"}
-	s.Steps = make([]struct {
-		Text     string   `json:"text"`
-		Copy     string   `json:"copy"`
-		Events   []string `json:"events"`
-		Input    string   `json:"input"`
-		Template string   `json:"template"`
-		Language string   `json:"language"`
-	}, maxSteps+3)
-	got := setupOf(s)
-	if len(got.Steps) != maxSteps || got.Docs != "" {
-		t.Fatalf("setup = %d steps, docs %q", len(got.Steps), got.Docs)
+	long := strings.Repeat("x", maxText+1)
+	step := func(s string) string {
+		return `{"vendor": "V", "docs": "https://example.com", "steps": [` + s + `]}`
+	}
+	steps := strings.TrimSuffix(strings.Repeat(`{"text": "t"},`, maxSteps+1), ",")
+	for want, raw := range map[string]string{
+		"unknown field":                           `{"vendor": "V", "docs": "https://example.com", "steps": [{"text": "t"}], "extra": 1}`,
+		"setup: json":                             `[]`,
+		"vendor is 1 to 64 bytes":                 `{"vendor": "", "docs": "https://example.com", "steps": [{"text": "t"}]}`,
+		"docs is the https URL":                   `{"vendor": "V", "docs": "http://example.com", "steps": [{"text": "t"}]}`,
+		"docs is the https URL of the vendor's":   `{"vendor": "V", "docs": "https://exa mple.com", "steps": [{"text": "t"}]}`,
+		"docs is the https URL of the vendor's d": `{"vendor": "V", "docs": "https://", "steps": [{"text": "t"}]}`,
+		"steps lists 1 to 12 steps":               `{"vendor": "V", "docs": "https://example.com", "steps": []}`,
+		"steps lists 1 to 12 step":                `{"vendor": "V", "docs": "https://example.com", "steps": [` + steps + `]}`,
+		"step 1: text is 1 to 512 bytes":          step(`{"text": " "}`),
+		"step 1: text is 1 to 512 byte":           step(`{"text": "` + long + `"}`),
+		"no \"<\" or \"[\"":                       step(`{"text": "[click](javascript:x)"}`),
+		"no \"<\" or \"[":                         step(`{"text": "<img src=x>"}`),
+		"copy is 1 to 512 bytes":                  step(`{"text": "t", "copy": ""}`),
+		"copy fills in {{input.secret}}, a secret, which no step shows": step(`{"text": "t", "copy": "{{input.secret}}"}`),
+		"copy fills in {{input.nope}}, not an input":                    step(`{"text": "t", "copy": "{{input.nope}}"}`),
+		"copy opens {{input. and never closes it":                       step(`{"text": "t", "copy": "{{input.services"}`),
+		"events lists 1 to 64":                                          step(`{"text": "t", "events": []}`),
+		"events lists 1 to 64 of":                                       step(`{"text": "t", "events": [""]}`),
+		"input \"nope\" is not an input":                                step(`{"text": "t", "input": "nope"}`),
+		"template and language go together":                             step(`{"text": "t", "template": "{}"}`),
+		"template and language go togethe":                              step(`{"text": "t", "language": "json"}`),
+		"template is 1 to 4096 bytes":                                   step(`{"text": "t", "template": "", "language": "json"}`),
+		"language names the template's language":                        step(`{"text": "t", "template": "{}", "language": "JSON"}`),
+		"template fills in {{input.secret}}, a secret":                  step(`{"text": "t", "template": "{{input.secret}}", "language": "json"}`),
+	} {
+		if got, err := setupOf(json.RawMessage(raw), inputs); got != nil || err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("setupOf(%s) = %+v, %v; want %q", raw, got, err, want)
+		}
+	}
+}
+
+func TestASetupBreakingItsRulesIsLeftOutNotTheHook(t *testing.T) {
+	f := setup(t)
+	bad := strings.Replace(pagerduty, `"input": "secret"`, `"copy": "{{input.secret}}"`, 1)
+	f.cat.set("/o/r/main/hooks/pagerduty/hook.json", bad)
+	e, err := f.c.entry(context.Background(), "hooks/pagerduty/hook.json")
+	if err != nil || e.Name != "pagerduty" || e.Setup != nil {
+		t.Fatalf("entry = %+v, %v", e, err)
+	}
+	f.cat.set("/o/r/main/hooks/pagerduty/hook.json", strings.Replace(pagerduty, `"setup": {`, `"setup": null, "x": {`, 1))
+	if e, err := f.c.entry(context.Background(), "hooks/pagerduty/hook.json"); err != nil || e.Setup != nil {
+		t.Fatalf("a null setup = %+v, %v", e, err)
+	}
+}
+
+func TestTheCatalogNeverTakesAHookItDidNotInstall(t *testing.T) {
+	ctx := context.Background()
+	f := setup(t)
+	// A built-in shipped with the server, uploaded by its admin.
+	f.hooks.ours = []entity.Hook{{ID: 7, Name: "pagerduty", BuiltIn: true}}
+	_, err := f.c.InstallBuiltIn(ctx, "pagerduty")
+	wantHookError(t, err, entity.HookConflict, `there is already a hook "pagerduty" that was not installed from the hooks catalog`)
+	// Another catalog's.
+	f.hooks.ours[0].Source = "https://github.com/someone/else/releases/download"
+	_, err = f.c.InstallBuiltIn(ctx, "pagerduty")
+	wantHookError(t, err, entity.HookConflict, "delete it first")
+	// An account's own upload.
+	f.hooks.available = []entity.Hook{{ID: 8, Name: "pagerduty"}}
+	_, err = f.c.Install(ctx, 42, "pagerduty")
+	wantHookError(t, err, entity.HookConflict, "Nothing was installed")
+	if len(f.hooks.calls) != 0 || f.cat.read("/releases/pagerduty-v1.0.0/pagerduty.wasm") != 0 {
+		t.Fatalf("calls %v: a refused install reached the hooks or downloaded", f.hooks.calls)
+	}
+	// The list says which the catalog may upgrade.
+	f.hooks.available = append(f.hooks.available, entity.Hook{ID: 9, Name: "plain", Source: f.cat.srv.URL + "/releases"})
+	got, _ := f.c.List(ctx, 42)
+	if got.Entries[0].Installed.FromCatalog || !got.Entries[1].Installed.FromCatalog {
+		t.Fatalf("installed = %+v, %+v", got.Entries[0].Installed, got.Entries[1].Installed)
+	}
+}
+
+func TestAnInstallThatChangesNothingIsNotCounted(t *testing.T) {
+	f := setup(t)
+	releases := f.cat.srv.URL + "/releases"
+	f.hooks.available = []entity.Hook{{ID: 8, Name: "pagerduty", Source: releases, SHA256: "same"}}
+	f.hooks.sha = "same"
+	if _, err := f.c.Install(context.Background(), 42, "pagerduty"); err != nil || len(f.hooks.calls) != 1 {
+		t.Fatalf("Install = %v, calls %v", err, f.hooks.calls)
+	}
+	if len(f.pub.events) != 0 {
+		t.Fatalf("telemetry = %+v for an install that changed nothing", f.pub.events)
+	}
+}
+
+func TestRedirects(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }))
+	defer other.Close()
+	f.cat.mu.Lock()
+	inner := f.cat.srv.Config.Handler
+	f.cat.mu.Unlock()
+	f.cat.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/o/r/main/away":
+			http.Redirect(w, r, other.URL+"/x", http.StatusFound)
+		case "/o/r/main/up":
+			http.Redirect(w, r, "/o/r/elsewhere/x", http.StatusFound)
+		case "/o/r/main/near":
+			http.Redirect(w, r, "/o/r/main/hooks/pagerduty/icon.svg", http.StatusFound)
+		case "/o/r/main/loop":
+			http.Redirect(w, r, "/o/r/main/loop", http.StatusFound)
+		default:
+			inner.ServeHTTP(w, r)
+		}
+	})
+	base := f.cat.srv.URL + "/o/r/main/"
+	for name, tc := range map[string]struct {
+		url         string
+		catalogFile bool
+		want        string
+	}{
+		"another host":      {base + "away", true, "refused a redirect out of the catalog"},
+		"out of the folder": {base + "up", true, "refused a redirect out of the catalog"},
+		"too many":          {base + "loop", false, "stopped after 5 redirects"},
+	} {
+		if _, err := f.c.get(ctx, tc.url, 100, tc.catalogFile); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: get = %v, want %q", name, err, tc.want)
+		}
+	}
+	if b, err := f.c.get(ctx, base+"near", 100, true); err != nil || string(b) != "<svg/>" {
+		t.Errorf("a redirect inside the catalog = %q, %v", b, err)
+	}
+	if b, err := f.c.get(ctx, base+"away", 100, false); err != nil || string(b) != "ok" {
+		t.Errorf("a release's redirect to another host = %q, %v", b, err)
+	}
+
+	// A release on https is never followed to plain http.
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/x", http.StatusFound)
+	}))
+	defer tlsSrv.Close()
+	f.c.client = tlsSrv.Client()
+	if _, err := f.c.get(ctx, tlsSrv.URL+"/r.wasm", 100, false); err == nil || !strings.Contains(err.Error(), "refused a redirect from https") {
+		t.Errorf("a downgrade = %v", err)
 	}
 }
 
@@ -420,15 +720,16 @@ func TestInstallingAnAccountsOwnHook(t *testing.T) {
 	ctx := entity.WithOrigin(context.Background(), entity.OriginMCP)
 	f := setup(t)
 	h, err := f.c.Install(ctx, 42, "pagerduty")
-	if err != nil || h.ID != 50 || len(f.hooks.calls) != 1 || f.hooks.calls[0] != "CreateOwn 42" {
+	releases := f.cat.srv.URL + "/releases"
+	if err != nil || h.ID != 50 || len(f.hooks.calls) != 1 || f.hooks.calls[0] != "InstallRelease 42 0 "+releases {
 		t.Fatalf("Install = %+v, %v, calls %v", h, err, f.hooks.calls)
 	}
 	if len(f.pub.events) != 1 || f.pub.events[0] != (entity.CRUDEvent{Action: entity.ActionHookInstall, UserID: 42,
 		ResourceType: entity.ResourceHook, ResourceID: 50, Actor: entity.ActorHuman, Origin: entity.OriginMCP}) {
 		t.Errorf("telemetry = %+v", f.pub.events)
 	}
-	f.hooks.available = []entity.Hook{{ID: 8, Name: "pagerduty"}}
-	if _, err := f.c.Install(context.Background(), 42, "pagerduty"); err != nil || f.hooks.calls[1] != "UpgradeOwn 42 8" {
+	f.hooks.available = []entity.Hook{{ID: 8, Name: "pagerduty", Source: releases, SHA256: "old"}}
+	if _, err := f.c.Install(context.Background(), 42, "pagerduty"); err != nil || f.hooks.calls[1] != "InstallRelease 42 8 "+releases {
 		t.Fatalf("upgrade = %v, calls %v", err, f.hooks.calls)
 	}
 	if f.pub.events[1].Origin != entity.OriginAPI {
@@ -442,11 +743,12 @@ func TestInstallingABuiltIn(t *testing.T) {
 	if h, err := f.c.InstallBuiltIn(context.Background(), "pagerduty"); err != nil || h.ID != 60 {
 		t.Fatalf("InstallBuiltIn = %+v, %v", h, err)
 	}
-	f.hooks.ours = []entity.Hook{{ID: 7, Name: "pagerduty", BuiltIn: true}}
+	releases := f.cat.srv.URL + "/releases"
+	f.hooks.ours = []entity.Hook{{ID: 7, Name: "pagerduty", BuiltIn: true, Source: releases}}
 	if _, err := f.c.InstallBuiltIn(context.Background(), "pagerduty"); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(f.hooks.calls, ",") != "CreateBuiltIn,UpgradeBuiltIn 7" {
+	if strings.Join(f.hooks.calls, ",") != "InstallRelease 0 0 "+releases+",InstallRelease 0 7 "+releases {
 		t.Fatalf("calls %v", f.hooks.calls)
 	}
 	f.hooks.listErr = errBoom
@@ -574,10 +876,10 @@ func TestMismatch(t *testing.T) {
 func TestGet(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
-	if _, err := f.c.get(ctx, "http://a b/", 10); err == nil {
+	if _, err := f.c.get(ctx, "http://a b/", 10, false); err == nil {
 		t.Error("a bad URL was read")
 	}
-	if _, err := f.c.get(ctx, f.cat.srv.URL+"/o/r/main/hooks/pagerduty/icon.svg", 3); err == nil || !strings.Contains(err.Error(), "over 3 bytes") {
+	if _, err := f.c.get(ctx, f.cat.srv.URL+"/o/r/main/hooks/pagerduty/icon.svg", 3, false); err == nil || !strings.Contains(err.Error(), "over 3 bytes") {
 		t.Errorf("an oversized body = %v", err)
 	}
 	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -585,12 +887,12 @@ func TestGet(t *testing.T) {
 		_, _ = w.Write([]byte("short"))
 	}))
 	defer cut.Close()
-	if _, err := f.c.get(ctx, cut.URL, 1000); err == nil {
+	if _, err := f.c.get(ctx, cut.URL, 1000, false); err == nil {
 		t.Error("a cut body was read")
 	}
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
-	if _, err := f.c.get(ctx, closed.URL, 10); err == nil {
+	if _, err := f.c.get(ctx, closed.URL, 10, false); err == nil {
 		t.Error("a closed server was read")
 	}
 }

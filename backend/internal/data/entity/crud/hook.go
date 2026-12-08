@@ -22,8 +22,11 @@ type Hook struct {
 	Inputs     []HookInput
 	Events     []HookEvent
 	Enabled    bool
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// Source is the hooks catalog the module was installed from; "" for
+	// an uploaded one.
+	Source    string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // HookInput is a value each registration of a hook provides.

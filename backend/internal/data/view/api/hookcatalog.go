@@ -39,6 +39,8 @@ type HookInstalled struct {
 	HookID  string `json:"hookId"`
 	Version string `json:"version"`
 	BuiltIn bool   `json:"builtIn"`
+	// FromCatalog says the catalog installed it, and so can upgrade it.
+	FromCatalog bool `json:"fromCatalog"`
 }
 
 // HookSetup is the outside service's side of a hook, step by step.

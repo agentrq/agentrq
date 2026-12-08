@@ -61,8 +61,10 @@ only while `hooks.allowUserHooks` is on.
   the body: it has no cap.
 - **A catalog release is installed only once its module matches the published
   SHA-256 and its own manifest matches `hook.json`**, both checked before
-  anything is stored. The catalog names only its own files: a path resolving
-  outside the index's folder, or to another host, is dropped. A failed read
-  is never cached, so the next request tries again.
+  anything is stored. **It never replaces a hook it did not install**
+  (`hooks.source`): `github`, `jira` and `sentry` are in mesher-hooks too.
+  It fetches only files inside the index's folder, redirects included. A
+  failed read is kept a minute, else every request waits on a catalog that
+  is down.
 - **A hook's icon is shown only in an `<img>`, never inlined.** It is a hook
   author's SVG; in the page it could run script, in an `<img>` it cannot.

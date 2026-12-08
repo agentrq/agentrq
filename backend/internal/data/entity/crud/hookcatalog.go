@@ -41,6 +41,10 @@ type HookInstalled struct {
 	HookID  int64
 	Version string
 	BuiltIn bool
+	// FromCatalog says this catalog installed it, so may upgrade it. One
+	// it did not, an upload or a hook shipped with the server, it never
+	// replaces.
+	FromCatalog bool
 }
 
 // HookSetup is the outside service's side of a hook, step by step.

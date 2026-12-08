@@ -25,6 +25,10 @@ type Hook struct {
 	// Manifest is the module's own answer to "manifest", as JSON: its
 	// description, inputs and events.
 	Manifest string `gorm:"type:text;not null"`
+	// Source is the hooks catalog the module was installed from, the URL
+	// its releases are downloaded from; "" for an uploaded one. A catalog
+	// upgrades only the hooks it installed.
+	Source string `gorm:"type:text;not null;default:''"`
 	// Enabled has no default tag: GORM leaves a false out of the INSERT when
 	// the column has one, and the default would win.
 	Enabled bool `gorm:"not null"`

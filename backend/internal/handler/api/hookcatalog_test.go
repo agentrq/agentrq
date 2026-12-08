@@ -74,7 +74,7 @@ func TestTheHookCatalogRoutes(t *testing.T) {
 		`"icon":"data:image/svg+xml;base64,AA==","inputs":[{"name":"secret","type":"string","secret":true,"required":true}],` +
 		`"events":[{"name":"incident.triggered"}],"setup":{"vendor":"PagerDuty","docs":"","steps":[{"text":"Paste the URL.","copy":"{{url}}"}]},` +
 		`"docsUrl":"","release":{"tag":"pagerduty-v1.0.0","url":"https://dl/pagerduty.wasm"},` +
-		`"installed":{"hookId":"` + monoflake.ID(7).String() + `","version":"0.9.0","builtIn":true}},` +
+		`"installed":{"hookId":"` + monoflake.ID(7).String() + `","version":"0.9.0","builtIn":true,"fromCatalog":false}},` +
 		`{"name":"plain","version":"","description":"","group":"","category":"","icon":"","inputs":[],"events":[],"setup":null,"docsUrl":"",` +
 		`"release":{"tag":"","url":""},"installed":null}]}`
 	for _, r := range []struct {
