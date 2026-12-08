@@ -678,6 +678,32 @@ describe('IssueBoard', () => {
     expect(document.activeElement).toBe(button);
   });
 
+  it("closes on Escape when opened by a click, the focus still on the ⋯, and only the menu", async () => {
+    const list = board();
+    const { $$ } = mount(IssueBoard, { issues: list });
+    const button = cards($$, 'notstarted')[1].querySelector('[data-test=card-menu]');
+    const page = vi.fn();
+    document.addEventListener('keydown', page);
+    // Escape with nothing open is the page's.
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(page).toHaveBeenCalledTimes(1);
+    button.focus();
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    await tick();
+    expect(document.querySelector('[role=menu]')).not.toBeNull();
+    expect(document.activeElement).toBe(button);
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
+    expect(document.querySelector('[role=menu]')).not.toBeNull();
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    button.dispatchEvent(esc);
+    expect(esc.defaultPrevented).toBe(true);
+    await tick();
+    expect(document.querySelector('[role=menu]')).toBeNull();
+    expect(document.activeElement).toBe(button);
+    expect(page).toHaveBeenCalledTimes(2); // Only the Shift: the menu's Escape stopped there.
+    document.removeEventListener('keydown', page);
+  });
+
   it('opens the same menu on a right-click, kept on screen near the edges', async () => {
     const onMove = vi.fn();
     const list = board();

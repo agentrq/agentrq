@@ -36,12 +36,17 @@ watch(() => props.show, async (open) => {
   buttons()[0]?.focus();
 });
 
+// Escape closes it wherever the focus is: opened by a click, the focus stays
+// on what was clicked, outside the menu. Taken first, so it closes only the
+// menu and not the page or dialog under it.
+function onEscape(e) {
+  if (!props.show || e.key !== 'Escape') return;
+  e.preventDefault();
+  e.stopPropagation();
+  emit('close');
+}
+
 function onKeydown(e) {
-  if (e.key === 'Escape') {
-    e.preventDefault();
-    emit('close');
-    return;
-  }
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
   e.preventDefault();
   const list = buttons();
@@ -58,12 +63,14 @@ onMounted(() => {
   window.addEventListener('click', onClickOutside);
   window.addEventListener('contextmenu', onClickOutside);
   window.addEventListener('scroll', onClickOutside, true);
+  window.addEventListener('keydown', onEscape, true);
 });
 
 onUnmounted(() => {
   window.removeEventListener('click', onClickOutside);
   window.removeEventListener('contextmenu', onClickOutside);
   window.removeEventListener('scroll', onClickOutside, true);
+  window.removeEventListener('keydown', onEscape, true);
 });
 </script>
 
