@@ -16,6 +16,7 @@ import { computed } from 'vue';
 
 import { SHORTCUTS, SHORTCUT_SCOPES, formatShortcut } from '../composables/useKeyboardShortcuts';
 import ModalShell from './ModalShell.vue';
+import { shortcutGroups } from '../edition';
 
 const props = defineProps({
   show: Boolean,
@@ -28,8 +29,7 @@ const emit = defineEmits(['close']);
 const SCOPE_TITLES = {
   global: 'Anywhere',
   task: 'In a task',
-  projects: "On a team's Projects",
-  issues: "In a project's issues",
+  ...Object.fromEntries(shortcutGroups.map((g) => [g.scope, g.title])),
 };
 
 const groups = computed(() =>

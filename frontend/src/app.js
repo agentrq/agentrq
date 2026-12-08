@@ -24,6 +24,7 @@ import { usePlatformStore } from './stores/platformStore'
 import { rememberedTeam } from './stores/teamStore'
 import { rememberPage, teamLanding } from './composables/useTeamMode'
 import { startSentry } from './utils/sentry'
+import { teamPages } from './edition'
 
 // The Pano's board, shared by its two routes below.
 const PanoView = () => import('./views/PanoView.vue')
@@ -149,15 +150,12 @@ export const routes = [
 // board opens.
 const TEAM_PAGES = ['/tasks/:filter', '/workspaces/:id', '/kanban', '/kanban/chat/:workspaceId/:taskId']
 // A team workspace's skills (only a team has a Skills page: your own skills
-// are reached from each workspace, on its Skills tab), and a team's projects.
+// are reached from each workspace, on its Skills tab), and the edition's team
+// pages.
 const TEAM_ONLY_PAGES = [
   { path: '/skills', component: () => import('./views/SkillsView.vue') },
   { path: '/skills/:name', component: () => import('./views/SkillsView.vue'), meta: { remount: true } },
-  // A team's projects, and one project. Only a team has projects.
-  { path: '/projects', component: () => import('./views/TeamProjectsView.vue') },
-  { path: '/projects/:projectId', component: () => import('./views/TeamProjectView.vue'), meta: { remount: true } },
-  // One issue, by its identifier ("PLT-12"), whatever project it is in.
-  { path: '/issues/:issueRef', component: () => import('./views/TeamIssueView.vue'), meta: { remount: true } },
+  ...teamPages,
 ]
 routes.push(...[...routes.filter((r) => TEAM_PAGES.includes(r.path)), ...TEAM_ONLY_PAGES].map((r) => ({
   ...r,

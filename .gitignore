@@ -22,6 +22,7 @@ Thumbs.db
 node_modules/
 **/node_modules/
 frontend/dist/
+frontend/dist-commercial/
 frontend/.vite/
 frontend/coverage/
 qa/test-results/

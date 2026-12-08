@@ -7,6 +7,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useTeamStore, rememberTeam } from '../stores/teamStore';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useToasts } from './useToasts';
+import { teamSectionAt } from '../edition';
 
 /**
  * Team mode: the same pages, showing a team's shared work, read-only.
@@ -119,8 +120,8 @@ export function lastPage(teamId, storage = globalThis.sessionStorage) {
 /**
  * Where the Me | Team switch takes the page on screen, `route`, into team
  * `teamId` ('' for Me): the same page when both modes have it (Kanban, Pano,
- * a task list, a workspace yours or shared under its name; Projects from one
- * team to another), else the last page
+ * a task list, a workspace yours or shared under its name; an edition's team
+ * section from one team to another), else the last page
  * seen there in this tab, else that mode's home. `mine` is your workspaces,
  * `shared` the target team's.
  */
@@ -129,8 +130,10 @@ export function switchTarget(route, teamId, { mine = [], shared = [], storage } 
   const into = (rest, query) => ({ path: teamId ? teamPath(teamId, rest) : rest, ...(query && { query }) });
   if (path.startsWith('/kanban')) return into('/kanban');
   if (path.startsWith('/pano')) return into('/pano');
-  // Only a team has projects and issues: another team's projects, or Me's last page.
-  if (teamId && /^\/(projects|issues)(\/|$)/.test(path)) return into('/projects');
+  // Only a team has the edition's team sections: the same section's landing
+  // in another team, or Me's last page.
+  const section = teamSectionAt(path);
+  if (teamId && section) return into(section.landing);
   // The workspace on screen: by its name in a team, by its id in Me.
   const wsId = /^\/workspaces\/([^/]+)/.exec(path)?.[1];
   const ws = wsId ? mine.find((w) => String(w.id) === wsId) : null;

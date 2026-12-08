@@ -16,8 +16,7 @@ import { triggerWorkspaceTooltip, workspaceLabel } from '../composables/useWorkf
 import { taskDotClass } from '../composables/useTaskStatusStyle'
 import { STATUS_LABELS } from '../composables/useStreamToasts'
 import { usesCommandKey } from '../composables/useKeyboardShortcuts'
-import { findTriggerProject, loadTriggerTeams } from '../composables/useTriggerProjects'
-import { issueStatusLabel } from '../utils/projects'
+import { triggerTargets } from '../edition'
 import { ACTIONS, CANCEL_BUTTON, FORM_CARD, PRIMARY_BUTTON, fieldClass } from '../utils/formStyles'
 import { formKeyAction, submitHint } from '../utils/forms'
 import DeleteModal from '../components/DeleteModal.vue'
@@ -27,8 +26,6 @@ import LoadingState from '../components/LoadingState.vue'
 import LoadMoreButton from '../components/LoadMoreButton.vue'
 import PageActionButton from '../components/PageActionButton.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
-import ProjectIcon from '../components/projects/ProjectIcon.vue'
-import StatusIcon from '../components/projects/StatusIcon.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -113,7 +110,8 @@ async function loadTriggers({ quiet = false } = {}) {
   if (!quiet) loadingTriggers.value = true
   try {
     const data = await fetchEventTriggers(eventId)
-    triggers.value = data.eventTriggers ?? []
+    // A trigger into a project only where the edition has projects: elsewhere it is not listed.
+    triggers.value = (data.eventTriggers ?? []).filter((t) => triggerTargets || !t.projectId)
   } catch (e) {
     notifyError(e.message)
   } finally {
@@ -226,12 +224,12 @@ function workspaceName(wsId) {
 const teams = ref([])
 
 async function loadTeams() {
-  teams.value = await loadTriggerTeams()
+  if (triggerTargets) teams.value = await triggerTargets.load()
 }
 
 // A project trigger's project and team, or null once the person cannot see it.
 function triggerProject(t) {
-  return findTriggerProject(teams.value, t.projectId)
+  return triggerTargets.find(teams.value, t.projectId)
 }
 
 function triggerProjectTooltip(t) {
@@ -261,7 +259,7 @@ async function loadTasks({ quiet = false } = {}) {
   try {
     const data = await fetchEventTasks(eventId)
     tasks.value = data.tasks ?? []
-    issues.value = data.issues ?? []
+    issues.value = triggerTargets ? data.issues ?? [] : []
     if (!quiet) visibleTaskCount.value = TASKS_PAGE_SIZE
   } catch (e) {
     notifyError(e.message)
@@ -411,7 +409,7 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
                     @mouseenter="tooltipStore.show($event, triggerProjectTooltip(t), 'top')"
                     @mouseleave="tooltipStore.hide()"
                     class="sm:max-w-[16rem] min-w-0 inline-flex items-center gap-1.5 text-[10px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-wider">
-                    <ProjectIcon v-if="triggerProject(t)" :icon="triggerProject(t).project.icon" :color="triggerProject(t).project.color" />
+                    <component :is="triggerTargets.Icon" v-if="triggerProject(t)" :icon="triggerProject(t).project.icon" :color="triggerProject(t).project.color" />
                     <span class="truncate">{{ triggerProject(t)?.project.name ?? '(project out of reach)' }}</span>
                     <span v-if="triggerProject(t)" class="shrink-0 font-semibold normal-case tracking-normal text-gray-400 dark:text-zinc-500">{{ triggerProject(t).team.name }}</span>
                   </span>
@@ -478,13 +476,13 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
           <ul class="space-y-2" aria-label="Issues created from this event">
             <li v-for="i in issues" :key="i.id" data-test="event-issue"
               class="flex items-center gap-3 px-4 py-3 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-xl">
-              <StatusIcon :status="i.status" />
+              <component :is="triggerTargets.StatusIcon" :status="i.status" />
               <div class="flex-1 min-w-0">
                 <p class="text-sm font-semibold text-gray-800 dark:text-zinc-200 truncate">
                   <span class="font-mono text-xs font-medium text-gray-500 dark:text-zinc-400 mr-1.5">{{ i.identifier }}</span>{{ i.title }}
                 </p>
                 <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-0.5 truncate">
-                  {{ issueStatusLabel(i.status) }} · {{ i.projectName }} · <span class="tabular-nums">{{ formatDate(i.createdAt) }}</span>
+                  {{ triggerTargets.statusLabel(i.status) }} · {{ i.projectName }} · <span class="tabular-nums">{{ formatDate(i.createdAt) }}</span>
                 </p>
               </div>
             </li>
