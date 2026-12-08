@@ -185,7 +185,7 @@ test('one member marks an issue blocked by another, the other sees it live, a lo
 
   // Work on it says what PLT-7 waits on, and still starts.
   await ada.goto(`/teams/${team.id}/issues/PLT-7`)
-  await ada.getByTestId('work-open').click()
+  await ada.getByTestId('issue-header').getByTestId('work-open').click()
   const work = ada.getByTestId('work-modal')
   await expect(work.getByTestId('work-waits')).toHaveText('Waits on PLT-3 (Ongoing) and PLT-6 (Backlog). You can still start.')
   await expect(work.getByTestId('work-submit')).toBeEnabled()

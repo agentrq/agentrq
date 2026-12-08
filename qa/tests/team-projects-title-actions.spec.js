@@ -34,12 +34,12 @@ const shot = async (page, loc, name) => {
 }
 
 // A team with a project and one issue in it.
-async function seed(page) {
+async function seed(page, title = 'Title actions show on hover') {
   const team = await ok(await page.request.post(`${API}/teams`, { data: { name: 'Platform' } }), 'creating the team')
   const created = await ok(await page.request.post(`${API}/teams/${team.id}/projects`, {
     data: { name: 'Team projects', status: 'ongoing', priority: 'high', issueKey: 'PLT', teamVersion: await versionOf(page, team.id) },
   }), 'creating the project')
-  await ok(await page.request.post(`${API}/teams/${team.id}/issues`, { data: { projectId: created.project.id, title: 'Title actions show on hover' } }), 'filing the issue')
+  await ok(await page.request.post(`${API}/teams/${team.id}/issues`, { data: { projectId: created.project.id, title } }), 'filing the issue')
   return { team, projectId: created.project.id }
 }
 
@@ -119,5 +119,83 @@ test('a project\'s and an issue\'s header actions show on hover or focus, and al
     await expect.poll(() => opacity(tap.getByTestId(`${p.name}-actions`))).toBe('1')
     await shot(tap, tap.getByTestId(`${p.name}-header`), `${p.name}-phone-light`)
   }
+  await phone.close()
+})
+
+// An issue's primary action, Work on it, sits at the right of its title row
+// and is always shown: not one of the hover-only icons, and they fade in
+// beside it without moving it. Its label shortens on a phone, where the
+// title wraps beside it. S opens it too.
+test('an issue\'s Work on it is always shown at the right of its title row', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 } })
+  const page = await context.newPage()
+  const ada = { email: `${unique('ada')}@qa.agentrq.local`, name: 'Ada' }
+  await signInAs(context, ada)
+  // A long title, to see how it wraps on a phone.
+  const data = await seed(page, 'Work on it becomes the primary action in the title row of an issue')
+
+  await page.goto(`/teams/${data.team.id}/issues/PLT-1`)
+  const header = page.getByTestId('issue-header')
+  const work = header.getByTestId('work-open')
+  await page.mouse.move(1, 899)
+  await expect.poll(() => opacity(page.getByTestId('issue-actions'))).toBe('0')
+  await expect(work).toBeVisible()
+  await expect(work).toBeEnabled()
+  await expect(work.locator('span:visible')).toHaveText('Work on it in my workspace')
+  await expect(work).toHaveAccessibleName('Work on it in my workspace')
+  expect(await opacity(work)).toBe('1')
+  // At the right of the row, level with the hover icons, at the standard 32px.
+  const atRest = await box(work)
+  const headerBox = await box(header)
+  const actions = await box(page.getByTestId('issue-actions'))
+  expect(atRest.height).toBe(32)
+  expect(atRest.y).toBe(actions.y)
+  expect(atRest.x).toBeGreaterThan(actions.x)
+  expect(headerBox.x + headerBox.width - (atRest.x + atRest.width)).toBeLessThanOrEqual(17)
+  // The section below has no second way to do it, and points up here.
+  await expect(page.getByTestId('issue-no-tasks')).toHaveText("No one yet. Use Work on it above, and your workspace's agent picks it up.")
+  await expect(page.getByTestId('issue-working').getByRole('button', { name: 'Work on it in my workspace' })).toHaveCount(0)
+  await shot(page, header, 'work-rest-light')
+
+  // The icons fade in beside it; it stays put. Its tooltip names the key.
+  await page.getByTestId('issue-heading').hover()
+  await expect.poll(() => opacity(page.getByTestId('issue-actions'))).toBe('1')
+  expect(await box(work)).toEqual(atRest)
+  await work.hover()
+  await expect(page.getByText('Work on it in my workspace · S')).toBeVisible()
+  await shot(page, header, 'work-hover-light')
+  await theme(page, true)
+  await shot(page, header, 'work-hover-dark')
+  await page.mouse.move(1, 899)
+  await shot(page, header, 'work-rest-dark')
+  await theme(page, false)
+
+  // S opens the same dialog, Esc closes it.
+  await page.keyboard.press('s')
+  await expect(page.getByTestId('work-modal')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('work-modal')).toBeHidden()
+  await context.close()
+
+  // A phone: the short label, the title wrapping beside it.
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  const tap = await phone.newPage()
+  await signInAs(phone, ada)
+  await tap.goto(`/teams/${data.team.id}/issues/PLT-1`)
+  const short = tap.getByTestId('issue-header').getByTestId('work-open')
+  await expect(short.locator('span:visible')).toHaveText('Work on it')
+  await expect(short).toHaveAccessibleName('Work on it in my workspace')
+  const heading = await box(tap.getByTestId('issue-heading'))
+  const button = await box(short)
+  // The breadcrumb shares the top line with it; the title takes the width under them.
+  const crumb = await box(tap.getByTestId('issue-project-crumb'))
+  expect(crumb.x + crumb.width).toBeLessThanOrEqual(button.x)
+  expect(Math.abs(crumb.y + crumb.height / 2 - (button.y + button.height / 2))).toBeLessThanOrEqual(1)
+  expect(heading.y).toBeGreaterThanOrEqual(button.y + button.height)
+  expect(heading.x + heading.width).toBeGreaterThan(button.x + button.width - 2)
+  expect(button.x + button.width).toBeLessThanOrEqual(390)
+  await shot(tap, tap.getByTestId('issue-header'), 'work-phone-light')
+  await theme(tap, true)
+  await shot(tap, tap.getByTestId('issue-header'), 'work-phone-dark')
   await phone.close()
 })

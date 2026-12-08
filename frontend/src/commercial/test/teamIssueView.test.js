@@ -9,6 +9,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { TITLE_ACTIONS } from '../utils/projects';
+import { useTooltipStore } from '../../stores/tooltipStore';
 import { createApp, defineComponent, h, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { createRouter, createMemoryHistory } from 'vue-router';
@@ -243,6 +244,44 @@ describe('TeamIssueView', () => {
     expect([...actions.querySelectorAll('button')].map((b) => b.dataset.test)).toEqual(['issue-edit', 'issue-delete']);
   });
 
+  it('keeps Work on it always shown at the right of the title row, after the hover-only icons', async () => {
+    api.getIssue.mockResolvedValue(detail({ tasks: [DONE_TASK] }));
+    await mount();
+
+    const work = $('[data-test="work-open"]');
+    // Not one of the hover-only icons: they fade in beside it, keeping their space.
+    expect(work.closest('[data-test="issue-actions"]')).toBeNull();
+    expect(work.closest('[data-test="issue-header"]')).not.toBeNull();
+    expect(work.previousElementSibling).toBe($('[data-test="issue-actions"]'));
+    expect(work.nextElementSibling).toBeNull();
+    expect(work.getAttribute('aria-label')).toBe('Work on it in my workspace');
+    expect(work.getAttribute('aria-keyshortcuts')).toBe('S');
+    expect([...work.querySelectorAll('span')].map((s) => s.textContent)).toEqual(['Work on it in my workspace', 'Work on it']);
+    // The section below has no second way to do it.
+    expect($('[data-test="issue-working"] [aria-label="Work on it in my workspace"]')).toBeNull();
+
+    work.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(useTooltipStore().text).toBe('Work on it in my workspace · S');
+    work.dispatchEvent(new MouseEvent('mouseleave'));
+  });
+
+  it('S works on the issue', async () => {
+    api.getIssue.mockResolvedValue(detail({ tasks: [DONE_TASK] }));
+    await mount();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true }));
+    await flush();
+    expect(stub('WorkOnIssueModal').props.show).toBe(true);
+  });
+
+  it('S does nothing while a task is open, as its button is disabled', async () => {
+    api.getIssue.mockResolvedValue(detail());
+    await mount();
+    expect($('[data-test="work-open"]').disabled).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true }));
+    await flush();
+    expect(stub('WorkOnIssueModal').props.show).toBe(false);
+  });
+
   it('shows the issue: its heading, properties, description, sub-issues, who worked on it, links and history', async () => {
     api.getIssue.mockResolvedValue(detail({ issue: { ...ISSUE, subIssues: 3, subIssuesCompleted: 1 } }));
     await mount();
@@ -343,7 +382,7 @@ describe('TeamIssueView', () => {
     expect(text($('[data-test="issue-links"] h2'))).toBe('Links 0');
     expect(stub('LinkGroups').props.links).toEqual([]);
     expect($('[data-test="issue-add-link"]')).not.toBeNull();
-    expect(text($('[data-test="issue-no-tasks"]'))).toContain('No one yet');
+    expect(text($('[data-test="issue-no-tasks"]'))).toBe("No one yet. Use Work on it above, and your workspace's agent picks it up.");
     expect($('[data-test="work-open"]').disabled).toBe(false);
     expect($('[data-test="work-open"]').getAttribute('aria-describedby')).toBeNull();
     expect($('[data-test="open-task-note"]')).toBeNull();
