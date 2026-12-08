@@ -356,7 +356,13 @@ describe('the Me | Team switch', () => {
     const button = $('[data-test=team-switcher] > button');
     expect(button.getAttribute('aria-label')).toBe('Me');
     expect($('[data-test=team-badge]')).toBe(null);
+    // The click stops at its button: in a browser, the menu's click-outside,
+    // listening on <body> by the time the click got there, shut it at once.
+    const body = vi.fn();
+    document.body.addEventListener('click', body);
     await click(button);
+    document.body.removeEventListener('click', body);
+    expect(body).not.toHaveBeenCalled();
     expect([...$$('[role=menuitem]')].find((b) => text(b) === 'Me').querySelector('svg')).not.toBe(null);
     await click(button);
     expect($('[data-test=team-menu]')).toBe(null);

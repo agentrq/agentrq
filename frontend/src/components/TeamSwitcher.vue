@@ -10,7 +10,7 @@
 <template>
   <div class="relative" data-test="team-switcher">
     <!-- Folded sidebar: one button, the menu beside it. -->
-    <button v-if="collapsed" type="button" @click="open = !open"
+    <button v-if="collapsed" type="button" @click.stop="open = !open"
             :aria-label="isTeamMode ? `Team: ${teamName}` : 'Me'"
             class="relative w-full flex items-center justify-center py-1.5 rounded-md transition-colors"
             :class="isTeamMode ? 'bg-gray-900 dark:bg-white text-white dark:text-zinc-900' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700'">
