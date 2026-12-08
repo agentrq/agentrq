@@ -161,11 +161,17 @@ describe('SecretValueInput', () => {
     const got = []
     const el = await mount(SecretValueInput, { modelValue: 'abc', id: 'v', invalid: true, 'onUpdate:modelValue': (v) => got.push(v) })
     const input = q(el, 'secret-value')
-    expect(input.type).toBe('password')
+    // Masked by CSS: a password field invites the browser's password manager.
+    expect(input.type).toBe('text')
+    expect(input.getAttribute('autocomplete')).toBe('off')
+    expect(input.hasAttribute('data-1p-ignore')).toBe(true)
+    expect(input.getAttribute('data-lpignore')).toBe('true')
+    expect(input.classList).toContain('[-webkit-text-security:disc]')
     expect(input.getAttribute('aria-invalid')).toBe('true')
     q(el, 'secret-reveal').click()
     await nextTick()
     expect(input.type).toBe('text')
+    expect(input.classList).not.toContain('[-webkit-text-security:disc]')
     expect(q(el, 'secret-reveal').getAttribute('aria-label')).toBe('Hide the value')
     q(el, 'secret-reveal').click()
     await nextTick()

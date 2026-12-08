@@ -8,6 +8,9 @@
 /**
  * A secret's value: masked, with Show to check what was pasted. Bind it
  * inside a FormField, handing on the field's id, describedBy and invalid.
+ * A text field masked by CSS, not a password field: browsers ignore
+ * autocomplete="off" on those, filling in the site's saved password and
+ * offering to save the secret as one.
  */
 import { ref } from 'vue'
 import { fieldClass } from '../utils/formStyles'
@@ -26,10 +29,10 @@ const shown = ref(false)
 
 <template>
   <div class="relative">
-    <input :id="id" data-test="secret-value" :type="shown ? 'text' : 'password'" :value="modelValue"
-      autocomplete="off" spellcheck="false" :autofocus="autofocus" :placeholder="placeholder"
+    <input :id="id" data-test="secret-value" type="text" :value="modelValue"
+      autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" :autofocus="autofocus" :placeholder="placeholder"
       :aria-describedby="describedBy" :aria-invalid="invalid"
-      :class="[fieldClass(invalid), 'font-mono pr-10']" @input="emit('update:modelValue', $event.target.value)" />
+      :class="[fieldClass(invalid), 'font-mono pr-10', shown ? '' : '[-webkit-text-security:disc]']" @input="emit('update:modelValue', $event.target.value)" />
     <button type="button" data-test="secret-reveal" :aria-label="shown ? 'Hide the value' : 'Show the value'" :aria-pressed="shown"
       class="absolute inset-y-0 right-0 flex items-center px-3 text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-300"
       @click="shown = !shown">
