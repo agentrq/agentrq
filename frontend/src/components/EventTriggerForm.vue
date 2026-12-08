@@ -22,6 +22,7 @@ import { usesCommandKey } from '../composables/useKeyboardShortcuts'
 import FormField from './FormField.vue'
 import SegmentedControl from './SegmentedControl.vue'
 import TriggerTargetPicker from './TriggerTargetPicker.vue'
+import { triggerTargets } from '../edition'
 
 const props = defineProps({
   workspaces: { type: Array, default: () => [] },
@@ -71,6 +72,8 @@ const yoloId = `${headingId}-yolo`
 const keys = submitHint(usesCommandKey())
 const assigneeHelp = computed(() => ASSIGNEES.find((a) => a.value === form.assignee).description)
 const usesPayload = computed(() => form.body.includes(PAYLOAD))
+// Whether the edition offers projects too, and whether one is picked.
+const projects = !!triggerTargets
 const isProject = computed(() => form.target.startsWith('p:'))
 const noun = computed(() => (isProject.value ? 'issue' : 'task'))
 
@@ -92,7 +95,7 @@ async function insertSubject() {
 }
 
 function validate() {
-  errors.target = form.target ? '' : 'Pick the workspace or the project that gets it.'
+  errors.target = form.target ? '' : `Pick the workspace${projects ? ' or the project' : ''} that gets it.`
   errors.title = form.title.trim() ? '' : `Give the ${noun.value} a title.`
   return !errors.target && !errors.title
 }
@@ -139,12 +142,12 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : '[data-test
     <div class="p-4 sm:p-5 space-y-6">
       <div>
         <h3 :id="headingId" class="text-sm font-bold text-gray-900 dark:text-zinc-50">{{ editing ? 'Edit trigger' : 'New trigger' }}</h3>
-        <p :class="HELP" class="mt-0.5">Each time this event fires, a task is created in the workspace you pick, or an issue in the project.</p>
+        <p :class="HELP" class="mt-0.5">Each time this event fires, a task is created in the workspace you pick{{ projects ? ', or an issue in the project' : '' }}.</p>
       </div>
 
       <div class="grid gap-6 lg:grid-cols-2">
         <FormField v-slot="f" label="Create in" required :error="errors.target"
-          :description="isProject ? 'A team\'s project: each time, an issue in it, not started.' : 'A workspace gets a task, a team\'s project an issue.'">
+          :description="isProject ? 'A team\'s project: each time, an issue in it, not started.' : projects ? 'A workspace gets a task, a team\'s project an issue.' : 'It gets a task each time.'">
           <TriggerTargetPicker v-model="form.target" :id="f.id" :described-by="f.describedBy" :invalid="f.invalid"
             :workspaces="workspaces" :teams="teams" @update:model-value="errors.target = ''" />
         </FormField>

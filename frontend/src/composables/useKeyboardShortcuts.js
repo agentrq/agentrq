@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { onMounted, onUnmounted } from 'vue';
+import { shortcutGroups } from '../edition';
 
 /**
  * The application's keyboard shortcuts.
@@ -121,38 +122,12 @@ export const SHORTCUTS = [
     hint: "The agent's reasoning and tool calls",
     scope: 'task',
   },
-  // A team's Projects pages and a project's issues. `C` is Chat in a task,
-  // New project on the list and New issue in a project: screens never in
-  // front together, and the newest registration wins.
-  {
-    id: 'new-project',
-    key: 'c',
-    label: 'New project',
-    scope: 'projects',
-  },
-  {
-    id: 'focus-search',
-    key: '/',
-    label: 'Search',
-    hint: 'Then ↑ ↓ to move through the rows, Enter to open one, Esc to leave',
-    scope: 'projects',
-  },
-  {
-    id: 'search-issues',
-    key: '/',
-    label: 'Search issues',
-    scope: 'issues',
-  },
-  {
-    id: 'new-issue',
-    key: 'c',
-    label: 'New issue',
-    scope: 'issues',
-  },
+  // The edition's, each in its own scope (src/edition.js).
+  ...shortcutGroups.flatMap((g) => g.shortcuts.map((sc) => ({ ...sc, scope: g.scope }))),
 ];
 
 /** The scopes the help sheet groups by, in its order. */
-export const SHORTCUT_SCOPES = ['global', 'task', 'projects', 'issues'];
+export const SHORTCUT_SCOPES = ['global', 'task', ...shortcutGroups.map((g) => g.scope)];
 
 /**
  * Which physical key stands for "the command modifier" here.

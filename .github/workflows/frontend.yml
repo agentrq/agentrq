@@ -58,15 +58,41 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Lint
+        # The edition boundary: only src/edition.js reaches src/commercial/.
+        run: npm run lint
+
+      - name: Lint refuses a commercial import from core
+        # Proves the rule above bites: a planted import must fail it.
+        run: |
+          echo "import x from './commercial/index.js'" > src/plantedImport.js
+          echo 'export const y = (n) => import(`./commercial/${n}.js`)' > src/plantedTemplate.js
+          out=$(npx eslint src/plantedImport.js src/plantedTemplate.js 2>&1 || true)
+          rm src/plantedImport.js src/plantedTemplate.js
+          echo "$out"
+          test "$(echo "$out" | grep -c "Core reaches the commercial edition only through src/edition.js")" -eq 2
+
       - name: Test with coverage
         # Thresholds live in vitest.config.js. The scope is the shared app
         # factory and the platform store — the modules both the browser and the
-        # desktop build depend on, where a regression breaks two apps at once.
+        # desktop build depend on, where a regression breaks two apps at once —
+        # and the commercial edition, whole. The tests run the commercial
+        # edition; test/editionOpenSource.test.js runs core with the empty one.
         run: npm run test:coverage
 
       # Both editions' bundles. The commercial one is published only in the
       # dev-commercial image; it is built so a break in it shows up here first.
-      - name: Build
+      - name: Build the commercial edition
+        run: npx vite build --outDir dist-commercial --emptyOutDir
+        env:
+          VITE_EDITION: commercial
+
+      - name: Build the open-source edition
+        run: npm run build
+        env:
+          VITE_EDITION: open-source
+
+      - name: Check each bundle holds its edition's code only
         run: |
-          VITE_EDITION=commercial npm run build
-          npm run build
+          node scripts/edition-bundle.mjs dist-commercial commercial
+          node scripts/edition-bundle.mjs dist open-source

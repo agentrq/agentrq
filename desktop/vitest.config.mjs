@@ -3,8 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { defineConfig } from 'vitest/config'
+import { editionAlias } from '../frontend/edition.vite.js'
 
 export default defineConfig({
+  // The example tests import frontend composables, some of which reach
+  // `@edition` through src/edition.js: the open-source registry, as nothing
+  // here needs the commercial one.
+  resolve: { alias: [editionAlias('open-source')] },
   test: {
     environment: 'node',
     include: ['test/**/*.test.js'],

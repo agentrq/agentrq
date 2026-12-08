@@ -139,6 +139,7 @@ import { computed, inject, reactive } from 'vue'
 import ToggleSwitch from './ToggleSwitch.vue'
 import { CHAT_DANGER_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
+import { adminConfig } from '../edition'
 import { uploadAdminLoginIcon } from '../api'
 import { useToasts } from '../composables/useToasts'
 
@@ -214,17 +215,7 @@ const AFTER = { 'auth.mcpJwtSecret': 'apiJwtSecret' }
  * names is shown above them, after the block's switch, so one a later release
  * adds is never left out. off is said while the block's switch is off.
  */
-const SECTIONS = {
-  projects: {
-    off: 'Projects are off. These limits apply again once they are turned on.',
-    sections: [
-      { title: 'Per team', help: 'How many projects one team may have.', keys: ['maxPerTeam', 'maxActivePerTeam'] },
-      { title: 'Per project', help: 'What one project may hold.', keys: ['maxIssuesPerProject', 'maxMilestonesPerProject', 'maxWorkspacesPerProject', 'maxLinksPerProject'] },
-      { title: 'Per issue', help: 'What one issue may hold.', keys: ['maxLinksPerIssue', 'maxBlockersPerIssue'] },
-      { title: 'Creation rate', help: 'How fast one account may create projects and issues.', keys: ['maxCreatesPerMinute'] },
-    ],
-  },
-}
+const SECTIONS = adminConfig.sections
 
 const sectioned = computed(() => (props.only ? null : SECTIONS[props.path]))
 const sections = computed(() => sectioned.value?.sections.filter((s) => s.keys.some((k) => k in props.fields)) ?? [])
