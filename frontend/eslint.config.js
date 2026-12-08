@@ -37,7 +37,7 @@ const boundary = {
 };
 
 export default [
-  { ignores: ['dist/**', 'dev-dist/**', 'coverage/**', 'public/**', 'node_modules/**'] },
+  { ignores: ['dist/**', 'dist-commercial/**', 'dev-dist/**', 'coverage/**', 'public/**', 'node_modules/**'] },
   // Directives written for linters this config does not run are not its business.
   { linterOptions: { reportUnusedDisableDirectives: 'off' } },
   {
