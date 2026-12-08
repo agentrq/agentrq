@@ -163,7 +163,7 @@ test('an issue filed by one member is worked on in another\'s workspace and foll
 
   // Ada works on it in her workspace: her only one, named, not asked; the
   // assignee stays Bea's.
-  await ada.getByTestId('work-open').click()
+  await ada.getByTestId('issue-header').getByTestId('work-open').click()
   const work = ada.getByTestId('work-modal')
   await expect(work.getByTestId('work-assignee-note')).toContainText('Assigned to Bea; that stays')
   await expect(work.getByTestId('work-single')).toContainText(ws.name)
@@ -178,6 +178,10 @@ test('an issue filed by one member is worked on in another\'s workspace and foll
   await expect(ada.getByTestId('issue-task')).toHaveCount(1)
   await expect(ada.getByTestId('work-open')).toBeDisabled()
   await expect(ada.getByTestId('open-task-note')).toHaveText(`PLT-1 already has an open task in Ada's ${ws.name}`)
+  // The note says why, under the title, and the button names it.
+  await expect(ada.getByTestId('issue-header').getByTestId('open-task-note')).toBeVisible()
+  await expect(ada.getByTestId('work-open')).toHaveAttribute('aria-describedby', 'issue-open-note')
+  await shots(ada, 'issue-open-task')
   await expect(bea.getByTestId('issue-status')).toContainText('Not started')
   await expect(bea.getByTestId('issue-status').locator('..').getByTestId('property-reason')).toHaveText("Follows Ada's open task")
 
@@ -292,7 +296,7 @@ test('an issue filed by one member is worked on in another\'s workspace and foll
   await shots(ada, 'issue-phone')
   await ada.getByTestId('issue-links').scrollIntoViewIfNeeded()
   await sectionShots(ada, ada.getByTestId('issue-links'), 'issue-links-phone')
-  await ada.getByTestId('work-open').click()
+  await ada.getByTestId('issue-header').getByTestId('work-open').click()
   await expect(ada.getByTestId('work-modal')).toBeVisible()
   await shots(ada, 'work-on-it-phone')
 
