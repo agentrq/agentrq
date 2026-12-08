@@ -57,6 +57,7 @@ drift apart silently.
   `data-tauri-drag-region="false"`, or the drag region swallows the click. CSS
   `app-region` does nothing there: WKWebView ignores it.
 - **The renderer build must alias `@edition`.** `frontend/src/edition.js`
-  imports it, and only `frontend/vite.config.js` resolves it. The renderer
-  config adds `editionAlias()` from `frontend/edition.vite.js`, or the build
-  fails to resolve it. `VITE_EDITION=commercial` picks the commercial edition.
+  imports it, and only a config with `editionAlias()` from
+  `frontend/edition.vite.js` resolves it (`desktop/vitest.config.mjs` too, for
+  the example tests). The renderer config adds it and `editionGuard()`, or the
+  build fails to resolve it. `VITE_EDITION=commercial` picks the commercial edition.
