@@ -129,6 +129,16 @@
                     :title="terminalWaiting ? 'Claude Code is waiting for you in its terminal' : terminalLabel">
               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0021 18V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v12a2.25 2.25 0 002.25 2.25z" /></svg>
             </button>
+            <!-- The same icon in the offline grey, while no agent runs here:
+                 it opens the start panel, which a phone otherwise keeps
+                 hidden behind the task list. A wide screen already shows it. -->
+            <button v-else-if="isMobile && !isAgentConnected && !workspace?.archivedAt"
+                    @click="openStartAgent"
+                    data-test="workspace-start-agent"
+                    class="h-8 w-8 text-gray-400 dark:text-zinc-500 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center"
+                    title="Start an agent" aria-label="Start an agent">
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0021 18V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v12a2.25 2.25 0 002.25 2.25z" /></svg>
+            </button>
             <button v-if="!workspace?.archivedAt" @click="router.push(`/workspaces/${workspaceId}/settings`)" class="h-8 w-8 text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center" title="Workspace Settings">
               <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /></svg>
             </button>
@@ -157,7 +167,7 @@
       <!-- Content Area (Split Pane) -->
       <div class="flex flex-col @min-[48rem]:flex-row flex-1 min-h-0 w-full bg-transparent">
         <!-- Tasks Sidebar (Left Pane) -->
-        <div v-show="!isFullPane && (!selectedTaskId || !isMobile)" class="w-full @min-[48rem]:w-96 shrink-0 h-full flex flex-col min-h-0 bg-transparent @min-[48rem]:border-r border-gray-100 dark:border-zinc-800">
+        <div v-show="!isFullPane && (!selectedTaskId || !isMobile) && !(startAgentShown && isMobile)" class="w-full @min-[48rem]:w-96 shrink-0 h-full flex flex-col min-h-0 bg-transparent @min-[48rem]:border-r border-gray-100 dark:border-zinc-800">
           
           <!-- Task Feed Area -->
           <div class="flex-1 flex flex-col min-h-0 overflow-hidden">
@@ -177,14 +187,21 @@
         </div>
         </div>
     <!-- Task Detail / Analytics Pane (Right) -->
-    <div v-show="selectedTaskId || isFullPane || !isMobile"
+    <div v-show="selectedTaskId || isFullPane || !isMobile || startAgentShown"
          class="flex-1 min-w-0 flex flex-col h-full bg-transparent">
       <router-view v-if="selectedTaskId || isFullPane" />
       
       <!-- Empty state when no task is selected -->
-      <div v-else class="flex-1 min-h-0 overflow-y-auto custom-scrollbar flex flex-col items-center justify-center-safe m-4 md:mb-0 p-8 text-center h-full bg-gray-50 dark:bg-zinc-900/50 rounded-sm border border-dashed border-gray-200 dark:border-zinc-800 animate-in fade-in zoom-in-95 duration-500">
+      <div v-else class="relative flex-1 min-h-0 overflow-y-auto custom-scrollbar flex flex-col items-center justify-center-safe m-4 md:mb-0 p-8 text-center h-full bg-gray-50 dark:bg-zinc-900/50 rounded-sm border border-dashed border-gray-200 dark:border-zinc-800 animate-in fade-in zoom-in-95 duration-500">
         
         <template v-if="!isAgentConnected">
+          <!-- A phone shows this pane instead of the list: the way back. -->
+          <button v-if="startAgentShown && isMobile" type="button" @click="closeStartAgent"
+                  data-test="start-agent-back"
+                  class="absolute top-2 left-2 h-7 pr-2 flex items-center gap-1 text-xs font-bold text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white transition-colors">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" /></svg>
+            Back to tasks
+          </button>
           <!-- Folded away while the start form is open: its own heading
                says the same, and the form needs the room. -->
           <template v-if="!startFormOpen">
@@ -366,6 +383,20 @@ const terminalWaiting = computed(() => workspace.value?.agentAsking === true);
 const canStartAgent = ref(false);
 const noMachine = ref(false);
 const startFormOpen = ref(false);
+
+// Asked for from the header's offline terminal icon. In the URL, so a phone's
+// back button returns to the list; gone once an agent connects.
+const startAgentShown = computed(() => route.query.start === 'agent' && !isAgentConnected.value);
+function openStartAgent() {
+  router.push(withTeam({
+    path: `/workspaces/${workspaceId.value}`,
+    query: { ...route.query, start: 'agent' },
+  }, teamIdOf(route)));
+}
+function closeStartAgent() {
+  const { start: _start, ...query } = route.query;
+  router.push(withTeam({ path: `/workspaces/${workspaceId.value}`, query }, teamIdOf(route)));
+}
 
 /**
  * What extensions offer for this workspace.
