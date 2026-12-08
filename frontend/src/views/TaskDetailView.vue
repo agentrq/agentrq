@@ -483,10 +483,11 @@
                      <template v-if="m.metadata.mode === 'secret'">
                        <p class="text-[11px] text-gray-600 dark:text-zinc-400">The agent asks for the secret <span class="font-mono font-semibold text-gray-900 dark:text-zinc-100 break-all">{{ m.metadata.secretName }}</span>. You enter it on AgentRQ's secure page; the agent gets only its name.</p>
                        <div v-if="!isTeamMode" class="flex flex-wrap gap-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
-                          <RouterLink :to="`/secrets/request/${requestToken(m.metadata.url)}`" data-test="elicit-secret-open" :class="CHAT_PRIMARY_BUTTON">
+                          <RouterLink v-if="requestToken(m.metadata.url)" :to="`/secrets/request/${requestToken(m.metadata.url)}`" data-test="elicit-secret-open" :class="CHAT_PRIMARY_BUTTON">
                             Open the secure page
                           </RouterLink>
-                          <button @click="submitElicitation(m, 'decline')" :disabled="!!workspace.archivedAt" data-test="elicit-secret-decline"
+                          <p v-else data-test="elicit-secret-no-link" class="self-center text-[11px] text-gray-500 dark:text-zinc-400">The link is missing: decline, and the agent can ask again.</p>
+                          <button @click="declineSecret(m)" :disabled="!!workspace.archivedAt" data-test="elicit-secret-decline"
                                   class="px-3 py-1.5 rounded-sm bg-white dark:bg-zinc-800 hover:bg-gray-50 dark:hover:bg-zinc-700 text-gray-700 dark:text-zinc-100 border border-gray-200 dark:border-zinc-700 text-[10px] font-semibold transition-all disabled:opacity-50 shadow-sm">
                             Decline
                           </button>
@@ -1108,7 +1109,7 @@ import { isInlineImage } from '../composables/useAttachmentDownload';
 import AttachmentPreview from '../components/AttachmentPreview.vue';
 import LoadingState from '../components/LoadingState.vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, sendA2uiAction, stopTask, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY, TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY } from '../api';
+import { getWorkspace, fetchTasks, archiveWorkspace, unarchiveWorkspace, updateWorkspace, getWorkspaceToken, getTask, listTaskToolCalls, updateTaskStatus, respondToTask, getAttachmentUrl, sendPermissionVerdict, respondToElicitation, declineSecretRequest, sendA2uiAction, stopTask, updateTaskAllowAllCommands, fetchUser, forkTask, TELEMETRY_UI_COPY_MARKDOWN, TELEMETRY_UI_SHORTCUT_USE, TELEMETRY_UI_TRAJECTORY_VIEW, TELEMETRY_UI_MESSAGE_REACT, TELEMETRY_UI_PLAN_COMMENT, TELEMETRY_UI_TASK_LINK_OPEN, TELEMETRY_UI_AUTOSCROLL_PAUSE, TELEMETRY_UI_SELECTION_QUOTE, TELEMETRY_UI_SELECTION_COPY, TELEMETRY_UI_TOOL_ACTIVITY_INSPECT, TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY } from '../api';
 import { useTooltipStore } from '../stores/tooltipStore';
 import { useToasts } from '../composables/useToasts';
 import { useViewport } from '../composables/useViewport';
@@ -2176,6 +2177,22 @@ async function submitElicitation(m, action) {
     if (err.closed) markAnswered(requestId, { status: 'cancel' });
     if (err.closed && action === 'cancel') notifySuccess('Dismissed');
     else notifyError('Failed to send response: ' + err.message);
+  }
+}
+
+// Declines a request for a secret by its link, which closes the link too:
+// answering the question alone would leave it open, and a value saved there
+// after. A link gone already (used or expired) leaves the question only.
+async function declineSecret(m) {
+  const token = requestToken(m.metadata.url);
+  if (!token) return submitElicitation(m, 'decline');
+  try {
+    await declineSecretRequest(token);
+    markAnswered(m.metadata.requestId, { status: 'decline' });
+    notifySuccess('Declined');
+  } catch (err) {
+    if (err.status === 404) return submitElicitation(m, 'decline');
+    notifyError('Failed to send response: ' + err.message);
   }
 }
 
