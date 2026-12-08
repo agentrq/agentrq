@@ -350,6 +350,22 @@ describe('PropertyMenu', () => {
     expect(trigger(plain).getAttribute('aria-describedby')).toBeNull();
   });
 
+  it('stays within its column, a long value cut short, its whole label in the tooltip only when asked', async () => {
+    const long = [{ value: 'i1', label: 'PLT-1 A title long enough to run past the column it sits in' }];
+    const r = mount(PropertyMenu, { modelValue: 'i1', options: long, ariaLabel: 'Parent', fullTitle: true });
+    const b = trigger(r);
+    expect(r.el.firstElementChild.classList.contains('max-w-full')).toBe(true);
+    // Its padding hangs past the column as far as its negative margin.
+    expect(b.classList.contains('max-w-[calc(100%+0.75rem)]')).toBe(true);
+    expect(b.classList.contains('-mx-1.5')).toBe(true);
+    expect(r.$('[data-test=property-value]').classList.contains('truncate')).toBe(true);
+    expect(r.$('[data-test=property-value]').getAttribute('title')).toBe(long[0].label);
+
+    expect(statusMenu().$('[data-test=property-value]').getAttribute('title')).toBeNull();
+    const none = mount(PropertyMenu, { modelValue: '', options: long, placeholder: 'No parent', fullTitle: true });
+    expect(none.$('[data-test=property-value]').getAttribute('title')).toBeNull();
+  });
+
   it('as a dialog\'s field: full width, 42px, a chevron, a menu on the right', async () => {
     const r = mount(PropertyMenu, { modelValue: 'none', options: PRIORITIES, field: true, align: 'right', dataTest: 'priority-field' });
     const b = r.$('[data-test=priority-field]');

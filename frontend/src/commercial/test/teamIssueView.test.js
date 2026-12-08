@@ -83,7 +83,7 @@ vi.mock('../components/projects/LinkGroups.vue', () => standIn('LinkGroups', ['l
 vi.mock('../components/projects/AddLinkModal.vue', () => standIn('AddLinkModal', ['show', 'teamId', 'issueId', 'links']));
 // A menu draws its icon slot for no option and for each option, as the real
 // one does for its button and its list.
-vi.mock('../components/projects/PropertyMenu.vue', () => standIn('PropertyMenu', ['modelValue', 'options', 'ariaLabel', 'placeholder', 'disabled', 'reason', 'lockedTip'], {
+vi.mock('../components/projects/PropertyMenu.vue', () => standIn('PropertyMenu', ['modelValue', 'options', 'ariaLabel', 'placeholder', 'disabled', 'reason', 'lockedTip', 'fullTitle'], {
   keyOf: (p) => `menu:${p.ariaLabel}`,
   draw: (p, slots, hh) => [
     slots.icon?.({ option: null }),
@@ -255,6 +255,9 @@ describe('TeamIssueView', () => {
     expect(stub('menu:Project').props.options.map((o) => o.value)).toEqual(['p1', 'p3']);
     // An issue is not its own parent.
     expect(stub('menu:Parent').props.options.map((o) => o.value)).toEqual(['', 'i9']);
+    // A parent's title can be long: cut short, whole in its tooltip.
+    expect(stub('menu:Parent').props.fullTitle).toBe(true);
+    expect(stub('menu:Status').props.fullTitle).toBeUndefined();
     // With sub-issues of its own, it can't become one.
     expect(stub('menu:Parent').props.disabled).toBe(true);
     expect(stub('menu:Parent').props.lockedTip).toBe('It has sub-issues of its own:\none level only');
