@@ -473,6 +473,10 @@ func TestTeamIssueKeyRoute_NoneWithoutProjects(t *testing.T) {
 	if _, got := call(t, app, aliceID, http.MethodGet, team, ""); got["name"] != "core" || got["version"] != float64(1) {
 		t.Errorf("after the refused keys, the team is %v", got)
 	}
-	status, body := call(t, app, daveID, http.MethodPatch, team, `{"name":"mine","issueKey":"ENG","version":1}`)
-	expectStatus(t, "a stranger's rename and key", status, http.StatusNotFound, body)
+	// A stranger's team is not found, the key alone or with a rename, as
+	// in an edition with keys.
+	for _, rq := range []string{`{"name":"mine","issueKey":"ENG","version":1}`, `{"issueKey":"ENG","version":1}`} {
+		status, body := call(t, app, daveID, http.MethodPatch, team, rq)
+		expectStatus(t, "a stranger's "+rq, status, http.StatusNotFound, body)
+	}
 }
