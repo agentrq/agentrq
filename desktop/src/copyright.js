@@ -57,12 +57,26 @@ export const SPDX_APACHE = 'SPDX-License-Identifier: Apache-2.0'
 /** The AGPL line before the commercial licence was named in it; `--fix` upgrades it in place. */
 export const SPDX_AGPL_ONLY = 'SPDX-License-Identifier: AGPL-3.0-only'
 
+/**
+ * The commercial edition's folders are licensed only under LICENSE-COMMERCIAL.
+ * The dual line there would offer them under the AGPL, and this line anywhere
+ * else would take the AGPL away from code that has it: both are refused.
+ */
+export const SPDX_COMMERCIAL = 'SPDX-License-Identifier: LicenseRef-AgentRQ-Commercial'
+
+const COMMERCIAL = /^(backend\/commercial|frontend\/src\/commercial)\//
 const AGPL = /^(backend|desktop|frontend)\//
 const APACHE = /^(daemon|installers|wasm-hooks)\//
+
+/** Whether a path is in one of the commercial edition's folders. */
+export function isCommercial(path) {
+  return COMMERCIAL.test(String(path ?? ''))
+}
 
 /** Every line this file's notice has: the two above, and the licence where it applies. */
 export function noticeLinesFor(path) {
   const name = String(path ?? '')
+  if (COMMERCIAL.test(name)) return [...NOTICE_LINES, SPDX_COMMERCIAL]
   if (AGPL.test(name)) return [...NOTICE_LINES, SPDX]
   if (APACHE.test(name)) return [...NOTICE_LINES, SPDX_APACHE]
   return NOTICE_LINES
@@ -135,7 +149,52 @@ export function carriesNotice(contents, path, within = 8) {
     .map((line) => line.trim())
   const block = wanted.split('\n').map((line) => line.trim())
 
+  if (head.some((line) => isRefused(line, path))) return false
   return head.some((_, at) => block.every((line, n) => head[at + n] === line))
+}
+
+/**
+ * What the check prints when files fail: each file under the header it should
+ * carry, since that depends on where the file is. Grouped, so forty files in
+ * one folder show their header once.
+ */
+export function failureReport(paths, shown = 40) {
+  const groups = new Map()
+  for (const path of paths) {
+    const key = noticeLinesFor(path).join('\n')
+    groups.set(key, [...(groups.get(key) ?? []), path])
+  }
+  const count = paths.length
+  const out = [`✗ ${count} file${count === 1 ? '' : 's'} without the copyright notice their folder needs:`]
+  for (const [lines, files] of groups) {
+    out.push('', 'Expected, exactly:', '', ...lines.split('\n').map((line) => `    ${line}`))
+    out.push('', `and never: ${refusedLineFor(files[0])}`, '', 'in:', '')
+    for (const path of files.slice(0, shown)) out.push(`    ${path}`)
+    if (files.length > shown) out.push(`    … and ${files.length - shown} more`)
+  }
+  out.push('', 'Run: node desktop/scripts/copyright.mjs --fix')
+  return out.join('\n')
+}
+
+/** The licence line this path must never carry: the dual one in a commercial folder, the commercial-only one elsewhere. */
+export function refusedLineFor(path) {
+  return isCommercial(path) ? SPDX : SPDX_COMMERCIAL
+}
+
+/** A line of a file, without the comment around it. */
+const uncommented = (line) =>
+  line
+    .trim()
+    .replace(/^(\/\/+|#|\/\*+|\*|<!--)\s*/, '')
+    .replace(/\s*(-->|\*\/)$/, '')
+
+const isRefused = (line, path) => uncommented(line) === refusedLineFor(path)
+
+/** The file without a refused licence line near its top. */
+function withoutRefused(text, path, within = 8) {
+  const lines = text.split('\n')
+  const head = lines.slice(0, within).filter((line) => !isRefused(line, path))
+  return [...head, ...lines.slice(within)].join('\n')
 }
 
 /**
@@ -149,16 +208,21 @@ export function carriesNotice(contents, path, within = 8) {
  */
 export function withNotice(contents, path) {
   const text = String(contents ?? '')
-  if (!noticeFor(path) || carriesNotice(text, path)) return text
+  const wanted = noticeFor(path)
+  if (!wanted || carriesNotice(text, path)) return text
 
-  // A notice with the AGPL-only line is upgraded in place, and one written
-  // before the licence line existed is completed in place; neither is given a
-  // second notice, or a second licence line.
+  // A notice under another licence line (a file moved into or out of a
+  // commercial folder, or an AGPL-only line) is rewritten in place, and one
+  // written before the licence line existed is completed in place; neither is
+  // given a second notice, or a second licence line. The dual line comes before
+  // the AGPL-only one, which is its prefix.
   const comment = COMMENT[extensionOf(path)]
-  const agplOnly = comment([...NOTICE_LINES, SPDX_AGPL_ONLY])
-  if (text.includes(agplOnly)) return text.replace(agplOnly, noticeFor(path))
+  for (const spdx of [SPDX, SPDX_COMMERCIAL, SPDX_APACHE, SPDX_AGPL_ONLY]) {
+    const other = comment([...NOTICE_LINES, spdx])
+    if (text.includes(other)) return withoutRefused(text.replace(other, wanted), path)
+  }
   const before = comment(NOTICE_LINES)
-  if (text.includes(before)) return text.replace(before, noticeFor(path))
+  if (text.includes(before)) return withoutRefused(text.replace(before, wanted), path)
 
-  return `${noticeFor(path)}\n\n${text}`
+  return `${wanted}\n\n${withoutRefused(text, path)}`
 }

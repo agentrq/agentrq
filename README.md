@@ -623,4 +623,6 @@ AgentRQ is dual-licensed:
 - **Open source:** [AGPL-3.0-only](LICENSE).
 - **Commercial:** a [commercial licence](LICENSE-COMMERCIAL) from Contextual, Inc., for proprietary use without the AGPL's obligations. It lets you modify the source for internal use while your subscription lasts, without changing its branding or licensing, though Contextual makes no warranty that updates will apply to modified code. Contact [hi@agentrq.com](mailto:hi@agentrq.com).
 
+The commercial edition's code — [`backend/commercial/`](backend/commercial) and [`frontend/src/commercial/`](frontend/src/commercial), today Team Projects — is licensed **only** under the [commercial licence](LICENSE-COMMERCIAL), not the AGPL. Its source is in this repository for anyone to read; the open-source build (`go build` with no tag, and the web app without `VITE_EDITION=commercial`) leaves it out.
+
 The [`agentrqd`](daemon) machine daemon, the desktop and `agentrqd` [install scripts](installers), and the separately published packages — the [`agentrq-ws`](cli/agentrq-ws) command-line client and the plugins under [`plugins/`](plugins) — keep their own Apache-2.0 licence.
