@@ -87,6 +87,10 @@ func TestWorkspaceServer_ServesTheWorkspaceSkill(t *testing.T) {
 	}
 }
 
+// projectTerms are the words only the project and issue tools bring to a
+// skill; an issue or a project in general ("search issues") is not one.
+var projectTerms = regexp.MustCompile("(?i)`(project|issue)`|project_?id|issue_?id|issue key|team projects?|milestone_?id|addMilestone|their milestones|sub-issue|commercial edition")
+
 // The workspace skill names the project and issue tools only on a server
 // that has them: without them (the open-source edition) its table, its
 // references and the lines about them are gone; an extension adding them
@@ -121,6 +125,21 @@ func TestWorkspaceServer_SkillNamesOnlyItsTools(t *testing.T) {
 	for _, name := range []string{"project", "issue"} {
 		if _, err := read(cs, "skill://agentrq/references/"+name+".md"); err == nil {
 			t.Errorf("without the tools, the %s reference is served", name)
+		}
+	}
+	// Nor does any other file it serves, wherever a line about them might
+	// be added: the words that only those tools bring.
+	served, err := cs.ListResources(ctx, nil)
+	if err != nil || len(served.Resources) < 2 {
+		t.Fatalf("resources = %v, %v", served, err)
+	}
+	for _, r := range served.Resources {
+		text, err := read(cs, r.URI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := projectTerms.FindString(text); m != "" {
+			t.Errorf("without the tools, %s names %q", r.URI, m)
 		}
 	}
 	if ps.builtinSkills() != ps.builtinSkills() {

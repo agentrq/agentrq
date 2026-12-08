@@ -8,6 +8,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -28,6 +29,10 @@ func fakeProjects(h Host) Extension {
 	}
 	return Extension{Tools: []Tool{tool("project"), tool("issue")}, Instructions: "- `project`, `issue`: the person's teams' projects and issues.\n"}
 }
+
+// projectTerms are the words only the project and issue tools bring to a
+// skill; an issue or a project in general ("any issues found") is not one.
+var projectTerms = regexp.MustCompile("(?i)`(project|issue)`|project_?id|issue_?id|issue key|team projects?|milestone_?id|addMilestone|their milestones|sub-issue|commercial edition")
 
 // supervisorSession connects a client to the supervisor New builds, with
 // the fake extension or none, and returns it with the page the setup
@@ -139,6 +144,27 @@ func TestExtension_ProjectTools(t *testing.T) {
 		}
 		if !strings.Contains(text, "| `pano` |") || !strings.Contains(text, "| `help` |") {
 			t.Errorf("enabled=%v: the supervisor skill lost other tools:\n%s", enabled, text)
+		}
+		// Off, no file the server serves names what only those tools bring.
+		served, err := cs.ListResources(ctx, nil)
+		if err != nil || len(served.Resources) < 2 {
+			t.Fatalf("resources = %v, %v", served, err)
+		}
+		named := false
+		for _, r := range served.Resources {
+			rs, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: r.URI})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m := projectTerms.FindString(rs.Contents[0].Text); m != "" {
+				named = true
+				if !enabled {
+					t.Errorf("Projects off, %s names %q", r.URI, m)
+				}
+			}
+		}
+		if named != enabled {
+			t.Errorf("enabled=%v: a skill file names the tools' terms = %v", enabled, named)
 		}
 
 		// A trigger may name a project only beside the project tool: the
