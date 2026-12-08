@@ -27,8 +27,10 @@ if (process.env.QA_BACKEND_CMD) {
 } else {
   command = join(dataDir, 'agentrq-qa-server')
   args = []
-  // The commercial edition, as make dev and the published builds are.
-  execFileSync('go', ['build', '-tags', 'commercial', '-o', command, '.'], { stdio: 'inherit' })
+  // The edition the frontend is (playwright.config.js): commercial, as make
+  // dev and the published builds are, unless VITE_EDITION=open-source.
+  const tags = (process.env.VITE_EDITION || 'commercial') === 'commercial' ? ['-tags', 'commercial'] : []
+  execFileSync('go', ['build', ...tags, '-o', command, '.'], { stdio: 'inherit' })
 }
 
 let child
