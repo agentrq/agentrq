@@ -170,9 +170,7 @@ while it is still `cron`. Undo either and every instance spawns the run.
   names it. Every other caller — both MCP servers, WebMCP, Slack — must refuse a
   blank title itself before calling `CreateTask`, or agents get `Untitled` tasks.
 - **The two servers' `create` default opposite ways**: the workspace one to
-  `agent` (the caller), CoreMCP's to `human`. Each states its default in the
-  tool description and help, and answers the assignee; an agent that could not
-  see it filed its error reports for the human onto itself.
+  `agent`, CoreMCP's to `human`. Each must say so in its description and help.
 
 ## `StartPoller` is not the only thing that pushes a task's first message
 

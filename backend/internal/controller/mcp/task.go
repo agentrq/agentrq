@@ -17,7 +17,7 @@ const TaskToolDescription = "Work on this workspace's tasks and talk to the huma
 	"updateStatus {taskId, status}: 'ongoing' when you start, 'completed' when you finish, 'blocked' when you need the human. " +
 	"updateBody {taskId, body}: a new description, only while the task is not started. " +
 	"reply {taskId, text}: a message to the task; the human sees only these. Add `ui`, a card as a JSON array of A2UI messages, not one object (help task.reply), when it has structure: progress, results, a choice. " +
-	"elicit {taskId, message, mode}: asks the human and waits for the answer. getAttachment {taskId, attachmentId}: a task's attachment. create {title, body, assignee}: a new task, the agent's own unless assignee is human. " +
+	"elicit {taskId, message, mode}: asks the human and waits for the answer. getAttachment {taskId, attachmentId}: a task's attachment. create {title, body}: a new task, the agent's own unless assignee is human. " +
 	"taskId is the chat_id a task arrives with."
 
 // TaskCLIHint points a workspace's agent at agentrq-ws for attachments, which

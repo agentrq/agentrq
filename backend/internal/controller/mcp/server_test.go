@@ -228,8 +228,7 @@ func TestWorkspaceServer_HandleCreateTask(t *testing.T) {
 
 // An assignee that is neither agent nor human is refused before anything is
 // stored, with the fields create takes and its example, so one retry gets it
-// right. The supervisor once filed a report for the human that landed on
-// itself, the default; the refusal names that default.
+// right.
 func TestWorkspaceServer_HandleCreateTask_RefusesAnUnknownAssignee(t *testing.T) {
 	ps := &WorkspaceServer{
 		createTask: func(context.Context, entity.Task) (entity.Task, error) {

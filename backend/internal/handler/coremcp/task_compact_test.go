@@ -214,8 +214,7 @@ func TestTaskTool_HelpOffersVerboseOnEveryChangingAction(t *testing.T) {
 }
 
 // create's help names its default, human, as the workspace server's names its
-// own, agent: an agent that could not see the default filed its reports for
-// the human onto itself.
+// own, agent.
 func TestTaskTool_CreateHelpNamesTheDefaultAssignee(t *testing.T) {
 	srv := &WorkspaceServer{crud: &busyTaskCrud{}}
 	res := toolResult(srv.handleTask(authedContext(), nil, TaskParams{Action: "help", Payload: map[string]any{"topic": "create"}}))
