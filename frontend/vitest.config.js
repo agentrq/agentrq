@@ -264,6 +264,7 @@ export default defineConfig({
         'src/components/SecretValueInput.vue',
         'src/views/SecretRequestView.vue',
         'src/utils/secrets.js',
+        'src/utils/publicPage.js',
         'src/components/ClockInput.vue',
         'src/components/DateTimeInput.vue',
         'src/views/TeamAnalyticsView.vue',

@@ -169,7 +169,7 @@ onWebMCPChange(() => load({ quiet: true }))
             </p>
           </div>
           <span class="w-24 shrink-0 text-right text-[11px] text-gray-400 dark:text-zinc-500 tabular-nums" :title="when(s.updatedAt)">Updated {{ timeAgo(s.updatedAt) }}</span>
-          <div class="flex gap-2 shrink-0 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+          <div data-test="secret-actions" class="flex gap-2 shrink-0 pl-7 sm:pl-0 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
             <button type="button" data-test="secret-rotate" :aria-label="`Rotate ${s.name}`" :class="CHAT_SECONDARY_BUTTON" @click="openDialog(s)">Rotate</button>
             <button type="button" data-test="secret-delete" :aria-label="`Delete ${s.name}`" :class="CHAT_DANGER_BUTTON" @click="deleting = s">Delete</button>
           </div>

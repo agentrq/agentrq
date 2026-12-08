@@ -556,6 +556,7 @@
 import { ref, computed, onMounted, onUnmounted, provide, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useRegisterSW } from 'virtual:pwa-register/vue'
+import { opensPublicPage } from './utils/publicPage'
 import { progressLabel } from './desktop/useDesktopUpdates'
 import { withUpdateProgress } from './composables/usePwaUpdateProgress'
 import { loadTimeFormat } from './composables/useTimeFormat'
@@ -1092,7 +1093,7 @@ const closeOverlaysOnEscape = (e) => {
 // Handled per event rather than by watching the buffer. Reacting to a
 // transition means seeing every event, and a watcher only ever showed the
 // handler the last one in the flush.
-const { connect, disconnect, isConnected, onEvent } = useEventBus(undefined, { buffer: false, isPublicPage: () => isLoginPage.value })
+const { connect, disconnect, isConnected, onEvent } = useEventBus(undefined, { buffer: false, isPublicPage: () => isLoginPage.value || opensPublicPage(router) })
 
 // A stream toast names the workspace it happened in, as the card's eyebrow.
 const showStreamToast = (toast) => notifyEvent(toast, workspaceStore.getWorkspace(toast.workspaceId)?.name ?? '')

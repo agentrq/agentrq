@@ -194,6 +194,8 @@ describe('SecretsPanel', () => {
     expect(q(rows[0], 'secret-uses').querySelector('[title]').title).toBe('Hook 3 and Hook 4')
     expect(q(rows[1], 'secret-uses').textContent.trim()).toBe('Not used')
     expect(rows[0].textContent).toContain('Updated 3d ago')
+    // Wrapped under the name on a phone, the actions start in its column.
+    expect(q(rows[0], 'secret-actions').classList).toContain('pl-7')
   })
 
   it('names the time of the last update by the account\'s clock', async () => {
