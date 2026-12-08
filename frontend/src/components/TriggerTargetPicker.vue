@@ -23,13 +23,13 @@
       <svg class="w-3 h-3 shrink-0 text-gray-400 dark:text-zinc-500 transition-transform" :class="open ? 'rotate-180' : ''" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
     </button>
 
-    <div v-if="open" data-test="trigger-target-menu"
-         class="absolute top-full left-0 mt-1 z-[130] w-full min-w-[16rem] bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-700/70 rounded-xl shadow-[0_12px_32px_-8px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)] p-1">
+    <div v-if="open" ref="menu" data-test="trigger-target-menu"
+         class="fixed top-0 left-0 z-[130] flex flex-col w-64 max-w-[calc(100vw-1rem)] bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-700/70 rounded-xl shadow-[0_12px_32px_-8px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)] p-1">
       <input v-if="searchable" ref="search" v-model="query" type="text" data-test="trigger-target-search" :placeholder="`Search ${WHAT}`"
              :aria-label="`Search ${WHAT}`" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="true"
              :aria-controls="listId" :aria-activedescendant="shown[active] ? optionId(active) : null"
              class="w-full mb-1 px-2 py-1.5 text-xs bg-gray-50 dark:bg-zinc-800/60 border border-gray-200 dark:border-zinc-700 rounded-md text-gray-900 dark:text-zinc-100 placeholder-gray-400 dark:placeholder-zinc-500 outline-none focus:border-gray-400 dark:focus:border-zinc-500" />
-      <div ref="list" :id="listId" role="listbox" :aria-label="ariaLabel" class="max-h-72 overflow-y-auto custom-scrollbar">
+      <div ref="list" :id="listId" role="listbox" :aria-label="ariaLabel" class="min-h-0 max-h-72 overflow-y-auto custom-scrollbar">
         <div v-for="g in groups" :key="g.key" role="group" :aria-labelledby="`${id}-${g.key}`" data-test="trigger-target-group">
           <div :id="`${id}-${g.key}`" role="presentation"
                class="px-2 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-zinc-500 truncate">{{ g.label }}</div>
@@ -60,6 +60,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { triggerTargets } from '../edition';
 import { fieldClass } from '../utils/formStyles';
 import { SEARCH_THRESHOLD, isTypeaheadKey, stepIndex, typeaheadIndex } from '../composables/usePicker';
+import { keepInList, useAnchoredMenu } from '../composables/useAnchoredMenu';
 
 // What the menu offers: workspaces, and projects where the edition has them.
 const WHAT = triggerTargets ? 'workspaces and projects' : 'workspaces';
@@ -92,6 +93,7 @@ const root = ref(null);
 const trigger = ref(null);
 const search = ref(null);
 const list = ref(null);
+const menu = ref(null);
 const open = ref(false);
 const query = ref('');
 const active = ref(-1);
@@ -155,6 +157,7 @@ function close(refocus = true) {
 }
 
 const toggle = () => (open.value ? close() : show());
+useAnchoredMenu({ open, trigger, menu, away: () => close(false) });
 
 function pick(it) {
   emit('update:modelValue', it.value);
@@ -163,7 +166,7 @@ function pick(it) {
 
 // The active row kept in sight as the arrows move it.
 function reveal() {
-  list.value?.querySelector(`[data-index="${active.value}"]`)?.scrollIntoView?.({ block: 'nearest' });
+  keepInList(list.value, list.value?.querySelector(`[data-index="${active.value}"]`));
 }
 
 function move(i) {

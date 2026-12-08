@@ -17,7 +17,7 @@ const TaskToolDescription = "Work on this workspace's tasks and talk to the huma
 	"updateStatus {taskId, status}: 'ongoing' when you start, 'completed' when you finish, 'blocked' when you need the human. " +
 	"updateBody {taskId, body}: a new description, only while the task is not started. " +
 	"reply {taskId, text}: a message to the task; the human sees only these. Add `ui`, a card as a JSON array of A2UI messages, not one object (help task.reply), when it has structure: progress, results, a choice. " +
-	"elicit {taskId, message, mode}: asks the human and waits for the answer. getAttachment {taskId, attachmentId}: a task's attachment. create {title, body}: a new task. " +
+	"elicit {taskId, message, mode}: asks the human and waits for the answer. getAttachment {taskId, attachmentId}: a task's attachment. create {title, body}: a new task, the agent's own unless assignee is human. " +
 	"taskId is the chat_id a task arrives with."
 
 // TaskCLIHint points a workspace's agent at agentrq-ws for attachments, which
@@ -38,7 +38,7 @@ type TaskParams struct {
 // tool it replaced, with that tool's parameters as its payload.
 func (ps *WorkspaceServer) taskActions() []ToolAction {
 	return []ToolAction{
-		NewToolAction("create", "Create a task for the human or the agent, optionally scheduled. Returns its ID.", ps.handleCreateTask).
+		NewToolAction("create", "Create a task, optionally scheduled: the agent's own unless assignee is human. Returns its ID and assignee.", ps.handleCreateTask).
 			WithExample(`{"title": "Review the release notes", "body": "Check the v0.9.20 notes before Friday.", "assignee": "human"}`),
 		NewToolAction("get", "Get a task, or with no taskId the next not started task assigned to the agent (dequeues the work queue).", ps.handleGetTask).
 			WithExample(`{"taskId": "0kGogHmaqvZ", "includeConversation": true, "limit": 10}`),
@@ -55,6 +55,16 @@ func (ps *WorkspaceServer) taskActions() []ToolAction {
 		NewToolAction("getAttachment", "Get an attachment of a task: its name, type and public link, or its content as base64 or plain text.", ps.handleGetAttachment).
 			WithExample(`{"taskId": "0kGogHmaqvZ", "attachmentId": "att_1"}`),
 	}
+}
+
+// taskActionUsage is the usage a refusal of the task action name ends with.
+func (ps *WorkspaceServer) taskActionUsage(name string) string {
+	for _, a := range ps.taskActions() {
+		if a.Name == name {
+			return a.usage()
+		}
+	}
+	return ""
 }
 
 func (ps *WorkspaceServer) handleTask(ctx context.Context, req *mcp.CallToolRequest, p TaskParams) (*mcp.CallToolResult, any, error) {

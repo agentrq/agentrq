@@ -69,6 +69,13 @@ export default {
         { id: 'new-issue', key: 'c', label: 'New issue' },
       ],
     },
+    {
+      scope: 'issue',
+      title: 'On an issue',
+      shortcuts: [
+        { id: 'work-on-issue', key: 's', label: 'Work on it in my workspace', hint: 'Starts a task on it in one of your workspaces' },
+      ],
+    },
   ],
 
   // An event's trigger may create an issue in one of the person's teams' projects.

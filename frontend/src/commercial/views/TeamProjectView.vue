@@ -43,7 +43,7 @@
         <button type="button" class="shrink-0 font-semibold underline underline-offset-2" data-test="project-reload" @click="reload">Reload</button>
       </div>
 
-      <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
+      <div class="group/title w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4" data-test="project-header">
         <div class="flex flex-col min-w-0 flex-1">
           <router-link :to="link('/projects')" class="self-start text-xs text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-100 mb-1" data-test="project-back">Projects</router-link>
           <div class="flex items-center gap-2.5 min-w-0">
@@ -70,17 +70,19 @@
           </div>
         </div>
         <div class="shrink-0 flex items-center gap-1">
-          <button type="button" :class="ICON_BUTTON" aria-label="Edit project" data-test="project-edit" @mouseenter="tip($event, 'Edit name, description, icon')" @mouseleave="tooltip.hide()" @click="editing = true">
-            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="PENCIL" /></svg>
-          </button>
-          <button type="button" :class="ICON_BUTTON" :aria-label="archived ? 'Unarchive project' : 'Archive project'" data-test="project-archive"
-                  @mouseenter="tip($event, archived ? 'Unarchive' : 'Archive')" @mouseleave="tooltip.hide()" @click="toggleArchive">
-            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="archived ? UNARCHIVE : ARCHIVE" /></svg>
-          </button>
-          <button type="button" :class="ICON_BUTTON" class="hover:!text-red-600 dark:hover:!text-red-400" aria-label="Delete project" data-test="project-delete"
-                  @mouseenter="tip($event, 'Delete')" @mouseleave="tooltip.hide()" @click="deleting = true">
-            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="TRASH" /></svg>
-          </button>
+          <div :class="TITLE_ACTIONS" data-test="project-actions">
+            <button type="button" :class="ICON_BUTTON" aria-label="Edit project" data-test="project-edit" @mouseenter="tip($event, 'Edit name, description, icon')" @mouseleave="tooltip.hide()" @click="editing = true">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="PENCIL" /></svg>
+            </button>
+            <button type="button" :class="ICON_BUTTON" :aria-label="archived ? 'Unarchive project' : 'Archive project'" data-test="project-archive"
+                    @mouseenter="tip($event, archived ? 'Unarchive' : 'Archive')" @mouseleave="tooltip.hide()" @click="toggleArchive">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="archived ? UNARCHIVE : ARCHIVE" /></svg>
+            </button>
+            <button type="button" :class="ICON_BUTTON" class="hover:!text-red-600 dark:hover:!text-red-400" aria-label="Delete project" data-test="project-delete"
+                    @mouseenter="tip($event, 'Delete')" @mouseleave="tooltip.hide()" @click="deleting = true">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="TRASH" /></svg>
+            </button>
+          </div>
           <div class="hidden @min-[48rem]:block ml-2">
             <SegmentedControl v-model="tab" :options="TABS" uppercase aria-label="Section" />
           </div>
@@ -219,7 +221,7 @@ import { debounced } from '../composables/useIssues';
 import { WORKSPACE_ICON, useTeamMode } from '../../composables/useTeamMode';
 import { useToasts } from '../../composables/useToasts';
 import { useTooltipStore } from '../../stores/tooltipStore';
-import { ISSUE_STATUSES, PRIORITIES, PROJECT_STATUSES, formatDay, longDay } from '../utils/projects';
+import { ISSUE_STATUSES, PRIORITIES, PROJECT_STATUSES, TITLE_ACTIONS, formatDay, longDay } from '../utils/projects';
 
 const TABS = [
   { value: 'overview', label: 'Overview', test: 'tab-overview' },

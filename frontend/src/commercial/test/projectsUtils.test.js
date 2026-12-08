@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import {
-  ISSUE_STATUSES, PRIORITIES, PROJECT_COLORS, PROJECT_ICONS, PROJECT_STATUSES,
+  ISSUE_STATUSES, PRIORITIES, PROJECT_COLORS, PROJECT_ICONS, PROJECT_STATUSES, TITLE_ACTIONS,
   formatDay, isDay, isPast, issueStatusLabel, longDay, personTip, priorityLabel, progressOf, projectStatusLabel, today,
 } from '../utils/projects';
 import { useTooltipStore } from '../../stores/tooltipStore';
@@ -34,6 +34,23 @@ describe('the Team Projects words', () => {
     for (const c of PROJECT_COLORS) expect(c.text).not.toMatch(/green|amber|orange|yellow|indigo|emerald|lime/);
     expect(PROJECT_ICONS.map((i) => i.value)).toEqual(['stack', 'desktop', 'exchange', 'book', 'sync', 'machine', 'bolt', 'globe',
       'target', 'flask', 'bug', 'spark', 'terminal', 'chat']);
+  });
+});
+
+describe('TITLE_ACTIONS', () => {
+  const classes = TITLE_ACTIONS.split(' ');
+
+  it('hides the header actions at rest, by opacity, so they keep their space and stay in the tab order', () => {
+    expect(classes).toContain('opacity-0');
+    expect(classes.filter((c) => /^(hidden|invisible|sr-only)$|:(hidden|invisible)$/.test(c))).toEqual([]);
+  });
+
+  it('shows them while the pointer is over the header or focus is inside it, and always on touch', () => {
+    expect(classes).toEqual(expect.arrayContaining(['group-hover/title:opacity-100', 'group-focus-within/title:opacity-100', 'pointer-coarse:opacity-100']));
+  });
+
+  it('fades as the issue board does, and holds still for reduced motion', () => {
+    expect(classes).toEqual(expect.arrayContaining(['transition-opacity', 'duration-150', 'motion-reduce:transition-none']));
   });
 });
 

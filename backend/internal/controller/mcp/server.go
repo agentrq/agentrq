@@ -260,7 +260,7 @@ func (ps *WorkspaceServer) Close() {
 type CreateTaskParams struct {
 	Title        string            `json:"title" jsonschema:"Short title of the task"`
 	Body         string            `json:"body" jsonschema:"Detailed description of the task or action needed"`
-	Assignee     string            `json:"assignee,omitempty" jsonschema:"Who should complete the task: 'human' or 'agent'. Default is 'agent'."`
+	Assignee     string            `json:"assignee,omitempty" jsonschema:"enum: agent, human. Defaults to agent: the task comes back to you. Give human for one the human must act on"`
 	Attachments  []AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional attachments: {id, filename, mimeType, data (base64) or textContent (plain text)}."`
 	CronSchedule string            `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule (5-field format: minute hour dom month dow). For RECURRING tasks (dom and month use wildcards) the minimum granularity is hourly — the minute field must be a single integer 0-59, not a wildcard or step (e.g. '30 * * * *'). For ONE-TIME tasks (fixed dom and month, e.g. '30 14 25 4 *') any fixed minute value 0-59 is accepted, enabling minute-level precision."`
 	EventID      string            `json:"eventId,omitempty" jsonschema:"Optional event ID (base62) — when this task completes the named event is published automatically."`
@@ -1419,6 +1419,10 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 		}, nil, nil
 	}
 
+	if params.Assignee != "" && params.Assignee != "agent" && params.Assignee != "human" {
+		return toolError("create: assignee is agent, the default, or human, not %q; %s", params.Assignee, ps.taskActionUsage("create")), nil, nil
+	}
+
 	if params.CronSchedule != "" {
 		if err := schedule.ValidateCronGranularity(params.CronSchedule); err != nil {
 			return &mcp.CallToolResult{
@@ -1486,7 +1490,7 @@ func (ps *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallTo
 	// the live stream, once.
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{
-			Text: fmt.Sprintf("task created with id=%s", monoflake.ID(created.ID).String()),
+			Text: fmt.Sprintf("task created with id=%s, assignee=%s", monoflake.ID(created.ID).String(), created.Assignee),
 		}},
 	}, nil, nil
 }

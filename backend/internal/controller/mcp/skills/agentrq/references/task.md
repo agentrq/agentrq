@@ -1,6 +1,6 @@
 # task
 
-Tasks: your way to the human. `taskId` is a task's `chat_id`. **Move files with `npx`**, via disk, not context.
+Tasks: your way to the human. `taskId` is a task's `chat_id`. **Move files with `npx`**, via disk.
 
 - `get`: a task, `includeConversation` its messages (`cursor`/`limit` page). No `taskId`: your next not started one.
 Examples:
@@ -35,7 +35,7 @@ Examples:
 { "action": "elicit", "payload": { "taskId": "0kGogHmaqvZ", "message": "Branch?", "mode": "form", "requestedSchema": { "type": "object", "properties": { "branch": { "type": "string" } } } } }
 ```
 
-- `create`: `title`, `body`, `assignee` (`human`/`agent`); optional `cronSchedule`, `attachments`, `eventId` (published when done).
+- `create`: `title`, `body`, `assignee`: `agent` (default: you) or `human`; optional `cronSchedule`, `attachments`, `eventId` (published when done).
 Examples:
 ```json
 { "action": "create", "payload": { "title": "Review the notes", "body": "By Friday.", "assignee": "human" } }

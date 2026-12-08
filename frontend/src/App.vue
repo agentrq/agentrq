@@ -632,6 +632,7 @@ import {
 import { pageKey } from './pageKey'
 import { useExtensionPages } from './composables/useExtensionPages'
 import { useExtensionShortcuts } from './composables/useExtensionShortcuts'
+import { useMenuEscape } from './composables/useMenuEscape'
 import ExtensionViewPanel from './components/ExtensionViewPanel.vue'
 
 const appVersion = __APP_VERSION__
@@ -666,6 +667,7 @@ const isLoginPage = computed(() => route.meta.public === true)
 const panoChatOpen = computed(() => isPanoChatRoute(route))
 const user = ref(null)
 const isUserMenuOpen = ref(false)
+useMenuEscape(isUserMenuOpen, () => { isUserMenuOpen.value = false })
 
 const platformStore = usePlatformStore()
 

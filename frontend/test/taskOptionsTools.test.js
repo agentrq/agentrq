@@ -135,6 +135,22 @@ describe('pointing at a button', () => {
     ])
   })
 
+  it('closes its schedule or completion menu on Escape, and not the form around it', async () => {
+    const { el, opts } = await mount()
+    opts.events.value = [{ id: 'e1', name: 'shipped' }]
+    await nextTick()
+    const form = vi.fn()
+    el.addEventListener('keydown', form)
+    for (const [trigger, menuItem] of [['task-schedule', 'task-schedule-onetime'], ['task-completion', 'task-event']]) {
+      await click($(el, trigger))
+      expect($(el, menuItem)).not.toBeNull()
+      $(el, trigger).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await nextTick()
+      expect($(el, menuItem)).toBeNull()
+    }
+    expect(form).not.toHaveBeenCalled()
+  })
+
   it('names the schedule and the completion trigger once they are set', async () => {
     const { el, opts } = await mount()
     opts.events.value = [{ id: 'e1', name: 'shipped' }]

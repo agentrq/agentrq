@@ -8,6 +8,7 @@
 // tested on their own, and here only what they emit matters.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { TITLE_ACTIONS } from '../utils/projects';
 import { createApp, defineComponent, h, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { createRouter, createMemoryHistory } from 'vue-router';
@@ -676,6 +677,18 @@ describe('TeamProjectView', () => {
     await emit('menu:Status', 'update:modelValue', 'ongoing');
     expect(toasts()).toEqual(['The team has too many active projects']);
     expect($('[data-test="project-conflict"]')).toBeNull();
+  });
+
+  it('keeps Edit, Archive and Delete hidden until the header is hovered or holds focus, and never the tabs', async () => {
+    api.getProject.mockResolvedValue(detail());
+    await mountProject();
+
+    const header = $('[data-test="project-header"]');
+    const actions = $('[data-test="project-actions"]');
+    expect(header.classList).toContain('group/title');
+    expect(actions.className).toBe(TITLE_ACTIONS);
+    expect([...actions.querySelectorAll('button')].map((b) => b.dataset.test)).toEqual(['project-edit', 'project-archive', 'project-delete']);
+    expect(actions.querySelectorAll('[role="radiogroup"]')).toHaveLength(0);
   });
 
   it('archives and unarchives from the header', async () => {

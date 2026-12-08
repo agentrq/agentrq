@@ -678,6 +678,32 @@ describe('IssueBoard', () => {
     expect(document.activeElement).toBe(button);
   });
 
+  it("closes on Escape when opened by a click, the focus still on the ⋯, and only the menu", async () => {
+    const list = board();
+    const { $$ } = mount(IssueBoard, { issues: list });
+    const button = cards($$, 'notstarted')[1].querySelector('[data-test=card-menu]');
+    const page = vi.fn();
+    document.addEventListener('keydown', page);
+    // Escape with nothing open is the page's.
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(page).toHaveBeenCalledTimes(1);
+    button.focus();
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    await tick();
+    expect(document.querySelector('[role=menu]')).not.toBeNull();
+    expect(document.activeElement).toBe(button);
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
+    expect(document.querySelector('[role=menu]')).not.toBeNull();
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    button.dispatchEvent(esc);
+    expect(esc.defaultPrevented).toBe(true);
+    await tick();
+    expect(document.querySelector('[role=menu]')).toBeNull();
+    expect(document.activeElement).toBe(button);
+    expect(page).toHaveBeenCalledTimes(2); // Only the Shift: the menu's Escape stopped there.
+    document.removeEventListener('keydown', page);
+  });
+
   it('opens the same menu on a right-click, kept on screen near the edges', async () => {
     const onMove = vi.fn();
     const list = board();
@@ -942,10 +968,12 @@ describe('the keyboard help sheet', () => {
     expect(text).toContain("In a project's issues");
     expect(text).toContain('Search issues');
     expect(text).toContain('New issue');
+    expect(text).toContain('On an issue');
+    expect(text).toContain('Work on it in my workspace');
     // A heading for every scope the table has, in its order.
     const { SHORTCUT_SCOPES } = await import('../../composables/useKeyboardShortcuts');
     const headings = [...document.querySelectorAll('[data-test=shortcuts-help] h4')].map((h) => h.textContent);
-    expect(headings).toEqual(['Anywhere', 'In a task', "On a team's Projects", "In a project's issues"]);
+    expect(headings).toEqual(['Anywhere', 'In a task', "On a team's Projects", "In a project's issues", 'On an issue']);
     expect(headings.length).toBe(SHORTCUT_SCOPES.length);
   });
 });

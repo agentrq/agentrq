@@ -33,8 +33,11 @@ func enumValues(t *testing.T, params any, field string) []string {
 		t.Fatalf("%T.%s has no enum in its jsonschema tag (got %q)", params, field, tag)
 	}
 
+	// The list ends at the first period; prose after it, such as the default,
+	// is help for the agent.
+	list, _, _ := strings.Cut(strings.TrimPrefix(tag, prefix), ".")
 	var values []string
-	for _, v := range strings.Split(strings.TrimPrefix(tag, prefix), ",") {
+	for _, v := range strings.Split(list, ",") {
 		if v = strings.TrimSpace(v); v != "" {
 			values = append(values, v)
 		}

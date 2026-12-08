@@ -174,6 +174,8 @@ while it is still `cron`. Undo either and every instance spawns the run.
   step, and its `task_move` event (with `FromWorkspaceID`) is what takes the
   task off the old workspace's pages. The supervisor's move is `OnlyNotStarted`:
   a blocked task's pending question would stay with the old agent.
+- **The two servers' `create` default opposite ways**: the workspace one to
+  `agent`, CoreMCP's to `human`. Each must say so in its description and help.
 
 ## `StartPoller` is not the only thing that pushes a task's first message
 
