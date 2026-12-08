@@ -212,7 +212,7 @@
            </div>
            <h3 class="text-xl font-black text-gray-800 dark:text-zinc-100 tracking-tight">{{ tasks.length === 0 ? 'Start your first agent' : 'Agent is Offline' }}</h3>
            <p class="text-sm text-gray-500 dark:text-zinc-400 mt-2 max-w-[420px] leading-relaxed font-medium">
-            {{ canStartAgent ? 'No agent is running here. Start one on your machine.' : 'This workspace is offline. Set up a machine to run its agent.' }}
+            {{ offlineIntro }}
            </p>
           </template>
            <!-- A machine is the one way to run an agent: with one online the
@@ -222,9 +222,15 @@
                :workspace="workspace"
                @availability="canStartAgent = $event"
                @no-machine="noMachine = $event"
+               @offline-machine="offlineMachine = $event"
                @open="startFormOpen = $event"
              />
-             <router-link v-if="noMachine" to="/machines" data-test="set-up-machine"
+             <!-- A machine that is only down, usually after a restart, is
+                  started again rather than set up anew. -->
+             <CopyField v-if="offlineMachine" data-test="start-machine-again"
+               class="w-full max-w-[420px] text-left" :value="SERVE_COMMAND" label="Start agentrqd" wrap
+               copy-label="Copy command" @copied="notifySuccess('Command copied')" />
+             <router-link v-else-if="noMachine" to="/machines" data-test="set-up-machine"
                :class="['w-full max-w-[420px]', PRIMARY_BUTTON]">
                Set up a machine
              </router-link>
@@ -289,6 +295,8 @@ import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
 import TaskFeed from '../components/TaskFeed.vue';
 import LoadingState from '../components/LoadingState.vue';
 import StartAgentPanel from '../components/StartAgentPanel.vue';
+import CopyField from '../components/CopyField.vue';
+import { SERVE_COMMAND } from '../composables/useDaemonInstall';
 
 const { toKebabCase } = useFormat();
 
@@ -382,6 +390,14 @@ const terminalWaiting = computed(() => workspace.value?.agentAsking === true);
 // set a machine up.
 const canStartAgent = ref(false);
 const noMachine = ref(false);
+// The machine to start again, when every one of them is only down.
+const offlineMachine = ref(null);
+const offlineIntro = computed(() => {
+  if (canStartAgent.value) return 'No agent is running here. Start one on your machine.';
+  const down = offlineMachine.value;
+  if (down) return `${down.name || down.hostname} is offline. On it, run this to start agentrqd again:`;
+  return 'This workspace is offline. Set up a machine to run its agent.';
+});
 const startFormOpen = ref(false);
 
 // Asked for from the header's offline terminal icon. In the URL, so a phone's

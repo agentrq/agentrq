@@ -25,6 +25,16 @@ import { useWorkspaceStore } from '../src/stores/workspaceStore'
 const push = vi.fn()
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 
+// The account's stream, with a way to deliver a machine event to the panel.
+const stream = { handler: null, connected: 0, disconnected: 0 }
+vi.mock('../src/useEventBus', () => ({
+  useEventBus: () => ({
+    connect: () => stream.connected++,
+    disconnect: () => stream.disconnected++,
+    onEvent: (fn) => { stream.handler = fn },
+  }),
+}))
+
 let machines = []
 const LOCAL_AGENTS = [{ id: 'local-acp', name: 'Local' }]
 let acpAgents = LOCAL_AGENTS
@@ -65,6 +75,7 @@ async function mount(props, list, workspaces = []) {
   document.body.appendChild(el)
   const availability = []
   const noMachine = []
+  const offline = []
   const opened = []
   const app = createApp({
     render: () =>
@@ -72,6 +83,7 @@ async function mount(props, list, workspaces = []) {
         ...props,
         onAvailability: (v) => availability.push(v),
         onNoMachine: (v) => noMachine.push(v),
+        onOfflineMachine: (v) => offline.push(v),
         onOpen: (v) => opened.push(v),
       }),
   })
@@ -96,7 +108,7 @@ async function mount(props, list, workspaces = []) {
     await settle()
   }
   const start = () => pick('[data-test=start-agent-start]')
-  return { el, text, open, pick, start, availability, noMachine, opened }
+  return { app, el, text, open, pick, start, availability, noMachine, offline, opened }
 }
 
 // Mounted with its form already open.
@@ -142,6 +154,26 @@ describe('StartAgentPanel', () => {
     expect(el.textContent.trim()).toBe('')
     expect(availability.at(-1)).toBe(false)
     expect(noMachine.at(-1)).toBe(true)
+  })
+
+  // After a restart the machine is down, not missing: the page names it to
+  // start again, and the panel turns into the button when it comes back.
+  it('names the machine to start again, and follows it coming back', async () => {
+    const DOWN = { id: 'm1', name: 'workshop-pi', enabled: true, online: false }
+    const { app, text, noMachine, offline, availability } = await mount({ workspace: WORKSPACE }, [DOWN])
+    expect(stream.connected).toBeGreaterThan(0)
+    expect(noMachine.at(-1)).toBe(true)
+    expect(offline.at(-1)).toMatchObject({ id: 'm1' })
+    machines = [{ ...DOWN, online: true }]
+    stream.handler({ type: 'machine.updated', payload: { id: 'm1', version: '0.9.5', online: true } })
+    await settle()
+    expect(noMachine.at(-1)).toBe(false)
+    expect(offline.at(-1)).toBeNull()
+    expect(availability.at(-1)).toBe(true)
+    expect(text()).toContain('Start Claude Code on workshop-pi')
+    const before = stream.disconnected
+    app.unmount()
+    expect(stream.disconnected).toBe(before + 1)
   })
 
   it('offers one folded action naming what it will start, and where', async () => {

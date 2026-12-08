@@ -8,11 +8,15 @@ import { setActivePinia, createPinia } from 'pinia'
 
 import { routes, adminRoutes, clickOutside, createAuthGuard, createAgentRQApp } from '../src/app'
 import { usePlatformStore } from '../src/stores/platformStore'
-import { fetchUser as signedInUser } from '../src/api'
+import { fetchUser as signedInUser, fetchMachines } from '../src/api'
 import { startSentry } from '../src/utils/sentry'
 
 // Who the factory's auth guard finds signed in, and Sentry's start, recorded.
-vi.mock('../src/api', async (importOriginal) => ({ ...(await importOriginal()), fetchUser: vi.fn(async () => null) }))
+vi.mock('../src/api', async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchUser: vi.fn(async () => null),
+  fetchMachines: vi.fn(async () => ({ machines: [{ id: 'm1' }] })),
+}))
 vi.mock('../src/utils/sentry', () => ({ startSentry: vi.fn() }))
 
 /** Flatten the route tree so nested paths can be asserted on directly. */
@@ -308,6 +312,19 @@ describe('createAgentRQApp', () => {
     await router.push('/events')
     expect(startSentry).toHaveBeenCalledOnce()
     expect(startSentry).toHaveBeenCalledWith(app)
+    signedInUser.mockResolvedValue(null)
+  })
+
+  // An account with no machine can start no agent, so it arrives on Machines.
+  it('opens Machines on arrival while the account has no machine', async () => {
+    const { router } = createAgentRQApp({ history: createMemoryHistory() })
+    signedInUser.mockResolvedValue({ id: 'user-1' })
+    fetchMachines.mockResolvedValueOnce({ machines: [] })
+    await router.push('/')
+    expect(router.currentRoute.value.path).toBe('/machines')
+    // Later, Workspaces is a choice and stays.
+    await router.push('/')
+    expect(router.currentRoute.value.path).toBe('/')
     signedInUser.mockResolvedValue(null)
   })
 

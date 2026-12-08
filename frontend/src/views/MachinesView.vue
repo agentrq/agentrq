@@ -19,6 +19,8 @@ import { useMachines } from '../composables/useMachines'
 import {
   daemonOutdated,
   DAEMON_OUTDATED_HINT,
+  needsServe,
+  offlineLabel,
 } from '../composables/useMachineFormat'
 import { useEventBus } from '../useEventBus'
 import { useToasts } from '../composables/useToasts'
@@ -29,6 +31,7 @@ import {
   installGuide,
   PLATFORMS,
   DAEMON_DOCS_URL,
+  SERVE_COMMAND,
 } from '../composables/useDaemonInstall'
 import CopyField from '../components/CopyField.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
@@ -158,7 +161,7 @@ onWebMCPChange(() => load({ quiet: true }))
       <div v-if="loading" class="text-xs text-gray-400 dark:text-zinc-500">Loading machines…</div>
 
       <div
-        v-else-if="machines.length === 0"
+        v-else-if="machines.length === 0 && !enrolmentCode"
         class="border border-gray-100 dark:border-zinc-800 rounded-xl p-8 text-center"
       >
         <p class="text-sm font-bold text-gray-800 dark:text-zinc-200">No machines yet</p>
@@ -182,12 +185,15 @@ onWebMCPChange(() => load({ quiet: true }))
         </p>
       </div>
 
-      <div v-else class="grid gap-3 md:grid-cols-2">
+      <!-- Laid out as a column: a button centres what it holds, and in a row
+           stretched to a taller neighbour that floated a card's text to its
+           middle. -->
+      <div v-else-if="machines.length" class="grid gap-3 md:grid-cols-2">
         <button
           v-for="m in machines"
           :key="m.id"
           @click="router.push(`/machines/${m.id}`)"
-          class="text-left border border-gray-100 dark:border-zinc-800 hover:border-gray-200 dark:hover:border-zinc-700 rounded-xl p-4 bg-white dark:bg-zinc-900 transition-colors"
+          class="flex flex-col text-left border border-gray-100 dark:border-zinc-800 hover:border-gray-200 dark:hover:border-zinc-700 rounded-xl p-4 bg-white dark:bg-zinc-900 transition-colors"
         >
           <div class="flex items-center justify-between gap-3">
             <div class="min-w-0">
@@ -223,8 +229,17 @@ onWebMCPChange(() => load({ quiet: true }))
             </div>
           </div>
 
+          <!-- Offline, the last readings stopped being true: the slot says
+               what brings it back instead, and its page has the copy button. -->
+          <p
+            v-if="needsServe(m)"
+            data-test="machine-offline"
+            class="mt-3 pt-3 border-t border-gray-100 dark:border-zinc-800 text-[11px] text-gray-500 dark:text-zinc-400"
+          >
+            {{ offlineLabel(m) }}. Run <span class="font-mono text-gray-700 dark:text-zinc-300">{{ SERVE_COMMAND }}</span> on it to bring it back.
+          </p>
           <!-- The same tiles as Machine Info, so the two read alike. -->
-          <div v-if="m.metrics" class="mt-3 pt-3 border-t border-gray-100 dark:border-zinc-800 grid grid-cols-2 gap-2">
+          <div v-else-if="m.metrics" class="mt-3 pt-3 border-t border-gray-100 dark:border-zinc-800 grid grid-cols-2 gap-2">
             <MachineUsageTiles :metrics="m.metrics" />
           </div>
           <!-- A machine that has never reported says so, rather than showing zeros. -->

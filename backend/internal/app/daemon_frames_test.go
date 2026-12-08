@@ -520,6 +520,10 @@ func TestAHeartbeatReachesTheBrowser(t *testing.T) {
 	if m.CPUPercent != 37.4 || len(m.Disks) != 1 {
 		t.Errorf("metrics = %+v", m)
 	}
+	// A machine that speaks is online, and a page showing it offline flips.
+	if payload["online"] != true {
+		t.Errorf("online = %v", payload["online"])
+	}
 }
 
 // A backend with nowhere to send events still records everything.
@@ -631,6 +635,10 @@ func TestTheHelloRecordsWhatIsRunning(t *testing.T) {
 	}
 	if len(sent) != 1 || sent[0].evt.Payload.(map[string]any)["version"] != "0.7.1" {
 		t.Errorf("announced %+v", sent)
+	}
+	// The hello is the first word after `agentrqd serve`: it says online at once.
+	if len(sent) == 1 && sent[0].evt.Payload.(map[string]any)["online"] != true {
+		t.Errorf("online = %v", sent[0].evt.Payload)
 	}
 }
 

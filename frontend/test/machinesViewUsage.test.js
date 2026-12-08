@@ -85,3 +85,39 @@ describe('MachinesView: CPU and memory on each card', () => {
     expect(el.textContent).toContain('No readings yet')
   })
 })
+
+// After a restart the daemon is down: its last readings stopped being true,
+// and the card says what brings it back instead.
+describe('MachinesView: an offline machine', () => {
+  it('says when it was last seen and how to start it again, in place of its readings', async () => {
+    const lastSeenAt = new Date(Date.now() - 10 * 60_000).toISOString()
+    machines = [
+      { ...base, id: 'm1', name: 'down', online: false, lastSeenAt, metrics: metrics(10, 1_000_000_000) },
+      { ...base, id: 'm2', name: 'off', online: false, enabled: false },
+      { ...base, id: 'm3', name: 'up', metrics: metrics(10, 1_000_000_000) },
+    ]
+    const el = await mount()
+    const notes = [...el.querySelectorAll('[data-test=machine-offline]')]
+    expect(notes).toHaveLength(1)
+    expect(notes[0].textContent.replace(/\s+/g, ' ').trim()).toBe(
+      'Offline, last seen 10m ago. Run agentrqd serve on it to bring it back.'
+    )
+    // Its stale tiles go; the online machine keeps them.
+    expect(el.querySelectorAll('[data-testid=tile-cpu]')).toHaveLength(1)
+  })
+})
+
+// With no machine the page opens on the add panel; the empty state's own
+// "Add your first machine" beneath it would offer the same thing twice.
+describe('MachinesView: no machine yet', () => {
+  it('shows the add panel alone, and the empty state once it is closed', async () => {
+    machines = []
+    const el = await mount()
+    expect(el.textContent).toContain('Add a machine')
+    expect(el.textContent).not.toContain('No machines yet')
+    ;[...el.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Done').click()
+    await settle()
+    expect(el.textContent).toContain('No machines yet')
+    expect(el.textContent).toContain('Add your first machine')
+  })
+})

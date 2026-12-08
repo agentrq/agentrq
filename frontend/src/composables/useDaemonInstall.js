@@ -108,10 +108,20 @@ export const ENROL_HINT =
   'Behind a private registry? Replace the npm and PyPI addresses with yours before you run it.'
 
 /**
+ * What starts the daemon again. Enrolling starts it, and nothing starts it
+ * after the computer restarts unless it was installed as a service: the same
+ * command on every platform.
+ */
+export const SERVE_COMMAND = 'agentrqd serve'
+
+/** What the restart step says above its command. */
+export const RESTART_HINT = 'agentrqd does not start by itself when this computer restarts. Run this to start it again.'
+
+/**
  * The whole panel's content for one platform.
  *
  * Assembled here rather than in the template so the ordering — install, then
- * enrol — is a decision with a test on it rather than the order somebody
+ * enrol, then how to start it again — is a decision with a test on it rather than the order somebody
  * happened to write the markup in. Getting it wrong prints an enrol command
  * for a binary that is not there yet, which is the bug this replaces.
  */
@@ -124,6 +134,7 @@ export function installGuide(platform, enrolCommand) {
       enrolCommand
         ? { title: 'Enrol this machine', lines: [`${enrolCommand} ${PACKAGE_INDEX_FLAGS}`], hint: ENROL_HINT }
         : { title: 'Enrol this machine', lines: [] },
+      { title: 'After a restart', lines: [SERVE_COMMAND], hint: RESTART_HINT },
     ],
   }
 }

@@ -7,6 +7,7 @@ import { nextTick, ref } from 'vue'
 import {
   launchableMachines,
   machineChoiceEligibility,
+  offlineMachineToStart,
   useWorkspaceAgentLaunch,
 } from '../src/composables/useWorkspaceAgentLaunch.js'
 import { KINDS, lastLaunchChoice, lastLaunchParams } from '../src/composables/useAgentLaunch.js'
@@ -225,6 +226,65 @@ describe('useWorkspaceAgentLaunch: whether there is no machine at all', () => {
     const { l } = harness({ workspace: { ...OFFLINE_WORKSPACE, agentConnected: true } })
     await l.load()
     expect(l.noMachine.value).toBe(false)
+  })
+})
+
+// A machine that restarted is down, not missing: the page names it and says
+// how to start it again, and follows it coming back without a reload.
+describe('useWorkspaceAgentLaunch: a machine to start again', () => {
+  const DOWN = { id: 'down', name: 'build-box', enabled: true, online: false, lastSeenAt: '2026-12-08T08:00:00Z' }
+
+  it('picks the enabled offline machine heard from last', () => {
+    const older = { ...DOWN, id: 'older', lastSeenAt: '2026-12-01T08:00:00Z' }
+    const never = { ...DOWN, id: 'never', lastSeenAt: undefined }
+    const disabled = { ...DOWN, id: 'disabled', enabled: false, lastSeenAt: '2026-12-09T08:00:00Z' }
+    expect(offlineMachineToStart([older, never, DOWN, disabled]).id).toBe('down')
+    expect(offlineMachineToStart([never]).id).toBe('never')
+    expect(offlineMachineToStart([disabled])).toBeNull()
+    expect(offlineMachineToStart(undefined)).toBeNull()
+  })
+
+  it('names it only while no machine can run', async () => {
+    const { l } = harness({ machines: [{ ...DOWN }] })
+    expect(l.offlineMachine.value).toBeNull()
+    await l.load()
+    expect(l.offlineMachine.value.id).toBe('down')
+
+    const both = harness({ machines: [{ ...DOWN }, { ...READY_MACHINE }] }).l
+    await both.load()
+    expect(both.offlineMachine.value).toBeNull()
+  })
+
+  it('reads the list again when the machine comes back, and preselects it', async () => {
+    const { l, deps } = harness({ machines: [{ ...DOWN }] })
+    await l.load()
+    deps.fetchMachines.mockResolvedValue({ machines: [{ ...DOWN, online: true }] })
+    await l.handleEvent({ type: 'machine.updated', payload: { id: 'down', version: '0.9.5', online: true } })
+    expect(deps.fetchMachines).toHaveBeenCalledTimes(2)
+    expect(l.noMachine.value).toBe(false)
+    expect(l.offlineMachine.value).toBeNull()
+    expect(l.machineId.value).toBe('down')
+  })
+
+  it('reads the list again for a machine it has never seen', async () => {
+    const { l, deps } = harness({ machines: [] })
+    await l.load()
+    deps.fetchMachines.mockResolvedValue({ machines: [{ ...READY_MACHINE }] })
+    await l.handleEvent({ type: 'machine.updated', payload: { id: 'm1', online: true } })
+    expect(l.machineId.value).toBe('m1')
+  })
+
+  it('merges anything else in place, and ignores what is not a machine event', async () => {
+    const { l, deps } = harness()
+    l.handleEvent({ type: 'machine.updated', payload: { id: 'm1', online: true } })
+    expect(deps.fetchMachines).not.toHaveBeenCalled()
+    await l.load()
+    l.handleEvent({ type: 'machine.updated', payload: { id: 'm1', online: true, version: '1.2.3' } })
+    l.handleEvent({ type: 'session.updated', payload: { id: 's1' } })
+    l.handleEvent({ type: 'machine.updated', payload: {} })
+    l.handleEvent(null)
+    expect(deps.fetchMachines).toHaveBeenCalledTimes(1)
+    expect(l.machines.value[0].version).toBe('1.2.3')
   })
 })
 

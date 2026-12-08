@@ -17,6 +17,8 @@ import {
   METER_CELLS,
   formatLoadAvg,
   formatAge,
+  needsServe,
+  offlineLabel,
   isSessionLive,
   sessionTone,
   sessionLabel,
@@ -181,6 +183,26 @@ describe('formatAge', () => {
 
   it('uses the clock when no time is given', () => {
     expect(formatAge(new Date().toISOString())).toBe('just now')
+  })
+})
+
+// After a restart the daemon is down and only `agentrqd serve` brings it back;
+// a machine the panel disabled is offline for another reason.
+describe('an offline machine', () => {
+  it('needs agentrqd serve only when enabled and not connected', () => {
+    expect(needsServe({ enabled: true, online: false })).toBe(true)
+    expect(needsServe({ online: false })).toBe(true)
+    expect(needsServe({ enabled: true, online: true })).toBe(false)
+    expect(needsServe({ enabled: false, online: false })).toBe(false)
+    expect(needsServe(null)).toBe(false)
+  })
+
+  it('says when it was last seen, when that is known', () => {
+    const now = new Date('2026-09-15T12:00:00Z').getTime()
+    expect(offlineLabel({ lastSeenAt: '2026-09-15T11:50:00Z' }, now)).toBe('Offline, last seen 10m ago')
+    expect(offlineLabel({}, now)).toBe('Offline')
+    expect(offlineLabel(null)).toBe('Offline')
+    expect(offlineLabel({ lastSeenAt: new Date().toISOString() })).toBe('Offline, last seen just now')
   })
 })
 

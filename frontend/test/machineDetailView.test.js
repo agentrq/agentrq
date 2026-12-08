@@ -28,8 +28,9 @@ vi.mock('vue-router', () => ({
 
 // The page opens a live stream on mount. Nothing here is about the stream, and
 // a real EventSource in jsdom is a connection that never resolves.
+const stream = { handler: null }
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent() {} }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: (fn) => { stream.handler = fn } }),
 }))
 
 const MACHINE = {
@@ -416,5 +417,42 @@ describe('MachineDetailView: Machine Info', () => {
     const cpu = el.querySelector('[data-testid=tile-cpu]')
     expect([...cpu.querySelectorAll('span')].filter((c) => c.className.includes('bg-gray-500'))).toHaveLength(1)
     expect(cpu.querySelector('p:nth-child(2)').className).not.toContain('text-red-800')
+  })
+})
+
+// After a restart nothing on this page works until the daemon is back, so how
+// to start it leads, with the command to copy, and goes when it connects.
+describe('MachineDetailView: an offline machine', () => {
+  it('says how to start agentrqd again, and goes when the machine is back', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    Object.assign(MACHINE, { online: false, lastSeenAt: new Date(Date.now() - 10 * 60_000).toISOString() })
+    try {
+      const { el } = await mount()
+      const panel = el.querySelector('[data-test=machine-offline]')
+      expect(panel.textContent.replace(/\s+/g, ' ')).toContain(
+        'Offline, last seen 10m ago agentrqd is not running there, or cannot reach this server. On the machine, run this to start it again: agentrqd serve'
+      )
+      panel.querySelector('button[aria-label="Copy command"]').click()
+      await settle()
+      expect(writeText).toHaveBeenCalledWith('agentrqd serve')
+      expect(useToasts().toasts.value.at(-1)).toMatchObject({ message: 'Command copied', type: 'success' })
+
+      stream.handler({ type: 'machine.updated', payload: { id: 'm1', version: '0.9.5', online: true } })
+      await settle()
+      expect(el.querySelector('[data-test=machine-offline]')).toBeNull()
+    } finally {
+      Object.assign(MACHINE, { online: true, lastSeenAt: undefined })
+    }
+  })
+
+  it('says nothing of the kind for a machine the panel disabled', async () => {
+    Object.assign(MACHINE, { online: false, enabled: false })
+    try {
+      const { el } = await mount()
+      expect(el.querySelector('[data-test=machine-offline]')).toBeNull()
+    } finally {
+      Object.assign(MACHINE, { online: true, enabled: true })
+    }
   })
 })

@@ -13,10 +13,12 @@
 
   It offers itself only when there is an online machine to run on. With no
   machines it renders nothing rather than a button that cannot work, and the
-  page around it offers to set one up (`no-machine`).
+  page around it offers to set one up (`no-machine`), or names the machine to
+  start again (`offline-machine`). It follows the machines live, so a machine
+  coming back turns into the button without a reload.
 -->
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles'
 import { useRouter } from 'vue-router'
 import { useWorkspaceAgentLaunch } from '../composables/useWorkspaceAgentLaunch'
@@ -28,13 +30,14 @@ import { terminalPath } from '../composables/useTerminalView'
 import { launchFolderNote } from '../composables/useAgentLaunch'
 import { useLaunchPicker } from '../composables/useAgentPicker'
 import { useWorkspaceStore } from '../stores/workspaceStore'
+import { useEventBus } from '../useEventBus'
 
 // It sits in the workspace's empty state, folded until asked for.
 const props = defineProps({
   workspace: { type: Object, default: null },
 })
 
-const emit = defineEmits(['started', 'availability', 'no-machine', 'open'])
+const emit = defineEmits(['started', 'availability', 'no-machine', 'offline-machine', 'open'])
 
 const router = useRouter()
 const workspace = computed(() => props.workspace)
@@ -56,6 +59,7 @@ const {
   params,
   offered,
   noMachine,
+  offlineMachine,
   blockers,
   canLaunch,
   canQuickLaunch,
@@ -82,13 +86,22 @@ const machineOptions = computed(() => available.value.map((m) => ({ value: m.id,
 const open = ref(false)
 const started = ref(null)
 
-onMounted(launcher.load)
+// Machine events ride the account's stream, not the workspace's.
+const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false })
+onMounted(() => {
+  launcher.load()
+  onEvent(launcher.handleEvent)
+  connect()
+})
+onUnmounted(disconnect)
 
 // The page outside needs this: when there is a machine to run on, starting an
 // agent is what the page leads with.
 watch(offered, (value) => emit('availability', value), { immediate: true })
 // And when there is nowhere to run at all, the page offers to set a machine up.
 watch(noMachine, (value) => emit('no-machine', value), { immediate: true })
+// Unless one of them is only down: then the page names it, to start it again.
+watch(offlineMachine, (value) => emit('offline-machine', value), { immediate: true })
 // So the page can fold its own introduction away while the form is open: the
 // form's heading says the same thing, and the room is better spent on it.
 watch(
