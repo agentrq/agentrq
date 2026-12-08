@@ -597,6 +597,14 @@ describe('SecretRequestView', () => {
     expect(q(el, 'secret-request-error').textContent).toBe('value too long')
   })
 
+  it('says in plain words when AgentRQ could not be reached', async () => {
+    serve({})
+    fetch.mockImplementation(() => Promise.reject(new TypeError('Failed to fetch')))
+    const el = await mount(SecretRequestView)
+    expect(q(el, 'secret-request').dataset.state).toBe('error')
+    expect(q(el, 'secret-request-error').textContent).toBe('AgentRQ could not be reached. Check your connection.')
+  })
+
   it('says a failed decline without asking for the value', async () => {
     serve({ [`GET ${API}/secret-requests/tok`]: [[request(), 200]], [`POST ${API}/secret-requests/tok/decline`]: [[{ error: { message: 'internal server error' } }, 500]] })
     const el = await mount(SecretRequestView)

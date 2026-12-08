@@ -104,7 +104,7 @@ async function load() {
   } catch (e) {
     if (e.status === 404) gone()
     else {
-      err.value = e.message
+      err.value = reason(e)
       state.value = 'error'
     }
     return
@@ -114,6 +114,9 @@ async function load() {
   getWorkspace(workspaceId).then((r) => { workspace.value = r.workspace }, () => {})
   getTask(workspaceId, taskId).then((r) => { task.value = r.task }, () => {})
 }
+
+// The server's reason, or plain words for a request that never reached it.
+const reason = (e) => (e.status ? e.message : 'AgentRQ could not be reached. Check your connection.')
 
 function gone() {
   value.value = ''
@@ -136,7 +139,7 @@ async function act(declining) {
     state.value = declining ? 'declined' : 'saved'
   } catch (e) {
     if (e.status === 404) gone()
-    else err.value = e.message
+    else err.value = reason(e)
   } finally {
     busy.value = ''
   }
@@ -200,7 +203,7 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else-if="shownState === 'saved'">
-        <h1 data-test="secret-request-done" class="text-xl font-black text-gray-900 dark:text-white leading-tight break-all">Saved as <span class="font-mono">{{ answer.name }}</span></h1>
+        <h1 data-test="secret-request-done" class="text-xl font-black text-gray-900 dark:text-white leading-tight">Saved as <span class="font-mono [overflow-wrap:anywhere]">{{ answer.name }}</span></h1>
         <RouterLink :to="taskLink" data-test="secret-request-task" :class="PRIMARY_BUTTON">Back to the task</RouterLink>
       </template>
 
