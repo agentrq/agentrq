@@ -136,13 +136,14 @@ describe('MachinesView: the add-a-machine commands', () => {
     const el = await mount(() => h(MachinesView))
     // Wrapped, so a command is read whole, its registry addresses included.
     const inputs = [...el.querySelectorAll('code[role=textbox][aria-readonly=true]')]
-    expect(inputs.map((i) => i.getAttribute('aria-label'))).toEqual(['Install it', 'Enrol this machine'])
+    expect(inputs.map((i) => i.getAttribute('aria-label'))).toEqual(['Install it', 'Enrol this machine', 'After a restart'])
+    expect(inputs[2].textContent).toBe('agentrqd serve')
     expect(inputs[0].textContent).toContain('install-agentrqd.sh')
     expect(inputs[1].textContent).toContain('ABCD-EFGH')
     expect(inputs[1].textContent).toMatch(/ --npm-registry https:\/\/registry\.npmjs\.org --pypi-index https:\/\/pypi\.org\/simple$/)
     expect(el.textContent).toContain('Behind a private registry? Replace the npm and PyPI addresses with yours before you run it.')
     const buttons = el.querySelectorAll('button[aria-label="Copy command"]')
-    expect(buttons).toHaveLength(2)
+    expect(buttons).toHaveLength(3)
     buttons[1].click()
     await settle()
     expect(writeText).toHaveBeenCalledWith(inputs[1].textContent)

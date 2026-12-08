@@ -33,6 +33,8 @@ import {
   workspaceEligibility,
 } from './useAgentLaunch'
 import { launchTerminalSize } from './useLaunchTerminalSize'
+import { applyMachineEvent } from './useMachines'
+import { needsServe } from './useMachineFormat'
 
 /**
  * The machines that could take a session right now.
@@ -48,6 +50,16 @@ export function launchableMachines(machines) {
   return (machines ?? [])
     .filter((m) => m?.enabled && m?.online)
     .sort((a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true, sensitivity: 'base' }))
+}
+
+/**
+ * The machine to bring back when none is online: enabled and down, the one
+ * heard from last. Somebody with a machine that restarted is told to start it
+ * again, never to set up one they already have.
+ */
+export function offlineMachineToStart(machines) {
+  const seen = (m) => new Date(m.lastSeenAt ?? 0).getTime() || 0
+  return (machines ?? []).filter(needsServe).reduce((best, m) => (!best || seen(m) > seen(best) ? m : best), null)
 }
 
 /**
@@ -147,6 +159,9 @@ export function useWorkspaceAgentLaunch(deps = {}) {
    */
   const noMachine = computed(() => loaded.value && available.value.length === 0)
 
+  /** With none online, the one to start again, if there is one to start. */
+  const offlineMachine = computed(() => (noMachine.value ? offlineMachineToStart(machines.value) : null))
+
   /**
    * Every reason this launch would be refused, worst first.
    *
@@ -200,6 +215,21 @@ export function useWorkspaceAgentLaunch(deps = {}) {
   }
 
   /**
+   * Fold a machine event in, so the page follows a machine coming back.
+   *
+   * A machine that comes online, or one the list has never seen, reads the
+   * list again: that is what preselects it, as a page load would. Anything
+   * else, a heartbeat's numbers, is merged in place.
+   */
+  function handleEvent(event) {
+    const id = event?.type === 'machine.updated' ? event.payload?.id : ''
+    if (!id || !loaded.value) return
+    const known = machines.value.find((m) => m.id === id)
+    if (!known || (event.payload.online && !known.online)) return load()
+    machines.value = applyMachineEvent(machines.value, event)
+  }
+
+  /**
    * Ask the machine to start an agent for this workspace.
    *
    * Resolving means the daemon has been asked, not that anything is running —
@@ -245,6 +275,7 @@ export function useWorkspaceAgentLaunch(deps = {}) {
     params,
     offered,
     noMachine,
+    offlineMachine,
     blockers,
     canLaunch,
     canQuickLaunch,
@@ -256,5 +287,6 @@ export function useWorkspaceAgentLaunch(deps = {}) {
     unverifiedAgent,
     load,
     launch,
+    handleEvent,
   }
 }

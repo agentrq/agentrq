@@ -291,7 +291,9 @@ func recordAvailable(ctx context.Context, rec daemonRecorder, id machine.Identit
 	})
 }
 
-// announceVersion tells the browser what a machine is now running.
+// announceVersion tells the browser what a machine is now running, and that
+// it is online: a page showing it offline flips the moment `agentrqd serve`
+// connects, rather than at the next reload.
 func announceVersion(notify notifier, id machine.Identity, version string) {
 	if notify == nil || version == "" {
 		return
@@ -301,6 +303,7 @@ func announceVersion(notify notifier, id machine.Identity, version string) {
 		Payload: map[string]any{
 			"id":      monoflake.ID(id.MachineID).String(),
 			"version": version,
+			"online":  true,
 		},
 	})
 }
@@ -343,7 +346,8 @@ func announceMachine(notify notifier, id machine.Identity, hb wire.Heartbeat) {
 	notify(monoflake.ID(id.UserID).String(), eventbus.Event{
 		Type: "machine.updated",
 		Payload: map[string]any{
-			"id": monoflake.ID(id.MachineID).String(),
+			"id":     monoflake.ID(id.MachineID).String(),
+			"online": true,
 			"metrics": entity.MachineMetricsView{
 				MemTotal:     hb.MemTotal,
 				MemAvailable: hb.MemAvailable,

@@ -55,6 +55,7 @@ export default defineConfig({
         'src/composables/useAppBadge.js',
         'src/composables/usePushDisplay.js',
         'src/composables/useToasts.js',
+        'src/composables/useFirstMachine.js',
         'src/composables/useDrawerFrame.js',
         'src/drawers/*.js',
         'src/composables/usePanelGuest.js',

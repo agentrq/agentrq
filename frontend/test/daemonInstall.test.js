@@ -17,6 +17,8 @@ import {
   INSTALLER_URL,
   INSTALLER_URL_WINDOWS,
   usesInstaller,
+  SERVE_COMMAND,
+  RESTART_HINT,
 } from '../src/composables/useDaemonInstall.js'
 
 describe('detectPlatform', () => {
@@ -98,14 +100,14 @@ describe('installGuide', () => {
   it('puts the install before the enrolment', () => {
     const guide = installGuide('linux', 'agentrqd enroll --server https://x --code ABCD')
     const titles = guide.steps.map((s) => s.title)
-    expect(titles).toEqual(['Install it', 'Enrol this machine'])
+    expect(titles).toEqual(['Install it', 'Enrol this machine', 'After a restart'])
   })
 
   // Windows installs with a script too now, so it has the same steps as
   // every other platform.
   it('has the same steps on Windows as everywhere else', () => {
     const titles = installGuide('windows', 'cmd').steps.map((s) => s.title)
-    expect(titles).toEqual(['Install it', 'Enrol this machine'])
+    expect(titles).toEqual(['Install it', 'Enrol this machine', 'After a restart'])
   })
 
   // The command is the install, so the step says to copy it rather than
@@ -154,6 +156,22 @@ describe('installGuide', () => {
       const enrol = installGuide(platform, 'agentrqd enroll --server https://x --code ABCD').steps[1]
       expect(enrol.lines[0], platform).toMatch(/ --npm-registry https:\/\/registry\.npmjs\.org --pypi-index https:\/\/pypi\.org\/simple$/)
       expect(enrol.hint, platform).toBe(ENROL_HINT)
+    }
+  })
+})
+
+// Enrolling starts the daemon and nothing starts it after a reboot, so the
+// panel says how, on every platform, with or without a code on screen.
+describe('the restart step', () => {
+  it('says how to start agentrqd again after the computer restarts', () => {
+    expect(SERVE_COMMAND).toBe('agentrqd serve')
+    for (const platform of PLATFORMS) {
+      for (const cmd of ['agentrqd enroll --server https://x --code ABCD', '']) {
+        const step = installGuide(platform, cmd).steps.at(-1)
+        expect(step.title, platform).toBe('After a restart')
+        expect(step.lines, platform).toEqual(['agentrqd serve'])
+        expect(step.hint, platform).toBe(RESTART_HINT)
+      }
     }
   })
 })

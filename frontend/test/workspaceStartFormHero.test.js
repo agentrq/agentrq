@@ -39,7 +39,7 @@ let emitOpen
 let emitPanel
 vi.mock('../src/components/StartAgentPanel.vue', () => ({
   default: {
-    emits: ['open', 'availability', 'no-machine'],
+    emits: ['open', 'availability', 'no-machine', 'offline-machine'],
     setup(_, { emit }) {
       emitOpen = (v) => emit('open', v)
       emitPanel = emit
@@ -92,6 +92,35 @@ describe('the offline workspace introduction', () => {
     expect(text()).toContain('This workspace is offline. Set up a machine to run its agent.')
     expect(setUpMachine().getAttribute('href')).toBe('/machines')
     expect(text()).not.toMatch(/MCP|Setup Guide/)
+  })
+
+  // After a restart the machine is down, not missing: it is named, with the
+  // command that starts it again, and nobody is sent to set one up.
+  it('names a machine that is only down, with the command to start it again', async () => {
+    await mount()
+    emitPanel('no-machine', true)
+    emitPanel('offline-machine', { id: 'm1', name: '', hostname: 'build-box' })
+    await nextTick()
+    expect(text()).toContain('build-box is offline. On it, run this to start agentrqd again:')
+    expect(el.querySelector('[data-test="start-machine-again"] code').textContent).toBe('agentrqd serve')
+    expect(setUpMachine()).toBeNull()
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true })
+    el.querySelector('[data-test="start-machine-again"] button').click()
+    await new Promise((r) => setTimeout(r, 10))
+    const { useToasts } = await import('../src/composables/useToasts')
+    expect(useToasts().toasts.value.at(-1)).toMatchObject({ message: 'Command copied', type: 'success' })
+
+    emitPanel('offline-machine', { id: 'm1', name: 'Build box', hostname: 'build-box' })
+    await nextTick()
+    expect(text()).toContain('Build box is offline.')
+
+    // Back online: the panel offers the start, and the page says so.
+    emitPanel('offline-machine', null)
+    emitPanel('no-machine', false)
+    emitPanel('availability', true)
+    await nextTick()
+    expect(el.querySelector('[data-test="start-machine-again"]')).toBeNull()
+    expect(text()).toContain('No agent is running here. Start one on your machine.')
   })
 
   it('leaves starting the agent to the panel when a machine is online', async () => {

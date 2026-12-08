@@ -36,7 +36,11 @@ import {
   sessionSummary,
   daemonOutdated,
   DAEMON_OUTDATED_HINT,
+  needsServe,
+  offlineLabel,
 } from '../composables/useMachineFormat'
+import { SERVE_COMMAND } from '../composables/useDaemonInstall'
+import CopyField from '../components/CopyField.vue'
 import { useEventBus } from '../useEventBus'
 import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
@@ -346,6 +350,28 @@ async function restartSession(s) {
       <div v-if="loading" class="text-xs text-gray-400 dark:text-zinc-500">Loading…</div>
 
       <template v-else-if="machine">
+        <!-- Down, usually because the computer restarted: nothing here works
+             until the daemon is back, so how to start it leads the page. It
+             goes by itself when the daemon's hello arrives. -->
+        <div
+          v-if="needsServe(machine)"
+          data-test="machine-offline"
+          class="border border-gray-100 dark:border-zinc-800 rounded-xl p-4 bg-white dark:bg-zinc-900"
+        >
+          <p class="text-sm font-bold text-gray-900 dark:text-zinc-100">{{ offlineLabel(machine) }}</p>
+          <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-1">
+            agentrqd is not running there, or cannot reach this server. On the machine, run this to start it again:
+          </p>
+          <CopyField
+            class="mt-2"
+            :value="SERVE_COMMAND"
+            label="Start agentrqd"
+            wrap
+            copy-label="Copy command"
+            @copied="notifySuccess('Command copied')"
+          />
+        </div>
+
         <!-- Update available.
              The button names what it destroys before it is pressed, and the
              confirm says it again: this is the one action in the product that

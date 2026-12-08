@@ -128,6 +128,21 @@ export function formatAge(reportedAt, now = Date.now()) {
   return `${formatUptime(seconds)} ago`
 }
 
+/**
+ * Whether `agentrqd serve` on the machine is what brings it back: enrolled and
+ * enabled, and not connected. A disabled machine is offline because the panel
+ * turned it off, and starting the daemon would not change that.
+ */
+export function needsServe(machine) {
+  return !!machine && machine.enabled !== false && !machine.online
+}
+
+/** An offline machine's status, with when it was last heard from when known. */
+export function offlineLabel(machine, now = Date.now()) {
+  const age = formatAge(machine?.lastSeenAt, now)
+  return age ? `Offline, last seen ${age}` : 'Offline'
+}
+
 /** Session statuses that mean the session can still change. */
 const LIVE = new Set(['starting', 'running'])
 
