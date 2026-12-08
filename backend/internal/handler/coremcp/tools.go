@@ -6,6 +6,7 @@ package coremcp
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
@@ -79,9 +80,13 @@ const (
 		"list, get (eventId), create (name, lowercase and unique, and payloadGuidelines telling the publisher what to send), update (eventId: its payloadGuidelines only; the name is fixed) and delete (eventId; its triggers stop firing). " +
 		"listTriggers (eventId), getTrigger, updateTrigger and deleteTrigger (triggerId) manage what happens when it fires. " +
 		"createTrigger (eventId, workspaceId, title, and a body that may carry {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}): emitEventId publishes a second event when the spawned task completes, and cronSchedule is at most hourly. " +
-		"In the commercial edition a trigger may name projectId, one of the person's team projects, instead of workspaceId: it then creates an issue there. " +
+		"%s" +
 		"updateTrigger writes every field as given, so send the ones to keep as well. " +
-		"listTasks (eventId): the tasks it has spawned, and any issues it created in projects, to check that what was wired up is running."
+		"listTasks (eventId): the tasks it has spawned%s, to check that what was wired up is running."
+	// eventProjectsText and eventIssuesText are what eventsToolDescription
+	// says of project triggers, on a server with the project tool.
+	eventProjectsText        = "A trigger may name projectId, one of the person's team projects, instead of workspaceId: it then creates an issue there. "
+	eventIssuesText          = ", and any issues it created in projects"
 	workflowsToolDescription = "Design multi-step pipelines across workspaces. A workflow is a graph of events and the workspaces that react to them: each step creates a task in a workspace when its event fires, and can publish the next event when that task completes. " +
 		"Use it to build or read a whole chain at once; events holds the events themselves and single triggers. " + twoInputs +
 		"list, get (workflowId), create (name, description, and startEventId, the event that starts it), update (workflowId: only the fields sent change) and delete (workflowId, with its steps). " +
@@ -167,18 +172,29 @@ func (s *WorkspaceServer) eventsActions() []mcpevent.ToolAction {
 		mcpevent.NewToolAction("listTriggers", "List an event's triggers: everything that happens when it fires.", s.handleListEventTriggers).
 			WithExample(`{"eventId": "0kEvt7hQx2M"}`).
 			ReadOnly(),
-		mcpevent.NewToolAction("createTrigger", "React to an event: when it fires, create a task in a workspace.", s.handleCreateEventTrigger).
+		s.triggerAction(mcpevent.NewToolAction("createTrigger", "React to an event: when it fires, create a task in a workspace.", s.handleCreateEventTrigger),
+			mcpevent.NewToolAction("createTrigger", "React to an event: when it fires, create a task in a workspace, or an issue in a project.", s.handleCreateProjectEventTrigger)).
 			WithDetails("The body may carry {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}; the title only {{EVENT_SUBJECT}}, a hook's one-line subject such as Jira issue ABC-1234. emitEventId chains a second event to the task's completion. A cron schedule is at most hourly.").
 			WithExample(`{"eventId": "0kEvt7hQx2M", "workspaceId": "0ZzhYQG2qtl", "title": "Write the release notes", "body": "{{EVENT_PAYLOAD}}", "emitEventId": "0kEvt9notes"}`),
 		mcpevent.NewToolAction("getTrigger", "Get an event trigger.", s.handleGetEventTrigger).
 			WithExample(`{"triggerId": "0kTrg3aB9cD"}`).
 			ReadOnly(),
-		mcpevent.NewToolAction("updateTrigger", "Rewrite an event trigger.", s.handleUpdateEventTrigger).
+		s.triggerAction(mcpevent.NewToolAction("updateTrigger", "Rewrite an event trigger.", s.handleUpdateEventTrigger),
+			mcpevent.NewToolAction("updateTrigger", "Rewrite an event trigger.", s.handleUpdateProjectEventTrigger)).
 			WithDetails("Every field is written as given, so send the ones to keep as well.").
 			WithExample(`{"triggerId": "0kTrg3aB9cD", "workspaceId": "0ZzhYQG2qtl", "title": "Write the release notes", "body": "{{EVENT_PAYLOAD}}"}`),
 		mcpevent.NewToolAction("deleteTrigger", "Delete an event trigger, leaving its event in place.", s.handleDeleteEventTrigger).
 			WithExample(`{"triggerId": "0kTrg3aB9cD"}`),
 	}
+}
+
+// triggerAction is a trigger's action as this server offers it: withProject,
+// taking projectId, beside the project tool, and workspace alone elsewhere.
+func (s *WorkspaceServer) triggerAction(workspace, withProject mcpevent.ToolAction) mcpevent.ToolAction {
+	if s.projectTriggers() {
+		return withProject
+	}
+	return workspace
 }
 
 func (s *WorkspaceServer) workflowsActions() []mcpevent.ToolAction {
@@ -343,6 +359,27 @@ var legacyTools = map[string]mcpevent.LegacyTool{
 
 // actionToolNames are the tools a flat call to is folded into a payload.
 var actionToolNames = []string{"workspace", "task", "memory", "skills", "events", "workflows", "machines", "pano"}
+
+// projectTriggers is whether a trigger may name a project: only beside the
+// project tool, which only an edition with team projects adds.
+func (s *WorkspaceServer) projectTriggers() bool {
+	return slices.ContainsFunc(s.extension.Tools, func(t Tool) bool { return t.Name == "project" })
+}
+
+// eventsDescription is the events tool's description, saying what it says
+// of projects only where a trigger may name one, and of the issues an
+// event's triggers created wherever listTasks returns them: with projects
+// turned off too, for those created before.
+func (s *WorkspaceServer) eventsDescription() string {
+	projects, issues := "", ""
+	if s.projectTriggers() {
+		projects = eventProjectsText
+	}
+	if s.extension.EventIssues != nil {
+		issues = eventIssuesText
+	}
+	return fmt.Sprintf(eventsToolDescription, projects, issues)
+}
 
 // toolNames are the names of every tool the server lists.
 func (s *WorkspaceServer) toolNames() []string {

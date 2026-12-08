@@ -85,6 +85,7 @@ func Build(c extension.Core) (extension.Parts, error) {
 		Follower:     follower{c.PubSub},
 		Triggers:     triggers{enabled: cfg.Enabled},
 		TeamProjects: cfg.Enabled,
+		IssueKeys:    true,
 	}
 	var bodies issue.Bodies
 	if cfg.Enabled {

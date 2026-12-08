@@ -62,6 +62,7 @@ console error, other than the failures it causes on purpose.
 | `QA_WEB_PORT` | `5912` | The frontend's port. |
 | `QA_ROOT_TOKEN` | `agentrq-qa` | The root login token. Set it to your server's token when reusing a server you started yourself. |
 | `QA_DATA_DIR` | a new temp folder | Where the backend keeps its database and files. |
+| `VITE_EDITION` | `commercial` | The edition both servers are built as. `open-source` builds the open-source edition and leaves out the `team-projects*` specs. |
 | `QA_SERVER_LOGS` | unset | Set it to show the servers' logs. |
 | `QA_POSTGRES_HOST` | unset | Runs the server on the Postgres at this host instead of SQLite (user, password `postgres`, database `agentrq`). Set by `postgres.sh`. |
 | `QA_BACKEND_CMD` | builds `backend/cmd/server` | The command that starts the server, such as a prebuilt binary. Set by `postgres.sh`. `lib/backend.mjs` runs it, so a test can restart it. |

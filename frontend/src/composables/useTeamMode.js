@@ -4,7 +4,7 @@
 
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useTeamStore, rememberTeam } from '../stores/teamStore';
+import { useTeamStore, rememberedTeam, rememberTeam } from '../stores/teamStore';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useToasts } from './useToasts';
 import { teamSectionAt } from '../edition';
@@ -394,18 +394,34 @@ export function useTeamMode() {
   const link = (to) => withTeam(to, teamId.value);
 
   /**
-   * You can no longer see the team on screen: say so, forget it, and go back
-   * to Me (§9 of the flows).
+   * Whether team `id` is, or was, one of yours: in your team list (the one
+   * read at sign-in, or read now if it is not in yet), or the team this
+   * browser last had you in, which only your own choice sets. Removed while
+   * away, you were in it; a team you were never in is neither.
    */
-  function leaveTeam(name = team.value?.name) {
+  async function isMine(id) {
+    if (!store.getTeam(id) && !store.loaded) await store.load();
+    return !!store.getTeam(id) || rememberedTeam() === String(id);
+  }
+
+  /**
+   * You can no longer see the team on screen: forget it and go back to Me,
+   * saying so if it was one of yours (§9 of the flows). Someone who was never
+   * in it is told nothing untrue: to them it is not found.
+   */
+  function leaveTeam() {
     const id = teamId.value;
     // A page's reads fail together (its tasks and the team's workspaces):
     // one notice, one way back.
     if (leaving?.id === id) return leaving.done;
-    notifyInfo(name ? `You're no longer in ${name}` : "You're no longer in that team");
-    store.drop(id);
-    rememberTeam('');
-    const done = Promise.resolve(router.replace('/')).finally(() => { leaving = null; });
+    const done = isMine(id).then((mine) => {
+      // A fresh page may no longer know its name.
+      const name = store.getTeam(id)?.name;
+      if (mine) notifyInfo(name ? `You're no longer in ${name}` : "You're no longer in that team");
+      store.drop(id);
+      rememberTeam('');
+      return router.replace('/');
+    }).finally(() => { leaving = null; });
     leaving = { id, done };
     return done;
   }
@@ -446,5 +462,5 @@ export function useTeamMode() {
     return router.push(switchTarget(route, target, { mine: workspaces.workspaces, shared }));
   }
 
-  return { teamId, isTeamMode, team, link, leaveTeam, changeFailed, switchTo };
+  return { teamId, isTeamMode, team, link, isMine, leaveTeam, changeFailed, switchTo };
 }

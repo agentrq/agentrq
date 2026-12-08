@@ -39,7 +39,7 @@ a row for a tool. The server also serves that `SKILL.md` over the MCP Skills
 extension as `skill://agentrq` (the name its frontmatter gives), from a copy in
 `controller/mcp/skills/agentrq`: edit the plugin's folder and copy it over, or
 the same test fails. `skills load` reads it too when the account has no file at that URI, since `help` and the guide send agents there with it. Like the supervisor skill, every file stays within 2000
-characters: a short `SKILL.md` and `references/`.
+characters: a short `SKILL.md` and `references/`. A server without a tool (the open-source edition has no `project` or `issue`) serves the skill without that tool's row and reference; a line naming it anywhere else needs a `workspaceSkillTrims` entry, or the open-source edition advertises it.
 
 The remaining copies are documentation and fail silently: `README.md` (the
 "Available MCP Tools" list), `README.zh-CN.md` (the

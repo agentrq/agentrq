@@ -116,7 +116,7 @@
 
             <dt :class="PROP">Parent</dt>
             <dd class="min-w-0">
-              <PropertyMenu :model-value="issue.parentId" :options="parentOptions" aria-label="Parent" placeholder="No parent" data-test="issue-parent"
+              <PropertyMenu :model-value="issue.parentId" :options="parentOptions" aria-label="Parent" placeholder="No parent" :full-title="true" data-test="issue-parent"
                             :disabled="!!issue.subIssues" :locked-tip="issue.subIssues ? PARENT_LOCKED_TIP : ''"
                             @update:model-value="save({ parentId: $event })">
                 <template #icon="{ option }"><StatusIcon v-if="option?.status" :status="option.status" /><span v-else :class="NO_ICON" aria-hidden="true"></span></template>

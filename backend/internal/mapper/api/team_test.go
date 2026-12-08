@@ -51,8 +51,12 @@ func TestTeamEntitiesRender(t *testing.T) {
 	invJSON := `{"id":"00000000003","teamId":"00000000001","teamName":"core","email":"d@x.io","invitedBy":"00000000002",` +
 		`"invitedByName":"Bob","createdAt":"2026-11-13T12:00:00Z","expiresAt":"2026-11-13T12:00:00Z"}`
 	for name, c := range map[string]struct{ got, want string }{
-		"a team": {string(FromTeamEntityToHTTPResponse(entity.Team{ID: 1, Name: "core", Version: 4, MemberCount: 2, CreatedAt: at, IssueKey: "ENG", ProjectsEnabled: true})),
+		"a team": {string(FromTeamEntityToHTTPResponse(entity.Team{ID: 1, Name: "core", Version: 4, MemberCount: 2, CreatedAt: at, IssueKey: "ENG", ProjectsEnabled: true, IssueKeys: true})),
 			`{"id":"00000000001","name":"core","version":4,"memberCount":2,"createdAt":"2026-11-13T12:00:00Z","issueKey":"ENG","projectsEnabled":true}`},
+		"a team with projects off": {string(FromTeamEntityToHTTPResponse(entity.Team{ID: 1, Name: "core", Version: 4, MemberCount: 2, CreatedAt: at, IssueKeys: true})),
+			`{"id":"00000000001","name":"core","version":4,"memberCount":2,"createdAt":"2026-11-13T12:00:00Z","issueKey":"","projectsEnabled":false}`},
+		"a team in an edition without projects": {string(FromTeamEntityToHTTPResponse(entity.Team{ID: 1, Name: "core", Version: 4, MemberCount: 2, CreatedAt: at, IssueKey: "ENG"})),
+			`{"id":"00000000001","name":"core","version":4,"memberCount":2,"createdAt":"2026-11-13T12:00:00Z"}`},
 		"a member": {string(FromTeamMembersEntityToHTTPResponse(entity.TeamMembers{Members: []entity.TeamMember{{UserID: 2, Name: "Bob", Email: "b@x.io", Picture: "p", JoinedAt: at}}, Version: 3})),
 			`{"members":[{"userId":"00000000002","name":"Bob","email":"b@x.io","picture":"p","joinedAt":"2026-11-13T12:00:00Z"}],"version":3}`},
 		"an emailed invitation": {string(FromCreateTeamInvitationEntityToHTTPResponse(entity.CreateTeamInvitationResponse{Invitation: inv, EmailSent: true, Link: "https://rq/invite#t", Version: 5})),

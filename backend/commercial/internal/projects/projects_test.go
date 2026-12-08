@@ -84,7 +84,7 @@ func TestBuildWithProjectsOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parts.Messages == nil || parts.Follower == nil || parts.Triggers == nil || !parts.TeamProjects {
+	if parts.Messages == nil || parts.Follower == nil || parts.Triggers == nil || !parts.TeamProjects || !parts.IssueKeys {
 		t.Fatalf("parts %+v", parts)
 	}
 	served := parts.Served(extension.Services{})
@@ -111,7 +111,7 @@ func TestBuildWithProjectsOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parts.Messages != nil || parts.TeamProjects || parts.Follower == nil || parts.Triggers == nil {
+	if parts.Messages != nil || parts.TeamProjects || !parts.IssueKeys || parts.Follower == nil || parts.Triggers == nil {
 		t.Fatalf("parts %+v", parts)
 	}
 	served := parts.Served(extension.Services{})

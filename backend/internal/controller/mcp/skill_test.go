@@ -216,17 +216,18 @@ func TestLoadSkill_FallsBackToTheBuiltinSkill(t *testing.T) {
 	ctx := context.Background()
 	ps, _ := skillServer(t, tddSkills())
 
-	want := string(builtinSkills.Files()["skill://agentrq/references/a2ui.md"])
+	served := ps.builtinSkills().Files()
+	want := string(served["skill://agentrq/references/a2ui.md"])
 	if text, isErr := call(ps.handleLoadSkill(ctx, nil, LoadSkillParams{URI: "skill://agentrq/references/a2ui.md"})); isErr || want == "" || text != want {
 		t.Errorf("a2ui.md: %v %q", isErr, text)
 	}
 
 	text, isErr := call(ps.handleLoadSkill(ctx, nil, LoadSkillParams{URI: "skill://agentrq"}))
-	skillMD := string(builtinSkills.Files()["skill://agentrq/SKILL.md"])
+	skillMD := string(served["skill://agentrq/SKILL.md"])
 	if isErr || !strings.HasPrefix(text, skillMD+"\n\n---\nFiles in this skill:\nskill://agentrq/references/a2ui-buttons.md\n") {
 		t.Errorf("SKILL.md: %v %q", isErr, text)
 	}
-	for uri := range builtinSkills.Files() {
+	for uri := range served {
 		if uri != "skill://agentrq/SKILL.md" && !strings.Contains(text, "\n"+uri+"\n") {
 			t.Errorf("SKILL.md's footer lacks %s", uri)
 		}

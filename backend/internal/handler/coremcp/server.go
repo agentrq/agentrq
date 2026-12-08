@@ -463,7 +463,7 @@ func (s *WorkspaceServer) registerTools() {
 	mcp.AddTool(s.server, &mcp.Tool{Name: "task", Description: taskToolDescription, Annotations: mcphint.Overwrite("Manage tasks"), InputSchema: mcpevent.ActionInputSchema[TaskParams](s.taskActions())}, s.handleTask)
 	mcp.AddTool(s.server, &mcp.Tool{Name: "memory", Description: memoryToolDescription, Annotations: mcphint.Read("Read a workspace's memory"), InputSchema: mcpevent.ActionInputSchema[MemoryToolParams](s.memoryActions())}, s.handleMemoryTool)
 	mcp.AddTool(s.server, &mcp.Tool{Name: "skills", Description: skillsToolDescription, Annotations: mcphint.Read("Read a workspace's skills"), InputSchema: mcpevent.ActionInputSchema[SkillsToolParams](s.skillsActions())}, s.handleSkillsTool)
-	mcp.AddTool(s.server, &mcp.Tool{Name: "events", Description: eventsToolDescription, Annotations: mcphint.Overwrite("Manage events and triggers"), InputSchema: mcpevent.ActionInputSchema[EventsToolParams](s.eventsActions())}, s.handleEventsTool)
+	mcp.AddTool(s.server, &mcp.Tool{Name: "events", Description: s.eventsDescription(), Annotations: mcphint.Overwrite("Manage events and triggers"), InputSchema: mcpevent.ActionInputSchema[EventsToolParams](s.eventsActions())}, s.handleEventsTool)
 	mcp.AddTool(s.server, &mcp.Tool{Name: "workflows", Description: workflowsToolDescription, Annotations: mcphint.Overwrite("Manage workflows"), InputSchema: mcpevent.ActionInputSchema[WorkflowsToolParams](s.workflowsActions())}, s.handleWorkflowsTool)
 	mcp.AddTool(s.server, &mcp.Tool{Name: "machines", Description: machinesToolDescription, Annotations: mcphint.Overwrite("Manage machines and agents"), InputSchema: mcpevent.ActionInputSchema[MachinesToolParams](s.machinesActions())}, s.handleMachinesTool)
 	s.registerPanoTools()

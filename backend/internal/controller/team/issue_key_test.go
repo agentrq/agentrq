@@ -28,7 +28,7 @@ func TestTheIssueKeyIsSetOnce(t *testing.T) {
 		}
 		before := f.version(f.team)
 		team, err := f.c.SetIssueKey(f.ctx, f.ch(bob), "ENG")
-		if err != nil || team.IssueKey != "ENG" || team.Version != before+1 || team.ProjectsEnabled {
+		if err != nil || team.IssueKey != "ENG" || team.Version != before+1 || team.ProjectsEnabled || !team.IssueKeys {
 			t.Fatalf("SetIssueKey = %+v, %v", team, err)
 		}
 		if acts := strings.Join(f.events.actions(), " "); !strings.HasSuffix(acts, "team_issue_key_set:0") {
@@ -45,4 +45,24 @@ func TestTheIssueKeyIsSetOnce(t *testing.T) {
 			t.Errorf("the team lists as %+v", teams)
 		}
 	})
+}
+
+// An edition without projects has no issue keys: one asked for is refused
+// before the repository, and the team says it has none.
+func TestAnEditionWithoutProjectsHasNoIssueKeys(t *testing.T) {
+	each(t, func(f *fixture) {
+		before := f.version(f.team)
+		if _, err := f.c.SetIssueKey(f.ctx, f.ch(alice), "ENG"); !errors.Is(err, ErrNoIssueKeys) {
+			t.Errorf("SetIssueKey: %v", err)
+		}
+		if f.version(f.team) != before {
+			t.Error("the refused key moved the team's version")
+		}
+		got := must(f.c.GetTeam(f.ctx, alice, f.team))
+		listed := must(f.c.ListTeams(f.ctx, alice))
+		created := must(f.c.CreateTeam(f.ctx, alice, "ops"))
+		if got.IssueKeys || listed[0].IssueKeys || created.IssueKeys {
+			t.Errorf("the team says it has issue keys: %+v %+v %+v", got, listed, created)
+		}
+	}, withoutIssueKeys())
 }

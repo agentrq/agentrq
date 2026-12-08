@@ -22,8 +22,11 @@ func FromHTTPRequestToTeamRequestView(body []byte, v any) bool {
 func id62(id int64) string { return monoflake.ID(id).String() }
 
 func fromTeamEntity(e entity.Team) view.Team {
-	return view.Team{ID: id62(e.ID), Name: e.Name, Version: e.Version, MemberCount: e.MemberCount, CreatedAt: e.CreatedAt,
-		IssueKey: e.IssueKey, ProjectsEnabled: e.ProjectsEnabled}
+	v := view.Team{ID: id62(e.ID), Name: e.Name, Version: e.Version, MemberCount: e.MemberCount, CreatedAt: e.CreatedAt}
+	if e.IssueKeys {
+		v.IssueKey, v.ProjectsEnabled = &e.IssueKey, &e.ProjectsEnabled
+	}
+	return v
 }
 
 // FromTeamEntityToHTTPResponse renders a team.

@@ -19,7 +19,7 @@
      `reason` under it ("Follows its 2 tasks"), `lockedTip` in its tooltip.
      A status that follows its tasks is shown, not offered. -->
 <template>
-  <div ref="root" class="relative min-w-0" :class="field ? 'w-full' : 'inline-flex flex-col items-start'" @keydown="onKeydown" @keyup="onKeyup">
+  <div ref="root" class="relative min-w-0" :class="field ? 'w-full' : 'inline-flex flex-col items-start max-w-full'" @keydown="onKeydown" @keyup="onKeyup">
     <button ref="trigger" type="button" role="combobox" :aria-label="ariaLabel || null" aria-haspopup="listbox" :aria-expanded="open ? 'true' : 'false'"
             :aria-controls="open ? listId : null" :aria-activedescendant="open && active >= 0 ? optionId(active) : null"
             :aria-disabled="disabled ? 'true' : null" :aria-describedby="reason ? reasonId : null" :data-test="dataTest"
@@ -28,7 +28,7 @@
             class="flex items-center gap-2 min-w-0 text-gray-800 dark:text-zinc-200 outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/25 transition-colors">
       <slot name="value" :selected="selected">
         <slot name="icon" :option="selected" />
-        <span class="truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1" :class="selected ? '' : 'text-gray-400 dark:text-zinc-500'" data-test="property-value">{{ selected?.label || placeholder }}</span>
+        <span class="truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1" :class="selected ? '' : 'text-gray-400 dark:text-zinc-500'" :title="fullTitle && selected ? selected.label : null" data-test="property-value">{{ selected?.label || placeholder }}</span>
       </slot>
       <svg v-if="disabled" class="w-3 h-3 shrink-0 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true" data-test="property-lock"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" /></svg>
       <svg v-else-if="field" class="ml-auto w-3 h-3 shrink-0 text-gray-400 dark:text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
@@ -83,13 +83,17 @@ const props = defineProps({
   searchLabel: { type: String, default: 'Search' },
   // What a searchable menu with no choices says.
   emptyText: { type: String, default: 'No match' },
+  // The value's whole label in its tooltip, for one long enough to be cut
+  // short (an issue's title).
+  fullTitle: Boolean,
 });
 // search: what is typed in a searchable menu, '' as it opens.
 const emit = defineEmits(['update:modelValue', 'search']);
 const tooltip = useTooltipStore();
 
 const FIELD_LOOK = 'w-full h-[42px] pointer-coarse:min-h-11 px-3 rounded-lg border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 hover:border-gray-400 dark:hover:border-zinc-600 text-sm';
-const INLINE_LOOK = 'h-7 px-1.5 -mx-1.5 rounded-md text-xs hover:bg-gray-100 dark:hover:bg-zinc-800 aria-disabled:hover:bg-transparent';
+// No wider than its column, padding and all: a long value is cut short.
+const INLINE_LOOK = 'max-w-[calc(100%+0.75rem)] h-7 px-1.5 -mx-1.5 rounded-md text-xs hover:bg-gray-100 dark:hover:bg-zinc-800 aria-disabled:hover:bg-transparent';
 
 const id = useId();
 const listId = `${id}-list`;

@@ -169,6 +169,7 @@ func withMailer(m *mailbox) option        { return func(p *Params) { p.Mailer = 
 func withCap(n int) option                { return func(p *Params) { p.MaxInvitesPerDay = n } }
 func withUserCap(n int) option            { return func(p *Params) { p.MaxInvitesPerUserPerDay = n } }
 func withFollower(f base.Follower) option { return func(p *Params) { p.Follower = f } }
+func withoutIssueKeys() option            { return func(p *Params) { p.IssueKeys = false } }
 
 // each runs fn once per database, on a fresh cast.
 func each(t *testing.T, fn func(f *fixture), opts ...option) {
@@ -199,7 +200,7 @@ func newFixture(t *testing.T, db *gorm.DB, opts ...option) *fixture {
 	f := &fixture{t: t, ctx: context.Background(), db: db, repo: base.New(testConn{db}), now: t0, events: &events{}, ids: &sequence{}, keeper: &keeper{}}
 	p := Params{
 		Repository: f.repo, IDGen: f.ids, PubSub: f.events, Skills: f.keeper, BaseURL: "https://agentrq.example/",
-		MaxInvitesPerDay: 10, Now: func() time.Time { return f.now },
+		MaxInvitesPerDay: 10, IssueKeys: true, Now: func() time.Time { return f.now },
 	}
 	for _, o := range opts {
 		o(&p)

@@ -73,7 +73,7 @@ defineProps({
 
 const route = useRoute();
 const store = useTeamStore();
-const { teamId, link, leaveTeam } = useTeamMode();
+const { teamId, link, isMine, leaveTeam } = useTeamMode();
 
 const rowClass = (active) => (active
   ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white'
@@ -104,8 +104,10 @@ watch(teamId, async (id) => {
   try {
     await store.loadWorkspaces(id);
   } catch (err) {
-    // Removed from the team, or it is gone: back to Me, saying so (§9).
-    if (lostTeam(err)) leaveTeam();
+    // Removed from the team, or it is gone: back to Me, saying so (§9). A
+    // team you were never in is the page's to answer: not found, as for
+    // anything else out of your reach.
+    if (lostTeam(err) && await isMine(id)) leaveTeam();
   }
 }, { immediate: true });
 </script>

@@ -4,7 +4,7 @@
 
 import { test, expect } from '../lib/fixtures.js'
 import { mcpPost, workspaceToken } from '../lib/mcp.js'
-import { apiPort } from '../lib/settings.js'
+import { apiPort, edition } from '../lib/settings.js'
 
 // The workspace server serves the AgentRQ workspace skill over the MCP Skills
 // extension, so an agent with no plugin installed still gets it. This walks
@@ -54,10 +54,14 @@ test('an agent reads the workspace skill and every reference it links, over MCP'
 
   // Each link resolves against the SKILL.md's URI to a file the agent reads.
   const links = [...skill.matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1])
+  // The project and issue tools are the commercial edition's, and so are
+  // their references: the open-source edition's skill names neither.
   expect(links, 'the references SKILL.md links').toEqual([
     'references/task.md', 'references/memory.md', 'references/skills.md',
     'references/workspace.md', 'references/pano.md', 'references/siteTools.md',
+    ...(edition === 'commercial' ? ['references/project.md', 'references/issue.md'] : []),
   ])
+  if (edition !== 'commercial') expect(skill, 'the open-source SKILL.md').not.toMatch(/project|issue/i)
   for (const link of links) {
     const uri = new URL(link, skillURI).href
     expect(manifest, `${link} resolves to a served file`).toContain(uri)

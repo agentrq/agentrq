@@ -72,7 +72,7 @@ Dates are calendar days (`"2027-01-15"`; `""` for none). Ids are base62. A reque
 
 ### Team
 
-`GET /teams/:teamId` and the team list carry `"issueKey":"ENG"` (`""` until set) and `"projectsEnabled":true`.
+`GET /teams/:teamId` and the team list carry `"issueKey":"ENG"` (`""` until set) and `"projectsEnabled":true`. Only the commercial edition sends either (`Parts.IssueKeys`); the open-source edition leaves both out and answers 400 to an `issueKey`.
 
 `PATCH /teams/:teamId` `{"issueKey":"ENG","version":3}` sets the key, alone or with `"name"`; a malformed key, or another than the team's, is refused before the rename. Answers the team at its new version; 409 if a different key is already set.
 

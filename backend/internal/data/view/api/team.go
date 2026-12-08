@@ -14,10 +14,11 @@ type Team struct {
 	Version     int64     `json:"version"`
 	MemberCount int64     `json:"memberCount"`
 	CreatedAt   time.Time `json:"createdAt"`
-	// IssueKey is the team's 3-letter issue key, "" until it is set.
-	IssueKey string `json:"issueKey"`
-	// ProjectsEnabled is whether the server lets teams have projects.
-	ProjectsEnabled bool `json:"projectsEnabled"`
+	// IssueKey is the team's 3-letter issue key, "" until it is set; and
+	// ProjectsEnabled whether the server lets teams have projects. Both
+	// are left out in an edition without projects.
+	IssueKey        *string `json:"issueKey,omitempty"`
+	ProjectsEnabled *bool   `json:"projectsEnabled,omitempty"`
 }
 
 // ListTeamsResponse is the account's teams.

@@ -198,9 +198,10 @@ func (ps *WorkspaceServer) handleLoadSkill(ctx context.Context, req *mcp.CallToo
 	if !found {
 		// The built-in workspace skill, which help and its SKILL.md send an
 		// agent to, may be read too when the account has no file there.
-		if content, ok := builtinSkills.Files()[skill.URI(name, p)]; ok {
+		builtin := ps.builtinSkills().Files()
+		if content, ok := builtin[skill.URI(name, p)]; ok {
 			file = SkillFile{Content: string(content)}
-			for uri := range builtinSkills.Files() {
+			for uri := range builtin {
 				if rest, ok := strings.CutPrefix(uri, skill.URI(name, "")); ok {
 					file.Files = append(file.Files, rest)
 				}

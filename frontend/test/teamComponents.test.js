@@ -529,11 +529,21 @@ describe('the team sidebar', () => {
     await mount(TeamSidebar, { path: '/teams/tm1/tasks/active' });
     expect(here().path).toBe('/teams/tm1/tasks/active');
 
+    api.listTeams.mockResolvedValue({ teams: [{ id: 'tm2', name: 'Platform' }] });
     api.fetchTeamWorkspaces.mockRejectedValueOnce(failure(403));
     await router.push('/teams/tm2/tasks/active');
     await flush();
     expect(here().fullPath).toBe('/');
-    expect(toasts()).toContain("You're no longer in that team");
+    expect(toasts()).toEqual(["You're no longer in Platform"]);
+  });
+
+  it('leaves a team you were never in to the page on screen: no notice, no way back', async () => {
+    api.listTeams.mockResolvedValue({ teams: [{ id: 'tm1', name: 'Core' }] });
+    api.fetchTeamWorkspaces.mockRejectedValueOnce(failure(404));
+    await mount(TeamSidebar, { path: '/teams/other/issues/ENG-1' });
+    expect(api.listTeams).toHaveBeenCalled();
+    expect(here().fullPath).toBe('/teams/other/issues/ENG-1');
+    expect(toasts()).toEqual([]);
   });
 });
 

@@ -6,10 +6,9 @@ package coremcp
 
 import (
 	"context"
-	"errors"
-	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -30,6 +29,10 @@ func fakeProjects(h Host) Extension {
 	}
 	return Extension{Tools: []Tool{tool("project"), tool("issue")}, Instructions: "- `project`, `issue`: the person's teams' projects and issues.\n"}
 }
+
+// projectTerms are the words only the project and issue tools bring to a
+// skill; an issue or a project in general ("any issues found") is not one.
+var projectTerms = regexp.MustCompile("(?i)`(project|issue)`|project_?id|issue_?id|issue key|team projects?|milestone_?id|addMilestone|their milestones|sub-issue|commercial edition")
 
 // supervisorSession connects a client to the supervisor New builds, with
 // the fake extension or none, and returns it with the page the setup
@@ -142,31 +145,58 @@ func TestExtension_ProjectTools(t *testing.T) {
 		if !strings.Contains(text, "| `pano` |") || !strings.Contains(text, "| `help` |") {
 			t.Errorf("enabled=%v: the supervisor skill lost other tools:\n%s", enabled, text)
 		}
-	}
-}
-
-// brokenFS fails every read.
-type brokenFS struct{}
-
-func (brokenFS) Open(string) (fs.File, error) { return nil, fs.ErrPermission }
-
-func TestWithoutToolsPassesOnAReadError(t *testing.T) {
-	if _, err := withoutTools(brokenFS{}, []string{"project"}); !errors.Is(err, fs.ErrPermission) {
-		t.Fatalf("withoutTools = %v, want the read's error", err)
-	}
-	defer func() {
-		if recover() == nil {
-			t.Error("must did not panic on an error")
+		// Off, no file the server serves names what only those tools bring.
+		served, err := cs.ListResources(ctx, nil)
+		if err != nil || len(served.Resources) < 2 {
+			t.Fatalf("resources = %v, %v", served, err)
 		}
-	}()
-	must(withoutTools(brokenFS{}, nil))
-}
-
-func TestMissingToolsPanicsWithoutTheSkill(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Error("missingTools did not panic without the supervisor skill")
+		named := false
+		for _, r := range served.Resources {
+			rs, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: r.URI})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m := projectTerms.FindString(rs.Contents[0].Text); m != "" {
+				named = true
+				if !enabled {
+					t.Errorf("Projects off, %s names %q", r.URI, m)
+				}
+			}
 		}
-	}()
-	missingTools(brokenFS{}, nil)
+		if named != enabled {
+			t.Errorf("enabled=%v: a skill file names the tools' terms = %v", enabled, named)
+		}
+
+		// A trigger may name a project only beside the project tool: the
+		// events tool, its help and its reference say so there alone.
+		for _, tool := range listed.Tools {
+			if tool.Name == "events" {
+				if got := strings.Contains(tool.Description, "projectId"); got != enabled {
+					t.Errorf("enabled=%v: the events tool's description names projectId = %v", enabled, got)
+				}
+				if strings.Contains(tool.Description, "edition") {
+					t.Errorf("enabled=%v: the events tool's description names an edition: %s", enabled, tool.Description)
+				}
+			}
+		}
+		for _, topic := range []string{"events.createTrigger", "events.updateTrigger"} {
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "help", Arguments: map[string]any{"action": topic}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(res.Content[0].(*mcp.TextContent).Text, "projectId"); got != enabled {
+				t.Errorf("enabled=%v: help %s names projectId = %v", enabled, topic, got)
+			}
+		}
+		events, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: "skill://agentrq/references/events.md"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(events.Contents[0].Text, "projectId"); got != enabled {
+			t.Errorf("enabled=%v: the events reference names projectId = %v", enabled, got)
+		}
+		if !strings.Contains(events.Contents[0].Text, "`listTriggers`") {
+			t.Errorf("enabled=%v: the events reference lost its other actions:\n%s", enabled, events.Contents[0].Text)
+		}
+	}
 }

@@ -331,9 +331,9 @@ describe('the team settings page', () => {
     api.fetchUser.mockResolvedValue(ME);
     api.listTeamMembers.mockRejectedValue(fail(404));
     api.listTeamInvitations.mockResolvedValue({});
-    await mount('/teams/tm1/settings?tab=members');
+    await mount('/teams/tm1/settings?tab=members', (s) => { s.teams = [{ id: 'tm1', name: 'Core', version: 3 }]; });
     expect(here()).toBe('/');
-    expect(toasts()).toContain("You're no longer in that team");
+    expect(toasts()).toContain("You're no longer in Core");
     app.unmount();
 
     api.listTeamMembers.mockRejectedValue(fail(500, 'Server down'));

@@ -509,6 +509,7 @@ func New(cfg Config) (*App, error) {
 		MaxInvitesPerDay:        cfg.Teams.MaxInvitesPerDay,
 		MaxInvitesPerUserPerDay: cfg.Teams.MaxInvitesPerUserPerDay,
 		ProjectsEnabled:         edition.TeamProjects,
+		IssueKeys:               edition.IssueKeys,
 		Follower:                edition.Follower,
 	})
 	served := edition.Served(extension.Services{Tasks: crudCtrl, Teams: teamCtrl, Agents: taskAgentCtrl})
