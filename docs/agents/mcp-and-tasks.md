@@ -169,6 +169,8 @@ while it is still `cron`. Undo either and every instance spawns the run.
 - **A blank title becomes `Untitled` here**, for the web form, whose browser then
   names it. Every other caller — both MCP servers, WebMCP, Slack — must refuse a
   blank title itself before calling `CreateTask`, or agents get `Untitled` tasks.
+- **The two servers' `create` default opposite ways**: the workspace one to
+  `agent`, CoreMCP's to `human`. Each must say so in its description and help.
 
 ## `StartPoller` is not the only thing that pushes a task's first message
 

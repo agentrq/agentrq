@@ -226,6 +226,34 @@ func TestWorkspaceServer_HandleCreateTask(t *testing.T) {
 	}
 }
 
+// An assignee that is neither agent nor human is refused before anything is
+// stored, with the fields create takes and its example, so one retry gets it
+// right.
+func TestWorkspaceServer_HandleCreateTask_RefusesAnUnknownAssignee(t *testing.T) {
+	ps := &WorkspaceServer{
+		createTask: func(context.Context, entity.Task) (entity.Task, error) {
+			t.Fatal("an unknown assignee reached the store")
+			return entity.Task{}, nil
+		},
+	}
+	res, _, err := ps.handleCreateTask(context.Background(), nil, CreateTaskParams{Title: "Tool error", Body: "reply failed", Assignee: "me"})
+	if err != nil || !res.IsError {
+		t.Fatalf("want a refusal, got %+v, %v", res, err)
+	}
+	text := res.Content[0].(*mcp.TextContent).Text
+	for _, want := range []string{`assignee is agent, the default, or human, not "me"`, "create takes {title, body, assignee?", `"assignee": "human"`} {
+		if !contains(text, want) {
+			t.Errorf("refusal %q lacks %q", text, want)
+		}
+	}
+}
+
+func TestWorkspaceServer_TaskActionUsage_NoSuchAction(t *testing.T) {
+	if u := (&WorkspaceServer{}).taskActionUsage("nope"); u != "" {
+		t.Errorf("usage of an action the task tool lacks = %q, want none", u)
+	}
+}
+
 // The create callback's CRUD event is what the central forwarder turns into
 // task.created. Publishing one here as well put the task on the stream twice
 // more, and the browser toasted each one.

@@ -317,7 +317,7 @@ type CreateTaskParams struct {
 	WorkspaceID  string `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
 	Title        string `json:"title" jsonschema:"The task's title."`
 	Body         string `json:"body,omitempty" jsonschema:"The task's body: what is to be done."`
-	Assignee     string `json:"assignee,omitempty" jsonschema:"enum: human, agent"`
+	Assignee     string `json:"assignee,omitempty" jsonschema:"enum: human, agent. Defaults to human: the workspace's human acts on it. Give agent for one the workspace's agent works on"`
 	CronSchedule string `json:"cronSchedule,omitempty" jsonschema:"A 5-field cron schedule (minute hour dom month dow) to run the task on. A recurring task is at most hourly: a single minute 0-59, e.g. '30 * * * *'. A one-time task fixes dom and month, e.g. '30 14 25 4 *'."`
 	ParentID     string `json:"parentId,omitempty" jsonschema:"The task this one belongs under (base62)."`
 	// ClearContext is unlisted: workspaces start tasks on a clean slate by
