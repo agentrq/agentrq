@@ -31,6 +31,7 @@ import { useToasts } from '../composables/useToasts'
 import { useEventBus } from '../useEventBus'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import { useShortcuts } from '../composables/useKeyboardShortcuts'
+import { useMenuEscape } from '../composables/useMenuEscape'
 
 const route = useRoute()
 const router = useRouter()
@@ -107,6 +108,7 @@ async function sendChat() {
 
 // The doc whose color menu is open, and the one waiting on the delete dialog.
 const recoloring = ref(null)
+useMenuEscape(() => recoloring.value !== null, () => { recoloring.value = null })
 const pendingDelete = ref(null)
 
 // N starts a note here. It takes over the shell's new-task shortcut through the

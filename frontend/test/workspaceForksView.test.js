@@ -338,6 +338,58 @@ describe('the context menu from the keyboard', () => {
   })
 })
 
+describe('the context menu near the window\'s edges', () => {
+  it('moves in from the right and opens upward at the bottom, so the page never grows', async () => {
+    const real = Element.prototype.getBoundingClientRect
+    Element.prototype.getBoundingClientRect = function () {
+      return this.getAttribute('role') === 'menu' ? { width: 160, height: 80 } : real.call(this)
+    }
+    try {
+      const at = ref({ x: window.innerWidth - 20, y: window.innerHeight - 20 })
+      const open = ref(true)
+      mount({ render: () => h(ContextMenu, { show: open.value, x: at.value.x, y: at.value.y, items: [{ key: 'a', label: 'A' }] }) })
+      await settle()
+      const menu = document.body.querySelector('[role=menu]')
+      expect(menu.style.left).toBe(`${window.innerWidth - 160 - 8}px`)
+      expect(menu.style.top).toBe(`${window.innerHeight - 20 - 80}px`)
+      at.value = { x: 30, y: 40 }
+      await settle()
+      expect([menu.style.left, menu.style.top]).toEqual(['30px', '40px'])
+      open.value = false
+      await settle()
+      expect(document.body.querySelector('[role=menu]')).toBe(null)
+    } finally {
+      Element.prototype.getBoundingClientRect = real
+    }
+  })
+})
+
+describe('the context menu and the focus', () => {
+  it('gives the focus back to what opened it, unless the focus has moved on or it is gone', async () => {
+    const opener = document.createElement('button')
+    const other = document.createElement('input')
+    document.body.append(opener, other)
+    const open = ref(false)
+    mount({ render: () => h(ContextMenu, { show: open.value, items: [{ key: 'a', label: 'A' }] }) })
+    const cycle = async (during) => {
+      opener.focus()
+      open.value = true
+      await settle()
+      during()
+      open.value = false
+      await settle()
+    }
+    await cycle(() => opener.blur())
+    expect(document.activeElement).toBe(opener)
+    await cycle(() => document.body.querySelector('[role=menu] button').focus())
+    expect(document.activeElement).toBe(opener)
+    await cycle(() => other.focus())
+    expect(document.activeElement).toBe(other)
+    await cycle(() => { opener.blur(); opener.remove() })
+    expect(document.activeElement).toBe(document.body)
+  })
+})
+
 describe('the Move dialog', () => {
   const open = async (current, workspaces = [PARENT, FORK, WEB, SUPERVISOR]) => {
     const onConfirm = vi.fn()

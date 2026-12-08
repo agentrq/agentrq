@@ -18,6 +18,7 @@ import { ref, toRef } from 'vue'
 import { useTooltipStore } from '../stores/tooltipStore'
 import { useSpeechToText } from '../composables/useSpeechToText'
 import { clearContextTooltip } from '../composables/useClearContext'
+import { useMenuEscape } from '../composables/useMenuEscape'
 import AgentPickerChip from './AgentPickerChip.vue'
 import ClockInput from './ClockInput.vue'
 import DateTimeInput from './DateTimeInput.vue'
@@ -43,6 +44,11 @@ const tooltipStore = useTooltipStore()
 const fileInput = ref(null)
 const showScheduleMenu = ref(false)
 const showEventMenu = ref(false)
+// Escape closes the menu, not the form around it.
+useMenuEscape(() => showScheduleMenu.value || showEventMenu.value, () => {
+  showScheduleMenu.value = false
+  showEventMenu.value = false
+})
 
 const {
   assignee, allowAllCommands, clearContext, cronSchedule, agentChoice, events, workflows,

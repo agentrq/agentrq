@@ -366,7 +366,7 @@ describe('the board', () => {
   });
 
   it('opens and closes a card\'s color menu, and closes it on a click elsewhere', async () => {
-    const { el } = await mount('/pano');
+    const { el, router } = await mount('/pano');
     const [first, second] = $$(el, 'pano-card');
     const button = first.querySelector('[data-test="pano-card-color"]');
     await click(button);
@@ -382,6 +382,11 @@ describe('the board', () => {
     expect(second.querySelector('[data-test="pano-card-colors"]')).not.toBeNull();
     await click(document.body);
     expect($(el, 'pano-card-colors')).toBeNull();
+    // Escape with the focus on its button closes it, and only it.
+    await click(button);
+    await key(button, { key: 'Escape' });
+    expect($(el, 'pano-card-colors')).toBeNull();
+    expect(router.currentRoute.value.path).toBe('/pano');
   });
 
   it('recolors a card and reloads the board', async () => {
@@ -1115,8 +1120,20 @@ describe('a doc', () => {
       await click($(el, 'pano-body').querySelector('[data-pano-assign]'));
       expect(text($(el, 'pano-item-task'))).toBe('@opsOngoingt7');
       expect(text($(el, 'pano-item-menu'))).toContain('Reassign to');
-      await key($(el, 'pano-item-menu'), { key: 'Escape' });
+      expect($(el, 'pano-item-menu').style.position).toBe('fixed');
+      // Escape with the focus still on the item's button: the menu closes, the focus stays.
+      const assign = $(el, 'pano-body').querySelector('[data-pano-assign]');
+      await key(assign, { key: 'Escape' });
       expect($(el, 'pano-item-menu')).toBeNull();
+      expect(document.activeElement).toBe(assign);
+      expect(router.currentRoute.value.path).toBe('/pano/d1');
+      // Its button scrolled out of sight: it lets go.
+      await click(assign);
+      assign.getBoundingClientRect = () => ({ top: -80, bottom: -60, left: 10, right: 30, width: 20, height: 20 });
+      document.dispatchEvent(new Event('scroll'));
+      await settle();
+      expect($(el, 'pano-item-menu')).toBeNull();
+      delete assign.getBoundingClientRect;
       await click($(el, 'pano-body').querySelector('[data-pano-assign]'));
       await click($(el, 'pano-title'));
       expect($(el, 'pano-item-menu')).toBeNull();
