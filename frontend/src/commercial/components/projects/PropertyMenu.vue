@@ -115,7 +115,7 @@ const query = ref('');
 const selected = computed(() => props.options.find((o) => o.value === props.modelValue) || null);
 // Placed before the watchers below, so the list has its height by the time
 // they focus the search or scroll the list.
-const { place } = useAnchoredMenu({ open, trigger, menu: panel, align: () => props.align });
+const { place } = useAnchoredMenu({ open, trigger, menu: panel, away: () => close(false), align: () => props.align });
 
 function showTip(e) {
   if (props.disabled && props.lockedTip) tooltip.show(e, props.lockedTip, 'top');

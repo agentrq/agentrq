@@ -149,6 +149,20 @@ describe('PropertyMenu', () => {
     expect(document.activeElement).toBe(outside);
   });
 
+  it('closes once its trigger is scrolled out of sight, leaving the focus where it is', async () => {
+    const r = statusMenu();
+    trigger(r).click();
+    await nextTick();
+    const elsewhere = document.createElement('button');
+    document.body.appendChild(elsewhere);
+    elsewhere.focus();
+    trigger(r).getBoundingClientRect = () => ({ left: 10, right: 110, top: -60, bottom: -32, width: 100, height: 28 });
+    document.dispatchEvent(new Event('scroll'));
+    await nextTick();
+    expect(r.$('[data-test=property-options]')).toBeNull();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
   it('works from the keyboard: open, move, wrap, jump, type, pick', async () => {
     const r = statusMenu({ modelValue: 'backlog' });
     const b = trigger(r);

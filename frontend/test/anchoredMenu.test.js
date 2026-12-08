@@ -8,7 +8,7 @@
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createApp, h, nextTick, ref } from 'vue';
-import { keepInList, titleIfCut, useAnchoredMenu } from '../src/composables/useAnchoredMenu';
+import { inSight, keepInList, titleIfCut, useAnchoredMenu } from '../src/composables/useAnchoredMenu';
 import { popoverPosition, POPOVER_GAP, POPOVER_MARGIN } from '../src/composables/useAgentModelPicker';
 
 const realRect = Element.prototype.getBoundingClientRect;
@@ -39,26 +39,27 @@ function windowOf(width, height) {
 }
 
 const apps = [];
-function mountMenu(align) {
+function mountMenu(align, { list = false } = {}) {
   const open = ref(false);
   const trigger = ref(null);
   const menu = ref(null);
+  const away = vi.fn(() => { open.value = false; });
   let api;
   const el = document.createElement('div');
   document.body.appendChild(el);
   const app = createApp({
     setup() {
-      api = useAnchoredMenu(align ? { open, trigger, menu, align: () => align } : { open, trigger, menu });
+      api = useAnchoredMenu(align ? { open, trigger, menu, away, align: () => align } : { open, trigger, menu, away });
       return () => h('div', [
         h('button', { ref: trigger, 'data-test': 'trigger' }),
-        open.value ? h('div', { ref: menu, 'data-test': 'menu' }) : null,
+        open.value ? h('div', { ref: menu, 'data-test': 'menu' }, list ? [h('ul', { 'data-test': 'list' })] : []) : null,
       ]);
     },
   });
   app.mount(el);
   apps.push(app);
   const menuEl = () => el.querySelector('[data-test=menu]');
-  return { open, menuEl, api, app };
+  return { open, menuEl, api, app, away, el };
 }
 
 afterEach(() => {
@@ -152,7 +153,7 @@ describe('useAnchoredMenu', () => {
     const spy = vi.spyOn(window, 'removeEventListener');
     m.open.value = false;
     await nextTick();
-    expect(spy).toHaveBeenCalledWith('scroll', m.api.place, true);
+    expect(spy).toHaveBeenCalledWith('scroll', expect.any(Function), true);
     expect(spy).toHaveBeenCalledWith('resize', m.api.place);
     m.api.place(); // Closed: nothing to place.
     spy.mockRestore();
@@ -165,10 +166,68 @@ describe('useAnchoredMenu', () => {
     await nextTick();
     const spy = vi.spyOn(window, 'removeEventListener');
     apps.pop().unmount();
-    expect(spy).toHaveBeenCalledWith('scroll', m.api.place, true);
+    expect(spy).toHaveBeenCalledWith('resize', m.api.place);
+    expect(spy).toHaveBeenCalledWith('scroll', expect.any(Function), true);
     spy.mockRestore();
   });
+  it('keeps a list scrolled inside it where it was, and is not placed again by that scroll', async () => {
+    // A short menu at the bottom of a phone: placing it lifts its height cap
+    // for a moment, which would send its list back to the top.
+    windowOf(390, 400);
+    layout({ triggerBox: box(20, 340), menuHeight: 300 });
+    const m = mountMenu(undefined, { list: true });
+    m.open.value = true;
+    await nextTick();
+    const list = m.el.querySelector('[data-test=list]');
+    list.scrollTop = 120;
+    m.menuEl().style.top = '7px'; // Marked: placing again would move it.
+    list.dispatchEvent(new Event('scroll'));
+    expect(m.menuEl().style.top).toBe('7px');
+    m.api.place();
+    expect(list.scrollTop).toBe(120);
+    expect(m.away).not.toHaveBeenCalled();
+  });
+
+  it('lets go once its trigger is scrolled out of sight, rather than float over the page', async () => {
+    windowOf(1200, 800);
+    const triggerBox = box(300, 100);
+    layout({ triggerBox });
+    const m = mountMenu();
+    m.open.value = true;
+    await nextTick();
+    Object.assign(triggerBox, box(300, -40));
+    document.body.dispatchEvent(new Event('scroll'));
+    expect(m.away).toHaveBeenCalledTimes(1);
+    await nextTick();
+    expect(m.menuEl()).toBeNull();
+  });
 });
+
+describe('inSight', () => {
+  it('is in sight only where the window and every clipping ancestor show it', () => {
+    windowOf(1200, 800);
+    const pane = document.createElement('div');
+    const inner = document.createElement('div');
+    const el = document.createElement('span');
+    pane.appendChild(inner);
+    inner.appendChild(el);
+    document.body.appendChild(pane);
+    pane.style.overflowY = 'auto';
+    pane.style.overflowX = 'hidden';
+    const boxes = new Map([[pane, box(0, 100, 400, 200)], [el, box(10, 150)]]);
+    Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
+      return boxes.get(this) || realRect.call(this);
+    };
+    expect(inSight(el)).toBe(true);
+    boxes.set(el, box(10, 320)); // Below the pane's bottom, still in the window.
+    expect(inSight(el)).toBe(false);
+    boxes.set(el, box(10, 900)); // Below the window.
+    expect(inSight(el)).toBe(false);
+    boxes.set(el, box(-200, 150)); // Off the window's left.
+    expect(inSight(el)).toBe(false);
+  });
+});
+
 
 describe('popoverPosition, for a dropdown', () => {
   const viewport = { width: 1200, height: 800 };

@@ -637,6 +637,18 @@ describe('the picker', () => {
     expect(document.activeElement).toBe(trigger());
   });
 
+  it('closes once its trigger is scrolled out of sight, leaving the focus where it is', async () => {
+    await pick(people, {}, 'u1');
+    await click(trigger());
+    $('[data-test=picker-search]')?.blur();
+    trigger().blur();
+    trigger().getBoundingClientRect = () => ({ left: 10, right: 110, top: -60, bottom: -32, width: 100, height: 28 });
+    document.dispatchEvent(new Event('scroll'));
+    await flush();
+    expect($('[data-test=picker-menu]')).toBe(null);
+    expect(document.activeElement).not.toBe(trigger());
+  });
+
   it('keeps one face slot on every row once any row has a face, hidden from the row\'s name', async () => {
     await pick(people);
     await click(trigger());

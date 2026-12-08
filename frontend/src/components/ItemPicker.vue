@@ -100,7 +100,7 @@ const query = ref('');
 const active = ref(-1);
 
 const selected = computed(() => props.items.find((it) => it.value === props.modelValue) || null);
-const { place } = useAnchoredMenu({ open, trigger, menu, align: () => props.align });
+const { place } = useAnchoredMenu({ open, trigger, menu, away: () => close(false), align: () => props.align });
 const searchable = computed(() => props.items.length > SEARCH_THRESHOLD);
 const avatars = computed(() => props.items.some((it) => it.owner));
 const shown = computed(() => filterPickerItems(props.items, query.value));
