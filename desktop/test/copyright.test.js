@@ -311,6 +311,9 @@ describe('commercial only', () => {
     expect(carriesNotice(`${noticeFor('frontend/src/A.vue')}\n<!-- ${SPDX_COMMERCIAL} -->`, 'frontend/src/A.vue')).toBe(false)
     expect(carriesNotice(`${noticeFor('backend/a.go')}\n# ${SPDX_COMMERCIAL}`, 'backend/a.go')).toBe(false)
     expect(carriesNotice(`${noticeFor('backend/a.go')}\n * ${SPDX_COMMERCIAL}`, 'backend/a.go')).toBe(false)
+    expect(carriesNotice(`${noticeFor('backend/a.go')}\n/* ${SPDX_COMMERCIAL} */`, 'backend/a.go')).toBe(false)
+    expect(carriesNotice(`${noticeFor('frontend/src/a.js')}\n/** ${SPDX_COMMERCIAL} */`, 'frontend/src/a.js')).toBe(false)
+    expect(carriesNotice(`${noticeFor('backend/commercial/a.go')}\n/* ${SPDX} */`, 'backend/commercial/a.go')).toBe(false)
   })
 
   // A string that merely mentions the line, as this test does, is no licence line.
@@ -357,6 +360,7 @@ describe('commercial only', () => {
       ['backend/a.go', `// ${SPDX_COMMERCIAL}`],
       ['backend/commercial/a.go', `// ${SPDX}`],
       ['cli/a.js', `// ${SPDX_COMMERCIAL}`],
+      ['backend/a.go', `/* ${SPDX_COMMERCIAL} */`],
     ]) {
       const fixed = withNotice(`${noticeFor(path)}\n${stray}\n\nbody\n`, path)
       expect(fixed, path).toBe(`${noticeFor(path)}\n\nbody\n`)

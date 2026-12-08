@@ -54,12 +54,15 @@ jobs:
 
       # Both editions' servers: no tag is the open-source edition, and
       # -tags commercial links backend/commercial through cmd/server/commercial.go.
+      # The whole module with the tag too, so a tagged file outside the
+      # server's imports is compiled and vetted before a release build meets it.
       - name: Build
         run: |
           go build ./...
+          go build -tags commercial ./...
           go build -o /dev/null ./cmd/server
           go build -tags commercial -o /dev/null ./cmd/server
-          go vet -tags commercial ./cmd/server
+          go vet -tags commercial ./...
         working-directory: backend
 
       # internal/extension holds the import-direction check: nothing outside

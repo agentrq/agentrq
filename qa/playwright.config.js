@@ -110,7 +110,7 @@ export default defineConfig({
       timeout: 120_000,
       stdout: 'ignore',
       stderr: serverLogs,
-      env: { ...process.env, AGENTRQ_DEV_API_TARGET: `http://localhost:${apiPort}` },
+      env: { ...process.env, VITE_EDITION: 'commercial', AGENTRQ_DEV_API_TARGET: `http://localhost:${apiPort}` },
     },
   ],
 })

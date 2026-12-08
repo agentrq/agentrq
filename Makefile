@@ -2,15 +2,11 @@
 
 # The edition `make dev` runs: commercial (backend/commercial/, frontend/src/commercial/)
 # or open-source. Go builds the open-source edition with no tag and the
-# commercial one with -tags commercial; Vite reads VITE_EDITION.
+# commercial one with -tags commercial; Vite reads VITE_EDITION. Checked only
+# by the targets that use it, so an unrelated EDITION in the shell breaks no other.
 EDITION ?= commercial
-ifeq ($(EDITION),commercial)
-GO_EDITION_TAGS := -tags commercial
-else ifeq ($(EDITION),open-source)
-GO_EDITION_TAGS :=
-else
-$(error EDITION must be commercial or open-source, not $(EDITION))
-endif
+edition = $(if $(filter commercial open-source,$(EDITION)),$(EDITION),$(error EDITION must be commercial or open-source, not $(EDITION)))
+GO_EDITION_TAGS = $(if $(filter commercial,$(edition)),-tags commercial)
 
 remote-claude:
 	claude --name agentrq-code --autocompact 400k --dangerously-load-development-channels server:agentrq-0ZzhYQG2qtl
@@ -44,7 +40,7 @@ frontend:
 	@until curl -s http://localhost:3000 > /dev/null; do sleep 1; done
 	@echo "Starting Frontend..."
 	-@lsof -ti:5173 | xargs kill -9 2>/dev/null || true
-	@cd frontend && VITE_EDITION=$(EDITION) npm run dev
+	@cd frontend && VITE_EDITION=$(edition) npm run dev
 
 # Stop all backend and frontend processes
 stop:
@@ -135,7 +131,7 @@ mocks:
 		done
 
 test: mocks
-	@cd backend && go test ./internal/service/... ./internal/controller/...
+	@cd backend && go test ./internal/service/... ./internal/controller/... ./internal/extension/... ./commercial/...
 
 # Typecheck, test, and build the DeepSeek Harness plugin bundle.
 # Harness packages declare peers that pnpm resolves from a dsh profile, so a
