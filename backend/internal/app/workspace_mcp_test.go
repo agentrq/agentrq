@@ -112,9 +112,15 @@ func (env *pinEnv) otherWorkspaceTask(t *testing.T) int64 {
 func (env *pinEnv) create(t *testing.T, payload map[string]any) int64 {
 	t.Helper()
 	text, refused := env.agent.tool("task", "create", payload)
+	// The answer names where the task went: the payload's assignee, or agent.
+	assignee, _ := payload["assignee"].(string)
+	if assignee == "" {
+		assignee = "agent"
+	}
 	b62, ok := strings.CutPrefix(text, "task created with id=")
+	b62, ok2 := strings.CutSuffix(b62, ", assignee="+assignee)
 	id := monoflake.IDFromBase62(b62).Int64()
-	if refused || !ok || id == 0 || monoflake.ID(id).String() != b62 {
+	if refused || !ok || !ok2 || id == 0 || monoflake.ID(id).String() != b62 {
 		t.Fatalf("create answered %q (refused: %v)", text, refused)
 	}
 	return id
