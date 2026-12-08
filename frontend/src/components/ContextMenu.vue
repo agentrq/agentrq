@@ -31,11 +31,21 @@ function onSelect(item) {
 
 const buttons = () => Array.from(root.value?.querySelectorAll('button:not([disabled])') ?? []);
 
-watch(() => props.show, async (open) => {
-  if (!open || !props.autofocus) return;
+// Where it is drawn: at the point asked for, moved in from any window edge it
+// would cross, so opening it never widens the page.
+const at = ref({ left: 0, top: 0 });
+const MARGIN = 8;
+watch(() => [props.show, props.x, props.y], async ([open]) => {
+  if (!open) return;
+  at.value = { left: props.x, top: props.y };
   await nextTick();
-  buttons()[0]?.focus();
-});
+  const { width, height } = root.value.getBoundingClientRect();
+  at.value = {
+    left: Math.max(MARGIN, Math.min(props.x, window.innerWidth - width - MARGIN)),
+    top: props.y + height > window.innerHeight - MARGIN ? Math.max(MARGIN, props.y - height) : props.y,
+  };
+  if (props.autofocus) buttons()[0]?.focus();
+}, { immediate: true });
 
 useMenuEscape(() => props.show, () => emit('close'));
 
@@ -69,7 +79,7 @@ onUnmounted(() => {
   <Teleport to="body">
     <div v-if="show" ref="root" role="menu"
          class="fixed z-[150] min-w-[160px] max-w-[280px] py-1 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg shadow-2xl"
-         :style="{ top: y + 'px', left: x + 'px' }"
+         :style="{ top: at.top + 'px', left: at.left + 'px' }"
          @click.stop
          @keydown="onKeydown"
          @contextmenu.prevent.stop>
