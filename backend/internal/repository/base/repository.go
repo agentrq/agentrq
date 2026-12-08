@@ -22,6 +22,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/agentrq/agentrq/backend/internal/service/tasklatency"
+	"github.com/mustafaturan/monoflake"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -86,6 +87,9 @@ type Repository interface {
 	ListStatusChanges(ctx context.Context, taskIDs []int64, since time.Time, excludeWorkspaceID int64) (changed, moved map[int64]time.Time, err error)
 	// UpdateTask writes only the columns of t it names, and UpdatedAt.
 	UpdateTask(ctx context.Context, t model.Task, columns ...string) (model.Task, error)
+	// UpdateTaskIf is UpdateTask, refused with guard's error when guard
+	// rejects the row as it stands, held, inside the write's transaction.
+	UpdateTaskIf(ctx context.Context, t model.Task, guard func(prev model.Task) error, columns ...string) (model.Task, error)
 	DeleteTask(ctx context.Context, workspaceID, taskID int64, userID int64) error
 
 	// Message
@@ -104,6 +108,8 @@ type Repository interface {
 	// ErrNotFound when the task has no such message.
 	EditMessage(ctx context.Context, taskID int64, messageID int64, edit func(model.Message) (string, []byte, error)) error
 	GetWorkspaceAttachments(ctx context.Context, workspaceID int64) ([]model.TaskAttachment, error)
+	// GetTaskAttachments lists the attachments of one task and its messages.
+	GetTaskAttachments(ctx context.Context, taskID int64) ([]model.TaskAttachment, error)
 
 	// Memory — the workspace's own notes, written by agents through the MCP
 	// memory tools. Keyed per (owner, workspace, name); see model.Memory.
@@ -1222,6 +1228,13 @@ var taskColumns = map[string]bool{
 // transaction. Every status change in the backend goes through here, which is
 // why the history is written here and not by the callers.
 func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...string) (model.Task, error) {
+	return r.UpdateTaskIf(ctx, t, nil, columns...)
+}
+
+// UpdateTaskIf checks the row a caller read before the transaction once more,
+// held: a check made only before it loses to a write landing in between, such
+// as an agent taking up a task being moved.
+func (r *repository) UpdateTaskIf(ctx context.Context, t model.Task, guard func(prev model.Task) error, columns ...string) (model.Task, error) {
 	selected := []string{"UpdatedAt"}
 	for _, c := range columns {
 		if !taskColumns[c] {
@@ -1238,6 +1251,11 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 		}
 		if err != nil {
 			return err
+		}
+		if guard != nil {
+			if err := guard(prev); err != nil {
+				return err
+			}
 		}
 		if err := tx.Model(&model.Task{ID: t.ID}).Select(selected).Updates(&t).Error; err != nil {
 			return err
@@ -1260,6 +1278,9 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 			if err := movePanoTask(tx, res, prev.WorkspaceID); err != nil {
 				return err
 			}
+			if err := moveTaskAttachmentLinks(tx, &res, prev.WorkspaceID); err != nil {
+				return err
+			}
 			if err := run(hooks.TaskMoved != nil, func() error { return hooks.TaskMoved(tx, &res) }); err != nil {
 				return err
 			}
@@ -1278,6 +1299,36 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 	}
 	res.Messages, res.ToolCalls, res.ToolCallCount = t.Messages, t.ToolCalls, t.ToolCallCount
 	return res, nil
+}
+
+// moveTaskAttachmentLinks points the attachment links of task t, just moved
+// out of workspace fromID, at the files' keys under its new workspace, where
+// the caller copied them: kept under the old one, a file would be looked for
+// where it is not, and deleted with that workspace. A fork keeps its files
+// under its parent, so a move between the two changes no link. t is read
+// again, so it answers the links as they now stand.
+func moveTaskAttachmentLinks(tx *gorm.DB, t *model.Task, fromID int64) error {
+	var ws []model.Workspace
+	if err := tx.Select("id", "fork_of_id").Where("id IN ?", []int64{fromID, t.WorkspaceID}).Find(&ws).Error; err != nil {
+		return err
+	}
+	content := map[int64]int64{}
+	for _, w := range ws {
+		content[w.ID] = w.ContentID()
+	}
+	from, to := content[fromID], content[t.WorkspaceID]
+	if from == 0 || to == 0 || from == to {
+		return nil
+	}
+	task := monoflake.ID(t.ID).String() + "/"
+	replace := gorm.Expr("REPLACE(attachments, ?, ?)", storage.AttachmentPrefix(from)+task, storage.AttachmentPrefix(to)+task)
+	if err := tx.Model(&model.Task{}).Where("id = ?", t.ID).UpdateColumn("attachments", replace).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&model.Message{}).Where("task_id = ?", t.ID).UpdateColumn("attachments", replace).Error; err != nil {
+		return err
+	}
+	return tx.Where("id = ?", t.ID).Take(t).Error
 }
 
 // DeleteTask removes a task and everything that points at it.
@@ -1630,19 +1681,34 @@ type storedAttachment struct {
 // GetWorkspaceAttachments lists the attachments of every task in a workspace
 // and of its messages, each with the task it belongs to.
 func (r *repository) GetWorkspaceAttachments(ctx context.Context, workspaceID int64) ([]model.TaskAttachment, error) {
+	return r.taskAttachments(ctx, false, workspaceID)
+}
+
+func (r *repository) GetTaskAttachments(ctx context.Context, taskID int64) ([]model.TaskAttachment, error) {
+	return r.taskAttachments(ctx, true, taskID)
+}
+
+// taskAttachments lists the attachments of task id, or of every task in
+// workspace id, and of their messages.
+func (r *repository) taskAttachments(ctx context.Context, oneTask bool, id int64) ([]model.TaskAttachment, error) {
 	type row struct {
 		TaskID      int64
 		Attachments string
 	}
+	tasks := r.conn(ctx).Model(&model.Task{}).Select("id AS task_id, attachments")
+	msgs := r.conn(ctx).Model(&model.Message{}).Select("messages.task_id, messages.attachments").
+		Joins("JOIN tasks ON tasks.id = messages.task_id")
+	if oneTask {
+		tasks, msgs = tasks.Where("tasks.id = ?", id), msgs.Where("tasks.id = ?", id)
+	} else {
+		tasks, msgs = tasks.Where("tasks.workspace_id = ?", id), msgs.Where("tasks.workspace_id = ?", id)
+	}
 	var rows []row
-	if err := r.conn(ctx).Model(&model.Task{}).Select("id AS task_id, attachments").
-		Where("workspace_id = ?", workspaceID).Scan(&rows).Error; err != nil {
+	if err := tasks.Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	var msgRows []row
-	if err := r.conn(ctx).Model(&model.Message{}).Select("messages.task_id, messages.attachments").
-		Joins("JOIN tasks ON tasks.id = messages.task_id").
-		Where("tasks.workspace_id = ?", workspaceID).Scan(&msgRows).Error; err != nil {
+	if err := msgs.Scan(&msgRows).Error; err != nil {
 		return nil, err
 	}
 	var out []model.TaskAttachment

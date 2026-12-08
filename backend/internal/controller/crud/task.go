@@ -6,6 +6,7 @@ package crud
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -850,25 +851,44 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 	if req.DestinationWorkspaceID == req.WorkspaceID {
 		return nil, &entity.MoveTaskError{Message: "the task is already in this workspace"}
 	}
-	if _, err := c.ensureActiveWorkspace(ctx, req.WorkspaceID, req.UserID); err != nil {
+	uid := monoflake.IDFromBase62(req.UserID).Int64()
+	// Ownership of the destination is checked independently of the source so a
+	// task can never be moved into a workspace the caller doesn't own. Only
+	// an archived one is a refusal to tell: any other failure stays an error.
+	from, err := c.movableWorkspace(ctx, req.WorkspaceID, uid, "the workspace it is in")
+	if err != nil {
 		return nil, err
 	}
-	// Ownership of the destination is checked independently of the source so a
-	// task can never be moved into a workspace the caller doesn't own.
-	if _, err := c.ensureActiveWorkspace(ctx, req.DestinationWorkspaceID, req.UserID); err != nil {
-		if errors.Is(err, base.ErrNotFound) {
-			return nil, err
-		}
-		return nil, &entity.MoveTaskError{Message: "the workspace to move it to " + strings.TrimPrefix(err.Error(), "workspace ")}
+	to, err := c.movableWorkspace(ctx, req.DestinationWorkspaceID, uid, "the workspace to move it to")
+	if err != nil {
+		return nil, err
 	}
 
-	uid := monoflake.IDFromBase62(req.UserID).Int64()
 	m, err := c.repository.GetTaskRow(ctx, req.WorkspaceID, req.TaskID, uid)
 	if err != nil {
 		return nil, err
 	}
 	if req.OnlyNotStarted && m.Status != "notstarted" {
 		return nil, &entity.MoveTaskError{Message: notMovable(m.Status)}
+	}
+	// Checked again on the row held by the write: an agent may take the task
+	// up, or another move take it away, after the read above.
+	guard := func(prev model.Task) error {
+		if prev.WorkspaceID != req.WorkspaceID {
+			return base.ErrNotFound
+		}
+		if req.OnlyNotStarted && prev.Status != "notstarted" {
+			return &entity.MoveTaskError{Message: notMovable(prev.Status)}
+		}
+		return nil
+	}
+
+	// Its files are kept under the workspace: copied to the new one first,
+	// the old copies deleted once the move holds, as a workspace's new id
+	// does.
+	files, err := c.copyTaskAttachments(ctx, m.ID, from.ContentID(), to.ContentID())
+	if err != nil {
+		return nil, err
 	}
 
 	now := time.Now()
@@ -879,10 +899,12 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 
 	// Moved to a workspace not on its issue's project, it leaves the issue.
 	tctx, tell := base.Follow(c.follower, ctx)
-	updated, err := c.repository.UpdateTask(tctx, m, "WorkspaceID", "SortOrder")
+	updated, err := c.repository.UpdateTaskIf(tctx, m, guard, "WorkspaceID", "SortOrder")
 	if err != nil {
+		c.deleteAttachments(to.ContentID(), files)
 		return nil, err
 	}
+	c.deleteAttachments(from.ContentID(), files)
 
 	// ToolCall.WorkspaceID is denormalized from the task at creation time and
 	// is never touched again otherwise, so it must be reconciled here or
@@ -917,6 +939,46 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 	tell(ctx, updated.UserID, 0)
 
 	return &entity.MoveTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
+}
+
+// movableWorkspace is the caller's workspace id that a task may move out of
+// or into, what as the refusal names it: not one archived.
+func (c *controller) movableWorkspace(ctx context.Context, id, uid int64, what string) (model.Workspace, error) {
+	w, err := c.repository.GetWorkspace(ctx, id, uid)
+	if err != nil {
+		return model.Workspace{}, err
+	}
+	if w.ArchivedAt != nil {
+		return model.Workspace{}, &entity.MoveTaskError{Message: what + " is archived and read-only"}
+	}
+	return w, nil
+}
+
+// copyTaskAttachments copies the files of task taskID kept under workspace
+// from to workspace to, and returns those it copied; none between a fork and
+// its parent, which keep them in one place. One kept under its bare id, from
+// before keys named the workspace, is found from anywhere and stays.
+func (c *controller) copyTaskAttachments(ctx context.Context, taskID, from, to int64) ([]model.TaskAttachment, error) {
+	if from == to {
+		return nil, nil
+	}
+	atts, err := c.repository.GetTaskAttachments(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	var copied []model.TaskAttachment
+	for _, a := range atts {
+		data, err := c.storage.LoadRaw(storage.AttachmentKey(from, a.TaskID, a.ID))
+		if err != nil {
+			continue
+		}
+		if _, err := storage.SaveAttachment(c.storage, to, a.TaskID, a.ID, base64.StdEncoding.EncodeToString(data), a.MimeType); err != nil {
+			c.deleteAttachments(to, copied)
+			return nil, err
+		}
+		copied = append(copied, a)
+	}
+	return copied, nil
 }
 
 // notMovable is why a task of status may not move when only a not started

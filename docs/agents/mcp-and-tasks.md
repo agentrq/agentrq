@@ -169,11 +169,10 @@ while it is still `cron`. Undo either and every instance spawns the run.
 - **A blank title becomes `Untitled` here**, for the web form, whose browser then
   names it. Every other caller — both MCP servers, WebMCP, Slack — must refuse a
   blank title itself before calling `CreateTask`, or agents get `Untitled` tasks.
-- **A task moves only through `MoveTask`, for REST and CoreMCP's `task.move`
-  alike.** It keeps every denormalized `workspace_id` and the Pano links in
-  step, and its `task_move` event (with `FromWorkspaceID`) is what takes the
-  task off the old workspace's pages. The supervisor's move is `OnlyNotStarted`:
-  a blocked task's pending question would stay with the old agent.
+- **A task moves only through `MoveTask`** (REST and CoreMCP's `task.move`):
+  it carries the denormalized ids, files and Pano links, and its `task_move`
+  event is what clears the old workspace's pages. The not-started rule is
+  checked again in the write (`UpdateTaskIf`), or an agent's pickup loses it.
 - **The two servers' `create` default opposite ways**: the workspace one to
   `agent`, CoreMCP's to `human`. Each must say so in its description and help.
 

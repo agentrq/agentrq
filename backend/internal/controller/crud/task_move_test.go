@@ -39,7 +39,8 @@ func TestMoveTask_JoinsTheEndOfTheNewQueueAndAnnouncesTheMove(t *testing.T) {
 	repo.EXPECT().GetWorkspace(gomock.Any(), int64(2), testUserID).Return(model.Workspace{ID: 2, UserID: testUserID}, nil)
 	repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, UserID: testUserID, Status: "notstarted", SortOrder: 3}, nil)
 	var written model.Task
-	repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "WorkspaceID", "SortOrder").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+	repo.EXPECT().GetTaskAttachments(gomock.Any(), int64(10)).Return(nil, nil)
+	repo.EXPECT().UpdateTaskIf(gomock.Any(), gomock.Any(), gomock.Any(), "WorkspaceID", "SortOrder").DoAndReturn(func(_ context.Context, m model.Task, _ func(model.Task) error, _ ...string) (model.Task, error) {
 		written = m
 		return m, nil
 	})
@@ -99,7 +100,8 @@ func TestMoveTask_WithoutTheRuleMovesAStartedTask(t *testing.T) {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(2), testUserID).Return(model.Workspace{ID: 2, UserID: testUserID}, nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "ongoing"}, nil)
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "WorkspaceID", "SortOrder").Return(model.Task{ID: 10, WorkspaceID: 2, Status: "ongoing"}, nil)
+	e.repo.EXPECT().GetTaskAttachments(gomock.Any(), int64(10)).Return(nil, nil)
+	e.repo.EXPECT().UpdateTaskIf(gomock.Any(), gomock.Any(), gomock.Any(), "WorkspaceID", "SortOrder").Return(model.Task{ID: 10, WorkspaceID: 2, Status: "ongoing"}, nil)
 	e.repo.EXPECT().UpdateToolCallsWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
 	e.repo.EXPECT().UpdateSlackTaskThreadWorkspaceID(gomock.Any(), int64(10), int64(2)).Return(nil)
 	e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), int64(10)).Return(nil)
