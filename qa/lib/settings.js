@@ -14,3 +14,6 @@ export const dataDir = process.env.QA_DATA_DIR || ''
 export const jwtSecret = process.env.AGENTRQ_AUTH_JWT_SECRET || 'agentrq-qa-jwt-secret'
 // The name of the run's GitHub App, in its github.com/apps/<slug> link.
 export const githubAppSlug = 'agentrq-qa'
+// The edition the run builds, the frontend's VITE_EDITION, which the backend
+// follows: commercial, as make dev runs, unless open-source.
+export const edition = process.env.VITE_EDITION || 'commercial'

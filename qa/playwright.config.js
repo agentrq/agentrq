@@ -7,7 +7,7 @@ import { generateKeyPairSync } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { apiPort, githubAppSlug, jwtSecret, rootToken, webPort } from './lib/settings.js'
+import { apiPort, edition, githubAppSlug, jwtSecret, rootToken, webPort } from './lib/settings.js'
 
 // The suite runs its own backend and frontend, on ports of their own, so it
 // never talks to (or kills) the dev server somebody is already using on
@@ -30,6 +30,9 @@ const browserEnv = process.env.QA_BROWSER_LIBRARY_PATH
 
 export default defineConfig({
   testDir: './tests',
+  // Team Projects is the commercial edition's: the open-source one has none
+  // of the pages and routes those specs walk.
+  testIgnore: edition === 'commercial' ? [] : ['**/team-projects*.spec.js'],
   // The server limits how fast one user may create workspaces and tasks, and
   // every test signs in as the same root user, so the tests take turns.
   workers: 1,
@@ -112,7 +115,7 @@ export default defineConfig({
       stderr: serverLogs,
       // The commercial edition unless told otherwise, as make dev runs:
       // VITE_EDITION=open-source runs the suite against the other one.
-      env: { ...process.env, VITE_EDITION: process.env.VITE_EDITION || 'commercial', AGENTRQ_DEV_API_TARGET: `http://localhost:${apiPort}` },
+      env: { ...process.env, VITE_EDITION: edition, AGENTRQ_DEV_API_TARGET: `http://localhost:${apiPort}` },
     },
   ],
 })

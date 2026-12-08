@@ -11,6 +11,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { edition } from './settings.js'
 
 const dataDir = process.env.QA_DATA_DIR
 
@@ -27,9 +28,8 @@ if (process.env.QA_BACKEND_CMD) {
 } else {
   command = join(dataDir, 'agentrq-qa-server')
   args = []
-  // The edition the frontend is (playwright.config.js): commercial, as make
-  // dev runs, unless VITE_EDITION=open-source.
-  const tags = (process.env.VITE_EDITION || 'commercial') === 'commercial' ? ['-tags', 'commercial'] : []
+  // The edition the frontend is (lib/settings.js).
+  const tags = edition === 'commercial' ? ['-tags', 'commercial'] : []
   execFileSync('go', ['build', ...tags, '-o', command, '.'], { stdio: 'inherit' })
 }
 
