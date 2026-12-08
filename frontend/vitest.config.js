@@ -5,6 +5,7 @@
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath, URL } from 'node:url'
+import { editionAlias } from './edition.vite.js'
 
 const resolvePath = (p) => fileURLToPath(new URL(p, import.meta.url))
 
@@ -20,19 +21,22 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(version),
   },
   resolve: {
-    alias: {
+    alias: [
       // App.vue imports this virtual module, which vite-plugin-pwa would
       // normally provide.
-      'virtual:pwa-register/vue': resolvePath('./stubs/pwa-register.js'),
+      { find: 'virtual:pwa-register/vue', replacement: resolvePath('./stubs/pwa-register.js') },
       // KaTeX's stylesheet with its fonts inlined, which drawers.vite.js builds.
-      'virtual:katex-css': resolvePath('./stubs/katex-css.js'),
-    },
+      { find: 'virtual:katex-css', replacement: resolvePath('./stubs/katex-css.js') },
+      // The tests run the commercial edition, so they cover src/commercial/;
+      // a test of the open-source one mocks `@edition` with its registry.
+      editionAlias('commercial'),
+    ],
   },
   test: {
     // api.js reads `window` at module scope, and the click-outside directive
     // works on `document` — both need a DOM even for non-component tests.
     environment: 'jsdom',
-    include: ['test/**/*.test.js'],
+    include: ['test/**/*.test.js', 'src/commercial/test/**/*.test.js'],
     // Styles are irrelevant to behaviour here, and processing them would drag
     // the whole Tailwind pipeline into every run.
     css: false,
@@ -270,18 +274,16 @@ export default defineConfig({
         'src/components/ToolActivityGroup.vue',
         'src/components/ToolCallInspector.vue',
         'src/components/DiffView.vue',
-        'src/utils/projects.js',
-        'src/utils/projectGlyphs.js',
-        'src/components/projects/*.vue',
         'src/components/TriggerTargetPicker.vue',
-        'src/composables/useTriggerProjects.js',
-        'src/composables/useProjects.js',
-        'src/composables/useIssues.js',
-        'src/views/TeamProjectsView.vue',
-        'src/views/TeamProjectView.vue',
-        'src/views/TeamIssueView.vue',
         'src/stores/tooltipStore.js',
+        'edition.vite.js',
+        'scripts/edition-bundle.mjs',
+        'src/edition.js',
+        'src/openSource.js',
+        // The commercial edition, whole, at the same bar.
+        'src/commercial/**/*.{js,vue}',
       ],
+      exclude: ['src/commercial/test/**'],
       reporter: ['text', 'lcov'],
       thresholds: {
         lines: 100,

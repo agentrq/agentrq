@@ -43,7 +43,7 @@ drift apart silently.
   throws in a window that is not frontmost, so `writeClipboard` prefers
   `window.agentrq.clipboard`.
 
-## Two traps that are invisible in source
+## Three traps that are invisible in source
 
 - **Tailwind scans from the build root.** The app's renderer build is rooted
   outside `frontend/`, so a class used only in a file outside it is silently
@@ -56,3 +56,8 @@ drift apart silently.
   `DesktopTitleBar.vue`; anything clickable in it needs
   `data-tauri-drag-region="false"`, or the drag region swallows the click. CSS
   `app-region` does nothing there: WKWebView ignores it.
+- **The renderer build must alias `@edition`.** `frontend/src/edition.js`
+  imports it, and only a config with `editionAlias()` from
+  `frontend/edition.vite.js` resolves it (`desktop/vitest.config.mjs` too, for
+  the example tests). The renderer config adds it and `editionGuard()`, or the
+  build fails to resolve it. `VITE_EDITION=commercial` picks the commercial edition.

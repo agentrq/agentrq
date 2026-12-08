@@ -110,7 +110,9 @@ export default defineConfig({
       timeout: 120_000,
       stdout: 'ignore',
       stderr: serverLogs,
-      env: { ...process.env, VITE_EDITION: 'commercial', AGENTRQ_DEV_API_TARGET: `http://localhost:${apiPort}` },
+      // The commercial edition unless told otherwise, as make dev runs:
+      // VITE_EDITION=open-source runs the suite against the other one.
+      env: { ...process.env, VITE_EDITION: process.env.VITE_EDITION || 'commercial', AGENTRQ_DEV_API_TARGET: `http://localhost:${apiPort}` },
     },
   ],
 })

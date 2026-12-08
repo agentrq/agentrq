@@ -9,6 +9,7 @@ import { VitePWA } from 'vite-plugin-pwa'
 import { readFileSync } from 'node:fs'
 
 import { drawersPlugin } from './drawers.vite.js'
+import { editionAlias, editionGuard } from './edition.vite.js'
 
 const { version } = JSON.parse(readFileSync('./package.json', 'utf-8'))
 
@@ -90,7 +91,13 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(version),
   },
+  // The edition: VITE_EDITION=commercial builds the commercial one, anything
+  // else the open-source one.
+  resolve: {
+    alias: [editionAlias()],
+  },
   plugins: [
+    editionGuard(),
     vue(),
     tailwindcss(),
     drawersPlugin(),

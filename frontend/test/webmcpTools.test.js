@@ -6,6 +6,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 import { createToolCatalogue } from '../src/webmcp/tools';
 import * as api from '../src/api';
+import { editionApi } from '../src/edition';
 import { MIN_FORK_VERSION } from '../src/composables/useMachineFormat';
 import { createRouter, createMemoryHistory } from 'vue-router';
 import { routes } from '../src/app';
@@ -248,6 +249,8 @@ describe('parity with the interface', () => {
     // the session cookie, which an agent cannot replay outside the page.
     getAttachmentUrl: 'returns a URL the page renders, not an action',
     teamFileUrl: 'returns a URL the page renders, not an action; the same as getAttachmentUrl',
+    // The fetch every team call goes through, exported for the edition's calls.
+    teamCall: 'the fetch the team calls go through, not an action',
     // Exempted deliberately, and this is the reason.
     //
     // Every other exemption here is "not really an action". This one is an
@@ -286,7 +289,8 @@ describe('parity with the interface', () => {
     uploadAdminLoginIcon: 'needs the operator session above; the same non-grant',
   };
 
-  const apiFunctions = Object.entries(api)
+  // The edition's calls too, which its tools mirror (src/edition.js).
+  const apiFunctions = Object.entries({ ...api, ...editionApi })
     .filter(([, value]) => typeof value === 'function')
     .map(([name]) => name)
     .filter((name) => !(name in NOT_TOOLS));
@@ -686,38 +690,6 @@ describe('each tool calls the interface the way the UI does', () => {
     ['readTeams', { action: 'panoDoc', teamId: 'tm1', docId: 'd1' }, 'getTeamPanoDoc', ['tm1', 'd1']],
     ['manageTeam', { action: 'sharePano', docId: 'd1', teamId: 'tm1', version: 3 }, 'sharePanoDoc', ['d1', 'tm1', 3]],
     ['manageTeam', { action: 'unsharePano', docId: 'd1', teamId: 'tm1', version: 3 }, 'unsharePanoDoc', ['d1', 'tm1', 3]],
-    ['manageTeam', { action: 'setIssueKey', teamId: 'tm1', issueKey: 'PLT', version: 3 }, 'setTeamIssueKey', ['tm1', 'PLT', 3]],
-    ['readTeamProjects', { action: 'search', teamId: 'tm1' }, 'searchProjects', ['tm1', { q: '', status: '', limit: 0, cursor: '' }]],
-    ['readTeamProjects', { action: 'search', teamId: 'tm1', q: 'git', status: 'active', limit: 5, cursor: 'c1' }, 'searchProjects', ['tm1', { q: 'git', status: 'active', limit: 5, cursor: 'c1' }]],
-    ['readTeamProjects', { action: 'get', teamId: 'tm1', projectId: 'p1' }, 'getProject', ['tm1', 'p1']],
-    ['manageTeamProjects', { action: 'create', teamId: 'tm1', name: 'Ops', issueKey: 'PLT', teamVersion: 3 }, 'createProject', ['tm1', { name: 'Ops', issueKey: 'PLT', teamVersion: 3 }]],
-    ['manageTeamProjects', { action: 'update', teamId: 'tm1', projectId: 'p1', status: 'ongoing', version: 2 }, 'updateProject', ['tm1', 'p1', { status: 'ongoing' }, 2]],
-    ['manageTeamProjects', { action: 'delete', teamId: 'tm1', projectId: 'p1', version: 2 }, 'deleteProject', ['tm1', 'p1', 2]],
-    ['manageTeamProjects', { action: 'addMilestone', teamId: 'tm1', projectId: 'p1', name: 'Schema', targetDate: '2027-01-15' }, 'createMilestone', ['tm1', 'p1', { name: 'Schema', targetDate: '2027-01-15' }]],
-    ['manageTeamProjects', { action: 'updateMilestone', teamId: 'tm1', projectId: 'p1', milestoneId: 'm1', description: 'Tables', version: 4 }, 'updateMilestone', ['tm1', 'p1', 'm1', { description: 'Tables' }, 4]],
-    ['manageTeamProjects', { action: 'deleteMilestone', teamId: 'tm1', projectId: 'p1', milestoneId: 'm1', version: 4 }, 'deleteMilestone', ['tm1', 'p1', 'm1', 4]],
-    ['manageTeamProjects', { action: 'addLink', teamId: 'tm1', projectId: 'p1', docId: 'd1', url: 'https://ignored.test' }, 'addProjectLink', ['tm1', 'p1', { docId: 'd1' }]],
-    ['manageTeamProjects', { action: 'addLink', teamId: 'tm1', projectId: 'p1', url: 'https://x.test', title: 'X' }, 'addProjectLink', ['tm1', 'p1', { url: 'https://x.test', title: 'X' }]],
-    ['manageTeamProjects', { action: 'removeLink', teamId: 'tm1', projectId: 'p1', linkId: 'l1' }, 'removeProjectLink', ['tm1', 'p1', 'l1']],
-    ['manageTeamProjects', { action: 'addWorkspace', teamId: 'tm1', projectId: 'p1', workspaceId: 'ws1' }, 'addProjectWorkspace', ['tm1', 'p1', 'ws1']],
-    ['manageTeamProjects', { action: 'removeWorkspace', teamId: 'tm1', projectId: 'p1', workspaceId: 'ws1' }, 'removeProjectWorkspace', ['tm1', 'p1', 'ws1']],
-    ['readTeamIssues', { action: 'search', teamId: 'tm1' }, 'searchIssues', ['tm1', {}]],
-    ['readTeamIssues', { action: 'search', teamId: 'tm1', q: 'PLT-1', project: 'p1', assignee: 'me', workedBy: 'me', parent: 'none', limit: 5, cursor: 'c1' }, 'searchIssues',
-      ['tm1', { q: 'PLT-1', project: 'p1', assignee: 'me', workedBy: 'me', parent: 'none', limit: 5, cursor: 'c1' }]],
-    ['readTeamIssues', { action: 'search', teamId: 'tm1', blocked: 'true' }, 'searchIssues', ['tm1', { blocked: 'true' }]],
-    ['readTeamIssues', { action: 'get', teamId: 'tm1', issueId: 'PLT-1' }, 'getIssue', ['tm1', 'PLT-1']],
-    ['readTeamIssues', { action: 'history', teamId: 'tm1', issueId: 'i1' }, 'getIssueHistory', ['tm1', 'i1', { limit: 0, cursor: '' }]],
-    ['readTeamIssues', { action: 'history', teamId: 'tm1', issueId: 'i1', limit: 5, cursor: 'c1' }, 'getIssueHistory', ['tm1', 'i1', { limit: 5, cursor: 'c1' }]],
-    ['manageTeamIssues', { action: 'create', teamId: 'tm1', projectId: 'p1', title: 'Fix', priority: 'high' }, 'createIssue', ['tm1', { projectId: 'p1', title: 'Fix', priority: 'high' }]],
-    ['manageTeamIssues', { action: 'update', teamId: 'tm1', issueId: 'i1', status: 'blocked', sortOrder: 2, version: 3 }, 'updateIssue', ['tm1', 'i1', { status: 'blocked', sortOrder: 2 }, 3]],
-    ['manageTeamIssues', { action: 'delete', teamId: 'tm1', issueId: 'i1', version: 3 }, 'deleteIssue', ['tm1', 'i1', 3]],
-    ['manageTeamIssues', { action: 'workOn', teamId: 'tm1', issueId: 'i1', workspaceId: 'ws1', chosenAgent: 'claude' }, 'workOnIssue', ['tm1', 'i1', { workspaceId: 'ws1', chosenAgent: 'claude' }]],
-    ['manageTeamIssues', { action: 'unlinkTask', teamId: 'tm1', issueId: 'i1', taskId: 't1' }, 'unlinkIssueTask', ['tm1', 'i1', 't1']],
-    ['manageTeamIssues', { action: 'addLink', teamId: 'tm1', issueId: 'i1', docId: 'd1', url: 'https://ignored.test' }, 'addIssueLink', ['tm1', 'i1', { docId: 'd1' }]],
-    ['manageTeamIssues', { action: 'addLink', teamId: 'tm1', issueId: 'i1', url: 'https://x.test', title: 'X' }, 'addIssueLink', ['tm1', 'i1', { url: 'https://x.test', title: 'X' }]],
-    ['manageTeamIssues', { action: 'removeLink', teamId: 'tm1', issueId: 'i1', linkId: 'l1' }, 'removeIssueLink', ['tm1', 'i1', 'l1']],
-    ['manageTeamIssues', { action: 'addBlocker', teamId: 'tm1', issueId: 'i1', blockerId: 'PLT-3' }, 'addIssueBlocker', ['tm1', 'i1', 'PLT-3']],
-    ['manageTeamIssues', { action: 'removeBlocker', teamId: 'tm1', issueId: 'i1', blockerId: 'i3' }, 'removeIssueBlocker', ['tm1', 'i1', 'i3']],
     ['cloneTeamTask', { teamId: 'tm1', taskId: 't1', workspaceId: 'ws1' }, 'cloneTeamTask', ['tm1', 't1', 'ws1', 'human']],
     ['cloneTeamTask', { teamId: 'tm1', taskId: 't1', workspaceId: 'ws1', assignee: 'agent' }, 'cloneTeamTask', ['tm1', 't1', 'ws1', 'agent']],
   ];
@@ -764,7 +736,7 @@ describe('updateScheduledTask', () => {
 });
 
 describe('the grouped team tools', () => {
-  it.each(['readTeams', 'manageTeam', 'readTeamSkills', 'manageTeamSkills', 'readTeamProjects', 'manageTeamProjects', 'readTeamIssues', 'manageTeamIssues'])('%s refuses an action it does not list, naming the ones it does', (name) => {
+  it.each(['readTeams', 'manageTeam', 'readTeamSkills', 'manageTeamSkills'])('%s refuses an action it does not list, naming the ones it does', (name) => {
     const found = build().find((t) => t.name === name);
 
     expect(() => found.execute({ action: 'explode' }, {})).toThrow(/takes an action of .*(list|rename|optIn|search|create)/);
@@ -786,28 +758,6 @@ describe('the grouped team tools', () => {
     expect(page({ action: 'sharePano', docId: 'd/1', teamId: 'tm1' })).toBe('/pano/d%2F1');
     expect(page({ action: 'unsharePano', docId: 'd1', teamId: 'tm1' })).toBe('/pano/d1');
     expect(page(undefined)).toBe('/teams//settings?tab=members');
-  });
-
-  it('shows a project change on its page, or the Projects page for one deleted', () => {
-    const after = build().find((t) => t.name === 'manageTeamProjects').screen.after;
-
-    expect(after({ action: 'update', teamId: 'tm1', projectId: 'p/1' })).toBe('/teams/tm1/projects/p%2F1');
-    expect(after({ action: 'create', teamId: 'tm1' }, { project: { id: 'p2' } })).toBe('/teams/tm1/projects/p2');
-    expect(after({ action: 'create', teamId: 'tm1' }, undefined)).toBe('/teams/tm1/projects');
-    expect(after({ action: 'delete', teamId: 'tm1', projectId: 'p1' })).toBe('/teams/tm1/projects');
-    expect(after({ action: 'get' })).toBe('/');
-  });
-
-  it('shows an issue change on its page, or the Projects page for one deleted', () => {
-    const after = build().find((t) => t.name === 'manageTeamIssues').screen.after;
-
-    expect(after({ action: 'update', teamId: 'tm1', issueId: 'i1' }, { identifier: 'PLT-1' })).toBe('/teams/tm1/issues/PLT-1');
-    expect(after({ action: 'create', teamId: 'tm1' }, { issue: { identifier: 'PLT-2' } })).toBe('/teams/tm1/issues/PLT-2');
-    expect(after({ action: 'workOn', teamId: 'tm1', issueId: 'i1' }, { issue: { issue: { identifier: 'PLT-3' } } })).toBe('/teams/tm1/issues/PLT-3');
-    expect(after({ action: 'unlinkTask', teamId: 'tm1', issueId: 'i/1' }, null)).toBe('/teams/tm1/issues/i%2F1');
-    expect(after({ action: 'create', teamId: 'tm1' }, undefined)).toBe('/teams/tm1/projects');
-    expect(after({ action: 'delete', teamId: 'tm1', issueId: 'i1' })).toBe('/teams/tm1/projects');
-    expect(after({ action: 'get' })).toBe('/');
   });
 
   it('shows a team skill change on the workspace\'s Skills tab, or the team\'s Skills page', () => {
