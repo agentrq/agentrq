@@ -13,13 +13,13 @@ concurrency:
   group: docker-dev
   cancel-in-progress: true
 
-# Two images from dev, each with its own gha cache scope so neither evicts
-# the other's layers:
+# Two images from dev, each with its own gha cache scope so neither job's
+# cache export replaces the other's:
 #   agentrq:dev             the open-source edition, guarded like every
 #                           other published image and binary
 #   agentrq:dev-commercial  the commercial edition, for testing. It is the only
 #                           commercial image anything publishes: no other tag
-#                           or workflow may build EDITION=commercial.
+#                           or workflow may publish EDITION=commercial.
 jobs:
   build-and-push:
     name: agentrq:dev (open-source edition)
@@ -51,9 +51,9 @@ jobs:
           tags: |
             type=raw,value=dev
 
-      # Only the open-source edition is published for now: build the image
-      # this workflow pushes for one platform first, and refuse to go on if its
-      # server carries the commercial tag. The push below reuses its layers.
+      # agentrq:dev is the open-source edition: build the image this job
+      # pushes for one platform first, and refuse to go on if its server
+      # carries the commercial tag. The push below reuses its layers.
       - name: Check the image is the open-source edition
         uses: docker/build-push-action@v6
         with:
@@ -83,7 +83,7 @@ jobs:
           cache-to: type=gha,scope=dev,mode=max
 
   # The one exception to the open-source guard, by name: this job pushes only
-  # the dev-commercial tag, and nothing else may be built with
+  # the dev-commercial tag, and nothing else may be published with
   # EDITION=commercial.
   build-and-push-commercial:
     name: agentrq:dev-commercial (commercial edition, for testing)
@@ -114,6 +114,33 @@ jobs:
           images: ${{ secrets.DOCKERHUB_USERNAME }}/agentrq
           tags: |
             type=raw,value=dev-commercial
+          # metadata-action takes the licence from the repository, which
+          # GitHub reads as AGPL-3.0; backend/commercial/ is not under it.
+          labels: |
+            org.opencontainers.image.licenses=LicenseRef-AgentRQ-Commercial
+
+      # The guard turned around: if the build arg stopped reaching the
+      # Dockerfile, dev-commercial would quietly be the open-source edition.
+      - name: Check the image is the commercial edition
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          build-args: EDITION=commercial
+          tags: agentrq-edition-check
+          cache-from: type=gha,scope=dev-commercial
+
+      - name: Read the edition from the image's server
+        run: |
+          set -eu
+          c=$(docker create agentrq-edition-check)
+          docker cp "$c:/agentrq" "$RUNNER_TEMP/agentrq"
+          docker rm "$c"
+          if scripts/check-open-source-edition.sh "$RUNNER_TEMP/agentrq"; then
+            echo "dev-commercial built the open-source edition" >&2
+            exit 1
+          fi
 
       - name: Build and push
         uses: docker/build-push-action@v6
