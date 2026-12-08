@@ -422,6 +422,70 @@ func TestListAndUpdate(t *testing.T) {
 	}
 }
 
+// A block no part of the running server reads, such as another edition's,
+// is never stored, listed or saved; one stored by the edition that reads it
+// stays stored, as it was, for that edition's next start.
+func TestUnreadBlocksAreNeitherStoredNorShown(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	yaml := baseYAML + "projects:\n  enabled: true\n"
+	newController := func(unread []string) Controller {
+		c, err := New(Params{DB: dbConn{db}, Base: testBase(t, yaml), Key: testKey, Check: func(config.Service) error { return nil }, Unread: unread})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	listed := func(c Controller) string {
+		t.Helper()
+		list, err := c.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, b := range list {
+			keys = append(keys, b.Key)
+		}
+		return strings.Join(keys, " ")
+	}
+
+	unread := newController([]string{"projects"})
+	if _, err := unread.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := plainRows(t, db)["projects"]; ok {
+		t.Fatal("an unread block was stored")
+	}
+	if got := listed(unread); got != "auth memory smtp" {
+		t.Fatalf("List = %s", got)
+	}
+	if _, err := unread.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "projects", Value: json.RawMessage(`{"enabled":false}`)}); !errors.Is(err, base.ErrNotFound) {
+		t.Fatalf("Update of an unread block: %v", err)
+	}
+
+	// The edition that reads it stores it and shows it ...
+	reads := newController(nil)
+	if _, err := reads.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reads.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "projects", Value: json.RawMessage(`{"enabled":false}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := listed(reads); got != "auth memory projects smtp" {
+		t.Fatalf("List = %s", got)
+	}
+	// ... and the one that does not hides it and leaves it as saved.
+	if _, err := unread.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := listed(unread); got != "auth memory smtp" {
+		t.Fatalf("List = %s", got)
+	}
+	if rows := plainRows(t, db); rows["projects"] != `{"enabled":false}` {
+		t.Fatalf("stored projects = %s", rows["projects"])
+	}
+}
+
 // A secret never leaves the server, and a save cannot overwrite one by
 // mistake: the mask, or leaving it out, keeps it; only a new value replaces
 // it, and an empty one clears it. Nested blocks alike.

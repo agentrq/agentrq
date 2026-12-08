@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -91,6 +92,38 @@ func TestTheOpenSourceEditionStartsWithAProjectsBlock(t *testing.T) {
 		if code, body := signedInGet(t, a, path); code != http.StatusNotFound {
 			t.Errorf("GET %s answered %d %s; want 404", path, code, body)
 		}
+	}
+}
+
+// The admin page lists the config blocks the running edition reads: the
+// open-source edition's has no projects block, though the built-in config
+// has one, and an edition that reads the block lists it.
+func TestTheAdminConfigListsTheEditionsBlocks(t *testing.T) {
+	listed := func(t *testing.T) []string {
+		t.Helper()
+		setConfigEnv(t)
+		t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(t.TempDir(), "agentrq.db"))
+		cfg, err := Load(bundledConfig(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cfg.DB.Close(context.Background())
+		blocks, err := cfg.AppConfig.List(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, b := range blocks {
+			keys = append(keys, b.Key)
+		}
+		return keys
+	}
+	if keys := listed(t); slices.Contains(keys, "projects") || !slices.Contains(keys, "teams") {
+		t.Errorf("the open-source edition lists %v", keys)
+	}
+	withEdition(t, extension.Edition{Name: "probe", Blocks: []string{"projects"}})
+	if keys := listed(t); !slices.Contains(keys, "projects") {
+		t.Errorf("an edition reading projects lists %v", keys)
 	}
 }
 
