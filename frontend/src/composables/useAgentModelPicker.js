@@ -59,8 +59,12 @@ export const MIN_POPOVER_HEIGHT = 180;
  * comes back with the position: a fixed cap would go on scrolling a list that
  * had a screenful of empty space beneath it, which is the same complaint as
  * being clipped — the models are there and you cannot see them.
+ *
+ * `side` and `align` pick the preferred side and the shared edge for a menu
+ * that belongs under its trigger, a dropdown, and its left edge; either way it
+ * flips and shifts to stay on screen.
  */
-export function popoverPosition(anchor, menu, viewport) {
+export function popoverPosition(anchor, menu, viewport, { side = 'above', align = 'right' } = {}) {
   // The menu may not have been measured yet — it is placed once it exists, and
   // the first pass runs before there is anything to measure. The viewport is
   // always known, so it is taken as given rather than defended against.
@@ -74,7 +78,9 @@ export function popoverPosition(anchor, menu, viewport) {
   // Above while the whole list fits there; otherwise whichever side has more
   // room. Flipping to a side that also overflows would trade a clipped top for
   // a clipped bottom and gain nothing.
-  const above = menuHeight <= roomAbove || roomAbove >= roomBelow;
+  const above = side === 'above'
+    ? menuHeight <= roomAbove || roomAbove >= roomBelow
+    : menuHeight > roomBelow && roomAbove > roomBelow;
   const available = Math.max(above ? roomAbove : roomBelow, MIN_POPOVER_HEIGHT);
 
   const maxHeight = Math.min(MAX_POPOVER_HEIGHT, available);
@@ -85,9 +91,11 @@ export function popoverPosition(anchor, menu, viewport) {
   // above the fold, where its first rows could not be reached at all.
   top = Math.min(Math.max(top, POPOVER_MARGIN), Math.max(POPOVER_MARGIN, viewHeight - height - POPOVER_MARGIN));
 
-  // Right edges aligned, the way an absolutely positioned `right-0` menu sat.
+  // Right edges aligned, the way an absolutely positioned `right-0` menu sat;
+  // or left edges. Shifted in from whichever edge it would cross.
   const rightmost = Math.max(POPOVER_MARGIN, viewWidth - menuWidth - POPOVER_MARGIN);
-  const left = Math.min(Math.max(anchor.right - menuWidth, POPOVER_MARGIN), rightmost);
+  const start = align === 'left' ? anchor.left : anchor.right - menuWidth;
+  const left = Math.min(Math.max(start, POPOVER_MARGIN), rightmost);
 
   return { top, left, maxHeight, placement: above ? 'above' : 'below' };
 }

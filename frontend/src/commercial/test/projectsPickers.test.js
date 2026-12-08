@@ -196,27 +196,43 @@ describe('PropertyMenu', () => {
     expect(r.state.modelValue).toBe('completed');
   });
 
-  it('keeps the active option in sight, on opening and as the keys move it', async () => {
-    const scroll = vi.fn();
-    const before = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = function scrollIntoView(opts) { scroll(this.querySelector(':scope > span').textContent.trim(), opts); };
+  it('keeps the active option in sight, on opening and as the keys move it, scrolling only the list', async () => {
+    // Rows 32px high in a list showing two: the list scrolls, never the page.
+    const page = vi.fn();
+    const realRect = Element.prototype.getBoundingClientRect;
+    Element.prototype.scrollIntoView = page;
+    Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
+      if (this.getAttribute('role') === 'listbox') return { top: 0, height: 64 };
+      if (this.getAttribute('role') !== 'option') return realRect.call(this);
+      const i = [...this.parentNode.children].indexOf(this);
+      return { top: i * 32 - this.parentNode.scrollTop, height: 32 };
+    };
+    const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight');
+    Object.defineProperty(Element.prototype, 'clientHeight', { configurable: true, get() { return 64; } });
     try {
       const r = statusMenu({ modelValue: 'blocked' });
       trigger(r).click();
       await nextTick();
       await nextTick();
-      expect(scroll).toHaveBeenLastCalledWith('Blocked', { block: 'nearest' });
+      const list = r.$('[role=listbox]');
+      const blocked = ISSUE_STATUSES.findIndex((s) => s.value === 'blocked');
+      expect(list.scrollTop).toBe((blocked + 1) * 32 - 64);
       key(trigger(r), 'End');
       await nextTick();
       await nextTick();
-      expect(scroll).toHaveBeenLastCalledWith('Rejected', { block: 'nearest' });
-      const calls = scroll.mock.calls.length;
+      expect(list.scrollTop).toBe(ISSUE_STATUSES.length * 32 - 64);
+      key(trigger(r), 'Home');
+      await nextTick();
+      await nextTick();
+      expect(list.scrollTop).toBe(0);
       key(trigger(r), 'Escape');
       await nextTick();
       await nextTick();
-      expect(scroll.mock.calls.length).toBe(calls);
+      expect(page).not.toHaveBeenCalled();
     } finally {
-      Element.prototype.scrollIntoView = before;
+      delete Element.prototype.scrollIntoView;
+      Element.prototype.getBoundingClientRect = realRect;
+      Object.defineProperty(Element.prototype, 'clientHeight', clientHeight);
     }
     // With nothing to pick, nothing is scrolled to; nor once it closed
     // before the list was drawn.
@@ -373,9 +389,88 @@ describe('PropertyMenu', () => {
     expect(b.className).toContain('dark:bg-zinc-950');
     expect(r.el.firstElementChild.className).toContain('w-full');
     expect(b.querySelector('svg.ml-auto')).not.toBeNull();
-    b.click();
+    // Its right edge on the field's: a 208px menu under a 100px field.
+    const realRect = Element.prototype.getBoundingClientRect;
+    b.getBoundingClientRect = () => ({ left: 700, right: 800, top: 100, bottom: 142, width: 100, height: 42 });
+    Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
+      const left = parseFloat(this.style.left) || 0;
+      return { left, top: parseFloat(this.style.top) || 0, width: 208, height: 120 };
+    };
+    try {
+      b.click();
+      await nextTick();
+      const menu = r.$('[data-test=property-options]');
+      expect(menu.style.position).toBe('fixed');
+      expect(menu.style.left).toBe(`${800 - 208}px`);
+    } finally {
+      Element.prototype.getBoundingClientRect = realRect;
+    }
+  });
+
+  it('floats inside the window near its right edge, and re-places as a search changes the choices', async () => {
+    // The reported bug: an assignee picker by the right edge of a phone ran
+    // past the window and gave the page a horizontal scrollbar.
+    const realRect = Element.prototype.getBoundingClientRect;
+    const [width, height] = [window.innerWidth, window.innerHeight];
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 768 });
+    Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
+      if (this.dataset.test === 'property-menu') return { left: 330, right: 382, top: 700, bottom: 728, width: 52, height: 28 };
+      const left = parseFloat(this.style.left) || 0;
+      return { left, top: parseFloat(this.style.top) || 0, width: 288, height: 40 + this.querySelectorAll('[role=option]').length * 32 };
+    };
+    try {
+      const r = mount(PropertyMenu, { modelValue: '', options: [], searchable: true, ariaLabel: 'Assignee' });
+      trigger(r).click();
+      await nextTick();
+      const menu = r.$('[data-test=property-options]');
+      expect(menu.style.left).toBe(`${390 - 288 - 8}px`);
+      // No room under a trigger this low: above it, as tall as the search
+      // field; then taller with the answer, its foot still on the trigger.
+      expect(menu.style.top).toBe(`${700 - 8 - 40}px`);
+      r.state.options = ISSUE_STATUSES;
+      await nextTick();
+      expect(menu.style.left).toBe(`${390 - 288 - 8}px`);
+      expect(menu.style.top).toBe(`${700 - 8 - 40 - ISSUE_STATUSES.length * 32}px`);
+      // Closed, a new list places nothing.
+      key(trigger(r), 'Escape');
+      await nextTick();
+      r.state.options = PRIORITIES;
+      await nextTick();
+      expect(r.$('[data-test=property-options]')).toBeNull();
+    } finally {
+      Element.prototype.getBoundingClientRect = realRect;
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: height });
+    }
+  });
+
+  it('names a choice or a value cut short on hover', async () => {
+    const name = 'Maximiliana Wolkenstein-Abernathy';
+    const r = mount(PropertyMenu, { modelValue: 'u1', options: [{ value: 'u1', label: name }], ariaLabel: 'Assignee' });
+    const cut = (el, by) => {
+      Object.defineProperty(el, 'clientWidth', { configurable: true, value: 100 });
+      Object.defineProperty(el, 'scrollWidth', { configurable: true, value: 100 + by });
+      el.dispatchEvent(new MouseEvent('mouseenter'));
+    };
+    const value = r.$('[data-test=property-value]');
+    cut(value, 80);
+    expect(value.title).toBe(name);
+    cut(value, 0);
+    expect(value.hasAttribute('title')).toBe(false);
+    trigger(r).click();
     await nextTick();
-    expect(r.$('[data-test=property-options]').className).toContain('right-0');
+    const label = r.$('[data-test=property-option-label]');
+    cut(label, 80);
+    expect(label.title).toBe(name);
+    // An issue's title is named whole anyway, cut or not.
+    const parent = mount(PropertyMenu, { modelValue: 'i1', options: [{ value: 'i1', label: name }], fullTitle: true });
+    cut(parent.$('[data-test=property-value]'), 0);
+    expect(parent.$('[data-test=property-value]').title).toBe(name);
+    // Nothing chosen: the placeholder, if it is cut.
+    const none = mount(PropertyMenu, { modelValue: '', options: [], placeholder: 'Unassigned' });
+    cut(none.$('[data-test=property-value]'), 10);
+    expect(none.$('[data-test=property-value]').title).toBe('Unassigned');
   });
 
   it('takes number values, and stops listening once gone', async () => {

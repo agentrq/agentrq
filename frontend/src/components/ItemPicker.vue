@@ -12,7 +12,9 @@
      `extra` adds choices of a second kind under a separator (a filter menu's
      Blocked / Not blocked), picked apart from the first: each kind keeps
      its own tick, the second's in `extraValue`, and picking it again
-     clears it. The button names both. -->
+     clears it. The button names both.
+     The menu floats over the page, kept inside the window (useAnchoredMenu):
+     opening it never widens, scrolls or shifts what is under it. -->
 <template>
   <div ref="root" class="relative" :class="block ? 'w-full' : 'inline-block min-w-0 max-w-[12rem]'" :data-shortcuts="open ? 'off' : null" @keydown="onKeydown">
     <button ref="trigger" type="button" :data-test="dataTest" :aria-label="ariaLabel" aria-haspopup="listbox" :aria-expanded="open"
@@ -26,12 +28,11 @@
       <svg class="w-3 h-3 shrink-0 text-gray-400 dark:text-zinc-500 transition-transform" :class="[open ? 'rotate-180' : '', icon ? '@max-[48rem]:hidden' : '']" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
     </button>
 
-    <div v-if="open" :data-test="`${dataTest}-menu`"
-         :class="align === 'right' ? 'right-0' : 'left-0'"
-         class="absolute top-full mt-1 z-[130] min-w-full w-64 max-w-[calc(100vw-2rem)] bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-700/70 rounded-xl shadow-[0_12px_32px_-8px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)] p-1">
+    <div v-if="open" ref="menu" :data-test="`${dataTest}-menu`"
+         class="fixed top-0 left-0 z-[130] flex flex-col w-64 max-w-[calc(100vw-1rem)] bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-700/70 rounded-xl shadow-[0_12px_32px_-8px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)] p-1">
       <input v-if="searchable" ref="search" v-model="query" type="text" :data-test="`${dataTest}-search`" placeholder="Search" aria-label="Search" autocomplete="off"
-             class="w-full mb-1 px-2 py-1.5 text-xs bg-gray-50 dark:bg-zinc-800/60 border border-gray-200 dark:border-zinc-700 rounded-md text-gray-900 dark:text-zinc-100 placeholder-gray-400 dark:placeholder-zinc-500 outline-none focus:border-gray-400 dark:focus:border-zinc-500" />
-      <ul ref="list" role="listbox" :aria-label="ariaLabel" class="max-h-64 overflow-y-auto custom-scrollbar">
+             class="shrink-0 w-full mb-1 px-2 py-1.5 text-xs bg-gray-50 dark:bg-zinc-800/60 border border-gray-200 dark:border-zinc-700 rounded-md text-gray-900 dark:text-zinc-100 placeholder-gray-400 dark:placeholder-zinc-500 outline-none focus:border-gray-400 dark:focus:border-zinc-500" />
+      <ul ref="list" role="listbox" :aria-label="ariaLabel" class="min-h-0 max-h-64 overflow-y-auto custom-scrollbar">
         <template v-for="(it, i) in rows" :key="`${it.extra ? 'x' : 'm'}${it.value}`">
           <!-- A listbox holds only options: the line is drawn, not announced. -->
           <li v-if="it.extra && i === shown.length" role="none" aria-hidden="true" class="my-1 h-px bg-gray-100 dark:bg-zinc-800" data-test="picker-separator"></li>
@@ -47,7 +48,7 @@
                  name starts in the same place; the face is decoration, its
                  name is the row's. -->
             <span v-if="avatars" class="w-4 h-4 shrink-0 flex" aria-hidden="true" data-test="picker-avatar"><OwnerAvatar v-if="it.owner" :owner="it.owner" /></span>
-            <span class="flex-1 min-w-0 truncate" :class="checked(it) ? 'font-semibold' : 'font-medium'">{{ it.label }}</span>
+            <span class="flex-1 min-w-0 truncate" :class="checked(it) ? 'font-semibold' : 'font-medium'" @mouseenter="titleIfCut($event, it.label)" data-test="picker-option-label">{{ it.label }}</span>
             <span v-if="it.owners?.length" class="shrink-0 flex -space-x-1">
               <OwnerAvatar v-for="o in it.owners.slice(0, 3)" :key="o.userId ?? o.name" :owner="o" />
               <span v-if="it.owners.length > 3" class="text-[9px] text-gray-400 dark:text-zinc-500 pl-1.5">+{{ it.owners.length - 3 }}</span>
@@ -64,6 +65,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import OwnerAvatar from './OwnerAvatar.vue';
 import { SEARCH_THRESHOLD, filterPickerItems, isTypeaheadKey, stepIndex, typeaheadIndex } from '../composables/usePicker';
+import { keepInList, titleIfCut, useAnchoredMenu } from '../composables/useAnchoredMenu';
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
@@ -92,11 +94,13 @@ const root = ref(null);
 const trigger = ref(null);
 const search = ref(null);
 const list = ref(null);
+const menu = ref(null);
 const open = ref(false);
 const query = ref('');
 const active = ref(-1);
 
 const selected = computed(() => props.items.find((it) => it.value === props.modelValue) || null);
+const { place } = useAnchoredMenu({ open, trigger, menu, align: () => props.align });
 const searchable = computed(() => props.items.length > SEARCH_THRESHOLD);
 const avatars = computed(() => props.items.some((it) => it.owner));
 const shown = computed(() => filterPickerItems(props.items, query.value));
@@ -126,7 +130,7 @@ async function show() {
   active.value = Math.max(0, shown.value.findIndex((it) => it.value === props.modelValue));
   document.addEventListener('mousedown', onOutside);
   await nextTick();
-  if (searchable.value) search.value?.focus();
+  if (searchable.value) search.value?.focus({ preventScroll: true });
   reveal();
 }
 
@@ -147,8 +151,7 @@ function pick(it) {
 
 // The active row kept in sight as the arrows move it.
 function reveal() {
-  const el = list.value?.querySelector(`[data-index="${active.value}"]`);
-  el?.scrollIntoView?.({ block: 'nearest' });
+  keepInList(list.value, list.value?.querySelector(`[data-index="${active.value}"]`));
 }
 
 function move(i) {
@@ -205,6 +208,10 @@ function onKeydown(e) {
 
 // The search narrows the list: the first match is the one Enter picks.
 watch(query, () => { active.value = rows.value.length ? 0 : -1; });
+// A shorter list changes the menu's height, and one opened upward moves with it.
+watch(rows, () => {
+  if (open.value) place();
+}, { flush: 'post' });
 
 onBeforeUnmount(() => document.removeEventListener('mousedown', onOutside));
 </script>
