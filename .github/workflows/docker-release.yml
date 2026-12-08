@@ -39,6 +39,26 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
 
+      # Only the open-source edition is published for now: build the image
+      # this workflow pushes for one platform first, and refuse to go on if its
+      # server carries the commercial tag. The push below reuses its layers.
+      - name: Check the image is the open-source edition
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: agentrq-edition-check
+          cache-from: type=gha
+
+      - name: Read the edition from the image's server
+        run: |
+          set -eu
+          c=$(docker create agentrq-edition-check)
+          docker cp "$c:/agentrq" "$RUNNER_TEMP/agentrq"
+          docker rm "$c"
+          scripts/check-open-source-edition.sh "$RUNNER_TEMP/agentrq"
+
       - name: Build and push
         uses: docker/build-push-action@v6
         with:

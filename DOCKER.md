@@ -26,6 +26,8 @@ Open **http://localhost:2026** in your browser.
 | `latest` | Most recent build from `main` |
 | `<git-sha>` | Immutable build pinned to a specific commit |
 
+Every published image is the open-source edition. The commercial edition is built from source with `docker build --build-arg EDITION=commercial .`.
+
 ## Environment Variables
 
 ### Required

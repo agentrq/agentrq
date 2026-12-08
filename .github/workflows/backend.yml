@@ -74,6 +74,20 @@ jobs:
           go test -tags commercial -run Edition ./cmd/server
         working-directory: backend
 
+      # The check the publishing workflows run on every server they publish:
+      # it must pass the open-source edition and refuse the commercial one.
+      - name: Check the published-edition guard
+        run: |
+          set -eu
+          go build -o "$RUNNER_TEMP/open-source" ./cmd/server
+          go build -tags commercial -o "$RUNNER_TEMP/commercial" ./cmd/server
+          ../scripts/check-open-source-edition.sh "$RUNNER_TEMP/open-source"
+          if ../scripts/check-open-source-edition.sh "$RUNNER_TEMP/commercial"; then
+            echo "the guard let the commercial edition through" >&2
+            exit 1
+          fi
+        working-directory: backend
+
   postgres:
     # SQLite ignores a varchar's length; Postgres refuses the row. The app's
     # start-up work (such as the claim a one-off backfill runs under) is tested
