@@ -35,6 +35,19 @@ const buttons = () => Array.from(root.value?.querySelectorAll('button:not([disab
 // would cross, so opening it never widens the page.
 const at = ref({ left: 0, top: 0 });
 const MARGIN = 8;
+// What had the focus when it opened gets it back when it closes, unless the
+// focus has moved on to something else since.
+let opener = null;
+watch(() => props.show, (open) => {
+  if (open) {
+    opener = document.activeElement;
+    return;
+  }
+  const lost = document.activeElement === document.body || root.value?.contains(document.activeElement);
+  if (lost && opener?.isConnected) opener.focus({ preventScroll: true });
+  opener = null;
+}, { flush: 'pre' });
+
 watch(() => [props.show, props.x, props.y], async ([open]) => {
   if (!open) return;
   at.value = { left: props.x, top: props.y };

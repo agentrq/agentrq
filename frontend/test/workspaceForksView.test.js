@@ -364,6 +364,32 @@ describe('the context menu near the window\'s edges', () => {
   })
 })
 
+describe('the context menu and the focus', () => {
+  it('gives the focus back to what opened it, unless the focus has moved on or it is gone', async () => {
+    const opener = document.createElement('button')
+    const other = document.createElement('input')
+    document.body.append(opener, other)
+    const open = ref(false)
+    mount({ render: () => h(ContextMenu, { show: open.value, items: [{ key: 'a', label: 'A' }] }) })
+    const cycle = async (during) => {
+      opener.focus()
+      open.value = true
+      await settle()
+      during()
+      open.value = false
+      await settle()
+    }
+    await cycle(() => opener.blur())
+    expect(document.activeElement).toBe(opener)
+    await cycle(() => document.body.querySelector('[role=menu] button').focus())
+    expect(document.activeElement).toBe(opener)
+    await cycle(() => other.focus())
+    expect(document.activeElement).toBe(other)
+    await cycle(() => { opener.blur(); opener.remove() })
+    expect(document.activeElement).toBe(document.body)
+  })
+})
+
 describe('the Move dialog', () => {
   const open = async (current, workspaces = [PARENT, FORK, WEB, SUPERVISOR]) => {
     const onConfirm = vi.fn()
