@@ -38,6 +38,8 @@ pnpm-debug.log*
 # Scoped to the Go tree: as a bare pattern this matched *any* path segment named
 # `main`, which silently excluded source directories elsewhere in the repo.
 backend/**/main
+# make server-open-source / server-commercial
+backend/bin/
 coverage.out
 *.test
 

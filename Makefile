@@ -1,4 +1,16 @@
-.PHONY: dev backend frontend install stop mocks test fmt hooks remote-claude remote-agy plugin-deepseek wasm-hooks
+.PHONY: dev backend frontend install stop mocks test fmt hooks remote-claude remote-agy plugin-deepseek wasm-hooks server-open-source server-commercial
+
+# The edition `make dev` runs: commercial (backend/commercial/, frontend/src/commercial/)
+# or open-source. Go builds the open-source edition with no tag and the
+# commercial one with -tags commercial; Vite reads VITE_EDITION.
+EDITION ?= commercial
+ifeq ($(EDITION),commercial)
+GO_EDITION_TAGS := -tags commercial
+else ifeq ($(EDITION),open-source)
+GO_EDITION_TAGS :=
+else
+$(error EDITION must be commercial or open-source, not $(EDITION))
+endif
 
 remote-claude:
 	claude --name agentrq-code --autocompact 400k --dangerously-load-development-channels server:agentrq-0ZzhYQG2qtl
@@ -24,7 +36,7 @@ backend:
 			AGENTRQ_AUTH_JWT_SECRET="$$(cat .env.jwt-secret)"; \
 			export AGENTRQ_AUTH_JWT_SECRET; \
 		fi; \
-		go build -o agentrq_binary main.go; ./agentrq_binary
+		go build $(GO_EDITION_TAGS) -o agentrq_binary .; ./agentrq_binary
 
 # Start the frontend dev server
 frontend:
@@ -32,7 +44,7 @@ frontend:
 	@until curl -s http://localhost:3000 > /dev/null; do sleep 1; done
 	@echo "Starting Frontend..."
 	-@lsof -ti:5173 | xargs kill -9 2>/dev/null || true
-	@cd frontend && npm run dev
+	@cd frontend && VITE_EDITION=$(EDITION) npm run dev
 
 # Stop all backend and frontend processes
 stop:
@@ -67,6 +79,14 @@ hooks:
 	@git config core.hooksPath .githooks
 	@chmod +x .githooks/* 2>/dev/null || true
 	@echo "Git hooks installed (core.hooksPath -> .githooks)"
+
+# The server binary of each edition, in backend/bin/. The web app it embeds is
+# whatever is in backend/cmd/server/public.
+server-open-source:
+	@cd backend && go build -o bin/agentrq-open-source ./cmd/server
+
+server-commercial:
+	@cd backend && go build -tags commercial -o bin/agentrq-commercial ./cmd/server
 
 # Format all Go sources. The pre-commit hook formats only staged files; this is
 # the whole-tree version for cleaning up in one deliberate pass.

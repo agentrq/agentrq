@@ -1,3 +1,8 @@
+# The edition: commercial (the default, what published images have always been)
+# or open-source. The Go stage builds with -tags commercial for the first, and
+# the web stage reads it as VITE_EDITION.
+ARG EDITION=commercial
+
 # Pinned to the BUILD platform, not the target, and that is the whole point of
 # this line. Under `buildx --platform linux/arm64` on an amd64 runner, an
 # unpinned stage runs the entire npm install and vite build under QEMU — and
@@ -26,7 +31,8 @@ RUN npm install
 COPY ./frontend .
 
 # Build the front-end app to copy to public
-RUN npm run build
+ARG EDITION
+RUN VITE_EDITION=$EDITION npm run build
 
 RUN apk add brotli
 
@@ -57,6 +63,7 @@ COPY backend/go.mod backend/go.sum ./
 RUN GO111MODULE=on go mod download
 
 COPY backend/internal internal
+COPY backend/commercial commercial
 COPY backend/cmd cmd
 
 RUN rm -f cmd/server/.env*
@@ -75,8 +82,15 @@ ENV GOARCH=${TARGETARCH}
 # Using CGO_ENABLED=0 since we are using the pure Go SQLite driver
 ENV CGO_ENABLED=0
 
-# Compile statically so we can safely use the scratch image
-RUN go build -v -ldflags="-w -s" -o agentrq cmd/server/main.go
+# Compile statically so we can safely use the scratch image. The package, not
+# main.go alone: the commercial edition's entry file sits beside it.
+ARG EDITION
+RUN case "$EDITION" in \
+      commercial) tags=commercial ;; \
+      open-source) tags= ;; \
+      *) echo "EDITION must be commercial or open-source, not $EDITION" >&2; exit 1 ;; \
+    esac && \
+    go build -v -tags "$tags" -ldflags="-w -s" -o agentrq ./cmd/server
 
 # Create a "nobody" non-root user
 RUN echo "nobody:x:65534:65534:Nobody:/:" > /etc_passwd

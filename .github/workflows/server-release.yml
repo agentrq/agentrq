@@ -80,7 +80,7 @@ jobs:
         run: |
           set -eu
           npm ci
-          npm run build
+          VITE_EDITION=commercial npm run build
           sudo apt-get update -q && sudo apt-get install -y -q brotli
           ../scripts/compress-web-build.sh dist
           rm -rf ../backend/cmd/server/public
@@ -100,7 +100,8 @@ jobs:
           done
 
       # Named apart from checksums.txt, which the daemon's assets use and the
-      # agentrqd installer reads.
+      # agentrqd installer reads. Released servers are the commercial edition,
+      # as they have always been: -tags commercial links backend/commercial.
       - name: Build every target
         working-directory: backend
         env:
@@ -115,9 +116,9 @@ jobs:
             [ "$goos" = windows ] && bin=agentrq.exe
             echo "▸ ${name}"
             rm -rf "build/${name}" && mkdir -p "build/${name}"
-            GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
+            GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 go build -trimpath -tags commercial -ldflags "-s -w" \
               -o "build/${name}/${bin}" ./cmd/server
-            cp ../LICENSE "build/${name}/"
+            cp ../LICENSE ../LICENSE-COMMERCIAL "build/${name}/"
             if [ "$goos" = windows ]; then
               (cd build && zip -qr "../dist/${name}.zip" "${name}")
             else

@@ -23,6 +23,24 @@ you to sign it, which you do by commenting:
 
 You sign once, and it covers all your contributions, earlier ones included.
 
+## The commercial edition's folders
+
+`backend/commercial/` and `frontend/src/commercial/` are licensed only under
+[LICENSE-COMMERCIAL](LICENSE-COMMERCIAL), not the AGPL. Code there follows
+three rules, and CI checks each:
+
+- Every source file carries the notice with
+  `SPDX-License-Identifier: LicenseRef-AgentRQ-Commercial` alone. That line is
+  refused anywhere else, and the dual AGPL line is refused there:
+  `node desktop/scripts/copyright.mjs --fix` writes the right one for the path.
+- Core never imports it. Only `backend/cmd/server/commercial.go` imports
+  `backend/commercial`, and only the frontend's `src/edition.js` reaches
+  `src/commercial/`; core gets its features through the registry in
+  `backend/internal/extension`.
+- The default build is the open-source edition. `go build -tags commercial`
+  and `VITE_EDITION=commercial` build the commercial one (`make dev` runs it by
+  default; `make dev EDITION=open-source` runs the other).
+
 ## Extensions need none of this
 
 The three forms above are how you change *this* repository. Building an

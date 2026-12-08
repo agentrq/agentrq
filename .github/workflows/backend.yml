@@ -52,12 +52,23 @@ jobs:
       - name: Generate mocks
         run: make mocks
 
+      # Both editions' servers: no tag is the open-source edition, and
+      # -tags commercial links backend/commercial through cmd/server/commercial.go.
       - name: Build
-        run: go build ./...
+        run: |
+          go build ./...
+          go build -o /dev/null ./cmd/server
+          go build -tags commercial -o /dev/null ./cmd/server
+          go vet -tags commercial ./cmd/server
         working-directory: backend
 
+      # internal/extension holds the import-direction check: nothing outside
+      # backend/commercial/ imports it but the server's tagged entry file.
       - name: Test
-        run: go test ./internal/...
+        run: |
+          go test ./internal/... ./commercial/...
+          go test -run Edition ./cmd/server
+          go test -tags commercial -run Edition ./cmd/server
         working-directory: backend
 
   postgres:

@@ -20,6 +20,7 @@ index: the detail lives in `docs/agents/`, one note per subsystem.
 ## Project layout
 
 - `backend/` — Go backend (Fiber HTTP, GORM, MCP server)
+- `backend/commercial/`, `frontend/src/commercial/` — the **commercial edition** (Team Projects), licensed only under `LICENSE-COMMERCIAL`; see the rule below
 - `frontend/` — Vue3 frontend, and the single source of UI for **both** the web and desktop builds
 - `desktop/` — the code the desktop app (agentrq/agentrq-desktop, Tauri) builds from here: its renderer entry, the `window.agentrq` bridge contract and the extension host
 - `daemon/` — `agentrqd`, which runs agents on somebody's machine. A **separate Go module**, wired in with a `replace` directive, and **Apache-2.0**: it must never import the AGPL `backend/`
@@ -158,6 +159,14 @@ area they belong to — while adding a route, or a single API call.
 - **Every time shown goes through `withClock`** (`useTimeFormat.js`), and a
   time is picked with `ClockInput`/`DateTimeInput`. `hour12`, or a native
   time or datetime-local input, shows the browser's clock, not the account's.
+- **The commercial folders stay one-way.** `backend/commercial/**` and
+  `frontend/src/commercial/**` carry `SPDX-License-Identifier:
+  LicenseRef-AgentRQ-Commercial` alone (refused anywhere else; the dual line is
+  refused there). Nothing in core imports them but
+  `backend/cmd/server/commercial.go` and `frontend/src/edition.js`: core reaches
+  their features through `backend/internal/extension`, which does nothing while
+  empty. No tag builds the open-source edition; `-tags commercial` and
+  `VITE_EDITION=commercial` the commercial one.
 - **Never relax backend CORS to accommodate the desktop app.** It does not need
   it — see [the desktop note](docs/agents/desktop.md) — and doing so widens the
   attack surface of every deployment.
@@ -165,7 +174,7 @@ area they belong to — while adding a route, or a single API call.
 ## Running tests
 
 ```bash
-cd backend && go test ./internal/...
+cd backend && go test ./internal/... ./commercial/...
 ```
 
 Mock packages are **generated** (gitignored). Run `make mocks` before testing if they are missing. `mockgen` lives at `~/go/bin/mockgen`.
