@@ -120,7 +120,9 @@ func (h *handler) answerSecretRequest() fiber.Handler {
 		if err != nil {
 			return hookError(c, err)
 		}
-		waiting := h.answerAgent(ctx, userID, req, "accept", map[string]any{"secretName": req.Name})
+		waiting := h.answerAgent(ctx, userID, req, func(srv workspaceServer) error {
+			return srv.RespondToSecretElicitation(req.ElicitationID)
+		})
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Send(mapper.FromSecretRequestAnswerToHTTPResponse(req, waiting))
 	}
@@ -135,7 +137,9 @@ func (h *handler) declineSecretRequest() fiber.Handler {
 		if err != nil {
 			return hookError(c, err)
 		}
-		waiting := h.answerAgent(ctx, userID, req, "decline", nil)
+		waiting := h.answerAgent(ctx, userID, req, func(srv workspaceServer) error {
+			return srv.RespondToElicitation(req.ElicitationID, "decline", nil)
+		})
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Send(mapper.FromSecretRequestAnswerToHTTPResponse(req, waiting))
 	}
@@ -145,10 +149,10 @@ func (h *handler) declineSecretRequest() fiber.Handler {
 // never its value, and reports whether it was still waiting. One that
 // stopped waiting has its question closed, as an answer to it in the task
 // would.
-func (h *handler) answerAgent(ctx context.Context, userID int64, req entity.SecretRequest, action string, content map[string]any) bool {
+func (h *handler) answerAgent(ctx context.Context, userID int64, req entity.SecretRequest, answer func(workspaceServer) error) bool {
 	owner := monoflake.ID(userID).String()
 	srv := h.mcpManager.Get(req.WorkspaceID, owner)
-	if srv != nil && srv.RespondToElicitation(req.ElicitationID, action, content) == nil {
+	if srv != nil && answer(srv) == nil {
 		return true
 	}
 	rs, err := h.crud.CloseExpiredElicitation(ctx, entity.CloseExpiredElicitationRequest{

@@ -201,6 +201,7 @@ type WorkspaceServer struct {
 	streaming         map[string]int // sessionID -> how many streams it currently holds
 	elicitationsMu    sync.Mutex
 	elicitations      map[string]chan elicitationResponse // requestID -> channel the waiting elicit tool call blocks on
+	secretQuestions   map[string]string                   // requestID -> secretName, of the waiting questions in mode 'secret'
 	metadataMu        sync.RWMutex
 	icon              string
 	name              string
@@ -2011,10 +2012,17 @@ func (ps *WorkspaceServer) askHuman(ctx context.Context, taskID int64, message s
 		ps.elicitations = make(map[string]chan elicitationResponse)
 	}
 	ps.elicitations[requestID] = ch
+	if name, ok := metadata["secretName"].(string); ok && metadata["mode"] == elicitModeSecret {
+		if ps.secretQuestions == nil {
+			ps.secretQuestions = make(map[string]string)
+		}
+		ps.secretQuestions[requestID] = name
+	}
 	ps.elicitationsMu.Unlock()
 	defer func() {
 		ps.elicitationsMu.Lock()
 		delete(ps.elicitations, requestID)
+		delete(ps.secretQuestions, requestID)
 		ps.elicitationsMu.Unlock()
 	}()
 
@@ -2069,19 +2077,55 @@ func (ps *WorkspaceServer) closeQuestion(taskID, msgID int64, status string) {
 // RespondToElicitation delivers the human's answer to a still-waiting elicit
 // tool call. Returns an error if the request is unknown (already answered,
 // timed out, or the server restarted since the tool call started).
+//
+// A question in mode 'secret' is accepted only by its secure page, through
+// RespondToSecretElicitation: here it can be declined or cancelled, with no
+// content, and an accept is ErrSecretAnsweredOnItsPage. Otherwise the agent
+// could be told a secret was saved that was not, or be handed whatever
+// content the answer carried.
 func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, content map[string]any) error {
 	ps.elicitationsMu.Lock()
 	ch, ok := ps.elicitations[requestID]
+	_, secret := ps.secretQuestions[requestID]
 	ps.elicitationsMu.Unlock()
 	if !ok {
 		return fmt.Errorf("elicitation request %q not found (expired)", requestID)
 	}
+	if secret {
+		if action == "accept" {
+			return ErrSecretAnsweredOnItsPage
+		}
+		content = nil
+	}
+	sendAnswer(ch, elicitationResponse{Action: action, Content: content})
+	return nil
+}
+
+// ErrSecretAnsweredOnItsPage is an accept sent to a question in mode
+// 'secret' other than by its secure page.
+var ErrSecretAnsweredOnItsPage = errors.New("a secret's question is answered on its secure page")
+
+// RespondToSecretElicitation tells a waiting question in mode 'secret' that
+// its secret was saved: the agent gets accept and the secret's name, as the
+// question asked it, and nothing else.
+func (ps *WorkspaceServer) RespondToSecretElicitation(requestID string) error {
+	ps.elicitationsMu.Lock()
+	ch, ok := ps.elicitations[requestID]
+	name, secret := ps.secretQuestions[requestID]
+	ps.elicitationsMu.Unlock()
+	if !ok || !secret {
+		return fmt.Errorf("secret request %q not found (expired)", requestID)
+	}
+	sendAnswer(ch, elicitationResponse{Action: "accept", Content: map[string]any{"secretName": name}})
+	return nil
+}
+
+func sendAnswer(ch chan elicitationResponse, resp elicitationResponse) {
 	select {
-	case ch <- elicitationResponse{Action: action, Content: content}:
+	case ch <- resp:
 	default:
 		// Already answered or the tool call already timed out.
 	}
-	return nil
 }
 
 // currentWorkflowRun reports the workflow run the publishing task belongs to,

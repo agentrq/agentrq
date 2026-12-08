@@ -35,7 +35,15 @@ func TestHandleElicit_ASecretIsAskedForByLinkAndAnsweredWithItsName(t *testing.T
 	e, closed := a2uiElicitEnv(t)
 	a := &asker{}
 	e.ps.SetSecrets(a)
-	answer(t, e.ps, "accept", map[string]any{"secretName": "PD_SECRET"})
+	go func() {
+		for range 500 {
+			if e.ps.RespondToSecretElicitation(monoflake.ID(900).String()) == nil {
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Error("the question was never asked")
+	}()
 
 	before := time.Now()
 	res, _, err := e.ps.handleElicit(context.Background(), nil, secretParams())
@@ -114,5 +122,63 @@ func TestHandleElicit_SecretRefusals(t *testing.T) {
 				t.Errorf("a refused question was posted")
 			}
 		})
+	}
+}
+
+// A secret's question is accepted only by its secure page: from anywhere
+// else an accept is refused, and a decline reaches the agent with no content.
+func TestHandleElicit_ASecretsQuestionIsAcceptedOnlyByItsPage(t *testing.T) {
+	e, _ := a2uiElicitEnv(t)
+	e.ps.SetSecrets(&asker{})
+	requestID := monoflake.ID(900).String()
+	refused := make(chan error, 1)
+	go func() {
+		for range 500 {
+			err := e.ps.RespondToElicitation(requestID, "accept", map[string]any{"secretName": "PD_SECRET", "value": "s3cr3t"})
+			if errors.Is(err, ErrSecretAnsweredOnItsPage) {
+				refused <- err
+				_ = e.ps.RespondToElicitation(requestID, "decline", map[string]any{"value": "s3cr3t"})
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		refused <- errors.New("the question was never asked")
+	}()
+	res, _, err := e.ps.handleElicit(context.Background(), nil, secretParams())
+	if err != nil || res.IsError {
+		t.Fatalf("elicit = %v, %v", res, err)
+	}
+	if err := <-refused; !errors.Is(err, ErrSecretAnsweredOnItsPage) {
+		t.Fatalf("an accept from the task = %v", err)
+	}
+	if got := res.Content[0].(*mcp.TextContent).Text; got != `{"action":"decline"}` {
+		t.Fatalf("the agent got %s", got)
+	}
+}
+
+func TestRespondToSecretElicitation_OnlyASecretsQuestion(t *testing.T) {
+	e, _ := a2uiElicitEnv(t)
+	requestID := monoflake.ID(900).String()
+	answered := make(chan error, 1)
+	go func() {
+		for range 500 {
+			e.ps.elicitationsMu.Lock()
+			_, asked := e.ps.elicitations[requestID]
+			e.ps.elicitationsMu.Unlock()
+			if asked {
+				answered <- e.ps.RespondToSecretElicitation(requestID)
+				_ = e.ps.RespondToElicitation(requestID, "cancel", nil)
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		answered <- nil
+	}()
+	_, _, _ = e.ps.handleElicit(context.Background(), nil, a2uiElicitParams(a2uiTestQuestion))
+	if err := <-answered; err == nil {
+		t.Fatal("a question that is not a secret's took a secret's answer")
+	}
+	if err := e.ps.RespondToSecretElicitation("gone"); err == nil {
+		t.Fatal("an unknown question took an answer")
 	}
 }

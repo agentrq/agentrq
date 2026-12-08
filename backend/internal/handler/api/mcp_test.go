@@ -100,6 +100,8 @@ type fakeWorkspaceServer struct {
 	// elicitAction and elicitContent are the answer it was given.
 	elicitAction  string
 	elicitContent map[string]any
+	// secretAnswered is the question RespondToSecretElicitation was given.
+	secretAnswered string
 
 	// calls records, in order, which of PrepareTerminalForTask/
 	// SendChannelNotification the handler made — a test asserting a push order
@@ -191,6 +193,11 @@ func (f *fakeWorkspaceServer) SendPermissionVerdictFrom(ctx context.Context, tas
 
 func (f *fakeWorkspaceServer) RespondToElicitation(requestID, action string, content map[string]any) error {
 	f.elicitAction, f.elicitContent = action, content
+	return f.elicitErr
+}
+
+func (f *fakeWorkspaceServer) RespondToSecretElicitation(requestID string) error {
+	f.secretAnswered = requestID
 	return f.elicitErr
 }
 

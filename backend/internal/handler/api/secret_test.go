@@ -185,8 +185,9 @@ func TestAnsweringASecretRequestTellsTheWaitingAgentOnlyTheName(t *testing.T) {
 	if s.called != "Answer" || s.value != "s3cr3t" || s.token != "tok" {
 		t.Errorf("controller got %q %q %q", s.called, s.value, s.token)
 	}
-	if srv.elicitAction != "accept" || len(srv.elicitContent) != 1 || srv.elicitContent["secretName"] != "PD_SECRET" {
-		t.Errorf("the agent was told %q %v", srv.elicitAction, srv.elicitContent)
+	// The question's own name goes back: see RespondToSecretElicitation.
+	if srv.secretAnswered != "q1" || srv.elicitAction != "" {
+		t.Errorf("the agent was told %q, %q %v", srv.secretAnswered, srv.elicitAction, srv.elicitContent)
 	}
 
 	status, body = hookRequest(t, app, http.MethodPost, "/api/v1/secret-requests/tok/decline", nil, nil)
