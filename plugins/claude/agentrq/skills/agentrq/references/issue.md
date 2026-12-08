@@ -1,5 +1,7 @@
 # The issue tool
 
+Commercial edition only: the open-source server has no such tool.
+
 A team's issues, named by id or identifier (`ENG-42`). An identifier finds its team by key; refused when two of the person's teams use that key: send `teamId` too.
 
 - `search` — By `q` (title words or an identifier), `projectId`, `milestoneId`, `status`, `priority`, `assignee` (`me`, `unassigned`, a member), `workedBy`, `parentId` (`none`: top level), `blocked` (`true`/`false`). Rows' `blockedByOpen` counts open blockers; `openBlockers` names the first 3. Archived projects' issues are never listed

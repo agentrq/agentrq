@@ -77,18 +77,15 @@ var setupTools = []toolSummary{
 	{"workflows", "Build workflows out of events and the workspaces they hand off to."},
 	{"machines", "Enrol machines running agentrqd and launch or stop their agents."},
 	{"pano", "Read and write the account's shared markdown docs."},
-	{"project", "Plan a team's projects, their milestones and links."},
-	{"issue", "File, find and start work on a team's issues."},
-	{"help", "How to call the tools above."},
 }
 
-// setupToolsFor is setupTools, without the project and issue tools when
-// Projects is off.
-func setupToolsFor(projectsEnabled bool) []toolSummary {
-	if projectsEnabled {
-		return setupTools
+// setupToolsFor is setupTools with the extension's tools, then help.
+func setupToolsFor(e Extension) []toolSummary {
+	tools := slices.Clone(setupTools)
+	for _, t := range e.Tools {
+		tools = append(tools, toolSummary{t.Name, t.Setup})
 	}
-	return slices.DeleteFunc(slices.Clone(setupTools), func(t toolSummary) bool { return isProjectTool(t.Name) })
+	return append(tools, toolSummary{"help", "How to call the tools above."})
 }
 
 // serverManifest is the server's MCP Registry manifest (server.json) naming
@@ -178,7 +175,7 @@ func (h *handler) serveSetupPage(w http.ResponseWriter, r *http.Request) {
 	_ = setupTemplate.Execute(w, setupPageData{
 		Endpoint: oauthIdentityFor(r).resource,
 		Logo:     logo,
-		Tools:    setupToolsFor(h.projectsEnabled),
+		Tools:    setupToolsFor(h.extension),
 	})
 }
 

@@ -14,20 +14,21 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
-// A trigger into a team's project, through the supervisor: it names the
+// A trigger into a team's project (the commercial edition's), through the supervisor: it names the
 // project on create and on update, so an update never turns it back into a
 // trigger into a workspace, and listTasks shows the issues it created.
 
 const testProjectID int64 = 777
 
-// fakeEventIssues answers ListEventIssues with its issues, or err.
+// fakeEventIssues answers an extension's EventIssues with its issues, or
+// err.
 type fakeEventIssues struct {
-	issues          []entity.Issue
+	issues          []map[string]string
 	err             error
 	userID, eventID int64
 }
 
-func (f *fakeEventIssues) ListEventIssues(_ context.Context, userID, eventID int64) ([]entity.Issue, error) {
+func (f *fakeEventIssues) list(_ context.Context, userID, eventID int64) (any, error) {
 	f.userID, f.eventID = userID, eventID
 	return f.issues, f.err
 }
@@ -67,15 +68,15 @@ func TestListEventTasks_ListsTheIssuesToo(t *testing.T) {
 	ctrl := &mockEventCrud{listTasksFromEvent: func(context.Context, entity.ListTasksFromEventRequest) (*entity.ListTasksFromEventResponse, error) {
 		return &entity.ListTasksFromEventResponse{Tasks: []entity.Task{{ID: 500, Title: "Review the deploy"}}}, nil
 	}}
-	issues := &fakeEventIssues{issues: []entity.Issue{{ID: 9, Title: "Card declined", Description: "long"}}}
+	issues := &fakeEventIssues{issues: []map[string]string{{"title": "Card declined"}}}
 	srv := eventServer(ctrl)
-	srv.eventIssues = issues
+	srv.extension.EventIssues = issues.list
 
 	body := textOf(t, toolResult(srv.handleListEventTasks(authedContext(), nil, ListEventTasksParams{EventID: base62(testEventID)})))
 	if issues.userID != parseID(testUserID) || issues.userID == 0 || issues.eventID != testEventID {
 		t.Fatalf("asked for user %d, event %d", issues.userID, issues.eventID)
 	}
-	if !strings.Contains(body, "Review the deploy") || !strings.Contains(body, "Card declined") || strings.Contains(body, "long") {
+	if !strings.Contains(body, "Review the deploy") || !strings.Contains(body, "Card declined") {
 		t.Errorf("body = %s", body)
 	}
 
@@ -85,14 +86,19 @@ func TestListEventTasks_ListsTheIssuesToo(t *testing.T) {
 	}
 }
 
-// New hands the server the issues app.go shares with REST.
-func TestNew_WiresTheEventIssues(t *testing.T) {
-	issues := &fakeEventIssues{}
-	h, err := New(Params{Mux: http.NewServeMux(), EventIssues: issues})
+// New builds the extension on the server it makes, before the server
+// describes itself.
+func TestNew_BuildsTheExtension(t *testing.T) {
+	var host Host
+	h, err := New(Params{Mux: http.NewServeMux(), Extension: func(h Host) Extension {
+		host = h
+		return Extension{Instructions: "- `extra`: more.\n"}
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := h.(*handler).coremcpServer.eventIssues; got != issues {
-		t.Errorf("eventIssues = %v", got)
+	srv := h.(*handler).coremcpServer
+	if host != Host(srv) || srv.extension.Instructions == "" || h.(*handler).extension.Instructions == "" {
+		t.Errorf("host %v, extension %+v", host, srv.extension)
 	}
 }

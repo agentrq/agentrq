@@ -7,7 +7,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io/fs"
 	"net/url"
 	"path"
@@ -153,28 +152,20 @@ func exampleCalls(t *testing.T, name string, body []byte) []exampleCall {
 	return calls
 }
 
-// exampleFits says whether a call is one an action accepts: a payload it
-// decodes strictly, or none for an action that takes none.
-func exampleFits(a ToolAction, payload map[string]any) error {
-	if a.payload == nil {
-		if len(payload) != 0 {
-			return errors.New("the action takes no payload")
-		}
-		return nil
-	}
-	return decodePayload(payload, reflect.New(a.payload).Interface())
-}
-
 // referenceTopics are the reference files named after a topic rather than a
 // tool, each with the tool its examples call.
 var referenceTopics = map[string]string{"a2ui": "task", "a2ui-buttons": "task", "a2ui-charts": "task", "pano-a2ui": "pano"}
+
+// editionReferences are the reference files of tools the commercial edition
+// adds; their examples are checked where the tools are.
+var editionReferences = []string{"issue", "project"}
 
 // Every example in the workspace skill is a call the server accepts: in
 // references/<tool>.md, one of that tool's actions with its real payload
 // fields, every action having one; in a topic's file, calls of its tool.
 func TestBuiltinSkills_ExamplesAreRealCalls(t *testing.T) {
 	tools := map[string][]ToolAction{}
-	for _, tool := range withProjects().tools() {
+	for _, tool := range (&WorkspaceServer{}).tools() {
 		tools[tool.Name] = tool.Actions
 	}
 	files, err := fs.Glob(builtinSkillFiles, "skills/agentrq/references/*.md")
@@ -191,6 +182,9 @@ func TestBuiltinSkills_ExamplesAreRealCalls(t *testing.T) {
 			t.Errorf("%s has no examples", file)
 		}
 		name := strings.TrimSuffix(path.Base(file), ".md")
+		if slices.Contains(editionReferences, name) {
+			continue
+		}
 		candidates := tools[name]
 		if tool, ok := referenceTopics[name]; ok {
 			candidates = tools[tool]
@@ -207,7 +201,7 @@ func TestBuiltinSkills_ExamplesAreRealCalls(t *testing.T) {
 			var errs []string
 			for _, a := range candidates {
 				if a.Name == c.Action {
-					if err := exampleFits(a, c.Payload); err != nil {
+					if err := a.Accepts(c.Payload); err != nil {
 						errs = append(errs, err.Error())
 					} else {
 						errs = nil

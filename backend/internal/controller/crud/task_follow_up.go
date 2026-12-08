@@ -79,7 +79,7 @@ func (c *controller) FollowUpTask(ctx context.Context, req entity.FollowUpTaskRe
 	if err := c.repository.CreateMessage(ctx, msg); err != nil {
 		return nil, err
 	}
-	c.issueLinks.FromMessage(ctx, m, msg)
+	c.heardMessage(ctx, m, msg)
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionMessageCreate,
 		WorkspaceID:  req.WorkspaceID,

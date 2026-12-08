@@ -119,8 +119,9 @@ func byIDs(db *gorm.DB, ids []int64) *gorm.DB {
 // into a closed state also records the task's latency, here rather than in
 // the callers, so no path can close a task without it. The agent that made
 // the change, if any, comes from the context, already registered, and so does
-// the workspace it works for. A task working on an issue moves the issue with
-// it, in the same transaction (followTaskChange); any other costs nothing more.
+// the workspace it works for. An edition's TaskChanged hook follows the change
+// in the same transaction (an issue follows its task); without one it costs
+// nothing more.
 func recordTaskStateTransition(tx *gorm.DB, t model.Task, from, to model.TaskState) error {
 	agent := attribution.AgentOf(tx.Statement.Context)
 	if err := tx.Create(&model.TaskStateTransition{
@@ -135,7 +136,7 @@ func recordTaskStateTransition(tx *gorm.DB, t model.Task, from, to model.TaskSta
 	}).Error; err != nil {
 		return err
 	}
-	if err := followTaskChange(tx, t); err != nil {
+	if err := run(hooks.TaskChanged != nil, func() error { return hooks.TaskChanged(tx, t) }); err != nil {
 		return err
 	}
 	if !isClosedTaskState(to) {

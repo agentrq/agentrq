@@ -207,46 +207,6 @@ type Repository interface {
 	ListPanoDocShares(ctx context.Context, docID, userID int64) ([]PanoDocShareWithTeam, error)
 	DeletePanoDocShare(ctx context.Context, docID, teamID, userID, version int64, act model.TeamManagementActivity) (int64, error)
 	SetTeamIssueKey(ctx context.Context, teamID, callerID, version int64, key string, act model.TeamManagementActivity) (int64, error)
-	CreateProject(ctx context.Context, p model.Project, issueKey string, teamVersion int64, keyAct model.TeamManagementActivity, maxProjects, maxActive int64) (ProjectRow, int64, error)
-	CreateProjectWithWorkspace(ctx context.Context, p model.Project, issueKey string, teamVersion int64, keyAct model.TeamManagementActivity, maxProjects, maxActive int64, pw model.ProjectWorkspace, maxWorkspaces int64) (ProjectRow, int64, error)
-	GetProject(ctx context.Context, userID, teamID, projectID int64) (ProjectRow, error)
-	SearchProjects(ctx context.Context, f ProjectFilter) ([]ProjectRow, error)
-	CountTeamProjects(ctx context.Context, teamID int64) (int64, int64, error)
-	UpdateProject(ctx context.Context, ch ProjectChange, columns map[string]any, maxActive int64) (ProjectRow, error)
-	DeleteProject(ctx context.Context, ch ProjectChange) error
-	CreateProjectMilestone(ctx context.Context, m model.ProjectMilestone, userID, max int64) (model.ProjectMilestone, error)
-	ListProjectMilestones(ctx context.Context, projectID int64) ([]model.ProjectMilestone, error)
-	UpdateProjectMilestone(ctx context.Context, ch ProjectChange, columns map[string]any) (model.ProjectMilestone, error)
-	DeleteProjectMilestone(ctx context.Context, ch ProjectChange) error
-	AddProjectLink(ctx context.Context, l model.ProjectLink, max int64, share model.PanoDocShare, shareAct model.TeamManagementActivity, now time.Time) (ProjectLinkRow, bool, error)
-	ListProjectLinks(ctx context.Context, projectID int64, now time.Time) ([]ProjectLinkRow, error)
-	RemoveProjectLink(ctx context.Context, ch ProjectChange) error
-	AddProjectWorkspace(ctx context.Context, pw model.ProjectWorkspace, max int64) (ProjectWorkspaceRow, error)
-	ListProjectWorkspaces(ctx context.Context, projectID int64) ([]ProjectWorkspaceRow, error)
-	ListWorkspaceProjects(ctx context.Context, workspaceID, userID int64) ([]WorkspaceProjectRow, error)
-	RemoveProjectWorkspace(ctx context.Context, ch ProjectChange) error
-	ProjectIssueCounts(ctx context.Context, projectIDs []int64) ([]ProjectIssueCount, error)
-	ProjectWorkers(ctx context.Context, projectIDs []int64) ([]ProjectWorkerRow, error)
-	CreateIssue(ctx context.Context, iss model.Issue, maxIssues int64) (IssueRow, error)
-	GetIssue(ctx context.Context, userID, teamID, issueID int64) (IssueRow, error)
-	GetIssueByNumber(ctx context.Context, userID, teamID, number int64) (IssueRow, error)
-	SearchIssues(ctx context.Context, f IssueFilter) ([]IssueRow, error)
-	CountSubIssues(ctx context.Context, parentIDs []int64) ([]SubIssueCount, error)
-	ListIssueTasks(ctx context.Context, issueID int64) ([]IssueTaskRow, error)
-	ListIssueActivities(ctx context.Context, issueID int64, limit int, after int64) ([]IssueActivityRow, error)
-	UpdateIssue(ctx context.Context, ch IssueChange, u IssueUpdate, maxIssues int64) (IssueRow, error)
-	DeleteIssue(ctx context.Context, ch IssueChange) error
-	CreateIssueTask(ctx context.Context, t model.Task, w IssueWork) (IssueWorkResult, error)
-	UnlinkIssueTask(ctx context.Context, ch IssueChange, taskID int64) error
-	ListIssueTeams(ctx context.Context, issueIDs []int64) ([]model.Issue, error)
-	ListIssueLinks(ctx context.Context, issueID int64, now time.Time) ([]IssueLinkRow, error)
-	CopyIssueLinks(ctx context.Context, c IssueLinkCopy) (int64, int, error)
-	AddIssueLink(ctx context.Context, l model.IssueLink, max int64, share model.PanoDocShare, shareAct model.TeamManagementActivity, now time.Time) (IssueLinkRow, bool, error)
-	RemoveIssueLink(ctx context.Context, ch IssueChange, linkID int64) error
-	AddIssueBlocker(ctx context.Context, ch IssueChange, blockerID, max int64) error
-	RemoveIssueBlocker(ctx context.Context, ch IssueChange, blockerID int64) error
-	ListIssueBlockers(ctx context.Context, issueID int64) (blockedBy, blocks []IssueBlockerRow, err error)
-	CountOpenBlockers(ctx context.Context, issueIDs []int64) ([]OpenBlockerCount, error)
 	ListTeamPanoDocs(ctx context.Context, teamID int64, now time.Time) ([]TeamPanoDocRow, error)
 	PanoDocOwnerInTeam(ctx context.Context, userID, teamID, docID int64) (PanoDocOwner, error)
 	SharedPanoDocOwner(ctx context.Context, userID, docID int64) (PanoDocOwner, error)
@@ -492,12 +452,6 @@ type Repository interface {
 	// rows went. A trigger into an archived project stays, as the project's
 	// other parts do.
 	SystemDeleteOrphanedEventRouting(ctx context.Context) (int64, error)
-	// CreateTriggeredIssue creates an event trigger's issue in its project's
-	// team, as CreateIssue does.
-	CreateTriggeredIssue(ctx context.Context, iss model.Issue, maxIssues int64) (IssueRow, error)
-	// ListEventIssues is the issues an event's triggers created, in the
-	// teams userID is in.
-	ListEventIssues(ctx context.Context, userID, eventID int64) ([]IssueRow, error)
 	ListTasksByTriggerID(ctx context.Context, triggerID int64, userID int64) ([]model.Task, error)
 
 	// Workflows
@@ -733,12 +687,7 @@ func (r *repository) ArchiveWorkspace(ctx context.Context, p model.Workspace) (m
 			return err
 		}
 		if p.ArchivedAt != nil {
-			// Teammates can no longer read it, so it leaves the projects,
-			// and its tasks and its forks' their issues.
-			if err := unlinkWorkspaceTasks(tx, p.ID, 0, issueActor{UserID: p.UserID, At: *p.ArchivedAt}); err != nil {
-				return err
-			}
-			if err := tx.Where("workspace_id = ?", p.ID).Delete(&model.ProjectWorkspace{}).Error; err != nil {
+			if err := run(hooks.WorkspaceArchived != nil, func() error { return hooks.WorkspaceArchived(tx, p.ID, p.UserID, *p.ArchivedAt) }); err != nil {
 				return err
 			}
 		}
@@ -768,9 +717,8 @@ func (r *repository) DeleteWorkspace(ctx context.Context, id int64, userID int64
 
 // deleteWorkspaceRows deletes a workspace and everything in it, inside tx.
 func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
-	// 0. Its tasks and its forks' leave the issues they work on, which are
-	// worked out again: a fork works for its parent on a project.
-	if err := unlinkWorkspaceTasks(tx, id, 0, issueActor{UserID: userID, At: time.Now().UTC()}); err != nil {
+	// 0. What an edition keeps on it goes first.
+	if err := run(hooks.WorkspaceDeleting != nil, func() error { return hooks.WorkspaceDeleting(tx, id, userID, time.Now().UTC()) }); err != nil {
 		return err
 	}
 
@@ -801,8 +749,7 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.PanoDocTask{}).Error; err != nil {
 		return err
 	}
-	// Issues' links naming its tasks: links to tasks that are gone.
-	if err := tx.Where("target_id <> 0 AND kind = ? AND target_id IN (?)", model.LinkKindTask, taskIDs).Delete(&model.IssueLink{}).Error; err != nil {
+	if err := run(hooks.TasksDeleted != nil, func() error { return hooks.TasksDeleted(tx, taskIDs) }); err != nil {
 		return err
 	}
 	// Skills belong to the account and stay; only their being on here goes.
@@ -854,9 +801,8 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 	if res.RowsAffected == 0 {
 		return ErrNotFound
 	}
-	// 4. After the workspace's row, whose lock a project's add waits on: one
-	//    added before that is deleted here, and none can be after.
-	return tx.Where("workspace_id = ?", id).Delete(&model.ProjectWorkspace{}).Error
+	// 4. After the workspace's row, whose lock an edition's rows may wait on.
+	return run(hooks.WorkspaceDeleted != nil, func() error { return hooks.WorkspaceDeleted(tx, id) })
 }
 
 // supervisorWorkspaceName is the workspace whose agent agentrqd launches with
@@ -896,7 +842,7 @@ var workspaceIDTables = []any{
 	&model.Memory{}, &model.Skill{}, &model.WorkspaceSkill{}, &model.EventTrigger{}, &model.WorkflowStep{},
 	&model.PanoFile{}, &model.PanoComment{}, &model.PanoDocTask{}, &model.Session{}, &model.ForkFolder{},
 	&model.SiteShare{}, &model.SlackWorkspaceLink{}, &model.SlackTaskThread{}, &model.PushSubscription{}, &model.WorkspaceShare{},
-	&model.MemoryExclusion{}, &model.TeamSkillChoice{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.ProjectWorkspace{},
+	&model.MemoryExclusion{}, &model.TeamSkillChoice{}, &model.Preset{}, &model.WorkspaceGitSync{},
 	&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
 }
 
@@ -918,7 +864,7 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 		if err := tx.Model(&model.Workspace{}).Where("fork_of_id = ?", oldID).UpdateColumn("fork_of_id", newID).Error; err != nil {
 			return err
 		}
-		for _, m := range workspaceIDTables {
+		for _, m := range WorkspaceIDTables() {
 			// A fresh model each time: UpdateColumn writes the new id back
 			// into the model it is given, and on a table keyed by
 			// workspace_id the next reset would then match no rows.
@@ -949,24 +895,7 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 		if err := tx.Model(&model.TaskStateTransition{}).Where("user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
 			return err
 		}
-		// The projects its agent created, and the links it added, in any team.
-		if err := tx.Model(&model.Project{}).Where("created_by_user_id = ? AND created_by_workspace_id = ?", userID, oldID).UpdateColumn("created_by_workspace_id", newID).Error; err != nil {
-			return err
-		}
-		if err := tx.Model(&model.ProjectLink{}).Where("user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
-			return err
-		}
-		// The issues its agent created, and the changes it made to any.
-		if err := tx.Model(&model.Issue{}).Where("creator_user_id = ? AND created_by_workspace_id = ?", userID, oldID).UpdateColumn("created_by_workspace_id", newID).Error; err != nil {
-			return err
-		}
-		if err := tx.Model(&model.IssueActivity{}).Where("actor_user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
-			return err
-		}
-		if err := tx.Model(&model.IssueLink{}).Where("added_by_user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
-			return err
-		}
-		if err := tx.Model(&model.IssueBlocker{}).Where("created_by_user_id = ? AND created_by_workspace_id = ?", userID, oldID).UpdateColumn("created_by_workspace_id", newID).Error; err != nil {
+		if err := run(hooks.WorkspaceIDReset != nil, func() error { return hooks.WorkspaceIDReset(tx, userID, oldID, newID) }); err != nil {
 			return err
 		}
 
@@ -1328,9 +1257,7 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 				Update("workspace_id", res.WorkspaceID).Error; err != nil {
 				return err
 			}
-			// Moved to a workspace not on its issue's project, it stops
-			// working on the issue.
-			if err := leaveIssueOnMove(tx, &res); err != nil {
+			if err := run(hooks.TaskMoved != nil, func() error { return hooks.TaskMoved(tx, &res) }); err != nil {
 				return err
 			}
 		}
@@ -1363,10 +1290,10 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 // longer exists is never going to be read again.
 func (r *repository) DeleteTask(ctx context.Context, workspaceID, taskID int64, userID int64) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		// 0. Off its issue first, the task's row before the issue's, so the
-		// issue is worked out from the tasks left.
-		if _, err := unlinkTasks(tx, tx.Model(&model.Task{}).Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID),
-			issueActor{UserID: userID, At: time.Now().UTC()}); err != nil {
+		// 0. What an edition keeps on it goes first.
+		if err := run(hooks.TaskDeleting != nil, func() error {
+			return hooks.TaskDeleting(tx, tx.Model(&model.Task{}).Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID), userID, time.Now().UTC())
+		}); err != nil {
 			return err
 		}
 
@@ -1392,8 +1319,7 @@ func (r *repository) DeleteTask(ctx context.Context, workspaceID, taskID int64, 
 		if err := tx.Where("task_id = ?", taskID).Delete(&model.PanoDocTask{}).Error; err != nil {
 			return err
 		}
-		// Issues' links naming it: a link to a task that is gone.
-		if err := tx.Where("target_id <> 0 AND target_id = ? AND kind = ?", taskID, model.LinkKindTask).Delete(&model.IssueLink{}).Error; err != nil {
+		if err := run(hooks.TasksDeleted != nil, func() error { return hooks.TasksDeleted(tx, []int64{taskID}) }); err != nil {
 			return err
 		}
 
@@ -2654,17 +2580,20 @@ func (r *repository) SystemDeleteOrphanedEventRouting(ctx context.Context) (int6
 	var deleted int64
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		workspaceIDs := tx.Model(&model.Workspace{}).Select("id").Where("archived_at IS NULL")
-		// A trigger into a project names no workspace: it goes when its
-		// project does, or its owner leaves the project's team.
-		for _, res := range []func() *gorm.DB{
+		// A trigger with another target names no workspace: the edition
+		// that has the target deletes it.
+		orphans := []func() *gorm.DB{
 			func() *gorm.DB {
 				return tx.Where("project_id = 0 AND workspace_id NOT IN (?)", workspaceIDs).Delete(&model.EventTrigger{})
 			},
 			func() *gorm.DB {
 				return tx.Where("workspace_id NOT IN (?)", workspaceIDs).Delete(&model.WorkflowStep{})
 			},
-			func() *gorm.DB { return deleteOrphanedProjectTriggers(tx) },
-		} {
+		}
+		if hooks.OrphanedTriggers != nil {
+			orphans = append(orphans, func() *gorm.DB { return hooks.OrphanedTriggers(tx) })
+		}
+		for _, res := range orphans {
 			r := res()
 			if r.Error != nil {
 				return r.Error

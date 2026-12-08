@@ -37,7 +37,7 @@ func checkIdentity(t *testing.T, method string, got advertisedIdentity) {
 		info.Icons[0].MIMEType != "image/png" || !reflect.DeepEqual(info.Icons[0].Sizes, wantIcon) {
 		t.Errorf("%s: unexpected icons %+v", method, info.Icons)
 	}
-	if got.Instructions != serverInstructions {
+	if got.Instructions != instructionsFor(Extension{}) {
 		t.Errorf("%s: instructions = %q", method, got.Instructions)
 	}
 }
@@ -92,7 +92,7 @@ func TestServerIdentity_Discover(t *testing.T) {
 // Claude Code keeps only the first 2048 characters of a server's
 // instructions; this server keeps well under it, like the workspace server.
 func TestServerInstructionsAreShort(t *testing.T) {
-	if n := len(serverInstructions); n >= 1024 {
+	if n := len(instructionsFor(Extension{})); n >= 1024 {
 		t.Errorf("instructions are %d characters; keep them under 1024", n)
 	}
 }

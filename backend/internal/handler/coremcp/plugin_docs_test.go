@@ -170,9 +170,14 @@ func TestPluginDocsListExactlyTheRegisteredTools(t *testing.T) {
 						t.Errorf("%s registers %q, but %s has no row for it", tt.pkg, name, doc)
 					}
 				}
+				body, err := os.ReadFile(filepath.Join(root, doc))
+				if err != nil {
+					t.Fatal(err)
+				}
 				for _, name := range documented {
-					if !slices.Contains(registered, name) {
-						t.Errorf("%s documents %q, which %s does not register", doc, name, tt.pkg)
+					// A tool only the commercial edition registers says so in its row.
+					if !slices.Contains(registered, name) && !editionRow(string(body), name) {
+						t.Errorf("%s documents %q, which %s does not register, in a row that does not say commercial edition", doc, name, tt.pkg)
 					}
 				}
 			})
@@ -502,4 +507,15 @@ func TestCursorPluginManifest(t *testing.T) {
 			}
 		})
 	}
+}
+
+// editionRow reports whether the doc's row for the tool name says it is the
+// commercial edition's.
+func editionRow(doc, name string) bool {
+	for _, line := range strings.Split(doc, "\n") {
+		if strings.HasPrefix(line, "| `"+name+"` |") {
+			return strings.Contains(strings.ToLower(line), "commercial edition")
+		}
+	}
+	return false
 }

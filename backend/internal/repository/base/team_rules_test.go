@@ -300,7 +300,7 @@ func TestAcceptingNeedsAnInviterStillInTheTeam(t *testing.T) {
 // A deleted workspace takes its team shares with it, and nobody else's.
 func TestDeleteWorkspace_DeletesItsTeamShares(t *testing.T) {
 	db := deleteTaskDB(t)
-	if err := db.AutoMigrate(&model.Workspace{}, &model.WorkspaceSkill{}, &model.SiteShare{}, &model.ForkFolder{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.AgentNote{}, &model.WorkspaceShare{}, &model.PanoDocShare{}, &model.MemoryExclusion{}, &model.TeamSkillChoice{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}, &model.Task{}, &model.Issue{}, &model.IssueActivity{}, &model.IssueLink{}, &model.IssueBlocker{}, &model.TeamIssueCounter{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.WorkspaceSkill{}, &model.SiteShare{}, &model.ForkFolder{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.AgentNote{}, &model.WorkspaceShare{}, &model.PanoDocShare{}, &model.MemoryExclusion{}, &model.TeamSkillChoice{}, &model.Task{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	for _, id := range []int64{100, 101} {

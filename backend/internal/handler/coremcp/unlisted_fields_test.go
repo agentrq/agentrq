@@ -32,9 +32,9 @@ func TestSupervisorServer_AdvertisesNoClearContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoClearContext(t, "tools/list", string(wire))
-	assertNoClearContext(t, "the server's instructions", serverInstructions)
+	assertNoClearContext(t, "the server's instructions", instructionsFor(Extension{}))
 
-	tools := (&WorkspaceServer{projectsEnabled: true}).tools()
+	tools := (&WorkspaceServer{}).tools()
 	help := func(topic string) {
 		res := mcpevent.ToolsHelp(tools, topic)
 		assertNoClearContext(t, "help "+topic, res.Content[0].(*mcp.TextContent).Text)

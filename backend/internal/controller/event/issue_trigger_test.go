@@ -17,7 +17,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/issue"
+	"github.com/agentrq/agentrq/backend/commercial/internal/issue"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -27,13 +27,13 @@ import (
 
 // fakeIssues records the issues the consumer asked for.
 type fakeIssues struct {
-	got []entity.TriggeredIssueRequest
+	got []projectentity.TriggeredIssueRequest
 	err error
 }
 
-func (f *fakeIssues) CreateTriggeredIssue(_ context.Context, req entity.TriggeredIssueRequest) (entity.Issue, error) {
+func (f *fakeIssues) CreateTriggeredIssue(_ context.Context, req projectentity.TriggeredIssueRequest) (projectentity.Issue, error) {
 	f.got = append(f.got, req)
-	return entity.Issue{ID: 1}, f.err
+	return projectentity.Issue{ID: 1}, f.err
 }
 
 func TestProcessEvent_ProjectTriggerCreatesAnIssue(t *testing.T) {
@@ -59,7 +59,7 @@ func TestProcessEvent_ProjectTriggerCreatesAnIssue(t *testing.T) {
 	if len(issues.got) != 1 {
 		t.Fatalf("asked for %d issues", len(issues.got))
 	}
-	want := entity.TriggeredIssueRequest{UserID: 7, ProjectID: 500, TriggerID: 42, Title: "Deploy v1.2", Description: "Log:\nboom\nQ: why\nA: disk"}
+	want := projectentity.TriggeredIssueRequest{UserID: 7, ProjectID: 500, TriggerID: 42, Title: "Deploy v1.2", Description: "Log:\nboom\nQ: why\nA: disk"}
 	if issues.got[0] != want {
 		t.Errorf("asked for %+v, want %+v", issues.got[0], want)
 	}
@@ -148,8 +148,8 @@ func TestProjectTriggerEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{},
-		&model.TeamWorkspace{}, &model.Task{}, &model.Agent{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{},
-		&model.ProjectWorkspace{}, &model.Issue{}, &model.IssueActivity{}, &model.IssueLink{}, &model.IssueBlocker{}, &model.TeamIssueCounter{}, &model.EventTrigger{},
+		&model.TeamWorkspace{}, &model.Task{}, &model.Agent{}, &projectmodel.Project{}, &projectmodel.ProjectMilestone{}, &projectmodel.ProjectLink{},
+		&projectmodel.ProjectWorkspace{}, &projectmodel.Issue{}, &projectmodel.IssueActivity{}, &projectmodel.IssueLink{}, &projectmodel.IssueBlocker{}, &projectmodel.TeamIssueCounter{}, &model.EventTrigger{},
 		&model.WorkflowStep{}); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestProjectTriggerEndToEnd(t *testing.T) {
 		&model.User{ID: alice, Email: "a@x.io", Name: "Alice"},
 		&model.Team{ID: 1, Name: "core", Version: 1, IssueKey: "ENG"},
 		&model.TeamMember{ID: 1, TeamID: 1, UserID: alice},
-		&model.Project{ID: project, TeamID: 1, Name: "P", Status: model.ProjectStatusOngoing, Version: 1, CreatedByUserID: alice},
+		&projectmodel.Project{ID: project, TeamID: 1, Name: "P", Status: projectmodel.ProjectStatusOngoing, Version: 1, CreatedByUserID: alice},
 	} {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatal(err)
@@ -190,29 +190,29 @@ func TestProjectTriggerEndToEnd(t *testing.T) {
 	}
 
 	c.processEvent(ctx, entity.EventPublishedPayload{EventID: 42, Name: "deploy", Subject: "v1.2", Payload: "disk full"})
-	var made []model.Issue
+	var made []projectmodel.Issue
 	if err := db.Find(&made).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(made) != 1 || made[0].Title != "Deploy v1.2 failed" || made[0].Description != "disk full" || made[0].TriggerID != 42 ||
-		made[0].Status != model.IssueStatusNotStarted || made[0].CreatorUserID != alice || made[0].ProjectID != project || made[0].Number != 1 {
+		made[0].Status != projectmodel.IssueStatusNotStarted || made[0].CreatorUserID != alice || made[0].ProjectID != project || made[0].Number != 1 {
 		t.Fatalf("the event created %+v", made)
 	}
 
 	// A hook's subject with a control character still makes its issue, its
 	// title on one line: the issue's title check would refuse it otherwise.
 	c.processEvent(ctx, entity.EventPublishedPayload{EventID: 42, Name: "deploy", Subject: "v2\x1bbeta"})
-	var second model.Issue
+	var second projectmodel.Issue
 	if err := db.Where("number = 2").First(&second).Error; err != nil || second.Title != "Deploy v2 beta failed" {
 		t.Fatalf("a subject with a control character made %+v (%v)", second, err)
 	}
 
 	// An archived project gets none, and keeps its trigger.
-	if err := db.Model(&model.Project{}).Where("id = ?", project).Update("status", model.ProjectStatusArchived).Error; err != nil {
+	if err := db.Model(&projectmodel.Project{}).Where("id = ?", project).Update("status", projectmodel.ProjectStatusArchived).Error; err != nil {
 		t.Fatal(err)
 	}
 	c.processEvent(ctx, entity.EventPublishedPayload{EventID: 42, Name: "deploy", Subject: "v1.3"})
-	if n := count(t, db.Model(&model.Issue{})); n != 2 {
+	if n := count(t, db.Model(&projectmodel.Issue{})); n != 2 {
 		t.Errorf("an archived project got an issue: %d issues", n)
 	}
 	if n, err := repo.SystemDeleteOrphanedEventRouting(ctx); err != nil || n != 0 {
@@ -220,7 +220,7 @@ func TestProjectTriggerEndToEnd(t *testing.T) {
 	}
 
 	// The project deleted, its trigger goes with it.
-	if err := repo.DeleteProject(ctx, base.ProjectChange{TeamID: 1, UserID: alice, ProjectID: project, Version: 1, At: time.Now()}); err != nil {
+	if err := repo.DeleteProject(ctx, projectrepo.ProjectChange{TeamID: 1, UserID: alice, ProjectID: project, Version: 1, At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, db.Model(&model.EventTrigger{})); n != 0 {

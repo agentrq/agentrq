@@ -183,12 +183,7 @@ func FromListTasksFromEventResponseEntityToHTTPResponse(rs *entity.ListTasksFrom
 	for i, t := range rs.Tasks {
 		tasks[i] = FromEntityTaskToView(t)
 	}
-	issues := make([]view.Issue, len(rs.Issues))
-	for i, iss := range rs.Issues {
-		issues[i] = FromIssueEntityToView(iss)
-		issues[i].Description = ""
-	}
-	payload, _ := json.Marshal(view.EventTasksResponse{Tasks: tasks, Issues: issues})
+	payload, _ := json.Marshal(view.EventTasksResponse{Tasks: tasks, Issues: rs.Issues})
 	return payload
 }
 

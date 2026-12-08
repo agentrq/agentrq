@@ -1,5 +1,7 @@
 # project
 
+Commercial edition only: the open-source server has no such tool.
+
 The team projects this workspace works on: `workspace.get` lists them, with their milestones. Any other project is not found. Nothing is deleted or archived here, and an archived project is only read: people do that on the project's page. Create a project or a milestone only when your task asks for one.
 
 - `get`: `projectId`; the project with its milestones, links, workspaces and `version`.

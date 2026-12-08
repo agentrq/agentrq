@@ -32,14 +32,14 @@ import (
 	eventctrl "github.com/agentrq/agentrq/backend/internal/controller/event"
 	"github.com/agentrq/agentrq/backend/internal/controller/forkmerge"
 	"github.com/agentrq/agentrq/backend/internal/controller/hook"
-	"github.com/agentrq/agentrq/backend/internal/controller/issue"
-	"github.com/agentrq/agentrq/backend/internal/controller/issuelink"
+	"github.com/agentrq/agentrq/backend/commercial/internal/issue"
+	"github.com/agentrq/agentrq/backend/commercial/internal/issuelink"
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
-	"github.com/agentrq/agentrq/backend/internal/controller/project"
+	"github.com/agentrq/agentrq/backend/commercial/internal/project"
 	"github.com/agentrq/agentrq/backend/internal/controller/pub"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
 	"github.com/agentrq/agentrq/backend/internal/controller/siteshare"
@@ -1413,15 +1413,15 @@ func migratedModels() []any {
 		&model.PanoDocShare{},
 		&model.TeamManagementActivity{},
 		&model.MemoryExclusion{},
-		&model.Project{},
-		&model.ProjectMilestone{},
-		&model.ProjectLink{},
-		&model.ProjectWorkspace{},
-		&model.Issue{},
-		&model.IssueActivity{},
-		&model.IssueLink{},
-		&model.IssueBlocker{},
-		&model.TeamIssueCounter{},
+		&projectmodel.Project{},
+		&projectmodel.ProjectMilestone{},
+		&projectmodel.ProjectLink{},
+		&projectmodel.ProjectWorkspace{},
+		&projectmodel.Issue{},
+		&projectmodel.IssueActivity{},
+		&projectmodel.IssueLink{},
+		&projectmodel.IssueBlocker{},
+		&projectmodel.TeamIssueCounter{},
 	}
 }
 

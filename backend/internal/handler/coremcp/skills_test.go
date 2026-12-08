@@ -69,9 +69,12 @@ func skillDigest(body []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// servedSkills are the built-in skills a server with no extension serves.
+var servedSkills = skillsFor((&WorkspaceServer{}).toolNames())
+
 func supervisorSkillBody(t *testing.T) []byte {
 	t.Helper()
-	body, err := builtinSkillFiles.ReadFile("skills/agentrq/SKILL.md")
+	body, err := servedSkills.Files()[supervisorSkillURI], error(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +122,7 @@ func TestSkills_ExtensionIsAdvertised(t *testing.T) {
 
 // An agent that never asks for skills/list still learns the skill is there.
 func TestSkills_InstructionsNameTheSkill(t *testing.T) {
-	if !strings.Contains(serverInstructions, supervisorSkillURI) {
+	if !strings.Contains(instructionsFor(Extension{}), supervisorSkillURI) {
 		t.Errorf("the instructions do not name %s", supervisorSkillURI)
 	}
 }
@@ -143,8 +146,8 @@ func TestSkills_List(t *testing.T) {
 		t.Errorf("frontmatter = %v, want the agentrq skill's name and description", fm)
 	}
 	resources, _ := skill["resources"].([]any)
-	if len(resources) != len(builtinSkills.Files()) {
-		t.Fatalf("the manifest lists %d files, want all %d of the skill's", len(resources), len(builtinSkills.Files()))
+	if len(resources) != len(servedSkills.Files()) {
+		t.Fatalf("the manifest lists %d files, want all %d of the skill's", len(resources), len(servedSkills.Files()))
 	}
 	if first := resources[0].(map[string]any); first["uri"] != supervisorSkillURI || first["digest"] != skillDigest(body) || first["size"] != float64(len(body)) {
 		t.Errorf("the manifest starts with %v, want the SKILL.md with its digest and size", first)
@@ -153,8 +156,8 @@ func TestSkills_List(t *testing.T) {
 	for _, r := range resources {
 		r := r.(map[string]any)
 		uri, _ := r["uri"].(string)
-		served, err := builtinSkillFiles.ReadFile("skills/" + strings.TrimPrefix(uri, "skill://"))
-		if err != nil {
+		served, ok := servedSkills.Files()[uri]
+		if !ok {
 			t.Errorf("the manifest lists %s, which the skill does not have", uri)
 			continue
 		}
@@ -225,7 +228,7 @@ func TestSkills_DirectoryRead(t *testing.T) {
 	}
 	checkCacheable(t, mcpskill.MethodDirectoryRead, rs)
 	want := []any{
-		map[string]any{"uri": supervisorSkillURI, "name": "agentrq/SKILL.md", "description": builtinSkills.Entries()[0].Frontmatter["description"], "mimeType": "text/markdown", "size": float64(len(body))},
+		map[string]any{"uri": supervisorSkillURI, "name": "agentrq/SKILL.md", "description": servedSkills.Entries()[0].Frontmatter["description"], "mimeType": "text/markdown", "size": float64(len(body))},
 		map[string]any{"uri": "skill://agentrq/references", "name": "agentrq/references", "description": "The references directory of the agentrq skill.", "mimeType": "inode/directory"},
 	}
 	if !reflect.DeepEqual(rs["resources"], want) {
@@ -240,8 +243,8 @@ func TestSkills_DirectoryRead(t *testing.T) {
 		t.Fatalf("resources/directory/read of the references: %v", rpcErr)
 	}
 	references, _ := rs["resources"].([]any)
-	if len(references) != len(builtinSkills.Files())-1 {
-		t.Errorf("the references directory lists %d files, want every file but the SKILL.md (%d)", len(references), len(builtinSkills.Files())-1)
+	if len(references) != len(servedSkills.Files())-1 {
+		t.Errorf("the references directory lists %d files, want every file but the SKILL.md (%d)", len(references), len(servedSkills.Files())-1)
 	}
 	for _, r := range references {
 		if r := r.(map[string]any); r["mimeType"] != "text/markdown" || !strings.HasPrefix(r["uri"].(string), "skill://agentrq/references/") {
@@ -287,7 +290,7 @@ func TestSkills_SKILLmdIsAResource(t *testing.T) {
 		t.Fatalf("%s is not among the resources %v", supervisorSkillURI, list.Resources)
 	}
 	if listed.Name != "agentrq/SKILL.md" || listed.MIMEType != "text/markdown" || listed.Description == "" ||
-		listed.Description != builtinSkills.Entries()[0].Frontmatter["description"] {
+		listed.Description != servedSkills.Entries()[0].Frontmatter["description"] {
 		t.Errorf("resource = %+v, want agentrq/SKILL.md, text/markdown and the skill's description", listed)
 	}
 

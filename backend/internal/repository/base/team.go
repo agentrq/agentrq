@@ -291,7 +291,7 @@ func deleteTeamRows(tx *gorm.DB, teamID int64, act model.TeamManagementActivity)
 	if err != nil {
 		return nil, err
 	}
-	if err := deleteTeamProjects(tx, teamID); err != nil {
+	if err := run(hooks.TeamDeleting != nil, func() error { return hooks.TeamDeleting(tx, teamID) }); err != nil {
 		return nil, err
 	}
 	for _, m := range []any{&model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.PanoDocShare{}, &model.TeamWorkspaceGitSync{}, &model.TeamWorkspace{}} {
@@ -391,7 +391,7 @@ func (r *repository) RemoveTeamMember(ctx context.Context, teamID, callerID, use
 		if err := tx.Where("id = ?", m.ID).Delete(&model.TeamMember{}).Error; err != nil {
 			return err
 		}
-		if err := dropMemberProjects(tx, teamID, callerID, userID, act.CreatedAt); err != nil {
+		if err := run(hooks.MemberLeaving != nil, func() error { return hooks.MemberLeaving(tx, teamID, callerID, userID, act.CreatedAt) }); err != nil {
 			return err
 		}
 		var shared []int64
@@ -751,7 +751,7 @@ func (r *repository) SetWorkspaceShare(ctx context.Context, s model.WorkspaceSha
 		}
 		if s.HideTasks {
 			// Its tasks held back, the team can no longer follow its work.
-			if err := dropWorkspaceProjects(tx, s.TeamID, s.WorkspaceID, s.UserID, s.UpdatedAt); err != nil {
+			if err := run(hooks.WorkspaceUnshared != nil, func() error { return hooks.WorkspaceUnshared(tx, s.TeamID, s.WorkspaceID, s.UserID, s.UpdatedAt) }); err != nil {
 				return err
 			}
 		}
@@ -870,7 +870,7 @@ func (r *repository) DeleteWorkspaceShare(ctx context.Context, workspaceID, team
 		if err := dropTeamSkillChoices(tx, teamID, []int64{workspaceID}); err != nil {
 			return err
 		}
-		if err := dropWorkspaceProjects(tx, teamID, workspaceID, userID, act.CreatedAt); err != nil {
+		if err := run(hooks.WorkspaceUnshared != nil, func() error { return hooks.WorkspaceUnshared(tx, teamID, workspaceID, userID, act.CreatedAt) }); err != nil {
 			return err
 		}
 		act.TeamID, act.ActorUserID, act.Action, act.TargetWorkspaceID = teamID, userID, model.TeamActivityWorkspaceUnshared, &workspaceID

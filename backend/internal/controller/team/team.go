@@ -173,9 +173,12 @@ type Params struct {
 	// MaxInvitesPerUserPerDay is how many invitations one account may create
 	// in any 24 hours, across all its teams; 0 is no such cap.
 	MaxInvitesPerUserPerDay int
-	// ProjectsEnabled is whether teams may have projects
-	// (projects.enabled), which the team's answers say.
+	// ProjectsEnabled is whether teams may have projects, which the
+	// team's answers say: only in an edition that has them.
 	ProjectsEnabled bool
+	// Follower hears what the team's changes take off an edition's rows;
+	// nil, none.
+	Follower base.Follower
 	// Now is the clock; nil is time.Now in UTC.
 	Now func() time.Time
 }
@@ -190,6 +193,7 @@ type controller struct {
 	maxInvite int
 	maxByUser int
 	projects  bool
+	follower  base.Follower
 	now       func() time.Time
 }
 
@@ -198,7 +202,7 @@ func New(p Params) Controller {
 	c := &controller{
 		repo: p.Repository, ids: p.IDGen, pubsub: p.PubSub, skills: p.Skills, mailer: p.Mailer,
 		baseURL: strings.TrimRight(p.BaseURL, "/"), maxInvite: p.MaxInvitesPerDay,
-		maxByUser: p.MaxInvitesPerUserPerDay, projects: p.ProjectsEnabled, now: p.Now,
+		maxByUser: p.MaxInvitesPerUserPerDay, projects: p.ProjectsEnabled, follower: p.Follower, now: p.Now,
 	}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }
@@ -257,31 +261,12 @@ func (c *controller) emit(ctx context.Context, action entity.Action, userID, wor
 	}})
 }
 
-// emitIssues tells the team's members that a clean-up worked its issues out
-// again: tasks unlinked, an assignee cleared. Not counted by telemetry.
-func (c *controller) emitIssues(ctx context.Context, userID, teamID int64, issueIDs []int64) {
-	if c.pubsub == nil {
-		return
+// partsDropped tells the edition that a change may have taken parts off
+// what it keeps for the team.
+func (c *controller) partsDropped(ctx context.Context, userID, teamID int64) {
+	if c.follower != nil {
+		c.follower.TeamPartsDropped(ctx, userID, teamID)
 	}
-	for _, id := range issueIDs {
-		_, _ = c.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
-			Action: entity.ActionIssueSync, UserID: userID, TeamID: teamID, ResourceType: entity.ResourceTeamIssue,
-			ResourceID: id, Actor: entity.ActorHuman, Origin: entity.OriginAPI,
-		}})
-	}
-}
-
-// projectPartsDropped tells the team's open project pages to read again
-// after a change that may have taken parts off its projects, which sends
-// no project event of its own.
-func (c *controller) projectPartsDropped(ctx context.Context, userID, teamID int64) {
-	if c.pubsub == nil {
-		return
-	}
-	_, _ = c.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
-		Action: entity.ActionProjectPartsDrop, UserID: userID, TeamID: teamID, ResourceType: entity.ResourceTeamProject,
-		Actor: entity.ActorHuman, Origin: entity.OriginAPI,
-	}})
 }
 
 func (c *controller) ListTeams(ctx context.Context, userID int64) ([]entity.Team, error) {
@@ -454,15 +439,15 @@ func (c *controller) ListMembers(ctx context.Context, userID, teamID int64) (ent
 // them under the team's lock.
 func (c *controller) RemoveMember(ctx context.Context, ch entity.TeamChange, memberID int64) (int64, error) {
 	var next int64
-	tctx, touched := base.WithTouchedIssues(ctx)
+	tctx, tell := base.Follow(c.follower, ctx)
 	err := c.keeping(ctx, base.TeamSkillsLeaving{TeamID: ch.TeamID, UserID: memberID}, func(keep base.TeamSkillCopies) ([]string, error) {
 		n, _, purge, err := c.repo.RemoveTeamMember(tctx, ch.TeamID, ch.UserID, memberID, ch.Version, c.activity(), c.ids.NextID(), keep)
 		next = n
 		return purge, err
 	})
 	if err == nil {
-		c.projectPartsDropped(ctx, ch.UserID, ch.TeamID)
-		c.emitIssues(ctx, ch.UserID, ch.TeamID, touched.IDs())
+		c.partsDropped(ctx, ch.UserID, ch.TeamID)
+		tell(ctx, ch.UserID, ch.TeamID)
 	}
 	return next, err
 }

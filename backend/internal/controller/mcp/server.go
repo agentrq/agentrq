@@ -135,7 +135,7 @@ type WorkspaceServer struct {
 	deleteMemory          DeleteMemoryFunc
 	skills                SkillStore
 	pano                  crud.PanoController
-	teamParts             *TeamParts
+	extension             Extension
 	siteTools             SiteToolsBackend
 	recordToolCall        RecordToolCallFunc
 	updateToolCallStatus  UpdateToolCallStatusFunc
@@ -631,7 +631,7 @@ func NewWorkspaceServer(
 	ps.serveBuiltinSkills(mcpSrv)
 
 	// Add middleware to handle incoming notifications (like permission_request)
-	mcpSrv.AddReceivingMiddleware(ps.notificationMiddleware, ps.discoverCacheMiddleware, ActionToolsMiddleware(actionToolNames, legacyTools))
+	mcpSrv.AddReceivingMiddleware(ps.notificationMiddleware, ps.discoverCacheMiddleware, ActionToolsMiddleware(ps.isActionTool, legacyTools))
 	mcpSrv.AddReceivingMiddleware(ToolErrorsMiddleware(ps.emitToolError))
 
 	cp := http.NewCrossOriginProtection()
@@ -2105,7 +2105,7 @@ func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.Call
 	}
 
 	content := fmt.Sprintf("Workspace: %s\nDescription: %s\n\nTask Statistics:\n- Not Started: %d\n- Ongoing: %d\n- Completed: %d\n- Rejected: %d\n- Blocked: %d",
-		name, desc, stats["notstarted"], stats["ongoing"], stats["completed"], stats["rejected"], stats["blocked"]) + ps.workspaceProjects(ctx)
+		name, desc, stats["notstarted"], stats["ongoing"], stats["completed"], stats["rejected"], stats["blocked"]) + ps.workspaceGetMore(ctx)
 
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: content}},

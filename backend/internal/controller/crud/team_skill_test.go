@@ -67,7 +67,7 @@ type teamSkillEnv struct {
 func newTeamSkillEnv(t *testing.T) *teamSkillEnv {
 	t.Helper()
 	e := newSkillEnv(t)
-	if err := e.db.AutoMigrate(&model.User{}, &model.Team{}, &model.TeamWorkspace{}, &model.TeamManagementActivity{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}, &model.Task{}, &model.Issue{}, &model.IssueActivity{}, &model.IssueLink{}, &model.TeamIssueCounter{}); err != nil {
+	if err := e.db.AutoMigrate(&model.User{}, &model.Team{}, &model.TeamWorkspace{}, &model.TeamManagementActivity{}, &projectmodel.Project{}, &projectmodel.ProjectMilestone{}, &projectmodel.ProjectLink{}, &projectmodel.ProjectWorkspace{}, &model.Task{}, &projectmodel.Issue{}, &projectmodel.IssueActivity{}, &projectmodel.IssueLink{}, &projectmodel.TeamIssueCounter{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range []any{

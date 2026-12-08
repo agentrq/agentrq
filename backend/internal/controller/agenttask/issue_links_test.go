@@ -13,16 +13,15 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"gorm.io/datatypes"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/issuelink"
+	"github.com/agentrq/agentrq/backend/commercial/internal/issuelink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
 // copied records the links each copy was given.
-type copied struct{ got []base.IssueLinkCopy }
+type copied struct{ got []projectrepo.IssueLinkCopy }
 
-func (c *copied) CopyIssueLinks(_ context.Context, in base.IssueLinkCopy) (int64, int, error) {
+func (c *copied) CopyIssueLinks(_ context.Context, in projectrepo.IssueLinkCopy) (int64, int, error) {
 	c.got = append(c.got, in)
 	return 1, 0, nil
 }

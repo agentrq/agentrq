@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/issuelink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -67,14 +66,22 @@ type (
 		// TaskAgents names the agents in a task's history. Nil leaves them
 		// unnamed.
 		TaskAgents TaskAgentNames
-		// ProjectsEnabled is whether teams may have projects
-		// (projects.enabled); without them no event trigger
-		// creates issues in one.
-		ProjectsEnabled bool
-		// IssueLinks copies the links of a message, or of a new task's
-		// body, on a task working on a team's issue onto the issue; nil
-		// copies none.
-		IssueLinks *issuelink.Copier
+		// Messages hears each task message saved and each new task's
+		// body, as an edition copies their links; nil hears none.
+		Messages MessageObserver
+		// Follower hears what repository calls change in an edition's rows
+		// on the way; nil, none.
+		Follower base.Follower
+		// Triggers is an edition's other target for event triggers; nil
+		// has none, and lists and fires only triggers into workspaces.
+		Triggers TriggerTargets
+	}
+
+	// MessageObserver hears a task's message once it is saved, and a new
+	// task's body.
+	MessageObserver interface {
+		FromMessage(ctx context.Context, t model.Task, m model.Message)
+		FromBody(ctx context.Context, t model.Task)
 	}
 
 	// TaskAgentNames is the part of the taskagent controller a task's
@@ -117,14 +124,13 @@ type (
 	}
 
 	controller struct {
-		projectsEnabled bool
-		idgen           idgen.Service
-		repository      base.Repository
-		storage         storage.Service
-		image           image.Service
-		avatars         avatar.Service
-		pubsub          pubsub.Service
-		limiter         ratelimit.Limiter
+		idgen      idgen.Service
+		repository base.Repository
+		storage    storage.Service
+		image      image.Service
+		avatars    avatar.Service
+		pubsub     pubsub.Service
+		limiter    ratelimit.Limiter
 
 		skillStorage storage.Service
 		panoStorage  storage.Service
@@ -146,7 +152,9 @@ type (
 		gitBreakerMu   sync.Mutex
 		gitBreakers    map[string]gitBreaker
 		memoryPeers    MemoryPeers
-		issueLinks     *issuelink.Copier
+		messages       MessageObserver
+		follower       base.Follower
+		triggers       TriggerTargets
 	}
 
 	// MemoryPeers lists the members' workspaces whose memory userID's
@@ -165,14 +173,13 @@ func New(p Params) Controller {
 		panoStorage = p.Storage
 	}
 	return &controller{
-		projectsEnabled: p.ProjectsEnabled,
-		idgen:           p.IDGen,
-		repository:      p.Repository,
-		storage:         p.Storage,
-		image:           p.Image,
-		avatars:         p.Avatars,
-		pubsub:          p.PubSub,
-		limiter:         p.Limiter,
+		idgen:      p.IDGen,
+		repository: p.Repository,
+		storage:    p.Storage,
+		image:      p.Image,
+		avatars:    p.Avatars,
+		pubsub:     p.PubSub,
+		limiter:    p.Limiter,
 
 		skillStorage:     skillStorage,
 		panoStorage:      panoStorage,
@@ -187,16 +194,23 @@ func New(p Params) Controller {
 		gitSyncNotify:    make(chan struct{}, 1),
 		gitSyncDelay:     gitSyncDelay,
 		memoryPeers:      p.MemoryPeers,
-		issueLinks:       p.IssueLinks,
+		messages:         p.Messages,
+		follower:         p.Follower,
+		triggers:         p.Triggers,
 	}
 }
 
-// emitIssueSyncs tells the members of each issue's team that a clean-up
-// worked it out again. Not counted by telemetry.
-func (c *controller) emitIssueSyncs(ctx context.Context, userID int64, issueIDs []int64) {
-	for _, id := range issueIDs {
-		c.emitEvent(ctx, entity.CRUDEvent{Action: entity.ActionIssueSync, UserID: userID, ResourceType: entity.ResourceTeamIssue,
-			ResourceID: id, Actor: entity.ActorHuman})
+// heardMessage and heardBody pass a saved message, or a new task's body,
+// to the observer, if there is one.
+func (c *controller) heardMessage(ctx context.Context, t model.Task, m model.Message) {
+	if c.messages != nil {
+		c.messages.FromMessage(ctx, t, m)
+	}
+}
+
+func (c *controller) heardBody(ctx context.Context, t model.Task) {
+	if c.messages != nil {
+		c.messages.FromBody(ctx, t)
 	}
 }
 
@@ -251,6 +265,8 @@ type UserController interface {
 // TaskController defines task operations.
 type TaskController interface {
 	CreateTask(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error)
+	// CreateTaskStoring is CreateTask, the task saved by store.
+	CreateTaskStoring(ctx context.Context, req entity.CreateTaskRequest, store TaskStore) (*entity.CreateTaskResponse, error)
 	GetTask(ctx context.Context, req entity.GetTaskRequest) (*entity.GetTaskResponse, error)
 	ListTaskToolCalls(ctx context.Context, req entity.ListTaskToolCallsRequest) (*entity.ListTaskToolCallsResponse, error)
 	GetTaskPlan(ctx context.Context, req entity.GetTaskPlanRequest) (*entity.GetTaskPlanResponse, error)

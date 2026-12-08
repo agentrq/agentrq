@@ -1,5 +1,7 @@
 # The project tool
 
+Commercial edition only: the open-source server has no such tool.
+
 A team's projects, each with milestones, links and the workspaces working on it. Every member, and you for them, may change any project of the person's teams. Send `teamId` when the account is in more than one team; the refusal names them.
 
 - `search` — The team's projects by `q` (name words) and `status`, with progress. Archived projects are never listed

@@ -309,13 +309,13 @@ func (r *repository) DeletePanoDoc(ctx context.Context, userID, id int64) ([]str
 		if err := tx.Delete(&model.PanoDoc{}, id).Error; err != nil {
 			return err
 		}
-		// After the doc's row, whose lock a project link waits on, as its
-		// share with a team does: one made before is deleted here, and none
-		// can be made after.
+		// After the doc's row, whose lock an edition's link to it may wait
+		// on, as its share with a team does: one made before is deleted
+		// here, and none can be made after.
 		if err := tx.Where("doc_id = ?", id).Delete(&model.PanoDocShare{}).Error; err != nil {
 			return err
 		}
-		return dropPanoDocLinks(tx, 0, id)
+		return run(hooks.PanoDocUnshared != nil, func() error { return hooks.PanoDocUnshared(tx, 0, id) })
 	})
 	return storageIDs, err
 }

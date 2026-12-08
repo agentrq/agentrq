@@ -28,8 +28,6 @@ var readActions = map[string][]string{
 	"workflows": {"list", "get", "getText", "listSteps", "listTasks"},
 	"machines":  {"list"},
 	"pano":      {"read"},
-	"project":   {"search", "get"},
-	"issue":     {"search", "get", "history"},
 }
 
 var writeActions = map[string][]string{
@@ -41,12 +39,10 @@ var writeActions = map[string][]string{
 	"workflows": {"create", "update", "delete", "replaceFromText", "createStep", "deleteStep"},
 	"machines":  {"createEnrolmentCode", "launchAgent", "stopAgent"},
 	"pano":      {"save", "edit", "comment", "attach", "delete"},
-	"project":   {"create", "update", "addMilestone", "updateMilestone", "addLink", "removeLink"},
-	"issue":     {"create", "update", "workOn", "addLink", "removeLink", "addBlocker", "removeBlocker"},
 }
 
 func TestReadOnly_EveryActionIsClassified(t *testing.T) {
-	s := &WorkspaceServer{projectsEnabled: true}
+	s := &WorkspaceServer{}
 	for _, tool := range s.tools() {
 		var reads, writes []string
 		for _, a := range tool.Actions {
@@ -69,7 +65,7 @@ func TestReadOnly_EveryActionIsClassified(t *testing.T) {
 // connection before its handler runs. The fake answers nothing, so a handler
 // that ran would panic.
 func TestReadOnly_RefusesEveryWrite(t *testing.T) {
-	s := &WorkspaceServer{projectsEnabled: true, crud: &mockPanoCrud{workspaces: []entity.Workspace{{ID: testWorkspace, Name: "supervisor"}}}}
+	s := &WorkspaceServer{crud: &mockPanoCrud{workspaces: []entity.Workspace{{ID: testWorkspace, Name: "supervisor"}}}}
 	ctx := mcpevent.WithReadOnly(authedContext())
 	call := map[string]func(action string, payload map[string]any) (*mcp.CallToolResult, any, error){
 		"workspace": func(a string, p map[string]any) (*mcp.CallToolResult, any, error) {
@@ -89,12 +85,6 @@ func TestReadOnly_RefusesEveryWrite(t *testing.T) {
 		},
 		"pano": func(a string, p map[string]any) (*mcp.CallToolResult, any, error) {
 			return s.handlePano(ctx, nil, mcpevent.PanoParams{Action: a, Payload: p})
-		},
-		"project": func(a string, p map[string]any) (*mcp.CallToolResult, any, error) {
-			return s.handleProjectTool(ctx, nil, ProjectToolParams{Action: a, Payload: p})
-		},
-		"issue": func(a string, p map[string]any) (*mcp.CallToolResult, any, error) {
-			return s.handleIssueTool(ctx, nil, IssueToolParams{Action: a, Payload: p})
 		},
 	}
 	for _, tool := range s.tools() {

@@ -433,9 +433,6 @@ type (
 		// BySupervisor says the supervisor's task tool is creating it: the
 		// account's supervisor workspace is recorded as the one delegating it.
 		BySupervisor bool
-		// Issue, when set, is the team issue the task works on: the two are
-		// linked as the task is created, or neither is written.
-		Issue *IssueWork
 	}
 
 	CreateTaskResponse struct {
@@ -1406,9 +1403,9 @@ type (
 
 	ListTasksFromEventResponse struct {
 		Tasks []Task
-		// Issues are the ones the event's triggers created in team
-		// projects the user is in.
-		Issues []Issue
+		// Issues are what an edition's triggers created besides tasks,
+		// ready to send; nil in an edition with none.
+		Issues any
 	}
 
 	// Workflow entities (experimental)
