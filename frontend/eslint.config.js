@@ -14,6 +14,8 @@ import vueParser from 'vue-eslint-parser';
 const COMMERCIAL = '(^|/)commercial(/|$)';
 const ALIAS = '^@edition$';
 const MESSAGE = 'Core reaches the commercial edition only through src/edition.js.';
+// Either, as an esquery regex.
+const PATH = `/${COMMERCIAL.replaceAll('/', '\\/')}|${ALIAS}/`;
 
 const boundary = {
   'no-restricted-imports': ['error', {
@@ -22,11 +24,16 @@ const boundary = {
       { regex: ALIAS, message: MESSAGE },
     ],
   }],
-  // A dynamic import() too, which the rule above does not see.
-  'no-restricted-syntax': ['error', {
-    selector: `ImportExpression[source.value=/${COMMERCIAL.replaceAll('/', '\\/')}|${ALIAS}/]`,
-    message: MESSAGE,
-  }],
+  // What the rule above does not see, and Vite bundles all the same: a
+  // dynamic import(), also one built from a template; import.meta.glob; and
+  // new URL(…, import.meta.url), which copies the file in as an asset.
+  'no-restricted-syntax': ['error', ...[
+    `ImportExpression[source.value=${PATH}]`,
+    `ImportExpression > TemplateLiteral > TemplateElement[value.raw=${PATH}]`,
+    `CallExpression[callee.object.type='MetaProperty'][callee.property.name=/^glob/] Literal[value=${PATH}]`,
+    `CallExpression[callee.object.type='MetaProperty'][callee.property.name=/^glob/] TemplateElement[value.raw=${PATH}]`,
+    `NewExpression[callee.name='URL'] > Literal[value=${PATH}]`,
+  ].map((selector) => ({ selector, message: MESSAGE }))],
 };
 
 export default [
