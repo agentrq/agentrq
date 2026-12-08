@@ -201,6 +201,34 @@ describe('useAnchoredMenu', () => {
     await nextTick();
     expect(m.menuEl()).toBeNull();
   });
+
+  it('gives the focus back to its trigger when it lets go with the focus inside it', async () => {
+    windowOf(1200, 800);
+    const triggerBox = box(300, 100);
+    layout({ triggerBox });
+    const m = mountMenu(undefined, { list: true });
+    m.open.value = true;
+    await nextTick();
+    const search = document.createElement('input');
+    m.menuEl().appendChild(search);
+    search.focus();
+    Object.assign(triggerBox, box(300, -40));
+    document.dispatchEvent(new Event('scroll'));
+    await nextTick();
+    expect(document.activeElement).toBe(m.el.querySelector('[data-test=trigger]'));
+  });
+
+  it('is placed again once an ancestor\'s animation ends', async () => {
+    windowOf(1200, 800);
+    const triggerBox = box(300, 100);
+    layout({ triggerBox });
+    const m = mountMenu();
+    m.open.value = true;
+    await nextTick();
+    Object.assign(triggerBox, box(300, 112)); // A dialog rising into place.
+    document.body.dispatchEvent(new Event('animationend'));
+    expect(at(m.menuEl()).top).toBe(140 + POPOVER_GAP);
+  });
 });
 
 describe('inSight', () => {
@@ -224,6 +252,28 @@ describe('inSight', () => {
     boxes.set(el, box(10, 900)); // Below the window.
     expect(inSight(el)).toBe(false);
     boxes.set(el, box(-200, 150)); // Off the window's left.
+    expect(inSight(el)).toBe(false);
+  });
+
+  it('is not clipped by anything above a fixed ancestor, a dialog over the page', () => {
+    windowOf(1200, 800);
+    const pane = document.createElement('div');
+    const dialog = document.createElement('div');
+    const el = document.createElement('span');
+    pane.appendChild(dialog);
+    dialog.appendChild(el);
+    document.body.appendChild(pane);
+    pane.style.overflowY = 'auto';
+    pane.style.overflowX = 'hidden';
+    dialog.style.position = 'fixed';
+    const boxes = new Map([[pane, box(0, 100, 400, 200)], [dialog, box(0, 0, 1200, 800)], [el, box(10, 40)]]);
+    Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
+      return boxes.get(this) || realRect.call(this);
+    };
+    expect(inSight(el)).toBe(true);
+    dialog.style.overflowY = 'auto';
+    dialog.style.overflowX = 'hidden';
+    boxes.set(dialog, box(0, 80, 1200, 700)); // Its own clipping still counts.
     expect(inSight(el)).toBe(false);
   });
 });
@@ -260,17 +310,20 @@ describe('keepInList', () => {
   it('scrolls the list, and only the list, to show an item', () => {
     const page = vi.fn();
     Element.prototype.scrollIntoView = page;
-    const ul = list();
-    keepInList(ul, item(196)); // Rows 3 down: its bottom at 128 in the list.
-    expect(ul.scrollTop).toBe(128 - 64);
-    keepInList(ul, item(100 - 32)); // One row above what shows.
-    expect(ul.scrollTop).toBe(64 - 32);
-    keepInList(ul, item(100)); // In sight: left alone.
-    expect(ul.scrollTop).toBe(32);
-    keepInList(ul, null);
-    keepInList(null, item(0));
-    expect(page).not.toHaveBeenCalled();
-    delete Element.prototype.scrollIntoView;
+    try {
+      const ul = list();
+      keepInList(ul, item(196)); // Rows 3 down: its bottom at 128 in the list.
+      expect(ul.scrollTop).toBe(128 - 64);
+      keepInList(ul, item(100 - 32)); // One row above what shows.
+      expect(ul.scrollTop).toBe(64 - 32);
+      keepInList(ul, item(100)); // In sight: left alone.
+      expect(ul.scrollTop).toBe(32);
+      keepInList(ul, null);
+      keepInList(null, item(0));
+      expect(page).not.toHaveBeenCalled();
+    } finally {
+      delete Element.prototype.scrollIntoView;
+    }
   });
 });
 

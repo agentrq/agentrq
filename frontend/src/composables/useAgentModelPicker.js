@@ -59,10 +59,7 @@ export const MIN_POPOVER_HEIGHT = 180;
  * comes back with the position: a fixed cap would go on scrolling a list that
  * had a screenful of empty space beneath it, which is the same complaint as
  * being clipped — the models are there and you cannot see them.
- *
- * `side` and `align` pick the preferred side and the shared edge for a menu
- * that belongs under its trigger, a dropdown, and its left edge; either way it
- * flips and shifts to stay on screen.
+ * `side` and `align`: the preferred side and shared edge; it still flips and shifts.
  */
 export function popoverPosition(anchor, menu, viewport, { side = 'above', align = 'right' } = {}) {
   // The menu may not have been measured yet — it is placed once it exists, and
@@ -91,9 +88,7 @@ export function popoverPosition(anchor, menu, viewport, { side = 'above', align 
   // above the fold, where its first rows could not be reached at all.
   top = Math.min(Math.max(top, POPOVER_MARGIN), Math.max(POPOVER_MARGIN, viewHeight - height - POPOVER_MARGIN));
 
-  // Right edges aligned, the way an absolutely positioned `right-0` menu sat;
-  // or left edges, unless that crosses the right edge, then right edges.
-  // Shifted in from whichever edge it would still cross.
+  // The shared edge, the right one when the left would cross the window's.
   const rightmost = Math.max(POPOVER_MARGIN, viewWidth - menuWidth - POPOVER_MARGIN);
   const start = align === 'left' && anchor.left <= rightmost ? anchor.left : anchor.right - menuWidth;
   const left = Math.min(Math.max(start, POPOVER_MARGIN), rightmost);

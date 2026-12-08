@@ -7,23 +7,10 @@ import { onBeforeUnmount, watch } from 'vue';
 import { popoverPosition } from './useAgentModelPicker';
 
 /**
- * A dropdown kept inside the window, beside its trigger.
- *
- * A menu laid out `absolute` beside its trigger is part of the page: one that
- * runs past the window's edge widens the page, which grows a scrollbar and
- * shifts, and one inside a scrolling panel is clipped by it. Fixed, it is
- * neither. Placed by `popoverPosition`: below by preference, on its trigger's
- * left edge (or right, with `align`), moved in from any edge it would cross,
- * above when below is short, and as tall as the room it gets; the list inside
- * scrolls. Placed again as anything scrolls or the window resizes, so it
- * stays with its trigger; once the trigger is scrolled out of sight, `away`
- * runs, to close it without moving the focus, rather than leave it pinned to
- * the window's edge over something else.
- *
- * Written straight to the element's style, in the same frame it opens: never
- * drawn once in the wrong place. A transformed ancestor makes `fixed`
- * relative to it, not the window, so the menu is measured where it landed
- * and moved by the difference.
+ * A dropdown fixed beside its trigger, inside the window: one laid out in the
+ * page widens it past the window's edge, or is clipped by a scrolling pane.
+ * Placed again on scroll, resize and an ancestor's animation; `away` runs once
+ * the trigger is scrolled out of sight.
  */
 export function useAnchoredMenu({ open, trigger, menu, away, align = () => 'left' }) {
   function place() {
@@ -41,6 +28,7 @@ export function useAnchoredMenu({ open, trigger, menu, away, align = () => 'left
     s.left = `${at.left}px`;
     s.top = `${at.top}px`;
     s.maxHeight = `${at.maxHeight}px`;
+    // Under a transformed ancestor `fixed` is relative to it: moved by the miss.
     const landed = el.getBoundingClientRect();
     if (landed.left !== at.left || landed.top !== at.top) {
       s.left = `${2 * at.left - landed.left}px`;
@@ -53,14 +41,19 @@ export function useAnchoredMenu({ open, trigger, menu, away, align = () => 'left
   // sight lets the menu go.
   function onScroll(e) {
     if (menu.value?.contains(e.target)) return;
-    if (inSight(trigger.value)) place();
-    else away();
+    if (inSight(trigger.value)) return place();
+    // The focus, in its search, would be dropped to the page with it.
+    const focused = menu.value?.contains(document.activeElement);
+    away();
+    if (focused) trigger.value.focus({ preventScroll: true });
   }
 
   const listen = (on) => {
     const method = on ? 'addEventListener' : 'removeEventListener';
     window[method]('resize', place);
     window[method]('scroll', onScroll, true);
+    // A dialog rising in moves the trigger after the menu was placed.
+    window[method]('animationend', place, true);
   };
 
   watch(open, (now) => {
@@ -73,8 +66,8 @@ export function useAnchoredMenu({ open, trigger, menu, away, align = () => 'left
 }
 
 /**
- * Whether any of an element shows: inside the window and inside every
- * ancestor that clips what overflows it.
+ * Whether any of an element shows: inside the window and every ancestor that
+ * clips it, up to the first fixed one, which nothing above it clips.
  */
 export function inSight(el) {
   let { top, bottom, left, right } = el.getBoundingClientRect();
@@ -84,12 +77,14 @@ export function inSight(el) {
   right = Math.min(right, window.innerWidth);
   for (let p = el.parentElement; p && bottom > top && right > left; p = p.parentElement) {
     const st = getComputedStyle(p);
-    if (st.overflowX === 'visible' && st.overflowY === 'visible') continue;
-    const r = p.getBoundingClientRect();
-    top = Math.max(top, r.top);
-    left = Math.max(left, r.left);
-    bottom = Math.min(bottom, r.bottom);
-    right = Math.min(right, r.right);
+    if (st.overflowX !== 'visible' || st.overflowY !== 'visible') {
+      const r = p.getBoundingClientRect();
+      top = Math.max(top, r.top);
+      left = Math.max(left, r.left);
+      bottom = Math.min(bottom, r.bottom);
+      right = Math.min(right, r.right);
+    }
+    if (st.position === 'fixed') break;
   }
   return bottom > top && right > left;
 }
