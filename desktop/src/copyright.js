@@ -185,8 +185,8 @@ export function refusedLineFor(path) {
 const uncommented = (line) =>
   line
     .trim()
-    .replace(/^(\/\/+|#|\*|<!--)\s*/, '')
-    .replace(/\s*-->$/, '')
+    .replace(/^(\/\/+|#|\/\*+|\*|<!--)\s*/, '')
+    .replace(/\s*(-->|\*\/)$/, '')
 
 const isRefused = (line, path) => uncommented(line) === refusedLineFor(path)
 
