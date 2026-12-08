@@ -40,7 +40,7 @@
         <button type="button" class="shrink-0 font-semibold underline underline-offset-2" data-test="issue-reload" @click="reload">Reload</button>
       </div>
 
-      <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
+      <div class="group/title w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4" data-test="issue-header">
         <div class="flex flex-col min-w-0 flex-1">
           <nav class="flex items-center gap-1.5 text-xs text-gray-500 dark:text-zinc-400 mb-1 min-w-0" aria-label="Breadcrumb">
             <router-link :to="projectLink" class="inline-flex items-center gap-1.5 min-w-0 hover:text-gray-900 dark:hover:text-zinc-100" data-test="issue-project-crumb">
@@ -57,7 +57,7 @@
             <span class="min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">Waiting on <router-link :to="issueLink(waitingOn[0])" class="font-medium tabular-nums text-gray-800 dark:text-zinc-200 hover:underline" data-test="issue-waiting-first">{{ waitingOn[0].identifier }}</router-link><template v-if="waitingOn.length > 1"> and <button type="button" class="font-medium text-gray-800 dark:text-zinc-200 hover:underline outline-none focus-visible:underline" data-test="issue-waiting-more" :aria-label="`and ${waitingOn.length - 1} more: ${waitingTip}`" @click="showBlockers">{{ waitingOn.length - 1 }} more</button></template></span>
           </p>
         </div>
-        <div class="shrink-0 flex items-center gap-1">
+        <div class="shrink-0" :class="TITLE_ACTIONS" data-test="issue-actions">
           <button type="button" :class="ICON_BUTTON" aria-label="Edit issue" data-test="issue-edit" @mouseenter="tip($event, 'Edit title and description')" @mouseleave="tooltip.hide()" @click="editing = true">
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="PENCIL" /></svg>
           </button>
@@ -284,7 +284,7 @@ import { useTeamMode } from '../../composables/useTeamMode';
 import { useToasts } from '../../composables/useToasts';
 import { useTooltipStore } from '../../stores/tooltipStore';
 import { CHAT_SECONDARY_BUTTON } from '../../utils/formStyles';
-import { ISSUE_STATUSES, PRIORITIES, agentLabel, blockedTip, isOpenBlocker, isOpenTask, issueRowOf, issueStatusLabel, moment } from '../utils/projects';
+import { ISSUE_STATUSES, PRIORITIES, TITLE_ACTIONS, agentLabel, blockedTip, isOpenBlocker, isOpenTask, issueRowOf, issueStatusLabel, moment } from '../utils/projects';
 
 const SECTION = 'text-xs font-semibold text-gray-800 dark:text-zinc-200 mb-2';
 const SECTION_ROW = 'flex items-center justify-between gap-3 mb-2 min-h-7';

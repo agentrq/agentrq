@@ -8,6 +8,7 @@
 // their own, and here only what they take and emit matters.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { TITLE_ACTIONS } from '../utils/projects';
 import { createApp, defineComponent, h, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { createRouter, createMemoryHistory } from 'vue-router';
@@ -231,6 +232,17 @@ afterEach(() => {
 });
 
 describe('TeamIssueView', () => {
+  it('keeps Edit and Delete hidden until the header is hovered or holds focus', async () => {
+    api.getIssue.mockResolvedValue(detail());
+    await mount();
+
+    const actions = $('[data-test="issue-actions"]');
+    expect($('[data-test="issue-header"]').classList).toContain('group/title');
+    expect(actions.classList).toContain('shrink-0');
+    for (const c of TITLE_ACTIONS.split(' ')) expect(actions.classList).toContain(c);
+    expect([...actions.querySelectorAll('button')].map((b) => b.dataset.test)).toEqual(['issue-edit', 'issue-delete']);
+  });
+
   it('shows the issue: its heading, properties, description, sub-issues, who worked on it, links and history', async () => {
     api.getIssue.mockResolvedValue(detail({ issue: { ...ISSUE, subIssues: 3, subIssuesCompleted: 1 } }));
     await mount();
