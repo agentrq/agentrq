@@ -96,6 +96,7 @@ import { useRouter } from 'vue-router';
 import { useTeamStore, rememberTeam, rememberedTeam } from '../stores/teamStore';
 import { TEAM_ICON, teamSettings, useTeamMode } from '../composables/useTeamMode';
 import TeamNameEditor from './TeamNameEditor.vue';
+import { useMenuEscape } from '../composables/useMenuEscape';
 
 defineProps({ collapsed: { type: Boolean, default: false } });
 
@@ -108,6 +109,7 @@ const { teamId, isTeamMode, team, switchTo } = useTeamMode();
 
 const open = ref(false);
 const close = () => { open.value = false; };
+useMenuEscape(open, close);
 
 // The team the Team side opens: the one on screen, the last chosen, or the
 // first you are in.

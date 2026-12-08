@@ -80,6 +80,7 @@ export default defineConfig({
         'src/composables/useAgentTelemetry.js',
         'src/composables/useAgentModelPicker.js',
         'src/composables/useAnchoredMenu.js',
+        'src/composables/useMenuEscape.js',
         'src/composables/useAgentEffortPicker.js',
         'src/composables/useMenuKeyboard.js',
         'src/composables/useAcpRegistry.js',

@@ -6,6 +6,7 @@
 
 <script setup>
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useMenuEscape } from '../composables/useMenuEscape';
 
 const props = defineProps({
   show: Boolean,
@@ -36,15 +37,7 @@ watch(() => props.show, async (open) => {
   buttons()[0]?.focus();
 });
 
-// Escape closes it wherever the focus is: opened by a click, the focus stays
-// on what was clicked, outside the menu. Taken first, so it closes only the
-// menu and not the page or dialog under it.
-function onEscape(e) {
-  if (!props.show || e.key !== 'Escape') return;
-  e.preventDefault();
-  e.stopPropagation();
-  emit('close');
-}
+useMenuEscape(() => props.show, () => emit('close'));
 
 function onKeydown(e) {
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -63,14 +56,12 @@ onMounted(() => {
   window.addEventListener('click', onClickOutside);
   window.addEventListener('contextmenu', onClickOutside);
   window.addEventListener('scroll', onClickOutside, true);
-  window.addEventListener('keydown', onEscape, true);
 });
 
 onUnmounted(() => {
   window.removeEventListener('click', onClickOutside);
   window.removeEventListener('contextmenu', onClickOutside);
   window.removeEventListener('scroll', onClickOutside, true);
-  window.removeEventListener('keydown', onEscape, true);
 });
 </script>
 
