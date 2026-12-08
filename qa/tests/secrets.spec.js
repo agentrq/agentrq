@@ -4,6 +4,7 @@
 
 import { test, expect } from '../lib/fixtures.js'
 import { agentSession, createTask, getTask, unique, watchTraffic } from '../lib/app.js'
+import { rootToken } from '../lib/settings.js'
 
 const API = '/api/v1'
 
@@ -35,7 +36,8 @@ test('a secret is added, rotated and deleted on Settings › Secrets, never show
 
   await row.hover()
   await row.getByTestId('secret-rotate').click()
-  await expect(dialog, 'the rotate dialog').toContainText('Every hook using it gets the new value on its next delivery.')
+  await expect(dialog, 'the rotate dialog').toContainText(`Rotate ${name}`)
+  await expect(dialog.getByTestId('secret-rotate-uses'), 'no hook named, as none uses it').toHaveCount(0)
   await dialog.getByTestId('secret-value').fill('second-value')
   await dialog.getByTestId('secret-save').click()
   await expect(page.getByText(`Saved a new value for ${name}.`), 'the toast').toBeVisible()
@@ -60,20 +62,25 @@ test('an agent asks for a secret by link and is told only its name', async ({ pa
 
   await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
   await expect(page.getByText(`The agent asks for the secret ${name}.`), 'the card').toBeVisible()
-  await page.getByTestId('elicit-secret-open').click()
+  const open = page.getByTestId('elicit-secret-open')
+  const link = await open.getAttribute('href')
+  expect(link, 'the link').toMatch(/^\/secrets\/request\/[^/]+$/)
+  await open.click()
 
-  await expect(page).toHaveURL(/\/secrets\/request\/[^/]+$/)
-  const link = page.url()
+  // The token leaves the address bar, and the history, at once.
+  await expect(page).toHaveURL(/\/secrets\/request$/)
   const card = page.getByTestId('secret-request')
   await expect(card, 'the request').toHaveAttribute('data-state', 'ready')
   await expect(card.getByTestId('secret-request-name')).toHaveText(name)
   await expect(card.getByTestId('secret-request-message').locator('strong')).toHaveText('PagerDuty')
+  await expect(card.getByTestId('secret-request-heading')).toHaveText(/asks for a secret$/)
+  await expect(card.getByTestId('secret-request-private')).toHaveText('The agent gets the name, never the value.')
   await expect(card.getByTestId('secret-request-expires')).toHaveText(/Expires in 1[45] min/)
   await card.getByTestId('secret-value').fill('pd-webhook-s3cr3t')
   await page.screenshot({ path: test.info().outputPath('secret-request.png') })
   await card.getByTestId('secret-request-save').click()
   await expect(card, 'saved').toHaveAttribute('data-state', 'saved')
-  await expect(card.getByTestId('secret-request-done')).toContainText(`The agent gets the name ${name}, never the value.`)
+  await expect(card.getByTestId('secret-request-done')).toHaveText(`Saved as ${name}`)
 
   const answer = await asked
   expect(answer, 'what the agent was told').toContain('accept')
@@ -86,4 +93,34 @@ test('an agent asks for a secret by link and is told only its name', async ({ pa
   await page.goto(link)
   await expect(page.getByTestId('secret-request'), 'the used link').toHaveAttribute('data-state', 'gone')
   traffic.expectClean({ allow: ['404 /api/v1/secret-requests/'] })
+})
+
+test('a secret request opened signed out comes back to itself after the sign-in', async ({ page, browser, workspace }) => {
+  const name = secretName()
+  const task = await createTask(page, workspace.id, unique('a task needing a secret'))
+  const call = await agentSession(page, workspace.id)
+  const asked = call('elicit', { taskId: task.id, message: 'Needs a token.', mode: 'secret', secretName: name })
+  let link = ''
+  await expect.poll(async () => {
+    const t = (await (await getTask(page, workspace.id, task.id)).json()).task
+    link = t.messages?.map((m) => m.metadata?.url).find(Boolean) || ''
+    return link
+  }, 'the link').toMatch(/\/secrets\/request\//)
+
+  const signedOut = await browser.newContext({ baseURL: test.info().project.use.baseURL })
+  const guest = await signedOut.newPage()
+  await guest.goto(new URL(link).pathname)
+  const card = guest.getByTestId('secret-request')
+  await expect(card, 'the sign-in, on the page itself').toHaveAttribute('data-state', 'signedOut')
+  await expect(guest).toHaveURL(/\/secrets\/request$/)
+  await card.getByTestId('secret-request-sign-in').click()
+  await expect(guest).toHaveURL(/\/login\?redirect_url=/)
+  await guest.getByPlaceholder('Paste access token...').fill(rootToken)
+  await guest.getByRole('button', { name: /access/i }).click()
+  await expect(card, 'back on the request').toHaveAttribute('data-state', 'ready')
+  await expect(card.getByTestId('secret-request-name')).toHaveText(name)
+  await card.getByTestId('secret-request-decline').click()
+  await expect(card).toHaveAttribute('data-state', 'declined')
+  expect(await asked, 'what the agent was told').toContain('decline')
+  await signedOut.close()
 })
