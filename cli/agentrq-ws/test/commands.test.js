@@ -673,6 +673,19 @@ test('ask infers url mode from --url', async () => {
   assert.equal(client.calls[0].args.mode, 'url')
 })
 
+test('ask infers secret mode from --secret-name and sends only the name', async () => {
+  const client = stubClient()
+  await invoke('ask', {
+    positionals: ['0isnjTCkpW5', 'The PagerDuty hook needs its webhook secret'],
+    values: { 'secret-name': 'PD_SECRET' },
+    client,
+  })
+  const { args } = client.calls[0]
+  assert.equal(args.mode, 'secret')
+  assert.equal(args.secretName, 'PD_SECRET')
+  assert.equal(args.requestedSchema, undefined)
+})
+
 test('ask takes a full schema as JSON', async () => {
   const client = stubClient()
   const schema = { type: 'object', properties: { ok: { type: 'boolean' } } }
@@ -710,6 +723,10 @@ test('ask refuses an unusable question', async () => {
   await assert.rejects(
     () => invoke('ask', { positionals: ['0isnjTCkpW5', 'Q'], values: { mode: 'url' } }),
     /mode=url needs --url/,
+  )
+  await assert.rejects(
+    () => invoke('ask', { positionals: ['0isnjTCkpW5', 'Q'], values: { mode: 'secret' } }),
+    /mode=secret needs --secret-name/,
   )
   await assert.rejects(
     () => invoke('ask', { positionals: ['0isnjTCkpW5', 'Q'] }),

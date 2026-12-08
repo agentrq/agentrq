@@ -1616,6 +1616,7 @@ const (
 	ResourceTeamSkill
 	ResourceTeamProject
 	ResourceTeamIssue
+	ResourceSecret
 )
 
 func (r ResourceType) String() string {
@@ -1646,6 +1647,8 @@ func (r ResourceType) String() string {
 		return "team_project"
 	case ResourceTeamIssue:
 		return "team_issue"
+	case ResourceSecret:
+		return "secret"
 	}
 	return "unknown"
 }
@@ -2147,6 +2150,18 @@ const (
 	// 0, the issue's team in TeamID.
 	ActionIssueBlockerAdd    Action = 194
 	ActionIssueBlockerRemove Action = 195
+	// One of an account's secrets added, given a new value, or deleted from
+	// its profile. Emitted by the backend; workspace 0, since a secret
+	// belongs to the account. Never with the value.
+	ActionSecretCreate Action = 196
+	ActionSecretRotate Action = 197
+	ActionSecretDelete Action = 198
+	// An agent asking its human for a secret by a single-use link, and the
+	// human saving it there or declining. Emitted by the backend; they carry
+	// the asking workspace.
+	ActionSecretRequest        Action = 199
+	ActionSecretRequestSave    Action = 200
+	ActionSecretRequestDecline Action = 201
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2570,6 +2585,18 @@ func (a Action) String() string {
 		return "issue_blocker_add"
 	case ActionIssueBlockerRemove:
 		return "issue_blocker_remove"
+	case ActionSecretCreate:
+		return "secret_create"
+	case ActionSecretRotate:
+		return "secret_rotate"
+	case ActionSecretDelete:
+		return "secret_delete"
+	case ActionSecretRequest:
+		return "secret_request"
+	case ActionSecretRequestSave:
+		return "secret_request_save"
+	case ActionSecretRequestDecline:
+		return "secret_request_decline"
 	case ActionIssueLinkAdd:
 		return "issue_link_add"
 	case ActionIssueLinkRemove:

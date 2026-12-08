@@ -328,6 +328,13 @@ func (c *controller) process(ctx context.Context, id int64) {
 		c.fail(ctx, d, start, "its inputs cannot be read; save the registration again")
 		return
 	}
+	if missing, err := c.resolveSecrets(ctx, reg, inputs); err != nil {
+		c.retry(ctx, d, start, err)
+		return
+	} else if missing != "" {
+		c.fail(ctx, d, start, fmt.Sprintf("the secret %s no longer exists; add it again or set the input another way", missing))
+		return
+	}
 	var req hookrunner.Request
 	_ = json.Unmarshal(d.Request, &req) // written by Receive
 	var sum [32]byte

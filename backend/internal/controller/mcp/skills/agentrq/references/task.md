@@ -29,7 +29,7 @@ Examples:
 npx -y @agentrq/agentrq-ws@latest reply 0kGogHmaqvZ "Screenshot." --attach shot.png
 ```
 
-- `elicit`: asks the human, waits: a form (`requestedSchema`), link (`url`) or card ([a2ui-buttons.md](a2ui-buttons.md)).
+- `elicit`: asks, waits: form (`requestedSchema`), link (`url`), card ([a2ui-buttons.md](a2ui-buttons.md)), `secretName`.
 Examples:
 ```json
 { "action": "elicit", "payload": { "taskId": "0kGogHmaqvZ", "message": "Branch?", "mode": "form", "requestedSchema": { "type": "object", "properties": { "branch": { "type": "string" } } } } }

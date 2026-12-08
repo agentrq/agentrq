@@ -78,7 +78,7 @@ func FromHTTPRequestToHookRegistrationRequestEntity(c fiber.Ctx) *entity.HookReg
 func FromHookRegistrationEntityToHookRegistrationView(e entity.HookRegistration) view.HookRegistration {
 	v := view.HookRegistration{
 		ID: monoflake.ID(e.ID).String(), HookID: monoflake.ID(e.HookID).String(), HookName: e.HookName,
-		HookAvailable: e.HookAvailable, Name: e.Name, Enabled: e.Enabled, Inputs: e.Inputs, SecretsSet: e.SecretsSet,
+		HookAvailable: e.HookAvailable, Name: e.Name, Enabled: e.Enabled, Inputs: e.Inputs, SecretsSet: e.SecretsSet, SecretRefs: e.SecretRefs,
 		Routes: make(map[string]string, len(e.Routes)), URL: e.URL, URLWithToken: e.URLWithToken,
 		AllowAllCommandsEvents: e.AllowAllCommandsEvents, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
 	}
@@ -90,6 +90,9 @@ func FromHookRegistrationEntityToHookRegistrationView(e entity.HookRegistration)
 	}
 	if v.SecretsSet == nil {
 		v.SecretsSet = []string{}
+	}
+	if v.SecretRefs == nil {
+		v.SecretRefs = map[string]string{}
 	}
 	if v.AllowAllCommandsEvents == nil {
 		v.AllowAllCommandsEvents = []string{}

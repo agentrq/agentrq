@@ -145,7 +145,7 @@ func TestHookRegistrations(t *testing.T) {
 		t.Errorf("another account's: err = %v", err)
 	}
 
-	up := model.HookRegistration{ID: 1, UserID: 7, Name: "ci2", Enabled: false, Inputs: "i2", Routes: `{"push":5}`, TokenHash: "ignored"}
+	up := model.HookRegistration{ID: 1, UserID: 7, Name: "ci2", Enabled: false, Inputs: "i2", SecretRefs: `{"s":"KEY"}`, Routes: `{"push":5}`, TokenHash: "ignored"}
 	if err := r.UpdateHookRegistration(ctx, up); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestHookRegistrations(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := r.GetHookRegistration(ctx, 1, 7)
-	if err != nil || got.Name != "ci2" || got.Enabled || got.Inputs != "i2" || got.Routes != `{"push":5}` || got.TokenHash != "h9" || got.HookID != 3 {
+	if err != nil || got.Name != "ci2" || got.Enabled || got.Inputs != "i2" || got.SecretRefs != `{"s":"KEY"}` || got.Routes != `{"push":5}` || got.TokenHash != "h9" || got.HookID != 3 {
 		t.Errorf("updated = %+v, %v", got, err)
 	}
 	up.UserID = 8

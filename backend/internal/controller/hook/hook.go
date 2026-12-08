@@ -121,6 +121,9 @@ type Params struct {
 	AllowUserHooks bool
 	// TokenKey seals registrations' inputs: 32 bytes.
 	TokenKey string
+	// Secrets are the accounts' own, which a secret input may name instead
+	// of holding a value; nil refuses such a reference.
+	Secrets Secrets
 	// BaseURL is the server's, which hook URLs start with.
 	BaseURL string
 	// DeliveryRetention is how long a delivery is kept.
@@ -138,6 +141,7 @@ type controller struct {
 	pubsub         Publisher
 	allowUserHooks bool
 	tokenKey       string
+	secrets        Secrets
 	baseURL        string
 	retention      time.Duration
 	now            func() time.Time
@@ -151,7 +155,7 @@ type controller struct {
 func New(p Params) Controller {
 	c := &controller{
 		repo: p.Repository, blobs: p.Storage, runner: p.Runner, ids: p.IDGen, events: p.Events, pubsub: p.PubSub,
-		allowUserHooks: p.AllowUserHooks, tokenKey: p.TokenKey, baseURL: p.BaseURL,
+		allowUserHooks: p.AllowUserHooks, tokenKey: p.TokenKey, secrets: p.Secrets, baseURL: p.BaseURL,
 		retention: p.DeliveryRetention, now: p.Now, q: newQueue(),
 	}
 	if c.now == nil {

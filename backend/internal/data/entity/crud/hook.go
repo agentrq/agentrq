@@ -58,6 +58,8 @@ type HookRegistration struct {
 	// SecretsSet names the secret ones that have a value, never shown.
 	Inputs     map[string]any
 	SecretsSet []string
+	// SecretRefs names, by input, the account's secrets that set them.
+	SecretRefs map[string]string
 	// Routes maps the hook's event names to the account's event ids.
 	Routes map[string]int64
 	// URL is the registration's address without its token; URLWithToken is
