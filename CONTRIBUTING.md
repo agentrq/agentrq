@@ -27,16 +27,18 @@ You sign once, and it covers all your contributions, earlier ones included.
 
 `backend/commercial/` and `frontend/src/commercial/` are licensed only under
 [LICENSE-COMMERCIAL](LICENSE-COMMERCIAL), not the AGPL. Code there follows
-three rules, and CI checks each:
+three rules:
 
 - Every source file carries the notice with
   `SPDX-License-Identifier: LicenseRef-AgentRQ-Commercial` alone. That line is
   refused anywhere else, and the dual AGPL line is refused there:
   `node desktop/scripts/copyright.mjs --fix` writes the right one for the path.
+  CI checks it.
 - Core never imports it. Only `backend/cmd/server/commercial.go` imports
   `backend/commercial`, and only the frontend's `src/edition.js` reaches
   `src/commercial/`; core gets its features through the registry in
-  `backend/internal/extension`.
+  `backend/internal/extension`. CI checks the backend's side with a test in
+  that package; the frontend's check comes with `src/edition.js`.
 - The default build is the open-source edition. `go build -tags commercial`
   and `VITE_EDITION=commercial` build the commercial one (`make dev` runs it by
   default; `make dev EDITION=open-source` runs the other).

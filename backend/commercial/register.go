@@ -4,10 +4,10 @@
 
 // Package commercial is the commercial edition of the server.
 //
-// It is the only package outside backend/commercial/ may import, and only the
-// server's tagged entry file (cmd/server/commercial.go) does: the open-source
-// binary never links it. The feature code lives under commercial/internal/,
-// which Go lets nothing outside this folder import.
+// It is the only package that code outside backend/commercial/ may import,
+// and only the server's tagged entry file (cmd/server/commercial.go) does: the
+// open-source binary never links it. The feature code lives under
+// commercial/internal/, which Go lets nothing outside this folder import.
 package commercial
 
 import "github.com/agentrq/agentrq/backend/internal/extension"
