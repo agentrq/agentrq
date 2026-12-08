@@ -5,6 +5,7 @@
 package projectapi
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/commercial/internal/projectentity"
 	"github.com/agentrq/agentrq/backend/commercial/internal/projectmapper"
@@ -424,9 +427,17 @@ func TestIssueBlockerRoutes(t *testing.T) {
 	status, body = call(t, app, bobID, http.MethodDelete, issues+"/"+id42+"/blockers/!", "")
 	expectStatus(t, "removing a blocker that is none", status, http.StatusBadRequest, body)
 
-	// A loop is refused naming its path.
+	// A loop is refused naming its path, and is no error of the server's:
+	// nothing is logged.
 	f.err = &projectentity.IssueCycleError{Message: "ENG-40 already waits on ENG-42, so ENG-42 can't wait on ENG-40", Path: []string{"ENG-40", "ENG-42"}}
+	var logged bytes.Buffer
+	oldLogger := zlog.Logger
+	zlog.Logger = zerolog.New(&logged)
 	status, body = call(t, app, bobID, http.MethodPost, issues+"/"+id42+"/blockers", `{"blockerId":"`+id40+`"}`)
+	zlog.Logger = oldLogger
+	if logged.Len() != 0 {
+		t.Errorf("a loop logged %s", logged.String())
+	}
 	e, _ := body["error"].(map[string]any)
 	if status != http.StatusUnprocessableEntity || e["code"] != "cycle" || e["message"] != f.err.Error() || len(e["path"].([]any)) != 2 {
 		t.Errorf("a loop answered %d %v", status, body)

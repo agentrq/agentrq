@@ -53,10 +53,14 @@ func sessionUser(c fiber.Ctx) int64 { return api.SessionUser(c) }
 // a loop names the loop, and anything else is answered as any team
 // request's refusal.
 func teamError(c fiber.Ctx, err error) error {
-	b, status := api.TeamErrorBody(err)
-	var ce *projectentity.IssueCycleError
-	if errors.As(err, &ce) {
+	// The loop first: any team request's refusal logs an error it does not
+	// know as the server's own.
+	var b []byte
+	var status int
+	if ce := (*projectentity.IssueCycleError)(nil); errors.As(err, &ce) {
 		b, status = projectmapper.FromIssueCycleErrorToHTTPResponse(ce), fiber.StatusUnprocessableEntity
+	} else {
+		b, status = api.TeamErrorBody(err)
 	}
 	c.Set(_headerContentType, _mimeJSON)
 	return c.Status(status).Send(b)
