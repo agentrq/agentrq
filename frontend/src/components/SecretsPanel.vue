@@ -14,6 +14,7 @@ import { createSecret, deleteSecret, fetchSecrets, rotateSecret } from '../api'
 import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import { timeAgo } from '../composables/usePano'
+import { withClock } from '../composables/useTimeFormat'
 import { CHAT_DANGER_BUTTON, CHAT_SECONDARY_BUTTON, HELP, PRIMARY_BUTTON, SECONDARY_BUTTON, fieldClass } from '../utils/formStyles'
 import { MAX_SECRETS, nameError, toSecretName, usedBySentence, valueError } from '../utils/secrets'
 import DeleteModal from './DeleteModal.vue'
@@ -62,9 +63,16 @@ function openDialog(secret = null) {
   open.value = true
 }
 
+// Made one the server takes as it is typed, the caret kept where it was.
 function typeName(e) {
-  name.value = toSecretName(e.target.value)
-  e.target.value = name.value
+  const input = e.target
+  const typed = input.value
+  name.value = toSecretName(typed)
+  if (typed !== name.value) {
+    const caret = toSecretName(typed.slice(0, input.selectionStart ?? typed.length)).length
+    input.value = name.value
+    input.setSelectionRange(caret, caret)
+  }
   nameRefused.value = ''
   touched.value.name = true
 }
@@ -86,8 +94,7 @@ async function save() {
       await createSecret({ name: name.value, value: value.value })
       notifySuccess(`Added ${name.value}.`)
     }
-    value.value = ''
-    open.value = false
+    close()
     await load({ quiet: true })
   } catch (e) {
     if (!editing.value && e.status === 409) nameRefused.value = e.message
@@ -105,13 +112,23 @@ async function remove() {
     secrets.value = secrets.value.filter((s) => s.id !== secret.id)
     notifySuccess(`Deleted ${secret.name}.`)
   } catch (e) {
+    // Deleted already, elsewhere: the row goes too.
+    if (e.status === 404) secrets.value = secrets.value.filter((s) => s.id !== secret.id)
     notifyError(e.message)
   }
 }
 
+function close() {
+  value.value = ''
+  open.value = false
+}
+
+// The title asks; these say what the delete breaks.
 const deleteMessage = (s) => (s.usedBy.length
-  ? `Delete ${s.name}? It is used by ${usedBySentence(s.usedBy)}. Their deliveries will be rejected until you set another secret.`
-  : `Delete ${s.name}? This cannot be undone.`)
+  ? `Used by ${usedBySentence(s.usedBy)}: their deliveries fail until you give them another secret. This cannot be undone.`
+  : 'This cannot be undone.')
+const rotateMessage = (s) => (s.usedBy.length ? `Used by ${usedBySentence(s.usedBy)}: they get the new value on their next delivery.` : '')
+const when = (at) => new Date(at).toLocaleString([], withClock({ year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
 
 onMounted(load)
 onWebMCPChange(() => load({ quiet: true }))
@@ -151,7 +168,7 @@ onWebMCPChange(() => load({ quiet: true }))
               <span v-else>Not used</span>
             </p>
           </div>
-          <span class="w-24 shrink-0 text-right text-[11px] text-gray-400 dark:text-zinc-500 tabular-nums" :title="s.updatedAt">Updated {{ timeAgo(s.updatedAt) }}</span>
+          <span class="w-24 shrink-0 text-right text-[11px] text-gray-400 dark:text-zinc-500 tabular-nums" :title="when(s.updatedAt)">Updated {{ timeAgo(s.updatedAt) }}</span>
           <div class="flex gap-2 shrink-0 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
             <button type="button" data-test="secret-rotate" :aria-label="`Rotate ${s.name}`" :class="CHAT_SECONDARY_BUTTON" @click="openDialog(s)">Rotate</button>
             <button type="button" data-test="secret-delete" :aria-label="`Delete ${s.name}`" :class="CHAT_DANGER_BUTTON" @click="deleting = s">Delete</button>
@@ -160,9 +177,9 @@ onWebMCPChange(() => load({ quiet: true }))
       </ul>
     </template>
 
-    <ModalShell :show="open" as="form" anchored :title="editing ? `Rotate ${editing.name}` : 'Add secret'" @close="open = false" @submit="save">
+    <ModalShell :show="open" as="form" anchored :title="editing ? `Rotate ${editing.name}` : 'Add secret'" @close="close" @submit="save">
       <template #icon><svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8 7a5 5 0 1 1 3.61 4.804l-1.903 1.903A1 1 0 0 1 9 14H8v1a1 1 0 0 1-1 1H6v1a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-2a1 1 0 0 1 .293-.707L8.196 8.39A5.002 5.002 0 0 1 8 7Z" clip-rule="evenodd" /></svg></template>
-      <p v-if="editing">Every hook using it gets the new value on its next delivery.</p>
+      <p v-if="editing && rotateMessage(editing)" data-test="secret-rotate-uses">{{ rotateMessage(editing) }}</p>
       <FormField v-if="!editing" v-slot="f" label="Name" required :error="nameShown" description="Letters, digits and _; starts with a letter.">
         <input :id="f.id" data-test="secret-name-input" :value="name" autocomplete="off" spellcheck="false" autofocus
           placeholder="PAGERDUTY_WEBHOOK_SECRET" :aria-describedby="f.describedBy" :aria-invalid="f.invalid"
@@ -173,7 +190,7 @@ onWebMCPChange(() => load({ quiet: true }))
           @update:model-value="typeValue" />
       </FormField>
       <template #footer>
-        <button type="button" :class="SECONDARY_BUTTON" @click="open = false">Cancel</button>
+        <button type="button" :class="SECONDARY_BUTTON" @click="close">Cancel</button>
         <button type="submit" data-test="secret-save" :disabled="busy" :class="PRIMARY_BUTTON">
           {{ busy ? 'Saving…' : editing ? 'Save new value' : 'Save secret' }}
         </button>

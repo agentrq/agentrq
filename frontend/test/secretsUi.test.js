@@ -33,6 +33,7 @@ import {
 } from '../src/api'
 import { useToasts } from '../src/composables/useToasts'
 import { notifyWebMCPChange } from '../src/composables/useWebMCPChanges'
+import { withClock } from '../src/composables/useTimeFormat'
 import { nameError, requestMessageHtml, requestToken, toSecretName, usedBySentence, valueError } from '../src/utils/secrets'
 import SecretsPanel from '../src/components/SecretsPanel.vue'
 import SecretValueInput from '../src/components/SecretValueInput.vue'
@@ -195,6 +196,31 @@ describe('SecretsPanel', () => {
     expect(rows[0].textContent).toContain('Updated 3d ago')
   })
 
+  it('names the time of the last update by the account\'s clock', async () => {
+    serve({ [`GET ${API}/secrets`]: [[{ secrets: [secret({ updatedAt: '2026-12-01T15:04:00Z' })] }, 200]] })
+    const el = await mount(SecretsPanel)
+    const title = q(el, 'secret-row').querySelector('[title]:not([data-test])').title
+    expect(title).not.toBe('2026-12-01T15:04:00Z')
+    expect(title).toBe(new Date('2026-12-01T15:04:00Z').toLocaleString([], withClock({ year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })))
+  })
+
+  it('keeps the caret where it was as a name is made one the server takes', async () => {
+    serve({ [`GET ${API}/secrets`]: [[{ secrets: [] }, 200]] })
+    const el = await mount(SecretsPanel)
+    q(el, 'secret-add-empty').click()
+    await flush()
+    const input = q(document.body, 'secret-name-input')
+    input.value = 'PDx_SECRET'
+    input.setSelectionRange(3, 3)
+    input.dispatchEvent(new Event('input'))
+    expect(input.value).toBe('PDX_SECRET')
+    expect(input.selectionStart).toBe(3)
+    input.value = 'PDX_SECRET'
+    input.setSelectionRange(2, 2)
+    input.dispatchEvent(new Event('input'))
+    expect(input.selectionStart).toBe(2)
+  })
+
   it('offers to add one when there is none, and reloads on a WebMCP change', async () => {
     serve({ [`GET ${API}/secrets`]: [[{}, 200], [{ secrets: [secret()] }, 200]] })
     const el = await mount(SecretsPanel)
@@ -273,6 +299,15 @@ describe('SecretsPanel', () => {
     expect(dialog()).toBeNull()
   })
 
+  it('says nothing of hooks when rotating a secret none uses', async () => {
+    serve({ [`GET ${API}/secrets`]: [[{ secrets: [secret({ usedBy: [] })] }, 200]] })
+    const el = await mount(SecretsPanel)
+    q(el, 'secret-rotate').click()
+    await flush()
+    expect(dialog().textContent).toContain('Rotate PD_SECRET')
+    expect(q(document.body, 'secret-rotate-uses')).toBeNull()
+  })
+
   it('rotates a value, and sends nothing while busy', async () => {
     let release
     const seen = serve({ [`GET ${API}/secrets`]: [[{ secrets: [secret()] }, 200]] })
@@ -280,7 +315,7 @@ describe('SecretsPanel', () => {
     q(el, 'secret-rotate').click()
     await flush()
     expect(dialog().textContent).toContain('Rotate PD_SECRET')
-    expect(dialog().textContent).toContain('Every hook using it gets the new value on its next delivery.')
+    expect(q(document.body, 'secret-rotate-uses').textContent).toBe('Used by PagerDuty prod: they get the new value on their next delivery.')
     expect(q(document.body, 'secret-name-input')).toBeNull()
     type(q(document.body, 'secret-value'), 'v2')
     fetch.mockImplementationOnce((url, init) => {
@@ -307,7 +342,9 @@ describe('SecretsPanel', () => {
     const el = await mount(SecretsPanel)
     qa(el, 'secret-delete')[0].click()
     await flush()
-    expect(dialog().textContent).toContain('It is used by PagerDuty prod. Their deliveries will be rejected until you set another secret.')
+    // The title asks; the message says what breaks, without asking again.
+    expect(dialog().textContent).toContain('Used by PagerDuty prod: their deliveries fail until you give them another secret. This cannot be undone.')
+    expect(dialog().textContent.match(/Delete PD_SECRET\?/g)).toHaveLength(1)
     dialogButton('Cancel').click()
     await flush()
     qa(el, 'secret-delete')[0].click()
@@ -318,10 +355,13 @@ describe('SecretsPanel', () => {
     expect(qa(el, 'secret-row')).toHaveLength(1)
     qa(el, 'secret-delete')[0].click()
     await flush()
-    expect(dialog().textContent).toContain('Delete FREE? This cannot be undone.')
+    expect(dialog().textContent.match(/Delete FREE\?/g)).toHaveLength(1)
+    expect(dialog().textContent).toContain('This cannot be undone.')
     dialogButton('Delete').click()
     await flush()
     expect(toasts()).toEqual(['Deleted PD_SECRET.', 'gone'])
+    // Deleted elsewhere already: its row goes too.
+    expect(qa(el, 'secret-row')).toHaveLength(0)
   })
 
   it('says the limit, and offers no Add past it', async () => {
