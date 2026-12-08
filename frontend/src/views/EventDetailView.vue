@@ -371,7 +371,7 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
         <div class="flex items-start justify-between gap-4 mb-3">
           <div class="min-w-0">
             <h2 id="event-triggers-title" :class="SECTION_TITLE">Triggers</h2>
-            <p :class="SECTION_HELP">Each one creates a task in a workspace, or an issue in a project, when this event fires.</p>
+            <p :class="SECTION_HELP">Each one creates a task in a workspace{{ triggerTargets ? ', or an issue in a project,' : '' }} when this event fires.</p>
           </div>
           <PageActionButton v-if="!showNewTrigger" data-test="trigger-add" @click="openNewTrigger">
             <span>Add<span class="hidden sm:inline"> trigger</span></span>

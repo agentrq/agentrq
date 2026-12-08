@@ -245,6 +245,7 @@ describe('an event\'s triggers in the open-source edition', () => {
     const { el } = await mount(EventDetailView, { path: '/events/ev1' })
     q(el, 'event-tab-triggers').querySelector('input').click()
     await flush()
+    expect(words(el)).toContain('Each one creates a task in a workspace when this event fires.')
     expect(qa(el, 'trigger-row').map(words)).toEqual([expect.stringContaining('Task')])
     expect(q(el, 'trigger-project')).toBeNull()
     q(el, 'event-tab-runs').querySelector('input').click()

@@ -407,6 +407,7 @@ describe('EventDetailView with projects', () => {
     serve(page())
     const el = await mount(EventDetailView)
     await showTab(el, 'event-tab-triggers')
+    expect(el.textContent).toContain('Each one creates a task in a workspace, or an issue in a project, when this event fires.')
     const rows = qa(el, 'trigger-row')
     expect(q(rows[0], 'trigger-project').textContent.trim()).toBe('CheckoutPayments')
     expect(q(rows[0], 'project-icon')).not.toBeNull()
