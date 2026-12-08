@@ -12,7 +12,7 @@
  * version offers its upgrade.
  */
 import { computed, ref } from 'vue'
-import { HELP, fieldClass } from '../utils/formStyles'
+import { COMPACT_PRIMARY_BUTTON, COMPACT_SECONDARY_BUTTON, HELP, fieldClass } from '../utils/formStyles'
 import { groupsOf, matches, sections } from '../utils/hookCatalog'
 import HookIcon from './HookIcon.vue'
 
@@ -92,13 +92,11 @@ const chipClass = (on) => (on
             </div>
           </dl>
           <div class="mt-auto flex flex-wrap items-center gap-2">
-            <button type="button" data-test="catalog-pick" :disabled="!!busy"
-              class="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg bg-black dark:bg-white text-white dark:text-black text-[11px] font-black uppercase tracking-widest hover:bg-gray-800 dark:hover:bg-zinc-200 disabled:opacity-50"
+            <button type="button" data-test="catalog-pick" :disabled="!!busy" :class="COMPACT_PRIMARY_BUTTON"
               @click="emit('pick', e)">
               {{ busy === e.key && !e.hook ? 'Installing…' : e.hook ? 'Use' : 'Add' }}
             </button>
-            <button v-if="e.upgrade" type="button" data-test="catalog-upgrade" :disabled="!!busy"
-              class="px-3 h-8 rounded-lg border border-gray-300 dark:border-zinc-700 text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200 hover:bg-gray-50 dark:hover:bg-zinc-800 disabled:opacity-50"
+            <button v-if="e.upgrade" type="button" data-test="catalog-upgrade" :disabled="!!busy" :class="COMPACT_SECONDARY_BUTTON"
               @click="emit('upgrade', e)">
               {{ busy === e.key ? 'Upgrading…' : `Upgrade to ${e.upgrade}` }}
             </button>

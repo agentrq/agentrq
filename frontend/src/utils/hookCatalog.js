@@ -11,9 +11,10 @@ export const YOURS = 'Your hooks'
 
 /**
  * One list of what can be registered. A catalog hook already on the server
- * is that hook; one not yet there is offered only when the account may add
- * its own, since adding it installs it. A hook on the server that the
- * catalog does not list keeps a group of its own.
+ * is that hook, found by the catalog's mark or, while that lags an install,
+ * by name; one not yet there is offered only when the account may add its
+ * own, since adding it installs it. A hook on the server that the catalog
+ * does not list keeps a group of its own.
  *
  * Each entry: { key, name, version, description, group, category, icon,
  * inputs, events, hook (the server's, or null), entry (the catalog's, or
@@ -23,14 +24,16 @@ export function pickable(available, catalog) {
   const hooks = (available?.hooks ?? []).filter((h) => h.enabled)
   const mayAdd = !!available?.allowUserHooks
   const byId = new Map(hooks.map((h) => [h.id, h]))
+  const byName = new Map(hooks.map((h) => [h.name, h]))
   const listed = new Set()
   const out = []
   for (const c of catalog?.hooks ?? []) {
     const installed = c.installed
-    const hook = installed ? byId.get(installed.hookId) : null
+    const hook = (installed ? byId.get(installed.hookId) : byName.get(c.name)) ?? null
     if (installed) listed.add(installed.hookId)
+    if (hook) listed.add(hook.id)
     // Installed but off, or not there and not ours to add: nothing to pick.
-    if (installed ? !hook : !mayAdd) continue
+    if (!hook && (installed || !mayAdd)) continue
     const upgrade = mayAdd && installed?.fromCatalog && !installed.builtIn && installed.version !== c.version ? c.version : ''
     out.push({
       key: `catalog:${c.name}`, name: c.name, version: hook?.version ?? c.version, description: c.description,

@@ -7,7 +7,7 @@ import { generateKeyPairSync } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { apiPort, edition, githubAppSlug, jwtSecret, rootToken, webPort } from './lib/settings.js'
+import { apiPort, catalogPort, edition, githubAppSlug, jwtSecret, rootToken, webPort } from './lib/settings.js'
 
 // The suite runs its own backend and frontend, on ports of their own, so it
 // never talks to (or kills) the dev server somebody is already using on
@@ -96,6 +96,11 @@ export default defineConfig({
           privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
           publicKeyEncoding: { type: 'spki', format: 'pem' },
         }).privateKey,
+        // The run's own hooks catalog, from lib/catalog.mjs, which accounts
+        // may install from as their own hooks.
+        AGENTRQ_HOOKS_ALLOW_USER_HOOKS: 'true',
+        AGENTRQ_HOOKS_CATALOG_URL: `http://localhost:${catalogPort}/o/r/main/mesher-hooks.json`,
+        AGENTRQ_HOOKS_CATALOG_RELEASE_URL: `http://localhost:${catalogPort}/releases`,
         // Public file links are made from it, so they point at this server.
         AGENTRQ_BASE_URL: `http://localhost:${apiPort}`,
         // QA_POSTGRES_HOST runs the server on Postgres instead of SQLite.
@@ -103,6 +108,17 @@ export default defineConfig({
           ? { AGENTRQ_SQLITE_ENABLED: 'false', AGENTRQ_POSTGRES_ENABLED: 'true', AGENTRQ_POSTGRES_HOST: process.env.QA_POSTGRES_HOST }
           : {}),
       },
+    },
+    {
+      // The run's hooks catalog; the backend reads it only when asked.
+      name: 'catalog',
+      command: `node ${JSON.stringify(join(repo, 'qa/lib/catalog.mjs'))}`,
+      url: `http://localhost:${catalogPort}/o/r/main/mesher-hooks.json`,
+      reuseExistingServer: !process.env.CI,
+      timeout: 300_000,
+      stdout: 'ignore',
+      stderr: serverLogs,
+      env: { ...process.env, QA_CATALOG_PORT: String(catalogPort) },
     },
     {
       name: 'frontend',

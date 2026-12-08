@@ -18,7 +18,8 @@ It takes about half a minute once Go has built the server; the first build is
 slower. Go and Node must be on `PATH`. The frontend's dependencies must be
 installed (`cd frontend && npm ci`).
 
-The servers are started on ports **3911** (backend) and **5912** (frontend),
+The servers are started on ports **3911** (backend), **5912** (frontend) and
+**3913** (a hooks catalog of the run's own),
 never 3000/5173, so a dev server you are already running is left alone. If
 something is already listening on those ports, it is reused instead, except
 under `CI`.
@@ -37,6 +38,7 @@ Postgres one, on a fresh database each run.
 | `workspaces.spec.js` | A workspace created, renamed and deleted through the API, and a fork made and merged that way (in `forks.spec.js`), change the open page's sidebar without a reload. |
 | `tasks.spec.js` | Dragging a card into Done completes the task. Deleting from the task list removes the row. A delete the server refuses (the task was deleted elsewhere) is reported. |
 | `admin-hooks.spec.js` | The operator adds the built-in hooks on the admin page, upgrades one, is refused a module that is another hook, turns one off and deletes one. |
+| `hook-catalog.spec.js` | New registration lists the run's own hooks catalog (`lib/catalog.mjs`, the repository's sentry hook) under its category, with what it checks with, its events and its icon, and finds it by an event. Add installs it, checked against its released SHA-256 and manifest, and opens the form with it picked; its secret input names a saved secret, which the registration keeps by name and never by value. Installed, it is offered as Use, with no upgrade. |
 | `hooks.spec.js` | A registration of the generic hook made on the Events page, routed to an event. A request to its URL with the right token and secret becomes a task, once: a resend is a duplicate. A wrong secret is taken and then rejected; no token, a wrong token or a deleted registration is 404. The delivery log shows each. |
 | `account-settings.spec.js` | The account menu opens Settings. A clock picked there (12h or 24h) is saved, kept after a reload, and used for the times on a task and in the schedule's time fields. An account preset added there is offered in a workspace's new task form. Connections shows GitHub because the run's GitHub App is set up; Profile shows the signed-in name and email, and Export my data downloads a .json.gz holding the workspace and its task; a third export in a day is refused (429) and the page says when the next is allowed. |
 | `teams.spec.js` | Two people: the owner creates a team and invites; the invitee accepts by the link and reads the shared workspace's tasks, live, with files from the team's route only (an SVG is a download). Clone, team memory from two tabs, unsharing, removal. The invitation cap answers 429. |
@@ -61,6 +63,7 @@ console error, other than the failures it causes on purpose.
 | --- | --- | --- |
 | `QA_API_PORT` | `3911` | The backend's port. |
 | `QA_WEB_PORT` | `5912` | The frontend's port. |
+| `QA_CATALOG_PORT` | `3913` | The port of the run's hooks catalog, `lib/catalog.mjs`, which builds `wasm-hooks/dist` if it is missing. |
 | `QA_ROOT_TOKEN` | `agentrq-qa` | The root login token. Set it to your server's token when reusing a server you started yourself. |
 | `QA_DATA_DIR` | a new temp folder | Where the backend keeps its database and files. |
 | `VITE_EDITION` | `commercial` | The edition both servers are built as. `open-source` builds the open-source edition and leaves out the `team-projects*` specs. |

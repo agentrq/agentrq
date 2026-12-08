@@ -52,8 +52,8 @@ test('a request to a hook URL becomes a task, and a wrong token or secret does n
   await expect(page).toHaveURL(/\/events\/hooks$/)
   await page.getByTestId('reg-new').click()
   await expect(page).toHaveURL(/\/events\/hooks\/new$/)
+  await page.locator('[data-test="catalog-entry"][data-name="generic"]').getByTestId('catalog-pick').click()
   await page.getByTestId('reg-name').fill(`qa ${name}`)
-  await page.getByTestId('reg-hook').filter({ hasText: 'generic' }).click()
   const secret = `s-${name}`
   await page.getByTestId('reg-input-token').fill(secret)
   await page.getByTestId('reg-route-request.received').selectOption({ label: name })
@@ -89,10 +89,11 @@ test('a request to a hook URL becomes a task, and a wrong token or secret does n
   // The same delivery again is a duplicate, and makes no second task.
   expect((await provider.post(url, { headers: { ...auth, 'Idempotency-Key': name }, data: { run: name } })).status()).toBe(202)
 
-  // The delivery log tells the three apart.
+  // The delivery log, on the Runs tab, tells the three apart.
   const rows = page.getByTestId('reg-delivery')
   await expect.poll(async () => {
     await page.reload()
+    await page.getByTestId('reg-tab-runs').click()
     await expect(rows.first()).toBeVisible()
     return (await rows.evaluateAll((els) => els.map((e) => e.firstElementChild.textContent.trim()))).sort()
   }, { timeout: 30_000 }).toEqual(['duplicate', 'published', 'rejected'])

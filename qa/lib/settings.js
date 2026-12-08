@@ -6,6 +6,8 @@
 // which sign in to them, so both always agree.
 export const apiPort = Number(process.env.QA_API_PORT || 3911)
 export const webPort = Number(process.env.QA_WEB_PORT || 5912)
+// The run's hooks catalog, served by lib/catalog.mjs.
+export const catalogPort = Number(process.env.QA_CATALOG_PORT || 3913)
 export const rootToken = process.env.QA_ROOT_TOKEN || 'agentrq-qa'
 // The run's database and files. Set once, by the config, so the test workers
 // it starts read the same folder.

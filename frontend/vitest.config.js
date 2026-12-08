@@ -226,6 +226,8 @@ export default defineConfig({
         'src/utils/titlePrompt.js',
         'src/components/EventsTabs.vue',
         'src/components/HookRegistrationForm.vue',
+        'src/components/HookCatalog.vue',
+        'src/utils/hookCatalog.js',
         'src/views/HooksView.vue',
         'src/views/HookNewView.vue',
         'src/views/HookRegistrationView.vue',

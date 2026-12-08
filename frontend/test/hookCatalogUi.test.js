@@ -45,7 +45,8 @@ const entry = (over = {}) => ({
   ...over,
 })
 const github = (over = {}) => entry({
-  name: 'github', version: '2.0.0', description: 'GitHub webhooks', group: 'Code', category: 'Source control', inputs: [], events: [{ name: 'push' }], docsUrl: '', ...over,
+  name: 'github', version: '2.0.0', description: 'GitHub webhooks', group: 'Code', category: 'Source control',
+  inputs: [{ name: 'token', type: 'string', secret: true, required: true }], events: [{ name: 'push' }], docsUrl: '', ...over,
 })
 const generic = (over = {}) => hook({ id: 'gen1', builtIn: true, name: 'generic', version: '1.0.0', description: 'Any JSON request', icon: '', inputs: [], events: [{ name: 'request.received' }], ...over })
 const events = [{ id: 'ev1', name: 'incident' }]
@@ -155,6 +156,11 @@ describe('the list to pick from', () => {
     expect(upgrades({ version: '1.2.0' })).toBe('')
   })
 
+  it('finds a hook just installed by name while the catalog has yet to mark it', () => {
+    const list = pickable({ hooks: [hook()] }, { hooks: [entry()] })
+    expect(list.map((e) => [e.key, e.hook?.id])).toEqual([['catalog:pagerduty', 'pd1']])
+  })
+
   it('leaves out a catalog hook installed but turned off, and reads empty answers as empty', () => {
     expect(pickable({ hooks: [hook({ enabled: false })], allowUserHooks: true }, { hooks: [entry({ installed: installed() })] })).toEqual([])
     expect(pickable(undefined, undefined)).toEqual([])
@@ -171,6 +177,7 @@ describe('the list to pick from', () => {
     expect(sections(list).map((s) => [s.title, s.items.map((e) => e.name)])).toEqual([
       ['Alerting', ['pagerduty']], [BUILT_IN, ['generic']], ['Source control', ['github']],
     ])
+    expect(sections([...list, { ...list.find((e) => e.name === 'github'), name: 'gitlab' }]).at(-1).items.map((e) => e.name)).toEqual(['github', 'gitlab'])
   })
 })
 
@@ -199,6 +206,7 @@ describe('HookNewView', () => {
     expect(q(gen, 'catalog-needs')).toBeNull()
     expect(q(gen, 'catalog-docs')).toBeNull()
     expect(q(card(el, 'github'), 'catalog-events').textContent).not.toContain('+')
+    expect(q(card(el, 'github'), 'catalog-needs').textContent).toContain('token')
   })
 
   it('filters by group and by search, and shows them all again', async () => {
@@ -359,7 +367,8 @@ describe('HookNewView', () => {
 
 describe('a secret input that names a saved secret', () => {
   async function form(props = {}, secrets = [{ name: 'PD_SECRET' }, { name: 'OTHER' }]) {
-    serve({ [`GET ${API}/secrets`]: [secrets === 'fails' ? [{}, 500] : [{ secrets }, 200]] })
+    // 'fails' answers 500; null, an answer with no list.
+    serve({ [`GET ${API}/secrets`]: [secrets === 'fails' ? [{}, 500] : [secrets === null ? {} : { secrets }, 200]] })
     const onSubmit = vi.fn()
     const el = await mount(HookRegistrationForm, { hooks: [hook()], hookId: 'pd1', events, onSubmit, ...props })
     return { el, onSubmit }
@@ -400,8 +409,11 @@ describe('a secret input that names a saved secret', () => {
     expect(onSubmit).toHaveBeenCalledWith({ name: 'PD', hookId: 'pd1', inputs: {}, routes: {} })
   })
 
-  it('reads a list it cannot fetch as none', async () => {
-    const { el } = await form({}, 'fails')
+  it('reads a list it cannot fetch, or an answer with none, as none', async () => {
+    let { el } = await form({}, 'fails')
+    await pickSaved(el)
+    expect(q(el, 'reg-no-secrets')).not.toBeNull()
+    ;({ el } = await form({}, null))
     await pickSaved(el)
     expect(q(el, 'reg-no-secrets')).not.toBeNull()
   })

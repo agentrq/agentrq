@@ -41,7 +41,7 @@ test('the operator adds, upgrades, turns off and deletes a built-in hook', async
 
   const file = page.getByTestId('hook-file')
   const rows = page.getByTestId('hook-row')
-  for (const [name, events] of [['github', '8 events'], ['generic', '1 event']]) {
+  for (const [name, events] of [['github', '9 events'], ['generic', '1 event']]) {
     const added = page.waitForResponse((r) => r.url().endsWith(HOOKS) && r.request().method() === 'POST')
     await file.setInputFiles(join(dist, `${name}.wasm`))
     const res = await added
