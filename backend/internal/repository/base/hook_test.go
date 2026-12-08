@@ -67,7 +67,7 @@ func TestReplaceHookModuleAndSetHookEnabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := r.GetHook(ctx, 1, 0)
-	up := model.Hook{ID: 1, UserID: 0, Version: "2.0.0", BlobKey: "k2", SHA256: "s2", SizeBytes: 20, ABIVersion: 1, Manifest: `{"a":1}`}
+	up := model.Hook{ID: 1, UserID: 0, Version: "2.0.0", BlobKey: "k2", SHA256: "s2", SizeBytes: 20, ABIVersion: 1, Manifest: `{"a":1}`, Source: "https://catalog"}
 	if err := r.ReplaceHookModule(ctx, up); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestReplaceHookModuleAndSetHookEnabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	h, _ := r.GetHook(ctx, 1, 0)
-	if h.Version != "2.0.0" || h.BlobKey != "k2" || h.SHA256 != "s2" || h.SizeBytes != 20 || h.Manifest != `{"a":1}` ||
+	if h.Version != "2.0.0" || h.BlobKey != "k2" || h.SHA256 != "s2" || h.SizeBytes != 20 || h.Manifest != `{"a":1}` || h.Source != "https://catalog" ||
 		h.UpdatedAt.Before(before.UpdatedAt) || h.Enabled || h.Name != "github" {
 		t.Errorf("hook = %+v", h)
 	}

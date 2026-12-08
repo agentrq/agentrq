@@ -637,6 +637,8 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDSecretRequestSave
 	case entity.ActionSecretRequestDecline:
 		action = model.ActionIDSecretRequestDecline
+	case entity.ActionHookInstall:
+		action = model.ActionIDHookInstall
 	default:
 		return 0, false
 	}

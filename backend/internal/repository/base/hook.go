@@ -45,7 +45,7 @@ func (r *repository) ReplaceHookModule(ctx context.Context, h model.Hook) error 
 	res := r.conn(ctx).Model(&model.Hook{}).Where("id = ? AND user_id = ?", h.ID, h.UserID).
 		Updates(map[string]any{
 			"version": h.Version, "blob_key": h.BlobKey, "sha256": h.SHA256, "size_bytes": h.SizeBytes,
-			"abi_version": h.ABIVersion, "manifest": h.Manifest,
+			"abi_version": h.ABIVersion, "manifest": h.Manifest, "source": h.Source,
 		})
 	if res.Error == nil && res.RowsAffected == 0 {
 		return ErrNotFound

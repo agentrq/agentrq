@@ -1622,6 +1622,7 @@ const (
 	ResourceTeamProject
 	ResourceTeamIssue
 	ResourceSecret
+	ResourceHook
 )
 
 func (r ResourceType) String() string {
@@ -1654,6 +1655,8 @@ func (r ResourceType) String() string {
 		return "team_issue"
 	case ResourceSecret:
 		return "secret"
+	case ResourceHook:
+		return "hook"
 	}
 	return "unknown"
 }
@@ -2171,6 +2174,10 @@ const (
 	ActionSecretRequest        Action = 200
 	ActionSecretRequestSave    Action = 201
 	ActionSecretRequestDecline Action = 202
+	// A hook added or upgraded from the hooks catalog, as an account's own,
+	// or by an admin as a built-in (UserID 0). Emitted by the backend;
+	// workspace 0.
+	ActionHookInstall Action = 203
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2608,6 +2615,8 @@ func (a Action) String() string {
 		return "secret_request_save"
 	case ActionSecretRequestDecline:
 		return "secret_request_decline"
+	case ActionHookInstall:
+		return "hook_install"
 	case ActionIssueLinkAdd:
 		return "issue_link_add"
 	case ActionIssueLinkRemove:
