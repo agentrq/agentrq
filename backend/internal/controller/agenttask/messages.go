@@ -72,7 +72,7 @@ func (c Controller) Reply(ctx context.Context, chatID string, text string, attac
 	if err := c.Repo.CreateMessage(ctx, msg); err != nil {
 		return 0, err
 	}
-	c.Links.FromMessage(ctx, m, msg)
+	c.heard(ctx, m, msg)
 
 	c.PubSub.Publish(context.Background(), pubsub.PublishRequest{
 		PubSubID: entity.PubSubTopicCRUD,
@@ -110,7 +110,7 @@ func (c Controller) EditMessage(ctx context.Context, taskID, messageID int64, ed
 	}); err != nil {
 		return err
 	}
-	c.Links.FromMessage(ctx, t, edited)
+	c.heard(ctx, t, edited)
 	if latest, err := c.Repo.GetTask(ctx, c.workspaceID, taskID, c.uid()); err == nil {
 		c.publishTask(c.taskView(ctx, latest))
 	}
@@ -144,7 +144,7 @@ func (c Controller) UpdateMessageMetadata(ctx context.Context, taskID int64, mes
 		// read when written. A message of another task gives this one's
 		// issue nothing.
 		if m.TaskID == taskID {
-			c.Links.FromMessage(ctx, latest, model.Message{Sender: m.Sender, ByWorkspaceID: m.ByWorkspaceID, AgentID: m.AgentID, Metadata: changed})
+			c.heard(ctx, latest, model.Message{Sender: m.Sender, ByWorkspaceID: m.ByWorkspaceID, AgentID: m.AgentID, Metadata: changed})
 		}
 		c.publishTask(mapper.FromTaskEntityToEventView(modelMapper.FromTaskModelToTaskEntity(latest)))
 

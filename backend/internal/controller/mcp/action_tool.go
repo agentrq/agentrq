@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -109,6 +110,18 @@ func (a ToolAction) WithExample(payload string) ToolAction {
 func (a ToolAction) WithDetails(details string) ToolAction {
 	a.Details = details
 	return a
+}
+
+// Accepts says whether payload is one the action takes: one it decodes
+// strictly, or none for an action that takes none.
+func (a ToolAction) Accepts(payload map[string]any) error {
+	if a.payload == nil {
+		if len(payload) != 0 {
+			return errors.New("the action takes no payload")
+		}
+		return nil
+	}
+	return decodePayload(payload, reflect.New(a.payload).Interface())
 }
 
 // ReadOnly is the action marked as one that changes nothing.
@@ -350,7 +363,9 @@ func jsonKind(t reflect.Type) string {
 // retired tool name runs as the action it became, its arguments the payload.
 // And a call to an action tool that puts the payload's fields beside action,
 // as the pano tool once took them, has them moved into the payload.
-func ActionToolsMiddleware(actionTools []string, legacy map[string]LegacyTool) mcp.Middleware {
+// isActionTool is asked at each call, so a tool added before the server is
+// served is one too.
+func ActionToolsMiddleware(isActionTool func(name string) bool, legacy map[string]LegacyTool) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			call, ok := req.(*mcp.CallToolRequest)
@@ -358,7 +373,7 @@ func ActionToolsMiddleware(actionTools []string, legacy map[string]LegacyTool) m
 				return next(ctx, method, req)
 			}
 			l, retired := legacy[call.Params.Name]
-			if !retired && !slices.Contains(actionTools, call.Params.Name) {
+			if !retired && !isActionTool(call.Params.Name) {
 				return next(ctx, method, req)
 			}
 			var args map[string]any

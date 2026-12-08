@@ -26,15 +26,16 @@ type (
 		Repository base.Repository
 		PubSub     pubsub.Service
 		IDGen      idgen.Service
-		// Issues creates the issues of triggers into a project. Nil skips
-		// those triggers.
-		Issues IssueCreator
+		// Targets creates the work of triggers into an edition's other
+		// target than a workspace. Nil skips those triggers.
+		Targets TargetCreator
 	}
 
-	// IssueCreator creates an issue for a trigger into a project, as
-	// issue.Triggers does.
-	IssueCreator interface {
-		CreateTriggeredIssue(ctx context.Context, req entity.TriggeredIssueRequest) (entity.Issue, error)
+	// TargetCreator creates the work of a trigger into an edition's other
+	// target than a workspace, such as an issue in a team's project, with
+	// the title and body the event renders.
+	TargetCreator interface {
+		CreateTriggered(ctx context.Context, trigger model.EventTrigger, title, body string) error
 	}
 
 	Controller interface {
@@ -42,19 +43,19 @@ type (
 	}
 
 	controller struct {
-		repo   base.Repository
-		pubsub pubsub.Service
-		ids    idgen.Service
-		issues IssueCreator
+		repo    base.Repository
+		pubsub  pubsub.Service
+		ids     idgen.Service
+		targets TargetCreator
 	}
 )
 
 func New(p Params) Controller {
 	return &controller{
-		repo:   p.Repository,
-		pubsub: p.PubSub,
-		ids:    p.IDGen,
-		issues: p.Issues,
+		repo:    p.Repository,
+		pubsub:  p.PubSub,
+		ids:     p.IDGen,
+		targets: p.Targets,
 	}
 }
 
@@ -126,7 +127,7 @@ func (c *controller) processEvent(ctx context.Context, ev entity.EventPublishedP
 		// through global triggers; inheriting the workflow would drag an
 		// unrelated pipeline into a graph that never declared it.
 		if trigger.ProjectID != 0 {
-			c.createTriggeredIssue(ctx, trigger, ev, faqText)
+			c.createInTarget(ctx, trigger, ev, faqText)
 			continue
 		}
 		c.createTriggeredTask(ctx, trigger, ev, faqText)
@@ -224,31 +225,20 @@ func (c *controller) createTriggeredTask(ctx context.Context, trigger model.Even
 	})
 }
 
-// createTriggeredIssue creates the issue of a trigger into a project, as its
-// owner, with the event's id in its trigger id as a triggered task has. It
-// takes no "emit an event on completion": events are one account's, and the
-// member who picks the issue up may be someone else. An archived project, or
-// one whose team the owner left, is refused and skipped.
-func (c *controller) createTriggeredIssue(ctx context.Context, trigger model.EventTrigger, ev entity.EventPublishedPayload, faqText string) {
-	title := issueTitle(renderTitle(trigger.Title, ev))
+// createInTarget creates the work of a trigger into the edition's other
+// target, as its owner; the edition refuses and skips one it cannot. Without
+// such a target the trigger is not fired.
+func (c *controller) createInTarget(ctx context.Context, trigger model.EventTrigger, ev entity.EventPublishedPayload, faqText string) {
+	if c.targets == nil {
+		return
+	}
+	title := oneLineTitle(renderTitle(trigger.Title, ev))
 	if title == "" {
 		zlog.Warn().Int64("triggerID", trigger.ID).Msg("[event-consumer] rendered title is empty, skipping")
 		return
 	}
-	if c.issues == nil {
-		zlog.Warn().Int64("triggerID", trigger.ID).Msg("[event-consumer] issues are not wired, skipping a trigger into a project")
-		return
-	}
-	_, err := c.issues.CreateTriggeredIssue(ctx, entity.TriggeredIssueRequest{
-		UserID:      trigger.UserID,
-		ProjectID:   trigger.ProjectID,
-		TriggerID:   trigger.EventID,
-		Title:       title,
-		Description: renderTemplate(trigger.Body, ev.Payload, faqText),
-	})
-	if err != nil {
-		zlog.Info().Err(err).Int64("triggerID", trigger.ID).Int64("projectID", trigger.ProjectID).
-			Msg("[event-consumer] no issue created, skipping")
+	if err := c.targets.CreateTriggered(ctx, trigger, title, renderTemplate(trigger.Body, ev.Payload, faqText)); err != nil {
+		zlog.Info().Err(err).Int64("triggerID", trigger.ID).Msg("[event-consumer] nothing created, skipping")
 	}
 }
 
@@ -370,11 +360,11 @@ func renderTitle(s string, ev entity.EventPublishedPayload) string {
 	return title
 }
 
-// issueTitle puts a rendered title on one line, as an issue's title must be:
-// control characters, from the trigger or a hook's subject, become spaces,
-// and it is cut to maxTitleLength. A title the issue refused would lose
-// every event the trigger hears.
-func issueTitle(s string) string {
+// oneLineTitle puts a rendered title on one line, as a target's title may
+// have to be: control characters, from the trigger or a hook's subject,
+// become spaces, and it is cut to maxTitleLength. A title the target refused
+// would lose every event the trigger hears.
+func oneLineTitle(s string) string {
 	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '

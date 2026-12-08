@@ -73,13 +73,19 @@ type (
 		Key string
 		// Check refuses a config the server could not start with.
 		Check func(config.Service) error
+		// Unread are the blocks no part of the running server reads, such
+		// as another edition's: never stored, listed or saved, so the admin
+		// page shows none. One stored already is kept for the edition that
+		// reads it.
+		Unread []string
 	}
 
 	controller struct {
-		db    dbconn.DBConn
-		base  config.Service
-		key   string
-		check func(config.Service) error
+		db     dbconn.DBConn
+		base   config.Service
+		key    string
+		check  func(config.Service) error
+		unread []string
 	}
 )
 
@@ -88,12 +94,14 @@ func New(p Params) (Controller, error) {
 	if len(p.Key) != 32 {
 		return nil, fmt.Errorf("auth.workspaceTokenKey: the config is encrypted with it, so it must be 32 bytes, not %d", len(p.Key))
 	}
-	return &controller{db: p.DB, base: p.Base, key: p.Key, check: p.Check}, nil
+	return &controller{db: p.DB, base: p.Base, key: p.Key, check: p.Check, unread: p.Unread}, nil
 }
 
 // Keys lists the blocks kept in the database.
 func (c *controller) keys() []string {
-	return slices.DeleteFunc(c.base.Keys(), func(k string) bool { return slices.Contains(envOnlyBlocks, k) })
+	return slices.DeleteFunc(c.base.Keys(), func(k string) bool {
+		return slices.Contains(envOnlyBlocks, k) || slices.Contains(c.unread, k)
+	})
 }
 
 func (c *controller) Load(ctx context.Context) (config.Service, error) {

@@ -27,7 +27,7 @@ const setupEndpoint = "https://mcp.agentrq.com/mcp"
 func newSetupMux(t *testing.T) *http.ServeMux {
 	t.Helper()
 	mux := http.NewServeMux()
-	if _, err := New(Params{Mux: mux, TokenSvc: codeTokenSvc{}, BaseURL: "https://agentrq.com", Domain: "agentrq.com", MCPURL: setupEndpoint, ProjectsEnabled: true}); err != nil {
+	if _, err := New(Params{Mux: mux, TokenSvc: codeTokenSvc{}, BaseURL: "https://agentrq.com", Domain: "agentrq.com", MCPURL: setupEndpoint}); err != nil {
 		t.Fatal(err)
 	}
 	return mux
@@ -185,7 +185,7 @@ func TestSetupPage_ListsEveryTool(t *testing.T) {
 	for _, tool := range listed.Tools {
 		registered = append(registered, tool.Name)
 	}
-	for _, tool := range setupTools {
+	for _, tool := range setupToolsFor(Extension{}) {
 		shown = append(shown, tool.Name)
 	}
 	slices.Sort(registered)

@@ -53,7 +53,21 @@ func (c *controller) ensureActiveWorkspace(ctx context.Context, id int64, userID
 	return w, nil
 }
 
+// TaskStore saves a new task in place of the plain insert, for an edition
+// that writes rows of its own in the task's transaction, and returns the
+// task as stored.
+type TaskStore func(ctx context.Context, t model.Task) (model.Task, error)
+
 func (c *controller) CreateTask(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
+	return c.createTask(ctx, req, nil)
+}
+
+// CreateTaskStoring is CreateTask, the task saved by store.
+func (c *controller) CreateTaskStoring(ctx context.Context, req entity.CreateTaskRequest, store TaskStore) (*entity.CreateTaskResponse, error) {
+	return c.createTask(ctx, req, store)
+}
+
+func (c *controller) createTask(ctx context.Context, req entity.CreateTaskRequest, store TaskStore) (*entity.CreateTaskResponse, error) {
 	// Refused before the limiter, so a malformed request costs no quota.
 	if !validAssignee(req.Task.Assignee) {
 		return nil, entity.ErrInvalidAssignee
@@ -181,18 +195,8 @@ func (c *controller) CreateTask(ctx context.Context, req entity.CreateTaskReques
 	putTaskChoice(&m, req.Task)
 	var created model.Task
 	switch {
-	case req.Issue != nil:
-		if status != "notstarted" {
-			return nil, entity.ErrIssueTaskStatus
-		}
-		var done base.IssueWorkResult
-		done, err = c.repository.CreateIssueTask(ctx, m, base.IssueWork{
-			TeamID: req.Issue.TeamID, IssueID: req.Issue.IssueID, MapID: c.idgen.NextID(), MaxWorkspaces: req.Issue.MaxWorkspaces, At: now.UTC(),
-		})
-		created, req.Issue.MappedWorkspace, req.Issue.ProjectID = done.Task, done.MappedWorkspace, done.ProjectID
-		if err == nil {
-			c.issueLinks.FromBody(ctx, created)
-		}
+	case store != nil:
+		created, err = store(ctx, m)
 	case req.PanoDocID != 0:
 		link := model.PanoDocTask{ID: c.idgen.NextID(), CreatedAt: now, UserID: userID, DocID: req.PanoDocID, TaskID: taskID, WorkspaceID: m.WorkspaceID}
 		created, err = c.repository.CreateTaskLinkingPanoDoc(ctx, m, link, now.UTC())
@@ -625,7 +629,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		if err := c.repository.CreateMessage(ctx, msg); err != nil {
 			return nil, err
 		}
-		c.issueLinks.FromMessage(ctx, m, msg)
+		c.heardMessage(ctx, m, msg)
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionMessageCreate,
 			WorkspaceID:  req.WorkspaceID,
@@ -851,7 +855,7 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 	m.UpdatedAt = time.Now()
 
 	// Moved to a workspace not on its issue's project, it leaves the issue.
-	tctx, touched := base.WithTouchedIssues(ctx)
+	tctx, tell := base.Follow(c.follower, ctx)
 	updated, err := c.repository.UpdateTask(tctx, m, "WorkspaceID")
 	if err != nil {
 		return nil, err
@@ -886,7 +890,7 @@ func (c *controller) MoveTask(ctx context.Context, req entity.MoveTaskRequest) (
 		ResourceID:   updated.ID,
 		Actor:        entity.ActorHuman,
 	})
-	c.emitIssueSyncs(ctx, updated.UserID, touched.IDs())
+	tell(ctx, updated.UserID, 0)
 
 	return &entity.MoveTaskResponse{Task: modelMapper.FromTaskModelToTaskEntity(updated)}, nil
 }
@@ -1022,7 +1026,7 @@ func (c *controller) postHumanMessage(ctx context.Context, workspaceID int64, m 
 // humanMessagePosted announces the person's stored message and resumes its
 // task.
 func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, m model.Task, msg model.Message) (entity.Task, error) {
-	c.issueLinks.FromMessage(ctx, m, msg)
+	c.heardMessage(ctx, m, msg)
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionMessageCreate,
 		WorkspaceID:  workspaceID,
@@ -1096,7 +1100,7 @@ func (c *controller) DeleteTask(ctx context.Context, req entity.DeleteTaskReques
 	docIDs, _ := c.repository.ListPanoDocIDsOfTask(ctx, uid, req.TaskID)
 
 	// 2. Delete from DB (repository handles cascaded message delete)
-	tctx, touched := base.WithTouchedIssues(ctx)
+	tctx, tell := base.Follow(c.follower, ctx)
 	err = c.repository.DeleteTask(tctx, req.WorkspaceID, req.TaskID, uid)
 	if err != nil {
 		return nil, err
@@ -1111,7 +1115,7 @@ func (c *controller) DeleteTask(ctx context.Context, req entity.DeleteTaskReques
 		ResourceID:   req.TaskID,
 		Actor:        entity.ActorHuman,
 	})
-	c.emitIssueSyncs(ctx, uid, touched.IDs())
+	tell(ctx, uid, 0)
 
 	// 3. Purge storage files
 	for _, id := range attachmentIDs {
@@ -1139,7 +1143,7 @@ func (c *controller) UpdateMessageMetadata(ctx context.Context, req entity.Updat
 	}
 	// A card changed in place: its text is the person's, and was read when
 	// it was written.
-	c.issueLinks.FromMessage(ctx, t, model.Message{Sender: "human", Metadata: b})
+	c.heardMessage(ctx, t, model.Message{Sender: "human", Metadata: b})
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionMessageUpdate,
 		WorkspaceID:  req.WorkspaceID,

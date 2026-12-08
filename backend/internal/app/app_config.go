@@ -8,8 +8,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
+	"github.com/agentrq/agentrq/backend/internal/extension"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
@@ -26,20 +28,44 @@ import (
 // is silently its zero value: its settings do nothing.
 func LoadConfig(cfgSvc config.Service) (Config, error) {
 	var cfg Config
-	for key, dst := range map[string]any{
-		"app": &cfg.App, "auth": &cfg.Auth, "smtp": &cfg.SMTP, "ssl": &cfg.SSL, "slack": &cfg.Slack, "githubApp": &cfg.GitHubApp, "gitlabApp": &cfg.GitLabApp,
-		"webPush": &cfg.WebPush, "network": &cfg.Network, "storage": &cfg.Storage, "memory": &cfg.Memory,
-		"skills": &cfg.Skills, "pano": &cfg.Pano, "hooks": &cfg.Hooks, "machines": &cfg.Machines, "account": &cfg.Account, "teams": &cfg.Teams, "projects": &cfg.Projects, "mcp": &cfg.MCP,
-		"idgen": &cfg.Idgen, "ddos": &cfg.Ddos, "ratelimit": &cfg.Ratelimit, "sentry": &cfg.Sentry,
-		"sentryFrontend": &cfg.SentryFrontend,
-		"prometheus":     &cfg.Prometheus, "telemetry": &cfg.Telemetry,
-	} {
+	for key, dst := range coreBlocks(&cfg) {
 		if err := cfgSvc.Populate(key, dst); err != nil {
 			return Config{}, fmt.Errorf("%s: %w", key, err)
 		}
 	}
 	cfg.ConfigSvc = cfgSvc
 	return cfg, nil
+}
+
+// coreBlocks are the blocks LoadConfig reads into cfg, by key.
+func coreBlocks(cfg *Config) map[string]any {
+	return map[string]any{
+		"app": &cfg.App, "auth": &cfg.Auth, "smtp": &cfg.SMTP, "ssl": &cfg.SSL, "slack": &cfg.Slack, "githubApp": &cfg.GitHubApp, "gitlabApp": &cfg.GitLabApp,
+		"webPush": &cfg.WebPush, "network": &cfg.Network, "storage": &cfg.Storage, "memory": &cfg.Memory,
+		"skills": &cfg.Skills, "pano": &cfg.Pano, "hooks": &cfg.Hooks, "machines": &cfg.Machines, "account": &cfg.Account, "teams": &cfg.Teams, "mcp": &cfg.MCP,
+		"idgen": &cfg.Idgen, "ddos": &cfg.Ddos, "ratelimit": &cfg.Ratelimit, "sentry": &cfg.Sentry,
+		"sentryFrontend": &cfg.SentryFrontend,
+		"prometheus":     &cfg.Prometheus, "telemetry": &cfg.Telemetry,
+	}
+}
+
+// readElsewhere are the blocks the services they configure read themselves.
+var readElsewhere = []string{"artifacts", "postgres", "pubsub", "s3", "sqlite"}
+
+// unreadBlocks are the config's blocks that neither core nor the edition,
+// reading editionBlocks, reads: an edition's block in another edition.
+func unreadBlocks(c config.Service, editionBlocks []string) []string {
+	if c == nil {
+		return nil
+	}
+	read := coreBlocks(&Config{})
+	var unread []string
+	for _, k := range c.Keys() {
+		if _, ok := read[k]; !ok && !slices.Contains(readElsewhere, k) && !slices.Contains(editionBlocks, k) {
+			unread = append(unread, k)
+		}
+	}
+	return unread
 }
 
 // Load opens and migrates the database the yaml config names, then reads the
@@ -56,6 +82,7 @@ func Load(cfgSvc config.Service) (Config, error) {
 	}
 	stored, err := appconfig.New(appconfig.Params{
 		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.WorkspaceTokenKey, Check: checkConfig,
+		Unread: unreadBlocks(cfgSvc, extension.Default().Blocks()),
 	})
 	if err == nil {
 		cfgSvc, err = stored.Load(context.Background())
@@ -101,6 +128,9 @@ func checkConfig(c config.Service) error {
 		return err
 	}
 	if err := checkLimits(cfg); err != nil {
+		return err
+	}
+	if err := extension.Default().Check(c); err != nil {
 		return err
 	}
 	if err := auth.CheckOAuth2Providers(cfg.Auth.OAuth2Providers); err != nil {

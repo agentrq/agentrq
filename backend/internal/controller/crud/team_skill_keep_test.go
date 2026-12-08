@@ -24,7 +24,7 @@ import (
 func keepEnv(t *testing.T) (*teamSkillEnv, map[string]int64) {
 	t.Helper()
 	e := newTeamSkillEnv(t)
-	if err := e.db.AutoMigrate(&model.PanoDocShare{}, &model.MemoryExclusion{}, &model.TeamInvitation{}, &model.TeamWorkspaceGitSync{}, &model.EventTrigger{}, &model.IssueBlocker{}); err != nil {
+	if err := e.db.AutoMigrate(&model.PanoDocShare{}, &model.MemoryExclusion{}, &model.TeamInvitation{}, &model.TeamWorkspaceGitSync{}, &model.EventTrigger{}); err != nil {
 		t.Fatal(err)
 	}
 	ids := map[string]int64{}

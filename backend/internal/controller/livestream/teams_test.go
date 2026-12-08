@@ -90,7 +90,7 @@ func TestForwardCRUDEvent_Teams(t *testing.T) {
 	for name, db := range teamStreamDBs(t) {
 		t.Run(name, func(t *testing.T) {
 			if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{},
-				&model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{}, &model.Project{}, &model.ProjectMilestone{}, &model.ProjectLink{}, &model.ProjectWorkspace{}, &model.Issue{}, &model.IssueActivity{}, &model.IssueLink{}, &model.TeamIssueCounter{}); err != nil {
+				&model.Team{}, &model.TeamMember{}, &model.WorkspaceShare{}); err != nil {
 				t.Fatal(err)
 			}
 			// Alice (1) shares 100 with team 10 (Alice, Bob) and team 20

@@ -577,11 +577,11 @@ type (
 	}
 
 	// EventTasksResponse is what an event's triggers created: tasks, and
-	// issues in the team projects the caller is in, newest first, without
-	// their descriptions.
+	// what an edition's triggers created besides, such as issues in the
+	// team projects the caller is in.
 	EventTasksResponse struct {
-		Tasks  []Task  `json:"tasks"`
-		Issues []Issue `json:"issues"`
+		Tasks  []Task `json:"tasks"`
+		Issues any    `json:"issues,omitempty"`
 	}
 
 	RespondToTaskRequest struct {

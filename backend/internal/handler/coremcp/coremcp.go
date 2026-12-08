@@ -56,22 +56,15 @@ type Params struct {
 	// OpenAIAppsChallenge is OpenAI's domain verification token for a plugin
 	// submission; empty serves none.
 	OpenAIAppsChallenge string
-	// Projects, Issues and Teams run the project and issue tools for the
-	// person's teams; RegisterTaskAgent names the supervisor's agent in what
-	// they write. Without them those tools answer that they are unavailable.
-	Projects          ProjectTools
-	Issues            IssueTools
-	Teams             TeamLister
+	// RegisterTaskAgent names the supervisor's agent in what the
+	// extension's tools write.
 	RegisterTaskAgent RegisterTaskAgent
 	// TaskListeners hears of the task changes the supervisor listens to.
 	// Optional: the server keeps its own when nil.
 	TaskListeners *TaskListeners
-	// EventIssues lists an event's issues for listTasks; nil lists none.
-	EventIssues EventIssues
-	// ProjectsEnabled is projects.enabled: off, the project and issue tools
-	// are not registered, and neither the instructions nor the setup page
-	// name them.
-	ProjectsEnabled bool
+	// Extension is what an edition adds to the server, built on it; nil
+	// adds nothing.
+	Extension func(Host) Extension
 }
 
 type Handler interface{}
@@ -84,8 +77,8 @@ type handler struct {
 	cimd          auth.CIMDResolver
 	baseURL       string
 	domain        string
-	// projectsEnabled lists the project and issue tools on the setup page.
-	projectsEnabled bool
+	// extension is the server's, whose tools the setup page lists.
+	extension Extension
 }
 
 func corsWrapper(h http.Handler) http.Handler {
@@ -116,13 +109,12 @@ func New(p Params) (Handler, error) {
 		cimd = auth.NewCIMDResolver()
 	}
 
-	srv := newServer(p.Crud, p.BaseURL, p.PubSub, cmp.Or(p.TaskListeners, NewTaskListeners()), p.ProjectsEnabled)
+	srv := newServer(p.Crud, p.BaseURL, p.PubSub, cmp.Or(p.TaskListeners, NewTaskListeners()), p.Extension)
 	srv.forks = p.ForkMerger
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
 	srv.notifier = p.Notifier
-	srv.eventIssues = p.EventIssues
-	srv.projects, srv.issues, srv.teams, srv.registerAgent = p.Projects, p.Issues, p.Teams, p.RegisterTaskAgent
+	srv.registerAgent = p.RegisterTaskAgent
 	if p.Pano != nil {
 		srv.pano = p.Pano
 	}
@@ -133,8 +125,7 @@ func New(p Params) (Handler, error) {
 		cimd:          cimd,
 		baseURL:       p.BaseURL,
 		domain:        p.Domain,
-
-		projectsEnabled: p.ProjectsEnabled,
+		extension:     srv.extension,
 	}
 	h.revoked = newRevokedWorkspaces(func(ctx context.Context, since time.Time) ([]int64, error) {
 		return h.crud.ListRevokedWorkspaceIDs(ctx, since)

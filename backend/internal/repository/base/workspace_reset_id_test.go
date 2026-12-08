@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/sqlguard"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/glebarez/sqlite"
 	"gorm.io/datatypes"
@@ -37,7 +38,7 @@ func resetDB(t *testing.T) (*gorm.DB, Repository) {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	tables := append([]any{&model.Workspace{}, &model.Message{}, &model.SkillShare{}, &model.PanoDoc{}, &model.TeamManagementActivity{}, &model.Project{}, &model.ProjectLink{}, &model.Issue{}, &model.IssueActivity{}, &model.IssueLink{}, &model.IssueBlocker{}}, workspaceIDTables...)
+	tables := append([]any{&model.Workspace{}, &model.Message{}, &model.SkillShare{}, &model.PanoDoc{}, &model.TeamManagementActivity{}}, workspaceIDTables...)
 	if err := db.AutoMigrate(tables...); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -68,23 +69,6 @@ func resetDB(t *testing.T) (*gorm.DB, Repository) {
 		&model.PanoDoc{ID: 2, CreatedByWorkspaceID: rsOther, UpdatedByWorkspaceID: rsOld},
 		&model.TeamManagementActivity{ID: 1, TeamID: 1, Action: model.TeamActivityWorkspaceShared, TargetWorkspaceID: ptrTo(rsOld), Details: "{}"},
 		&model.TeamManagementActivity{ID: 2, TeamID: 1, Action: model.TeamActivityWorkspaceShared, TargetWorkspaceID: ptrTo(rsOther), Details: "{}"},
-		// Its agent's project and link, and another account's naming the
-		// same id, which no reset of this account's may touch.
-		&model.Project{ID: 1, TeamID: 1, Name: "a", CreatedByUserID: rsUser, CreatedByWorkspaceID: rsOld},
-		&model.Project{ID: 2, TeamID: 1, Name: "b", CreatedByUserID: rsUser + 1, CreatedByWorkspaceID: rsOld},
-		&model.ProjectLink{ID: 1, TeamID: 1, ProjectID: 1, KeyHash: 1, UserID: rsUser, ByWorkspaceID: rsOld},
-		&model.ProjectLink{ID: 2, TeamID: 1, ProjectID: 1, KeyHash: 2, UserID: rsUser + 1, ByWorkspaceID: rsOld},
-		// Its agent's issue and history row, and another account's.
-		&model.Issue{ID: 1, TeamID: 1, Number: 1, ProjectID: 1, Title: "a", CreatorUserID: rsUser, CreatedByWorkspaceID: rsOld},
-		&model.Issue{ID: 2, TeamID: 1, Number: 2, ProjectID: 1, Title: "b", CreatorUserID: rsUser + 1, CreatedByWorkspaceID: rsOld},
-		&model.IssueActivity{ID: 1, TeamID: 1, IssueID: 1, ActorUserID: rsUser, ByWorkspaceID: rsOld},
-		&model.IssueActivity{ID: 2, TeamID: 1, IssueID: 1, ActorUserID: rsUser + 1, ByWorkspaceID: rsOld},
-		// Its agent's issue link, and another account's.
-		&model.IssueLink{ID: 1, TeamID: 1, IssueID: 1, KeyHash: 1, AddedByUserID: rsUser, ByWorkspaceID: rsOld},
-		&model.IssueLink{ID: 2, TeamID: 1, IssueID: 1, KeyHash: 2, AddedByUserID: rsUser + 1, ByWorkspaceID: rsOld},
-		// Its agent's edge between issues, and another account's.
-		&model.IssueBlocker{IssueID: 1, BlockerID: 2, TeamID: 1, CreatedByUserID: rsUser, CreatedByWorkspaceID: rsOld},
-		&model.IssueBlocker{IssueID: 2, BlockerID: 1, TeamID: 1, CreatedByUserID: rsUser + 1, CreatedByWorkspaceID: rsOld},
 	}
 	for _, r := range rows {
 		if err := db.Create(r).Error; err != nil {
@@ -188,34 +172,6 @@ func TestResetWorkspaceID_MovesEveryRowNamingTheWorkspace(t *testing.T) {
 			rsNew, rsNew, rsOther, rsNew)
 	}
 
-	var projects []model.Project
-	db.Order("id").Find(&projects)
-	var links []model.ProjectLink
-	db.Order("id").Find(&links)
-	if projects[0].CreatedByWorkspaceID != rsNew || projects[1].CreatedByWorkspaceID != rsOld || links[0].ByWorkspaceID != rsNew || links[1].ByWorkspaceID != rsOld {
-		t.Errorf("the projects name %d and %d, the links %d and %d, want %d and %d each",
-			projects[0].CreatedByWorkspaceID, projects[1].CreatedByWorkspaceID, links[0].ByWorkspaceID, links[1].ByWorkspaceID, rsNew, rsOld)
-	}
-
-	var issues []model.Issue
-	db.Order("id").Find(&issues)
-	var history []model.IssueActivity
-	db.Order("id").Find(&history)
-	if issues[0].CreatedByWorkspaceID != rsNew || issues[1].CreatedByWorkspaceID != rsOld || history[0].ByWorkspaceID != rsNew || history[1].ByWorkspaceID != rsOld {
-		t.Errorf("the issues name %d and %d, their history %d and %d, want %d and %d each",
-			issues[0].CreatedByWorkspaceID, issues[1].CreatedByWorkspaceID, history[0].ByWorkspaceID, history[1].ByWorkspaceID, rsNew, rsOld)
-	}
-	var issueLinks []model.IssueLink
-	db.Order("id").Find(&issueLinks)
-	if issueLinks[0].ByWorkspaceID != rsNew || issueLinks[1].ByWorkspaceID != rsOld {
-		t.Errorf("the issue links name %d and %d, want %d and %d", issueLinks[0].ByWorkspaceID, issueLinks[1].ByWorkspaceID, rsNew, rsOld)
-	}
-	var edges []model.IssueBlocker
-	db.Order("issue_id").Find(&edges)
-	if len(edges) != 2 || edges[0].CreatedByWorkspaceID != rsNew || edges[1].CreatedByWorkspaceID != rsOld {
-		t.Errorf("the issue blockers name %+v, want %d and %d", edges, rsNew, rsOld)
-	}
-
 	var delegated model.Task
 	db.First(&delegated, 700)
 	if delegated.CreatedByWorkspaceID != rsNew {
@@ -293,7 +249,7 @@ func TestResetWorkspaceID_AFailureAtAnyStepChangesNothing(t *testing.T) {
 // Every column naming a workspace must move with it, or a reset leaves the
 // row behind under an id nothing has any more.
 func TestResetWorkspaceID_CoversEveryColumnNamingAWorkspace(t *testing.T) {
-	_, imp := sourceTypes()
+	_, imp := sqlguard.SourceTypes()
 	pkg, err := imp.Import("github.com/agentrq/agentrq/backend/internal/data/model")
 	if err != nil {
 		t.Fatalf("load the model package: %v", err)
@@ -323,12 +279,6 @@ func TestResetWorkspaceID_CoversEveryColumnNamingAWorkspace(t *testing.T) {
 		"Message.ByWorkspaceID":                    true,
 		"TaskStateTransition.ByWorkspaceID":        true,
 		"TeamManagementActivity.TargetWorkspaceID": true,
-		"Project.CreatedByWorkspaceID":             true,
-		"ProjectLink.ByWorkspaceID":                true,
-		"Issue.CreatedByWorkspaceID":               true,
-		"IssueActivity.ByWorkspaceID":              true,
-		"IssueLink.ByWorkspaceID":                  true,
-		"IssueBlocker.CreatedByWorkspaceID":        true,
 	}
 	for _, m := range workspaceIDTables {
 		covered[reflect.TypeOf(m).Elem().Name()+".WorkspaceID"] = true

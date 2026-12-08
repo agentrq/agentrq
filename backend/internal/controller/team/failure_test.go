@@ -457,7 +457,6 @@ func TestNewDefaultsTheClockAndNeedsNoPublisher(t *testing.T) {
 		t.Error("New left the clock unset, or it is not the wall clock in UTC")
 	}
 	c.emit(context.Background(), 0, alice, 0, 1) // no publisher: nothing to do, no panic
-	c.projectPartsDropped(context.Background(), alice, 1)
 }
 
 func (f failing) MarkExpiredTeamInvitations(ctx context.Context, now time.Time, limit int) ([]model.TeamInvitation, error) {

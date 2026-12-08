@@ -268,8 +268,8 @@ func (h *handler) listTasksFromEvent() fiber.Handler {
 			EventID: eventID,
 			UserID:  userID,
 		})
-		if err == nil && h.issues != nil {
-			rs.Issues, err = h.issues.ListEventIssues(ctx, monoflake.IDFromBase62(userID).Int64(), eventID)
+		if err == nil && h.extension.EventIssues != nil {
+			rs.Issues, err = h.extension.EventIssues(ctx, monoflake.IDFromBase62(userID).Int64(), eventID)
 		}
 		if err != nil {
 			e, status := mapper.FromErrorToHTTPResponse(err)

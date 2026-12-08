@@ -28,25 +28,6 @@ func TestActionTools_EveryExampleRunsTheToolItReplaced(t *testing.T) {
 		"taskChanges":     {Tool: "task", Action: "changes"},
 		"followUpTask":    {Tool: "task", Action: "followUp"},
 		"updateTaskBody":  {Tool: "task", Action: "updateBody"},
-
-		"searchProjects":         {Tool: "project", Action: "search"},
-		"getProject":             {Tool: "project", Action: "get"},
-		"createProject":          {Tool: "project", Action: "create"},
-		"updateProject":          {Tool: "project", Action: "update"},
-		"addProjectMilestone":    {Tool: "project", Action: "addMilestone"},
-		"updateProjectMilestone": {Tool: "project", Action: "updateMilestone"},
-		"addProjectLink":         {Tool: "project", Action: "addLink"},
-		"removeProjectLink":      {Tool: "project", Action: "removeLink"},
-		"searchIssues":           {Tool: "issue", Action: "search"},
-		"getIssue":               {Tool: "issue", Action: "get"},
-		"createIssue":            {Tool: "issue", Action: "create"},
-		"updateIssue":            {Tool: "issue", Action: "update"},
-		"workOnIssue":            {Tool: "issue", Action: "workOn"},
-		"issueHistory":           {Tool: "issue", Action: "history"},
-		"addIssueLink":           {Tool: "issue", Action: "addLink"},
-		"removeIssueLink":        {Tool: "issue", Action: "removeLink"},
-		"addIssueBlocker":        {Tool: "issue", Action: "addBlocker"},
-		"removeIssueBlocker":     {Tool: "issue", Action: "removeBlocker"},
 	}
 	var recorded string
 	fps := &fakePubSub{onPublish: func(req pubsub.PublishRequest) {
@@ -54,7 +35,7 @@ func TestActionTools_EveryExampleRunsTheToolItReplaced(t *testing.T) {
 			recorded = req.Event.(mcpevent.MCPEvent).ToolName
 		}
 	}}
-	srv := &WorkspaceServer{crud: &taskCrud{}, pubsub: fps, projectsEnabled: true}
+	srv := &WorkspaceServer{crud: &taskCrud{}, pubsub: fps}
 	// Every handler records the call before it reaches the controller, so a
 	// fake that does not answer it (a panic) still tells which handler ran.
 	run := func(tool string, a mcpevent.ToolAction, payload map[string]any) (res *mcp.CallToolResult) {
@@ -113,7 +94,7 @@ func TestActionTools_EveryExampleRunsTheToolItReplaced(t *testing.T) {
 // The enum each tool's schema offers is exactly its actions and help.
 func TestActionTools_EnumsAreTheirActions(t *testing.T) {
 	enums := actionEnums(t, NewServer(&mockEventCrud{}, "https://agentrq.example", nil).server)
-	for _, tool := range (&WorkspaceServer{projectsEnabled: true}).tools() {
+	for _, tool := range (&WorkspaceServer{}).tools() {
 		var names []string
 		for _, a := range tool.Actions {
 			names = append(names, a.Name)
@@ -235,7 +216,7 @@ func TestActionTools_RetiredNamesStillAnswer(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	if want := []string{"events", "help", "issue", "machines", "memory", "pano", "project", "skills", "task", "workflows", "workspace"}; !slices.Equal(names, want) {
+	if want := []string{"events", "help", "machines", "memory", "pano", "skills", "task", "workflows", "workspace"}; !slices.Equal(names, want) {
 		t.Errorf("the supervisor lists %v, want %v", names, want)
 	}
 

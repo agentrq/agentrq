@@ -73,6 +73,6 @@ func (c *controller) UnsharePanoDoc(ctx context.Context, ch entity.TeamChange, d
 	if err != nil {
 		return 0, fromRepo(err)
 	}
-	c.projectPartsDropped(ctx, ch.UserID, ch.TeamID)
+	c.partsDropped(ctx, ch.UserID, ch.TeamID)
 	return next, nil
 }

@@ -1,6 +1,6 @@
 ---
 name: agentrq
-description: Work on the tasks of an AgentRQ workspace, reporting to a remote human. Covers tasks, shared memory, skills, Pano docs, and team projects and issues. Use when a task arrives as a channel message or you need to report progress on one.
+description: Work on an AgentRQ workspace's tasks, reporting to a remote human. Covers tasks, memory, skills, Pano docs, team projects and issues. Use when a task arrives as a channel message or you report progress on one.
 ---
 
 # AgentRQ Workspace Agent
@@ -15,11 +15,11 @@ You are a **workspace agent**. Tasks arrive as `<channel chat_id="...">`: the `c
 | `workspace` | Mission, projects, events | [workspace.md](references/workspace.md) |
 | `pano` | Shared docs | [pano.md](references/pano.md) |
 | `siteTools` | Shared websites | [siteTools.md](references/siteTools.md) |
-| `project` | Projects, if a task asks | [project.md](references/project.md) |
-| `issue` | Findings outside the task | [issue.md](references/issue.md) |
+| `project` | Projects, if a task asks (commercial edition) | [project.md](references/project.md) |
+| `issue` | Findings outside the task (commercial edition) | [issue.md](references/issue.md) |
 | `help` | Any action's payload | |
 
-Read those files beside this one, or with `skills load`.
+Read them beside this one, or with `skills load`.
 
 ## Core Rules
 

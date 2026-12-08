@@ -135,7 +135,7 @@ type WorkspaceServer struct {
 	deleteMemory          DeleteMemoryFunc
 	skills                SkillStore
 	pano                  crud.PanoController
-	teamParts             *TeamParts
+	extension             Extension
 	siteTools             SiteToolsBackend
 	recordToolCall        RecordToolCallFunc
 	updateToolCallStatus  UpdateToolCallStatusFunc
@@ -631,7 +631,7 @@ func NewWorkspaceServer(
 	ps.serveBuiltinSkills(mcpSrv)
 
 	// Add middleware to handle incoming notifications (like permission_request)
-	mcpSrv.AddReceivingMiddleware(ps.notificationMiddleware, ps.discoverCacheMiddleware, ActionToolsMiddleware(actionToolNames, legacyTools))
+	mcpSrv.AddReceivingMiddleware(ps.notificationMiddleware, ps.discoverCacheMiddleware, ActionToolsMiddleware(ps.isActionTool, legacyTools))
 	mcpSrv.AddReceivingMiddleware(ToolErrorsMiddleware(ps.emitToolError))
 
 	cp := http.NewCrossOriginProtection()
@@ -2105,7 +2105,7 @@ func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.Call
 	}
 
 	content := fmt.Sprintf("Workspace: %s\nDescription: %s\n\nTask Statistics:\n- Not Started: %d\n- Ongoing: %d\n- Completed: %d\n- Rejected: %d\n- Blocked: %d",
-		name, desc, stats["notstarted"], stats["ongoing"], stats["completed"], stats["rejected"], stats["blocked"]) + ps.workspaceProjects(ctx)
+		name, desc, stats["notstarted"], stats["ongoing"], stats["completed"], stats["rejected"], stats["blocked"]) + ps.workspaceGetMore(ctx)
 
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: content}},
@@ -2286,7 +2286,7 @@ const methodServerDiscover = "server/discover"
 // Everything the result carries — the advertised protocol revisions, the
 // capabilities, the tool set and the instructions — is fixed when the server is
 // constructed and never mutated afterwards (every AddTool call happens in
-// NewWorkspaceServer, or in SetTeamParts, which runs before it is served). The mcp package defaults the hint to 0, which the
+// NewWorkspaceServer, or in Extend, which runs before it is served). The mcp package defaults the hint to 0, which the
 // protocol defines as "immediately stale", so without this a client re-fetches static
 // configuration on every connection.
 //

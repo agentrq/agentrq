@@ -24,10 +24,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	hookctrl "github.com/agentrq/agentrq/backend/internal/controller/hook"
-	"github.com/agentrq/agentrq/backend/internal/controller/issue"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
-	"github.com/agentrq/agentrq/backend/internal/controller/project"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	teamctrl "github.com/agentrq/agentrq/backend/internal/controller/team"
@@ -80,10 +78,9 @@ type (
 		Teams     teamctrl.Controller
 		// TeamView is team mode: a team's shared work, read-only.
 		TeamView teamview.Controller
-		// Projects is a team's projects, milestones, links and workspaces.
-		Projects project.Controller
-		// Issues is a team's issues and the tasks working on them.
-		Issues issue.Controller
+		// Extension is what an edition adds to the API; empty, it adds
+		// nothing.
+		Extension Extension
 		// AppConfig is the stored config, for the admin pages; nil, they have
 		// no config page.
 		AppConfig appconfig.Controller
@@ -147,8 +144,7 @@ type (
 		hooks            hookctrl.Controller
 		teams            teamctrl.Controller
 		teamView         teamview.Controller
-		projects         project.Controller
-		issues           issue.Controller
+		extension        Extension
 		appConfig        appconfig.Controller
 		loginIcons       loginicon.Controller
 		oauth2Logins     []OAuth2Login
@@ -202,8 +198,7 @@ func New(p Params) (Handler, error) {
 		hooks:            p.Hooks,
 		teams:            p.Teams,
 		teamView:         p.TeamView,
-		projects:         p.Projects,
-		issues:           p.Issues,
+		extension:        p.Extension,
 		appConfig:        p.AppConfig,
 		loginIcons:       p.LoginIcons,
 		oauth2Logins:     p.OAuth2Logins,
@@ -247,8 +242,9 @@ func New(p Params) (Handler, error) {
 	h.registerHookRoutes()
 	h.registerTeamRoutes()
 	h.registerTeamViewRoutes()
-	h.registerProjectRoutes()
-	h.registerIssueRoutes()
+	if h.extension.Routes != nil {
+		h.extension.Routes(h.router)
+	}
 	h.registerSessionRoutes()
 	h.registerAgentLaunchRoutes()
 	h.registerBrowserRoutes()

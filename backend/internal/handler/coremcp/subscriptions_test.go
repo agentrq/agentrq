@@ -42,7 +42,7 @@ func listenServer(t *testing.T, claims ...*auth.Claims) (*httptest.Server, *Task
 	t.Helper()
 	listeners := NewTaskListeners()
 	t.Cleanup(listeners.Close)
-	s := newServer(&listenCrud{owned: map[int64]bool{1: true, 2: true}}, "https://agentrq.example", nil, listeners, true)
+	s := newServer(&listenCrud{owned: map[int64]bool{1: true, 2: true}}, "https://agentrq.example", nil, listeners, nil)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.WithValue(r.Context(), "user_id", listenUser)
 		for _, c := range claims {

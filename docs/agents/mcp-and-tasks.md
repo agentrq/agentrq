@@ -9,7 +9,7 @@
 ## A tool on the server is a tool in four other places
 
 The `mcp.AddTool(mcpSrv, …)` block in `server.go` is the source of truth for
-what a workspace offers — 9 tools as of 2026-12-07 (CoreMCP has 11). Every other list of them
+what a workspace offers — 7 tools as of 2026-12-08, 9 in the commercial edition, which adds `project` and `issue` through `WorkspaceServer.Extend` (CoreMCP: 9 and 11). Every other list of them
 in this repository is a copy, and the copies are what go stale.
 
 **`cli/agentrq-ws` is the one that is easiest to forget**, because it is a

@@ -255,7 +255,7 @@ func TestActionToolsMiddleware_PassesOthersThrough(t *testing.T) {
 		}
 		return nil, nil
 	}
-	h := ActionToolsMiddleware(actionToolNames, legacyTools)(next)
+	h := ActionToolsMiddleware(func(name string) bool { return slices.Contains(actionToolNames, name) }, legacyTools)(next)
 	for _, p := range []*mcp.CallToolParamsRaw{
 		{Name: "loadMemory", Arguments: json.RawMessage(`{"name":"x"}`)},
 		{Name: "help", Arguments: json.RawMessage(`{"action":"task"}`)},

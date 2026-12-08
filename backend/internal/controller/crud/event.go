@@ -129,7 +129,7 @@ func (c *controller) CreateEventTrigger(ctx context.Context, req entity.CreateEv
 		return nil, fmt.Errorf("event not found")
 	}
 
-	if err := c.checkTriggerTarget(ctx, uid, req.WorkspaceID, req.ProjectID, req.EmitEventID); err != nil {
+	if err := c.checkTriggerTarget(ctx, model.EventTrigger{UserID: uid, WorkspaceID: req.WorkspaceID, ProjectID: req.ProjectID, EmitEventID: req.EmitEventID}); err != nil {
 		return nil, err
 	}
 
@@ -150,7 +150,7 @@ func (c *controller) CreateEventTrigger(ctx context.Context, req entity.CreateEv
 	}
 
 	now := time.Now()
-	m := projectTrigger(model.EventTrigger{
+	m := targetTrigger(model.EventTrigger{
 		ID:               c.idgen.NextID(),
 		CreatedAt:        now,
 		UpdatedAt:        now,
@@ -168,7 +168,7 @@ func (c *controller) CreateEventTrigger(ctx context.Context, req entity.CreateEv
 
 	created, err := c.repository.CreateEventTrigger(ctx, m)
 	if err != nil {
-		return nil, fromTriggerProjectErr(err)
+		return nil, c.fromTriggerSaveErr(err)
 	}
 	return &entity.CreateEventTriggerResponse{EventTrigger: modelMapper.FromEventTriggerModelToEventTriggerEntity(created)}, nil
 }
@@ -188,6 +188,7 @@ func (c *controller) ListEventTriggers(ctx context.Context, req entity.ListEvent
 	if err != nil {
 		return nil, err
 	}
+	models = c.listedTriggers(models)
 	triggers := make([]entity.EventTrigger, len(models))
 	for i, m := range models {
 		triggers[i] = modelMapper.FromEventTriggerModelToEventTriggerEntity(m)
@@ -205,7 +206,7 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 		return nil, fmt.Errorf("title is required")
 	}
 
-	if err := c.checkTriggerTarget(ctx, uid, req.WorkspaceID, req.ProjectID, req.EmitEventID); err != nil {
+	if err := c.checkTriggerTarget(ctx, model.EventTrigger{UserID: uid, WorkspaceID: req.WorkspaceID, ProjectID: req.ProjectID, EmitEventID: req.EmitEventID}); err != nil {
 		return nil, err
 	}
 
@@ -221,7 +222,7 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 		}
 	}
 
-	updated, err := c.repository.UpdateEventTrigger(ctx, req.ID, uid, projectTrigger(model.EventTrigger{
+	updated, err := c.repository.UpdateEventTrigger(ctx, req.ID, uid, targetTrigger(model.EventTrigger{
 		WorkspaceID:      req.WorkspaceID,
 		Title:            req.Title,
 		Body:             req.Body,
@@ -232,7 +233,7 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 		ProjectID:        req.ProjectID,
 	}))
 	if err != nil {
-		return nil, fromTriggerProjectErr(err)
+		return nil, c.fromTriggerSaveErr(err)
 	}
 	return &entity.UpdateEventTriggerResponse{EventTrigger: modelMapper.FromEventTriggerModelToEventTriggerEntity(updated)}, nil
 }

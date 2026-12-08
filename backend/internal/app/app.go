@@ -32,14 +32,11 @@ import (
 	eventctrl "github.com/agentrq/agentrq/backend/internal/controller/event"
 	"github.com/agentrq/agentrq/backend/internal/controller/forkmerge"
 	"github.com/agentrq/agentrq/backend/internal/controller/hook"
-	"github.com/agentrq/agentrq/backend/internal/controller/issue"
-	"github.com/agentrq/agentrq/backend/internal/controller/issuelink"
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
-	"github.com/agentrq/agentrq/backend/internal/controller/project"
 	"github.com/agentrq/agentrq/backend/internal/controller/pub"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
 	"github.com/agentrq/agentrq/backend/internal/controller/siteshare"
@@ -52,6 +49,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/terminalaccess"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/extension"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ddos"
@@ -212,9 +210,7 @@ type (
 			// inviter shares the link by hand.
 			EmailInvites bool `yaml:"emailInvites"`
 		} `yaml:"teams"`
-		// Projects are teams' projects and issues.
-		Projects ProjectsConfig `yaml:"projects"`
-		MCP      struct {
+		MCP struct {
 			// OpenAI's domain verification token for a plugin submission.
 			OpenAIAppsChallenge string `yaml:"openaiAppsChallenge"`
 		} `yaml:"mcp"`
@@ -267,6 +263,8 @@ type (
 )
 
 func New(cfg Config) (*App, error) {
+	// The edition's hooks run in the repository's transactions.
+	base.SetHooks(extension.Default().Hooks())
 	if err := checkJWTSecrets(cfg); err != nil {
 		return nil, err
 	}
@@ -444,15 +442,25 @@ func New(cfg Config) (*App, error) {
 		MCPSecret: cfg.Auth.MCPJWTSecret,
 	})
 
-	rateLimiter := svclimit.New(cfg.Projects.MaxCreatesPerMinute)
+	rateLimiter := svclimit.New()
+
+	for _, block := range unreadBlocks(cfg.ConfigSvc, extension.Default().Blocks()) {
+		zlog.Info().Str("block", block).Str("edition", extension.Default().Edition()).Msg("[app] ignored a config block nothing in this edition reads")
+	}
+	// What the edition adds: nothing in the open-source one.
+	edition, err := extension.Default().Build(extension.Core{Config: cfg.ConfigSvc, DB: db, Repo: repo, IDs: ids, PubSub: pubsubSvc, Bus: bus, Origin: cfg.App.BaseURL})
+	if err != nil {
+		return nil, err
+	}
 
 	gitQueue, err := newGitSyncQueue(cfg.Storage.StorageDir)
 	if err != nil {
 		return nil, fmt.Errorf("git sync queue: %w", err)
 	}
-	issueLinks := issueLinkCopier(cfg.Projects.Enabled, cfg.Projects.MaxLinksPerIssue, cfg.App.BaseURL, repo, pubsubSvc, ids)
 	crudCtrl := crud.New(crud.Params{
-		IssueLinks:       issueLinks,
+		Messages:         edition.Messages,
+		Follower:         edition.Follower,
+		Triggers:         edition.Triggers,
 		IDGen:            ids,
 		Repository:       repo,
 		Storage:          storageSvc,
@@ -471,7 +479,6 @@ func New(cfg Config) (*App, error) {
 		GitSync:          gitsync.New(),
 		GitQueue:         gitQueue,
 		MemoryPeers:      teamview.MemoryPeersFor(repo),
-		ProjectsEnabled:  cfg.Projects.Enabled,
 	})
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.
@@ -501,26 +508,10 @@ func New(cfg Config) (*App, error) {
 		BaseURL:                 cfg.App.BaseURL,
 		MaxInvitesPerDay:        cfg.Teams.MaxInvitesPerDay,
 		MaxInvitesPerUserPerDay: cfg.Teams.MaxInvitesPerUserPerDay,
-		ProjectsEnabled:         cfg.Projects.Enabled,
+		ProjectsEnabled:         edition.TeamProjects,
+		Follower:                edition.Follower,
 	})
-	projectCtrl := project.New(project.Params{
-		Repository: repo,
-		IDGen:      ids,
-		PubSub:     pubsubSvc,
-		Limiter:    rateLimiter,
-		Origin:     cfg.App.BaseURL,
-		Caps:       projectCaps(cfg.Projects),
-	})
-	issueCtrl := issue.New(issue.Params{
-		Repository: repo,
-		Agents:     taskAgentCtrl,
-		Tasks:      crudCtrl,
-		IDGen:      ids,
-		PubSub:     pubsubSvc,
-		Limiter:    rateLimiter,
-		Origin:     cfg.App.BaseURL,
-		Caps:       issueCaps(cfg.Projects),
-	})
+	served := edition.Served(extension.Services{Tasks: crudCtrl, Teams: teamCtrl, Agents: taskAgentCtrl})
 	startInvitationExpirySweep(appCtx, teamCtrl, invitationExpirySweep)
 	teamViewCtrl := teamview.New(teamview.Params{
 		Teams:      teamCtrl,
@@ -578,7 +569,7 @@ func New(cfg Config) (*App, error) {
 		workspace, workspaceOwner, contentID := agentworkspace.Resolve(context.Background(), repo, workspaceID, userID)
 		agentWorkspace := agentworkspace.New(agentworkspace.Deps{Repo: repo, IDs: ids, PubSub: pubsubSvc, Changed: crudCtrl.GitSyncChanged}, workspaceID, contentID, workspaceOwner, workspace)
 		memory := agentWorkspace.Memory()
-		tasks := agenttask.New(agenttask.Deps{Repo: repo, PubSub: pubsubSvc, Bus: bus, IDs: ids, Writers: crudCtrl, Names: taskAgentCtrl, Links: issueLinks}, workspaceID, workspaceOwner, workspace)
+		tasks := agenttask.New(agenttask.Deps{Repo: repo, PubSub: pubsubSvc, Bus: bus, IDs: ids, Writers: crudCtrl, Names: taskAgentCtrl, Messages: edition.Messages}, workspaceID, workspaceOwner, workspace)
 
 		srv := mcp.NewWorkspaceServer(
 			workspaceID,
@@ -639,8 +630,8 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetAgentSessions(tasks.Sessions())
 		srv.SetTaskBodies(tasks.UpdateBody)
-		if cfg.Projects.Enabled {
-			srv.SetTeamParts(mcp.TeamParts{Projects: projectCtrl, Issues: issueCtrl, Shares: teamCtrl})
+		if served.Workspace != nil {
+			served.Workspace(srv)
 		}
 		srv.StartPoller(tasks)
 		srv.StartPing()
@@ -692,7 +683,7 @@ func New(cfg Config) (*App, error) {
 		Repository: repo,
 		PubSub:     pubsubSvc,
 		IDGen:      ids,
-		Issues:     issueCtrl,
+		Targets:    served.Targets,
 	})
 	if err := eventConsumer.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start event consumer")
@@ -709,6 +700,10 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("subscribe the SSE forwarder to pubsub (id:%d): %w", entity.PubSubTopicCRUD, err)
 	}
+	var livePublishers []livestream.Publisher
+	if served.Live != nil {
+		livePublishers = append(livePublishers, served.Live)
+	}
 	go func() {
 		zlog.Info().Msg("[app] started central SSE event forwarder")
 		for eventMsg := range forwarderSub.Events {
@@ -718,7 +713,7 @@ func New(cfg Config) (*App, error) {
 			}
 
 			// Forwarded in the background, so a slow read never holds up the topic.
-			go livestream.ForwardCRUDEvent(context.Background(), repo, crudCtrl, bus, event)
+			go livestream.ForwardCRUDEvent(context.Background(), repo, crudCtrl, bus, event, livePublishers...)
 			go livestream.SyncPanoAssignees(context.Background(), crudCtrl, bus, event)
 			go livestream.NotifyTaskListeners(context.Background(), repo, taskListeners, event)
 		}
@@ -781,9 +776,6 @@ func New(cfg Config) (*App, error) {
 		Pano:       agentPano,
 		ForkMerger: forkMerger,
 		Launcher:   launcher,
-		Projects:   projectCtrl,
-		Issues:     issueCtrl,
-		Teams:      teamCtrl,
 		Agents:     mcpManager,
 		Notifier:   mcpManager,
 		TokenSvc:   tokenSvc,
@@ -796,9 +788,8 @@ func New(cfg Config) (*App, error) {
 
 		OpenAIAppsChallenge: cfg.MCP.OpenAIAppsChallenge,
 		TaskListeners:       taskListeners,
-		EventIssues:         issueCtrl,
 		RegisterTaskAgent:   taskAgentCtrl.Register,
-		ProjectsEnabled:     cfg.Projects.Enabled,
+		Extension:           served.CoreMCP,
 	}); err != nil {
 		return nil, fmt.Errorf("coremcp handler: %w", err)
 	}
@@ -843,8 +834,7 @@ func New(cfg Config) (*App, error) {
 		Hooks:            hookCtrl,
 		Teams:            teamCtrl,
 		TeamView:         teamViewCtrl,
-		Projects:         projectCtrl,
-		Issues:           issueCtrl,
+		Extension:        served.API,
 		AppConfig:        cfg.AppConfig,
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
 		OAuth2Logins:     oauth2Logins,
@@ -1347,7 +1337,7 @@ func publicFilesFirst(mux, fiber http.Handler) http.Handler {
 
 // migratedModels is every table AutoMigrate keeps in step with its model.
 func migratedModels() []any {
-	return []any{
+	return append([]any{
 		&model.Workspace{},
 		&model.Task{},
 		&model.Message{},
@@ -1413,16 +1403,7 @@ func migratedModels() []any {
 		&model.PanoDocShare{},
 		&model.TeamManagementActivity{},
 		&model.MemoryExclusion{},
-		&model.Project{},
-		&model.ProjectMilestone{},
-		&model.ProjectLink{},
-		&model.ProjectWorkspace{},
-		&model.Issue{},
-		&model.IssueActivity{},
-		&model.IssueLink{},
-		&model.IssueBlocker{},
-		&model.TeamIssueCounter{},
-	}
+	}, extension.Default().Models()...)
 }
 
 // teamMailer is the mailer team invitations are sent with; nil when email
@@ -1477,14 +1458,5 @@ func checkLimits(cfg Config) error {
 	case cfg.Teams.MaxSkillsPerWorkspace < 0:
 		return fmt.Errorf("teams.maxSkillsPerWorkspace: %d is negative", cfg.Teams.MaxSkillsPerWorkspace)
 	}
-	return checkProjects(cfg.Projects)
-}
-
-// issueLinkCopier copies the links of a task's messages onto its team issue;
-// nil, copying none, while projects are off.
-func issueLinkCopier(enabled bool, maxLinks int, origin string, repo issuelink.Repository, ps issuelink.Publisher, ids idgen.Service) *issuelink.Copier {
-	if !enabled {
-		return nil
-	}
-	return issuelink.New(issuelink.Params{Repository: repo, PubSub: ps, IDGen: ids, Origin: origin, MaxLinksPerIssue: maxLinks})
+	return nil
 }

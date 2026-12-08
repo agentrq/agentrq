@@ -10,12 +10,15 @@
 // commercial/internal/, which Go lets nothing outside this folder import.
 package commercial
 
-import "github.com/agentrq/agentrq/backend/internal/extension"
+import (
+	"github.com/agentrq/agentrq/backend/commercial/internal/projects"
+	"github.com/agentrq/agentrq/backend/internal/extension"
+)
 
 // Edition is the commercial edition's name.
 const Edition = "commercial"
 
 // Register adds the commercial edition to the core server's registry.
 func Register(r *extension.Registry) {
-	r.SetEdition(Edition)
+	r.Register(projects.Edition(Edition))
 }

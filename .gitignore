@@ -46,6 +46,9 @@ coverage.out
 
 # Generated test mocks
 backend/internal/service/mocks/
+# The commercial controllers' repository mocks, made in their packages: their
+# repositories span core and the projects repository.
+backend/commercial/internal/*/mock_repository_test.go
 
 # SQLite databases and WAL files
 *.db

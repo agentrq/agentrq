@@ -6,10 +6,11 @@ package mcp
 
 import (
 	"context"
-	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
-	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"strings"
 	"testing"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )

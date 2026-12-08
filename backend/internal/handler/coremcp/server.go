@@ -40,22 +40,10 @@ type WorkspaceServer struct {
 	pubsub       pubsub.Service
 	listeners    *TaskListeners
 	skills       *mcpskill.Set
-	// projects, issues and teams run the project and issue tools;
-	// registerAgent names the supervisor's agent in what they write.
-	projects      ProjectTools
-	issues        IssueTools
-	teams         TeamLister
+	// registerAgent names the supervisor's agent in what the extension's
+	// tools write.
 	registerAgent RegisterTaskAgent
-	eventIssues   EventIssues
-	// projectsEnabled is projects.enabled: off, the project and issue tools
-	// are neither registered nor named anywhere the server describes itself.
-	projectsEnabled bool
-}
-
-// EventIssues lists the issues an event's triggers created in the teams a
-// user is in, as the event's page lists them.
-type EventIssues interface {
-	ListEventIssues(ctx context.Context, userID, eventID int64) ([]entity.Issue, error)
+	extension     Extension
 }
 
 // ForkMerger is forkmerge.Merger: the merge REST runs too, so mergeFork stops
@@ -65,9 +53,8 @@ type ForkMerger interface {
 }
 
 // NewServer creates a single MCP server instance with tools that span all user-accessible endpoints.
-// Projects are on, as projects.enabled is by default.
 func NewServer(crudCtrl crud.Controller, baseURL string, pubsubSvc pubsub.Service) *WorkspaceServer {
-	return newServer(crudCtrl, baseURL, pubsubSvc, NewTaskListeners(), true)
+	return newServer(crudCtrl, baseURL, pubsubSvc, NewTaskListeners(), nil)
 }
 
 // The title and website match the registry manifest (serverManifest).
@@ -86,30 +73,30 @@ const (
 		"- `events`, `workflows`: let one workspace's task start tasks in another.\n" +
 		"- `machines`: agentrqd machines; launch or stop their agents.\n" +
 		"- `pano`: markdown docs every workspace shares.\n" +
-		projectsInstructions +
+		"%s" +
 		"IDs come from list and get results; never guess one.\n" +
 		"The skill at skill://agentrq/SKILL.md (skills/list, resources/read) is the full supervisor guide."
-	// projectsInstructions is the line of serverInstructions only a server
-	// with Projects on keeps.
-	projectsInstructions = "- `project`, `issue`: the person's teams' projects and issues; `issue` workOn starts a task on one.\n"
 )
 
-// instructionsFor is serverInstructions, without the project and issue
-// tools when Projects is off.
-func instructionsFor(projectsEnabled bool) string {
-	if projectsEnabled {
-		return serverInstructions
+// instructionsFor is serverInstructions with an extension's line, if any,
+// in its list of tools.
+func instructionsFor(e Extension) string {
+	return fmt.Sprintf(serverInstructions, e.Instructions)
+}
+
+// newServer is the server, with the extension extend builds on it; nil
+// extends nothing.
+func newServer(crudCtrl crud.Controller, baseURL string, pubsubSvc pubsub.Service, listeners *TaskListeners, extend func(Host) Extension) *WorkspaceServer {
+	ws := &WorkspaceServer{
+		crud:      crudCtrl,
+		pano:      crudCtrl,
+		baseURL:   baseURL,
+		pubsub:    pubsubSvc,
+		listeners: listeners,
 	}
-	return strings.Replace(serverInstructions, projectsInstructions, "", 1)
-}
-
-// isProjectTool reports whether name is a tool only a server with Projects
-// on has.
-func isProjectTool(name string) bool {
-	return name == "project" || name == "issue"
-}
-
-func newServer(crudCtrl crud.Controller, baseURL string, pubsubSvc pubsub.Service, listeners *TaskListeners, projectsEnabled bool) *WorkspaceServer {
+	if extend != nil {
+		ws.extension = extend(ws)
+	}
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:        "agentrq",
 		Title:       serverTitle,
@@ -124,7 +111,7 @@ func newServer(crudCtrl crud.Controller, baseURL string, pubsubSvc pubsub.Servic
 			},
 		},
 	}, &mcp.ServerOptions{
-		Instructions:       instructionsFor(projectsEnabled),
+		Instructions:       instructionsFor(ws.extension),
 		Capabilities:       skillsCapabilities(),
 		SubscribeHandler:   subscribeNothing,
 		UnsubscribeHandler: unsubscribeNothing,
@@ -138,18 +125,8 @@ func newServer(crudCtrl crud.Controller, baseURL string, pubsubSvc pubsub.Servic
 		return srv
 	}, &mcp.StreamableHTTPOptions{Stateless: true})
 
-	ws := &WorkspaceServer{
-		server:       srv,
-		streamServer: streamHandler,
-		crud:         crudCtrl,
-		pano:         crudCtrl,
-		baseURL:      baseURL,
-		pubsub:       pubsubSvc,
-		listeners:    listeners,
-		skills:       skillsFor(projectsEnabled),
-
-		projectsEnabled: projectsEnabled,
-	}
+	ws.server, ws.streamServer = srv, streamHandler
+	ws.skills = skillsFor(ws.toolNames())
 
 	ws.registerTools()
 	listeners.serve(srv)
@@ -490,12 +467,9 @@ func (s *WorkspaceServer) registerTools() {
 	mcp.AddTool(s.server, &mcp.Tool{Name: "workflows", Description: workflowsToolDescription, Annotations: mcphint.Overwrite("Manage workflows"), InputSchema: mcpevent.ActionInputSchema[WorkflowsToolParams](s.workflowsActions())}, s.handleWorkflowsTool)
 	mcp.AddTool(s.server, &mcp.Tool{Name: "machines", Description: machinesToolDescription, Annotations: mcphint.Overwrite("Manage machines and agents"), InputSchema: mcpevent.ActionInputSchema[MachinesToolParams](s.machinesActions())}, s.handleMachinesTool)
 	s.registerPanoTools()
-	if s.projectsEnabled {
-		mcp.AddTool(s.server, &mcp.Tool{Name: "project", Description: projectToolDescription, Annotations: mcphint.Overwrite("Manage a team's projects"), InputSchema: mcpevent.ActionInputSchema[ProjectToolParams](s.projectActions())}, s.handleProjectTool)
-		mcp.AddTool(s.server, &mcp.Tool{Name: "issue", Description: issueToolDescription, Annotations: mcphint.Overwrite("Manage a team's issues"), InputSchema: mcpevent.ActionInputSchema[IssueToolParams](s.issueActions())}, s.handleIssueTool)
-	}
+	s.registerExtension()
 	mcp.AddTool(s.server, &mcp.Tool{Name: "help", Description: helpToolDescription, Annotations: mcphint.Read("How to call these tools")}, s.handleHelpTool)
-	s.server.AddReceivingMiddleware(mcpevent.ActionToolsMiddleware(s.actionToolNames(), legacyTools))
+	s.server.AddReceivingMiddleware(mcpevent.ActionToolsMiddleware(s.isActionTool, legacyTools))
 	s.server.AddReceivingMiddleware(s.readOnlyToolsMiddleware)
 
 	// Resources, prompts and skills — see resources.go, task_resources.go,

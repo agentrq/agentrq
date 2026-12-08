@@ -384,7 +384,7 @@ func TestCloneWorksOnNoIssue(t *testing.T) {
 	if _, err := c.CloneTask(context.Background(), entity.CloneTeamTaskRequest{UserID: 2, TeamID: 10, TaskID: 1000, WorkspaceID: 201}); err != nil {
 		t.Fatal(err)
 	}
-	if f.created.Issue != nil {
-		t.Errorf("the clone works on issue %+v, want none", f.created.Issue)
+	if f.created.Task.IssueID != 0 {
+		t.Errorf("the clone works on issue %d, want none", f.created.Task.IssueID)
 	}
 }

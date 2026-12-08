@@ -39,7 +39,9 @@ tags:
   - name: Teams
   - name: Team mode
   - name: Team projects
+    description: Commercial edition only; its paths carry `x-edition` commercial. The open-source server answers them 404.
   - name: Team issues
+    description: Commercial edition only; its paths carry `x-edition` commercial. The open-source server answers them 404.
   - name: Workflows
   - name: Skills
   - name: Pano
@@ -2856,7 +2858,8 @@ paths:
       description: |
         The tasks the event's triggers created, and the issues they created
         in the team projects the caller is in, newest first. Issues come
-        without their descriptions.
+        without their descriptions. The open-source edition has no issues
+        and leaves `issues` out.
       responses:
         '200':
           description: OK
@@ -2870,6 +2873,7 @@ paths:
                     items: { $ref: '#/components/schemas/Task' }
                   issues:
                     type: array
+                    description: Commercial edition only.
                     items: { $ref: '#/components/schemas/Issue' }
 
   # ── Hooks ───────────────────────────────────────────────────────────────────
@@ -4282,6 +4286,7 @@ paths:
         '422': { $ref: '#/components/responses/TeamRefused' }
 
   /teams/{teamId}/projects:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
     get:
@@ -4328,6 +4333,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /teams/{teamId}/projects/{projectId}:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/ProjectId'
@@ -4377,6 +4383,7 @@ paths:
         '409': { $ref: '#/components/responses/TeamVersionConflict' }
 
   /teams/{teamId}/projects/{projectId}/milestones:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/ProjectId'
@@ -4402,6 +4409,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /teams/{teamId}/projects/{projectId}/milestones/{milestoneId}:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/ProjectId'
@@ -4439,6 +4447,7 @@ paths:
         '409': { $ref: '#/components/responses/TeamVersionConflict' }
 
   /teams/{teamId}/projects/{projectId}/links:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/ProjectId'
@@ -4465,6 +4474,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /teams/{teamId}/projects/{projectId}/links/{linkId}:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/ProjectId'
@@ -4480,6 +4490,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
 
   /teams/{teamId}/projects/{projectId}/workspaces:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/ProjectId'
@@ -4505,6 +4516,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /teams/{teamId}/projects/{projectId}/workspaces/{workspaceId}:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/ProjectId'
@@ -4521,6 +4533,7 @@ paths:
         '409': { $ref: '#/components/responses/TeamRefused' }
 
   /teams/{teamId}/issues:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
     get:
@@ -4571,6 +4584,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /teams/{teamId}/issues/{issueId}:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/IssueId'
@@ -4622,6 +4636,7 @@ paths:
         '409': { $ref: '#/components/responses/TeamVersionConflict' }
 
   /teams/{teamId}/issues/{issueId}/work:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/IssueId'
@@ -4648,6 +4663,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /teams/{teamId}/issues/{issueId}/tasks/{taskId}:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/IssueId'
@@ -4663,6 +4679,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
 
   /teams/{teamId}/issues/{issueId}/history:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/IssueId'
@@ -4684,6 +4701,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
 
   /teams/{teamId}/issues/{issueId}/links:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/IssueId'
@@ -4710,6 +4728,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /teams/{teamId}/issues/{issueId}/links/{linkId}:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/IssueId'
@@ -4725,6 +4744,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
 
   /teams/{teamId}/issues/{issueId}/blockers:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/IssueId'
@@ -4758,6 +4778,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
 
   /teams/{teamId}/issues/{issueId}/blockers/{blockerId}:
+    x-edition: commercial
     parameters:
       - $ref: '#/components/parameters/TeamId'
       - $ref: '#/components/parameters/IssueId'

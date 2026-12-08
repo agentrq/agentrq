@@ -52,7 +52,7 @@
  */
 export const WORKSPACE_TOOLS = Object.freeze(['task', 'memory', 'skills', 'workspace', 'siteTools', 'pano', 'help'])
 
-/** `backend/internal/handler/coremcp/`, across every file that registers a tool. */
+/** `backend/internal/handler/coremcp/`, across every file that registers a tool, and the commercial edition's `project` and `issue` (`backend/commercial/internal/projectmcp`). */
 export const SUPERVISOR_TOOLS = Object.freeze([
   'workspace',
   'task',

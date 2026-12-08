@@ -50,7 +50,7 @@ type DeleteEventParams struct {
 type CreateEventTriggerParams struct {
 	EventID          string `json:"eventId" jsonschema:"The event this trigger listens to"`
 	WorkspaceID      string `json:"workspaceId,omitempty" jsonschema:"The workspace the task is created in. Name this or projectId, not both"`
-	ProjectID        string `json:"projectId,omitempty" jsonschema:"A team project the trigger creates an issue in, not started, instead of a task in a workspace. Name this or workspaceId, not both; such a trigger takes no assignee, cronSchedule, allowAllCommands or emitEventId"`
+	ProjectID        string `json:"projectId,omitempty" jsonschema:"Commercial edition: a team project the trigger creates an issue in, not started, instead of a task in a workspace. Name this or workspaceId, not both; such a trigger takes no assignee, cronSchedule, allowAllCommands or emitEventId"`
 	Title            string `json:"title" jsonschema:"Task title. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
 	Body             string `json:"body,omitempty" jsonschema:"Task body. {{EVENT_PAYLOAD}} and {{EVENT_FAQ}} are replaced with what the publisher sent"`
 	Assignee         string `json:"assignee,omitempty" jsonschema:"enum: agent, human. Defaults to agent"`
@@ -70,7 +70,7 @@ type GetEventTriggerParams struct {
 type UpdateEventTriggerParams struct {
 	TriggerID        string `json:"triggerId" jsonschema:"Event trigger ID (base62)"`
 	WorkspaceID      string `json:"workspaceId,omitempty" jsonschema:"The workspace the task is created in. Name this or projectId, not both"`
-	ProjectID        string `json:"projectId,omitempty" jsonschema:"A team project the trigger creates an issue in, not started, instead of a task in a workspace. Name this or workspaceId, not both; such a trigger takes no assignee, cronSchedule, allowAllCommands or emitEventId"`
+	ProjectID        string `json:"projectId,omitempty" jsonschema:"Commercial edition: a team project the trigger creates an issue in, not started, instead of a task in a workspace. Name this or workspaceId, not both; such a trigger takes no assignee, cronSchedule, allowAllCommands or emitEventId"`
 	Title            string `json:"title" jsonschema:"Task title. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
 	Body             string `json:"body,omitempty" jsonschema:"Task body. {{EVENT_PAYLOAD}} and {{EVENT_FAQ}} are replaced with what the publisher sent"`
 	Assignee         string `json:"assignee,omitempty" jsonschema:"enum: agent, human. Defaults to agent"`
@@ -228,8 +228,8 @@ func (s *WorkspaceServer) handleListEventTasks(ctx context.Context, req *mcp.Cal
 		UserID:  getUserID(ctx),
 		EventID: parseID(args.EventID),
 	})
-	if err == nil && s.eventIssues != nil {
-		res.Issues, err = s.eventIssues.ListEventIssues(ctx, parseID(getUserID(ctx)), parseID(args.EventID))
+	if err == nil && s.extension.EventIssues != nil {
+		res.Issues, err = s.extension.EventIssues(ctx, parseID(getUserID(ctx)), parseID(args.EventID))
 	}
 	if err != nil {
 		return errorResponse(err), nil, nil

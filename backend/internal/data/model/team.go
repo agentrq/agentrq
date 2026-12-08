@@ -183,3 +183,6 @@ type TeamManagementActivity struct {
 	Details           string    `gorm:"type:text;not null"`
 	CreatedAt         time.Time `gorm:"index:idx_team_management_activities_team_id_created_at,priority:2"`
 }
+
+// What a team management activity records for a team's issue key.
+const TeamActivityIssueKeySet = "team.issueKeySet"

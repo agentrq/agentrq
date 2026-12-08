@@ -182,7 +182,7 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 	attachments, _ := c.repository.GetWorkspaceAttachments(ctx, req.ID)
 
 	// 2. Delete from DB (repository handles cascaded DB delete)
-	tctx, touched := base.WithTouchedIssues(ctx)
+	tctx, tell := base.Follow(c.follower, ctx)
 	if err := c.repository.DeleteWorkspace(tctx, req.ID, uid); err != nil {
 		return err
 	}
@@ -194,7 +194,7 @@ func (c *controller) DeleteWorkspace(ctx context.Context, req entity.DeleteWorks
 		ResourceID:   req.ID,
 		Actor:        entity.ActorHuman,
 	})
-	c.emitIssueSyncs(ctx, uid, touched.IDs())
+	tell(ctx, uid, 0)
 
 	// 3. Purge storage files
 	for _, a := range attachments {
@@ -295,7 +295,7 @@ func (c *controller) ArchiveWorkspace(ctx context.Context, req entity.ArchiveWor
 	}
 	now := time.Now()
 	m.ArchivedAt = &now
-	tctx, touched := base.WithTouchedIssues(ctx)
+	tctx, tell := base.Follow(c.follower, ctx)
 	updated, err := c.repository.ArchiveWorkspace(tctx, m)
 	if err == nil {
 		c.emitEvent(ctx, entity.CRUDEvent{
@@ -306,7 +306,7 @@ func (c *controller) ArchiveWorkspace(ctx context.Context, req entity.ArchiveWor
 			ResourceID:   updated.ID,
 			Actor:        entity.ActorHuman,
 		})
-		c.emitIssueSyncs(ctx, updated.UserID, touched.IDs())
+		tell(ctx, updated.UserID, 0)
 	}
 	return err
 }
