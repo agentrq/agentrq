@@ -125,13 +125,6 @@ describe('where the Me | Team switch goes', () => {
     expect(switchTarget(route('/teams/tm1/pano'), 'tm2')).toEqual({ path: '/teams/tm2/pano' });
   });
 
-  it('keeps Projects from team to team, and leaves them for Me, which has none', () => {
-    expect(switchTarget(route('/teams/tm1/projects/p1'), 'tm2')).toEqual({ path: '/teams/tm2/projects' });
-    expect(switchTarget(route('/teams/tm1/projects'), 'tm2')).toEqual({ path: '/teams/tm2/projects' });
-    expect(switchTarget(route('/teams/tm1/projects/p1'), '').path).not.toContain('projects');
-    expect(switchTarget(route('/teams/tm1/issues/PLT-1'), 'tm2')).toEqual({ path: '/teams/tm2/projects' });
-  });
-
   it('keeps a task list', () => {
     expect(switchTarget(route('/tasks/completed'), 'tm1')).toEqual({ path: '/teams/tm1/tasks/completed' });
     expect(switchTarget(route('/teams/tm1/tasks/active'), '')).toEqual({ path: '/tasks/active' });

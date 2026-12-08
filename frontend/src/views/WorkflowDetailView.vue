@@ -29,7 +29,7 @@ import { columnOffsets, enforceEdgeGaps, nodeWidth } from '../composables/useWor
 import DeleteModal from '../components/DeleteModal.vue';
 import LoadingState from '../components/LoadingState.vue';
 import { taskDotClass } from '../composables/useTaskStatusStyle';
-import { findTriggerProject, loadTriggerTeams } from '../composables/useTriggerProjects';
+import { triggerTargets } from '../edition';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import LoadMoreButton from '../components/LoadMoreButton.vue';
 
@@ -100,13 +100,17 @@ function workspaceName(id) {
   return workspaceLabel(workspacesById.value, id);
 }
 
+// A trigger into a project only where the edition has projects: elsewhere it
+// is not listed.
+const withoutForeignTargets = (list) => list.filter((t) => triggerTargets || !t.projectId);
+
 // The person's teams and projects, read only once a global trigger names a
 // project: a trigger into one creates an issue there and has no workspace.
 const triggerTeams = ref([]);
 
 function triggerTargetName(trigger) {
   if (!trigger.projectId) return workspaceName(trigger.workspaceId);
-  return findTriggerProject(triggerTeams.value, trigger.projectId)?.project.name ?? '(project out of reach)';
+  return triggerTargets.find(triggerTeams.value, trigger.projectId)?.project.name ?? '(project out of reach)';
 }
 
 // stepsByEvent groups the fan-out for each event.
@@ -171,7 +175,7 @@ async function loadGlobalTriggers() {
     const results = await Promise.all(frontier.map(async id => {
       try {
         const data = await fetchEventTriggers(id);
-        return [id, data.eventTriggers ?? []];
+        return [id, withoutForeignTargets(data.eventTriggers ?? [])];
       } catch {
         return [id, []];
       }
@@ -195,7 +199,7 @@ async function loadGlobalTriggers() {
   globalTriggers.value = Object.fromEntries(
     Object.entries(byEvent).filter(([, list]) => list.length > 0),
   );
-  if (Object.values(byEvent).some(list => list.some(t => t.projectId))) triggerTeams.value = await loadTriggerTeams();
+  if (Object.values(byEvent).some(list => list.some(t => t.projectId))) triggerTeams.value = await triggerTargets.load();
 }
 
 /**

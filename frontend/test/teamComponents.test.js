@@ -7,7 +7,6 @@
 // sharing, cloning, and the team's skills. Mounted for real, against a
 // mocked API.
 
-import { TIMELINE } from '../src/utils/projectGlyphs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createApp, defineComponent, h, nextTick, ref } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
@@ -1400,42 +1399,3 @@ describe('a team\'s analytics', () => {
   });
 });
 
-describe('a team\'s Projects in the navigation', () => {
-  it('shows Projects, lit on a project\'s page, and hides it where the server has projects off', async () => {
-    api.fetchTeamWorkspaces.mockResolvedValue({ workspaces: [] });
-    await mount(TeamSidebar, { path: '/teams/tm1/projects/p1', props: { showTooltip: vi.fn(), hideTooltip: vi.fn() } });
-    const projects = () => $$('[data-test=team-sidebar] > a').find((a) => text(a) === 'Projects');
-    expect(projects().classList.contains('bg-gray-200')).toBe(true);
-    // Work laid out over time, on the projects icons' 16px grid and 1px line.
-    expect(projects().querySelector('svg').getAttribute('viewBox')).toBe('0 0 16 16');
-    expect(projects().querySelector('svg').getAttribute('stroke-width')).toBe('1');
-    expect(projects().querySelector('path').getAttribute('d')).toBe(TIMELINE);
-    const tasks = $$('[data-test=team-sidebar] > a').find((a) => text(a) === 'Tasks');
-    expect(tasks.querySelector('svg').getAttribute('viewBox')).toBe('0 0 24 24');
-    // An issue's page is a part of Projects too.
-    await router.push('/teams/tm1/issues/PLT-12');
-    await flush();
-    expect(projects().classList.contains('bg-gray-200')).toBe(true);
-
-    useTeamStore().teams = [{ id: 'tm1', name: 'Core', version: 1, projectsEnabled: false }];
-    await flush();
-    expect(projects()).toBe(undefined);
-    expect($$('[data-test=team-sidebar] > a').map(text)).toEqual(['Tasks', 'Pano']);
-  });
-
-  it('drops "(read-only)" from the bar on the Projects and issue pages only, which members change', async () => {
-    rememberTeam('tm1');
-    await mount(TeamModeBar, { path: '/teams/tm1/projects', props: { name: 'Core' } });
-    expect(text($('[data-test=team-mode-bar]'))).toBe('Viewing Core Manage Back to Me');
-    expect($('[data-test=team-bar-read-only]')).toBe(null);
-    await router.push('/teams/tm1/projects/p1');
-    await flush();
-    expect($('[data-test=team-bar-read-only]')).toBe(null);
-    await router.push('/teams/tm1/issues/PLT-12');
-    await flush();
-    expect($('[data-test=team-bar-read-only]')).toBe(null);
-    await router.push('/teams/tm1/projectsx');
-    await flush();
-    expect(text($('[data-test=team-bar-read-only]'))).toBe('(read-only)');
-  });
-});

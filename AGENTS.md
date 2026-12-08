@@ -38,8 +38,8 @@ Each line says what the note will stop you getting wrong.
 - **[Desktop app](docs/agents/desktop.md)** — `desktop/`, and *any* frontend
   change, since the desktop app renders the same Vue app. Why a cross-origin
   API call can never carry the auth cookie, why `window.agentrq` is one file
-  member for member, and two traps that leave no trace in source — Tailwind's
-  scan root and the macOS title bar.
+  member for member, and three traps that leave no trace in source — Tailwind's
+  scan root, the macOS title bar and the `@edition` alias.
 - **The desktop app lives in
   [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop)**, with
   its notes. It pins this repository and builds `frontend/`,

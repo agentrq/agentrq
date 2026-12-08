@@ -16,7 +16,7 @@
             :aria-controls="open ? listId : null" :aria-activedescendant="open && !searchable && shown[active] ? optionId(active) : null"
             :aria-describedby="describedBy || null" :aria-invalid="invalid ? 'true' : null"
             :class="fieldClass(invalid)" class="flex items-center gap-2 text-left" @click="toggle">
-      <ProjectIcon v-if="selected?.kind === 'project'" :icon="selected.icon" :color="selected.color" size="md" />
+      <component :is="triggerTargets.Icon" v-if="selected?.kind === 'project'" :icon="selected.icon" :color="selected.color" size="md" />
       <svg v-else-if="selected" class="w-4 h-4 shrink-0 text-gray-500 dark:text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="WORKSPACE_GLYPH" /></svg>
       <span class="flex-1 min-w-0 truncate" :class="selected ? '' : 'text-gray-400 dark:text-zinc-600'" data-test="trigger-target-label">{{ selected?.label || placeholder }}</span>
       <span v-if="selected?.kind === 'project'" class="shrink-0 max-w-[45%] truncate text-xs text-gray-500 dark:text-zinc-400">{{ selected.team }}</span>
@@ -25,8 +25,8 @@
 
     <div v-if="open" data-test="trigger-target-menu"
          class="absolute top-full left-0 mt-1 z-[130] w-full min-w-[16rem] bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-700/70 rounded-xl shadow-[0_12px_32px_-8px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)] p-1">
-      <input v-if="searchable" ref="search" v-model="query" type="text" data-test="trigger-target-search" placeholder="Search workspaces and projects"
-             aria-label="Search workspaces and projects" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="true"
+      <input v-if="searchable" ref="search" v-model="query" type="text" data-test="trigger-target-search" :placeholder="`Search ${WHAT}`"
+             :aria-label="`Search ${WHAT}`" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="true"
              :aria-controls="listId" :aria-activedescendant="shown[active] ? optionId(active) : null"
              class="w-full mb-1 px-2 py-1.5 text-xs bg-gray-50 dark:bg-zinc-800/60 border border-gray-200 dark:border-zinc-700 rounded-md text-gray-900 dark:text-zinc-100 placeholder-gray-400 dark:placeholder-zinc-500 outline-none focus:border-gray-400 dark:focus:border-zinc-500" />
       <div ref="list" :id="listId" role="listbox" :aria-label="ariaLabel" class="max-h-72 overflow-y-auto custom-scrollbar">
@@ -41,14 +41,14 @@
             <span class="w-3.5 shrink-0 text-gray-900 dark:text-white">
               <svg v-if="it.value === modelValue" class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>
             </span>
-            <ProjectIcon v-if="it.kind === 'project'" :icon="it.icon" :color="it.color" />
+            <component :is="triggerTargets.Icon" v-if="it.kind === 'project'" :icon="it.icon" :color="it.color" />
             <svg v-else class="w-3.5 h-3.5 shrink-0 text-gray-500 dark:text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="WORKSPACE_GLYPH" /></svg>
             <span class="flex-1 min-w-0 truncate" :class="it.value === modelValue ? 'font-semibold' : 'font-medium'">{{ it.label }}</span>
             <span v-if="it.archived" class="shrink-0 text-[10px] font-semibold text-gray-400 dark:text-zinc-500">Archived</span>
           </div>
         </div>
         <div v-if="shown.length === 0" data-test="trigger-target-empty" class="px-2 py-1.5 text-xs text-gray-400 dark:text-zinc-500">
-          {{ items.length ? 'No match' : 'No workspaces or projects yet' }}
+          {{ items.length ? 'No match' : NONE }}
         </div>
       </div>
     </div>
@@ -57,9 +57,13 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import ProjectIcon from './projects/ProjectIcon.vue';
+import { triggerTargets } from '../edition';
 import { fieldClass } from '../utils/formStyles';
 import { SEARCH_THRESHOLD, isTypeaheadKey, stepIndex, typeaheadIndex } from '../composables/usePicker';
+
+// What the menu offers: workspaces, and projects where the edition has them.
+const WHAT = triggerTargets ? 'workspaces and projects' : 'workspaces';
+const NONE = triggerTargets ? 'No workspaces or projects yet' : 'No workspaces yet';
 
 // The app's workspace glyph: a stack, as a workspace holds a stack of tasks.
 const WORKSPACE_GLYPH = 'M6.429 9.75L2.25 12l4.179 2.25m0-4.5l5.571 3 5.571-3m-11.142 0L2.25 7.5 12 2.25l9.75 5.25-4.179 2.25m0 0L21.75 12l-4.179 2.25m0 0l4.179 2.25L12 21.75 2.25 16.5l4.179-2.25m11.142 0l-5.571 3-5.571-3';
@@ -74,8 +78,8 @@ const props = defineProps({
   id: { type: String, default: 'trigger-target' },
   describedBy: { type: String, default: '' },
   invalid: { type: Boolean, default: false },
-  ariaLabel: { type: String, default: 'Workspaces and projects' },
-  placeholder: { type: String, default: 'Select a workspace or a project…' },
+  ariaLabel: { type: String, default: triggerTargets ? 'Workspaces and projects' : 'Workspaces' },
+  placeholder: { type: String, default: triggerTargets ? 'Select a workspace or a project…' : 'Select a workspace…' },
 });
 const emit = defineEmits(['update:modelValue']);
 

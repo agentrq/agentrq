@@ -63,7 +63,7 @@ import { useRoute } from 'vue-router';
 import { useTeamStore } from '../stores/teamStore';
 import { lostTeam, mePath, teamWorkspaceList, teamWorkspaceSettings, useTeamMode } from '../composables/useTeamMode';
 import OwnerAvatar from './OwnerAvatar.vue';
-import { TIMELINE } from '../utils/projectGlyphs';
+import { teamSections } from '../edition';
 
 defineProps({
   expanded: { type: Boolean, default: true },
@@ -88,13 +88,13 @@ const COG = 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1
 const items = [
   // The board is the tasks page's other view, reached from its header.
   { label: 'Tasks', to: '/tasks/active', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2', active: () => (page().startsWith('/tasks/') || page().startsWith('/kanban')) && !route.query.workspace },
-  // The team's projects, unless the server's admin turned them off: work
-  // laid out over time, drawn on the projects icons' 16px grid.
-  { label: 'Projects', to: '/projects', projects: true, grid: 16, icon: TIMELINE, active: () => /^\/(projects|issues)(\/|$)/.test(page()) },
+  // The edition's sections, each lit on any of its pages, unless the team
+  // has it turned off.
+  ...teamSections.filter((s) => s.nav).map((s) => ({ ...s.nav, section: s, active: () => s.pattern.test(page()) })),
   { label: 'Pano', to: '/pano', transform: 'rotate(-5 12 12)', icon: 'M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM20 15h-4a1 1 0 0 0-1 1v4', active: () => page().startsWith('/pano') },
 ];
 
-const shownItems = computed(() => items.filter((i) => !i.projects || store.getTeam(teamId.value)?.projectsEnabled !== false));
+const shownItems = computed(() => items.filter((i) => !i.section || i.shown(store.getTeam(teamId.value))));
 
 const loaded = computed(() => teamId.value in store.workspacesByTeam);
 const workspaces = computed(() => teamWorkspaceList(store.workspacesOf(teamId.value)));
