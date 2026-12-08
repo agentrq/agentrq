@@ -25,10 +25,11 @@ Open **http://localhost:2026** in your browser.
 |---|---|
 | `latest` | Most recent build from `main` |
 | `<git-sha>` | Immutable build pinned to a specific commit |
+| `<version>`, `<major>.<minor>` | Release build, from a `v*` tag |
 | `dev` | Most recent build from `dev` |
 | `dev-commercial` | Most recent build from `dev`, as the commercial edition, for testing |
 
-Every image is the open-source edition except `dev-commercial`, the only one published as the commercial edition. To build the commercial edition yourself, run `docker build --build-arg EDITION=commercial .`.
+Every image is the open-source edition except `dev-commercial`, the only one published as the commercial edition. It is covered by the commercial licence (`LICENSE-COMMERCIAL`), not the AGPL. To build the commercial edition yourself, run `docker build --build-arg EDITION=commercial .`.
 
 ## Environment Variables
 

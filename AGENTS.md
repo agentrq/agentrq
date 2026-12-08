@@ -170,7 +170,7 @@ area they belong to — while adding a route, or a single API call.
   is published (images and release binaries), and
   `scripts/check-open-source-edition.sh` fails a publishing workflow otherwise.
   The one exception is the `dev-commercial` image, from its own job in
-  `docker-dev.yml`; no other tag or workflow may build the commercial edition.
+  `docker-dev.yml`; no other tag or workflow may publish the commercial edition.
 - **Never relax backend CORS to accommodate the desktop app.** It does not need
   it — see [the desktop note](docs/agents/desktop.md) — and doing so widens the
   attack surface of every deployment.
