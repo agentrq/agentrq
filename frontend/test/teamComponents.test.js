@@ -356,7 +356,13 @@ describe('the Me | Team switch', () => {
     const button = $('[data-test=team-switcher] > button');
     expect(button.getAttribute('aria-label')).toBe('Me');
     expect($('[data-test=team-badge]')).toBe(null);
+    // The click stops at its button: in a browser, the menu's click-outside,
+    // listening on <body> by the time the click got there, shut it at once.
+    const body = vi.fn();
+    document.body.addEventListener('click', body);
     await click(button);
+    document.body.removeEventListener('click', body);
+    expect(body).not.toHaveBeenCalled();
     expect([...$$('[role=menuitem]')].find((b) => text(b) === 'Me').querySelector('svg')).not.toBe(null);
     await click(button);
     expect($('[data-test=team-menu]')).toBe(null);
@@ -637,6 +643,18 @@ describe('the picker', () => {
     expect(document.activeElement).toBe(trigger());
   });
 
+  it('closes once its trigger is scrolled out of sight, leaving the focus where it is', async () => {
+    await pick(people, {}, 'u1');
+    await click(trigger());
+    $('[data-test=picker-search]')?.blur();
+    trigger().blur();
+    trigger().getBoundingClientRect = () => ({ left: 10, right: 110, top: -60, bottom: -32, width: 100, height: 28 });
+    document.dispatchEvent(new Event('scroll'));
+    await flush();
+    expect($('[data-test=picker-menu]')).toBe(null);
+    expect(document.activeElement).not.toBe(trigger());
+  });
+
   it('keeps one face slot on every row once any row has a face, hidden from the row\'s name', async () => {
     await pick(people);
     await click(trigger());
@@ -657,9 +675,53 @@ describe('the picker', () => {
     const owners = [alice, bob, { userId: 'u3', name: 'Cy' }, { userId: 'u4', name: 'Di' }];
     await pick([{ value: '', label: 'All workspaces' }, { value: 'api', label: 'api', owners }], { align: 'right' }, 'api');
     expect(trigger().querySelectorAll('[data-test=owner-avatar]').length).toBe(3);
-    await click(trigger());
-    expect($('[data-test=picker-menu]').className).toContain('right-0');
+    // Its right edge on the trigger's: a 256px menu under a 120px button.
+    const realRect = Element.prototype.getBoundingClientRect;
+    trigger().getBoundingClientRect = () => ({ left: 680, right: 800, top: 100, bottom: 138, width: 120, height: 38 });
+    Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
+      return { left: parseFloat(this.style.left) || 0, top: parseFloat(this.style.top) || 0, width: 256, height: 120 };
+    };
+    try {
+      await click(trigger());
+      expect($('[data-test=picker-menu]').style.left).toBe(`${800 - 256}px`);
+    } finally {
+      Element.prototype.getBoundingClientRect = realRect;
+    }
     expect(text(options()[1])).toContain('+1');
+  });
+
+  it('floats its menu inside the window, re-placed as a search shortens it, and names a cut-off choice', async () => {
+    // A filter by the right edge of a phone ran past the window and widened the page.
+    const realRect = Element.prototype.getBoundingClientRect;
+    const [width, height] = [window.innerWidth, window.innerHeight];
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 768 });
+    await pick(many);
+    trigger().getBoundingClientRect = () => ({ left: 340, right: 382, top: 700, bottom: 738, width: 42, height: 38 });
+    Element.prototype.getBoundingClientRect = function getBoundingClientRect() {
+      return { left: parseFloat(this.style.left) || 0, top: parseFloat(this.style.top) || 0, width: 256, height: 40 + this.querySelectorAll('[role=option]').length * 30 };
+    };
+    try {
+      await click(trigger());
+      const menu = $('[data-test=picker-menu]');
+      expect(menu.style.position).toBe('fixed');
+      expect(menu.style.left).toBe(`${390 - 256 - 8}px`);
+      expect(menu.style.top).toBe(`${700 - 8 - 40 - many.length * 30}px`);
+      const search = $('[data-test=picker-search]');
+      search.value = 'golf';
+      search.dispatchEvent(new Event('input'));
+      await flush();
+      expect(menu.style.top).toBe(`${700 - 8 - 40 - 30}px`);
+      const label = $('[data-test=picker-option-label]');
+      Object.defineProperty(label, 'clientWidth', { configurable: true, value: 50 });
+      Object.defineProperty(label, 'scrollWidth', { configurable: true, value: 90 });
+      label.dispatchEvent(new MouseEvent('mouseenter'));
+      expect(label.title).toBe('Golf');
+    } finally {
+      Element.prototype.getBoundingClientRect = realRect;
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: height });
+    }
   });
 
   it('says what to choose when nothing is chosen, and fills a form row as a block', async () => {

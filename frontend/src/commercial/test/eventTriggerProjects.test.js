@@ -249,6 +249,17 @@ describe('TriggerTargetPicker', () => {
     expect(q(el, 'trigger-target-menu')).not.toBeNull()
   })
 
+  it('floats over the page, and lets go once its button is scrolled out of sight', async () => {
+    const { el, button } = await picker()
+    button.click()
+    await flush()
+    expect(q(el, 'trigger-target-menu').style.position).toBe('fixed')
+    button.getBoundingClientRect = () => ({ top: -80, bottom: -40, left: 10, right: 210, width: 200, height: 40 })
+    document.dispatchEvent(new Event('scroll'))
+    await flush()
+    expect(q(el, 'trigger-target-menu')).toBeNull()
+  })
+
   it('says when there is nothing to pick', async () => {
     const { el, button } = await picker({ workspaces: [], teams: [{ id: 't9', name: 'Empty' }] })
     button.click()

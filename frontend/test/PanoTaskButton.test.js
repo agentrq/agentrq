@@ -59,8 +59,9 @@ const click = async (node) => {
   await settle();
 };
 const button = (el) => el.querySelector('[data-test="pano-to-task"]');
-const menu = (el) => el.querySelector('[data-test="pano-to-task-menu"]');
-const items = (el) => [...el.querySelectorAll('[data-test="pano-to-task-workspace"]')];
+// The menu is in <body>, beside the page.
+const menu = () => document.querySelector('[data-test="pano-to-task-menu"]');
+const items = () => [...document.querySelectorAll('[data-test="pano-to-task-workspace"]')];
 
 beforeEach(() => {
   while (apps.length) apps.pop().unmount();
@@ -81,10 +82,25 @@ describe('making a doc a task', () => {
     expect(menu(el)).toBeNull();
   });
 
+  it('floats over the page, and closes on Escape with the focus on its button, only it', async () => {
+    const el = await mount({ doc: { id: 'd1', title: 'Plan', markdown: 'x' } });
+    const page = vi.fn();
+    document.addEventListener('keydown', page);
+    await click(button(el));
+    expect(menu(el).style.position).toBe('fixed');
+    button(el).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await nextTick();
+    expect(menu(el)).toBeNull();
+    expect(page).not.toHaveBeenCalled();
+    document.removeEventListener('keydown', page);
+  });
+
   it('closes the list on a click anywhere else', async () => {
     const el = await mount({ doc: { id: 'd1', title: 'Plan', markdown: 'x' } });
     await click(button(el));
     expect(menu(el)).not.toBeNull();
+    await click(menu().querySelector('p')); // Inside it, though in <body>: stays.
+    expect(menu()).not.toBeNull();
     await click(document.body);
     expect(menu(el)).toBeNull();
   });
