@@ -260,6 +260,12 @@ export const followsTask = (issue) => Boolean(issue.openTaskId);
 /** The people filter's own choices; any other value is a member's userId, and '' is anyone. */
 export const PEOPLE = { mine: 'mine', worked: 'worked', unassigned: 'unassigned' };
 
+/**
+ * A project's or issue's header actions: shown while the pointer is over the header or focus
+ * is inside it, and always on touch. Opacity keeps their space, so the title never moves.
+ */
+export const TITLE_ACTIONS = 'flex items-center gap-1 opacity-0 group-hover/title:opacity-100 group-focus-within/title:opacity-100 pointer-coarse:opacity-100 transition-opacity duration-150 motion-reduce:transition-none';
+
 export const LOCKED_TIP = 'Its status follows its task, so it moves on its own';
 
 /** Lowest `sortOrder` first; equal ones keep the order they came in. */

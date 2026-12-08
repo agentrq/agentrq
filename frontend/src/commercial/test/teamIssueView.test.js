@@ -8,6 +8,8 @@
 // their own, and here only what they take and emit matters.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { TITLE_ACTIONS } from '../utils/projects';
+import { useTooltipStore } from '../../stores/tooltipStore';
 import { createApp, defineComponent, h, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { createRouter, createMemoryHistory } from 'vue-router';
@@ -231,6 +233,94 @@ afterEach(() => {
 });
 
 describe('TeamIssueView', () => {
+  it('keeps Edit and Delete hidden until the header is hovered or holds focus', async () => {
+    api.getIssue.mockResolvedValue(detail());
+    await mount();
+
+    const actions = $('[data-test="issue-actions"]');
+    expect($('[data-test="issue-header"]').classList).toContain('group/title');
+    expect(actions.classList).toContain('shrink-0');
+    for (const c of TITLE_ACTIONS.split(' ')) expect(actions.classList).toContain(c);
+    expect([...actions.querySelectorAll('button')].map((b) => b.dataset.test)).toEqual(['issue-edit', 'issue-delete']);
+  });
+
+  it('keeps Work on it always shown at the right of the title row, after the hover-only icons', async () => {
+    api.getIssue.mockResolvedValue(detail({ tasks: [DONE_TASK] }));
+    await mount();
+
+    const work = $('[data-test="work-open"]');
+    // Not one of the hover-only icons: they fade in beside it, keeping their space.
+    expect(work.closest('[data-test="issue-actions"]')).toBeNull();
+    expect(work.closest('[data-test="issue-header"]')).not.toBeNull();
+    expect(work.previousElementSibling).toBe($('[data-test="issue-actions"]'));
+    expect(work.nextElementSibling).toBeNull();
+    expect(work.getAttribute('aria-label')).toBe('Work on it in my workspace');
+    expect(work.getAttribute('aria-keyshortcuts')).toBe('S');
+    expect([...work.querySelectorAll('span')].map((s) => s.textContent)).toEqual(['Work on it in my workspace', 'Work on it']);
+    // The section below has no second way to do it.
+    expect($('[data-test="issue-working"] [aria-label="Work on it in my workspace"]')).toBeNull();
+
+    work.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(useTooltipStore().text).toBe('Work on it in my workspace · S');
+    work.dispatchEvent(new MouseEvent('mouseleave'));
+  });
+
+  it('S works on the issue', async () => {
+    api.getIssue.mockResolvedValue(detail({ tasks: [DONE_TASK] }));
+    await mount();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true }));
+    await flush();
+    expect(stub('WorkOnIssueModal').props.show).toBe(true);
+  });
+
+  it('S does nothing while a task is open, as its button is disabled, whose tooltip says why in a few words', async () => {
+    api.getIssue.mockResolvedValue(detail());
+    await mount();
+    const work = $('[data-test="work-open"]');
+    expect(work.disabled).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true }));
+    await flush();
+    expect(stub('WorkOnIssueModal').props.show).toBe(false);
+
+    work.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(useTooltipStore().text).toBe('One open task at a time');
+    work.dispatchEvent(new MouseEvent('mouseleave'));
+  });
+
+  it('S and C open nothing over a dialog of the page', async () => {
+    api.getIssue.mockResolvedValue(detail({ tasks: [DONE_TASK] }));
+    await mount();
+    const press = async (key) => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      await flush();
+    };
+    for (const [open, close] of [['issue-edit', 'EditIssueModal'], ['issue-delete', 'delete:Delete issue'], ['issue-add-link', 'AddLinkModal'], ['add-subissue', 'NewIssueModal']]) {
+      await click($(`[data-test=${open}]`));
+      await press('s');
+      expect(stub('WorkOnIssueModal').props.show, open).toBe(false);
+      await press('c');
+      // A new issue asked from here stays a sub-issue; C opens no other.
+      expect(stub('NewIssueModal').props.show, open).toBe(close === 'NewIssueModal');
+      if (close === 'NewIssueModal') expect(stub('NewIssueModal').props.parentId).toBe('i1');
+      await emit(close, 'close');
+    }
+    await press('s');
+    expect(stub('WorkOnIssueModal').props.show).toBe(true);
+    await press('c');
+    expect(stub('NewIssueModal').props.show).toBe(false);
+  });
+
+  it('S and C do nothing on an issue that has not loaded', async () => {
+    api.getIssue.mockRejectedValueOnce(failure(500));
+    await mount();
+    expect($('[data-test="issue-failed"]')).not.toBeNull();
+    for (const key of ['s', 'c']) window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    api.getIssue.mockResolvedValue(detail({ tasks: [DONE_TASK] }));
+    await click($('[data-test="issue-retry"]'));
+    expect(stub('WorkOnIssueModal').props.show).toBe(false);
+    expect(stub('NewIssueModal').props.show).toBe(false);
+  });
+
   it('shows the issue: its heading, properties, description, sub-issues, who worked on it, links and history', async () => {
     api.getIssue.mockResolvedValue(detail({ issue: { ...ISSUE, subIssues: 3, subIssuesCompleted: 1 } }));
     await mount();
@@ -331,7 +421,7 @@ describe('TeamIssueView', () => {
     expect(text($('[data-test="issue-links"] h2'))).toBe('Links 0');
     expect(stub('LinkGroups').props.links).toEqual([]);
     expect($('[data-test="issue-add-link"]')).not.toBeNull();
-    expect(text($('[data-test="issue-no-tasks"]'))).toContain('No one yet');
+    expect(text($('[data-test="issue-no-tasks"]'))).toBe("No one yet. Use Work on it above, and your workspace's agent picks it up.");
     expect($('[data-test="work-open"]').disabled).toBe(false);
     expect($('[data-test="work-open"]').getAttribute('aria-describedby')).toBeNull();
     expect($('[data-test="open-task-note"]')).toBeNull();
@@ -925,7 +1015,7 @@ describe('TeamIssueView', () => {
     await flush();
     expect(typing.defaultPrevented).toBe(false);
     field.remove();
-    for (const [open, close] of [['issue-edit', 'EditIssueModal'], ['issue-delete', null], ['add-subissue', 'NewIssueModal']]) {
+    for (const [open, close] of [['issue-edit', 'EditIssueModal'], ['issue-add-link', 'AddLinkModal'], ['issue-delete', null], ['add-subissue', 'NewIssueModal']]) {
       await click($(`[data-test=${open}]`));
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
       await flush();

@@ -7,7 +7,7 @@
   <!-- A row of quick reactions, and optionally a way to the system's full
        emoji keyboard. Where it opens is the parent's to say: it is absolutely
        positioned inside whatever relative box it is dropped into. -->
-  <div v-click-outside="() => $emit('close')" @keydown.esc="$emit('close')"
+  <div v-click-outside="() => emit('close')"
        role="menu" aria-label="Emoji"
        class="absolute z-50 flex items-center gap-0.5 p-1 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-full shadow-xl animate-in fade-in">
     <button v-for="emoji in QUICK_REACTIONS" :key="emoji" type="button" role="menuitem"
@@ -26,11 +26,14 @@
 
 <script setup>
 import { QUICK_REACTIONS } from '../composables/useEmojiReactions';
+import { useMenuEscape } from '../composables/useMenuEscape';
 
 defineProps({
   /** Offer the system's emoji keyboard after the quick reactions. */
   showMore: { type: Boolean, default: false },
 });
 
-defineEmits(['pick', 'more', 'close']);
+const emit = defineEmits(['pick', 'more', 'close']);
+
+useMenuEscape(() => true, () => emit('close'));
 </script>

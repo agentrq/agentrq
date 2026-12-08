@@ -10,7 +10,7 @@
  * editor for it — or, at /pano/new, for a doc not written yet. Thin on purpose:
  * the rules are in `usePano`, where they are tested.
  */
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import { QUIET_DANGER_COLORS } from '../utils/formStyles'
 import { useRoute, useRouter } from 'vue-router'
@@ -33,6 +33,8 @@ import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import DeleteModal from '../components/DeleteModal.vue'
 import PanoSharing from '../components/PanoSharing.vue'
+import { useAnchoredMenu } from '../composables/useAnchoredMenu'
+import { useMenuEscape } from '../composables/useMenuEscape'
 
 const route = useRoute()
 const router = useRouter()
@@ -74,6 +76,16 @@ const mentionOptions = computed(() => {
 // The open menu of a checklist item: which item, where, and its task if assigned.
 const itemMenu = ref(null)
 let itemMenuButton = null
+// Fixed beside its item's button, inside the window: see useAnchoredMenu.
+const itemMenuTrigger = shallowRef(null)
+const itemMenuEl = ref(null)
+const itemMenuOpen = computed(() => !!itemMenu.value)
+useAnchoredMenu({ open: itemMenuOpen, trigger: itemMenuTrigger, menu: itemMenuEl, away: () => closeItemMenu() })
+useMenuEscape(() => itemMenuOpen.value, () => {
+  const button = itemMenuButton
+  closeItemMenu()
+  button?.focus()
+})
 const pendingDelete = ref(false)
 const draftFileInput = ref(null)
 const attachInput = ref(null)
@@ -219,12 +231,9 @@ function openItemMenu(container, button) {
   closeItemMenu()
   const item = button.parentElement
   const chip = [...item.querySelectorAll('a.pano-assignee')].find((a) => a.closest('li') === item)
-  const paper = container.closest('article').getBoundingClientRect()
-  const at = button.getBoundingClientRect()
+  itemMenuTrigger.value = button
   itemMenu.value = {
     index: panoCheckboxIndex(container, button.previousElementSibling),
-    top: at.bottom - paper.top + 4,
-    left: Math.max(at.left - paper.left, 8),
     task: chip && { path: chip.dataset.panoTask, id: chip.dataset.panoTask.split('/').pop(), status: chip.dataset.status, name: chip.childNodes[1].textContent, manual: 'manual' in chip.dataset },
   }
   itemMenuButton = button
@@ -489,9 +498,8 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
           <PanoProgress :doc="doc" class="mt-4 max-w-sm" />
           <div class="my-5 border-t border-black/10"></div>
           <div ref="bodyEl" data-test="pano-body" class="md-body text-[14px] break-words [&_img]:max-w-full [&_img]:rounded [&_img]:cursor-zoom-in [&_a_img]:cursor-pointer" v-html="body" @click="onBodyClick"></div>
-          <div v-if="itemMenu" v-click-outside="closeItemMenu" data-test="pano-item-menu" role="menu" @keydown.esc="closeItemMenu()"
-            :style="{ top: `${itemMenu.top}px`, left: `${itemMenu.left}px` }"
-            class="absolute z-30 w-64 max-h-72 overflow-y-auto custom-scrollbar bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-lg py-1 text-left shadow-lg">
+          <div v-if="itemMenu" ref="itemMenuEl" v-click-outside="closeItemMenu" data-test="pano-item-menu" role="menu"
+            class="fixed top-0 left-0 z-[130] w-64 max-h-72 overflow-y-auto custom-scrollbar bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 rounded-lg py-1 text-left shadow-lg">
             <template v-if="itemMenu.task">
               <p :class="menuHeader">Assigned</p>
               <a :href="itemMenu.task.path" data-test="pano-item-task" role="menuitem" @click.prevent="openTask(itemMenu.task.path)" class="flex items-center gap-2 px-3 py-1.5 text-xs text-gray-700 dark:text-zinc-200 hover:bg-gray-100 dark:hover:bg-zinc-800 min-w-0">

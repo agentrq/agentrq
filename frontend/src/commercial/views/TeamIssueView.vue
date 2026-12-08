@@ -40,31 +40,44 @@
         <button type="button" class="shrink-0 font-semibold underline underline-offset-2" data-test="issue-reload" @click="reload">Reload</button>
       </div>
 
-      <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
-        <div class="flex flex-col min-w-0 flex-1">
-          <nav class="flex items-center gap-1.5 text-xs text-gray-500 dark:text-zinc-400 mb-1 min-w-0" aria-label="Breadcrumb">
-            <router-link :to="projectLink" class="inline-flex items-center gap-1.5 min-w-0 hover:text-gray-900 dark:hover:text-zinc-100" data-test="issue-project-crumb">
-              <ProjectIcon :icon="project?.icon" :color="project?.color" />
-              <span class="truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ issue.projectName }}</span>
-            </router-link>
-            <span class="text-gray-300 dark:text-zinc-600" aria-hidden="true">/</span>
-            <span class="shrink-0 font-medium tabular-nums [text-box:trim-both_cap_alphabetic]" data-test="issue-ident">{{ issue.identifier }}</span>
-          </nav>
-          <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 leading-tight break-words" data-test="issue-heading">{{ issue.title }}</h1>
-          <!-- While anything it waits on is open; its status stays its own. -->
-          <p v-if="waitingOn.length" class="mt-1.5 flex items-center gap-1.5 min-w-0 text-xs text-gray-500 dark:text-zinc-400" data-test="issue-waiting">
-            <BlockedMark :label="waitingTip" decorative />
-            <span class="min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">Waiting on <router-link :to="issueLink(waitingOn[0])" class="font-medium tabular-nums text-gray-800 dark:text-zinc-200 hover:underline" data-test="issue-waiting-first">{{ waitingOn[0].identifier }}</router-link><template v-if="waitingOn.length > 1"> and <button type="button" class="font-medium text-gray-800 dark:text-zinc-200 hover:underline outline-none focus-visible:underline" data-test="issue-waiting-more" :aria-label="`and ${waitingOn.length - 1} more: ${waitingTip}`" @click="showBlockers">{{ waitingOn.length - 1 }} more</button></template></span>
-          </p>
-        </div>
-        <div class="shrink-0 flex items-center gap-1">
-          <button type="button" :class="ICON_BUTTON" aria-label="Edit issue" data-test="issue-edit" @mouseenter="tip($event, 'Edit title and description')" @mouseleave="tooltip.hide()" @click="editing = true">
-            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="PENCIL" /></svg>
-          </button>
-          <button type="button" :class="ICON_BUTTON" class="hover:!text-red-600 dark:hover:!text-red-400" aria-label="Delete issue" data-test="issue-delete"
-                  @mouseenter="tip($event, 'Delete')" @mouseleave="tooltip.hide()" @click="deleting = true">
-            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="TRASH" /></svg>
-          </button>
+      <!-- On a phone the breadcrumb shares the top line with the actions and
+           the title takes the whole width under them; wider, the actions sit
+           beside the title. -->
+      <div class="group/title w-full px-4 py-2 mb-6 shrink-0 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4" data-test="issue-header">
+        <nav class="col-start-1 row-start-1 self-center @min-[40rem]:self-start flex items-center gap-1.5 text-xs text-gray-500 dark:text-zinc-400 @min-[40rem]:mb-1 min-w-0" aria-label="Breadcrumb">
+          <router-link :to="projectLink" class="inline-flex items-center gap-1.5 min-w-0 hover:text-gray-900 dark:hover:text-zinc-100" data-test="issue-project-crumb">
+            <ProjectIcon :icon="project?.icon" :color="project?.color" />
+            <span class="truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">{{ issue.projectName }}</span>
+          </router-link>
+          <span class="text-gray-300 dark:text-zinc-600" aria-hidden="true">/</span>
+          <span class="shrink-0 font-medium tabular-nums [text-box:trim-both_cap_alphabetic]" data-test="issue-ident">{{ issue.identifier }}</span>
+        </nav>
+        <h1 class="col-span-2 @min-[40rem]:col-span-1 mt-2 @min-[40rem]:mt-0 text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 leading-tight break-words" data-test="issue-heading">{{ issue.title }}</h1>
+        <!-- While anything it waits on is open; its status stays its own. -->
+        <p v-if="waitingOn.length" class="col-span-2 @min-[40rem]:col-span-1 mt-1.5 flex items-center gap-1.5 min-w-0 text-xs text-gray-500 dark:text-zinc-400" data-test="issue-waiting">
+          <BlockedMark :label="waitingTip" decorative />
+          <span class="min-w-0 truncate [text-box:trim-both_cap_alphabetic] py-1 -my-1">Waiting on <router-link :to="issueLink(waitingOn[0])" class="font-medium tabular-nums text-gray-800 dark:text-zinc-200 hover:underline" data-test="issue-waiting-first">{{ waitingOn[0].identifier }}</router-link><template v-if="waitingOn.length > 1"> and <button type="button" class="font-medium text-gray-800 dark:text-zinc-200 hover:underline outline-none focus-visible:underline" data-test="issue-waiting-more" :aria-label="`and ${waitingOn.length - 1} more: ${waitingTip}`" @click="showBlockers">{{ waitingOn.length - 1 }} more</button></template></span>
+        </p>
+        <!-- Why "Work on it" is off: one open task at a time. -->
+        <p v-if="openNote" id="issue-open-note" class="col-span-2 @min-[40rem]:col-span-1 mt-1.5 text-xs text-gray-500 dark:text-zinc-400" data-test="open-task-note">{{ openNote }}</p>
+        <!-- The edit and delete icons show on hover, keeping their space, so the
+             primary action beside them, always shown, never moves. -->
+        <div class="col-start-2 row-start-1 @min-[40rem]:row-end-4 flex items-center gap-2">
+          <div class="shrink-0" :class="TITLE_ACTIONS" data-test="issue-actions">
+            <button type="button" :class="ICON_BUTTON" aria-label="Edit issue" data-test="issue-edit" @mouseenter="tip($event, 'Edit title and description')" @mouseleave="tooltip.hide()" @click="editing = true">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="PENCIL" /></svg>
+            </button>
+            <button type="button" :class="ICON_BUTTON" class="hover:!text-red-600 dark:hover:!text-red-400" aria-label="Delete issue" data-test="issue-delete"
+                    @mouseenter="tip($event, 'Delete')" @mouseleave="tooltip.hide()" @click="deleting = true">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="TRASH" /></svg>
+            </button>
+          </div>
+          <PageActionButton class="disabled:cursor-not-allowed" data-test="work-open" aria-label="Work on it in my workspace" aria-keyshortcuts="S"
+                            :aria-describedby="openNote ? 'issue-open-note' : undefined" :disabled="!!openTask"
+                            @mouseenter="tip($event, openTask ? 'One open task at a time' : 'Work on it in my workspace · S')" @mouseleave="tooltip.hide()" @click="workOnIt">
+            <span class="hidden @min-[48rem]:inline">Work on it in my workspace</span>
+            <span class="@min-[48rem]:hidden">Work on it</span>
+          </PageActionButton>
         </div>
       </div>
 
@@ -168,16 +181,7 @@
           <!-- Every task linked to it, the open one on top, then the newest:
                everyone who worked on it, with their agent. -->
           <section data-test="issue-working">
-            <div :class="SECTION_ROW">
-              <h2 :class="SECTION" class="!mb-0">Worked on by <span class="font-normal text-gray-400 dark:text-zinc-500 tabular-nums">{{ tasks.length }}</span></h2>
-              <button type="button" :class="CHAT_SECONDARY_BUTTON" class="disabled:opacity-40 disabled:cursor-not-allowed" data-test="work-open"
-                      aria-label="Work on it in my workspace" :aria-describedby="openNote ? 'issue-open-note' : undefined" :disabled="!!openTask" @click="working = true">
-                <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" /></svg>
-                <span class="hidden @min-[40rem]:inline">Work on it in my workspace</span>
-                <span class="@min-[40rem]:hidden">Work on it</span>
-              </button>
-            </div>
-            <p v-if="openNote" id="issue-open-note" class="-mt-1 mb-2 text-[11px] text-gray-400 dark:text-zinc-500" data-test="open-task-note">{{ openNote }}</p>
+            <h2 :class="SECTION">Worked on by <span class="font-normal text-gray-400 dark:text-zinc-500 tabular-nums">{{ tasks.length }}</span></h2>
             <ul class="-mx-2">
               <li v-for="t in tasks" :key="t.taskId" class="group relative flex items-center" data-test="issue-task">
                 <router-link :to="link(`/workspaces/${t.workspace.workspaceId}/tasks/${t.taskId}`)" :title="t.title"
@@ -206,7 +210,7 @@
                 </button>
               </li>
             </ul>
-            <p v-if="!tasks.length" class="py-2 text-[12px] text-gray-500 dark:text-zinc-400" data-test="issue-no-tasks">No one yet. Work on it in one of your workspaces, and its agent picks it up.</p>
+            <p v-if="!tasks.length" class="py-2 text-[12px] text-gray-500 dark:text-zinc-400" data-test="issue-no-tasks">No one yet. Use Work on it above, and your workspace's agent picks it up.</p>
           </section>
 
           <!-- What its tasks' replies linked, and what members added, grouped as a task's Links panel. A removed link stays removed. -->
@@ -263,6 +267,7 @@ import DeleteModal from '../../components/DeleteModal.vue';
 import LoadingState from '../../components/LoadingState.vue';
 import MarkdownBody from '../../components/MarkdownBody.vue';
 import OwnerAvatar from '../../components/OwnerAvatar.vue';
+import PageActionButton from '../../components/PageActionButton.vue';
 import DayButton from '../components/projects/DayButton.vue';
 import EditIssueModal from '../components/projects/EditIssueModal.vue';
 import IssueBlockers from '../components/projects/IssueBlockers.vue';
@@ -283,8 +288,7 @@ import { useEscapeKey } from '../../composables/useEscapeKey';
 import { useTeamMode } from '../../composables/useTeamMode';
 import { useToasts } from '../../composables/useToasts';
 import { useTooltipStore } from '../../stores/tooltipStore';
-import { CHAT_SECONDARY_BUTTON } from '../../utils/formStyles';
-import { ISSUE_STATUSES, PRIORITIES, agentLabel, blockedTip, isOpenBlocker, isOpenTask, issueRowOf, issueStatusLabel, moment } from '../utils/projects';
+import { ISSUE_STATUSES, PRIORITIES, TITLE_ACTIONS, agentLabel, blockedTip, isOpenBlocker, isOpenTask, issueRowOf, issueStatusLabel, moment } from '../utils/projects';
 
 const SECTION = 'text-xs font-semibold text-gray-800 dark:text-zinc-200 mb-2';
 const SECTION_ROW = 'flex items-center justify-between gap-3 mb-2 min-h-7';
@@ -548,18 +552,32 @@ function addSubIssue() {
   creating.value = true;
 }
 
-// C: a new issue in this one's project.
+// While one is open, a key belongs to it: no shortcut opens a second over it.
+const dialogOpen = computed(() => working.value || creating.value || addingLink.value || editing.value || deleting.value || !!unlinking.value);
+
+// The title row's primary action; refused while a task is open, as its button is.
+function workOnIt() {
+  tooltip.hide();
+  if (!openTask.value) working.value = true;
+}
+
+// C: a new issue in this one's project. S: work on this one. Only on a loaded
+// issue, with no dialog open.
 useShortcuts({
   'new-issue': () => {
+    if (!issue.value || dialogOpen.value) return;
     creatingParent.value = '';
     creating.value = true;
+  },
+  'work-on-issue': () => {
+    if (issue.value && !dialogOpen.value) workOnIt();
   },
 });
 
 // Esc goes back where the issue was opened from (its project's issues, most
 // often), once no dialog, menu or field on the page has it.
 useEscapeKey(() => {
-  if (working.value || creating.value || editing.value || deleting.value || unlinking.value || isTypingTarget(document.activeElement)) return false;
+  if (dialogOpen.value || isTypingTarget(document.activeElement)) return false;
   if (window.history.state?.back) router.back();
   else router.push(raw.value ? projectLink.value : link('/projects'));
   return true;
