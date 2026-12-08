@@ -360,7 +360,6 @@ var legacyTools = map[string]mcpevent.LegacyTool{
 // actionToolNames are the tools a flat call to is folded into a payload.
 var actionToolNames = []string{"workspace", "task", "memory", "skills", "events", "workflows", "machines", "pano"}
 
-// toolNames are the names of every tool the server lists.
 // projectTriggers is whether a trigger may name a project: only beside the
 // project tool, which only an edition with team projects adds.
 func (s *WorkspaceServer) projectTriggers() bool {
@@ -368,14 +367,21 @@ func (s *WorkspaceServer) projectTriggers() bool {
 }
 
 // eventsDescription is the events tool's description, saying what it says
-// of projects only where a trigger may name one.
+// of projects only where a trigger may name one, and of the issues an
+// event's triggers created wherever listTasks returns them: with projects
+// turned off too, for those created before.
 func (s *WorkspaceServer) eventsDescription() string {
+	projects, issues := "", ""
 	if s.projectTriggers() {
-		return fmt.Sprintf(eventsToolDescription, eventProjectsText, eventIssuesText)
+		projects = eventProjectsText
 	}
-	return fmt.Sprintf(eventsToolDescription, "", "")
+	if s.extension.EventIssues != nil {
+		issues = eventIssuesText
+	}
+	return fmt.Sprintf(eventsToolDescription, projects, issues)
 }
 
+// toolNames are the names of every tool the server lists.
 func (s *WorkspaceServer) toolNames() []string {
 	names := append(slices.Clone(actionToolNames), "help")
 	for _, t := range s.extension.Tools {

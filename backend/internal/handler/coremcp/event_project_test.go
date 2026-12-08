@@ -141,7 +141,19 @@ func TestTriggerActions_TakeAProjectOnlyBesideTheProjectTool(t *testing.T) {
 	if got := without.eventsDescription(); strings.Contains(got, "project") {
 		t.Errorf("the events tool without the project tool says %q", got)
 	}
+	if got := with.eventsDescription(); !strings.Contains(got, eventProjectsText) || strings.Contains(got, eventIssuesText) {
+		t.Errorf("the events tool beside the project tool, listing no issues, says %q", got)
+	}
+	issues := func(context.Context, int64, int64) (any, error) { return nil, nil }
+	with.extension.EventIssues = issues
 	if got := with.eventsDescription(); !strings.Contains(got, eventProjectsText) || !strings.Contains(got, eventIssuesText) {
 		t.Errorf("the events tool beside the project tool says %q", got)
+	}
+	// Projects turned off: no trigger names one, but an event still lists
+	// the issues its triggers created before, and the tool says so.
+	off := eventServer(&mockEventCrud{})
+	off.extension.EventIssues = issues
+	if got := off.eventsDescription(); strings.Contains(got, eventProjectsText) || !strings.Contains(got, "listTasks (eventId): the tasks it has spawned"+eventIssuesText+",") {
+		t.Errorf("the events tool with projects off says %q", got)
 	}
 }
