@@ -667,13 +667,33 @@ describe('useTeamMode', () => {
     app.unmount();
   });
 
-  it('says so without a name when the team was never loaded', async () => {
-    const { mode, app } = await mountAt('/teams/gone/tasks/active');
+  it('returns to Me saying nothing untrue for a team you were never in, reading your teams first', async () => {
+    api.listTeams.mockResolvedValue({ teams: [{ id: 'tm1', name: 'Core' }] });
+    const { mode, store, router, app } = await mountAt('/teams/other/tasks/active');
+    const { toasts } = useToasts();
+    const before = toasts.value.length;
+
+    expect(await mode.isMine('other')).toBe(false);
+    expect(api.listTeams).toHaveBeenCalledTimes(1);
+    await mode.leaveTeam();
+
+    expect(toasts.value.length).toBe(before);
+    expect(router.currentRoute.value.fullPath).toBe('/');
+    // Read once: the list is in.
+    expect(await mode.isMine('tm1')).toBe(true);
+    expect(api.listTeams).toHaveBeenCalledTimes(1);
+    expect(store.loaded).toBe(true);
+    app.unmount();
+  });
+
+  it('names a team of yours that the list read only now', async () => {
+    api.listTeams.mockResolvedValue({ teams: [{ id: 'tm1', name: 'Core' }] });
+    const { mode, app } = await mountAt('/teams/tm1/tasks/active');
     const { toasts } = useToasts();
 
     await mode.leaveTeam();
 
-    expect(toasts.value.at(-1).message).toBe("You're no longer in that team");
+    expect(toasts.value.at(-1).message).toBe("You're no longer in Core");
     app.unmount();
   });
 

@@ -22,6 +22,8 @@ const { stubs, only } = vi.hoisted(() => ({
     listTeamMembers: vi.fn(),
     fetchUser: vi.fn(),
     getTeam: vi.fn(),
+    listTeams: vi.fn(),
+    listMyInvitations: vi.fn(),
     getProject: vi.fn(),
     updateProject: vi.fn(),
     deleteProject: vi.fn(),
@@ -489,9 +491,10 @@ describe('TeamProjectsView', () => {
   });
 
   it('a team you are no longer in takes you back to Me', async () => {
+    api.listTeams.mockResolvedValue({ teams: [{ id: 't1', name: 'Core' }] });
     api.searchProjects.mockRejectedValue(failure(404));
     await mountList();
-    expect(toasts()).toContain("You're no longer in that team");
+    expect(toasts()).toContain("You're no longer in Core");
     expect(router.currentRoute.value.path).toBe('/');
   });
 
