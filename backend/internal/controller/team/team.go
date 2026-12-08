@@ -176,6 +176,10 @@ type Params struct {
 	// ProjectsEnabled is whether teams may have projects, which the
 	// team's answers say: only in an edition that has them.
 	ProjectsEnabled bool
+	// IssueKeys is whether teams have issue keys, in an edition with
+	// projects; without, a key is refused and the team's answers name
+	// neither.
+	IssueKeys bool
 	// Follower hears what the team's changes take off an edition's rows;
 	// nil, none.
 	Follower base.Follower
@@ -193,6 +197,7 @@ type controller struct {
 	maxInvite int
 	maxByUser int
 	projects  bool
+	issueKeys bool
 	follower  base.Follower
 	now       func() time.Time
 }
@@ -202,7 +207,7 @@ func New(p Params) Controller {
 	c := &controller{
 		repo: p.Repository, ids: p.IDGen, pubsub: p.PubSub, skills: p.Skills, mailer: p.Mailer,
 		baseURL: strings.TrimRight(p.BaseURL, "/"), maxInvite: p.MaxInvitesPerDay,
-		maxByUser: p.MaxInvitesPerUserPerDay, projects: p.ProjectsEnabled, follower: p.Follower, now: p.Now,
+		maxByUser: p.MaxInvitesPerUserPerDay, projects: p.ProjectsEnabled, issueKeys: p.IssueKeys, follower: p.Follower, now: p.Now,
 	}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }
@@ -277,7 +282,7 @@ func (c *controller) ListTeams(ctx context.Context, userID int64) ([]entity.Team
 	out := make([]entity.Team, len(rows))
 	for i, t := range rows {
 		out[i] = entity.Team{ID: t.ID, Name: t.Name, Version: t.Version, MemberCount: t.MemberCount, CreatedAt: t.CreatedAt,
-			IssueKey: t.IssueKey, ProjectsEnabled: c.projects}
+			IssueKey: t.IssueKey, ProjectsEnabled: c.projects, IssueKeys: c.issueKeys}
 	}
 	return out, nil
 }
@@ -296,7 +301,7 @@ func (c *controller) CreateTeam(ctx context.Context, userID int64, name string) 
 		return entity.Team{}, err
 	}
 	c.emit(ctx, entity.ActionTeamCreate, userID, 0, team.ID)
-	return entity.Team{ID: team.ID, Name: name, Version: 1, MemberCount: 1, CreatedAt: now, ProjectsEnabled: c.projects}, nil
+	return entity.Team{ID: team.ID, Name: name, Version: 1, MemberCount: 1, CreatedAt: now, ProjectsEnabled: c.projects, IssueKeys: c.issueKeys}, nil
 }
 
 // member is base.ErrNotFound unless the account is in the team.
@@ -316,7 +321,7 @@ func (c *controller) team(ctx context.Context, teamID int64) (entity.Team, error
 		return entity.Team{}, err
 	}
 	return entity.Team{ID: t.ID, Name: t.Name, Version: t.Version, MemberCount: n, CreatedAt: t.CreatedAt,
-		IssueKey: t.IssueKey, ProjectsEnabled: c.projects}, nil
+		IssueKey: t.IssueKey, ProjectsEnabled: c.projects, IssueKeys: c.issueKeys}, nil
 }
 
 func (c *controller) GetTeam(ctx context.Context, userID, teamID int64) (entity.Team, error) {
@@ -351,12 +356,19 @@ func (c *controller) RenameTeam(ctx context.Context, ch entity.TeamChange, name 
 	return t, nil
 }
 
+// ErrNoIssueKeys is a key asked of an edition without issue keys, which
+// has no such field.
+var ErrNoIssueKeys = errors.New("teams have no issue keys in this edition")
+
 // IssueKeyPattern is a team's issue key: exactly 3 capital letters.
 var IssueKeyPattern = regexp.MustCompile(`^[A-Z]{3}$`)
 
 // SetIssueKey sets the team's issue key, once: one already set is never
 // changed, and asking for it again changes nothing.
 func (c *controller) SetIssueKey(ctx context.Context, ch entity.TeamChange, key string) (entity.Team, error) {
+	if !c.issueKeys {
+		return entity.Team{}, ErrNoIssueKeys
+	}
 	if !IssueKeyPattern.MatchString(key) {
 		return entity.Team{}, teamErr(entity.TeamInvalid, "an issue key is exactly 3 capital letters, like ENG")
 	}

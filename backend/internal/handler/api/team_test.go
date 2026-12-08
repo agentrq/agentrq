@@ -48,6 +48,11 @@ func (s *teamIDSequence) NextID() int64 { s.n++; return 5000 + s.n }
 // database, signed in as the account the X-Test-User header names. Accounts
 // 1 (Alice), 2 (Bob) and 3 (Dave) exist; Alice owns workspace 100.
 func teamServer(t *testing.T, maxInvites int) (*fiber.App, *gorm.DB) {
+	return teamServerOf(t, maxInvites, false)
+}
+
+// teamServerOf is teamServer in an edition with issue keys or without.
+func teamServerOf(t *testing.T, maxInvites int, issueKeys bool) (*fiber.App, *gorm.DB) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "a.db")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"),
 		&gorm.Config{TranslateError: true, Logger: logger.Default.LogMode(logger.Silent)})
@@ -66,7 +71,7 @@ func teamServer(t *testing.T, maxInvites int) (*fiber.App, *gorm.DB) {
 	db.Create(&model.User{ID: 2, Name: "Bob", Email: "bob@example.com"})
 	db.Create(&model.User{ID: 3, Name: "Dave", Email: "dave@example.com"})
 	db.Create(&model.Workspace{ID: 100, UserID: 1, Name: "backend"})
-	ctrl := teamctrl.New(teamctrl.Params{Repository: base.New(teamConn{db}), IDGen: &teamIDSequence{}, Skills: keepNothing{}, BaseURL: "https://rq", MaxInvitesPerDay: maxInvites})
+	ctrl := teamctrl.New(teamctrl.Params{Repository: base.New(teamConn{db}), IDGen: &teamIDSequence{}, Skills: keepNothing{}, BaseURL: "https://rq", MaxInvitesPerDay: maxInvites, IssueKeys: issueKeys})
 	return teamApp(ctrl), db
 }
 
@@ -409,7 +414,7 @@ func TestThePerUserInvitationCapAnswers429(t *testing.T) {
 // A team's issue key is set from the team's PATCH, alone or with a rename,
 // once.
 func TestTeamIssueKeyRoute(t *testing.T) {
-	app, _ := teamServer(t, 2)
+	app, _ := teamServerOf(t, 2, true)
 	_, created := call(t, app, aliceID, http.MethodPost, "/teams", `{"name":"core"}`)
 	id, _ := created["id"].(string)
 	team := "/teams/" + id
@@ -440,4 +445,34 @@ func TestTeamIssueKeyRoute(t *testing.T) {
 	if status != http.StatusOK || body["issueKey"] != "PLT" || body["version"] != float64(3) {
 		t.Errorf("the same key again answered %d %v", status, body)
 	}
+}
+
+// In an edition without projects a team names no issue key and no projects,
+// and a key asked for is no field it has, alone or with a rename.
+func TestTeamIssueKeyRoute_NoneWithoutProjects(t *testing.T) {
+	app, _ := teamServer(t, 2)
+	_, created := call(t, app, aliceID, http.MethodPost, "/teams", `{"name":"core"}`)
+	id, _ := created["id"].(string)
+	team := "/teams/" + id
+	_, got := call(t, app, aliceID, http.MethodGet, team, "")
+	_, list := call(t, app, aliceID, http.MethodGet, "/teams", "")
+	listed, _ := list["teams"].([]any)
+	for name, v := range map[string]map[string]any{"created": created, "read": got, "listed": listed[0].(map[string]any)} {
+		if _, ok := v["issueKey"]; ok {
+			t.Errorf("%s: %v names an issue key", name, v)
+		}
+		if _, ok := v["projectsEnabled"]; ok {
+			t.Errorf("%s: %v names projects", name, v)
+		}
+	}
+	for _, rq := range []string{`{"issueKey":"ENG","version":1}`, `{"name":"platform","issueKey":"ENG","version":1}`, `{"name":"platform","issueKey":"eng","version":1}`} {
+		status, body := call(t, app, aliceID, http.MethodPatch, team, rq)
+		expectStatus(t, rq, status, http.StatusBadRequest, body)
+	}
+	// None landed: the team keeps its name and version.
+	if _, got := call(t, app, aliceID, http.MethodGet, team, ""); got["name"] != "core" || got["version"] != float64(1) {
+		t.Errorf("after the refused keys, the team is %v", got)
+	}
+	status, body := call(t, app, daveID, http.MethodPatch, team, `{"name":"mine","issueKey":"ENG","version":1}`)
+	expectStatus(t, "a stranger's rename and key", status, http.StatusNotFound, body)
 }

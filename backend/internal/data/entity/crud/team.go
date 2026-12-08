@@ -17,6 +17,9 @@ type Team struct {
 	IssueKey string
 	// ProjectsEnabled is whether the server lets teams have projects.
 	ProjectsEnabled bool
+	// IssueKeys is whether the edition gives teams issue keys; without, the
+	// team's answers name neither field above.
+	IssueKeys bool
 }
 
 // TeamMember is an account in a team.

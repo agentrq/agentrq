@@ -70,6 +70,9 @@ type Parts struct {
 	Triggers crud.TriggerTargets
 	// TeamProjects is whether teams say they may have projects.
 	TeamProjects bool
+	// IssueKeys is whether teams have issue keys, on or off: without it a
+	// team names neither its key nor whether it may have projects.
+	IssueKeys bool
 	// Serve is what needs core's controllers built; nil adds nothing.
 	Serve func(s Services) Served
 }
