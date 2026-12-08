@@ -4,7 +4,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { startSentry } from '../src/utils/sentry.js';
+import { startSentry, withoutTokens } from '../src/utils/sentry.js';
 import { reloadOnce } from '../src/utils/staleChunk.js';
 
 // @sentry/vue, for the default loader alone; the other cases pass their own.
@@ -42,7 +42,31 @@ describe('startSentry', () => {
       tunnel: '/api/v1/sentry',
       integrations: expect.any(Function),
       beforeSend: expect.any(Function),
+      beforeBreadcrumb: withoutTokens,
     });
+  });
+
+  it('sends no secret request\'s token, in an event or a breadcrumb', async () => {
+    serve({ dsn: 'https://key@sentry.example.com/1' });
+    const { Sentry, load } = sdk();
+    await startSentry({}, { load });
+
+    const { beforeSend, beforeBreadcrumb } = Sentry.init.mock.calls[0][0];
+    const event = {
+      request: { url: 'https://rq.example/secrets/request/ABC234XYZ?x=1' },
+      transaction: '/secrets/request/ABC234XYZ',
+      breadcrumbs: [{ data: { url: '/api/v1/secret-requests/ABC234XYZ/decline', status_code: 404 } }],
+      exception: { values: [{ value: 'Failed: "/api/v1/secret-requests/ABC234XYZ"' }] },
+    };
+    const sent = beforeSend(event, {});
+    expect(sent).toBe(event);
+    expect(JSON.stringify(sent)).not.toContain('ABC234XYZ');
+    expect(sent.request.url).toBe('https://rq.example/secrets/request/:token?x=1');
+    expect(sent.breadcrumbs[0].data).toEqual({ url: '/api/v1/secret-requests/:token/decline', status_code: 404 });
+    expect(beforeBreadcrumb({ category: 'navigation', data: { from: '/', to: '/secrets/request/ABC234XYZ' } }))
+      .toEqual({ category: 'navigation', data: { from: '/', to: '/secrets/request/:token' } });
+    expect(withoutTokens(null)).toBeNull();
+    expect(withoutTokens(['/secrets/', 3])).toEqual(['/secrets/', 3]);
   });
 
   it('sends exceptions only, never a session per page load', async () => {

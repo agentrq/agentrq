@@ -12,7 +12,8 @@ import { isReloadingForStaleChunk } from './staleChunk'
  * other origin. Resolves whether it started; it never throws, as the app runs
  * the same without it. Only exceptions are sent: no sessions (one per page
  * load), and no tracing or replay, which are off unless asked for; nor a
- * missing lazy file the tab is already reloading for.
+ * missing lazy file the tab is already reloading for. A secret request's
+ * token never leaves: its page's URL and API calls read `:token`.
  */
 export async function startSentry(app, { load = () => import('@sentry/vue') } = {}) {
   try {
@@ -28,10 +29,23 @@ export async function startSentry(app, { load = () => import('@sentry/vue') } = 
       release: __APP_VERSION__,
       tunnel: `${API_BASE_URL}/sentry`,
       integrations: (defaults) => defaults.filter((i) => i.name !== 'BrowserSession'),
-      beforeSend: (event, hint) => (isReloadingForStaleChunk(hint.originalException) ? null : event),
+      beforeSend: (event, hint) => (isReloadingForStaleChunk(hint.originalException) ? null : withoutTokens(event)),
+      beforeBreadcrumb: withoutTokens,
     })
     return true
   } catch {
     return false
   }
+}
+
+// A secret request's link and its API route, up to the token they carry.
+const TOKEN_PATH = /(\/secrets\/request\/|\/secret-requests\/)[^/?#\s"'\\]+/g
+
+/** `value` with every secret request's token read `:token`, changed in place. */
+export function withoutTokens(value) {
+  if (typeof value === 'string') return value.replace(TOKEN_PATH, '$1:token')
+  if (value && typeof value === 'object') {
+    for (const k of Object.keys(value)) value[k] = withoutTokens(value[k])
+  }
+  return value
 }
