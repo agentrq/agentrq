@@ -213,7 +213,8 @@ func (c *statsController) handleCRUD(event entity.CRUDEvent) {
 		action = model.ActionIDWorkspaceDelete
 	case entity.ActionTaskCreate:
 		action = model.ActionIDTaskCreate
-	case entity.ActionTaskUpdate:
+	case entity.ActionTaskUpdate, entity.ActionTaskMove:
+		// A move was counted as an update before it had an action of its own.
 		action = model.ActionIDTaskUpdate
 	case entity.ActionTaskDelete:
 		action = model.ActionIDTaskDelete

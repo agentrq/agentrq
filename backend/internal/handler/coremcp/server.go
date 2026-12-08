@@ -389,6 +389,13 @@ type UpdateTaskAssigneeParams struct {
 	Verbose     bool   `json:"verbose,omitempty" jsonschema:"true answers with the whole task, its body, messages and tool calls included; by default only its id, workspaceId, title, status, assignee and updatedAt."`
 }
 
+type MoveTaskParams struct {
+	WorkspaceID   string `json:"workspaceId" jsonschema:"The workspace the task is in (base62)."`
+	TaskID        string `json:"taskId" jsonschema:"The task's ID (base62)."`
+	ToWorkspaceID string `json:"toWorkspaceId" jsonschema:"The workspace to move it to (base62), one of this account's."`
+	Verbose       bool   `json:"verbose,omitempty" jsonschema:"true answers with the whole task, its body, messages and tool calls included; by default only its id, workspaceId, title, status, assignee and updatedAt."`
+}
+
 type UpdateTaskAllowAllParams struct {
 	WorkspaceID string `json:"workspaceId" jsonschema:"The workspace's ID (base62)."`
 	TaskID      string `json:"taskId" jsonschema:"The task's ID (base62)."`
@@ -910,6 +917,21 @@ func (s *WorkspaceServer) handleUpdateTaskAssignee(ctx context.Context, req *mcp
 	}
 
 	return taskChanged(args.Verbose, res.Task, 0, func() []byte { return apiMapper.FromUpdateTaskAssigneeResponseEntityToHTTPResponse(res) }), nil, nil
+}
+
+func (s *WorkspaceServer) handleMoveTask(ctx context.Context, req *mcp.CallToolRequest, args MoveTaskParams) (*mcp.CallToolResult, any, error) {
+	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "moveTask", parseID(args.WorkspaceID))
+	res, err := s.crud.MoveTask(ctx, entity.MoveTaskRequest{
+		UserID:                 getUserID(ctx),
+		WorkspaceID:            parseID(args.WorkspaceID),
+		TaskID:                 parseID(args.TaskID),
+		DestinationWorkspaceID: parseID(args.ToWorkspaceID),
+		OnlyNotStarted:         true,
+	})
+	if err != nil {
+		return errorResponse(err), nil, nil
+	}
+	return taskChanged(args.Verbose, res.Task, 0, func() []byte { return apiMapper.FromMoveTaskResponseEntityToHTTPResponse(res) }), nil, nil
 }
 
 func (s *WorkspaceServer) handleUpdateTaskAllowAll(ctx context.Context, req *mcp.CallToolRequest, args UpdateTaskAllowAllParams) (*mcp.CallToolResult, any, error) {

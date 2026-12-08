@@ -623,6 +623,8 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDIssueBlockerAdd
 	case entity.ActionIssueBlockerRemove:
 		action = model.ActionIDIssueBlockerRemove
+	case entity.ActionTaskMove:
+		action = model.ActionIDTaskMove
 	case entity.ActionSecretCreate:
 		action = model.ActionIDSecretCreate
 	case entity.ActionSecretRotate:
@@ -678,6 +680,7 @@ var subActionIDByToolName = map[string]uint8{
 	"taskChanges":             model.SubActionIDMCPTaskChanges,
 	"followUpTask":            model.SubActionIDMCPFollowUpTask,
 	"updateTaskBody":          model.SubActionIDMCPUpdateTaskBody,
+	"moveTask":                model.SubActionIDMCPMoveTask,
 	"getWorkflow":             model.SubActionIDMCPGetWorkflow,
 	"getWorkflowText":         model.SubActionIDMCPGetWorkflowText,
 	"getWorkspace":            model.SubActionIDMCPGetWorkspace,

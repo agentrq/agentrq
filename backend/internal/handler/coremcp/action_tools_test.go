@@ -28,6 +28,7 @@ func TestActionTools_EveryExampleRunsTheToolItReplaced(t *testing.T) {
 		"taskChanges":     {Tool: "task", Action: "changes"},
 		"followUpTask":    {Tool: "task", Action: "followUp"},
 		"updateTaskBody":  {Tool: "task", Action: "updateBody"},
+		"moveTask":        {Tool: "task", Action: "move"},
 	}
 	var recorded string
 	fps := &fakePubSub{onPublish: func(req pubsub.PublishRequest) {

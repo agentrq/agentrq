@@ -113,6 +113,7 @@ func TestSyncPanoAssignees(t *testing.T) {
 	}{
 		{"an update syncs and announces each doc", entity.CRUDEvent{Action: entity.ActionTaskUpdate, ResourceType: entity.ResourceTask, ResourceID: 5}, fakePanoSync{uid: owner, ids: []int64{11, 12}}, 1, 2},
 		{"a completion syncs", entity.CRUDEvent{Action: entity.ActionTaskComplete, ResourceType: entity.ResourceTask, ResourceID: 5}, fakePanoSync{uid: owner}, 1, 0},
+		{"a move syncs and announces the docs whose links followed it", entity.CRUDEvent{Action: entity.ActionTaskMove, ResourceType: entity.ResourceTask, ResourceID: 5}, fakePanoSync{uid: owner, ids: []int64{11}}, 1, 1},
 		{"a failure is logged, and what changed is still announced", entity.CRUDEvent{Action: entity.ActionTaskUpdate, ResourceType: entity.ResourceTask, ResourceID: 5}, fakePanoSync{uid: owner, ids: []int64{11}, err: errors.New("boom")}, 1, 1},
 		{"a deleted task is quiet", entity.CRUDEvent{Action: entity.ActionTaskUpdate, ResourceType: entity.ResourceTask, ResourceID: 5}, fakePanoSync{err: base.ErrNotFound}, 1, 0},
 		{"a created task links nothing yet", entity.CRUDEvent{Action: entity.ActionTaskCreate, ResourceType: entity.ResourceTask, ResourceID: 5}, fakePanoSync{}, 0, 0},

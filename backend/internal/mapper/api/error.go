@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/mustafaturan/monoflake"
 )
 
 // teamErrorStatus is the answer to each way a team request is refused.
@@ -25,6 +26,9 @@ type httpError struct {
 	Error struct {
 		Message string `json:"message"`
 		Code    int    `json:"code"`
+		// WorkspaceID is where a task asked for in another workspace is
+		// now: it moved, and the link was made before.
+		WorkspaceID string `json:"workspaceId,omitempty"`
 	} `json:"error"`
 }
 
@@ -43,7 +47,17 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	var a2uiErr *entity.A2uiActionError
 	var handOffErr *entity.HandOffError
 	var exportErr *entity.AccountExportThrottled
-	if errors.Is(err, entity.ErrNotFound) {
+	var movedErr *entity.TaskMovedError
+	var moveErr *entity.MoveTaskError
+	movedTo := ""
+	if errors.As(err, &movedErr) {
+		code = http.StatusNotFound
+		msg = "the task moved to another workspace"
+		movedTo = monoflake.ID(movedErr.WorkspaceID).String()
+	} else if errors.As(err, &moveErr) {
+		code = http.StatusConflict
+		msg = moveErr.Message
+	} else if errors.Is(err, entity.ErrNotFound) {
 		code = http.StatusNotFound
 		msg = "not found"
 	} else if errors.As(err, &forkErr) {
@@ -120,6 +134,7 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	e := httpError{}
 	e.Error.Code = code
 	e.Error.Message = msg
+	e.Error.WorkspaceID = movedTo
 
 	b, _ := json.Marshal(e)
 	return b, code

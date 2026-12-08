@@ -709,6 +709,9 @@ type (
 		TaskID                 int64
 		DestinationWorkspaceID int64
 		UserID                 string
+		// OnlyNotStarted refuses a task that has started, or is scheduled:
+		// the supervisor's move, which rebalances queues.
+		OnlyNotStarted bool
 	}
 
 	MoveTaskResponse struct {
@@ -1017,6 +1020,8 @@ type (
 		// Hook labels a hook action on Prometheus: a built-in hook's name,
 		// "custom" for an account's own, "unknown" when it is not known.
 		Hook string `json:"hook,omitempty"`
+		// FromWorkspaceID is the workspace a moved task left.
+		FromWorkspaceID int64 `json:"fromWorkspaceId,omitempty"`
 	}
 
 	// Push subscription entities
@@ -2150,18 +2155,22 @@ const (
 	// 0, the issue's team in TeamID.
 	ActionIssueBlockerAdd    Action = 194
 	ActionIssueBlockerRemove Action = 195
+	// A task moved to another workspace of its account, by the person or the
+	// supervisor. WorkspaceID is the one it went to, FromWorkspaceID the one
+	// it left.
+	ActionTaskMove Action = 196
 	// One of an account's secrets added, given a new value, or deleted from
 	// its profile. Emitted by the backend; workspace 0, since a secret
 	// belongs to the account. Never with the value.
-	ActionSecretCreate Action = 196
-	ActionSecretRotate Action = 197
-	ActionSecretDelete Action = 198
+	ActionSecretCreate Action = 197
+	ActionSecretRotate Action = 198
+	ActionSecretDelete Action = 199
 	// An agent asking its human for a secret by a single-use link, and the
 	// human saving it there or declining. Emitted by the backend; they carry
 	// the asking workspace.
-	ActionSecretRequest        Action = 199
-	ActionSecretRequestSave    Action = 200
-	ActionSecretRequestDecline Action = 201
+	ActionSecretRequest        Action = 200
+	ActionSecretRequestSave    Action = 201
+	ActionSecretRequestDecline Action = 202
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2585,6 +2594,8 @@ func (a Action) String() string {
 		return "issue_blocker_add"
 	case ActionIssueBlockerRemove:
 		return "issue_blocker_remove"
+	case ActionTaskMove:
+		return "task_move"
 	case ActionSecretCreate:
 		return "secret_create"
 	case ActionSecretRotate:

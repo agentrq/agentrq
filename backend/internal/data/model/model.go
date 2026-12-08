@@ -1098,6 +1098,8 @@ const (
 	// emitted by the backend.
 	ActionIDIssueBlockerAdd
 	ActionIDIssueBlockerRemove
+	// A task moved to another workspace; emitted by the backend.
+	ActionIDTaskMove
 	// One of an account's secrets added, rotated or deleted; an agent asking
 	// for one by link, and the human saving it there or declining; emitted
 	// by the backend.
@@ -1255,6 +1257,8 @@ const (
 	SubActionIDMCPRemoveIssueLink
 	SubActionIDMCPAddIssueBlocker
 	SubActionIDMCPRemoveIssueBlocker
+	// The supervisor's task.move.
+	SubActionIDMCPMoveTask
 )
 
 // ForkSettings is the one list of what a workspace fork inherits from its
