@@ -33,7 +33,7 @@ func movePanoFixture(t *testing.T) (*gorm.DB, Repository, func(ws, task int64) s
 	stamped := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	markdown := "- [ ] rebalance → [@parent](" + path(wfParent, 300) + ` "notstarted")` + "\n" +
 		"- [ ] stays → [@parent](" + path(wfParent, 100) + ` "ongoing")` + "\n" +
-		"See [the task](" + path(wfParent, 300) + ")."
+		"See [the task](" + path(wfParent, 300) + ") and [its answer](" + path(wfParent, 300) + "#m5)."
 	for _, r := range []any{
 		&model.PanoDoc{ID: 1, UserID: wfUser, Markdown: markdown, UpdatedAt: stamped, Version: 3},
 		&model.PanoDoc{ID: 2, UserID: wfUser, Markdown: "a chat about it", UpdatedAt: stamped, Version: 3},
@@ -75,7 +75,7 @@ func TestUpdateTask_AMovedTasksPanoLinksFollowIt(t *testing.T) {
 	db.Order("id").Find(&docs)
 	want := "- [ ] rebalance → [@other team](" + path(wfOther, 300) + ` "notstarted")` + "\n" +
 		"- [ ] stays → [@parent](" + path(wfParent, 100) + ` "ongoing")` + "\n" +
-		"See [the task](" + path(wfOther, 300) + ")."
+		"See [the task](" + path(wfOther, 300) + ") and [its answer](" + path(wfOther, 300) + "#m5)."
 	if docs[0].Markdown != want {
 		t.Errorf("the doc reads\n%s\nwant\n%s", docs[0].Markdown, want)
 	}

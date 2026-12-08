@@ -388,19 +388,18 @@ func movePanoTask(tx *gorm.DB, t model.Task, fromID int64) error {
 	for _, w := range ws {
 		names[w.ID] = panoLabel(w.Name)
 	}
-	task := "/tasks/" + monoflake.ID(t.ID).String() + ")"
-	titled := "/tasks/" + monoflake.ID(t.ID).String() + " "
-	from := "](/workspaces/" + monoflake.ID(fromID).String()
-	to := "](/workspaces/" + monoflake.ID(t.WorkspaceID).String()
+	// An id is always 11 characters, so the path ends where it does and
+	// takes any fragment or query that follows along.
+	task := "/tasks/" + monoflake.ID(t.ID).String()
+	from := "](/workspaces/" + monoflake.ID(fromID).String() + task
+	to := "](/workspaces/" + monoflake.ID(t.WorkspaceID).String() + task
 	// The stored text changes, so the version moves; updated_at does not, or
 	// the board would reorder. The name is rewritten only beside the link.
-	return tx.Model(&model.PanoDoc{}).Where("id IN ? AND user_id = ? AND markdown LIKE ?", docIDs, t.UserID, "%"+from[2:]+"/tasks/"+monoflake.ID(t.ID).String()+"%").
+	return tx.Model(&model.PanoDoc{}).Where("id IN ? AND user_id = ? AND markdown LIKE ?", docIDs, t.UserID, "%"+from[2:]+"%").
 		UpdateColumns(map[string]any{
-			"markdown": gorm.Expr("REPLACE(REPLACE(REPLACE(REPLACE(markdown, ?, ?), ?, ?), ?, ?), ?, ?)",
-				"[@"+names[fromID]+from+titled, "[@"+names[t.WorkspaceID]+to+titled,
-				"[@"+names[fromID]+from+task, "[@"+names[t.WorkspaceID]+to+task,
-				from+titled, to+titled,
-				from+task, to+task),
+			"markdown": gorm.Expr("REPLACE(REPLACE(markdown, ?, ?), ?, ?)",
+				"[@"+names[fromID]+from, "[@"+names[t.WorkspaceID]+to,
+				from, to),
 			"version": gorm.Expr("version + 1"),
 		}).Error
 }
