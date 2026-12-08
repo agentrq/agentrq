@@ -44,6 +44,7 @@ func ForwardCRUDEvent(ctx context.Context, repo base.Repository, agents lastTask
 		publishToTeams(ctx, repo, bus, ev.WorkspaceID, evt)
 		return
 	}
+	publishTaskLeft(ctx, repo, bus, ev, ownerID)
 
 	var taskID int64
 	var eventType string
@@ -52,7 +53,7 @@ func ForwardCRUDEvent(ctx context.Context, repo base.Repository, agents lastTask
 	case entity.ResourceTask:
 		taskID = ev.ResourceID
 		switch ev.Action {
-		case entity.ActionTaskCreate:
+		case entity.ActionTaskCreate, entity.ActionTaskMove:
 			eventType = "task.created"
 		case entity.ActionTaskComplete:
 			eventType = "status.updated"
@@ -158,6 +159,22 @@ func publishTaskDelete(bus *eventbus.Bus, ev entity.CRUDEvent, ownerID string) (
 	}
 	bus.Publish(ev.WorkspaceID, ownerID, evt)
 	return evt, true
+}
+
+// publishTaskLeft takes a moved task off the pages of the workspace it left,
+// as a delete there; the workspace it went to is sent it as created. Sent
+// from here, not by the REST handler, so a move by the supervisor's MCP
+// shows on open pages too.
+func publishTaskLeft(ctx context.Context, repo base.Repository, bus *eventbus.Bus, ev entity.CRUDEvent, ownerID string) {
+	if ev.ResourceType != entity.ResourceTask || ev.Action != entity.ActionTaskMove || ev.FromWorkspaceID == 0 {
+		return
+	}
+	evt := eventbus.Event{
+		Type:    "task.deleted",
+		Payload: map[string]string{"id": monoflake.ID(ev.ResourceID).String()},
+	}
+	bus.Publish(ev.FromWorkspaceID, ownerID, evt)
+	publishToTeams(ctx, repo, bus, ev.FromWorkspaceID, evt)
 }
 
 // teamEventPrefix starts the type of a task event a team member is sent for
@@ -277,7 +294,7 @@ type panoTaskSyncer interface {
 // tells open boards, which read the new status from the task. The pubsub is in-process, so
 // only the instance that changed the task writes the docs.
 func SyncPanoAssignees(ctx context.Context, pano panoTaskSyncer, bus *eventbus.Bus, ev entity.CRUDEvent) {
-	if ev.ResourceType != entity.ResourceTask || (ev.Action != entity.ActionTaskUpdate && ev.Action != entity.ActionTaskComplete) {
+	if ev.ResourceType != entity.ResourceTask || (ev.Action != entity.ActionTaskUpdate && ev.Action != entity.ActionTaskComplete && ev.Action != entity.ActionTaskMove) {
 		return
 	}
 	uid, ids, err := pano.SyncPanoTask(ctx, ev.ResourceID)
@@ -325,6 +342,10 @@ func NotifyTaskListeners(ctx context.Context, repo base.Repository, listeners ta
 		workspaceID, delegatedBy = t.WorkspaceID, t.CreatedByWorkspaceID
 	}
 	listeners.TaskChanged(workspaceID, taskID, delegatedBy)
+	// A moved task changed for the listens on the workspace it left too.
+	if ev.FromWorkspaceID != 0 && ev.FromWorkspaceID != workspaceID {
+		listeners.TaskChanged(ev.FromWorkspaceID, taskID, delegatedBy)
+	}
 }
 
 // taskEventPayload loads the task an SSE event is about, with its messages.

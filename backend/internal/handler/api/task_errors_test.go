@@ -354,7 +354,7 @@ func TestTaskRoutes_PublishWhatTheySucceededAt(t *testing.T) {
 		{"get", http.MethodGet, task, "", http.StatusOK, ""},
 		{"status", http.MethodPatch, task + "/status", `{"status":{"value":"completed"}}`, http.StatusOK, "status.updated"},
 		{"order", http.MethodPatch, task + "/order", `{"order":{"value":1.5}}`, http.StatusOK, "task.updated"},
-		{"move", http.MethodPatch, task + "/workspace", `{"workspace":{"value":"` + errPathOther + `"}}`, http.StatusOK, "task.deleted"},
+		{"move", http.MethodPatch, task + "/workspace", `{"workspace":{"value":"` + errPathOther + `"}}`, http.StatusOK, ""},
 		{"allow-all", http.MethodPatch, task + "/allow_all", `{"allowAll":{"value":true}}`, http.StatusOK, "task.updated"},
 		{"schedule", http.MethodPut, task + "/scheduled", `{"task":{"title":"t","cronSchedule":"0 * * * *"}}`, http.StatusOK, "task.updated"},
 		{"delete", http.MethodDelete, task, "", http.StatusNoContent, ""},
@@ -389,9 +389,13 @@ func TestTaskRoutes_PublishWhatTheySucceededAt(t *testing.T) {
 	}
 }
 
-// A moved task leaves one workspace's stream and arrives in the other's.
-func TestMoveTask_AnnouncesTheTaskInItsNewWorkspace(t *testing.T) {
+// A move is announced by its CRUD event, which the stream forwarder sends to
+// both workspaces' pages (livestream), so a supervisor's move shows as well.
+// The handler adds nothing of its own: a second announcement would toast the
+// task twice.
+func TestMoveTask_LeavesTheAnnouncementToItsEvent(t *testing.T) {
 	bus := eventbus.New()
+	source := bus.Subscribe(1, errPathUser)
 	dest := bus.Subscribe(3, errPathUser)
 	app := errPathTaskApp(&handler{
 		crud: &errPathCrud{task: entity.Task{ID: 2, WorkspaceID: 3}},
@@ -404,8 +408,11 @@ func TestMoveTask_AnnouncesTheTaskInItsNewWorkspace(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", resp.StatusCode, body)
 	}
-	if got := errPathEventType(t, dest); got != "task.created" {
-		t.Errorf("destination heard %q, want task.created", got)
+	if got := errPathEventType(t, source); got != "" {
+		t.Errorf("the workspace it left heard %q from the handler, want nothing", got)
+	}
+	if got := errPathEventType(t, dest); got != "" {
+		t.Errorf("the workspace it went to heard %q from the handler, want nothing", got)
 	}
 }
 

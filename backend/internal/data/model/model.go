@@ -1098,6 +1098,8 @@ const (
 	// emitted by the backend.
 	ActionIDIssueBlockerAdd
 	ActionIDIssueBlockerRemove
+	// A task moved to another workspace; emitted by the backend.
+	ActionIDTaskMove
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,
@@ -1246,6 +1248,8 @@ const (
 	SubActionIDMCPRemoveIssueLink
 	SubActionIDMCPAddIssueBlocker
 	SubActionIDMCPRemoveIssueBlocker
+	// The supervisor's task.move.
+	SubActionIDMCPMoveTask
 )
 
 // ForkSettings is the one list of what a workspace fork inherits from its

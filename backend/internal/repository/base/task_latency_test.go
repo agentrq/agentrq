@@ -23,7 +23,8 @@ func latencyDB(t *testing.T) *gorm.DB {
 		t.Fatalf("open db: %v", err)
 	}
 	if err := db.AutoMigrate(&model.Task{}, &model.Message{}, &model.TaskStateTransition{}, &model.TaskLatency{},
-		&model.HourlyTaskLatency{}, &model.DailyTaskLatency{}, &model.MonthlyTaskLatency{}, &model.TelemetryAggregation{}); err != nil {
+		&model.HourlyTaskLatency{}, &model.DailyTaskLatency{}, &model.MonthlyTaskLatency{}, &model.TelemetryAggregation{},
+		&model.PanoDocTask{}, &model.PanoDoc{}, &model.Workspace{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db

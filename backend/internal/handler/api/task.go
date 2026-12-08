@@ -765,16 +765,8 @@ func (h *handler) moveTask() fiber.Handler {
 			return c.Send(e)
 		}
 
-		// The task leaves the source workspace and appears in the destination one.
-		h.bus.Publish(rq.WorkspaceID, rq.UserID, eventbus.Event{
-			Type:    "task.deleted",
-			Payload: map[string]string{"id": monoflake.ID(rq.TaskID).String()},
-		})
-		h.bus.Publish(rq.DestinationWorkspaceID, rq.UserID, eventbus.Event{
-			Type:    "task.created",
-			Payload: mapper.FromEntityTaskToView(rs.Task),
-		})
-
+		// Leaving one workspace's pages for the other's is the move event's
+		// to tell, so a supervisor's move shows too.
 		c.Status(http.StatusOK)
 		return c.Send(mapper.FromMoveTaskResponseEntityToHTTPResponse(rs))
 	}

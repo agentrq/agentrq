@@ -99,6 +99,7 @@ export const SUPERVISOR_ACTIONS = Object.freeze({
     'updateStatus',
     'updateSortingOrder',
     'updateAssignee',
+    'move',
     'updateAllowAll',
     'updateBody',
     'updateSchedule',

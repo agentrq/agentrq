@@ -189,6 +189,65 @@ func TestForwardCRUDEvent(t *testing.T) {
 	}
 }
 
+// A moved task leaves the pages of the workspace it left, as a delete, and
+// arrives on those of the workspace it went to, as created, whoever moved it.
+func TestForwardCRUDEvent_AMoveLeavesOneWorkspaceForTheOther(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{TranslateError: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Task{}, &model.Message{}, &model.ToolCall{}, &model.TaskPlan{}, &model.TaskAgentSession{}); err != nil {
+		t.Fatal(err)
+	}
+	const left, task = int64(55), int64(101)
+	for _, row := range []any{
+		&model.Workspace{ID: memParent, UserID: memUser, Name: "parent"},
+		&model.Task{ID: task, WorkspaceID: memParent, UserID: memUser, Title: "a task", Status: "notstarted"},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := base.New(sqliteConn{db: db})
+	typeOf := func(ch chan []byte) string {
+		select {
+		case line := <-ch:
+			var got struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(string(line), "data: "))), &got); err != nil {
+				t.Fatal(err)
+			}
+			return got.Type
+		default:
+			return ""
+		}
+	}
+	for _, tc := range []struct {
+		name               string
+		from               int64
+		wantLeft, wantWent string
+	}{
+		{"named where it left", left, "task.deleted", "task.created"},
+		{"with no workspace it left", 0, "", "task.created"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bus := eventbus.New()
+			leftPage, wentPage := bus.Subscribe(left, ""), bus.Subscribe(memParent, "")
+
+			ForwardCRUDEvent(context.Background(), repo, nil, bus, entity.CRUDEvent{WorkspaceID: memParent, FromWorkspaceID: tc.from, UserID: memUser,
+				ResourceType: entity.ResourceTask, Action: entity.ActionTaskMove, ResourceID: task})
+
+			if got := typeOf(leftPage); got != tc.wantLeft {
+				t.Errorf("the page of the workspace it left got %q, want %q", got, tc.wantLeft)
+			}
+			if got := typeOf(wentPage); got != tc.wantWent {
+				t.Errorf("the page of the workspace it went to got %q, want %q", got, tc.wantWent)
+			}
+		})
+	}
+}
+
 // stubLastAgents answers LastTaskAgents and MessageWriters from fixed maps,
 // or with err.
 type stubLastAgents struct {

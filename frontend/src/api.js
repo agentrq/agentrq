@@ -155,9 +155,14 @@ export async function fetchGlobalTasks({ status, filter, limit = 10, offset = 0 
   return res.json();
 }
 
+// A task asked for under a workspace it has left fails with movedTo, the
+// workspace it is in now, so a link made before the move can follow it.
 export async function getTask(workspaceId, taskId) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/tasks/${taskId}`);
-  if (!res.ok) throw new Error('Failed to fetch task');
+  if (!res.ok) {
+    const body = res.status === 404 ? await res.json().catch(() => null) : null;
+    throw Object.assign(new Error('Failed to fetch task'), body?.error?.workspaceId ? { movedTo: body.error.workspaceId } : {});
+  }
   return res.json();
 }
 

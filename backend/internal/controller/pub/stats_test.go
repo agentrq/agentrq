@@ -233,6 +233,7 @@ func TestHandleCRUD(t *testing.T) {
 		{entity.ActionWorkspaceDelete, []uint8{model.ActionIDWorkspaceDelete}},
 		{entity.ActionTaskCreate, []uint8{model.ActionIDTaskCreate}},
 		{entity.ActionTaskUpdate, []uint8{model.ActionIDTaskUpdate}},
+		{entity.ActionTaskMove, []uint8{model.ActionIDTaskUpdate}},
 		{entity.ActionTaskDelete, []uint8{model.ActionIDTaskDelete}},
 		{entity.ActionMessageCreate, []uint8{model.ActionIDMessageCreate}},
 		{entity.ActionMessageUpdate, []uint8{model.ActionIDMessageUpdate}},

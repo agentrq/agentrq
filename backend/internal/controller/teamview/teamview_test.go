@@ -34,6 +34,7 @@ type fake struct {
 	statsReq  *entity.GetStatsOfWorkspacesRequest // the last statistics asked for
 	panoReq   string                              // the account the last Pano read was made as
 	panoFiles bool                                // whether the last Pano read asked for attachments
+	movedTo   int64                               // the workspace the task moved to after the check, 0 for none
 }
 
 func (f *fake) err(name string) error {
@@ -54,6 +55,9 @@ func (f *fake) ListTeamWorkspaces(context.Context, int64, int64) ([]entity.TeamW
 }
 
 func (f *fake) GetTask(context.Context, entity.GetTaskRequest) (*entity.GetTaskResponse, error) {
+	if f.movedTo != 0 {
+		return nil, &entity.TaskMovedError{WorkspaceID: f.movedTo}
+	}
 	return &entity.GetTaskResponse{}, f.err("GetTask")
 }
 func (f *fake) GetTaskPlan(context.Context, entity.GetTaskPlanRequest) (*entity.GetTaskPlanResponse, error) {
@@ -247,6 +251,19 @@ func TestGetTaskAndAttachment(t *testing.T) {
 		t.Errorf("GetAttachment: %+v, %v", a, err)
 	}
 	_ = f
+}
+
+// A task that moves between the check and the owner's read is a plain not
+// found to the teammate: where it went may be a workspace not shared with
+// them.
+func TestGetTask_MovedSinceTheCheckNamesNoWorkspace(t *testing.T) {
+	f, c := newFake()
+	f.movedTo = 777
+	_, err := c.GetTask(context.Background(), 2, 10, 1000)
+	var moved *entity.TaskMovedError
+	if !errors.Is(err, base.ErrNotFound) || errors.As(err, &moved) {
+		t.Errorf("got %v, want a plain not found", err)
+	}
 }
 
 // A clone is not started and for a human unless an agent is asked for; any
