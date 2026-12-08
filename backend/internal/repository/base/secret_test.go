@@ -231,3 +231,17 @@ func TestAnswerSecretRequest_ClaimsAndSavesTogether(t *testing.T) {
 		})
 	}
 }
+
+func TestAnswerSecretRequest_AClaimThatFails(t *testing.T) {
+	for name, repo := range secretRepos(t) {
+		t.Run(name, func(t *testing.T) {
+			if err := repo.(*repository).conn(context.Background()).Migrator().DropTable(&model.SecretRequest{}); err != nil {
+				t.Fatal(err)
+			}
+			err := repo.AnswerSecretRequest(context.Background(), 1, time.Now(), model.Secret{ID: 1, UserID: memUserID, Name: "KEY", Value: "n:v"})
+			if err == nil || errors.Is(err, ErrNotFound) {
+				t.Fatalf("a claim on a missing table = %v", err)
+			}
+		})
+	}
+}

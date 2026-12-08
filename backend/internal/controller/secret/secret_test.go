@@ -567,4 +567,26 @@ func TestRotate_AnUnreadableSecretIsNotSealed(t *testing.T) {
 	if _, err := c.Rotate(context.Background(), 1, s.ID, "new"); !errors.Is(err, errDB) {
 		t.Fatalf("Rotate = %v", err)
 	}
+	repo.getErr, repo.setErr = nil, errDB
+	if _, err := c.Rotate(context.Background(), 1, s.ID, "new"); !errors.Is(err, errDB) {
+		t.Fatalf("Rotate, its save failing = %v", err)
+	}
+}
+
+func TestRotateAndAnswer_ASealThatFails(t *testing.T) {
+	ctx := context.Background()
+	repo := newRepo()
+	c, _ := newController(repo)
+	s, _ := c.Create(ctx, 1, "KEY", "old")
+	token := ask(c, t)
+	bad := New(Params{Repository: repo, IDGen: &ids{n: 100}, TokenKey: "short", BaseURL: "https://rq", Now: func() time.Time { return now }})
+	if _, err := bad.Rotate(ctx, 1, s.ID, "new"); err == nil || kind(err) != 0 {
+		t.Fatalf("Rotate with a bad key = %v", err)
+	}
+	if _, err := bad.Answer(ctx, 1, token, "new"); err == nil || kind(err) != 0 {
+		t.Fatalf("Answer with a bad key = %v", err)
+	}
+	if _, err := c.Request(ctx, 1, token); err != nil {
+		t.Fatalf("the request after a failed seal = %v, want it open", err)
+	}
 }
