@@ -134,7 +134,7 @@ onWebMCPChange(load)
           <HookIcon :name="picked.name" :icon="picked.icon" />
           <p class="min-w-0 text-sm">
             <span class="font-bold font-mono text-gray-900 dark:text-zinc-50">{{ picked.name }}</span>
-            <span class="text-xs text-gray-500 dark:text-zinc-400"> {{ picked.version }}</span>
+            <span class="ml-1.5 text-xs text-gray-500 dark:text-zinc-400">{{ picked.version }}</span>
           </p>
           <button type="button" data-test="reg-change-hook" class="text-[11px] font-bold text-gray-500 dark:text-zinc-400 underline underline-offset-2 hover:text-gray-800 dark:hover:text-zinc-200"
             @click="choose('')">Change</button>
