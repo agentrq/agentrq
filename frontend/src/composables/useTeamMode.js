@@ -4,7 +4,7 @@
 
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useTeamStore, rememberTeam } from '../stores/teamStore';
+import { useTeamStore, rememberedTeam, rememberTeam } from '../stores/teamStore';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useToasts } from './useToasts';
 import { teamSectionAt } from '../edition';
@@ -394,13 +394,14 @@ export function useTeamMode() {
   const link = (to) => withTeam(to, teamId.value);
 
   /**
-   * Whether team `id` is one of yours, as your team list says: the one read
-   * at sign-in, or read now if it is not in yet (a list that cannot be read
-   * names no team).
+   * Whether team `id` is, or was, one of yours: in your team list (the one
+   * read at sign-in, or read now if it is not in yet), or the team this
+   * browser last had you in, which only your own choice sets. Removed while
+   * away, you were in it; a team you were never in is neither.
    */
   async function isMine(id) {
     if (!store.getTeam(id) && !store.loaded) await store.load();
-    return !!store.getTeam(id);
+    return !!store.getTeam(id) || rememberedTeam() === String(id);
   }
 
   /**
@@ -414,7 +415,9 @@ export function useTeamMode() {
     // one notice, one way back.
     if (leaving?.id === id) return leaving.done;
     const done = isMine(id).then((mine) => {
-      if (mine) notifyInfo(`You're no longer in ${store.getTeam(id).name}`);
+      // A fresh page may no longer know its name.
+      const name = store.getTeam(id)?.name;
+      if (mine) notifyInfo(name ? `You're no longer in ${name}` : "You're no longer in that team");
       store.drop(id);
       rememberTeam('');
       return router.replace('/');

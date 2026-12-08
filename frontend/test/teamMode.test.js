@@ -686,6 +686,22 @@ describe('useTeamMode', () => {
     app.unmount();
   });
 
+  it('says so, without a name, for the team you were last in, removed while away', async () => {
+    api.listTeams.mockResolvedValue({ teams: [] });
+    rememberTeam('gone');
+    const { mode, router, app } = await mountAt('/teams/gone/tasks/active');
+    const { toasts } = useToasts();
+
+    expect(await mode.isMine('gone')).toBe(true);
+    expect(await mode.isMine('other')).toBe(false);
+    await mode.leaveTeam();
+
+    expect(toasts.value.at(-1).message).toBe("You're no longer in that team");
+    expect(rememberedTeam()).toBe('');
+    expect(router.currentRoute.value.fullPath).toBe('/');
+    app.unmount();
+  });
+
   it('names a team of yours that the list read only now', async () => {
     api.listTeams.mockResolvedValue({ teams: [{ id: 'tm1', name: 'Core' }] });
     const { mode, app } = await mountAt('/teams/tm1/tasks/active');
