@@ -273,13 +273,52 @@ describe('TeamIssueView', () => {
     expect(stub('WorkOnIssueModal').props.show).toBe(true);
   });
 
-  it('S does nothing while a task is open, as its button is disabled', async () => {
+  it('S does nothing while a task is open, as its button is disabled, whose tooltip says why in a few words', async () => {
     api.getIssue.mockResolvedValue(detail());
     await mount();
-    expect($('[data-test="work-open"]').disabled).toBe(true);
+    const work = $('[data-test="work-open"]');
+    expect(work.disabled).toBe(true);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true }));
     await flush();
     expect(stub('WorkOnIssueModal').props.show).toBe(false);
+
+    work.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(useTooltipStore().text).toBe('One open task at a time');
+    work.dispatchEvent(new MouseEvent('mouseleave'));
+  });
+
+  it('S and C open nothing over a dialog of the page', async () => {
+    api.getIssue.mockResolvedValue(detail({ tasks: [DONE_TASK] }));
+    await mount();
+    const press = async (key) => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      await flush();
+    };
+    for (const [open, close] of [['issue-edit', 'EditIssueModal'], ['issue-delete', 'delete:Delete issue'], ['issue-add-link', 'AddLinkModal'], ['add-subissue', 'NewIssueModal']]) {
+      await click($(`[data-test=${open}]`));
+      await press('s');
+      expect(stub('WorkOnIssueModal').props.show, open).toBe(false);
+      await press('c');
+      // A new issue asked from here stays a sub-issue; C opens no other.
+      expect(stub('NewIssueModal').props.show, open).toBe(close === 'NewIssueModal');
+      if (close === 'NewIssueModal') expect(stub('NewIssueModal').props.parentId).toBe('i1');
+      await emit(close, 'close');
+    }
+    await press('s');
+    expect(stub('WorkOnIssueModal').props.show).toBe(true);
+    await press('c');
+    expect(stub('NewIssueModal').props.show).toBe(false);
+  });
+
+  it('S and C do nothing on an issue that has not loaded', async () => {
+    api.getIssue.mockRejectedValueOnce(failure(500));
+    await mount();
+    expect($('[data-test="issue-failed"]')).not.toBeNull();
+    for (const key of ['s', 'c']) window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    api.getIssue.mockResolvedValue(detail({ tasks: [DONE_TASK] }));
+    await click($('[data-test="issue-retry"]'));
+    expect(stub('WorkOnIssueModal').props.show).toBe(false);
+    expect(stub('NewIssueModal').props.show).toBe(false);
   });
 
   it('shows the issue: its heading, properties, description, sub-issues, who worked on it, links and history', async () => {
@@ -976,7 +1015,7 @@ describe('TeamIssueView', () => {
     await flush();
     expect(typing.defaultPrevented).toBe(false);
     field.remove();
-    for (const [open, close] of [['issue-edit', 'EditIssueModal'], ['issue-delete', null], ['add-subissue', 'NewIssueModal']]) {
+    for (const [open, close] of [['issue-edit', 'EditIssueModal'], ['issue-add-link', 'AddLinkModal'], ['issue-delete', null], ['add-subissue', 'NewIssueModal']]) {
       await click($(`[data-test=${open}]`));
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
       await flush();

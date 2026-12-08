@@ -74,7 +74,7 @@
           </div>
           <PageActionButton class="disabled:cursor-not-allowed" data-test="work-open" aria-label="Work on it in my workspace" aria-keyshortcuts="S"
                             :aria-describedby="openNote ? 'issue-open-note' : undefined" :disabled="!!openTask"
-                            @mouseenter="tip($event, 'Work on it in my workspace · S')" @mouseleave="tooltip.hide()" @click="workOnIt">
+                            @mouseenter="tip($event, openTask ? 'One open task at a time' : 'Work on it in my workspace · S')" @mouseleave="tooltip.hide()" @click="workOnIt">
             <span class="hidden @min-[48rem]:inline">Work on it in my workspace</span>
             <span class="@min-[48rem]:hidden">Work on it</span>
           </PageActionButton>
@@ -552,25 +552,32 @@ function addSubIssue() {
   creating.value = true;
 }
 
+// While one is open, a key belongs to it: no shortcut opens a second over it.
+const dialogOpen = computed(() => working.value || creating.value || addingLink.value || editing.value || deleting.value || !!unlinking.value);
+
 // The title row's primary action; refused while a task is open, as its button is.
 function workOnIt() {
   tooltip.hide();
   if (!openTask.value) working.value = true;
 }
 
-// C: a new issue in this one's project. S: work on this one.
+// C: a new issue in this one's project. S: work on this one. Only on a loaded
+// issue, with no dialog open.
 useShortcuts({
   'new-issue': () => {
+    if (!issue.value || dialogOpen.value) return;
     creatingParent.value = '';
     creating.value = true;
   },
-  'work-on-issue': workOnIt,
+  'work-on-issue': () => {
+    if (issue.value && !dialogOpen.value) workOnIt();
+  },
 });
 
 // Esc goes back where the issue was opened from (its project's issues, most
 // often), once no dialog, menu or field on the page has it.
 useEscapeKey(() => {
-  if (working.value || creating.value || editing.value || deleting.value || unlinking.value || isTypingTarget(document.activeElement)) return false;
+  if (dialogOpen.value || isTypingTarget(document.activeElement)) return false;
   if (window.history.state?.back) router.back();
   else router.push(raw.value ? projectLink.value : link('/projects'));
   return true;

@@ -175,6 +175,20 @@ test('an issue\'s Work on it is always shown at the right of its title row', asy
   await expect(page.getByTestId('work-modal')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('work-modal')).toBeHidden()
+
+  // Not while typing, nor over another dialog.
+  await page.getByTestId('issue-edit').click()
+  const edit = page.getByRole('dialog')
+  const field = edit.locator('input').first()
+  await field.press('End')
+  await field.press('s')
+  await expect(field).toHaveValue(/s$/)
+  await expect(page.getByTestId('work-modal')).toBeHidden()
+  await edit.getByRole('button', { name: /cancel/i }).first().focus()
+  await page.keyboard.press('s')
+  await expect(page.getByTestId('work-modal')).toBeHidden()
+  await page.keyboard.press('Escape')
+  await expect(edit).toBeHidden()
   await context.close()
 
   // A phone: the short label, the title wrapping beside it.
