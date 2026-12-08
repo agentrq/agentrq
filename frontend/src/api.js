@@ -1408,6 +1408,19 @@ export async function fetchAvailableHooks() {
   return hookJSON('', undefined, 'Failed to fetch hooks');
 }
 
+// The hooks catalog: each hook with its inputs, events and setup, marked with
+// the hook of its name already on the server. enabled is false when the
+// operator turned the catalog off; reachable is false when it could not be read.
+export async function fetchHookCatalog() {
+  return hookJSON('/catalog', undefined, 'Failed to read the hooks catalog');
+}
+
+// Installs a catalog hook as one of the account's own, or upgrades the one
+// the catalog installed before, checked against its release. Answers the hook.
+export async function installCatalogHook(name) {
+  return hookJSON(`/catalog/${encodeURIComponent(name)}/install`, { method: 'POST' }, 'Failed to install the hook');
+}
+
 // Adds one of the account's own hooks from its .wasm file, or with an id
 // upgrades that hook. Sent gzipped: a hook built with Go is over the server's
 // request size.

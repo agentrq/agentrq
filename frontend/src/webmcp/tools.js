@@ -1535,6 +1535,26 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       run: () => api.fetchAvailableHooks(),
     }),
     tool({
+      name: 'listHookCatalog',
+      description:
+        'The hooks catalog: hooks for outside services, by group and category, each with its inputs, events and ' +
+        'the steps to set the service up. installed names the hook of that name the account already has; ' +
+        'installed.fromCatalog says installHookFromCatalog may upgrade it.',
+      readOnly: true,
+      run: () => api.fetchHookCatalog(),
+    }),
+    tool({
+      name: 'installHookFromCatalog',
+      description:
+        'Install a catalog hook as one of the account\'s own, checked against its release, or upgrade one the ' +
+        'catalog installed. Only when listHooks says allowUserHooks. A hook built in on the server is registered ' +
+        'as it is, not installed.',
+      properties: { name: str('The hook\'s name, from listHookCatalog.') },
+      required: ['name'],
+      screen: before(() => '/events/hooks/new'),
+      run: ({ name }) => api.installCatalogHook(name),
+    }),
+    tool({
       name: 'uploadHook',
       description:
         'Upload one of the account\'s own hooks, a .wasm module, or with hookId upgrade it. Only when listHooks ' +

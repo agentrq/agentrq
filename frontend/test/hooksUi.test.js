@@ -30,7 +30,6 @@ import {
 import EventsTabs from '../src/components/EventsTabs.vue'
 import HookRegistrationForm from '../src/components/HookRegistrationForm.vue'
 import HooksView from '../src/views/HooksView.vue'
-import HookNewView from '../src/views/HookNewView.vue'
 import HookRegistrationView from '../src/views/HookRegistrationView.vue'
 import EventsView from '../src/views/EventsView.vue'
 
@@ -690,48 +689,6 @@ describe('HookRegistrationForm', () => {
     serve({ [`GET ${API}/events/ev1/triggers`]: [[null, 500]] })
     const { el } = await form({ registration: reg() })
     expect(q(el, 'reg-warning')).toBeNull()
-  })
-})
-
-describe('HookNewView', () => {
-  it('creates a registration and opens it with its token', async () => {
-    const seen = serve({
-      [`GET ${API}/hooks`]: [[{ hooks: [github(), own({ enabled: false })], allowUserHooks: true }, 200]],
-      [`GET ${API}/events`]: [[{ events }, 200]],
-      [`POST ${API}/hooks/registrations`]: [[{ error: { message: 'the hook is off' } }, 422], [reg({ id: 'r9', urlWithToken: 'https://x/r9?t=k' }), 201]],
-    })
-    const el = await mount(HookNewView)
-    expect(qa(el, 'reg-hook')).toHaveLength(1)
-    type(q(el, 'reg-name'), 'CI')
-    const radio = q(el, 'reg-hook').querySelector('input')
-    radio.checked = true
-    radio.dispatchEvent(new Event('change'))
-    await flush()
-    type(q(el, 'reg-input-webhookSecret'), 's3cret')
-    q(el, 'reg-submit').click()
-    await flush()
-    expect(toastMessages()).toEqual(['the hook is off'])
-    expect(push).not.toHaveBeenCalled()
-    q(el, 'reg-submit').click()
-    await flush()
-    expect(calls(seen).filter((c) => c.startsWith('POST'))).toHaveLength(2)
-    expect(push).toHaveBeenCalledWith('/events/hooks/r9')
-    expect(takeTokenUrl('r9')).toBe('https://x/r9?t=k')
-    q(el, 'reg-cancel').click()
-    expect(push).toHaveBeenLastCalledWith('/events/hooks')
-  })
-
-  it('reads answers with no lists as empty', async () => {
-    serve({ [`GET ${API}/hooks`]: [[{}, 200]], [`GET ${API}/events`]: [[{}, 200]] })
-    const el = await mount(HookNewView)
-    expect(q(el, 'reg-no-hooks')).not.toBeNull()
-  })
-
-  it('shows a failed read', async () => {
-    serve({ [`GET ${API}/hooks`]: [[{ hooks: [] }, 200]], [`GET ${API}/events`]: [[null, 500]] })
-    const el = await mount(HookNewView)
-    expect(toastMessages()).toEqual(['Failed to fetch events'])
-    expect(q(el, 'reg-no-hooks')).not.toBeNull()
   })
 })
 

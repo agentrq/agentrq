@@ -8,11 +8,13 @@
 /**
  * A registration's name, hook, inputs and routes. The inputs are drawn from
  * the hook's manifest, and each event the hook writes maps to one of the
- * account's events or to none. Editing, the hook is fixed and a secret left
- * blank keeps its value.
+ * account's events or to none. A secret input takes its value, or names one
+ * of the account's secrets, {"secret": "NAME"}. Editing, the hook is fixed and
+ * a secret left blank keeps what it had. A field is checked again as it is
+ * typed in once it was left or refused.
  */
-import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { fetchEventTriggers } from '../api'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { fetchEventTriggers, fetchSecrets } from '../api'
 import { usesCommandKey } from '../composables/useKeyboardShortcuts'
 import { generateSecret, inputText, inputValue, notANumber } from '../utils/hooks'
 import { ACTIONS, CANCEL_BUTTON, FORM_CARD, HELP, LABEL, PRIMARY_BUTTON, fieldClass } from '../utils/formStyles'
@@ -26,14 +28,23 @@ const props = defineProps({
   hooks: { type: Array, default: () => [] },
   events: { type: Array, default: () => [] },
   registration: { type: Object, default: null },
+  // The hook already picked, which the form then does not offer to change.
+  hookId: { type: String, default: '' },
   busy: Boolean,
 })
 const emit = defineEmits(['submit', 'cancel'])
 
 const editing = computed(() => !!props.registration)
 const name = ref(props.registration?.name ?? '')
-const hookId = ref(props.registration?.hookId ?? '')
+const hookId = ref(props.registration?.hookId ?? props.hookId)
 const values = reactive({})
+// For each secret input, 'value' or 'saved'; and the saved secret it names.
+const source = reactive({})
+const refs = reactive({})
+// The account's secrets by name, or null until read (or when unreadable).
+const secretNames = ref(null)
+// The fields left once, or refused: checked again as they are typed in.
+const touched = reactive({})
 const routes = reactive({})
 // What is wrong, by field: 'name', 'hook', or an input's name.
 const errors = reactive({})
@@ -46,6 +57,9 @@ const keys = submitHint(usesCommandKey())
 const hook = computed(() => props.hooks.find((h) => h.id === hookId.value) || null)
 const hookOptions = computed(() => props.hooks.map((h) => ({ value: h.id, label: h.name, test: 'reg-hook', hook: h })))
 const secretSet = (input) => !!props.registration?.secretsSet?.includes(input.name)
+const storedRef = (input) => props.registration?.secretRefs?.[input.name] ?? ''
+// A secret input may name a saved secret only if it is text.
+const canRef = (input) => input.secret && (!input.type || input.type === 'string')
 const inputId = (input) => `hook-in-${input.name}`
 
 // A new hook picked: its own inputs and events, nothing carried over.
@@ -53,9 +67,15 @@ watch(hook, (h) => {
   for (const key of Object.keys(values)) delete values[key]
   for (const key of Object.keys(routes)) delete routes[key]
   for (const key of Object.keys(shown)) delete shown[key]
+  for (const key of Object.keys(source)) delete source[key]
+  for (const key of Object.keys(refs)) delete refs[key]
   for (const key of Object.keys(errors)) if (key !== 'name') delete errors[key]
   for (const input of h?.inputs ?? []) {
     values[input.name] = input.secret ? '' : inputText(input, props.registration?.inputs?.[input.name])
+    if (canRef(input)) {
+      source[input.name] = storedRef(input) ? 'saved' : 'value'
+      refs[input.name] = storedRef(input)
+    }
   }
   for (const event of h?.events ?? []) routes[event.name] = props.registration?.routes?.[event.name] ?? ''
 }, { immediate: true })
@@ -78,9 +98,31 @@ const risky = computed(() => {
 })
 
 const label = (input) => input.label || input.name
+const SOURCES = (input) => [
+  { value: 'value', label: 'Enter it', test: `reg-source-${input.name}-value` },
+  { value: 'saved', label: 'From my secrets', test: `reg-source-${input.name}-saved` },
+]
+
+onMounted(async () => {
+  try {
+    secretNames.value = ((await fetchSecrets()).secrets ?? []).map((s) => s.name)
+  } catch {
+    secretNames.value = []
+  }
+})
+
+// The saved secrets to offer: the account's, and the one a registration
+// names even if it is gone, so it still reads as picked.
+function secretOptions(input) {
+  const names = new Set(secretNames.value ?? [])
+  if (refs[input.name]) names.add(refs[input.name])
+  return [...names].sort()
+}
 
 function describe(input) {
   if (input.secret) {
+    if (source[input.name] === 'saved') return 'Its value stays in your secrets; rotate it there and this hook uses the new one.'
+    if (editing.value && storedRef(input)) return `Set from your secret ${storedRef(input)}. Leave it blank to keep it, or enter a value.`
     if (editing.value && secretSet(input)) return 'Set. Leave it blank to keep it, or enter a new one.'
     return input.fromProvider
       ? "Paste the value the provider shows. It is stored encrypted, so you won't see it again after saving."
@@ -93,6 +135,7 @@ function describe(input) {
 
 /** What is wrong with an input's value, or ''. */
 function check(input, v) {
+  if (source[input.name] === 'saved') return input.required && !refs[input.name] ? `Pick one of your secrets for ${label(input)}.` : ''
   // A number field holding text gives the page an empty value: badInput says so.
   if (notANumber(v) || document.getElementById(inputId(input))?.validity?.badInput) {
     return `${label(input)} must be ${input.type === 'array' ? 'numbers, separated by commas' : 'a number'}.`
@@ -107,6 +150,26 @@ function clear(key) {
   delete errors[key]
 }
 
+/** Checks a field again as it changes, once it was left or refused. */
+function recheck(input) {
+  if (!touched[input.name] && !errors[input.name]) return
+  const problem = check(input, inputValue(input, values[input.name]))
+  if (problem) errors[input.name] = problem
+  else clear(input.name)
+}
+
+function leave(input) {
+  touched[input.name] = true
+  recheck(input)
+}
+
+function recheckName() {
+  if (touched.name || errors.name) {
+    if (name.value.trim()) clear('name')
+    else errors.name = 'Give the registration a name.'
+  }
+}
+
 async function submit() {
   if (props.busy) return
   for (const key of Object.keys(errors)) delete errors[key]
@@ -114,7 +177,7 @@ async function submit() {
   if (!hook.value) errors.hook = 'Pick a hook.'
   const inputs = {}
   for (const input of hook.value?.inputs ?? []) {
-    const v = inputValue(input, values[input.name])
+    const v = source[input.name] === 'saved' ? (refs[input.name] ? { secret: refs[input.name] } : undefined) : inputValue(input, values[input.name])
     const problem = check(input, v)
     if (problem) errors[input.name] = problem
     else if (v !== undefined) inputs[input.name] = v
@@ -167,10 +230,10 @@ const INLINE_BUTTON = 'inline-flex items-center justify-center gap-1.5 px-3 text
         description="Yours to tell registrations apart. The provider never sees it.">
         <input :id="f.id" v-model="name" data-test="reg-name" type="text" maxlength="64" required autocomplete="off"
           placeholder="agentrq/agentrq CI" :aria-describedby="f.describedBy" :aria-invalid="f.invalid"
-          :class="fieldClass(f.invalid)" @input="clear('name')" />
+          :class="fieldClass(f.invalid)" @input="recheckName" @blur="touched.name = true; recheckName()" />
       </FormField>
 
-      <ChoiceCards v-if="!editing" v-model="hookId" legend="Hook" required :options="hookOptions" :error="errors.hook"
+      <ChoiceCards v-if="!editing && !props.hookId" v-model="hookId" legend="Hook" required :options="hookOptions" :error="errors.hook"
         columns="sm:grid-cols-2 xl:grid-cols-3"
         @update:model-value="clear('hook')">
         <template #empty>
@@ -206,14 +269,27 @@ const INLINE_BUTTON = 'inline-flex items-center justify-center gap-1.5 px-3 text
             </fieldset>
             <FormField v-else v-slot="f" :id="inputId(input)" :label="label(input)" :required="input.required"
               :error="errors[input.name]" :description="describe(input)">
-              <div class="flex flex-wrap gap-2">
+              <SegmentedControl v-if="canRef(input)" v-model="source[input.name]" class="mb-2" :aria-label="`Where ${label(input)} comes from`"
+                :options="SOURCES(input)" @update:model-value="clear(input.name)" />
+              <div v-if="source[input.name] === 'saved'" class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <select :id="f.id" v-model="refs[input.name]" :data-test="`reg-ref-${input.name}`" :aria-describedby="f.describedBy" :aria-invalid="f.invalid"
+                  :class="[fieldClass(f.invalid), 'font-mono sm:max-w-[22rem]']" @change="recheck(input)" @blur="leave(input)">
+                  <option value="">Pick a secret</option>
+                  <option v-for="n in secretOptions(input)" :key="n" :value="n">{{ n }}</option>
+                </select>
+                <p v-if="secretNames && !secretOptions(input).length" data-test="reg-no-secrets" :class="HELP">
+                  You have no secrets yet. <RouterLink to="/settings?tab=secrets" class="underline underline-offset-2">Add one in Settings</RouterLink>.
+                </p>
+                <RouterLink v-else to="/settings?tab=secrets" class="text-[11px] text-gray-500 dark:text-zinc-400 underline underline-offset-2">Manage secrets</RouterLink>
+              </div>
+              <div v-else class="flex flex-wrap gap-2">
                 <div class="relative flex-1 basis-full sm:basis-[22rem] min-w-0">
                   <input :id="f.id" v-model="values[input.name]" :data-test="`reg-input-${input.name}`"
                     :type="input.secret ? (shown[input.name] ? 'text' : 'password') : input.type === 'number' ? 'number' : 'text'"
                     autocomplete="off" spellcheck="false" :required="input.required && !(input.secret && secretSet(input))"
                     :placeholder="input.secret && secretSet(input) ? '•••••••• set' : input.placeholder || ''"
                     :aria-describedby="f.describedBy" :aria-invalid="f.invalid"
-                    :class="[fieldClass(f.invalid), input.secret && 'font-mono pr-10']" @input="clear(input.name)" />
+                    :class="[fieldClass(f.invalid), input.secret && 'font-mono pr-10']" @input="recheck(input)" @blur="leave(input)" />
                   <button v-if="input.secret" type="button" :data-test="`reg-reveal-${input.name}`"
                     :aria-label="shown[input.name] ? `Hide ${label(input)}` : `Show ${label(input)}`" :aria-pressed="!!shown[input.name]"
                     class="absolute inset-y-0 right-0 flex items-center px-3 text-gray-400 dark:text-zinc-500 hover:text-gray-700 dark:hover:text-zinc-300"
