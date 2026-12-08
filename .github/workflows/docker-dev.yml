@@ -13,8 +13,16 @@ concurrency:
   group: docker-dev
   cancel-in-progress: true
 
+# Two images from dev, each with its own gha cache scope so neither evicts
+# the other's layers:
+#   agentrq:dev             the open-source edition, guarded like every
+#                           other published image and binary
+#   agentrq:dev-commercial  the commercial edition, for testing. It is the only
+#                           commercial image anything publishes: no other tag
+#                           or workflow may build EDITION=commercial.
 jobs:
   build-and-push:
+    name: agentrq:dev (open-source edition)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -53,7 +61,7 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: agentrq-edition-check
-          cache-from: type=gha
+          cache-from: type=gha,scope=dev
 
       - name: Read the edition from the image's server
         run: |
@@ -71,5 +79,50 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=dev
+          cache-to: type=gha,scope=dev,mode=max
+
+  # The one exception to the open-source guard, by name: this job pushes only
+  # the dev-commercial tag, and nothing else may be built with
+  # EDITION=commercial.
+  build-and-push-commercial:
+    name: agentrq:dev-commercial (commercial edition, for testing)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/agentrq
+          tags: |
+            type=raw,value=dev-commercial
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: EDITION=commercial
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=dev-commercial
+          cache-to: type=gha,scope=dev-commercial,mode=max
