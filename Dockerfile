@@ -1,5 +1,5 @@
-# The edition: open-source (the default, and the only one published for now)
-# or commercial. The Go stage builds with -tags commercial for the second, and
+# The edition: open-source (the default, and every published image but
+# dev-commercial) or commercial. The Go stage builds with -tags commercial for the second, and
 # the web stage reads it as VITE_EDITION.
 ARG EDITION=open-source
 

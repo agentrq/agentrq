@@ -101,7 +101,7 @@ jobs:
 
       # Named apart from checksums.txt, which the daemon's assets use and the
       # agentrqd installer reads. Released servers are the open-source edition,
-      # the only one published for now: no build tag, and no
+      # and only that: no build tag, and no
       # backend/commercial linked in. The check refuses any other.
       - name: Build every target
         working-directory: backend

@@ -42,8 +42,8 @@ jobs:
             type=raw,value=latest
             type=sha,prefix=,format=short
 
-      # Only the open-source edition is published for now: build the image
-      # this workflow pushes for one platform first, and refuse to go on if its
+      # This workflow publishes only the open-source edition: build the image
+      # it pushes for one platform first, and refuse to go on if its
       # server carries the commercial tag. The push below reuses its layers.
       - name: Check the image is the open-source edition
         uses: docker/build-push-action@v6
