@@ -1138,7 +1138,9 @@ func (h *handler) respondToElicitation() fiber.Handler {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "mcp server not found"})
 		}
 
-		if err := srv.RespondToElicitation(rq.RequestID, rq.Action, rq.Content); err != nil {
+		if err := srv.RespondToElicitation(rq.RequestID, rq.Action, rq.Content); errors.Is(err, mcpctrl.ErrSecretAnsweredOnItsPage) {
+			return c.Status(http.StatusConflict).JSON(fiber.Map{"error": "This question is answered by saving the secret on its secure page, or declined."})
+		} else if err != nil {
 			taskID := monoflake.IDFromBase62(c.Params("taskID")).Int64()
 			rs, err := h.crud.CloseExpiredElicitation(ctx, entity.CloseExpiredElicitationRequest{
 				WorkspaceID: workspaceID,

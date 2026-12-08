@@ -41,6 +41,7 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	var panoErr *entity.PanoError
 	var hookErr *entity.HookError
 	var teamErr *entity.TeamError
+	var secretErr *entity.SecretError
 	var presetErr *entity.PresetError
 	var settingsErr *entity.AccountSettingsError
 	var a2uiErr *entity.A2uiActionError
@@ -85,6 +86,12 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 			code = http.StatusUnprocessableEntity
 		}
 		msg = hookErr.Message
+	} else if errors.As(err, &secretErr) {
+		code = http.StatusUnprocessableEntity
+		if secretErr.Kind == entity.SecretConflict {
+			code = http.StatusConflict
+		}
+		msg = secretErr.Message
 	} else if errors.As(err, &presetErr) {
 		code = http.StatusUnprocessableEntity
 		if presetErr.Conflict {

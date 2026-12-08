@@ -27,6 +27,7 @@ import (
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
+	secretctrl "github.com/agentrq/agentrq/backend/internal/controller/secret"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	teamctrl "github.com/agentrq/agentrq/backend/internal/controller/team"
 	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
@@ -75,7 +76,9 @@ type (
 		SlackCtrl slackctrl.Controller // optional; nil = Slack disabled
 		PushCtrl  pushctrl.Controller  // optional; nil = push disabled
 		Hooks     hookctrl.Controller
-		Teams     teamctrl.Controller
+		// Secrets are the accounts' named secrets; nil serves none.
+		Secrets secretctrl.Controller
+		Teams   teamctrl.Controller
 		// TeamView is team mode: a team's shared work, read-only.
 		TeamView teamview.Controller
 		// Extension is what an edition adds to the API; empty, it adds
@@ -142,6 +145,7 @@ type (
 		slackCtrl        slackctrl.Controller
 		pushCtrl         pushctrl.Controller
 		hooks            hookctrl.Controller
+		secrets          secretctrl.Controller
 		teams            teamctrl.Controller
 		teamView         teamview.Controller
 		extension        Extension
@@ -196,6 +200,7 @@ func New(p Params) (Handler, error) {
 		slackCtrl:        p.SlackCtrl,
 		pushCtrl:         p.PushCtrl,
 		hooks:            p.Hooks,
+		secrets:          p.Secrets,
 		teams:            p.Teams,
 		teamView:         p.TeamView,
 		extension:        p.Extension,
@@ -240,6 +245,7 @@ func New(p Params) (Handler, error) {
 	h.registerPanoRoutes()
 	h.registerAccountRoutes()
 	h.registerHookRoutes()
+	h.registerSecretRoutes()
 	h.registerTeamRoutes()
 	h.registerTeamViewRoutes()
 	if h.extension.Routes != nil {

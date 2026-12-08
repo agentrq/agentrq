@@ -105,6 +105,10 @@ Each line says what the note will stop you getting wrong.
   events through WebAssembly hooks. Why a hook URL's id is no credential, why
   the token is never cached, why a request is answered before its hook runs,
   and why the server never learns a provider's signature format.
+- **[Secrets](docs/agents/secrets.md)** — an account's named secrets and
+  agents asking for one by link. Why no value ever leaves the server but into
+  a hook's run, why the link is single use and reads as not found otherwise,
+  and why a hook input names a secret instead of copying it.
 - **[The server's config](docs/agents/app-config.md)** — after the first
   start the database wins over yaml and env vars; what stays in env vars, and
   why a new startup check also goes in `checkConfig`.

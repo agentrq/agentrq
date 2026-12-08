@@ -17,3 +17,9 @@ func TestAppConfigurationErrorIsItsMessage(t *testing.T) {
 		t.Errorf("Error() = %q", got)
 	}
 }
+
+func TestSecretErrorIsItsMessage(t *testing.T) {
+	if got := (&SecretError{Kind: SecretLimit, Message: "you have 100 secrets"}).Error(); got != "you have 100 secrets" {
+		t.Errorf("Error() = %q", got)
+	}
+}

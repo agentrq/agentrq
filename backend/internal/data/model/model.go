@@ -1100,6 +1100,15 @@ const (
 	ActionIDIssueBlockerRemove
 	// A task moved to another workspace; emitted by the backend.
 	ActionIDTaskMove
+	// One of an account's secrets added, rotated or deleted; an agent asking
+	// for one by link, and the human saving it there or declining; emitted
+	// by the backend.
+	ActionIDSecretCreate
+	ActionIDSecretRotate
+	ActionIDSecretDelete
+	ActionIDSecretRequest
+	ActionIDSecretRequestSave
+	ActionIDSecretRequestDecline
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

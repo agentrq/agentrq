@@ -106,12 +106,12 @@ func (r *repository) ListHookRegistrations(ctx context.Context, userID int64) ([
 	return regs, err
 }
 
-// UpdateHookRegistration saves a registration's name, switch, inputs and
-// routes, and returns ErrNotFound when it is gone. The token is changed only
-// by SetHookRegistrationTokenHash.
+// UpdateHookRegistration saves a registration's name, switch, inputs, secret
+// references and routes, and returns ErrNotFound when it is gone. The token
+// is changed only by SetHookRegistrationTokenHash.
 func (r *repository) UpdateHookRegistration(ctx context.Context, reg model.HookRegistration) error {
 	res := r.conn(ctx).Model(&model.HookRegistration{}).Where("id = ? AND user_id = ?", reg.ID, reg.UserID).
-		Updates(map[string]any{"name": reg.Name, "enabled": reg.Enabled, "inputs": reg.Inputs, "routes": reg.Routes})
+		Updates(map[string]any{"name": reg.Name, "enabled": reg.Enabled, "inputs": reg.Inputs, "secret_refs": reg.SecretRefs, "routes": reg.Routes})
 	if res.Error == nil && res.RowsAffected == 0 {
 		return ErrNotFound
 	}

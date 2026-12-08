@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -41,6 +42,16 @@ type Events interface {
 	GetEvent(ctx context.Context, id int64, userID int64) (model.Event, error)
 	ListAllowAllCommandsEventIDs(ctx context.Context, userID int64, eventIDs []int64) ([]int64, error)
 }
+
+// Secrets are the account's named secrets a secret input may point at;
+// secret.Controller is one.
+type Secrets interface {
+	Exists(ctx context.Context, userID int64, name string) (bool, error)
+	Values(ctx context.Context, userID int64, names []string) (map[string]string, error)
+}
+
+// secretNamePattern is a secret's name, as the secrets controller keeps it.
+var secretNamePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 
 // Publisher carries the telemetry a registration emits.
 type Publisher interface {
@@ -235,11 +246,17 @@ func (c *controller) apply(ctx context.Context, reg *model.HookRegistration, h m
 		return err
 	}
 	m := manifestOf(h)
-	inputs, err := checkInputs(m, req.Inputs, old)
+	in, refs, err := c.secretRefs(ctx, reg, m, req.Inputs)
 	if err != nil {
 		return err
 	}
-	b, _ := json.Marshal(inputs) // checked values: strings, numbers, booleans and lists of them
+	inputs, err := checkInputs(m, in, old, refs)
+	if err != nil {
+		return err
+	}
+	b, _ := json.Marshal(refs) // input names to secret names
+	reg.SecretRefs = string(b)
+	b, _ = json.Marshal(inputs) // checked values: strings, numbers, booleans and lists of them
 	sealed, nonce, err := security.Encrypt(string(b), c.tokenKey)
 	if err != nil {
 		return fmt.Errorf("hook: seal inputs: %w", err)
@@ -278,15 +295,111 @@ func applyName(reg *model.HookRegistration, name *string) error {
 	return nil
 }
 
+// secretRefs takes out of in the secret inputs that name one of the
+// account's secrets, {"secret": "NAME"}, and returns the rest with every
+// reference: those sent, and those stored for a secret input not sent. A
+// secret input sent a value drops its reference.
+func (c *controller) secretRefs(ctx context.Context, reg *model.HookRegistration, m hookrunner.Manifest, in map[string]any) (map[string]any, map[string]string, error) {
+	stored := refsOf(*reg)
+	refs := map[string]string{}
+	rest := make(map[string]any, len(in))
+	for name, v := range in {
+		rest[name] = v
+	}
+	for _, def := range m.Inputs {
+		v, sent := in[def.Name]
+		ref, isRef := v.(map[string]any)
+		switch {
+		case !def.Secret && isRef:
+			return nil, nil, invalid("the input %q is not a secret, so it cannot name one", def.Name)
+		case !def.Secret:
+		case isRef && def.Type != "" && def.Type != hookrunner.InputString:
+			return nil, nil, invalid("the input %q is a %s, and a secret is text, so it cannot name one", def.Name, def.Type)
+		case isRef:
+			name, _ := ref["secret"].(string)
+			if len(ref) != 1 || !secretNamePattern.MatchString(name) {
+				return nil, nil, invalid(`the input %q takes its value, or {"secret": "NAME"} naming one of your secrets`, def.Name)
+			}
+			if err := c.secretExists(ctx, reg.UserID, name); err != nil {
+				return nil, nil, err
+			}
+			refs[def.Name] = name
+			delete(rest, def.Name)
+		case !sent && stored[def.Name] != "":
+			refs[def.Name] = stored[def.Name]
+		}
+	}
+	return rest, refs, nil
+}
+
+func (c *controller) secretExists(ctx context.Context, userID int64, name string) error {
+	if c.secrets == nil {
+		return invalid("this server keeps no secrets; give the input its value")
+	}
+	ok, err := c.secrets.Exists(ctx, userID, name)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return invalid("you have no secret %s; add it in Settings, or ask for it with elicit mode 'secret'", name)
+	}
+	return nil
+}
+
+// resolveSecrets puts the values of the secrets a registration's inputs
+// name into inputs, and returns the name of one that is gone, if any. Only
+// the secret inputs m still declares are resolved: a reference left by an
+// input a new version dropped neither reads its secret nor fails for want
+// of it.
+func (c *controller) resolveSecrets(ctx context.Context, reg model.HookRegistration, m hookrunner.Manifest, inputs map[string]any) (string, error) {
+	refs := refsOf(reg)
+	for input := range refs {
+		if !slices.ContainsFunc(m.Inputs, func(def hookrunner.Input) bool { return def.Name == input && def.Secret }) {
+			delete(refs, input)
+		}
+	}
+	if len(refs) == 0 {
+		return "", nil
+	}
+	names := make([]string, 0, len(refs))
+	for _, name := range refs {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	var values map[string]string
+	if c.secrets != nil {
+		var err error
+		if values, err = c.secrets.Values(ctx, reg.UserID, names); err != nil {
+			return "", err
+		}
+	}
+	for _, name := range names {
+		if _, ok := values[name]; !ok {
+			return name, nil
+		}
+	}
+	for input, name := range refs {
+		inputs[input] = values[name]
+	}
+	return "", nil
+}
+
+func refsOf(reg model.HookRegistration) map[string]string {
+	refs := map[string]string{}
+	_ = json.Unmarshal([]byte(reg.SecretRefs), &refs) // written by apply, or the column's '{}'
+	return refs
+}
+
 // checkInputs keeps the values the manifest declares, each of its type, with
-// every required one set. A secret left out keeps its value in old.
-func checkInputs(m hookrunner.Manifest, in, old map[string]any) (map[string]any, error) {
+// every required one set. A secret left out keeps its value in old, unless
+// it names one of the account's secrets in refs, which sets it.
+func checkInputs(m hookrunner.Manifest, in, old map[string]any, refs map[string]string) (map[string]any, error) {
 	out := map[string]any{}
 	declared := map[string]bool{}
 	for _, def := range m.Inputs {
 		declared[def.Name] = true
 		v, ok := in[def.Name]
-		if !ok && def.Secret {
+		if !ok && def.Secret && refs[def.Name] == "" {
 			v, ok = old[def.Name]
 		}
 		if ok && v != nil {
@@ -297,7 +410,7 @@ func checkInputs(m hookrunner.Manifest, in, old map[string]any) (map[string]any,
 				out[def.Name] = v
 			}
 		}
-		if _, set := out[def.Name]; def.Required && !set {
+		if _, set := out[def.Name]; def.Required && !set && refs[def.Name] == "" {
 			return nil, invalid("the input %q is required", def.Name)
 		}
 	}
@@ -415,7 +528,7 @@ func (c *controller) toRegistration(reg model.HookRegistration, h model.Hook, to
 	c.rememberHook(reg.ID, h)
 	e := entity.HookRegistration{
 		ID: reg.ID, HookID: reg.HookID, HookName: h.Name, HookAvailable: h.ID != 0 && h.Enabled,
-		Name: reg.Name, Enabled: reg.Enabled, Inputs: map[string]any{}, SecretsSet: []string{},
+		Name: reg.Name, Enabled: reg.Enabled, Inputs: map[string]any{}, SecretsSet: []string{}, SecretRefs: refsOf(reg),
 		Routes: routesOf(reg), URL: c.baseURL + "/api/v1/hooks/in/" + monoflake.ID(reg.ID).String(),
 		CreatedAt: reg.CreatedAt, UpdatedAt: reg.UpdatedAt,
 	}
@@ -435,6 +548,14 @@ func (c *controller) toRegistration(reg model.HookRegistration, h model.Hook, to
 			e.SecretsSet = append(e.SecretsSet, name)
 		} else {
 			e.Inputs[name] = v
+		}
+	}
+	// A secret input naming one of the account's secrets is set too.
+	for name := range e.SecretRefs {
+		if _, declared := secret[name]; !declared && h.ID != 0 {
+			delete(e.SecretRefs, name)
+		} else if !slices.Contains(e.SecretsSet, name) {
+			e.SecretsSet = append(e.SecretsSet, name)
 		}
 	}
 	slices.Sort(e.SecretsSet)
