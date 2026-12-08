@@ -277,6 +277,10 @@ func (c *controller) GetTask(ctx context.Context, userID, teamID, taskID int64) 
 		return entity.TeamTaskDetail{}, err
 	}
 	rs, err := c.owner.GetTask(ctx, entity.GetTaskRequest{WorkspaceID: t.WorkspaceID, TaskID: t.ID, UserID: ownerID(w)})
+	if errors.Is(err, base.ErrNotFound) {
+		// Moved since the check: where to is the owner's to know, not ours.
+		return entity.TeamTaskDetail{}, base.ErrNotFound
+	}
 	if err != nil {
 		return entity.TeamTaskDetail{}, err
 	}
