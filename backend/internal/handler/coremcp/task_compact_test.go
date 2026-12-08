@@ -212,3 +212,14 @@ func TestTaskTool_HelpOffersVerboseOnEveryChangingAction(t *testing.T) {
 		}
 	}
 }
+
+// create's help names its default, human, as the workspace server's names its
+// own, agent: an agent that could not see the default filed its reports for
+// the human onto itself.
+func TestTaskTool_CreateHelpNamesTheDefaultAssignee(t *testing.T) {
+	srv := &WorkspaceServer{crud: &busyTaskCrud{}}
+	res := toolResult(srv.handleTask(authedContext(), nil, TaskParams{Action: "help", Payload: map[string]any{"topic": "create"}}))
+	if want := "One of: human, agent. Defaults to human"; res.isError || !strings.Contains(res.text, want) {
+		t.Errorf("help for create lacks %q: %s", want, res.text)
+	}
+}
