@@ -55,23 +55,7 @@ type pinEnv struct {
 // connects.
 func newPinEnv(t *testing.T, clientName string, setup ...func(*model.Workspace)) *pinEnv {
 	t.Helper()
-	// Projects on, as the default config has them.
-	return newPinEnvOn(t, newTestAppProjects(t, "true"), clientName, setup...)
-}
-
-// newTestAppProjects is the test app with its projects block read through
-// the config, as main reads it, AGENTRQ_PROJECTS_ENABLED being enabled.
-func newTestAppProjects(t *testing.T, enabled string) *App {
-	t.Helper()
-	t.Setenv("AGENTRQ_PROJECTS_ENABLED", enabled)
-	return newTestApp(t, func(c *Config) {
-		if err := c.ConfigSvc.Populate("projects", &c.Projects); err != nil {
-			t.Fatal(err)
-		}
-		if c.Projects.Enabled != (enabled == "true") {
-			t.Fatalf("projects.enabled = %v from %q", c.Projects.Enabled, enabled)
-		}
-	})
+	return newPinEnvOn(t, newTestApp(t), clientName, setup...)
 }
 
 // newPinEnvOn is newPinEnv on the app a.
@@ -439,10 +423,12 @@ more:
 	}
 }
 
-// With Projects off (projects.enabled false) the workspace server lists
-// neither project nor issue, and its workspace tool tells of no projects.
-func TestWorkspaceMCP_ProjectsOffListsNoProjectTools(t *testing.T) {
-	ag := newPinEnvOn(t, newTestAppProjects(t, "false"), "claude-code").agent
+// In the open-source edition, whose registry is empty, the workspace server
+// lists neither project nor issue, and its workspace tool tells of no
+// projects, whatever the config's projects block says.
+func TestWorkspaceMCP_TheOpenSourceEditionListsNoProjectTools(t *testing.T) {
+	t.Setenv("AGENTRQ_PROJECTS_ENABLED", "true")
+	ag := newPinEnv(t, "claude-code").agent
 	var listed struct {
 		Tools []struct {
 			Name        string `json:"name"`
@@ -457,7 +443,7 @@ func TestWorkspaceMCP_ProjectsOffListsNoProjectTools(t *testing.T) {
 	}
 	for _, tool := range listed.Tools {
 		if tool.Name == "project" || tool.Name == "issue" || strings.Contains(tool.Description, "projects") {
-			t.Errorf("Projects off lists %s: %q", tool.Name, tool.Description)
+			t.Errorf("the open-source edition lists %s: %q", tool.Name, tool.Description)
 		}
 	}
 }

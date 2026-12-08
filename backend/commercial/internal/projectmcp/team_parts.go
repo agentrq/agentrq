@@ -14,7 +14,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/commercial/internal/projectentity"
 	"github.com/agentrq/agentrq/backend/commercial/internal/projectmapper"
-	"github.com/agentrq/agentrq/backend/commercial/internal/projectview"
 	"github.com/agentrq/agentrq/backend/commercial/internal/teamtools"
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -96,12 +95,7 @@ func Extension(p Parts) func(coremcp.Host) coremcp.Extension {
 				if err != nil {
 					return nil, err
 				}
-				out := make([]projectview.Issue, len(issues))
-				for i, iss := range issues {
-					out[i] = projectmapper.FromIssueEntityToView(iss)
-					out[i].Description = ""
-				}
-				return out, nil
+				return projectmapper.FromEventIssueEntitiesToViews(issues), nil
 			}
 		}
 		return e

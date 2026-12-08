@@ -66,8 +66,8 @@ type (
 		// TaskAgents names the agents in a task's history. Nil leaves them
 		// unnamed.
 		TaskAgents TaskAgentNames
-		// Messages hears each task message saved and each new task's
-		// body, as an edition copies their links; nil hears none.
+		// Messages hears each task message saved, as an edition copies
+		// its links; nil hears none.
 		Messages MessageObserver
 		// Follower hears what repository calls change in an edition's rows
 		// on the way; nil, none.
@@ -77,11 +77,9 @@ type (
 		Triggers TriggerTargets
 	}
 
-	// MessageObserver hears a task's message once it is saved, and a new
-	// task's body.
+	// MessageObserver hears a task's message once it is saved.
 	MessageObserver interface {
 		FromMessage(ctx context.Context, t model.Task, m model.Message)
-		FromBody(ctx context.Context, t model.Task)
 	}
 
 	// TaskAgentNames is the part of the taskagent controller a task's
@@ -200,17 +198,10 @@ func New(p Params) Controller {
 	}
 }
 
-// heardMessage and heardBody pass a saved message, or a new task's body,
-// to the observer, if there is one.
+// heardMessage passes a saved message to the observer, if there is one.
 func (c *controller) heardMessage(ctx context.Context, t model.Task, m model.Message) {
 	if c.messages != nil {
 		c.messages.FromMessage(ctx, t, m)
-	}
-}
-
-func (c *controller) heardBody(ctx context.Context, t model.Task) {
-	if c.messages != nil {
-		c.messages.FromBody(ctx, t)
 	}
 }
 

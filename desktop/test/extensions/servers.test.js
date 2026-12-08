@@ -36,6 +36,9 @@ const WORKSPACE_RE = /mcp\.AddTool\(mcpSrv, &mcp\.Tool\{\s*Name:\s*"([^"]+)"/g
 /** `mcp.AddTool(s.server, &mcp.Tool{ Name: "x"` — the supervisor. */
 const SUPERVISOR_RE = /mcp\.AddTool\(s\.server, &mcp\.Tool\{\s*Name:\s*"([^"]+)"/g
 
+/** The commercial edition's supervisor tools, which `coremcp.Extension` carries. */
+const COMMERCIAL_SUPERVISOR_RE = /ExtraTool: mcpevent\.ExtraTool\{Name:\s*"([^"]+)"/g
+
 /**
  * Every non-test Go file in a package, not one named file.
  *
@@ -72,8 +75,12 @@ describe('WORKSPACE_TOOLS', () => {
 
 describe('SUPERVISOR_TOOLS', () => {
   it('is exactly what the supervisor registers, across every file', () => {
+    // project and issue are the commercial edition's, added through coremcp.Extension.
     expect([...SUPERVISOR_TOOLS].sort()).toEqual(
-      registeredUnder('backend/internal/handler/coremcp', SUPERVISOR_RE).sort(),
+      [
+        ...registeredUnder('backend/internal/handler/coremcp', SUPERVISOR_RE),
+        ...registeredUnder('backend/commercial/internal/projectmcp', COMMERCIAL_SUPERVISOR_RE),
+      ].sort(),
     )
   })
 

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/sqlguard"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 	"github.com/glebarez/sqlite"
 	"gorm.io/datatypes"
@@ -248,7 +249,7 @@ func TestResetWorkspaceID_AFailureAtAnyStepChangesNothing(t *testing.T) {
 // Every column naming a workspace must move with it, or a reset leaves the
 // row behind under an id nothing has any more.
 func TestResetWorkspaceID_CoversEveryColumnNamingAWorkspace(t *testing.T) {
-	_, imp := sourceTypes()
+	_, imp := sqlguard.SourceTypes()
 	pkg, err := imp.Import("github.com/agentrq/agentrq/backend/internal/data/model")
 	if err != nil {
 		t.Fatalf("load the model package: %v", err)

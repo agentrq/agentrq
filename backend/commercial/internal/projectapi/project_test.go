@@ -17,18 +17,16 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/agentrq/agentrq/backend/commercial/internal/projectmodel"
 	projectctrl "github.com/agentrq/agentrq/backend/commercial/internal/project"
-	teamctrl "github.com/agentrq/agentrq/backend/internal/controller/team"
+	"github.com/agentrq/agentrq/backend/commercial/internal/projectmodel"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
-// projectServer is the team and project routes over the real controllers
-// and a SQLite database. Alice (1) and Bob (2) are in team 10, keyless at
+// projectServer is the project routes over the real controller and a
+// SQLite database. Alice (1) and Bob (2) are in team 10, keyless at
 // version 1; Dave (3) is not. Alice's workspace 100 is shared with it, and
 // her doc 7 is not. Off (enabled false), projects are turned off.
-func projectServer(t *testing.T, enabled bool) *fiber.App {
+func projectServer(t *testing.T, enabled bool) (*fiber.App, *gorm.DB) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open("file:"+filepath.Join(t.TempDir(), "p.db")+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"),
 		&gorm.Config{TranslateError: true, Logger: logger.Default.LogMode(logger.Silent)})
@@ -62,9 +60,8 @@ func projectServer(t *testing.T, enabled bool) *fiber.App {
 			t.Fatal(err)
 		}
 	}
-	repo := base.New(teamConn{db})
+	repo := newRepo(teamConn{db})
 	ids := &teamIDSequence{}
-	teams := teamctrl.New(teamctrl.Params{Repository: repo, IDGen: ids, Skills: keepNothing{}, BaseURL: "https://rq", ProjectsEnabled: enabled})
 	projects := projectctrl.New(projectctrl.Params{Repository: repo, IDGen: ids, Origin: "https://rq",
 		Caps: projectctrl.Caps{Enabled: enabled, MaxProjectsPerTeam: 5, MaxMilestonesPerProject: 1}})
 	app := fiber.New()
@@ -72,10 +69,19 @@ func projectServer(t *testing.T, enabled bool) *fiber.App {
 		c.Locals("user_id", c.Get("X-Test-User"))
 		return c.Next()
 	})
-	h := &handler{router: app.Group("/api/v1"), teams: teams, projects: projects}
-	h.registerTeamRoutes()
+	h := &handler{router: app.Group("/api/v1"), projects: projects}
 	h.registerProjectRoutes()
-	return app
+	return app, db
+}
+
+// issueKey is the team's issue key, as stored.
+func issueKey(t *testing.T, db *gorm.DB) string {
+	t.Helper()
+	var team model.Team
+	if err := db.First(&team, 10).Error; err != nil {
+		t.Fatal(err)
+	}
+	return team.IssueKey
 }
 
 var (
@@ -84,14 +90,10 @@ var (
 )
 
 func TestProjectRoutes(t *testing.T) {
-	app := projectServer(t, true)
+	app, db := projectServer(t, true)
 	teams := "/teams/" + coreID + "/projects"
 
-	status, body := call(t, app, aliceID, http.MethodGet, "/teams/"+coreID, "")
-	if status != http.StatusOK || body["issueKey"] != "" || body["projectsEnabled"] != true {
-		t.Errorf("the team reads %d %v", status, body)
-	}
-	status, body = call(t, app, aliceID, http.MethodPost, teams, `{"name":"Launch"}`)
+	status, body := call(t, app, aliceID, http.MethodPost, teams, `{"name":"Launch"}`)
 	if status != http.StatusUnprocessableEntity || errorMessage(body) != "set the team's issue key first: 3 capital letters, like ENG" {
 		t.Errorf("a project with no key answered %d %v", status, body)
 	}
@@ -104,8 +106,8 @@ func TestProjectRoutes(t *testing.T) {
 		p["version"] != float64(1) || fmt.Sprint(body["milestones"], body["links"], body["workspaces"]) != "[] [] []" {
 		t.Errorf("the new project answered %v", body)
 	}
-	if _, team := call(t, app, aliceID, http.MethodGet, "/teams/"+coreID, ""); team["issueKey"] != "ENG" {
-		t.Errorf("the team's key is %v", team["issueKey"])
+	if key := issueKey(t, db); key != "ENG" {
+		t.Errorf("the team's key is %v", key)
 	}
 	for what, b := range map[string]string{"not JSON": `[`, "a lead that is no id": `{"name":"x","leadUserId":"!"}`} {
 		status, body = call(t, app, aliceID, http.MethodPost, teams, b)
@@ -233,46 +235,11 @@ func TestProjectRoutes(t *testing.T) {
 }
 
 func TestProjectRoutesWhenProjectsAreOff(t *testing.T) {
-	app := projectServer(t, false)
-	status, body := call(t, app, aliceID, http.MethodGet, "/teams/"+coreID, "")
-	if status != http.StatusOK || body["projectsEnabled"] != false {
-		t.Errorf("the team reads %d %v", status, body)
-	}
-	status, body = call(t, app, aliceID, http.MethodGet, "/teams/"+coreID+"/projects", "")
+	app, _ := projectServer(t, false)
+	status, body := call(t, app, aliceID, http.MethodGet, "/teams/"+coreID+"/projects", "")
 	if status != http.StatusForbidden || errorMessage(body) != "projects are turned off on this server" {
 		t.Errorf("searching answered %d %v", status, body)
 	}
 	status, body = call(t, app, aliceID, http.MethodPost, "/teams/"+coreID+"/projects", `{"name":"x"}`)
 	expectStatus(t, "creating", status, http.StatusForbidden, body)
-}
-
-// A team's issue key is set from the team's PATCH, alone or with a rename,
-// once.
-func TestTeamIssueKeyRoute(t *testing.T) {
-	app := projectServer(t, true)
-	team := "/teams/" + coreID
-	status, body := call(t, app, aliceID, http.MethodPatch, team, `{"issueKey":"eng","version":1}`)
-	expectStatus(t, "a key in small letters", status, http.StatusUnprocessableEntity, body)
-	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"name":"platform","issueKey":"EN","version":1}`)
-	expectStatus(t, "a rename with a bad key", status, http.StatusUnprocessableEntity, body)
-	// Neither landed: the bad key is refused before the rename.
-	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"name":"platform 2","issueKey":"PLT","version":1}`)
-	if status != http.StatusOK || body["name"] != "platform 2" || body["issueKey"] != "PLT" || body["version"] != float64(3) {
-		t.Errorf("a rename and a key answered %d %v", status, body)
-	}
-	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"name":"platform 3","issueKey":"ENG","version":3}`)
-	if status != http.StatusConflict || errorMessage(body) != "the team's issue key is set already and never changes" {
-		t.Errorf("another key answered %d %v", status, body)
-	}
-	// Neither landed: the team keeps its name.
-	if _, got := call(t, app, aliceID, http.MethodGet, team, ""); got["name"] != "platform 2" || got["version"] != float64(3) {
-		t.Errorf("after another key with a rename, the team is %v", got)
-	}
-	status, body = call(t, app, daveID, http.MethodPatch, team, `{"name":"mine","issueKey":"PLT","version":3}`)
-	expectStatus(t, "a stranger's rename and key", status, http.StatusNotFound, body)
-	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"issueKey":"PLT","version":3}`)
-	// Changing nothing, it leaves the team's version as it was.
-	if status != http.StatusOK || body["issueKey"] != "PLT" || body["version"] != float64(3) {
-		t.Errorf("the same key again answered %d %v", status, body)
-	}
 }

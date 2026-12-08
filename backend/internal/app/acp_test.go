@@ -261,6 +261,24 @@ func TestMountACP(t *testing.T) {
 // newTestApp builds the whole app the way main does, on a fresh SQLite file.
 func newTestApp(t *testing.T, configure ...func(*Config)) *App {
 	t.Helper()
+	a, err := New(testConfig(t, configure...))
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := a.Shutdown(ctx); err != nil {
+			t.Errorf("Shutdown returned %v", err)
+		}
+	})
+	return a
+}
+
+// testConfig is the built-in development config on a fresh database and
+// storage folder, changed by configure.
+func testConfig(t *testing.T, configure ...func(*Config)) Config {
+	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("ENV", "development")
 	t.Setenv("AGENTRQ_AUTH_JWT_SECRET", "acp-test-secret")
@@ -288,18 +306,7 @@ func newTestApp(t *testing.T, configure ...func(*Config)) *App {
 		"index.html":    {Data: []byte(`<html><head></head><body><script src="./assets/app.js"></script></body></html>`)},
 		"assets/app.js": {Data: []byte("console.log(1)")},
 	}
-	a, err := New(cfg)
-	if err != nil {
-		t.Fatalf("New failed: %v", err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := a.Shutdown(ctx); err != nil {
-			t.Errorf("Shutdown returned %v", err)
-		}
-	})
-	return a
+	return cfg
 }
 
 // The real router, Fiber's fallback behind it, always serves the endpoint: a

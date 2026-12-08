@@ -8,10 +8,12 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/agentrq/agentrq/backend/commercial/internal/issue"
 	"github.com/agentrq/agentrq/backend/commercial/internal/project"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"gopkg.in/yaml.v3"
 )
 
 // loadProjects reads the projects block from the real base.yaml, as main
@@ -25,16 +27,16 @@ func loadProjects(t *testing.T, env map[string]string) ProjectsConfig {
 			os.Unsetenv(name) // t.Setenv restores it
 		}
 	}
-	t.Chdir("../../cmd/server")
+	t.Chdir("../../../cmd/server")
 	svc, err := config.New()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := LoadConfig(svc)
+	cfg, err := Load(svc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return cfg.Projects
+	return cfg
 }
 
 // The env var of each projects setting, by its key.
@@ -79,7 +81,7 @@ func TestProjectsComeFromTheEnv(t *testing.T) {
 	}
 }
 
-func TestNewRefusesANegativeProjectsCap(t *testing.T) {
+func TestCheckRefusesANegativeProjectsCap(t *testing.T) {
 	for key, set := range map[string]func(*ProjectsConfig){
 		"projects.maxPerTeam":              func(c *ProjectsConfig) { c.MaxPerTeam = -1 },
 		"projects.maxActivePerTeam":        func(c *ProjectsConfig) { c.MaxActivePerTeam = -1 },
@@ -92,12 +94,11 @@ func TestNewRefusesANegativeProjectsCap(t *testing.T) {
 		"projects.maxCreatesPerMinute":     func(c *ProjectsConfig) { c.MaxCreatesPerMinute = -1 },
 	} {
 		t.Run(key, func(t *testing.T) {
-			var cfg Config
-			cfg.Auth.APIJWTSecret, cfg.Auth.MCPJWTSecret = "secret", "secret"
-			set(&cfg.Projects)
-			_, err := New(cfg)
+			var cfg ProjectsConfig
+			set(&cfg)
+			err := Check(block(t, cfg))
 			if err == nil || !strings.Contains(err.Error(), key+":") {
-				t.Fatalf("New = %v, want a %s error", err, key)
+				t.Fatalf("Check = %v, want a %s error", err, key)
 			}
 		})
 	}
@@ -107,11 +108,40 @@ func TestNewRefusesANegativeProjectsCap(t *testing.T) {
 func TestProjectsCapsReachTheControllers(t *testing.T) {
 	c := ProjectsConfig{Enabled: true, MaxPerTeam: 1, MaxActivePerTeam: 2, MaxIssuesPerProject: 3, MaxMilestonesPerProject: 4,
 		MaxLinksPerProject: 5, MaxWorkspacesPerProject: 6, MaxLinksPerIssue: 7, MaxBlockersPerIssue: 9, MaxCreatesPerMinute: 8}
-	if got, want := projectCaps(c), (project.Caps{Enabled: true, MaxProjectsPerTeam: 1, MaxActiveProjectsPerTeam: 2,
+	if got, want := ProjectCaps(c), (project.Caps{Enabled: true, MaxProjectsPerTeam: 1, MaxActiveProjectsPerTeam: 2,
 		MaxIssuesPerProject: 3, MaxMilestonesPerProject: 4, MaxLinksPerProject: 5, MaxWorkspacesPerProject: 6, MaxLinksPerIssue: 7, MaxBlockersPerIssue: 9}); got != want {
-		t.Errorf("projectCaps = %+v, want %+v", got, want)
+		t.Errorf("ProjectCaps = %+v, want %+v", got, want)
 	}
-	if got, want := issueCaps(c), (issue.Caps{Enabled: true, MaxIssuesPerProject: 3, MaxWorkspacesPerProject: 6, MaxLinksPerIssue: 7, MaxBlockersPerIssue: 9}); got != want {
-		t.Errorf("issueCaps = %+v, want %+v", got, want)
+	if got, want := IssueCaps(c), (issue.Caps{Enabled: true, MaxIssuesPerProject: 3, MaxWorkspacesPerProject: 6, MaxLinksPerIssue: 7, MaxBlockersPerIssue: 9}); got != want {
+		t.Errorf("IssueCaps = %+v, want %+v", got, want)
+	}
+}
+
+// block is a config whose projects block is cfg.
+func block(t *testing.T, cfg ProjectsConfig) config.Service {
+	t.Helper()
+	raw, err := yaml.Marshal(map[string]any{"app": map[string]any{}, Block: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := config.NewFS(fstest.MapFS{"_config/base.yaml": {Data: raw}, "_config/development.yaml": {Data: []byte("{}")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc
+}
+
+// A block that is not one refuses, naming it; a good one passes.
+func TestLoadRefusesABlockThatIsNotOne(t *testing.T) {
+	t.Setenv("ENV", "development")
+	svc, err := config.NewFS(fstest.MapFS{"_config/base.yaml": {Data: []byte("projects: [1]\n")}, "_config/development.yaml": {Data: []byte("{}")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(svc); err == nil || !strings.HasPrefix(err.Error(), "projects:") {
+		t.Errorf("Load = %v", err)
+	}
+	if err := Check(block(t, ProjectsConfig{Enabled: true})); err != nil {
+		t.Errorf("Check = %v", err)
 	}
 }

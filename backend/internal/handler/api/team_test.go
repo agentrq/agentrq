@@ -59,7 +59,7 @@ func teamServer(t *testing.T, maxInvites int) (*fiber.App, *gorm.DB) {
 			_ = sqlDB.Close()
 		}
 	})
-	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.TeamWorkspace{}, &model.TeamWorkspaceGitSync{}, &model.PanoDocShare{}, &model.TeamManagementActivity{}, &model.MemoryExclusion{}, &model.Skill{}, &model.SkillFile{}, &model.TeamSkillChoice{}, &model.WorkspaceSkill{}, &projectmodel.Project{}, &projectmodel.ProjectMilestone{}, &projectmodel.ProjectLink{}, &projectmodel.ProjectWorkspace{}, &model.Task{}, &projectmodel.Issue{}, &projectmodel.IssueActivity{}, &projectmodel.IssueLink{}, &projectmodel.IssueBlocker{}, &projectmodel.TeamIssueCounter{}, &model.EventTrigger{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.TeamWorkspace{}, &model.TeamWorkspaceGitSync{}, &model.PanoDocShare{}, &model.TeamManagementActivity{}, &model.MemoryExclusion{}, &model.Skill{}, &model.SkillFile{}, &model.TeamSkillChoice{}, &model.WorkspaceSkill{}, &model.Task{}, &model.EventTrigger{}); err != nil {
 		t.Fatal(err)
 	}
 	db.Create(&model.User{ID: 1, Name: "Alice", Email: "alice@example.com"})
@@ -403,5 +403,41 @@ func TestThePerUserInvitationCapAnswers429(t *testing.T) {
 	expectStatus(t, "Alice's 2nd, to another team, with a cap of 1", status, http.StatusTooManyRequests, body)
 	if msg := errorMessage(body); msg != "you have reached your limit of 1 invitations per day across all your teams" {
 		t.Errorf("the cap's message is %q", msg)
+	}
+}
+
+// A team's issue key is set from the team's PATCH, alone or with a rename,
+// once.
+func TestTeamIssueKeyRoute(t *testing.T) {
+	app, _ := teamServer(t, 2)
+	_, created := call(t, app, aliceID, http.MethodPost, "/teams", `{"name":"core"}`)
+	id, _ := created["id"].(string)
+	team := "/teams/" + id
+	if _, got := call(t, app, aliceID, http.MethodGet, team, ""); got["issueKey"] != "" || got["projectsEnabled"] != false {
+		t.Errorf("a new team on a server without projects reads %v", got)
+	}
+	status, body := call(t, app, aliceID, http.MethodPatch, team, `{"issueKey":"eng","version":1}`)
+	expectStatus(t, "a key in small letters", status, http.StatusUnprocessableEntity, body)
+	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"name":"platform","issueKey":"EN","version":1}`)
+	expectStatus(t, "a rename with a bad key", status, http.StatusUnprocessableEntity, body)
+	// Neither landed: the bad key is refused before the rename.
+	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"name":"platform 2","issueKey":"PLT","version":1}`)
+	if status != http.StatusOK || body["name"] != "platform 2" || body["issueKey"] != "PLT" || body["version"] != float64(3) {
+		t.Errorf("a rename and a key answered %d %v", status, body)
+	}
+	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"name":"platform 3","issueKey":"ENG","version":3}`)
+	if status != http.StatusConflict || errorMessage(body) != "the team's issue key is set already and never changes" {
+		t.Errorf("another key answered %d %v", status, body)
+	}
+	// Neither landed: the team keeps its name.
+	if _, got := call(t, app, aliceID, http.MethodGet, team, ""); got["name"] != "platform 2" || got["version"] != float64(3) {
+		t.Errorf("after another key with a rename, the team is %v", got)
+	}
+	status, body = call(t, app, daveID, http.MethodPatch, team, `{"name":"mine","issueKey":"PLT","version":3}`)
+	expectStatus(t, "a stranger's rename and key", status, http.StatusNotFound, body)
+	status, body = call(t, app, aliceID, http.MethodPatch, team, `{"issueKey":"PLT","version":3}`)
+	// Changing nothing, it leaves the team's version as it was.
+	if status != http.StatusOK || body["issueKey"] != "PLT" || body["version"] != float64(3) {
+		t.Errorf("the same key again answered %d %v", status, body)
 	}
 }

@@ -59,7 +59,7 @@ func TestAForksMemoryIsItsParents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Memory{}, &projectmodel.Project{}, &projectmodel.ProjectMilestone{}, &projectmodel.ProjectLink{}, &projectmodel.ProjectWorkspace{}, &model.Task{}, &projectmodel.Issue{}, &projectmodel.IssueActivity{}, &projectmodel.IssueLink{}, &projectmodel.TeamIssueCounter{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Memory{}, &model.Task{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, w := range []model.Workspace{
@@ -141,7 +141,7 @@ func TestATeamWorkspacesMemoryIsAnIndexOfItsMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Memory{}, &model.Team{},
-		&model.TeamMember{}, &model.WorkspaceShare{}, &model.MemoryExclusion{}, &projectmodel.Project{}, &projectmodel.ProjectMilestone{}, &projectmodel.ProjectLink{}, &projectmodel.ProjectWorkspace{}, &model.Task{}, &projectmodel.Issue{}, &projectmodel.IssueActivity{}, &projectmodel.IssueLink{}, &projectmodel.TeamIssueCounter{}); err != nil {
+		&model.TeamMember{}, &model.WorkspaceShare{}, &model.MemoryExclusion{}, &model.Task{}); err != nil {
 		t.Fatal(err)
 	}
 	const (
@@ -340,7 +340,7 @@ func TestWorkspaceMemoryTellsTheGitSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Workspace{}, &model.Memory{}, &projectmodel.Project{}, &projectmodel.ProjectMilestone{}, &projectmodel.ProjectLink{}, &projectmodel.ProjectWorkspace{}, &model.Task{}, &projectmodel.Issue{}, &projectmodel.IssueActivity{}, &projectmodel.IssueLink{}, &projectmodel.TeamIssueCounter{}); err != nil {
+	if err := db.AutoMigrate(&model.Workspace{}, &model.Memory{}, &model.Task{}); err != nil {
 		t.Fatal(err)
 	}
 	var told []int64

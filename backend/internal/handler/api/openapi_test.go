@@ -75,8 +75,6 @@ func registeredRoutes(t *testing.T) map[string]bool {
 	h.registerHookRoutes()
 	h.registerTeamRoutes()
 	h.registerTeamViewRoutes()
-	h.registerProjectRoutes()
-	h.registerIssueRoutes()
 	h.registerPublicHookRoutes()
 
 	routes := map[string]bool{}
@@ -133,12 +131,21 @@ func loadSpec(t *testing.T) specDocument {
 	return doc
 }
 
+// editionKey marks a path an edition serves and core does not: its value
+// names the edition.
+const editionKey = "x-edition"
+
+// specOperations are the operations openapi.yaml describes that core
+// serves: those of no edition's path.
 func specOperations(t *testing.T) map[string]bool {
 	t.Helper()
 
 	methods := map[string]bool{"get": true, "post": true, "put": true, "patch": true, "delete": true}
 	ops := map[string]bool{}
 	for path, item := range loadSpec(t).Paths {
+		if _, ok := item[editionKey]; ok {
+			continue
+		}
 		for key := range item {
 			if methods[key] {
 				ops[strings.ToUpper(key)+" "+path] = true
@@ -213,5 +220,26 @@ func TestOpenAPISchemaPropertiesAreCamelCase(t *testing.T) {
 				t.Errorf("%s.%s is snake_case; the API surface is camelCase", name, property)
 			}
 		}
+	}
+}
+
+// Core serves none of an edition's paths, and so the open-source server,
+// whose registry is empty, answers each of them 404.
+func TestCoreServesNoEditionsPath(t *testing.T) {
+	routes := registeredRoutes(t)
+	var served []string
+	for path, item := range loadSpec(t).Paths {
+		if _, ok := item[editionKey]; !ok {
+			continue
+		}
+		for key := range item {
+			if op := strings.ToUpper(key) + " " + path; routes[op] {
+				served = append(served, op)
+			}
+		}
+	}
+	if len(served) > 0 {
+		sort.Strings(served)
+		t.Errorf("core serves an edition's paths:\n  %s", strings.Join(served, "\n  "))
 	}
 }

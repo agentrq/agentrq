@@ -2286,7 +2286,7 @@ const methodServerDiscover = "server/discover"
 // Everything the result carries — the advertised protocol revisions, the
 // capabilities, the tool set and the instructions — is fixed when the server is
 // constructed and never mutated afterwards (every AddTool call happens in
-// NewWorkspaceServer, or in SetTeamParts, which runs before it is served). The mcp package defaults the hint to 0, which the
+// NewWorkspaceServer, or in Extend, which runs before it is served). The mcp package defaults the hint to 0, which the
 // protocol defines as "immediately stale", so without this a client re-fetches static
 // configuration on every connection.
 //

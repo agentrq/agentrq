@@ -1,13 +1,15 @@
 // Copyright 2026 Contextual, Inc. https://agentrq.com
 // This notice may not be modified or removed.
-// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+// SPDX-License-Identifier: LicenseRef-AgentRQ-Commercial
 
-package api
+package projectmapper
 
 import (
 	"testing"
 
 	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/commercial/internal/projectentity"
 )
 
 // The issue page says an event trigger created the issue: the view names

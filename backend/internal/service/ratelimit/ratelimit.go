@@ -15,13 +15,6 @@ type Limiter interface {
 	AllowMessage(userID int64) bool
 	AllowTelemetry(userID int64) bool
 	AllowSkillImport(userID int64) bool
-	// AllowProject is a team project created by the account, a person's or
-	// an agent's: 1 a second and projects.maxCreatesPerMinute a minute.
-	AllowProject(userID int64) bool
-	// AllowIssue is a team issue created by the account: 1 a second and
-	// projects.maxCreatesPerMinute a minute, a budget of its own, apart
-	// from projects' and tasks'.
-	AllowIssue(userID int64) bool
 }
 
 type rotatingBucket struct {
@@ -36,26 +29,48 @@ type limiter struct {
 	messageRequests   map[int64]*rotatingBucket
 	telemetryRequests map[int64]*rotatingBucket
 	importRequests    map[int64]*rotatingBucket
-	projectRequests   map[int64]*rotatingBucket
-	issueRequests     map[int64]*rotatingBucket
-	// maxCreatesPerMinute is the projects, and the issues, one account may
-	// create in a minute; 0 is no limit.
-	maxCreatesPerMinute int
 }
 
-// New returns a limiter whose accounts may each create maxCreatesPerMinute
-// projects, and as many issues, in a minute; 0 is no limit on either.
-func New(maxCreatesPerMinute int) Limiter {
+// New returns a limiter.
+func New() Limiter {
 	return &limiter{
-		maxCreatesPerMinute: maxCreatesPerMinute,
-		workspaceRequests:   make(map[int64]*rotatingBucket),
-		taskRequests:        make(map[int64]*rotatingBucket),
-		messageRequests:     make(map[int64]*rotatingBucket),
-		telemetryRequests:   make(map[int64]*rotatingBucket),
-		importRequests:      make(map[int64]*rotatingBucket),
-		projectRequests:     make(map[int64]*rotatingBucket),
-		issueRequests:       make(map[int64]*rotatingBucket),
+		workspaceRequests: make(map[int64]*rotatingBucket),
+		taskRequests:      make(map[int64]*rotatingBucket),
+		messageRequests:   make(map[int64]*rotatingBucket),
+		telemetryRequests: make(map[int64]*rotatingBucket),
+		importRequests:    make(map[int64]*rotatingBucket),
 	}
+}
+
+// Budget is a budget of its own for one kind of thing each account does:
+// at most one a second and perMinute a minute.
+type Budget struct {
+	mu        sync.Mutex
+	perMinute int
+	requests  map[int64]*rotatingBucket
+}
+
+// NewBudget is a budget of perMinute a minute; 0 is no limit, not even one
+// a second.
+func NewBudget(perMinute int) *Budget {
+	return &Budget{perMinute: perMinute, requests: make(map[int64]*rotatingBucket)}
+}
+
+// Allow spends one of the account's budget, false when it is spent.
+func (b *Budget) Allow(userID int64) bool {
+	if b.perMinute <= 0 {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	now := time.Now().Unix()
+	rb, ok := b.requests[userID]
+	if !ok {
+		rb = &rotatingBucket{}
+		b.requests[userID] = rb
+	}
+	return allow(rb, now, 1, b.perMinute)
 }
 
 func (l *limiter) AllowWorkspace(userID int64) bool {
@@ -146,40 +161,6 @@ func (l *limiter) AllowSkillImport(userID int64) bool {
 	}
 
 	return allow(rb, now, 1, 5)
-}
-
-func (l *limiter) AllowProject(userID int64) bool {
-	if l.maxCreatesPerMinute <= 0 {
-		return true
-	}
-	l.Lock()
-	defer l.Unlock()
-
-	now := time.Now().Unix()
-	rb, ok := l.projectRequests[userID]
-	if !ok {
-		rb = &rotatingBucket{}
-		l.projectRequests[userID] = rb
-	}
-
-	return allow(rb, now, 1, l.maxCreatesPerMinute)
-}
-
-func (l *limiter) AllowIssue(userID int64) bool {
-	if l.maxCreatesPerMinute <= 0 {
-		return true
-	}
-	l.Lock()
-	defer l.Unlock()
-
-	now := time.Now().Unix()
-	rb, ok := l.issueRequests[userID]
-	if !ok {
-		rb = &rotatingBucket{}
-		l.issueRequests[userID] = rb
-	}
-
-	return allow(rb, now, 1, l.maxCreatesPerMinute)
 }
 
 func allow(rb *rotatingBucket, now int64, maxSec int, maxMin int) bool {

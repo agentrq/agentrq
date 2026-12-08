@@ -9,6 +9,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/commercial/internal/issue"
 	"github.com/agentrq/agentrq/backend/commercial/internal/project"
+	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
 
 // ProjectsConfig is the projects block: teams' projects and issues. Off,
@@ -28,6 +29,27 @@ type ProjectsConfig struct {
 	// in a minute, at most one a second; 0 is no limit. Issues an event
 	// creates are not counted.
 	MaxCreatesPerMinute int `yaml:"maxCreatesPerMinute"`
+}
+
+// Block is the config block the projects are read from.
+const Block = "projects"
+
+// Load reads the projects block, refusing a negative cap.
+func Load(c config.Service) (ProjectsConfig, error) {
+	var cfg ProjectsConfig
+	if err := c.Populate(Block, &cfg); err != nil {
+		return ProjectsConfig{}, fmt.Errorf("%s: %w", Block, err)
+	}
+	if err := checkProjects(cfg); err != nil {
+		return ProjectsConfig{}, err
+	}
+	return cfg, nil
+}
+
+// Check refuses a config whose projects block Load refuses.
+func Check(c config.Service) error {
+	_, err := Load(c)
+	return err
 }
 
 // checkProjects refuses a negative cap, naming its key.
@@ -53,8 +75,8 @@ func checkProjects(c ProjectsConfig) error {
 	return nil
 }
 
-// projectCaps are the caps the projects controller meets.
-func projectCaps(c ProjectsConfig) project.Caps {
+// ProjectCaps are the caps the projects controller meets.
+func ProjectCaps(c ProjectsConfig) project.Caps {
 	return project.Caps{
 		Enabled:                  c.Enabled,
 		MaxProjectsPerTeam:       c.MaxPerTeam,
@@ -68,8 +90,8 @@ func projectCaps(c ProjectsConfig) project.Caps {
 	}
 }
 
-// issueCaps are the caps the issues controller meets.
-func issueCaps(c ProjectsConfig) issue.Caps {
+// IssueCaps are the caps the issues controller meets.
+func IssueCaps(c ProjectsConfig) issue.Caps {
 	return issue.Caps{
 		Enabled:                 c.Enabled,
 		MaxIssuesPerProject:     c.MaxIssuesPerProject,

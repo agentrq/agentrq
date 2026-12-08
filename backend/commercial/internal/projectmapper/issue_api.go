@@ -371,3 +371,14 @@ func orEmpty(s []string) []string {
 	}
 	return s
 }
+
+// FromEventIssueEntitiesToViews is the issues an event's triggers created,
+// as the event's page lists them: without their descriptions.
+func FromEventIssueEntitiesToViews(issues []projectentity.Issue) []projectview.Issue {
+	out := make([]projectview.Issue, len(issues))
+	for i, iss := range issues {
+		out[i] = FromIssueEntityToView(iss)
+		out[i].Description = ""
+	}
+	return out
+}

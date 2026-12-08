@@ -268,7 +268,6 @@ func TestCheckConfig(t *testing.T) {
 		{"auth", `{"apiJwtSecret":""}`, "auth: API JWT secret must be configured"},
 		{"auth", `{"mcpJwtSecret":""}`, "auth: MCP JWT secret must be configured"},
 		{"memory", `{"maxFileSize":-1}`, "memory.maxFileSize: "},
-		{"projects", `{"maxLinksPerIssue":-3}`, "projects.maxLinksPerIssue: -3 is negative"},
 		{"hooks", `{"maxPayloadSize":1}`, "hooks.maxPayloadSize"},
 		{"app", `{"drainDelay":"-1s"}`, "app.drainDelay: -1s is negative"},
 		{"app", `{"allowedHosts":"https://example.com"}`, "app.allowedHosts: "},

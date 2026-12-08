@@ -165,9 +165,10 @@ func (k *keeper) PurgeSkillBlobs(ids []string) { k.purged = append(k.purged, ids
 
 type option func(*Params)
 
-func withMailer(m *mailbox) option { return func(p *Params) { p.Mailer = m } }
-func withCap(n int) option         { return func(p *Params) { p.MaxInvitesPerDay = n } }
-func withUserCap(n int) option     { return func(p *Params) { p.MaxInvitesPerUserPerDay = n } }
+func withMailer(m *mailbox) option        { return func(p *Params) { p.Mailer = m } }
+func withCap(n int) option                { return func(p *Params) { p.MaxInvitesPerDay = n } }
+func withUserCap(n int) option            { return func(p *Params) { p.MaxInvitesPerUserPerDay = n } }
+func withFollower(f base.Follower) option { return func(p *Params) { p.Follower = f } }
 
 // each runs fn once per database, on a fresh cast.
 func each(t *testing.T, fn func(f *fixture), opts ...option) {
@@ -181,7 +182,7 @@ func each(t *testing.T, fn func(f *fixture), opts ...option) {
 
 func newFixture(t *testing.T, db *gorm.DB, opts ...option) *fixture {
 	t.Helper()
-	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.TeamWorkspace{}, &model.TeamWorkspaceGitSync{}, &model.PanoDocShare{}, &model.TeamManagementActivity{}, &model.MemoryExclusion{}, &model.Skill{}, &model.SkillFile{}, &model.TeamSkillChoice{}, &projectmodel.Project{}, &projectmodel.ProjectMilestone{}, &projectmodel.ProjectLink{}, &projectmodel.ProjectWorkspace{}, &model.Task{}, &projectmodel.Issue{}, &projectmodel.IssueActivity{}, &projectmodel.IssueLink{}, &projectmodel.IssueBlocker{}, &projectmodel.TeamIssueCounter{}, &model.EventTrigger{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Workspace{}, &model.Team{}, &model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.TeamWorkspace{}, &model.TeamWorkspaceGitSync{}, &model.PanoDocShare{}, &model.TeamManagementActivity{}, &model.MemoryExclusion{}, &model.Skill{}, &model.SkillFile{}, &model.TeamSkillChoice{}, &model.Task{}, &model.EventTrigger{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, u := range []model.User{
@@ -1117,34 +1118,44 @@ func (l *limits) ListTeamActivities(ctx context.Context, teamID int64, limit int
 	return l.Repository.ListTeamActivities(ctx, teamID, limit, before)
 }
 
-// projectDrops is the teams told, in order, that their projects may have
-// lost parts.
-func (e *events) projectDrops() []int64 {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	out := []int64{}
-	for _, ev := range e.seen {
-		if ev.Action == entity.ActionProjectPartsDrop {
-			if ev.ResourceType != entity.ResourceTeamProject || ev.ResourceID != 0 {
-				panic(fmt.Sprintf("a project drop sent as %+v", ev))
-			}
-			out = append(out, ev.TeamID)
-		}
-	}
-	return out
+// dropsFollower records the teams told, in order, that the edition's parts
+// of them may have been dropped.
+type dropsFollower struct {
+	mu    sync.Mutex
+	teams []int64
 }
 
-// Every change that can take parts off a team's projects without a project
-// event of its own tells the team's open project pages: a member leaving or
-// removed, a workspace unshared or holding its tasks back, a doc unshared. A
-// change refused, or one that keeps the tasks shared, tells nobody.
-func TestChangesThatDropProjectPartsTellTheTeam(t *testing.T) {
+func (d *dropsFollower) Follow(ctx context.Context) (context.Context, func(context.Context, int64, int64)) {
+	return ctx, func(context.Context, int64, int64) {}
+}
+
+func (d *dropsFollower) TeamPartsDropped(_ context.Context, _, teamID int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.teams = append(d.teams, teamID)
+}
+
+func (d *dropsFollower) dropped() []int64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]int64{}, d.teams...)
+}
+
+// Every change that can take parts off what an edition keeps for a team
+// tells the edition's follower: a member leaving or removed, a workspace
+// unshared or holding its tasks back, a doc unshared. A change refused, or
+// one that keeps the tasks shared, tells nobody.
+func TestChangesThatDropTeamPartsTellTheFollower(t *testing.T) {
+	d := &dropsFollower{}
 	each(t, func(f *fixture) {
+		d.mu.Lock()
+		d.teams = nil
+		d.mu.Unlock()
 		f.db.Create(&model.Workspace{ID: 100, UserID: alice, Name: "backend"})
 		f.panoDoc(500, alice, "Spec")
 		drops := func(what string, want int) {
 			t.Helper()
-			if got := f.events.projectDrops(); len(got) != want || (want > 0 && got[want-1] != f.team) {
+			if got := d.dropped(); len(got) != want || (want > 0 && got[want-1] != f.team) {
 				t.Errorf("after %s the teams told are %v, want %d of team %d", what, got, want, f.team)
 			}
 		}
@@ -1165,5 +1176,5 @@ func TestChangesThatDropProjectPartsTellTheTeam(t *testing.T) {
 		drops("a leave", 5)
 		expectNotFound(t, "removing Eve, not in the team", errOf(f.c.RemoveMember(f.ctx, f.ch(alice), eve)))
 		drops("the refusals", 5)
-	})
+	}, withFollower(d))
 }

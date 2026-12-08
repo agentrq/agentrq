@@ -392,6 +392,13 @@ func TestWorkspaceProjects_AFailedShareReadIsRefused(t *testing.T) {
 	wpRefused(t, g.server(wpBackend, true), "project", "create", map[string]any{"name": "x"}, "shares down")
 }
 
+// A call on a project is refused when the workspace's projects cannot be read.
+func TestWorkspaceProjects_AFailedProjectsReadIsRefused(t *testing.T) {
+	g := newWorkspaceProjectsRig(t)
+	g.db.Exec("DROP TABLE project_workspaces")
+	wpRefused(t, g.server(wpBackend, true), "project", "get", map[string]any{"projectId": wpID(wpLaunch)}, "project_workspaces")
+}
+
 // A project created here is in the team the workspace is shared with, with
 // the workspace on it and its owner as lead; the change names the
 // workspace.

@@ -2,6 +2,8 @@
 
 A team's projects collect a piece of work in one place: what it is, who leads it, when it is due, the milestones on the way, the links that belong to it, the workspaces whose agents work on it, and its issues. Every member of the team sees and changes every project; there are no roles.
 
+Team projects are part of the **commercial edition**. The open-source server has no projects pages, routes or agent tools, and ignores a `projects` config block, logging one line at start.
+
 [In the app](#in-the-app) describes the pages. The rest of this page describes how projects behave on the server, which is the same through the REST API (`/api/v1/teams/:teamId/projects` and `/api/v1/teams/:teamId/issues`, in `backend/openapi.yaml`).
 
 ## The issue key

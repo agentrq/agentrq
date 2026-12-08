@@ -115,7 +115,8 @@ jobs:
       - name: Test
         run: |
           go test ./internal/app/
-          go test ./internal/repository/base/ -run 'TaskChanges|CountNewMessages|StatusChanges|EditMessage|AnswerCard|Project|Issue'
+          go test ./internal/repository/base/ -run 'TaskChanges|CountNewMessages|StatusChanges|EditMessage|AnswerCard|Issue'
+          go test ./commercial/internal/projectrepo/ -run 'Project|Issue'
         working-directory: backend
         env:
           AGENTRQ_TEST_POSTGRES_DSN: host=localhost port=5432 user=postgres password=postgres dbname=agentrq sslmode=disable
