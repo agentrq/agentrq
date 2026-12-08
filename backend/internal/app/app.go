@@ -87,7 +87,6 @@ import (
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 	"github.com/agentrq/agentrq/backend/internal/service/telemetryaggregator"
-	fiberzerolog "github.com/gofiber/contrib/v3/zerolog"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/gofiber/fiber/v3/middleware/cors"
@@ -756,20 +755,7 @@ func New(cfg Config) (*App, error) {
 		AllowHeaders:  []string{"Origin", "Content-Type", "Accept", "mcp-session-id", "mcp-protocol-version"},
 		ExposeHeaders: []string{"mcp-session-id", "mcp-protocol-version"},
 	}))
-	fiberApp.Use(fiberzerolog.New(fiberzerolog.Config{
-		Logger: &zlog.Logger,
-		Fields: []string{
-			"ip",
-			"latency",
-			"method",
-			"path",
-			"error",
-			"status",
-		},
-		Next: func(c fiber.Ctx) bool {
-			return c.Method() == fiber.MethodOptions
-		},
-	}))
+	fiberApp.Use(accessLog())
 
 	// Static Assets
 	fiberApp.Use("/", staticHandler(cfg.Web))

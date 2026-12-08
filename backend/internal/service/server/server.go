@@ -139,7 +139,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		zlog.Info().
 			Str("method", r.Method).
 			Str("host", r.Host).
-			Str("path", r.URL.Path).
+			Str("path", RedactPath(r.URL.Path)).
 			Int("status", sw.status).
 			Dur("duration", duration).
 			Str("remote", r.RemoteAddr).
