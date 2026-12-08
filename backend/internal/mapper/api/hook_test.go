@@ -41,7 +41,7 @@ func TestFromHookEntitiesToHTTPResponse(t *testing.T) {
 func TestFromErrorToHTTPResponseAnswersAHookError(t *testing.T) {
 	for kind, want := range map[entity.HookErrorKind]int{entity.HookInvalid: http.StatusUnprocessableEntity, entity.HookConflict: http.StatusConflict,
 		entity.HookTooLarge: http.StatusRequestEntityTooLarge, entity.HookThrottled: http.StatusTooManyRequests,
-		entity.HookForbidden: http.StatusForbidden} {
+		entity.HookForbidden: http.StatusForbidden, entity.HookUnavailable: http.StatusBadGateway} {
 		body, status := FromErrorToHTTPResponse(&entity.HookError{Kind: kind, Message: "why"})
 		if status != want || string(body) != `{"error":{"message":"why","code":`+strconv.Itoa(want)+`}}` {
 			t.Errorf("kind %d: %d %s", kind, status, body)

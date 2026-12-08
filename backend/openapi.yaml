@@ -3088,6 +3088,41 @@ paths:
         '204': { description: Queued }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /hooks/catalog:
+    get:
+      tags: [Hooks]
+      summary: The hooks catalog
+      description: 'The released hooks of the catalog the server reads (`hooks.catalogURL`), each marked with the hook of its name the account already has, its own or a built-in. Read again hourly; while it cannot be read, the last read is used. `enabled` is false when the server reads no catalog; `reachable` is false when it could not be read and there is no earlier read, and `hooks` is then empty.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HookCatalog' }
+
+  /hooks/catalog/{name}/install:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema: { type: string }
+        description: The hook's name in the catalog.
+    post:
+      tags: [Hooks]
+      summary: Install a hook from the catalog
+      description: 'Downloads the release of the hook''s catalog version, checks it against its published SHA-256 and its manifest against the catalog''s `hook.json`, and adds it as the account''s own hook, or upgrades the account''s own of its name when the catalog installed it; a hook of its name the catalog did not install is never replaced (409). Nothing is stored unless every check passes. Needs `hooks.allowUserHooks`.'
+      responses:
+        '200':
+          description: The hook installed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Hook' }
+        '403': { description: 'The server does not allow accounts their own hooks.' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 'The hook is built in on this server, a hook of its name was not installed from the catalog, or an upgrade would break a registration.' }
+        '422': { description: 'The release does not match its SHA-256 or the catalog; the message says how.' }
+        '502': { description: 'The catalog or the release could not be read.' }
+
   /secrets:
     get:
       tags: [Secrets]
@@ -6733,6 +6768,59 @@ components:
           description: Routed events with a trigger that allows every command.
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+
+    HookCatalog:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        reachable: { type: boolean }
+        hooks:
+          type: array
+          items: { $ref: '#/components/schemas/HookCatalogEntry' }
+
+    HookCatalogEntry:
+      type: object
+      properties:
+        name: { type: string }
+        version: { type: string }
+        description: { type: string }
+        group: { type: string }
+        category: { type: string }
+        icon: { type: string, description: 'A data: URI of an SVG or PNG; show it only in an img.' }
+        inputs: { $ref: '#/components/schemas/Hook/properties/inputs' }
+        events: { $ref: '#/components/schemas/Hook/properties/events' }
+        setup:
+          type: object
+          nullable: true
+          description: The outside service's side, step by step, when the hook's hook.json has it.
+          properties:
+            vendor: { type: string }
+            docs: { type: string }
+            steps:
+              type: array
+              items:
+                type: object
+                properties:
+                  text: { type: string, description: 'Markdown, bold and code only.' }
+                  copy: { type: string, description: 'A value to copy; {{url}} and {{input.NAME}} are filled in by the page.' }
+                  events: { type: array, items: { type: string } }
+                  input: { type: string, description: The hook input this step yields. }
+                  template: { type: string }
+                  language: { type: string }
+        docsUrl: { type: string, description: 'The hook''s folder in the catalog, or "".' }
+        release:
+          type: object
+          properties:
+            tag: { type: string }
+            url: { type: string }
+        installed:
+          type: object
+          nullable: true
+          properties:
+            hookId: { type: string }
+            version: { type: string }
+            builtIn: { type: boolean }
+            fromCatalog: { type: boolean, description: 'The catalog installed it, and so may upgrade it. One it did not, an upload or a hook shipped with the server, it never replaces.' }
 
     Secret:
       type: object

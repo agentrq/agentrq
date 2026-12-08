@@ -22,8 +22,11 @@ type Hook struct {
 	Inputs     []HookInput
 	Events     []HookEvent
 	Enabled    bool
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// Source is the hooks catalog the module was installed from; "" for
+	// an uploaded one.
+	Source    string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // HookInput is a value each registration of a hook provides.
@@ -104,6 +107,9 @@ const (
 	// HookForbidden is an account's own hook while the server does not
 	// allow them.
 	HookForbidden
+	// HookUnavailable is the hooks catalog, or a release it names, that
+	// could not be read.
+	HookUnavailable
 )
 
 // HookError is a hook refused, with a message for the person.

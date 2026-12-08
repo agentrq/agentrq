@@ -117,6 +117,7 @@ func TestActionString(t *testing.T) {
 		{ActionSecretRequest, "secret_request"},
 		{ActionSecretRequestSave, "secret_request_save"},
 		{ActionSecretRequestDecline, "secret_request_decline"},
+		{ActionHookInstall, "hook_install"},
 		{ActionTeamCreate, "team_create"},
 		{ActionTeamInvite, "team_invite"},
 		{ActionTeamJoin, "team_join"},

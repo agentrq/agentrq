@@ -316,6 +316,9 @@ A hook URL is `<AGENTRQ_BASE_URL>/api/v1/hooks/in/<id>`, taking `POST` with no s
 | `AGENTRQ_HOOKS_ALLOW_USER_HOOKS` | `false` | Let every account upload its own hooks. Off, only built-in hooks can be registered, and an account's own hooks stop accepting requests. |
 | `AGENTRQ_HOOKS_DELIVERY_RETENTION` | `7d` | How long a request to a hook is kept from its arrival: in its log, for replay when it failed, and to catch a provider's retry of it. Day values (`7d`) or Go durations (`36h`); at least `1d`. |
 | `AGENTRQ_HOOKS_MAX_PAYLOAD_SIZE` | `65536` | Most bytes one event payload written by a hook may hold, from `1024` to `1048576`. |
+| `AGENTRQ_HOOKS_CATALOG_ENABLED` | `true` | Lists the hooks catalog on the Add hook page, and installs from it. |
+| `AGENTRQ_HOOKS_CATALOG_URL` | mesher-hooks' `mesher-hooks.json` | The catalog's index. |
+| `AGENTRQ_HOOKS_CATALOG_RELEASE_URL` | | Where the catalog's releases are downloaded from, as `<url>/<name>-v<version>/<name>.wasm`. Needed unless the catalog is on `raw.githubusercontent.com`, whose repository's GitHub releases are used. |
 
 The server refuses to start on a value outside these.
 
