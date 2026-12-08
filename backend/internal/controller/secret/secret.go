@@ -137,7 +137,7 @@ func (c *controller) Create(ctx context.Context, userID int64, name, value strin
 	if !NamePattern.MatchString(name) {
 		return entity.Secret{}, invalid("a name is capital letters, digits and _, starting with a letter, at most 64")
 	}
-	sealed, err := c.seal(value)
+	sealed, err := c.seal(userID, name, value)
 	if err != nil {
 		return entity.Secret{}, err
 	}
@@ -161,7 +161,14 @@ func (c *controller) Create(ctx context.Context, userID int64, name, value strin
 }
 
 func (c *controller) Rotate(ctx context.Context, userID, id int64, value string) (entity.Secret, error) {
-	sealed, err := c.seal(value)
+	if err := checkValue(value); err != nil {
+		return entity.Secret{}, err
+	}
+	s, err := c.repo.GetSecret(ctx, id, userID)
+	if err != nil {
+		return entity.Secret{}, err
+	}
+	sealed, err := c.seal(userID, s.Name, value)
 	if err != nil {
 		return entity.Secret{}, err
 	}
@@ -196,7 +203,7 @@ func (c *controller) Values(ctx context.Context, userID int64, names []string) (
 	out := make(map[string]string, len(secrets))
 	for _, s := range secrets {
 		nonce, sealed, _ := strings.Cut(s.Value, ":")
-		plain, err := security.Decrypt(sealed, c.tokenKey, nonce)
+		plain, err := security.DecryptAAD(sealed, c.tokenKey, nonce, aad(s.UserID, s.Name))
 		if err != nil {
 			return nil, fmt.Errorf("secret: open %d: %w", s.ID, err)
 		}
@@ -246,11 +253,14 @@ func (c *controller) Request(ctx context.Context, userID int64, token string) (e
 }
 
 func (c *controller) Answer(ctx context.Context, userID int64, token, value string) (entity.SecretRequest, error) {
-	sealed, err := c.seal(value)
-	if err != nil {
+	if err := checkValue(value); err != nil {
 		return entity.SecretRequest{}, err
 	}
 	req, err := c.Request(ctx, userID, token)
+	if err != nil {
+		return entity.SecretRequest{}, err
+	}
+	sealed, err := c.seal(userID, req.Name, value)
 	if err != nil {
 		return entity.SecretRequest{}, err
 	}
@@ -343,15 +353,30 @@ func RefNames(refs string) []string {
 	return names
 }
 
-func (c *controller) seal(value string) (string, error) {
-	if value == "" || len(value) > MaxValue {
-		return "", invalid("a value of 1 to %d bytes is required", MaxValue)
+// seal encrypts a value bound to its owner and name, so a sealed value
+// copied to another account's row, or another name, does not open.
+func (c *controller) seal(userID int64, name, value string) (string, error) {
+	if err := checkValue(value); err != nil {
+		return "", err
 	}
-	sealed, nonce, err := security.Encrypt(value, c.tokenKey)
+	sealed, nonce, err := security.EncryptAAD(value, c.tokenKey, aad(userID, name))
 	if err != nil {
 		return "", fmt.Errorf("secret: seal: %w", err)
 	}
 	return nonce + ":" + sealed, nil
+}
+
+func checkValue(value string) error {
+	if value == "" || len(value) > MaxValue {
+		return invalid("a value of 1 to %d bytes is required", MaxValue)
+	}
+	return nil
+}
+
+// aad is the additional data a secret's value is sealed with: its owner and
+// its name.
+func aad(userID int64, name string) []byte {
+	return fmt.Appendf(nil, "agentrq/secret/v1\x00%d\x00%s", userID, name)
 }
 
 // emit sends a secret's telemetry, never its value; nil PubSub sends none.

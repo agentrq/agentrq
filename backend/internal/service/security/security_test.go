@@ -94,3 +94,22 @@ func TestSecurity(t *testing.T) {
 		}
 	})
 }
+
+func TestEncryptAAD_OpensOnlyWithTheSameData(t *testing.T) {
+	key := "12345678901234567890123456789012"
+	sealed, nonce, err := EncryptAAD("value", key, []byte("user 1, KEY"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := DecryptAAD(sealed, key, nonce, []byte("user 1, KEY")); err != nil || got != "value" {
+		t.Fatalf("same aad = %q, %v", got, err)
+	}
+	for _, other := range [][]byte{[]byte("user 2, KEY"), []byte("user 1, OTHER"), nil} {
+		if _, err := DecryptAAD(sealed, key, nonce, other); err == nil {
+			t.Fatalf("opened with aad %q", other)
+		}
+	}
+	if _, err := Decrypt(sealed, key, nonce); err == nil {
+		t.Fatal("opened without its aad")
+	}
+}

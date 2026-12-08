@@ -551,3 +551,33 @@ func TestRefNames(t *testing.T) {
 		t.Fatalf("RefNames of nothing = %v", got)
 	}
 }
+
+func TestValues_ASealedValueOpensOnlyForItsOwnerAndName(t *testing.T) {
+	ctx := context.Background()
+	repo := newRepo()
+	c, _ := newController(repo)
+	mine, _ := c.Create(ctx, 1, "KEY", "mine")
+	theirs, _ := c.Create(ctx, 2, "OTHER", "theirs")
+	// A row of account 2, and a row of account 1 under another name, given
+	// account 1's KEY's sealed value: neither opens.
+	for _, target := range []model.Secret{repo.secrets[theirs.ID], {ID: 50, UserID: 1, Name: "ELSE"}} {
+		target.Value = repo.secrets[mine.ID].Value
+		repo.secrets[target.ID] = target
+		if _, err := c.Values(ctx, target.UserID, []string{target.Name}); err == nil {
+			t.Fatalf("account 1's KEY opened as account %d's %s", target.UserID, target.Name)
+		}
+	}
+	if v, err := c.Values(ctx, 1, []string{"KEY"}); err != nil || v["KEY"] != "mine" {
+		t.Fatalf("its own row = %v, %v", v, err)
+	}
+}
+
+func TestRotate_AnUnreadableSecretIsNotSealed(t *testing.T) {
+	repo := newRepo()
+	c, _ := newController(repo)
+	s, _ := c.Create(context.Background(), 1, "KEY", "old")
+	repo.getErr = errDB
+	if _, err := c.Rotate(context.Background(), 1, s.ID, "new"); !errors.Is(err, errDB) {
+		t.Fatalf("Rotate = %v", err)
+	}
+}

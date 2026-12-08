@@ -18,6 +18,13 @@ import (
 // Encrypt encrypts a plain text string using AES-256 GCM with the provided key.
 // It returns the hex-encoded ciphertext and the hex-encoded nonce.
 func Encrypt(plaintext, key string) (string, string, error) {
+	return EncryptAAD(plaintext, key, nil)
+}
+
+// EncryptAAD is Encrypt with additional data bound to the ciphertext:
+// DecryptAAD opens it only with the same aad, so a value copied to another
+// row, whose aad differs, does not open.
+func EncryptAAD(plaintext, key string, aad []byte) (string, string, error) {
 	if len(key) != 32 {
 		return "", "", fmt.Errorf("situational security: encryption key must be 32 bytes for AES-256")
 	}
@@ -37,12 +44,17 @@ func Encrypt(plaintext, key string) (string, string, error) {
 		return "", "", err
 	}
 
-	ciphertext := gcm.Seal(nil, nonce, []byte(plaintext), nil)
+	ciphertext := gcm.Seal(nil, nonce, []byte(plaintext), aad)
 	return hex.EncodeToString(ciphertext), hex.EncodeToString(nonce), nil
 }
 
 // Decrypt decrypts a hex-encoded ciphertext using AES-256 GCM with the provided key and nonce.
 func Decrypt(ciphertextHex, key, nonceHex string) (string, error) {
+	return DecryptAAD(ciphertextHex, key, nonceHex, nil)
+}
+
+// DecryptAAD opens what EncryptAAD sealed with the same aad.
+func DecryptAAD(ciphertextHex, key, nonceHex string, aad []byte) (string, error) {
 	if len(key) != 32 {
 		return "", fmt.Errorf("situational security: decryption key must be 32 bytes for AES-256")
 	}
@@ -67,7 +79,7 @@ func Decrypt(ciphertextHex, key, nonceHex string) (string, error) {
 		return "", err
 	}
 
-	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
+	plaintext, err := gcm.Open(nil, nonce, ciphertext, aad)
 	if err != nil {
 		return "", err
 	}
