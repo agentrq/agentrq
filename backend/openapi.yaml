@@ -2858,7 +2858,8 @@ paths:
       description: |
         The tasks the event's triggers created, and the issues they created
         in the team projects the caller is in, newest first. Issues come
-        without their descriptions.
+        without their descriptions. The open-source edition has no issues
+        and leaves `issues` out.
       responses:
         '200':
           description: OK
@@ -2872,6 +2873,7 @@ paths:
                     items: { $ref: '#/components/schemas/Task' }
                   issues:
                     type: array
+                    description: Commercial edition only.
                     items: { $ref: '#/components/schemas/Issue' }
 
   # ── Hooks ───────────────────────────────────────────────────────────────────
