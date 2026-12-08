@@ -77,8 +77,9 @@ vi.mock('../src/composables/useToasts', () => ({
   useToasts: () => ({ notifyError, notifySuccess: vi.fn(), notifyInfo: vi.fn() }),
 }))
 
+const getWorkspace = vi.fn()
 vi.mock('../src/api', () => ({
-  getWorkspace: () => Promise.resolve({ workspace: { id: 'ws1', name: 'Ops', agentConnected: true } }),
+  getWorkspace: (...args) => getWorkspace(...args),
   getTask: (...args) => getTask(...args),
   listTaskToolCalls: (...args) => listTaskToolCalls(...args),
   getTaskPlan: (...args) => getTaskPlan(...args),
@@ -135,6 +136,7 @@ beforeEach(() => {
   listTaskToolCalls.mockReset()
   getTaskPlan.mockReset().mockResolvedValue(null)
   getTask.mockReset().mockImplementation(() => Promise.resolve({ task: task() }))
+  getWorkspace.mockReset().mockResolvedValue({ workspace: { id: 'ws1', name: 'Ops', agentConnected: true } })
   replace.mockClear()
   notifyError.mockClear()
   route = taskRoute()
@@ -174,5 +176,44 @@ describe('TaskDetailView for a task that moved', () => {
     expect(replace).not.toHaveBeenCalled()
     expect(getTask).toHaveBeenCalledOnce()
     expect(notifyError).toHaveBeenCalledWith('Failed to load task context: Failed to fetch task')
+  })
+
+  it('follows it from a link whose workspace is gone', async () => {
+    getWorkspace.mockReset().mockImplementation((id) => (id === 'ws1'
+      ? Promise.reject(new Error('Failed to fetch workspace'))
+      : Promise.resolve({ workspace: { id, name: 'Ops', agentConnected: true } })))
+    getTask.mockReset()
+      .mockRejectedValueOnce(Object.assign(new Error('Failed to fetch task'), { movedTo: 'ws2' }))
+      .mockResolvedValue({ task: task() })
+    await mount()
+
+    expect(replace).toHaveBeenCalledWith({ name: 'task-detail', params: { id: 'ws2', taskId: 't1' }, query: { q: '1' }, hash: '#m2' })
+  })
+
+  it('follows it when it moves while the page is open', async () => {
+    await mount()
+    getTask.mockReset()
+      .mockRejectedValueOnce(Object.assign(new Error('Failed to fetch task'), { movedTo: 'ws2' }))
+      .mockResolvedValue({ task: task() })
+    events.value = [{ type: 'task.deleted', payload: { id: 't1' } }]
+    await settle()
+
+    expect(replace).toHaveBeenCalledWith({ name: 'task-detail', params: { id: 'ws2', taskId: 't1' }, query: { q: '1' }, hash: '#m2' })
+    expect(getTask).toHaveBeenCalledTimes(2)
+    expect(notifyError).not.toHaveBeenCalled()
+  })
+
+  it('stays put when the open task was deleted, or another task left', async () => {
+    await mount()
+    getTask.mockReset().mockRejectedValue(new Error('Failed to fetch task'))
+    events.value = [{ type: 'task.deleted', payload: { id: 'other' } }]
+    await settle()
+    expect(getTask).not.toHaveBeenCalled()
+
+    events.value = [...events.value, { type: 'task.deleted', payload: { id: 't1' } }]
+    await settle()
+    expect(getTask).toHaveBeenCalledOnce()
+    expect(replace).not.toHaveBeenCalled()
+    expect(notifyError).not.toHaveBeenCalled()
   })
 })

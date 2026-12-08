@@ -2003,6 +2003,15 @@ async function loadTeamTask() {
   }
 }
 
+// Moved to another workspace since this link was made, or this page opened:
+// open it there. True when it did.
+async function followMove(err) {
+  if (!err?.movedTo || err.movedTo === workspaceId.value) return false;
+  const key = route.params.id ? 'id' : 'workspaceId';
+  await router.replace({ name: route.name, params: { ...route.params, [key]: err.movedTo }, query: route.query, hash: route.hash });
+  return true;
+}
+
 async function load() {
   if (isTeamMode.value) return loadTeamTask();
   try {
@@ -2013,10 +2022,12 @@ async function load() {
     });
 
     user.value = await fetchUser();
+    // The task first: a link to a task moved out of a workspace since deleted
+    // finds where it went only there.
+    const tRes = await getTask(workspaceId.value, taskId.value);
     const pRes = await getWorkspace(workspaceId.value);
     localWorkspace.value = pRes.workspace;
     workspaceStore.updateWorkspaceMetadata(pRes.workspace);
-    const tRes = await getTask(workspaceId.value, taskId.value);
     // Assigned, not merged. The cached copy may have painted the first frame
     // above, and the server's answer replaces it outright — a conversation is
     // the one thing where showing something stale is worse than showing
@@ -2039,12 +2050,7 @@ async function load() {
       if (!agentWorking.value) sendNextQueued();
     });
   } catch(err) {
-    // Moved to another workspace since this link was made: open it there.
-    if (err.movedTo && err.movedTo !== workspaceId.value) {
-      const key = route.params.id ? 'id' : 'workspaceId';
-      await router.replace({ name: route.name, params: { ...route.params, [key]: err.movedTo }, query: route.query, hash: route.hash });
-      return load();
-    }
+    if (await followMove(err)) return load();
     console.error(err);
     notifyError("Failed to load task context: " + err.message);
   }
@@ -2447,6 +2453,11 @@ watch(events, (evts) => {
 
   // Gone from the team: deleted, and no other event will say so.
   if (isTeamMode.value && last.type === 'task.deleted' && last.payload?.id === taskId.value) loadTeamTask();
+  // Gone from this workspace's stream: moved, maybe by the supervisor, and
+  // then followed; a deleted task stays as it is.
+  if (!isTeamMode.value && last.type === 'task.deleted' && last.payload?.id === taskId.value) {
+    getTask(workspaceId.value, taskId.value).catch(async (err) => { if (await followMove(err)) load(); });
+  }
 
   if (['task.updated', 'task.created', 'reply.received', 'respond.ack', 'status.updated'].includes(last.type)) {
     if (last.payload && last.payload.id === taskId.value) {
