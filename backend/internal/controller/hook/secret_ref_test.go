@@ -14,6 +14,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/service/hookrunner"
 )
 
 // accountSecrets is the account's secrets, by name.
@@ -207,5 +208,37 @@ func TestRefsOfAnOldRow(t *testing.T) {
 	b, _ := json.Marshal(map[string]string{"a": "B"})
 	if got := refsOf(model.HookRegistration{SecretRefs: string(b)}); got["a"] != "B" {
 		t.Fatalf("refsOf = %v", got)
+	}
+}
+
+// A reference left by an input the hook no longer declares is not resolved:
+// its secret, deleted since, does not fail the delivery.
+func TestADeliveryIgnoresTheReferenceOfADroppedInput(t *testing.T) {
+	ctx := context.Background()
+	f := qSetup(t)
+	s := withSecrets(f.c, &accountSecrets{values: map[string]string{"GH_SECRET": "v"}})
+	if _, err := f.c.UpdateRegistration(ctx, user, f.reg.ID, entity.HookRegistrationRequest{Inputs: map[string]any{"webhookSecret": ref("GH_SECRET")}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.repo.db.Model(&model.HookRegistration{}).Where("id = ?", f.reg.ID).
+		Update("secret_refs", `{"webhookSecret":"GH_SECRET","dropped":"GONE"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.receive(t)
+	f.ctl().drain(ctx)
+	if f.run.calls != 1 || f.run.got.Inputs["webhookSecret"] != "v" || !slices.Equal(s.asked, []string{"GH_SECRET"}) {
+		t.Fatalf("hook inputs = %v, asked %v", f.run.got.Inputs, s.asked)
+	}
+}
+
+// A secret is text: a secret input of another type cannot name one, or the
+// hook would get a string where its manifest promised a number or a list.
+func TestASecretReferenceNeedsATextInput(t *testing.T) {
+	f := regSetup(t, false)
+	withSecrets(f.c, &accountSecrets{values: map[string]string{"PORT": "8080"}})
+	for _, typ := range []string{hookrunner.InputNumber, hookrunner.InputBoolean, hookrunner.InputArray} {
+		m := hookrunner.Manifest{Inputs: []hookrunner.Input{{Name: "port", Type: typ, Items: hookrunner.InputString, Secret: true}}}
+		_, _, err := f.c.(*controller).secretRefs(context.Background(), &model.HookRegistration{UserID: user}, m, map[string]any{"port": ref("PORT")})
+		wantHookError(t, err, entity.HookInvalid, "a secret is text")
 	}
 }

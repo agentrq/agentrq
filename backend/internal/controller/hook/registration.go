@@ -313,6 +313,8 @@ func (c *controller) secretRefs(ctx context.Context, reg *model.HookRegistration
 		case !def.Secret && isRef:
 			return nil, nil, invalid("the input %q is not a secret, so it cannot name one", def.Name)
 		case !def.Secret:
+		case isRef && def.Type != "" && def.Type != hookrunner.InputString:
+			return nil, nil, invalid("the input %q is a %s, and a secret is text, so it cannot name one", def.Name, def.Type)
 		case isRef:
 			name, _ := ref["secret"].(string)
 			if len(ref) != 1 || !secretNamePattern.MatchString(name) {
@@ -345,9 +347,17 @@ func (c *controller) secretExists(ctx context.Context, userID int64, name string
 }
 
 // resolveSecrets puts the values of the secrets a registration's inputs
-// name into inputs, and returns the name of one that is gone, if any.
-func (c *controller) resolveSecrets(ctx context.Context, reg model.HookRegistration, inputs map[string]any) (string, error) {
+// name into inputs, and returns the name of one that is gone, if any. Only
+// the secret inputs m still declares are resolved: a reference left by an
+// input a new version dropped neither reads its secret nor fails for want
+// of it.
+func (c *controller) resolveSecrets(ctx context.Context, reg model.HookRegistration, m hookrunner.Manifest, inputs map[string]any) (string, error) {
 	refs := refsOf(reg)
+	for input := range refs {
+		if !slices.ContainsFunc(m.Inputs, func(def hookrunner.Input) bool { return def.Name == input && def.Secret }) {
+			delete(refs, input)
+		}
+	}
 	if len(refs) == 0 {
 		return "", nil
 	}

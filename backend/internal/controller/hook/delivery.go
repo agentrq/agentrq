@@ -328,7 +328,7 @@ func (c *controller) process(ctx context.Context, id int64) {
 		c.fail(ctx, d, start, "its inputs cannot be read; save the registration again")
 		return
 	}
-	if missing, err := c.resolveSecrets(ctx, reg, inputs); err != nil {
+	if missing, err := c.resolveSecrets(ctx, reg, manifestOf(h), inputs); err != nil {
 		c.retry(ctx, d, start, err)
 		return
 	} else if missing != "" {
