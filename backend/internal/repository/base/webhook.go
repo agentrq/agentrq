@@ -117,32 +117,9 @@ func (r *repository) CreateWebhookDeliveries(ctx context.Context, ds []model.Web
 	return r.conn(ctx).Create(&ds).Error
 }
 
-// GetWebhookDelivery returns a delivery, or ErrNotFound.
-func (r *repository) GetWebhookDelivery(ctx context.Context, id int64) (model.WebhookDelivery, error) {
-	var d model.WebhookDelivery
-	err := r.conn(ctx).Where("id = ?", id).First(&d).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return model.WebhookDelivery{}, ErrNotFound
-	}
-	return d, err
-}
-
-// ClaimWebhookDelivery counts the next attempt of a pending delivery that
-// has had attempts, and reports false, claiming nothing, when another job
-// for it claimed it first or it is no longer pending.
-func (r *repository) ClaimWebhookDelivery(ctx context.Context, id int64, attempts int16) (bool, error) {
-	res := r.conn(ctx).Model(&model.WebhookDelivery{}).
-		Where("id = ? AND attempts = ? AND status = ?", id, attempts, model.WebhookDeliveryPending).
-		Update("attempts", attempts+1)
-	return res.RowsAffected > 0, res.Error
-}
-
-// FinishWebhookDelivery writes an attempt's outcome.
-func (r *repository) FinishWebhookDelivery(ctx context.Context, d model.WebhookDelivery) error {
-	return r.conn(ctx).Model(&model.WebhookDelivery{}).Where("id = ?", d.ID).Updates(map[string]any{
-		"status": d.Status, "next_attempt_at": d.NextAttemptAt, "response_status": d.ResponseStatus,
-		"response_body": d.ResponseBody, "error": d.Error, "duration_ms": d.DurationMs, "history": d.History,
-	}).Error
+// SetWebhookDeliveryStatus writes a delivery's status.
+func (r *repository) SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16) error {
+	return r.conn(ctx).Model(&model.WebhookDelivery{}).Where("id = ?", id).Update("status", status).Error
 }
 
 // ListWebhookDeliveries returns a page of a webhook's log, newest first,
@@ -157,33 +134,20 @@ func (r *repository) ListWebhookDeliveries(ctx context.Context, webhookID, befor
 	return ds, err
 }
 
-// ListPendingWebhookDeliveries returns a page of the deliveries still
-// pending, by id, after afterID. The payload is left out: the worker reads
-// it when it claims one.
-func (r *repository) ListPendingWebhookDeliveries(ctx context.Context, afterID int64, limit int) ([]model.WebhookDelivery, error) {
-	var ds []model.WebhookDelivery
-	err := r.conn(ctx).Select("id", "attempts", "next_attempt_at").
-		Where("status = ? AND id > ?", model.WebhookDeliveryPending, afterID).
-		Order("id asc").Limit(limit).Find(&ds).Error
-	return ds, err
-}
-
-// DeleteWebhookDeliveriesBefore deletes the deliveries made before a time
-// that are no longer being tried.
+// DeleteWebhookDeliveriesBefore deletes the deliveries made before a time.
 func (r *repository) DeleteWebhookDeliveriesBefore(ctx context.Context, before time.Time) error {
-	return r.conn(ctx).Where("created_at < ? AND status <> ?", before, model.WebhookDeliveryPending).
-		Delete(&model.WebhookDelivery{}).Error
+	return r.conn(ctx).Where("created_at < ?", before).Delete(&model.WebhookDelivery{}).Error
 }
 
 // DeleteOrphanWebhooks removes the webhooks of workspaces that are gone,
-// with their logs, once none of their deliveries is still being tried. A
-// workspace's delete leaves its webhooks, so they are sent the
-// workspace.deleted event.
-func (r *repository) DeleteOrphanWebhooks(ctx context.Context) error {
+// with their logs, once they have had no delivery since a time: one still
+// being retried needs its webhook. A workspace's delete leaves its webhooks,
+// so they are sent the workspace.deleted event.
+func (r *repository) DeleteOrphanWebhooks(ctx context.Context, quietSince time.Time) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		live := tx.Model(&model.Workspace{}).Select("1").Where("workspaces.id = webhooks.workspace_id")
 		pending := tx.Model(&model.WebhookDelivery{}).Select("1").
-			Where("webhook_deliveries.webhook_id = webhooks.id AND webhook_deliveries.status = ?", model.WebhookDeliveryPending)
+			Where("webhook_deliveries.webhook_id = webhooks.id AND webhook_deliveries.created_at >= ?", quietSince)
 		var ids []int64
 		if err := tx.Model(&model.Webhook{}).Where("NOT EXISTS (?) AND NOT EXISTS (?)", live, pending).
 			Pluck("id", &ids).Error; err != nil || len(ids) == 0 {

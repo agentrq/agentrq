@@ -30,9 +30,11 @@ func TestWebhookDisabledEmail_SentToTheOwner(t *testing.T) {
 		err        error
 		want       string
 	}{
-		"with the last error":    {[]model.WebhookDelivery{{ID: 30, Error: "status 503"}}, nil, "Last error: status 503"},
-		"with no delivery":       {nil, nil, "Last error: none recorded"},
-		"when the log is unread": {nil, errors.New("database unavailable"), "Last error: none recorded"},
+		"with the last answer":   {[]model.WebhookDelivery{{ID: 30, Status: 503}}, nil, "Last answer: HTTP 503 Service Unavailable"},
+		"with no answer":         {[]model.WebhookDelivery{{ID: 30, Status: model.WebhookDeliveryNoAnswer}}, nil, "Last answer: no answer"},
+		"before an attempt":      {[]model.WebhookDelivery{{ID: 30, Status: model.WebhookDeliveryNotSent}}, nil, "Last answer: none recorded"},
+		"with no delivery":       {nil, nil, "Last answer: none recorded"},
+		"when the log is unread": {nil, errors.New("database unavailable"), "Last answer: none recorded"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)

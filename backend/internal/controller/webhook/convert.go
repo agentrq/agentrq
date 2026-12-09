@@ -17,8 +17,6 @@ func idString(id int64) string { return monoflake.ID(id).String() }
 
 func statusName(s int16) string {
 	switch s {
-	case model.WebhookDeliveryPending:
-		return "pending"
 	case model.WebhookDeliverySucceeded:
 		return "succeeded"
 	case model.WebhookDeliveryFailed:
@@ -43,23 +41,10 @@ func toEntity(w model.Webhook) entity.Webhook {
 }
 
 func toDeliveryEntity(d model.WebhookDelivery) entity.WebhookDelivery {
-	var hist []model.WebhookAttempt
-	_ = json.Unmarshal([]byte(d.History), &hist) // written by finish, a JSON list
-	attempts := make([]entity.WebhookAttempt, len(hist))
-	for i, a := range hist {
-		attempts[i] = entity.WebhookAttempt{At: a.At, Status: int(a.Status), DurationMs: int(a.DurationMs), Error: a.Error}
+	return entity.WebhookDelivery{
+		ID: d.ID, MessageID: message{id: d.ID}.messageID(), EventType: eventNames[d.EventType],
+		Status: int(d.Status), CreatedAt: d.CreatedAt,
 	}
-	out := entity.WebhookDelivery{
-		ID: d.ID, MessageID: d.MessageID, EventType: d.EventType, CreatedAt: d.CreatedAt,
-		Status: statusName(d.Status), Attempts: int(d.Attempts), ResponseStatus: int(d.ResponseStatus),
-		ResponseBody: d.ResponseBody, Error: d.Error, DurationMs: int(d.DurationMs),
-		Payload: string(d.Payload), History: attempts,
-	}
-	if d.Status == model.WebhookDeliveryPending {
-		next := d.NextAttemptAt
-		out.NextAttemptAt = &next
-	}
-	return out
 }
 
 // envelope is a message's body as Standard Webhooks writes one.

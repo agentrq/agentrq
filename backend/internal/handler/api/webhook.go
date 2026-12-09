@@ -30,7 +30,6 @@ func (h *handler) registerWebhookRoutes(workspaces fiber.Router) {
 	workspaces.Post("/:id/webhooks/:webhookId/secret/rotate", h.webhookAction(h.webhookRotate))
 	workspaces.Post("/:id/webhooks/:webhookId/test", h.testWebhook())
 	workspaces.Get("/:id/webhooks/:webhookId/deliveries", h.listWebhookDeliveries())
-	workspaces.Post("/:id/webhooks/:webhookId/deliveries/:deliveryId/redeliver", h.redeliverWebhook())
 }
 
 // webhookIDs reads the workspace and webhook a request names, 0 for one
@@ -193,23 +192,5 @@ func (h *handler) listWebhookDeliveries() fiber.Handler {
 		}
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Send(mapper.FromWebhookDeliveryEntitiesToHTTPResponse(ds))
-	}
-}
-
-func (h *handler) redeliverWebhook() fiber.Handler {
-	return func(c fiber.Ctx) error {
-		wsID, id := webhookIDs(c)
-		deliveryID := monoflake.IDFromBase62(c.Params("deliveryId")).Int64()
-		if wsID == 0 || id == 0 || deliveryID == 0 {
-			return c.Status(fiber.StatusBadRequest).Send(_invalidPayload)
-		}
-		ctx, cancel := newContext(c)
-		defer cancel()
-		d, err := h.webhooks.Redeliver(ctx, sessionUser(c), wsID, id, deliveryID)
-		if err != nil {
-			return webhookError(c, err)
-		}
-		c.Set(_headerContentType, _mimeJSON)
-		return c.Status(fiber.StatusAccepted).Send(mapper.FromWebhookDeliveryEntityToHTTPResponse(d))
 	}
 }

@@ -65,18 +65,8 @@ func FromWebhookEventTypeEntitiesToHTTPResponse(es []entity.WebhookEventType) []
 }
 
 func fromWebhookDeliveryEntityToView(e entity.WebhookDelivery) view.WebhookDelivery {
-	hist := make([]view.WebhookAttempt, len(e.History))
-	for i, a := range e.History {
-		hist[i] = view.WebhookAttempt{At: a.At, ResponseStatus: a.Status, DurationMs: a.DurationMs, Error: a.Error}
-	}
-	payload := json.RawMessage(e.Payload)
-	if !json.Valid(payload) {
-		payload = json.RawMessage("null")
-	}
 	return view.WebhookDelivery{
-		ID: monoflake.ID(e.ID).String(), MessageID: e.MessageID, EventType: e.EventType, CreatedAt: e.CreatedAt,
-		Status: e.Status, Attempts: e.Attempts, NextAttemptAt: e.NextAttemptAt, ResponseStatus: e.ResponseStatus,
-		ResponseBody: e.ResponseBody, Error: e.Error, DurationMs: e.DurationMs, Payload: payload, History: hist,
+		ID: monoflake.ID(e.ID).String(), MessageID: e.MessageID, EventType: e.EventType, Status: e.Status, CreatedAt: e.CreatedAt,
 	}
 }
 

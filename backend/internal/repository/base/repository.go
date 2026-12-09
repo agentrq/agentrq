@@ -173,13 +173,10 @@ type Repository interface {
 	DeleteWebhook(ctx context.Context, id, workspaceID int64) error
 	RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, disableBefore time.Time) (bool, error)
 	CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDelivery) error
-	GetWebhookDelivery(ctx context.Context, id int64) (model.WebhookDelivery, error)
-	ClaimWebhookDelivery(ctx context.Context, id int64, attempts int16) (bool, error)
-	FinishWebhookDelivery(ctx context.Context, d model.WebhookDelivery) error
+	SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16) error
 	ListWebhookDeliveries(ctx context.Context, webhookID, beforeID int64, limit int) ([]model.WebhookDelivery, error)
-	ListPendingWebhookDeliveries(ctx context.Context, afterID int64, limit int) ([]model.WebhookDelivery, error)
 	DeleteWebhookDeliveriesBefore(ctx context.Context, before time.Time) error
-	DeleteOrphanWebhooks(ctx context.Context) error
+	DeleteOrphanWebhooks(ctx context.Context, quietSince time.Time) error
 	PanoDocWorkspace(ctx context.Context, userID, id int64) (int64, error)
 	CreateHookDelivery(ctx context.Context, d model.HookDelivery) error
 	CountQueuedHookDeliveries(ctx context.Context, registrationID int64) (int64, error)

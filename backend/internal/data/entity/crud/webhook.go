@@ -38,29 +38,16 @@ type WebhookRequest struct {
 	Enabled     *bool
 }
 
-// WebhookDelivery is one event sent to a webhook, and how it went.
+// WebhookDelivery is one event sent to a webhook, and how it went. Its
+// message is never kept.
 type WebhookDelivery struct {
-	ID             int64
-	MessageID      string
-	EventType      string
-	CreatedAt      time.Time
-	Status         string
-	Attempts       int
-	NextAttemptAt  *time.Time
-	ResponseStatus int
-	ResponseBody   string
-	Error          string
-	DurationMs     int
-	Payload        string
-	History        []WebhookAttempt
-}
-
-// WebhookAttempt is one attempt of a delivery.
-type WebhookAttempt struct {
-	At         time.Time
-	Status     int
-	DurationMs int
-	Error      string
+	ID        int64
+	MessageID string
+	EventType string
+	// Status is the last attempt's HTTP status: 0 before one, -1 when there
+	// was no answer.
+	Status    int
+	CreatedAt time.Time
 }
 
 // WebhookEventType is an event a webhook may be sent.

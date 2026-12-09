@@ -159,15 +159,6 @@ func TestWebhookQueue(t *testing.T) {
 	}
 }
 
-func TestNewRefusesAWebhookRetentionUnderADay(t *testing.T) {
-	var cfg Config
-	cfg.Auth.APIJWTSecret, cfg.Auth.MCPJWTSecret = "secret", "secret"
-	cfg.Webhooks.DeliveryRetention = "1h"
-	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "deliveryRetention") {
-		t.Fatalf("New = %v, want a deliveryRetention error", err)
-	}
-}
-
 func TestNewFailsWithoutTheWebhooksQueue(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, queueDir), 0o700); err != nil {
@@ -181,28 +172,36 @@ func TestNewFailsWithoutTheWebhooksQueue(t *testing.T) {
 	}
 }
 
-// A pending delivery the database cannot read stops the start: sent
-// nowhere, it would be lost.
-func TestNewFailsWhenPendingDeliveriesCannotBeRead(t *testing.T) {
-	dir := t.TempDir()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "agentrq.db")), &gorm.Config{})
+// A v0.22.10 delivery log, which kept each message, is dropped on start: a
+// delivery is now its status alone.
+func TestMigrateDropsTheOldDeliveryLog(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "agentrq.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.WebhookDelivery{}); err != nil {
+	if err := db.Exec("CREATE TABLE webhook_deliveries (id integer PRIMARY KEY, webhook_id integer, event_type text, payload blob, status integer, created_at datetime)").Error; err != nil {
 		t.Fatal(err)
 	}
-	d := model.WebhookDelivery{ID: 1, WebhookID: 1, MessageID: "m", EventType: "t", CreatedAt: time.Now(),
-		Payload: []byte("{}"), Status: model.WebhookDeliveryPending, NextAttemptAt: time.Now()}
-	if err := db.Create(&d).Error; err != nil {
+	if err := db.Exec("INSERT INTO webhook_deliveries VALUES (1, 1, 'task.created', '{}', 1, CURRENT_TIMESTAMP)").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec("UPDATE webhook_deliveries SET next_attempt_at = 'not a time'").Error; err != nil {
+	if err := migrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	sqlDB, _ := db.DB()
-	_ = sqlDB.Close()
-	if _, err := newTestAppIn(t, dir); err == nil || !strings.Contains(err.Error(), "webhooks:") {
-		t.Fatalf("New = %v, want a webhooks error", err)
+	if db.Migrator().HasColumn(&model.WebhookDelivery{}, "payload") {
+		t.Error("the old log is still there")
+	}
+	var n int64
+	db.Model(&model.WebhookDelivery{}).Count(&n)
+	if n != 0 {
+		t.Errorf("%d old deliveries left", n)
+	}
+	// The new log is kept on the next start.
+	_ = db.Create(&model.WebhookDelivery{ID: 2, WebhookID: 1, EventType: 1, Status: 200, CreatedAt: time.Now()}).Error
+	if err := migrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	if db.Model(&model.WebhookDelivery{}).Count(&n); n != 1 {
+		t.Errorf("a restart dropped the log: %d", n)
 	}
 }

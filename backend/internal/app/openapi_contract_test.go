@@ -447,7 +447,6 @@ func TestOpenAPIContract(t *testing.T) {
 	c.expect(http.StatusOK, http.MethodPost, "/workspaces/"+ws+"/webhooks/"+hook+"/secret/rotate", nil)
 	c.expect(http.StatusAccepted, http.MethodPost, "/workspaces/"+ws+"/webhooks/"+hook+"/test", nil)
 	c.expect(http.StatusOK, http.MethodGet, "/workspaces/"+ws+"/webhooks/"+hook+"/deliveries?limit=5", nil)
-	c.expect(http.StatusNotFound, http.MethodPost, "/workspaces/"+ws+"/webhooks/"+hook+"/deliveries/0n00000000Z/redeliver", nil)
 	c.expect(http.StatusNoContent, http.MethodDelete, "/workspaces/"+ws+"/webhooks/"+hook, nil)
 	c.call(http.MethodPost, "/hooks/in/0n00000000Z?agentrq_hook_token=abcd1234", map[string]any{"event": "contract"})
 	c.call(http.MethodPost, "/invitations/preview", map[string]any{"token": "not-a-token"})

@@ -5,7 +5,6 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -69,36 +68,14 @@ func TestFromWebhookEventTypeEntitiesToHTTPResponse(t *testing.T) {
 
 func TestFromWebhookDeliveryEntityToHTTPResponse(t *testing.T) {
 	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	next := at.Add(time.Minute)
-	d := entity.WebhookDelivery{
-		ID: 5, MessageID: "msg_1", EventType: "task.created", CreatedAt: at, Status: "pending", Attempts: 1,
-		NextAttemptAt: &next, ResponseStatus: 500, ResponseBody: "oops", Error: "status 500", DurationMs: 12,
-		Payload: `{"a":1}`,
-		History: []entity.WebhookAttempt{{At: at, Status: 500, DurationMs: 12, Error: "status 500"}, {At: next, Status: 200, DurationMs: 3}},
-	}
-	want := `{"delivery":{"id":"00000000005","messageId":"msg_1","eventType":"task.created","createdAt":"2026-12-01T10:00:00Z",` +
-		`"status":"pending","attempts":1,"nextAttemptAt":"2026-12-01T10:01:00Z","responseStatus":500,"responseBody":"oops",` +
-		`"error":"status 500","durationMs":12,"payload":{"a":1},"history":[` +
-		`{"at":"2026-12-01T10:00:00Z","responseStatus":500,"durationMs":12,"error":"status 500"},` +
-		`{"at":"2026-12-01T10:01:00Z","responseStatus":200,"durationMs":3}]}}`
+	d := entity.WebhookDelivery{ID: 5, MessageID: "msg_00000000005", EventType: "task.created", Status: 503, CreatedAt: at}
+	want := `{"delivery":{"id":"00000000005","messageId":"msg_00000000005","eventType":"task.created","status":503,"createdAt":"2026-12-01T10:00:00Z"}}`
 	if got := string(FromWebhookDeliveryEntityToHTTPResponse(d)); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
-
-	// A payload that is not JSON is null; no history is an empty list.
-	var out struct {
-		Deliveries []struct {
-			Payload       json.RawMessage `json:"payload"`
-			History       []any           `json:"history"`
-			NextAttemptAt *string         `json:"nextAttemptAt"`
-		} `json:"deliveries"`
-	}
-	body := FromWebhookDeliveryEntitiesToHTTPResponse([]entity.WebhookDelivery{{ID: 6, Payload: "not json"}})
-	if err := json.Unmarshal(body, &out); err != nil || len(out.Deliveries) != 1 {
-		t.Fatalf("%s: %v", body, err)
-	}
-	if got := out.Deliveries[0]; string(got.Payload) != "null" || got.History == nil || len(got.History) != 0 || got.NextAttemptAt != nil {
-		t.Errorf("bare delivery = %s", body)
+	want = `{"deliveries":[{"id":"00000000006","messageId":"","eventType":"","status":-1,"createdAt":"0001-01-01T00:00:00Z"}]}`
+	if got := string(FromWebhookDeliveryEntitiesToHTTPResponse([]entity.WebhookDelivery{{ID: 6, Status: -1}})); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
 	if got := string(FromWebhookDeliveryEntitiesToHTTPResponse(nil)); got != `{"deliveries":[]}` {
 		t.Errorf("none = %s", got)
