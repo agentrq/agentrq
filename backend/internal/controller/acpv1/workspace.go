@@ -54,4 +54,7 @@ type Workspace interface {
 	MarkAgentTurn(ctx context.Context, taskID int64, running bool)
 	CutAgentTurns(ctx context.Context, linkID, agent string) []int64
 	ToolNames() map[string]struct{}
+	// Supervisor is whether this is the account's supervisor workspace,
+	// whose agent is also handed the account-wide server.
+	Supervisor() bool
 }

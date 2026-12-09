@@ -267,6 +267,33 @@ func TestPermissions(t *testing.T) {
 		})
 	})
 
+	t.Run("the account-wide server's tools are the supervisor's own, and only the supervisor's", func(t *testing.T) {
+		ask := func(super bool) *recorder {
+			rec := &recorder{super: super}
+			a := startAgentWith(t, rec, agentOpts{})
+			l := a.readyAsking(rec)
+			l.DeliverTask(context.Background(), 42, "go")
+			a.expect("session/prompt")
+			a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-3","title":"agentrq_help","rawInput":{"arguments":{"action":"task.create"},"action":"task.create"}},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
+			if super {
+				if got := a.answerTo(5); string(got.Result) != answerApproved {
+					t.Fatalf("the supervisor's agent was answered %s, want %s", got.Result, answerApproved)
+				}
+			}
+			return rec
+		}
+		ask(true).read(func() {})
+		rec := ask(true)
+		rec.read(func() {
+			if len(rec.permissions) != 0 {
+				t.Fatalf("the supervisor was asked %+v, want nothing for its own tool", rec.permissions)
+			}
+		})
+		if got := ask(false).permissionRequests(t, 1)[0]; got.ToolName != "agentrq_help" {
+			t.Fatalf("another workspace was asked about %q, want agentrq_help put to the human", got.ToolName)
+		}
+	})
+
 	t.Run("another workspace's agentrq-<id> server is asked about", func(t *testing.T) {
 		rec, a, _ := midTurn(t, agentOpts{})
 		a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-3","title":"mcp__agentrq-`+b62(200)+`__task"},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)

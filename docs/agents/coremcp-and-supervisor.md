@@ -19,7 +19,9 @@ per-workspace has to change for it to be reachable.
 Cursor plugin docs (`plugins/{claude,cursor}/agentrq/README.md` and its `SKILL.md`) and the
 Gemini extension's `plugins/gemini/README.md` need a table row too —
 `plugin_docs_test.go` checks those. So does `setupTools` (`setup.go`), the
-list a browser opening `/mcp` sees; `TestSetupPage_ListsEveryTool` checks it.
+list a browser opening `/mcp` sees; `TestSetupPage_ListsEveryTool` checks it. And
+`acpv1.AccountTools`, which a supervisor's ACP agent runs without asking;
+`TestAccountToolsMatchTheServer` (in acpv1) checks it.
 A new *action* on a tool goes in `SUPERVISOR_ACTIONS`
 beside it, and in `newerActions` (`action_tools_test.go`) with its telemetry name.
 

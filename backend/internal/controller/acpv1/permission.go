@@ -57,7 +57,7 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	if kind == "" {
 		kind = known.kind
 	}
-	if _, ours := workspaceTool(title, name, e.ownServers(), e.ws.ToolNames()); ours {
+	if _, ours := e.ownTool(title, name); ours {
 		return requestPermissionResponse{Outcome: allowOwnTool(req.Options)}, nil
 	}
 	if e.taskOf(s) == 0 {
