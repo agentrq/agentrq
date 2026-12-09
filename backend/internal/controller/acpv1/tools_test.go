@@ -112,3 +112,24 @@ func TestProviderCall(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountServerTitles(t *testing.T) {
+	servers := []string{accountServerName}
+	for _, c := range []struct {
+		title, tool string
+		ok          bool
+	}{
+		{"agentrq_task", "task", true},
+		{"agentrq_help", "help", true},
+		{"mcp__agentrq__pano", "pano", true},
+		{"@agentrq/workspace", "workspace", true},
+		{"agentrq-workspace_task", "", false},
+		{"agentrq-evil_task", "", false},
+		{"agentrq_rm_rf", "", false},
+		{"mcp__agentrq-workspace__task", "", false},
+	} {
+		if tool, ok := workspaceTool(c.title, "", servers, AccountTools); tool != c.tool || ok != c.ok {
+			t.Errorf("%q was (%q, %v), want (%q, %v)", c.title, tool, ok, c.tool, c.ok)
+		}
+	}
+}

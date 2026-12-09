@@ -115,12 +115,15 @@ type projector struct {
 	replyCap   int
 	thoughtCap int
 	reply      capped
-	thought    capped
-	usage      *usageUpdate
-	toolReply  *string // the text the agent last sent through the reply tool, this turn
-	callCap    int
-	calls      map[string]*list.Element // of *toolCall, by id
-	callOrder  *list.List               // oldest first, so the oldest is dropped past the cap
+	// called is set by a tool call, so the answer's next text starts a new
+	// paragraph instead of running on from the message before the call.
+	called    bool
+	thought   capped
+	usage     *usageUpdate
+	toolReply *string // the text the agent last sent through the reply tool, this turn
+	callCap   int
+	calls     map[string]*list.Element // of *toolCall, by id
+	callOrder *list.List               // oldest first, so the oldest is dropped past the cap
 }
 
 func newProjector(replyCap, thoughtCap, callCap int) *projector {
@@ -160,6 +163,14 @@ func (c *capped) take() string {
 func (p *projector) appendReply(text string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.called && p.reply.b.Len() > 0 && strings.TrimSpace(text) != "" {
+		text = strings.TrimLeft(text, "\n")
+		so := p.reply.b.String()
+		text = strings.Repeat("\n", max(0, 2-(len(so)-len(strings.TrimRight(so, "\n"))))) + text
+	}
+	if strings.TrimSpace(text) != "" {
+		p.called = false
+	}
 	p.reply.add(text, p.replyCap)
 }
 
@@ -176,6 +187,7 @@ func (p *projector) takeReply() (reply string, duplicate, toolReplied bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	reply = p.reply.take()
+	p.called = false
 	toolReplied = p.toolReply != nil
 	duplicate = toolReplied && *p.toolReply == reply
 	p.toolReply = nil
@@ -240,6 +252,7 @@ func (p *projector) recordToolReply(text string) {
 func (p *projector) rememberCall(u toolCallUpdate) toolCall {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.called = true
 	var tc toolCall
 	el := p.calls[u.ToolCallID]
 	if el != nil {
@@ -675,7 +688,7 @@ func (e *engineV1) toolCallUpdate(s *session, raw json.RawMessage) {
 	}
 	s.proj.rows.Lock()
 	tc := s.proj.rememberCall(u)
-	tool, ours := workspaceTool(tc.title, tc.name, e.ownServers(), e.ws.ToolNames())
+	tool, ours := e.ownTool(tc.title, tc.name)
 	if !ours {
 		tc.row = e.recordCall(s, tc, rowStatus(u.Status))
 		e.streamActivity(s, tc, isFinished(u.Status))

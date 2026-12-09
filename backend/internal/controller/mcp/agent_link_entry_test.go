@@ -613,6 +613,16 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		}
 	})
 
+	t.Run("Supervisor is the workspace named supervisor", func(t *testing.T) {
+		rec := newEntryServer(t)
+		for name, want := range map[string]bool{"supervisor": true, "alpha": false, "": false} {
+			rec.ps.name = name
+			if got := rec.ps.Supervisor(); got != want {
+				t.Fatalf("Supervisor for %q was %v, want %v", name, got, want)
+			}
+		}
+	})
+
 	t.Run("ToolNames with no server lists nothing", func(t *testing.T) {
 		rec := newEntryServer(t)
 		if got := rec.ps.ToolNames(); len(got) != 0 {

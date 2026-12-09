@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	"github.com/mustafaturan/monoflake"
 )
 
 // rows is what the engine recorded: the rows and the status changes after.
@@ -156,6 +157,23 @@ func TestToolCallRows(t *testing.T) {
 		if !slices.Equal(calls, want) {
 			t.Fatalf("the rows were %+v, want %+v", calls, want)
 		}
+	})
+
+	t.Run("the supervisor's account-wide tools are not recorded, and its reply through them is not posted twice", func(t *testing.T) {
+		rec := &recorder{super: true}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"sess-1"}`)
+		task := monoflake.IDFromBase62(taskReplyID).Int64()
+		a.turn(rec, l, task, "sess-1", "end_turn", func() {
+			a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"agentrq_help","status":"completed","rawInput":{"action":"task.create"}}`)
+			a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c2","title":"agentrq_task","status":"completed","rawInput":{"action":"reply","payload":{"workspaceId":"x","taskId":"`+taskReplyID+`","text":"Both done."}}}`)
+			a.chunk("sess-1", "agent_message_chunk", "Both done.")
+		})
+		rec.read(func() {
+			if len(rec.toolCalls) != 0 || len(rec.replies) != 0 {
+				t.Fatalf("the engine recorded %+v and replied %q, want neither", rec.toolCalls, rec.replies)
+			}
+		})
 	})
 
 	t.Run("the workspace's own tools and an idle session's calls are not recorded", func(t *testing.T) {

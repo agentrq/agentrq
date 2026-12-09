@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 )
 
 // The Claude Code plugins shipped from this repository document the tools their
@@ -501,5 +503,20 @@ func TestCursorPluginManifest(t *testing.T) {
 				t.Errorf("%s README.md does not contain [Privacy Policy](https://agentrq.com/privacy)", entry.Source)
 			}
 		})
+	}
+}
+
+// TestAccountToolsMatchTheServer keeps acpv1's list of this server's tools,
+// the ones a supervisor's agent runs without asking, equal to the tools it
+// registers: a tool missing there would be put to the human every call.
+func TestAccountToolsMatchTheServer(t *testing.T) {
+	registered := namesUnder(t, ".", coreToolRe)
+	if len(registered) != len(acpv1.AccountTools) {
+		t.Fatalf("the server registers %v, acpv1.AccountTools lists %d tools", registered, len(acpv1.AccountTools))
+	}
+	for _, name := range registered {
+		if _, ok := acpv1.AccountTools[name]; !ok {
+			t.Errorf("acpv1.AccountTools lacks %q", name)
+		}
 	}
 }

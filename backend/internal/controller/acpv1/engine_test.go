@@ -45,6 +45,7 @@ type recorder struct {
 	failReply error
 	failMark  error
 	onAttach  func(agentlink.Link) // runs as the link attaches, as a push may
+	super     bool                 // the supervisor workspace
 
 	permissions []agentlink.PermissionRequest
 	closed      []string // permission requests closed
@@ -297,6 +298,8 @@ func (r *recorder) CutAgentTurns(_ context.Context, _, agent string) []int64 {
 func (r *recorder) ToolNames() map[string]struct{} {
 	return map[string]struct{}{"reply": {}, "task": {}, "updateTaskStatus": {}}
 }
+
+func (r *recorder) Supervisor() bool { return r.super }
 
 // read runs fn under the recorder's lock.
 func (r *recorder) read(fn func()) {
@@ -634,6 +637,25 @@ func TestEngine(t *testing.T) {
 			}
 			if !slices.Equal(rec.ongoing, []int64{42}) {
 				t.Fatalf("ongoing marks were %v, want [42] before the prompt", rec.ongoing)
+			}
+		})
+	})
+
+	t.Run("messages around a tool call are paragraphs, a message's own chunks are not", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		a.turn(rec, l, 42, "idle-1", "end_turn", func() {
+			a.update("idle-1", `{"sessionUpdate":"tool_call","toolCallId":"c0","title":"Read","status":"completed"}`)
+			a.chunk("idle-1", "agent_message_chunk", "Wait")
+			a.chunk("idle-1", "agent_message_chunk", "ing.")
+			a.update("idle-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"Read","status":"completed"}`)
+			a.chunk("idle-1", "agent_message_chunk", "\n")
+			a.chunk("idle-1", "agent_message_chunk", "\nDone.")
+		})
+		rec.read(func() {
+			if want := []string{"42|Waiting.\n\nDone."}; !slices.Equal(rec.replies, want) {
+				t.Fatalf("replies were %q, want %q", rec.replies, want)
 			}
 		})
 	})

@@ -24,6 +24,29 @@ func (e *engineV1) ownServers() []string {
 	return []string{mcpServerName, "agentrq-" + b62(e.c.WorkspaceID())}
 }
 
+// accountServerName is the account-wide server, coremcp, which only the
+// supervisor workspace's agent is handed (agentlaunch decides it).
+const accountServerName = "agentrq"
+
+// AccountTools are the tools the account-wide server offers. A test in
+// handler/coremcp keeps it equal to the tools that server registers.
+var AccountTools = map[string]struct{}{
+	"workspace": {}, "task": {}, "memory": {}, "skills": {}, "events": {},
+	"workflows": {}, "machines": {}, "help": {}, "pano": {},
+}
+
+// ownTool reports which of AgentRQ's own tools a call is, if it is one: the
+// workspace's, or, in the supervisor workspace, the account-wide server's.
+func (e *engineV1) ownTool(title, name string) (string, bool) {
+	if tool, ok := workspaceTool(title, name, e.ownServers(), e.ws.ToolNames()); ok {
+		return tool, true
+	}
+	if !e.ws.Supervisor() {
+		return "", false
+	}
+	return workspaceTool(title, name, []string{accountServerName}, AccountTools)
+}
+
 var (
 	attributedCall = regexp.MustCompile(`(?i)^\s*([A-Za-z0-9_]+)\s*\(\s*([^()\s]+)\s+MCP\b`)
 	// RE2 has no back-references, so each separator of the qualified form has

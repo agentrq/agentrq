@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -222,6 +223,14 @@ func (ps *WorkspaceServer) ToolNames() map[string]struct{} {
 		}
 	}
 	return ps.toolNames
+}
+
+// Supervisor is whether this is the account's supervisor workspace, the one
+// agentlaunch hands the account-wide server as well.
+func (ps *WorkspaceServer) Supervisor() bool {
+	ps.metadataMu.RLock()
+	defer ps.metadataMu.RUnlock()
+	return ps.name == agentlaunch.SupervisorWorkspaceName
 }
 
 // toolNameTransports connects listToolNames to the server; a var so a test
