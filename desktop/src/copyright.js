@@ -65,12 +65,20 @@ export const SPDX_AGPL_ONLY = 'SPDX-License-Identifier: AGPL-3.0-only'
 export const SPDX_COMMERCIAL = 'SPDX-License-Identifier: LicenseRef-AgentRQ-Commercial'
 
 const COMMERCIAL = /^(backend\/commercial|frontend\/src\/commercial)\//
+// An add-on's folder: each add-on picks its licence, the dual line or the
+// commercial one, and carries it in every file of both its folders.
+const ADDON = /^(?:backend|frontend)\/addons\/([^/]+)\//
 const AGPL = /^(backend|desktop|frontend)\//
 const APACHE = /^(daemon|installers|wasm-hooks)\//
 
 /** Whether a path is in one of the commercial edition's folders. */
 export function isCommercial(path) {
   return COMMERCIAL.test(String(path ?? ''))
+}
+
+/** The add-on a path is in, or '' outside every add-on's folder. */
+export function addOnOf(path) {
+  return ADDON.exec(String(path ?? ''))?.[1] ?? ''
 }
 
 /** Every line this file's notice has: the two above, and the licence where it applies. */
@@ -139,7 +147,13 @@ export function noticeFor(path) {
 export function carriesNotice(contents, path, within = 8) {
   const wanted = noticeFor(path)
   if (!wanted) return true
+  // An add-on's file may carry the commercial line instead of the dual one.
+  if (addOnOf(path) && carriesBlock(contents, COMMENT[extensionOf(path)]([...NOTICE_LINES, SPDX_COMMERCIAL]), path, within)) return true
+  return carriesBlock(contents, wanted, path, within)
+}
 
+/** Whether every line of a notice block is near the top, in order, and no refused line. */
+function carriesBlock(contents, wanted, path, within) {
   // Every line of the block, in order, near the top. A file carrying only the
   // first line has a notice that has been edited, which is exactly the case
   // this is here to catch.
@@ -168,7 +182,8 @@ export function failureReport(paths, shown = 40) {
   const out = [`✗ ${count} file${count === 1 ? '' : 's'} without the copyright notice their folder needs:`]
   for (const [lines, files] of groups) {
     out.push('', 'Expected, exactly:', '', ...lines.split('\n').map((line) => `    ${line}`))
-    out.push('', `and never: ${refusedLineFor(files[0])}`, '', 'in:', '')
+    const refused = refusedLineFor(files[0])
+    out.push('', refused ? `and never: ${refused}` : `or, for a commercial add-on: ${SPDX_COMMERCIAL}`, '', 'in:', '')
     for (const path of files.slice(0, shown)) out.push(`    ${path}`)
     if (files.length > shown) out.push(`    … and ${files.length - shown} more`)
   }
@@ -176,8 +191,13 @@ export function failureReport(paths, shown = 40) {
   return out.join('\n')
 }
 
-/** The licence line this path must never carry: the dual one in a commercial folder, the commercial-only one elsewhere. */
+/**
+ * The licence line this path must never carry: the dual one in a commercial
+ * folder, the commercial-only one elsewhere, and neither in an add-on's
+ * folder, where '' says so.
+ */
 export function refusedLineFor(path) {
+  if (addOnOf(path)) return ''
   return isCommercial(path) ? SPDX : SPDX_COMMERCIAL
 }
 
@@ -188,7 +208,10 @@ const uncommented = (line) =>
     .replace(/^(\/\/+|#|\/\*+|\*|<!--)\s*/, '')
     .replace(/\s*(-->|\*\/)$/, '')
 
-const isRefused = (line, path) => uncommented(line) === refusedLineFor(path)
+const isRefused = (line, path) => {
+  const refused = refusedLineFor(path)
+  return refused !== '' && uncommented(line) === refused
+}
 
 /** The file without a refused licence line near its top. */
 function withoutRefused(text, path, within = 8) {
@@ -225,4 +248,25 @@ export function withNotice(contents, path) {
   if (text.includes(before)) return withoutRefused(text.replace(before, wanted), path)
 
   return `${wanted}\n\n${withoutRefused(text, path)}`
+}
+
+/** The licence line near a file's top: the dual, the commercial or the Apache one, or ''. */
+export function licenceOf(contents, within = 8) {
+  const head = String(contents ?? '').split('\n').slice(0, within).map(uncommented)
+  return [SPDX_COMMERCIAL, SPDX_APACHE, SPDX].find((line) => head.includes(line)) ?? ''
+}
+
+/**
+ * The add-ons whose files do not all carry one licence line, each with the
+ * lines found. An add-on is licensed one way, in both its folders: a mix
+ * would leave its licence to whichever file a reader opened.
+ */
+export function mixedAddOns(files) {
+  const lines = new Map()
+  for (const { path, contents } of files) {
+    const name = addOnOf(path)
+    if (!name) continue
+    lines.set(name, new Set([...(lines.get(name) ?? []), licenceOf(contents)]))
+  }
+  return [...lines].filter(([, found]) => found.size > 1).map(([name, found]) => ({ name, lines: [...found].sort() }))
 }

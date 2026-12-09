@@ -298,11 +298,14 @@ func TestGetAuthenticatedUser_WithoutASignedInUser(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
-	var user map[string]string
+	var user struct {
+		ID    string `json:"id"`
+		Email string `json:"email"`
+	}
 	if err := json.Unmarshal([]byte(body), &user); err != nil {
 		t.Fatal(err)
 	}
-	if user["id"] != "u1" || user["email"] != "" {
+	if user.ID != "u1" || user.Email != "" {
 		t.Errorf("user = %v, want id u1 and no email", user)
 	}
 }

@@ -5,8 +5,10 @@
 package api
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -67,5 +69,31 @@ func TestAuthMiddleware_AcceptsOnlyASession(t *testing.T) {
 				t.Errorf("status = %d, want 401", got)
 			}
 		})
+	}
+}
+
+// The user carries the add-ons that are on, an empty list when none is.
+func TestAuthenticatedUserNamesTheAddOnsOn(t *testing.T) {
+	for _, tc := range []struct {
+		addOns []string
+		want   string
+	}{
+		{nil, `"addons":[]`},
+		{[]string{"webhook"}, `"addons":["webhook"]`},
+	} {
+		h := &handler{addOns: tc.addOns}
+		app := fiber.New()
+		app.Get("/auth/user", func(c fiber.Ctx) error {
+			c.Locals("user_id", "u1")
+			return h.getAuthenticatedUser()(c)
+		})
+		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/auth/user", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		if res.StatusCode != http.StatusOK || !strings.Contains(string(body), tc.want) {
+			t.Errorf("%v: %d %s", tc.addOns, res.StatusCode, body)
+		}
 	}
 }

@@ -1,0 +1,283 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package app
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/extension"
+	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
+	"github.com/agentrq/agentrq/backend/internal/service/config"
+)
+
+// probeItem is the probe add-on's table.
+type probeItem struct {
+	ID int64 `gorm:"primaryKey"`
+}
+
+func (probeItem) TableName() string { return "addon_probe_items" }
+
+// probe is an add-on that serves one route and counts its starts and stops.
+type probe struct {
+	started, stopped atomic.Int32
+	host             addon.Host
+}
+
+func (p *probe) addOn() addon.AddOn {
+	return addon.AddOn{
+		Name: "probe", Block: "probe", Defaults: []byte("enabled: false\ngreeting: hello\n"),
+		Models: []any{&probeItem{}},
+		Build: func(h addon.Host) (addon.Parts, error) {
+			p.host = h
+			return addon.Parts{
+				Routes: func(r fiber.Router) {
+					r.Get("/probe/ping", func(c fiber.Ctx) error { return c.SendString("pong") })
+				},
+				Start: func(context.Context) error { p.started.Add(1); return nil },
+				Stop:  func(context.Context) error { p.stopped.Add(1); return nil },
+			}, nil
+		},
+	}
+}
+
+// withAddOns registers each add-on for the test; the registry is empty
+// again after.
+func withAddOns(t *testing.T, all ...addon.AddOn) {
+	t.Helper()
+	addon.Reset()
+	t.Cleanup(addon.Reset)
+	for _, a := range all {
+		addon.Register(a)
+	}
+}
+
+// probeOn turns the probe add-on on in the app's config.
+func probeOn(t *testing.T) func(*Config) {
+	return func(cfg *Config) {
+		svc, err := config.Overlay(cfg.ConfigSvc, map[string][]byte{"probe": []byte("enabled: true\n")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.ConfigSvc = svc
+	}
+}
+
+// An add-on that is on is built on the server's services: its routes are
+// served on the signed-in router, the user names it, and its work starts
+// with the server and stops with it.
+func TestAnAddOnThatIsOnIsServed(t *testing.T) {
+	p := &probe{}
+	withAddOns(t, p.addOn())
+	a := newTestApp(t, probeOn(t))
+	if code, body := signedInGet(t, a, "/api/v1/probe/ping"); code != 200 || body != "pong" {
+		t.Errorf("GET /probe/ping = %d %q", code, body)
+	}
+	if code, body := signedInGet(t, a, "/api/v1/auth/user"); code != 200 || !strings.Contains(body, `"addons":["probe"]`) {
+		t.Errorf("GET /auth/user = %d %s", code, body)
+	}
+	if p.started.Load() != 1 || p.host.DB == nil || p.host.NextID == nil || p.host.NextID() == 0 || p.host.Config == nil {
+		t.Errorf("started %d times on %+v", p.started.Load(), p.host)
+	}
+	if _, ok := p.host.Core.(extension.Core); !ok {
+		t.Errorf("Core is %T", p.host.Core)
+	}
+	if !p.host.DB(context.Background()).Migrator().HasTable("addon_probe_items") {
+		t.Error("the add-on's table was not migrated")
+	}
+	if err := a.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if p.stopped.Load() != 1 {
+		t.Errorf("stopped %d times", p.stopped.Load())
+	}
+}
+
+// An add-on that is off is migrated, so turning it on needs nothing else,
+// but nothing of it is served.
+func TestAnAddOnThatIsOffIsNotBuilt(t *testing.T) {
+	p := &probe{}
+	withAddOns(t, p.addOn())
+	if !slices.ContainsFunc(migratedModels(), func(m any) bool { _, ok := m.(*probeItem); return ok }) {
+		t.Error("the add-on's table is not migrated")
+	}
+	a := newTestApp(t)
+	if code, _ := signedInGet(t, a, "/api/v1/probe/ping"); code != 404 {
+		t.Errorf("GET /probe/ping = %d, want 404", code)
+	}
+	if code, body := signedInGet(t, a, "/api/v1/auth/user"); code != 200 || !strings.Contains(body, `"addons":[]`) {
+		t.Errorf("GET /auth/user = %d %s", code, body)
+	}
+	if p.started.Load() != 0 || p.host.DB != nil {
+		t.Errorf("an add-on that is off was built")
+	}
+}
+
+// The admin page lists an add-on's block, seeded from its defaults, and the
+// server does not report it as a block nothing reads.
+func TestTheAdminConfigListsAnAddOnsBlock(t *testing.T) {
+	withAddOns(t, (&probe{}).addOn())
+	setConfigEnv(t)
+	t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(t.TempDir(), "agentrq.db"))
+	cfg, err := Load(bundledConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cfg.DB.Close(context.Background())
+	blocks, err := cfg.AppConfig.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for _, b := range blocks {
+		keys = append(keys, b.Key)
+	}
+	if !slices.Contains(keys, "probe") {
+		t.Errorf("the admin page lists %v", keys)
+	}
+	var probe struct {
+		Enabled  bool   `yaml:"enabled"`
+		Greeting string `yaml:"greeting"`
+	}
+	if err := cfg.ConfigSvc.Populate("probe", &probe); err != nil || probe.Enabled || probe.Greeting != "hello" {
+		t.Errorf("probe = %+v, %v", probe, err)
+	}
+	if got := unreadBlocks(cfg.ConfigSvc, editionAndAddOnBlocks()); slices.Contains(got, "probe") {
+		t.Errorf("unread: %v", got)
+	}
+}
+
+func TestWithAddOnDefaults(t *testing.T) {
+	base := bundledConfig(t)
+	withAddOns(t)
+	if got, err := withAddOnDefaults(base); err != nil || got != base {
+		t.Errorf("with none: %v, %v", got, err)
+	}
+	withAddOns(t, addon.AddOn{Name: "bare", Block: "bare", Build: probeBuild})
+	svc, err := withAddOnDefaults(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if on, err := addon.Enabled(svc, addon.Registered()[0]); err != nil || on || !slices.Contains(svc.Keys(), "bare") {
+		t.Errorf("an add-on with no defaults is seeded off: %v, %v, %v", on, err, svc.Keys())
+	}
+	withAddOns(t, addon.AddOn{Name: "bad", Block: "bad", Defaults: []byte("[1, 2"), Build: probeBuild})
+	if _, err := withAddOnDefaults(base); err == nil {
+		t.Error("defaults that are not yaml were seeded")
+	}
+}
+
+func probeBuild(addon.Host) (addon.Parts, error) { return addon.Parts{}, nil }
+
+func TestCheckAddOns(t *testing.T) {
+	failing := errors.New("refused")
+	good := addon.AddOn{Name: "good", Block: "good", Build: probeBuild, Check: func(addon.Config) error { return nil }}
+	svc, err := config.Overlay(bundledConfig(t), map[string][]byte{"listy": []byte("enabled: [1]\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withAddOns(t, good, addon.AddOn{Name: "nocheck", Block: "nocheck", Build: probeBuild})
+	if err := checkAddOns(svc); err != nil {
+		t.Errorf("valid add-ons: %v", err)
+	}
+	for name, a := range map[string]addon.AddOn{
+		"one of core's blocks":    {Name: "teams", Block: "teams", Build: probeBuild},
+		"an enabled not a bool":   {Name: "listy", Block: "listy", Build: probeBuild},
+		"a check that refuses it": {Name: "picky", Block: "picky", Build: probeBuild, Check: func(addon.Config) error { return failing }},
+	} {
+		withAddOns(t, a)
+		if err := checkAddOns(svc); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	withAddOns(t, addon.AddOn{Name: "teams", Block: "teams", Build: probeBuild})
+	if err := checkAddOns(svc); err == nil || !strings.Contains(err.Error(), "add-on teams reads teams, one of the server's own blocks") {
+		t.Errorf("core's block: %v", err)
+	}
+	withAddOns(t, addon.AddOn{Name: "picky", Block: "picky", Build: probeBuild, Check: func(addon.Config) error { return failing }})
+	setConfigEnv(t)
+	if err := checkConfig(bundledConfig(t)); !errors.Is(err, failing) {
+		t.Errorf("checkConfig does not run the add-ons' checks: %v", err)
+	}
+}
+
+func TestBuildAddOns(t *testing.T) {
+	failing := errors.New("cannot build")
+	svc, err := config.Overlay(bundledConfig(t), map[string][]byte{
+		"on": []byte("enabled: true\n"), "broken": []byte("enabled: true\n"), "listy": []byte("enabled: [1]\n"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withAddOns(t, addon.AddOn{Name: "on", Block: "on", Build: probeBuild}, addon.AddOn{Name: "off", Block: "off", Build: probeBuild})
+	built, err := buildAddOns(svc, addon.Host{})
+	if err != nil || len(built) != 1 || built[0].name != "on" {
+		t.Fatalf("built %v, %v", built, err)
+	}
+	withAddOns(t, addon.AddOn{Name: "broken", Block: "broken", Build: func(addon.Host) (addon.Parts, error) { return addon.Parts{}, failing }})
+	if _, err := buildAddOns(svc, addon.Host{}); !errors.Is(err, failing) || !strings.HasPrefix(err.Error(), "add-on broken: ") {
+		t.Errorf("a build that fails: %v", err)
+	}
+	withAddOns(t, addon.AddOn{Name: "listy", Block: "listy", Build: probeBuild})
+	if _, err := buildAddOns(svc, addon.Host{}); err == nil {
+		t.Error("an enabled that is not a bool was built")
+	}
+	if names := addOnNames(nil); names == nil || len(names) != 0 {
+		t.Errorf("no add-on is named %v", names)
+	}
+}
+
+func TestWithAddOnRoutes(t *testing.T) {
+	if got := withAddOnRoutes(handlerapi.Extension{}, []builtAddOn{{name: "quiet"}}); got.Routes != nil {
+		t.Error("no routes made some")
+	}
+	var order []string
+	edition := handlerapi.Extension{Routes: func(fiber.Router) { order = append(order, "edition") }}
+	if got := withAddOnRoutes(edition, nil); got.Routes == nil {
+		t.Fatal("the edition's routes went")
+	}
+	got := withAddOnRoutes(edition, []builtAddOn{
+		{name: "a", parts: addon.Parts{Routes: func(fiber.Router) { order = append(order, "a") }}},
+		{name: "quiet"},
+		{name: "b", parts: addon.Parts{Routes: func(fiber.Router) { order = append(order, "b") }}},
+	})
+	got.Routes(fiber.New())
+	if !slices.Equal(order, []string{"edition", "a", "b"}) {
+		t.Errorf("routes added in order %v", order)
+	}
+	order = nil
+	withAddOnRoutes(handlerapi.Extension{}, []builtAddOn{{name: "a", parts: addon.Parts{Routes: func(fiber.Router) { order = append(order, "a") }}}}).Routes(fiber.New())
+	if !slices.Equal(order, []string{"a"}) {
+		t.Errorf("an add-on's routes alone: %v", order)
+	}
+}
+
+func TestStartAndStopAddOns(t *testing.T) {
+	failing := errors.New("broken")
+	ok := func(context.Context) error { return nil }
+	bad := func(context.Context) error { return failing }
+	ctx := context.Background()
+	if err := startAddOns(ctx, []builtAddOn{{name: "quiet"}, {name: "a", parts: addon.Parts{Start: ok, Stop: ok}}}); err != nil {
+		t.Errorf("start: %v", err)
+	}
+	if err := startAddOns(ctx, []builtAddOn{{name: "a", parts: addon.Parts{Start: bad}}}); !errors.Is(err, failing) || !strings.HasPrefix(err.Error(), "add-on a: ") {
+		t.Errorf("a start that fails: %v", err)
+	}
+	if err := stopAddOns(ctx, []builtAddOn{{name: "quiet"}, {name: "a", parts: addon.Parts{Stop: ok}}}); err != nil {
+		t.Errorf("stop: %v", err)
+	}
+	err := stopAddOns(ctx, []builtAddOn{{name: "a", parts: addon.Parts{Stop: bad}}, {name: "b", parts: addon.Parts{Stop: bad}}})
+	if !errors.Is(err, failing) || !strings.Contains(err.Error(), "add-on a: ") || !strings.Contains(err.Error(), "add-on b: ") {
+		t.Errorf("stops that fail: %v", err)
+	}
+}
