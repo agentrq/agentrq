@@ -60,6 +60,7 @@ func newReceiver(t *testing.T, statuses ...int) *receiver {
 		_, _ = w.Write([]byte("answer " + strconv.Itoa(status)))
 	}))
 	t.Cleanup(r.Close)
+	r.URL = asReceiver(r.URL)
 	return r
 }
 
@@ -266,7 +267,7 @@ func TestSendDescribesWhatWentWrong(t *testing.T) {
 	}
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
-	row.URL = closed.URL
+	row.URL = asReceiver(closed.URL)
 	if r := f.c.send(ctx, row, d, f.clock.now(), requestTimeout); r.ok || r.status != 0 || !strings.Contains(r.err, "refused") {
 		t.Errorf("closed: %+v", r)
 	}

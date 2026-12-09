@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -296,6 +297,14 @@ func TestTheGuardedDialerRefusesSpecialUseAddresses(t *testing.T) {
 	if _, err := d.DialContext(ctx, "tcp", "x.io:443"); !errors.Is(err, errDown) || dialed != "93.184.216.34:443" {
 		t.Errorf("allowed: dialed %q, err = %v", dialed, err)
 	}
+	// Loopback never is, nor the unspecified address that reaches it.
+	for _, ip := range []string{"127.0.0.1", "::1", "0.0.0.0"} {
+		dialed = ""
+		d.lookup = lookup("93.184.216.34", ip)
+		if _, err := d.DialContext(ctx, "tcp", "x.io:443"); err == nil || !strings.Contains(err.Error(), "loopback") || dialed != "" {
+			t.Errorf("%s, private allowed: dialed %q, err = %v", ip, dialed, err)
+		}
+	}
 	d = &guardedDialer{lookup: lookup(), dial: dial, proxy: noProxy}
 	if _, err := d.DialContext(ctx, "tcp", "x.io:443"); err == nil || !strings.Contains(err.Error(), "did not resolve") {
 		t.Errorf("no address: err = %v", err)
@@ -323,15 +332,43 @@ func TestTheGuardedDialerRefusesSpecialUseAddresses(t *testing.T) {
 	}
 }
 
-func TestTheDeliveryClientRefusesLoopbackUnlessAllowed(t *testing.T) {
+func TestTheDeliveryClientRefusesLoopbackEvenWithPrivateNetworksAllowed(t *testing.T) {
 	rcv := newReceiver(t, 302)
-	c := newHTTPClient(time.Second, false)
-	if _, err := c.Post(rcv.URL, "application/json", nil); err == nil || !strings.Contains(err.Error(), "special-use") {
-		t.Errorf("err = %v", err)
+	loopback := strings.Replace(rcv.URL, receiverHost, "127.0.0.1", 1)
+	for _, allowPrivate := range []bool{false, true} {
+		_, err := newHTTPClient(time.Second, allowPrivate).Post(loopback, "application/json", nil)
+		if err == nil || !strings.Contains(err.Error(), "loopback address 127.0.0.1") {
+			t.Errorf("allowPrivate %v: err = %v", allowPrivate, err)
+		}
 	}
-	// Allowed, and a redirect is answered, not followed.
-	if res, err := newHTTPClient(time.Second, true).Post(rcv.URL, "application/json", nil); err != nil || res.StatusCode != 302 {
-		t.Errorf("allowed: %v", err)
+	// A private address, allowed: reached, and a redirect is answered, not
+	// followed. The receiver stands in for 10.0.0.7.
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(loopback, "http://"))
+	d := &guardedDialer{
+		lookup: func(context.Context, string, string) ([]net.IP, error) { return []net.IP{net.ParseIP("10.0.0.7")}, nil },
+		dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if addr != "10.0.0.7:"+port {
+				return nil, fmt.Errorf("dialed %s", addr)
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, "127.0.0.1:"+port)
+		},
+		proxy:        func(*http.Request) (*url.URL, error) { return nil, nil },
+		allowPrivate: true,
+	}
+	if res, err := clientFor(d, time.Second).Post(rcv.URL, "application/json", nil); err != nil || res.StatusCode != 302 {
+		t.Errorf("private, allowed: %v", err)
+	}
+}
+
+func TestLoopbackHosts(t *testing.T) {
+	for host, want := range map[string]bool{
+		"localhost": true, "LocalHost.": true, "api.localhost": true, "127.0.0.1": true, "127.8.9.10": true,
+		"::1": true, "0.0.0.0": true, "::": true, "::ffff:127.0.0.1": true,
+		"localhost.example.com": false, "mylocalhost": false, "10.0.0.1": false, "example.com": false, "93.184.216.34": false,
+	} {
+		if got := isLoopbackHost(host); got != want {
+			t.Errorf("isLoopbackHost(%q) = %v, want %v", host, got, want)
+		}
 	}
 }
 

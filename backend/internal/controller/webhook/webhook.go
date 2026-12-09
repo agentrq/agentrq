@@ -336,6 +336,9 @@ func (c *controller) checkURL(raw string) error {
 	if u.Fragment != "" {
 		return &entity.WebhookError{Message: "url must not have a fragment"}
 	}
+	if isLoopbackHost(u.Hostname()) {
+		return &entity.WebhookError{Message: "url must not point at localhost or a loopback address: that is the server's own machine"}
+	}
 	switch {
 	case u.Scheme == "https":
 	case u.Scheme == "http" && c.settings.AllowPrivateNetworks:

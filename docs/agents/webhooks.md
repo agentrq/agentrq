@@ -27,6 +27,10 @@ A workspace's **webhooks** are sent its events (`task.created`, `workspace.merge
 - **Every call goes through the guarded dialer**, which dials the address it
   checked. Resolving again in the transport lets a rebinding name reach the
   private network. Redirects are never followed, for the same reason.
+- **Loopback is refused always**, `allowPrivateNetworks` or not: in the URL
+  check by name (`localhost`, `*.localhost`, a loopback IP) and in the dialer
+  by address, `0.0.0.0` included. Tests address their receivers as
+  `receiver.test`, or serve on a private address.
 - **The secret is sealed, never hashed:** the server needs it to sign. On
   rotation the old one keeps signing beside the new one for a day, so a
   receiver can switch without missing a message.
