@@ -70,10 +70,8 @@ type HookRegistration struct {
 	Enabled       bool   `json:"enabled"`
 	// Inputs holds the values that are not secret; SecretsSet names the
 	// secret inputs that have one.
-	Inputs     map[string]any `json:"inputs"`
-	SecretsSet []string       `json:"secretsSet"`
-	// SecretRefs names, by input, the account's secrets that set them.
-	SecretRefs map[string]string `json:"secretRefs"`
+	Inputs     map[string]any    `json:"inputs"`
+	SecretsSet []string          `json:"secretsSet"`
 	Routes     map[string]string `json:"routes"`
 	URL        string            `json:"url"`
 	// URLWithToken is given once, when the token is made.

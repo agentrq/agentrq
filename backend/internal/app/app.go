@@ -39,7 +39,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
 	"github.com/agentrq/agentrq/backend/internal/controller/pub"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
-	"github.com/agentrq/agentrq/backend/internal/controller/secret"
 	"github.com/agentrq/agentrq/backend/internal/controller/siteshare"
 	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
@@ -486,14 +485,6 @@ func New(cfg Config) (*App, error) {
 	if err := crudCtrl.StartGitSync(appCtx); err != nil {
 		return nil, fmt.Errorf("git sync: %w", err)
 	}
-	secretCtrl := secret.New(secret.Params{
-		Repository: repo,
-		IDGen:      ids,
-		PubSub:     pubsubSvc,
-		TokenKey:   cfg.Auth.WorkspaceTokenKey,
-		BaseURL:    cfg.App.BaseURL,
-	})
-	startSecretRequestSweep(appCtx, repo, secretRequestSweep)
 	hookCtrl := hook.New(hook.Params{
 		Repository: repo,
 		Storage:    hookStorageSvc,
@@ -504,7 +495,6 @@ func New(cfg Config) (*App, error) {
 		// Off, an account's own hooks can be neither registered nor run.
 		AllowUserHooks:    hookSettings.AllowUserHooks,
 		TokenKey:          cfg.Auth.WorkspaceTokenKey,
-		Secrets:           secretCtrl,
 		BaseURL:           cfg.App.BaseURL,
 		DeliveryRetention: hookSettings.DeliveryRetention,
 	})
@@ -641,7 +631,6 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetAgentSessions(tasks.Sessions())
 		srv.SetTaskBodies(tasks.UpdateBody)
-		srv.SetSecrets(secretCtrl)
 		if served.Workspace != nil {
 			served.Workspace(srv)
 		}
@@ -844,7 +833,6 @@ func New(cfg Config) (*App, error) {
 		SlackCtrl:        slackCtrl,
 		PushCtrl:         pushCtrl,
 		Hooks:            hookCtrl,
-		Secrets:          secretCtrl,
 		Teams:            teamCtrl,
 		TeamView:         teamViewCtrl,
 		Extension:        served.API,
@@ -1407,8 +1395,6 @@ func migratedModels() []any {
 		&model.HookRegistration{},
 		&model.HookDelivery{},
 		&model.HookDeliveryKey{},
-		&model.Secret{},
-		&model.SecretRequest{},
 		&model.Team{},
 		&model.TeamMember{},
 		&model.TeamInvitation{},

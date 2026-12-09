@@ -47,10 +47,6 @@ type HookRegistration struct {
 	TokenHash string `gorm:"type:varchar(60);not null"`
 	// Inputs holds the values for the inputs the hook declares, encrypted.
 	Inputs string `gorm:"type:text;not null"`
-	// SecretRefs maps the secret inputs set from the account's secrets to
-	// those secrets' names, as JSON: resolved at each delivery, so a new
-	// value reaches every registration. Names are not secret, so it is plain.
-	SecretRefs string `gorm:"type:text;not null;default:'{}'"`
 	// Routes maps the hook's event names to the account's event ids, as JSON.
 	Routes string `gorm:"type:text;not null"`
 }

@@ -811,9 +811,9 @@ export const COMMANDS = [
   {
     path: ['ask'],
     summary: 'Ask the human a question and wait for the answer',
-    usage: 'agentrq-ws ask <taskId> <message> [--field name[:type[:description]]]... [--url URL] [--ui JSON|@file|-] [--secret-name NAME]',
+    usage: 'agentrq-ws ask <taskId> <message> [--field name[:type[:description]]]... [--url URL] [--ui JSON|@file|-]',
     options: {
-      mode: { type: 'string', short: 'm', description: "'form', 'url', 'a2ui' or 'secret' (inferred when omitted)" },
+      mode: { type: 'string', short: 'm', description: "'form', 'url' or 'a2ui' (inferred when omitted)" },
       field: { type: 'string', multiple: true, description: 'Form field, e.g. branch:string:Which branch' },
       schema: { type: 'string', description: 'Full requestedSchema as JSON (@file supported)' },
       url: { type: 'string', short: 'u', description: 'Link to show the human (mode=url)' },
@@ -821,11 +821,7 @@ export const COMMANDS = [
         type: 'string',
         description: "The question as an A2UI v1.0 card, a JSON array of messages (@file supported; mode=a2ui): a Button's click answers, the message its fallback",
       },
-      'secret-name': {
-        type: 'string',
-        description: 'Have the human save a secret under this name on a single-use AgentRQ page (mode=secret); the answer is its name, never the value',
-      },
-      timeout: { type: 'string', description: 'Seconds to wait, max 3600 (default 3600, or 900 for mode=secret)' },
+      timeout: { type: 'string', description: 'Seconds to wait, max 3600 (default 3600)' },
     },
     async run(ctx) {
       const taskId = requirePositional(ctx.positionals, 0, 'taskId')
@@ -843,10 +839,8 @@ export const COMMANDS = [
       // The mode is almost always implied by which of the two was given, and
       // making somebody state it as well is ceremony.
       const ui = await readUI(ctx)
-      const secretName = ctx.values['secret-name']
-      const mode = ctx.values.mode || (ui !== undefined ? 'a2ui' : ctx.values.url ? 'url' : secretName ? 'secret' : 'form')
+      const mode = ctx.values.mode || (ui !== undefined ? 'a2ui' : ctx.values.url ? 'url' : 'form')
       if (mode === 'url' && !ctx.values.url) throw new UserError('mode=url needs --url')
-      if (mode === 'secret' && !secretName) throw new UserError('mode=secret needs --secret-name')
       if (mode === 'form' && !requestedSchema) {
         throw new UserError('mode=form needs at least one --field (or --schema)')
       }
@@ -857,7 +851,6 @@ export const COMMANDS = [
         mode,
         requestedSchema,
         url: ctx.values.url,
-        secretName,
         ui,
         timeoutSeconds: ctx.values.timeout ? Number(ctx.values.timeout) : undefined,
       }

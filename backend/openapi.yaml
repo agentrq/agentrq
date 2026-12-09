@@ -36,7 +36,6 @@ tags:
   - name: Attachments
   - name: Events
   - name: Hooks
-  - name: Secrets
   - name: Teams
   - name: Team mode
   - name: Team projects
@@ -3086,139 +3085,6 @@ paths:
       summary: Queue a failed delivery again
       responses:
         '204': { description: Queued }
-        '404': { $ref: '#/components/responses/NotFound' }
-
-  /secrets:
-    get:
-      tags: [Secrets]
-      summary: The account's secrets, by name
-      description: Never with a value. `usedBy` lists the hook registrations whose inputs name each.
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  secrets:
-                    type: array
-                    items: { $ref: '#/components/schemas/Secret' }
-    post:
-      tags: [Secrets]
-      summary: Add a secret
-      description: The value is stored encrypted and never returned. At most 100 per account.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [name, value]
-              properties:
-                name: { type: string, pattern: '^[A-Z][A-Z0-9_]{0,63}$' }
-                value: { type: string, minLength: 1, maxLength: 4096 }
-      responses:
-        '201':
-          description: Created
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Secret' }
-        '400': { $ref: '#/components/responses/InvalidPayload' }
-        '409': { description: The account already has a secret of that name. }
-        '422': { description: 'A name or value that cannot be kept, or the account at its 100 secrets.' }
-
-  /secrets/{id}:
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema: { type: string }
-        description: Secret ID (base62).
-    put:
-      tags: [Secrets]
-      summary: Give a secret a new value
-      description: Every hook input naming it reads the new value at its next delivery.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [value]
-              properties:
-                value: { type: string, minLength: 1, maxLength: 4096 }
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Secret' }
-        '400': { $ref: '#/components/responses/InvalidPayload' }
-        '404': { $ref: '#/components/responses/NotFound' }
-    delete:
-      tags: [Secrets]
-      summary: Delete a secret
-      description: A hook input still naming it rejects its deliveries until it is set again.
-      responses:
-        '204': { description: Deleted }
-        '404': { $ref: '#/components/responses/NotFound' }
-
-  /secret-requests/{token}:
-    parameters:
-      - name: token
-        in: path
-        required: true
-        schema: { type: string }
-        description: The token of the single-use link an agent's `elicit` with mode `secret` made.
-    get:
-      tags: [Secrets]
-      summary: An agent's open request for a secret
-      description: Only the account the link was made for reads it, until it is answered or expires; anything else is 404.
-      responses:
-        '200':
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SecretRequest' }
-        '404': { $ref: '#/components/responses/NotFound' }
-    post:
-      tags: [Secrets]
-      summary: Save the secret asked for
-      description: Saves the value under the request's name, replacing one kept, closes the request, and answers the agent with the name alone.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [value]
-              properties:
-                value: { type: string, minLength: 1, maxLength: 4096 }
-      responses:
-        '200':
-          description: Saved
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SecretRequestAnswer' }
-        '400': { $ref: '#/components/responses/InvalidPayload' }
-        '404': { $ref: '#/components/responses/NotFound' }
-
-  /secret-requests/{token}/decline:
-    parameters:
-      - name: token
-        in: path
-        required: true
-        schema: { type: string }
-    post:
-      tags: [Secrets]
-      summary: Decline an agent's request for a secret
-      responses:
-        '200':
-          description: Declined
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SecretRequestAnswer' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   /hooks/in/{id}:
@@ -6717,10 +6583,6 @@ components:
           type: array
           items: { type: string }
           description: The secret inputs that have a value; a secret is never returned.
-        secretRefs:
-          type: object
-          additionalProperties: { type: string }
-          description: 'The secret inputs set from the account''s secrets, to the secret''s name. Send `{"secret": "NAME"}` as an input''s value to set one.'
         routes:
           type: object
           additionalProperties: { type: string }
@@ -6733,45 +6595,6 @@ components:
           description: Routed events with a trigger that allows every command.
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
-
-    Secret:
-      type: object
-      properties:
-        id: { type: string }
-        name: { type: string }
-        usedBy:
-          type: array
-          items: { $ref: '#/components/schemas/SecretUse' }
-        createdAt: { type: string, format: date-time }
-        updatedAt: { type: string, format: date-time }
-
-    SecretUse:
-      type: object
-      properties:
-        kind: { type: string, enum: [hookRegistration] }
-        id: { type: string }
-        name: { type: string }
-
-    SecretRequest:
-      type: object
-      properties:
-        name: { type: string }
-        message: { type: string, description: What the agent said it is for. }
-        workspaceId: { type: string }
-        taskId: { type: string }
-        expiresAt: { type: string, format: date-time }
-        exists: { type: boolean, description: 'The account keeps a secret of that name already; saving replaces its value.' }
-        usedBy:
-          type: array
-          items: { $ref: '#/components/schemas/SecretUse' }
-
-    SecretRequestAnswer:
-      type: object
-      properties:
-        name: { type: string }
-        agentWaiting: { type: boolean, description: 'False when the agent stopped waiting; the secret is saved all the same.' }
-        workspaceId: { type: string }
-        taskId: { type: string }
 
     HookDelivery:
       type: object

@@ -19,14 +19,6 @@ The page then shows the registration's **payload URL**. It ends with `?agentrq_h
 
 A route to an event whose trigger has **YOLO mode** on, which runs every command without asking, is marked with a warning. Anybody who can send the hook a genuine request can start a task that runs any command, so route only events you would let that service start.
 
-## Secrets from your profile
-
-Instead of pasting a secret into a registration, you can keep it under **Settings › Secrets** and pick it by name. The registration keeps the name, not a copy: give the secret a new value there and every registration using it reads the new one on its next delivery. A registration whose secret is deleted rejects its deliveries, saying which secret is gone, until you set the input again.
-
-Through the API, a secret input takes `{"secret": "NAME"}` instead of its value.
-
-An agent that needs a secret never asks for its value in a message. It calls `task` `elicit` with `mode: "secret"` and a `secretName`; you get a link to an AgentRQ page, which works once, only for you, for 15 minutes unless the agent asked for longer. What you enter there is saved to your secrets, and the agent is told only the name.
-
 ## The built-in hooks
 
 ### `github`

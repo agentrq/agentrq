@@ -73,8 +73,6 @@ func registeredRoutes(t *testing.T) map[string]bool {
 	h.registerPanoRoutes()
 	h.registerAccountRoutes()
 	h.registerHookRoutes()
-	h.secrets = &fakeSecrets{}
-	h.registerSecretRoutes()
 	h.registerTeamRoutes()
 	h.registerTeamViewRoutes()
 	h.registerPublicHookRoutes()

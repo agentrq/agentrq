@@ -625,18 +625,6 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDIssueBlockerRemove
 	case entity.ActionTaskMove:
 		action = model.ActionIDTaskMove
-	case entity.ActionSecretCreate:
-		action = model.ActionIDSecretCreate
-	case entity.ActionSecretRotate:
-		action = model.ActionIDSecretRotate
-	case entity.ActionSecretDelete:
-		action = model.ActionIDSecretDelete
-	case entity.ActionSecretRequest:
-		action = model.ActionIDSecretRequest
-	case entity.ActionSecretRequestSave:
-		action = model.ActionIDSecretRequestSave
-	case entity.ActionSecretRequestDecline:
-		action = model.ActionIDSecretRequestDecline
 	default:
 		return 0, false
 	}
