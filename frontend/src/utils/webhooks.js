@@ -152,30 +152,34 @@ export function deliveryPill(status) {
   return PILLS[status] || 'text-gray-600 bg-gray-100 dark:text-zinc-300 dark:bg-zinc-800'
 }
 
-/** The colour of an HTTP status: 2xx fine, anything else not. */
+// A delivery's status: 0 until it is answered, -1 when no answer came (a
+// network error or a timeout), otherwise the last attempt's HTTP status.
+export const PENDING = 0
+export const NO_ANSWER = -1
+
+const ok = (status) => status >= 200 && status < 300
+
+/** A delivery's state, from its status: pending, succeeded or failed. */
+export function deliveryState(status) {
+  if (status === PENDING) return 'pending'
+  return ok(status) ? 'succeeded' : 'failed'
+}
+
+/** A delivery's status in a word or a number. */
+export function statusText(status) {
+  if (status === PENDING) return '—'
+  return status === NO_ANSWER ? 'no answer' : String(status)
+}
+
+/** The colour of a status: 2xx fine, pending quiet, anything else not. */
 export function responseTone(status) {
-  if (!status) return 'text-gray-400 dark:text-zinc-500'
-  return status < 300 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
+  if (status === PENDING) return 'text-gray-400 dark:text-zinc-500'
+  return ok(status) ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
 }
 
 /** A time on the account's clock: the date, then hours and minutes. */
 export function when(iso) {
   return new Date(iso).toLocaleString(undefined, withClock({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
-}
-
-/** The same with seconds, for a delivery's attempts. */
-export function whenExact(iso) {
-  return new Date(iso).toLocaleString(undefined, withClock({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }))
-}
-
-/** A delivery's body, indented to read. */
-export function prettyPayload(payload) {
-  if (typeof payload !== 'string') return JSON.stringify(payload, null, 2)
-  try {
-    return JSON.stringify(JSON.parse(payload), null, 2)
-  } catch {
-    return payload
-  }
 }
 
 /**

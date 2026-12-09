@@ -42,13 +42,11 @@ describe('the webhooks API', () => {
     await api.revealWebhookSecret('w/1', 'h1')
     await api.rotateWebhookSecret('w/1', 'h1')
     await api.testWebhook('w/1', 'h1')
-    await api.redeliverWebhook('w/1', 'h1', 'd/1')
     expect(fetch.mock.calls.slice(1).map(([url, init]) => `${init.method} ${url}`)).toEqual([
       `DELETE ${base}/h1`,
       `POST ${base}/h1/secret/reveal`,
       `POST ${base}/h1/secret/rotate`,
       `POST ${base}/h1/test`,
-      `POST ${base}/h1/deliveries/d%2F1/redeliver`,
     ])
   })
 

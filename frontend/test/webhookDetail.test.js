@@ -4,7 +4,7 @@
 
 /**
  * One webhook's page: its switch, which checks the endpoint, the signing
- * secret, why it is off, and its delivery log with redeliver.
+ * secret, why it is off, and its delivery log.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -18,7 +18,6 @@ const api = vi.hoisted(() => ({
   rotateWebhookSecret: vi.fn(),
   testWebhook: vi.fn(),
   fetchWebhookDeliveries: vi.fn(),
-  redeliverWebhook: vi.fn(),
 }))
 vi.mock('../src/api', () => api)
 
@@ -40,10 +39,7 @@ const apps = []
 const hour = 3600 * 1000
 const iso = (ms) => new Date(Date.now() + ms).toISOString()
 const hook = (over = {}) => ({ id: 'h1', url: 'https://hooks.example.com/x', description: 'Releases', events: ['*', 'task.created'], enabled: true, ...over })
-const delivery = (over = {}) => ({
-  id: 'd1', eventType: 'task.created', status: 'succeeded', attempts: 1, responseStatus: 200, durationMs: 41,
-  createdAt: iso(-hour), messageId: 'msg_1', history: [], payload: '{"type":"task.created"}', ...over,
-})
+const delivery = (over = {}) => ({ id: 'd1', messageId: 'msg_d1', eventType: 'task.created', status: 200, createdAt: iso(-hour), ...over })
 
 function mount(component, props, listeners = {}) {
   const el = document.createElement('div')
@@ -292,15 +288,17 @@ describe('a webhook\'s page', () => {
 
 describe('the delivery log', () => {
   const mountLog = async (props = {}) => {
-    const el = mount(WebhookDeliveries, { workspaceId: 'ws1', webhookId: 'h1', enabled: true, ...props })
+    const el = mount(WebhookDeliveries, { workspaceId: 'ws1', webhookId: 'h1', ...props })
     await flush()
     return el
   }
+  const row = (li) => [...li.children].map(text)
 
   it('says when nothing has been sent', async () => {
     const el = await mountLog()
-    expect(text(q(el, 'webhook-no-deliveries'))).toMatch(/^Nothing sent yet/)
+    expect(text(q(el, 'webhook-no-deliveries'))).toMatch(/^Nothing sent in the last 3 days/)
     expect(q(el, 'webhook-more')).toBeNull()
+    expect(el.textContent).toContain('kept for 3 days, without their payloads')
   })
 
   it('says why the log could not be read', async () => {
@@ -309,48 +307,49 @@ describe('the delivery log', () => {
     expect(messages()).toContain('offline')
   })
 
-  it('lists deliveries, filters the failed ones and opens one on what was sent and received', async () => {
+  it('shows each delivery on one line: its state, event, status and time', async () => {
     api.fetchWebhookDeliveries.mockResolvedValue({
       deliveries: [
         delivery(),
-        delivery({
-          id: 'd2', status: 'failed', attempts: 3, responseStatus: 500, responseBody: '{"error":"locked"}', error: 'answered 500',
-          payload: { type: 'task.created' },
-          history: [{ at: iso(-hour), responseStatus: 500, durationMs: 12, error: 'answered 500' }, { at: iso(-hour / 2), responseStatus: 0, durationMs: 15000 }],
-        }),
+        delivery({ id: 'd2', status: 0 }),
+        delivery({ id: 'd3', status: 500, eventType: 'pano.updated' }),
+        delivery({ id: 'd4', status: -1 }),
+        delivery({ id: 'd5', status: 302 }),
       ],
     })
     const el = await mountLog()
     expect(api.fetchWebhookDeliveries).toHaveBeenCalledWith('ws1', 'h1', { limit: 25 })
-    expect(qa(el, 'webhook-delivery').length).toBe(2)
-    expect(text(q(el, 'webhook-failed-count'))).toBe('1')
-    expect(qa(el, 'webhook-delivery-status').map(text)).toEqual(['200', '500'])
-    expect(el.textContent).toContain('3 attempts')
-
-    await click(q(el, 'webhook-filter-failed'))
-    expect(qa(el, 'webhook-delivery').length).toBe(1)
-    const row = q(el, 'webhook-delivery-row')
-    await click(row)
-    expect(row.getAttribute('aria-expanded')).toBe('true')
-    expect(text(q(el, 'webhook-delivery-error'))).toBe('answered 500')
-    const attempts = [...q(el, 'webhook-delivery-history').children].map((li) => [...li.children].map(text))
-    expect(attempts.map((a) => [a[0], ...a.slice(2)])).toEqual([['1.', '500', '12 ms', 'answered 500'], ['2.', '—', '15000 ms']])
-    expect(text(q(el, 'webhook-delivery-response'))).toBe('{"error":"locked"}')
-    expect(q(el, 'webhook-delivery-payload').textContent).toBe('{\n  "type": "task.created"\n}')
-    expect(q(el, 'webhook-next-attempt')).toBeNull()
-    await click(row)
-    expect(q(el, 'webhook-delivery-detail')).toBeNull()
+    const rows = qa(el, 'webhook-delivery').map(row)
+    expect(rows.map((r) => r.slice(0, 3))).toEqual([
+      ['succeeded', 'task.created', '200'],
+      ['pending', 'task.created', '—'],
+      ['failed', 'pano.updated', '500'],
+      ['failed', 'task.created', 'no answer'],
+      ['failed', 'task.created', '302'],
+    ])
+    expect(rows[0][3]).toMatch(/\d/)
+    const tones = qa(el, 'webhook-delivery-status').map((s) => s.className)
+    expect(tones[0]).toMatch(/emerald/)
+    expect(tones[1]).toMatch(/gray/)
+    expect(tones[3]).toMatch(/red/)
+    expect(q(el, 'webhook-redeliver')).toBeNull()
   })
 
-  it('says when no failed delivery is loaded', async () => {
-    api.fetchWebhookDeliveries.mockResolvedValue({ deliveries: [delivery()] })
+  it('filters the failed ones, and says when none is loaded', async () => {
+    api.fetchWebhookDeliveries.mockResolvedValue({ deliveries: [delivery(), delivery({ id: 'd2', status: 0 }), delivery({ id: 'd3', status: -1 })] })
     const el = await mountLog()
-    expect(text(q(el, 'webhook-filter-failed'))).toBe('Failed')
-    expect(q(el, 'webhook-failed-count')).toBeNull()
+    expect(text(q(el, 'webhook-failed-count'))).toBe('1')
     await click(q(el, 'webhook-filter-failed'))
-    expect(text(q(el, 'webhook-no-deliveries'))).toBe('No failed deliveries in what is loaded.')
+    expect(qa(el, 'webhook-delivery').map((li) => row(li)[0])).toEqual(['failed'])
     await click(q(el, 'webhook-filter-all'))
-    expect(qa(el, 'webhook-delivery').length).toBe(1)
+    expect(qa(el, 'webhook-delivery').length).toBe(3)
+    apps.pop().unmount()
+
+    api.fetchWebhookDeliveries.mockResolvedValue({ deliveries: [delivery()] })
+    const none = await mountLog()
+    expect(q(none, 'webhook-failed-count')).toBeNull()
+    await click(q(none, 'webhook-filter-failed'))
+    expect(text(q(none, 'webhook-no-deliveries'))).toBe('No failed deliveries in what is loaded.')
   })
 
   it('loads older deliveries a page at a time', async () => {
@@ -373,48 +372,11 @@ describe('the delivery log', () => {
     expect(qa(el, 'webhook-delivery').length).toBe(25)
   })
 
-  it('redelivers a finished delivery, but never one still being tried or with the webhook off', async () => {
-    api.fetchWebhookDeliveries.mockResolvedValue({
-      deliveries: [delivery({ status: 'failed' }), delivery({ id: 'd2', status: 'pending', attempts: 2, responseStatus: 0, nextAttemptAt: iso(hour) })],
-    })
-    const el = await mountLog()
-    const rows = qa(el, 'webhook-delivery-row')
-    await click(rows[0])
-    await click(rows[1])
-    const [first, second] = qa(el, 'webhook-redeliver')
-    expect(second.disabled).toBe(true)
-    expect(second.title).toBe('Still being tried')
-    expect(text(rows[1])).toMatch(/^retrying/)
-    expect(text(qa(el, 'webhook-delivery-status')[1])).toBe('—')
-    expect(q(el, 'webhook-next-attempt')).not.toBeNull()
-
-    api.redeliverWebhook.mockResolvedValueOnce({ delivery: {} })
-    await click(first)
-    expect(api.redeliverWebhook).toHaveBeenCalledWith('ws1', 'h1', 'd1')
-    expect(messages()).toContain('Sent again, with the same webhook-id.')
-    api.redeliverWebhook.mockRejectedValueOnce(new Error('the webhook is off'))
-    await click(qa(el, 'webhook-redeliver')[0])
-    expect(messages()).toContain('the webhook is off')
-  })
-
-  it('tells a page with the webhook off how to redeliver, and shows a fork none', async () => {
-    api.fetchWebhookDeliveries.mockResolvedValue({ deliveries: [delivery()] })
-    const off = await mountLog({ enabled: false })
-    await click(q(off, 'webhook-delivery-row'))
-    expect(off.textContent).toContain('Turn the webhook on to redeliver.')
-    expect(q(off, 'webhook-redeliver').disabled).toBe(true)
-    const fork = await mountLog({ readOnly: true })
-    await click(q(fork, 'webhook-delivery-row'))
-    expect(q(fork, 'webhook-redeliver')).toBeNull()
-  })
-
-  it('looks again while a delivery is about to be tried, up to a limit', async () => {
+  it('looks again while a delivery is pending, up to a limit', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const soon = () => ({ deliveries: [delivery({ status: 'pending', attempts: 0, nextAttemptAt: new Date(Date.now() + 1000).toISOString() })] })
-    api.fetchWebhookDeliveries.mockImplementation(async () => soon())
-    const el = mount(WebhookDeliveries, { workspaceId: 'ws1', webhookId: 'h1', enabled: true })
+    api.fetchWebhookDeliveries.mockImplementation(async () => ({ deliveries: [delivery({ status: 0 })] }))
+    mount(WebhookDeliveries, { workspaceId: 'ws1', webhookId: 'h1' })
     await vi.advanceTimersByTimeAsync(0)
-    expect(text(q(el, 'webhook-delivery-row'))).toMatch(/^pending/)
     expect(api.fetchWebhookDeliveries).toHaveBeenCalledTimes(1)
     // One failed look leaves the log as it was, and the next still runs.
     api.fetchWebhookDeliveries.mockRejectedValueOnce(new Error('offline'))
@@ -425,10 +387,10 @@ describe('the delivery log', () => {
     expect(api.fetchWebhookDeliveries).toHaveBeenCalledTimes(16)
   })
 
-  it('stops looking once nothing is due', async () => {
+  it('stops looking once nothing is pending', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    api.fetchWebhookDeliveries.mockResolvedValueOnce({ deliveries: [delivery({ status: 'pending', attempts: 0, nextAttemptAt: new Date().toISOString() })] })
-    mount(WebhookDeliveries, { workspaceId: 'ws1', webhookId: 'h1', enabled: true })
+    api.fetchWebhookDeliveries.mockResolvedValueOnce({ deliveries: [delivery({ status: 0 })] })
+    mount(WebhookDeliveries, { workspaceId: 'ws1', webhookId: 'h1' })
     await vi.advanceTimersByTimeAsync(0)
     api.fetchWebhookDeliveries.mockResolvedValue({ deliveries: [delivery()] })
     await vi.advanceTimersByTimeAsync(10000)

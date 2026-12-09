@@ -1522,17 +1522,12 @@ export async function testWebhook(workspaceId, webhookId) {
 }
 
 // A page of a webhook's deliveries, newest first; before is the last id of
-// the page already shown.
+// the page already shown. Each is its event, when, and its status: 0 while
+// pending, -1 for no answer, else the last HTTP status. Kept 3 days.
 export async function fetchWebhookDeliveries(workspaceId, webhookId, { before = '', limit = 25 } = {}) {
   const query = new URLSearchParams({ limit: String(limit) });
   if (before) query.set('before', before);
   return webhookJSON(`${webhooksPath(workspaceId, webhookId)}/deliveries?${query}`, undefined, 'Failed to fetch deliveries');
-}
-
-// Sends a finished delivery's message again, with the same webhook-id.
-export async function redeliverWebhook(workspaceId, webhookId, deliveryId) {
-  return webhookJSON(`${webhooksPath(workspaceId, webhookId)}/deliveries/${encodeURIComponent(deliveryId)}/redeliver`, { method: 'POST' },
-    'Failed to redeliver');
 }
 
 export async function fetchEventTasks(eventId) {

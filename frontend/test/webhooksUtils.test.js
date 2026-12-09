@@ -11,19 +11,19 @@ import {
   countCovered,
   covers,
   deliveryPill,
+  deliveryState,
   eventsSummary,
   groupEventTypes,
   namespaceAll,
-  prettyPayload,
   refusalMessage,
   responseTone,
+  statusText,
   toggleAll,
   toggleEvent,
   toggleNamespace,
   validateWebhook,
   webhookState,
   when,
-  whenExact,
 } from '../src/utils/webhooks.js'
 
 const t = (type) => ({ type, description: type })
@@ -133,18 +133,17 @@ describe('the labels', () => {
     expect(responseTone(0)).toMatch(/gray/)
     expect(responseTone(204)).toMatch(/emerald/)
     expect(responseTone(500)).toMatch(/red/)
+    expect(responseTone(-1)).toMatch(/red/)
+    expect(responseTone(199)).toMatch(/red/)
   })
 
-  it('shows a time, with seconds for an attempt', () => {
-    const iso = '2026-12-09T07:05:29Z'
-    expect(when(iso)).toMatch(/\d/)
-    expect(whenExact(iso).length).toBeGreaterThan(when(iso).length)
+  it('reads a delivery\'s status: pending, an answer, or none', () => {
+    expect([0, 200, 299, 302, 500, -1].map(deliveryState)).toEqual(['pending', 'succeeded', 'succeeded', 'failed', 'failed', 'failed'])
+    expect([0, -1, 204].map(statusText)).toEqual(['—', 'no answer', '204'])
   })
 
-  it('indents a body that is JSON, and leaves any other as it came', () => {
-    expect(prettyPayload({ a: 1 })).toBe('{\n  "a": 1\n}')
-    expect(prettyPayload('{"a":1}')).toBe('{\n  "a": 1\n}')
-    expect(prettyPayload('not json')).toBe('not json')
+  it('shows a time', () => {
+    expect(when('2026-12-09T07:05:29Z')).toMatch(/\d/)
   })
 
   it('answers the endpoint check in every snippet', () => {

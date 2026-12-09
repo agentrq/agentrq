@@ -22,7 +22,6 @@ const api = vi.hoisted(() => ({
   rotateWebhookSecret: vi.fn(),
   testWebhook: vi.fn(),
   fetchWebhookDeliveries: vi.fn(),
-  redeliverWebhook: vi.fn(),
 }))
 vi.mock('../src/api', () => api)
 

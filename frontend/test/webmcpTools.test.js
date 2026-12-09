@@ -439,7 +439,6 @@ describe('each tool calls the interface the way the UI does', () => {
     ['manageWebhooks', { action: 'revealSecret', workspaceId: 'ws1', webhookId: 'h1' }, 'revealWebhookSecret', ['ws1', 'h1']],
     ['manageWebhooks', { action: 'rotateSecret', workspaceId: 'ws1', webhookId: 'h1' }, 'rotateWebhookSecret', ['ws1', 'h1']],
     ['manageWebhooks', { action: 'test', workspaceId: 'ws1', webhookId: 'h1' }, 'testWebhook', ['ws1', 'h1']],
-    ['manageWebhooks', { action: 'redeliver', workspaceId: 'ws1', webhookId: 'h1', deliveryId: 'd1' }, 'redeliverWebhook', ['ws1', 'h1', 'd1']],
     ['disconnectGitHub', { installationId: 99 }, 'disconnectGitHub', [99]],
     ['disconnectGitLab', {}, 'disconnectGitLab', []],
     ['setSkillEnabled', { name: 'tdd', enabled: false }, 'setSkillEnabled', ['tdd', false]],

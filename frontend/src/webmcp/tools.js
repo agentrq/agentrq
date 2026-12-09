@@ -166,7 +166,6 @@ const WEBHOOK_WRITES = (api) => ({
   revealSecret: ({ workspaceId, webhookId }) => api.revealWebhookSecret(workspaceId, webhookId),
   rotateSecret: ({ workspaceId, webhookId }) => api.rotateWebhookSecret(workspaceId, webhookId),
   test: ({ workspaceId, webhookId }) => api.testWebhook(workspaceId, webhookId),
-  redeliver: ({ workspaceId, webhookId, deliveryId }) => api.redeliverWebhook(workspaceId, webhookId, deliveryId),
 })
 
 /** One action of a grouped tool: its `api.js` call, and what it needs. */
@@ -1659,7 +1658,8 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         'A workspace\'s webhooks: endpoints sent its events, signed as Standard Webhooks signs them. A fork answers with its parent\'s. ' +
         'action: eventTypes (every event, with what it means; webhook.tested and webhook.verification cannot be subscribed to), ' +
         'list (workspaceId), get (workspaceId, webhookId), deliveries (workspaceId, webhookId, before, limit: a page of what was ' +
-        'sent, newest first, with each attempt, the response and the payload).',
+        'sent in the last 3 days, newest first: each event, when, and its status, 0 while pending, -1 for no answer, else the ' +
+        'last HTTP status; payloads are not kept).',
       properties: {
         action: { type: 'string', enum: Object.keys(WEBHOOK_READS({})), description: 'What to read.' },
         workspaceId: WORKSPACE_ID,
@@ -1676,8 +1676,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       description:
         'Change a workspace\'s webhooks. action: create (url, description, events: types, "task.*" for a namespace or "*" for all; ' +
         'up to 10 a workspace), update (webhookId and the fields to change, enabled too), delete, revealSecret, rotateSecret ' +
-        '(the old secret keeps signing for a day), test (sends webhook.tested), redeliver (deliveryId: a finished delivery, sent again ' +
-        'with the same webhook-id). Creating, turning on or moving a webhook first checks the endpoint: it must answer the signed ' +
+        '(the old secret keeps signing for a day), test (sends webhook.tested). Creating, turning on or moving a webhook first checks the endpoint: it must answer the signed ' +
         'webhook.verification event with its data.challenge, or the change is refused (422); checks are rate limited (429). ' +
         'create, revealSecret and rotateSecret answer the signing secret.',
       properties: {
@@ -1688,7 +1687,6 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         description: str('For create and update: what it is for, up to 255 characters.'),
         events: { type: 'array', items: { type: 'string' }, description: 'For create and update: the events to send, from readWebhooks eventTypes.' },
         enabled: bool('For create and update: whether it is sent events.'),
-        deliveryId: str('For redeliver: the delivery ID.'),
       },
       required: ['action', 'workspaceId'],
       // It deletes webhooks and their logs, and a rotation retires a secret.

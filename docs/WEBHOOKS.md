@@ -37,7 +37,7 @@ webhook-signature: v1,K3Xh…
 - `type` is the event's name.
 - `data` is the resource as the REST API returns it, with who made the change and where it came from. It never carries a secret, a task's whole conversation or a Pano doc's markdown.
 - A delivery carries what happened when the event fired, so a retry sends the same body, not the resource as it is now.
-- `webhook-id` stays the same across retries and redeliveries, so a receiver can drop duplicates.
+- `webhook-id` stays the same across retries, so a receiver can drop duplicates.
 
 ## Checking the signature
 
@@ -53,7 +53,7 @@ If every delivery to a webhook fails for a whole day, AgentRQ turns the webhook 
 
 ## The delivery log
 
-A webhook's page lists its recent deliveries: each one's event, status, attempts, your endpoint's response and the payload sent. **Redeliver** sends a delivery again, with the same `webhook-id`. **Send test event** sends a `webhook.tested` event, to try a receiver without waiting for real work.
+A webhook's page lists the last 3 days of deliveries, one line each: the event, whether it's pending, succeeded or failed, the HTTP status your endpoint last answered (or *no answer*, for a timeout or a network error), and when it fired. AgentRQ doesn't store payloads or your endpoint's responses. A payload is kept only until its last attempt, so a delivery can't be sent again by hand. **Send test event** sends a `webhook.tested` event, to try a receiver without waiting for real work.
 
 ## Events
 
@@ -73,4 +73,4 @@ The Webhooks tab lists each event with a line on when it fires. The full list is
 
 A webhook can never point at `localhost` or any other loopback address. That's the server's own machine, so it's refused when you save the webhook and again for every delivery, whatever the name resolves to. To try a receiver running on your laptop, expose it with a tunnel and use the tunnel's public URL.
 
-A self-hosted server also refuses private networks (`10.0.0.0/8`, `192.168.0.0/16` and the like), so a webhook can't be used to reach machines behind the server. To send to a receiver on your own network, set `webhooks.allowPrivateNetworks: true` in the server's config (`AGENTRQ_WEBHOOKS_ALLOW_PRIVATE_NETWORKS`). `webhooks.deliveryRetention` (`AGENTRQ_WEBHOOKS_DELIVERY_RETENTION`, 14 days by default) sets how long the delivery log is kept.
+A self-hosted server also refuses private networks (`10.0.0.0/8`, `192.168.0.0/16` and the like), so a webhook can't be used to reach machines behind the server. To send to a receiver on your own network, set `webhooks.allowPrivateNetworks: true` in the server's config (`AGENTRQ_WEBHOOKS_ALLOW_PRIVATE_NETWORKS`).
