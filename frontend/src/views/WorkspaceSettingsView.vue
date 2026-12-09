@@ -345,6 +345,11 @@
                 <!-- Git Sync: skills and memory pushed to a branch of the owner's repository. -->
                 <WorkspaceGitSync v-if="activeTab === 'git' && canGitSync" :workspace-id="workspaceId" />
 
+                <!-- Webhooks: this workspace's events sent to outside endpoints;
+                     a fork's are its parent's, shown here and changed there. -->
+                <WebhooksPanel v-if="activeTab === 'webhooks' && workspace" :workspace-id="workspaceId" :read-only="isFork"
+                               :parent-id="workspace.forkOfId || ''" :parent-name="forkParentName" />
+
                 <!-- Sharing: which of your teams see this workspace, and as what. -->
                 <div v-if="activeTab === 'sharing'" class="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
                   <div class="space-y-1">
@@ -662,6 +667,8 @@ import SettingsTabs from '../components/SettingsTabs.vue';
 import SkillPage from '../components/SkillPage.vue';
 import SkillsPanel from '../components/SkillsPanel.vue';
 import WorkspaceGitSync from '../components/WorkspaceGitSync.vue';
+import WebhooksPanel from '../components/WebhooksPanel.vue';
+import { WEBHOOK_ICON } from '../utils/webhooks';
 import { gitHosts } from '../composables/useGitHosts';
 import MissionStrategyFields from '../components/MissionStrategyFields.vue';
 import { useWorkspaceStore } from '../stores/workspaceStore';
@@ -731,8 +738,15 @@ const forkActions = useForkActions({ router, store: workspaceStore, toasts: useT
 const skillName = computed(() => route.params.name || '');
 function selectTab(id) {
   if (skillName.value) router.push({ path: `/workspaces/${workspaceId.value}/settings`, query: { tab: id } });
+  // A webhook's page is on the route; another tab leaves it, so coming back opens the list.
+  else if (route.query.webhook) router.replace({ query: { tab: id } });
   activeTab.value = id;
 }
+// A link to another tab while this page is open, as a browser agent's or the
+// turned-off webhook email's, moves to it.
+watch(() => route.query.tab, (tab) => {
+  if (tab && tab !== 'setup') activeTab.value = tab;
+});
 watch(skillName, (name) => {
   if (name) activeTab.value = 'skills';
 }, { immediate: true });
@@ -903,6 +917,7 @@ const navItems = [
   { id: 'git', label: 'Git Sync', icon: 'M6 3v12M18 9a3 3 0 100-6 3 3 0 000 6zM6 21a3 3 0 100-6 3 3 0 000 6zM18 9a9 9 0 01-9 9' },
   { id: 'sharing', label: 'Sharing', icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z' },
   { id: 'slack', label: 'Slack', icon: `<svg viewBox="0 0 127 127" fill="currentColor"><path d="M27.2 80c0 7.3-5.9 13.2-13.2 13.2C6.7 93.2.8 87.3.8 80c0-7.3 5.9-13.2 13.2-13.2h13.2V80zm6.6 0c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2v33c0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V80zM47 27.2c-7.3 0-13.2-5.9-13.2-13.2C33.8 6.7 39.7.8 47 .8c7.3 0 13.2 5.9 13.2 13.2V27.2H47zm0 6.6c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H14c-7.3 0-13.2-5.9-13.2-13.2 0-7.3 5.9-13.2 13.2-13.2h33zM99.8 47c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H99.8V47zm-6.6 0c0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V14c0-7.3 5.9-13.2 13.2-13.2 7.3 0 13.2 5.9 13.2 13.2v33zM80 99.8c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2-7.3 0-13.2-5.9-13.2-13.2V99.8H80zm0-6.6c-7.3 0-13.2-5.9-13.2-13.2 0-7.3 5.9-13.2 13.2-13.2h33c7.3 0 13.2 5.9 13.2 13.2 0 7.3-5.9 13.2-13.2 13.2H80z"/></svg>` },
+  { id: 'webhooks', label: 'Webhooks', icon: WEBHOOK_ICON },
   { id: 'input', label: 'Input', icon: 'M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z' },
   { id: 'storage', label: 'Local Storage', icon: 'M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4' }
 ];
