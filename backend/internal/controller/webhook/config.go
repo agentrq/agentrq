@@ -22,9 +22,9 @@ const (
 
 // Config is the server's webhooks block. Zero values take the defaults.
 type Config struct {
-	// AllowPrivateNetworks lets a webhook reach loopback and private
-	// addresses, and plain http: for a server whose receivers are on its own
-	// network. Off, a URL must be https to a public address.
+	// AllowPrivateNetworks lets a webhook reach private addresses, and plain
+	// http: for a server whose receivers are on its own network. Off, a URL
+	// must be https to a public address. Loopback is refused either way.
 	AllowPrivateNetworks bool `yaml:"allowPrivateNetworks"`
 	// DeliveryRetention is how long a delivery stays in a webhook's log.
 	DeliveryRetention string `yaml:"deliveryRetention"`

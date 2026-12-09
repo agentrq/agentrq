@@ -327,13 +327,24 @@ func setup(t *testing.T) fixture {
 
 func ptr[T any](v T) *T { return &v }
 
+// receiverHost names the test's own servers. A webhook may not name
+// loopback, so they are addressed by it, and echoTransport takes it there.
+const receiverHost = "receiver.test"
+
+// asReceiver is a test server's URL, by receiverHost.
+func asReceiver(u string) string {
+	return strings.Replace(u, "127.0.0.1", receiverHost, 1)
+}
+
 // echoTransport answers a check with its challenge, and anything else with
-// 204, except to a loopback host, which it reaches.
+// 204, except to receiverHost, which it reaches on loopback.
 type echoTransport struct{}
 
 func (echoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if strings.HasPrefix(req.URL.Host, "127.0.0.1") {
-		return http.DefaultTransport.RoundTrip(req)
+	if req.URL.Hostname() == receiverHost {
+		local := req.Clone(req.Context())
+		local.URL.Host = "127.0.0.1:" + req.URL.Port()
+		return http.DefaultTransport.RoundTrip(local)
 	}
 	return echo(req), nil
 }

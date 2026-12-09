@@ -87,6 +87,14 @@ func TestCreateRefusesWhatCannotBeSent(t *testing.T) {
 	if _, err := f.c.Create(ctx, owner, wsID, entity.WebhookRequest{URL: ptr("http://10.0.0.2/in"), Events: &events}); err != nil {
 		t.Errorf("http on a private network: %v", err)
 	}
+	// The server's own machine, private networks allowed or not.
+	for _, allowPrivate := range []bool{true, false} {
+		f.c.settings.AllowPrivateNetworks = allowPrivate
+		for _, u := range []string{"http://localhost:8080/in", "https://LOCALHOST./in", "https://app.localhost/in", "https://127.0.0.1/in", "https://[::1]:3000/in", "https://0.0.0.0/in"} {
+			_, err := f.c.Create(ctx, owner, wsID, entity.WebhookRequest{URL: ptr(u), Events: &events})
+			wantWebhookError(t, err, "localhost or a loopback address")
+		}
+	}
 }
 
 func TestCreateKeepsAWorkspaceToItsLimit(t *testing.T) {

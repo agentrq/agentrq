@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -202,7 +203,7 @@ var contractSkippedGets = map[string]string{
 func TestOpenAPIContract(t *testing.T) {
 	// A webhook's endpoint, which answers a check with its challenge.
 	t.Setenv("AGENTRQ_WEBHOOKS_ALLOW_PRIVATE_NETWORKS", "true")
-	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	receiver := newPrivateServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var v struct {
 			Data struct {
 				Challenge string `json:"challenge"`
@@ -211,7 +212,6 @@ func TestOpenAPIContract(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&v)
 		_, _ = w.Write([]byte(v.Data.Challenge))
 	}))
-	t.Cleanup(receiver.Close)
 	c := newContractClient(t)
 
 	// Every GET that takes no path parameter, as a signed-in account with
@@ -480,4 +480,33 @@ func TestOpenAPIContract(t *testing.T) {
 	}
 	sort.Strings(missing)
 	t.Logf("not exercised:\n%s", strings.Join(missing, "\n"))
+}
+
+// newPrivateServer serves h on this machine's private network address: a
+// webhook may reach a private network when the server allows it, but never
+// loopback, where httptest listens.
+func newPrivateServer(t *testing.T, h http.Handler) *httptest.Server {
+	t.Helper()
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range addrs {
+		n, ok := a.(*net.IPNet)
+		if !ok || n.IP.To4() == nil || !n.IP.IsPrivate() {
+			continue
+		}
+		l, err := net.Listen("tcp", net.JoinHostPort(n.IP.String(), "0"))
+		if err != nil {
+			continue
+		}
+		s := httptest.NewUnstartedServer(h)
+		s.Listener.Close()
+		s.Listener = l
+		s.Start()
+		t.Cleanup(s.Close)
+		return s
+	}
+	t.Fatal("no private IPv4 address to serve a webhook receiver on")
+	return nil
 }

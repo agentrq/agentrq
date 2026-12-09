@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
@@ -41,13 +42,14 @@ func (d *guardedDialer) DialContext(ctx context.Context, network, addr string) (
 	if len(ips) == 0 {
 		return nil, fmt.Errorf("%q did not resolve", host)
 	}
-	// Refuse the host if ANY address is special-use: a name resolving to a
+	// Refuse the host if ANY address is refused: a name resolving to a
 	// public and an internal address is the shape of a rebinding attack.
-	if !d.allowPrivate {
-		for _, ip := range ips {
-			if egress.IsSpecialUseIP(ip) {
-				return nil, fmt.Errorf("%q resolves to the special-use address %s", host, ip)
-			}
+	for _, ip := range ips {
+		if isLoopback(ip) {
+			return nil, fmt.Errorf("%q resolves to the loopback address %s", host, ip)
+		}
+		if !d.allowPrivate && egress.IsSpecialUseIP(ip) {
+			return nil, fmt.Errorf("%q resolves to the special-use address %s", host, ip)
 		}
 	}
 	// The proxy is chosen by the URL's scheme, which a delivery puts in its
@@ -68,18 +70,40 @@ func (d *guardedDialer) DialContext(ctx context.Context, network, addr string) (
 	return egress.Tunnel(ctx, d.dial, p, d.proxyTLS, network, addr)
 }
 
+// isLoopback is an address on the server's own machine, which no webhook
+// may reach, private networks allowed or not: it would be the server calling
+// itself, or whatever else listens there. 0.0.0.0 and :: connect to it too.
+func isLoopback(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsUnspecified()
+}
+
+// isLoopbackHost is a URL host naming the server's own machine: localhost,
+// a name under it (RFC 6761), or a loopback address. The dialer refuses any
+// other name that resolves to one; this says so before anything is saved.
+func isLoopbackHost(host string) bool {
+	h := strings.TrimSuffix(strings.ToLower(host), ".")
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && isLoopback(ip)
+}
+
 // schemeKey carries a delivery's URL scheme to the dialer.
 type schemeKey struct{}
 
 // newHTTPClient is the client deliveries are sent with: guarded, with a
 // timeout, and following no redirect, which the spec counts as a failure.
 func newHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
-	d := &guardedDialer{
+	return clientFor(&guardedDialer{
 		lookup:       net.DefaultResolver.LookupIP,
 		dial:         (&net.Dialer{Timeout: timeout}).DialContext,
 		proxy:        http.ProxyFromEnvironment,
 		allowPrivate: allowPrivate,
-	}
+	}, timeout)
+}
+
+func clientFor(d *guardedDialer, timeout time.Duration) *http.Client {
 	// Proxy stays unset: DialContext opens the tunnel itself, after the
 	// address check, which net/http would run on the proxy's own address.
 	return &http.Client{

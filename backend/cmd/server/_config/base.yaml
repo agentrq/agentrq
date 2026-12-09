@@ -172,8 +172,8 @@ hooks:
 
 # Webhooks send a workspace's events to endpoints it registers, signed as
 # Standard Webhooks signs them. allowPrivateNetworks lets a webhook reach
-# loopback and private addresses, and plain http: only for a server whose
-# receivers are on its own network. A delivery stays in a webhook's log for
+# private addresses, and plain http: only for a server whose receivers are on
+# its own network. Loopback (localhost) is refused either way. A delivery stays in a webhook's log for
 # deliveryRetention, at least 1d.
 webhooks:
   allowPrivateNetworks: ${AGENTRQ_WEBHOOKS_ALLOW_PRIVATE_NETWORKS:false}
