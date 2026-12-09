@@ -30,6 +30,7 @@ import (
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	teamctrl "github.com/agentrq/agentrq/backend/internal/controller/team"
 	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
+	webhookctrl "github.com/agentrq/agentrq/backend/internal/controller/webhook"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
@@ -75,6 +76,7 @@ type (
 		SlackCtrl slackctrl.Controller // optional; nil = Slack disabled
 		PushCtrl  pushctrl.Controller  // optional; nil = push disabled
 		Hooks     hookctrl.Controller
+		Webhooks  webhookctrl.Controller
 		Teams     teamctrl.Controller
 		// TeamView is team mode: a team's shared work, read-only.
 		TeamView teamview.Controller
@@ -139,6 +141,7 @@ type (
 		slackCtrl        slackctrl.Controller
 		pushCtrl         pushctrl.Controller
 		hooks            hookctrl.Controller
+		webhooks         webhookctrl.Controller
 		teams            teamctrl.Controller
 		teamView         teamview.Controller
 		appConfig        appconfig.Controller
@@ -192,6 +195,7 @@ func New(p Params) (Handler, error) {
 		slackCtrl:        p.SlackCtrl,
 		pushCtrl:         p.PushCtrl,
 		hooks:            p.Hooks,
+		webhooks:         p.Webhooks,
 		teams:            p.Teams,
 		teamView:         p.TeamView,
 		appConfig:        p.AppConfig,
@@ -770,6 +774,7 @@ func (h *handler) registerWorkspaceRoutes() error {
 	r.Delete("/:id/presets/:name", h.deleteWorkspacePreset())
 	h.registerSkillRoutes(r)
 	h.registerGitSyncRoutes(r)
+	h.registerWebhookRoutes(r)
 	r.Put("/:id/slack", h.setWorkspaceSlackChannel())
 	r.Delete("/:id/slack", h.removeWorkspaceSlackChannel())
 	r.Post("/:id/agent/model", h.setAgentModel())

@@ -139,63 +139,9 @@ func (d *cimdDialer) DialContext(ctx context.Context, network, addr string) (net
 	return egress.Tunnel(ctx, d.dial, p, d.proxyTLS, network, addr)
 }
 
-// blockedIPNets are the RFC 6890 special-use ranges that Go's own IP
-// predicates do not already cover. They matter here because a Client ID
-// Metadata Document URL is supplied by the caller: without this filter, a
-// client_id is a primitive for reaching infrastructure that is only
-// addressable from the server.
-//
-// 64:ff9b::/96 is the significant one — NAT64 embeds an arbitrary IPv4
-// address in the low 32 bits, so without it a v6 literal can still reach
-// 127.0.0.1 or a private range.
-var blockedIPNets = func() []*net.IPNet {
-	cidrs := []string{
-		"100.64.0.0/10",   // RFC 6598 shared address space (CGNAT, some cluster networks)
-		"192.0.0.0/24",    // RFC 6890 IETF protocol assignments
-		"192.0.2.0/24",    // TEST-NET-1
-		"198.18.0.0/15",   // RFC 2544 benchmarking
-		"198.51.100.0/24", // TEST-NET-2
-		"203.0.113.0/24",  // TEST-NET-3
-		"240.0.0.0/4",     // reserved for future use
-		"64:ff9b::/96",    // RFC 6052 NAT64 — embeds an arbitrary IPv4 address
-		"2002::/16",       // 6to4 — likewise wraps an IPv4 address
-		"100::/64",        // RFC 6666 discard-only
-	}
-	nets := make([]*net.IPNet, 0, len(cidrs))
-	for _, cidr := range cidrs {
-		if _, n, err := net.ParseCIDR(cidr); err == nil {
-			nets = append(nets, n)
-		}
-	}
-	return nets
-}()
-
-// isSpecialUseIP reports whether ip falls in an RFC 6890 special-use range
-// that the draft requires an authorization server to refuse to fetch from.
-// IPv4-mapped IPv6 addresses are normalized first, so ::ffff:127.0.0.1 is
-// rejected for the same reason 127.0.0.1 is.
-func isSpecialUseIP(ip net.IP) bool {
-	if ip == nil {
-		return true // unparseable: fail closed
-	}
-	if v4 := ip.To4(); v4 != nil {
-		ip = v4
-	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() ||
-		ip.IsMulticast() || ip.IsUnspecified() {
-		return true
-	}
-	if ip.Equal(net.IPv4bcast) {
-		return true
-	}
-	for _, n := range blockedIPNets {
-		if n.Contains(ip) {
-			return true
-		}
-	}
-	return false
-}
+// isSpecialUseIP reports whether ip is one the draft requires an
+// authorization server to refuse to fetch from: egress.IsSpecialUseIP.
+func isSpecialUseIP(ip net.IP) bool { return egress.IsSpecialUseIP(ip) }
 
 func (r *cimdResolver) IsClientIDURL(clientID string) bool {
 	_, err := parseClientIDURL(clientID)
