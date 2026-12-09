@@ -37,7 +37,9 @@ pseudo-terminals, and streams them to the browser.
   `sessionLimit`** (hello, a cap change, a heartbeat reporting another): flag,
   env and default count only before that, or the operator's limit stops at 8.
   The machine cap with no flag or env is the largest per-profile cap in force,
-  never below 16, or a server limit of 24 stops at 16.
+  never below 16, or a server limit of 24 stops at 16. A restore after
+  Update or Restart skips the caps (`Request.Restored`): it runs before the
+  server's limit arrives, and checked it lost every agent past 8.
   The server checks the per-profile cap first, in `agentlaunch` (a profile is
   one machine row): the row's `MaxSessions`, held to `machines.maxSessions` as
   a ceiling, since the owner sets the row and the operator the ceiling. The

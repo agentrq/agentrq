@@ -113,19 +113,24 @@ func TestSessionCapsRefuseWhatTheyCannotRead(t *testing.T) {
 			t.Errorf("caps from %v and %v: error %v, want %q", tc.args, tc.env, err, tc.want)
 		}
 	}
-	// A given flag means its variable is never read, so a bad one it
-	// overrides does not stop the daemon.
-	fs := newFlags("serve")
-	caps := capFlags(fs)
-	_ = fs.Parse([]string{"--max-per-profile", "3"})
-	got, err := caps(func(k string) string {
-		if k == "AGENTRQD_MAX_PER_PROFILE" {
-			return "bad"
+	// A bad variable refuses to start even beside the flag that wins over
+	// it: strictly parsed, so it is found now and not when the flag goes.
+	for _, tc := range []struct{ flag, env string }{
+		{"--max-per-profile", "AGENTRQD_MAX_PER_PROFILE"},
+		{"--max-per-machine", "AGENTRQD_MAX_PER_MACHINE"},
+	} {
+		fs := newFlags("serve")
+		caps := capFlags(fs)
+		_ = fs.Parse([]string{tc.flag, "3"})
+		_, err := caps(func(k string) string {
+			if k == tc.env {
+				return "bad"
+			}
+			return ""
+		})
+		if want := tc.env + ` must be a whole number, 0 or more: "bad"`; err == nil || err.Error() != want {
+			t.Errorf("%s 3 beside %s=bad: error %v, want %q", tc.flag, tc.env, err, want)
 		}
-		return ""
-	})
-	if err != nil || got.PerProfile != (supervisor.Cap{Limit: 3, From: "flag"}) {
-		t.Errorf("--max-per-profile 3 beside AGENTRQD_MAX_PER_PROFILE=bad gave %+v, %v; want 3 from the flag", got.PerProfile, err)
 	}
 	if err := cmdServe(context.Background(), []string{"--max-per-profile", "-2"}); err == nil || !strings.Contains(err.Error(), "--max-per-profile") {
 		t.Errorf("serve with a negative --max-per-profile: %v", err)

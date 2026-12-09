@@ -417,3 +417,28 @@ func TestRestoredNamesEachSessionUnderItsProfile(t *testing.T) {
 		t.Errorf(`Running("home") = %v, want [4]`, got)
 	}
 }
+
+// After Update daemon or Restart, every agent comes back, even past the
+// daemon's own caps: the server's limit that let them run has not arrived
+// when the restores run, and an update must not lose agent 9 of 20.
+func TestRestoresAreNotRefusedByTheDaemonsOwnCaps(t *testing.T) {
+	sup := supervisor.NewWithCaps(func(context.Context, pty.Spec) (pty.Session, error) { return newTTY(), nil },
+		supervisor.Caps{PerProfile: supervisor.Cap{Limit: 1, From: "default"}})
+	l := New("work", "ws://unused", Identity{}, realDialer{}, sup, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	conn := &Conn{out: make(chan []byte, 8), done: make(chan struct{})}
+	for id := uint64(1); id <= 2; id++ {
+		dir := t.TempDir()
+		if _, _, err := supervisor.WriteMCPConfig(dir, supervisor.MCPEntry{Name: "agentrq-workspace", URL: "https://agentrq.example/mcp/ws?token=test"}); err != nil {
+			t.Fatal(err)
+		}
+		l.Restore(context.Background(), conn, restore.Session{ID: id, Profile: "work", Kind: string(supervisor.KindClaudeCode),
+			Dir: dir, Workspace: "demo", ServerName: "agentrq-workspace", Cols: 80, Rows: 24})
+		var st wire.SessionState
+		if err := json.Unmarshal(takeControl(t, conn, wire.OpSessionState).Body, &st); err != nil {
+			t.Fatal(err)
+		}
+		if st.State != string(supervisor.StateRunning) {
+			t.Errorf("restored session %d under a cap of 1: %+v, want running", id, st)
+		}
+	}
+}

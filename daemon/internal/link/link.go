@@ -475,12 +475,16 @@ func (l *Link) recoverFrom(ctx context.Context, conn *Conn, err error) {
 // the daemon's own flag, variable and default, and says so in the next
 // heartbeat, sent now.
 func (l *Link) sessionLimit(c wire.Control) {
-	var req wire.SessionLimit
-	if err := json.Unmarshal(c.Body, &req); err != nil {
-		l.Log.Warn("unreadable session limit from the server", "error", err)
+	// A pointer, so a missing or null limit is refused rather than read as
+	// 0, which would lift the cap altogether.
+	var req struct {
+		Limit *int `json:"limit"`
+	}
+	if err := json.Unmarshal(c.Body, &req); err != nil || req.Limit == nil {
+		l.Log.Warn("unreadable session limit from the server", "body", string(c.Body), "error", err)
 		return
 	}
-	if !l.Supervisor.SetServerLimit(l.Profile, req.Limit) {
+	if !l.Supervisor.SetServerLimit(l.Profile, *req.Limit) {
 		return
 	}
 	l.Log.Info("the server set this account's session limit", "limit", req.Limit)

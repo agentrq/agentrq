@@ -126,3 +126,21 @@ func TestSetServerLimitReportsAChange(t *testing.T) {
 		t.Errorf("cap after the server's 24, 0, -1 and 5 = %+v, want 5 from the server", got)
 	}
 }
+
+// An agent coming back after a restart is not refused by the caps: they stop
+// new agents, never running ones, and the restores run before the server's
+// limit arrives. It still counts, so the next new one is refused.
+func TestARestoredSessionIsNotRefusedByTheCaps(t *testing.T) {
+	st := &recordingStarter{}
+	s := NewWithCaps(st.start, Caps{PerProfile: Cap{Limit: 1, From: "default"}, PerMachine: &Cap{Limit: 2, From: "flag"}})
+	for i := uint64(1); i <= 3; i++ {
+		req := claudeRequest(t, i)
+		req.Restored = true
+		if _, err := s.Start(t.Context(), "work", req); err != nil {
+			t.Fatalf("restoring session %d past a per-profile cap of 1 and a machine cap of 2: %v", i, err)
+		}
+	}
+	if _, err := s.Start(t.Context(), "work", claudeRequest(t, 4)); !errors.Is(err, ErrAtCapacity) {
+		t.Errorf("a new start beside 3 restored sessions under a cap of 1: %v, want ErrAtCapacity", err)
+	}
+}

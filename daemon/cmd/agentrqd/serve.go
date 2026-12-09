@@ -61,7 +61,8 @@ const (
 // A flag counts only when it was given, so --max-per-profile 8 still beats
 // the variable. Zero is allowed and means no cap: a real answer for a machine
 // somebody owns outright. A negative, or a variable that is not a whole
-// number, refuses to start rather than silently reading as something else.
+// number, refuses to start rather than silently reading as something else,
+// even beside the flag that would win over it.
 func capFlags(fs *flag.FlagSet) func(getenv func(string) string) (supervisor.Caps, error) {
 	perProfile := fs.Int("max-per-profile", sessionsPerProfile, "most agents one account may run here until its server sends its limit, which then wins (0 for no limit; default $"+envMaxPerProfile+", else 8). To cap one machine lower, set its own cap on the machine's page")
 	perMachine := fs.Int("max-per-machine", 0, "most agents this machine will run at once, all accounts together (0 for no limit; default $"+envMaxPerMachine+", else the largest per-account cap, at least 16)")
@@ -69,21 +70,23 @@ func capFlags(fs *flag.FlagSet) func(getenv func(string) string) (supervisor.Cap
 		given := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
 		pick := func(name, env string, value int) (*supervisor.Cap, error) {
+			// The variable is read even when its flag wins: a bad one is
+			// refused now, not on the day the flag is dropped.
+			var fromEnv *supervisor.Cap
+			if raw, ok := lookupEnv(getenv, env); ok {
+				n, err := strconv.Atoi(raw)
+				if err != nil || strings.Trim(raw, "0123456789") != "" {
+					return nil, fmt.Errorf("%s must be a whole number, 0 or more: %q", env, raw)
+				}
+				fromEnv = &supervisor.Cap{Limit: n, From: wire.CapFromEnv}
+			}
 			if given[name] {
 				if value < 0 {
 					return nil, fmt.Errorf("--%s cannot be negative: %d", name, value)
 				}
 				return &supervisor.Cap{Limit: value, From: wire.CapFromFlag}, nil
 			}
-			raw, ok := lookupEnv(getenv, env)
-			if !ok {
-				return nil, nil
-			}
-			n, err := strconv.Atoi(raw)
-			if err != nil || strings.Trim(raw, "0123456789") != "" {
-				return nil, fmt.Errorf("%s must be a whole number, 0 or more: %q", env, raw)
-			}
-			return &supervisor.Cap{Limit: n, From: wire.CapFromEnv}, nil
+			return fromEnv, nil
 		}
 
 		own, err := pick("max-per-profile", envMaxPerProfile, *perProfile)

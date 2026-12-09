@@ -1172,3 +1172,25 @@ func TestTheServersLimitRoundTrips(t *testing.T) {
 		t.Errorf("the supervisor's cap = %+v, want the server's 10", own)
 	}
 }
+
+// A limit the daemon cannot read changes nothing: not a missing or null one,
+// which would otherwise read as 0 and lift the cap, nor a string, a fraction,
+// a negative or one too big for an int. Only a whole number of 0 or more is
+// the server's.
+func TestAnUnreadableLimitChangesNothing(t *testing.T) {
+	sup := supervisor.New(nil, 8, 0)
+	l := New("work", "ws://unused", Identity{}, realDialer{}, sup, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	for _, body := range []string{``, `null`, `{}`, `{"limit":null}`, `{"limit":"24"}`, `{"limit":2.5}`, `{"limit":-1}`, `{"limit":99999999999999999999}`, `[24]`} {
+		l.sessionLimit(wire.Control{Op: wire.OpSessionLimit, Body: json.RawMessage(body)})
+		if own, _ := sup.Caps("work"); own != (supervisor.Cap{Limit: 8, From: "flag"}) {
+			t.Errorf("after a session limit of %s, the cap = %+v; want the flag's 8, unchanged", body, own)
+		}
+	}
+	if len(l.beat) != 0 {
+		t.Error("an unreadable limit asked for a heartbeat")
+	}
+	l.sessionLimit(wire.Control{Op: wire.OpSessionLimit, Body: json.RawMessage(`{"limit":0}`)})
+	if own, _ := sup.Caps("work"); own != (supervisor.Cap{Limit: 0, From: "server"}) {
+		t.Errorf("after the server's 0, the cap = %+v; want no cap, from the server", own)
+	}
+}
