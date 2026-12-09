@@ -126,8 +126,6 @@ func (c *controller) processEvent(ctx context.Context, event entity.CRUDEvent) {
 		if event.Action == entity.ActionSessionAsking {
 			c.handleAgentAsking(ctx, event)
 		}
-	case entity.ResourceWebhook:
-		c.handleWebhookEvent(ctx, event)
 	}
 }
 

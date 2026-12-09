@@ -514,7 +514,3 @@ func (c *controller) RecordSessionKill(ctx context.Context, req entity.RecordSes
 		Actor:        entity.ActorHuman,
 	})
 }
-
-// SessionEntity is a session as the REST API returns it, for a webhook
-// event about it.
-func SessionEntity(s model.Session) entity.SessionView { return toSessionView(s) }
