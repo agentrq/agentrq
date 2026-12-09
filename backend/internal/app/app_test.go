@@ -135,6 +135,35 @@ func TestEventsHandlerStreamsPublishedEvents(t *testing.T) {
 	}
 }
 
+// A page cannot see an SSE comment, so a heartbeat sent as one leaves it no
+// way to tell a quiet stream from a dead one. It must be a named event.
+func TestEventsHandlerSendsAVisiblePing(t *testing.T) {
+	old := streamPingInterval
+	streamPingInterval = 20 * time.Millisecond
+	t.Cleanup(func() { streamPingInterval = old })
+
+	tokenSvc := newTestTokenService(t)
+	srv := httptest.NewServer(eventsHandler(nil, eventbus.New(), tokenSvc))
+	defer srv.Close()
+
+	resp, cancel, _ := connect(t, srv, "/", newTestToken(t, tokenSvc, "user-1"), 3*time.Second)
+	defer cancel()
+	defer resp.Body.Close()
+
+	r := bufio.NewReader(resp.Body)
+	event, err := r.ReadString('\n')
+	if err != nil {
+		t.Fatalf("reading ping: %v", err)
+	}
+	data, err := r.ReadString('\n')
+	if err != nil {
+		t.Fatalf("reading ping data: %v", err)
+	}
+	if event != "event: ping\n" || data != "data: {}\n" {
+		t.Errorf("ping = %q %q, want a named ping event", event, data)
+	}
+}
+
 func TestEventsHandlerDoesNotLeakEventsAcrossUsers(t *testing.T) {
 	tokenSvc := newTestTokenService(t)
 	bus := eventbus.New()

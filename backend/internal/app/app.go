@@ -1147,6 +1147,14 @@ func countTerminalView(rec terminalViewCounter, open bool) func(*http.Request, u
 	}
 }
 
+// streamPing is the event stream's heartbeat: a named event, never a comment,
+// because a page sees no comment and so cannot tell a quiet stream from a
+// dead one — after a sleep, a connection can die without the browser hearing.
+var streamPing = []byte("event: ping\ndata: {}\n\n")
+
+// streamPingInterval is how often it goes out; a var so a test need not wait.
+var streamPingInterval = 30 * time.Second
+
 func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, tokenSvc auth.TokenService) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie("at")
@@ -1198,7 +1206,7 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, tokenSvc auth.TokenS
 		// disconnected for that whole window.
 		flusher.Flush()
 
-		ticker := time.NewTicker(30 * time.Second)
+		ticker := time.NewTicker(streamPingInterval)
 		defer ticker.Stop()
 
 		for {
@@ -1210,7 +1218,7 @@ func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, tokenSvc auth.TokenS
 				_, _ = w.Write(data)
 				flusher.Flush()
 			case <-ticker.C:
-				_, _ = w.Write([]byte(": agentrq\n\n"))
+				_, _ = w.Write(streamPing)
 				flusher.Flush()
 			case <-r.Context().Done():
 				return
