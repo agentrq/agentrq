@@ -248,13 +248,3 @@ func TestLimiter_AllowSkillImport(t *testing.T) {
 		t.Error("each user has their own budget")
 	}
 }
-
-func TestLimiter_AllowWebhookVerification(t *testing.T) {
-	l := New()
-	if !l.AllowWebhookVerification(7) || l.AllowWebhookVerification(7) {
-		t.Fatal("want one verification a second")
-	}
-	if !l.AllowWebhookVerification(8) {
-		t.Error("each user has their own budget")
-	}
-}

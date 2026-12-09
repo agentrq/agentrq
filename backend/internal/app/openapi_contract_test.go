@@ -200,18 +200,6 @@ var contractSkippedGets = map[string]string{
 }
 
 func TestOpenAPIContract(t *testing.T) {
-	// A webhook's endpoint, which answers a check with its challenge.
-	t.Setenv("AGENTRQ_WEBHOOKS_ALLOW_PRIVATE_NETWORKS", "true")
-	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var v struct {
-			Data struct {
-				Challenge string `json:"challenge"`
-			} `json:"data"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&v)
-		_, _ = w.Write([]byte(v.Data.Challenge))
-	}))
-	t.Cleanup(receiver.Close)
 	c := newContractClient(t)
 
 	// Every GET that takes no path parameter, as a signed-in account with
@@ -436,19 +424,6 @@ func TestOpenAPIContract(t *testing.T) {
 	c.call(http.MethodGet, "/hooks/registrations/0n00000000Z/deliveries", nil)
 	c.call(http.MethodPost, "/hooks/registrations/0n00000000Z/deliveries/0n00000000Z/replay", nil)
 	c.call(http.MethodDelete, "/hooks/registrations/0n00000000Z", nil)
-	c.expect(http.StatusOK, http.MethodGet, "/webhooks/eventTypes", nil)
-	c.expect(http.StatusOK, http.MethodGet, "/workspaces/"+ws+"/webhooks", nil)
-	hook := field(t, c.expect(http.StatusCreated, http.MethodPost, "/workspaces/"+ws+"/webhooks",
-		map[string]any{"url": receiver.URL, "events": []string{"task.*"}, "description": "contract"}), "webhook.id")
-	c.expect(http.StatusUnprocessableEntity, http.MethodPost, "/workspaces/"+ws+"/webhooks", map[string]any{"url": "ftp://x", "events": []string{"*"}})
-	c.expect(http.StatusOK, http.MethodGet, "/workspaces/"+ws+"/webhooks/"+hook, nil)
-	c.expect(http.StatusOK, http.MethodPatch, "/workspaces/"+ws+"/webhooks/"+hook, map[string]any{"description": "changed"})
-	c.expect(http.StatusOK, http.MethodPost, "/workspaces/"+ws+"/webhooks/"+hook+"/secret/reveal", nil)
-	c.expect(http.StatusOK, http.MethodPost, "/workspaces/"+ws+"/webhooks/"+hook+"/secret/rotate", nil)
-	c.expect(http.StatusAccepted, http.MethodPost, "/workspaces/"+ws+"/webhooks/"+hook+"/test", nil)
-	c.expect(http.StatusOK, http.MethodGet, "/workspaces/"+ws+"/webhooks/"+hook+"/deliveries?limit=5", nil)
-	c.expect(http.StatusNotFound, http.MethodPost, "/workspaces/"+ws+"/webhooks/"+hook+"/deliveries/0n00000000Z/redeliver", nil)
-	c.expect(http.StatusNoContent, http.MethodDelete, "/workspaces/"+ws+"/webhooks/"+hook, nil)
 	c.call(http.MethodPost, "/hooks/in/0n00000000Z?agentrq_hook_token=abcd1234", map[string]any{"event": "contract"})
 	c.call(http.MethodPost, "/invitations/preview", map[string]any{"token": "not-a-token"})
 	c.call(http.MethodPost, "/invitations/accept", map[string]any{"token": "not-a-token"})

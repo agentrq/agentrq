@@ -138,7 +138,7 @@ func TestLoadStoresTheConfigThenPrefersIt(t *testing.T) {
 			for _, r := range rows {
 				keys = append(keys, r.ConfigKey)
 			}
-			want := "account app artifacts auth ddos githubApp gitlabApp hooks machines mcp memory network pano prometheus pubsub ratelimit s3 sentry sentryFrontend skills slack smtp ssl storage teams telemetry webPush webhooks"
+			want := "account app artifacts auth ddos githubApp gitlabApp hooks machines mcp memory network pano prometheus pubsub ratelimit s3 sentry sentryFrontend skills slack smtp ssl storage teams telemetry webPush"
 			if got := strings.Join(keys, " "); got != want {
 				t.Fatalf("stored blocks = %s\nwant %s", got, want)
 			}
@@ -269,7 +269,6 @@ func TestCheckConfig(t *testing.T) {
 		{"auth", `{"mcpJwtSecret":""}`, "auth: MCP JWT secret must be configured"},
 		{"memory", `{"maxFileSize":-1}`, "memory.maxFileSize: "},
 		{"hooks", `{"maxPayloadSize":1}`, "hooks.maxPayloadSize"},
-		{"webhooks", `{"deliveryRetention":"1h"}`, "webhooks.deliveryRetention"},
 		{"app", `{"drainDelay":"-1s"}`, "app.drainDelay: -1s is negative"},
 		{"app", `{"allowedHosts":"https://example.com"}`, "app.allowedHosts: "},
 		{"network", `{"trustedProxies":"not an address"}`, "network.trustedProxies: "},

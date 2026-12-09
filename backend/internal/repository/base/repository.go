@@ -164,23 +164,6 @@ type Repository interface {
 	SetHookRegistrationTokenHash(ctx context.Context, id, userID int64, hash string) error
 	DeleteHookRegistration(ctx context.Context, id, userID int64) error
 	GetHookRegistrationByID(ctx context.Context, id int64) (model.HookRegistration, error)
-	CreateWebhook(ctx context.Context, w model.Webhook) error
-	CountWebhooks(ctx context.Context, workspaceID int64) (int64, error)
-	GetWebhook(ctx context.Context, id, workspaceID int64) (model.Webhook, error)
-	GetWebhookByID(ctx context.Context, id int64) (model.Webhook, error)
-	ListWebhooks(ctx context.Context, workspaceID int64) ([]model.Webhook, error)
-	UpdateWebhook(ctx context.Context, w model.Webhook) error
-	DeleteWebhook(ctx context.Context, id, workspaceID int64) error
-	RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, disableBefore time.Time) (bool, error)
-	CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDelivery) error
-	GetWebhookDelivery(ctx context.Context, id int64) (model.WebhookDelivery, error)
-	ClaimWebhookDelivery(ctx context.Context, id int64, attempts int16) (bool, error)
-	FinishWebhookDelivery(ctx context.Context, d model.WebhookDelivery) error
-	ListWebhookDeliveries(ctx context.Context, webhookID, beforeID int64, limit int) ([]model.WebhookDelivery, error)
-	ListPendingWebhookDeliveries(ctx context.Context, afterID int64, limit int) ([]model.WebhookDelivery, error)
-	DeleteWebhookDeliveriesBefore(ctx context.Context, before time.Time) error
-	DeleteOrphanWebhooks(ctx context.Context) error
-	PanoDocWorkspace(ctx context.Context, userID, id int64) (int64, error)
 	CreateHookDelivery(ctx context.Context, d model.HookDelivery) error
 	CountQueuedHookDeliveries(ctx context.Context, registrationID int64) (int64, error)
 	ListDueHookDeliveries(ctx context.Context, now time.Time, limit int) ([]model.HookDelivery, error)
@@ -841,7 +824,7 @@ var workspaceIDTables = []any{
 	&model.Memory{}, &model.Skill{}, &model.WorkspaceSkill{}, &model.EventTrigger{}, &model.WorkflowStep{},
 	&model.PanoFile{}, &model.PanoComment{}, &model.PanoDocTask{}, &model.Session{}, &model.ForkFolder{},
 	&model.SiteShare{}, &model.SlackWorkspaceLink{}, &model.SlackTaskThread{}, &model.PushSubscription{}, &model.WorkspaceShare{},
-	&model.MemoryExclusion{}, &model.TeamSkillChoice{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.Webhook{},
+	&model.MemoryExclusion{}, &model.TeamSkillChoice{}, &model.Preset{}, &model.WorkspaceGitSync{},
 	&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
 }
 
