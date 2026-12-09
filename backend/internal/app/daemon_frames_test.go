@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -31,6 +32,18 @@ type recordedState struct {
 	askingWS   string
 	decided    entity.ReconcileSessionsResponse
 	err        error
+	// limits answers MachineSessionLimit; nil is a machine that cannot be
+	// read, so nothing is sent to a session with no socket.
+	limits      *entity.MachineSessionLimitResponse
+	limitsAsked []entity.MachineSessionLimitRequest
+}
+
+func (r *recordedState) MachineSessionLimit(_ context.Context, req entity.MachineSessionLimitRequest) (*entity.MachineSessionLimitResponse, error) {
+	r.limitsAsked = append(r.limitsAsked, req)
+	if r.limits == nil {
+		return nil, errors.New("machine not found")
+	}
+	return r.limits, nil
 }
 
 func (r *recordedState) RecordSessionActivity(_ context.Context, req entity.RecordSessionActivityRequest) error {
@@ -791,4 +804,155 @@ func mustMarshal(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// sendingConn is a daemon socket that keeps what it is sent, or refuses it.
+type sendingConn struct {
+	got []wire.Frame
+	err error
+}
+
+func (c *sendingConn) Send(f wire.Frame) error { c.got = append(c.got, f); return c.err }
+func (c *sendingConn) Close() error            { return nil }
+
+// limitsSent are the limits a socket was sent, in order.
+func limitsSent(t *testing.T, c *sendingConn) []int {
+	t.Helper()
+	var out []int
+	for _, f := range c.got {
+		ctl, err := wire.ParseControl(f)
+		if err != nil || ctl.Op != wire.OpSessionLimit {
+			continue
+		}
+		var l wire.SessionLimit
+		if err := json.Unmarshal(ctl.Body, &l); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, l.Limit)
+	}
+	return out
+}
+
+func limitSession(t *testing.T) (*machine.Session, *sendingConn) {
+	t.Helper()
+	conn := &sendingConn{}
+	s, err := machine.NewSession(context.Background(), machine.NewRegistry("pod-a"), quietAuth{},
+		machine.Identity{MachineID: 11, UserID: 3}, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, conn
+}
+
+// The hello is answered with the account's limit on the machine, whatever
+// the daemon's version: one too old to know the op ignores it.
+func TestTheHelloIsAnsweredWithTheSessionLimit(t *testing.T) {
+	rec := &recordedState{limits: &entity.MachineSessionLimitResponse{Limit: 24, Applied: 24}}
+	session, conn := limitSession(t)
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, nil)
+	for _, h := range []wire.Hello{{Version: "0.9.0"}, {Version: "1.4.0", Capabilities: []string{wire.CapabilityFork}}} {
+		if err := handle(context.Background(), session, mustControl(t, wire.OpHello, h)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := limitsSent(t, conn); !slices.Equal(got, []int{24, 24}) {
+		t.Errorf("limits sent on two hellos = %v, want [24 24]", got)
+	}
+	if len(rec.limitsAsked) != 2 || rec.limitsAsked[0] != (entity.MachineSessionLimitRequest{MachineID: 11, UserID: 3}) {
+		t.Errorf("limits asked for %+v, want the socket's machine and user", rec.limitsAsked)
+	}
+
+	// A limit that cannot be read sends nothing, and the hello still lands.
+	rec.limits = nil
+	if err := handle(context.Background(), session, mustControl(t, wire.OpHello, wire.Hello{Version: "1.4.0"})); err != nil {
+		t.Fatal(err)
+	}
+	if got := limitsSent(t, conn); len(got) != 2 {
+		t.Errorf("limits sent after one that could not be read = %v, want no third", got)
+	}
+	if len(rec.versions) != 3 {
+		t.Errorf("hellos recorded = %d, want 3", len(rec.versions))
+	}
+}
+
+// A heartbeat records the caps the daemon reports, and one that shows a limit
+// other than the server's is answered with the server's: how a daemon whose
+// socket another instance holds hears a changed cap. A daemon that reports
+// no caps, an older one, is neither asked about nor sent anything.
+func TestAHeartbeatsCapsAreRecordedAndCorrected(t *testing.T) {
+	rec := &recordedState{limits: &entity.MachineSessionLimitResponse{Limit: 24, Applied: 16, From: "machineFlag"}}
+	session, conn := limitSession(t)
+	var sent []announced
+	handle := daemonFrames(machine.NewRelay(machine.NewRegistry("pod-a")), rec, collectAnnouncements(&sent))
+
+	for _, tc := range []struct {
+		name string
+		caps *wire.SessionCaps
+		send bool
+	}{
+		{"an older daemon", nil, false},
+		{"the flag, before the server's limit arrived", &wire.SessionCaps{PerProfile: 8, PerProfileFrom: "flag", PerMachine: 16, PerMachineFrom: "flag"}, true},
+		{"a stale limit from the server", &wire.SessionCaps{PerProfile: 10, PerProfileFrom: "server", PerMachine: 16, PerMachineFrom: "flag"}, true},
+		{"the server's limit", &wire.SessionCaps{PerProfile: 24, PerProfileFrom: "server", PerMachine: 16, PerMachineFrom: "flag"}, false},
+		{"the same number from the daemon's own flag", &wire.SessionCaps{PerProfile: 24, PerProfileFrom: "flag", PerMachine: 24, PerMachineFrom: "auto"}, true},
+	} {
+		before := len(limitsSent(t, conn))
+		asked := len(rec.limitsAsked)
+		sent = nil
+		if err := handle(context.Background(), session, heartbeatFrame(t, wire.Heartbeat{MemTotal: 1, Caps: tc.caps})); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(limitsSent(t, conn)) - before; got != map[bool]int{true: 1, false: 0}[tc.send] {
+			t.Errorf("%s: %d limits sent, want sent=%v", tc.name, got, tc.send)
+		}
+		last := rec.metrics[len(rec.metrics)-1]
+		payload := sent[0].evt.Payload.(map[string]any)
+		if tc.caps == nil {
+			if last.Caps != nil || len(rec.limitsAsked) != asked {
+				t.Errorf("%s: recorded caps %+v and asked for the limit %d times, want neither", tc.name, last.Caps, len(rec.limitsAsked)-asked)
+			}
+			if _, ok := payload["sessionLimit"]; ok {
+				t.Errorf("%s: announced a session limit %v", tc.name, payload)
+			}
+			continue
+		}
+		want := entity.DaemonCaps{
+			PerProfile: tc.caps.PerProfile, PerProfileFrom: entity.ParseDaemonCapSource(tc.caps.PerProfileFrom),
+			PerMachine: tc.caps.PerMachine, PerMachineFrom: entity.ParseDaemonCapSource(tc.caps.PerMachineFrom),
+		}
+		if last.Caps == nil || *last.Caps != want {
+			t.Errorf("%s: recorded caps %+v, want %+v", tc.name, last.Caps, want)
+		}
+		if payload["sessionLimit"] != 16 || payload["sessionLimitFrom"] != "machineFlag" {
+			t.Errorf("%s: announced %v, want the limit that applies, 16 from machineFlag", tc.name, payload)
+		}
+	}
+	if got := limitsSent(t, conn); !slices.Equal(got, []int{24, 24, 24}) {
+		t.Errorf("limits sent = %v, want the server's 24 each time", got)
+	}
+
+	// A limit that cannot be read, or a socket that refuses it, is tried
+	// again at the next heartbeat, and the heartbeat still lands.
+	rec.limits = nil
+	sent = nil
+	if err := handle(context.Background(), session, heartbeatFrame(t, wire.Heartbeat{MemTotal: 2, Caps: &wire.SessionCaps{PerProfileFrom: "flag"}})); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sent[0].evt.Payload.(map[string]any)["sessionLimit"]; ok || len(limitsSent(t, conn)) != 3 {
+		t.Errorf("with no limit to read: announced %v and sent %v", sent[0].evt.Payload, limitsSent(t, conn))
+	}
+	rec.limits = &entity.MachineSessionLimitResponse{Limit: 5, Applied: 5}
+	conn.err = errors.New("socket closed")
+	if err := handle(context.Background(), session, heartbeatFrame(t, wire.Heartbeat{MemTotal: 3, Caps: &wire.SessionCaps{PerProfileFrom: "flag"}})); err != nil {
+		t.Fatalf("a refused limit ended the connection: %v", err)
+	}
+}
+
+func mustControl(t *testing.T, op wire.Op, body any) wire.Frame {
+	t.Helper()
+	f, err := wire.ControlFrame(wire.Control{Op: op, Body: mustBytes(t, body)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
 }

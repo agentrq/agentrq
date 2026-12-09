@@ -206,6 +206,15 @@ func TestAnUnknownOpIsIgnoredRatherThanFatal(t *testing.T) {
 	if len(rep.all()) != 0 {
 		t.Error("an unknown op produced a state report")
 	}
+	// The server's limit is the link's to apply, so an agentrqd that predates
+	// it lands here and ignores it, link and all: a newer server need not ask
+	// which version it talks to before sending it.
+	if err := s.Handle(t.Context(), "work", wire.Control{Op: wire.OpSessionLimit, Body: []byte(`{"limit":24}`)}, rep); err != nil {
+		t.Errorf("Handle(sessionLimit) = %v, want nil", err)
+	}
+	if own, _ := s.Caps("work"); own.From == wire.CapFromServer {
+		t.Errorf("the supervisor applied a limit only the link should: %+v", own)
+	}
 }
 
 func TestMalformedControlBodiesAreErrors(t *testing.T) {

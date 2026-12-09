@@ -424,7 +424,11 @@ it, because approving means:
 > stop every agent running on this machine, replace the daemon, and start them
 > again
 
-A restart is the same without replacing the daemon.
+A restart is the same without replacing the daemon. Either one starts it with
+the arguments and environment it was started with; the per-account cap still
+comes from the server, so raising `machines.maxSessions` needs no change on the
+machine. Restart the server, and every daemon has the new limit as soon as it
+reconnects.
 
 Those agents come back as **the same sessions in new terminals**: same agent,
 same folder, same settings, still listed on the machine's page. A claude-code
@@ -504,15 +508,41 @@ it starts. Credentials never go in the URL, where every `ps`
 would show them: npm reads its token from `~/.npmrc`, and uv reads a login
 from `~/.netrc`.
 
-`--max-per-profile` and `--max-per-machine` bound how many agents may run here
-at once, and default to 8 and 16. Pass `0` for no limit. A refused launch says
+#### How many agents run here
+
+Two caps bound how many agents run here at once: one per account (profile),
+one for the whole machine. `0` is no limit for either. A refused launch says
 why in the panel and in this daemon's log.
 
-The server applies a cap of its own before a launch reaches the machine: 8
-agents per account on one machine unless the operator sets
-`machines.maxSessions`. That is a ceiling: the machine's page can set a lower
-cap for that machine, never a higher one. The lower of the server's cap and
-`--max-per-profile` is the one you meet.
+**The server sets the per-account cap.** It is 8 agents per account on one
+machine unless the operator sets `machines.maxSessions`
+(`AGENTRQ_MACHINES_MAX_SESSIONS`), and the machine's page can set a lower cap
+for that machine, never a higher one. The server sends that limit to the
+daemon when it connects and whenever the machine's cap changes, and the daemon
+applies it. **To cap one machine lower, set its own cap on its page.**
+
+The daemon's own setting matters only until the server's limit arrives, or
+with a server too old to send one. The first of these it has applies:
+
+1. the server's limit,
+2. `--max-per-profile`, when given on the command line,
+3. the `AGENTRQD_MAX_PER_PROFILE` environment variable,
+4. 8.
+
+The machine cap is `--max-per-machine`, else `AGENTRQD_MAX_PER_MACHINE`, else
+automatic: the largest per-account cap in force, never below 16, and no limit
+when any account has none. Automatic means a server limit of 24 is not held
+at 16; an explicit machine cap does hold it, and the machine's page then says
+so.
+
+Each variable must be a whole number, 0 or more; anything else stops
+`agentrqd serve` with a message naming the variable and its value. The daemon
+reports its caps, and where each came from, with every heartbeat; the
+machine's page shows the limit that actually applies, and names the agentrqd
+setting when that is lower than the server's. An agentrqd released before the
+server could send its limit (0.22.10 or older) keeps its own
+`--max-per-profile`, 8 unless set: the machine's page says so, and **Update
+daemon** fixes it with no flags and no manual step.
 
 Installation is at the top of this page; the archive carries the same steps as
 `INSTALL.md`, plus the systemd unit and the macOS LaunchAgent themselves.

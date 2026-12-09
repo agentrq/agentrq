@@ -38,6 +38,9 @@ type MachineManageController interface {
 	ApproveMachineUpdate(ctx context.Context, req entity.ApproveMachineUpdateRequest) (*entity.ApproveMachineUpdateResponse, error)
 	RestartDaemon(ctx context.Context, req entity.RestartDaemonRequest) (*entity.RestartDaemonResponse, error)
 	RecordMachineCommand(ctx context.Context, req entity.RecordMachineCommandRequest)
+	// MachineSessionLimit is the limit to send a machine's daemon, and the
+	// one that applies there; the daemon socket calls it.
+	MachineSessionLimit(ctx context.Context, req entity.MachineSessionLimitRequest) (*entity.MachineSessionLimitResponse, error)
 }
 
 // MachineMaxSessions is machines.maxSessions: the most agents one account may
@@ -63,6 +66,53 @@ func sessionLimit(m model.Machine) int {
 		return own
 	}
 	return ceiling
+}
+
+// appliedLimit is the cap that holds m: the server's, or the daemon's own when
+// that is lower, with the setting it comes from. A daemon too old to report
+// its caps is named, since its own may be lower.
+func appliedLimit(m model.Machine) (int, string) {
+	limit := sessionLimit(m)
+	if d := m.DaemonLimit; d != nil && *d > 0 && (limit == 0 || *d < limit) {
+		return *d, entity.SessionLimitSource(m.DaemonLimitFrom).String()
+	}
+	if entity.SessionLimitSource(m.DaemonLimitFrom) == entity.SessionLimitFromOlderDaemon {
+		return limit, entity.SessionLimitFromOlderDaemon.String()
+	}
+	return limit, ""
+}
+
+// daemonLimit is the cap among a daemon's own that holds it lowest, and which
+// one it is. Only its own: one from the server is the server's limit, read
+// fresh from the row, and the automatic machine cap is never below the
+// per-profile caps it is worked out from. A daemon that reports no caps is
+// an older one.
+func daemonLimit(c *entity.DaemonCaps) (*int, entity.SessionLimitSource) {
+	if c == nil {
+		return nil, entity.SessionLimitFromOlderDaemon
+	}
+	var limit *int
+	from := entity.SessionLimitFromServer
+	consider := func(n int, src entity.SessionLimitSource) {
+		if n > 0 && (limit == nil || n < *limit) {
+			limit, from = &n, src
+		}
+	}
+	switch c.PerProfileFrom {
+	case entity.DaemonCapFlag:
+		consider(c.PerProfile, entity.SessionLimitFromProfileFlag)
+	case entity.DaemonCapEnv:
+		consider(c.PerProfile, entity.SessionLimitFromProfileEnv)
+	case entity.DaemonCapDefault:
+		consider(c.PerProfile, entity.SessionLimitFromProfileDefault)
+	}
+	switch c.PerMachineFrom {
+	case entity.DaemonCapFlag:
+		consider(c.PerMachine, entity.SessionLimitFromMachineFlag)
+	case entity.DaemonCapEnv:
+		consider(c.PerMachine, entity.SessionLimitFromMachineEnv)
+	}
+	return limit, from
 }
 
 // checkMaxSessions refuses a cap the server's ceiling does not allow.
@@ -93,6 +143,7 @@ func toMachineView(m model.Machine, now time.Time, sessions int) entity.MachineV
 	if m.LastSeenAt != nil {
 		lastSeen = *m.LastSeenAt
 	}
+	applied, from := appliedLimit(m)
 	return entity.MachineView{
 		ID:               monoflake.ID(m.ID).String(),
 		Name:             m.Name,
@@ -107,7 +158,8 @@ func toMachineView(m model.Machine, now time.Time, sessions int) entity.MachineV
 		AvailableVersion: m.AvailableVersion,
 		Sessions:         sessions,
 		MaxSessions:      m.MaxSessions,
-		SessionLimit:     sessionLimit(m),
+		SessionLimit:     applied,
+		SessionLimitFrom: from,
 		SessionCeiling:   MachineMaxSessions,
 		Metrics:          toMetricsView(m),
 	}
@@ -265,6 +317,8 @@ func (c *controller) RecordMachineMetrics(ctx context.Context, req entity.Record
 		UptimeSec:    req.UptimeSec,
 		MetricsAt:    &at,
 	}
+	limit, from := daemonLimit(req.Caps)
+	m.DaemonLimit, m.DaemonLimitFrom = limit, uint8(from)
 	// Absent rather than empty when the platform has none, so the view can
 	// tell "no load average here" from "a load average of zero".
 	if len(req.LoadAvg) > 0 {
@@ -278,6 +332,20 @@ func (c *controller) RecordMachineMetrics(ctx context.Context, req entity.Record
 		}
 	}
 	return c.repository.RecordMachineMetrics(ctx, m)
+}
+
+// MachineSessionLimit is the limit to send a machine's daemon, and the one
+// that applies there.
+func (c *controller) MachineSessionLimit(ctx context.Context, req entity.MachineSessionLimitRequest) (*entity.MachineSessionLimitResponse, error) {
+	if req.MachineID == 0 || req.UserID == 0 {
+		return nil, fmt.Errorf("invalid id")
+	}
+	m, err := c.repository.GetMachine(ctx, req.MachineID, req.UserID)
+	if err != nil {
+		return nil, err
+	}
+	applied, from := appliedLimit(m)
+	return &entity.MachineSessionLimitResponse{Limit: sessionLimit(m), Applied: applied, From: from}, nil
 }
 
 func (c *controller) ListMachines(ctx context.Context, req entity.ListMachinesRequest) (*entity.ListMachinesResponse, error) {

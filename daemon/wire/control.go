@@ -36,6 +36,9 @@ const (
 	// OpSessionAsking says a session's agent has shown a question waiting for a
 	// person for a while, or no longer does. An older backend ignores it.
 	OpSessionAsking Op = "sessionAsking" // daemon → backend
+	// OpSessionLimit is the most agents the server lets this machine's
+	// account run there. An older daemon ignores it and keeps its own caps.
+	OpSessionLimit Op = "sessionLimit" // backend → daemon
 )
 
 // Control is the envelope every control message shares.
@@ -181,7 +184,37 @@ type Heartbeat struct {
 	// Activity is what each session's terminal says about its agent: the
 	// only place a usage-limit pause shows, since a paused agent calls nothing.
 	Activity []SessionActivity `json:"activity,omitempty"`
+
+	// Caps are the session caps this daemon applies to the profile on the
+	// socket, and where each came from. Absent from an older daemon.
+	Caps *SessionCaps `json:"caps,omitempty"`
 }
+
+// SessionLimit is the payload of [OpSessionLimit]. 0 is no cap.
+type SessionLimit struct {
+	Limit int `json:"limit"`
+}
+
+// SessionCaps are a daemon's caps in force: PerProfile for the profile on the
+// socket, PerMachine for the whole machine, 0 for no cap. Each From is one
+// of the CapFrom constants.
+type SessionCaps struct {
+	PerProfile     int    `json:"perProfile"`
+	PerProfileFrom string `json:"perProfileFrom"`
+	PerMachine     int    `json:"perMachine"`
+	PerMachineFrom string `json:"perMachineFrom"`
+}
+
+// Where a cap in [SessionCaps] came from: the server's [OpSessionLimit], a
+// command-line flag, an environment variable, the daemon's built-in default,
+// or, for the machine cap alone, worked out from the per-profile caps.
+const (
+	CapFromServer  = "server"
+	CapFromFlag    = "flag"
+	CapFromEnv     = "env"
+	CapFromDefault = "default"
+	CapFromAuto    = "auto"
+)
 
 // SessionActivity is one session's terminal, as the heartbeat reports it.
 type SessionActivity struct {

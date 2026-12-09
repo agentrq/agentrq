@@ -1124,3 +1124,51 @@ func TestAResizeThatCannotRepaintLeavesTheScreen(t *testing.T) {
 	h.link.streams.remove(7)
 	h.link.resizeScreen(resizeFrame(t, 7, 90, 20))
 }
+
+// The server's limit reaches the supervisor and comes straight back in a
+// heartbeat, sent at once rather than at the next interval, with where it
+// came from; the same limit again sends nothing, and a limit the daemon
+// cannot read changes nothing.
+func TestTheServersLimitRoundTrips(t *testing.T) {
+	b := newBackend(t)
+	h := start(t, b, func(l *Link) {
+		l.HeartbeatEvery = time.Hour
+		l.Metrics = func() (wire.Heartbeat, bool) { return wire.Heartbeat{MemTotal: 1}, true }
+	})
+	caps := func() []wire.SessionCaps {
+		var out []wire.SessionCaps
+		for _, c := range b.controls(t, wire.OpHeartbeat) {
+			var hb wire.Heartbeat
+			_ = json.Unmarshal(c.Body, &hb)
+			if hb.Caps != nil {
+				out = append(out, *hb.Caps)
+			}
+		}
+		return out
+	}
+	waitFor(t, func() bool { return len(caps()) == 1 }, "the first heartbeat carried no caps")
+	if got, want := caps()[0], (wire.SessionCaps{PerProfile: 0, PerProfileFrom: "flag", PerMachine: 0, PerMachineFrom: "flag"}); got != want {
+		t.Errorf("caps before the server's limit = %+v, want %+v", got, want)
+	}
+
+	b.send(t, controlFrame(t, wire.OpSessionLimit, wire.SessionLimit{Limit: 24}))
+	waitFor(t, func() bool { return len(caps()) == 2 }, "no heartbeat followed the server's limit")
+	if got, want := caps()[1], (wire.SessionCaps{PerProfile: 24, PerProfileFrom: "server", PerMachine: 0, PerMachineFrom: "flag"}); got != want {
+		t.Errorf("caps after the server's 24 = %+v, want %+v", got, want)
+	}
+	if own, _ := h.sup.Caps("work"); own.Limit != 24 {
+		t.Errorf("the supervisor's cap = %+v, want the server's 24", own)
+	}
+
+	b.send(t, controlFrame(t, wire.OpSessionLimit, wire.SessionLimit{Limit: 24}))
+	b.send(t, controlFrame(t, wire.OpSessionLimit, wire.SessionLimit{Limit: -3}))
+	b.send(t, controlFrame(t, wire.OpSessionLimit, "twenty"))
+	b.send(t, controlFrame(t, wire.OpSessionLimit, wire.SessionLimit{Limit: 10}))
+	waitFor(t, func() bool { return len(caps()) >= 3 }, "no heartbeat followed the server's 10")
+	if got := caps(); len(got) != 3 || got[2].PerProfile != 10 {
+		t.Errorf("heartbeats after 24 again, -3, a string and 10 = %+v, want one more, for 10", got)
+	}
+	if own, _ := h.sup.Caps("work"); own != (supervisor.Cap{Limit: 10, From: "server"}) {
+		t.Errorf("the supervisor's cap = %+v, want the server's 10", own)
+	}
+}

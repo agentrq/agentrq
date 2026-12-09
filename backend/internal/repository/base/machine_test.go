@@ -198,6 +198,22 @@ func TestRecordMachineMetrics(t *testing.T) {
 		m.UptimeSec != 60 || string(m.Disks) != `[{"mount":"/"}]` || m.MetricsAt == nil || m.Name != "kept" {
 		t.Errorf("machine after metrics = %+v", m)
 	}
+
+	// The daemon's own cap that holds the machine, and a later heartbeat
+	// with none clears it.
+	sixteen := 16
+	if err := repo.RecordMachineMetrics(ctx, model.Machine{ID: 1, MetricsAt: &at, DaemonLimit: &sixteen, DaemonLimitFrom: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ = repo.GetMachine(ctx, 1, memUserID); m.DaemonLimit == nil || *m.DaemonLimit != 16 || m.DaemonLimitFrom != 4 {
+		t.Errorf("daemon limit stored as %v from %d, want 16 from 4", m.DaemonLimit, m.DaemonLimitFrom)
+	}
+	if err := repo.RecordMachineMetrics(ctx, model.Machine{ID: 1, MetricsAt: &at}); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ = repo.GetMachine(ctx, 1, memUserID); m.DaemonLimit != nil || m.DaemonLimitFrom != 0 {
+		t.Errorf("daemon limit after a heartbeat with none = %v from %d, want none", m.DaemonLimit, m.DaemonLimitFrom)
+	}
 }
 
 // A workspace's live sessions are every agent it runs, newest first, and

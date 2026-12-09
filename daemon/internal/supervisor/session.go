@@ -180,13 +180,14 @@ type Supervisor struct {
 	// default logger.
 	Log *slog.Logger
 
-	// PerProfile caps one account. WholeMachine caps the box.
+	// caps hold one account and the box; see [Caps].
 	//
-	// The second is the one that protects anything. CPU and memory are
+	// The machine cap is the one that protects anything. CPU and memory are
 	// physical and shared, and two accounts that cannot see each other will
 	// otherwise exhaust a machine neither believes it is overloading.
-	perProfile   int
-	wholeMachine int
+	caps Caps
+	// serverLimits are the limits each profile's server sent, under mu.
+	serverLimits map[string]int
 
 	// Home is the user's home folder, for ~; empty means os.UserHomeDir.
 	Home string
@@ -218,12 +219,20 @@ type Supervisor struct {
 	returning map[uint64]string
 }
 
-// New makes a supervisor.
+// New makes a supervisor with both caps set, as flags would.
 func New(start Starter, perProfile, wholeMachine int) *Supervisor {
+	return NewWithCaps(start, Caps{
+		PerProfile: Cap{Limit: perProfile, From: wire.CapFromFlag},
+		PerMachine: &Cap{Limit: wholeMachine, From: wire.CapFromFlag},
+	})
+}
+
+// NewWithCaps makes a supervisor.
+func NewWithCaps(start Starter, caps Caps) *Supervisor {
 	return &Supervisor{
 		start:             start,
-		perProfile:        perProfile,
-		wholeMachine:      wholeMachine,
+		caps:              caps,
+		serverLimits:      map[string]int{},
 		finishedRetention: FinishedRetention,
 		sessions:          map[uint64]*Session{},
 		profiles:          map[uint64]string{},
@@ -552,13 +561,13 @@ func (s *Supervisor) checkCapacityLocked(profile string) error {
 	// The limit is named as well as the count. The reason reaches a person, in
 	// a toast that is the only place they will see it, and "8 running" without
 	// "the limit is 8" reads as a fact rather than as something to act on.
-	if s.wholeMachine > 0 && machine >= s.wholeMachine {
+	if whole := s.machineCapLocked().Limit; whole > 0 && machine >= whole {
 		return fmt.Errorf("%w: %d already running on this machine, and the limit is %d",
-			ErrAtCapacity, machine, s.wholeMachine)
+			ErrAtCapacity, machine, whole)
 	}
-	if s.perProfile > 0 && forProfile >= s.perProfile {
+	if own := s.profileCapLocked(profile).Limit; own > 0 && forProfile >= own {
 		return fmt.Errorf("%w: %d already running for profile %q, and the limit is %d",
-			ErrAtCapacity, forProfile, profile, s.perProfile)
+			ErrAtCapacity, forProfile, profile, own)
 	}
 	return nil
 }

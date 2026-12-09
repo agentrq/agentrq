@@ -33,8 +33,11 @@ pseudo-terminals, and streams them to the browser.
   finished session stays in the supervisor's map so its exit can still be
   reported and `Forget` is never called, so counting the map refused new agents
   on a machine running none. Skip terminal states, as `Running`, `Live` and
-  `Dirs` already do. The numbers themselves are `--max-per-profile` and
-  `--max-per-machine`, defaulting to the constants in `serve.go`.
+  `Dirs` already do. **The per-profile number is the server's once it sends
+  `sessionLimit`** (hello, a cap change, a heartbeat reporting another): flag,
+  env and default count only before that, or the operator's limit stops at 8.
+  The machine cap with no flag or env is the largest per-profile cap in force,
+  never below 16, or a server limit of 24 stops at 16.
   The server checks the per-profile cap first, in `agentlaunch` (a profile is
   one machine row): the row's `MaxSessions`, held to `machines.maxSessions` as
   a ceiling, since the owner sets the row and the operator the ceiling. The
