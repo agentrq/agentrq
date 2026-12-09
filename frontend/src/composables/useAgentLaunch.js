@@ -389,10 +389,13 @@ export function usedAcpAgents() {
 const SAFE_PARAM = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 
 /**
- * What the daemon accepts as a model id, mirroring its `safeModel`: wider than
- * a name, since gateways list models as `provider/model:variant` (#1421).
+ * What the daemon accepts as a model id, mirroring its `safeModel`: the id
+ * comes from the agent's own list, and agents make them up (Cursor's are
+ * variant strings), so only a flag, a control character or one cmd.exe or a
+ * shell gives a meaning is refused.
  */
-const SAFE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/
+// eslint-disable-next-line no-control-regex
+const SAFE_MODEL = /^[A-Za-z0-9][^\x00-\x1f\x7f"'`$%^&|<>!;\\]{0,255}$/u
 
 /**
  * Whether an agent can be started for this workspace, and if not, why.
@@ -536,7 +539,7 @@ export function machineEligibility(machine) {
 
 const BAD_SHAPE_REASON = (field) =>
   field === 'model'
-    ? 'That model has characters the daemon will not accept: letters, digits and . _ - : / @ +, starting with a letter or digit.'
+    ? 'That model has characters the daemon will not accept: it starts with a letter or digit, and holds no control character or any of " \' ` $ % ^ & | < > ! ; \\'
     : `That ${field} has characters the daemon will not accept: letters, digits, dot, dash and underscore, starting with a letter or digit.`
 
 /** Whether `value` is a shape the daemon accepts for `field`. */
