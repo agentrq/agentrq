@@ -24,6 +24,7 @@ import (
 // fakeLink records every call a WorkspaceServer makes on a link.
 type fakeLink struct {
 	id      string
+	token   string
 	owns    map[int64]bool
 	free    int
 	hasTask map[int64]bool
@@ -91,6 +92,8 @@ func (l *fakeLink) SetEffort(_ context.Context, sessionID, configID, effort stri
 }
 
 func (l *fakeLink) Dispatch(taskID int64) (bool, int) { return l.owns[taskID], l.free }
+
+func (l *fakeLink) Token() string { return l.token }
 
 // recorded returns a copy of what the link was handed, safe to read while a
 // goroutine may still be calling it.

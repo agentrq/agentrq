@@ -37,6 +37,10 @@ type Link interface {
 	// and how many more turns it could start right now: 1 when it is idle,
 	// else 0, since a link runs one turn at a time.
 	Dispatch(taskID int64) (owns bool, free int)
+	// Token is the workspace token the link's bridge presented, which its
+	// agent is handed for the workspace's tools. An MCP stream opened with it
+	// is that agent fetching its tools, never another agent.
+	Token() string
 }
 
 // Attachment is a file a message carries, named by the public link anyone can

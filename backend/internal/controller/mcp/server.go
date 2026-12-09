@@ -196,7 +196,8 @@ type WorkspaceServer struct {
 	agentIdentitiesMu sync.RWMutex
 	agentIdentities   map[string]agentlink.ClientInfo // sessionID -> the agent a gateway says it drives
 	streamingMu       sync.RWMutex
-	streaming         map[string]int // sessionID -> how many streams it currently holds
+	streaming         map[string]int    // sessionID -> how many streams it currently holds
+	streamTokens      map[string]string // sessionID -> the token its stream presented
 	elicitationsMu    sync.Mutex
 	elicitations      map[string]chan elicitationResponse // requestID -> channel the waiting elicit tool call blocks on
 	metadataMu        sync.RWMutex
@@ -690,6 +691,7 @@ func (ps *WorkspaceServer) Handler() http.Handler {
 			// gateways attached, "something is connected" cannot say whose
 			// snapshot is still worth serving.
 			ps.addStreamingSession(sessID)
+			ps.setStreamToken(sessID, bearerToken(r))
 			ps.refreshConnected()
 			if count == 1 {
 				ps.emitTelemetry(r.Context(), ActionMCPConnect, "connect", clientIdentityFromHTTPRequest(r))
@@ -827,16 +829,48 @@ func (ps *WorkspaceServer) removeStreamingSession(sessID string) {
 	defer ps.streamingMu.Unlock()
 	if ps.streaming[sessID] <= 1 {
 		delete(ps.streaming, sessID)
+		delete(ps.streamTokens, sessID)
 		return
 	}
 	ps.streaming[sessID]--
 }
 
-// isStreaming reports whether a session still has a stream open.
+// setStreamToken records the token a session's stream presented.
+func (ps *WorkspaceServer) setStreamToken(sessID, token string) {
+	ps.streamingMu.Lock()
+	defer ps.streamingMu.Unlock()
+	if ps.streamTokens == nil {
+		ps.streamTokens = make(map[string]string)
+	}
+	ps.streamTokens[sessID] = token
+}
+
+// isStreaming reports whether a session still has a stream open as an agent.
+// A native agent may stream from the workspace's MCP server too, for its
+// tools, with its link's token: counted, that stream is a second agent, which
+// tasks are then routed to and which never runs them.
 func (ps *WorkspaceServer) isStreaming(sessID string) bool {
 	ps.streamingMu.RLock()
-	defer ps.streamingMu.RUnlock()
-	return ps.streaming[sessID] > 0
+	n, token := ps.streaming[sessID], ps.streamTokens[sessID]
+	ps.streamingMu.RUnlock()
+	return n > 0 && !ps.isLinkToken(token)
+}
+
+// isLinkToken reports whether an attached link presented token.
+func (ps *WorkspaceServer) isLinkToken(token string) bool {
+	return token != "" && slices.ContainsFunc(ps.agentLinks(), func(l agentlink.Link) bool { return l.Token() == token })
+}
+
+// bearerToken is the token a request presented, as the MCP handler reads it:
+// the token parameter, else the bearer header.
+func bearerToken(r *http.Request) string {
+	if token := r.URL.Query().Get("token"); token != "" {
+		return token
+	}
+	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		return token
+	}
+	return ""
 }
 
 // streamingSessionIDs lists the sessions that are actually reachable.
