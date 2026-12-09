@@ -92,6 +92,9 @@ func toolNameOf(name, kind, title string) string {
 	if m := atCall.FindStringSubmatch(title); m != nil {
 		return "mcp__" + m[1] + "__" + m[2]
 	}
+	if m := underscoredCall.FindStringSubmatch(title); m != nil {
+		return "mcp__" + m[1] + "__" + m[2]
+	}
 	if n, ok := toolKindNames[kind]; ok {
 		return n
 	}

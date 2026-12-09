@@ -147,6 +147,9 @@ func withCurrent(models []agentlink.Model, id string) []agentlink.Model {
 var (
 	autoApprovingMode = regexp.MustCompile(`(?i)auto|full[\s_-]?access|danger|bypass|yolo|never|always`)
 	humanApprovalMode = regexp.MustCompile(`(?i)ask|approval|approve|manual|prompt|review|read[\s_-]?only`)
+	// planMode only plans: it refuses the tools a task needs, the workspace's
+	// own among them, so it is taken only when nothing else asks.
+	planMode = regexp.MustCompile(`(?i)\bplan`)
 )
 
 func describeMode(m sessionMode) string {
@@ -172,6 +175,11 @@ func humanMode(modes *sessionModeState) string {
 	}
 	for _, m := range candidates {
 		if humanApprovalMode.MatchString(describeMode(m)) {
+			return m.ID
+		}
+	}
+	for _, m := range candidates {
+		if !planMode.MatchString(m.ID + " " + m.Name) {
 			return m.ID
 		}
 	}
