@@ -204,3 +204,35 @@ func modeAsks(modes *sessionModeState, id string) bool {
 	}
 	return false
 }
+
+// pickableModes are the modes a person may pick: the ones that ask the human.
+func pickableModes(modes *sessionModeState) []agentlink.Mode {
+	out := []agentlink.Mode{}
+	for _, m := range modes.AvailableModes {
+		if !autoApprovingMode.MatchString(describeMode(m)) {
+			out = append(out, agentlink.Mode{ID: m.ID, Name: m.Name, Description: m.Description})
+		}
+	}
+	return out
+}
+
+// findMode is the mode a person named: by its id or its name, in any case
+// and with or without the name's spaces.
+func findMode(modes []agentlink.Mode, named string) (agentlink.Mode, bool) {
+	squash := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), "")) }
+	want := squash(named)
+	for _, m := range modes {
+		if squash(m.ID) == want || squash(m.Name) == want {
+			return m, true
+		}
+	}
+	return agentlink.Mode{}, false
+}
+
+// modeName is a mode's name, else its id.
+func modeName(m agentlink.Mode) string {
+	if name := strings.TrimSpace(m.Name); name != "" {
+		return name
+	}
+	return m.ID
+}

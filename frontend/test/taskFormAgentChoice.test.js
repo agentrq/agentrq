@@ -116,12 +116,12 @@ describe('the New Task form\'s model and effort', () => {
 
   it('of a scheduled task are shown, and sent back on its edit', async () => {
     api.getTask.mockResolvedValue({ task: { id: 't1', title: 'Nightly', body: 'b', assignee: 'agent', cronSchedule: '0 9 * * *',
-      chosenAgent: 'codex-acp', chosenModel: 'gpt-5-mini', chosenEffort: 'low' } })
+      chosenAgent: 'codex-acp', chosenModel: 'gpt-5-mini', chosenEffort: 'low', chosenMode: 'plan' } })
     const el = await mount({ id: 'ws1', taskId: 't1' })
     expect(chipLabel()).toBe('GPT-5 mini · Low')
     el.querySelector('#taskForm').dispatchEvent(new Event('submit', { cancelable: true }))
     await settle()
-    expect(api.updateScheduledTask.mock.calls[0].at(-1)).toEqual({ agent: 'codex-acp', model: 'gpt-5-mini', effort: 'low' })
+    expect(api.updateScheduledTask.mock.calls[0].at(-1)).toEqual({ agent: 'codex-acp', model: 'gpt-5-mini', effort: 'low', mode: 'plan' })
   })
 
   it('of a scheduled task with none stay none', async () => {

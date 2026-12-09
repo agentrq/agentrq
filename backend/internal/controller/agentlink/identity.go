@@ -40,10 +40,12 @@ type ClientInfo struct {
 }
 
 // AgentState is one agent attached to a workspace, with the models, reasoning
-// levels and commands its own session last offered; nil where it offered none.
+// levels, modes and commands its own session last offered; nil where it
+// offered none.
 type AgentState struct {
 	ClientInfo
 	Models   *ModelsSnapshot
 	Effort   *EffortSnapshot
+	Mode     *ModeSnapshot
 	Commands *CommandsSnapshot
 }

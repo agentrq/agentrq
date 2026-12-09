@@ -1283,7 +1283,7 @@ func TestUpdateScheduledTask_Success(t *testing.T) {
 
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status", "CronSchedule", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID").Return(updated, nil)
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status", "CronSchedule", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID").Return(updated, nil)
 
 	resp, err := e.controller.UpdateScheduledTask(context.Background(), entity.UpdateScheduledTaskRequest{
 		WorkspaceID: 1, TaskID: 10, Title: "new title", CronSchedule: "0 9 * * 1", UserID: testUserIDStr,
@@ -1304,7 +1304,7 @@ func TestUpdateScheduledTask_NotStartedToCron(t *testing.T) {
 
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status", "CronSchedule", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID").DoAndReturn(func(ctx context.Context, m model.Task, _ ...string) (model.Task, error) {
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status", "CronSchedule", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID").DoAndReturn(func(ctx context.Context, m model.Task, _ ...string) (model.Task, error) {
 		if m.Status != "cron" {
 			t.Errorf("expected status 'cron', got %s", m.Status)
 		}
@@ -1359,7 +1359,7 @@ func TestUpdateScheduledTask_AllowsSubHourlyCronWithHumanAudience(t *testing.T) 
 	updated := model.Task{ID: 10, WorkspaceID: 1, Status: "cron", CronSchedule: "*/15 * * * *"}
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(task, nil)
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status", "CronSchedule", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID").DoAndReturn(func(ctx context.Context, m model.Task, _ ...string) (model.Task, error) {
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status", "CronSchedule", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID").DoAndReturn(func(ctx context.Context, m model.Task, _ ...string) (model.Task, error) {
 		if m.CronSchedule != "*/15 * * * *" {
 			return model.Task{}, fmt.Errorf("expected sub-hourly cron schedule, got %s", m.CronSchedule)
 		}

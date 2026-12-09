@@ -51,6 +51,8 @@ type EngineDeps struct {
 	// OnStreamed counts a turn whose answer or reasoning was shown as the
 	// agent wrote it.
 	OnStreamed func(ctx context.Context, workspaceID int64, userID string)
+	// OnModeSelect counts a mode picked with /mode.
+	OnModeSelect func(ctx context.Context, workspaceID int64, userID string)
 }
 
 // update is one item of the ordered update queue: a notification; a barrier
@@ -107,6 +109,7 @@ type engineV1 struct {
 	idlePending     chan struct{} // closed when the idle session has opened (or failed)
 	preferredModel  string
 	preferredEffort string
+	preferredMode   string // the mode last picked, which new sessions are put in
 	commands        *agentlink.CommandsReport
 	attached        bool
 	permissions     map[string]*pendingPermission      // by request id
@@ -256,6 +259,10 @@ func (e *engineV1) attach() {
 	e.mu.Lock()
 	e.attached = true
 	idle, commands := e.idle, e.commands
+	var own []agentlink.Command
+	if commands == nil {
+		own = e.withOwnCommands(idle, nil)
+	}
 	e.mu.Unlock()
 	if e.agent.Name != "" {
 		e.ws.HandleAgentIdentity(e.ctx, e.linkID, e.agent)
@@ -263,9 +270,10 @@ func (e *engineV1) attach() {
 	if idle != nil {
 		e.reportModels(idle)
 		e.reportEffort(idle)
+		e.reportModes(idle)
 	}
-	if commands == nil && supported(e.caps.Auth.Logout) {
-		p := agentlink.CommandsReport{Commands: []agentlink.Command{logoutCommand}}
+	if len(own) > 0 {
+		p := agentlink.CommandsReport{Commands: own}
 		if idle != nil {
 			p.SessionID = idle.id
 		}

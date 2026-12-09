@@ -5,7 +5,8 @@
 // Package taskagent names the agents, and the models they run, that change a
 // task's status or run its session, and the reasoning levels they run at.
 //
-// A name is stored once, in the agents, agent_models or agent_efforts table,
+// A name is stored once, in the agents, agent_models, agent_efforts or
+// agent_modes table,
 // under the hash of the name, and a task's history or session carries only
 // the ID. The names live in kv,
 // which is filled from the tables at startup and on every miss, so a lookup
@@ -56,6 +57,12 @@ type (
 		// Efforts returns the reasoning levels filed under the given IDs, as
 		// Names does.
 		Efforts(ctx context.Context, ids []int64) (map[int64]string, error)
+		// RegisterMode files a session mode's name and returns its ID, 0 for
+		// none.
+		RegisterMode(ctx context.Context, name string) int64
+		// Modes returns the session modes filed under the given IDs, as Names
+		// does.
+		Modes(ctx context.Context, ids []int64) (map[int64]string, error)
 		// Close writes the names still pending and stops.
 		Close()
 	}
@@ -76,6 +83,7 @@ type (
 		pendingAgents  map[int64]string
 		pendingModels  map[int64]string
 		pendingEfforts map[int64]string
+		pendingModes   map[int64]string
 
 		stop      chan struct{}
 		closeOnce sync.Once
@@ -92,12 +100,14 @@ const (
 	maxAgentName  = 32
 	maxModelName  = 255
 	maxEffortName = 32
+	maxModeName   = 32
 	// maxPending is how many new names per table one batch takes.
 	maxPending = 1000
 
 	agentKeyPrefix  = "agent:"
 	modelKeyPrefix  = "agent_model:"
 	effortKeyPrefix = "agent_effort:"
+	modeKeyPrefix   = "agent_mode:"
 )
 
 func New(p Params) Controller {
@@ -111,6 +121,7 @@ func New(p Params) Controller {
 		pendingAgents:  make(map[int64]string),
 		pendingModels:  make(map[int64]string),
 		pendingEfforts: make(map[int64]string),
+		pendingModes:   make(map[int64]string),
 		stop:           make(chan struct{}),
 	}
 }
@@ -136,6 +147,13 @@ func (c *controller) Start(ctx context.Context) error {
 	}
 	for _, e := range efforts {
 		c.kv.Set(ctx, effortKey(e.ID), e.Name)
+	}
+	modes, err := c.repository.ListAgentModes(ctx, nil)
+	if err != nil {
+		return err
+	}
+	for _, m := range modes {
+		c.kv.Set(ctx, modeKey(m.ID), m.Name)
 	}
 
 	c.wg.Add(1)
@@ -189,6 +207,30 @@ func (c *controller) Efforts(ctx context.Context, ids []int64) (map[int64]string
 		}
 	}
 	return efforts, nil
+}
+
+func (c *controller) RegisterMode(ctx context.Context, name string) int64 {
+	if name = truncateName(name, maxModeName); name == "" {
+		return 0
+	}
+	id := nameID(name)
+	c.cacheAndQueue(ctx, modeKey(id), c.pendingModes, id, name)
+	return id
+}
+
+func (c *controller) Modes(ctx context.Context, ids []int64) (map[int64]string, error) {
+	modes, missing := c.cachedNames(ctx, modeKey, ids)
+	if len(missing) > 0 {
+		rows, err := c.repository.ListAgentModes(ctx, missing)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			c.kv.Set(ctx, modeKey(r.ID), r.Name)
+			modes[r.ID] = r.Name
+		}
+	}
+	return modes, nil
 }
 
 // cacheAndQueue puts a name kv does not have yet in kv, and queues it for the
@@ -255,8 +297,8 @@ func (c *controller) worker() {
 // them whether or not the write succeeded.
 func (c *controller) writePending() {
 	c.mu.Lock()
-	pendingAgents, pendingModels, pendingEfforts := c.pendingAgents, c.pendingModels, c.pendingEfforts
-	c.pendingAgents, c.pendingModels, c.pendingEfforts = make(map[int64]string), make(map[int64]string), make(map[int64]string)
+	pendingAgents, pendingModels, pendingEfforts, pendingModes := c.pendingAgents, c.pendingModels, c.pendingEfforts, c.pendingModes
+	c.pendingAgents, c.pendingModels, c.pendingEfforts, c.pendingModes = make(map[int64]string), make(map[int64]string), make(map[int64]string), make(map[int64]string)
 	c.mu.Unlock()
 
 	// Not the app's context: this also runs at shutdown, after it is cancelled.
@@ -289,6 +331,15 @@ func (c *controller) writePending() {
 			zlog.Warn().Err(err).Int("count", len(efforts)).Msg("[taskagent] could not write new reasoning levels; dropped them, they stay named in memory until restart")
 		}
 	}
+	if len(pendingModes) > 0 {
+		modes := make([]model.AgentMode, 0, len(pendingModes))
+		for id, name := range pendingModes {
+			modes = append(modes, model.AgentMode{ID: id, Name: name})
+		}
+		if err := c.repository.CreateAgentModes(ctx, modes); err != nil {
+			zlog.Warn().Err(err).Int("count", len(modes)).Msg("[taskagent] could not write new session modes; dropped them, they stay named in memory until restart")
+		}
+	}
 }
 
 // cachedNames returns the names kv holds for ids, and the IDs it does not.
@@ -311,6 +362,7 @@ func (c *controller) cachedNames(ctx context.Context, key func(int64) string, id
 func agentKey(id int64) string  { return agentKeyPrefix + strconv.FormatInt(id, 10) }
 func modelKey(id int64) string  { return modelKeyPrefix + strconv.FormatInt(id, 10) }
 func effortKey(id int64) string { return effortKeyPrefix + strconv.FormatInt(id, 10) }
+func modeKey(id int64) string   { return modeKeyPrefix + strconv.FormatInt(id, 10) }
 
 // truncateName trims a name and cuts it to max characters.
 func truncateName(name string, max int) string {

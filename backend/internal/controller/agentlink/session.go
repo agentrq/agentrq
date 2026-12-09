@@ -19,6 +19,7 @@ type Session struct {
 type Choice struct {
 	Model  string
 	Effort string
+	Mode   string
 }
 
 // The states a task's session reports while it is being taken up again: by a

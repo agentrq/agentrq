@@ -402,6 +402,10 @@ func (e *engineV1) runTurn(d delivery) {
 		e.setIdle(s)
 		return
 	}
+	if named, ok := modeCommandOf(d.content); ok && e.modeCommand(d.taskID, s, named) {
+		e.setIdle(s)
+		return
+	}
 	if err := e.ws.MarkTaskOngoing(e.ctx, e.linkID, d.taskID); err != nil {
 		zlog.Warn().Err(err).Int64("task_id", d.taskID).Msg("acp v1: could not mark the task ongoing; prompting anyway")
 	}
@@ -927,7 +931,7 @@ func normalizeCommands(in []availableCommand) []agentlink.Command {
 // reports them now when the link is up. An empty list withdraws the menu.
 func (e *engineV1) setCommands(s *session, commands []agentlink.Command) {
 	e.mu.Lock()
-	p := agentlink.CommandsReport{TaskID: b62(s.taskID), SessionID: s.id, Commands: e.withLogout(commands)}
+	p := agentlink.CommandsReport{TaskID: b62(s.taskID), SessionID: s.id, Commands: e.withOwnCommands(s, commands)}
 	e.commands = &p
 	attached := e.attached
 	e.mu.Unlock()

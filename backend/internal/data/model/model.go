@@ -103,13 +103,14 @@ type (
 		// AgentNoteID is the AgentNote the agent was last handed this task
 		// with, zero when no hand-off has been recorded.
 		AgentNoteID int64
-		// AgentID, AgentModelID and AgentEffortID are the agent, model and
-		// reasoning level the task was created to run on, filed under their
-		// names' hashes in agents, agent_models and agent_efforts; zero for
-		// no choice.
+		// AgentID, AgentModelID, AgentEffortID and AgentModeID are the agent,
+		// model, reasoning level and session mode the task was created to run
+		// on, filed under their names' hashes in agents, agent_models,
+		// agent_efforts and agent_modes; zero for no choice.
 		AgentID       int64
 		AgentModelID  int64
 		AgentEffortID int64
+		AgentModeID   int64 `gorm:"not null;default:0"`
 	}
 
 	// TaskAttachment names an attachment of a task or of one of its
@@ -590,6 +591,13 @@ type (
 		Name      string `gorm:"type:varchar(32)"`
 		CreatedAt time.Time
 	}
+	// AgentMode is the session modes (Plan, Ask…) a task was created to run
+	// in, filed as AgentEffort files reasoning levels.
+	AgentMode struct {
+		ID        int64  `gorm:"primaryKey;autoIncrement:false"`
+		Name      string `gorm:"type:varchar(32)"`
+		CreatedAt time.Time
+	}
 
 	// AgentNote is a workspace's notes as an agent was handed them with a
 	// task, once per account per text: ID is AgentNoteID(UserID, Text).
@@ -1066,6 +1074,9 @@ const (
 	ActionIDSessionAsking
 	// An issue report handed on to GitHub; browser-reported.
 	ActionIDUIIssueReport
+	// A mode picked for a native ACP agent's session, from the picker or
+	// with /mode; emitted by the backend.
+	ActionIDAgentModeSelect
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

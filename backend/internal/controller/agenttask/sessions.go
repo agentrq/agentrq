@@ -25,6 +25,7 @@ type Names interface {
 	Names(ctx context.Context, agentIDs, modelIDs []int64) (agents, models map[int64]string, err error)
 	RegisterEffort(ctx context.Context, name string) int64
 	Efforts(ctx context.Context, ids []int64) (map[int64]string, error)
+	Modes(ctx context.Context, ids []int64) (map[int64]string, error)
 }
 
 // Sessions keeps the agent session each task of the workspace last ran on,
@@ -66,7 +67,7 @@ func (s Sessions) Save(ctx context.Context, taskID int64, a agentlink.Session) e
 		s.c.workspaceID, s.c.uid())
 }
 
-// Choice reads the model and reasoning level a task was created to run on,
+// Choice reads the model, reasoning level and mode a task was created to run on,
 // when it was created for agent; false when it was not, or could not be read.
 // A model or level whose name is no longer known comes back empty.
 func (s Sessions) Choice(ctx context.Context, taskID int64, agent string) (agentlink.Choice, bool) {
@@ -86,6 +87,9 @@ func (s Sessions) Choice(ctx context.Context, taskID int64, agent string) (agent
 	}
 	if efforts, err := s.c.Names.Efforts(ctx, []int64{m.AgentEffortID}); err == nil {
 		c.Effort = efforts[m.AgentEffortID]
+	}
+	if modes, err := s.c.Names.Modes(ctx, []int64{m.AgentModeID}); err == nil {
+		c.Mode = modes[m.AgentModeID]
 	}
 	return c, true
 }

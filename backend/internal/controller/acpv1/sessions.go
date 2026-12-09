@@ -8,6 +8,8 @@ import (
 	"container/list"
 	"context"
 	"errors"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -32,6 +34,7 @@ type session struct {
 	effort      string
 	efforts     []agentlink.Effort
 	effortShown bool // the workspace was last told the session offers levels
+	modesShown  bool // the workspace was last told the session offers modes
 	proj        *projector
 	stopTurn    context.CancelFunc // gives up on the running turn's prompt; nil between turns
 	replaying   bool               // a load is replaying the conversation, which the task already has
@@ -167,7 +170,7 @@ func (e *engineV1) newSession(ctx context.Context, taskID int64, chosen agentlin
 		return nil, err
 	}
 	e.mu.Lock()
-	model, effort := e.preferredModel, e.preferredEffort
+	model, effort, mode := e.preferredModel, e.preferredEffort, e.preferredMode
 	s.pickModel, s.pickEffort = chosen.Model, chosen.Effort // a later restart puts it back on them
 	e.mu.Unlock()
 	if chosen.Model != "" {
@@ -176,7 +179,10 @@ func (e *engineV1) newSession(ctx context.Context, taskID int64, chosen agentlin
 	if chosen.Effort != "" {
 		effort = chosen.Effort
 	}
-	e.settle(ctx, s, model, effort)
+	if chosen.Mode != "" {
+		mode = chosen.Mode
+	}
+	e.settle(ctx, s, model, effort, mode)
 	return s, nil
 }
 
@@ -200,8 +206,9 @@ func (e *engineV1) registerSession(s *session) error {
 
 // settle puts a session that has just opened on the model and reasoning
 // level wanted, when it offers them and is not on them already, else tells
-// the workspace what it is on; then into a mode that asks the human.
-func (e *engineV1) settle(ctx context.Context, s *session, model, effort string) {
+// the workspace what it is on; then into the mode wanted, when it asks, else
+// into one that asks the human. A mode of "" keeps the session's own.
+func (e *engineV1) settle(ctx context.Context, s *session, model, effort, mode string) {
 	e.mu.Lock()
 	models, current := s.models, s.current
 	e.mu.Unlock()
@@ -219,10 +226,7 @@ func (e *engineV1) settle(ctx context.Context, s *session, model, effort string)
 		e.reportEffort(s)
 	}
 	if s.modes != nil {
-		e.mu.Lock()
-		current := s.modes.CurrentModeID
-		e.mu.Unlock()
-		e.enforceHumanMode(ctx, s, current)
+		e.settleMode(ctx, s, mode)
 	}
 }
 
@@ -304,7 +308,7 @@ func (e *engineV1) restoreSession(ctx context.Context, taskID int64, kept agentl
 	if kept.Effort != "" {
 		effort = kept.Effort
 	}
-	e.settle(ctx, s, model, effort)
+	e.settle(ctx, s, model, effort, "") // a restored session keeps its own mode
 	return s, nil
 }
 
@@ -352,19 +356,114 @@ func isLogout(content string) bool {
 	return strings.TrimSpace(line) == "/"+logoutCommand.Name
 }
 
-// withLogout lists /logout among the agent's commands when the agent can log
-// out, in place of any logout command of its own: the engine answers it.
-func (e *engineV1) withLogout(commands []agentlink.Command) []agentlink.Command {
-	if !supported(e.caps.Auth.Logout) {
+// withOwnCommands lists AgentRQ's own commands among the agent's, in place of
+// any of the agent's by the same name, since the engine answers them:
+// /logout when the agent can log out, /mode when s, the session the commands
+// came from, offers more than one mode a person may pick. e.mu is held.
+func (e *engineV1) withOwnCommands(s *session, commands []agentlink.Command) []agentlink.Command {
+	var own []agentlink.Command
+	if supported(e.caps.Auth.Logout) {
+		own = append(own, logoutCommand)
+	}
+	if s != nil && s.modes != nil {
+		if modes := pickableModes(s.modes); len(modes) > 1 {
+			ids := make([]string, len(modes))
+			for i, m := range modes {
+				ids[i] = m.ID
+			}
+			own = append(own, agentlink.Command{Name: modeCommandName, Description: modeCommandDescription, Hint: strings.Join(ids, " | ")})
+		}
+	}
+	if len(own) == 0 {
 		return commands
 	}
-	out := make([]agentlink.Command, 0, len(commands)+1)
+	out := make([]agentlink.Command, 0, len(commands)+len(own))
 	for _, c := range commands {
-		if c.Name != logoutCommand.Name {
+		if !slices.ContainsFunc(own, func(o agentlink.Command) bool { return o.Name == c.Name }) {
 			out = append(out, c)
 		}
 	}
-	return append(out, logoutCommand)
+	return append(out, own...)
+}
+
+// modeCommandName is AgentRQ's own /mode: typed as a task's message, it lists
+// the modes or switches the task's session to one, instead of prompting the
+// agent. Its menu hint lists the mode ids to type.
+const (
+	modeCommandName        = "mode"
+	modeCommandDescription = "Switch this task's session mode"
+)
+
+// modeCommandOf reads a delivery as /mode, with what it names, "" for none:
+// the command alone on its first line, with at most one word after it.
+func modeCommandOf(content string) (named string, ok bool) {
+	line, _, _ := strings.Cut(strings.TrimSpace(content), "\n")
+	fields := strings.Fields(line)
+	if len(fields) == 0 || fields[0] != "/"+modeCommandName || len(fields) > 2 {
+		return "", false
+	}
+	if len(fields) == 2 {
+		named = fields[1]
+	}
+	return named, true
+}
+
+// modeCommand answers /mode on a task's session, reporting false when the
+// session offers no choice of mode, for the agent to take it as a prompt.
+// Named nothing, it lists the modes; named one, it switches to it.
+func (e *engineV1) modeCommand(taskID int64, s *session, named string) bool {
+	e.mu.Lock()
+	var modes []agentlink.Mode
+	var current string
+	if s.modes != nil {
+		modes, current = pickableModes(s.modes), s.modes.CurrentModeID
+	}
+	e.mu.Unlock()
+	if len(modes) < 2 {
+		return false
+	}
+	m, found := findMode(modes, named)
+	switch {
+	case named == "":
+		e.note(taskID, modeList(modes, current))
+	case !found:
+		e.note(taskID, "No mode is named "+strconv.Quote(named)+". "+modeList(modes, current))
+	case m.ID == current:
+		e.note(taskID, "Already in "+modeName(m)+" mode.")
+	default:
+		if err := e.applyMode(e.ctx, s, m.ID); err != nil {
+			e.note(taskID, noteAnsweredWithError(errorText(err)))
+			return true
+		}
+		e.counted(e.deps.OnModeSelect)
+		e.note(taskID, "Switched to "+modeName(m)+" mode.")
+	}
+	return true
+}
+
+// modeList is the mode the session is in, then each a person may pick, one
+// a line: the id to type, its name and what the agent says it does.
+func modeList(modes []agentlink.Mode, current string) string {
+	head := "Switch with `/mode <id>`:"
+	if current != "" {
+		name := current
+		if m, ok := findMode(modes, current); ok {
+			name = modeName(m)
+		}
+		head = "Mode: **" + name + "**. " + head
+	}
+	lines := []string{head, ""}
+	for _, m := range modes {
+		line := "- `" + m.ID + "` " + modeName(m)
+		if m.ID == current {
+			line += " (current)"
+		}
+		if d := strings.TrimSpace(m.Description); d != "" {
+			line += ": " + d
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // logout runs a /logout delivery: the agent is asked to end its login, and
@@ -467,10 +566,11 @@ func (e *engineV1) openFor(ctx context.Context, taskID int64, lost error) (*sess
 	e.mu.Unlock()
 	switch {
 	case s != nil && hasChoice:
-		e.settle(ctx, s, chosen.Model, chosen.Effort) // reports what it is on, now the task's
+		e.settle(ctx, s, chosen.Model, chosen.Effort, chosen.Mode) // reports what it is on, now the task's
 	case s != nil:
 		e.reportModels(s) // now the task's
 		e.reportEffort(s)
+		e.reportModes(s)
 	default:
 		var err error
 		if s, err = e.newSession(ctx, taskID, chosen); err != nil { // registered busy
@@ -810,9 +910,7 @@ func (e *engineV1) enforceHumanMode(ctx context.Context, s *session, current str
 			Msg("acp v1: the agent offers no mode that defers approvals to the human; tool calls may run without AgentRQ approval")
 		return
 	}
-	if id == current {
-		return
-	}
+	// id asks and current does not, so they always differ.
 	if err := e.callWithin(ctx, methodSessionSetMode, setModeRequest{SessionID: s.id, ModeID: id}, nil); err != nil {
 		zlog.Warn().Str("link", e.linkID).Err(err).Str("mode", id).Msg("acp v1: could not switch the session to a mode that asks; tool calls may run without AgentRQ approval")
 		return
@@ -835,15 +933,85 @@ func (e *engineV1) reenforceMode(s *session, modeID string) {
 	if modeAsks(s.modes, modeID) {
 		s.reenforced = 0
 		e.mu.Unlock()
+		e.reportModes(s)
 		return
 	}
 	if s.reenforced >= maxModeReenforcements {
 		e.mu.Unlock()
 		zlog.Warn().Str("link", e.linkID).Str("mode", modeID).
 			Msg("acp v1: the agent keeps leaving the mode that asks; giving up, tool calls may run without AgentRQ approval")
+		e.reportModes(s)
 		return
 	}
 	s.reenforced++
 	e.mu.Unlock()
-	go e.enforceHumanMode(e.ctx, s, modeID)
+	go func() {
+		e.enforceHumanMode(e.ctx, s, modeID)
+		e.reportModes(s)
+	}()
+}
+
+// settleMode puts a session that has just opened into mode, when it is one
+// that asks and the session is not in it already; else into one that asks
+// the human, when it is in one that does not. Then it tells the workspace.
+func (e *engineV1) settleMode(ctx context.Context, s *session, mode string) {
+	e.mu.Lock()
+	current := s.modes.CurrentModeID
+	e.mu.Unlock()
+	if mode != "" && mode != current && modeAsks(s.modes, mode) && e.applyMode(ctx, s, mode) == nil {
+		return
+	}
+	e.enforceHumanMode(ctx, s, current)
+	e.reportModes(s)
+}
+
+// reportModes tells the workspace the session's mode and the ones a person
+// may pick, once the link is attached: while it offers any, and once more
+// with none when they go.
+func (e *engineV1) reportModes(s *session) {
+	e.mu.Lock()
+	p := agentlink.ModeReport{TaskID: b62(s.taskID), SessionID: s.id}
+	if s.modes != nil {
+		p.CurrentMode, p.Modes = s.modes.CurrentModeID, pickableModes(s.modes)
+	}
+	send := e.attached && (len(p.Modes) > 0 || s.modesShown)
+	if send {
+		s.modesShown = len(p.Modes) > 0
+	}
+	e.mu.Unlock()
+	if send {
+		e.ws.HandleAgentMode(e.ctx, e.linkID, p)
+	}
+}
+
+// applyMode switches a session to a mode that asks, and tells the workspace
+// what it is in now, switched or not, so the picker is always answered.
+func (e *engineV1) applyMode(ctx context.Context, s *session, modeID string) error {
+	err := e.callWithin(ctx, methodSessionSetMode, setModeRequest{SessionID: s.id, ModeID: modeID}, nil)
+	if err != nil {
+		zlog.Warn().Str("link", e.linkID).Err(err).Str("mode", modeID).Msg("acp v1: the agent did not switch mode")
+	} else {
+		e.mu.Lock()
+		s.modes.CurrentModeID, s.reenforced = modeID, 0
+		e.mu.Unlock()
+	}
+	e.reportModes(s)
+	return err
+}
+
+// setMode is the human picking a mode for a session: it becomes the mode new
+// sessions open in too. Only a mode that asks the human may be picked, or a
+// pick would take tool calls out of AgentRQ's hands.
+func (e *engineV1) setMode(acpSessionID, modeID string) bool {
+	e.mu.Lock()
+	s := e.sessions.byID[acpSessionID]
+	ok := s != nil && s.modes != nil && modeAsks(s.modes, modeID)
+	if ok {
+		e.preferredMode = modeID
+	}
+	e.mu.Unlock()
+	if ok {
+		go func() { _ = e.applyMode(e.ctx, s, modeID) }()
+	}
+	return ok
 }

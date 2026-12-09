@@ -94,7 +94,7 @@ func (c *controller) HandOffTask(ctx context.Context, req entity.HandOffTaskRequ
 	putTaskChoice(&m, to)
 	m.Status = "notstarted"
 	m.UpdatedAt = time.Now()
-	updated, err := c.repository.UpdateTask(ctx, m, "AgentID", "AgentModelID", "AgentEffortID", "Status")
+	updated, err := c.repository.UpdateTask(ctx, m, "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID", "Status")
 	if err != nil {
 		return nil, err
 	}

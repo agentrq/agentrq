@@ -22,13 +22,13 @@ describe('the API', () => {
 
   it('sends a task\'s pick as its chosen agent, model and effort, and none without one', async () => {
     const seen = serve({ task: { id: 't1' } })
-    await createTask('w1', 'T', 'b', 'agent', [], 'notstarted', '', false, '', '', false, '', { agent: 'codex-acp', model: 'gpt-5-mini', effort: 'high' })
+    await createTask('w1', 'T', 'b', 'agent', [], 'notstarted', '', false, '', '', false, '', { agent: 'codex-acp', model: 'gpt-5-mini', effort: 'high', mode: 'plan' })
     await createTask('w1', 'T', 'b')
     await updateScheduledTask('w1', 't1', 'T', 'b', 'agent', '0 9 * * *', false, false, { agent: 'codex-acp' })
     await updateScheduledTask('w1', 't1', 'T', 'b', 'agent', '0 9 * * *', false)
-    expect(seen[0].task).toMatchObject({ chosenAgent: 'codex-acp', chosenModel: 'gpt-5-mini', chosenEffort: 'high' })
+    expect(seen[0].task).toMatchObject({ chosenAgent: 'codex-acp', chosenModel: 'gpt-5-mini', chosenEffort: 'high', chosenMode: 'plan' })
     expect(seen[1].task).not.toHaveProperty('chosenAgent')
-    expect(seen[2].task).toMatchObject({ chosenAgent: 'codex-acp', chosenModel: '', chosenEffort: '' })
+    expect(seen[2].task).toMatchObject({ chosenAgent: 'codex-acp', chosenModel: '', chosenEffort: '', chosenMode: '' })
     expect(seen[3].task).not.toHaveProperty('chosenAgent')
   })
 })

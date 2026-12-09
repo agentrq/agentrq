@@ -61,8 +61,12 @@ func TestStart(t *testing.T) {
 		repo.EXPECT().ListAgents(ctx, nil).Return([]model.Agent{{ID: 1, Name: "claude-code"}}, nil)
 		repo.EXPECT().ListAgentModels(ctx, nil).Return([]model.AgentModel{{ID: 2, Name: "Opus"}}, nil)
 		repo.EXPECT().ListAgentEfforts(ctx, nil).Return([]model.AgentEffort{{ID: 3, Name: "high"}}, nil)
+		repo.EXPECT().ListAgentModes(ctx, nil).Return([]model.AgentMode{{ID: 4, Name: "plan"}}, nil)
 		if err := c.Start(ctx); err != nil {
 			t.Fatalf("Start: %v", err)
+		}
+		if name, _ := store.Get(ctx, "agent_mode:4"); name != "plan" {
+			t.Errorf("kv agent_mode:4 = %q, want plan", name)
 		}
 		if name, _ := store.Get(ctx, "agent_effort:3"); name != "high" {
 			t.Errorf("kv agent_effort:3 = %q, want high", name)
@@ -101,6 +105,15 @@ func TestStart(t *testing.T) {
 		if err := c.Start(ctx); !errors.Is(err, errDB) {
 			t.Errorf("Start = %v, want the agent_efforts table's error", err)
 		}
+
+		c, repo, _ = newController(t)
+		repo.EXPECT().ListAgents(ctx, nil).Return(nil, nil)
+		repo.EXPECT().ListAgentModels(ctx, nil).Return(nil, nil)
+		repo.EXPECT().ListAgentEfforts(ctx, nil).Return(nil, nil)
+		repo.EXPECT().ListAgentModes(ctx, nil).Return(nil, errDB)
+		if err := c.Start(ctx); !errors.Is(err, errDB) {
+			t.Errorf("Start = %v, want the agent_modes table's error", err)
+		}
 	})
 }
 
@@ -110,6 +123,7 @@ func TestWorker_WritesPendingNamesOnEachTick(t *testing.T) {
 	repo.EXPECT().ListAgents(gomock.Any(), nil).Return(nil, nil)
 	repo.EXPECT().ListAgentModels(gomock.Any(), nil).Return(nil, nil)
 	repo.EXPECT().ListAgentEfforts(gomock.Any(), nil).Return(nil, nil)
+	repo.EXPECT().ListAgentModes(gomock.Any(), nil).Return(nil, nil)
 	if err := c.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -330,4 +344,60 @@ func TestAgentID(t *testing.T) {
 	if id := c.AgentID(""); id != 0 {
 		t.Errorf("AgentID(\"\") = %d, want 0", id)
 	}
+}
+
+func TestModes(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("a mode is filed once, in kv at once and its table with the next batch", func(t *testing.T) {
+		c, repo, store := newController(t)
+		for range 2 {
+			if id := c.RegisterMode(ctx, " plan "); id != hashOf("plan") {
+				t.Fatalf("RegisterMode = %d, want the hash of plan", id)
+			}
+		}
+		if name, _ := store.Get(ctx, modeKey(hashOf("plan"))); name != "plan" {
+			t.Errorf("kv mode = %q, want plan", name)
+		}
+		repo.EXPECT().CreateAgentModes(gomock.Any(), []model.AgentMode{{ID: hashOf("plan"), Name: "plan"}}).Return(nil)
+		c.writePending()
+		c.writePending() // nothing is pending any more, so this must not write
+	})
+
+	t.Run("no mode is no ID, and is not filed", func(t *testing.T) {
+		c, _, _ := newController(t)
+		if id := c.RegisterMode(ctx, " "); id != 0 {
+			t.Errorf("RegisterMode = %d, want 0", id)
+		}
+		c.writePending() // the mock fails the test on any write
+	})
+
+	t.Run("a batch of modes that fails to write is dropped, not retried", func(t *testing.T) {
+		c, repo, _ := newController(t)
+		c.RegisterMode(ctx, "ask")
+		repo.EXPECT().CreateAgentModes(gomock.Any(), gomock.Any()).Return(errDB)
+		c.writePending()
+		c.writePending()
+	})
+
+	t.Run("reads kv first, the table only for what kv lacks, then keeps those in kv", func(t *testing.T) {
+		c, repo, store := newController(t)
+		store.Set(ctx, modeKey(1), "agent")
+		repo.EXPECT().ListAgentModes(ctx, []int64{2}).Return([]model.AgentMode{{ID: 2, Name: "plan"}}, nil)
+		got, err := c.Modes(ctx, []int64{1, 2, 0})
+		if err != nil || len(got) != 2 || got[1] != "agent" || got[2] != "plan" {
+			t.Fatalf("Modes = %v, %v; want agent and plan", got, err)
+		}
+		if got, err = c.Modes(ctx, []int64{2}); err != nil || got[2] != "plan" {
+			t.Errorf("Modes = %v, %v; want plan from kv", got, err)
+		}
+	})
+
+	t.Run("fails when the table cannot be read", func(t *testing.T) {
+		c, repo, _ := newController(t)
+		repo.EXPECT().ListAgentModes(ctx, []int64{1}).Return(nil, errDB)
+		if _, err := c.Modes(ctx, []int64{1}); !errors.Is(err, errDB) {
+			t.Errorf("Modes = %v, want the agent_modes table's error", err)
+		}
+	})
 }

@@ -1221,13 +1221,13 @@ func (c *controller) UpdateScheduledTask(ctx context.Context, req entity.UpdateS
 	m.Assignee = req.Assignee
 	m.AllowAllCommands = req.AllowAllCommands
 	m.ClearContext = req.ClearContext
-	choice := entity.Task{ChosenAgent: req.ChosenAgent, ChosenModel: req.ChosenModel, ChosenEffort: req.ChosenEffort}
+	choice := entity.Task{ChosenAgent: req.ChosenAgent, ChosenModel: req.ChosenModel, ChosenEffort: req.ChosenEffort, ChosenMode: req.ChosenMode}
 	c.fileTaskChoice(ctx, &choice)
 	putTaskChoice(&m, choice)
 	m.UpdatedAt = time.Now()
 
 	updated, err := c.repository.UpdateTask(ctx, m, "Status", "CronSchedule", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext",
-		"AgentID", "AgentModelID", "AgentEffortID")
+		"AgentID", "AgentModelID", "AgentEffortID", "AgentModeID")
 	if err != nil {
 		return nil, err
 	}

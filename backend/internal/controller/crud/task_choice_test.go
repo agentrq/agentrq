@@ -48,15 +48,18 @@ func TestCreateTask_KeepsTheChoiceAsIDs(t *testing.T) {
 		if m.AgentID != want.ChosenAgentID || m.AgentModelID != want.ChosenModelID || m.AgentEffortID != want.ChosenEffortID {
 			t.Errorf("stored %d/%d/%d, want the IDs of claude-acp, opus and high", m.AgentID, m.AgentModelID, m.AgentEffortID)
 		}
+		if m.AgentModeID != names.RegisterMode(context.Background(), "plan") {
+			t.Errorf("stored mode %d, want the ID of plan", m.AgentModeID)
+		}
 		return m, nil
 	})
 	resp, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr,
-		Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", ChosenAgent: " claude-acp ", ChosenModel: "opus", ChosenEffort: "high"}})
+		Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", ChosenAgent: " claude-acp ", ChosenModel: "opus", ChosenEffort: "high", ChosenMode: " plan "}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := resp.Task; got.ChosenAgent != "claude-acp" || got.ChosenModel != "opus" || got.ChosenEffort != "high" {
-		t.Fatalf("answered %q/%q/%q, want claude-acp/opus/high", got.ChosenAgent, got.ChosenModel, got.ChosenEffort)
+	if got := resp.Task; got.ChosenAgent != "claude-acp" || got.ChosenModel != "opus" || got.ChosenEffort != "high" || got.ChosenMode != "plan" {
+		t.Fatalf("answered %q/%q/%q/%q, want claude-acp/opus/high/plan", got.ChosenAgent, got.ChosenModel, got.ChosenEffort, got.ChosenMode)
 	}
 }
 
@@ -71,8 +74,8 @@ func TestCreateTask_NoAgentIsNoChoice(t *testing.T) {
 		e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 		e.idgen.EXPECT().NextID().Return(int64(42))
 		e.repo.EXPECT().CreateTask(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task) (model.Task, error) {
-			if m.AgentID != 0 || m.AgentModelID != 0 || m.AgentEffortID != 0 {
-				t.Errorf("stored %d/%d/%d, want no choice", m.AgentID, m.AgentModelID, m.AgentEffortID)
+			if m.AgentID != 0 || m.AgentModelID != 0 || m.AgentEffortID != 0 || m.AgentModeID != 0 {
+				t.Errorf("stored %d/%d/%d/%d, want no choice", m.AgentID, m.AgentModelID, m.AgentEffortID, m.AgentModeID)
 			}
 			return m, nil
 		})
@@ -81,11 +84,11 @@ func TestCreateTask_NoAgentIsNoChoice(t *testing.T) {
 			agent = "claude-acp"
 		}
 		resp, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr,
-			Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", ChosenAgent: agent, ChosenModel: "opus", ChosenEffort: "high"}})
+			Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", ChosenAgent: agent, ChosenModel: "opus", ChosenEffort: "high", ChosenMode: "plan"}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := resp.Task; got.ChosenAgent != "" || got.ChosenModel != "" || got.ChosenEffort != "" {
+		if got := resp.Task; got.ChosenAgent != "" || got.ChosenModel != "" || got.ChosenEffort != "" || got.ChosenMode != "" {
 			t.Fatalf("filed %v: answered %q/%q/%q, want no choice", filed, got.ChosenAgent, got.ChosenModel, got.ChosenEffort)
 		}
 	}
@@ -99,17 +102,17 @@ func TestCreateTask_AgentWithoutALevel(t *testing.T) {
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.idgen.EXPECT().NextID().Return(int64(42))
 	e.repo.EXPECT().CreateTask(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task) (model.Task, error) {
-		if m.AgentID != want.ChosenAgentID || m.AgentModelID != want.ChosenModelID || m.AgentEffortID != 0 {
+		if m.AgentID != want.ChosenAgentID || m.AgentModelID != want.ChosenModelID || m.AgentEffortID != 0 || m.AgentModeID != 0 {
 			t.Errorf("stored %d/%d/%d, want claude-acp on opus at no level", m.AgentID, m.AgentModelID, m.AgentEffortID)
 		}
 		return m, nil
 	})
 	resp, err := e.controller.CreateTask(context.Background(), entity.CreateTaskRequest{UserID: testUserIDStr,
-		Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", ChosenAgent: "claude-acp", ChosenModel: "opus", ChosenEffort: "  "}})
+		Task: entity.Task{Assignee: "agent", WorkspaceID: 1, Title: "t", ChosenAgent: "claude-acp", ChosenModel: "opus", ChosenEffort: "  ", ChosenMode: " "}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := resp.Task; got.ChosenAgent != "claude-acp" || got.ChosenModel != "opus" || got.ChosenEffort != "" {
+	if got := resp.Task; got.ChosenAgent != "claude-acp" || got.ChosenModel != "opus" || got.ChosenEffort != "" || got.ChosenMode != "" {
 		t.Fatalf("answered %q/%q/%q, want claude-acp/opus and no level", got.ChosenAgent, got.ChosenModel, got.ChosenEffort)
 	}
 }
@@ -121,21 +124,21 @@ func TestUpdateScheduledTask_ReplacesTheChoice(t *testing.T) {
 	want := choiceOf(names, "gemini", "pro", "low")
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "cron", AgentID: 1, AgentModelID: 2, AgentEffortID: 3}, nil)
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status", "CronSchedule", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID").
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status", "CronSchedule", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID").
 		DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
-			if m.AgentID != want.ChosenAgentID || m.AgentModelID != want.ChosenModelID || m.AgentEffortID != want.ChosenEffortID {
+			if m.AgentID != want.ChosenAgentID || m.AgentModelID != want.ChosenModelID || m.AgentEffortID != want.ChosenEffortID || m.AgentModeID != names.RegisterMode(context.Background(), "ask") {
 				t.Errorf("stored %d/%d/%d, want the IDs of gemini, pro and low", m.AgentID, m.AgentModelID, m.AgentEffortID)
 			}
 			return m, nil
 		})
 	resp, err := e.controller.UpdateScheduledTask(context.Background(), entity.UpdateScheduledTaskRequest{
 		WorkspaceID: 1, TaskID: 10, Title: "t", CronSchedule: "0 9 * * 1", UserID: testUserIDStr,
-		ChosenAgent: "gemini", ChosenModel: "pro", ChosenEffort: "low",
+		ChosenAgent: "gemini", ChosenModel: "pro", ChosenEffort: "low", ChosenMode: "ask",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := resp.Task; got.ChosenAgent != "gemini" || got.ChosenModel != "pro" || got.ChosenEffort != "low" {
+	if got := resp.Task; got.ChosenAgent != "gemini" || got.ChosenModel != "pro" || got.ChosenEffort != "low" || got.ChosenMode != "ask" {
 		t.Fatalf("answered %q/%q/%q, want gemini/pro/low", got.ChosenAgent, got.ChosenModel, got.ChosenEffort)
 	}
 }
@@ -148,13 +151,14 @@ func TestListTasks_NamesEachChoice(t *testing.T) {
 	known := choiceOf(names, "claude-acp", "opus", "high")
 	rows := []model.Task{
 		{ID: 1, AgentID: known.ChosenAgentID, AgentModelID: known.ChosenModelID, AgentEffortID: known.ChosenEffortID},
-		{ID: 2, AgentID: known.ChosenAgentID, AgentModelID: 70, AgentEffortID: 80},
+		{ID: 2, AgentID: known.ChosenAgentID, AgentModelID: 70, AgentEffortID: 80, AgentModeID: 90},
 		{ID: 3, AgentID: known.ChosenAgentID, AgentModelID: 70, AgentEffortID: 80},
 		{ID: 4},
 	}
 	e.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), testUserID).Return(rows, nil)
 	e.repo.EXPECT().ListAgentModels(gomock.Any(), []int64{70}).Return([]model.AgentModel{{ID: 70, Name: "sonnet"}}, nil)
 	e.repo.EXPECT().ListAgentEfforts(gomock.Any(), []int64{80}).Return([]model.AgentEffort{{ID: 80, Name: "low"}}, nil)
+	e.repo.EXPECT().ListAgentModes(gomock.Any(), []int64{90}).Return([]model.AgentMode{{ID: 90, Name: "plan"}}, nil)
 	resp, err := e.controller.ListTasks(context.Background(), entity.ListTasksRequest{UserID: testUserIDStr})
 	if err != nil {
 		t.Fatal(err)
@@ -165,20 +169,28 @@ func TestListTasks_NamesEachChoice(t *testing.T) {
 			t.Errorf("task %d named %q, want %q", task.ID, got, want[i])
 		}
 	}
+	if resp.Tasks[1].ChosenMode != "plan" || resp.Tasks[0].ChosenMode != "" {
+		t.Errorf("modes = %q, %q; want none, then plan", resp.Tasks[0].ChosenMode, resp.Tasks[1].ChosenMode)
+	}
 }
 
 // A page whose choices cannot be named fails, as one whose agents cannot.
 func TestListTasks_ChoicesThatCannotBeNamed(t *testing.T) {
-	for _, failing := range []string{"models", "efforts"} {
+	for _, failing := range []string{"models", "efforts", "modes"} {
 		e := newTestController(t)
 		withTaskAgents(e)
-		e.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), testUserID).Return([]model.Task{{ID: 1, AgentID: 5, AgentModelID: 7, AgentEffortID: 8}}, nil)
+		e.repo.EXPECT().ListTasks(gomock.Any(), gomock.Any(), testUserID).Return([]model.Task{{ID: 1, AgentID: 5, AgentModelID: 7, AgentEffortID: 8, AgentModeID: 9}}, nil)
 		e.repo.EXPECT().ListAgents(gomock.Any(), []int64{5}).Return(nil, nil)
-		if failing == "models" {
+		switch failing {
+		case "models":
 			e.repo.EXPECT().ListAgentModels(gomock.Any(), []int64{7}).Return(nil, errors.New("database unavailable"))
-		} else {
+		case "efforts":
 			e.repo.EXPECT().ListAgentModels(gomock.Any(), []int64{7}).Return(nil, nil)
 			e.repo.EXPECT().ListAgentEfforts(gomock.Any(), []int64{8}).Return(nil, errors.New("database unavailable"))
+		default:
+			e.repo.EXPECT().ListAgentModels(gomock.Any(), []int64{7}).Return(nil, nil)
+			e.repo.EXPECT().ListAgentEfforts(gomock.Any(), []int64{8}).Return(nil, nil)
+			e.repo.EXPECT().ListAgentModes(gomock.Any(), []int64{9}).Return(nil, errors.New("database unavailable"))
 		}
 		if _, err := e.controller.ListTasks(context.Background(), entity.ListTasksRequest{UserID: testUserIDStr}); err == nil {
 			t.Errorf("%s failing: listed, want the error", failing)

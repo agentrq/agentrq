@@ -60,6 +60,7 @@ type (
 	workspaceServer interface {
 		SetAgentModel(ctx context.Context, agent, modelID string) error
 		SetAgentEffort(ctx context.Context, agent, effort string) error
+		SetAgentMode(ctx context.Context, agent, modeID string) error
 		SendChannelNotification(ctx context.Context, taskID int64, content string, attachments ...entity.Attachment)
 		// HasRoomFor reports whether the agent the task would go to is
 		// free, while another task is ongoing.

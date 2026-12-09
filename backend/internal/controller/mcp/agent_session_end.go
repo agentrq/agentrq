@@ -67,6 +67,13 @@ func (ps *WorkspaceServer) agentSessionEnded(ctx context.Context, sessionID stri
 		ps.publishAgentEffort(agentlink.EffortSnapshot{})
 	}
 
+	ps.agentModeMu.RLock()
+	hadModes := len(ps.agentMode[sessionID].Modes) > 0
+	ps.agentModeMu.RUnlock()
+	if hadModes {
+		ps.publishAgentMode(agentlink.ModeSnapshot{})
+	}
+
 	ps.agentCommandsMu.RLock()
 	hadCommands := len(ps.agentCommands[sessionID].Commands) > 0
 	ps.agentCommandsMu.RUnlock()

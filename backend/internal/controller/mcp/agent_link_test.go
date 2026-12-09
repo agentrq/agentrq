@@ -36,6 +36,7 @@ type fakeLink struct {
 	verdicts []string // requestID=behavior
 	models   []string // session/config/model
 	efforts  []string // session/config/effort
+	modes    []string // session/mode
 	// unreachable makes SetEffort fail, as a link gone mid-call does.
 	unreachable bool
 	attachments []agentlink.Attachment
@@ -91,6 +92,13 @@ func (l *fakeLink) SetEffort(_ context.Context, sessionID, configID, effort stri
 	return !l.unreachable
 }
 
+func (l *fakeLink) SetMode(_ context.Context, sessionID, modeID string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.modes = append(l.modes, sessionID+"/"+modeID)
+	return !l.unreachable
+}
+
 func (l *fakeLink) Dispatch(taskID int64) (bool, int) { return l.owns[taskID], l.free }
 
 func (l *fakeLink) Token() string { return l.token }
@@ -122,6 +130,7 @@ func newLinkServer(t *testing.T) (*WorkspaceServer, chan []byte) {
 		agentTelemetryMessages: make(map[string]int64),
 		agentModels:            make(map[string]agentlink.ModelsSnapshot),
 		agentEffort:            make(map[string]agentlink.EffortSnapshot),
+		agentMode:              make(map[string]agentlink.ModeSnapshot),
 		agentCommands:          make(map[string]agentlink.CommandsSnapshot),
 		agentIdentities:        make(map[string]agentlink.ClientInfo),
 		permissionRequests:     make(map[string]string),

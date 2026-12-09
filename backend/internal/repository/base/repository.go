@@ -369,6 +369,8 @@ type Repository interface {
 	ListAgentModels(ctx context.Context, ids []int64) ([]model.AgentModel, error)
 	CreateAgentEfforts(ctx context.Context, efforts []model.AgentEffort) error
 	ListAgentEfforts(ctx context.Context, ids []int64) ([]model.AgentEffort, error)
+	CreateAgentModes(ctx context.Context, modes []model.AgentMode) error
+	ListAgentModes(ctx context.Context, ids []int64) ([]model.AgentMode, error)
 
 	SystemGetWorkspace(ctx context.Context, id int64) (model.Workspace, error)
 	SystemGetTask(ctx context.Context, id int64) (model.Task, error)
@@ -1190,7 +1192,7 @@ func (r *repository) GetNextTask(ctx context.Context, workspaceID int64, userID 
 var taskColumns = map[string]bool{
 	"Status": true, "SortOrder": true, "Assignee": true, "Body": true, "Title": true,
 	"WorkspaceID": true, "AllowAllCommands": true, "CronSchedule": true, "ClearContext": true,
-	"AgentID": true, "AgentModelID": true, "AgentEffortID": true,
+	"AgentID": true, "AgentModelID": true, "AgentEffortID": true, "AgentModeID": true,
 }
 
 // UpdateTask writes the columns of t it names, and UpdatedAt, and returns the

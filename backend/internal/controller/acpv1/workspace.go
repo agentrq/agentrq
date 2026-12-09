@@ -32,6 +32,7 @@ type Workspace interface {
 	HandleAgentIdentity(ctx context.Context, sessionID string, p agentlink.IdentityReport)
 	HandleAgentModels(ctx context.Context, sessionID string, p agentlink.ModelsReport)
 	HandleAgentEffort(ctx context.Context, sessionID string, p agentlink.EffortReport)
+	HandleAgentMode(ctx context.Context, sessionID string, p agentlink.ModeReport)
 	HandleAgentCommands(ctx context.Context, sessionID string, p agentlink.CommandsReport)
 	HandleAgentTelemetry(ctx context.Context, sessionID string, p agentlink.TelemetryReport)
 	HandlePermissionRequest(ctx context.Context, linkID string, p agentlink.PermissionRequest)

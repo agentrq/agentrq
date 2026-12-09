@@ -1151,7 +1151,7 @@ onEvent((event) => {
 
   // Every attached agent with what each offers: on its own when an agent
   // arrives, leaves or names itself, and with every report above.
-  if (['agent.agents', 'agent.models', 'agent.effort', 'agent.commands'].includes(event.type) && Array.isArray(event.payload.agents)) {
+  if (['agent.agents', 'agent.models', 'agent.effort', 'agent.mode', 'agent.commands'].includes(event.type) && Array.isArray(event.payload.agents)) {
     workspaceStore.updateAgents(event.payload.workspaceId, event.payload.agents)
   }
 

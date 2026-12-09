@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 )
 
 func TestFromEntityAgentCommandsToView(t *testing.T) {
@@ -69,6 +70,7 @@ func TestFromEntityAgentClientsToViews(t *testing.T) {
 		Agent: "codex-acp", Name: "codex", Title: "Codex",
 		Models:   &entity.AgentModels{CurrentModel: "gpt", Models: []entity.AgentModel{{ID: "gpt"}}},
 		Effort:   &entity.AgentEffort{CurrentEffort: "high", Efforts: []entity.AgentEffortLevel{{ID: "high"}}},
+		Mode:     &entity.AgentMode{CurrentMode: "plan", Modes: []entity.AgentModeOption{{ID: "plan", Name: "Plan", Description: "Read-only"}}},
 		Commands: &entity.AgentCommands{Commands: []entity.AgentCommand{{Name: "review"}}},
 	}})
 	if len(got) != 2 || got[0].Agent != "claude-code" || got[1].Agent != "codex-acp" || got[1].Title != "Codex" {
@@ -77,6 +79,10 @@ func TestFromEntityAgentClientsToViews(t *testing.T) {
 	if got[0].Models != nil || got[1].Models == nil || got[1].Models.CurrentModel != "gpt" ||
 		got[1].Effort == nil || got[1].Effort.CurrentEffort != "high" || got[1].Commands == nil {
 		t.Errorf("got %+v, want Codex's own models, effort and commands", got)
+	}
+	if got[0].Mode != nil || got[1].Mode == nil || got[1].Mode.CurrentMode != "plan" ||
+		len(got[1].Mode.Modes) != 1 || got[1].Mode.Modes[0] != (view.AgentModeOption{ID: "plan", Name: "Plan", Description: "Read-only"}) {
+		t.Errorf("got %+v, want Codex's own modes", got[1].Mode)
 	}
 }
 

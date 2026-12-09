@@ -42,7 +42,7 @@ func TestHandOffTask_GivesTheTaskToTheNewAgent(t *testing.T) {
 		return nil
 	})
 	var saved model.Task
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "AgentID", "AgentModelID", "AgentEffortID", "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID", "Status").DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
 		saved = m
 		return m, nil
 	})
@@ -88,7 +88,7 @@ func TestHandOffTask_FromNobodyWithoutText(t *testing.T) {
 		posted = m
 		return nil
 	})
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) {
 		return m, nil
 	})
 	e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), int64(10)).Return(nil)
@@ -139,11 +139,11 @@ func TestHandOffTask_Refuses(t *testing.T) {
 		}, want: errFollowUpDBDown},
 		"task not saved": {expect: func(e *testEnv) {
 			handedOver(e)
-			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Task{}, errFollowUpDBDown)
+			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Task{}, errFollowUpDBDown)
 		}, want: errFollowUpDBDown},
 		"session not forgotten": {expect: func(e *testEnv) {
 			handedOver(e)
-			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Task{ID: 10}, nil)
+			e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(model.Task{ID: 10}, nil)
 			e.repo.EXPECT().DeleteTaskAgentSession(gomock.Any(), int64(10)).Return(errFollowUpDBDown)
 		}, want: errFollowUpDBDown},
 	} {

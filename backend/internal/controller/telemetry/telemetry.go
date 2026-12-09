@@ -579,6 +579,8 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDSessionAsking
 	case entity.ActionUIIssueReport:
 		action = model.ActionIDUIIssueReport
+	case entity.ActionAgentModeSelect:
+		action = model.ActionIDAgentModeSelect
 	default:
 		return 0, false
 	}

@@ -56,6 +56,7 @@ func FromHTTPRequestToCreateTaskRequestEntity(c fiber.Ctx) *entity.CreateTaskReq
 			ChosenAgent:      payload.Task.ChosenAgent,
 			ChosenModel:      payload.Task.ChosenModel,
 			ChosenEffort:     payload.Task.ChosenEffort,
+			ChosenMode:       payload.Task.ChosenMode,
 			EventID:          monoflake.IDFromBase62(payload.Task.EventID).Int64(),
 			WorkflowID:       monoflake.IDFromBase62(payload.Task.WorkflowID).Int64(),
 		},
@@ -722,6 +723,7 @@ func FromEntityTaskToView(t entity.Task) view.Task {
 		ChosenAgent:      t.ChosenAgent,
 		ChosenModel:      t.ChosenModel,
 		ChosenEffort:     t.ChosenEffort,
+		ChosenMode:       t.ChosenMode,
 	}
 	if t.Timing != nil {
 		res.Timing = &view.TaskListTiming{WorkedSeconds: t.Timing.WorkedSeconds, WorkingSince: t.Timing.WorkingSince, StatusSince: t.Timing.StatusSince}
@@ -837,6 +839,7 @@ func FromHTTPRequestToUpdateScheduledTaskRequestEntity(c fiber.Ctx) *entity.Upda
 		ChosenAgent:      payload.Task.ChosenAgent,
 		ChosenModel:      payload.Task.ChosenModel,
 		ChosenEffort:     payload.Task.ChosenEffort,
+		ChosenMode:       payload.Task.ChosenMode,
 	}
 }
 

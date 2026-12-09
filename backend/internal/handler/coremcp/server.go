@@ -945,6 +945,7 @@ func (s *WorkspaceServer) handleUpdateScheduledTask(ctx context.Context, req *mc
 		ChosenAgent:      cur.Task.ChosenAgent,
 		ChosenModel:      cur.Task.ChosenModel,
 		ChosenEffort:     cur.Task.ChosenEffort,
+		ChosenMode:       cur.Task.ChosenMode,
 	})
 	if err != nil {
 		return errorResponse(err), nil, nil

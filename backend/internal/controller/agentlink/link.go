@@ -33,6 +33,8 @@ type Link interface {
 	SetModel(ctx context.Context, acpSessionID, configID, modelID string) bool
 	// SetEffort switches the reasoning level of one of the link's ACP sessions.
 	SetEffort(ctx context.Context, acpSessionID, configID, effort string) bool
+	// SetMode switches the mode of one of the link's ACP sessions.
+	SetMode(ctx context.Context, acpSessionID, modeID string) bool
 	// Dispatch says whether the link already holds a session for the task,
 	// and how many more turns it could start right now: 1 when it is idle,
 	// else 0, since a link runs one turn at a time.

@@ -90,6 +90,9 @@ type fakeWorkspaceServer struct {
 	effort      string
 	effortCalls int
 	effortErr   error
+	mode        string
+	modeCalls   int
+	modeErr     error
 
 	stopOutcome mcpctrl.StopOutcome
 	// cancelled records each task SendCancelNotification was asked to stop.
@@ -154,6 +157,12 @@ func (f *fakeWorkspaceServer) SetAgentEffort(ctx context.Context, agent, effort 
 	f.effortCalls++
 	f.effort, f.switchAgent = effort, agent
 	return f.effortErr
+}
+
+func (f *fakeWorkspaceServer) SetAgentMode(ctx context.Context, agent, modeID string) error {
+	f.modeCalls++
+	f.mode, f.switchAgent = modeID, agent
+	return f.modeErr
 }
 
 func (f *fakeWorkspaceServer) SendCancelNotification(ctx context.Context, taskID int64) mcpctrl.StopOutcome {

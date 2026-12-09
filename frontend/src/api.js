@@ -674,6 +674,20 @@ export async function setAgentModel(workspaceId, modelId, agent) {
  * switch, resolving means asked: the agent's next report says whether it did.
  * `agent` names which agent, as for the model.
  */
+/** Asks a native ACP agent to switch its session to one of the modes it offers. */
+export async function setAgentMode(workspaceId, mode, agent) {
+  const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/agent/mode`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(agent ? { mode, agent } : { mode })
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.error || 'Failed to change the mode');
+  }
+  return res.json();
+}
+
 export async function setAgentEffort(workspaceId, effort, agent) {
   const res = await apiFetch(`${API_BASE_URL}/workspaces/${workspaceId}/agent/effort`, {
     method: 'POST',
@@ -736,10 +750,10 @@ export async function sendA2uiAction(workspaceId, taskId, action) {
   }
   return res.json();
 }
-/** A task's chosen agent, model and effort as the API names them; none for no choice. */
+/** A task's chosen agent, model, effort and mode as the API names them; none for no choice. */
 function chosenFields(choice) {
   if (!choice?.agent) return {};
-  return { chosenAgent: choice.agent, chosenModel: choice.model || '', chosenEffort: choice.effort || '' };
+  return { chosenAgent: choice.agent, chosenModel: choice.model || '', chosenEffort: choice.effort || '', chosenMode: choice.mode || '' };
 }
 
 // choice replaces the { agent, model, effort } the task's runs are on; none clears it.

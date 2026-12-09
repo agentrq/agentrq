@@ -119,10 +119,10 @@ func TestAgentSessionStoreChoice(t *testing.T) {
 	s, repo, names := newAgentSessionStore(t)
 	ctx := context.Background()
 	named := names.Register(ctx, entity.TaskAgent{Name: "claude-acp", Model: "opus"})
-	chosen := model.Task{ID: 101, AgentID: named.ID, AgentModelID: named.ModelID, AgentEffortID: names.RegisterEffort(ctx, "high")}
+	chosen := model.Task{ID: 101, AgentID: named.ID, AgentModelID: named.ModelID, AgentEffortID: names.RegisterEffort(ctx, "high"), AgentModeID: names.RegisterMode(ctx, "plan")}
 	repo.EXPECT().GetTaskRow(ctx, memParent, int64(101), memUser).Return(chosen, nil).Times(2)
 	got, ok := s.Choice(ctx, 101, "claude-acp")
-	if want := (agentlink.Choice{Model: "opus", Effort: "high"}); !ok || got != want {
+	if want := (agentlink.Choice{Model: "opus", Effort: "high", Mode: "plan"}); !ok || got != want {
 		t.Fatalf("Choice = %+v, %v; want %+v", got, ok, want)
 	}
 	if _, ok := s.Choice(ctx, 101, "gemini"); ok {
@@ -145,9 +145,10 @@ func TestAgentSessionStoreChoiceWithoutNames(t *testing.T) {
 	s, repo, names := newAgentSessionStore(t)
 	ctx := context.Background()
 	repo.EXPECT().GetTaskRow(ctx, memParent, int64(101), memUser).Return(
-		model.Task{ID: 101, AgentID: names.AgentID("claude-acp"), AgentModelID: 7, AgentEffortID: 8}, nil)
+		model.Task{ID: 101, AgentID: names.AgentID("claude-acp"), AgentModelID: 7, AgentEffortID: 8, AgentModeID: 9}, nil)
 	repo.EXPECT().ListAgentModels(ctx, []int64{7}).Return(nil, errors.New("database unavailable"))
 	repo.EXPECT().ListAgentEfforts(ctx, []int64{8}).Return(nil, errors.New("database unavailable"))
+	repo.EXPECT().ListAgentModes(ctx, []int64{9}).Return(nil, errors.New("database unavailable"))
 	if got, ok := s.Choice(ctx, 101, "claude-acp"); !ok || got != (agentlink.Choice{}) {
 		t.Fatalf("Choice = %+v, %v; want the agent's, unnamed", got, ok)
 	}

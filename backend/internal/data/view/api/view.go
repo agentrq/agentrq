@@ -148,6 +148,20 @@ type (
 		Description string `json:"description,omitempty"`
 	}
 
+	// AgentMode is the mode an agent's session is in, and the ones a person
+	// may pick: only those that ask before a tool runs. Omitted when it
+	// offers none.
+	AgentMode struct {
+		CurrentMode string            `json:"currentMode,omitempty"`
+		Modes       []AgentModeOption `json:"modes"`
+	}
+
+	AgentModeOption struct {
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		Description string `json:"description,omitempty"`
+	}
+
 	// AgentCommands is the set of slash commands the connected agent offers.
 	// Omitted entirely when no agent is connected or none has reported any, so
 	// a client can treat its presence as "there is a menu to show".
@@ -173,6 +187,7 @@ type (
 		// What this agent's own session offers, on an entry of agents.
 		Models   *AgentModels   `json:"models,omitempty"`
 		Effort   *AgentEffort   `json:"effort,omitempty"`
+		Mode     *AgentMode     `json:"mode,omitempty"`
 		Commands *AgentCommands `json:"commands,omitempty"`
 	}
 
@@ -352,11 +367,13 @@ type (
 		// Agent is the agent that last changed the task's status, as it
 		// named itself: the one working on it, or the one that did.
 		Agent string `json:"agent,omitempty"`
-		// ChosenAgent, ChosenModel and ChosenEffort are the agent, model and
-		// reasoning level the task was created to run on; empty for none.
+		// ChosenAgent, ChosenModel, ChosenEffort and ChosenMode are the agent,
+		// model, reasoning level and session mode the task was created to run
+		// on; empty for none.
 		ChosenAgent  string `json:"chosenAgent,omitempty"`
 		ChosenModel  string `json:"chosenModel,omitempty"`
 		ChosenEffort string `json:"chosenEffort,omitempty"`
+		ChosenMode   string `json:"chosenMode,omitempty"`
 		// Timing is what the task's card shows, in a task list only.
 		Timing *TaskListTiming `json:"timing,omitempty"`
 		// AgentNote is the workspace's note the agent was last handed the
@@ -734,6 +751,13 @@ type (
 	SetAgentEffortRequest struct {
 		Effort string `json:"effort"`
 		Agent  string `json:"agent,omitempty"`
+	}
+
+	// SetAgentModeRequest asks an agent to switch its session to one of the
+	// modes it offers; Agent as for a model.
+	SetAgentModeRequest struct {
+		Mode  string `json:"mode"`
+		Agent string `json:"agent,omitempty"`
 	}
 
 	// A2uiActionRequest is a click on a Button of an agent's card, sent as
