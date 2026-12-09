@@ -7,6 +7,7 @@ package base
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -41,10 +42,7 @@ func testWebhook(id, workspaceID int64) model.Webhook {
 }
 
 func testDelivery(id, webhookID int64, status int16, createdAt time.Time) model.WebhookDelivery {
-	return model.WebhookDelivery{
-		ID: id, WebhookID: webhookID, MessageID: "msg", EventType: "task.created", CreatedAt: createdAt,
-		Payload: []byte(`{}`), Status: status, NextAttemptAt: createdAt, History: "[]",
-	}
+	return model.WebhookDelivery{ID: id, WebhookID: webhookID, EventType: 1, Status: status, CreatedAt: createdAt}
 }
 
 func webhookFailOn(table string, failing error) func(*gorm.DB) {
@@ -112,9 +110,9 @@ func TestDeleteWebhookDeletesItsDeliveries(t *testing.T) {
 	_ = r.CreateWebhook(ctx, testWebhook(1, 10))
 	_ = r.CreateWebhook(ctx, testWebhook(2, 10))
 	if err := r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{
-		testDelivery(1, 1, model.WebhookDeliveryPending, now),
-		testDelivery(2, 1, model.WebhookDeliverySucceeded, now),
-		testDelivery(3, 2, model.WebhookDeliverySucceeded, now),
+		testDelivery(1, 1, model.WebhookDeliveryNotSent, now),
+		testDelivery(2, 1, 200, now),
+		testDelivery(3, 2, 200, now),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +139,7 @@ func TestDeleteWebhookFails(t *testing.T) {
 	failing := errors.New("injected")
 	db, r := webhookRepo(t)
 	_ = r.CreateWebhook(context.Background(), testWebhook(1, 10))
-	_ = db.Callback().Delete().Before("gorm:delete").Register("fail", webhookFailOn("webhooks", failing))
+	_ = db.Callback().Delete().Before("gorm:delete").Register("fail", webhookFailOn("addon_webhook_webhooks", failing))
 	if err := r.DeleteWebhook(context.Background(), 1, 10); !errors.Is(err, failing) {
 		t.Errorf("DeleteWebhook = %v", err)
 	}
@@ -198,58 +196,38 @@ func TestRecordWebhookAttemptFails(t *testing.T) {
 	failing := errors.New("injected")
 	db, r := webhookRepo(t)
 	_ = r.CreateWebhook(context.Background(), testWebhook(1, 10))
-	_ = db.Callback().Update().Before("gorm:update").Register("fail", webhookFailOn("webhooks", failing))
+	_ = db.Callback().Update().Before("gorm:update").Register("fail", webhookFailOn("addon_webhook_webhooks", failing))
 	if off, err := r.RecordWebhookAttempt(context.Background(), 1, time.Now(), false, time.Now()); !errors.Is(err, failing) || off {
 		t.Errorf("RecordWebhookAttempt = %v, %v", off, err)
 	}
 }
 
 func TestWebhookDeliveries(t *testing.T) {
-	_, r := webhookRepo(t)
+	db, r := webhookRepo(t)
 	ctx := context.Background()
 	if err := r.CreateWebhookDeliveries(ctx, nil); err != nil {
 		t.Fatalf("CreateWebhookDeliveries(nil) = %v", err)
 	}
-	if _, err := r.GetWebhookDelivery(ctx, 1); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("GetWebhookDelivery on nothing = %v", err)
-	}
 	now := time.Now().UTC().Truncate(time.Second)
 	var ds []model.WebhookDelivery
 	for i := int64(1); i <= 5; i++ {
-		ds = append(ds, testDelivery(i, 1, model.WebhookDeliveryPending, now))
+		ds = append(ds, testDelivery(i, 1, model.WebhookDeliveryNotSent, now))
 	}
-	ds = append(ds, testDelivery(6, 2, model.WebhookDeliveryPending, now))
-	ds[2].Status = model.WebhookDeliverySucceeded
+	ds = append(ds, testDelivery(6, 2, model.WebhookDeliveryNotSent, now))
 	if err := r.CreateWebhookDeliveries(ctx, ds); err != nil {
 		t.Fatal(err)
 	}
 
-	// Claiming is fenced on the attempt count and on pending.
-	if ok, err := r.ClaimWebhookDelivery(ctx, 1, 1); err != nil || ok {
-		t.Errorf("claim with the wrong count = %v, %v", ok, err)
-	}
-	if ok, err := r.ClaimWebhookDelivery(ctx, 3, 0); err != nil || ok {
-		t.Errorf("claim of a finished one = %v, %v", ok, err)
-	}
-	if ok, err := r.ClaimWebhookDelivery(ctx, 1, 0); err != nil || !ok {
-		t.Errorf("claim = %v, %v", ok, err)
-	}
-	if ok, err := r.ClaimWebhookDelivery(ctx, 1, 0); err != nil || ok {
-		t.Errorf("second claim = %v, %v", ok, err)
-	}
-
-	fin := ds[0]
-	fin.Status, fin.ResponseStatus, fin.ResponseBody, fin.Error, fin.DurationMs, fin.History =
-		model.WebhookDeliveryFailed, 500, "oops", "status 500", 12, `[{"status":500}]`
-	fin.NextAttemptAt = now.Add(time.Minute)
-	if err := r.FinishWebhookDelivery(ctx, fin); err != nil {
+	if err := r.SetWebhookDeliveryStatus(ctx, 1, 503); err != nil {
 		t.Fatal(err)
 	}
-	d, err := r.GetWebhookDelivery(ctx, 1)
-	if err != nil || d.Status != model.WebhookDeliveryFailed || d.Attempts != 1 || d.ResponseStatus != 500 ||
-		d.ResponseBody != "oops" || d.Error != "status 500" || d.DurationMs != 12 || d.History != fin.History ||
-		!d.NextAttemptAt.Equal(fin.NextAttemptAt) {
-		t.Errorf("after FinishWebhookDelivery = %+v, %v", d, err)
+	if err := r.SetWebhookDeliveryStatus(ctx, 2, model.WebhookDeliveryNoAnswer); err != nil {
+		t.Fatal(err)
+	}
+	var statuses []int16
+	db.Model(&model.WebhookDelivery{}).Order("id").Pluck("status", &statuses)
+	if want := []int16{503, -1, 0, 0, 0, 0}; fmt.Sprint(statuses) != fmt.Sprint(want) {
+		t.Errorf("statuses = %v, want %v", statuses, want)
 	}
 
 	// A webhook's log, newest first, paged by beforeID.
@@ -258,55 +236,35 @@ func TestWebhookDeliveries(t *testing.T) {
 		t.Fatalf("first page = %+v, %v", page, err)
 	}
 	page, err = r.ListWebhookDeliveries(ctx, 1, 4, 10)
-	if err != nil || len(page) != 3 || page[0].ID != 3 || page[2].ID != 1 {
+	if err != nil || len(page) != 3 || page[0].ID != 3 || page[2].ID != 1 || page[2].Status != 503 || page[2].EventType != 1 {
 		t.Fatalf("page before 4 = %+v, %v", page, err)
-	}
-
-	// Pending ones by id, after afterID, without their payload.
-	pend, err := r.ListPendingWebhookDeliveries(ctx, 0, 2)
-	if err != nil || len(pend) != 2 || pend[0].ID != 2 || pend[1].ID != 4 {
-		t.Fatalf("pending page = %+v, %v", pend, err)
-	}
-	if pend[0].Payload != nil || pend[0].WebhookID != 0 || pend[0].MessageID != "" || !pend[0].NextAttemptAt.Equal(now) {
-		t.Errorf("pending selected more than id, attempts and next_attempt_at: %+v", pend[0])
-	}
-	pend, err = r.ListPendingWebhookDeliveries(ctx, 4, 10)
-	if err != nil || len(pend) != 2 || pend[0].ID != 5 || pend[1].ID != 6 {
-		t.Fatalf("pending after 4 = %+v, %v", pend, err)
-	}
-	if ok, _ := r.ClaimWebhookDelivery(ctx, 2, 0); !ok {
-		t.Fatal("claim 2")
-	}
-	pend, _ = r.ListPendingWebhookDeliveries(ctx, 0, 1)
-	if len(pend) != 1 || pend[0].ID != 2 || pend[0].Attempts != 1 {
-		t.Errorf("pending attempts = %+v", pend)
 	}
 }
 
-func TestDeleteWebhookDeliveriesBeforeKeepsPending(t *testing.T) {
+func TestDeleteWebhookDeliveriesBefore(t *testing.T) {
 	db, r := webhookRepo(t)
 	ctx := context.Background()
-	old, recent := time.Now().Add(-48*time.Hour), time.Now()
+	old, recent := time.Now().Add(-4*24*time.Hour), time.Now()
 	_ = r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{
-		testDelivery(1, 1, model.WebhookDeliverySucceeded, old),
-		testDelivery(2, 1, model.WebhookDeliveryFailed, old),
-		testDelivery(3, 1, model.WebhookDeliveryPending, old),
-		testDelivery(4, 1, model.WebhookDeliverySucceeded, recent),
+		testDelivery(1, 1, 200, old),
+		testDelivery(2, 1, model.WebhookDeliveryNotSent, old),
+		testDelivery(3, 1, 200, recent),
 	})
-	if err := r.DeleteWebhookDeliveriesBefore(ctx, time.Now().Add(-24*time.Hour)); err != nil {
+	if err := r.DeleteWebhookDeliveriesBefore(ctx, time.Now().Add(-3*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	var left []int64
 	db.Model(&model.WebhookDelivery{}).Order("id").Pluck("id", &left)
-	if len(left) != 2 || left[0] != 3 || left[1] != 4 {
-		t.Errorf("left = %v, want [3 4]", left)
+	if len(left) != 1 || left[0] != 3 {
+		t.Errorf("left = %v, want [3]", left)
 	}
 }
 
 func TestDeleteOrphanWebhooks(t *testing.T) {
 	db, r := webhookRepo(t)
 	ctx := context.Background()
-	if err := r.DeleteOrphanWebhooks(ctx); err != nil {
+	quiet := time.Now().Add(-24 * time.Hour)
+	if err := r.DeleteOrphanWebhooks(ctx, quiet); err != nil {
 		t.Fatalf("with no webhooks = %v", err)
 	}
 	if err := db.Create(&model.Workspace{ID: 10, UserID: 1}).Error; err != nil {
@@ -317,12 +275,12 @@ func TestDeleteOrphanWebhooks(t *testing.T) {
 		_ = r.CreateWebhook(ctx, w)
 	}
 	_ = r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{
-		testDelivery(1, 1, model.WebhookDeliverySucceeded, now),
-		testDelivery(2, 2, model.WebhookDeliveryPending, now),   // keeps orphan 2
-		testDelivery(3, 3, model.WebhookDeliverySucceeded, now), // goes with orphan 3
-		testDelivery(4, 3, model.WebhookDeliveryFailed, now),
+		testDelivery(1, 1, 200, now),
+		testDelivery(2, 2, 500, now),                    // still being retried: keeps orphan 2
+		testDelivery(3, 3, 200, now.Add(-25*time.Hour)), // past its retries: goes with orphan 3
+		testDelivery(4, 3, 500, now.Add(-30*time.Hour)),
 	})
-	if err := r.DeleteOrphanWebhooks(ctx); err != nil {
+	if err := r.DeleteOrphanWebhooks(ctx, quiet); err != nil {
 		t.Fatal(err)
 	}
 	var hooks, dels []int64
@@ -335,7 +293,7 @@ func TestDeleteOrphanWebhooks(t *testing.T) {
 		t.Errorf("deliveries left = %v, want [1 2]", dels)
 	}
 	// Nothing orphaned now: a no-op.
-	if err := r.DeleteOrphanWebhooks(ctx); err != nil {
+	if err := r.DeleteOrphanWebhooks(ctx, quiet); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -346,19 +304,19 @@ func TestDeleteOrphanWebhooksFails(t *testing.T) {
 	seed := func(t *testing.T) (*gorm.DB, Repository) {
 		db, r := webhookRepo(t)
 		_ = r.CreateWebhook(ctx, testWebhook(3, 30))
-		_ = r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{testDelivery(1, 3, model.WebhookDeliverySucceeded, time.Now())})
+		_ = r.CreateWebhookDeliveries(ctx, []model.WebhookDelivery{testDelivery(1, 3, 200, time.Now().Add(-48*time.Hour))})
 		return db, r
 	}
 
 	db, r := seed(t)
-	_ = db.Callback().Query().Before("gorm:query").Register("fail", webhookFailOn("webhooks", failing))
-	if err := r.DeleteOrphanWebhooks(ctx); !errors.Is(err, failing) {
+	_ = db.Callback().Query().Before("gorm:query").Register("fail", webhookFailOn("addon_webhook_webhooks", failing))
+	if err := r.DeleteOrphanWebhooks(ctx, time.Now().Add(-24*time.Hour)); !errors.Is(err, failing) {
 		t.Errorf("with the read failing = %v", err)
 	}
 
 	db, r = seed(t)
-	_ = db.Callback().Delete().Before("gorm:delete").Register("fail", webhookFailOn("webhook_deliveries", failing))
-	if err := r.DeleteOrphanWebhooks(ctx); !errors.Is(err, failing) {
+	_ = db.Callback().Delete().Before("gorm:delete").Register("fail", webhookFailOn("addon_webhook_webhook_deliveries", failing))
+	if err := r.DeleteOrphanWebhooks(ctx, time.Now().Add(-24*time.Hour)); !errors.Is(err, failing) {
 		t.Errorf("with the deliveries' delete failing = %v", err)
 	}
 	if _, err := r.GetWebhookByID(ctx, 3); err != nil {

@@ -5,18 +5,26 @@
 A workspace's **webhooks** are sent its events (`task.created`, `workspace.merged`
 …) as Standard Webhooks signs them. These go *out*; [hooks](hooks.md) come *in*.
 
+- **Webhooks are an add-on**: their tables are `addon_webhook_webhooks` and
+  `addon_webhook_webhook_deliveries`. The plain `webhooks` and
+  `webhook_deliveries` are v0.22.10's, and main's migration drops them.
 - **Events come from the CRUD pubsub, never a call in each controller.** An
   operation that emits nothing sends no webhook: add the emit, then its entry
   in `events.go`. A test fails on an action mapped twice or a type misspelt.
 - **`data` is the resource as the REST API returns it**, read after the event,
   through the API mappers. A snapshot never carries a secret, a task's whole
   conversation, or a Pano doc's markdown.
-- **A fork's events go to its parent's webhooks**, as its other settings do.
+- **A fork's events go to its parent's webhooks**, as its other settings do,
+  with `workspaceId` the parent's and `forkId` the fork's.
   A deleted workspace keeps its webhooks until the hourly sweep, or
   `workspace.deleted` would reach nobody.
-- **The queue carries ids, never payloads.** A job is `{delivery, attempt, due}`;
-  a claim moves `attempts` from n to n+1, so a duplicated job is a no-op. A
-  redelivery is a new row with the same `webhook-id`, so `attempts` never goes back.
+- **The message lives only in its queue job, never in the database.** A
+  delivery row is its status alone (the last HTTP code, 0 before an
+  attempt, -1 for no answer), kept 3 days. So there is no redeliver, and
+  a crash between a send and its status write can send twice: receivers
+  drop a `webhook-id` they have seen.
+- **An event code is stored, so it is never renumbered or reused.** A new
+  event takes the next code; a test pins a few.
 - **A webhook failing for a day is turned off once, and its owner emailed.**
   `failing_since` is set by the first failure and cleared by any success.
 - **Turning a webhook on, or moving it while on, checks its endpoint**: a

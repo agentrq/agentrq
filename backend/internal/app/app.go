@@ -279,10 +279,7 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	webhookSettings, err := cfg.Webhooks.Settings()
-	if err != nil {
-		return nil, err
-	}
+	webhookSettings := cfg.Webhooks.Settings()
 	if cfg.App.DrainDelay < 0 {
 		return nil, fmt.Errorf("app.drainDelay: %s is negative", cfg.App.DrainDelay)
 	}

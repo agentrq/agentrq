@@ -3245,7 +3245,7 @@ paths:
     get:
       tags: [Webhooks]
       summary: A webhook's deliveries, newest first
-      description: Deliveries are kept for `webhooks.deliveryRetention`.
+      description: A delivery's status is kept for 3 days. Its message is never stored, so it is not returned.
       parameters:
         - name: limit
           in: query
@@ -3264,29 +3264,6 @@ paths:
               schema: { $ref: '#/components/schemas/ListWebhookDeliveriesResponse' }
         '400': { $ref: '#/components/responses/InvalidPayload' }
         '404': { $ref: '#/components/responses/NotFound' }
-
-  /workspaces/{id}/webhooks/{webhookId}/deliveries/{deliveryId}/redeliver:
-    parameters:
-      - $ref: '#/components/parameters/WorkspaceId'
-      - $ref: '#/components/parameters/WebhookId'
-      - name: deliveryId
-        in: path
-        required: true
-        schema: { type: string }
-        description: Delivery ID (base62).
-    post:
-      tags: [Webhooks]
-      summary: Send a delivery's message again
-      description: A new delivery, with the same `webhook-id`, so a receiver that handled it can drop it.
-      responses:
-        '202':
-          description: Queued
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/WebhookDeliveryResponse' }
-        '400': { $ref: '#/components/responses/InvalidPayload' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '422': { $ref: '#/components/responses/InvalidPayload' }
 
   # ── Workflows ───────────────────────────────────────────────────────────────
   /workflows:
@@ -6261,7 +6238,7 @@ components:
         disabledReason: { type: string, description: '"failing" when the server turned it off after a day of failed deliveries.' }
         failingSince: { type: string, format: date-time, description: The first failed attempt since the last success. }
         lastDeliveryAt: { type: string, format: date-time }
-        lastStatus: { type: string, enum: [pending, succeeded, failed] }
+        lastStatus: { type: string, enum: [succeeded, failed], description: Empty before the first attempt. }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         secret: { type: string, description: 'The signing secret, whsec_ and a base64 key: only in the answer to a create, a rotation or a reveal.' }
@@ -6305,26 +6282,10 @@ components:
       type: object
       properties:
         id: { type: string }
-        messageId: { type: string, description: 'The webhook-id header: the same on every attempt and on a redelivery.' }
+        messageId: { type: string, description: 'The webhook-id header: msg_ and the id, the same on every attempt.' }
         eventType: { type: string }
+        status: { type: integer, description: "The last attempt's HTTP status: 0 before the first attempt, -1 when there was no answer." }
         createdAt: { type: string, format: date-time }
-        status: { type: string, enum: [pending, succeeded, failed] }
-        attempts: { type: integer }
-        nextAttemptAt: { type: string, format: date-time }
-        responseStatus: { type: integer, description: "The last attempt's HTTP status; 0 when there was no answer." }
-        responseBody: { type: string, description: The start of the last answer. }
-        error: { type: string }
-        durationMs: { type: integer }
-        payload: { description: The body sent. }
-        history:
-          type: array
-          items:
-            type: object
-            properties:
-              at: { type: string, format: date-time }
-              responseStatus: { type: integer }
-              durationMs: { type: integer }
-              error: { type: string }
 
     WebhookDeliveryResponse:
       type: object

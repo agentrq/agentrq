@@ -21,11 +21,11 @@ import (
 // fakeWebhooks records what reaches the controller and answers with err.
 type fakeWebhooks struct {
 	webhookctrl.Controller
-	err                              error
-	called                           string
-	user, ws, id, before, deliveryID int64
-	limit                            int
-	req                              entity.WebhookRequest
+	err                  error
+	called               string
+	user, ws, id, before int64
+	limit                int
+	req                  entity.WebhookRequest
 }
 
 func (f *fakeWebhooks) note(called string, user, ws, id int64) {
@@ -37,7 +37,7 @@ func (f *fakeWebhooks) hook() entity.Webhook {
 }
 
 func (f *fakeWebhooks) delivery() entity.WebhookDelivery {
-	return entity.WebhookDelivery{ID: 11, MessageID: "msg_1", EventType: "webhook.tested", Payload: `{}`, Status: "pending"}
+	return entity.WebhookDelivery{ID: 11, MessageID: "msg_1", EventType: "webhook.tested"}
 }
 
 func (f *fakeWebhooks) EventTypes() []entity.WebhookEventType {
@@ -99,12 +99,6 @@ func (f *fakeWebhooks) ListDeliveries(_ context.Context, user, ws, id, before in
 	return []entity.WebhookDelivery{f.delivery()}, f.err
 }
 
-func (f *fakeWebhooks) Redeliver(_ context.Context, user, ws, id, deliveryID int64) (entity.WebhookDelivery, error) {
-	f.note("Redeliver", user, ws, id)
-	f.deliveryID = deliveryID
-	return f.delivery(), f.err
-}
-
 var (
 	whWS       = monoflake.ID(5).String()
 	whID       = monoflake.ID(9).String()
@@ -157,7 +151,6 @@ func TestWebhookRoutes(t *testing.T) {
 		{http.MethodPost, one + "/secret/rotate", "", http.StatusOK, "RotateSecret", `"secret":"whsec_rotated"`},
 		{http.MethodPost, one + "/test", "", http.StatusAccepted, "Test", `{"delivery":{"id":"` + whDelivery + `"`},
 		{http.MethodGet, one + "/deliveries", "", http.StatusOK, "ListDeliveries", `{"deliveries":[{"id":"` + whDelivery + `"`},
-		{http.MethodPost, one + "/deliveries/" + whDelivery + "/redeliver", "", http.StatusAccepted, "Redeliver", `{"delivery":{"id":"` + whDelivery + `"`},
 		{http.MethodDelete, one, "", http.StatusNoContent, "Delete", ``},
 	} {
 		webhooks.called, webhooks.user, webhooks.ws, webhooks.id = "", 0, 0, 0
@@ -174,9 +167,6 @@ func TestWebhookRoutes(t *testing.T) {
 		if tc.status != http.StatusNoContent && !strings.HasPrefix(body, "{") {
 			t.Errorf("%s %s answered %q", tc.method, tc.url, body)
 		}
-	}
-	if webhooks.deliveryID != 11 {
-		t.Errorf("redelivered %d", webhooks.deliveryID)
 	}
 	if webhooks.limit != defaultWebhookDeliveryPage || webhooks.before != 0 {
 		t.Errorf("default page = before %d, limit %d", webhooks.before, webhooks.limit)
@@ -212,27 +202,24 @@ func TestWebhookRoutesRefuseABadRequest(t *testing.T) {
 		method, url, body string
 		status            int
 	}{
-		"a list of no workspace":       {http.MethodGet, bad, "", http.StatusBadRequest},
-		"a create of no workspace":     {http.MethodPost, bad, `{}`, http.StatusBadRequest},
-		"a create not JSON":            {http.MethodPost, base, `{`, http.StatusBadRequest},
-		"a get of no workspace":        {http.MethodGet, bad + "/" + whID, "", http.StatusBadRequest},
-		"a get of no webhook":          {http.MethodGet, base + "/!", "", http.StatusBadRequest},
-		"an update of no webhook":      {http.MethodPatch, base + "/!", `{}`, http.StatusBadRequest},
-		"an update not JSON":           {http.MethodPatch, one, `{`, http.StatusUnprocessableEntity},
-		"a delete of no webhook":       {http.MethodDelete, base + "/!", "", http.StatusBadRequest},
-		"a delete of no workspace":     {http.MethodDelete, bad + "/" + whID, "", http.StatusBadRequest},
-		"a reveal of no webhook":       {http.MethodPost, base + "/!/secret/reveal", "", http.StatusBadRequest},
-		"a rotate of no webhook":       {http.MethodPost, base + "/!/secret/rotate", "", http.StatusBadRequest},
-		"a test of no webhook":         {http.MethodPost, base + "/!/test", "", http.StatusBadRequest},
-		"a test of no workspace":       {http.MethodPost, bad + "/" + whID + "/test", "", http.StatusBadRequest},
-		"deliveries of no webhook":     {http.MethodGet, base + "/!/deliveries", "", http.StatusBadRequest},
-		"deliveries of no workspace":   {http.MethodGet, bad + "/" + whID + "/deliveries", "", http.StatusBadRequest},
-		"a page of none":               {http.MethodGet, one + "/deliveries?limit=0", "", http.StatusBadRequest},
-		"a page too long":              {http.MethodGet, one + "/deliveries?limit=101", "", http.StatusBadRequest},
-		"a page before no id":          {http.MethodGet, one + "/deliveries?before=!", "", http.StatusBadRequest},
-		"a redelivery of no delivery":  {http.MethodPost, one + "/deliveries/!/redeliver", "", http.StatusBadRequest},
-		"a redelivery of no webhook":   {http.MethodPost, base + "/!/deliveries/" + whDelivery + "/redeliver", "", http.StatusBadRequest},
-		"a redelivery of no workspace": {http.MethodPost, bad + "/" + whID + "/deliveries/" + whDelivery + "/redeliver", "", http.StatusBadRequest},
+		"a list of no workspace":     {http.MethodGet, bad, "", http.StatusBadRequest},
+		"a create of no workspace":   {http.MethodPost, bad, `{}`, http.StatusBadRequest},
+		"a create not JSON":          {http.MethodPost, base, `{`, http.StatusBadRequest},
+		"a get of no workspace":      {http.MethodGet, bad + "/" + whID, "", http.StatusBadRequest},
+		"a get of no webhook":        {http.MethodGet, base + "/!", "", http.StatusBadRequest},
+		"an update of no webhook":    {http.MethodPatch, base + "/!", `{}`, http.StatusBadRequest},
+		"an update not JSON":         {http.MethodPatch, one, `{`, http.StatusUnprocessableEntity},
+		"a delete of no webhook":     {http.MethodDelete, base + "/!", "", http.StatusBadRequest},
+		"a delete of no workspace":   {http.MethodDelete, bad + "/" + whID, "", http.StatusBadRequest},
+		"a reveal of no webhook":     {http.MethodPost, base + "/!/secret/reveal", "", http.StatusBadRequest},
+		"a rotate of no webhook":     {http.MethodPost, base + "/!/secret/rotate", "", http.StatusBadRequest},
+		"a test of no webhook":       {http.MethodPost, base + "/!/test", "", http.StatusBadRequest},
+		"a test of no workspace":     {http.MethodPost, bad + "/" + whID + "/test", "", http.StatusBadRequest},
+		"deliveries of no webhook":   {http.MethodGet, base + "/!/deliveries", "", http.StatusBadRequest},
+		"deliveries of no workspace": {http.MethodGet, bad + "/" + whID + "/deliveries", "", http.StatusBadRequest},
+		"a page of none":             {http.MethodGet, one + "/deliveries?limit=0", "", http.StatusBadRequest},
+		"a page too long":            {http.MethodGet, one + "/deliveries?limit=101", "", http.StatusBadRequest},
+		"a page before no id":        {http.MethodGet, one + "/deliveries?before=!", "", http.StatusBadRequest},
 	} {
 		webhooks.called = ""
 		status, body := hookRequest(t, app, r.method, r.url, []byte(r.body), jsonHeader)
@@ -258,7 +245,6 @@ func TestWebhookRoutesAnswerTheControllersError(t *testing.T) {
 		{http.MethodPost, one + "/secret/rotate", ""},
 		{http.MethodPost, one + "/test", ""},
 		{http.MethodGet, one + "/deliveries", ""},
-		{http.MethodPost, one + "/deliveries/" + whDelivery + "/redeliver", ""},
 	}
 	for _, e := range []struct {
 		err    error

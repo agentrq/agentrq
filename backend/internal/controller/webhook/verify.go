@@ -88,8 +88,7 @@ func (c *controller) verify(ctx context.Context, userID int64, w model.Webhook) 
 	payload, _ := envelope(VerificationEventType, now, map[string]any{ // strings only: it cannot fail
 		"workspaceId": idString(w.WorkspaceID), "webhookId": idString(w.ID), "challenge": challenge,
 	})
-	d := model.WebhookDelivery{MessageID: "msg_" + idString(c.ids.NextID()), Payload: payload}
-	r := c.send(ctx, w, d, now, verifyTimeout)
+	r := c.send(ctx, w, message{id: c.ids.NextID(), payload: payload}, now, verifyTimeout)
 	if !r.ok {
 		return &entity.WebhookError{Message: "the endpoint did not verify: " + r.err}
 	}

@@ -46,8 +46,6 @@ type repo struct {
 	db   *gorm.DB
 	mu   sync.Mutex
 	fail map[string]error
-	// notClaimed has ClaimWebhookDelivery report another job got it.
-	notClaimed bool
 }
 
 func (r *repo) err(name string) error {
@@ -125,25 +123,11 @@ func (r *repo) CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDe
 	return r.Repository.CreateWebhookDeliveries(ctx, ds)
 }
 
-func (r *repo) GetWebhookDelivery(ctx context.Context, id int64) (model.WebhookDelivery, error) {
-	if err := r.err("GetWebhookDelivery"); err != nil {
-		return model.WebhookDelivery{}, err
-	}
-	return r.Repository.GetWebhookDelivery(ctx, id)
-}
-
-func (r *repo) ClaimWebhookDelivery(ctx context.Context, id int64, attempts int16) (bool, error) {
-	if err := r.err("ClaimWebhookDelivery"); err != nil || r.notClaimed {
-		return false, err
-	}
-	return r.Repository.ClaimWebhookDelivery(ctx, id, attempts)
-}
-
-func (r *repo) FinishWebhookDelivery(ctx context.Context, d model.WebhookDelivery) error {
-	if err := r.err("FinishWebhookDelivery"); err != nil {
+func (r *repo) SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16) error {
+	if err := r.err("SetWebhookDeliveryStatus"); err != nil {
 		return err
 	}
-	return r.Repository.FinishWebhookDelivery(ctx, d)
+	return r.Repository.SetWebhookDeliveryStatus(ctx, id, status)
 }
 
 func (r *repo) ListWebhookDeliveries(ctx context.Context, id, before int64, limit int) ([]model.WebhookDelivery, error) {
@@ -153,13 +137,6 @@ func (r *repo) ListWebhookDeliveries(ctx context.Context, id, before int64, limi
 	return r.Repository.ListWebhookDeliveries(ctx, id, before, limit)
 }
 
-func (r *repo) ListPendingWebhookDeliveries(ctx context.Context, after int64, limit int) ([]model.WebhookDelivery, error) {
-	if err := r.err("ListPendingWebhookDeliveries"); err != nil {
-		return nil, err
-	}
-	return r.Repository.ListPendingWebhookDeliveries(ctx, after, limit)
-}
-
 func (r *repo) DeleteWebhookDeliveriesBefore(ctx context.Context, before time.Time) error {
 	if err := r.err("DeleteWebhookDeliveriesBefore"); err != nil {
 		return err
@@ -167,11 +144,11 @@ func (r *repo) DeleteWebhookDeliveriesBefore(ctx context.Context, before time.Ti
 	return r.Repository.DeleteWebhookDeliveriesBefore(ctx, before)
 }
 
-func (r *repo) DeleteOrphanWebhooks(ctx context.Context) error {
+func (r *repo) DeleteOrphanWebhooks(ctx context.Context, quietSince time.Time) error {
 	if err := r.err("DeleteOrphanWebhooks"); err != nil {
 		return err
 	}
-	return r.Repository.DeleteOrphanWebhooks(ctx)
+	return r.Repository.DeleteOrphanWebhooks(ctx, quietSince)
 }
 
 func (r *repo) PanoDocWorkspace(ctx context.Context, userID, id int64) (int64, error) {
@@ -311,7 +288,7 @@ func setup(t *testing.T) fixture {
 	clk := &clock{t: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)}
 	c := New(Params{
 		Repository: r, Snapshots: snapshots{}, PubSub: b, IDGen: &ids{n: 100}, Queue: q, TokenKey: key,
-		Settings: Settings{AllowPrivateNetworks: true, DeliveryRetention: defaultDeliveryRetention}, Now: clk.now,
+		Settings: Settings{AllowPrivateNetworks: true}, Now: clk.now,
 	}).(*controller)
 	// Every host but the test's own servers is an endpoint that verifies.
 	c.client = &http.Client{Transport: echoTransport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -375,8 +352,8 @@ func (f fixture) create(t *testing.T, url string, events ...string) entity.Webho
 
 func (f fixture) delivery(t *testing.T, id int64) model.WebhookDelivery {
 	t.Helper()
-	d, err := f.repo.Repository.GetWebhookDelivery(context.Background(), id)
-	if err != nil {
+	var d model.WebhookDelivery
+	if err := f.repo.db.First(&d, id).Error; err != nil {
 		t.Fatal(err)
 	}
 	return d

@@ -174,7 +174,7 @@ func (c *controller) subscribe(ctx context.Context) error {
 					return
 				}
 				// Most events are no webhook's: drop those before queueing.
-				if ev, ok := msg.(entity.CRUDEvent); ok && eventType(ev) != "" {
+				if ev, ok := msg.(entity.CRUDEvent); ok && eventOf(ev).typ != "" {
 					select {
 					case buf <- ev:
 					case <-ctx.Done():
@@ -202,7 +202,7 @@ func (c *controller) subscribe(ctx context.Context) error {
 // dispatch queues a delivery of an event to each of its workspace's
 // webhooks that wants it.
 func (c *controller) dispatch(ctx context.Context, ev entity.CRUDEvent) error {
-	typ := eventType(ev)
+	def := eventOf(ev)
 	wsID := ev.WorkspaceID
 	if wsID == 0 && (ev.ResourceType == entity.ResourcePano) {
 		// A person's Pano edit names no workspace: the doc's does.
@@ -221,7 +221,7 @@ func (c *controller) dispatch(ctx context.Context, ev entity.CRUDEvent) error {
 	}
 	var targets []int64
 	for _, h := range entry.hooks {
-		if h.sub.wants(typ) {
+		if h.sub.wants(def.typ) {
 			targets = append(targets, h.id)
 		}
 	}
@@ -229,10 +229,15 @@ func (c *controller) dispatch(ctx context.Context, ev entity.CRUDEvent) error {
 		return nil
 	}
 	now := c.now()
+	// A fork's events are its parent's: workspaceId names the parent, and
+	// forkId the fork the event happened in.
 	data := map[string]any{
-		"workspaceId": idString(wsID),
+		"workspaceId": idString(entry.ws.ID),
 		"actor":       actorName(ev.Actor),
 		"origin":      ev.Origin.String(),
+	}
+	if entry.ws.ID != wsID {
+		data["forkId"] = idString(wsID)
 	}
 	if ev.ResourceID != 0 {
 		data["resourceId"] = idString(ev.ResourceID)
@@ -246,13 +251,13 @@ func (c *controller) dispatch(ctx context.Context, ev entity.CRUDEvent) error {
 			data[key] = val
 		}
 	}
-	payload, err := envelope(typ, now, data)
+	payload, err := envelope(def.typ, now, data)
 	if err != nil {
 		return err
 	}
-	ds := make([]model.WebhookDelivery, len(targets))
+	ms := make([]message, len(targets))
 	for i, id := range targets {
-		ds[i] = c.newDelivery(id, typ, now, payload, "")
+		ms[i] = message{id: c.ids.NextID(), webhookID: id, event: def.code, payload: payload}
 	}
-	return c.enqueue(ctx, ds)
+	return c.enqueue(ctx, ms, now)
 }

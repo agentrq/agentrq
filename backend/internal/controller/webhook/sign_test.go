@@ -66,8 +66,25 @@ func TestEventTypeNamesEachActionItSends(t *testing.T) {
 		{entity.CRUDEvent{Action: entity.ActionUISearch}, ""},
 		{entity.CRUDEvent{Action: entity.ActionWebhookCreate}, ""},
 	} {
-		if got := eventType(tc.ev); got != tc.want {
-			t.Errorf("eventType(%s) = %q, want %q", tc.ev.Action, got, tc.want)
+		if got := eventOf(tc.ev); got.typ != tc.want || (tc.want == "") != (got.code == 0) {
+			t.Errorf("eventOf(%s) = %+v, want %q", tc.ev.Action, got, tc.want)
+		}
+	}
+}
+
+// A delivery stores its event's code, so a code names one event, for good.
+func TestEachEventHasACodeOfItsOwn(t *testing.T) {
+	if len(eventNames) != len(events)+3 {
+		t.Fatalf("%d codes for %d events", len(eventNames), len(events)+3)
+	}
+	for code, typ := range eventNames {
+		if code <= 0 || typ == "" {
+			t.Errorf("code %d names %q", code, typ)
+		}
+	}
+	for code, typ := range map[int16]string{1: "task.created", 18: "workspace.deleted", 39: "session.ended", 40: "workspace.gitSyncPushed", 41: TestEventType, 42: VerificationEventType} {
+		if eventNames[code] != typ {
+			t.Errorf("code %d names %q, not %q: a stored delivery would change its event", code, eventNames[code], typ)
 		}
 	}
 }
@@ -121,29 +138,26 @@ func TestSubscriptionWants(t *testing.T) {
 }
 
 func TestConfigSettings(t *testing.T) {
-	s, err := Config{}.Settings()
-	if err != nil || s.DeliveryRetention != defaultDeliveryRetention || s.AllowPrivateNetworks {
-		t.Fatalf("defaults = %+v, %v", s, err)
+	if s := (Config{}).Settings(); s.AllowPrivateNetworks {
+		t.Fatalf("defaults = %+v", s)
 	}
-	s, err = Config{AllowPrivateNetworks: true, DeliveryRetention: "3d"}.Settings()
-	if err != nil || s.DeliveryRetention != 72*time.Hour || !s.AllowPrivateNetworks {
-		t.Fatalf("set = %+v, %v", s, err)
-	}
-	for _, bad := range []string{"soon", "12h"} {
-		if _, err := (Config{DeliveryRetention: bad}).Settings(); err == nil || !strings.Contains(err.Error(), "webhooks.deliveryRetention") {
-			t.Errorf("%q: err = %v", bad, err)
-		}
+	if s := (Config{AllowPrivateNetworks: true}).Settings(); !s.AllowPrivateNetworks {
+		t.Fatalf("set = %+v", s)
 	}
 }
 
 func TestJobsRoundTrip(t *testing.T) {
-	j := job{id: 42, attempts: 3, due: time.Unix(0, 1_700_000_000_123)}
+	j := job{message: message{id: 42, webhookID: 7, event: 41, payload: []byte(`{"a":1}`)}, attempts: 3, due: time.Unix(0, 1_700_000_000_123)}
 	got, ok := decodeJob(j.encode())
-	if !ok || got.id != 42 || got.attempts != 3 || !got.due.Equal(j.due) {
+	if !ok || got.id != 42 || got.webhookID != 7 || got.event != 41 || string(got.payload) != `{"a":1}` ||
+		got.attempts != 3 || !got.due.Equal(j.due) {
 		t.Fatalf("decode = %+v, %v", got, ok)
 	}
-	if _, ok := decodeJob([]byte{1, 2}); ok {
+	if _, ok := decodeJob(make([]byte, jobHeader-1)); ok {
 		t.Error("a short job decoded")
+	}
+	if got, ok := decodeJob(job{message: message{id: 1}}.encode()); !ok || len(got.payload) != 0 {
+		t.Errorf("an empty payload = %+v, %v", got, ok)
 	}
 }
 

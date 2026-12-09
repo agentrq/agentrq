@@ -5,7 +5,6 @@
 package api
 
 import (
-	"encoding/json"
 	"time"
 )
 
@@ -61,32 +60,17 @@ type WebhookEventTypesResponse struct {
 	EventTypes []WebhookEventType `json:"eventTypes"`
 }
 
-// WebhookDelivery is one event sent to a webhook, and how it went.
+// WebhookDelivery is one event sent to a webhook, and how it went. Its
+// message is never kept.
 type WebhookDelivery struct {
 	ID string `json:"id"`
 	// MessageID is the webhook-id header the receiver deduplicates by.
-	MessageID string    `json:"messageId"`
-	EventType string    `json:"eventType"`
+	MessageID string `json:"messageId"`
+	EventType string `json:"eventType"`
+	// Status is the last attempt's HTTP status: 0 before one, -1 when there
+	// was no answer.
+	Status    int       `json:"status"`
 	CreatedAt time.Time `json:"createdAt"`
-	// Status is "pending", "succeeded" or "failed".
-	Status         string     `json:"status"`
-	Attempts       int        `json:"attempts"`
-	NextAttemptAt  *time.Time `json:"nextAttemptAt,omitempty"`
-	ResponseStatus int        `json:"responseStatus"`
-	ResponseBody   string     `json:"responseBody"`
-	Error          string     `json:"error"`
-	DurationMs     int        `json:"durationMs"`
-	// Payload is the body sent.
-	Payload json.RawMessage  `json:"payload"`
-	History []WebhookAttempt `json:"history"`
-}
-
-// WebhookAttempt is one attempt of a delivery.
-type WebhookAttempt struct {
-	At             time.Time `json:"at"`
-	ResponseStatus int       `json:"responseStatus"`
-	DurationMs     int       `json:"durationMs"`
-	Error          string    `json:"error,omitempty"`
 }
 
 // WebhookDeliveryResponse is one delivery.

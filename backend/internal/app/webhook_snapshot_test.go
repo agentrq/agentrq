@@ -13,9 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -159,15 +156,6 @@ func TestWebhookQueue(t *testing.T) {
 	}
 }
 
-func TestNewRefusesAWebhookRetentionUnderADay(t *testing.T) {
-	var cfg Config
-	cfg.Auth.APIJWTSecret, cfg.Auth.MCPJWTSecret = "secret", "secret"
-	cfg.Webhooks.DeliveryRetention = "1h"
-	if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), "deliveryRetention") {
-		t.Fatalf("New = %v, want a deliveryRetention error", err)
-	}
-}
-
 func TestNewFailsWithoutTheWebhooksQueue(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, queueDir), 0o700); err != nil {
@@ -178,31 +166,5 @@ func TestNewFailsWithoutTheWebhooksQueue(t *testing.T) {
 	}
 	if _, err := newTestAppIn(t, dir); err == nil || !strings.Contains(err.Error(), "webhook queue") {
 		t.Fatalf("New = %v, want a webhook queue error", err)
-	}
-}
-
-// A pending delivery the database cannot read stops the start: sent
-// nowhere, it would be lost.
-func TestNewFailsWhenPendingDeliveriesCannotBeRead(t *testing.T) {
-	dir := t.TempDir()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "agentrq.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&model.WebhookDelivery{}); err != nil {
-		t.Fatal(err)
-	}
-	d := model.WebhookDelivery{ID: 1, WebhookID: 1, MessageID: "m", EventType: "t", CreatedAt: time.Now(),
-		Payload: []byte("{}"), Status: model.WebhookDeliveryPending, NextAttemptAt: time.Now()}
-	if err := db.Create(&d).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Exec("UPDATE webhook_deliveries SET next_attempt_at = 'not a time'").Error; err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, _ := db.DB()
-	_ = sqlDB.Close()
-	if _, err := newTestAppIn(t, dir); err == nil || !strings.Contains(err.Error(), "webhooks:") {
-		t.Fatalf("New = %v, want a webhooks error", err)
 	}
 }

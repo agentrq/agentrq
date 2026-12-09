@@ -270,18 +270,19 @@ func TestTestQueuesASignedTestEvent(t *testing.T) {
 	f, ctx := setup(t), context.Background()
 	w := f.create(t, "https://x.io", "task.created")
 	d, err := f.c.Test(ctx, owner, wsID, w.ID)
-	if err != nil || d.EventType != TestEventType || d.Status != "pending" || !strings.HasPrefix(d.MessageID, "msg_") || d.NextAttemptAt == nil {
+	if err != nil || d.EventType != TestEventType || d.Status != 0 || d.MessageID != "msg_"+idString(d.ID) {
 		t.Fatalf("Test = %+v, %v", d, err)
 	}
 	var body struct {
 		Type string         `json:"type"`
 		Data map[string]any `json:"data"`
 	}
-	if err := json.Unmarshal([]byte(d.Payload), &body); err != nil || body.Type != TestEventType || body.Data["webhookId"] != idString(w.ID) {
-		t.Fatalf("payload = %s, %v", d.Payload, err)
+	j, ok := f.pop(t, 0)
+	if !ok || j.id != d.ID || j.webhookID != w.ID || j.event != testEvent.code || j.attempts != 0 {
+		t.Fatalf("queued %+v, %v", j, ok)
 	}
-	if j, ok := f.pop(t, 0); !ok || j.id != d.ID || j.attempts != 0 {
-		t.Errorf("queued %+v, %v", j, ok)
+	if err := json.Unmarshal(j.payload, &body); err != nil || body.Type != TestEventType || body.Data["webhookId"] != idString(w.ID) {
+		t.Fatalf("payload = %s, %v", j.payload, err)
 	}
 	if _, err := f.c.Update(ctx, owner, wsID, w.ID, entity.WebhookRequest{Enabled: ptr(false)}); err != nil {
 		t.Fatal(err)
@@ -300,44 +301,20 @@ func TestTestQueuesASignedTestEvent(t *testing.T) {
 	}
 }
 
-func TestRedeliverSendsTheSameMessageAgain(t *testing.T) {
+func TestListDeliveriesPagesAWebhooksLog(t *testing.T) {
 	f, ctx := setup(t), context.Background()
 	w := f.create(t, "https://x.io", "*")
-	d, _ := f.c.Test(ctx, owner, wsID, w.ID)
-	_, err := f.c.Redeliver(ctx, owner, wsID, w.ID, d.ID)
-	wantWebhookError(t, err, "still being tried")
-	f.repo.db.Model(&model.WebhookDelivery{}).Where("id = ?", d.ID).Update("status", model.WebhookDeliveryFailed)
-	again, err := f.c.Redeliver(ctx, owner, wsID, w.ID, d.ID)
-	if err != nil || again.ID == d.ID || again.MessageID != d.MessageID || again.Payload != d.Payload || again.Status != "pending" {
-		t.Fatalf("Redeliver = %+v, %v", again, err)
-	}
+	d1, _ := f.c.Test(ctx, owner, wsID, w.ID)
+	d2, _ := f.c.Test(ctx, owner, wsID, w.ID)
+	f.repo.db.Model(&model.WebhookDelivery{}).Where("id = ?", d1.ID).Update("status", 500)
 	list, err := f.c.ListDeliveries(ctx, owner, wsID, w.ID, 0, 10)
-	if err != nil || len(list) != 2 || list[0].ID != again.ID || list[1].Status != "failed" {
+	if err != nil || len(list) != 2 || list[0].ID != d2.ID || list[1].Status != 500 || list[1].EventType != TestEventType ||
+		list[1].MessageID != d1.MessageID {
 		t.Fatalf("ListDeliveries = %+v, %v", list, err)
 	}
-	if page, _ := f.c.ListDeliveries(ctx, owner, wsID, w.ID, again.ID, 10); len(page) != 1 || page[0].ID != d.ID {
+	if page, _ := f.c.ListDeliveries(ctx, owner, wsID, w.ID, d2.ID, 10); len(page) != 1 || page[0].ID != d1.ID {
 		t.Errorf("before: %+v", page)
 	}
-	other := f.create(t, "https://y.io", "*")
-	if _, err := f.c.Redeliver(ctx, owner, wsID, other.ID, d.ID); !errors.Is(err, entity.ErrNotFound) {
-		t.Errorf("another webhook's delivery: err = %v", err)
-	}
-	if _, err := f.c.Redeliver(ctx, owner, wsID, w.ID, 999); !errors.Is(err, entity.ErrNotFound) {
-		t.Errorf("unknown delivery: err = %v", err)
-	}
-	if _, err := f.c.Redeliver(ctx, owner, wsID, 999, d.ID); !errors.Is(err, entity.ErrNotFound) {
-		t.Errorf("unknown webhook: err = %v", err)
-	}
-	f.repo.failOn("CreateWebhookDeliveries", errDown)
-	if _, err := f.c.Redeliver(ctx, owner, wsID, w.ID, d.ID); !errors.Is(err, errDown) {
-		t.Errorf("down: err = %v", err)
-	}
-	f.repo.failOn("CreateWebhookDeliveries", nil)
-	if _, err := f.c.Update(ctx, owner, wsID, w.ID, entity.WebhookRequest{Enabled: ptr(false)}); err != nil {
-		t.Fatal(err)
-	}
-	_, err = f.c.Redeliver(ctx, owner, wsID, w.ID, d.ID)
-	wantWebhookError(t, err, "turn the webhook on")
 	f.repo.failOn("ListWebhookDeliveries", errDown)
 	if _, err := f.c.ListDeliveries(ctx, owner, wsID, w.ID, 0, 10); !errors.Is(err, errDown) {
 		t.Errorf("list down: err = %v", err)
@@ -361,11 +338,14 @@ func TestToEntityReportsTheLastOutcome(t *testing.T) {
 	}
 }
 
-func TestToDeliveryEntityCarriesItsHistory(t *testing.T) {
+func TestToDeliveryEntityNamesItsEvent(t *testing.T) {
 	at := time.Unix(100, 0)
-	d := toDeliveryEntity(model.WebhookDelivery{Status: model.WebhookDeliveryFailed, History: `[{"at":"1970-01-01T00:01:40Z","status":500,"durationMs":3,"error":"x"}]`})
-	if len(d.History) != 1 || !d.History[0].At.Equal(at) || d.History[0].Status != 500 || d.History[0].DurationMs != 3 || d.History[0].Error != "x" || d.NextAttemptAt != nil {
+	d := toDeliveryEntity(model.WebhookDelivery{ID: 7, EventType: testEvent.code, Status: -1, CreatedAt: at})
+	if d.ID != 7 || d.MessageID != "msg_"+idString(7) || d.EventType != TestEventType || d.Status != -1 || !d.CreatedAt.Equal(at) {
 		t.Errorf("delivery = %+v", d)
+	}
+	if d := toDeliveryEntity(model.WebhookDelivery{EventType: 999}); d.EventType != "" {
+		t.Errorf("an unknown event = %q", d.EventType)
 	}
 }
 

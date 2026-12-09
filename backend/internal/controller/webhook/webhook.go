@@ -62,8 +62,6 @@ type Controller interface {
 	Test(ctx context.Context, userID, workspaceID, id int64) (entity.WebhookDelivery, error)
 	// ListDeliveries returns a page of a webhook's log, newest first.
 	ListDeliveries(ctx context.Context, userID, workspaceID, id, beforeID int64, limit int) ([]entity.WebhookDelivery, error)
-	// Redeliver sends a delivery's message again, with the same webhook-id.
-	Redeliver(ctx context.Context, userID, workspaceID, id, deliveryID int64) (entity.WebhookDelivery, error)
 	// Start subscribes to the events and runs the delivery workers until
 	// ctx ends.
 	Start(ctx context.Context) error
@@ -86,13 +84,10 @@ type Repository interface {
 	// instances fail it at the same time.
 	RecordWebhookAttempt(ctx context.Context, id int64, at time.Time, ok bool, disableBefore time.Time) (bool, error)
 	CreateWebhookDeliveries(ctx context.Context, ds []model.WebhookDelivery) error
-	GetWebhookDelivery(ctx context.Context, id int64) (model.WebhookDelivery, error)
-	ClaimWebhookDelivery(ctx context.Context, id int64, attempts int16) (bool, error)
-	FinishWebhookDelivery(ctx context.Context, d model.WebhookDelivery) error
+	SetWebhookDeliveryStatus(ctx context.Context, id int64, status int16) error
 	ListWebhookDeliveries(ctx context.Context, webhookID, beforeID int64, limit int) ([]model.WebhookDelivery, error)
-	ListPendingWebhookDeliveries(ctx context.Context, afterID int64, limit int) ([]model.WebhookDelivery, error)
 	DeleteWebhookDeliveriesBefore(ctx context.Context, before time.Time) error
-	DeleteOrphanWebhooks(ctx context.Context) error
+	DeleteOrphanWebhooks(ctx context.Context, quietSince time.Time) error
 	// PanoDocWorkspace is the workspace that last wrote a Pano doc of the
 	// account's, or wrote it first; 0 when none did.
 	PanoDocWorkspace(ctx context.Context, userID, id int64) (int64, error)
@@ -465,11 +460,11 @@ func (c *controller) Test(ctx context.Context, userID, workspaceID, id int64) (e
 		"message":     "A test event from AgentRQ. Your endpoint received and can verify it.",
 	}
 	payload, _ := envelope(TestEventType, now, data) // strings only: it cannot fail
-	d := c.newDelivery(w.ID, TestEventType, now, payload, "")
-	if err := c.enqueue(ctx, []model.WebhookDelivery{d}); err != nil {
+	m := message{id: c.ids.NextID(), webhookID: w.ID, event: testEvent.code, payload: payload}
+	if err := c.enqueue(ctx, []message{m}, now); err != nil {
 		return entity.WebhookDelivery{}, err
 	}
-	return toDeliveryEntity(d), nil
+	return toDeliveryEntity(model.WebhookDelivery{ID: m.id, WebhookID: w.ID, EventType: m.event, CreatedAt: now}), nil
 }
 
 func (c *controller) ListDeliveries(ctx context.Context, userID, workspaceID, id, beforeID int64, limit int) ([]entity.WebhookDelivery, error) {
@@ -486,44 +481,6 @@ func (c *controller) ListDeliveries(ctx context.Context, userID, workspaceID, id
 		out[i] = toDeliveryEntity(d)
 	}
 	return out, nil
-}
-
-func (c *controller) Redeliver(ctx context.Context, userID, workspaceID, id, deliveryID int64) (entity.WebhookDelivery, error) {
-	w, err := c.own(ctx, userID, workspaceID, id)
-	if err != nil {
-		return entity.WebhookDelivery{}, err
-	}
-	if !w.Enabled {
-		return entity.WebhookDelivery{}, &entity.WebhookError{Message: "turn the webhook on to redeliver"}
-	}
-	old, err := c.repo.GetWebhookDelivery(ctx, deliveryID)
-	if err != nil {
-		return entity.WebhookDelivery{}, err
-	}
-	if old.WebhookID != w.ID {
-		return entity.WebhookDelivery{}, entity.ErrNotFound
-	}
-	if old.Status == model.WebhookDeliveryPending {
-		return entity.WebhookDelivery{}, &entity.WebhookError{Message: "the delivery is still being tried"}
-	}
-	d := c.newDelivery(w.ID, old.EventType, c.now(), old.Payload, old.MessageID)
-	if err := c.enqueue(ctx, []model.WebhookDelivery{d}); err != nil {
-		return entity.WebhookDelivery{}, err
-	}
-	return toDeliveryEntity(d), nil
-}
-
-// newDelivery is a pending delivery of payload to a webhook; messageID is
-// a redelivery's, empty for a new message.
-func (c *controller) newDelivery(webhookID int64, typ string, at time.Time, payload []byte, messageID string) model.WebhookDelivery {
-	id := c.ids.NextID()
-	if messageID == "" {
-		messageID = "msg_" + idString(id)
-	}
-	return model.WebhookDelivery{
-		ID: id, WebhookID: webhookID, MessageID: messageID, EventType: typ, CreatedAt: at,
-		Payload: payload, Status: model.WebhookDeliveryPending, NextAttemptAt: at, History: "[]",
-	}
 }
 
 // emit publishes a change to a webhook, for telemetry and notices.

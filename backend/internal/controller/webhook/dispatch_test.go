@@ -33,8 +33,11 @@ func (f fixture) queued(t *testing.T) map[int64]map[string]any {
 		}
 		d := f.delivery(t, j.id)
 		var body map[string]any
-		if err := json.Unmarshal(d.Payload, &body); err != nil {
+		if err := json.Unmarshal(j.payload, &body); err != nil {
 			t.Fatal(err)
+		}
+		if d.WebhookID != j.webhookID || d.EventType != j.event || eventNames[d.EventType] != body["type"] || d.Status != 0 {
+			t.Fatalf("logged %+v for %+v", d, body)
 		}
 		out[d.WebhookID] = body
 	}
@@ -78,8 +81,16 @@ func TestAForksEventsGoToItsParentsWebhooks(t *testing.T) {
 	}
 	got := f.queued(t)
 	data, _ := got[w.ID]["data"].(map[string]any)
-	if data == nil || data["workspaceId"] != idString(forkID) || data["resourceId"] != nil || data["thing"] != nil {
+	if data == nil || data["workspaceId"] != idString(wsID) || data["forkId"] != idString(forkID) || data["resourceId"] != nil || data["thing"] != nil {
 		t.Errorf("queued %v", got)
+	}
+	// The parent's own events name no fork.
+	if err := f.c.dispatch(ctx, entity.CRUDEvent{Action: entity.ActionWorkspaceUpdate, WorkspaceID: wsID}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = f.queued(t)[w.ID]["data"].(map[string]any)
+	if _, ok := data["forkId"]; ok || data["workspaceId"] != idString(wsID) {
+		t.Errorf("the parent's event = %v", data)
 	}
 }
 

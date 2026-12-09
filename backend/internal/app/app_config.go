@@ -109,9 +109,6 @@ func checkConfig(c config.Service) error {
 	if _, err := cfg.Hooks.Settings(); err != nil {
 		return err
 	}
-	if _, err := cfg.Webhooks.Settings(); err != nil {
-		return err
-	}
 	if err := githubapp.Check(cfg.GitHubApp); err != nil {
 		return err
 	}

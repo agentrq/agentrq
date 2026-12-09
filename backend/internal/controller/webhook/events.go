@@ -17,8 +17,10 @@ const TestEventType = "webhook.tested"
 // event of a namespace.
 const AllEvents = "*"
 
-// eventDef names the event an action stands for, and says what it is.
+// eventDef names the event an action stands for, and says what it is. Its
+// code is what a delivery stores: given once, never changed or reused.
 type eventDef struct {
+	code int16
 	typ  string
 	desc string
 }
@@ -27,65 +29,74 @@ type eventDef struct {
 // here is never sent: telemetry, reads, and account-wide changes, which
 // belong to no workspace.
 var events = map[entity.Action]eventDef{
-	entity.ActionTaskCreate:                 {"task.created", "A task was created."},
-	entity.ActionTaskUpdate:                 {"task.updated", "A task changed: its status, body, assignee, order, or a reply to it."},
-	entity.ActionTaskComplete:               {"task.completed", "A task was completed."},
-	entity.ActionTaskApproveManual:          {"task.approved", "A task's request was approved."},
-	entity.ActionTaskRejectManual:           {"task.rejected", "A task's request was rejected."},
-	entity.ActionTaskTitleUpdate:            {"task.titleUpdated", "A task was renamed."},
-	entity.ActionTaskAllowAllCommandsToggle: {"task.allowAllCommandsToggled", "A task's allow-all-commands switch was flipped."},
-	entity.ActionTaskFork:                   {"task.forked", "A task was forked into a new one."},
-	entity.ActionTaskFromScheduled:          {"task.scheduledRunCreated", "A scheduled task started a run."},
-	entity.ActionTaskDelete:                 {"task.deleted", "A task was deleted."},
-	entity.ActionMessageCreate:              {"message.created", "A message was added to a task."},
-	entity.ActionMessageUpdate:              {"message.updated", "A task's message changed."},
-	entity.ActionWorkspaceUpdate:            {"workspace.updated", "The workspace's settings changed."},
-	entity.ActionWorkspaceResetID:           {"workspace.idReset", "The workspace's id was reset."},
-	entity.ActionWorkspaceForkCreate:        {"workspace.forked", "The workspace was forked."},
-	entity.ActionWorkspaceForkMerge:         {"workspace.merged", "A fork was merged into the workspace."},
-	entity.ActionWorkspaceShare:             {"workspace.shared", "The workspace was shared with a team."},
-	entity.ActionWorkspaceDelete:            {"workspace.deleted", "The workspace was deleted."},
-	entity.ActionSiteShare:                  {"workspace.siteShared", "A website's tools were shared with the workspace."},
-	entity.ActionSiteUnshare:                {"workspace.siteUnshared", "A website's tools were unshared."},
-	entity.ActionGitSyncSave:                {"workspace.gitSyncUpdated", "The workspace's Git Sync settings changed."},
-	entity.ActionPanoCreate:                 {"pano.created", "A Pano doc was created."},
-	entity.ActionPanoUpdate:                 {"pano.updated", "A Pano doc was edited."},
-	entity.ActionPanoComment:                {"pano.commented", "A Pano doc was commented on."},
-	entity.ActionPanoAttach:                 {"pano.fileAttached", "A file was attached to a Pano doc."},
-	entity.ActionPanoLink:                   {"pano.linked", "A Pano doc was linked to a task."},
-	entity.ActionPanoDelete:                 {"pano.deleted", "A Pano doc was deleted."},
-	entity.ActionSkillEnable:                {"skill.enabled", "A skill was turned on for the workspace."},
-	entity.ActionSkillDisable:               {"skill.disabled", "A skill was turned off for the workspace."},
-	entity.ActionPresetCreate:               {"preset.created", "A preset was added."},
-	entity.ActionPresetUpdate:               {"preset.updated", "A preset was changed."},
-	entity.ActionPresetDelete:               {"preset.deleted", "A preset was removed."},
-	entity.ActionMachineSessionCreate:       {"session.created", "An agent was launched on a machine."},
-	entity.ActionMachineSessionOpen:         {"session.started", "A launched agent started running."},
-	entity.ActionMachineSessionResume:       {"session.resumed", "An agent's session was resumed."},
-	entity.ActionMachineSessionRefuse:       {"session.refused", "A machine refused to start an agent."},
-	entity.ActionSessionAsking:              {"session.inputRequested", "An agent is waiting for input in its terminal."},
-	entity.ActionMachineSessionKill:         {"session.killed", "An agent was stopped by hand."},
-	entity.ActionMachineSessionClose:        {"session.ended", "An agent's session ended."},
+	entity.ActionTaskCreate:                 {1, "task.created", "A task was created."},
+	entity.ActionTaskUpdate:                 {2, "task.updated", "A task changed: its status, body, assignee, order, or a reply to it."},
+	entity.ActionTaskComplete:               {3, "task.completed", "A task was completed."},
+	entity.ActionTaskApproveManual:          {4, "task.approved", "A task's request was approved."},
+	entity.ActionTaskRejectManual:           {5, "task.rejected", "A task's request was rejected."},
+	entity.ActionTaskTitleUpdate:            {6, "task.titleUpdated", "A task was renamed."},
+	entity.ActionTaskAllowAllCommandsToggle: {7, "task.allowAllCommandsToggled", "A task's allow-all-commands switch was flipped."},
+	entity.ActionTaskFork:                   {8, "task.forked", "A task was forked into a new one."},
+	entity.ActionTaskFromScheduled:          {9, "task.scheduledRunCreated", "A scheduled task started a run."},
+	entity.ActionTaskDelete:                 {10, "task.deleted", "A task was deleted."},
+	entity.ActionMessageCreate:              {11, "message.created", "A message was added to a task."},
+	entity.ActionMessageUpdate:              {12, "message.updated", "A task's message changed."},
+	entity.ActionWorkspaceUpdate:            {13, "workspace.updated", "The workspace's settings changed."},
+	entity.ActionWorkspaceResetID:           {14, "workspace.idReset", "The workspace's id was reset."},
+	entity.ActionWorkspaceForkCreate:        {15, "workspace.forked", "The workspace was forked."},
+	entity.ActionWorkspaceForkMerge:         {16, "workspace.merged", "A fork was merged into the workspace."},
+	entity.ActionWorkspaceShare:             {17, "workspace.shared", "The workspace was shared with a team."},
+	entity.ActionWorkspaceDelete:            {18, "workspace.deleted", "The workspace was deleted."},
+	entity.ActionSiteShare:                  {19, "workspace.siteShared", "A website's tools were shared with the workspace."},
+	entity.ActionSiteUnshare:                {20, "workspace.siteUnshared", "A website's tools were unshared."},
+	entity.ActionGitSyncSave:                {21, "workspace.gitSyncUpdated", "The workspace's Git Sync settings changed."},
+	entity.ActionPanoCreate:                 {22, "pano.created", "A Pano doc was created."},
+	entity.ActionPanoUpdate:                 {23, "pano.updated", "A Pano doc was edited."},
+	entity.ActionPanoComment:                {24, "pano.commented", "A Pano doc was commented on."},
+	entity.ActionPanoAttach:                 {25, "pano.fileAttached", "A file was attached to a Pano doc."},
+	entity.ActionPanoLink:                   {26, "pano.linked", "A Pano doc was linked to a task."},
+	entity.ActionPanoDelete:                 {27, "pano.deleted", "A Pano doc was deleted."},
+	entity.ActionSkillEnable:                {28, "skill.enabled", "A skill was turned on for the workspace."},
+	entity.ActionSkillDisable:               {29, "skill.disabled", "A skill was turned off for the workspace."},
+	entity.ActionPresetCreate:               {30, "preset.created", "A preset was added."},
+	entity.ActionPresetUpdate:               {31, "preset.updated", "A preset was changed."},
+	entity.ActionPresetDelete:               {32, "preset.deleted", "A preset was removed."},
+	entity.ActionMachineSessionCreate:       {33, "session.created", "An agent was launched on a machine."},
+	entity.ActionMachineSessionOpen:         {34, "session.started", "A launched agent started running."},
+	entity.ActionMachineSessionResume:       {35, "session.resumed", "An agent's session was resumed."},
+	entity.ActionMachineSessionRefuse:       {36, "session.refused", "A machine refused to start an agent."},
+	entity.ActionSessionAsking:              {37, "session.inputRequested", "An agent is waiting for input in its terminal."},
+	entity.ActionMachineSessionKill:         {38, "session.killed", "An agent was stopped by hand."},
+	entity.ActionMachineSessionClose:        {39, "session.ended", "An agent's session ended."},
 }
 
 // gitSyncPushed is the one event a sub-action names: a push that went
 // through, not one that failed.
-var gitSyncPushed = eventDef{"workspace.gitSyncPushed", "The workspace's skills and memory were pushed by Git Sync."}
+var gitSyncPushed = eventDef{40, "workspace.gitSyncPushed", "The workspace's skills and memory were pushed by Git Sync."}
 
-var testEvent = eventDef{TestEventType, "A test event, sent from the webhook's page."}
+var testEvent = eventDef{41, TestEventType, "A test event, sent from the webhook's page."}
 
-var verificationEvent = eventDef{VerificationEventType, "Checks the endpoint before the webhook is turned on: answer 2xx with data.challenge."}
+var verificationEvent = eventDef{42, VerificationEventType, "Checks the endpoint before the webhook is turned on: answer 2xx with data.challenge."}
 
-// eventType is the event e stands for, or "" when it is none.
-func eventType(e entity.CRUDEvent) string {
+// eventOf is the event e stands for; its typ is "" when it is none.
+func eventOf(e entity.CRUDEvent) eventDef {
 	if e.Action == entity.ActionGitSyncPush {
 		if e.SubAction == entity.GitSyncPushSuccess {
-			return gitSyncPushed.typ
+			return gitSyncPushed
 		}
-		return ""
+		return eventDef{}
 	}
-	return events[e.Action].typ
+	return events[e.Action]
 }
+
+// eventNames is each event's type by its code, for reading a delivery.
+var eventNames = func() map[int16]string {
+	m := map[int16]string{gitSyncPushed.code: gitSyncPushed.typ, testEvent.code: testEvent.typ, verificationEvent.code: verificationEvent.typ}
+	for _, e := range events {
+		m[e.code] = e.typ
+	}
+	return m
+}()
 
 // catalog lists every event, in the order the UI offers them.
 var catalog = func() []entity.WebhookEventType {

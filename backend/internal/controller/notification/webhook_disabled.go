@@ -7,10 +7,13 @@ package notification
 import (
 	"context"
 	_ "embed"
+	"fmt"
+	"net/http"
 	"strings"
 	"text/template"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -57,7 +60,7 @@ func (c *controller) handleWebhookEvent(ctx context.Context, event entity.CRUDEv
 	}
 	var lastError string
 	if ds, err := c.repo.ListWebhookDeliveries(ctx, w.ID, 0, 1); err == nil && len(ds) > 0 {
-		lastError = ds[0].Error
+		lastError = answerOf(ds[0].Status)
 	}
 	var body strings.Builder
 	err = webhookDisabledTemplate.Execute(&body, webhookDisabledData{
@@ -75,4 +78,15 @@ func (c *controller) handleWebhookEvent(ctx context.Context, event entity.CRUDEv
 	if err != nil {
 		zlog.Error().Err(err).Msg("[notification] failed to enqueue the webhook email")
 	}
+}
+
+// answerOf says what an endpoint last answered, from a delivery's status.
+func answerOf(status int16) string {
+	switch status {
+	case model.WebhookDeliveryNotSent:
+		return ""
+	case model.WebhookDeliveryNoAnswer:
+		return "no answer"
+	}
+	return fmt.Sprintf("HTTP %d %s", status, http.StatusText(int(status)))
 }
