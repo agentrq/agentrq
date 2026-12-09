@@ -29,6 +29,7 @@ const launchAgent = vi.fn(() => Promise.resolve({ session: { id: 's1' } }))
 let acpAgents = []
 const PI = { id: 'm1', name: 'pi', enabled: true, online: true }
 let machines = [PI]
+let modelsAnswer = { agent: '', models: [] }
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
   fetchTasks: (_ws, { status }) => Promise.resolve({ tasks: (rows[status] ?? []).map((t) => ({ ...t })) }),
@@ -39,7 +40,7 @@ vi.mock('../src/api', async (importOriginal) => ({
   moveTask: (...a) => moveTask(...a),
   launchAgent: (...a) => launchAgent(...a),
   fetchAcpAgents: () => Promise.resolve({ agents: acpAgents }),
-  fetchAcpModels: () => Promise.resolve({ agent: '', models: [] }),
+  fetchAcpModels: () => Promise.resolve(modelsAnswer),
   recordTelemetry: (...a) => recordTelemetry(...a),
 }))
 const recordTelemetry = vi.fn()
@@ -180,6 +181,33 @@ describe('Spin up on a task row', () => {
     ;[...document.body.querySelectorAll('[data-test=spin-up] button')].find((b) => b.textContent.trim() === 'Spin up').click()
     await settle()
     expect(launchAgent).toHaveBeenCalledWith('f1', expect.objectContaining({ kind: 'acp-gateway', effort: 'medium' }))
+  })
+
+  it("offers the agent's session modes, its own first, and spins up in the one picked", async () => {
+    modelsAnswer = { agent: 'cursor', models: [], currentMode: 'agent', modes: [{ id: 'agent', name: 'Agent' }, { id: 'plan', name: 'Plan', description: 'Plans only' }] }
+    try {
+      const { row } = await mount(PARENT)
+      row('Fix login').querySelector('[title="Spin up in a fork"]').click()
+      await settle()
+      document.body.querySelector('#spin-up-kind-acp-gateway').click()
+      await settle()
+      const agent = document.body.querySelector('#spin-up-agent')
+      agent.value = 'cursor'
+      agent.dispatchEvent(new Event('input'))
+      await settle()
+      const modes = document.body.querySelector('[data-test=spin-up] [data-test=agent-picker-modes]')
+      expect(modes.querySelector('input:checked').value).toBe('agent')
+      const plan = modes.querySelector('[data-test=agent-picker-mode-plan] input')
+      plan.checked = true
+      plan.dispatchEvent(new Event('change', { bubbles: true }))
+      await settle()
+      expect(modes.querySelector('[data-test=agent-picker-mode-note]').textContent).toBe('Plans only')
+      ;[...document.body.querySelectorAll('[data-test=spin-up] button')].find((b) => b.textContent.trim() === 'Spin up').click()
+      await settle()
+      expect(launchAgent).toHaveBeenCalledWith('f1', expect.objectContaining({ kind: 'acp-gateway', agent: 'cursor', mode: 'plan' }))
+    } finally {
+      modelsAnswer = { agent: '', models: [] }
+    }
   })
 
   it('lists the ACP registry\'s agents in the popover, and a click is what it launches', async () => {

@@ -46,6 +46,7 @@ import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import DeleteModal from '../components/DeleteModal.vue'
 import AgentPickerPanel from '../components/AgentPickerPanel.vue'
+import AgentModeRow from '../components/AgentModeRow.vue'
 import UnverifiedAgentConsent from '../components/UnverifiedAgentConsent.vue'
 import LaunchTargetInput from '../components/LaunchTargetInput.vue'
 import { WORKSPACE_ICON } from '../composables/useTeamMode'
@@ -98,6 +99,8 @@ const {
   loading: launchModelsLoading,
   modelsNote: launchModelsNote,
   recall: recallLaunchAgent,
+  modes: launchModes,
+  mode: launchMode,
 } = picker
 // The picker's height in rows: its model list's, which the screen may cap.
 const launchRows = computed(() => launchModels.value.length)
@@ -634,6 +637,9 @@ async function restartSession(s) {
                 :height="0"
                 launch
               />
+            </div>
+            <div v-if="launchModes.length" class="mt-3 border border-gray-200 dark:border-zinc-800 rounded-lg overflow-hidden [&>[data-test=agent-picker-modes]]:border-t-0">
+              <AgentModeRow v-model="launchMode" :modes="launchModes" />
             </div>
             <UnverifiedAgentConsent v-if="launchUnverifiedAgent" v-model="launchParams.allowUnverified" class="mt-3" id-prefix="launch" :agent="launchParams.agent" />
           </div>

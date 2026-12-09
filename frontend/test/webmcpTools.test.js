@@ -617,13 +617,13 @@ describe('each tool calls the interface the way the UI does', () => {
       'launchAgent',
       { workspaceId: 'ws1', machineId: 'm1', kind: 'claude-code' },
       'launchAgent',
-      ['ws1', { machineId: 'm1', kind: 'claude-code', model: '', effort: '', autocompact: '', agent: '', acpVersion: '', cols: 0, rows: 0 }],
+      ['ws1', { machineId: 'm1', kind: 'claude-code', model: '', effort: '', autocompact: '', agent: '', mode: '', acpVersion: '', cols: 0, rows: 0 }],
     ],
     [
       'launchAgent',
-      { workspaceId: 'ws1', machineId: 'm1', kind: 'acp-gateway', agent: 'codex-acp', acpVersion: '1' },
+      { workspaceId: 'ws1', machineId: 'm1', kind: 'acp-gateway', agent: 'codex-acp', mode: 'plan', acpVersion: '1' },
       'launchAgent',
-      ['ws1', { machineId: 'm1', kind: 'acp-gateway', model: '', effort: '', autocompact: '', agent: 'codex-acp', acpVersion: '1', cols: 0, rows: 0 }],
+      ['ws1', { machineId: 'm1', kind: 'acp-gateway', model: '', effort: '', autocompact: '', agent: 'codex-acp', mode: 'plan', acpVersion: '1', cols: 0, rows: 0 }],
     ],
 
     ['readTeams', { action: 'list' }, 'listTeams', []],

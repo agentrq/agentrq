@@ -42,8 +42,8 @@ export const KINDS = [
     // gateway's own choice to make when nobody names one, so it is validated
     // when given but never required.
     needs: ['agent'],
-    // Blank is the agent's own effort.
-    optional: ['model', 'effort'],
+    // Blank is the agent's own effort, and the session mode its own.
+    optional: ['model', 'effort', 'mode'],
   },
 ]
 
@@ -671,6 +671,9 @@ export function useAcpGatewaySuggestions({
   // if it does not. Claude Code needs no consent, so it never waits for it.
   const agentsLoaded = computed(() => kind.value !== 'acp-gateway' || listLoaded.value)
   const acpModels = ref([])
+  // The agent's session modes, from the same lookup, and the one it opens in.
+  const acpModes = ref([])
+  const acpCurrentMode = ref('')
   // True while the machine is asked for the chosen agent's models, which
   // starts the agent and can take seconds: the picker says so meanwhile.
   const modelsLoading = ref(false)
@@ -724,20 +727,26 @@ export function useAcpGatewaySuggestions({
       const asked = ++modelsAsked
       const [agent, workspaceId, machineId] = key.split('\n')
       acpModels.value = []
+      acpModes.value = []
+      acpCurrentMode.value = ''
       modelsLoading.value = false
-      // Consent is to one agent, never carried over to the next.
-      if (agent !== prev.split('\n')[0] && params.value.allowUnverified) params.value.allowUnverified = false
+      // Consent is to one agent, never carried over to the next, and so is a mode.
+      if (agent !== prev.split('\n')[0]) {
+        if (params.value.allowUnverified) params.value.allowUnverified = false
+        if (params.value.mode) params.value.mode = ''
+      }
       if (!agent || !machineId || !workspaceId) return
       modelsLoading.value = true
-      let models = []
+      let data = null
       try {
-        const data = await fetchAcpModels(workspaceId, machineId, agent)
-        models = data?.models ?? []
+        data = await fetchAcpModels(workspaceId, machineId, agent)
       } catch {
-        models = []
+        data = null
       }
       if (asked !== modelsAsked) return
-      acpModels.value = models
+      acpModels.value = data?.models ?? []
+      acpModes.value = modeChoices(data?.modes)
+      acpCurrentMode.value = data?.currentMode ?? ''
       modelsLoading.value = false
     }
   )
@@ -765,7 +774,13 @@ export function useAcpGatewaySuggestions({
   )
   const claudeModels = computed(() => claudeModelSteps(claudeReported.value))
 
-  return { acpAgents, agentsLoaded, acpModels, modelsLoading, claudeModels, pickAcpAgent, unverifiedAgent }
+  return { acpAgents, agentsLoaded, acpModels, acpModes, acpCurrentMode, modelsLoading, claudeModels, pickAcpAgent, unverifiedAgent }
+}
+
+/** An agent's session modes worth a choice: those with an id, and only when there are two. */
+export function modeChoices(modes) {
+  const list = (modes ?? []).filter((m) => m?.id)
+  return list.length > 1 ? list : []
 }
 
 /**
@@ -806,7 +821,7 @@ export function useAgentLaunch(deps = {}) {
     { flush: 'sync' }
   )
 
-  const { acpAgents, acpModels, modelsLoading, claudeModels, pickAcpAgent, unverifiedAgent } = useAcpGatewaySuggestions({
+  const { acpAgents, acpModels, acpModes, acpCurrentMode, modelsLoading, claudeModels, pickAcpAgent, unverifiedAgent } = useAcpGatewaySuggestions({
     kind,
     params,
     getMachineId: () => machine?.value?.id,
@@ -908,6 +923,8 @@ export function useAgentLaunch(deps = {}) {
     canLaunch,
     acpAgents,
     acpModels,
+    acpModes,
+    acpCurrentMode,
     modelsLoading,
     claudeModels,
     pickAcpAgent,

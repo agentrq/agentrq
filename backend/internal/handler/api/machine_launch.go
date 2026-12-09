@@ -164,14 +164,33 @@ func (h *handler) listAcpModels() fiber.Handler {
 				return nil, false, err
 			}
 			list.Agent = agent
+			list.Modes, list.CurrentMode = pickableModes(list.Modes, list.CurrentMode, h.acpModeAsks)
 			reply, err := json.Marshal(list)
-			return reply, len(list.Models) > 0, err
+			return reply, len(list.Models) > 0 || len(list.Modes) > 0, err
 		})
 		if err != nil {
 			return c.JSON(out)
 		}
 		return c.Send(reply)
 	}
+}
+
+// pickableModes keeps the session modes a person may start an agent in: the
+// ones that still ask before a tool runs, by the rule the native engine
+// applies to every session (asks; nil keeps them all). The current mode is
+// kept only if it is one.
+func pickableModes(modes []wire.AcpMode, current string, asks func(id, name string) bool) ([]wire.AcpMode, string) {
+	var out []wire.AcpMode
+	kept := ""
+	for _, m := range modes {
+		if asks == nil || asks(m.ID, m.Name) {
+			out = append(out, m)
+			if m.ID == current {
+				kept = current
+			}
+		}
+	}
+	return out, kept
 }
 
 // askDaemonFor asks a machine one lookup and decodes its answer. An error
@@ -262,6 +281,7 @@ func (h *handler) launchAgent() fiber.Handler {
 			Effort          string `json:"effort,omitempty"`
 			Autocompact     string `json:"autocompact,omitempty"`
 			Agent           string `json:"agent,omitempty"`
+			Mode            string `json:"mode,omitempty"`
 			AllowUnverified bool   `json:"allowUnverified,omitempty"`
 			ACPVersion      string `json:"acpVersion,omitempty"`
 			Cols            uint16 `json:"cols,omitempty"`
@@ -286,6 +306,7 @@ func (h *handler) launchAgent() fiber.Handler {
 			Effort:          payload.Effort,
 			Autocompact:     payload.Autocompact,
 			Agent:           payload.Agent,
+			Mode:            payload.Mode,
 			AllowUnverified: payload.AllowUnverified,
 			ACPVersion:      payload.ACPVersion,
 			Cols:            payload.Cols,

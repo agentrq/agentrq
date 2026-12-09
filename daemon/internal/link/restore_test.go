@@ -175,15 +175,15 @@ func TestARestoredGatewayKeepsItsNativeACPMode(t *testing.T) {
 
 	h.link.Restore(context.Background(), conn, restore.Session{
 		ID: 9, Profile: "work", Kind: string(supervisor.KindACPGateway),
-		Dir: dir, ServerName: "agentrq-workspace", Agent: "a", ACPVersion: "1",
+		Dir: dir, ServerName: "agentrq-workspace", Agent: "a", ACPVersion: "1", Mode: "plan",
 	})
 
 	sess, err := h.sup.Get(9)
 	if err != nil {
 		t.Fatalf("the session did not come back: %v", err)
 	}
-	if sess.Params.ACPVersion != "1" {
-		t.Errorf("restored with acpVersion %q, want 1", sess.Params.ACPVersion)
+	if sess.Params.ACPVersion != "1" || sess.Params.Mode != "plan" {
+		t.Errorf("restored with acpVersion %q and mode %q, want 1 and plan", sess.Params.ACPVersion, sess.Params.Mode)
 	}
 }
 

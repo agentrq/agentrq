@@ -128,6 +128,27 @@ func TestModes(t *testing.T) {
 		}
 	})
 
+	t.Run("the bridge's mode is every new session's, and one that does not ask is not taken", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgentWith(t, rec, agentOpts{header: map[string]string{"X-AgentRQ-Agent-Mode": "plan"}})
+		a.answer(a.expect("initialize"), `{"protocolVersion":1}`)
+		a.answer(a.expect("session/new"), cursorSession("idle-1"))
+		a.answer(a.expectParams("session/set_mode", `{"sessionId":"idle-1","modeId":"plan"}`), `{}`)
+		rec.link(t)
+		rec.wait(t, func() bool { return len(rec.modes) > 0 && rec.modes[len(rec.modes)-1].CurrentMode == "plan" })
+
+		rec = &recorder{}
+		a = startAgentWith(t, rec, agentOpts{header: map[string]string{"X-AgentRQ-Agent-Mode": "yolo"}})
+		a.answer(a.expect("initialize"), `{"protocolVersion":1}`)
+		a.answer(a.expect("session/new"), cursorSession("idle-1"))
+		l := rec.link(t)
+		a.sync(l)
+		a.quiet()
+		if got := lastMode(rec); got.CurrentMode != "agent" {
+			t.Fatalf("mode report was %+v, want the session left in agent", got)
+		}
+	})
+
 	t.Run("a pick the agent refuses is reported unchanged, and a new session it fails in falls back to one that asks", func(t *testing.T) {
 		rec := &recorder{}
 		a := startAgent(t, rec)
@@ -259,5 +280,18 @@ func TestFindMode(t *testing.T) {
 	}
 	if got := modeList(claude, "bypassPermissions"); !strings.HasPrefix(got, "Mode: **bypassPermissions**.") {
 		t.Errorf("a current mode not on offer is not named by its id: %q", got)
+	}
+}
+
+// A mode listed before any session, by id and name, is held to the rule a
+// session's own modes are.
+func TestModeAsks(t *testing.T) {
+	for _, tc := range []struct {
+		id, name string
+		want     bool
+	}{{"agent", "Agent", true}, {"ask", "Ask", true}, {"bypassPermissions", "Bypass Permissions", false}, {"x", "YOLO", false}} {
+		if got := ModeAsks(tc.id, tc.name); got != tc.want {
+			t.Errorf("ModeAsks(%q, %q) = %v, want %v", tc.id, tc.name, got, tc.want)
+		}
 	}
 }

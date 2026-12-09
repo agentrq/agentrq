@@ -109,6 +109,7 @@ func (s *Supervisor) handleStart(ctx context.Context, profile string, req wire.S
 			Effort:          req.Effort,
 			Autocompact:     req.Autocompact,
 			Agent:           req.Agent,
+			Mode:            req.Mode,
 			AllowUnverified: req.AllowUnverified,
 			ACPVersion:      req.ACPVersion,
 		},

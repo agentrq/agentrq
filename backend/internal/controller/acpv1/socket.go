@@ -141,6 +141,7 @@ func parseMeta(h http.Header) (bridgeMeta, error) {
 		{"X-AgentRQ-Agent", 128, &m.Agent},
 		{"X-AgentRQ-Agent-Model", 128, &m.Model},
 		{"X-AgentRQ-Agent-Effort", 64, &m.Effort},
+		{"X-AgentRQ-Agent-Mode", 64, &m.Mode},
 		{"X-AgentRQ-Auth-Method", 128, &m.AuthMethod},
 		{"X-AgentRQ-Platform", 64, &m.Platform},
 	} {

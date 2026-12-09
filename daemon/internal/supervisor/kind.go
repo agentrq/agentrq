@@ -56,6 +56,9 @@ type Params struct {
 	Autocompact string
 	// Agent is the acp-gateway's selection.
 	Agent string
+	// Mode is the session mode the acp-gateway's agent opens its sessions in,
+	// blank for the agent's own.
+	Mode string
 	// AllowUnverified lets the acp-gateway install an agent with no checksum.
 	AllowUnverified bool
 	// ACPVersion is the ACP version the acp-gateway runs: "1", the only one,
@@ -236,6 +239,11 @@ func Resolve(kind Kind, p Params) (Command, error) {
 		if p.ACPVersion != "" && p.ACPVersion != "1" {
 			return Command{}, fmt.Errorf("%w: acpVersion=%q", ErrBadParameter, p.ACPVersion)
 		}
+		if p.Mode != "" {
+			if err := checkParam("mode", p.Mode); err != nil {
+				return Command{}, err
+			}
+		}
 		argv := []string{
 			"npx", "-y", "@agentrq/acp-gateway@latest",
 			"--agent", p.Agent,
@@ -246,6 +254,11 @@ func Resolve(kind Kind, p Params) (Command, error) {
 		// The gateway hands it to AgentRQ in its upgrade headers.
 		if p.Effort != "" {
 			argv = append(argv, "--effort", p.Effort)
+		}
+		// Also handed to AgentRQ in the upgrade headers, which opens each
+		// session in it.
+		if p.Mode != "" {
+			argv = append(argv, "--mode", p.Mode)
 		}
 		if p.AllowUnverified {
 			argv = append(argv, "--allow-unverified-agent")

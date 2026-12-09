@@ -205,6 +205,13 @@ func modeAsks(modes *sessionModeState, id string) bool {
 	return false
 }
 
+// ModeAsks reports whether a mode an agent lists, by its id and name, still
+// asks the human before a tool runs: the rule a person's pick is held to,
+// for a mode listed before any session exists.
+func ModeAsks(id, name string) bool {
+	return !autoApprovingMode.MatchString(id + " " + name)
+}
+
 // pickableModes are the modes a person may pick: the ones that ask the human.
 func pickableModes(modes *sessionModeState) []agentlink.Mode {
 	out := []agentlink.Mode{}

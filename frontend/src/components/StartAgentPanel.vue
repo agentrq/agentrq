@@ -23,6 +23,7 @@ import { CANCEL_BUTTON, PRIMARY_BUTTON } from '../utils/formStyles'
 import { useRouter } from 'vue-router'
 import { useWorkspaceAgentLaunch } from '../composables/useWorkspaceAgentLaunch'
 import AgentPickerPanel from './AgentPickerPanel.vue'
+import AgentModeRow from './AgentModeRow.vue'
 import SegmentedControl from './SegmentedControl.vue'
 import UnverifiedAgentConsent from './UnverifiedAgentConsent.vue'
 import { MACHINE_ICON } from '../composables/useTeamMode'
@@ -78,6 +79,8 @@ const {
   modelsNote,
   recall,
   label: pickedLabel,
+  modes,
+  mode,
 } = useLaunchPicker(launcher, () => props.workspace?.id)
 
 // Several machines are a choice made beside the buttons; one is named in the corner.
@@ -216,6 +219,7 @@ async function start() {
           :recall="recall"
           launch
         />
+        <AgentModeRow v-if="modes.length" v-model="mode" :modes="modes" />
       </div>
       <UnverifiedAgentConsent v-if="unverifiedAgent" v-model="params.allowUnverified" id-prefix="start-agent" :agent="params.agent" />
 

@@ -38,7 +38,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AgentLogo from './AgentLogo.vue'
 import AgentPickerPanel from './AgentPickerPanel.vue'
-import SegmentedControl from './SegmentedControl.vue'
+import AgentModeRow from './AgentModeRow.vue'
 import { DEFAULT_MODEL, attachedAgents, pickerModelGroups, taskRailAgents } from '../composables/useAgentPicker'
 import { useAcpRegistry } from '../composables/useAcpRegistry'
 import { usedAcpAgents } from '../composables/useAgentLaunch'
@@ -168,10 +168,8 @@ const effortList = computed(() => {
 // description beneath, so what a mode does is read before it is picked, on a
 // phone too.
 const modeList = computed(() => (forTask.value ? modesFor(draft.value.agent) : []))
-const modeOptions = computed(() => modeList.value.map((m) => ({ value: m.id, label: m.name || m.id, test: `agent-picker-mode-${m.id}` })))
 /** The mode picked in the popover, else the one the agent's new sessions open in. */
 const draftMode = computed(() => draft.value?.mode || entryFor(draft.value?.agent)?.mode?.currentMode || '')
-const draftModeNote = computed(() => modeList.value.find((m) => m.id === draftMode.value)?.description || '')
 function pickMode(id) {
   draft.value = { ...draft.value, mode: id }
 }
@@ -388,14 +386,7 @@ const CHIP = {
            :style="{ top: `${position.top}px`, left: `${position.left}px`, maxWidth: `${position.maxWidth}px` }" @click.stop>
         <AgentPickerPanel v-if="railed || modelList.length || effortList.length" v-model="draft" :agents="railed ? rail : [agent]" :rail="railed" :catalogue="railed ? registry : []" :off-kind="offKind"
                           :models="modelList" :efforts="effortList" :note="stoppedNote" :height="panelHeight" :recall="handoff ? recall : null" />
-        <div v-if="modeList.length" data-test="agent-picker-modes"
-             class="px-3.5 py-2.5 border-t border-gray-100 dark:border-zinc-800 flex flex-col gap-1.5">
-          <div class="flex items-center gap-3">
-            <span class="text-[10px] font-bold uppercase tracking-wider text-gray-900 dark:text-zinc-100">Mode</span>
-            <SegmentedControl block aria-label="Mode" :options="modeOptions" :model-value="draftMode" @update:model-value="pickMode" />
-          </div>
-          <p v-if="draftModeNote" data-test="agent-picker-mode-note" class="text-[10px] leading-4 text-gray-500 dark:text-zinc-400">{{ draftModeNote }}</p>
-        </div>
+        <AgentModeRow v-if="modeList.length" :modes="modeList" :model-value="draftMode" @update:model-value="pickMode" />
         <!-- What typing into Claude Code means, said before it is done. -->
         <p v-if="viaTerminal && !forTask && !other(draft.agent)" data-test="agent-picker-chip-terminal-note"
            class="px-3.5 py-2.5 border-t border-gray-100 dark:border-zinc-800 text-[10px] leading-4 text-gray-500 dark:text-zinc-400">

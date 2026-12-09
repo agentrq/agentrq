@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -95,7 +96,7 @@ func acpGatewayApp(c crud.Controller, reg *machinectrl.Registry) *fiber.App {
 }
 
 func acpGatewayAppCached(c crud.Controller, reg *machinectrl.Registry, cache *machinectrl.LookupCache) *fiber.App {
-	h := &handler{crud: c, machineRegistry: reg, acpLookups: cache}
+	h := &handler{crud: c, machineRegistry: reg, acpLookups: cache, acpModeAsks: func(id, name string) bool { return !strings.Contains(id+name, "YOLO") }}
 	app := fiber.New()
 	app.Use(func(ctx fiber.Ctx) error {
 		ctx.Locals("user_id", "user-1")
@@ -183,6 +184,9 @@ func TestListAcpModelsAsksWithTheWorkspacesDirectory(t *testing.T) {
 	conn := &answeringConn{reg: reg, replyOp: wire.OpAcpModels, body: wire.AcpModelsList{
 		Agent:  "codex-acp",
 		Models: []wire.AcpModel{{ID: "gpt-5.5", Name: "5.5", Current: true}},
+		Modes:  []wire.AcpMode{{ID: "agent", Name: "Agent"}, {ID: "yolo", Name: "YOLO"}, {ID: "plan", Name: "Plan"}},
+		// Kept only while it is a mode that asks.
+		CurrentMode: "agent",
 	}}
 	reg.Add(11, conn)
 	c := &acpGatewayCrud{workspace: entity.Workspace{WorkingDirectory: "/work/ws"}}
@@ -196,6 +200,9 @@ func TestListAcpModelsAsksWithTheWorkspacesDirectory(t *testing.T) {
 	got := decodeAcpModels(t, res)
 	if got.Agent != "codex-acp" || len(got.Models) != 1 || got.Models[0].ID != "gpt-5.5" {
 		t.Errorf("AcpModelsList = %+v", got)
+	}
+	if want := []wire.AcpMode{{ID: "agent", Name: "Agent"}, {ID: "plan", Name: "Plan"}}; !reflect.DeepEqual(got.Modes, want) || got.CurrentMode != "agent" {
+		t.Errorf("modes = %+v in %q, want agent and plan, not YOLO, in agent", got.Modes, got.CurrentMode)
 	}
 
 	var sent wire.ListAcpModels
@@ -885,13 +892,13 @@ func TestLaunchAgent_AClaudeCodeModelOrEffortIsRefusedOnADaemonThatWouldDropIt(t
 
 // The consent to an unverified install reaches the daemon.
 func TestLaunchAgent_GatewayCarriesTheConsentToAnUnverifiedInstall(t *testing.T) {
-	body := `{"kind":"acp-gateway","agent":"crow-cli","allowUnverified":true}`
+	body := `{"kind":"acp-gateway","agent":"crow-cli","allowUnverified":true,"mode":"plan"}`
 	resp, start := launchWith(t, claudeModelLaunchCrud(), []string{wire.CapabilityACPVersion}, "0.10.3", body)
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("status = %d: %s", resp.StatusCode, responseMessage(t, resp))
 	}
-	if !start.AllowUnverified {
-		t.Errorf("the start frame = %+v, want allowUnverified", start)
+	if !start.AllowUnverified || start.Mode != "plan" {
+		t.Errorf("the start frame = %+v, want allowUnverified, in plan mode", start)
 	}
 }
 
@@ -954,5 +961,20 @@ func TestLaunchAgent_OnlyAClaudeCodeModelNeedsTheCapability(t *testing.T) {
 		if resp.StatusCode != http.StatusAccepted {
 			t.Errorf("%s: status = %d, want 202: %s", body, resp.StatusCode, responseMessage(t, resp))
 		}
+	}
+}
+
+// A current mode that approves on the person's behalf is not offered as the
+// default, and an agent that lists only modes is still an answer worth keeping.
+func TestPickableModes(t *testing.T) {
+	listed := []wire.AcpMode{{ID: "bypassPermissions", Name: "Bypass"}, {ID: "default", Name: "Manual"}}
+	asks := func(id, _ string) bool { return id != "bypassPermissions" }
+	modes, current := pickableModes(listed, "bypassPermissions", asks)
+	if !reflect.DeepEqual(modes, []wire.AcpMode{{ID: "default", Name: "Manual"}}) || current != "" {
+		t.Errorf("pickableModes = %+v, %q; want Manual only, and no current mode", modes, current)
+	}
+	// With no rule given, every mode is kept.
+	if modes, current = pickableModes(listed, "default", nil); len(modes) != 2 || current != "default" {
+		t.Errorf("pickableModes without a rule = %+v, %q; want both, in default", modes, current)
 	}
 }

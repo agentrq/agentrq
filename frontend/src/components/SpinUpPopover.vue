@@ -20,6 +20,7 @@ import UnverifiedAgentConsent from './UnverifiedAgentConsent.vue'
 import AgentKindPicker from './AgentKindPicker.vue'
 import ClaudeOptionsPicker from './ClaudeOptionsPicker.vue'
 import AcpEffortPicker from './AcpEffortPicker.vue'
+import AgentModeRow from './AgentModeRow.vue'
 import LaunchTargetInput from './LaunchTargetInput.vue'
 import { MACHINE_ICON } from '../composables/useTeamMode'
 import { terminalPath } from '../composables/useTerminalView'
@@ -123,6 +124,11 @@ async function start() {
       </div>
 
       <AcpEffortPicker v-if="spin.kind.value === 'acp-gateway'" id-prefix="spin-up" v-model="spin.params.value.effort" />
+      <div v-if="spin.kind.value === 'acp-gateway' && spin.acpModes.value.length"
+           class="border border-gray-200 dark:border-zinc-700 rounded-lg overflow-hidden [&>[data-test=agent-picker-modes]]:border-t-0">
+        <AgentModeRow :modes="spin.acpModes.value" :model-value="spin.params.value.mode || spin.acpCurrentMode.value"
+                      @update:model-value="spin.params.value.mode = $event" />
+      </div>
 
       <AcpAgentList v-if="spin.kind.value === 'acp-gateway'" id-prefix="spin-up" :agents="spin.acpAgents.value" :query="spin.params.value.agent ?? ''" @pick="spin.pickAcpAgent" />
       <UnverifiedAgentConsent v-if="spin.unverifiedAgent.value" v-model="spin.params.value.allowUnverified" id-prefix="spin-up" :agent="spin.params.value.agent" />
