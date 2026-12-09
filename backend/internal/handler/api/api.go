@@ -721,8 +721,13 @@ func (h *handler) refuseSignIn(c fiber.Ctx, code string) error {
 // the configured baseURL, or http(s) URLs whose host is exactly one of
 // auth.allowedRedirectDomains are accepted; everything else falls back to /.
 // The host is compared, not the text, so app.example.com.evil.com is not
-// let through by app.example.com.
+// let through by app.example.com. A control character refuses the whole URL:
+// browsers drop tabs and newlines before following one, so /\t/evil.com
+// would be followed as //evil.com.
 func (h *handler) sanitizeRedirectURL(raw string) string {
+	if strings.ContainsFunc(raw, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		raw = ""
+	}
 	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") && !strings.HasPrefix(raw, "/\\") {
 		return raw
 	}
