@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createApp, defineComponent, h, ref } from 'vue'
 
-import { RESUME_RECONNECT_MS, useEventBus } from '../src/useEventBus'
+import { RESUME_RECONNECT_MS, STALL_MS, useEventBus } from '../src/useEventBus'
 import { apiBreaker } from '../src/utils/circuitBreaker'
 
 /**
@@ -21,7 +21,16 @@ class FakeEventSource {
     this.onopen = null
     this.onerror = null
     this.onmessage = null
+    this.listeners = {}
     FakeEventSource.instances.push(this)
+  }
+
+  addEventListener(type, fn) {
+    this.listeners[type] = fn
+  }
+
+  ping() {
+    this.listeners.ping?.({ data: '{}' })
   }
 
   close() {
@@ -663,6 +672,118 @@ describe('useEventBus', () => {
       document.dispatchEvent(new Event('visibilitychange'))
 
       expect(streams('resume-never')).toHaveLength(1)
+    })
+  })
+
+  // A stream can die with no error — after a laptop's sleep, say — and the
+  // page would then miss every agent arriving until it was reloaded.
+  describe('a stream gone silent', () => {
+    const streams = (id) => FakeEventSource.instances.filter((s) => s.url.endsWith(`/${id}/events`))
+
+    it('is reopened once its server has pinged and then fallen quiet', () => {
+      const bus = useEventBus('stall')
+      bus.connect()
+      const [first] = streams('stall')
+      first.open()
+      first.ping()
+
+      vi.advanceTimersByTime(STALL_MS - 1)
+      expect(streams('stall')).toHaveLength(1)
+
+      vi.advanceTimersByTime(1)
+      const [old, fresh] = streams('stall')
+      expect(old.closed).toBe(true)
+      expect(fresh).toBeDefined()
+      expect(bus.isConnected.value).toBe(false)
+    })
+
+    it('is kept while events keep coming', () => {
+      const bus = useEventBus('stall-busy')
+      bus.connect()
+      const [first] = streams('stall-busy')
+      first.ping()
+
+      vi.advanceTimersByTime(STALL_MS - 1)
+      first.send(connectedEvent('w', true))
+      vi.advanceTimersByTime(STALL_MS - 1)
+      first.ping()
+      vi.advanceTimersByTime(STALL_MS - 1)
+
+      expect(streams('stall-busy')).toHaveLength(1)
+    })
+
+    it('is left alone when its server never pings, as an older one does not', () => {
+      const bus = useEventBus('stall-old')
+      bus.connect()
+      streams('stall-old')[0].send(connectedEvent('w', true))
+
+      vi.advanceTimersByTime(STALL_MS * 3)
+
+      expect(streams('stall-old')).toHaveLength(1)
+    })
+
+    it('reopens a replacement that never opens', () => {
+      const bus = useEventBus('stall-again')
+      bus.connect()
+      streams('stall-again')[0].ping()
+
+      vi.advanceTimersByTime(STALL_MS * 2)
+
+      expect(streams('stall-again')).toHaveLength(3)
+    })
+
+    it('leaves a failed stream to its own retry', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const bus = useEventBus('stall-failed')
+      bus.connect()
+      const [first] = streams('stall-failed')
+      first.ping()
+      first.fail()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(streams('stall-failed')).toHaveLength(2)
+
+      streams('stall-failed')[1].open()
+      streams('stall-failed')[1].ping()
+      await vi.advanceTimersByTimeAsync(STALL_MS - 1000)
+
+      expect(streams('stall-failed')).toHaveLength(2)
+    })
+
+    it('stops watching once disconnected', () => {
+      const bus = useEventBus('stall-off')
+      bus.connect()
+      streams('stall-off')[0].ping()
+      bus.disconnect()
+
+      vi.advanceTimersByTime(STALL_MS * 2)
+
+      expect(streams('stall-off')).toHaveLength(1)
+    })
+  })
+
+  describe('coming back online', () => {
+    const streams = (id) => FakeEventSource.instances.filter((s) => s.url.endsWith(`/${id}/events`))
+
+    it('reopens the stream, which may have died with the network', () => {
+      const bus = useEventBus('online')
+      bus.connect()
+      streams('online')[0].open()
+
+      window.dispatchEvent(new Event('online'))
+
+      const [old, fresh] = streams('online')
+      expect(old.closed).toBe(true)
+      expect(fresh).toBeDefined()
+    })
+
+    it('does nothing once disconnected', () => {
+      const bus = useEventBus('online-off')
+      bus.connect()
+      bus.disconnect()
+
+      window.dispatchEvent(new Event('online'))
+
+      expect(streams('online-off')).toHaveLength(1)
     })
   })
 })

@@ -18,6 +18,14 @@ let sharedAuthCheckPromise = null;
  */
 export const RESUME_RECONNECT_MS = 5000;
 
+/**
+ * How long a stream may stay silent once its server has been heard to ping,
+ * every 30 seconds, before it is taken for dead and reopened. A laptop's sleep
+ * or a dropped network can kill the connection with no error, and a page
+ * waiting on it misses every agent coming or going until it is reloaded.
+ */
+export const STALL_MS = 75000;
+
 // Through apiFetch, so an access token that aged out is renewed here like on
 // any other call: a plain fetch would send a still-renewable session to login.
 async function checkAuth() {
@@ -67,17 +75,17 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
   let wanted = false;
   let reconnectTimer = null;
   let hiddenAt = 0;
+  let stallTimer = null;
+  // Only a server that sends the ping can be held to it: an older one is
+  // silent between events, and would be reopened every STALL_MS.
+  let pinged = false;
 
-  // Back after a while: a fresh stream, whose open is the reconnect every
-  // `isConnected` watcher already re-reads on.
-  function onVisibilityChange() {
-    if (document.visibilityState === 'hidden') {
-      hiddenAt = Date.now();
-      return;
-    }
-    const away = hiddenAt ? Date.now() - hiddenAt : 0;
-    hiddenAt = 0;
-    if (!wanted || away < RESUME_RECONNECT_MS) return;
+  // A fresh stream, whose open is the reconnect every `isConnected` watcher
+  // already re-reads on. Reached only while wanted: disconnect() drops every
+  // listener and timer that calls it.
+  function reopen() {
+    clearTimeout(stallTimer);
+    stallTimer = null;
     if (eventSource) {
       eventSource.close();
       eventSource = null;
@@ -85,6 +93,23 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
     }
     reconnectDelay = 1000;
     connect();
+  }
+
+  // Anything heard proves the stream alive for another STALL_MS.
+  function heard() {
+    if (!pinged) return;
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(reopen, STALL_MS);
+  }
+
+  function onVisibilityChange() {
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = Date.now();
+      return;
+    }
+    const away = hiddenAt ? Date.now() - hiddenAt : 0;
+    hiddenAt = 0;
+    if (away >= RESUME_RECONNECT_MS) reopen();
   }
 
   function reconnectIn(ms) {
@@ -108,7 +133,10 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
   }
 
   function connect() {
-    if (!wanted) document.addEventListener('visibilitychange', onVisibilityChange);
+    if (!wanted) {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      window.addEventListener('online', reopen);
+    }
     wanted = true;
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
@@ -119,6 +147,13 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
     const cleanBase = (window.__AGENTRQ_BASE_PATH__ || '').replace(/\/$/, '');
     const url = wsId ? `${cleanBase}/api/v1/workspaces/${wsId}/events` : `${cleanBase}/api/v1/events/stream`;
     eventSource = new EventSource(url);
+    // Held to the ping from the start: a stream that never opens is as dead.
+    heard();
+
+    eventSource.addEventListener('ping', () => {
+      pinged = true;
+      heard();
+    });
 
     eventSource.onopen = () => {
       isConnected.value = true;
@@ -127,6 +162,8 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
 
     eventSource.onerror = async (error) => {
       console.error('EventSource failed:', error);
+      clearTimeout(stallTimer);
+      stallTimer = null;
       isConnected.value = false;
       eventSource.close();
       eventSource = null;
@@ -154,6 +191,7 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
     };
 
     eventSource.onmessage = (e) => {
+      heard();
       let payload;
       try {
         payload = JSON.parse(e.data);
@@ -178,7 +216,10 @@ export function useEventBus(workspaceId, { buffer = true, isPublicPage = () => f
 
   function disconnect() {
     document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('online', reopen);
     hiddenAt = 0;
+    clearTimeout(stallTimer);
+    stallTimer = null;
     wanted = false;
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
