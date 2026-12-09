@@ -153,6 +153,7 @@ export default defineConfig({
         'src/views/AdminConfigView.vue',
         'src/components/AdminConfigFields.vue',
         'src/utils/adminConfigHelp.js',
+        'src/utils/webhooks.js',
         'src/composables/useAdminStats.js',
         'src/composables/useUiTelemetry.js',
         'src/composables/useWebMCP.js',

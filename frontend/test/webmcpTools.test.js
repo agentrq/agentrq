@@ -204,6 +204,9 @@ describe('the catalogue as a whole', () => {
         // A team workspace's skills, grouped in one tool: it deletes a skill
         // or a file for every workspace in the team, and opts a workspace out.
         'manageTeamSkills',
+        // A workspace's webhooks, grouped in one tool: it deletes a webhook
+        // and its log, and a rotation retires the secret a receiver checks.
+        'manageWebhooks',
       ].sort()
     );
   });
@@ -423,6 +426,20 @@ describe('each tool calls the interface the way the UI does', () => {
     ['manageGitSync', { action: 'teamSave', teamId: 'tm1', teamWorkspaceId: 'tw1', version: 3, provider: 'github', repo: 'o/r' }, 'saveTeamGitSync',
       ['tm1', 'tw1', 3, { provider: 'github', repo: 'o/r', branch: '' }]],
     ['manageGitSync', { action: 'teamStop', teamId: 'tm1', teamWorkspaceId: 'tw1', version: 3 }, 'deleteTeamGitSync', ['tm1', 'tw1', 3]],
+    ['readWebhooks', { action: 'eventTypes' }, 'fetchWebhookEventTypes', []],
+    ['readWebhooks', { action: 'list', workspaceId: 'ws1' }, 'listWebhooks', ['ws1']],
+    ['readWebhooks', { action: 'get', workspaceId: 'ws1', webhookId: 'h1' }, 'getWebhook', ['ws1', 'h1']],
+    ['readWebhooks', { action: 'deliveries', workspaceId: 'ws1', webhookId: 'h1' }, 'fetchWebhookDeliveries', ['ws1', 'h1', { before: undefined, limit: undefined }]],
+    ['readWebhooks', { action: 'deliveries', workspaceId: 'ws1', webhookId: 'h1', before: 'd9', limit: 5 }, 'fetchWebhookDeliveries', ['ws1', 'h1', { before: 'd9', limit: 5 }]],
+    ['manageWebhooks', { action: 'create', workspaceId: 'ws1', url: 'https://x.test/h', events: ['*'] }, 'createWebhook',
+      ['ws1', { url: 'https://x.test/h', description: undefined, events: ['*'], enabled: undefined }]],
+    ['manageWebhooks', { action: 'update', workspaceId: 'ws1', webhookId: 'h1', enabled: false }, 'updateWebhook',
+      ['ws1', 'h1', { url: undefined, description: undefined, events: undefined, enabled: false }]],
+    ['manageWebhooks', { action: 'delete', workspaceId: 'ws1', webhookId: 'h1' }, 'deleteWebhook', ['ws1', 'h1']],
+    ['manageWebhooks', { action: 'revealSecret', workspaceId: 'ws1', webhookId: 'h1' }, 'revealWebhookSecret', ['ws1', 'h1']],
+    ['manageWebhooks', { action: 'rotateSecret', workspaceId: 'ws1', webhookId: 'h1' }, 'rotateWebhookSecret', ['ws1', 'h1']],
+    ['manageWebhooks', { action: 'test', workspaceId: 'ws1', webhookId: 'h1' }, 'testWebhook', ['ws1', 'h1']],
+    ['manageWebhooks', { action: 'redeliver', workspaceId: 'ws1', webhookId: 'h1', deliveryId: 'd1' }, 'redeliverWebhook', ['ws1', 'h1', 'd1']],
     ['disconnectGitHub', { installationId: 99 }, 'disconnectGitHub', [99]],
     ['disconnectGitLab', {}, 'disconnectGitLab', []],
     ['setSkillEnabled', { name: 'tdd', enabled: false }, 'setSkillEnabled', ['tdd', false]],
@@ -952,6 +969,15 @@ describe('the page every write tool shows', () => {
     expect(page({ action: 'save', workspaceId: 'w1' })).toBe('/workspaces/w1/settings?tab=git');
     expect(page({ action: 'teamStop', teamId: 't/1', teamWorkspaceId: 'tw1' })).toBe('/teams/t%2F1/team-workspaces/tw1/settings?tab=git');
     expect(page({})).toBe('/workspaces//settings?tab=git');
+  });
+
+  it('opens the Webhooks tab on the webhook a change is about, or the list for a create or delete', () => {
+    const page = (input) => writes.find((t) => t.name === 'manageWebhooks').screen.before(input);
+
+    expect(page({ action: 'update', workspaceId: 'w1', webhookId: 'h/1' })).toBe('/workspaces/w1/settings?tab=webhooks&webhook=h%2F1');
+    expect(page({ action: 'test', workspaceId: 'w1' })).toBe('/workspaces/w1/settings?tab=webhooks');
+    expect(page({ action: 'create', workspaceId: 'w1', webhookId: 'h1' })).toBe('/workspaces/w1/settings?tab=webhooks');
+    expect(page({ action: 'delete', workspaceId: 'w1', webhookId: 'h1' })).toBe('/workspaces/w1/settings?tab=webhooks');
   });
 
   it('opens a workspace\'s presets, or the account\'s with no workspace', () => {

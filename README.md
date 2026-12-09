@@ -53,6 +53,8 @@ Give any task a launch date, or a recurring cadence — every 15 minutes, hourly
 
 Events are named signals — `qa_passed`, `deploy_finished`, `blog_published` — that any task can fire when it completes. Wire one to a workspace and that workspace gets a new task automatically, no polling and no glue code. Outside services fire them too: point a GitHub webhook, a Jira issue's "Send to AgentRQ" action, or any `curl`, at a hook URL, and a failed CI run or a Jira issue becomes a task. [How hooks work →](docs/HOOKS.md) · [Jira setup →](docs/JIRA.md)
 
+Events go out as well: a webhook sends a workspace's events (`task.completed`, `workspace.merged` …) to a URL of yours, signed to the Standard Webhooks spec. [How webhooks work →](docs/WEBHOOKS.md)
+
 </td>
 <td width="50%" valign="middle">
 

@@ -81,6 +81,11 @@ const taskPage = ({ workspaceId, taskId }) => `/workspaces/${seg(workspaceId)}/t
 const machinePage = ({ machineId }) => `/machines/${seg(machineId)}`
 const eventPage = ({ eventId }) => `/events/${seg(eventId)}`
 const hookPage = ({ registrationId }) => `/events/hooks/${seg(registrationId)}`
+// A workspace's Webhooks tab, open on the webhook a change is about; the list
+// for a create, which has none yet, and a delete, which leaves none.
+const webhookPage = ({ action, workspaceId, webhookId }) =>
+  `/workspaces/${seg(workspaceId)}/settings?tab=webhooks` +
+  (webhookId && action !== 'create' && action !== 'delete' ? `&webhook=${seg(webhookId)}` : '')
 const workflowPage = ({ workflowId }) => `/workflows/${seg(workflowId)}`
 // An account-wide skill change has no page of its own: the Skills tab of a
 // workspace it names, or the workspaces.
@@ -141,6 +146,27 @@ const GIT_WRITES = (api) => ({
   teamSave: ({ teamId, teamWorkspaceId, version, provider, repo, branch = '' }) =>
     api.saveTeamGitSync(teamId, teamWorkspaceId, version, { provider, repo, branch }),
   teamStop: ({ teamId, teamWorkspaceId, version }) => api.deleteTeamGitSync(teamId, teamWorkspaceId, version),
+})
+
+// A workspace's webhooks, grouped by action like teams, to stay under the 256
+// tools a shared site may announce. A field left out is not sent, so the
+// API's own defaults apply.
+const WEBHOOK_READS = (api) => ({
+  eventTypes: () => api.fetchWebhookEventTypes(),
+  list: ({ workspaceId }) => api.listWebhooks(workspaceId),
+  get: ({ workspaceId, webhookId }) => api.getWebhook(workspaceId, webhookId),
+  deliveries: ({ workspaceId, webhookId, before, limit }) => api.fetchWebhookDeliveries(workspaceId, webhookId, { before, limit }),
+})
+
+const WEBHOOK_WRITES = (api) => ({
+  create: ({ workspaceId, url, description, events, enabled }) => api.createWebhook(workspaceId, { url, description, events, enabled }),
+  update: ({ workspaceId, webhookId, url, description, events, enabled }) =>
+    api.updateWebhook(workspaceId, webhookId, { url, description, events, enabled }),
+  delete: ({ workspaceId, webhookId }) => api.deleteWebhook(workspaceId, webhookId),
+  revealSecret: ({ workspaceId, webhookId }) => api.revealWebhookSecret(workspaceId, webhookId),
+  rotateSecret: ({ workspaceId, webhookId }) => api.rotateWebhookSecret(workspaceId, webhookId),
+  test: ({ workspaceId, webhookId }) => api.testWebhook(workspaceId, webhookId),
+  redeliver: ({ workspaceId, webhookId, deliveryId }) => api.redeliverWebhook(workspaceId, webhookId, deliveryId),
 })
 
 /** One action of a grouped tool: its `api.js` call, and what it needs. */
@@ -1624,6 +1650,51 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       required: ['registrationId', 'deliveryId'],
       screen: before(hookPage),
       run: ({ registrationId, deliveryId }) => api.replayHookDelivery(registrationId, deliveryId),
+    }),
+
+    // ---- Webhooks: a workspace's events sent out --------------------------
+    tool({
+      name: 'readWebhooks',
+      description:
+        'A workspace\'s webhooks: endpoints sent its events, signed as Standard Webhooks signs them. A fork answers with its parent\'s. ' +
+        'action: eventTypes (every event, with what it means; webhook.tested and webhook.verification cannot be subscribed to), ' +
+        'list (workspaceId), get (workspaceId, webhookId), deliveries (workspaceId, webhookId, before, limit: a page of what was ' +
+        'sent, newest first, with each attempt, the response and the payload).',
+      properties: {
+        action: { type: 'string', enum: Object.keys(WEBHOOK_READS({})), description: 'What to read.' },
+        workspaceId: WORKSPACE_ID,
+        webhookId: str('The webhook ID, as list reports it.'),
+        before: str('For deliveries: the last delivery ID of the page already read.'),
+        limit: int('For deliveries: at most this many, 1 to 100; 25 by default.'),
+      },
+      required: ['action'],
+      readOnly: true,
+      run: dispatch(WEBHOOK_READS(api), 'readWebhooks'),
+    }),
+    tool({
+      name: 'manageWebhooks',
+      description:
+        'Change a workspace\'s webhooks. action: create (url, description, events: types, "task.*" for a namespace or "*" for all; ' +
+        'up to 10 a workspace), update (webhookId and the fields to change, enabled too), delete, revealSecret, rotateSecret ' +
+        '(the old secret keeps signing for a day), test (sends webhook.tested), redeliver (deliveryId: a finished delivery, sent again ' +
+        'with the same webhook-id). Creating, turning on or moving a webhook first checks the endpoint: it must answer the signed ' +
+        'webhook.verification event with its data.challenge, or the change is refused (422); checks are rate limited (429). ' +
+        'create, revealSecret and rotateSecret answer the signing secret.',
+      properties: {
+        action: { type: 'string', enum: Object.keys(WEBHOOK_WRITES({})), description: 'What to do.' },
+        workspaceId: WORKSPACE_ID,
+        webhookId: str('The webhook ID; for every action but create.'),
+        url: str('For create and update: the endpoint, https:// unless the server allows private networks.'),
+        description: str('For create and update: what it is for, up to 255 characters.'),
+        events: { type: 'array', items: { type: 'string' }, description: 'For create and update: the events to send, from readWebhooks eventTypes.' },
+        enabled: bool('For create and update: whether it is sent events.'),
+        deliveryId: str('For redeliver: the delivery ID.'),
+      },
+      required: ['action', 'workspaceId'],
+      // It deletes webhooks and their logs, and a rotation retires a secret.
+      destructive: true,
+      screen: before(webhookPage),
+      run: dispatch(WEBHOOK_WRITES(api), 'manageWebhooks'),
     }),
 
     // ---- Workflows ---------------------------------------------------------
