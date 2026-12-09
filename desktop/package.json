@@ -1,7 +1,7 @@
 {
   "name": "agentrq-desktop",
   "private": true,
-  "version": "0.22.9",
+  "version": "0.22.10",
   "license": "AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial",
   "description": "Code the AgentRQ desktop app (agentrq/agentrq-desktop) builds from this repository: its renderer entry, the bridge it implements, and the extension host",
   "type": "module",
