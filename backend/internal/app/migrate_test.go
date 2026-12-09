@@ -96,6 +96,55 @@ func TestMigrateDropsThePlainHookToken(t *testing.T) {
 	}
 }
 
+// The webhooks tables v0.22.10 made are dropped, with their rows.
+func TestMigrateDropsTheWebhooksTables(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"CREATE TABLE webhooks (id integer PRIMARY KEY, url text)",
+		"CREATE TABLE webhook_deliveries (id integer PRIMARY KEY, webhook_id integer, payload blob)",
+		"INSERT INTO webhooks VALUES (1, 'https://x.io')",
+		"INSERT INTO webhook_deliveries VALUES (1, 1, '{}')",
+	} {
+		if err := db.Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := migrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"webhooks", "webhook_deliveries"} {
+		if db.Migrator().HasTable(table) {
+			t.Errorf("%s is still there", table)
+		}
+	}
+	// A database that never had them migrates as before.
+	if err := migrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A webhooks table that cannot be dropped stops the migration.
+func TestMigrateFailsWhenTheWebhooksTablesCannotBeDropped(t *testing.T) {
+	failing := errors.New("injected")
+	for _, table := range []string{"webhook_deliveries", "webhooks"} {
+		db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "a.db")), &gorm.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Callback().Raw().Before("gorm:raw").Register("fail", func(tx *gorm.DB) {
+			if tx.Statement.SQL.String() == "DROP TABLE IF EXISTS "+table {
+				_ = tx.AddError(failing)
+			}
+		})
+		if err := migrateSchema(db); !errors.Is(err, failing) {
+			t.Errorf("%s: err = %v", table, err)
+		}
+	}
+}
+
 // A database migrated while teams had roles, share labels and a memory file
 // has NOT NULL role columns no insert fills; migrating drops them, the label
 // and the memory table, and keeps the rows.
