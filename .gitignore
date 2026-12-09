@@ -65,3 +65,8 @@ claude-extension/
 .claude/
 .gemini/
 .codex/
+
+# Another repository's add-ons, imported by a build that writes these files
+# (docs/ADDONS.md); never tracked here.
+backend/cmd/server/addons_external.go
+frontend/addons/external.js

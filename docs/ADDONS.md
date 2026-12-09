@@ -1,0 +1,84 @@
+# Add-ons
+
+An add-on is a feature that plugs into AgentRQ: its own tables, config, REST
+routes, background work and screens. An admin turns it on from the admin
+config page (its block's `enabled`), and the server starts it at the next
+start. A server links only the add-ons it was built with.
+
+## Writing one
+
+The server side registers itself through the public `addon` package:
+
+```go
+package notes
+
+import "github.com/agentrq/agentrq/backend/addon"
+
+type Note struct {
+	ID   int64 `gorm:"primaryKey"`
+	Text string
+}
+
+func (Note) TableName() string { return "addon_notes_notes" }
+
+func init() {
+	addon.Register(addon.AddOn{
+		Name:     "notes",
+		Block:    "notes",
+		Defaults: []byte("enabled: false\nmaxPerWorkspace: 100\n"),
+		Models:   []any{&Note{}},
+		Build: func(h addon.Host) (addon.Parts, error) {
+			return addon.Parts{Routes: routes(h)}, nil
+		},
+	})
+}
+```
+
+- `Name` is lower case letters and digits. Every table is
+  `addon_<name>_<plural>`; the server refuses to start otherwise.
+- `Block` is the add-on's config block, seeded from `Defaults` and listed on
+  the admin config page. `Check` may refuse a config, so an admin cannot save
+  one that would stop the next start.
+- `Build` runs only when the add-on is on. `Host` gives the config, the
+  database, new ids and the web app's origin; `Parts` adds routes under the
+  signed-in `/api/v1`, and work started and stopped with the server.
+
+The web app side is an object, `{ name, workspaceSettingsTabs }`, with each
+tab `{ id, label, icon, component }`; the component is given `workspaceId`
+and `isFork`. The app shows an add-on only when the server has it on.
+
+## In this repository
+
+Server code goes in `backend/addons/<name>`, imported from
+`backend/addons/addons.go`; web app code in `frontend/addons/<name>`, listed
+in `frontend/addons/index.js`. Each add-on chooses its licence, the AGPL line
+or the commercial one, and carries it in every file. A commercial add-on is
+registered from the commercial edition, never from those two lists.
+
+## From another repository
+
+Build AgentRQ with your add-on imported:
+
+1. `backend/cmd/server/addons_external.go`, which git ignores:
+
+   ```go
+   package main
+
+   import _ "example.com/agentrq-notes/backend"
+   ```
+
+   then `cd backend && go get example.com/agentrq-notes/backend`.
+
+2. `frontend/addons/external.js`, also ignored:
+
+   ```js
+   import notes from '@example/agentrq-notes'
+   export default [notes]
+   ```
+
+   then `npm install @example/agentrq-notes` in `frontend/`. Tailwind scans
+   `frontend/addons`, not `node_modules`: a package with its own classes adds
+   `@source` for itself to `frontend/src/style.css` in your build.
+
+3. Build as usual. A server built this way is one work with AgentRQ, under
+   its licence.

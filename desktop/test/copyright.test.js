@@ -12,11 +12,14 @@ import {
   SPDX_APACHE,
   SPDX_AGPL_ONLY,
   SPDX_COMMERCIAL,
+  addOnOf,
   carriesNotice,
   extensionOf,
   failureReport,
   isCommercial,
   isOurs,
+  licenceOf,
+  mixedAddOns,
   noticeFor,
   noticeLinesFor,
   refusedLineFor,
@@ -398,5 +401,72 @@ describe('failureReport', () => {
     const report = failureReport(many, 2)
     expect(report).toContain('    backend/internal/1.go\n    … and 3 more')
     expect(report).not.toContain('backend/internal/2.go')
+  })
+})
+
+/**
+ * An add-on picks its licence: the dual line, or the commercial one alone.
+ * Either is accepted in its folders, one per add-on, and neither elsewhere.
+ */
+describe('add-ons', () => {
+  const commercial = (path) => `${COMMENT[extensionOf(path)]([...NOTICE_LINES, SPDX_COMMERCIAL])}\n\npackage x\n`
+  const dual = (path) => `${noticeFor(path)}\n\npackage x\n`
+
+  it('names the add-on a path is in', () => {
+    expect(addOnOf('backend/addons/webhook/webhook.go')).toBe('webhook')
+    expect(addOnOf('frontend/addons/webhook/views/Panel.vue')).toBe('webhook')
+    for (const path of ['backend/addons/addons.go', 'frontend/addons/index.js', 'backend/internal/addons/x/a.go', 'daemon/addons/x/a.go', undefined]) {
+      expect(addOnOf(path), path).toBe('')
+    }
+  })
+
+  it('accepts either licence line in an add-on, and the dual one by default', () => {
+    for (const path of ['backend/addons/notes/notes.go', 'frontend/addons/notes/index.js', 'frontend/addons/notes/Panel.vue']) {
+      expect(carriesNotice(dual(path), path), path).toBe(true)
+      expect(carriesNotice(commercial(path), path), path).toBe(true)
+      expect(noticeLinesFor(path), path).toEqual([...NOTICE_LINES, SPDX])
+      expect(refusedLineFor(path), path).toBe('')
+      expect(carriesNotice('package x\n', path), path).toBe(false)
+      expect(carriesNotice(`// ${NOTICE}\n// ${SPDX_APACHE}\n`, path), path).toBe(false)
+    }
+  })
+
+  it('still refuses the commercial line in the list of add-ons and the rest of core', () => {
+    for (const path of ['backend/addons/addons.go', 'frontend/addons/index.js']) {
+      expect(carriesNotice(commercial(path), path), path).toBe(false)
+    }
+  })
+
+  it('leaves a commercial add-on file as it is when fixing', () => {
+    const path = 'backend/addons/notes/notes.go'
+    expect(withNotice(commercial(path), path)).toBe(commercial(path))
+  })
+
+  it('says what an add-on may carry when a file has neither', () => {
+    const report = failureReport(['backend/addons/notes/notes.go'])
+    expect(report).toContain(`    ${SPDX}`)
+    expect(report).toContain(`or, for a commercial add-on: ${SPDX_COMMERCIAL}`)
+  })
+
+  it('reads a file\'s licence line', () => {
+    expect(licenceOf(dual('a.go'))).toBe('')
+    expect(licenceOf(dual('backend/a.go'))).toBe(SPDX)
+    expect(licenceOf(commercial('backend/addons/n/a.go'))).toBe(SPDX_COMMERCIAL)
+    expect(licenceOf(`// ${NOTICE}\n// ${SPDX_APACHE}\n`)).toBe(SPDX_APACHE)
+    expect(licenceOf(undefined)).toBe('')
+  })
+
+  it('finds an add-on that mixes licences, across both its folders', () => {
+    const files = [
+      { path: 'backend/addons/free/a.go', contents: dual('backend/addons/free/a.go') },
+      { path: 'frontend/addons/free/a.js', contents: dual('frontend/addons/free/a.js') },
+      { path: 'backend/addons/paid/a.go', contents: commercial('backend/addons/paid/a.go') },
+      { path: 'frontend/addons/paid/a.js', contents: commercial('frontend/addons/paid/a.js') },
+      { path: 'backend/addons/mixed/a.go', contents: commercial('backend/addons/mixed/a.go') },
+      { path: 'frontend/addons/mixed/a.js', contents: dual('frontend/addons/mixed/a.js') },
+      { path: 'backend/internal/a.go', contents: commercial('backend/internal/a.go') },
+    ]
+    expect(mixedAddOns(files)).toEqual([{ name: 'mixed', lines: [SPDX, SPDX_COMMERCIAL].sort() }])
+    expect(mixedAddOns([])).toEqual([])
   })
 })

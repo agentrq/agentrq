@@ -22,6 +22,7 @@ import (
 	"github.com/getsentry/sentry-go"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
@@ -254,6 +255,9 @@ type (
 		// gitQueue holds the queued git sync pushes, on disk, closed on
 		// shutdown once its workers stopped.
 		gitQueue fq.FileQueue
+		// addOns are the add-ons that are on, stopped on shutdown once the
+		// app context is cancelled.
+		addOns []builtAddOn
 		// db is closed last on shutdown, when New opened it: closing waits
 		// for the background sweeps' queries in flight.
 		db         dbconn.DBConn
@@ -444,12 +448,21 @@ func New(cfg Config) (*App, error) {
 
 	rateLimiter := svclimit.New()
 
-	for _, block := range unreadBlocks(cfg.ConfigSvc, extension.Default().Blocks()) {
+	for _, block := range unreadBlocks(cfg.ConfigSvc, editionAndAddOnBlocks()) {
 		zlog.Info().Str("block", block).Str("edition", extension.Default().Edition()).Msg("[app] ignored a config block nothing in this edition reads")
 	}
 	// What the edition adds: nothing in the open-source one.
-	edition, err := extension.Default().Build(extension.Core{Config: cfg.ConfigSvc, DB: db, Repo: repo, IDs: ids, PubSub: pubsubSvc, Bus: bus, Origin: cfg.App.BaseURL})
+	core := extension.Core{Config: cfg.ConfigSvc, DB: db, Repo: repo, IDs: ids, PubSub: pubsubSvc, Bus: bus, Origin: cfg.App.BaseURL}
+	edition, err := extension.Default().Build(core)
 	if err != nil {
+		return nil, err
+	}
+	// The add-ons that are on: none unless one registered.
+	addOns, err := buildAddOns(cfg.ConfigSvc, addon.Host{Config: cfg.ConfigSvc, DB: db.Conn, NextID: ids.NextID, Origin: cfg.App.BaseURL, Core: core})
+	if err != nil {
+		return nil, err
+	}
+	if err := startAddOns(appCtx, addOns); err != nil {
 		return nil, err
 	}
 
@@ -835,7 +848,8 @@ func New(cfg Config) (*App, error) {
 		Hooks:            hookCtrl,
 		Teams:            teamCtrl,
 		TeamView:         teamViewCtrl,
-		Extension:        served.API,
+		Extension:        withAddOnRoutes(served.API, addOns),
+		AddOns:           addOnNames(addOns),
 		AppConfig:        cfg.AppConfig,
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
 		OAuth2Logins:     oauth2Logins,
@@ -988,7 +1002,7 @@ func New(cfg Config) (*App, error) {
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, probes: probes, memq: mqSvc, gitQueue: gitQueue, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, probes: probes, memq: mqSvc, gitQueue: gitQueue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1288,6 +1302,9 @@ func (a *App) Shutdown(ctx context.Context) error {
 	if a.gitQueue != nil {
 		a.gitQueue.Close(ctx)
 	}
+	if aerr := stopAddOns(ctx, a.addOns); aerr != nil {
+		zlog.Warn().Err(aerr).Msg("shutdown: an add-on did not stop")
+	}
 	if a.telemetry != nil {
 		a.telemetry.Close()
 	}
@@ -1404,7 +1421,7 @@ func migratedModels() []any {
 		&model.PanoDocShare{},
 		&model.TeamManagementActivity{},
 		&model.MemoryExclusion{},
-	}, extension.Default().Models()...)
+	}, append(extension.Default().Models(), addOnModels()...)...)
 }
 
 // teamMailer is the mailer team invitations are sent with; nil when email

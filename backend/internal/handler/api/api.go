@@ -81,6 +81,8 @@ type (
 		// Extension is what an edition adds to the API; empty, it adds
 		// nothing.
 		Extension Extension
+		// AddOns are the add-ons that are on, which the web app shows.
+		AddOns []string
 		// AppConfig is the stored config, for the admin pages; nil, they have
 		// no config page.
 		AppConfig appconfig.Controller
@@ -145,6 +147,7 @@ type (
 		teams            teamctrl.Controller
 		teamView         teamview.Controller
 		extension        Extension
+		addOns           []string
 		appConfig        appconfig.Controller
 		loginIcons       loginicon.Controller
 		oauth2Logins     []OAuth2Login
@@ -199,6 +202,7 @@ func New(p Params) (Handler, error) {
 		teams:            p.Teams,
 		teamView:         p.TeamView,
 		extension:        p.Extension,
+		addOns:           p.AddOns,
 		appConfig:        p.AppConfig,
 		loginIcons:       p.LoginIcons,
 		oauth2Logins:     p.OAuth2Logins,
@@ -457,11 +461,16 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "not authenticated"})
 		}
 		// Return full user info from locals
+		addOns := h.addOns
+		if addOns == nil {
+			addOns = []string{}
+		}
 		return c.JSON(fiber.Map{
 			"id":      userID,
 			"email":   getLocalString("user_email"),
 			"name":    getLocalString("user_name"),
 			"picture": getLocalString("user_picture"),
+			"addons":  addOns,
 		})
 	}
 }

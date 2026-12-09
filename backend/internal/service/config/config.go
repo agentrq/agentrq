@@ -135,6 +135,25 @@ func Overlay(base Service, blocks map[string][]byte) (Service, error) {
 	return o, nil
 }
 
+// Defaults returns base with each block in blocks under its own: a field
+// base sets wins, and the block fills in what base leaves out, or stands
+// alone where base has no such block. An add-on's defaults are read so.
+func Defaults(base Service, blocks map[string][]byte) (Service, error) {
+	under := make(map[string][]byte, len(blocks))
+	for key, raw := range blocks {
+		def := map[string]any{}
+		if err := yaml.Unmarshal(raw, &def); err != nil {
+			return nil, fmt.Errorf("%s: %w", key, err)
+		}
+		own := map[string]any{}
+		if err := base.Populate(key, &own); err != nil {
+			return nil, fmt.Errorf("%s: %w", key, err)
+		}
+		under[key], _ = yaml.Marshal(mergeMaps(def, own))
+	}
+	return Overlay(base, under)
+}
+
 // Populate reads a replaced block from the overlay, and any other from base.
 func (o *overlay) Populate(key string, cfg any) error {
 	if val, ok := o.content[key]; ok {
