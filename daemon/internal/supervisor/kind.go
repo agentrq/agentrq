@@ -72,11 +72,12 @@ type Params struct {
 // a value into an instruction.
 var safeParam = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
-// safeModel is what a *model id* may contain: safeParam plus `:`, `/`, `@`
-// and `+`, because gateways name models `provider/model:variant`, and the
-// launch form offers exactly those ids from the agent's own list (#1421).
-// It still starts with a letter or digit, so it never arrives as a flag.
-var safeModel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$`)
+// safeModel is what a *model id* may contain. The id comes from the agent's
+// own list, and agents make them up: Cursor's are variant strings from its
+// server, so an allow-list of characters refused them. It starts with a letter
+// or digit, so it never arrives as a flag, and holds no control character, nor
+// any character cmd.exe or a shell gives a meaning (npx is npx.cmd on Windows).
+var safeModel = regexp.MustCompile("^[A-Za-z0-9][^\\x00-\\x1f\\x7f\"'`$%^&|<>!;\\\\]{0,255}$")
 
 // safeName is what a *display name* may contain.
 //

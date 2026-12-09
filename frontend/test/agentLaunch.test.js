@@ -209,7 +209,10 @@ describe('paramsEligibility', () => {
   // Mirrors the daemon's own rule, so the refusal arrives while somebody is
   // still looking at the field rather than after a round trip.
   it('refuses what the daemon would refuse', () => {
-    for (const bad of ['--dangerously-skip-permissions', '-x', 'a b', '/abs', '../escape', 'a;b', 'a\nb']) {
+    for (const bad of [
+      '--dangerously-skip-permissions', '-x', '/abs', '../escape', 'a;b', 'a\nb', 'a\x7fb', 'a$(id)', "a'b",
+      'a%PATH%', 'a^b', 'a&b', 'a|b', 'a<b', 'a>b', 'a!b', 'a"b', 'a\\b', 'a'.repeat(257),
+    ]) {
       const e = paramsEligibility('acp-gateway', { model: bad, agent: 'a' })
       expect(e.ok, bad).toBe(false)
       expect(e.reason).toContain('will not accept')
@@ -225,14 +228,18 @@ describe('paramsEligibility', () => {
   // Gateways list models as `provider/model:variant`, and the form offers
   // them from the agent's own list, so picking one must not block the launch.
   it('accepts the model ids a gateway reports', () => {
-    for (const model of ['openrouter/anthropic/claude-haiku-5.5', 'Qwen/Qwen3-Coder', 'llama3.2:latest', 'model@2026-01-01', 'a+b']) {
+    for (const model of [
+      'openrouter/anthropic/claude-haiku-5.5', 'Qwen/Qwen3-Coder', 'llama3.2:latest', 'model@2026-01-01', 'a+b',
+      // Agents make their ids up: Cursor's are variant strings from its server.
+      'claude-opus-5.5[thinking=true,effort=high]', 'Claude Opus 5.5', 'a#b{c}~d?*', 'a'.repeat(256),
+    ]) {
       expect(paramsEligibility('acp-gateway', { model, agent: 'a' }).ok, model).toBe(true)
       expect(paramsEligibility('claude-code', { model }).ok, model).toBe(true)
     }
   })
 
   it('names the model rule when a model is refused, and keeps the agent an identifier', () => {
-    expect(paramsEligibility('acp-gateway', { model: 'a b', agent: 'a' }).reason).toContain(': / @ +')
+    expect(paramsEligibility('acp-gateway', { model: 'a&b', agent: 'a' }).reason).toContain('starts with a letter or digit, and holds no control character')
     const e = paramsEligibility('acp-gateway', { agent: 'a/b' })
     expect(e.ok).toBe(false)
     expect(e.reason).toContain('dot, dash and underscore')
@@ -245,7 +252,7 @@ describe('paramsEligibility', () => {
   // Format is still checked even though the field is optional: a value that
   // is present has to be a real identifier, or the daemon refuses it anyway.
   it('still refuses a bad model, even though the field is optional', () => {
-    const e = paramsEligibility('acp-gateway', { model: 'a b', agent: 'a' })
+    const e = paramsEligibility('acp-gateway', { model: 'a;b', agent: 'a' })
     expect(e.ok).toBe(false)
     expect(e.reason).toContain('will not accept')
   })

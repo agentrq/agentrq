@@ -191,10 +191,11 @@ func TestClaudeCodeRefusesAnUnknownEffort(t *testing.T) {
 func TestIdentifiersThatCouldBecomeFlagsOrWorseAreRefused(t *testing.T) {
 	bad := []string{
 		"--dangerously-skip-permissions", "-x", // would be read as flags
-		"a b", "a;b", "a|b", "a&b", "$(id)", "`id`", // shell-shaped, refused anyway
-		"a\nb", "a\x00b", // control characters
+		"a;b", "a|b", "a&b", "$(id)", "a$(id)", "a`id`", "a'b", // shell-shaped
+		"a%PATH%", "a^b", "a<b", "a>b", "a!b", `a"b`, `a\b`, // what cmd.exe reads, for npx.cmd
+		"a\nb", "a\x00b", "a\x7fb", // control characters
 		"../escape", "/abs", // path-shaped
-		strings.Repeat("a", 200), // absurd length
+		strings.Repeat("a", 257), // absurd length
 	}
 	for _, v := range bad {
 		if _, err := Resolve(KindACPGateway, Params{Model: v, Agent: "a"}); err == nil {
@@ -212,13 +213,16 @@ func TestIdentifiersThatCouldBecomeFlagsOrWorseAreRefused(t *testing.T) {
 	}
 }
 
-// Gateways name models `provider/model:variant`, and the launch form offers
-// those ids from the agent's own list, so a launch with one must start
-// (#1421). The agent stays an identifier.
+// Gateways name models `provider/model:variant`, other agents name them as
+// they please, and the launch form offers those ids from the agent's own list,
+// so a launch with one must start (#1421). The agent stays an identifier.
 func TestModelIdsTheGatewayReportsAreAccepted(t *testing.T) {
 	for _, model := range []string{
 		"openrouter/anthropic/claude-haiku-5.5", "Qwen/Qwen3-Coder", "llama3.2:latest",
 		"openrouter/meta/llama:free", "model@2026-01-01", "a+b", "gemini-3.8-flash-high",
+		// Agents make their ids up: Cursor's are variant strings from its server.
+		"claude-opus-5.5[thinking=true,effort=high]", "Claude Opus 5.5", "a#b{c}~d?*",
+		strings.Repeat("a", 256),
 	} {
 		cmd, err := Resolve(KindACPGateway, Params{Model: model, Agent: "a"})
 		if err != nil {
@@ -278,7 +282,7 @@ func TestReasonableParametersAreAccepted(t *testing.T) {
 // The refusal has to name the field, or somebody reads "parameter is not
 // acceptable" and starts guessing which one.
 func TestRefusalNamesTheParameter(t *testing.T) {
-	_, err := Resolve(KindACPGateway, Params{Model: "a b", Agent: "ok"})
+	_, err := Resolve(KindACPGateway, Params{Model: "a;b", Agent: "ok"})
 	if err == nil || !strings.Contains(err.Error(), "model") {
 		t.Errorf("error = %v, want it to name the model parameter", err)
 	}
