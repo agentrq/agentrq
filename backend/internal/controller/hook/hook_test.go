@@ -499,39 +499,3 @@ func TestBlobKeyIsAStorageKey(t *testing.T) {
 		t.Errorf("BlobKey = %q", got)
 	}
 }
-
-func TestInstallRelease(t *testing.T) {
-	const catalog, other = "https://github.com/agentrq/mesher-hooks/releases/download", "https://example.com/releases"
-	ctx := context.Background()
-	f := setup(t)
-	h, err := f.c.InstallRelease(ctx, 0, 0, []byte("github-1"), catalog)
-	if err != nil || !h.BuiltIn || h.Source != catalog || h.Version != "1.0.0" {
-		t.Fatalf("InstallRelease = %+v, %v", h, err)
-	}
-	// Another catalog's module never replaces it, and nothing is stored.
-	_, err = f.c.InstallRelease(ctx, 0, h.ID, []byte("github-2"), other)
-	wantHookError(t, err, entity.HookConflict, `already a hook "github" that was not installed from the hooks catalog`)
-	if len(f.blobs.m) != 1 {
-		t.Fatalf("blobs = %q", f.blobs.keys())
-	}
-	// Its own catalog upgrades it.
-	if h, err = f.c.InstallRelease(ctx, 0, h.ID, []byte("github-2"), catalog); err != nil || h.Version != "2.0.0" || h.Source != catalog {
-		t.Fatalf("upgrade = %+v, %v", h, err)
-	}
-	// An upload may replace it, and the hook is then an upload's, which the
-	// catalog no longer upgrades.
-	if h, err = f.c.UpgradeBuiltIn(ctx, h.ID, []byte("github-no-branches")); err != nil || h.Source != "" {
-		t.Fatalf("an upload = %+v, %v", h, err)
-	}
-	_, err = f.c.InstallRelease(ctx, 0, h.ID, []byte("github-2"), catalog)
-	wantHookError(t, err, entity.HookConflict, "delete it first")
-
-	// An account's own, only while the server allows them.
-	if _, err := f.c.InstallRelease(ctx, 7, 0, []byte("generic-1"), catalog); err == nil {
-		t.Fatal("an own hook was installed while user hooks are off")
-	}
-	f.c.(*controller).allowUserHooks = true
-	if h, err := f.c.InstallRelease(ctx, 7, 0, []byte("generic-1"), catalog); err != nil || h.BuiltIn || h.Source != catalog {
-		t.Fatalf("an own install = %+v, %v", h, err)
-	}
-}

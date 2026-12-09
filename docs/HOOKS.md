@@ -19,14 +19,6 @@ The page then shows the registration's **payload URL**. It ends with `?agentrq_h
 
 A route to an event whose trigger has **YOLO mode** on, which runs every command without asking, is marked with a warning. Anybody who can send the hook a genuine request can start a task that runs any command, so route only events you would let that service start.
 
-## Hooks from the catalog
-
-The server lists the hooks catalog, [mesher-hooks](https://github.com/agentrq/mesher-hooks), unless its operator turned it off (`hooks.catalogEnabled`) or pointed it elsewhere (`hooks.catalogURL`). Each hook there is released as a WebAssembly module with its SHA-256 beside it.
-
-Installing one downloads the release of the version the catalog names, and installs it only if the module matches its published SHA-256 and its own manifest (name, version, inputs and events) matches the catalog's `hook.json`. Otherwise nothing is installed, and the message says what differed. A hook of the same name already installed is upgraded the same way, under the same rules as an upload.
-
-Through the API, `GET /api/v1/hooks/catalog` lists the catalog, each hook marked with the one of its name you already have, and `POST /api/v1/hooks/catalog/{name}/install` installs it as your own hook, which needs `hooks.allowUserHooks`. An admin installs it as a built-in from `/admin/v1/hooks/catalog`. A hook built in on the server is registered as it is, not installed again.
-
 ## Secrets from your profile
 
 Instead of pasting a secret into a registration, you can keep it under **Settings › Secrets** and pick it by name. The registration keeps the name, not a copy: give the secret a new value there and every registration using it reads the new one on its next delivery. A registration whose secret is deleted rejects its deliveries, saying which secret is gone, until you set the input again.

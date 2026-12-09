@@ -32,7 +32,6 @@ import (
 	eventctrl "github.com/agentrq/agentrq/backend/internal/controller/event"
 	"github.com/agentrq/agentrq/backend/internal/controller/forkmerge"
 	"github.com/agentrq/agentrq/backend/internal/controller/hook"
-	"github.com/agentrq/agentrq/backend/internal/controller/hookcatalog"
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
@@ -495,11 +494,10 @@ func New(cfg Config) (*App, error) {
 		BaseURL:    cfg.App.BaseURL,
 	})
 	startSecretRequestSweep(appCtx, repo, secretRequestSweep)
-	hookRunner := hookrunner.New(appCtx, hookrunner.Config{MaxPayloadSize: hookSettings.MaxPayloadSize})
 	hookCtrl := hook.New(hook.Params{
 		Repository: repo,
 		Storage:    hookStorageSvc,
-		Runner:     hookRunner,
+		Runner:     hookrunner.New(appCtx, hookrunner.Config{MaxPayloadSize: hookSettings.MaxPayloadSize}),
 		IDGen:      ids,
 		Events:     repo,
 		PubSub:     pubsubSvc,
@@ -511,13 +509,6 @@ func New(cfg Config) (*App, error) {
 		DeliveryRetention: hookSettings.DeliveryRetention,
 	})
 	hookCtrl.Start(appCtx)
-	hookCatalog := hookcatalog.New(hookcatalog.Params{
-		URL:        hookSettings.CatalogURL,
-		ReleaseURL: hookSettings.CatalogReleaseURL,
-		Hooks:      hookCtrl,
-		Runner:     hookRunner,
-		PubSub:     pubsubSvc,
-	})
 	teamCtrl := team.New(team.Params{
 		Repository:              repo,
 		IDGen:                   ids,
@@ -854,7 +845,6 @@ func New(cfg Config) (*App, error) {
 		PushCtrl:         pushCtrl,
 		Hooks:            hookCtrl,
 		Secrets:          secretCtrl,
-		HookCatalog:      hookCatalog,
 		Teams:            teamCtrl,
 		TeamView:         teamViewCtrl,
 		Extension:        served.API,

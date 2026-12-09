@@ -5,7 +5,6 @@
 package app
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -35,18 +34,11 @@ func TestHooksSettingsDefaultWhenNoEnvIsSet(t *testing.T) {
 	for _, env := range []string{"AGENTRQ_HOOKS_ALLOW_USER_HOOKS", "AGENTRQ_HOOKS_DELIVERY_RETENTION", "AGENTRQ_HOOKS_MAX_PAYLOAD_SIZE"} {
 		t.Setenv(env, "")
 	}
-	// Unset rather than empty: an empty value is a value, and the catalog's
-	// defaults are not.
-	for _, env := range []string{"AGENTRQ_HOOKS_CATALOG_ENABLED", "AGENTRQ_HOOKS_CATALOG_URL", "AGENTRQ_HOOKS_CATALOG_RELEASE_URL"} {
-		t.Setenv(env, "")
-		os.Unsetenv(env)
-	}
 	s, err := loadHooks(t).Settings()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := hook.Settings{DeliveryRetention: 7 * 24 * time.Hour, MaxPayloadSize: 65536,
-		CatalogURL: "https://raw.githubusercontent.com/agentrq/mesher-hooks/main/mesher-hooks.json"}
+	want := hook.Settings{DeliveryRetention: 7 * 24 * time.Hour, MaxPayloadSize: 65536}
 	if s != want {
 		t.Errorf("settings = %+v, want %+v", s, want)
 	}
@@ -57,23 +49,11 @@ func TestHooksSettingsComeFromTheEnv(t *testing.T) {
 	t.Setenv("AGENTRQ_HOOKS_ALLOW_USER_HOOKS", "true")
 	t.Setenv("AGENTRQ_HOOKS_DELIVERY_RETENTION", "30d")
 	t.Setenv("AGENTRQ_HOOKS_MAX_PAYLOAD_SIZE", "131072")
-	t.Setenv("AGENTRQ_HOOKS_CATALOG_URL", "https://hooks.example.com/i.json")
-	t.Setenv("AGENTRQ_HOOKS_CATALOG_RELEASE_URL", "https://dl.example.com")
 	s, err := loadHooks(t).Settings()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := hook.Settings{AllowUserHooks: true, DeliveryRetention: 30 * 24 * time.Hour, MaxPayloadSize: 131072,
-		CatalogURL: "https://hooks.example.com/i.json", CatalogReleaseURL: "https://dl.example.com"}
-	if s != want {
-		t.Errorf("settings = %+v, want %+v", s, want)
-	}
-	t.Setenv("AGENTRQ_HOOKS_CATALOG_ENABLED", "false")
-	s, err = loadHooks(t).Settings()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want.CatalogURL, want.CatalogReleaseURL = "", ""
+	want := hook.Settings{AllowUserHooks: true, DeliveryRetention: 30 * 24 * time.Hour, MaxPayloadSize: 131072}
 	if s != want {
 		t.Errorf("settings = %+v, want %+v", s, want)
 	}

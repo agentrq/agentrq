@@ -163,18 +163,12 @@ pano:
 # its own. A delivery is kept deliveryRetention from its arrival (7d, 36h; 1d at
 # least), and one event payload a hook writes holds at most maxPayloadSize bytes
 # (1024 to 1048576). Modules are kept in <storage dir>/hooks, or in S3 under hooks/
-# with storage: s3, and are never public. catalogEnabled turns on the hooks
-# catalog the Add hook page lists and installs from, read from catalogURL;
-# catalogReleaseURL is where its releases are downloaded from, needed unless the
-# catalog is on raw.githubusercontent.com, whose repository's releases are used.
+# with storage: s3, and are never public.
 hooks:
   storage: ${AGENTRQ_HOOKS_STORAGE:local}
   allowUserHooks: ${AGENTRQ_HOOKS_ALLOW_USER_HOOKS:false}
   deliveryRetention: ${AGENTRQ_HOOKS_DELIVERY_RETENTION:7d}
   maxPayloadSize: ${AGENTRQ_HOOKS_MAX_PAYLOAD_SIZE:65536}
-  catalogEnabled: ${AGENTRQ_HOOKS_CATALOG_ENABLED:true}
-  catalogURL: ${AGENTRQ_HOOKS_CATALOG_URL:https://raw.githubusercontent.com/agentrq/mesher-hooks/main/mesher-hooks.json}
-  catalogReleaseURL: ${AGENTRQ_HOOKS_CATALOG_RELEASE_URL:}
 
 # The most agents one account may run on one machine. A machine's page can set
 # a lower cap, never a higher one; 0 is no cap, and then a machine's page may set

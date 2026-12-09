@@ -82,8 +82,6 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 			code = http.StatusTooManyRequests
 		case entity.HookForbidden:
 			code = http.StatusForbidden
-		case entity.HookUnavailable:
-			code = http.StatusBadGateway
 		default:
 			code = http.StatusUnprocessableEntity
 		}

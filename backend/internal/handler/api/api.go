@@ -24,7 +24,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	hookctrl "github.com/agentrq/agentrq/backend/internal/controller/hook"
-	"github.com/agentrq/agentrq/backend/internal/controller/hookcatalog"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
@@ -77,8 +76,6 @@ type (
 		SlackCtrl slackctrl.Controller // optional; nil = Slack disabled
 		PushCtrl  pushctrl.Controller  // optional; nil = push disabled
 		Hooks     hookctrl.Controller
-		// HookCatalog is the hooks catalog; nil serves none.
-		HookCatalog hookcatalog.Controller
 		// Secrets are the accounts' named secrets; nil serves none.
 		Secrets secretctrl.Controller
 		Teams   teamctrl.Controller
@@ -148,7 +145,6 @@ type (
 		slackCtrl        slackctrl.Controller
 		pushCtrl         pushctrl.Controller
 		hooks            hookctrl.Controller
-		hookCatalog      hookcatalog.Controller
 		secrets          secretctrl.Controller
 		teams            teamctrl.Controller
 		teamView         teamview.Controller
@@ -204,7 +200,6 @@ func New(p Params) (Handler, error) {
 		slackCtrl:        p.SlackCtrl,
 		pushCtrl:         p.PushCtrl,
 		hooks:            p.Hooks,
-		hookCatalog:      p.HookCatalog,
 		secrets:          p.Secrets,
 		teams:            p.Teams,
 		teamView:         p.TeamView,
@@ -250,7 +245,6 @@ func New(p Params) (Handler, error) {
 	h.registerPanoRoutes()
 	h.registerAccountRoutes()
 	h.registerHookRoutes()
-	h.registerHookCatalogRoutes()
 	h.registerSecretRoutes()
 	h.registerTeamRoutes()
 	h.registerTeamViewRoutes()

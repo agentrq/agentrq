@@ -8,8 +8,6 @@ package hook
 
 import (
 	"fmt"
-	"net/url"
-	"strings"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/service/cleanup"
@@ -37,15 +35,6 @@ type Config struct {
 	// MaxPayloadSize is the most bytes one event payload written by a hook
 	// may hold.
 	MaxPayloadSize int `yaml:"maxPayloadSize"`
-	// CatalogEnabled turns on the hooks catalog, which the Add hook page
-	// lists and installs from.
-	CatalogEnabled bool `yaml:"catalogEnabled"`
-	// CatalogURL is the hooks catalog's index.
-	CatalogURL string `yaml:"catalogURL"`
-	// CatalogReleaseURL is where the catalog's releases are downloaded
-	// from; empty, the GitHub releases of a raw.githubusercontent.com
-	// catalog's repository.
-	CatalogReleaseURL string `yaml:"catalogReleaseURL"`
 }
 
 // Settings is a Config checked and parsed.
@@ -53,9 +42,6 @@ type Settings struct {
 	AllowUserHooks    bool
 	DeliveryRetention time.Duration
 	MaxPayloadSize    int
-	// CatalogURL is "" when the catalog is off.
-	CatalogURL        string
-	CatalogReleaseURL string
 }
 
 // Settings checks the config, refusing a value the server could not honour
@@ -85,30 +71,5 @@ func (c Config) Settings() (Settings, error) {
 		}
 		s.MaxPayloadSize = c.MaxPayloadSize
 	}
-	if c.CatalogEnabled {
-		if err := checkCatalog(c.CatalogURL, c.CatalogReleaseURL); err != nil {
-			return Settings{}, err
-		}
-		s.CatalogURL, s.CatalogReleaseURL = c.CatalogURL, c.CatalogReleaseURL
-	}
 	return s, nil
-}
-
-// checkCatalog refuses a catalog whose releases could not be found.
-func checkCatalog(index, releases string) error {
-	if !httpURL(index) {
-		return fmt.Errorf("hooks.catalogURL: %q is not an http(s) URL", index)
-	}
-	if releases != "" && !httpURL(releases) {
-		return fmt.Errorf("hooks.catalogReleaseURL: %q is not an http(s) URL", releases)
-	}
-	if u, _ := url.Parse(index); releases == "" && (u.Host != "raw.githubusercontent.com" || strings.Count(strings.Trim(u.Path, "/"), "/") < 3) {
-		return fmt.Errorf("hooks.catalogReleaseURL: needed for a catalog not on raw.githubusercontent.com")
-	}
-	return nil
-}
-
-func httpURL(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 }
