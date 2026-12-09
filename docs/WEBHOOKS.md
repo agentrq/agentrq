@@ -12,7 +12,7 @@ Open the workspace's settings and choose the **Webhooks** tab, then **Add webhoo
 - **Description**: optional, to tell your webhooks apart.
 - **Events**: every event, a whole group such as all `task.*` events, or single events. A group or **All events** also takes events added to AgentRQ later.
 
-A workspace holds up to 10 webhooks. A fork's events go to its parent's webhooks, and a fork's settings page shows them read-only.
+A workspace holds up to 10 webhooks. A fork's events go to its parent's webhooks, and a fork's settings page shows them read-only. An event from a fork carries the parent's id as `data.workspaceId`, and the fork's as `data.forkId`; the parent's own events have no `forkId`.
 
 ### The endpoint check
 
