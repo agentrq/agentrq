@@ -248,6 +248,25 @@ func TestPermissions(t *testing.T) {
 		}
 	})
 
+	t.Run("a request from an idle session is declined at once, and the workspace never asked", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		a.ready(rec, `{"sessionId":"idle-1"}`)
+		a.request(5, methodRequestPermission, `{"sessionId":"idle-1","toolCall":{"toolCallId":"workspace-indexing-permission","title":"Workspace Indexing Permission"},"options":[{"optionId":"enable","name":"Enable indexing","kind":"allow_always"},{"optionId":"skip","name":"Skip","kind":"reject_once"}]}`)
+		if got := a.answerTo(5); string(got.Result) != `{"outcome":{"outcome":"selected","optionId":"skip"}}` {
+			t.Fatalf("the agent was answered %s, want the reject option", got.Result)
+		}
+		a.request(6, methodRequestPermission, `{"sessionId":"idle-1","toolCall":{"toolCallId":"c2","title":"Index"},"options":[{"optionId":"enable","name":"Enable","kind":"allow_once"}]}`)
+		if got := a.answerTo(6); string(got.Result) != answerCancelled {
+			t.Fatalf("the agent was answered %s, want %s with no option that declines", got.Result, answerCancelled)
+		}
+		rec.read(func() {
+			if len(rec.permissions) != 0 || len(rec.toolCalls) != 0 {
+				t.Fatalf("the workspace was asked %+v and recorded %+v, want nothing for an idle session", rec.permissions, rec.toolCalls)
+			}
+		})
+	})
+
 	t.Run("another workspace's agentrq-<id> server is asked about", func(t *testing.T) {
 		rec, a, _ := midTurn(t, agentOpts{})
 		a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-3","title":"mcp__agentrq-`+b62(200)+`__task"},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)

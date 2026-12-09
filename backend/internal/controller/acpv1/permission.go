@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
+	zlog "github.com/rs/zerolog/log"
 )
 
 // pendingPermission is a tool call waiting for the human.
@@ -58,6 +59,12 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	}
 	if _, ours := workspaceTool(title, name, e.ownServers(), e.ws.ToolNames()); ours {
 		return requestPermissionResponse{Outcome: allowOwnTool(req.Options)}, nil
+	}
+	if e.taskOf(s) == 0 {
+		// An idle session has no task to show a card on, so no one could
+		// answer it and the agent would wait for ever: it is declined.
+		zlog.Info().Str("link", e.linkID).Str("session_id", req.SessionID).Str("tool", title).Msg("acp v1: declined a permission request made with no task")
+		return requestPermissionResponse{Outcome: outcomeFor(req.Options, "deny")}, nil
 	}
 	// The request owns the call's row from here: the one already recorded for
 	// it, else one recorded now, so a failure after an allow can reach it.
