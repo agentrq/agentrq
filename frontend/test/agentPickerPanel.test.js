@@ -176,17 +176,27 @@ describe('AgentPickerPanel', () => {
     expect(sel.value).toEqual({ agent: 'claude-code', model: '', effort: 'max', autocompact: '' })
   })
 
-  it('adds any other agent from +, searched by name, id or description', async () => {
+  it('lists every agent from +, searched by name, id or description, those on the rail marked Added', async () => {
     const { el, sel, q, click, type, key } = mount()
     await click('[data-agent=add]')
     const search = q('input[aria-label="Search agents"]')
     expect(document.activeElement).toBe(search)
     expect(q('[data-agent=add]').getAttribute('aria-expanded')).toBe('true')
-    // Those already on the rail are not offered again.
-    expect([...el.querySelectorAll('[data-add]')].map((b) => b.dataset.add)).toEqual(['goose', 'cline'])
-    await type(search, 'open agent')
-    expect([...el.querySelectorAll('[data-add]')].map((b) => b.dataset.add)).toEqual(['goose'])
+    // Those already on the rail are listed too, marked.
+    expect([...el.querySelectorAll('[data-add]')].map((b) => b.dataset.add)).toEqual(['codex-acp', 'goose', 'cline'])
+    expect([...el.querySelectorAll('[data-add] [data-test=agent-added]')].map((b) => b.closest('[data-add]').dataset.add)).toEqual(['codex-acp'])
+    expect(q('[data-test=agent-added]').textContent.trim()).toBe('Added')
+    await type(search, 'codex')
+    expect([...el.querySelectorAll('[data-add]')].map((b) => b.dataset.add)).toEqual(['codex-acp'])
+    // Picking one selects it on the rail.
     await key(search, 'Enter')
+    expect(sel.value.agent).toBe('codex-acp')
+    expect(q('[data-agent=codex-acp]').getAttribute('aria-checked')).toBe('true')
+
+    await click('[data-agent=add]')
+    await type(q('input[aria-label="Search agents"]'), 'open agent')
+    expect([...el.querySelectorAll('[data-add]')].map((b) => b.dataset.add)).toEqual(['goose'])
+    await key(q('input[aria-label="Search agents"]'), 'Enter')
     expect(sel.value.agent).toBe('goose')
     expect(q('[data-test=agent-picker-add]')).toBeNull()
 

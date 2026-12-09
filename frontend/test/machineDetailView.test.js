@@ -153,9 +153,11 @@ describe('MachineDetailView: starting an agent', () => {
     await clickTab('New Session')
     await choose('launch-workspace-ws1')
 
-    // Codex is on the rail; the agent only this machine lists is under +.
+    // Codex is on the rail, and under + marked Added beside the agent only this machine lists.
     await choose('[data-agent=add]')
-    expect([...el.querySelectorAll('[data-add]')].map((b) => b.dataset.add)).toEqual(['crow-cli'])
+    expect([...el.querySelectorAll('[data-add]')].map((b) => b.dataset.add)).toEqual(['codex-acp', 'crow-cli'])
+    expect(el.querySelector('[data-add=codex-acp] [data-test=agent-added]')).toBeTruthy()
+    expect(el.querySelector('[data-add=crow-cli] [data-test=agent-added]')).toBeNull()
     await choose('[data-agent=add]')
     await choose('[data-agent=codex-acp]')
     expect(el.querySelector('[data-agent=codex-acp]').getAttribute('aria-checked')).toBe('true')

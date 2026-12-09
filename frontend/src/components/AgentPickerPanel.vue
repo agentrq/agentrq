@@ -12,8 +12,9 @@
 
   The lists are the caller's (a launch form's `useLaunchPicker`, or the
   running agent's own report in AgentPickerChip), so this only draws them.
-  The rail's + searches every other agent the registry and the machine know;
-  with no rail, the one agent named in the header is all there is.
+  The rail's + searches every agent the registry and the machine know, those
+  already on the rail marked Added; with no rail, the one agent named in the
+  header is all there is.
 -->
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
@@ -120,12 +121,12 @@ const adding = ref(false)
 const agentQuery = ref('')
 const agentSearch = ref(null)
 const onRail = (id) => props.agents.some((a) => a.id === id)
+// Those on the rail too, marked, so a search never seems to miss one.
 const candidates = computed(() => {
   const q = agentQuery.value.trim().toLowerCase()
   return props.catalogue
-    .filter((a) => !onRail(a.id))
     .filter((a) => !q || [a.id, a.name, a.description].some((s) => (s ?? '').toLowerCase().includes(q)))
-    .map(acpAgent)
+    .map((a) => ({ ...acpAgent(a), added: onRail(a.id) }))
 })
 // An agent id nothing lists, still sent as typed: one only some machine knows.
 const typedAgent = computed(() => {
@@ -189,6 +190,8 @@ const RAIL_ON = 'bg-white dark:bg-zinc-800 ring-1 ring-gray-200 dark:ring-zinc-7
 const RAIL_OFF = 'hover:bg-gray-200/60 dark:hover:bg-zinc-800/70'
 const SEARCH_ICON = 'M21 21l-4.3-4.3M18 11a7 7 0 11-14 0 7 7 0 0114 0z'
 const CHECK_ICON = 'M5 13l4 4L19 7'
+// Beside the name of an agent + lists that is already on the rail.
+const ADDED = 'shrink-0 h-4 px-1.5 rounded-full flex items-center gap-1 bg-gray-100 dark:bg-zinc-800 text-[9px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400'
 </script>
 
 <template>
@@ -228,6 +231,10 @@ const CHECK_ICON = 'M5 13l4 4L19 7'
         <button v-for="a in candidates" :key="a.id" type="button" :data-add="a.id" @click="pickAgent(a)" :class="[ROW, ROW_OFF, 'gap-2.5']">
           <AgentLogo :name="`${a.id} ${a.name}`" :size="16" />
           <span class="min-w-0 truncate">{{ a.name }}</span>
+          <span v-if="a.added" data-test="agent-added" :class="ADDED">
+            <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" :d="CHECK_ICON" /></svg>
+            Added
+          </span>
           <span class="ml-auto shrink-0 font-mono text-[10px] font-normal text-gray-400 dark:text-zinc-500">{{ a.id }}</span>
         </button>
         <button v-if="typedAgent" type="button" data-add-typed @click="pickAgent({ id: typedAgent, kind: 'acp' })" :class="[ROW, ROW_OFF, 'gap-2.5']">
