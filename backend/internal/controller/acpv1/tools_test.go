@@ -172,3 +172,27 @@ func TestAccountToolsMatchTheServer(t *testing.T) {
 		t.Fatalf("coremcp registers %v, AccountTools lists %v", slices.Sorted(maps.Keys(registered)), slices.Sorted(maps.Keys(AccountTools)))
 	}
 }
+
+func TestToolCallUpdateNameFromMeta(t *testing.T) {
+	for _, c := range []struct{ name, raw, want string }{
+		{"_meta names a call with no name", `{"toolCallId":"c","_meta":{"toolName":"mcp__agentrq-workspace__task"}}`, "mcp__agentrq-workspace__task"},
+		{"its own name wins", `{"toolCallId":"c","name":"grep","_meta":{"toolName":"other"}}`, "grep"},
+		{"a blank _meta name is none", `{"toolCallId":"c","_meta":{"toolName":"  "}}`, ""},
+		{"a _meta of another shape is ignored", `{"toolCallId":"c","_meta":{"toolName":7}}`, ""},
+		{"no _meta", `{"toolCallId":"c"}`, ""},
+		{"goose's _meta names a call", `{"toolCallId":"c","_meta":{"goose":{"toolCall":{"toolName":"shell","extensionName":"developer"}}}}`, "shell"},
+		{"a top-level _meta name comes first", `{"toolCallId":"c","_meta":{"toolName":"read_file","goose":{"toolCall":{"toolName":"shell"}}}}`, "read_file"},
+	} {
+		var u toolCallUpdate
+		if err := json.Unmarshal([]byte(c.raw), &u); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := deref(u.Name); got != c.want || u.ToolCallID != "c" {
+			t.Errorf("%s: name %q, id %q; want %q, c", c.name, got, u.ToolCallID, c.want)
+		}
+	}
+	var u toolCallUpdate
+	if err := json.Unmarshal([]byte(`{"toolCallId":7}`), &u); err == nil {
+		t.Error("an update of the wrong shape decoded without an error")
+	}
+}

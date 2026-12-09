@@ -488,6 +488,9 @@ type post struct {
 	modern     bool // any request on 2026-07-28 or later
 	hasInit    bool
 	hasInitd   bool
+	// stamped is the earlier revision a call named in its _meta with no
+	// session: a client that skipped the handshake after server/discover.
+	stamped string
 }
 
 // servePOST handles a POST: on sess, or with none on a new session, which
@@ -561,6 +564,9 @@ func (h *StreamableHTTPHandler) servePOST(w http.ResponseWriter, req *http.Reque
 		// In a session, an older revision in _meta is no 2026-07-28 request:
 		// some clients (goose) stamp every request with the session's own.
 		metaModern := metaVersion != "" && (h.opts.Stateless || metaVersion >= ProtocolVersion20260728)
+		if r.IsCall() && !metaModern && metaVersion != "" && slices.Contains(server.versions, metaVersion) {
+			p.stamped = metaVersion
+		}
 		if (r.IsCall() && version >= ProtocolVersion20260728) || metaModern {
 			if !h.opts.Stateless && r.Method != methodDiscover {
 				legacy := slices.DeleteFunc(slices.Clone(server.versions), func(v string) bool { return v >= ProtocolVersion20260728 })
@@ -626,6 +632,16 @@ func (h *StreamableHTTPHandler) servePOST(w http.ResponseWriter, req *http.Reque
 			}
 		} else {
 			keep = p.initialize != nil
+			// goose asks server/discover, then sends each call with no session,
+			// stamped with the earlier revision discover offered, and never
+			// initializes: it is served as an initialized client of that
+			// revision, on a session gone with the request, as a stateless
+			// server serves it.
+			if !keep && p.stamped != "" {
+				sess.session.state.initialize = &InitializeParams{ProtocolVersion: p.stamped}
+				sess.session.state.initialized = true
+				sess.session.state.logLevel = "info"
+			}
 		}
 		server.addSession(sess.session)
 		if !keep {
