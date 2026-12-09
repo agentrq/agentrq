@@ -192,6 +192,22 @@ func (ps *WorkspaceServer) MarkTaskOngoing(ctx context.Context, linkID string, t
 	return nil
 }
 
+// MarkTaskBlocked moves an ongoing task to blocked once its turn has failed:
+// the agent is no longer working on it, and a message from the person puts it
+// back to ongoing. A task the agent already moved on, to blocked, completed or
+// rejected, is left as it is.
+func (ps *WorkspaceServer) MarkTaskBlocked(ctx context.Context, linkID string, taskID int64) error {
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if t.Status != "ongoing" {
+		return nil
+	}
+	_, err = ps.updateStatus(ps.linkTaskAgentContext(ctx, linkID), taskID, "blocked")
+	return err
+}
+
 // OfferNextTask runs one poller tick now, for a link that has just freed a
 // slot, and reports the task it offered (0 for none). The rotation, the limit
 // and the clear-before-push rules are the poller's own.

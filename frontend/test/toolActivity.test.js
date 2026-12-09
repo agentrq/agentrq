@@ -151,6 +151,7 @@ describe('liveLabel, rowLabel', () => {
   it('says what a running call is doing', () => {
     expect(liveLabel(bash("bash -c 'npm test'"), null)).toBe('Running npm test')
     expect(liveLabel({ toolName: 'Terminal', inputPreview: '{}' }, { kind: 'execute' })).toBe('Running Terminal')
+    expect(liveLabel({ toolName: 'Execute', inputPreview: '{}', description: 'pwd && ls -la' }, { kind: 'execute' })).toBe('Running pwd && ls -la')
     expect(liveLabel({ toolName: 'Read a.go' }, { kind: 'read', locations: [{ path: 'a.go' }] })).toBe('Reading a.go')
     expect(liveLabel({ toolName: 'Edit' }, { kind: 'edit', locations: [{ path: 'b.go' }] })).toBe('Editing b.go')
     expect(liveLabel({ toolName: 'Running view_file', inputPreview: '{"file_path":"/w/x/src/a.js"}' }, null)).toBe('Reading src/a.js')

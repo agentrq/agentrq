@@ -530,6 +530,11 @@ func (e *engineV1) endTurn(s *session, taskID int64, stopReason string, err erro
 		e.sendNotice(s, notice{Severity: "warning", Title: "The agent hit an error after replying", Description: &detail})
 	case err != nil:
 		e.note(taskID, noteAnsweredWithError(errorText(err)))
+		// No agent is working on it any more, and an error such as a lost
+		// login is the person's to fix: their next message resumes it.
+		if berr := e.ws.MarkTaskBlocked(e.ctx, e.linkID, taskID); berr != nil {
+			zlog.Error().Err(berr).Int64("task_id", taskID).Msg("acp v1: could not mark the task blocked after the agent's error")
+		}
 	case stopNote(stopReason) != "":
 		e.note(taskID, stopNote(stopReason))
 	}

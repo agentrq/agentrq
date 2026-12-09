@@ -44,6 +44,8 @@ type recorder struct {
 	logouts   int
 	failReply error
 	failMark  error
+	failBlock error
+	blocked   []int64
 	onAttach  func(agentlink.Link) // runs as the link attaches, as a push may
 	super     bool                 // the supervisor workspace
 
@@ -242,6 +244,13 @@ func (r *recorder) MarkTaskOngoing(_ context.Context, _ string, taskID int64) er
 	defer r.mu.Unlock()
 	r.ongoing = append(r.ongoing, taskID)
 	return r.failMark
+}
+
+func (r *recorder) MarkTaskBlocked(_ context.Context, _ string, taskID int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.blocked = append(r.blocked, taskID)
+	return r.failBlock
 }
 
 func (r *recorder) OfferNextTask(context.Context) int64 {
@@ -1431,6 +1440,9 @@ func TestEngine(t *testing.T) {
 			if !slices.Equal(rec.replies, want) {
 				t.Fatalf("notes were %q, want %q", rec.replies, want)
 			}
+			if len(rec.blocked) != 0 {
+				t.Fatalf("tasks marked blocked were %v, want none: a stop reason is not an error", rec.blocked)
+			}
 		})
 	})
 
@@ -1444,6 +1456,26 @@ func TestEngine(t *testing.T) {
 		rec.read(func() {
 			if want := "42|" + noteAnsweredWithError("model overloaded"); rec.replies[0] != want {
 				t.Fatalf("reply was %q, want %q", rec.replies[0], want)
+			}
+		})
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		rec.read(func() {
+			if !slices.Equal(rec.blocked, []int64{42}) {
+				t.Fatalf("tasks marked blocked were %v, want [42]: no agent works on it any more", rec.blocked)
+			}
+		})
+	})
+
+	t.Run("a task the workspace cannot mark blocked still gets its note and its end", func(t *testing.T) {
+		rec := &recorder{failBlock: errors.New("database unavailable")}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		l.DeliverTask(context.Background(), 42, "go")
+		a.fail(a.expect("session/prompt"), codeInternalError, "Authentication required")
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		rec.read(func() {
+			if want := []string{"42|" + noteAnsweredWithError("Authentication required")}; !slices.Equal(rec.replies, want) {
+				t.Fatalf("replies were %q, want %q", rec.replies, want)
 			}
 		})
 	})
@@ -1462,6 +1494,9 @@ func TestEngine(t *testing.T) {
 		rec.read(func() {
 			if want := []string{"reply:All done.", "notice:The agent hit an error after replying\n\nmodel overloaded", "usage:"}; !slices.Equal(rec.log, want) {
 				t.Fatalf("the human read %q, want %q", rec.log, want)
+			}
+			if len(rec.blocked) != 0 {
+				t.Fatalf("tasks marked blocked were %v, want none: the work was answered", rec.blocked)
 			}
 		})
 	})

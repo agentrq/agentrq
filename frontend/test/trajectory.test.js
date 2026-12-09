@@ -480,6 +480,12 @@ describe('describeToolCall', () => {
     expect(d('Task', '{"description":"look around"}')).toBe('Delegated look around')
   })
 
+  it('says a call with no name by its title, and "Unknown tool" only when it has none', () => {
+    expect(d('Unknown Tool', '{}', 'Searching for relevant tools')).toBe('Searching for relevant tools')
+    expect(d('Unknown Tool', '{}', 'Unknown Tool')).toBe('Unknown tool')
+    expect(d('Unknown Tool', '{}')).toBe('Unknown tool')
+  })
+
   it('names the server of an MCP tool and spells the tool out', () => {
     expect(d('mcp__agentrq-workspace__getTask', '{"taskId":"t1"}')).toBe('Get task (agentrq-workspace)')
     expect(d('mcp__claude_ai_Google_Docs__read_doc')).toBe('Read doc (Google Docs)')
