@@ -112,6 +112,21 @@ func TestApprovalModes(t *testing.T) {
 			t.Fatalf("humanMode was %q, want plain", got)
 		}
 	})
+	t.Run("a plan mode is taken only when no other mode asks", func(t *testing.T) {
+		qwen := &sessionModeState{AvailableModes: []sessionMode{
+			{ID: "plan", Name: "Plan", Description: "Analyze only, do not modify files or execute commands"},
+			{ID: "default", Name: "Default", Description: "Require approval for file edits or shell commands"},
+			{ID: "auto-edit", Name: "Auto Edit"},
+			{ID: "auto", Name: "Auto"},
+			{ID: "yolo", Name: "YOLO"},
+		}}
+		if got := humanMode(qwen); got != "default" {
+			t.Fatalf("humanMode was %q, want default", got)
+		}
+		if got := humanMode(&sessionModeState{AvailableModes: []sessionMode{{ID: "plan", Name: "Plan"}, {ID: "yolo", Name: "YOLO"}}}); got != "plan" {
+			t.Fatalf("humanMode was %q, want plan, the only mode left that asks", got)
+		}
+	})
 	t.Run("no asking mode at all yields nothing", func(t *testing.T) {
 		if got := humanMode(&sessionModeState{AvailableModes: []sessionMode{{ID: "bypass", Name: "Bypass"}}}); got != "" {
 			t.Fatalf("humanMode was %q, want none", got)

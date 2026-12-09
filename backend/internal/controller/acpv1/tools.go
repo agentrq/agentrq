@@ -58,11 +58,14 @@ var (
 		atCall,
 	}
 	// atCall is an MCP call as Kiro titles it: @<server>/<tool>.
-	atCall        = regexp.MustCompile(`^\s*@([^/\s]+)/([A-Za-z0-9_]+)\s*$`)
-	bareTitle     = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	nameSeparator = regexp.MustCompile(`__|[._-]`)
-	replyTool     = regexp.MustCompile(`(^|[._-])reply$`)
-	taskTool      = regexp.MustCompile(`(^|[._-])task$`)
+	atCall = regexp.MustCompile(`^\s*@([^/\s]+)/([A-Za-z0-9_]+)\s*$`)
+	// underscoredCall is an MCP call as Mistral Vibe titles it:
+	// mcp_<server>.<tool>, the server's hyphens written as underscores.
+	underscoredCall = regexp.MustCompile(`^\s*mcp_([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\s*$`)
+	bareTitle       = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	nameSeparator   = regexp.MustCompile(`__|[._-]`)
+	replyTool       = regexp.MustCompile(`(^|[._-])reply$`)
+	taskTool        = regexp.MustCompile(`(^|[._-])task$`)
 )
 
 // workspaceTool reports which of the workspace's own tools a call is, if it
@@ -109,6 +112,15 @@ func namedWorkspaceTool(title string, servers []string, offered map[string]struc
 		if m := re.FindStringSubmatch(title); m != nil {
 			return read(m[1], m[2])
 		}
+	}
+	if m := underscoredCall.FindStringSubmatch(title); m != nil {
+		server := m[1]
+		for _, s := range servers {
+			if strings.ReplaceAll(s, "-", "_") == server {
+				server = s
+			}
+		}
+		return read(server, m[2])
 	}
 	trimmed := strings.TrimSpace(title)
 	if head, ok := titledCall(trimmed); ok {

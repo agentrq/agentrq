@@ -216,6 +216,10 @@ func TestPermissions(t *testing.T) {
 		if got := a.answerTo(8); string(got.Result) != answerApproved {
 			t.Fatalf("the agent was answered %s, want %s for the workspace's own agentrq-<id> server", got.Result, answerApproved)
 		}
+		a.request(9, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-6","title":"mcp_agentrq_workspace.task","rawInput":{"action":"get"}},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
+		if got := a.answerTo(9); string(got.Result) != answerApproved {
+			t.Fatalf("the agent was answered %s, want %s for Mistral Vibe's title of the workspace's own tool", got.Result, answerApproved)
+		}
 		rec.read(func() {
 			if len(rec.permissions) != 0 {
 				t.Fatalf("the workspace was asked %+v, want nothing for its own tool", rec.permissions)

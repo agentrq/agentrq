@@ -263,6 +263,7 @@ func TestToolNameOf(t *testing.T) {
 		{"", "", "agentrq-workspace-help: help", "agentrq-workspace-help"},
 		{"", "", "Note: run it", "Unknown Tool"},
 		{"", "other", "@github/create_issue", "mcp__github__create_issue"},
+		{"", "other", "mcp_github.create_issue", "mcp__github__create_issue"},
 		{"", "made_up", "", "Unknown Tool"},
 	}
 	for _, c := range cases {
