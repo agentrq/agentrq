@@ -531,6 +531,36 @@ func TestAgentLinkEntryPoints(t *testing.T) {
 		}
 	})
 
+	t.Run("MarkTaskBlocked moves an ongoing task to blocked and leaves the rest alone", func(t *testing.T) {
+		rec := newEntryServer(t)
+		status := map[int64]string{1: "ongoing", 2: "completed", 3: "blocked"}
+		rec.ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
+			return entity.Task{ID: taskID, Status: status[taskID]}, nil
+		}
+		var updates []string
+		rec.ps.updateStatus = func(ctx context.Context, taskID int64, s string) (entity.Task, error) {
+			updates = append(updates, monoflake.ID(taskID).String()+"="+s)
+			return entity.Task{}, nil
+		}
+		for _, id := range []int64{1, 2, 3} {
+			if err := rec.ps.MarkTaskBlocked(ctx, "acp1:a", id); err != nil {
+				t.Fatalf("MarkTaskBlocked(%d) returned %v, want nil", id, err)
+			}
+		}
+		if want := monoflake.ID(1).String() + "=blocked"; len(updates) != 1 || updates[0] != want {
+			t.Fatalf("status updates were %v, want only [%s]", updates, want)
+		}
+	})
+
+	t.Run("MarkTaskBlocked reports a task it cannot read", func(t *testing.T) {
+		rec := newEntryServer(t)
+		errDown := errors.New("database unavailable")
+		rec.ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) { return entity.Task{}, errDown }
+		if err := rec.ps.MarkTaskBlocked(ctx, "acp1:a", 1); !errors.Is(err, errDown) {
+			t.Fatalf("MarkTaskBlocked returned %v, want the read error", err)
+		}
+	})
+
 	t.Run("MarkTaskOngoing reports a task it cannot read", func(t *testing.T) {
 		rec := newEntryServer(t)
 		errDown := errors.New("database unavailable")

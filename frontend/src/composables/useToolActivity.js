@@ -136,7 +136,9 @@ export function shortPath(path) {
 export function liveLabel(call, live) {
   const kind = activityKind(call, live);
   const file = filesOf(call, live)[0];
-  if (kind === 'run') return `Running ${commandOf(call) || call.toolName}`;
+  // pi, through pi-acp, sends a command only as the call's title, which the
+  // row keeps as its description.
+  if (kind === 'run') return `Running ${commandOf(call) || call.description || call.toolName}`;
   if (kind === 'read' && file) return `Reading ${shortPath(file)}`;
   if (kind === 'edit' && file) return `Editing ${shortPath(file)}`;
   return describeToolCall(call);

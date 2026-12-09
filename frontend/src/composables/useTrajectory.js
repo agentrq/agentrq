@@ -493,7 +493,12 @@ export function toolCallKind(call) {
 export function describeToolCall(call) {
   const raw = String(call?.toolName ?? '').trim();
   if (!raw) return 'Used a tool';
-  const gist = toolInputGist(call.inputPreview) || truncate(call.description, 80);
+  // A call the agent gave neither a name nor a kind is recorded as "Unknown
+  // Tool", its title kept as the description: say the title, such as Kiro's
+  // "Tool Load", rather than "Unknown tool: Tool Load".
+  if (raw === 'Unknown Tool' && call.description && call.description !== raw) return truncate(call.description, 80);
+  // A description that only repeats the name says nothing more.
+  const gist = toolInputGist(call.inputPreview) || (call.description === raw ? '' : truncate(call.description, 80));
 
   const mcp = /^mcp__(.+?)__(.+)$/.exec(raw);
   if (mcp) {
