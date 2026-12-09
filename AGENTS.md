@@ -129,6 +129,9 @@ area they belong to — while adding a route, or a single API call.
 
 - **API naming**: All JSON fields in API requests and responses MUST use `camelCase` (e.g., `workspaceId`, `createdAt`). Never use `snake_case` in the API surface.
 - **Backend layers**: Follow view-entity-model separation; only `view` structs define the API schema. Avoid using repository directly from handlers; use controller methods instead.
+- **An add-on's tables are named `addon_<add-on>_<table, plural>`**, set by
+  the model's `TableName` (webhooks: `addon_webhook_webhooks`), so they never
+  collide with a core table or another add-on's.
 - **SQL text is constant; values go through `?`.** Never paste request input
   into a query, an ORDER BY, a column or a table name. A test in the
   repository fails on SQL built at run time outside a short reviewed list.

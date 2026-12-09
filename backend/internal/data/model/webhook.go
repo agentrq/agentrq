@@ -12,7 +12,7 @@ type Webhook struct {
 	ID          int64 `gorm:"primaryKey;autoIncrement:false"`
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
-	WorkspaceID int64  `gorm:"not null;index:idx_webhooks_workspace_id"`
+	WorkspaceID int64  `gorm:"not null;index:idx_addon_webhook_webhooks_workspace_id"`
 	UserID      int64  `gorm:"not null"`
 	URL         string `gorm:"type:varchar(2048);not null"`
 	Description string `gorm:"type:varchar(255);not null"`
@@ -50,14 +50,14 @@ const (
 type WebhookDelivery struct {
 	// The webhook-id header is msg_ and this id in base62. A webhook's log is
 	// read newest first, by id.
-	ID        int64 `gorm:"primaryKey;autoIncrement:false;index:idx_webhook_deliveries_webhook_id_id,priority:2"`
-	WebhookID int64 `gorm:"not null;index:idx_webhook_deliveries_webhook_id_id,priority:1"`
+	ID        int64 `gorm:"primaryKey;autoIncrement:false;index:idx_addon_webhook_webhook_deliveries_webhook_id_id,priority:2"`
+	WebhookID int64 `gorm:"not null;index:idx_addon_webhook_webhook_deliveries_webhook_id_id,priority:1"`
 	// EventType is the event's code in the webhook package's catalogue.
 	EventType int16 `gorm:"not null"`
 	// Status is the last attempt's HTTP status, WebhookDeliveryNotSent before
 	// one, or WebhookDeliveryNoAnswer when there was no answer.
 	Status    int16     `gorm:"not null"`
-	CreatedAt time.Time `gorm:"not null;index:idx_webhook_deliveries_created_at"`
+	CreatedAt time.Time `gorm:"not null;index:idx_addon_webhook_webhook_deliveries_created_at"`
 }
 
 // A delivery's Status when it holds no HTTP status.
@@ -65,3 +65,11 @@ const (
 	WebhookDeliveryNotSent  int16 = 0
 	WebhookDeliveryNoAnswer int16 = -1
 )
+
+// Webhooks are an add-on: an add-on's tables are addon_<add-on>_<table>.
+
+// TableName is the webhooks' table.
+func (Webhook) TableName() string { return "addon_webhook_webhooks" }
+
+// TableName is the delivery log's table.
+func (WebhookDelivery) TableName() string { return "addon_webhook_webhook_deliveries" }

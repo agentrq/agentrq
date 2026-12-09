@@ -13,9 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -169,39 +166,5 @@ func TestNewFailsWithoutTheWebhooksQueue(t *testing.T) {
 	}
 	if _, err := newTestAppIn(t, dir); err == nil || !strings.Contains(err.Error(), "webhook queue") {
 		t.Fatalf("New = %v, want a webhook queue error", err)
-	}
-}
-
-// A v0.22.10 delivery log, which kept each message, is dropped on start: a
-// delivery is now its status alone.
-func TestMigrateDropsTheOldDeliveryLog(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "agentrq.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Exec("CREATE TABLE webhook_deliveries (id integer PRIMARY KEY, webhook_id integer, event_type text, payload blob, status integer, created_at datetime)").Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Exec("INSERT INTO webhook_deliveries VALUES (1, 1, 'task.created', '{}', 1, CURRENT_TIMESTAMP)").Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := migrateSchema(db); err != nil {
-		t.Fatal(err)
-	}
-	if db.Migrator().HasColumn(&model.WebhookDelivery{}, "payload") {
-		t.Error("the old log is still there")
-	}
-	var n int64
-	db.Model(&model.WebhookDelivery{}).Count(&n)
-	if n != 0 {
-		t.Errorf("%d old deliveries left", n)
-	}
-	// The new log is kept on the next start.
-	_ = db.Create(&model.WebhookDelivery{ID: 2, WebhookID: 1, EventType: 1, Status: 200, CreatedAt: time.Now()}).Error
-	if err := migrateSchema(db); err != nil {
-		t.Fatal(err)
-	}
-	if db.Model(&model.WebhookDelivery{}).Count(&n); n != 1 {
-		t.Errorf("a restart dropped the log: %d", n)
 	}
 }

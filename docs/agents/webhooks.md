@@ -5,6 +5,9 @@
 A workspace's **webhooks** are sent its events (`task.created`, `workspace.merged`
 …) as Standard Webhooks signs them. These go *out*; [hooks](hooks.md) come *in*.
 
+- **Webhooks are an add-on**: their tables are `addon_webhook_webhooks` and
+  `addon_webhook_webhook_deliveries`. The plain `webhooks` and
+  `webhook_deliveries` are v0.22.10's, and main's migration drops them.
 - **Events come from the CRUD pubsub, never a call in each controller.** An
   operation that emits nothing sends no webhook: add the emit, then its entry
   in `events.go`. A test fails on an action mapped twice or a type misspelt.

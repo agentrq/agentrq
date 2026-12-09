@@ -72,15 +72,6 @@ func migrateSchema(conn *gorm.DB) error {
 	// team workspaces a skill of the same name.
 	_ = conn.Exec("DROP INDEX IF EXISTS uk_skills_user_id_workspace_id_name").Error
 
-	// v0.22.10 kept each webhook delivery's message, answer and attempts. A
-	// delivery is now its status alone, kept 3 days, and AutoMigrate cannot
-	// turn the old event_type text into a number: the old log is dropped.
-	if conn.Migrator().HasColumn(&model.WebhookDelivery{}, "payload") {
-		if err := conn.Migrator().DropTable(&model.WebhookDelivery{}); err != nil {
-			return err
-		}
-	}
-
 	// Invitations already expired when the expiry sweep arrived are marked
 	// counted without being counted: the first sweep would otherwise report
 	// every old expiry at once, as if it had just happened.

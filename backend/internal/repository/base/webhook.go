@@ -145,9 +145,9 @@ func (r *repository) DeleteWebhookDeliveriesBefore(ctx context.Context, before t
 // so they are sent the workspace.deleted event.
 func (r *repository) DeleteOrphanWebhooks(ctx context.Context, quietSince time.Time) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
-		live := tx.Model(&model.Workspace{}).Select("1").Where("workspaces.id = webhooks.workspace_id")
+		live := tx.Model(&model.Workspace{}).Select("1").Where("workspaces.id = addon_webhook_webhooks.workspace_id")
 		pending := tx.Model(&model.WebhookDelivery{}).Select("1").
-			Where("webhook_deliveries.webhook_id = webhooks.id AND webhook_deliveries.created_at >= ?", quietSince)
+			Where("addon_webhook_webhook_deliveries.webhook_id = addon_webhook_webhooks.id AND addon_webhook_webhook_deliveries.created_at >= ?", quietSince)
 		var ids []int64
 		if err := tx.Model(&model.Webhook{}).Where("NOT EXISTS (?) AND NOT EXISTS (?)", live, pending).
 			Pluck("id", &ids).Error; err != nil || len(ids) == 0 {

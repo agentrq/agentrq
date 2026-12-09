@@ -139,7 +139,7 @@ func TestDeleteWebhookFails(t *testing.T) {
 	failing := errors.New("injected")
 	db, r := webhookRepo(t)
 	_ = r.CreateWebhook(context.Background(), testWebhook(1, 10))
-	_ = db.Callback().Delete().Before("gorm:delete").Register("fail", webhookFailOn("webhooks", failing))
+	_ = db.Callback().Delete().Before("gorm:delete").Register("fail", webhookFailOn("addon_webhook_webhooks", failing))
 	if err := r.DeleteWebhook(context.Background(), 1, 10); !errors.Is(err, failing) {
 		t.Errorf("DeleteWebhook = %v", err)
 	}
@@ -196,7 +196,7 @@ func TestRecordWebhookAttemptFails(t *testing.T) {
 	failing := errors.New("injected")
 	db, r := webhookRepo(t)
 	_ = r.CreateWebhook(context.Background(), testWebhook(1, 10))
-	_ = db.Callback().Update().Before("gorm:update").Register("fail", webhookFailOn("webhooks", failing))
+	_ = db.Callback().Update().Before("gorm:update").Register("fail", webhookFailOn("addon_webhook_webhooks", failing))
 	if off, err := r.RecordWebhookAttempt(context.Background(), 1, time.Now(), false, time.Now()); !errors.Is(err, failing) || off {
 		t.Errorf("RecordWebhookAttempt = %v, %v", off, err)
 	}
@@ -309,13 +309,13 @@ func TestDeleteOrphanWebhooksFails(t *testing.T) {
 	}
 
 	db, r := seed(t)
-	_ = db.Callback().Query().Before("gorm:query").Register("fail", webhookFailOn("webhooks", failing))
+	_ = db.Callback().Query().Before("gorm:query").Register("fail", webhookFailOn("addon_webhook_webhooks", failing))
 	if err := r.DeleteOrphanWebhooks(ctx, time.Now().Add(-24*time.Hour)); !errors.Is(err, failing) {
 		t.Errorf("with the read failing = %v", err)
 	}
 
 	db, r = seed(t)
-	_ = db.Callback().Delete().Before("gorm:delete").Register("fail", webhookFailOn("webhook_deliveries", failing))
+	_ = db.Callback().Delete().Before("gorm:delete").Register("fail", webhookFailOn("addon_webhook_webhook_deliveries", failing))
 	if err := r.DeleteOrphanWebhooks(ctx, time.Now().Add(-24*time.Hour)); !errors.Is(err, failing) {
 		t.Errorf("with the deliveries' delete failing = %v", err)
 	}
