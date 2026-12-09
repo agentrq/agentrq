@@ -1231,6 +1231,14 @@ func TestEngine(t *testing.T) {
 		}
 	})
 
+	t.Run("the link's token is the one its agent is handed for the workspace's tools", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		if l := a.ready(rec, `{"sessionId":"idle-1"}`); l.Token() != "t" {
+			t.Fatalf("Token() = %q, want the bridge's, t", l.Token())
+		}
+	})
+
 	t.Run("reasoning is posted before the answer and closed by a tool call", func(t *testing.T) {
 		rec := &recorder{}
 		a := startAgent(t, rec)

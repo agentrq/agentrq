@@ -226,6 +226,8 @@ func TestToolNameOf(t *testing.T) {
 		{"", "switch_mode", "Plan", "Switch Mode"},
 		{"", "other", "mcp__agentrq__task", "mcp__agentrq__task"},
 		{"", "", "grep -rn foo .", "Unknown Tool"},
+		{"", "", "agentrq-workspace-help: help", "agentrq-workspace-help"},
+		{"", "", "Note: run it", "Unknown Tool"},
 		{"", "made_up", "", "Unknown Tool"},
 	}
 	for _, c := range cases {

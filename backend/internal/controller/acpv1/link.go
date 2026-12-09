@@ -18,6 +18,8 @@ var _ agentlink.Link = (*link)(nil)
 
 func (l *link) ID() string { return l.e.linkID }
 
+func (l *link) Token() string { return l.e.c.Token() }
+
 func (l *link) DeliverTask(_ context.Context, taskID int64, content string, attachments ...agentlink.Attachment) {
 	l.e.q.deliver(taskID, content, attachments...)
 }

@@ -85,6 +85,9 @@ func namedWorkspaceTool(title string, servers []string, offered map[string]struc
 		}
 	}
 	trimmed := strings.TrimSpace(title)
+	if head, ok := titledCall(trimmed); ok {
+		trimmed = head
+	}
 	if bareTitle.MatchString(trimmed) {
 		for _, loc := range nameSeparator.FindAllStringIndex(trimmed, -1) {
 			server, tool := trimmed[:loc[0]], trimmed[loc[1]:]
@@ -94,6 +97,13 @@ func namedWorkspaceTool(title string, servers []string, offered map[string]struc
 		}
 	}
 	return "", false, false
+}
+
+// titledCall reads a title of the form "<server>-<tool>: <tool>", as Cursor
+// titles an MCP call, as its "<server>-<tool>" part.
+func titledCall(title string) (string, bool) {
+	head, _, found := strings.Cut(title, ": ")
+	return head, found && bareTitle.MatchString(head) && nameSeparator.MatchString(head)
 }
 
 // agentReply reads the task and text of a reply the agent sent through the

@@ -95,6 +95,9 @@ func toolNameOf(name, kind, title string) string {
 	if title != "" && !strings.ContainsFunc(title, unicode.IsSpace) {
 		return title
 	}
+	if head, ok := titledCall(title); ok {
+		return head
+	}
 	return "Unknown Tool"
 }
 
