@@ -535,8 +535,13 @@ when any account has none. Automatic means a server limit of 24 is not held
 at 16; an explicit machine cap does hold it, and the machine's page then says
 so.
 
+A cap stops new agents, never running ones: lowering it refuses the next
+launch, and the agents that come back after **Restart** or **Update daemon**
+are never refused, however many there are.
+
 Each variable must be a whole number, 0 or more; anything else stops
-`agentrqd serve` with a message naming the variable and its value. The daemon
+`agentrqd serve` with a message naming the variable and its value, even when
+its flag is also given. The daemon
 reports its caps, and where each came from, with every heartbeat; the
 machine's page shows the limit that actually applies, and names the agentrqd
 setting when that is lower than the server's. An agentrqd released before the

@@ -73,6 +73,11 @@ type Request struct {
 	// Resume picks a restored claude-code session's conversation back up,
 	// when there is one saved.
 	Resume bool
+	// Restored is an agent that was running before agentrqd restarted, and
+	// the caps do not refuse it. A cap stops new agents, never running ones,
+	// and the restores run before the server's limit arrives: checked, an
+	// update would lose every agent past the built-in 8 and 16.
+	Restored bool
 
 	Cols uint16
 	Rows uint16
@@ -359,9 +364,11 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 		s.mu.Unlock()
 		return nil, fmt.Errorf("%w: %d", ErrAlreadyExists, req.ID)
 	}
-	if err := s.checkCapacityLocked(profile); err != nil {
-		s.mu.Unlock()
-		return nil, err
+	if !req.Restored {
+		if err := s.checkCapacityLocked(profile); err != nil {
+			s.mu.Unlock()
+			return nil, err
+		}
 	}
 	// Reserved before the slow work below, so two concurrent starts cannot
 	// both pass the capacity check.

@@ -103,6 +103,7 @@ func (l *Link) Restore(ctx context.Context, conn *Conn, s restore.Session) {
 		Dir:            s.Dir,
 		ReuseMCPConfig: cmd.NeedsMCPConfig,
 		Resume:         true,
+		Restored:       true,
 		Cols:           s.Cols,
 		Rows:           s.Rows,
 	})
