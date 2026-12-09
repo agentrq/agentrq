@@ -790,12 +790,14 @@ func (e *engineV1) setModel(acpSessionID, modelID string) bool {
 }
 
 // enforceHumanMode puts a session into the mode that asks the human before a
-// tool runs, when the agent offers one and current, the mode the session was
-// seen in, is not it. The modes the agent offers never change after the
-// session opens, so they are read without the lock.
+// tool runs, when current, the mode the session was seen in, approves on the
+// human's behalf and the agent offers one that asks. A current mode that asks
+// is kept: Cursor's "ask" is a read-only Q&A mode, and moving its "agent" mode
+// there leaves the agent unable to edit. The modes the agent offers never
+// change after the session opens, so they are read without the lock.
 func (e *engineV1) enforceHumanMode(ctx context.Context, s *session, current string) {
 	modes := s.modes
-	if len(modes.AvailableModes) == 0 {
+	if len(modes.AvailableModes) == 0 || modeAsks(modes, current) {
 		return
 	}
 	id := humanMode(modes)

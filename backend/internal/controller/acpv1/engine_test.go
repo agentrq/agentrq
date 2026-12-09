@@ -1012,6 +1012,19 @@ func TestEngine(t *testing.T) {
 		a.answer(a.expect("session/set_mode"), `{}`) // a mode that asks reset the count
 	})
 
+	t.Run("a session already in a mode that asks keeps it", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		a.answer(a.expect("initialize"), string(fixture(t, "initialize.response.json")))
+		// Cursor's modes: "ask" is read-only Q&A, and "agent" asks for every tool call.
+		a.answer(a.expect("session/new"), `{"sessionId":"idle-1","modes":{"currentModeId":"agent","availableModes":[`+
+			`{"id":"agent","name":"Agent"},{"id":"plan","name":"Plan"},{"id":"ask","name":"Ask"}]}}`)
+		l := rec.link(t)
+		l.DeliverTask(context.Background(), 42, "go")
+		a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+		a.quiet()
+	})
+
 	t.Run("modes the engine cannot or need not change are left alone", func(t *testing.T) {
 		rec := &recorder{}
 		a := startAgent(t, rec)
