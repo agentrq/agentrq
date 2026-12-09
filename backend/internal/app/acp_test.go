@@ -261,7 +261,23 @@ func TestMountACP(t *testing.T) {
 // newTestApp builds the whole app the way main does, on a fresh SQLite file.
 func newTestApp(t *testing.T) *App {
 	t.Helper()
-	dir := t.TempDir()
+	a, err := newTestAppIn(t, t.TempDir())
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := a.Shutdown(ctx); err != nil {
+			t.Errorf("Shutdown returned %v", err)
+		}
+	})
+	return a
+}
+
+// newTestAppIn builds the app as newTestApp does, on what dir already holds.
+func newTestAppIn(t *testing.T, dir string) (*App, error) {
+	t.Helper()
 	t.Setenv("ENV", "development")
 	t.Setenv("AGENTRQ_AUTH_JWT_SECRET", "acp-test-secret")
 	t.Setenv("AGENTRQ_SQLITE_DSN", filepath.Join(dir, "agentrq.db"))
@@ -275,7 +291,7 @@ func newTestApp(t *testing.T) *App {
 	for key, dst := range map[string]any{"app": &cfg.App, "auth": &cfg.Auth, "smtp": &cfg.SMTP, "ssl": &cfg.SSL,
 		"slack": &cfg.Slack, "webPush": &cfg.WebPush, "storage": &cfg.Storage, "memory": &cfg.Memory,
 		"skills": &cfg.Skills, "pano": &cfg.Pano, "idgen": &cfg.Idgen, "sentry": &cfg.Sentry, "prometheus": &cfg.Prometheus,
-		"telemetry": &cfg.Telemetry} {
+		"telemetry": &cfg.Telemetry, "webhooks": &cfg.Webhooks} {
 		if err := svc.Populate(key, dst); err != nil {
 			t.Fatalf("config %s: %v", key, err)
 		}
@@ -285,18 +301,7 @@ func newTestApp(t *testing.T) *App {
 		"index.html":    {Data: []byte(`<html><head></head><body><script src="./assets/app.js"></script></body></html>`)},
 		"assets/app.js": {Data: []byte("console.log(1)")},
 	}
-	a, err := New(cfg)
-	if err != nil {
-		t.Fatalf("New failed: %v", err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := a.Shutdown(ctx); err != nil {
-			t.Errorf("Shutdown returned %v", err)
-		}
-	})
-	return a
+	return New(cfg)
 }
 
 // The real router, Fiber's fallback behind it, always serves the endpoint: a

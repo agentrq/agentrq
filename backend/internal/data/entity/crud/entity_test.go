@@ -141,6 +141,11 @@ func TestActionString(t *testing.T) {
 		{ActionACPV1TurnStreamed, "acp_v1_turn_streamed"},
 		{ActionSessionAsking, "session_asking"},
 		{ActionUIIssueReport, "ui_issue_report"},
+		{ActionWebhookCreate, "webhook_create"},
+		{ActionWebhookUpdate, "webhook_update"},
+		{ActionWebhookDelete, "webhook_delete"},
+		{ActionWebhookDisable, "webhook_disable"},
+		{ActionWebhookDeliver, "webhook_deliver"},
 		{ActionA2UIReply, "a2ui_reply"},
 		{ActionA2UIAction, "a2ui_action"},
 		{ActionA2UIElicit, "a2ui_elicit"},
@@ -259,5 +264,11 @@ func TestSiteToolReadOnly(t *testing.T) {
 		if got := (SiteTool{Annotations: c.ann}).ReadOnly(); got != c.want {
 			t.Errorf("%s: ReadOnly() = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestWebhookErrorIsItsMessage(t *testing.T) {
+	if got := (&WebhookError{Message: "m"}).Error(); got != "m" {
+		t.Errorf("Error() = %q", got)
 	}
 }

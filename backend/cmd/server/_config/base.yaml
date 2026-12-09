@@ -170,6 +170,15 @@ hooks:
   deliveryRetention: ${AGENTRQ_HOOKS_DELIVERY_RETENTION:7d}
   maxPayloadSize: ${AGENTRQ_HOOKS_MAX_PAYLOAD_SIZE:65536}
 
+# Webhooks send a workspace's events to endpoints it registers, signed as
+# Standard Webhooks signs them. allowPrivateNetworks lets a webhook reach
+# loopback and private addresses, and plain http: only for a server whose
+# receivers are on its own network. A delivery stays in a webhook's log for
+# deliveryRetention, at least 1d.
+webhooks:
+  allowPrivateNetworks: ${AGENTRQ_WEBHOOKS_ALLOW_PRIVATE_NETWORKS:false}
+  deliveryRetention: ${AGENTRQ_WEBHOOKS_DELIVERY_RETENTION:14d}
+
 # Teams let accounts read the workspaces their members share with them. A team may
 # create at most maxInvitesPerDay invitations in any 24 hours, revoked ones included;
 # 0 turns invitations off. One account may create at most maxInvitesPerUserPerDay
