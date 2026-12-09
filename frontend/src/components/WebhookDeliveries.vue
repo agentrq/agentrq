@@ -14,7 +14,7 @@
         <button v-for="f in FILTERS" :key="f.value" type="button" :data-test="`webhook-filter-${f.value}`" :aria-pressed="filter === f.value"
                 class="px-2.5 py-1 text-[11px] font-bold rounded-sm transition-colors"
                 :class="filter === f.value ? 'bg-gray-900 text-white dark:bg-white dark:text-zinc-900' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-100 dark:hover:bg-zinc-800'"
-                @click="filter = f.value">{{ f.label }}<template v-if="f.value === 'failed' && failedCount"> {{ failedCount }}</template></button>
+                @click="filter = f.value">{{ f.label }}<span v-if="f.value === 'failed' && failedCount" data-test="webhook-failed-count" class="ml-1 tabular-nums">{{ failedCount }}</span></button>
       </div>
     </div>
 

@@ -33,7 +33,7 @@
 
         <div v-if="!readOnly" class="flex flex-wrap items-center gap-x-3 gap-y-2 sm:pl-8">
           <label class="flex items-center gap-2 cursor-pointer">
-            <ToggleSwitch data-test="webhook-enabled" :model-value="webhook.enabled" :disabled="busy" aria-label="Send events" @update:model-value="setEnabled" />
+            <ToggleSwitch data-test="webhook-enabled" :model-value="webhook.enabled" :disabled="!!busy" aria-label="Send events" @update:model-value="setEnabled" />
             <span class="text-[11px] font-bold text-gray-700 dark:text-zinc-200 w-20">{{ busy === 'toggle' ? (webhook.enabled ? 'Turning off…' : 'Checking…') : webhook.enabled ? 'Sending' : 'Not sending' }}</span>
           </label>
           <div class="flex items-center gap-2 ml-auto">
@@ -217,7 +217,8 @@ async function setEnabled(enabled) {
 async function sendTest() {
   if (!(await act('test', () => testWebhook(props.workspaceId, webhook.value.id)))) return
   notifySuccess('Test event queued.')
-  await log.value.reload()
+  // Sent either way: a log that cannot be read just now stays as it was.
+  await log.value.reload().catch(() => {})
 }
 
 async function reveal() {
