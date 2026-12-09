@@ -183,22 +183,6 @@ type Repository interface {
 	ReplayHookDelivery(ctx context.Context, id, registrationID, userID int64, now time.Time) error
 	DeleteHookDeliveriesBefore(ctx context.Context, before time.Time) error
 
-	// Secret — an account's named values, sealed; and agents' single-use
-	// requests for one.
-	ListSecrets(ctx context.Context, userID int64) ([]model.Secret, error)
-	CountSecrets(ctx context.Context, userID int64) (int64, error)
-	GetSecret(ctx context.Context, id, userID int64) (model.Secret, error)
-	GetSecretByName(ctx context.Context, userID int64, name string) (model.Secret, error)
-	ListSecretsByName(ctx context.Context, userID int64, names []string) ([]model.Secret, error)
-	CreateSecret(ctx context.Context, s model.Secret) error
-	SetSecretValue(ctx context.Context, id, userID int64, value string) error
-	DeleteSecret(ctx context.Context, id, userID int64) error
-	CreateSecretRequest(ctx context.Context, req model.SecretRequest) error
-	GetSecretRequest(ctx context.Context, tokenHash string, userID int64, now time.Time) (model.SecretRequest, error)
-	UseSecretRequest(ctx context.Context, id, userID int64, now time.Time) error
-	AnswerSecretRequest(ctx context.Context, id int64, now time.Time, s model.Secret) error
-	DeleteSecretRequestsBefore(ctx context.Context, t time.Time) error
-
 	// Teams: groups of accounts that read the workspaces their members share
 	// with them. controller/team checks who may do what, except the rules a
 	// change committed meanwhile could break: those are checked here, under
@@ -864,7 +848,7 @@ var workspaceIDTables = []any{
 	&model.Memory{}, &model.Skill{}, &model.WorkspaceSkill{}, &model.EventTrigger{}, &model.WorkflowStep{},
 	&model.PanoFile{}, &model.PanoComment{}, &model.PanoDocTask{}, &model.Session{}, &model.ForkFolder{},
 	&model.SiteShare{}, &model.SlackWorkspaceLink{}, &model.SlackTaskThread{}, &model.PushSubscription{}, &model.WorkspaceShare{},
-	&model.MemoryExclusion{}, &model.TeamSkillChoice{}, &model.Preset{}, &model.WorkspaceGitSync{}, &model.SecretRequest{},
+	&model.MemoryExclusion{}, &model.TeamSkillChoice{}, &model.Preset{}, &model.WorkspaceGitSync{},
 	&model.Telemetry{}, &model.HourlyTelemetry{}, &model.DailyTelemetry{}, &model.MonthlyTelemetry{},
 }
 

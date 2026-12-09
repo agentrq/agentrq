@@ -25,10 +25,6 @@ type Hook struct {
 	// Manifest is the module's own answer to "manifest", as JSON: its
 	// description, inputs and events.
 	Manifest string `gorm:"type:text;not null"`
-	// Source is the hooks catalog the module was installed from, the URL
-	// its releases are downloaded from; "" for an uploaded one. A catalog
-	// upgrades only the hooks it installed.
-	Source string `gorm:"type:text;not null;default:''"`
 	// Enabled has no default tag: GORM leaves a false out of the INSERT when
 	// the column has one, and the default would win.
 	Enabled bool `gorm:"not null"`
@@ -51,10 +47,6 @@ type HookRegistration struct {
 	TokenHash string `gorm:"type:varchar(60);not null"`
 	// Inputs holds the values for the inputs the hook declares, encrypted.
 	Inputs string `gorm:"type:text;not null"`
-	// SecretRefs maps the secret inputs set from the account's secrets to
-	// those secrets' names, as JSON: resolved at each delivery, so a new
-	// value reaches every registration. Names are not secret, so it is plain.
-	SecretRefs string `gorm:"type:text;not null;default:'{}'"`
 	// Routes maps the hook's event names to the account's event ids, as JSON.
 	Routes string `gorm:"type:text;not null"`
 }

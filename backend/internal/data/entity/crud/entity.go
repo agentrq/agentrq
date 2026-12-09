@@ -1621,8 +1621,6 @@ const (
 	ResourceTeamSkill
 	ResourceTeamProject
 	ResourceTeamIssue
-	ResourceSecret
-	ResourceHook
 )
 
 func (r ResourceType) String() string {
@@ -1653,10 +1651,6 @@ func (r ResourceType) String() string {
 		return "team_project"
 	case ResourceTeamIssue:
 		return "team_issue"
-	case ResourceSecret:
-		return "secret"
-	case ResourceHook:
-		return "hook"
 	}
 	return "unknown"
 }
@@ -2162,22 +2156,6 @@ const (
 	// supervisor. WorkspaceID is the one it went to, FromWorkspaceID the one
 	// it left.
 	ActionTaskMove Action = 196
-	// One of an account's secrets added, given a new value, or deleted from
-	// its profile. Emitted by the backend; workspace 0, since a secret
-	// belongs to the account. Never with the value.
-	ActionSecretCreate Action = 197
-	ActionSecretRotate Action = 198
-	ActionSecretDelete Action = 199
-	// An agent asking its human for a secret by a single-use link, and the
-	// human saving it there or declining. Emitted by the backend; they carry
-	// the asking workspace.
-	ActionSecretRequest        Action = 200
-	ActionSecretRequestSave    Action = 201
-	ActionSecretRequestDecline Action = 202
-	// A hook added or upgraded from the hooks catalog, as an account's own,
-	// or by an admin as a built-in (UserID 0). Emitted by the backend;
-	// workspace 0.
-	ActionHookInstall Action = 203
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2603,20 +2581,6 @@ func (a Action) String() string {
 		return "issue_blocker_remove"
 	case ActionTaskMove:
 		return "task_move"
-	case ActionSecretCreate:
-		return "secret_create"
-	case ActionSecretRotate:
-		return "secret_rotate"
-	case ActionSecretDelete:
-		return "secret_delete"
-	case ActionSecretRequest:
-		return "secret_request"
-	case ActionSecretRequestSave:
-		return "secret_request_save"
-	case ActionSecretRequestDecline:
-		return "secret_request_decline"
-	case ActionHookInstall:
-		return "hook_install"
 	case ActionIssueLinkAdd:
 		return "issue_link_add"
 	case ActionIssueLinkRemove:

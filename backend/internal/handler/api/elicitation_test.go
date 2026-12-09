@@ -14,7 +14,6 @@ import (
 	"strings"
 	"testing"
 
-	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/gofiber/fiber/v3"
@@ -148,35 +147,5 @@ func TestRespondToElicitation_ACardsAnswerReachesTheAgent(t *testing.T) {
 	model, _ := srv.elicitContent["dataModel"].(map[string]any)
 	if srv.elicitAction != "accept" || srv.elicitContent["name"] != "release" || ctx["branch"] != "main" || model["notes"] != "ship it" {
 		t.Errorf("the agent got %q %v", srv.elicitAction, srv.elicitContent)
-	}
-}
-
-// An accept sent to a secret's question from the task, not its secure page,
-// is refused, and the question is left open, not closed as expired.
-func TestRespondToElicitation_ASecretsQuestionIsNotAcceptedFromTheTask(t *testing.T) {
-	userID := monoflake.ID(100).String()
-	crudCtrl := &mockCrudElicitation{closeFunc: func(context.Context, entity.CloseExpiredElicitationRequest) (*entity.CloseExpiredElicitationResponse, error) {
-		t.Error("the question was closed")
-		return nil, nil
-	}}
-	crudCtrl.checkWorkspaceAccessFunc = func(context.Context, int64, string) (bool, error) { return true, nil }
-	h := &handler{crud: crudCtrl, mcpManager: &fakeMCPManager{server: &fakeWorkspaceServer{elicitErr: mcpctrl.ErrSecretAnsweredOnItsPage}}, bus: eventbus.New()}
-	app := fiber.New()
-	app.Post("/api/v1/workspaces/:id/tasks/:taskID/elicitation", func(c fiber.Ctx) error {
-		c.Locals("user_id", userID)
-		return h.respondToElicitation()(c)
-	})
-	req := httptest.NewRequest(http.MethodPost,
-		"/api/v1/workspaces/"+monoflake.ID(1).String()+"/tasks/"+monoflake.ID(2).String()+"/elicitation",
-		bytes.NewBufferString(`{"requestId":"req-1","action":"accept","content":{"secretName":"PD_SECRET"}}`))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := app.Test(req)
-	if err != nil || resp.StatusCode != http.StatusConflict {
-		t.Fatalf("answer = %v, %v; want 409", resp, err)
-	}
-	var body elicitationError
-	_ = json.NewDecoder(resp.Body).Decode(&body)
-	if !strings.Contains(body.Error, "secure page") {
-		t.Errorf("error = %q", body.Error)
 	}
 }

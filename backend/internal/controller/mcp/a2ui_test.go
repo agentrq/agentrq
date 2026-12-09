@@ -460,7 +460,7 @@ func TestHandleElicit_CardQuestionRefusals(t *testing.T) {
 		{"ui on a form", func(p *ElicitParams) { p.Mode, p.RequestedSchema = "form", schema }, "ui needs mode 'a2ui'"},
 		{"ui on a link", func(p *ElicitParams) { p.Mode, p.URL = "url", "https://example.com" }, "ui needs mode 'a2ui'"},
 		{"media", func(p *ElicitParams) { p.UI = json.RawMessage(media) }, "ui is not valid A2UI v1.0: "},
-		{"an unknown mode", func(p *ElicitParams) { p.Mode, p.UI = "card", nil }, "mode must be 'form', 'url', 'a2ui' or 'secret'"},
+		{"an unknown mode", func(p *ElicitParams) { p.Mode, p.UI = "card", nil }, "mode must be 'form', 'url' or 'a2ui'"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -41,7 +41,7 @@ func TestFromHookEntitiesToHTTPResponse(t *testing.T) {
 func TestFromErrorToHTTPResponseAnswersAHookError(t *testing.T) {
 	for kind, want := range map[entity.HookErrorKind]int{entity.HookInvalid: http.StatusUnprocessableEntity, entity.HookConflict: http.StatusConflict,
 		entity.HookTooLarge: http.StatusRequestEntityTooLarge, entity.HookThrottled: http.StatusTooManyRequests,
-		entity.HookForbidden: http.StatusForbidden, entity.HookUnavailable: http.StatusBadGateway} {
+		entity.HookForbidden: http.StatusForbidden} {
 		body, status := FromErrorToHTTPResponse(&entity.HookError{Kind: kind, Message: "why"})
 		if status != want || string(body) != `{"error":{"message":"why","code":`+strconv.Itoa(want)+`}}` {
 			t.Errorf("kind %d: %d %s", kind, status, body)
@@ -59,7 +59,7 @@ func TestFromHookRegistrationEntityToHTTPResponse(t *testing.T) {
 		CreatedAt: at, UpdatedAt: at,
 	}
 	want := `{"id":"00000000003","hookId":"00000000001","hookName":"github","hookAvailable":true,"name":"CI","enabled":true,` +
-		`"inputs":{"branches":["main"]},"secretsSet":["webhookSecret"],"secretRefs":{},"routes":{"ci.failed":"00000000005"},` +
+		`"inputs":{"branches":["main"]},"secretsSet":["webhookSecret"],"routes":{"ci.failed":"00000000005"},` +
 		`"url":"https://rq/api/v1/hooks/in/00000000003","urlWithToken":"https://rq/api/v1/hooks/in/00000000003?agentrq_hook_token=abcd1234",` +
 		`"allowAllCommandsEvents":["ci.failed"],"createdAt":"2026-11-12T04:00:00Z","updatedAt":"2026-11-12T04:00:00Z"}`
 	if got := string(FromHookRegistrationEntityToHTTPResponse(reg)); got != want {
@@ -68,7 +68,7 @@ func TestFromHookRegistrationEntityToHTTPResponse(t *testing.T) {
 	// Nothing set is empty, never null; no token, no urlWithToken.
 	got := string(FromHookRegistrationEntitiesToHTTPResponse([]entity.HookRegistration{{ID: 4, CreatedAt: at, UpdatedAt: at}}))
 	want = `{"registrations":[{"id":"00000000004","hookId":"00000000000","hookName":"","hookAvailable":false,"name":"","enabled":false,` +
-		`"inputs":{},"secretsSet":[],"secretRefs":{},"routes":{},"url":"","allowAllCommandsEvents":[],"createdAt":"2026-11-12T04:00:00Z","updatedAt":"2026-11-12T04:00:00Z"}]}`
+		`"inputs":{},"secretsSet":[],"routes":{},"url":"","allowAllCommandsEvents":[],"createdAt":"2026-11-12T04:00:00Z","updatedAt":"2026-11-12T04:00:00Z"}]}`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

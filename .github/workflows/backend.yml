@@ -132,7 +132,7 @@ jobs:
       - name: Test
         run: |
           go test ./internal/app/
-          go test ./internal/repository/base/ -run 'TaskChanges|CountNewMessages|StatusChanges|EditMessage|AnswerCard|Issue|Secret'
+          go test ./internal/repository/base/ -run 'TaskChanges|CountNewMessages|StatusChanges|EditMessage|AnswerCard|Issue'
           go test ./commercial/internal/projectrepo/ -run 'Project|Issue'
         working-directory: backend
         env:

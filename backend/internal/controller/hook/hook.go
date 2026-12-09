@@ -49,11 +49,6 @@ type Controller interface {
 	// allowed.
 	CreateOwn(ctx context.Context, userID int64, wasm []byte) (entity.Hook, error)
 	UpgradeOwn(ctx context.Context, userID, id int64, wasm []byte) (entity.Hook, error)
-	// InstallRelease adds a hooks catalog's module for an account (0 for a
-	// built-in), or with an id upgrades that hook, only if the same catalog,
-	// source, installed it. It refuses an account's own while user hooks
-	// are not allowed.
-	InstallRelease(ctx context.Context, userID, id int64, wasm []byte, source string) (entity.Hook, error)
 	DeleteOwn(ctx context.Context, userID, id int64) error
 	ListRegistrations(ctx context.Context, userID int64) ([]entity.HookRegistration, error)
 	GetRegistration(ctx context.Context, userID, id int64) (entity.HookRegistration, error)
@@ -126,9 +121,6 @@ type Params struct {
 	AllowUserHooks bool
 	// TokenKey seals registrations' inputs: 32 bytes.
 	TokenKey string
-	// Secrets are the accounts' own, which a secret input may name instead
-	// of holding a value; nil refuses such a reference.
-	Secrets Secrets
 	// BaseURL is the server's, which hook URLs start with.
 	BaseURL string
 	// DeliveryRetention is how long a delivery is kept.
@@ -146,7 +138,6 @@ type controller struct {
 	pubsub         Publisher
 	allowUserHooks bool
 	tokenKey       string
-	secrets        Secrets
 	baseURL        string
 	retention      time.Duration
 	now            func() time.Time
@@ -160,7 +151,7 @@ type controller struct {
 func New(p Params) Controller {
 	c := &controller{
 		repo: p.Repository, blobs: p.Storage, runner: p.Runner, ids: p.IDGen, events: p.Events, pubsub: p.PubSub,
-		allowUserHooks: p.AllowUserHooks, tokenKey: p.TokenKey, secrets: p.Secrets, baseURL: p.BaseURL,
+		allowUserHooks: p.AllowUserHooks, tokenKey: p.TokenKey, baseURL: p.BaseURL,
 		retention: p.DeliveryRetention, now: p.Now, q: newQueue(),
 	}
 	if c.now == nil {
@@ -182,11 +173,11 @@ func (c *controller) ListBuiltIns(ctx context.Context) ([]entity.Hook, error) {
 }
 
 func (c *controller) CreateBuiltIn(ctx context.Context, wasm []byte) (entity.Hook, error) {
-	return c.create(ctx, builtIn, wasm, "")
+	return c.create(ctx, builtIn, wasm)
 }
 
 func (c *controller) UpgradeBuiltIn(ctx context.Context, id int64, wasm []byte) (entity.Hook, error) {
-	return c.upgrade(ctx, builtIn, id, wasm, "")
+	return c.upgrade(ctx, builtIn, id, wasm)
 }
 
 func (c *controller) SetBuiltInEnabled(ctx context.Context, id int64, enabled bool) (entity.Hook, error) {
@@ -210,26 +201,14 @@ func (c *controller) CreateOwn(ctx context.Context, userID int64, wasm []byte) (
 	if err := c.ownHooksAllowed(); err != nil {
 		return entity.Hook{}, err
 	}
-	return c.create(ctx, userID, wasm, "")
+	return c.create(ctx, userID, wasm)
 }
 
 func (c *controller) UpgradeOwn(ctx context.Context, userID, id int64, wasm []byte) (entity.Hook, error) {
 	if err := c.ownHooksAllowed(); err != nil {
 		return entity.Hook{}, err
 	}
-	return c.upgrade(ctx, userID, id, wasm, "")
-}
-
-func (c *controller) InstallRelease(ctx context.Context, userID, id int64, wasm []byte, source string) (entity.Hook, error) {
-	if userID != builtIn {
-		if err := c.ownHooksAllowed(); err != nil {
-			return entity.Hook{}, err
-		}
-	}
-	if id == 0 {
-		return c.create(ctx, userID, wasm, source)
-	}
-	return c.upgrade(ctx, userID, id, wasm, source)
+	return c.upgrade(ctx, userID, id, wasm)
 }
 
 func (c *controller) DeleteOwn(ctx context.Context, userID, id int64) error {
@@ -248,8 +227,7 @@ func (c *controller) ownHooksAllowed() error {
 
 // create stores the module first and the row after: a row never names a
 // module that is not there, and a module left by a failed insert is removed.
-// source is the catalog the module came from, "" for an upload.
-func (c *controller) create(ctx context.Context, userID int64, wasm []byte, source string) (entity.Hook, error) {
+func (c *controller) create(ctx context.Context, userID int64, wasm []byte) (entity.Hook, error) {
 	m, sum, err := c.inspect(ctx, wasm)
 	if err != nil {
 		return entity.Hook{}, err
@@ -263,7 +241,7 @@ func (c *controller) create(ctx context.Context, userID int64, wasm []byte, sour
 			return entity.Hook{}, nameTaken(m.Name)
 		}
 	}
-	h := model.Hook{ID: c.ids.NextID(), UserID: userID, Enabled: true, Source: source}
+	h := model.Hook{ID: c.ids.NextID(), UserID: userID, Enabled: true}
 	setModule(&h, m, sum, len(wasm))
 	if err := c.save(h.BlobKey, wasm); err != nil {
 		return entity.Hook{}, err
@@ -287,15 +265,10 @@ func (c *controller) create(ctx context.Context, userID int64, wasm []byte, sour
 // upgrade swaps in a new module of the same hook: stored first, then the row
 // pointed at it, then the old one removed. A delivery that read the row
 // before the swap fails to load the old module and is retried with the new.
-// A catalog (source not "") upgrades only a hook it installed itself; an
-// upload may replace any, and the hook is then an upload's.
-func (c *controller) upgrade(ctx context.Context, userID, id int64, wasm []byte, source string) (entity.Hook, error) {
+func (c *controller) upgrade(ctx context.Context, userID, id int64, wasm []byte) (entity.Hook, error) {
 	h, err := c.repo.GetHook(ctx, id, userID)
 	if err != nil {
 		return entity.Hook{}, err
-	}
-	if source != "" && h.Source != source {
-		return entity.Hook{}, notFromCatalog(h.Name)
 	}
 	m, sum, err := c.inspect(ctx, wasm)
 	if err != nil {
@@ -313,7 +286,6 @@ func (c *controller) upgrade(ctx context.Context, userID, id int64, wasm []byte,
 	}
 	oldKey := h.BlobKey
 	setModule(&h, m, sum, len(wasm))
-	h.Source = source
 	if err := c.save(h.BlobKey, wasm); err != nil {
 		return entity.Hook{}, err
 	}
@@ -448,7 +420,7 @@ func toEntity(h model.Hook) entity.Hook {
 		ID: h.ID, BuiltIn: h.UserID == builtIn, Name: h.Name, Version: h.Version, Description: m.Description, Icon: m.Icon,
 		SHA256: h.SHA256, SizeBytes: h.SizeBytes, ABIVersion: int(h.ABIVersion),
 		Inputs: make([]entity.HookInput, len(m.Inputs)), Events: make([]entity.HookEvent, len(m.Events)),
-		Enabled: h.Enabled, Source: h.Source, CreatedAt: h.CreatedAt, UpdatedAt: h.UpdatedAt,
+		Enabled: h.Enabled, CreatedAt: h.CreatedAt, UpdatedAt: h.UpdatedAt,
 	}
 	for i, in := range m.Inputs {
 		e.Inputs[i] = entity.HookInput{Name: in.Name, Label: in.Label, Placeholder: in.Placeholder, Type: in.Type, Items: in.Items, Secret: in.Secret, FromProvider: in.FromProvider, Required: in.Required}
@@ -457,14 +429,6 @@ func toEntity(h model.Hook) entity.Hook {
 		e.Events[i] = entity.HookEvent{Name: ev.Name, Description: ev.Description}
 	}
 	return e
-}
-
-// notFromCatalog refuses a catalog's module for a hook of its name that the
-// catalog did not install: an upload, a built-in shipped with the server, or
-// another catalog's. Only deleting it lets the catalog's take the name.
-func notFromCatalog(name string) error {
-	return &entity.HookError{Kind: entity.HookConflict,
-		Message: fmt.Sprintf("there is already a hook %q that was not installed from the hooks catalog; delete it first to install the catalog's. Nothing was installed.", name)}
 }
 
 func nameTaken(name string) error {

@@ -59,12 +59,5 @@ only while `hooks.allowUserHooks` is on.
 - **A module is uploaded gzipped and unpacked by the handler with a cap.** A Go
   hook is over the 4 MB body limit; don't raise it, and don't let Fiber decode
   the body: it has no cap.
-- **A catalog release is installed only once its module matches the published
-  SHA-256 and its own manifest matches `hook.json`**, both checked before
-  anything is stored. **It never replaces a hook it did not install**
-  (`hooks.source`): `github`, `jira` and `sentry` are in mesher-hooks too.
-  It fetches only files inside the index's folder, redirects included. A
-  failed read is kept a minute, else every request waits on a catalog that
-  is down.
 - **A hook's icon is shown only in an `<img>`, never inlined.** It is a hook
   author's SVG; in the page it could run script, in an `<img>` it cannot.

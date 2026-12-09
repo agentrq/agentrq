@@ -22,11 +22,8 @@ type Hook struct {
 	Inputs     []HookInput
 	Events     []HookEvent
 	Enabled    bool
-	// Source is the hooks catalog the module was installed from; "" for
-	// an uploaded one.
-	Source    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // HookInput is a value each registration of a hook provides.
@@ -61,8 +58,6 @@ type HookRegistration struct {
 	// SecretsSet names the secret ones that have a value, never shown.
 	Inputs     map[string]any
 	SecretsSet []string
-	// SecretRefs names, by input, the account's secrets that set them.
-	SecretRefs map[string]string
 	// Routes maps the hook's event names to the account's event ids.
 	Routes map[string]int64
 	// URL is the registration's address without its token; URLWithToken is
@@ -107,9 +102,6 @@ const (
 	// HookForbidden is an account's own hook while the server does not
 	// allow them.
 	HookForbidden
-	// HookUnavailable is the hooks catalog, or a release it names, that
-	// could not be read.
-	HookUnavailable
 )
 
 // HookError is a hook refused, with a message for the person.

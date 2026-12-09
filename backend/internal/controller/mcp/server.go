@@ -136,7 +136,6 @@ type WorkspaceServer struct {
 	skills                SkillStore
 	pano                  crud.PanoController
 	extension             Extension
-	secrets               SecretAsker
 	siteTools             SiteToolsBackend
 	recordToolCall        RecordToolCallFunc
 	updateToolCallStatus  UpdateToolCallStatusFunc
@@ -201,7 +200,6 @@ type WorkspaceServer struct {
 	streaming         map[string]int // sessionID -> how many streams it currently holds
 	elicitationsMu    sync.Mutex
 	elicitations      map[string]chan elicitationResponse // requestID -> channel the waiting elicit tool call blocks on
-	secretQuestions   map[string]string                   // requestID -> secretName, of the waiting questions in mode 'secret'
 	metadataMu        sync.RWMutex
 	icon              string
 	name              string
@@ -354,12 +352,11 @@ type GetTaskParams struct {
 type ElicitParams struct {
 	TaskID          string          `json:"taskId" jsonschema:"The ID of the task this question relates to (base62)."`
 	Message         string          `json:"message" jsonschema:"The human-readable question or prompt to show the user."`
-	Mode            string          `json:"mode" jsonschema:"'form' to request structured input via a JSON schema (mirrors MCP's elicitation/create requestedSchema), 'url' to ask the user to open a link and confirm when done, 'a2ui' to draw the question as an A2UI card (ui) whose Button click is the answer, or 'secret' to have the user save a secret (secretName) on an AgentRQ page."`
+	Mode            string          `json:"mode" jsonschema:"'form' to request structured input via a JSON schema (mirrors MCP's elicitation/create requestedSchema), 'url' to ask the user to open a link and confirm when done, or 'a2ui' to draw the question as an A2UI card (ui) whose Button click is the answer."`
 	RequestedSchema map[string]any  `json:"requestedSchema,omitempty" jsonschema:"Required when mode is 'form'. A flat JSON Schema object: type must be 'object', with each property either primitive-typed (string, number, integer, boolean — optionally with 'enum'), an array of one of those primitive types (renders as a multi-select), or an enum expressed as 'oneOf'/'anyOf' options (each {const, title, description}) — no nested objects. Matches ACP's elicitation/create schema restrictions."`
 	URL             string          `json:"url,omitempty" jsonschema:"Required when mode is 'url'. The URL to show the user."`
-	SecretName      string          `json:"secretName,omitempty" jsonschema:"Required when mode is 'secret', and only then. The name the user's secret is saved under: capital letters, digits and _, such as PAGERDUTY_WEBHOOK_SECRET. The user types the value on a single-use AgentRQ page; you get back only {secretName}, to put in a hook input as {\"secret\": \"PAGERDUTY_WEBHOOK_SECRET\"}. Use it whenever a hook or a connector needs a secret: never ask for a value in a message."`
 	UI              json.RawMessage `json:"ui,omitempty" jsonschema:"Required when mode is 'a2ui', and only then. A JSON array of A2UI v1.0 messages (basic catalog, one surface), as reply's ui, with no media. A Button click answers: content is {name, context, dataModel}, the action's name and context and the card's data model with what the human entered. message stays required, the fallback wherever cards are not shown."`
-	TimeoutSeconds  int             `json:"timeoutSeconds,omitempty" jsonschema:"How long to wait for the user's response before giving up. Default 3600 (1 hour), or 900 for mode 'secret', whose link expires with it; max 3600 (1 hour). On timeout the tool returns {action: 'cancel'} rather than an error, since the human simply didn't respond in time."`
+	TimeoutSeconds  int             `json:"timeoutSeconds,omitempty" jsonschema:"How long to wait for the user's response before giving up. Default 3600 (1 hour), max 3600 (1 hour). On timeout the tool returns {action: 'cancel'} rather than an error, since the human simply didn't respond in time."`
 }
 
 // elicitationResponse is the human's answer to a pending elicit tool call,
@@ -1832,9 +1829,6 @@ func (ps *WorkspaceServer) handlePublishEvent(ctx context.Context, req *mcp.Call
 const (
 	elicitDefaultTimeout = time.Hour
 	elicitMaxTimeout     = time.Hour
-	// secretDefaultTimeout is how long a secret's link lasts, unless the
-	// agent asks for longer.
-	secretDefaultTimeout = 15 * time.Minute
 )
 
 // handleElicit asks the human a question via the chat and blocks until they
@@ -1859,12 +1853,6 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 		"message": params.Message,
 		"mode":    params.Mode,
 		"status":  "pending",
-	}
-	if params.SecretName != "" && params.Mode != elicitModeSecret {
-		return &mcp.CallToolResult{
-			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: "secretName needs mode 'secret'"}},
-		}, nil, nil
 	}
 	if len(params.UI) > 0 && params.Mode != elicitModeA2UI {
 		return &mcp.CallToolResult{
@@ -1895,26 +1883,6 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 			}, nil, nil
 		}
 		metadata["url"] = params.URL
-	case elicitModeSecret:
-		if params.SecretName == "" {
-			return &mcp.CallToolResult{
-				IsError: true,
-				Content: []mcp.Content{&mcp.TextContent{Text: "secretName is required when mode is 'secret'"}},
-			}, nil, nil
-		}
-		if len(params.RequestedSchema) > 0 || params.URL != "" {
-			return &mcp.CallToolResult{
-				IsError: true,
-				Content: []mcp.Content{&mcp.TextContent{Text: "mode 'secret' takes secretName, not requestedSchema or url: AgentRQ makes the link"}},
-			}, nil, nil
-		}
-		if ps.secrets == nil {
-			return &mcp.CallToolResult{
-				IsError: true,
-				Content: []mcp.Content{&mcp.TextContent{Text: "this server keeps no secrets, so it cannot ask for one"}},
-			}, nil, nil
-		}
-		metadata["secretName"] = params.SecretName
 	case elicitModeA2UI:
 		if len(params.UI) == 0 {
 			return &mcp.CallToolResult{
@@ -1943,7 +1911,7 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 	default:
 		return &mcp.CallToolResult{
 			IsError: true,
-			Content: []mcp.Content{&mcp.TextContent{Text: "mode must be 'form', 'url', 'a2ui' or 'secret'"}},
+			Content: []mcp.Content{&mcp.TextContent{Text: "mode must be 'form', 'url' or 'a2ui'"}},
 		}, nil, nil
 	}
 
@@ -1957,18 +1925,10 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 	taskID := id.Int64()
 
 	timeout := elicitDefaultTimeout
-	if params.Mode == elicitModeSecret {
-		timeout = secretDefaultTimeout
-	}
 	if params.TimeoutSeconds > 0 {
 		timeout = time.Duration(params.TimeoutSeconds) * time.Second
 		if timeout > elicitMaxTimeout {
 			timeout = elicitMaxTimeout
-		}
-	}
-	if params.Mode == elicitModeSecret {
-		if refusal := ps.askForSecret(ctx, taskID, params, metadata, timeout); refusal != nil {
-			return refusal, nil, nil
 		}
 	}
 
@@ -1996,12 +1956,8 @@ var errAskCancelled = errors.New("request cancelled")
 // human's answer. A timeout is the answer "cancel", not an error; the error
 // is a failed post, or errAskCancelled.
 func (ps *WorkspaceServer) askHuman(ctx context.Context, taskID int64, message string, metadata map[string]any, timeout time.Duration) (elicitationResponse, error) {
-	// A secret's question has its id already: its link was made for it.
-	requestID, _ := metadata["requestId"].(string)
-	if requestID == "" {
-		requestID = monoflake.ID(ps.idgen.NextID()).String()
-		metadata["requestId"] = requestID
-	}
+	requestID := monoflake.ID(ps.idgen.NextID()).String()
+	metadata["requestId"] = requestID
 	// Any instance can read the deadline, so the one the human's answer lands
 	// on can close a question nobody is waiting for any more.
 	metadata["expiresAt"] = time.Now().Add(timeout).UTC().Format(time.RFC3339)
@@ -2012,17 +1968,10 @@ func (ps *WorkspaceServer) askHuman(ctx context.Context, taskID int64, message s
 		ps.elicitations = make(map[string]chan elicitationResponse)
 	}
 	ps.elicitations[requestID] = ch
-	if name, ok := metadata["secretName"].(string); ok && metadata["mode"] == elicitModeSecret {
-		if ps.secretQuestions == nil {
-			ps.secretQuestions = make(map[string]string)
-		}
-		ps.secretQuestions[requestID] = name
-	}
 	ps.elicitationsMu.Unlock()
 	defer func() {
 		ps.elicitationsMu.Lock()
 		delete(ps.elicitations, requestID)
-		delete(ps.secretQuestions, requestID)
 		ps.elicitationsMu.Unlock()
 	}()
 
@@ -2077,55 +2026,19 @@ func (ps *WorkspaceServer) closeQuestion(taskID, msgID int64, status string) {
 // RespondToElicitation delivers the human's answer to a still-waiting elicit
 // tool call. Returns an error if the request is unknown (already answered,
 // timed out, or the server restarted since the tool call started).
-//
-// A question in mode 'secret' is accepted only by its secure page, through
-// RespondToSecretElicitation: here it can be declined or cancelled, with no
-// content, and an accept is ErrSecretAnsweredOnItsPage. Otherwise the agent
-// could be told a secret was saved that was not, or be handed whatever
-// content the answer carried.
 func (ps *WorkspaceServer) RespondToElicitation(requestID, action string, content map[string]any) error {
 	ps.elicitationsMu.Lock()
 	ch, ok := ps.elicitations[requestID]
-	_, secret := ps.secretQuestions[requestID]
 	ps.elicitationsMu.Unlock()
 	if !ok {
 		return fmt.Errorf("elicitation request %q not found (expired)", requestID)
 	}
-	if secret {
-		if action == "accept" {
-			return ErrSecretAnsweredOnItsPage
-		}
-		content = nil
-	}
-	sendAnswer(ch, elicitationResponse{Action: action, Content: content})
-	return nil
-}
-
-// ErrSecretAnsweredOnItsPage is an accept sent to a question in mode
-// 'secret' other than by its secure page.
-var ErrSecretAnsweredOnItsPage = errors.New("a secret's question is answered on its secure page")
-
-// RespondToSecretElicitation tells a waiting question in mode 'secret' that
-// its secret was saved: the agent gets accept and the secret's name, as the
-// question asked it, and nothing else.
-func (ps *WorkspaceServer) RespondToSecretElicitation(requestID string) error {
-	ps.elicitationsMu.Lock()
-	ch, ok := ps.elicitations[requestID]
-	name, secret := ps.secretQuestions[requestID]
-	ps.elicitationsMu.Unlock()
-	if !ok || !secret {
-		return fmt.Errorf("secret request %q not found (expired)", requestID)
-	}
-	sendAnswer(ch, elicitationResponse{Action: "accept", Content: map[string]any{"secretName": name}})
-	return nil
-}
-
-func sendAnswer(ch chan elicitationResponse, resp elicitationResponse) {
 	select {
-	case ch <- resp:
+	case ch <- elicitationResponse{Action: action, Content: content}:
 	default:
 		// Already answered or the tool call already timed out.
 	}
+	return nil
 }
 
 // currentWorkflowRun reports the workflow run the publishing task belongs to,
