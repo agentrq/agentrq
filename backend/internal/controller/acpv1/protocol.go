@@ -7,6 +7,7 @@ package acpv1
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 )
 
 // ProtocolVersion is the only ACP version this package speaks.
@@ -383,6 +384,40 @@ type toolCallUpdate struct {
 	Content    []toolContent   `json:"content"`
 	Locations  []toolLocation  `json:"locations"`
 	RawOutput  json.RawMessage `json:"rawOutput"`
+}
+
+// UnmarshalJSON takes a call with no name of its own by the one its _meta
+// gives: Qwen Code's toolName (mcp__<server>__<tool>, or its own tool's name),
+// which it titles with the call's arguments, or goose's goose.toolCall.toolName
+// (<extension>__<tool>, or shell), which it titles "shell · <command>".
+func (u *toolCallUpdate) UnmarshalJSON(b []byte) error {
+	type plain toolCallUpdate
+	var w struct {
+		plain
+		Meta json.RawMessage `json:"_meta"`
+	}
+	if err := json.Unmarshal(b, &w); err != nil {
+		return err
+	}
+	*u = toolCallUpdate(w.plain)
+	var meta struct {
+		ToolName string `json:"toolName"`
+		Goose    struct {
+			ToolCall struct {
+				ToolName string `json:"toolName"`
+			} `json:"toolCall"`
+		} `json:"goose"`
+	}
+	if u.Name != nil || !lenient(w.Meta, &meta) {
+		return nil
+	}
+	for _, name := range []string{meta.ToolName, meta.Goose.ToolCall.ToolName} {
+		if strings.TrimSpace(name) != "" {
+			u.Name = &name
+			return nil
+		}
+	}
+	return nil
 }
 
 // toolContent is one item of what a call produced: a "content" item's text

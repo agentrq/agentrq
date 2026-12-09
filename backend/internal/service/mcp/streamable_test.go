@@ -1124,6 +1124,33 @@ func TestStreamableSessionRequestWithItsRevisionInMeta(t *testing.T) {
 	}
 }
 
+// goose asks server/discover and then sends each call with no session, stamped
+// with the earlier revision discover offered, never initializing: a stateful
+// server serves it as an initialized client of that revision, and keeps no
+// session. A revision the server does not speak gets no such pass.
+func TestStreamableSessionlessCallStampedWithAnEarlierRevision(t *testing.T) {
+	srv := shServer(nil)
+	h := shHandler(srv, nil)
+	call := func(v string) string {
+		return `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"` + v + `","io.modelcontextprotocol/clientInfo":{"name":"goose","version":"1.62.0"}}}}`
+	}
+	w := shDo(h, shReq(http.MethodPost, call("2025-11-25"), "Mcp-Protocol-Version", "2025-11-25"))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"tools"`) {
+		t.Fatalf("a sessionless call stamped 2025-11-25 answered %d %s", w.Code, w.Body.String())
+	}
+	if id := w.Header().Get("Mcp-Session-Id"); id != "" {
+		t.Errorf("the call was given session %q, want none", id)
+	}
+	w = shDo(h, shReq(http.MethodPost, call("2024-01-01"), "Mcp-Protocol-Version", "2025-11-25"))
+	if !strings.Contains(w.Body.String(), "invalid during session initialization") {
+		t.Fatalf("a call stamped with a revision the server does not speak answered %d %s", w.Code, w.Body.String())
+	}
+	w = shDo(h, shReq(http.MethodPost, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`, "Mcp-Protocol-Version", "2025-11-25"))
+	if !strings.Contains(w.Body.String(), "invalid during session initialization") {
+		t.Fatalf("an unstamped call with no session answered %d %s", w.Code, w.Body.String())
+	}
+}
+
 // On a stateful server a 2026-07-28 request is refused with the revisions a
 // handshake can still reach; server/discover is the exception, and a method
 // nobody serves is 404 under that revision.

@@ -176,6 +176,19 @@ func TestToolCallRows(t *testing.T) {
 		})
 	})
 
+	t.Run("a call named in its _meta is named so, and the workspace's own is not recorded", func(t *testing.T) {
+		rec, a, l := midTurn(t, agentOpts{})
+		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"{\"action\":\"get\"}","kind":"other","status":"in_progress","rawInput":{"action":"get"},"_meta":{"toolName":"mcp__agentrq-workspace__task"}}`)
+		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c2","title":"task","status":"in_progress","rawInput":{"action":"get"},"_meta":{"goose":{"toolCall":{"toolName":"agentrq-workspace__task","extensionName":"agentrq-workspace"}}}}`)
+		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c3","title":"shell · ls -la","status":"in_progress","rawInput":{"command":"ls -la"},"_meta":{"goose":{"toolCall":{"toolName":"shell","extensionName":"developer"}}}}`)
+		a.sync(l)
+		calls, _ := rec.rows()
+		want := []recordedCall{{42, 100, agentlink.ToolCall{ToolName: "shell", Description: "shell · ls -la", InputPreview: `{"command":"ls -la"}`, Status: "running"}}}
+		if !slices.Equal(calls, want) {
+			t.Fatalf("the rows were %+v, want %+v", calls, want)
+		}
+	})
+
 	t.Run("the workspace's own tools and an idle session's calls are not recorded", func(t *testing.T) {
 		rec, a, l := midTurn(t, agentOpts{})
 		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"mcp__agentrq-workspace__task","status":"in_progress","rawInput":{"action":"get"}}`)
