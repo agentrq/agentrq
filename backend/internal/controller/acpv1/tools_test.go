@@ -6,6 +6,12 @@ package acpv1
 
 import (
 	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -131,5 +137,34 @@ func TestAccountServerTitles(t *testing.T) {
 		if tool, ok := workspaceTool(c.title, "", servers, AccountTools); tool != c.tool || ok != c.ok {
 			t.Errorf("%q was (%q, %v), want (%q, %v)", c.title, tool, ok, c.tool, c.ok)
 		}
+	}
+}
+
+// TestAccountToolsMatchTheServer keeps AccountTools, the account-wide
+// server's tools a supervisor's agent runs without asking, equal to the tools
+// handler/coremcp registers, read from its source: only package app may
+// import an ACP version, so the test cannot live there.
+func TestAccountToolsMatchTheServer(t *testing.T) {
+	re := regexp.MustCompile(`mcp\.AddTool\(s\.server, &mcp\.Tool\{\s*Name:\s*"([^"]+)"`)
+	dir := filepath.Join("..", "..", "handler", "coremcp")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered := map[string]struct{}{}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range re.FindAllStringSubmatch(string(body), -1) {
+			registered[m[1]] = struct{}{}
+		}
+	}
+	if !maps.Equal(registered, AccountTools) {
+		t.Fatalf("coremcp registers %v, AccountTools lists %v", slices.Sorted(maps.Keys(registered)), slices.Sorted(maps.Keys(AccountTools)))
 	}
 }
