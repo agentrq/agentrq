@@ -229,10 +229,15 @@ func (c *controller) dispatch(ctx context.Context, ev entity.CRUDEvent) error {
 		return nil
 	}
 	now := c.now()
+	// A fork's events are its parent's: workspaceId names the parent, and
+	// forkId the fork the event happened in.
 	data := map[string]any{
-		"workspaceId": idString(wsID),
+		"workspaceId": idString(entry.ws.ID),
 		"actor":       actorName(ev.Actor),
 		"origin":      ev.Origin.String(),
+	}
+	if entry.ws.ID != wsID {
+		data["forkId"] = idString(wsID)
 	}
 	if ev.ResourceID != 0 {
 		data["resourceId"] = idString(ev.ResourceID)

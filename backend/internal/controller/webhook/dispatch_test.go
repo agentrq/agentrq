@@ -81,8 +81,16 @@ func TestAForksEventsGoToItsParentsWebhooks(t *testing.T) {
 	}
 	got := f.queued(t)
 	data, _ := got[w.ID]["data"].(map[string]any)
-	if data == nil || data["workspaceId"] != idString(forkID) || data["resourceId"] != nil || data["thing"] != nil {
+	if data == nil || data["workspaceId"] != idString(wsID) || data["forkId"] != idString(forkID) || data["resourceId"] != nil || data["thing"] != nil {
 		t.Errorf("queued %v", got)
+	}
+	// The parent's own events name no fork.
+	if err := f.c.dispatch(ctx, entity.CRUDEvent{Action: entity.ActionWorkspaceUpdate, WorkspaceID: wsID}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = f.queued(t)[w.ID]["data"].(map[string]any)
+	if _, ok := data["forkId"]; ok || data["workspaceId"] != idString(wsID) {
+		t.Errorf("the parent's event = %v", data)
 	}
 }
 
