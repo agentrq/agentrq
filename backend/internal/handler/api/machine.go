@@ -5,6 +5,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	_crud "github.com/agentrq/agentrq/backend/internal/controller/crud"
+	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/daemon/wire"
@@ -298,6 +300,8 @@ func (h *handler) updateMachine() fiber.Handler {
 		// socket is closed from this side now.
 		if payload.Enabled != nil && !*payload.Enabled {
 			h.dropMachineSocket(rs.Machine.ID)
+		} else if len(payload.MaxSessions) > 0 {
+			h.sendSessionLimit(ctx, c.Locals("user_id").(string), rs.Machine.ID)
 		}
 		return c.JSON(rs)
 	}
@@ -326,6 +330,23 @@ func (h *handler) deleteMachine() fiber.Handler {
 
 		c.Status(http.StatusNoContent)
 		return nil
+	}
+}
+
+// sendSessionLimit tells a machine's daemon its new limit now, when this
+// instance holds its socket. The next heartbeat is the guarantee: it reports
+// the limit the daemon has, and a stale one is sent again.
+func (h *handler) sendSessionLimit(ctx context.Context, userID, machineID string) {
+	mid := monoflake.IDFromBase62(machineID).Int64()
+	res, err := h.crud.MachineSessionLimit(ctx, entity.MachineSessionLimitRequest{
+		MachineID: mid, UserID: monoflake.IDFromBase62(userID).Int64(),
+	})
+	if err != nil {
+		zlog.Warn().Err(err).Str("machine", machineID).Msg("[machine] could not read the new session limit; the next heartbeat sends it")
+		return
+	}
+	if err := machinectrl.SendSessionLimit(h.machineRegistry, mid, res.Limit); err != nil {
+		zlog.Debug().Err(err).Str("machine", machineID).Msg("[machine] the daemon is not connected here; the next heartbeat sends its limit")
 	}
 }
 

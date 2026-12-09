@@ -662,6 +662,12 @@ type (
 		UptimeSec    int64
 		Disks        datatypes.JSON `gorm:"type:text"` // per mount, never one number
 		MetricsAt    *time.Time
+
+		// DaemonLimit is the daemon's own cap that holds this machine below
+		// the server's limit, from its last heartbeat, and DaemonLimitFrom
+		// which one it is, an entity.SessionLimitSource. Nil when none does.
+		DaemonLimit     *int
+		DaemonLimitFrom uint8 `gorm:"not null;default:0"`
 	}
 
 	// EnrolmentCode is a short, single-use secret a person types on the

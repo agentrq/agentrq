@@ -16,6 +16,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +31,7 @@ import (
 	"github.com/agentrq/agentrq/daemon/internal/pty"
 	"github.com/agentrq/agentrq/daemon/internal/supervisor"
 	"github.com/agentrq/agentrq/daemon/internal/update"
+	"github.com/agentrq/agentrq/daemon/wire"
 )
 
 // Capacity limits, per profile and for the machine as a whole.
@@ -38,30 +41,72 @@ import (
 // cap is what stops the machine falling over. Either alone leaves the other
 // case open.
 //
-// Defaults, not fixed limits: --max-per-profile and --max-per-machine override
-// them, because the right numbers are a property of the machine — a laptop and
-// a 64-core box are not the same question — and rebuilding the daemon is not a
-// reasonable way to answer it.
+// The per-profile cap is the server's once it sends one; until then, or with
+// a server too old to, --max-per-profile, then AGENTRQD_MAX_PER_PROFILE, then
+// this default. The machine cap is --max-per-machine, then
+// AGENTRQD_MAX_PER_MACHINE, and otherwise automatic: the largest per-profile
+// cap in force, never below supervisor.AutoMachineFloor.
+const sessionsPerProfile = 8
+
+// The variables that set the caps when their flag is not given.
 const (
-	sessionsPerProfile = 8
-	sessionsPerMachine = 16
+	envMaxPerProfile = "AGENTRQD_MAX_PER_PROFILE"
+	envMaxPerMachine = "AGENTRQD_MAX_PER_MACHINE"
 )
 
-// sessionCaps validates what was asked for on the command line.
+// capFlags adds --max-per-profile and --max-per-machine to a command. What it
+// returns is called after Parse: the caps from the flags given, then the
+// environment, then the default.
 //
-// Zero is allowed and means no cap, which is what the supervisor already does
-// with it. It is a real answer for a machine somebody owns outright, and
-// refusing it here would leave no way to say so. A negative is not an answer
-// to anything, and silently reading as "unlimited" is the wrong way to find
-// that out.
-func sessionCaps(perProfile, perMachine int) (int, int, error) {
-	if perProfile < 0 {
-		return 0, 0, fmt.Errorf("--max-per-profile cannot be negative: %d", perProfile)
+// A flag counts only when it was given, so --max-per-profile 8 still beats
+// the variable. Zero is allowed and means no cap: a real answer for a machine
+// somebody owns outright. A negative, or a variable that is not a whole
+// number, refuses to start rather than silently reading as something else.
+func capFlags(fs *flag.FlagSet) func(getenv func(string) string) (supervisor.Caps, error) {
+	perProfile := fs.Int("max-per-profile", sessionsPerProfile, "most agents one account may run here until its server sends its limit, which then wins (0 for no limit; default $"+envMaxPerProfile+", else 8). To cap one machine lower, set its own cap on the machine's page")
+	perMachine := fs.Int("max-per-machine", 0, "most agents this machine will run at once, all accounts together (0 for no limit; default $"+envMaxPerMachine+", else the largest per-account cap, at least 16)")
+	return func(getenv func(string) string) (supervisor.Caps, error) {
+		given := map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+		pick := func(name, env string, value int) (*supervisor.Cap, error) {
+			if given[name] {
+				if value < 0 {
+					return nil, fmt.Errorf("--%s cannot be negative: %d", name, value)
+				}
+				return &supervisor.Cap{Limit: value, From: wire.CapFromFlag}, nil
+			}
+			raw, ok := lookupEnv(getenv, env)
+			if !ok {
+				return nil, nil
+			}
+			n, err := strconv.Atoi(raw)
+			if err != nil || strings.Trim(raw, "0123456789") != "" {
+				return nil, fmt.Errorf("%s must be a whole number, 0 or more: %q", env, raw)
+			}
+			return &supervisor.Cap{Limit: n, From: wire.CapFromEnv}, nil
+		}
+
+		own, err := pick("max-per-profile", envMaxPerProfile, *perProfile)
+		if err != nil {
+			return supervisor.Caps{}, err
+		}
+		whole, err := pick("max-per-machine", envMaxPerMachine, *perMachine)
+		if err != nil {
+			return supervisor.Caps{}, err
+		}
+		caps := supervisor.Caps{PerProfile: supervisor.Cap{Limit: sessionsPerProfile, From: wire.CapFromDefault}, PerMachine: whole}
+		if own != nil {
+			caps.PerProfile = *own
+		}
+		return caps, nil
 	}
-	if perMachine < 0 {
-		return 0, 0, fmt.Errorf("--max-per-machine cannot be negative: %d", perMachine)
-	}
-	return perProfile, perMachine, nil
+}
+
+// lookupEnv reads a variable, set only when it is not empty: an empty one is
+// how a service file leaves a setting out.
+func lookupEnv(getenv func(string) string, name string) (string, bool) {
+	v := getenv(name)
+	return v, v != ""
 }
 
 // indexFlags adds --npm-registry and --pypi-index to a command, serve's or
@@ -146,8 +191,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	verbose := fs.Bool("verbose", false, "log every frame decision")
 	foreground := fs.Bool("foreground", false, "stay attached to this terminal instead of running in the background")
 	manifestURL := fs.String("release-feed", DefaultManifestURL, "where to look for newer releases")
-	maxPerProfile := fs.Int("max-per-profile", sessionsPerProfile, "most agents one account may run here (0 for no limit)")
-	maxPerMachine := fs.Int("max-per-machine", sessionsPerMachine, "most agents this machine will run at once (0 for no limit)")
+	sessionCaps := capFlags(fs)
 	forksFlag := fs.String("forks-dir", "", "the folder workspace forks are made in (default ~/.agentrq/forks)")
 	indexes := indexFlags(fs)
 	proxySettings := proxyFlags(fs)
@@ -159,7 +203,7 @@ func cmdServe(ctx context.Context, args []string) error {
 		return err
 	}
 
-	perProfile, perMachine, err := sessionCaps(*maxPerProfile, *maxPerMachine)
+	caps, err := sessionCaps(os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -203,7 +247,10 @@ func cmdServe(ctx context.Context, args []string) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
 	supervisor.LoadProfileEnv(log)
-	sup := supervisor.New(pty.Start, perProfile, perMachine)
+	for _, p := range profiles {
+		caps.Profiles = append(caps.Profiles, p.ID)
+	}
+	sup := supervisor.NewWithCaps(pty.Start, caps)
 	sup.Log = log
 	sup.ForksDir = forks
 

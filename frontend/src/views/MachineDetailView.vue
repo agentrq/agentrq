@@ -217,11 +217,30 @@ const limitText = computed(() => {
   const n = machine.value?.sessionLimit
   return n ? `${n} agents at once` : 'No limit'
 })
-// The server never learns agentrqd's own --max-per-profile, so it is named, not shown.
+// The agentrqd setting that holds a machine below the server's limit, by sessionLimitFrom.
+const daemonSettings = {
+  machineFlag: '--max-per-machine',
+  machineEnv: 'AGENTRQD_MAX_PER_MACHINE',
+  profileFlag: '--max-per-profile',
+  profileEnv: 'AGENTRQD_MAX_PER_PROFILE',
+  profileDefault: 'default',
+}
+// agentrqd takes the server's limit, so it shows only when one of its own settings holds the machine lower.
+// The setting is its own part, kept on one line: a flag broken at its hyphen reads as two.
 const limitSources = computed(() => {
   const say = (n, unset) => (n == null ? unset : n === 0 ? 'no limit' : n)
   const m = machine.value
-  return `Server ${say(m?.sessionCeiling || 0)} · This machine ${say(m?.maxSessions, 'not set')}. agentrqd's --max-per-profile on the machine can also limit it; the lowest applies.`
+  const caps = `Server ${say(m?.sessionCeiling || 0)} · This machine ${say(m?.maxSessions, 'not set')}`
+  const setting = daemonSettings[m?.sessionLimitFrom]
+  if (setting) return { before: `${caps} · agentrqd's `, setting, after: ` ${m.sessionLimit}. The lowest applies.` }
+  if (m?.sessionLimitFrom === 'olderDaemon') {
+    return {
+      before: `${caps}. This agentrqd is too old to take the server's limit and may hold it lower with its own `,
+      setting: '--max-per-profile',
+      after: ': update agentrqd.',
+    }
+  }
+  return { before: `${caps}. The lowest applies.`, setting: '', after: '' }
 })
 // The server's limit is a ceiling: under one, a machine can only go lower.
 const limitCeiling = computed(() => machine.value?.sessionCeiling || 0)
@@ -231,7 +250,7 @@ const limitHint = computed(() => {
   if (n) {
     return own
       ? `Set for this machine, up to the server's ${n}. Empty uses the server's.`
-      : "The server's limit. Set a lower number for this machine."
+      : "Not set for this machine. Set a number to cap it below the server's."
   }
   return own
     ? "Set for this machine. Empty uses the server's default; 0 is no limit."
@@ -773,7 +792,8 @@ async function restartSession(s) {
                     {{ limitHint }}
                   </p>
                   <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-0.5" data-test="machine-limit-sources">
-                    {{ limitSources }}
+                    {{ limitSources.before }}<span class="whitespace-nowrap">{{ limitSources.setting }}</span
+                    >{{ limitSources.after }}
                   </p>
                 </div>
                 <form class="flex shrink-0 items-center gap-2" @submit.prevent="saveLimit">

@@ -6,8 +6,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +19,7 @@ import (
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/daemon/wire"
 )
 
 // machineCrud answers the machine routes, and keeps what it was asked.
@@ -26,6 +29,18 @@ type machineCrud struct {
 	updateGot entity.UpdateMachineRequest
 	deleteGot entity.DeleteMachineRequest
 	enrolGot  entity.EnrolMachineRequest
+	// limitGot is every MachineSessionLimit asked; limitErr fails it, and
+	// otherwise it answers a limit of 7.
+	limitGot []entity.MachineSessionLimitRequest
+	limitErr error
+}
+
+func (m *machineCrud) MachineSessionLimit(_ context.Context, req entity.MachineSessionLimitRequest) (*entity.MachineSessionLimitResponse, error) {
+	m.limitGot = append(m.limitGot, req)
+	if m.limitErr != nil {
+		return nil, m.limitErr
+	}
+	return &entity.MachineSessionLimitResponse{Limit: 7, Applied: 7}, nil
 }
 
 func (m *machineCrud) ListMachines(_ context.Context, req entity.ListMachinesRequest) (*entity.ListMachinesResponse, error) {
@@ -227,5 +242,57 @@ func TestDropMachineSocketIgnoresAnUndecodableID(t *testing.T) {
 	h.dropMachineSocket("")
 	if _, err := reg.Get(11); err != nil {
 		t.Errorf("machine 11 was dropped by an empty id: %v", err)
+	}
+}
+
+// A machine's new cap reaches its daemon at once when this instance holds the
+// socket; anything else leaves it to the next heartbeat, and the PATCH
+// succeeds either way.
+func TestANewCapIsSentToTheDaemon(t *testing.T) {
+	limits := func(c *recordingDaemonConn) []int {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		var out []int
+		for _, f := range c.frames {
+			ctl, err := wire.ParseControl(f)
+			if err != nil || ctl.Op != wire.OpSessionLimit {
+				continue
+			}
+			var l wire.SessionLimit
+			_ = json.Unmarshal(ctl.Body, &l)
+			out = append(out, l.Limit)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name, body string
+		limitErr   error
+		want       []int
+	}{
+		{"a cap", `{"maxSessions":3}`, nil, []int{7}},
+		{"back to the server's", `{"maxSessions":null}`, nil, []int{7}},
+		{"a rename", `{"name":"x"}`, nil, nil},
+		{"a cap with the machine disabled", `{"maxSessions":3,"enabled":false}`, nil, nil},
+		{"a limit that cannot be read", `{"maxSessions":3}`, errors.New("database unavailable"), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg, conn := connected()
+			ctrl := &machineCrud{limitErr: tc.limitErr}
+			if status, body := send(t, machineApp(ctrl, reg), http.MethodPatch, "/machines/"+machine11, tc.body); status != http.StatusOK {
+				t.Fatalf("status %d %s", status, body)
+			}
+			if got := limits(conn); !slices.Equal(got, tc.want) {
+				t.Errorf("limits sent = %v, want %v", got, tc.want)
+			}
+			if len(ctrl.limitGot) > 0 && ctrl.limitGot[0].MachineID != 11 {
+				t.Errorf("asked the limit of %+v, want machine 11", ctrl.limitGot[0])
+			}
+		})
+	}
+	// No socket here, or no registry at all: nothing to send, and no failure.
+	for _, reg := range []*machinectrl.Registry{machinectrl.NewRegistry("pod-b"), nil} {
+		if status, body := send(t, machineApp(&machineCrud{}, reg), http.MethodPatch, "/machines/"+machine11, `{"maxSessions":3}`); status != http.StatusOK {
+			t.Errorf("a cap for a daemon this instance does not hold = %d %s, want 200", status, body)
+		}
 	}
 }

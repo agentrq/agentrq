@@ -42,9 +42,12 @@ agentrqd serve --profile work --verbose
 agentrqd serve --max-per-profile 4 --max-per-machine 8
 ```
 
-The caps default to 8 agents per account and 16 on the machine, and `0` means
-no limit. They count what is *running*: a session that has finished does not
-hold a slot.
+The per-account cap is the server's once it sends one; until then it is
+`--max-per-profile`, else `AGENTRQD_MAX_PER_PROFILE`, else 8. The machine cap is
+`--max-per-machine`, else `AGENTRQD_MAX_PER_MACHINE`, else the largest
+per-account cap in force, at least 16. `0` means no limit. They count what is
+*running*: a session that has finished does not hold a slot. The full rules
+are in [docs/DAEMON.md](../docs/DAEMON.md#how-many-agents-run-here).
 
 It connects each profile and stays connected, retrying with a jittered backoff
 that starts at half a second and caps at a minute. Two things it deliberately

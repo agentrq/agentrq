@@ -426,13 +426,15 @@ func (r *repository) RecordMachineMetrics(ctx context.Context, m model.Machine) 
 	return r.conn(ctx).Model(&model.Machine{}).
 		Where("id = ?", m.ID).
 		Updates(map[string]any{
-			"mem_total":     m.MemTotal,
-			"mem_available": m.MemAvailable,
-			"cpu_percent":   m.CPUPercent,
-			"load_avg":      m.LoadAvg,
-			"uptime_sec":    m.UptimeSec,
-			"disks":         m.Disks,
-			"metrics_at":    m.MetricsAt,
+			"mem_total":         m.MemTotal,
+			"mem_available":     m.MemAvailable,
+			"cpu_percent":       m.CPUPercent,
+			"load_avg":          m.LoadAvg,
+			"uptime_sec":        m.UptimeSec,
+			"disks":             m.Disks,
+			"metrics_at":        m.MetricsAt,
+			"daemon_limit":      m.DaemonLimit,
+			"daemon_limit_from": m.DaemonLimitFrom,
 		}).Error
 }
 

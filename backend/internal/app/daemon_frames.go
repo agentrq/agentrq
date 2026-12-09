@@ -31,6 +31,7 @@ type daemonRecorder interface {
 	RecordForkDirectory(ctx context.Context, req entity.RecordForkDirectoryRequest) error
 	RecordSessionActivity(ctx context.Context, req entity.RecordSessionActivityRequest) error
 	RecordSessionAsking(ctx context.Context, req entity.RecordSessionAskingRequest) (*entity.RecordSessionAskingResponse, error)
+	MachineSessionLimit(ctx context.Context, req entity.MachineSessionLimitRequest) (*entity.MachineSessionLimitResponse, error)
 }
 
 // notifier tells the browser something changed, so a page showing machines
@@ -82,6 +83,7 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier) fun
 				zlog.Warn().Err(err).Int64("machine_id", s.Identity.MachineID).Msg("[machine] could not record the running version")
 			}
 			s.SetCapabilities(hello.Capabilities)
+			sendSessionLimit(ctx, rec, s.Identity, s.Send, nil)
 			reconcile(ctx, rec, s.Identity, s.HasCapability(wire.CapabilityProfileSessions), s.Send, notify, hello.Sessions)
 			announceVersion(notify, s.Identity, hello.Version)
 			return nil
@@ -102,7 +104,11 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier) fun
 			recordMetrics(ctx, rec, s.Identity.MachineID, hb)
 			reconcile(ctx, rec, s.Identity, s.HasCapability(wire.CapabilityProfileSessions), s.Send, notify, hb.Sessions)
 			recordActivity(ctx, rec, s.Identity.MachineID, hb.Activity, time.Now())
-			announceMachine(notify, s.Identity, hb)
+			var limits *entity.MachineSessionLimitResponse
+			if hb.Caps != nil {
+				limits = sendSessionLimit(ctx, rec, s.Identity, s.Send, hb.Caps)
+			}
+			announceMachine(notify, s.Identity, hb, limits)
 			return nil
 		case wire.OpSessionAsking:
 			var a wire.SessionAsking
@@ -198,10 +204,44 @@ func recordMetrics(ctx context.Context, rec daemonRecorder, machineID int64, hb 
 		UptimeSec:    hb.UptimeSec,
 		Disks:        disks,
 		ReportedAt:   time.Now(),
+		Caps:         daemonCaps(hb.Caps),
 	})
 	if err != nil {
 		zlog.Warn().Err(err).Int64("machine_id", machineID).Msg("[machine] could not record metrics")
 	}
+}
+
+// daemonCaps reads the caps a heartbeat reports, nil from a daemon that
+// reports none.
+func daemonCaps(c *wire.SessionCaps) *entity.DaemonCaps {
+	if c == nil {
+		return nil
+	}
+	return &entity.DaemonCaps{
+		PerProfile:     c.PerProfile,
+		PerProfileFrom: entity.ParseDaemonCapSource(c.PerProfileFrom),
+		PerMachine:     c.PerMachine,
+		PerMachineFrom: entity.ParseDaemonCapSource(c.PerMachineFrom),
+	}
+}
+
+// sendSessionLimit sends a daemon the limit its account has there: on hello,
+// and on a heartbeat whose caps show it applies another. That heartbeat is
+// what reaches a daemon whose socket another instance held when the machine's
+// cap changed. It returns the limits, nil when they could not be read.
+func sendSessionLimit(ctx context.Context, rec daemonRecorder, id machine.Identity, send func(wire.Frame) error, has *wire.SessionCaps) *entity.MachineSessionLimitResponse {
+	res, err := rec.MachineSessionLimit(ctx, entity.MachineSessionLimitRequest{MachineID: id.MachineID, UserID: id.UserID})
+	if err != nil {
+		zlog.Warn().Err(err).Int64("machine_id", id.MachineID).Msg("[machine] could not read the machine's session limit")
+		return nil
+	}
+	if has != nil && has.PerProfileFrom == wire.CapFromServer && has.PerProfile == res.Limit {
+		return res
+	}
+	if err := send(machine.SessionLimitFrame(res.Limit)); err != nil {
+		zlog.Warn().Err(err).Int64("machine_id", id.MachineID).Msg("[machine] could not send the session limit; sent again at the next heartbeat")
+	}
+	return res
 }
 
 // recordActivity stores what the heartbeat said of each session's terminal,
@@ -335,7 +375,9 @@ func announceSession(notify notifier, id machine.Identity, req entity.UpdateSess
 // Sent on the heartbeat rather than read back from the database: the numbers
 // that just arrived are the numbers, and a read would be a query per heartbeat
 // per machine to learn what this function was already holding.
-func announceMachine(notify notifier, id machine.Identity, hb wire.Heartbeat) {
+//
+// limits, when the heartbeat reported caps, carry the limit that now applies.
+func announceMachine(notify notifier, id machine.Identity, hb wire.Heartbeat, limits *entity.MachineSessionLimitResponse) {
 	if notify == nil {
 		return
 	}
@@ -343,22 +385,24 @@ func announceMachine(notify notifier, id machine.Identity, hb wire.Heartbeat) {
 	for _, d := range hb.Disks {
 		disks = append(disks, entity.MachineDiskView{Mount: d.Mount, Total: d.Total, Free: d.Free})
 	}
-	notify(monoflake.ID(id.UserID).String(), eventbus.Event{
-		Type: "machine.updated",
-		Payload: map[string]any{
-			"id":     monoflake.ID(id.MachineID).String(),
-			"online": true,
-			"metrics": entity.MachineMetricsView{
-				MemTotal:     hb.MemTotal,
-				MemAvailable: hb.MemAvailable,
-				CPUPercent:   hb.CPUPercent,
-				LoadAvg:      hb.LoadAvg,
-				UptimeSec:    hb.UptimeSec,
-				Disks:        disks,
-				ReportedAt:   time.Now(),
-			},
+	payload := map[string]any{
+		"id":     monoflake.ID(id.MachineID).String(),
+		"online": true,
+		"metrics": entity.MachineMetricsView{
+			MemTotal:     hb.MemTotal,
+			MemAvailable: hb.MemAvailable,
+			CPUPercent:   hb.CPUPercent,
+			LoadAvg:      hb.LoadAvg,
+			UptimeSec:    hb.UptimeSec,
+			Disks:        disks,
+			ReportedAt:   time.Now(),
 		},
-	})
+	}
+	if limits != nil {
+		payload["sessionLimit"] = limits.Applied
+		payload["sessionLimitFrom"] = limits.From
+	}
+	notify(monoflake.ID(id.UserID).String(), eventbus.Event{Type: "machine.updated", Payload: payload})
 }
 
 // announceAsking tells the workspace's pages that its agent's question waits on

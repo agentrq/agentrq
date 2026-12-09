@@ -2537,6 +2537,11 @@ type (
 		MaxSessions    *int `json:"maxSessions"`
 		SessionLimit   int  `json:"sessionLimit"`
 		SessionCeiling int  `json:"sessionCeiling"`
+		// SessionLimitFrom names the agentrqd setting that holds the machine
+		// below the server's limit, such as "machineFlag" for its
+		// --max-per-machine, or "olderDaemon" for an agentrqd too old to
+		// take the server's limit; empty when SessionLimit is the server's.
+		SessionLimitFrom string `json:"sessionLimitFrom,omitempty"`
 
 		// Metrics is the last snapshot the daemon reported, or nil if it has
 		// not reported one. Nil rather than a zeroed struct: a machine that
@@ -2595,6 +2600,34 @@ type (
 		UptimeSec    int64
 		Disks        []MachineDiskView
 		ReportedAt   time.Time
+		// Caps are the daemon's caps in force, nil from an agentrqd that
+		// does not report them.
+		Caps *DaemonCaps
+	}
+
+	// DaemonCaps are the caps a daemon applies: PerProfile to the account on
+	// its socket, PerMachine to all of them; 0 is no cap.
+	DaemonCaps struct {
+		PerProfile     int
+		PerProfileFrom DaemonCapSource
+		PerMachine     int
+		PerMachineFrom DaemonCapSource
+	}
+
+	// MachineSessionLimitRequest asks for the limit the server sends a
+	// machine's daemon, and the one that applies there.
+	MachineSessionLimitRequest struct {
+		MachineID int64
+		UserID    int64
+	}
+
+	// MachineSessionLimitResponse: Limit is what the daemon is sent, the
+	// machine's own cap held to the server's; Applied and From are the
+	// machine view's SessionLimit and SessionLimitFrom.
+	MachineSessionLimitResponse struct {
+		Limit   int
+		Applied int
+		From    string
 	}
 
 	// ReconcileSessionsRequest ends the sessions a machine is not running.
@@ -3225,4 +3258,61 @@ type TerminalPrep struct {
 	Clear  bool
 	Model  string
 	Effort string
+}
+
+// DaemonCapSource is where a daemon's cap came from, as the daemon names it
+// (wire.CapFrom…), read at the socket. Appended, never reordered.
+type DaemonCapSource uint8
+
+const (
+	DaemonCapUnknown DaemonCapSource = iota
+	DaemonCapServer
+	DaemonCapFlag
+	DaemonCapEnv
+	DaemonCapDefault
+	DaemonCapAuto
+)
+
+// DaemonCapSources are the sources' names on the wire, indexed by
+// DaemonCapSource.
+var DaemonCapSources = []string{"", "server", "flag", "env", "default", "auto"}
+
+// ParseDaemonCapSource reads a source's name; one it does not know is
+// DaemonCapUnknown.
+func ParseDaemonCapSource(name string) DaemonCapSource {
+	for i, n := range DaemonCapSources {
+		if n == name {
+			return DaemonCapSource(i)
+		}
+	}
+	return DaemonCapUnknown
+}
+
+// SessionLimitSource is the agentrqd setting that holds a machine below the
+// server's limit, stored on its row. Zero is none: the server's limit
+// applies. Appended, never reordered.
+type SessionLimitSource uint8
+
+const (
+	SessionLimitFromServer SessionLimitSource = iota
+	SessionLimitFromProfileFlag
+	SessionLimitFromProfileEnv
+	SessionLimitFromProfileDefault
+	SessionLimitFromMachineFlag
+	SessionLimitFromMachineEnv
+	// SessionLimitFromOlderDaemon is an agentrqd that reports no caps: it
+	// predates the server's limit and may hold the machine lower with its
+	// own --max-per-profile, which the server cannot see.
+	SessionLimitFromOlderDaemon
+)
+
+// SessionLimitSources are the sources' names in the API, indexed by
+// SessionLimitSource.
+var SessionLimitSources = []string{"", "profileFlag", "profileEnv", "profileDefault", "machineFlag", "machineEnv", "olderDaemon"}
+
+func (s SessionLimitSource) String() string {
+	if int(s) < len(SessionLimitSources) {
+		return SessionLimitSources[s]
+	}
+	return ""
 }

@@ -335,7 +335,7 @@ gzip -c agentrq-hook-github_1.0.0.wasm | curl -s "$AGENTRQ_BASE_URL/admin/v1/hoo
 
 | Variable | Default | Description |
 |---|---|---|
-| `AGENTRQ_MACHINES_MAX_SESSIONS` | `8` | Most agents one account may run on one machine at once. A ceiling: a machine's own page can set a lower cap for it, never a higher one. `0` is no cap, and lets a machine's page set any. agentrqd still applies its own `--max-per-profile` on the machine. |
+| `AGENTRQ_MACHINES_MAX_SESSIONS` | `8` | Most agents one account may run on one machine at once. A ceiling: a machine's own page can set a lower cap for it, never a higher one. `0` is no cap, and lets a machine's page set any. The server sends the limit that applies to each machine's agentrqd, which uses it over its own `--max-per-profile`, `AGENTRQD_MAX_PER_PROFILE` and default of 8; an explicit `--max-per-machine` or `AGENTRQD_MAX_PER_MACHINE` on the machine can still hold it lower, and the machine's page says so. An agentrqd of 0.22.10 or older keeps its own cap until it is updated. See [the daemon's caps](DAEMON.md#how-many-agents-run-here). |
 
 ### Teams
 

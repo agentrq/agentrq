@@ -82,6 +82,8 @@ type Link struct {
 	viewers  *viewerCount
 	restored bool
 	switches typedSwitches
+	// beat asks for a heartbeat now, so the panel hears a new cap at once.
+	beat chan struct{}
 
 	// mu guards live, the connection held now: nil between connections.
 	mu   sync.Mutex
@@ -101,6 +103,7 @@ func New(profile, url string, id Identity, d Dialer, s *supervisor.Supervisor, l
 		HeartbeatEvery: DefaultHeartbeat,
 		streams:        newStreams(),
 		viewers:        newViewerCount(),
+		beat:           make(chan struct{}, 1),
 	}
 }
 
@@ -241,6 +244,7 @@ func (l *Link) heartbeat(ctx context.Context, conn *Conn) {
 		}
 		hb.Sessions = l.Supervisor.Running(l.Profile)
 		hb.Activity = l.streams.activity(hb.Sessions)
+		hb.Caps = l.caps()
 		if err := conn.Control(wire.Control{Op: wire.OpHeartbeat, Body: mustJSON(hb)}); err != nil {
 			l.Log.Debug("heartbeat not sent", "error", err)
 		}
@@ -263,6 +267,8 @@ func (l *Link) heartbeat(ctx context.Context, conn *Conn) {
 			} else {
 				next.Reset(WaitingForMetrics)
 			}
+		case <-l.beat:
+			send()
 		}
 	}
 }
@@ -336,6 +342,8 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 		go l.listAcpAgents(ctx, conn, c)
 	case wire.OpListAcpModels:
 		go l.listAcpModels(ctx, conn, c)
+	case wire.OpSessionLimit:
+		l.sessionLimit(c)
 	case wire.OpRemoveForkDir:
 		// Its own goroutine too: git and deleting a whole tree can take a
 		// minute, and every session on the machine rides this socket.
@@ -461,6 +469,34 @@ func (l *Link) recoverFrom(ctx context.Context, conn *Conn, err error) {
 		l.Restore(ctx, conn, s)
 	}
 	l.Supervisor.Abandon()
+}
+
+// sessionLimit applies the server's limit for this profile, which wins over
+// the daemon's own flag, variable and default, and says so in the next
+// heartbeat, sent now.
+func (l *Link) sessionLimit(c wire.Control) {
+	var req wire.SessionLimit
+	if err := json.Unmarshal(c.Body, &req); err != nil {
+		l.Log.Warn("unreadable session limit from the server", "error", err)
+		return
+	}
+	if !l.Supervisor.SetServerLimit(l.Profile, req.Limit) {
+		return
+	}
+	l.Log.Info("the server set this account's session limit", "limit", req.Limit)
+	select {
+	case l.beat <- struct{}{}:
+	default:
+	}
+}
+
+// caps are the caps in force for this profile, for the heartbeat.
+func (l *Link) caps() *wire.SessionCaps {
+	own, whole := l.Supervisor.Caps(l.Profile)
+	return &wire.SessionCaps{
+		PerProfile: own.Limit, PerProfileFrom: own.From,
+		PerMachine: whole.Limit, PerMachineFrom: whole.From,
+	}
 }
 
 // capabilities is what the hello says this daemon can do.

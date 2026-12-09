@@ -245,7 +245,7 @@ describe('MachineDetailView: the agent limit', () => {
     machine.maxSessions = null
     let page = await mount()
     await page.click('Settings')
-    expect(page.el.textContent).toContain("The server's limit. Set a lower number for this machine.")
+    expect(page.el.textContent).toContain("Not set for this machine. Set a number to cap it below the server's.")
     for (const bad of ['9', '0']) {
       await save(page, bad)
       expect(updateMachine).not.toHaveBeenCalled()
@@ -259,25 +259,45 @@ describe('MachineDetailView: the agent limit', () => {
     expect(page.el.textContent).toContain("Set for this machine, up to the server's 8. Empty uses the server's.")
   })
 
-  // agentrqd's own --max-per-profile holds the account too; the server cannot see it, so it is named.
-  it("names the server's limit, this machine's and agentrqd's flag", async () => {
+  // agentrqd takes the server's limit; it is named only when its own setting holds the machine lower,
+  // or when it is too old to take the server's.
+  it("names the server's limit, this machine's and what agentrqd holds it to", async () => {
     const sources = (page) => page.el.querySelector('[data-test="machine-limit-sources"]').textContent.trim()
-    const daemon = "agentrqd's --max-per-profile on the machine can also limit it; the lowest applies."
-    Object.assign(machine, { sessionCeiling: 8, sessionLimit: 8, maxSessions: null })
-    let page = await mount()
-    await page.click('Settings')
-    expect(sources(page)).toBe(`Server 8 · This machine not set. ${daemon}`)
-    app.unmount()
-
-    Object.assign(machine, { sessionCeiling: 0, sessionLimit: 0, maxSessions: 0 })
-    page = await mount()
-    await page.click('Settings')
-    expect(sources(page)).toBe(`Server no limit · This machine no limit. ${daemon}`)
-    app.unmount()
-
-    Object.assign(machine, { sessionCeiling: 8, sessionLimit: 3, maxSessions: 3 })
-    page = await mount()
-    await page.click('Settings')
-    expect(sources(page)).toBe(`Server 8 · This machine 3. ${daemon}`)
+    const cases = [
+      [{ sessionCeiling: 8, sessionLimit: 8, maxSessions: null }, 'Server 8 · This machine not set. The lowest applies.'],
+      [{ sessionCeiling: 0, sessionLimit: 0, maxSessions: 0 }, 'Server no limit · This machine no limit. The lowest applies.'],
+      [{ sessionCeiling: 8, sessionLimit: 3, maxSessions: 3 }, 'Server 8 · This machine 3. The lowest applies.'],
+      [
+        { sessionCeiling: 24, sessionLimit: 16, maxSessions: null, sessionLimitFrom: 'machineFlag' },
+        "Server 24 · This machine not set · agentrqd's --max-per-machine 16. The lowest applies.",
+      ],
+      [
+        { sessionCeiling: 24, sessionLimit: 12, maxSessions: 20, sessionLimitFrom: 'machineEnv' },
+        "Server 24 · This machine 20 · agentrqd's AGENTRQD_MAX_PER_MACHINE 12. The lowest applies.",
+      ],
+      [
+        { sessionCeiling: 24, sessionLimit: 6, maxSessions: null, sessionLimitFrom: 'profileFlag' },
+        "Server 24 · This machine not set · agentrqd's --max-per-profile 6. The lowest applies.",
+      ],
+      [
+        { sessionCeiling: 24, sessionLimit: 5, maxSessions: null, sessionLimitFrom: 'profileEnv' },
+        "Server 24 · This machine not set · agentrqd's AGENTRQD_MAX_PER_PROFILE 5. The lowest applies.",
+      ],
+      [
+        { sessionCeiling: 24, sessionLimit: 8, maxSessions: null, sessionLimitFrom: 'profileDefault' },
+        "Server 24 · This machine not set · agentrqd's default 8. The lowest applies.",
+      ],
+      [
+        { sessionCeiling: 24, sessionLimit: 24, maxSessions: null, sessionLimitFrom: 'olderDaemon' },
+        "Server 24 · This machine not set. This agentrqd is too old to take the server's limit and may hold it lower with its own --max-per-profile: update agentrqd.",
+      ],
+    ]
+    for (const [i, [fields, want]] of cases.entries()) {
+      if (i > 0) app.unmount()
+      Object.assign(machine, { sessionLimitFrom: undefined }, fields)
+      const page = await mount()
+      await page.click('Settings')
+      expect(sources(page)).toBe(want)
+    }
   })
 })
