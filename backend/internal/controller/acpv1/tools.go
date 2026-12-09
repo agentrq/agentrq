@@ -32,7 +32,10 @@ var (
 		regexp.MustCompile(`(?i)^\s*mcp__(.+?)__([A-Za-z0-9_]+)\s*$`),
 		regexp.MustCompile(`(?i)^\s*mcp\.(.+?)\.([A-Za-z0-9_]+)\s*$`),
 		regexp.MustCompile(`(?i)^\s*mcp-(.+?)-([A-Za-z0-9_]+)\s*$`),
+		atCall,
 	}
+	// atCall is an MCP call as Kiro titles it: @<server>/<tool>.
+	atCall        = regexp.MustCompile(`^\s*@([^/\s]+)/([A-Za-z0-9_]+)\s*$`)
 	bareTitle     = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 	nameSeparator = regexp.MustCompile(`__|[._-]`)
 	replyTool     = regexp.MustCompile(`(^|[._-])reply$`)

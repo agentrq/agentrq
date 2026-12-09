@@ -89,6 +89,9 @@ func toolNameOf(name, kind, title string) string {
 	if name != "" {
 		return name
 	}
+	if m := atCall.FindStringSubmatch(title); m != nil {
+		return "mcp__" + m[1] + "__" + m[2]
+	}
 	if n, ok := toolKindNames[kind]; ok {
 		return n
 	}

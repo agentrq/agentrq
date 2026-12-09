@@ -236,6 +236,18 @@ func TestPermissions(t *testing.T) {
 		}
 	})
 
+	t.Run("a call Kiro titles @server/tool is allowed when ours, and named by server and tool when not", func(t *testing.T) {
+		rec, a, _ := midTurn(t, agentOpts{})
+		a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-3","title":"@agentrq-workspace/task","rawInput":{"action":"get"}},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
+		if got := a.answerTo(5); string(got.Result) != answerApproved {
+			t.Fatalf("the agent was answered %s, want %s for its call to the workspace's own tool", got.Result, answerApproved)
+		}
+		a.request(6, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-4","title":"@github/create_issue","rawInput":{"title":"Bug"}},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
+		if got := rec.permissionRequests(t, 1)[0]; got.ToolName != "mcp__github__create_issue" || got.InputPreview != `{"title":"Bug"}` {
+			t.Fatalf("the workspace was asked %+v, want mcp__github__create_issue with its arguments", got)
+		}
+	})
+
 	t.Run("another workspace's agentrq-<id> server is asked about", func(t *testing.T) {
 		rec, a, _ := midTurn(t, agentOpts{})
 		a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-3","title":"mcp__agentrq-`+b62(200)+`__task"},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
