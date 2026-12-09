@@ -1106,6 +1106,24 @@ func TestStreamableNotificationInACall(t *testing.T) {
 	}
 }
 
+// In a session, a request stamped with the session's own revision in _meta is
+// served (goose stamps every request); a 2026-07-28 one is still refused.
+func TestStreamableSessionRequestWithItsRevisionInMeta(t *testing.T) {
+	h := shHandler(shServer(nil), nil)
+	id := shInitialize(t, h, "2025-11-25", "goose")
+	meta := func(v string) string {
+		return `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"` + v + `"}}}`
+	}
+	w := shDo(h, shReq(http.MethodPost, meta("2025-11-25"), "Mcp-Session-Id", id, "Mcp-Protocol-Version", "2025-11-25"))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"tools"`) {
+		t.Fatalf("a request with the session's revision in _meta answered %d %s", w.Code, w.Body.String())
+	}
+	w = shDo(h, shReq(http.MethodPost, meta("2026-07-28"), "Mcp-Session-Id", id, "Mcp-Protocol-Version", "2025-11-25"))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":-32022`) {
+		t.Fatalf("a 2026-07-28 request in a session answered %d %s", w.Code, w.Body.String())
+	}
+}
+
 // On a stateful server a 2026-07-28 request is refused with the revisions a
 // handshake can still reach; server/discover is the exception, and a method
 // nobody serves is 404 under that revision.

@@ -558,7 +558,10 @@ func (h *StreamableHTTPHandler) servePOST(w http.ResponseWriter, req *http.Reque
 			p.modern = true
 		}
 		metaVersion, _ := paramsMeta(r.Params)[MetaKeyProtocolVersion].(string)
-		if (r.IsCall() && version >= ProtocolVersion20260728) || metaVersion != "" {
+		// In a session, an older revision in _meta is no 2026-07-28 request:
+		// some clients (goose) stamp every request with the session's own.
+		metaModern := metaVersion != "" && (h.opts.Stateless || metaVersion >= ProtocolVersion20260728)
+		if (r.IsCall() && version >= ProtocolVersion20260728) || metaModern {
 			if !h.opts.Stateless && r.Method != methodDiscover {
 				legacy := slices.DeleteFunc(slices.Clone(server.versions), func(v string) bool { return v >= ProtocolVersion20260728 })
 				data, _ := json.Marshal(UnsupportedProtocolVersionData{Supported: legacy, Requested: version})
