@@ -251,6 +251,12 @@ func (p *projector) rememberCall(u toolCallUpdate) toolCall {
 	}
 	if len(u.RawInput) > 0 && string(u.RawInput) != "null" {
 		tc.rawInput = u.RawInput
+		if name, args, ok := providerCall(u.RawInput); ok {
+			tc.rawInput = args
+			if u.Name == nil {
+				tc.name = name
+			}
+		}
 	}
 	if u.Kind != nil {
 		tc.kind = *u.Kind

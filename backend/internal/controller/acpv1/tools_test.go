@@ -4,7 +4,10 @@
 
 package acpv1
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestWorkspaceTool(t *testing.T) {
 	offered := map[string]struct{}{"reply": {}, "saveMemory": {}, "updateTaskStatus": {}, "task": {}}
@@ -84,5 +87,23 @@ func TestAgentReply(t *testing.T) {
 				t.Errorf("agentReply(%q, %s) was (%q, %q, %v), want (%q, %q, %v)", c.tool, c.input, task, text, ok, c.task, c.text, c.ok)
 			}
 		})
+	}
+}
+
+func TestProviderCall(t *testing.T) {
+	for _, c := range []struct {
+		name, raw, call, args string
+		ok                    bool
+	}{
+		{"a stated call", `{"providerIdentifier":"github","toolName":"create_issue","args":{"t":1}}`, "mcp__github__create_issue", `{"t":1}`, true},
+		{"no args", `{"providerIdentifier":"github","toolName":"list"}`, "mcp__github__list", `{}`, true},
+		{"no server", `{"toolName":"list"}`, "", "", false},
+		{"an ordinary input", `{"path":"a.go"}`, "", "", false},
+		{"not an object", `"x"`, "", "", false},
+	} {
+		call, args, ok := providerCall(json.RawMessage(c.raw))
+		if call != c.call || string(args) != c.args || ok != c.ok {
+			t.Errorf("%s: (%q, %s, %v), want (%q, %s, %v)", c.name, call, args, ok, c.call, c.args, c.ok)
+		}
 	}
 }

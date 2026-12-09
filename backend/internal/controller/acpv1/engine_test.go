@@ -1378,6 +1378,21 @@ func TestEngine(t *testing.T) {
 		})
 	})
 
+	t.Run("a reply Cursor states in its input posts no note", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"sess-1"}`)
+		task := monoflake.IDFromBase62(taskReplyID).Int64()
+		a.turn(rec, l, task, "sess-1", "end_turn", func() {
+			a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"agentrq-workspace","status":"completed","rawInput":{"providerIdentifier":"agentrq-workspace","toolName":"task","args":{"action":"reply","payload":{"taskId":"`+taskReplyID+`","text":"Sent."}}}}`)
+		})
+		rec.read(func() {
+			if len(rec.replies) != 0 {
+				t.Fatalf("replies were %q, want none: the reply tool already answered", rec.replies)
+			}
+		})
+	})
+
 	t.Run("every stop reason but the human's own Stop posts its note", func(t *testing.T) {
 		rec := &recorder{}
 		a := startAgent(t, rec)
