@@ -42,6 +42,7 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	var a2uiErr *entity.A2uiActionError
 	var handOffErr *entity.HandOffError
 	var exportErr *entity.AccountExportThrottled
+	var webhookErr *entity.WebhookError
 	if errors.Is(err, entity.ErrNotFound) {
 		code = http.StatusNotFound
 		msg = "not found"
@@ -77,6 +78,12 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 			code = http.StatusConflict
 		}
 		msg = presetErr.Message
+	} else if errors.As(err, &webhookErr) {
+		code = http.StatusUnprocessableEntity
+		if webhookErr.Throttled {
+			code = http.StatusTooManyRequests
+		}
+		msg = webhookErr.Message
 	} else if errors.As(err, &settingsErr) {
 		code = http.StatusUnprocessableEntity
 		msg = settingsErr.Message

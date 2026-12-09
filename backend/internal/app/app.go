@@ -47,6 +47,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	"github.com/agentrq/agentrq/backend/internal/controller/terminalaccess"
+	"github.com/agentrq/agentrq/backend/internal/controller/webhook"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
@@ -186,7 +187,9 @@ type (
 			MaxTTLDays     int `yaml:"maxTtlDays"`
 		} `yaml:"pano"`
 		// Hooks turn requests from outside services into events.
-		Hooks    hook.Config `yaml:"hooks"`
+		Hooks hook.Config `yaml:"hooks"`
+		// Webhooks send a workspace's events to its endpoints.
+		Webhooks webhook.Config `yaml:"webhooks"`
 		Machines struct {
 			// How many agents one account may run on one of its machines,
 			// unless the machine sets its own; 0 is no cap.
@@ -253,6 +256,10 @@ type (
 		// gitQueue holds the queued git sync pushes, on disk, closed on
 		// shutdown once its workers stopped.
 		gitQueue fq.FileQueue
+		// webhooks sends the webhooks' deliveries from webhookQueue, on
+		// disk, closed on shutdown once its workers stopped.
+		webhooks     webhook.Controller
+		webhookQueue fq.FileQueue
 		// db is closed last on shutdown, when New opened it: closing waits
 		// for the background sweeps' queries in flight.
 		db         dbconn.DBConn
@@ -269,6 +276,10 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	hookSettings, err := cfg.Hooks.Settings()
+	if err != nil {
+		return nil, err
+	}
+	webhookSettings, err := cfg.Webhooks.Settings()
 	if err != nil {
 		return nil, err
 	}
@@ -484,6 +495,25 @@ func New(cfg Config) (*App, error) {
 		DeliveryRetention: hookSettings.DeliveryRetention,
 	})
 	hookCtrl.Start(appCtx)
+	webhookQueue, err := newWebhookQueue(cfg.Storage.StorageDir)
+	if err != nil {
+		return nil, fmt.Errorf("webhook queue: %w", err)
+	}
+	webhookCtrl := webhook.New(webhook.Params{
+		Repository: repo,
+		Snapshots:  webhookSnapshots{repo: repo},
+		PubSub:     pubsubSvc,
+		IDGen:      ids,
+		Queue:      webhookQueue,
+		Limiter:    rateLimiter,
+		TokenKey:   cfg.Auth.WorkspaceTokenKey,
+		Settings:   webhookSettings,
+	})
+	// What is still queued when it stops stays on disk, and is sent after
+	// the next start.
+	if err := webhookCtrl.Start(appCtx); err != nil {
+		return nil, fmt.Errorf("webhooks: %w", err)
+	}
 	teamCtrl := team.New(team.Params{
 		Repository:              repo,
 		IDGen:                   ids,
@@ -804,6 +834,7 @@ func New(cfg Config) (*App, error) {
 		SlackCtrl:        slackCtrl,
 		PushCtrl:         pushCtrl,
 		Hooks:            hookCtrl,
+		Webhooks:         webhookCtrl,
 		Teams:            teamCtrl,
 		TeamView:         teamViewCtrl,
 		AppConfig:        cfg.AppConfig,
@@ -958,7 +989,7 @@ func New(cfg Config) (*App, error) {
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, probes: probes, memq: mqSvc, gitQueue: gitQueue, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, probes: probes, memq: mqSvc, gitQueue: gitQueue, webhooks: webhookCtrl, webhookQueue: webhookQueue, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1258,6 +1289,12 @@ func (a *App) Shutdown(ctx context.Context) error {
 	if a.gitQueue != nil {
 		a.gitQueue.Close(ctx)
 	}
+	if a.webhooks != nil {
+		a.webhooks.Wait()
+	}
+	if a.webhookQueue != nil {
+		a.webhookQueue.Close(ctx)
+	}
 	if a.telemetry != nil {
 		a.telemetry.Close()
 	}
@@ -1365,6 +1402,8 @@ func migratedModels() []any {
 		&model.HookRegistration{},
 		&model.HookDelivery{},
 		&model.HookDeliveryKey{},
+		&model.Webhook{},
+		&model.WebhookDelivery{},
 		&model.Team{},
 		&model.TeamMember{},
 		&model.TeamInvitation{},

@@ -1604,6 +1604,7 @@ const (
 	ResourceHookRegistration
 	ResourceTeam
 	ResourceTeamSkill
+	ResourceWebhook
 )
 
 func (r ResourceType) String() string {
@@ -1630,6 +1631,8 @@ func (r ResourceType) String() string {
 		return "team"
 	case ResourceTeamSkill:
 		return "team_skill"
+	case ResourceWebhook:
+		return "webhook"
 	}
 	return "unknown"
 }
@@ -2077,7 +2080,22 @@ const (
 	// An issue report handed on to GitHub from the Report an issue dialog;
 	// browser-reported, since the report goes from the tab to GitHub.
 	ActionUIIssueReport Action = 171
+	// A workspace's webhooks: added, changed (a secret rotation too) and
+	// removed by a person, and turned off by the server after failing every
+	// delivery for a day. Emitted by the backend.
+	ActionWebhookCreate  Action = 172
+	ActionWebhookUpdate  Action = 173
+	ActionWebhookDelete  Action = 174
+	ActionWebhookDisable Action = 175
+	// An attempt to deliver an event to a webhook, under its outcome
+	// (WebhookDeliverOutcomes). Counted on Prometheus only: one per event
+	// per webhook would outgrow what a row tells.
+	ActionWebhookDeliver Action = 176
 )
+
+// WebhookDeliverOutcomes are how an attempt to deliver to a webhook ends:
+// the sub-actions ActionWebhookDeliver is counted under.
+var WebhookDeliverOutcomes = []string{"success", "failed"}
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
 // ActionHookReceive is counted under, named as its delivery's status.
@@ -2460,6 +2478,16 @@ func (a Action) String() string {
 		return "session_asking"
 	case ActionUIIssueReport:
 		return "ui_issue_report"
+	case ActionWebhookCreate:
+		return "webhook_create"
+	case ActionWebhookUpdate:
+		return "webhook_update"
+	case ActionWebhookDelete:
+		return "webhook_delete"
+	case ActionWebhookDisable:
+		return "webhook_disable"
+	case ActionWebhookDeliver:
+		return "webhook_deliver"
 	}
 	return "unknown"
 }

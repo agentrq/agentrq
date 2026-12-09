@@ -155,7 +155,8 @@ func (c *controller) primeHook(hook string) {
 // database: ones so frequent that a row each would outgrow what they tell,
 // and a failed git sync push, so a stored push is always one that happened.
 var notStored = map[fmt.Stringer]struct{}{
-	entity.ActionHookReceive: {},
+	entity.ActionHookReceive:    {},
+	entity.ActionWebhookDeliver: {},
 	crudSubAction{entity.ActionGitSyncPush, entity.GitSyncPushFailed}:     {},
 	crudSubAction{entity.ActionTeamGitSyncPush, entity.GitSyncPushFailed}: {},
 }
@@ -166,6 +167,7 @@ var crudSubActions = map[entity.Action][]string{
 	entity.ActionHookReceive:     entity.HookReceiveOutcomes,
 	entity.ActionGitSyncPush:     entity.GitSyncPushOutcomes,
 	entity.ActionTeamGitSyncPush: entity.GitSyncPushOutcomes,
+	entity.ActionWebhookDeliver:  entity.WebhookDeliverOutcomes,
 }
 
 // crudSubAction is the label a CRUD event's sub-action is counted under.
@@ -579,6 +581,16 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDSessionAsking
 	case entity.ActionUIIssueReport:
 		action = model.ActionIDUIIssueReport
+	case entity.ActionWebhookCreate:
+		action = model.ActionIDWebhookCreate
+	case entity.ActionWebhookUpdate:
+		action = model.ActionIDWebhookUpdate
+	case entity.ActionWebhookDelete:
+		action = model.ActionIDWebhookDelete
+	case entity.ActionWebhookDisable:
+		action = model.ActionIDWebhookDisable
+	case entity.ActionWebhookDeliver:
+		action = model.ActionIDWebhookDeliver
 	default:
 		return 0, false
 	}

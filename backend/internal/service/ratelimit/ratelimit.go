@@ -15,6 +15,7 @@ type Limiter interface {
 	AllowMessage(userID int64) bool
 	AllowTelemetry(userID int64) bool
 	AllowSkillImport(userID int64) bool
+	AllowWebhookVerification(userID int64) bool
 }
 
 type rotatingBucket struct {
@@ -29,6 +30,7 @@ type limiter struct {
 	messageRequests   map[int64]*rotatingBucket
 	telemetryRequests map[int64]*rotatingBucket
 	importRequests    map[int64]*rotatingBucket
+	verifyRequests    map[int64]*rotatingBucket
 }
 
 func New() Limiter {
@@ -38,6 +40,7 @@ func New() Limiter {
 		messageRequests:   make(map[int64]*rotatingBucket),
 		telemetryRequests: make(map[int64]*rotatingBucket),
 		importRequests:    make(map[int64]*rotatingBucket),
+		verifyRequests:    make(map[int64]*rotatingBucket),
 	}
 }
 
@@ -126,6 +129,24 @@ func (l *limiter) AllowSkillImport(userID int64) bool {
 	if !ok {
 		rb = &rotatingBucket{}
 		l.importRequests[userID] = rb
+	}
+
+	return allow(rb, now, 1, 5)
+}
+
+// AllowWebhookVerification caps an account's webhook verifications at one a
+// second and five a minute. Each makes the server call a URL the account
+// chose and wait for it, so without a cap the server is a tool for calling
+// someone else's endpoint.
+func (l *limiter) AllowWebhookVerification(userID int64) bool {
+	l.Lock()
+	defer l.Unlock()
+
+	now := time.Now().Unix()
+	rb, ok := l.verifyRequests[userID]
+	if !ok {
+		rb = &rotatingBucket{}
+		l.verifyRequests[userID] = rb
 	}
 
 	return allow(rb, now, 1, 5)

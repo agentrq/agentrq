@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/controller/webhook"
 	"github.com/mustafaturan/fq"
 )
 
@@ -24,4 +25,18 @@ func newGitSyncQueue(storageDir string) (fq.FileQueue, error) {
 		return nil, err
 	}
 	return fq.New(fq.Params{Path: dir, Queues: crud.GitSyncQueues})
+}
+
+// webhookQueueDir is the queue folder's subfolder the webhooks' queue keeps
+// its files in, apart from the git sync's.
+const webhookQueueDir = "webhooks"
+
+// newWebhookQueue opens the webhooks' queue under storageDir, so the
+// deliveries queued before a restart are sent after it.
+func newWebhookQueue(storageDir string) (fq.FileQueue, error) {
+	dir := filepath.Join(storageDir, queueDir, webhookQueueDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	return fq.New(fq.Params{Path: dir, Queues: webhook.Queues})
 }

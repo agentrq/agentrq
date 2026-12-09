@@ -1077,3 +1077,7 @@ func (c *controller) fromModelPanoFile(f model.PanoFile) entity.PanoFile {
 		URL:         storage.PublicURL(c.panoStorage, f.StorageID),
 	}
 }
+
+// PanoDocEntity is a Pano doc's row as the API's entity, without its
+// markdown, files and comments: what a webhook event about it carries.
+func PanoDocEntity(d model.PanoDoc) entity.PanoDoc { return fromModelPanoDoc(d) }

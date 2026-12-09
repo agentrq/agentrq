@@ -1060,6 +1060,14 @@ const (
 	ActionIDSessionAsking
 	// An issue report handed on to GitHub; browser-reported.
 	ActionIDUIIssueReport
+	// A workspace's webhook added, changed, removed, or turned off for
+	// failing; emitted by the backend.
+	ActionIDWebhookCreate
+	ActionIDWebhookUpdate
+	ActionIDWebhookDelete
+	ActionIDWebhookDisable
+	// An attempt to deliver to a webhook; counted on Prometheus only.
+	ActionIDWebhookDeliver
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,
