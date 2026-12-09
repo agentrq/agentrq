@@ -142,6 +142,22 @@ func TestToolCallRows(t *testing.T) {
 		}
 	})
 
+	t.Run("a call Cursor states in its input is named by server and tool, and the workspace's own is not recorded", func(t *testing.T) {
+		rec, a, l := midTurn(t, agentOpts{})
+		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"agentrq-workspace","status":"in_progress","rawInput":{"providerIdentifier":"agentrq-workspace","toolName":"task","args":{"action":"get"}}}`)
+		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c2","title":"github","status":"in_progress","rawInput":{"providerIdentifier":"github","toolName":"create_issue"}}`)
+		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c3","title":"Named","name":"own_name","status":"in_progress","rawInput":{"providerIdentifier":"github","toolName":"list","args":{"a":1}}}`)
+		a.sync(l)
+		calls, _ := rec.rows()
+		want := []recordedCall{
+			{42, 100, agentlink.ToolCall{ToolName: "mcp__github__create_issue", Description: "github", InputPreview: "{}", Status: "running"}},
+			{42, 101, agentlink.ToolCall{ToolName: "own_name", Description: "Named", InputPreview: `{"a":1}`, Status: "running"}},
+		}
+		if !slices.Equal(calls, want) {
+			t.Fatalf("the rows were %+v, want %+v", calls, want)
+		}
+	})
+
 	t.Run("the workspace's own tools and an idle session's calls are not recorded", func(t *testing.T) {
 		rec, a, l := midTurn(t, agentOpts{})
 		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"c1","title":"mcp__agentrq-workspace__task","status":"in_progress","rawInput":{"action":"get"}}`)

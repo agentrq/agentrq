@@ -223,6 +223,19 @@ func TestPermissions(t *testing.T) {
 		})
 	})
 
+	t.Run("a call Cursor states in its input is asked about by server, tool and arguments", func(t *testing.T) {
+		rec, a, _ := midTurn(t, agentOpts{})
+		a.update("sess-1", `{"sessionUpdate":"tool_call","toolCallId":"call-3","title":"agentrq-workspace","status":"pending","rawInput":{"providerIdentifier":"agentrq-workspace","toolName":"task","args":{"action":"get"}}}`)
+		a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-3","rawInput":{}},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
+		if got := a.answerTo(5); string(got.Result) != answerApproved {
+			t.Fatalf("the agent was answered %s, want %s for its call to the workspace's own tool", got.Result, answerApproved)
+		}
+		a.request(6, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-4","title":"github","rawInput":{"providerIdentifier":"github","toolName":"create_issue","args":{"title":"Bug"}}},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)
+		if got := rec.permissionRequests(t, 1)[0]; got.ToolName != "mcp__github__create_issue" || got.InputPreview != `{"title":"Bug"}` {
+			t.Fatalf("the workspace was asked %+v, want mcp__github__create_issue with its arguments", got)
+		}
+	})
+
 	t.Run("another workspace's agentrq-<id> server is asked about", func(t *testing.T) {
 		rec, a, _ := midTurn(t, agentOpts{})
 		a.request(5, methodRequestPermission, `{"sessionId":"sess-1","toolCall":{"toolCallId":"call-3","title":"mcp__agentrq-`+b62(200)+`__task"},"options":[{"optionId":"approved","name":"Yes","kind":"allow_once"}]}`)

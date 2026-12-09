@@ -43,6 +43,12 @@ func (e *engineV1) requestPermission(ctx context.Context, params json.RawMessage
 	known := s.proj.toolCall(req.ToolCall.ToolCallID)
 	title, rawInput := describeToolCall(known, req.ToolCall)
 	name := deref(req.ToolCall.Name)
+	if called, args, ok := providerCall(rawInput); ok {
+		rawInput = args
+		if name == "" {
+			name = called
+		}
+	}
 	if name == "" {
 		name = known.name
 	}
@@ -144,7 +150,7 @@ func (e *engineV1) permissionWait() time.Duration {
 // "Unknown Tool" — some agents send the request with nothing but the id.
 func describeToolCall(known toolCall, tc toolCallUpdate) (string, json.RawMessage) {
 	raw := tc.RawInput
-	if len(raw) == 0 || string(raw) == "null" {
+	if len(raw) == 0 || string(raw) == "null" || (string(raw) == "{}" && len(known.rawInput) > 0) {
 		raw = known.rawInput
 	}
 	for _, title := range []string{deref(tc.Title), known.title, deref(tc.Name), known.name} {
