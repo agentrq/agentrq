@@ -34,7 +34,9 @@ type jsonAgents struct {
 }
 
 type jsonModels struct {
-	Models []wire.AcpModel `json:"models"`
+	Models      []wire.AcpModel `json:"models"`
+	Modes       []wire.AcpMode  `json:"modes"`
+	CurrentMode string          `json:"currentMode"`
 }
 
 // ListAcpAgents asks the gateway what it can run.
@@ -66,7 +68,8 @@ func ListAcpAgents(ctx context.Context) []wire.AcpAgent {
 	return parsed.Agents
 }
 
-// ListAcpModels asks the gateway what one agent supports.
+// ListAcpModels asks the gateway what one agent supports: its models, and the
+// session modes it offers (an older gateway lists none).
 //
 // Unlike --list-agents, --list-models opens a real agent session and so
 // needs a workspace: the gateway loads .mcp.json from dir before it ever gets
@@ -85,9 +88,9 @@ func ListAcpAgents(ctx context.Context) []wire.AcpAgent {
 // is checked the same way before os/exec sees it — refusing anything that is
 // not a plain identifier is what stops a value being read as a flag by the
 // process being run.
-func ListAcpModels(ctx context.Context, dir, agent string) []wire.AcpModel {
+func ListAcpModels(ctx context.Context, dir, agent string) wire.AcpModelsList {
 	if err := checkParam("agent", agent); err != nil {
-		return nil
+		return wire.AcpModelsList{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, listModelsTimeout)
 	defer cancel()
@@ -100,11 +103,11 @@ func ListAcpModels(ctx context.Context, dir, agent string) []wire.AcpModel {
 	cmd.Env = env
 	out, err := cmd.Output()
 	if err != nil {
-		return nil
+		return wire.AcpModelsList{}
 	}
 	var parsed jsonModels
 	if err := json.Unmarshal(out, &parsed); err != nil {
-		return nil
+		return wire.AcpModelsList{}
 	}
-	return parsed.Models
+	return wire.AcpModelsList{Models: parsed.Models, Modes: parsed.Modes, CurrentMode: parsed.CurrentMode}
 }

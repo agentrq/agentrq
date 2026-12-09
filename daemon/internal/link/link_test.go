@@ -646,9 +646,10 @@ func TestListAcpModelsRepliesWithTheAgentAndModels(t *testing.T) {
 	h := start(t, b)
 
 	var gotDir, gotAgent string
-	h.link.ListAcpModels = func(_ context.Context, dir, agent string) []wire.AcpModel {
+	h.link.ListAcpModels = func(_ context.Context, dir, agent string) wire.AcpModelsList {
 		gotDir, gotAgent = dir, agent
-		return []wire.AcpModel{{ID: "gpt-5.5", Name: "5.5", Current: true}}
+		return wire.AcpModelsList{Models: []wire.AcpModel{{ID: "gpt-5.5", Name: "5.5", Current: true}},
+			Modes: []wire.AcpMode{{ID: "plan", Name: "Plan"}}, CurrentMode: "plan"}
 	}
 
 	f, err := wire.ControlFrame(wire.Control{
@@ -673,7 +674,7 @@ func TestListAcpModelsRepliesWithTheAgentAndModels(t *testing.T) {
 	if err := json.Unmarshal(replies[0].Body, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Agent != "codex-acp" || len(got.Models) != 1 || got.Models[0].ID != "gpt-5.5" {
+	if got.Agent != "codex-acp" || len(got.Models) != 1 || got.Models[0].ID != "gpt-5.5" || len(got.Modes) != 1 || got.CurrentMode != "plan" {
 		t.Errorf("AcpModelsList = %+v", got)
 	}
 }

@@ -75,6 +75,7 @@ func (l *Link) Restore(ctx context.Context, conn *Conn, s restore.Session) {
 		Effort:          s.Effort,
 		Autocompact:     s.Autocompact,
 		Agent:           s.Agent,
+		Mode:            s.Mode,
 		AllowUnverified: s.AllowUnverified,
 		ACPVersion:      s.ACPVersion,
 	})
@@ -97,6 +98,7 @@ func (l *Link) Restore(ctx context.Context, conn *Conn, s restore.Session) {
 			Effort:          s.Effort,
 			Autocompact:     s.Autocompact,
 			Agent:           s.Agent,
+			Mode:            s.Mode,
 			AllowUnverified: s.AllowUnverified,
 			ACPVersion:      s.ACPVersion,
 		},

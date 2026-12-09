@@ -59,7 +59,11 @@ type (
 		ForkMerger forkMerger
 		// Launcher starts an agent on a machine; CoreMCP's launchAgent runs
 		// the same one.
-		Launcher         agentLauncher
+		Launcher agentLauncher
+		// ACPModeAsks says whether a session mode an agent lists, by its id
+		// and name, still asks before a tool runs: the native ACP engine's
+		// rule, which only app may import. Nil keeps every mode.
+		ACPModeAsks      func(id, name string) bool
 		BaseURL          string
 		MCPBaseURL       string
 		Domain           string
@@ -125,6 +129,7 @@ type (
 		bus              *eventbus.Bus
 		forks            forkMerger
 		launcher         agentLauncher
+		acpModeAsks      func(id, name string) bool
 		baseURL          string
 		mcpBaseURL       string
 		domain           string
@@ -180,6 +185,7 @@ func New(p Params) (Handler, error) {
 		bus:              p.EventBus,
 		forks:            p.ForkMerger,
 		launcher:         p.Launcher,
+		acpModeAsks:      p.ACPModeAsks,
 		baseURL:          p.BaseURL,
 		mcpBaseURL:       p.MCPBaseURL,
 		domain:           p.Domain,

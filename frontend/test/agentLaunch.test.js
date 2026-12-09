@@ -369,6 +369,11 @@ describe('launchParamsPayload', () => {
     expect(launchParamsPayload('claude-code', { model: 'opus', acpVersion: '1', effort: '' })).toEqual({ model: 'opus' })
   })
 
+  it('the gateway payload carries the mode when chosen, and Claude Code never', () => {
+    expect(launchParamsPayload('acp-gateway', { agent: 'a', mode: 'plan' })).toEqual({ agent: 'a', mode: 'plan' })
+    expect(launchParamsPayload('claude-code', { mode: 'plan' })).toEqual({})
+  })
+
   it('the gateway payload carries the effort when chosen', () => {
     expect(launchParamsPayload('acp-gateway', { agent: 'a', effort: 'high' })).toEqual({ agent: 'a', effort: 'high' })
     expect(launchParamsPayload('acp-gateway', { agent: 'a', effort: '' })).toEqual({ agent: 'a' })
@@ -1306,6 +1311,43 @@ describe('the models the machine lists for the picked agent', () => {
     await flush()
     expect(fetchAcpModels).toHaveBeenLastCalledWith('ws2', 'm1', 'goose')
     expect(h.l.params.value.allowUnverified).toBe(true)
+  })
+
+  it("lists the agent's session modes worth a choice, the one it opens in, and drops a mode picked for another agent", async () => {
+    const modes = [{ id: 'agent', name: 'Agent' }, { name: 'nameless' }, { id: 'plan', name: 'Plan' }]
+    const fetchAcpModels = vi.fn().mockResolvedValueOnce({ models: [], modes, currentMode: 'agent' }).mockResolvedValue({ models: [], modes: [{ id: 'default' }] })
+    const h = harness({ deps: { fetchAcpModels } })
+    h.l.workspaceId.value = 'ws1'
+    h.l.kind.value = 'acp-gateway'
+    h.l.params.value = { ...h.l.params.value, agent: 'cursor' }
+    await flush()
+    expect(h.l.acpModes.value).toEqual([{ id: 'agent', name: 'Agent' }, { id: 'plan', name: 'Plan' }])
+    expect(h.l.acpCurrentMode.value).toBe('agent')
+
+    h.l.params.value.mode = 'plan'
+    h.l.params.value = { ...h.l.params.value, agent: 'gemini' }
+    await flush()
+    expect(h.l.params.value.mode).toBe('')
+    // One mode is no choice, and none is said to be current.
+    expect(h.l.acpModes.value).toEqual([])
+    expect(h.l.acpCurrentMode.value).toBe('')
+
+    fetchAcpModels.mockRejectedValueOnce(new Error('offline'))
+    h.l.params.value = { ...h.l.params.value, agent: 'cursor' }
+    await flush()
+    expect(h.l.acpModes.value).toEqual([])
+  })
+
+  it('launches the gateway in the picked mode', async () => {
+    const h = harness()
+    await h.l.load()
+    h.l.workspaceId.value = 'ws1'
+    h.l.kind.value = 'acp-gateway'
+    h.l.params.value = { ...h.l.params.value, agent: 'cursor', model: '', mode: 'plan' }
+    await flush()
+    h.l.params.value.mode = 'plan'
+    await h.l.launch()
+    expect(h.deps.launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ kind: 'acp-gateway', agent: 'cursor', mode: 'plan' }))
   })
 
   it("never makes Claude Code wait for the machine's agent list", async () => {

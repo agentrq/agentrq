@@ -76,6 +76,7 @@ func (r *Restarter) handOver(ctx context.Context, reason, to string, install, un
 			Effort:          sess.Params.Effort,
 			Autocompact:     sess.Params.Autocompact,
 			Agent:           sess.Params.Agent,
+			Mode:            sess.Params.Mode,
 			AllowUnverified: sess.Params.AllowUnverified,
 			ACPVersion:      sess.Params.ACPVersion,
 			Cols:            sess.Cols,

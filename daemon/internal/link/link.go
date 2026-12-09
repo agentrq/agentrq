@@ -76,7 +76,7 @@ type Link struct {
 	// injected so a dispatch test does not have to shell out to npx. Nil
 	// defaults to the supervisor package's real implementation.
 	ListAcpAgents func(ctx context.Context) []wire.AcpAgent
-	ListAcpModels func(ctx context.Context, dir, agent string) []wire.AcpModel
+	ListAcpModels func(ctx context.Context, dir, agent string) wire.AcpModelsList
 
 	streams  *streams
 	viewers  *viewerCount
@@ -554,11 +554,12 @@ func (l *Link) listAcpModels(ctx context.Context, conn *Conn, c wire.Control) {
 	if fn == nil {
 		fn = supervisor.ListAcpModels
 	}
-	models := fn(ctx, req.Dir, req.Agent)
+	list := fn(ctx, req.Dir, req.Agent)
+	list.Agent = req.Agent
 	_ = conn.Control(wire.Control{
 		ID:   c.ID,
 		Op:   wire.OpAcpModels,
-		Body: mustJSON(wire.AcpModelsList{Agent: req.Agent, Models: models}),
+		Body: mustJSON(list),
 	})
 }
 

@@ -168,7 +168,7 @@ export function pickLabel(models, sel) {
  * `launcher` is what `useAgentLaunch` or `useWorkspaceAgentLaunch` returns.
  */
 export function useLaunchPicker(launcher, getWorkspaceId) {
-  const { kind, params, acpAgents, acpModels, modelsLoading, claudeModels, pickAcpAgent } = launcher
+  const { kind, params, acpAgents, acpModels, acpModes, acpCurrentMode, modelsLoading, claudeModels, pickAcpAgent } = launcher
   const used = usedAcpAgents()
   // Agents picked here stay on the rail after another is picked.
   const picked = ref([])
@@ -222,5 +222,15 @@ export function useLaunchPicker(launcher, getWorkspaceId) {
 
   const label = computed(() => pickLabel(models.value, selection.value))
 
-  return { selection, agents, agent, models, autocompacts, loading, modelsNote, recall, label }
+  // An ACP agent's session modes, as its probe listed them, and the one it
+  // starts in: the pick, else the agent's own.
+  const modes = computed(() => (isClaudeCode.value ? [] : acpModes.value))
+  const mode = computed({
+    get: () => params.value.mode || acpCurrentMode.value,
+    set: (id) => {
+      params.value = { ...params.value, mode: id }
+    },
+  })
+
+  return { selection, agents, agent, models, autocompacts, loading, modelsNote, recall, label, modes, mode }
 }

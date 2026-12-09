@@ -52,6 +52,8 @@ type Session struct {
 	// Autocompact is claude-code's auto-compact window, blank for the default.
 	Autocompact string `json:"autocompact,omitempty"`
 	Agent       string `json:"agent,omitempty"`
+	// Mode is the acp-gateway's session mode, blank for the agent's own.
+	Mode string `json:"mode,omitempty"`
 	// AllowUnverified is the acp-gateway's consent to an unchecked install.
 	AllowUnverified bool `json:"allowUnverified,omitempty"`
 	// ACPVersion is the acp-gateway's native ACP version, blank for classic.

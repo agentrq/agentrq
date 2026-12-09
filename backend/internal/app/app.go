@@ -789,6 +789,7 @@ func New(cfg Config) (*App, error) {
 		EventBus:         bus,
 		ForkMerger:       forkMerger,
 		Launcher:         launcher,
+		ACPModeAsks:      acpv1.ModeAsks,
 		BaseURL:          cfg.App.BaseURL,
 		MCPBaseURL:       cfg.App.BaseURL,
 		Domain:           cfg.App.Domain,

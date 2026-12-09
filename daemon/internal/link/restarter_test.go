@@ -218,7 +218,7 @@ func TestARestartKeepsTheGatewaysNativeACPMode(t *testing.T) {
 	}
 	h := start(t, b, rig.option)
 	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
-		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Agent: "a", ACPVersion: "1",
+		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Agent: "a", ACPVersion: "1", Mode: "plan",
 		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
 	waitFor(t, func() bool { return slices.Contains(h.link.Supervisor.Running("work"), uint64(7)) }, "the session never started")
@@ -226,8 +226,8 @@ func TestARestartKeepsTheGatewaysNativeACPMode(t *testing.T) {
 	b.send(t, controlFrame(t, wire.OpRestart, struct{}{}))
 	waitFor(t, func() bool { return rig.count() == 1 }, "the daemon never restarted")
 
-	if len(note.Sessions) != 1 || note.Sessions[0].ACPVersion != "1" {
-		t.Errorf("the note said %+v, want one session with acpVersion 1", note)
+	if len(note.Sessions) != 1 || note.Sessions[0].ACPVersion != "1" || note.Sessions[0].Mode != "plan" {
+		t.Errorf("the note said %+v, want one session with acpVersion 1 in plan mode", note)
 	}
 }
 

@@ -22,7 +22,7 @@ describe('launchAgent', () => {
     expect(url).toBe('/api/v1/workspaces/ws1/agent')
     expect(init.method).toBe('POST')
     expect(body).toEqual({
-      machineId: 'm1', kind: 'claude-code', model: '', effort: '', autocompact: '', agent: '', allowUnverified: false, acpVersion: '', cols: 0, rows: 0,
+      machineId: 'm1', kind: 'claude-code', model: '', effort: '', autocompact: '', agent: '', mode: '', allowUnverified: false, acpVersion: '', cols: 0, rows: 0,
     })
   })
 

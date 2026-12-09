@@ -54,6 +54,7 @@ const SESSIONS = [
 
 let launchResult = { session: { id: 'sess-9', kind: 'claude-code', status: 'starting' } }
 const launchAgent = vi.fn(() => Promise.resolve(launchResult))
+let modelsAnswer = { agent: '', models: [] }
 const recordTelemetry = vi.fn()
 
 vi.mock('../src/api', () => ({
@@ -68,7 +69,7 @@ vi.mock('../src/api', () => ({
         { id: 'crow-cli', name: 'crow-cli', runtimes: ['binary'], unverified: true },
       ],
     }),
-  fetchAcpModels: () => Promise.resolve({ agent: '', models: [] }),
+  fetchAcpModels: () => Promise.resolve(modelsAnswer),
   recordTelemetry: (...args) => recordTelemetry(...args),
   TELEMETRY_UI_ACP_AGENT_PICK: 'ui_acp_agent_pick',
   updateMachine: vi.fn(),
@@ -215,6 +216,26 @@ describe('MachineDetailView: starting an agent', () => {
 
     expect(launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ kind: 'acp-gateway', effort: 'max' }))
     localStorage.clear()
+  })
+
+  it("offers the agent's session modes under the picker, and a launch starts in the one picked", async () => {
+    localStorage.clear()
+    launchResult = { session: { id: 'sess-10', kind: 'acp-gateway', status: 'starting' } }
+    modelsAnswer = { agent: 'codex-acp', models: [], currentMode: 'agent', modes: [{ id: 'agent', name: 'Agent' }, { id: 'ask', name: 'Ask' }] }
+    try {
+      const { el, choose, clickStart, clickTab } = await mount()
+      await clickTab('New Session')
+      await choose('launch-workspace-ws1')
+      await choose('[data-agent=codex-acp]')
+      const ask = el.querySelector('[data-test=agent-picker-modes] [data-test=agent-picker-mode-ask] input')
+      ask.checked = true
+      ask.dispatchEvent(new Event('change', { bubbles: true }))
+      await clickStart()
+      expect(launchAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({ kind: 'acp-gateway', mode: 'ask' }))
+    } finally {
+      modelsAnswer = { agent: '', models: [] }
+      localStorage.clear()
+    }
   })
 
   it('sends the model and effort chosen in the picker for Claude Code', async () => {

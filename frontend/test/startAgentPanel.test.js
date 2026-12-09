@@ -38,6 +38,7 @@ vi.mock('../src/useEventBus', () => ({
 let machines = []
 const LOCAL_AGENTS = [{ id: 'local-acp', name: 'Local' }]
 let acpAgents = LOCAL_AGENTS
+let modelsAnswer = { agent: '', models: [] }
 // Set to a pending promise to hold the machine's agent list back.
 let agentsGate = null
 const launchAgent = vi.fn(() => Promise.resolve({ session: { id: 'sess-9' } }))
@@ -45,7 +46,7 @@ vi.mock('../src/api', () => ({
   fetchMachines: () => Promise.resolve({ machines }),
   launchAgent: (...args) => launchAgent(...args),
   fetchAcpAgents: () => agentsGate ?? Promise.resolve({ agents: acpAgents }),
-  fetchAcpModels: () => Promise.resolve({ agent: '', models: [] }),
+  fetchAcpModels: () => Promise.resolve(modelsAnswer),
   fetchWorkspaces: () => Promise.resolve({ workspaces: [] }),
   recordTelemetry: (...args) => recordTelemetry(...args),
   TELEMETRY_UI_ACP_AGENT_PICK: 'ui_acp_agent_pick',
@@ -370,6 +371,32 @@ describe('StartAgentPanel', () => {
     // Remembered for this workspace, so its next launch opens on it.
     expect(JSON.parse(localStorage.getItem('agentrq:lastLaunch')).ws1.params['claude-code'].autocompact).toBe('600k')
     localStorage.clear()
+  })
+
+  it("offers an ACP agent's session modes under the picker, saying what each does, and starts in the one picked", async () => {
+    localStorage.clear()
+    modelsAnswer = { agent: 'codex-acp', models: [], currentMode: 'agent', modes: [
+      { id: 'agent', name: 'Agent', description: 'Full agent capabilities' },
+      { id: 'plan', name: 'Plan', description: 'Read-only planning' },
+    ] }
+    try {
+      const { el, pick, start } = await mountOpen({ workspace: WORKSPACE }, [ONLINE])
+      expect(el.querySelector('[data-test=agent-picker-modes]')).toBeNull()
+      await pick('[data-agent=codex-acp]')
+      const row = el.querySelector('[data-test=agent-picker-modes]')
+      expect(row.querySelector('input:checked').value).toBe('agent')
+      expect(row.querySelector('[data-test=agent-picker-mode-note]').textContent).toBe('Full agent capabilities')
+      const plan = row.querySelector('[data-test=agent-picker-mode-plan] input')
+      plan.checked = true
+      plan.dispatchEvent(new Event('change', { bubbles: true }))
+      await settle()
+      expect(row.querySelector('[data-test=agent-picker-mode-note]').textContent).toBe('Read-only planning')
+      await start()
+      expect(launchAgent).toHaveBeenLastCalledWith('ws1', expect.objectContaining({ kind: 'acp-gateway', agent: 'codex-acp', mode: 'plan' }))
+    } finally {
+      modelsAnswer = { agent: '', models: [] }
+      localStorage.clear()
+    }
   })
 
   it('the ACP gateway form offers an effort and no protocol, and a launch sends the effort', async () => {

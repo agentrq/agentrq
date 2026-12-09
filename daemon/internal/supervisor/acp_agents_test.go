@@ -45,8 +45,8 @@ func TestListAcpAgentsFailsOpenWithNoNpx(t *testing.T) {
 
 func TestListAcpModelsFailsOpenWithNoNpx(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	if got := ListAcpModels(context.Background(), t.TempDir(), "codex-acp"); got != nil {
-		t.Errorf("ListAcpModels = %v, want nil with no npx on PATH", got)
+	if got := ListAcpModels(context.Background(), t.TempDir(), "codex-acp"); !reflect.DeepEqual(got, wire.AcpModelsList{}) {
+		t.Errorf("ListAcpModels = %v, want nothing with no npx on PATH", got)
 	}
 }
 
@@ -79,10 +79,24 @@ func TestListAcpModelsParsesTheGatewaysJSON(t *testing.T) {
 	fakeNpx(t, `{"agent":"codex-acp","models":[{"id":"gpt-5.6-terra","name":"5.6 Terra","description":"Balanced","current":false},{"id":"gpt-5.5","name":"5.5","description":"","current":true}]}`)
 
 	got := ListAcpModels(context.Background(), t.TempDir(), "codex-acp")
-	want := []wire.AcpModel{
+	want := wire.AcpModelsList{Models: []wire.AcpModel{
 		{ID: "gpt-5.6-terra", Name: "5.6 Terra", Description: "Balanced", Current: false},
 		{ID: "gpt-5.5", Name: "5.5", Current: true},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ListAcpModels = %+v, want %+v", got, want)
 	}
+}
+
+// A gateway that lists the agent's session modes has them passed on, with the
+// one a new session opens in.
+func TestListAcpModelsPassesOnTheModes(t *testing.T) {
+	fakeNpx(t, `{"agent":"cursor acp","models":[],"modes":[{"id":"agent","name":"Agent","description":"Full tool access"},{"id":"plan","name":"Plan"}],"currentMode":"agent"}`)
+
+	got := ListAcpModels(context.Background(), t.TempDir(), "cursor")
+	want := wire.AcpModelsList{Models: []wire.AcpModel{}, Modes: []wire.AcpMode{
+		{ID: "agent", Name: "Agent", Description: "Full tool access"}, {ID: "plan", Name: "Plan"},
+	}, CurrentMode: "agent"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ListAcpModels = %+v, want %+v", got, want)
 	}
@@ -95,8 +109,8 @@ func TestListAcpModelsParsesTheGatewaysJSON(t *testing.T) {
 func TestListAcpModelsRefusesAnUnsafeAgentWithoutRunningAnything(t *testing.T) {
 	t.Setenv("PATH", "") // if this ran anything, there would be nothing to run it with
 	for _, agent := range []string{"", "-x", "--dangerously-skip-permissions", "a b"} {
-		if got := ListAcpModels(context.Background(), t.TempDir(), agent); got != nil {
-			t.Errorf("ListAcpModels(%q) = %v, want nil", agent, got)
+		if got := ListAcpModels(context.Background(), t.TempDir(), agent); !reflect.DeepEqual(got, wire.AcpModelsList{}) {
+			t.Errorf("ListAcpModels(%q) = %v, want nothing", agent, got)
 		}
 	}
 }

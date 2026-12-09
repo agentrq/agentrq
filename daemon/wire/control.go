@@ -355,6 +355,10 @@ type StartSession struct {
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
 	Agent  string `json:"agent,omitempty"`
+	// Mode is the session mode an acp-gateway's agent opens its sessions in
+	// (such as "plan"), blank for the agent's own. An older daemon drops it
+	// and the agent opens in its default mode.
+	Mode string `json:"mode,omitempty"`
 	// Autocompact is claude-code's auto-compact window, such as "600k";
 	// blank is the daemon's default. A value needs [CapabilityAutocompact].
 	Autocompact string `json:"autocompact,omitempty"`
@@ -454,11 +458,22 @@ type AcpModel struct {
 	Current     bool   `json:"current,omitempty"`
 }
 
+// AcpMode is one session mode from the same listing: what the agent's
+// sessions may run in, such as Cursor's agent, plan and ask.
+type AcpMode struct {
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
 // AcpModelsList answers [OpListAcpModels], empty for the same reasons
-// [AcpAgentsList] is.
+// [AcpAgentsList] is. Modes and CurrentMode are the agent's session modes, and
+// the one a new session opens in; an older gateway lists none.
 type AcpModelsList struct {
-	Agent  string     `json:"agent"`
-	Models []AcpModel `json:"models,omitempty"`
+	Agent       string     `json:"agent"`
+	Models      []AcpModel `json:"models,omitempty"`
+	Modes       []AcpMode  `json:"modes,omitempty"`
+	CurrentMode string     `json:"currentMode,omitempty"`
 }
 
 // SessionState reports a session's lifecycle to the backend.

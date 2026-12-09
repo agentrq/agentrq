@@ -107,6 +107,9 @@ type (
 		Effort      string
 		Autocompact string
 		Agent       string
+		// Mode is the session mode an ACP gateway's agent opens its sessions
+		// in, blank for the agent's own.
+		Mode string
 		// AllowUnverified is the person's consent to the acp-gateway installing
 		// an agent the registry publishes no checksum for.
 		AllowUnverified bool
@@ -299,6 +302,7 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 		Effort:          rq.Effort,
 		Autocompact:     rq.Autocompact,
 		Agent:           rq.Agent,
+		Mode:            rq.Mode,
 		AllowUnverified: rq.AllowUnverified,
 		ACPVersion:      rq.ACPVersion,
 		Cols:            rq.Cols,

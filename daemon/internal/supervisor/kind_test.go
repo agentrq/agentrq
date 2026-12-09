@@ -310,6 +310,8 @@ func TestTheGatewayStartsInNativeACPMode(t *testing.T) {
 			"npx -y @agentrq/acp-gateway@latest --agent claude-acp --model opus --effort high"},
 		{"blank passes the effort too", Params{Agent: "claude-acp", Effort: "high"},
 			"npx -y @agentrq/acp-gateway@latest --agent claude-acp --effort high"},
+		{"the mode goes after the effort", Params{Agent: "cursor", Effort: "high", Mode: "plan"},
+			"npx -y @agentrq/acp-gateway@latest --agent cursor --effort high --mode plan"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, err := Resolve(KindACPGateway, tc.p)
@@ -320,6 +322,15 @@ func TestTheGatewayStartsInNativeACPMode(t *testing.T) {
 				t.Errorf("argv = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A mode is an identifier: one that could be read as a flag is refused.
+func TestTheGatewayRefusesAnUnsafeMode(t *testing.T) {
+	for _, mode := range []string{"-x", "--yolo", "a b"} {
+		if _, err := Resolve(KindACPGateway, Params{Agent: "cursor", Mode: mode}); !errors.Is(err, ErrBadParameter) {
+			t.Errorf("mode %q: err = %v, want ErrBadParameter", mode, err)
+		}
 	}
 }
 
