@@ -23,11 +23,14 @@
       {{ deliveries.length ? 'No failed deliveries in what is loaded.' : 'Nothing sent in the last 3 days. Send a test event to see one here.' }}
     </p>
     <ul v-else class="rounded-sm border border-gray-100 dark:border-zinc-800 divide-y divide-gray-100 dark:divide-zinc-800">
-      <li v-for="d in shown" :key="d.id" data-test="webhook-delivery" class="flex items-center gap-x-3 px-3 py-2.5 min-w-0">
+      <!-- On a phone the answer and time take a second line, under the event. -->
+      <li v-for="d in shown" :key="d.id" data-test="webhook-delivery" class="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1 px-3 py-2.5 min-w-0">
         <span data-test="webhook-delivery-state" :class="[PILL, deliveryPill(deliveryState(d.status))]">{{ deliveryState(d.status) }}</span>
         <span class="flex-1 min-w-0 font-mono text-[11px] font-semibold text-gray-800 dark:text-zinc-200 truncate">{{ d.eventType }}</span>
-        <span data-test="webhook-delivery-status" class="shrink-0 text-[11px] font-bold tabular-nums" :class="responseTone(d.status)">{{ statusText(d.status) }}</span>
-        <span class="shrink-0 sm:w-28 text-right text-[11px] tabular-nums text-gray-500 dark:text-zinc-400">{{ when(d.createdAt) }}</span>
+        <span class="basis-full sm:basis-auto flex items-center gap-3 pl-[6.5rem] sm:pl-0 text-[11px] tabular-nums">
+          <span data-test="webhook-delivery-status" class="font-bold" :class="responseTone(d.status)">{{ statusText(d.status) }}</span>
+          <span class="sm:w-28 sm:text-right text-gray-500 dark:text-zinc-400">{{ when(d.createdAt) }}</span>
+        </span>
       </li>
     </ul>
 
@@ -50,7 +53,8 @@ const props = defineProps({
 })
 
 const HEADING = 'text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest'
-const PILL = 'shrink-0 px-1.5 py-0.5 rounded-sm text-[10px] font-black uppercase tracking-widest'
+// One width for every state, so the event types line up.
+const PILL = 'shrink-0 w-[5.75rem] text-center px-1.5 py-0.5 rounded-sm text-[10px] font-black uppercase tracking-widest'
 const FILTERS = [{ value: 'all', label: 'All' }, { value: 'failed', label: 'Failed' }]
 // While a delivery is pending, the log looks again this often, and at most
 // this many times, so a test event's answer shows without a reload.

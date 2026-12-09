@@ -292,7 +292,8 @@ describe('the delivery log', () => {
     await flush()
     return el
   }
-  const row = (li) => [...li.children].map(text)
+  // Each cell's text; the answer and time share a wrapper, for phones.
+  const row = (li) => [...li.children].flatMap((c) => (c.children.length ? [...c.children] : [c])).map(text)
 
   it('says when nothing has been sent', async () => {
     const el = await mountLog()
