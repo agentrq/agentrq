@@ -188,6 +188,8 @@ type WorkspaceServer struct {
 	agentModels     map[string]agentlink.ModelsSnapshot // sessionID -> models last reported
 	agentEffortMu   sync.RWMutex
 	agentEffort     map[string]agentlink.EffortSnapshot // sessionID -> reasoning level last reported
+	agentModeMu     sync.RWMutex
+	agentMode       map[string]agentlink.ModeSnapshot // sessionID -> modes last reported
 	agentCommandsMu sync.RWMutex
 	agentCommands   map[string]agentlink.CommandsSnapshot // sessionID -> slash commands last reported
 	// The answer each running turn has written so far, until its footer.
@@ -533,6 +535,7 @@ func NewWorkspaceServer(
 		agentTelemetryMessages: make(map[string]int64),
 		agentModels:            make(map[string]agentlink.ModelsSnapshot),
 		agentEffort:            make(map[string]agentlink.EffortSnapshot),
+		agentMode:              make(map[string]agentlink.ModeSnapshot),
 		agentCommands:          make(map[string]agentlink.CommandsSnapshot),
 		agentDrafts:            make(map[int64]agentlink.DraftSnapshot),
 		agentIdentities:        make(map[string]agentlink.ClientInfo),

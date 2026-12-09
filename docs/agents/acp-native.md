@@ -26,6 +26,7 @@
 - **A call's `_meta` may name it when its title cannot**: qwen-code's `toolName` (its title is the arguments) and goose's `goose.toolCall.toolName` (`shell · <command>`). Without it our own tools reach the human as cards.
 - **A plan mode is the last resort for the mode that asks.** It refuses the workspace's own tools, so a task in it never completes; qwen-code offers `plan` first and describes `default` only in its description.
 - **Text either side of a tool call is two paragraphs.** The turn's answer joins an agent's messages; without the break they run on into one sentence.
+- **A session is moved only out of a mode that approves for the human**, never out of one that asks: matched by name, Cursor's read-only "ask" was taken for "asks for approval" and pinned it there. A person picks a mode only among those that ask: `/mode` on a running task (the agent's new sessions then open in it, as effort's do), or New Task's chip, kept on the task as its first session's, as model and effort are.
 - **The server never sends a cwd.** Only the gateway knows the agent's folder, so it writes its own into every `session/new`; the server has no `X-AgentRQ-Cwd`.
 - **A task's files go as `resource_link`s to their URLs, never inline** — the human's call: inlined files are too much for an agent to take in, and it fetches what it needs.
 - **No fs, no terminal, ever claimed.** The server cannot reach the agent's machine; agents use their own tools.

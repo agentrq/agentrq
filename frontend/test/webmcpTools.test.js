@@ -712,11 +712,11 @@ describe('updateScheduledTask', () => {
   // The update replaces the whole template: what the tool does not set is
   // sent as the task has it, or editing a title would wipe it.
   it('keeps the agent, model, effort and clearing the context the task has', async () => {
-    const { tool, calls } = withTask({ clearContext: true, chosenAgent: 'codex-acp', chosenModel: 'gpt-5', chosenEffort: 'high' });
+    const { tool, calls } = withTask({ clearContext: true, chosenAgent: 'codex-acp', chosenModel: 'gpt-5', chosenEffort: 'high', chosenMode: 'plan' });
     await tool.execute(input, {});
     expect(calls).toEqual([
       { method: 'getTask', args: ['ws1', 't1'] },
-      { method: 'updateScheduledTask', args: ['ws1', 't1', 'T', 'B', 'agent', '0 9 * * *', false, true, { agent: 'codex-acp', model: 'gpt-5', effort: 'high' }] },
+      { method: 'updateScheduledTask', args: ['ws1', 't1', 'T', 'B', 'agent', '0 9 * * *', false, true, { agent: 'codex-acp', model: 'gpt-5', effort: 'high', mode: 'plan' }] },
     ]);
   });
 

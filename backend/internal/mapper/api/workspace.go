@@ -282,6 +282,19 @@ func fromViewNotificationSettingsToEntity(p *view.NotificationSettings) *entity.
 	}
 }
 
+// fromEntityAgentModeToView renders the modes an agent offers, nil when it
+// offers none.
+func fromEntityAgentModeToView(e *entity.AgentMode) *view.AgentMode {
+	if e == nil {
+		return nil
+	}
+	modes := make([]view.AgentModeOption, len(e.Modes))
+	for i, m := range e.Modes {
+		modes[i] = view.AgentModeOption{ID: m.ID, Name: m.Name, Description: m.Description}
+	}
+	return &view.AgentMode{CurrentMode: e.CurrentMode, Modes: modes}
+}
+
 // fromEntityAgentEffortToView renders the reasoning levels the connected agent
 // offers, nil when it offers none.
 func fromEntityAgentEffortToView(e *entity.AgentEffort) *view.AgentEffort {
@@ -364,6 +377,7 @@ func fromEntityAgentClientToView(c *entity.AgentClient) *view.AgentClient {
 		Agent: c.Agent, Name: c.Name, Title: c.Title, Version: c.Version,
 		Models:   fromEntityAgentModelsToView(c.Models),
 		Effort:   fromEntityAgentEffortToView(c.Effort),
+		Mode:     fromEntityAgentModeToView(c.Mode),
 		Commands: fromEntityAgentCommandsToView(c.Commands),
 	}
 }

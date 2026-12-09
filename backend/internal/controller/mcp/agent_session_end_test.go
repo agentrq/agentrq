@@ -180,6 +180,7 @@ func sessionEndServer(t *testing.T) (*WorkspaceServer, chan []byte) {
 		userID:        "0ZzhYQG2qtl",
 		agentModels:   make(map[string]agentlink.ModelsSnapshot),
 		agentEffort:   make(map[string]agentlink.EffortSnapshot),
+		agentMode:     make(map[string]agentlink.ModeSnapshot),
 		agentCommands: make(map[string]agentlink.CommandsSnapshot),
 	}
 	sub := ps.bus.Subscribe(ps.workspaceID, "")

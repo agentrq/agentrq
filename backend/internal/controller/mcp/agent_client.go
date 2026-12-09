@@ -162,6 +162,11 @@ func (ps *WorkspaceServer) agentState(sessionID string, info agentlink.ClientInf
 		st.Effort = &s
 	}
 	ps.agentEffortMu.RUnlock()
+	ps.agentModeMu.RLock()
+	if s, ok := ps.agentMode[sessionID]; ok && len(s.Modes) > 0 {
+		st.Mode = &s
+	}
+	ps.agentModeMu.RUnlock()
 	ps.agentCommandsMu.RLock()
 	if s, ok := ps.agentCommands[sessionID]; ok && len(s.Commands) > 0 {
 		st.Commands = &s
@@ -208,6 +213,9 @@ func (ps *WorkspaceServer) agentsPayload() []map[string]any {
 		}
 		if a.Effort != nil {
 			entry["effort"] = effortPayload(*a.Effort)
+		}
+		if a.Mode != nil {
+			entry["mode"] = modePayload(*a.Mode)
 		}
 		if a.Commands != nil {
 			entry["commands"] = map[string]any{"commands": a.Commands.Commands}

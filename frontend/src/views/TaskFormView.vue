@@ -318,7 +318,7 @@ onMounted(async () => {
       opts.assignee.value = t.assignee;
       opts.allowAllCommands.value = t.allowAllCommands || false;
       opts.clearContext.value = t.clearContext || false;
-      opts.agentChoice.value = t.chosenAgent ? { agent: t.chosenAgent, model: t.chosenModel || '', effort: t.chosenEffort || '' } : null;
+      opts.agentChoice.value = t.chosenAgent ? { agent: t.chosenAgent, model: t.chosenModel || '', effort: t.chosenEffort || '', mode: t.chosenMode } : null;
       markOverridden(); // Assume edited tasks shouldn't auto-title
 
       if (t.cronSchedule) {

@@ -54,6 +54,7 @@ vi.mock('../src/api', () => ({
   handOffTask: api.handOffTask,
   setAgentModel: vi.fn(),
   setAgentEffort: vi.fn(),
+  setAgentMode: vi.fn(),
   fetchWorkspaceSession: () => Promise.resolve(null),
   fetchAcpModels: () => Promise.resolve(null),
   getAttachmentUrl: () => '',

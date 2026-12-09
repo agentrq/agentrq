@@ -279,7 +279,7 @@ func TestUpdateScheduledTask_ClearingTheScheduleMakesItNotStarted(t *testing.T) 
 	e.repo.EXPECT().GetWorkspace(gomock.Any(), int64(1), testUserID).Return(activeWorkspace(), nil)
 	e.repo.EXPECT().GetTaskRow(gomock.Any(), int64(1), int64(10), testUserID).Return(model.Task{ID: 10, WorkspaceID: 1, Status: "cron", CronSchedule: "0 * * * *"}, nil)
 	var saved model.Task
-	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status", "CronSchedule", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID").
+	e.repo.EXPECT().UpdateTask(gomock.Any(), gomock.Any(), "Status", "CronSchedule", "Title", "Body", "Assignee", "AllowAllCommands", "ClearContext", "AgentID", "AgentModelID", "AgentEffortID", "AgentModeID").
 		DoAndReturn(func(_ context.Context, m model.Task, _ ...string) (model.Task, error) { saved = m; return m, nil })
 	if _, err := e.controller.UpdateScheduledTask(context.Background(), entity.UpdateScheduledTaskRequest{WorkspaceID: 1, TaskID: 10, Title: "t", UserID: testUserIDStr}); err != nil {
 		t.Fatalf("UpdateScheduledTask: %v", err)

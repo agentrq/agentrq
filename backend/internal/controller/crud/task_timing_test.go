@@ -33,6 +33,8 @@ func (f *stubAgentNamer) Register(context.Context, entity.TaskAgent) entity.Task
 }
 func (f *stubAgentNamer) RegisterEffort(context.Context, string) int64               { return 0 }
 func (f *stubAgentNamer) Efforts(context.Context, []int64) (map[int64]string, error) { return nil, nil }
+func (f *stubAgentNamer) RegisterMode(context.Context, string) int64                 { return 0 }
+func (f *stubAgentNamer) Modes(context.Context, []int64) (map[int64]string, error)   { return nil, nil }
 
 // useAgentNamer rebuilds the test controller so that it names agents through
 // namer.

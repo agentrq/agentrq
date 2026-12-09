@@ -153,6 +153,18 @@ func TestAgentEffortTableAndLongModels(t *testing.T) {
 		t.Errorf("efforts 5 and 42 = %+v, %v; want only 5, still named high", some, err)
 	}
 
+	for _, m := range []model.AgentMode{{ID: 8, Name: "plan"}, {ID: 8, Name: "renamed"}} {
+		if err := repo.CreateAgentModes(ctx, []model.AgentMode{m}); err != nil {
+			t.Fatalf("create mode: %v", err)
+		}
+	}
+	if some, err := repo.ListAgentModes(ctx, []int64{8, 42}); err != nil || len(some) != 1 || some[0].Name != "plan" {
+		t.Errorf("modes 8 and 42 = %+v, %v; want only 8, still named plan", some, err)
+	}
+	if all, err := repo.ListAgentModes(ctx, nil); err != nil || len(all) != 1 {
+		t.Errorf("all modes = %+v, %v; want plan", all, err)
+	}
+
 	long := strings.Repeat("m", 255)
 	if err := repo.CreateAgentModels(ctx, []model.AgentModel{{ID: 7, Name: long}}); err != nil {
 		t.Fatalf("create a 255-character model: %v", err)

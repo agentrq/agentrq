@@ -16,6 +16,11 @@
   together are one visit, not two. Nothing shows unless the agent offers a
   choice it will act on: Claude Code in a terminal takes its model at launch.
 
+  In the form, a native ACP agent's session mode is picked too: a row under
+  the columns, with the picked mode's description, from the modes the agent
+  reports (only those that still ask before a tool runs). A running task
+  switches its mode with /mode instead.
+
   In the form a pick is the new task's alone: it goes into `choice` and is sent
   with the task, never to the running agent, whose other tasks it would move.
   There the rail offers every agent, running or not, named by the id it was
@@ -33,6 +38,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AgentLogo from './AgentLogo.vue'
 import AgentPickerPanel from './AgentPickerPanel.vue'
+import SegmentedControl from './SegmentedControl.vue'
 import { DEFAULT_MODEL, attachedAgents, pickerModelGroups, taskRailAgents } from '../composables/useAgentPicker'
 import { useAcpRegistry } from '../composables/useAcpRegistry'
 import { usedAcpAgents } from '../composables/useAgentLaunch'
@@ -54,7 +60,7 @@ const props = defineProps({
   /** composer: another agent may be picked, staging a handoff to it. */
   handoff: { type: Boolean, default: false },
 })
-/** form: the { agent, model, effort } picked for the new task, null until one is. */
+/** form: the { agent, model, effort, mode } picked for the new task, null until one is. */
 const choice = defineModel('choice', { type: Object, default: null })
 /** handoff: the { agent, model, effort } the task is to be handed to, null for none. */
 const staged = defineModel('staged', { type: Object, default: null })
@@ -106,6 +112,11 @@ const inTerminal = (id) => id === CLAUDE_CODE_TERMINAL.id && claude.available.va
 /** What an agent offers the task: a running one's own report, else its default. */
 const modelsFor = (id) => (inTerminal(id) ? claude.modelList.value : entryFor(id)?.models?.models?.filter((m) => m?.id) ?? [DEFAULT_MODEL])
 const effortsFor = (id) => (inTerminal(id) ? claude.efforts.efforts.value : entryFor(id)?.effort?.efforts ?? [])
+/** A running ACP agent's session modes, worth a choice only when there are two. */
+const modesFor = (id) => {
+  const list = (entryFor(id)?.mode?.modes ?? []).filter((m) => m?.id)
+  return list.length > 1 ? list : []
+}
 /** In the form, the kind of agent a task cannot be given: the other one, while only one kind runs. */
 const offKind = computed(() => {
   if (!forTask.value) return ''
@@ -153,12 +164,23 @@ const effortList = computed(() => {
   if (forTask.value || other(draft.value.agent)) return effortsFor(draft.value.agent)
   return efforts.available.value ? efforts.efforts.value : []
 })
+// The new task's only: a row of its own under the columns, the picked mode's
+// description beneath, so what a mode does is read before it is picked, on a
+// phone too.
+const modeList = computed(() => (forTask.value ? modesFor(draft.value.agent) : []))
+const modeOptions = computed(() => modeList.value.map((m) => ({ value: m.id, label: m.name || m.id, test: `agent-picker-mode-${m.id}` })))
+/** The mode picked in the popover, else the one the agent's new sessions open in. */
+const draftMode = computed(() => draft.value?.mode || entryFor(draft.value?.agent)?.mode?.currentMode || '')
+const draftModeNote = computed(() => modeList.value.find((m) => m.id === draftMode.value)?.description || '')
+function pickMode(id) {
+  draft.value = { ...draft.value, mode: id }
+}
 // In the form, the new task's pick; else what its agent is on, as running.
 const formPick = computed(() => {
   if (choice.value?.agent) return choice.value
   if (inTerminal(formAgentId.value)) return { agent: formAgentId.value, model: claude.models.selectedId.value, effort: claude.efforts.selectedId.value }
   const entry = entryFor(formAgentId.value)
-  return { agent: formAgentId.value, model: entry?.models?.currentModel ?? '', effort: entry?.effort?.currentEffort ?? '' }
+  return { agent: formAgentId.value, model: entry?.models?.currentModel ?? '', effort: entry?.effort?.currentEffort ?? '', mode: entry?.mode?.currentMode ?? '' }
 })
 // A pick no agent runs yet: the new task's, or the one staged for a handoff.
 const pick = computed(() => (forTask.value ? formPick.value : staged.value))
@@ -167,6 +189,11 @@ const effortId = computed(() => (pick.value ? pick.value.effort : efforts.select
 const nameIn = (list, id) => list.find((item) => item.id === id)?.name || id
 const modelName = computed(() => (pick.value ? nameIn(modelsFor(pick.value.agent), pick.value.model) : models.selectedName.value))
 const effortName = computed(() => (pick.value ? nameIn(effortsFor(pick.value.agent), pick.value.effort) : efforts.selectedName.value))
+// Named in the form only, where it is the new task's to pick.
+const modeName = computed(() => {
+  const list = forTask.value ? modesFor(pick.value.agent) : []
+  return list.length ? nameIn(list, pick.value.mode) || 'Mode' : ''
+})
 // As tall as its longer column, 40px of header and 29px a row, its group
 // headings counted, and in the form as its rail, 40px a tile with + one more;
 // a long list stops at the launch picker's height and scrolls.
@@ -178,7 +205,7 @@ const panelHeight = computed(() => {
 const label = computed(() => {
   if (pick.value) {
     const offersEffort = effortsFor(pick.value.agent).length > 0
-    return [modelName.value || DEFAULT_MODEL.name, offersEffort && (effortName.value || 'Effort')].filter(Boolean).join(' · ')
+    return [modelName.value || DEFAULT_MODEL.name, offersEffort && (effortName.value || 'Effort'), modeName.value].filter(Boolean).join(' · ')
   }
   return [models.available.value && (modelName.value || 'Model'), efforts.available.value && (effortName.value || 'Effort')]
     .filter(Boolean)
@@ -249,7 +276,10 @@ let opened = null
 async function toggle() {
   hideTip()
   if (open.value) return close()
-  opened = { agent: (props.handoff ? staged.value?.agent || currentId.value : agent.value.id) || rail.value[0].id, model: modelId.value, effort: effortId.value, autocompact: '' }
+  opened = {
+    agent: (props.handoff ? staged.value?.agent || currentId.value : agent.value.id) || rail.value[0].id,
+    model: modelId.value, effort: effortId.value, mode: pick.value?.mode ?? '', autocompact: '',
+  }
   draft.value = { ...opened }
   placed.value = false
   open.value = true
@@ -264,13 +294,14 @@ async function toggle() {
  */
 function close() {
   open.value = false
-  const { agent: id, model, effort } = draft.value
+  const { agent: id, model, effort, mode } = draft.value
   if (forTask.value || other(id)) {
-    if (id === opened.agent && model === opened.model && effort === opened.effort) return
-    // Another agent's model or effort means nothing to this one.
+    if (id === opened.agent && model === opened.model && effort === opened.effort && (mode || '') === opened.mode) return
+    // Another agent's model, effort or mode means nothing to this one.
     const own = (list, item) => (list.some((entry) => entry.id === item) ? item : '')
     const picked = { agent: id, model: own(modelsFor(id), model), effort: own(effortsFor(id), effort) }
-    if (forTask.value) choice.value = picked
+    const ownMode = own(modesFor(id), mode)
+    if (forTask.value) choice.value = ownMode ? { ...picked, mode: ownMode } : picked
     else staged.value = picked
     return
   }
@@ -351,12 +382,20 @@ const CHIP = {
 
     <!-- In <body>, as AgentModelPicker's menu is, so no scrolling container clips it. -->
     <Teleport to="body">
-      <div v-if="open" ref="menu" role="dialog" aria-label="Model and effort"
+      <div v-if="open" ref="menu" role="dialog" :aria-label="modeList.length ? 'Model, effort and mode' : 'Model and effort'"
            class="fixed z-50 w-[420px] bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-2xl overflow-hidden"
            :class="!placed && 'invisible'"
            :style="{ top: `${position.top}px`, left: `${position.left}px`, maxWidth: `${position.maxWidth}px` }" @click.stop>
-        <AgentPickerPanel v-model="draft" :agents="railed ? rail : [agent]" :rail="railed" :catalogue="railed ? registry : []" :off-kind="offKind"
+        <AgentPickerPanel v-if="railed || modelList.length || effortList.length" v-model="draft" :agents="railed ? rail : [agent]" :rail="railed" :catalogue="railed ? registry : []" :off-kind="offKind"
                           :models="modelList" :efforts="effortList" :note="stoppedNote" :height="panelHeight" :recall="handoff ? recall : null" />
+        <div v-if="modeList.length" data-test="agent-picker-modes"
+             class="px-3.5 py-2.5 border-t border-gray-100 dark:border-zinc-800 flex flex-col gap-1.5">
+          <div class="flex items-center gap-3">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-gray-900 dark:text-zinc-100">Mode</span>
+            <SegmentedControl block aria-label="Mode" :options="modeOptions" :model-value="draftMode" @update:model-value="pickMode" />
+          </div>
+          <p v-if="draftModeNote" data-test="agent-picker-mode-note" class="text-[10px] leading-4 text-gray-500 dark:text-zinc-400">{{ draftModeNote }}</p>
+        </div>
         <!-- What typing into Claude Code means, said before it is done. -->
         <p v-if="viaTerminal && !forTask && !other(draft.agent)" data-test="agent-picker-chip-terminal-note"
            class="px-3.5 py-2.5 border-t border-gray-100 dark:border-zinc-800 text-[10px] leading-4 text-gray-500 dark:text-zinc-400">

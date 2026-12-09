@@ -774,6 +774,7 @@ func (h *handler) registerWorkspaceRoutes() error {
 	r.Delete("/:id/slack", h.removeWorkspaceSlackChannel())
 	r.Post("/:id/agent/model", h.setAgentModel())
 	r.Post("/:id/agent/effort", h.setAgentEffort())
+	r.Post("/:id/agent/mode", h.setAgentMode())
 	return nil
 }
 
@@ -869,6 +870,55 @@ func (h *handler) switchClaudeInTerminal(ctx context.Context, c fiber.Ctx, refus
 		return true, sendError(c, serr)
 	}
 	return false, nil
+}
+
+// setAgentMode asks an agent attached to the workspace to switch its session
+// to one of the modes it offers.
+func (h *handler) setAgentMode() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		var rq view.SetAgentModeRequest
+		if err := c.Bind().Body(&rq); err != nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid request payload"})
+		}
+		if strings.TrimSpace(rq.Mode) == "" {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "mode is required"})
+		}
+
+		workspaceID := monoflake.IDFromBase62(c.Params("id")).Int64()
+		userID := c.Locals("user_id").(string)
+
+		ctx, cancel := newContext(c)
+		defer cancel()
+		if ok, err := h.crud.CheckWorkspaceAccess(ctx, workspaceID, userID); err != nil || !ok {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "forbidden"})
+		}
+
+		srv := h.mcpManager.Get(workspaceID, userID)
+		if srv == nil {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "mcp server not found"})
+		}
+
+		switch err := srv.SetAgentMode(c.RequestCtx(), strings.TrimSpace(rq.Agent), rq.Mode); {
+		case errors.Is(err, mcpctrl.ErrModeSetNotDelivered):
+			return c.Status(http.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+		case errors.Is(err, mcpctrl.ErrModeNotOffered), errors.Is(err, mcpctrl.ErrModeSelectUnsupported):
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		case err != nil:
+			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "failed to select the mode"})
+		}
+
+		if err := h.crud.RecordTelemetry(ctx, entity.RecordTelemetryRequest{
+			Action:      entity.ActionAgentModeSelect,
+			WorkspaceID: workspaceID,
+			UserID:      userID,
+		}); err != nil {
+			zlog.Warn().Err(err).Int64("workspace_id", workspaceID).
+				Msg("mode selection was made but not counted")
+		}
+
+		// Accepted: only the agent's next report says whether it switched.
+		return c.Status(http.StatusAccepted).JSON(fiber.Map{"requested": rq.Mode})
+	}
 }
 
 // setAgentEffort asks the workspace's connected agent to switch reasoning
@@ -1589,6 +1639,18 @@ func (h *handler) enrichWorkspaceSlack(ctx context.Context, ws *entity.Workspace
 	}
 }
 
+// agentModeEntity converts a live snapshot of an agent's modes.
+func agentModeEntity(s *agentlink.ModeSnapshot) *entity.AgentMode {
+	if s == nil {
+		return nil
+	}
+	modes := make([]entity.AgentModeOption, len(s.Modes))
+	for i, m := range s.Modes {
+		modes[i] = entity.AgentModeOption{ID: m.ID, Name: m.Name, Description: m.Description}
+	}
+	return &entity.AgentMode{CurrentMode: s.CurrentMode, Modes: modes}
+}
+
 // agentEffortEntity converts a live MCP snapshot into the workspace's entity.
 func agentEffortEntity(s *agentlink.EffortSnapshot) *entity.AgentEffort {
 	if s == nil {
@@ -1674,6 +1736,7 @@ func agentClientEntities(cs []agentlink.AgentState) []entity.AgentClient {
 		out[i] = *agentClientEntity(&cs[i].ClientInfo)
 		out[i].Models = agentModelsEntity(cs[i].Models)
 		out[i].Effort = agentEffortEntity(cs[i].Effort)
+		out[i].Mode = agentModeEntity(cs[i].Mode)
 		out[i].Commands = agentCommandsEntity(cs[i].Commands)
 	}
 	return out

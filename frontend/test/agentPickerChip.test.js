@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, ref } from 'vue'
 import { createPinia } from 'pinia'
 
-const api = vi.hoisted(() => ({ setAgentModel: vi.fn(), setAgentEffort: vi.fn(), fetchWorkspaceSession: vi.fn(), fetchAcpModels: vi.fn() }))
+const api = vi.hoisted(() => ({ setAgentModel: vi.fn(), setAgentEffort: vi.fn(), setAgentMode: vi.fn(), fetchWorkspaceSession: vi.fn(), fetchAcpModels: vi.fn() }))
 vi.mock('../src/api', () => api)
 
 const { default: AgentPickerChip } = await import('../src/components/AgentPickerChip.vue')
@@ -67,6 +67,7 @@ const label = (chip) => chip.querySelector('[data-test="agent-picker-chip-label"
 beforeEach(() => {
   api.setAgentModel.mockReset().mockResolvedValue({})
   api.setAgentEffort.mockReset().mockResolvedValue({})
+  api.setAgentMode.mockReset().mockResolvedValue({})
   // No Claude Code in a terminal unless a test says so.
   api.fetchWorkspaceSession.mockReset().mockResolvedValue(null)
   api.fetchAcpModels.mockReset().mockResolvedValue(null)
@@ -773,5 +774,98 @@ describe('the agent picker chip handing a task off', () => {
     expect(q('[data-test="agent-picker-chip-terminal-note"]')).toBeTruthy()
     await press(q('[data-agent=codex-acp]'))
     expect(q('[data-test="agent-picker-chip-terminal-note"]')).toBeNull()
+  })
+})
+
+const CURSOR_MODES = {
+  currentMode: 'agent',
+  modes: [
+    { id: 'agent', name: 'Agent', description: 'Full agent capabilities with tool access' },
+    { id: 'plan', name: 'Plan', description: 'Read-only mode for planning' },
+    { id: 'ask', name: 'Ask', description: 'Q&A mode - no edits or command execution' },
+  ],
+}
+const CURSOR = { agent: 'cursor', name: 'cursor', title: 'Cursor', models: MODELS, effort: EFFORT, mode: CURSOR_MODES }
+const WITH_MODES = { ...WORKSPACE, agentClient: { name: 'cursor', title: 'Cursor' }, agents: [CURSOR] }
+
+describe('the agent picker chip with session modes', () => {
+  const pill = (id) => document.body.querySelector(`[data-test=agent-picker-mode-${id}] input`)
+  const checkedMode = () => document.body.querySelector('[data-test=agent-picker-modes] input:checked')?.value
+  const modeNote = () => document.body.querySelector('[data-test=agent-picker-mode-note]')?.textContent.trim()
+  const modeLabels = () => [...document.body.querySelectorAll('[data-test=agent-picker-modes] label')].map((l) => l.textContent.trim())
+  const pick = async (id) => {
+    pill(id).checked = true
+    pill(id).dispatchEvent(new Event('change', { bubbles: true }))
+    await settle()
+  }
+
+  it('in the New Task form, offers the modes in a row under the columns, saying what each does', async () => {
+    const choice = ref(null)
+    const { chip, q } = mount({ workspace: WITH_MODES, variant: 'form', choice })
+    expect(label(chip())).toBe('GPT-5 · Medium · Agent')
+    await press(chip())
+    const row = q('[data-test=agent-picker-modes]')
+    expect(row.querySelector('[role=radiogroup]').getAttribute('aria-label')).toBe('Mode')
+    expect(modeLabels()).toEqual(['Agent', 'Plan', 'Ask'])
+    expect(checkedMode()).toBe('agent')
+    expect(modeNote()).toBe('Full agent capabilities with tool access')
+    await pick('ask')
+    expect(modeNote()).toBe('Q&A mode - no edits or command execution')
+    // The columns keep their own height: the row is under them.
+    expect(q('[data-test=agent-picker]').style.height).toBe(`${52 + 29 * 3}px`)
+  })
+
+  it('keeps the picked mode for the new task, asking the running agent for nothing', async () => {
+    const choice = ref(null)
+    const { chip } = mount({ workspace: WITH_MODES, variant: 'form', choice })
+    await press(chip())
+    await pick('plan')
+    await press(chip())
+    expect(choice.value).toEqual({ agent: 'cursor', model: 'gpt-5', effort: 'medium', mode: 'plan' })
+    expect(api.setAgentMode).not.toHaveBeenCalled()
+    expect(label(chip())).toBe('GPT-5 · Medium · Plan')
+
+    // Opened on the pick; nothing changed, nothing kept anew.
+    await press(chip())
+    expect(checkedMode()).toBe('plan')
+    await press(chip())
+    expect(choice.value).toEqual({ agent: 'cursor', model: 'gpt-5', effort: 'medium', mode: 'plan' })
+  })
+
+  it("drops a mode another agent does not offer, and names a pick's mode the agent no longer lists by its id", async () => {
+    const choice = ref(null)
+    const { chip, q } = mount({ workspace: { ...WITH_MODES, agents: [CURSOR, GEMINI] }, variant: 'form', choice })
+    await press(chip())
+    await pick('plan')
+    await press(q('[data-agent=gemini]'))
+    expect(q('[data-test=agent-picker-modes]')).toBeNull()
+    await press(chip())
+    expect(choice.value).toEqual({ agent: 'gemini', model: '', effort: '' })
+    expect(label(chip())).toBe('Default')
+
+    const gone = mount({ workspace: WITH_MODES, variant: 'form', choice: ref({ agent: 'cursor', model: 'gpt-5', effort: 'medium', mode: 'yolo' }) })
+    expect(label(gone.chip())).toBe('GPT-5 · Medium · yolo')
+    // A mode with no name is named by its id.
+    const unnamed = { ...CURSOR_MODES, currentMode: '', modes: [...CURSOR_MODES.modes, { id: 'debug' }] }
+    const unset = mount({ workspace: { ...WITH_MODES, agents: [{ ...CURSOR, mode: unnamed }] }, variant: 'form', choice: ref(null) })
+    expect(label(unset.chip())).toBe('GPT-5 · Medium · Mode')
+    await press(unset.chip())
+    expect(modeLabels()).toEqual(['Agent', 'Plan', 'Ask', 'debug'])
+    expect(checkedMode()).toBeUndefined()
+    expect(modeNote()).toBeUndefined()
+  })
+
+  it('offers no mode with only one, and none in the reply box, where /mode switches it', async () => {
+    const one = { ...WITH_MODES, agents: [{ ...CURSOR, mode: { currentMode: 'default', modes: [{ id: 'default', name: 'Default' }, { name: 'nameless' }] } }] }
+    const form = mount({ workspace: one, variant: 'form', choice: ref(null) })
+    expect(label(form.chip())).toBe('GPT-5 · Medium')
+    await press(form.chip())
+    expect(form.q('[data-test=agent-picker-modes]')).toBeNull()
+    await key('Escape')
+
+    const reply = mount({ workspace: WITH_MODES, taskAgent: 'cursor' })
+    expect(label(reply.chip())).toBe('GPT-5 · Medium')
+    await press(reply.chip())
+    expect(reply.q('[data-test=agent-picker-modes]')).toBeNull()
   })
 })

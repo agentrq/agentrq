@@ -108,6 +108,19 @@ func (r *repository) ListAgentEfforts(ctx context.Context, ids []int64) ([]model
 	return rows, err
 }
 
+// CreateAgentModes files session modes' names, as CreateAgents files agents'.
+func (r *repository) CreateAgentModes(ctx context.Context, modes []model.AgentMode) error {
+	return r.conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&modes).Error
+}
+
+// ListAgentModes returns the session modes with the given IDs, or every mode
+// for nil.
+func (r *repository) ListAgentModes(ctx context.Context, ids []int64) ([]model.AgentMode, error) {
+	var rows []model.AgentMode
+	err := byIDs(r.conn(ctx), ids).Find(&rows).Error
+	return rows, err
+}
+
 func byIDs(db *gorm.DB, ids []int64) *gorm.DB {
 	if ids == nil {
 		return db

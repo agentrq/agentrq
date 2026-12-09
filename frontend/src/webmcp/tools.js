@@ -1111,6 +1111,22 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       run: ({ workspaceId, effort, agent }) => api.setAgentEffort(workspaceId, effort, agent),
     }),
     tool({
+      name: 'setAgentMode',
+      description:
+        'Ask a native ACP agent to switch its session mode, such as Agent, Plan or Ask: one of the ' +
+        'modes on its entry of the workspace\'s agents, which lists only modes that still ask before ' +
+        'a tool runs. The pick also becomes the mode its new sessions open in; asking is not the ' +
+        'same as it having changed, which the workspace reports separately.',
+      properties: {
+        workspaceId: WORKSPACE_ID,
+        mode: str('The id of a mode the agent listed as available.'),
+        agent: str('With several agents attached, the `agent` id of the one to switch, from the workspace\'s agents.'),
+      },
+      required: ['workspaceId', 'mode'],
+      screen: before(settingsPage()),
+      run: ({ workspaceId, mode, agent }) => api.setAgentMode(workspaceId, mode, agent),
+    }),
+    tool({
       name: 'deleteTask',
       description: 'Permanently delete a task and its conversation. This cannot be undone.',
       properties: { workspaceId: WORKSPACE_ID, taskId: TASK_ID },
@@ -1190,7 +1206,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       // replaces them all, and left out they would be wiped.
       run: async ({ workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands = false }) => {
         const { task = {} } = await api.getTask(workspaceId, taskId);
-        const choice = task.chosenAgent ? { agent: task.chosenAgent, model: task.chosenModel, effort: task.chosenEffort } : null;
+        const choice = task.chosenAgent ? { agent: task.chosenAgent, model: task.chosenModel, effort: task.chosenEffort, mode: task.chosenMode } : null;
         return api.updateScheduledTask(workspaceId, taskId, title, body, assignee, cronSchedule, allowAllCommands, task.clearContext === true, choice);
       },
     }),

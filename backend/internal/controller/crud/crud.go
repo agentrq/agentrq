@@ -75,6 +75,8 @@ type (
 		Register(ctx context.Context, a entity.TaskAgent) entity.TaskAgent
 		RegisterEffort(ctx context.Context, name string) int64
 		Efforts(ctx context.Context, ids []int64) (map[int64]string, error)
+		RegisterMode(ctx context.Context, name string) int64
+		Modes(ctx context.Context, ids []int64) (map[int64]string, error)
 	}
 
 	Controller interface {

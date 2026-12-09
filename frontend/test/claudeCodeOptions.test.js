@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   fetchAcpModels: vi.fn(async () => null),
   setAgentModel: vi.fn(async () => ({})),
   setAgentEffort: vi.fn(async () => ({})),
+  setAgentMode: vi.fn(async () => ({})),
 }))
 vi.mock('../src/api', () => api)
 

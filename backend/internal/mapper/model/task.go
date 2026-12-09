@@ -53,6 +53,7 @@ func FromTaskModelToTaskEntity(m model.Task) entity.Task {
 		ChosenAgentID:         m.AgentID,
 		ChosenModelID:         m.AgentModelID,
 		ChosenEffortID:        m.AgentEffortID,
+		ChosenModeID:          m.AgentModeID,
 	}
 }
 
@@ -95,6 +96,7 @@ func FromTaskEntityToTaskModel(e entity.Task) model.Task {
 		AgentID:               e.ChosenAgentID,
 		AgentModelID:          e.ChosenModelID,
 		AgentEffortID:         e.ChosenEffortID,
+		AgentModeID:           e.ChosenModeID,
 	}
 	if len(e.Attachments) > 0 {
 		// An attachment is strings alone, which always encode.

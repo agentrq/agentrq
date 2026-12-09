@@ -129,6 +129,20 @@ type (
 		Description string
 	}
 
+	// AgentMode is the mode an agent's session is in, and the ones a person
+	// may pick: only those that ask before a tool runs. Absent when it
+	// offers none.
+	AgentMode struct {
+		CurrentMode string
+		Modes       []AgentModeOption
+	}
+
+	AgentModeOption struct {
+		ID          string
+		Name        string
+		Description string
+	}
+
 	// AgentCommands is the set of slash commands the workspace's connected
 	// agent offers. Live state read off the MCP session rather than a stored
 	// column, so it is absent whenever no agent is connected or none has
@@ -155,6 +169,7 @@ type (
 		// list; nil where it offers none, and always on agentClient.
 		Models   *AgentModels
 		Effort   *AgentEffort
+		Mode     *AgentMode
 		Commands *AgentCommands
 	}
 
@@ -398,15 +413,18 @@ type (
 		// GetTask.
 		AgentNoteID int64
 		AgentNote   *string
-		// ChosenAgent, ChosenModel and ChosenEffort are the agent, model and
-		// reasoning level the task was created to run on, "" for no choice:
-		// given by a create, and named by a read from the IDs the row keeps.
+		// ChosenAgent, ChosenModel, ChosenEffort and ChosenMode are the agent,
+		// model, reasoning level and session mode the task was created to run
+		// on, "" for no choice: given by a create, and named by a read from
+		// the IDs the row keeps.
 		ChosenAgent    string
 		ChosenModel    string
 		ChosenEffort   string
+		ChosenMode     string
 		ChosenAgentID  int64
 		ChosenModelID  int64
 		ChosenEffortID int64
+		ChosenModeID   int64
 		// Agent names the agent behind the task's latest status change made
 		// by one; filled only when the listing asks for it.
 		Agent string
@@ -842,6 +860,7 @@ type (
 		ChosenAgent      string
 		ChosenModel      string
 		ChosenEffort     string
+		ChosenMode       string
 		UserID           string
 	}
 
@@ -2077,6 +2096,9 @@ const (
 	// An issue report handed on to GitHub from the Report an issue dialog;
 	// browser-reported, since the report goes from the tab to GitHub.
 	ActionUIIssueReport Action = 171
+	// A mode picked for a native ACP agent's session, from the picker or
+	// with /mode.
+	ActionAgentModeSelect Action = 172
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2460,6 +2482,8 @@ func (a Action) String() string {
 		return "session_asking"
 	case ActionUIIssueReport:
 		return "ui_issue_report"
+	case ActionAgentModeSelect:
+		return "agent_mode_select"
 	}
 	return "unknown"
 }
@@ -2780,6 +2804,7 @@ type (
 		RestoreFail bool
 		Restart     bool
 		Streamed    bool
+		ModeSelect  bool
 	}
 
 	// RecordSiteShareRequest counts a site shared into (Shared) or withdrawn

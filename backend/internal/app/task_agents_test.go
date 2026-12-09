@@ -25,6 +25,7 @@ func TestStartTaskAgents(t *testing.T) {
 		repo.EXPECT().ListAgents(ctx, nil).Return([]model.Agent{{ID: 1, Name: "claude-code"}}, nil)
 		repo.EXPECT().ListAgentModels(ctx, nil).Return(nil, nil)
 		repo.EXPECT().ListAgentEfforts(ctx, nil).Return(nil, nil)
+		repo.EXPECT().ListAgentModes(ctx, nil).Return(nil, nil)
 		ctrl, err := startTaskAgents(ctx, repo)
 		if err != nil {
 			t.Fatalf("startTaskAgents: %v", err)
@@ -59,6 +60,7 @@ func TestShutdownClosesTaskAgents(t *testing.T) {
 	repo.EXPECT().ListAgents(ctx, nil).Return(nil, nil)
 	repo.EXPECT().ListAgentModels(ctx, nil).Return(nil, nil)
 	repo.EXPECT().ListAgentEfforts(ctx, nil).Return(nil, nil)
+	repo.EXPECT().ListAgentModes(ctx, nil).Return(nil, nil)
 	ctrl, err := startTaskAgents(ctx, repo)
 	if err != nil {
 		t.Fatalf("startTaskAgents: %v", err)

@@ -1850,6 +1850,61 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SimpleError' }
 
+  /workspaces/{id}/agent/mode:
+    parameters:
+      - $ref: '#/components/parameters/WorkspaceId'
+    post:
+      tags: [Workspaces]
+      summary: Ask a native ACP agent to switch its session mode
+      description: |
+        A request, like choosing a model: `202` means asked, and the agent's
+        next report says whether it switched. The modes an agent offers are
+        on its entry of the workspace's `agents`, as `mode.modes`: only modes
+        that ask before a tool runs, never one that approves on the person's
+        behalf. The pick becomes the mode the agent's new sessions open in.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode:
+                  type: string
+                  description: One of the ids in the agent's `mode.modes`.
+                agent:
+                  type: string
+                  description: The agent to switch, as for choosing a model.
+      responses:
+        '202':
+          description: The agent was asked to switch
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  requested: { type: string }
+        '400':
+          description: No mode named, no agent offering modes, or a mode the agent does not offer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '403':
+          description: Not your workspace
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '404':
+          description: No agent connected for this workspace
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
+        '409':
+          description: The agent could not be reached
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SimpleError' }
   /workspaces/{id}/agent/effort:
     parameters:
       - $ref: '#/components/parameters/WorkspaceId'
@@ -5762,14 +5817,21 @@ components:
           description: |
             The agent the task was created to run on, as it names itself.
             When that agent runs over native ACP, the task's first session
-            goes on `chosenModel` and `chosenEffort`; another agent ignores
-            them. Absent for no choice; the live stream leaves all three out.
+            goes on `chosenModel`, `chosenEffort` and `chosenMode`; another
+            agent ignores them. Absent for no choice; the live stream leaves
+            them all out.
         chosenModel:
           type: string
           description: The model of `chosenAgent` the task was created to run on.
         chosenEffort:
           type: string
           description: The reasoning level of `chosenAgent` the task was created to run on.
+        chosenMode:
+          type: string
+          description: >-
+            The session mode of `chosenAgent` (such as `plan`) the task's first
+            session opens in. Only a mode that still asks before a tool runs is
+            used; any other is ignored.
 
     TaskEnvelope:
       type: object

@@ -67,6 +67,7 @@ type recorder struct {
 	drafts      []draftFrame
 	chosen      map[int64]chosenFor // what each task was created to run on
 	choiceReads int
+	modes       []agentlink.ModeReport
 }
 
 // chosenFor is a task's choice, and the agent it was made for.
@@ -126,6 +127,12 @@ func (r *recorder) HandleAgentEffort(_ context.Context, _ string, p agentlink.Ef
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.effort = append(r.effort, p)
+}
+
+func (r *recorder) HandleAgentMode(_ context.Context, _ string, p agentlink.ModeReport) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.modes = append(r.modes, p)
 }
 
 func (r *recorder) HandleAgentCommands(_ context.Context, _ string, p agentlink.CommandsReport) {

@@ -1326,6 +1326,7 @@ func migratedModels() []any {
 		&model.Agent{},
 		&model.AgentModel{},
 		&model.AgentEffort{},
+		&model.AgentMode{},
 		&model.AgentNote{},
 		&model.User{},
 		&model.SlackWorkspaceLink{},

@@ -55,6 +55,10 @@ func (l *link) SetEffort(_ context.Context, acpSessionID, _ /* configID: the ses
 	return l.e.setEffort(acpSessionID, effort)
 }
 
+func (l *link) SetMode(_ context.Context, acpSessionID, modeID string) bool {
+	return l.e.setMode(acpSessionID, modeID)
+}
+
 func (l *link) Dispatch(taskID int64) (bool, int) {
 	if l.e.q.owns(taskID) || l.e.ownsTask(taskID) {
 		return true, 0
