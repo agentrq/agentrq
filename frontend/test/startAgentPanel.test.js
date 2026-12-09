@@ -421,10 +421,11 @@ describe('StartAgentPanel', () => {
     localStorage.clear()
     const { el, pick, start } = await mountOpen({ workspace: WORKSPACE }, [ONLINE])
     // Claude Code in a terminal, then the registry's agent; the one only this
-    // machine reports is a search away.
+    // machine reports is a search away, beside the rail's, marked Added.
     expect([...el.querySelectorAll('[data-agent]')].map((b) => b.dataset.agent)).toEqual(['claude-code', 'codex-acp', 'add'])
     await pick('[data-agent=add]')
-    expect([...el.querySelectorAll('[data-add]')].map((b) => b.dataset.add)).toEqual(['local-acp'])
+    expect([...el.querySelectorAll('[data-add]')].map((b) => b.dataset.add)).toEqual(['codex-acp', 'local-acp'])
+    expect(el.querySelector('[data-add=codex-acp] [data-test=agent-added]')).toBeTruthy()
     await pick('[data-add=local-acp]')
     expect(el.querySelector('[data-agent=local-acp]').getAttribute('aria-checked')).toBe('true')
     expect(recordTelemetry).toHaveBeenCalledWith('ui_acp_agent_pick', 'ws1')
