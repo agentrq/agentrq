@@ -69,6 +69,8 @@ A webhook's page lists its recent deliveries: each one's event, status, attempts
 
 The Webhooks tab lists each event with a line on when it fires. The full list is also at `GET /api/v1/webhooks/eventTypes`.
 
-## Self-hosting
+## Where a webhook may send
 
-A self-hosted server refuses webhook URLs on private networks (`localhost`, `10.0.0.0/8` and the like), so a webhook can't be used to reach machines behind the server. To send to a receiver on your own network, set `webhooks.allowPrivateNetworks: true` in the server's config (`AGENTRQ_WEBHOOKS_ALLOW_PRIVATE_NETWORKS`). `webhooks.deliveryRetention` (`AGENTRQ_WEBHOOKS_DELIVERY_RETENTION`, 14 days by default) sets how long the delivery log is kept.
+A webhook can never point at `localhost` or any other loopback address. That's the server's own machine, so it's refused when you save the webhook and again for every delivery, whatever the name resolves to. To try a receiver running on your laptop, expose it with a tunnel and use the tunnel's public URL.
+
+A self-hosted server also refuses private networks (`10.0.0.0/8`, `192.168.0.0/16` and the like), so a webhook can't be used to reach machines behind the server. To send to a receiver on your own network, set `webhooks.allowPrivateNetworks: true` in the server's config (`AGENTRQ_WEBHOOKS_ALLOW_PRIVATE_NETWORKS`). `webhooks.deliveryRetention` (`AGENTRQ_WEBHOOKS_DELIVERY_RETENTION`, 14 days by default) sets how long the delivery log is kept.

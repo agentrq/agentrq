@@ -96,6 +96,16 @@ describe('the form', () => {
     expect(urlError('https://example.com/#x')).toMatch(/#fragment/)
   })
 
+  it('refuses localhost and loopback, however written', () => {
+    for (const u of ['http://localhost:3000/in', 'https://LOCALHOST./in', 'https://app.localhost', 'http://127.0.0.1:8080', 'http://127.1',
+      'http://0.0.0.0', 'http://[::1]:3000', 'http://[::]', 'http://[::ffff:127.0.0.1]', 'http://[::ffff:127.9.0.2]', 'http://[0:0:0:0:0:0:0:1]', 'http://2130706433']) {
+      expect(urlError(u)).toMatch(/^localhost is the server's own machine/)
+    }
+    for (const u of ['https://localhost.example.com', 'https://mylocalhost.io', 'http://10.0.0.2/in', 'http://[fd00::1]']) {
+      expect(urlError(u)).toBeUndefined()
+    }
+  })
+
   it('refuses a long description and no events', () => {
     expect(validateWebhook({ ...good, description: 'a'.repeat(256), events: [] })).toEqual({
       description: 'At most 255 characters.',

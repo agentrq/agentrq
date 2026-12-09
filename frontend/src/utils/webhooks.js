@@ -79,6 +79,20 @@ export function eventsSummary(events) {
   return events.length === 1 ? '1 event' : `${events.length} events`
 }
 
+/**
+ * A URL host naming the server's own machine: localhost, a name under it, or
+ * a loopback address (0.0.0.0 reaches it too). The server refuses these,
+ * private networks allowed or not. `URL` gives an IPv6 host in brackets and
+ * an IPv4 one in dotted form, however it was typed.
+ */
+export function isLoopbackHost(hostname) {
+  const h = hostname.toLowerCase().replace(/\.$/, '')
+  if (h === 'localhost' || h.endsWith('.localhost')) return true
+  if (/^127\.\d+\.\d+\.\d+$/.test(h) || h === '0.0.0.0') return true
+  // ::1, ::, and 127.0.0.0/8 mapped into IPv6, which URL writes in hex.
+  return h === '[::1]' || h === '[::]' || /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(h)
+}
+
 /** What is wrong with the form, field by field; an empty object when nothing is. */
 export function validateWebhook({ url, description, events }) {
   const errors = {}
@@ -95,6 +109,7 @@ export function validateWebhook({ url, description, events }) {
     if (!parsed || !/^https?:$/.test(parsed.protocol)) errors.url = 'Enter a full URL, starting with https://.'
     else if (parsed.username || parsed.password) errors.url = 'Leave the user name and password out; check the signature instead.'
     else if (parsed.hash) errors.url = 'Leave the #fragment out: it is never sent.'
+    else if (isLoopbackHost(parsed.hostname)) errors.url = 'localhost is the server\'s own machine, not your endpoint. Use a public URL, or a tunnel to your machine.'
   }
   if (description.trim().length > MAX_DESCRIPTION) errors.description = `At most ${MAX_DESCRIPTION} characters.`
   if (!events.length) errors.events = 'Pick at least one event.'
