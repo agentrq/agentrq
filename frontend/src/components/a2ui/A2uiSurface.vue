@@ -17,6 +17,9 @@
  * A reply's card the agent updates in place is patched, never drawn again:
  * a value the agent left alone keeps what the person entered there, and
  * what it changed is marked for a moment.
+ *
+ * With `withText`, the message's text is drawn above the card unless the card
+ * already shows it: a reply's text may hold what its card only asks about.
  */
 import { computed, reactive, shallowRef, toRaw, watch, watchEffect } from 'vue'
 
@@ -24,7 +27,7 @@ import A2uiNode from './A2uiNode.vue'
 import MarkdownBody from '../MarkdownBody.vue'
 import { cardAnswer } from '../../a2ui/interact.js'
 import { patchSurface } from '../../a2ui/live.js'
-import { answerDataModel, loadSurface, surfaceContext } from '../../a2ui/surface.js'
+import { answerDataModel, cardShowsText, loadSurface, surfaceContext } from '../../a2ui/surface.js'
 
 const props = defineProps({
   metadata: { type: Object, default: null },
@@ -36,6 +39,8 @@ const props = defineProps({
   readOnly: Boolean,
   /** A click is on its way. */
   busy: Boolean,
+  /** Draw the text above the card too, unless the card shows it. */
+  withText: Boolean,
 })
 const emit = defineEmits(['action'])
 
@@ -66,6 +71,8 @@ watchEffect(() => {
   ui.busy = props.busy
 })
 
+const showText = computed(() => props.withText && !cardShowsText(surface.value, props.text))
+
 const ctx = computed(() => surface.value && surfaceContext(surface.value, {
   locale: globalThis.navigator?.language,
   attachments: props.attachments,
@@ -76,6 +83,7 @@ const ctx = computed(() => surface.value && surfaceContext(surface.value, {
 <template>
   <div v-if="surface" class="a2ui-surface @container/a2ui min-w-0 max-w-full" data-test="a2ui-surface" :data-surface-id="surface.surfaceId"
        :data-answered="ui.answered ? 'true' : undefined">
+    <MarkdownBody v-if="showText" :text="text" :workspace-id="workspaceId" class="mb-3" data-test="card-message-text" />
     <A2uiNode :id="surface.rootId" :ctx="ctx" />
   </div>
   <MarkdownBody v-else :text="text" :workspace-id="workspaceId" />

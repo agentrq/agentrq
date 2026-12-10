@@ -136,7 +136,7 @@ describe("a click on a reply's card", () => {
     let resolve
     sendA2uiAction.mockImplementation(() => new Promise((r) => { resolve = r }))
     const el = await mount()
-    expect(el.textContent).not.toContain('Approve or reject?')
+    expect(el.querySelector('[data-test="card-message-text"]').textContent).toContain('Approve or reject?')
     byText(el, 'Approve').click()
     await settle()
     expect(sendA2uiAction).toHaveBeenCalledWith('ws1', 't1', {
@@ -222,10 +222,10 @@ describe('a question asked as a card', () => {
     thread = [{ id: 'm2', sender: 'agent', text: 'Which branch?', createdAt: '2026-11-25T07:01:00Z', metadata: QUESTION }]
   })
 
-  it('is drawn in place of its text, with none of the link controls', async () => {
+  it('is drawn under its text, with none of the link controls', async () => {
     const el = await mount()
     expect(el.querySelector('[data-test="a2ui-surface"]')).not.toBeNull()
-    expect(el.textContent).not.toContain('Which branch?')
+    expect(el.querySelector('[data-test="card-message-text"]').textContent).toContain('Which branch?')
     expect(el.textContent).not.toContain("I'm Done")
     expect(el.textContent).not.toContain('Input Requested')
   })

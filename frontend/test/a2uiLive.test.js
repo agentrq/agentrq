@@ -111,10 +111,10 @@ const progress = (done, extra = {}) => ({
 })
 
 const apps = []
-function mount(metadata) {
+function mount(metadata, extra = {}) {
   const el = document.createElement('div')
   document.body.appendChild(el)
-  const props = reactive({ metadata, text: 'the fallback' })
+  const props = reactive({ metadata, text: 'the fallback', ...extra })
   const app = createApp({ render: () => h(A2uiSurface, { ...props }) })
   apps.push(app)
   app.mount(el)
@@ -129,6 +129,19 @@ afterEach(() => {
 })
 
 describe('A2uiSurface, updated in place', () => {
+  it('draws the text above the card with withText, unless the card shows it', async () => {
+    const { el, props } = mount(progress(1), { withText: true })
+    expect(q(el, 'card-message-text').textContent).toContain('the fallback')
+    expect(q(el, 'a2ui-surface').firstElementChild).toBe(q(el, 'card-message-text'))
+    props.text = 'Note'
+    await nextTick()
+    expect(q(el, 'card-message-text')).toBeNull()
+    props.withText = false
+    props.text = 'the fallback'
+    await nextTick()
+    expect(q(el, 'card-message-text')).toBeNull()
+  })
+
   it('patches the drawn card, keeps what the person typed, and marks the changed value for a moment', async () => {
     vi.useFakeTimers()
     const { el, props } = mount(progress(1))

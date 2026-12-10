@@ -7,7 +7,7 @@ import { isReactive, reactive } from 'vue'
 
 import { isDynamic, resolveArgs, resolveValue } from '../src/a2ui/resolve.js'
 import {
-  ROOT_ID, applyMessage, applyMessages, childEntries, createSurfaceState, isCardMetadata, loadSurface, surfaceContext,
+  ROOT_ID, applyMessage, applyMessages, cardShowsText, childEntries, createSurfaceState, isCardMetadata, loadSurface, surfaceContext,
 } from '../src/a2ui/surface.js'
 import { BASIC_CATALOG_ID } from '../src/a2ui/validate.js'
 
@@ -92,6 +92,22 @@ describe('a2ui surface', () => {
     // An answer from before the click carried it keeps the agent's.
     expect(loadSurface({ ...card, answered: { name: 'ok' } }).dataModel).toEqual({ v: 'asked' })
     expect(loadSurface({ ...card, answered: { name: 'ok', dataModel: ['x'] } }).dataModel).toEqual({ v: 'asked' })
+  })
+
+  it("tells whether a card already shows a message's text", () => {
+    const s = applyMessages([
+      create({ dataModel: { title: 'PR #1 opened', rows: [{ label: 'Tests: green' }, { n: 3 }] } }),
+      update([{ id: 'root', component: 'Column', children: ['a', 'b'] }, { id: 'a', component: 'Text', text: '**Close** the gaps?' }]),
+    ])
+    expect(cardShowsText(s, 'Close the gaps?')).toBe(true) // markdown and punctuation aside
+    expect(cardShowsText(s, 'pr #1 opened.')).toBe(true) // from the data model, case aside
+    expect(cardShowsText(s, 'PR #1 opened; tests green')).toBe(true) // across strings, in order
+    expect(cardShowsText(s, 'tests green, PR #1 opened')).toBe(false)
+    expect(cardShowsText(s, 'Close the')).toBe(true)
+    expect(cardShowsText(s, 'Clos')).toBe(false) // whole words only
+    expect(cardShowsText(s, '| API | yes |')).toBe(false)
+    expect(cardShowsText(s, ' ** ')).toBe(true) // no words: nothing to show
+    expect(cardShowsText(s, undefined)).toBe(true)
   })
 
   it('expands static children and List templates, each item its own scope and @index', () => {
