@@ -345,7 +345,7 @@ func TestAnAttachIsLoggedOnTheMachine(t *testing.T) {
 		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a",
 		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
-	waitFor(t, func() bool { _, err := h.sup.Get(7); return err == nil }, "the session never started")
+	waitFor(t, func() bool { return started(h, 7) }, "the session never started")
 
 	b.send(t, controlFrame(t, wire.OpAttach, wire.KillSession{SessionID: 7}))
 	waitFor(t, func() bool { return strings.Contains(logged.String(), "is watching a terminal") },
@@ -383,7 +383,7 @@ func TestTheViewerCountTracksBothOfThem(t *testing.T) {
 		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a",
 		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
-	waitFor(t, func() bool { _, err := h.sup.Get(7); return err == nil }, "the session never started")
+	waitFor(t, func() bool { return started(h, 7) }, "the session never started")
 
 	b.send(t, controlFrame(t, wire.OpAttach, wire.KillSession{SessionID: 7}))
 	b.send(t, controlFrame(t, wire.OpAttach, wire.KillSession{SessionID: 7}))
