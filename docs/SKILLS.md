@@ -117,7 +117,7 @@ A workspace's owner can push its skills and memory to a branch of their own repo
 .agentrq/plugin.json                              # read by skill import
 .agentrq/syncs/<workspaceId>.json                 # what this workspace pushes
 .agentrq/memories/<userId>/<workspaceId>/<name>.md
-.agentrq/skills/<userId or teamId>/<name>/...
+.agentrq/skills/<userId or teamWorkspaceId>/<name>/...
 ```
 
 Several workspaces, a team workspace's included, can sync to the same branch. Each push removes only what that workspace pushed before and no other workspace still pushes, and `plugin.json` lists them all.
@@ -127,7 +127,7 @@ Several workspaces, a team workspace's included, can sync to the same branch. Ea
 - A failed push shows on the tab and is tried again on the next change and at server start. When the host rate limits, pushes for that account wait as long as it asks.
 - The tab, and each host in it, shows only once an admin has turned that host's app on.
 
-A team workspace has its own settings page too: the cog beside it in the team sidebar, or **Team settings → Workspaces**. **General** holds its mission and self-learning strategy, **Skills** the skills it owns, and **Git Sync** pushes those skills the same way. Any member can start, change or stop it, and the push goes through that member's own GitHub App installation or GitLab connection, to `.agentrq/skills/<teamId>/<name>/`. If that member leaves the team, the push fails until another member saves the sync again with their own connection.
+A team workspace has its own settings page too: the cog beside it in the team sidebar, or **Team settings → Workspaces**. **General** holds its mission and self-learning strategy, **Skills** the skills it owns, and **Git Sync** pushes those skills the same way. Any member can start, change or stop it, and the push goes through that member's own GitHub App installation or GitLab connection, to `.agentrq/skills/<teamWorkspaceId>/<name>/`, so team workspaces whose skills share a name keep a folder each. If that member leaves the team, the push fails until another member saves the sync again with their own connection.
 
 ## Turning a skill on and off
 
