@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { describe, it, expect, vi } from 'vitest'
-import { TERMINAL_KEYS, keyBytes, pressKey } from '../src/composables/useTerminalKeys'
+import { TERMINAL_KEYS, keyBytes, pressKey, pasteClipboard } from '../src/composables/useTerminalKeys'
 
 const key = (id) => TERMINAL_KEYS.find((k) => k.id === id)
 
@@ -68,5 +68,53 @@ describe('the on-screen terminal keys', () => {
 
   it('does nothing before the terminal exists', () => {
     expect(() => pressKey(null, key('esc'))).not.toThrow()
+  })
+})
+
+describe('the paste key', () => {
+  it('pastes what the clipboard holds', async () => {
+    const term = { paste: vi.fn() }
+    await pasteClipboard(term, { read: async () => 'hello\nworld', ask: vi.fn() })
+    expect(term.paste).toHaveBeenCalledWith('hello\nworld')
+  })
+
+  it('reads the browser clipboard by default', async () => {
+    vi.stubGlobal('navigator', { clipboard: { readText: async () => 'from clipboard' } })
+    const term = { paste: vi.fn() }
+    await pasteClipboard(term)
+    expect(term.paste).toHaveBeenCalledWith('from clipboard')
+    vi.unstubAllGlobals()
+  })
+
+  it('asks for the text when the clipboard cannot be read', async () => {
+    const term = { paste: vi.fn() }
+    const ask = vi.fn(() => 'typed in')
+    await pasteClipboard(term, { read: async () => Promise.reject(new Error('denied')), ask })
+    expect(ask).toHaveBeenCalledWith('Paste here')
+    expect(term.paste).toHaveBeenCalledWith('typed in')
+  })
+
+  it('asks with a prompt where there is no clipboard at all', async () => {
+    vi.stubGlobal('navigator', {})
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValue('prompted')
+    const term = { paste: vi.fn() }
+    await pasteClipboard(term)
+    expect(prompt).toHaveBeenCalledWith('Paste here')
+    expect(term.paste).toHaveBeenCalledWith('prompted')
+    prompt.mockRestore()
+    vi.unstubAllGlobals()
+  })
+
+  it('pastes nothing when there is nothing, or the prompt is cancelled', async () => {
+    const term = { paste: vi.fn() }
+    await pasteClipboard(term, { read: async () => '' })
+    await pasteClipboard(term, { read: async () => Promise.reject(new Error('x')), ask: () => null })
+    expect(term.paste).not.toHaveBeenCalled()
+  })
+
+  it('does nothing before the terminal exists', async () => {
+    const read = vi.fn()
+    await pasteClipboard(null, { read })
+    expect(read).not.toHaveBeenCalled()
   })
 })

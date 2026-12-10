@@ -37,3 +37,24 @@ export function pressKey(term, key) {
   if (!term) return
   term.input(keyBytes(key, { applicationCursor: !!term.modes?.applicationCursorKeysMode }), true)
 }
+
+/**
+ * Paste the clipboard into the terminal: a phone cannot long-press xterm's canvas.
+ *
+ * Through `term.paste`, which brackets it when the program asked and reaches the
+ * session by `onData`. Where the clipboard cannot be read (refused, or not a
+ * secure context) a prompt takes it instead, since a text box can be long-pressed.
+ */
+export async function pasteClipboard(
+  term,
+  { read = () => navigator.clipboard.readText(), ask = (message) => window.prompt(message) } = {},
+) {
+  if (!term) return
+  let text
+  try {
+    text = await read()
+  } catch {
+    text = ask('Paste here')
+  }
+  if (text) term.paste(text)
+}
