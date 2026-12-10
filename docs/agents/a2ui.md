@@ -3,6 +3,7 @@
 > Read before changing the `ui` of `task reply`, `service/a2ui`, a card's actions, or how a card is shown.
 
 - **`text` stays required beside `ui`**: push, email, the desktop notification and agents reading the thread show only the text. A card without it reaches none of them.
+- **The chat draws a reply's text above its card, unless the card shows its words (`cardShowsText`)**: the text may hold all a card only asks about (a table, then buttons), and drawing the card alone hid it.
 - **Slack gets a card as Block Kit (`slack.BuildCardBlocks`), and its text when that fails**: Slack fetches each image itself, and one it cannot reach refuses the whole post. Anything to click or type into is an "Open in AgentRQ" link, never a Slack button: an answer must go through the card's own endpoint.
 - **A card's media is only `attachment:<filename>` of a file in the same reply**, resolved to our stored link before it is stored. A link or a binding would make the page fetch whatever the agent named.
 - **Our own implementation, no `@a2ui/*` packages**: the human's decision (a 14 MB pre-1.0 dependency for one renderer). Agents reading a thread get `"ui": true`, never the card's JSON, on the workspace server (`agentMetadata`) and CoreMCP's `get` (`withoutCards`) alike.

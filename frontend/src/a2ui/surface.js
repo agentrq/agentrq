@@ -80,6 +80,27 @@ export function loadSurface(metadata, options = {}) {
   return state.deleted ? null : state
 }
 
+// Words only: markdown, punctuation and case never make a text differ.
+const words = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+
+function collectStrings(value, out) {
+  if (typeof value === 'string') out.push(value)
+  else if (value !== null && typeof value === 'object') for (const v of Object.values(value)) collectStrings(v, out)
+  return out
+}
+
+/**
+ * Whether a drawn card already shows a message's text, so the text need not
+ * be drawn beside it: its words appear, in order, among the strings of the
+ * card's components and data model.
+ */
+export function cardShowsText(state, text) {
+  const wanted = words(text ?? '')
+  if (!wanted) return true
+  const shown = collectStrings([[...state.components.values()], state.dataModel], []).map(words)
+  return ` ${shown.join(' ')} `.includes(` ${wanted} `)
+}
+
 /** The data model an answer to the card sent, if any. */
 export function answerDataModel(metadata) {
   return metadata?.type === 'elicitation_request' ? metadata.content?.dataModel : metadata?.answered?.dataModel

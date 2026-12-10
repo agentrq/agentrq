@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * A thread with an agent's A2UI card, mounted: the card is drawn in place of
- * the message's markdown, an ordinary reply is not, and the message's MD
- * toggle shows the text every card carries.
+ * A thread with an agent's A2UI card, mounted: the card is drawn under the
+ * message's markdown, which a folded card leaves out, an ordinary reply has
+ * no card, and the message's MD toggle shows the text alone.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -136,14 +136,24 @@ afterEach(() => {
 const agentBubble = (el, text) => [...el.querySelectorAll('div.group')].find((d) => d.textContent.includes(text))
 
 describe('an agent message with a card', () => {
-  it('draws the card instead of the markdown', async () => {
+  it('draws the card under the markdown', async () => {
     const el = await mount()
     const surface = el.querySelector('[data-test="a2ui-surface"]')
     expect(surface).not.toBeNull()
     expect(surface.querySelector('[data-test="a2ui-card"]').textContent.trim()).toBe('PR #1 opened')
-    expect(el.textContent).not.toContain('Plain fallback text')
+    expect(surface.querySelector('[data-test="card-message-text"]').textContent).toContain('Plain fallback text')
+    expect(surface.querySelector('[data-test="card-message-text"] strong').textContent).toBe('fallback')
     expect(el.querySelectorAll('[data-test="a2ui-surface"]').length).toBe(1)
     expect(el.textContent).toContain('An ordinary reply')
+  })
+
+  it('leaves the text out of a folded card', async () => {
+    const el = await mount()
+    el.querySelector('[data-test="card-collapse"]').click()
+    await settle()
+    const surface = el.querySelector('[data-test="a2ui-surface"]')
+    expect(surface.dataset.collapsed).toBe('true')
+    expect(surface.querySelector('[data-test="card-message-text"]')).toBeNull()
   })
 
   it('shows the text under MD, and the card again after', async () => {
