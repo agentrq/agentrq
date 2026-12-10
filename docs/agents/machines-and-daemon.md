@@ -351,7 +351,7 @@ side of the launch form's model autocomplete) takes a working directory and
 `ListAcpAgents` does not. Confirmed against the gateway's own source, not
 assumed from the pattern above.
 
-## A launch writes three files, and never overwrites an entry it finds
+## A launch writes three files, and never overwrites an entry pointing elsewhere
 
 `.mcp.json`, `.claude/settings.local.json` (claude-code only — the gateway asks
 over ACP and never reads it), and a `.gitignore` line for **the config alone**
@@ -362,13 +362,16 @@ any `.gitignore` from the top down to the folder already counts.
 The permissions file is deliberately not excluded: no secret in it, so whether
 it is checked in belongs to the repository.
 
-**An MCP entry that is already there is kept, whatever it points at**, and said
-twice — a daemon log line, and a notice fed into the session's terminal, since
-the log is on the machine and the person is in a browser. Feed it into the
-stream, never write it to the pty: writing is typing at the agent. The cost is
-that a relaunch keeps the old entry's token rather than the one it just minted;
-a workspace token lasts a year, so it works, and the way to move an entry is to
-delete it.
+**An MCP entry that points at another endpoint is kept**, and said twice — a
+daemon log line, and a notice fed into the session's terminal, since the log is
+on the machine and the person is in a browser. Feed it into the stream, never
+write it to the pty: writing is typing at the agent. The way to move such an
+entry is to delete it.
+
+**An entry at the launch's own endpoint gets the launch's token.** It is an
+earlier launch's, and kept, its token outlived that launch: once expired or
+revoked, the agent never reaches the workspace, and no agent asks to sign in
+to its MCP servers.
 
 **The permissions file allows `mcp__<server>__*`, not a list of tool names.**
 A list here would be a sixth copy of the server's catalogue, and a stale copy

@@ -261,40 +261,39 @@ func TestOnlyTheMissingEntryIsAdded(t *testing.T) {
 	}
 }
 
-// A second launch into the same folder keeps the credential already there.
-//
-// The opposite of what this file used to assert, and a deliberate decision
-// (2026-09-23): a workspace token is good for a year, so the entry from the
-// first launch goes on working, and not touching it is what makes a folder
-// somebody configured by hand stay configured. The way to move an entry is to
-// delete it.
-func TestRelaunchingKeepsTheCredentialAlreadyThere(t *testing.T) {
+// A second launch into the same folder writes its own token over the one an
+// earlier launch left at the same endpoint. Kept, that token outlives the
+// launch that minted it, and once it expires or is revoked the agent cannot
+// reach the workspace and no agent asks to sign in to it.
+func TestRelaunchingRenewsTheCredential(t *testing.T) {
 	dir := t.TempDir()
 	const endpoint = "https://agentrq.example/mcp/0inioPIhhbt"
+	path := filepath.Join(dir, MCPConfigName)
+	writeFile(t, path, `{"mcpServers":{`+
+		`"agentrq-workspace":{"type":"http","url":"`+endpoint+`?token=first","headers":{"X":"y"}},`+
+		`"my-own-thing":{"type":"http","url":"https://elsewhere.example"}}}`)
 
-	if _, _, err := WriteMCPConfig(dir, ws(endpoint+"?token=first")); err != nil {
-		t.Fatalf("first launch: %v", err)
-	}
-	path, kept, err := WriteMCPConfig(dir, ws(endpoint+"?token=second"))
+	_, kept, err := WriteMCPConfig(dir, ws(endpoint+"?token=second"))
 	if err != nil {
 		t.Fatalf("second launch: %v", err)
 	}
-	if len(kept) != 1 {
-		t.Errorf("kept = %v, want the first launch's entry", kept)
+	if len(kept) != 0 {
+		t.Errorf("kept = %v, want the earlier launch's entry renewed", kept)
 	}
-
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+	cfg := readConfig(t, path)
+	if got := cfg.Servers["agentrq-workspace"].URL; got != endpoint+"?token=second" {
+		t.Errorf("url = %q, want this launch's token", got)
 	}
-	if !strings.Contains(string(b), "token=first") {
-		t.Errorf("the first launch's credential was replaced:\n%s", b)
+	if cfg.Servers["my-own-thing"].URL != "https://elsewhere.example" {
+		t.Errorf("another server changed: %v", cfg.Servers)
 	}
+	assertKeyOrder(t, path, `"agentrq-workspace"`, `"my-own-thing"`)
 }
 
 // The supervisor's entry is written over whatever is under its name, so its
 // token is this launch's: an older token expires, and a folder set up before
-// the token was sent has none. The workspace's own entry is still kept.
+// the token was sent has none. A workspace entry at another endpoint is still
+// kept.
 func TestAnOverridingEntryReplacesWhatIsUnderItsName(t *testing.T) {
 	for name, existing := range map[string]string{
 		"no token":         "https://mcp.agentrq.com/mcp",
@@ -531,18 +530,20 @@ func TestWriteForkMCPConfigReplacesOnlyWhatPointsElsewhere(t *testing.T) {
 	path := filepath.Join(dir, MCPConfigName)
 	writeFile(t, path, `{"mcpServers":{`+
 		`"agentrq-workspace":{"type":"http","url":"https://parent.example.com/mcp"},`+
-		`"agentrq":{"type":"http","url":"https://mcp.agentrq.com/mcp?token=old"}}}`)
+		`"agentrq":{"type":"http","url":"https://mcp.agentrq.com/mcp?token=old"},`+
+		`"same":{"type":"http","url":"https://mcp.agentrq.com/same?token=same"}}}`)
 
 	_, kept, replaced, err := WriteForkMCPConfig(dir, ws(testURL),
-		MCPEntry{Name: "agentrq", URL: "https://mcp.agentrq.com/mcp?token=new"})
+		MCPEntry{Name: "agentrq", URL: "https://mcp.agentrq.com/mcp?token=new"},
+		MCPEntry{Name: "same", URL: "https://mcp.agentrq.com/same?token=same"})
 	if err != nil {
 		t.Fatalf("WriteForkMCPConfig: %v", err)
 	}
-	if !slices.Equal(replaced, []string{"agentrq-workspace"}) || !slices.Equal(kept, []string{"agentrq"}) {
-		t.Errorf("replaced %v kept %v, want the parent's entry replaced and our own kept", replaced, kept)
+	if !slices.Equal(replaced, []string{"agentrq-workspace"}) || !slices.Equal(kept, []string{"same"}) {
+		t.Errorf("replaced %v kept %v, want the parent's entry replaced, ours renewed and the unchanged one kept", replaced, kept)
 	}
 	cfg := readConfig(t, path)
-	if cfg.Servers["agentrq-workspace"].URL != testURL || cfg.Servers["agentrq"].URL != "https://mcp.agentrq.com/mcp?token=old" {
+	if cfg.Servers["agentrq-workspace"].URL != testURL || cfg.Servers["agentrq"].URL != "https://mcp.agentrq.com/mcp?token=new" {
 		t.Errorf("servers = %v", cfg.Servers)
 	}
 }

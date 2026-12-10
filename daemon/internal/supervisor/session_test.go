@@ -471,6 +471,37 @@ func TestTheGatewayGetsItsMCPConfigToo(t *testing.T) {
 	}
 }
 
+// A gateway relaunched into its folder connects with the token this launch
+// minted, not the one an earlier launch left there: the gateway never asks to
+// sign in, so an expired token there leaves the agent without its workspace.
+func TestARelaunchedGatewayGetsThisLaunchsToken(t *testing.T) {
+	st := &recordingStarter{}
+	s := New(st.start, 0, 0)
+	req := Request{
+		ID: 1, Kind: KindACPGateway,
+		Params: Params{Agent: "antigravity-acp", ServerName: "agentrq-workspace"},
+		Dir:    t.TempDir(), MCPURL: "https://abc123.mcp.agentrq.com?token=expired",
+	}
+	first, err := s.Start(t.Context(), "work", req)
+	if err != nil {
+		t.Fatalf("first launch: %v", err)
+	}
+	st.nth(0).exit(0, nil)
+	<-first.Ended()
+
+	req.ID, req.MCPURL = 2, testURL
+	sess, err := s.Start(t.Context(), "work", req)
+	if err != nil {
+		t.Fatalf("relaunch: %v", err)
+	}
+	if got := readConfig(t, filepath.Join(req.Dir, MCPConfigName)).Servers["agentrq-workspace"].URL; got != testURL {
+		t.Errorf("url = %q, want this launch's token", got)
+	}
+	if n := noticeWith(sess, MCPConfigName); n != "" {
+		t.Errorf("notice %q, want none for the folder's own entry", n)
+	}
+}
+
 func TestStateTerminal(t *testing.T) {
 	for _, s := range []State{StateExited, StateKilled, StateFailed} {
 		if !s.Terminal() {

@@ -65,19 +65,16 @@ var (
 //   - The URL is never logged, never put in an argv, and never returned in an
 //     error. A token in a command line is visible in `ps` to every user on the
 //     box, which would undo the file permission entirely.
-//   - **An entry that is already there is never rewritten**, whatever it
-//     points at, and its name comes back in `kept` so the daemon can say so.
-//     A person's own .mcp.json is theirs, and a folder that already names
-//     these servers has been set up by somebody who meant it.
-//     A fork's folder is the exception: see [WriteForkMCPConfig]. So is an
-//     entry marked [MCPEntry.Override].
-//
-// The cost of that rule, and it is worth knowing before changing it back: a
-// relaunch into a folder that already has an entry reuses the token that entry
-// carries rather than the one this launch minted. A workspace token is good
-// for a year, so in practice the old one keeps working — but a workspace whose
-// entry was written against a different deployment stays pointed there, and
-// the way to move it is to delete the entry.
+//   - **An entry that points at another endpoint is never rewritten**, and
+//     its name comes back in `kept` so the daemon can say so. A person's own
+//     .mcp.json is theirs, and a folder that names these servers elsewhere
+//     has been set up by somebody who meant it; the way to move it is to
+//     delete the entry. A fork's folder is the exception: see
+//     [WriteForkMCPConfig]. So is an entry marked [MCPEntry.Override].
+//   - **An entry at this launch's own endpoint gets this launch's token.** It
+//     is an earlier launch's, and kept, its token outlives the launch that
+//     minted it: once it expires or is revoked, the agent cannot reach the
+//     workspace, and no agent asks to sign in to it.
 //
 // Everything else in the file is written back as it was read: the other
 // servers with all their fields, and any other key at the top.
@@ -91,7 +88,7 @@ func WriteMCPConfig(dir string, entries ...MCPEntry) (path string, kept []string
 // name comes back in replaced. The folder is the daemon's and not somebody's
 // setup, and an entry from a repository that commits its .mcp.json would
 // connect the fork as the workspace it was forked from. An entry at this
-// launch's own endpoint is an earlier launch's, and is kept like any other.
+// launch's own endpoint gets this launch's token, as in [WriteMCPConfig].
 func WriteForkMCPConfig(dir string, entries ...MCPEntry) (path string, kept, replaced []string, err error) {
 	return writeMCPConfig(dir, true, entries)
 }
@@ -127,9 +124,12 @@ func writeMCPConfig(dir string, replaceElsewhere bool, entries []MCPEntry) (path
 		}
 		if existing, ok := cfg.Servers[e.Name]; ok && existing.URL != "" {
 			switch {
-			case e.Override && existing.URL != e.URL:
+			case existing.URL == e.URL:
+				kept = append(kept, e.Name)
+				continue
+			case e.Override || !endpointDiffers(existing.URL, e.URL):
 				// Written over, with this launch's token.
-			case !replaceElsewhere || !endpointDiffers(existing.URL, e.URL):
+			case !replaceElsewhere:
 				kept = append(kept, e.Name)
 				continue
 			default:
