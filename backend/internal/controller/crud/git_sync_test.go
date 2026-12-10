@@ -30,6 +30,7 @@ type fakePusher struct {
 	pushes []gitsync.Target
 	files  map[string][]byte
 	snap   gitsync.Snapshot
+	snaps  []gitsync.Snapshot
 	res    gitsync.Result
 	err    error
 }
@@ -39,6 +40,7 @@ func (f *fakePusher) Push(_ context.Context, t gitsync.Target, snap gitsync.Snap
 	defer f.mu.Unlock()
 	f.pushes = append(f.pushes, t)
 	f.files, f.snap = snap.Files, snap
+	f.snaps = append(f.snaps, snap)
 	return f.res, f.err
 }
 
@@ -172,7 +174,7 @@ func TestGitSync_PushesSkillsAndMemory(t *testing.T) {
 		t.Fatalf("pushed to %+v", got)
 	}
 	files := e.pusher.files
-	mine, team := ".agentrq/skills/"+monoflake.ID(skUser).String(), ".agentrq/skills/"+monoflake.ID(tkTeam).String()
+	mine, team := ".agentrq/skills/"+monoflake.ID(skUser).String(), ".agentrq/skills/"+monoflake.ID(tkBackend).String()
 	memories := ".agentrq/memories/" + monoflake.ID(skUser).String() + "/" + monoflake.ID(skWS).String()
 	if string(files[memories+"/memory.md"]) != "index" || string(files[memories+"/deploy-notes.md"]) != "linked from memory.md" || string(files[mine+"/deploy/refs/steps.md"]) != "step one" || files[team+"/team-only/SKILL.md"] == nil {
 		t.Fatalf("files %v", keys(files))

@@ -57,7 +57,7 @@ func TestGitSync_TeamWorkspace(t *testing.T) {
 	if got := e.pusher.pushes[0]; got.Repo != "acme/skills" || got.Token != "wtok-9-skills" {
 		t.Fatalf("pushed to %+v", got)
 	}
-	team := ".agentrq/skills/" + monoflake.ID(tkTeam).String()
+	team := ".agentrq/skills/" + monoflake.ID(tkBackend).String()
 	files := e.pusher.files
 	if len(files) != 1 || files[team+"/team-only/SKILL.md"] == nil {
 		t.Fatalf("files %v", keys(files))
@@ -117,6 +117,46 @@ func (e *gitSyncEnv) mustCreateAs(t *testing.T, name string) {
 	t.Helper()
 	if _, err := e.agentSave(skForgn, monoflake.ID(skOther).String(), name, "", md(name, "About "+name+"."), nil); err != nil {
 		t.Fatalf("creating %s: %v", name, err)
+	}
+}
+
+// Two team workspaces of one team, each with a skill of one name, syncing to
+// one branch: each pushes its own folder, so neither overwrites the other's.
+func TestGitSync_TeamWorkspacesShareABranch(t *testing.T) {
+	e := newGitSyncEnv(t)
+	e.install(t, "Acme", 9)
+	for _, s := range []struct {
+		ws, tw int64
+		about  string
+	}{{skWS, tkBackend, "Deploys the backend."}, {skWS2, tkDocs, "Deploys the docs."}} {
+		if _, err := e.c.SaveWorkspaceTeamSkillFile(entity.WithOrigin(e.ctx, entity.OriginMCP), entity.SaveWorkspaceTeamSkillFileRequest{
+			WorkspaceID: s.ws, UserID: skUserStr, Name: "deploy", Content: md("deploy", s.about), TeamWorkspaceID: s.tw}); err != nil {
+			t.Fatalf("creating deploy in %d: %v", s.tw, err)
+		}
+	}
+	if _, err := e.c.SaveTeamGitSync(e.ctx, teamSyncSave(skUser, 1, "acme/skills")); err != nil {
+		t.Fatal(err)
+	}
+	docs := entity.SaveTeamGitSyncRequest{TeamGitSyncRequest: entity.TeamGitSyncRequest{UserID: skUser, TeamID: tkTeam, TeamWorkspaceID: tkDocs, Version: 2}, Provider: "github", Repo: "acme/skills"}
+	if _, err := e.c.SaveTeamGitSync(e.ctx, docs); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.c.handleGitSync(e.ctx, skUser); err != nil || e.pusher.count() != 2 {
+		t.Fatalf("push: %v, %d pushes", err, e.pusher.count())
+	}
+	pushed := map[string][]byte{}
+	for _, snap := range e.pusher.snaps {
+		for p, c := range snap.Files {
+			if prev, ok := pushed[p]; ok && string(prev) != string(c) {
+				t.Fatalf("two syncs pushed different %s", p)
+			}
+			pushed[p] = c
+		}
+	}
+	backend := ".agentrq/skills/" + monoflake.ID(tkBackend).String() + "/deploy/SKILL.md"
+	docsDir := ".agentrq/skills/" + monoflake.ID(tkDocs).String() + "/deploy/SKILL.md"
+	if !strings.Contains(string(pushed[backend]), "Deploys the backend.") || !strings.Contains(string(pushed[docsDir]), "Deploys the docs.") || len(pushed) != 2 {
+		t.Fatalf("pushed %v", keys(pushed))
 	}
 }
 

@@ -580,7 +580,7 @@ type gitSkill struct {
 // id>, its owner's
 // and, shared with a team, each member's the owner has not left out; and the
 // skills its agent sees, under skills/<user id> for the owner's on in it and
-// skills/<team id> for the team skills it is opted into. The digest is made
+// skills/<team workspace id> for the team skills it is opted into. The digest is made
 // from what the database says of them, so want can turn the push down, its files
 // then nil, before any content is read.
 func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync, want func(digest string) bool) (gitsync.Snapshot, string, error) {
@@ -623,20 +623,27 @@ func (c *controller) gitSnapshot(ctx context.Context, row model.WorkspaceGitSync
 	}
 	for _, t := range team {
 		// Two team workspaces of one team with a skill of one name: the first.
-		dir := gitsync.Folder + "/skills/" + monoflake.ID(t.TeamID).String() + "/" + t.Name
-		if !taken[dir] {
-			taken[dir] = true
-			skills = append(skills, gitSkill{dir: dir, Skill: t.Skill})
+		key := monoflake.ID(t.TeamID).String() + "/" + t.Name
+		if !taken[key] {
+			taken[key] = true
+			skills = append(skills, gitSkill{dir: teamSkillDir(t.TeamWorkspaceID, t.Name), Skill: t.Skill})
 		}
 	}
 	// The id, not the name: a rename would rename the plugin.
 	return c.gitFiles(ctx, row, monoflake.ID(row.WorkspaceID).String(), "Skills and memory of an AgentRQ workspace, pushed by its git sync.", mems, skills, want)
 }
 
+// teamSkillDir is the folder a push writes a team workspace's skill to: its
+// team workspace's, not its team's, since two team workspaces of one team can
+// each have a skill of one name, which would overwrite each other.
+func teamSkillDir(teamWorkspaceID int64, name string) string {
+	return gitsync.Folder + "/skills/" + monoflake.ID(teamWorkspaceID).String() + "/" + name
+}
+
 // gitTeamSnapshot is the files of job's team workspace a push sends, and
-// their digest, as gitSnapshot's: its skills, under skills/<team id>, the
-// folder a member's workspace sync puts them in. It pushes as the member
-// who set it, so once they are not in the team it pushes nothing.
+// their digest, as gitSnapshot's: its skills, under skills/<team workspace
+// id>, the folder a member's workspace sync puts them in. It pushes as the
+// member who set it, so once they are not in the team it pushes nothing.
 func (c *controller) gitTeamSnapshot(ctx context.Context, job gitSyncJob, want func(digest string) bool) (gitsync.Snapshot, string, error) {
 	rows, err := c.repository.ListTeamWorkspaceSkills(ctx, job.UserID, job.TeamID, job.TeamWorkspaceID)
 	if errors.Is(err, base.ErrNotFound) {
@@ -647,7 +654,7 @@ func (c *controller) gitTeamSnapshot(ctx context.Context, job gitSyncJob, want f
 	}
 	skills := make([]gitSkill, 0, len(rows))
 	for _, t := range rows {
-		skills = append(skills, gitSkill{dir: gitsync.Folder + "/skills/" + monoflake.ID(job.TeamID).String() + "/" + t.Name, Skill: t.Skill})
+		skills = append(skills, gitSkill{dir: teamSkillDir(job.TeamWorkspaceID, t.Name), Skill: t.Skill})
 	}
 	return c.gitFiles(ctx, job.WorkspaceGitSync, monoflake.ID(job.TeamWorkspaceID).String(), "Skills of an AgentRQ team workspace, pushed by its git sync.", nil, skills, want)
 }
