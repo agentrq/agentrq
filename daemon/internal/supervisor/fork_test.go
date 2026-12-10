@@ -477,8 +477,8 @@ func TestAForkOfAnAncestorOfHomeLeavesTheForksOut(t *testing.T) {
 }
 
 // A relaunch finds the entry the first launch wrote. It is the fork's own —
-// same endpoint, older token — and is kept like any other launch's.
-func TestARelaunchedForkKeepsItsOwnEntry(t *testing.T) {
+// same endpoint, older token — and gets this launch's token without a word.
+func TestARelaunchedForkRenewsItsOwnEntry(t *testing.T) {
 	st := &recordingStarter{}
 	s := New(st.start, 0, 0)
 	s.Home = t.TempDir()
@@ -493,8 +493,15 @@ func TestARelaunchedForkKeepsItsOwnEntry(t *testing.T) {
 
 	req := forkRequest(t, 2, from)
 	req.MCPURL = "https://abc123.mcp.agentrq.com?token=a-newer-token"
-	if _, err := s.Start(t.Context(), "work", req); err != nil {
+	sess, err := s.Start(t.Context(), "work", req)
+	if err != nil {
 		t.Fatalf("relaunch: %v", err)
+	}
+	if cfg := readFile(t, filepath.Join(sess.Dir, MCPConfigName)); !strings.Contains(cfg, "token=a-newer-token") {
+		t.Errorf("the relaunch did not renew the token: %s", cfg)
+	}
+	if n := noticeWith(sess, MCPConfigName); n != "" {
+		t.Errorf("notice %q, want none for the fork's own entry", n)
 	}
 }
 

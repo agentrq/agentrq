@@ -422,7 +422,7 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 
 	servers := []MCPEntry{{Name: req.Params.ServerName, URL: req.MCPURL}}
 	if req.CoreMCPURL != "" {
-		servers = append(servers, MCPEntry{Name: wire.CoreMCPServerName, URL: req.CoreMCPURL, Override: true})
+		servers = append(servers, MCPEntry{Name: wire.CoreMCPServerName, URL: req.CoreMCPURL})
 	}
 
 	if cmd.NeedsMCPConfig {
@@ -447,45 +447,41 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 				return nil, err
 			}
 			var path string
-			var kept, replaced []string
+			var replaced []string
 			var hidden bool
+			var err error
 			if req.Fork != nil {
 				// Before the token is written too, for the same reason: a
 				// repository that commits its .mcp.json tracks the file, and
 				// no .gitignore keeps a tracked file's change out of a commit.
-				if hidden, err = KeepOutOfCommits(req.Dir, MCPConfigName); err == nil {
-					path, kept, replaced, err = WriteForkMCPConfig(req.Dir, servers...)
-				}
-			} else {
-				path, kept, err = WriteMCPConfig(req.Dir, servers...)
+				hidden, err = KeepOutOfCommits(req.Dir, MCPConfigName)
+			}
+			if err == nil {
+				path, replaced, err = WriteMCPConfig(req.Dir, servers...)
 			}
 			if err != nil {
 				release()
 				return nil, err
 			}
 			if len(replaced) > 0 {
-				notice := fmt.Sprintf("%s named %s at another endpoint — replaced in this fork's folder, so the agent connects as this fork.",
-					MCPConfigName, strings.Join(replaced, " and "))
-				if hidden {
-					notice += " git leaves the change out of this fork's commits."
-				}
-				s.log().Info("replaced the MCP servers a fork's folder pointed elsewhere",
-					"session", req.ID, "file", path, "servers", strings.Join(replaced, ", "))
-				sess.addNotice(notice)
-			}
-			if len(kept) > 0 {
-				// Said out loud rather than assumed: the agent is about to
-				// talk to whatever those entries point at, which is not
-				// necessarily what this launch was for.
+				// Said out loud rather than done quietly: the folder pointed
+				// the agent somewhere else, and somebody may have meant it.
 				//
 				// Both places on purpose. The log is for whoever is on the
 				// machine; the notice reaches the person who pressed the
 				// button, who can see only the terminal.
-				s.log().Info("kept the MCP servers this folder already configured",
-					"session", req.ID, "file", path, "servers", strings.Join(kept, ", "))
-				sess.addNotice(fmt.Sprintf(
-					"%s already configured %s — kept as it is, and this launch's own settings were not written over it.",
-					MCPConfigName, strings.Join(kept, " and ")))
+				notice := fmt.Sprintf("%s named %s at another endpoint — replaced, so the agent connects as this workspace.",
+					MCPConfigName, strings.Join(replaced, " and "))
+				if req.Fork != nil {
+					notice = fmt.Sprintf("%s named %s at another endpoint — replaced in this fork's folder, so the agent connects as this fork.",
+						MCPConfigName, strings.Join(replaced, " and "))
+				}
+				if hidden {
+					notice += " git leaves the change out of this fork's commits."
+				}
+				s.log().Info("replaced the MCP servers this folder pointed elsewhere",
+					"session", req.ID, "file", path, "servers", strings.Join(replaced, ", "))
+				sess.addNotice(notice)
 			}
 		}
 	}

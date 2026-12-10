@@ -471,6 +471,37 @@ func TestTheGatewayGetsItsMCPConfigToo(t *testing.T) {
 	}
 }
 
+// A gateway relaunched into its folder connects with the token this launch
+// minted, not the one an earlier launch left there: the gateway never asks to
+// sign in, so an expired token there leaves the agent without its workspace.
+func TestARelaunchedGatewayGetsThisLaunchsToken(t *testing.T) {
+	st := &recordingStarter{}
+	s := New(st.start, 0, 0)
+	req := Request{
+		ID: 1, Kind: KindACPGateway,
+		Params: Params{Agent: "antigravity-acp", ServerName: "agentrq-workspace"},
+		Dir:    t.TempDir(), MCPURL: "https://abc123.mcp.agentrq.com?token=expired",
+	}
+	first, err := s.Start(t.Context(), "work", req)
+	if err != nil {
+		t.Fatalf("first launch: %v", err)
+	}
+	st.nth(0).exit(0, nil)
+	<-first.Ended()
+
+	req.ID, req.MCPURL = 2, testURL
+	sess, err := s.Start(t.Context(), "work", req)
+	if err != nil {
+		t.Fatalf("relaunch: %v", err)
+	}
+	if got := readConfig(t, filepath.Join(req.Dir, MCPConfigName)).Servers["agentrq-workspace"].URL; got != testURL {
+		t.Errorf("url = %q, want this launch's token", got)
+	}
+	if n := noticeWith(sess, MCPConfigName); n != "" {
+		t.Errorf("notice %q, want none for the folder's own entry", n)
+	}
+}
+
 func TestStateTerminal(t *testing.T) {
 	for _, s := range []State{StateExited, StateKilled, StateFailed} {
 		if !s.Terminal() {
@@ -1018,9 +1049,9 @@ func TestAFolderThatCannotBeSetUpRefusesTheLaunch(t *testing.T) {
 	}
 }
 
-// A folder that already names the server keeps what it has, and the launch
-// says so rather than going quiet about which server the agent will reach.
-func TestALaunchSaysWhatItKept(t *testing.T) {
+// A folder whose entry points elsewhere gets this launch's own, and the launch
+// says so rather than changing which server the agent reaches without a word.
+func TestALaunchSaysWhatItReplaced(t *testing.T) {
 	var logged strings.Builder
 	st := &recordingStarter{}
 	s := New(st.start, 0, 0)
@@ -1032,19 +1063,23 @@ func TestALaunchSaysWhatItKept(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.Start(t.Context(), "work", req); err != nil {
+	sess, err := s.Start(t.Context(), "work", req)
+	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	if !strings.Contains(logged.String(), "agentrq-workspace") {
-		t.Errorf("the kept entry was not reported:\n%s", logged.String())
+		t.Errorf("the replaced entry was not reported:\n%s", logged.String())
+	}
+	if n := noticeWith(sess, "replaced, so the agent connects as this workspace"); n == "" {
+		t.Errorf("notices = %q, want the replacement said", sess.Notices())
 	}
 	// And the token in the URL is never what gets logged.
 	if strings.Contains(logged.String(), "token=") {
 		t.Errorf("a credential reached the log:\n%s", logged.String())
 	}
 	cfg := readConfig(t, filepath.Join(req.Dir, MCPConfigName))
-	if cfg.Servers["agentrq-workspace"].URL != "https://their-own.example/mcp" {
-		t.Error("their entry was replaced")
+	if cfg.Servers["agentrq-workspace"].URL != testURL {
+		t.Error("the launch's own entry was not written")
 	}
 }
 
