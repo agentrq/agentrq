@@ -57,7 +57,7 @@ import {
   applyTerminalAppearance,
   followDarkClass,
 } from '../composables/useTerminalView'
-import { TERMINAL_KEYS, pressKey } from '../composables/useTerminalKeys'
+import { TERMINAL_KEYS, pressKey, pasteClipboard } from '../composables/useTerminalKeys'
 import { terminalSocketUrl } from '../api'
 
 const props = defineProps({
@@ -211,6 +211,11 @@ function press(key) {
   pressKey(term, key)
 }
 
+/** Paste the clipboard, for a phone that cannot long-press the canvas. */
+function paste() {
+  return pasteClipboard(term)
+}
+
 const surface = computed(() => terminalAppearance(dark.value).theme.background)
 </script>
 
@@ -268,6 +273,20 @@ const surface = computed(() => terminalAppearance(dark.value).theme.background)
         @click="press(key)"
       >
         {{ key.label }}
+      </button>
+      <button
+        type="button"
+        title="Paste"
+        aria-label="Paste"
+        :disabled="ended"
+        class="flex-1 min-w-0 h-9 px-0 flex items-center justify-center rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 active:bg-zinc-200 dark:active:bg-zinc-700 disabled:opacity-40"
+        @mousedown.prevent
+        @click="paste"
+      >
+        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="8" y="2" width="8" height="4" rx="1" />
+          <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+        </svg>
       </button>
     </div>
   </div>

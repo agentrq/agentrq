@@ -58,6 +58,9 @@ vi.mock('@xterm/xterm', () => ({
     input(data) {
       this.handler(data)
     }
+    paste(data) {
+      this.handler(data)
+    }
     write() {}
     reset() {}
     focus() {}
@@ -245,10 +248,27 @@ describe('the on-screen keys', () => {
     app.unmount()
   })
 
+  it('paste the clipboard into the session', async () => {
+    vi.stubGlobal('navigator', { clipboard: { readText: async () => 'pasted text' } })
+    const { app, el } = mount()
+
+    const paste = button(el, 'Paste')
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    paste.dispatchEvent(down)
+    expect(down.defaultPrevented).toBe(true)
+    paste.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(sent).toEqual(['pasted text'])
+
+    app.unmount()
+    vi.unstubAllGlobals()
+  })
+
   it('are disabled once the session has ended', () => {
     const { app, el } = mount({ ended: true })
 
     expect(button(el, 'Escape').disabled).toBe(true)
+    expect(button(el, 'Paste').disabled).toBe(true)
 
     app.unmount()
   })
