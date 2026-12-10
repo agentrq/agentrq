@@ -427,7 +427,7 @@ func TestAnUnreadableApprovalDoesNotDropTheConnection(t *testing.T) {
 	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
 		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a", MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
-	waitFor(t, func() bool { _, err := h.sup.Get(7); return err == nil }, "the connection did not survive")
+	waitFor(t, func() bool { return started(h, 7) }, "the connection did not survive")
 	if b.connections() != before {
 		t.Errorf("the connection was remade (%d → %d)", before, b.connections())
 	}

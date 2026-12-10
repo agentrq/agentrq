@@ -279,6 +279,19 @@ func waitFor(t *testing.T, ok func() bool, msg string) {
 	t.Fatal(msg)
 }
 
+// started reports whether session id is past starting. A session is listed
+// as soon as its slot is taken, before its folder's files are written, and a
+// test that ends in that window has its temp folder removed under the write:
+// on Windows that fails the test with "The directory is not empty".
+func started(h *harness, id uint64) bool {
+	sess, err := h.sup.Get(id)
+	if err != nil {
+		return false
+	}
+	state, _, _ := sess.State()
+	return state != supervisor.StateStarting
+}
+
 func controlFrame(t *testing.T, op wire.Op, body any) wire.Frame {
 	t.Helper()
 	b, err := json.Marshal(body)
@@ -352,7 +365,7 @@ func TestResizeReachesTheTerminal(t *testing.T) {
 	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
 		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a", MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace", Cols: 80, Rows: 24,
 	}))
-	waitFor(t, func() bool { _, err := h.sup.Get(7); return err == nil }, "the session never started")
+	waitFor(t, func() bool { return started(h, 7) }, "the session never started")
 
 	body, err := json.Marshal(wire.Resize{Cols: 132, Rows: 43})
 	if err != nil {
@@ -470,7 +483,7 @@ func TestBadMessagesDoNotDropTheConnection(t *testing.T) {
 	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
 		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a", MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
-	waitFor(t, func() bool { _, err := h.sup.Get(7); return err == nil }, "the connection did not survive")
+	waitFor(t, func() bool { return started(h, 7) }, "the connection did not survive")
 	if b.connections() != before {
 		t.Errorf("the connection was dropped and remade (%d → %d)", before, b.connections())
 	}
@@ -726,7 +739,7 @@ func TestDetachStopsTheOutputButNotTheSession(t *testing.T) {
 	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
 		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a", MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace", Cols: 80, Rows: 24,
 	}))
-	waitFor(t, func() bool { _, err := h.sup.Get(7); return err == nil }, "the session never started")
+	waitFor(t, func() bool { return started(h, 7) }, "the session never started")
 
 	b.send(t, controlFrame(t, wire.OpAttach, wire.KillSession{SessionID: 7}))
 	if _, err := h.tty.outW.Write([]byte("while watching")); err != nil {
@@ -891,7 +904,7 @@ func TestTheHeartbeatSaysWhatIsRunning(t *testing.T) {
 	b.send(t, controlFrame(t, wire.OpStartSession, wire.StartSession{
 		SessionID: 7, Kind: "acp-gateway", Dir: t.TempDir(), Model: "m", Agent: "a", MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 	}))
-	waitFor(t, func() bool { _, err := h.sup.Get(7); return err == nil }, "the session never started")
+	waitFor(t, func() bool { return started(h, 7) }, "the session never started")
 
 	// The link was started before Metrics was set, so a new connection is the
 	// simplest way to get a heartbeat loop that reports.
@@ -942,7 +955,7 @@ func TestTheTerminalsSurviveAReconnect(t *testing.T) {
 		MCPURL: "https://agentrq.example/mcp/ws?token=test", ServerName: "agentrq-workspace",
 		Cols: 80, Rows: 24,
 	}))
-	waitFor(t, func() bool { _, err := h.sup.Get(7); return err == nil }, "the session never started")
+	waitFor(t, func() bool { return started(h, 7) }, "the session never started")
 
 	b.send(t, controlFrame(t, wire.OpAttach, wire.KillSession{SessionID: 7}))
 	if _, err := h.tty.outW.Write([]byte("before the gap")); err != nil {
@@ -982,7 +995,7 @@ func TestAReplacedEntryIsAnnouncedInTheTerminal(t *testing.T) {
 		ServerName: "agentrq-workspace", MCPURL: "https://agentrq.example/mcp/ws?token=test",
 		Cols: 80, Rows: 24,
 	}))
-	waitFor(t, func() bool { _, err := h.sup.Get(7); return err == nil }, "the session never started")
+	waitFor(t, func() bool { return started(h, 7) }, "the session never started")
 
 	// Attaching is what starts the output flowing, and the notice is in the
 	// screen that gets replayed rather than lost before anyone looked.
@@ -1013,7 +1026,7 @@ func TestALaunchShowsItsCommandInTheTerminal(t *testing.T) {
 		ServerName: "agentrq-workspace", MCPURL: "https://agentrq.example/mcp/ws?token=test",
 		Cols: 200, Rows: 24,
 	}))
-	waitFor(t, func() bool { _, err := h.sup.Get(7); return err == nil }, "the session never started")
+	waitFor(t, func() bool { return started(h, 7) }, "the session never started")
 
 	b.send(t, controlFrame(t, wire.OpAttach, wire.KillSession{SessionID: 7}))
 	waitFor(t, func() bool {
@@ -1037,7 +1050,7 @@ func TestAnACPV1LaunchStartsTheGateway(t *testing.T) {
 		// (macOS and Windows), which would split the command it looks for.
 		Cols: 400, Rows: 24,
 	}))
-	waitFor(t, func() bool { _, err := h.sup.Get(7); return err == nil }, "the session never started")
+	waitFor(t, func() bool { return started(h, 7) }, "the session never started")
 	sess, _ := h.sup.Get(7)
 	if sess.Params.ACPVersion != "1" {
 		t.Errorf("started with acpVersion %q, want 1", sess.Params.ACPVersion)
