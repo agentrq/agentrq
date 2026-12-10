@@ -1,7 +1,7 @@
 {
   "name": "agentrq-frontend",
   "private": true,
-  "version": "0.22.13",
+  "version": "0.22.14",
   "license": "AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial",
   "type": "module",
   "scripts": {
