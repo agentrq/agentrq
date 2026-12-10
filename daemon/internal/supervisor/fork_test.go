@@ -477,7 +477,7 @@ func TestAForkOfAnAncestorOfHomeLeavesTheForksOut(t *testing.T) {
 }
 
 // A relaunch finds the entry the first launch wrote. It is the fork's own —
-// same endpoint, older token — and is kept like any other launch's.
+// same endpoint, older token — and gets this launch's token without a word.
 func TestARelaunchedForkRenewsItsOwnEntry(t *testing.T) {
 	st := &recordingStarter{}
 	s := New(st.start, 0, 0)

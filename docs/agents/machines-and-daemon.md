@@ -351,7 +351,7 @@ side of the launch form's model autocomplete) takes a working directory and
 `ListAcpAgents` does not. Confirmed against the gateway's own source, not
 assumed from the pattern above.
 
-## A launch writes three files, and never overwrites an entry pointing elsewhere
+## A launch writes three files, and always writes its own MCP entries
 
 `.mcp.json`, `.claude/settings.local.json` (claude-code only — the gateway asks
 over ACP and never reads it), and a `.gitignore` line for **the config alone**
@@ -362,16 +362,14 @@ any `.gitignore` from the top down to the folder already counts.
 The permissions file is deliberately not excluded: no secret in it, so whether
 it is checked in belongs to the repository.
 
-**An MCP entry that points at another endpoint is kept**, and said twice — a
-daemon log line, and a notice fed into the session's terminal, since the log is
-on the machine and the person is in a browser. Feed it into the stream, never
-write it to the pty: writing is typing at the agent. The way to move such an
-entry is to delete it.
-
-**An entry at the launch's own endpoint gets the launch's token.** It is an
-earlier launch's, and kept, its token outlived that launch: once expired or
-revoked, the agent never reaches the workspace, and no agent asks to sign in
-to its MCP servers.
+**Every launch writes its entries over whatever is under their names**, with
+its own URL and token; the file's other servers stay as they were. Kept, an
+entry goes on with a token that expired or was revoked, or a workspace id or
+server that changed, and no agent asks to sign in to its MCP servers. An entry
+that pointed at another endpoint is said twice — a daemon log line, and a
+notice fed into the session's terminal, since the log is on the machine and
+the person is in a browser. Feed it into the stream, never write it to the
+pty: writing is typing at the agent.
 
 **The permissions file allows `mcp__<server>__*`, not a list of tool names.**
 A list here would be a sixth copy of the server's catalogue, and a stale copy
@@ -380,8 +378,7 @@ stalls an agent on the one call nobody is watching.
 Only the **supervisor** workspace gets the second, account-wide `agentrq`
 entry, and only the backend decides that — by sending `CoreMCPURL`. The daemon
 knows nothing about which workspace is which. That URL carries a 30-day
-supervisor token, so the `agentrq` entry is the one written over on every
-launch (`MCPEntry.Override`): kept, it would hold an expired token or none.
+supervisor token.
 
 The folder itself is checked in `workspaceDir` before any of this: absolute
 only, cleaned, and it must already exist. The pty layer checks it too and still

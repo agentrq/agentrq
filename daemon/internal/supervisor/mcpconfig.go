@@ -33,10 +33,6 @@ type MCPServer struct {
 type MCPEntry struct {
 	Name string
 	URL  string
-	// Override replaces an entry already under this name, rather than keeping
-	// it, so its token is this launch's: the supervisor's token expires, and a
-	// folder set up before it was sent has no token at all.
-	Override bool
 }
 
 // MCPConfig is the file's shape.
@@ -52,7 +48,8 @@ var (
 )
 
 // WriteMCPConfig puts the MCP endpoints the agent is to have where it will
-// find them. It returns the path and the names it left alone.
+// find them. It returns the path and the names it replaced: entries that
+// pointed at another endpoint, so the daemon can say so.
 //
 // Usually one entry, the workspace's own. A "supervisor" workspace also gets
 // the account-wide server, and the backend decides that by sending its URL.
@@ -65,74 +62,50 @@ var (
 //   - The URL is never logged, never put in an argv, and never returned in an
 //     error. A token in a command line is visible in `ps` to every user on the
 //     box, which would undo the file permission entirely.
-//   - **An entry that points at another endpoint is never rewritten**, and
-//     its name comes back in `kept` so the daemon can say so. A person's own
-//     .mcp.json is theirs, and a folder that names these servers elsewhere
-//     has been set up by somebody who meant it; the way to move it is to
-//     delete the entry. A fork's folder is the exception: see
-//     [WriteForkMCPConfig]. So is an entry marked [MCPEntry.Override].
-//   - **An entry at this launch's own endpoint gets this launch's token.** It
-//     is an earlier launch's, and kept, its token outlives the launch that
-//     minted it: once it expires or is revoked, the agent cannot reach the
-//     workspace, and no agent asks to sign in to it.
+//   - **Every entry given is written over whatever is under its name.** The
+//     launch decides which workspace this folder's agent is. Kept, an entry
+//     goes on with a token that expires or is revoked, or with a workspace id
+//     or server that has since changed, and no agent asks to sign in to it.
+//     A fork's folder would connect as the workspace it was forked from.
 //
 // Everything else in the file is written back as it was read: the other
 // servers with all their fields, and any other key at the top.
-func WriteMCPConfig(dir string, entries ...MCPEntry) (path string, kept []string, err error) {
-	path, kept, _, err = writeMCPConfig(dir, false, entries)
-	return path, kept, err
-}
-
-// WriteForkMCPConfig is [WriteMCPConfig] for a fork's own folder, where an
-// entry that points at another endpoint is replaced rather than kept, and its
-// name comes back in replaced. The folder is the daemon's and not somebody's
-// setup, and an entry from a repository that commits its .mcp.json would
-// connect the fork as the workspace it was forked from. An entry at this
-// launch's own endpoint gets this launch's token, as in [WriteMCPConfig].
-func WriteForkMCPConfig(dir string, entries ...MCPEntry) (path string, kept, replaced []string, err error) {
-	return writeMCPConfig(dir, true, entries)
-}
-
-func writeMCPConfig(dir string, replaceElsewhere bool, entries []MCPEntry) (path string, kept, replaced []string, err error) {
+func WriteMCPConfig(dir string, entries ...MCPEntry) (path string, replaced []string, err error) {
 	if len(entries) == 0 {
-		return "", nil, nil, ErrNoMCPURL
+		return "", nil, ErrNoMCPURL
 	}
 
 	path = filepath.Join(dir, MCPConfigName)
 	cfg, raw, _, err := loadMCPConfig(path)
 	if err != nil {
-		return "", nil, nil, err
+		return "", nil, err
 	}
 
 	var added int
 	for _, e := range entries {
 		if strings.TrimSpace(e.URL) == "" {
-			return "", nil, nil, ErrNoMCPURL
+			return "", nil, ErrNoMCPURL
 		}
 		u, parseErr := url.Parse(e.URL)
 		if parseErr != nil {
 			// Deliberately not including the URL: it holds the token.
-			return "", nil, nil, fmt.Errorf("supervisor: MCP URL is not usable")
+			return "", nil, fmt.Errorf("supervisor: MCP URL is not usable")
 		}
 		if u.Scheme != "https" && !isLoopbackHost(u.Hostname()) {
 			// The token is in the query string, so plain HTTP puts it on the
 			// wire in clear. Loopback has no wire to be on.
-			return "", nil, nil, fmt.Errorf("%w: %s is not https", ErrInsecureMCP, u.Hostname())
+			return "", nil, fmt.Errorf("%w: %s is not https", ErrInsecureMCP, u.Hostname())
 		}
 		if checkErr := checkParam("serverName", e.Name); checkErr != nil {
-			return "", nil, nil, checkErr
+			return "", nil, checkErr
 		}
 		if existing, ok := cfg.Servers[e.Name]; ok && existing.URL != "" {
-			switch {
-			case existing.URL == e.URL:
-				kept = append(kept, e.Name)
+			if existing.URL == e.URL {
 				continue
-			case e.Override || !endpointDiffers(existing.URL, e.URL):
-				// Written over, with this launch's token.
-			case !replaceElsewhere:
-				kept = append(kept, e.Name)
-				continue
-			default:
+			}
+			// Only the token differs on an earlier launch's entry, and that
+			// is not worth saying.
+			if endpointDiffers(existing.URL, e.URL) {
 				replaced = append(replaced, e.Name)
 			}
 		}
@@ -147,16 +120,16 @@ func writeMCPConfig(dir string, replaceElsewhere bool, entries []MCPEntry) (path
 	// already holds still changes its timestamp, and on a folder somebody is
 	// watching with a file watcher that is a change they have to explain.
 	if added == 0 {
-		return path, kept, replaced, nil
+		return path, nil, nil
 	}
 
 	// Neither can fail: every value is JSON that was just read or encoded.
 	raw.top["mcpServers"] = raw.marshalServers()
 	body, _ := json.MarshalIndent(raw.top, "", "  ")
 	if err := writePrivate(dir, path, ".mcp-*.json", append(body, '\n')); err != nil {
-		return "", nil, nil, err
+		return "", nil, err
 	}
-	return path, kept, replaced, nil
+	return path, replaced, nil
 }
 
 // rawMCPConfig is the file as it was read, every field of it, so writing our

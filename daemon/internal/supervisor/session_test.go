@@ -1049,9 +1049,9 @@ func TestAFolderThatCannotBeSetUpRefusesTheLaunch(t *testing.T) {
 	}
 }
 
-// A folder that already names the server keeps what it has, and the launch
-// says so rather than going quiet about which server the agent will reach.
-func TestALaunchSaysWhatItKept(t *testing.T) {
+// A folder whose entry points elsewhere gets this launch's own, and the launch
+// says so rather than changing which server the agent reaches without a word.
+func TestALaunchSaysWhatItReplaced(t *testing.T) {
 	var logged strings.Builder
 	st := &recordingStarter{}
 	s := New(st.start, 0, 0)
@@ -1063,19 +1063,23 @@ func TestALaunchSaysWhatItKept(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.Start(t.Context(), "work", req); err != nil {
+	sess, err := s.Start(t.Context(), "work", req)
+	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	if !strings.Contains(logged.String(), "agentrq-workspace") {
-		t.Errorf("the kept entry was not reported:\n%s", logged.String())
+		t.Errorf("the replaced entry was not reported:\n%s", logged.String())
+	}
+	if n := noticeWith(sess, "replaced, so the agent connects as this workspace"); n == "" {
+		t.Errorf("notices = %q, want the replacement said", sess.Notices())
 	}
 	// And the token in the URL is never what gets logged.
 	if strings.Contains(logged.String(), "token=") {
 		t.Errorf("a credential reached the log:\n%s", logged.String())
 	}
 	cfg := readConfig(t, filepath.Join(req.Dir, MCPConfigName))
-	if cfg.Servers["agentrq-workspace"].URL != "https://their-own.example/mcp" {
-		t.Error("their entry was replaced")
+	if cfg.Servers["agentrq-workspace"].URL != testURL {
+		t.Error("the launch's own entry was not written")
 	}
 }
 

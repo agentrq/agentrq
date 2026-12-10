@@ -963,10 +963,10 @@ func TestTheTerminalsSurviveAReconnect(t *testing.T) {
 		"the terminal went silent after the daemon reconnected")
 }
 
-// A launch that kept a folder's existing MCP entry has to say so where the
+// A launch that replaced a folder's MCP entry has to say so where the
 // person can see it. The daemon's log is on the machine; they are in a
 // browser, so it goes into the terminal.
-func TestAKeptEntryIsAnnouncedInTheTerminal(t *testing.T) {
+func TestAReplacedEntryIsAnnouncedInTheTerminal(t *testing.T) {
 	b := newBackend(t)
 	h := start(t, b)
 
@@ -988,8 +988,8 @@ func TestAKeptEntryIsAnnouncedInTheTerminal(t *testing.T) {
 	// screen that gets replayed rather than lost before anyone looked.
 	b.send(t, controlFrame(t, wire.OpAttach, wire.KillSession{SessionID: 7}))
 	waitFor(t, func() bool {
-		return outputContains(b, "already configured agentrq-workspace")
-	}, "the kept entry was never announced in the terminal")
+		return outputContains(b, "named agentrq-workspace at another endpoint")
+	}, "the replaced entry was never announced in the terminal")
 
 	// And the agent's own process must not have been typed at: a line an
 	// agent reads as input is a line it might act on.
