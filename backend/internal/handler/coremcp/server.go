@@ -52,13 +52,11 @@ func NewServer(crudCtrl crud.Controller, baseURL string, pubsubSvc pubsub.Servic
 	return newServer(crudCtrl, baseURL, pubsubSvc, NewTaskListeners())
 }
 
-// The title and website match the registry manifest (serverManifest).
+// The title, description and website match the registry manifest (serverManifest).
 const (
-	serverTitle       = "AgentRQ"
-	serverWebsiteURL  = "https://agentrq.com"
-	serverDescription = "Run an AgentRQ account: hand tasks to the agents of its workspaces and follow them up, " +
-		"fork workspaces, read their memory and skills, chain workspaces with events and workflows, " +
-		"launch agents on machines and share Pano docs."
+	serverTitle        = "AgentRQ"
+	serverWebsiteURL   = "https://agentrq.com"
+	serverDescription  = "Self-learning task manager for AI agents. Orchestrate agents from a unified control plane."
 	serverInstructions = "AgentRQ account server: every workspace, task and agent of the signed-in account. " +
 		"Each workspace is one agent with its own mission; give it work by creating a task there rather than doing the work yourself.\n" +
 		"Tools take {action, payload}; call `help` for a tool's actions and payloads before its first use.\n" +

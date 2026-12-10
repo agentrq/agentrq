@@ -4,5 +4,5 @@
   "category": "project-management",
   "name": "agentrq",
   "title": "AgentRQ",
-  "description": "Self-learning task manager and orchestrator for AI agents: create workspaces, hand tasks to agents and follow their work, with a human in the loop."
+  "description": "Self-learning task manager for AI agents. Orchestrate agents from a unified control plane."
 }
