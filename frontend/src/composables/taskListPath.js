@@ -38,3 +38,18 @@ export function taskPagePath(route) {
   const team = teamIdOf(route);
   return team ? withTeam(path, team) : { path };
 }
+
+/**
+ * The task's full web address, for pasting to a teammate: always the task's
+ * own page, whether it is open there, beside a board or in a filtered list.
+ *
+ * @param {{ path: string, params: Record<string, string> }} route
+ * @param {string} origin the server's origin (`serverOrigin()`: the page's
+ *        own origin is `app://` in the desktop app)
+ */
+export function taskWebUrl(route, origin) {
+  const { params } = route;
+  const path = `/workspaces/${params.workspaceId || params.id}/tasks/${params.taskId}`;
+  const team = teamIdOf(route);
+  return origin + (team ? withTeam(path, team).path : path);
+}

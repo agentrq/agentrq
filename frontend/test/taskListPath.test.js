@@ -4,7 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 
-import { taskListPath, taskPagePath } from '../src/composables/taskListPath';
+import { taskListPath, taskPagePath, taskWebUrl } from '../src/composables/taskListPath';
 
 describe('taskListPath', () => {
   it('goes to the filtered task list, keeping its query', () => {
@@ -70,3 +70,21 @@ describe('taskPagePath', () => {
     expect(taskPagePath({ path: '/tasks/active/ws1/t1', params: { filter: 'active', workspaceId: 'ws1', taskId: 't1' } })).toBeNull();
   });
 });
+
+describe('taskWebUrl', () => {
+  const origin = 'https://agentrq.example'
+  const url = (path, params) => taskWebUrl({ path, params, query: {} }, origin)
+
+  it("is the task's own page wherever the task is open", () => {
+    const page = `${origin}/workspaces/ws1/tasks/t1`
+    expect(url('/workspaces/ws1/tasks/t1', { id: 'ws1', taskId: 't1' })).toBe(page)
+    expect(url('/tasks/active/ws1/t1', { filter: 'active', workspaceId: 'ws1', taskId: 't1' })).toBe(page)
+    expect(url('/workspaces/ws1/board/chat/t1', { id: 'ws1', taskId: 't1' })).toBe(page)
+    expect(url('/pano/d1/chat/ws1/t1', { docId: 'd1', workspaceId: 'ws1', taskId: 't1' })).toBe(page)
+  })
+
+  it("stays in the team on a teammate's task", () => {
+    expect(url('/teams/tm1/kanban/chat/ws1/t1', { teamId: 'tm1', workspaceId: 'ws1', taskId: 't1' }))
+      .toBe(`${origin}/teams/tm1/workspaces/ws1/tasks/t1`)
+  })
+})

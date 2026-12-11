@@ -70,6 +70,17 @@
               </template>
             </SegmentedControl>
 
+            <!-- Copies the task's web address to share; also the L key. -->
+            <button type="button" data-test="task-copy-link" @click.stop="tooltipStore.hide(); copyTaskLink()"
+                    aria-label="Copy link (L)"
+                    @mouseenter="tooltipStore.show($event, 'Copy link (L)', 'bottom')"
+                    @mouseleave="tooltipStore.hide()"
+                    class="self-stretch shrink-0 w-[26px] @min-[40rem]:w-[29px] rounded-lg border border-gray-200 dark:border-zinc-700/50 bg-gray-100 dark:bg-zinc-800 text-gray-400 dark:text-zinc-500 hover:text-gray-600 dark:hover:text-zinc-300 transition-all flex items-center justify-center">
+              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M10 14a4 4 0 005.66 0l3-3a4 4 0 00-5.66-5.66l-1 1M14 10a4 4 0 00-5.66 0l-3 3a4 4 0 005.66 5.66l1-1" />
+              </svg>
+            </button>
+
             <!-- Beside a board or a doc: opens the task on its own page. -->
             <button v-if="taskPage" type="button" data-test="task-expand" @click.stop="tooltipStore.hide(); router.push(taskPage)"
                     aria-label="Open full task"
@@ -1130,7 +1141,7 @@ import { recordUiAction } from '../composables/useUiTelemetry';
 import { writeClipboard } from '../composables/useMarkdownLinks';
 import { mergeTaskUpdate, upsertToolCall } from '../composables/useTaskEvents';
 import { taskDotClass, taskStatusTone } from '../composables/useTaskStatusStyle';
-import { taskListPath, taskPagePath } from '../composables/taskListPath';
+import { taskListPath, taskPagePath, taskWebUrl } from '../composables/taskListPath';
 import { forkNotice, forkedTaskPath } from '../composables/useTaskFork';
 import { useTaskRename } from '../composables/useTaskRename';
 import { getTeamTask, teamFileUrl } from '../api';
@@ -1423,6 +1434,19 @@ async function copyToClipboard(text, action = TELEMETRY_UI_COPY_MARKDOWN) {
   } catch {
     notifyError('Could not copy to the clipboard.');
     return false;
+  }
+}
+
+// The button and the L key: the task's web address, for a teammate.
+async function copyTaskLink() {
+  try {
+    await writeClipboard(taskWebUrl(route, await api.serverOrigin()), {
+      bridge: window.agentrq?.clipboard,
+      clipboard: navigator.clipboard,
+    });
+    notifySuccess('Link copied');
+  } catch {
+    notifyError('Could not copy to the clipboard.');
   }
 }
 
@@ -1857,6 +1881,7 @@ useShortcuts(
   {
     'chat-view': () => { activeView.value = 'chat'; },
     'trajectory-view': () => showTrajectory(),
+    'copy-link': () => copyTaskLink(),
   },
   { mac: () => usesCommandKey(platformStore.$state), onUse: () => recordUiAction(TELEMETRY_UI_SHORTCUT_USE, route) }
 );
