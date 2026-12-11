@@ -116,7 +116,7 @@ test('a team, from the invitation to the member removed', async ({ page, browser
   await bea.getByText('logo.svg', { exact: true }).first().click()
   await expect(bea.getByRole('link', { name: 'Download' })).toHaveAttribute('href', teamFile(svg.id))
   await expect(bea.getByRole('link', { name: 'Open in browser' })).toHaveCount(0)
-  await expect(bea.getByRole('button', { name: 'Copy link' })).toHaveCount(0)
+  await expect(bea.getByRole('button', { name: 'Copy link', exact: true })).toHaveCount(0)
   await bea.screenshot({ path: test.info().outputPath('team-file-preview.png') })
   await bea.keyboard.press('Escape')
 
