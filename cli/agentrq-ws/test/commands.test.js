@@ -1054,3 +1054,52 @@ test('tools help asks the help tool, about one tool or action when named', async
     { name: 'help', args: { action: 'memory.save' } },
   ])
 })
+
+test('taskLink builds the web URL from either form of workspace URL', async () => {
+  const { taskLink, base36ToBase62 } = await import('../src/commands.js')
+  const asked = []
+  const reports = (info) => async () => {
+    asked.push(info)
+    return info
+  }
+  const logo = (base) => ({ icons: [{ src: 'data:image/png;base64,xx' }, { src: `${base}/agentrq.png` }] })
+  assert.equal(base36ToBase62('0'), '00000000000')
+  // A subdomain URL carries no web address: the server's own base URL wins.
+  assert.equal(
+    await taskLink('https://52z3l4w3xved.mcp.example.com?token=t', 'T1', reports(logo('https://example.com'))),
+    'https://example.com/workspaces/0nPxZpsESSj/tasks/T1',
+  )
+  assert.equal(
+    await taskLink('https://52z3l4w3xved.mcp.example.com', 'T1', reports(logo('https://example.com/agentrq'))),
+    'https://example.com/agentrq/workspaces/0nPxZpsESSj/tasks/T1',
+  )
+  // A server that reports no base URL gets agentrq.com's layout.
+  assert.equal(
+    await taskLink('https://52z3l4w3xved.mcp.agentrq.com?token=t', 'T1', reports({ icons: [{}, { src: 'x.png' }] })),
+    'https://app.agentrq.com/workspaces/0nPxZpsESSj/tasks/T1',
+  )
+  assert.equal(
+    await taskLink('http://52Z3L4W3XVED.mcp.agentrq.test:8080/', 'T1', reports(null)),
+    'http://app.agentrq.test:8080/workspaces/0nPxZpsESSj/tasks/T1',
+  )
+  assert.equal(asked.length, 4)
+  // A path URL is the base URL plus /mcp/<id>, reverse-proxy prefix included: no call.
+  const never = async () => assert.fail('a path URL needs no handshake')
+  assert.equal(
+    await taskLink('http://localhost:3000/mcp/0nPxZpsESSj?token=t', 'a b', never),
+    'http://localhost:3000/workspaces/0nPxZpsESSj/tasks/a%20b',
+  )
+  assert.equal(
+    await taskLink('https://example.com/mcp/0nPxZpsESSj/', 'T1', never),
+    'https://example.com/workspaces/0nPxZpsESSj/tasks/T1',
+  )
+  assert.equal(
+    await taskLink('https://corp.example/agentrq/mcp/0nPxZpsESSj', 'T1', never),
+    'https://corp.example/agentrq/workspaces/0nPxZpsESSj/tasks/T1',
+  )
+  await assert.rejects(taskLink('not a url', 'T1', never), (err) => err instanceof UserError && /is not a URL/.test(err.message))
+  await assert.rejects(
+    taskLink('https://workspace.test', 'T1', never),
+    (err) => err instanceof UserError && /not a workspace server URL/.test(err.message),
+  )
+})

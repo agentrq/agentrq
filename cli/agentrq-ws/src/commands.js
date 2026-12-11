@@ -102,6 +102,59 @@ function requirePositional(positionals, index, name) {
   return value
 }
 
+const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+
+/** A base36 workspace subdomain as the base62 id the web app routes on (monoflake's 11 chars). */
+export function base36ToBase62(text) {
+  let n = 0n
+  for (const ch of text.toLowerCase()) n = n * 36n + BigInt(parseInt(ch, 36))
+  let out = ''
+  do {
+    out = BASE62[Number(n % 62n)] + out
+    n /= 62n
+  } while (n > 0n)
+  return out.padStart(11, '0')
+}
+
+const LOGO = '/agentrq.png'
+
+/** The web app's base URL the server reports: its logo, `<base>/agentrq.png`, in `serverInfo.icons`. */
+export function webBaseFromServerInfo(info) {
+  const logo = (info?.icons || []).find((icon) => typeof icon?.src === 'string' && icon.src.endsWith(LOGO))
+  return logo ? logo.src.slice(0, -LOGO.length) : null
+}
+
+/**
+ * The web URL of a task: the server's base URL + `/workspaces/<id>/tasks/<id>`,
+ * the link the server itself sends to Slack. A `<base>/mcp/<base62>` server
+ * URL carries that base. A `<base36>.mcp.<domain>` one does not (a self-hosted
+ * web app is usually `<domain>`, agentrq.com's is `app.<domain>`), so the
+ * handshake's serverInfo is asked, with `app.<domain>` only for a server that
+ * reports none.
+ */
+export async function taskLink(serverUrl, taskId, serverInfo) {
+  let url
+  try {
+    url = new URL(serverUrl)
+  } catch {
+    throw new UserError(`cannot build a task link: "${serverUrl}" is not a URL`)
+  }
+  const sub = url.hostname.match(/^([0-9a-z]+)\.mcp\.(.+)$/i)
+  const path = url.pathname.match(/^(.*?)\/mcp\/([0-9A-Za-z]+)(\/|$)/)
+  let base
+  let workspaceId
+  if (sub) {
+    workspaceId = base36ToBase62(sub[1])
+    base = webBaseFromServerInfo(await serverInfo()) ?? `${url.protocol}//app.${sub[2]}${url.port ? `:${url.port}` : ''}`
+  } else if (path) {
+    workspaceId = path[2]
+    base = url.origin + path[1]
+  } else {
+    throw new UserError(`cannot build a task link: ${url.origin} is not a workspace server URL`)
+  }
+  return `${base}/workspaces/${workspaceId}/tasks/${encodeURIComponent(taskId)}`
+}
+
 /** Adds --limit and --offset to a search's arguments, as whole numbers. */
 function withPaging(ctx, args) {
   for (const key of ['limit', 'offset']) {
@@ -315,6 +368,16 @@ export const COMMANDS = [
         throw new UserError('the attachments do not fit one request together: attach fewer here and send the rest with reply')
       }
       return ctx.client.callAction('task', 'create', payload, ['createTask', payload])
+    },
+  },
+  {
+    path: ['task', 'link'],
+    summary: "Print a task's web URL",
+    usage: 'agentrq-ws task link <taskId>',
+    async run(ctx) {
+      const taskId = requirePositional(ctx.positionals, 0, 'taskId')
+      const url = await taskLink(ctx.server.url, taskId, () => ctx.client.getServerInfo())
+      return { text: url, data: { url } }
     },
   },
   {
