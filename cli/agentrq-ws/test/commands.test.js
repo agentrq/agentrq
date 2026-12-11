@@ -1054,3 +1054,29 @@ test('tools help asks the help tool, about one tool or action when named', async
     { name: 'help', args: { action: 'memory.save' } },
   ])
 })
+
+test('taskLink builds the web URL from either form of workspace URL', async () => {
+  const { taskLink, base36ToBase62 } = await import('../src/commands.js')
+  assert.equal(base36ToBase62('0'), '00000000000')
+  assert.equal(
+    taskLink('https://52z3l4w3xved.mcp.agentrq.com?token=t', 'T1'),
+    'https://app.agentrq.com/workspaces/0nPxZpsESSj/tasks/T1',
+  )
+  assert.equal(
+    taskLink('http://52Z3L4W3XVED.mcp.agentrq.test:8080/', 'T1'),
+    'http://app.agentrq.test:8080/workspaces/0nPxZpsESSj/tasks/T1',
+  )
+  assert.equal(
+    taskLink('http://localhost:3000/mcp/0nPxZpsESSj?token=t', 'a b'),
+    'http://localhost:3000/workspaces/0nPxZpsESSj/tasks/a%20b',
+  )
+  assert.equal(
+    taskLink('https://example.com/mcp/0nPxZpsESSj/', 'T1'),
+    'https://example.com/workspaces/0nPxZpsESSj/tasks/T1',
+  )
+  assert.throws(() => taskLink('not a url', 'T1'), (err) => err instanceof UserError && /is not a URL/.test(err.message))
+  assert.throws(
+    () => taskLink('https://workspace.test', 'T1'),
+    (err) => err instanceof UserError && /not a workspace server URL/.test(err.message),
+  )
+})

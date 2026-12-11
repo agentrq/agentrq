@@ -102,6 +102,48 @@ function requirePositional(positionals, index, name) {
   return value
 }
 
+const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+
+/** A base36 workspace subdomain as the base62 id the web app routes on (monoflake's 11 chars). */
+export function base36ToBase62(text) {
+  let n = 0n
+  for (const ch of text.toLowerCase()) n = n * 36n + BigInt(parseInt(ch, 36))
+  let out = ''
+  do {
+    out = BASE62[Number(n % 62n)] + out
+    n /= 62n
+  } while (n > 0n)
+  return out.padStart(11, '0')
+}
+
+/**
+ * The web URL of a task, built from the workspace server's own URL, so it
+ * needs no call: `https://<base36>.mcp.<domain>` is served by
+ * `https://app.<domain>`, and `<origin>/mcp/<base62>` by `<origin>`.
+ */
+export function taskLink(serverUrl, taskId) {
+  let url
+  try {
+    url = new URL(serverUrl)
+  } catch {
+    throw new UserError(`cannot build a task link: "${serverUrl}" is not a URL`)
+  }
+  const sub = url.hostname.match(/^([0-9a-z]+)\.mcp\.(.+)$/i)
+  const path = url.pathname.match(/^\/mcp\/([0-9A-Za-z]+)(\/|$)/)
+  let origin
+  let workspaceId
+  if (sub) {
+    workspaceId = base36ToBase62(sub[1])
+    origin = `${url.protocol}//app.${sub[2]}${url.port ? `:${url.port}` : ''}`
+  } else if (path) {
+    workspaceId = path[1]
+    origin = url.origin
+  } else {
+    throw new UserError(`cannot build a task link: ${url.origin} is not a workspace server URL`)
+  }
+  return `${origin}/workspaces/${workspaceId}/tasks/${encodeURIComponent(taskId)}`
+}
+
 /** Adds --limit and --offset to a search's arguments, as whole numbers. */
 function withPaging(ctx, args) {
   for (const key of ['limit', 'offset']) {
@@ -315,6 +357,15 @@ export const COMMANDS = [
         throw new UserError('the attachments do not fit one request together: attach fewer here and send the rest with reply')
       }
       return ctx.client.callAction('task', 'create', payload, ['createTask', payload])
+    },
+  },
+  {
+    path: ['task', 'link'],
+    summary: "Print a task's web URL, to share it",
+    usage: 'agentrq-ws task link <taskId>',
+    async run(ctx) {
+      const url = taskLink(ctx.server.url, requirePositional(ctx.positionals, 0, 'taskId'))
+      return { text: url, data: { url } }
     },
   },
   {
