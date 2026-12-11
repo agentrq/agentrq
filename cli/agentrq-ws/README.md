@@ -48,6 +48,7 @@ Node 20.6 or newer.
 | `task create <title>` | Create a task, with `--clear-context` to send `/clear` to the agent first |
 | `task status <taskId> <status>` | Set a task's status |
 | `task body <taskId> <text>` | Replace a task's body, its description: only while the task is not started |
+| `task link <taskId>` | Print the task's web URL, to paste in a reply |
 | `task help [action]` | The server's help for its `task` tool: every action, or one action's payload |
 | `reply <taskId> <text>` | Send a message to a task; `--ui @card.json` adds an A2UI v1.0 card, the text its fallback |
 | `attachment get <id> --task <taskId>` | Download an attachment to a file |
@@ -77,8 +78,14 @@ Node 20.6 or newer.
 Every command takes `--help`, and so does every family:
 
 ```bash
-agentrq-ws task --help          # lists task get / next / create / status / body / help
+agentrq-ws task --help          # lists task get / next / create / status / body / link / help
 agentrq-ws attachment get -h    # the one command, its options and defaults
+```
+
+`task link` prints the URL a person opens to see the task:
+
+```bash
+agentrq-ws task link 0isnjTCkpW5
 ```
 
 `task next` is a separate verb rather than a bare `task get` on purpose: it
