@@ -121,6 +121,15 @@ export const SHORTCUTS = [
     hint: "The agent's reasoning and tool calls",
     scope: 'task',
   },
+  {
+    // `L` for link. Cmd/Ctrl+L (the address bar) is untouched: a bare letter
+    // never fires with a modifier held.
+    id: 'copy-link',
+    key: 'l',
+    label: 'Copy link',
+    hint: "The task's web address, to share",
+    scope: 'task',
+  },
 ];
 
 /**

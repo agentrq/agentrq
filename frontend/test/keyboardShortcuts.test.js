@@ -168,7 +168,19 @@ describe('matchShortcut', () => {
     expect(matchShortcut(press('P')).id).toBe('open-pano')
     expect(matchShortcut(press('c')).id).toBe('chat-view')
     expect(matchShortcut(press('t')).id).toBe('trajectory-view')
+    expect(matchShortcut(press('l')).id).toBe('copy-link')
+    expect(matchShortcut(press('L')).id).toBe('copy-link')
     expect(matchShortcut(press('?')).id).toBe('show-help')
+  })
+
+  it('leaves L alone while typing or with a modifier held', () => {
+    // Cmd/Ctrl+L is the address bar; Alt+L may be a character on some layouts.
+    expect(matchShortcut(press('l', { target: { tagName: 'INPUT' } }))).toBeNull()
+    expect(matchShortcut(press('l', { target: { tagName: 'TEXTAREA' } }))).toBeNull()
+    expect(matchShortcut(press('l', { target: { isContentEditable: true } }))).toBeNull()
+    expect(matchShortcut(press('l', { ctrlKey: true }))).toBeNull()
+    expect(matchShortcut(press('l', { metaKey: true }), { mac: true })).toBeNull()
+    expect(matchShortcut(press('l', { altKey: true }))).toBeNull()
   })
 
   it('stands down while the user is typing', () => {
