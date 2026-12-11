@@ -220,7 +220,8 @@ your filesystem — so clicking it copies the path to your clipboard instead.
 **Copying a link.** Every link in a task or a message has a small copy button
 beside it, in both the desktop app and the browser. It puts the link's target on
 your clipboard: the plain filesystem path for a local file, the URL for anything
-else.
+else. To share the task itself, use the **Copy link** button in its header, or
+press `L` on its page: the task's full URL goes on your clipboard.
 
 **Window state.** Position and size are remembered between launches — and
 checked against the displays you currently have, so the window never reopens on
