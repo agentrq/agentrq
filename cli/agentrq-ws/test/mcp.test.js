@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { ServerError } from '../src/errors.js'
-import { McpClient, contentToText, isLostSession, parseResponseBody, pruneUndefined, retryAfterMs } from '../src/mcp.js'
+import { MAX_SESSION_ATTEMPTS, McpClient, contentToText, isLostSession, parseResponseBody, pruneUndefined, retryAfterMs } from '../src/mcp.js'
 import { fakeFetch, response, sse, withSession } from './fake-server.js'
 
 const client = (fetchImpl) => new McpClient({ url: 'https://workspace.test', fetchImpl })
@@ -70,6 +70,7 @@ test('isLostSession recognises only a 404 about a session', () => {
   assert.equal(isLostSession(new ServerError('session not found', { status: 404 })), true)
   assert.equal(isLostSession(new ServerError('not found', { status: 404 })), false)
   assert.equal(isLostSession(new ServerError('session gone', { status: 500 })), false)
+  assert.equal(isLostSession(new ServerError('', { status: 404 })), false)
   assert.equal(isLostSession(null), false)
 })
 
@@ -181,14 +182,75 @@ test('a dropped session is re-established and the call retried', async () => {
   assert.equal(inner.calls.filter((call) => call.body && call.body.method === 'initialize').length, 2)
 })
 
+const methodsOf = (inner) => inner.calls.map((call) => call.body && call.body.method)
+const count = (inner, method) => methodsOf(inner).filter((m) => m === method).length
+
+/** Answers "session not found" to the first `drops` requests of `method`. */
+const dropping = (method, drops, extra = {}) => {
+  let seen = 0
+  return fakeFetch({
+    ...extra,
+    onRequest: (record) => {
+      if (record.body && record.body.method === method) {
+        seen += 1
+        if (seen <= drops) return response('session not found', { status: 404 })
+      }
+      return null
+    },
+  })
+}
+
+test('a session dropped again on the retry is re-established once more', async () => {
+  const inner = dropping('tools/call', MAX_SESSION_ATTEMPTS - 1, { onCall: () => 'recovered' })
+  assert.equal((await client(withSession(inner)).callTool('getTask', {})).text, 'recovered')
+  assert.equal(count(inner, 'tools/call'), MAX_SESSION_ATTEMPTS)
+  assert.equal(count(inner, 'initialize'), MAX_SESSION_ATTEMPTS)
+})
+
 test('a session that cannot be re-established fails rather than looping', async () => {
+  const inner = dropping('tools/call', Infinity)
+  await assert.rejects(() => client(withSession(inner)).callTool('getTask', {}), /session not found/)
+  assert.equal(count(inner, 'tools/call'), MAX_SESSION_ATTEMPTS)
+})
+
+test('a session dropped between initialize and initialized starts the handshake again', async () => {
+  // The reported failure: the drop landed on the notification, which no
+  // retry covered, and reached the user as "session not found".
+  const inner = dropping('notifications/initialized', 1, { onCall: () => 'recovered' })
+  const mcpClient = client(withSession(inner))
+  assert.equal((await mcpClient.callTool('getTask', {})).text, 'recovered')
+  assert.deepEqual(methodsOf(inner), [
+    'initialize',
+    'notifications/initialized',
+    'initialize',
+    'notifications/initialized',
+    'tools/call',
+  ])
+  // The second handshake names no session, so it gets a new one.
+  assert.equal(inner.calls[2].headers['mcp-session-id'], undefined)
+})
+
+test('a handshake whose session keeps dropping fails rather than looping', async () => {
+  const inner = dropping('notifications/initialized', Infinity)
+  const mcpClient = client(withSession(inner))
+  await assert.rejects(() => mcpClient.connect(), /session not found/)
+  assert.equal(count(inner, 'initialize'), MAX_SESSION_ATTEMPTS)
+  assert.equal(mcpClient.initialized, false)
+})
+
+test('a handshake failing for another reason is not retried', async () => {
   const inner = fakeFetch({
     onRequest: (record) =>
-      record.body && record.body.method === 'tools/call'
-        ? response('session not found', { status: 404 })
-        : null,
+      record.body && record.body.method === 'notifications/initialized' ? response('boom', { status: 500 }) : null,
   })
-  await assert.rejects(() => client(withSession(inner)).callTool('getTask', {}), /session not found/)
+  await assert.rejects(() => client(withSession(inner)).connect(), /HTTP 500/)
+  assert.equal(count(inner, 'initialize'), 1)
+})
+
+test('initialize itself is never retried on a session 404', async () => {
+  const inner = dropping('initialize', Infinity)
+  await assert.rejects(() => client(withSession(inner)).connect(), /session not found/)
+  assert.equal(count(inner, 'initialize'), 1)
 })
 
 test('a non-session failure is not retried', async () => {
