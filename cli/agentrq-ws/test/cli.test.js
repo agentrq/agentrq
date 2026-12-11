@@ -381,15 +381,20 @@ test('memory load prints the memory on stdout and its version on stderr', async 
   assert.equal(json.err, '')
 })
 
-test('task link prints only the task URL, without calling the server', async () => {
+test('task link prints only the task URL, from the server base URL, calling no tool', async () => {
   const called = []
-  const env = { AGENTRQ_WS_URL: 'https://52z3l4w3xved.mcp.agentrq.com?token=t' }
+  const env = { AGENTRQ_WS_URL: 'https://52z3l4w3xved.mcp.example.com?token=t' }
   const { code, out, err } = await cli(['task', 'link', '0nQ9e4q6q5V'], {
     env,
-    createClient: clientSaying('unused', (name) => called.push(name)),
+    createClient: () => ({
+      ...clientSaying('unused', (name) => called.push(name))(),
+      async getServerInfo() {
+        return { icons: [{ src: 'https://example.com/agentrq.png' }] }
+      },
+    }),
   })
   assert.equal(code, 0)
-  assert.equal(out, 'https://app.agentrq.com/workspaces/0nPxZpsESSj/tasks/0nQ9e4q6q5V\n')
+  assert.equal(out, 'https://example.com/workspaces/0nPxZpsESSj/tasks/0nQ9e4q6q5V\n')
   assert.equal(err, '')
   assert.deepEqual(called, [])
 })
@@ -403,5 +408,5 @@ test('task link without a task id fails with a clear message', async () => {
 
 test('task link is in the help', async () => {
   const { out } = await cli(['--help'])
-  assert.match(out, /task link\s+Print a task's web URL, to share it/)
+  assert.match(out, /task link\s+Print a task's web URL/)
 })

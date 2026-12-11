@@ -116,12 +116,23 @@ export function base36ToBase62(text) {
   return out.padStart(11, '0')
 }
 
+const LOGO = '/agentrq.png'
+
+/** The web app's base URL the server reports: its logo, `<base>/agentrq.png`, in `serverInfo.icons`. */
+export function webBaseFromServerInfo(info) {
+  const logo = (info?.icons || []).find((icon) => typeof icon?.src === 'string' && icon.src.endsWith(LOGO))
+  return logo ? logo.src.slice(0, -LOGO.length) : null
+}
+
 /**
- * The web URL of a task, built from the workspace server's own URL, so it
- * needs no call: `https://<base36>.mcp.<domain>` is served by
- * `https://app.<domain>`, and `<origin>/mcp/<base62>` by `<origin>`.
+ * The web URL of a task: the server's base URL + `/workspaces/<id>/tasks/<id>`,
+ * the link the server itself sends to Slack. A `<base>/mcp/<base62>` server
+ * URL carries that base. A `<base36>.mcp.<domain>` one does not (a self-hosted
+ * web app is usually `<domain>`, agentrq.com's is `app.<domain>`), so the
+ * handshake's serverInfo is asked, with `app.<domain>` only for a server that
+ * reports none.
  */
-export function taskLink(serverUrl, taskId) {
+export async function taskLink(serverUrl, taskId, serverInfo) {
   let url
   try {
     url = new URL(serverUrl)
@@ -129,19 +140,19 @@ export function taskLink(serverUrl, taskId) {
     throw new UserError(`cannot build a task link: "${serverUrl}" is not a URL`)
   }
   const sub = url.hostname.match(/^([0-9a-z]+)\.mcp\.(.+)$/i)
-  const path = url.pathname.match(/^\/mcp\/([0-9A-Za-z]+)(\/|$)/)
-  let origin
+  const path = url.pathname.match(/^(.*?)\/mcp\/([0-9A-Za-z]+)(\/|$)/)
+  let base
   let workspaceId
   if (sub) {
     workspaceId = base36ToBase62(sub[1])
-    origin = `${url.protocol}//app.${sub[2]}${url.port ? `:${url.port}` : ''}`
+    base = webBaseFromServerInfo(await serverInfo()) ?? `${url.protocol}//app.${sub[2]}${url.port ? `:${url.port}` : ''}`
   } else if (path) {
-    workspaceId = path[1]
-    origin = url.origin
+    workspaceId = path[2]
+    base = url.origin + path[1]
   } else {
     throw new UserError(`cannot build a task link: ${url.origin} is not a workspace server URL`)
   }
-  return `${origin}/workspaces/${workspaceId}/tasks/${encodeURIComponent(taskId)}`
+  return `${base}/workspaces/${workspaceId}/tasks/${encodeURIComponent(taskId)}`
 }
 
 /** Adds --limit and --offset to a search's arguments, as whole numbers. */
@@ -361,10 +372,11 @@ export const COMMANDS = [
   },
   {
     path: ['task', 'link'],
-    summary: "Print a task's web URL, to share it",
+    summary: "Print a task's web URL",
     usage: 'agentrq-ws task link <taskId>',
     async run(ctx) {
-      const url = taskLink(ctx.server.url, requirePositional(ctx.positionals, 0, 'taskId'))
+      const taskId = requirePositional(ctx.positionals, 0, 'taskId')
+      const url = await taskLink(ctx.server.url, taskId, () => ctx.client.getServerInfo())
       return { text: url, data: { url } }
     },
   },
