@@ -101,6 +101,7 @@ export class McpClient {
     this.maxRateLimitWaitMs = maxRateLimitWaitMs
     this.sessionId = null
     this.initialized = false
+    this.serverInfo = null
     this.nextId = 1
   }
 
@@ -207,13 +208,20 @@ export class McpClient {
 
   async connect() {
     if (this.initialized) return
-    await this.request('initialize', {
+    const result = await this.request('initialize', {
       protocolVersion: this.protocolVersion,
       capabilities: {},
       clientInfo: CLIENT_INFO,
     })
+    this.serverInfo = result?.serverInfo ?? null
     this.initialized = true
     await this.notify('notifications/initialized', {})
+  }
+
+  /** The server's `serverInfo` from the handshake, shaking hands first if needed. */
+  async getServerInfo() {
+    await this.connect()
+    return this.serverInfo
   }
 
   async listTools() {
