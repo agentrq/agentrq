@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { describe, it, expect, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 import { scrollToBottom, shouldScrollOnViewChange } from '../src/composables/useChatScroll'
 
@@ -61,6 +63,19 @@ describe('scrollToBottom', () => {
     const promise = Promise.resolve()
 
     expect(scrollToBottom(() => makeContainer(), () => promise)).toBe(promise)
+  })
+})
+
+describe('the chat scroll container', () => {
+  it('does not scroll smoothly, so macOS WebKit keeps clicks in step with the view', () => {
+    // A smooth jump to the newest message, interrupted by the next one, leaves
+    // the desktop app's hit-testing at the old offset until the reader scrolls.
+    const src = readFileSync(resolve(__dirname, '../src/views/TaskDetailView.vue'), 'utf-8')
+    const at = src.indexOf('ref="scrollContainer"')
+    const tag = src.slice(src.lastIndexOf('<div', at), src.indexOf('>', at))
+
+    expect(tag).toContain('overflow-y-auto')
+    expect(tag).not.toContain('scroll-smooth')
   })
 })
 
