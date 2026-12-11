@@ -73,7 +73,7 @@ describe('taskPagePath', () => {
 
 describe('taskWebUrl', () => {
   const origin = 'https://agentrq.example'
-  const url = (path, params) => taskWebUrl({ path, params, query: {} }, origin)
+  const url = (path, params, href = (p) => p) => taskWebUrl({ path, params, query: {} }, origin, href)
 
   it("is the task's own page wherever the task is open", () => {
     const page = `${origin}/workspaces/ws1/tasks/t1`
@@ -86,5 +86,13 @@ describe('taskWebUrl', () => {
   it("stays in the team on a teammate's task", () => {
     expect(url('/teams/tm1/kanban/chat/ws1/t1', { teamId: 'tm1', workspaceId: 'ws1', taskId: 't1' }))
       .toBe(`${origin}/teams/tm1/workspaces/ws1/tasks/t1`)
+  })
+
+  it('keeps the base path a reverse proxy serves the app under', () => {
+    const href = (p) => `/agentrq${p}`
+    expect(url('/workspaces/ws1/tasks/t1', { id: 'ws1', taskId: 't1' }, href))
+      .toBe(`${origin}/agentrq/workspaces/ws1/tasks/t1`)
+    expect(url('/teams/tm1/kanban/chat/ws1/t1', { teamId: 'tm1', workspaceId: 'ws1', taskId: 't1' }, href))
+      .toBe(`${origin}/agentrq/teams/tm1/workspaces/ws1/tasks/t1`)
   })
 })

@@ -46,10 +46,12 @@ export function taskPagePath(route) {
  * @param {{ path: string, params: Record<string, string> }} route
  * @param {string} origin the server's origin (`serverOrigin()`: the page's
  *        own origin is `app://` in the desktop app)
+ * @param {(path: string) => string} href the router's `resolve(path).href`,
+ *        which adds the base path a server behind a reverse proxy runs under
  */
-export function taskWebUrl(route, origin) {
+export function taskWebUrl(route, origin, href) {
   const { params } = route;
   const path = `/workspaces/${params.workspaceId || params.id}/tasks/${params.taskId}`;
   const team = teamIdOf(route);
-  return origin + (team ? withTeam(path, team).path : path);
+  return origin + href(team ? withTeam(path, team).path : path);
 }

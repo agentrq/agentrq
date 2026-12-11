@@ -14,7 +14,8 @@ import { createPinia } from 'pinia'
 const push = vi.fn()
 vi.mock('vue-router', () => ({
   useRoute: () => ({ path: '/workspaces/ws1/tasks/t1', params: { id: 'ws1', taskId: 't1' }, query: { view: 'x' } }),
-  useRouter: () => ({ push, back: vi.fn() }),
+  // A server behind a reverse proxy under /agentrq: the router's href carries it.
+  useRouter: () => ({ push, back: vi.fn(), resolve: (path) => ({ href: `/agentrq${path}` }) }),
 }))
 
 vi.mock('../src/useEventBus', () => ({
@@ -53,6 +54,7 @@ const task = () => ({
 })
 
 const forkTask = vi.fn()
+const recordTelemetry = vi.fn()
 
 vi.mock('../src/api', () => ({
   getWorkspace: () => Promise.resolve({ workspace: { id: 'ws1', name: 'Ops', agentConnected: true } }),
@@ -61,7 +63,7 @@ vi.mock('../src/api', () => ({
   fetchTasks: () => Promise.resolve({ tasks: [] }),
   forkTask: (...args) => forkTask(...args),
   serverOrigin: () => Promise.resolve('https://agentrq.example'),
-  recordTelemetry: vi.fn(),
+  recordTelemetry: (...args) => recordTelemetry(...args),
   respondToTask: vi.fn(),
   getAttachmentUrl: () => '',
   getWorkspaceToken: vi.fn(),
@@ -74,6 +76,7 @@ vi.mock('../src/api', () => ({
   respondToElicitation: vi.fn(),
   stopTask: vi.fn(),
   updateTaskAllowAllCommands: vi.fn(),
+  TELEMETRY_UI_COPY_LINK: 'ui.copy_link',
   TELEMETRY_UI_COPY_MARKDOWN: 'ui.copy_markdown',
   TELEMETRY_UI_SHORTCUT_USE: 'ui.shortcut_use',
   TELEMETRY_UI_TRAJECTORY_VIEW: 'ui.trajectory_view',
@@ -102,7 +105,7 @@ async function mount() {
 }
 
 const lastToast = () => useToasts().toasts.value.at(-1)
-const URL = 'https://agentrq.example/workspaces/ws1/tasks/t1'
+const URL = 'https://agentrq.example/agentrq/workspaces/ws1/tasks/t1'
 
 beforeEach(() => {
   while (mounted.length) mounted.pop().unmount()
@@ -110,6 +113,7 @@ beforeEach(() => {
   document.body.innerHTML = ''
   localStorage.clear()
   writeText.mockReset().mockResolvedValue()
+  recordTelemetry.mockReset()
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
   useToasts().toasts.value.splice(0)
 })
@@ -126,6 +130,8 @@ describe('Copy link', () => {
     await settle()
     expect(writeText).toHaveBeenCalledWith(URL)
     expect(lastToast()).toMatchObject({ message: 'Link copied', type: 'success' })
+    // Counted like every other link copy.
+    expect(recordTelemetry).toHaveBeenCalledWith('ui.copy_link', 'ws1')
   })
 
   it('does the same on L', async () => {
@@ -151,5 +157,6 @@ describe('Copy link', () => {
     button().click()
     await settle()
     expect(lastToast()).toMatchObject({ message: 'Could not copy to the clipboard.', type: 'error' })
+    expect(recordTelemetry).not.toHaveBeenCalled()
   })
 })
