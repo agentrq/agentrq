@@ -229,8 +229,10 @@
 
     <!-- The conversation, with the task's links pinned over its corner -->
     <div v-if="activeView === 'chat'" class="flex-1 min-h-0 flex relative">
-    <!-- Scrollable chat area -->
-    <div ref="scrollContainer" class="flex-1 min-w-0 overflow-y-auto px-1 @min-[40rem]:px-4 pt-0 pb-6 flex flex-col gap-4 scroll-smooth custom-scrollbar overflow-x-hidden relative" style="overscroll-behavior-y: contain;">
+    <!-- Scrollable chat area. Never `scroll-smooth`: in macOS WebKit (the desktop app) a smooth
+         jump to the newest message, cut short by the next one, leaves clicks landing at the old
+         scroll offset, so links and attachments stop responding until the reader scrolls. -->
+    <div ref="scrollContainer" class="flex-1 min-w-0 overflow-y-auto px-1 @min-[40rem]:px-4 pt-0 pb-6 flex flex-col gap-4 custom-scrollbar overflow-x-hidden relative" style="overscroll-behavior-y: contain;">
 
       <!-- Under text selected in an agent's message: quote it into the reply, or copy it.
            mousedown.prevent keeps the selection while a button is pressed. -->
