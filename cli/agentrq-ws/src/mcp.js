@@ -155,26 +155,23 @@ export class McpClient {
     return parseResponseBody(body, (response.headers && response.headers.get && response.headers.get('content-type')) || '')
   }
 
-  async request(method, params, { allowReconnect = true } = {}) {
-    const id = this.nextId
-    this.nextId += 1
+  async request(method, params) {
     let message
-    try {
-      message = await this.post({ jsonrpc: '2.0', id, method, params })
-    } catch (err) {
-      // The workspace server keeps its sessions alive by pinging them over the
-      // SSE GET stream, and a CLI never opens that stream — so a session can be
-      // dropped underneath a command that is merely a little slow, and a
-      // two-call command like `attachment get` is exactly long enough to hit
-      // it. Re-establishing is invisible and correct; surfacing "session not
-      // found" to somebody who never asked for a session is not.
-      if (allowReconnect && isLostSession(err)) {
+    for (let attempt = 1; ; attempt += 1) {
+      const id = this.nextId
+      this.nextId += 1
+      try {
+        message = await this.post({ jsonrpc: '2.0', id, method, params })
+        break
+      } catch (err) {
+        // The server drops, once a minute, every session with no SSE GET stream,
+        // and a CLI never opens one: any request of a command can meet the drop.
+        // The 404 comes before the call runs, so sending it again is safe.
+        if (method === 'initialize' || attempt >= MAX_SESSION_ATTEMPTS || !isLostSession(err)) throw err
         this.sessionId = null
         this.initialized = false
         await this.connect()
-        return this.request(method, params, { allowReconnect: false })
       }
-      throw err
     }
     if (!message) throw new ServerError(`the server sent no response to ${method}`)
     if (message.error) {
@@ -207,13 +204,23 @@ export class McpClient {
 
   async connect() {
     if (this.initialized) return
-    await this.request('initialize', {
-      protocolVersion: this.protocolVersion,
-      capabilities: {},
-      clientInfo: CLIENT_INFO,
-    })
-    this.initialized = true
-    await this.notify('notifications/initialized', {})
+    for (let attempt = 1; ; attempt += 1) {
+      this.sessionId = null
+      await this.request('initialize', {
+        protocolVersion: this.protocolVersion,
+        capabilities: {},
+        clientInfo: CLIENT_INFO,
+      })
+      this.initialized = true
+      try {
+        await this.notify('notifications/initialized', {})
+        break
+      } catch (err) {
+        // The session can be dropped between the two steps of the handshake.
+        this.initialized = false
+        if (attempt >= MAX_SESSION_ATTEMPTS || !isLostSession(err)) throw err
+      }
+    }
   }
 
   async listTools() {
@@ -260,6 +267,9 @@ export class McpClient {
     return { text, result }
   }
 }
+
+/** How many sessions a request or a handshake tries before "session not found" fails it. */
+export const MAX_SESSION_ATTEMPTS = 3
 
 /** How long a command waits out the server's rate limit, in all, before failing. */
 export const MAX_RATE_LIMIT_WAIT_MS = 60_000
