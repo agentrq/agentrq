@@ -78,14 +78,17 @@ Node 20.6 or newer.
 Every command takes `--help`, and so does every family:
 
 ```bash
-agentrq-ws task --help          # lists task get / next / create / status / body / link / help
+agentrq-ws task --help          # lists task get / next / create / link / status / body / help
 agentrq-ws attachment get -h    # the one command, its options and defaults
 ```
 
-`task link` prints the URL a person opens to see the task:
+`task link` prints the URL a person opens to see the task, and nothing else,
+so it pastes straight into a reply. It is on the server's own web address, so
+it is right on a self-hosted server too:
 
 ```bash
-agentrq-ws task link 0isnjTCkpW5
+$ agentrq-ws task link 0isnjTCkpW5
+https://app.agentrq.com/workspaces/0nPxZpsESSj/tasks/0isnjTCkpW5
 ```
 
 `task next` is a separate verb rather than a bare `task get` on purpose: it
