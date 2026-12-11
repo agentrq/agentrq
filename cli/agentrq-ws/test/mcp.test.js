@@ -113,6 +113,20 @@ test('connect is idempotent', async () => {
   assert.equal(inner.calls.filter((call) => call.body && call.body.method === 'initialize').length, 1)
 })
 
+test('getServerInfo shakes hands once and keeps the serverInfo, or null without one', async () => {
+  const inner = fakeFetch({})
+  const mcpClient = client(withSession(inner))
+  assert.deepEqual(await mcpClient.getServerInfo(), { name: 'fake', version: '1' })
+  assert.deepEqual(await mcpClient.getServerInfo(), { name: 'fake', version: '1' })
+  assert.equal(inner.calls.filter((call) => call.body && call.body.method === 'initialize').length, 1)
+
+  const bare = fakeFetch({
+    onRequest: (record) =>
+      record.body?.method === 'initialize' ? sse({ jsonrpc: '2.0', id: record.body.id, result: {} }) : undefined,
+  })
+  assert.equal(await client(withSession(bare)).getServerInfo(), null)
+})
+
 test('a tool answering isError becomes the server error, with its own wording', async () => {
   const mcpClient = client(withSession(fakeFetch({ onCall: () => ({ text: 'invalid taskId format', isError: true }) })))
   await assert.rejects(() => mcpClient.callTool('getTask', { taskId: 'x' }), /invalid taskId format/)
