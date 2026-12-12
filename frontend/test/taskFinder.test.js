@@ -71,6 +71,11 @@ describe('matchTasks', () => {
 
   it('matches an ID the user has only partly typed', () => {
     expect(matchTasks(tasks, '0bbbb').map((t) => t.id)).toEqual(['0bbbbbbbbbb', '0bbbbbbbbbc'])
+    expect(matchTasks(tasks, '0bb').map((t) => t.id)).toEqual(['0bbbbbbbbbb', '0bbbbbbbbbc'])
+  })
+
+  it('matches no ID on fewer than 3 characters', () => {
+    expect(matchTasks(tasks, '0b')).toEqual([])
   })
 
   it('matches titles, case-insensitively, so the box works without an ID', () => {
