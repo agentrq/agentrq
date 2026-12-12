@@ -106,19 +106,65 @@ describe('serveDrawer', () => {
   function frameWindow() {
     const listeners = [];
     const parent = { postMessage: vi.fn() };
+    const observed = {};
     const win = {
       parent,
       addEventListener: (type, fn) => listeners.push(fn),
       requestAnimationFrame: vi.fn((fn) => fn()),
+      ResizeObserver: class {
+        constructor(fn) {
+          observed.resized = fn;
+        }
+
+        observe(element) {
+          observed.element = element;
+        }
+      },
     };
     const doc = document.implementation.createHTMLDocument('frame');
     const root = doc.createElement('div');
     root.id = 'root';
-    root.getBoundingClientRect = () => ({ height: 41.2 });
+    let height = 41.2;
+    root.getBoundingClientRect = () => ({ height });
     doc.body.appendChild(root);
     const send = (data, source = parent) => Promise.all(listeners.map((fn) => fn({ data, source })));
-    return { win, doc, root, parent, send };
+    // The frame widened or narrowed, and the drawing in it is now this tall.
+    const resize = (to) => {
+      height = to;
+      observed.resized();
+    };
+    return { win, doc, root, parent, send, observed, resize };
   }
+
+  const heights = (f) => f.parent.postMessage.mock.calls.filter(([m]) => m.type === 'drawn').map(([m]) => m.height);
+
+  it('reports the height again when the drawing grows or shrinks with the frame', async () => {
+    const f = frameWindow();
+    serveDrawer(async (root) => { root.textContent = 'A-->B'; }, { win: f.win, doc: f.doc });
+    expect(f.observed.element).toBe(f.root);
+
+    // Before anything is drawn there is nothing to report.
+    f.resize(10);
+    expect(heights(f)).toEqual([]);
+
+    await f.send({ type: 'draw', source: 'A-->B' });
+    expect(heights(f)).toEqual([10, 10]);
+
+    f.resize(80.4);
+    f.resize(80.1);
+    f.resize(30);
+    expect(heights(f)).toEqual([10, 10, 81, 30]);
+  });
+
+  it('reports no height for a drawing that failed', async () => {
+    const f = frameWindow();
+    serveDrawer(() => Promise.reject(new Error('bad')), { win: f.win, doc: f.doc });
+
+    await f.send({ type: 'draw', source: 'x' });
+    f.resize(0);
+
+    expect(heights(f)).toEqual([]);
+  });
 
   it('says it is ready, draws what it is sent, and reports the height', async () => {
     const f = frameWindow();
