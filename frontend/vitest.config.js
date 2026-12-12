@@ -62,6 +62,7 @@ export default defineConfig({
         'src/composables/useIssueReport.js',
         'src/utils/githubIssue.js',
         'src/components/ReportIssueModal.vue',
+        'src/components/SessionActionIcon.vue',
         'src/composables/useOverlayOpen.js',
         'src/composables/useEscapeKey.js',
         'src/composables/useTaskGroups.js',

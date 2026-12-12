@@ -45,6 +45,7 @@ import { useEventBus } from '../useEventBus'
 import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import DeleteModal from '../components/DeleteModal.vue'
+import SessionActionIcon from '../components/SessionActionIcon.vue'
 import AgentPickerPanel from '../components/AgentPickerPanel.vue'
 import AgentModeRow from '../components/AgentModeRow.vue'
 import UnverifiedAgentConsent from '../components/UnverifiedAgentConsent.vue'
@@ -57,7 +58,7 @@ import SettingsTabs from '../components/SettingsTabs.vue'
 import { useAgentLaunch } from '../composables/useAgentLaunch'
 import { useLaunchPicker } from '../composables/useAgentPicker'
 import { terminalPath } from '../composables/useTerminalView'
-import { useSessionRestart, canRestart, restartLabel } from '../composables/useSessionRestart'
+import { useSessionRestart, canRestart, restartLabel, sessionConfirm } from '../composables/useSessionRestart'
 
 const route = useRoute()
 const router = useRouter()
@@ -344,6 +345,26 @@ async function restartSession(s) {
   if (next) router.push(terminalPath(next))
   else if (restarter.error.value) notifyError(restarter.error.value)
 }
+
+// A session's Restart or Stop waits on a confirm (#1832). What it asks about
+// outlives the dialog's closing, so its words stay put while it fades out.
+const confirmOpen = ref(false)
+const confirming = ref(null)
+const confirmCopy = computed(() =>
+  sessionConfirm(confirming.value?.action, sessionLabel(confirming.value?.session ?? {}))
+)
+
+function askSession(action, s) {
+  confirming.value = { action, session: s }
+  confirmOpen.value = true
+}
+
+function confirmSession() {
+  confirmOpen.value = false
+  const { action, session: s } = confirming.value
+  if (action === 'restart') restartSession(s)
+  else stopSession(s.id)
+}
 </script>
 
 <template>
@@ -550,7 +571,7 @@ async function restartSession(s) {
                 <button
                   v-if="canRestart(s)"
                   :disabled="busy || Boolean(restarting)"
-                  @click="restartSession(s)"
+                  @click="askSession('restart', s)"
                   title="Restart this session"
                   aria-label="Restart this session"
                   class="w-7 h-7 flex items-center justify-center bg-white dark:bg-zinc-800 text-gray-600 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 rounded-md hover:text-gray-900 dark:hover:text-white hover:border-gray-300 dark:hover:border-zinc-600 transition-all active:scale-95 disabled:opacity-50"
@@ -570,7 +591,7 @@ async function restartSession(s) {
                 </button>
                 <button
                   :disabled="busy"
-                  @click="stopSession(s.id)"
+                  @click="askSession('stop', s)"
                   title="Stop this session"
                   aria-label="Stop this session"
                   class="w-7 h-7 flex items-center justify-center bg-white dark:bg-zinc-800 text-gray-600 dark:text-zinc-300 border border-gray-200 dark:border-zinc-700 rounded-md hover:text-red-600 dark:hover:text-red-400 hover:border-red-200 dark:hover:border-red-900/50 transition-all active:scale-95 disabled:opacity-50"
@@ -915,7 +936,20 @@ async function restartSession(s) {
       :confirm-label="updating ? 'Update' : 'Restart'"
       @close="showRestart = false"
       @confirm="confirmRestart"
-    />
+    >
+      <template #icon><SessionActionIcon action="restart" /></template>
+    </DeleteModal>
+
+    <DeleteModal
+      :show="confirmOpen"
+      :title="confirmCopy.title"
+      :message="confirmCopy.message"
+      :confirm-label="confirmCopy.confirmLabel"
+      @close="confirmOpen = false"
+      @confirm="confirmSession"
+    >
+      <template #icon><SessionActionIcon :action="confirming?.action" /></template>
+    </DeleteModal>
 
   </div>
 </template>
