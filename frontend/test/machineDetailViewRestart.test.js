@@ -55,6 +55,14 @@ const { useToasts } = await import('../src/composables/useToasts')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 const restartButton = () => document.body.querySelector('[aria-label="Restart this session"]')
+const confirmButton = (label) => [...document.body.querySelectorAll('button')].filter((b) => b.textContent.trim() === label).at(-1)
+
+// The row's restart, then the confirm it now asks for (#1832).
+async function restartConfirmed() {
+  restartButton().click()
+  await settle()
+  confirmButton('Restart').click()
+}
 
 let app
 async function mount() {
@@ -85,7 +93,7 @@ afterEach(() => {
 describe('MachineDetailView: restarting a session', () => {
   it('stops it, starts it again, and opens the new terminal', async () => {
     await mount()
-    restartButton().click()
+    await restartConfirmed()
     await settle()
 
     expect(killSession).toHaveBeenCalledWith('sess-1')
@@ -97,7 +105,7 @@ describe('MachineDetailView: restarting a session', () => {
     let next
     step = () => new Promise((resolve) => (next = resolve))
     const el = await mount()
-    restartButton().click()
+    await restartConfirmed()
     await settle()
     expect(restartButton().disabled).toBe(true)
 
@@ -115,7 +123,7 @@ describe('MachineDetailView: restarting a session', () => {
   it('says why when the start is refused', async () => {
     launchAgent.mockRejectedValue(new Error('this workspace already has an agent'))
     await mount()
-    restartButton().click()
+    await restartConfirmed()
     await settle()
 
     expect(push).not.toHaveBeenCalled()
@@ -126,7 +134,7 @@ describe('MachineDetailView: restarting a session', () => {
     let next
     step = () => new Promise((resolve) => (next = resolve))
     await mount()
-    restartButton().click()
+    await restartConfirmed()
     await settle()
     const toasts = useToasts().toasts.value.length
     app.unmount()
@@ -153,5 +161,41 @@ describe('MachineDetailView: restarting a session', () => {
     await mount()
     expect(restartButton()).toBe(null)
     expect(document.body.querySelector('[aria-label="Stop this session"]')).not.toBe(null)
+  })
+})
+
+describe('MachineDetailView: a session\'s Restart and Stop ask first (#1832)', () => {
+  const dialogText = () => document.body.querySelector('[role="dialog"]')?.textContent ?? ''
+  const stopButton = () => document.body.querySelector('[aria-label="Stop this session"]')
+
+  it('does nothing on the first click of restart, and nothing at all on Cancel', async () => {
+    await mount()
+    restartButton().click()
+    await settle()
+    expect(dialogText()).toContain('Restart this session')
+    // The row's arrow, not DeleteModal's bin: this is no delete.
+    expect(document.body.querySelector('[role="dialog"] polyline')).not.toBe(null)
+    expect(dialogText()).toContain('Billing stops now and starts again')
+    expect(killSession).not.toHaveBeenCalled()
+
+    confirmButton('Cancel').click()
+    await settle()
+    expect(killSession).not.toHaveBeenCalled()
+    expect(launchAgent).not.toHaveBeenCalled()
+  })
+
+  it('stops the session only after the confirm', async () => {
+    await mount()
+    stopButton().click()
+    await settle()
+    expect(dialogText()).toContain('Stop this session')
+    expect(document.body.querySelector('[role="dialog"] rect')).not.toBe(null)
+    expect(dialogText()).toContain('Billing stops now.')
+    expect(killSession).not.toHaveBeenCalled()
+
+    confirmButton('Stop').click()
+    await settle()
+    expect(killSession).toHaveBeenCalledWith('sess-1')
+    expect(launchAgent).not.toHaveBeenCalled()
   })
 })

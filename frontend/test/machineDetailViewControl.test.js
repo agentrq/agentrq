@@ -75,6 +75,7 @@ describe('MachineDetailView: restarting the daemon', () => {
     await page.click('Restart daemon')
 
     expect(document.body.textContent).toContain('Restart agentrqd')
+    expect(document.body.querySelector('[role="dialog"] polyline')).not.toBe(null)
     expect(document.body.textContent).toContain('Nothing is running on it')
     expect(restartDaemon).not.toHaveBeenCalled()
 

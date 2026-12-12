@@ -48,6 +48,15 @@ const { useToasts } = await import('../src/composables/useToasts')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 const button = (label) => [...document.body.querySelectorAll('button')].find((b) => b.textContent.trim() === label)
+// The dialog's confirm: drawn after the header, so the last button of that name.
+const confirmButton = (label) => [...document.body.querySelectorAll('button')].filter((b) => b.textContent.trim() === label).at(-1)
+
+// Restart, then the confirm it now asks for (#1832).
+async function restartConfirmed() {
+  button('Restart').click()
+  await settle()
+  confirmButton('Restart').click()
+}
 
 let app
 async function mount() {
@@ -76,7 +85,7 @@ describe('SessionTerminalView: restarting the session', () => {
   it('stops it, starts it again, and opens the new terminal', async () => {
     await mount()
     expect(button('Stop')).toBeTruthy()
-    button('Restart').click()
+    await restartConfirmed()
     await settle()
 
     expect(killSession).toHaveBeenCalledWith('sess-1')
@@ -88,7 +97,7 @@ describe('SessionTerminalView: restarting the session', () => {
     let next
     step = () => new Promise((resolve) => (next = resolve))
     await mount()
-    button('Restart').click()
+    await restartConfirmed()
     await settle()
     expect(button('Restarting in 10').disabled).toBe(true)
     expect(button('Stop')).toBeFalsy()
@@ -103,7 +112,7 @@ describe('SessionTerminalView: restarting the session', () => {
   it('says why when the start is refused', async () => {
     launchAgent.mockRejectedValue(new Error('this workspace already has an agent'))
     await mount()
-    button('Restart').click()
+    await restartConfirmed()
     await settle()
 
     expect(push).not.toHaveBeenCalled()
@@ -114,7 +123,7 @@ describe('SessionTerminalView: restarting the session', () => {
     let next
     step = () => new Promise((resolve) => (next = resolve))
     await mount()
-    button('Restart').click()
+    await restartConfirmed()
     await settle()
     const toasts = useToasts().toasts.value.length
     app.unmount()
@@ -136,5 +145,51 @@ describe('SessionTerminalView: restarting the session', () => {
     session = { ...session, workspaceId: 'ws1', status: 'exited' }
     await mount()
     expect(button('Restart')).toBeFalsy()
+  })
+})
+
+describe('SessionTerminalView: Restart and Stop ask first (#1832)', () => {
+  const dialogText = () => document.body.querySelector('[role="dialog"]')?.textContent ?? ''
+
+  it('does nothing on the first click of Restart, and nothing at all on Cancel', async () => {
+    await mount()
+    button('Restart').click()
+    await settle()
+    expect(dialogText()).toContain('Restart this session')
+    // The row's arrow, not DeleteModal's bin: this is no delete.
+    expect(document.body.querySelector('[role="dialog"] polyline')).not.toBe(null)
+    expect(dialogText()).toContain('Billing stops now and starts again in 10 seconds')
+    expect(killSession).not.toHaveBeenCalled()
+
+    button('Cancel').click()
+    await settle()
+    expect(killSession).not.toHaveBeenCalled()
+    expect(launchAgent).not.toHaveBeenCalled()
+  })
+
+  it('stops the session only after the confirm', async () => {
+    await mount()
+    button('Stop').click()
+    await settle()
+    expect(dialogText()).toContain('Stop this session')
+    expect(document.body.querySelector('[role="dialog"] rect')).not.toBe(null)
+    expect(dialogText()).toContain('Billing stops now.')
+    expect(killSession).not.toHaveBeenCalled()
+
+    confirmButton('Stop').click()
+    await settle()
+    expect(killSession).toHaveBeenCalledWith('sess-1')
+    expect(launchAgent).not.toHaveBeenCalled()
+    expect(useToasts().toasts.value.at(-1)?.message).toBe('Asked the machine to stop this session')
+  })
+
+  it('says why when the stop is refused', async () => {
+    killSession.mockRejectedValue(new Error('that machine is not connected'))
+    await mount()
+    button('Stop').click()
+    await settle()
+    confirmButton('Stop').click()
+    await settle()
+    expect(useToasts().toasts.value.at(-1)?.message).toBe('that machine is not connected')
   })
 })

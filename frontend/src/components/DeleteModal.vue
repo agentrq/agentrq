@@ -54,7 +54,9 @@ const confirmDelete = () => {
 
 <template>
   <ModalShell :show="show" :title="title" danger @close="closeModal">
-    <template #icon><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg></template>
+    <!-- A bin, unless what is confirmed is not a delete: a restart or a stop
+         brings its own icon. -->
+    <template #icon><slot name="icon"><svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg></slot></template>
     <p v-if="message">{{ message }}</p>
     <p v-else>
       Are you sure you want to delete <span class="text-black dark:text-white font-semibold">{{ toKebabCase(taskTitle) }}</span>? This action cannot be undone.

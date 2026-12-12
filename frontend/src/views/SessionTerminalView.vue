@@ -12,7 +12,7 @@
  * and scrolls its own contents, which is what a terminal is supposed to do.
  * Before this it sized itself to its output and pushed the page down forever.
  */
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { PRIMARY_BUTTON, QUIET_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { useRoute, useRouter } from 'vue-router'
 import SessionTerminal from '../components/SessionTerminal.vue'
@@ -26,7 +26,9 @@ import {
 import { useEventBus } from '../useEventBus'
 import { useToasts } from '../composables/useToasts'
 import { killSession } from '../api'
-import { useSessionRestart, canRestart, restartLabel } from '../composables/useSessionRestart'
+import { useSessionRestart, canRestart, restartLabel, sessionConfirm } from '../composables/useSessionRestart'
+import DeleteModal from '../components/DeleteModal.vue'
+import SessionActionIcon from '../components/SessionActionIcon.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -95,6 +97,24 @@ async function restart() {
   if (next) router.push(terminalPath(next))
   else if (restarter.error.value) notifyError(restarter.error.value)
 }
+
+// Both wait on a confirm: they sit where a click meant for the agent terminal
+// icon lands (#1832). The action outlives the dialog's closing, so its words
+// stay put while it fades out.
+const confirmOpen = ref(false)
+const confirming = ref('stop')
+const confirmCopy = computed(() => sessionConfirm(confirming.value, title.value))
+
+function ask(action) {
+  confirming.value = action
+  confirmOpen.value = true
+}
+
+function confirmAction() {
+  confirmOpen.value = false
+  if (confirming.value === 'restart') restart()
+  else stop()
+}
 </script>
 
 <template>
@@ -159,14 +179,14 @@ async function restart() {
         <button
           v-if="restarting || (!ended && !loading && canRestart(session))"
           :disabled="Boolean(restarting)"
-          @click="restart"
+          @click="ask('restart')"
           :class="SECONDARY_BUTTON"
         >
           {{ restartLabel(restarting, restartIn) }}
         </button>
         <button
           v-if="!ended && !loading && !restarting"
-          @click="stop"
+          @click="ask('stop')"
           :class="QUIET_DANGER_BUTTON"
         >
           Stop
@@ -233,5 +253,16 @@ async function restart() {
         </span>
       </template>
     </SessionTerminal>
+
+    <DeleteModal
+      :show="confirmOpen"
+      :title="confirmCopy.title"
+      :message="confirmCopy.message"
+      :confirm-label="confirmCopy.confirmLabel"
+      @close="confirmOpen = false"
+      @confirm="confirmAction"
+    >
+      <template #icon><SessionActionIcon :action="confirming" /></template>
+    </DeleteModal>
   </div>
 </template>

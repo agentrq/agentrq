@@ -95,3 +95,28 @@ export function restartLabel(restarting, countdown) {
   if (!restarting) return 'Restart'
   return countdown ? `Restarting in ${countdown}` : 'Restarting…'
 }
+
+/**
+ * What the confirm before a session's Restart or Stop says.
+ *
+ * Both cut off whatever the agent is doing, and the buttons sit where a click
+ * meant for something else lands (#1832), so neither acts on one click.
+ *
+ * @param {'restart'|'stop'} action
+ * @param {string} label the session's name, as the page shows it
+ */
+export function sessionConfirm(action, label) {
+  const cutOff = 'Whatever it is doing is cut off, and its terminal is not kept.'
+  if (action === 'restart') {
+    return {
+      title: 'Restart this session',
+      message: `${label} stops now and starts again in ${RESTART_DELAY_SECONDS} seconds as a new session. ${cutOff}`,
+      confirmLabel: 'Restart',
+    }
+  }
+  return {
+    title: 'Stop this session',
+    message: `${label} stops now. ${cutOff}`,
+    confirmLabel: 'Stop',
+  }
+}

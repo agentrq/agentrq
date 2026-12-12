@@ -25,6 +25,7 @@ const {
   canRestart,
   restartLabel,
   RESTART_DELAY_SECONDS,
+  sessionConfirm,
 } = await import('../src/composables/useSessionRestart')
 const { rememberLaunchChoice } = await import('../src/composables/useAgentLaunch')
 
@@ -208,5 +209,23 @@ describe('useSessionRestart', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('sessionConfirm', () => {
+  it('names the session, the delay and what is lost before a restart', () => {
+    expect(sessionConfirm('restart', 'Billing')).toEqual({
+      title: 'Restart this session',
+      message: `Billing stops now and starts again in ${RESTART_DELAY_SECONDS} seconds as a new session. Whatever it is doing is cut off, and its terminal is not kept.`,
+      confirmLabel: 'Restart',
+    })
+  })
+
+  it('names the session and what is lost before a stop', () => {
+    expect(sessionConfirm('stop', 'Billing')).toEqual({
+      title: 'Stop this session',
+      message: 'Billing stops now. Whatever it is doing is cut off, and its terminal is not kept.',
+      confirmLabel: 'Stop',
+    })
   })
 })
