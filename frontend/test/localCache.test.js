@@ -284,6 +284,31 @@ describe('openCache', () => {
   })
 })
 
+describe('upgradeSchema', () => {
+  it('gives every task saved before version 2 its ID term, keeping its words', async () => {
+    const old = await openCache({ userId: 'user1', factory, version: 1 })
+    await putTask(old, makeTask({ id: '0nVqwjg6JyH', title: 'Pricing copy' }), ['pricing', 'copy'])
+    await putTask(old, makeTask({ id: '0nAAAAAAAAA', title: 'Other one', body: '' }), ['other'])
+    old.close()
+
+    const db = await open()
+    const rows = await listCachedTasks(db, 'ws1', IDBKeyRange)
+    expect(rows.map((r) => r.terms[0]).sort()).toEqual(['#0naaaaaaaaa', '#0nvqwjg6jyh'])
+    expect(rows.find((r) => r.id === '0nVqwjg6JyH').terms).toContain('pricing')
+    db.close()
+  })
+
+  it('leaves a database already at version 2 alone', async () => {
+    const db = await open()
+    await putTask(db, makeTask(), ['kept'])
+    db.close()
+
+    const again = await open()
+    expect((await listCachedTasks(again, 'ws1', IDBKeyRange))[0].terms).toEqual(['kept'])
+    again.close()
+  })
+})
+
 describe('createSchema', () => {
   it('keys every store by the workspace first, which is what makes clearing possible', async () => {
     // Clearing a workspace is a key-range delete, and that only works while the

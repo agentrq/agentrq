@@ -33,6 +33,14 @@ export const MAX_TERMS = 200;
 export const MIN_TERM_LENGTH = 2;
 
 /**
+ * A task's ID is indexed as `#` and the ID, lowercased: no word term holds a
+ * `#`, so an ID is reached only by a seek of its own, and only once the query
+ * has `ID_PREFIX_MIN` characters. Shorter, an ID prefix matches tasks at random.
+ */
+export const ID_TERM_MARK = '#';
+export const ID_PREFIX_MIN = 3;
+
+/**
  * Words too common to be worth an index entry.
  *
  * Deliberately short. A long stopword list starts eating words that carry
@@ -78,18 +86,22 @@ export function tokenize(text) {
 }
 
 /**
- * The terms for a task, title first.
+ * The terms for a task: its ID term, then its title, then its body.
  *
- * Title before body so that when the cap bites it is the body that loses.
+ * ID and title first so that when the cap bites it is the body that loses.
  *
- * @param {{title?: string, body?: string}} task
+ * @param {{id?: string, title?: string, body?: string}} task
  */
 export function taskTerms(task) {
-  return tokenize(`${task?.title ?? ''} ${task?.body ?? ''}`);
+  const words = tokenize(`${task?.title ?? ''} ${task?.body ?? ''}`);
+  if (!task?.id) return words;
+  return [`${ID_TERM_MARK}${String(task.id).toLowerCase()}`, ...words].slice(0, MAX_TERMS);
 }
 
 /**
- * The key ranges to seek for a query, one per token.
+ * The key ranges to seek for a query: one group per token, whose matches are
+ * the union of its ranges — the words beginning with the token and, from
+ * `ID_PREFIX_MIN` characters, the IDs beginning with it.
  *
  * Each range is a prefix bound, which is what lets "bill" find *billing*
  * without the index having to store every prefix of every word: `￿` is the
@@ -102,9 +114,13 @@ export function taskTerms(task) {
  *
  * @param {string} query
  * @param {typeof IDBKeyRange} [KeyRange]
+ * @returns {Array<Array<IDBKeyRange>>}
  */
 export function termRanges(query, KeyRange = globalThis.IDBKeyRange) {
-  return tokenize(query).map((token) => KeyRange.bound(token, `${token}￿`));
+  const prefix = (term) => KeyRange.bound(term, `${term}￿`);
+  return tokenize(query).map((token) =>
+    token.length >= ID_PREFIX_MIN ? [prefix(token), prefix(`${ID_TERM_MARK}${token}`)] : [prefix(token)]
+  );
 }
 
 /**
@@ -180,7 +196,7 @@ export function matchRank(task, query) {
 
   const id = String(task?.id ?? '').toLowerCase();
   if (id === q) return 0;
-  if (id.startsWith(q)) return 1;
+  if (q.length >= ID_PREFIX_MIN && id.startsWith(q)) return 1;
   if (String(task?.title ?? '').toLowerCase().includes(q)) return 2;
   if (String(task?.body ?? '').toLowerCase().includes(q)) return 3;
   return -1;

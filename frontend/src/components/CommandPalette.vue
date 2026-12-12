@@ -17,7 +17,7 @@ import { useRoute, useRouter } from 'vue-router';
 
 import { fetchGlobalTasks, getTask, TELEMETRY_UI_SEARCH, TELEMETRY_UI_SEARCH_OPEN } from '../api';
 import { createOncePerEpisode, recordUiAction } from '../composables/useUiTelemetry';
-import { locateTask, looksLikeTaskId, matchTasks, resolveTaskById, taskRoute, taskWorkspaceName, withoutStaleCopies } from '../composables/useTaskFinder';
+import { locateTask, looksLikeTaskId, matchTasks, resolveTaskById, taskWorkspaceName, withoutStaleCopies } from '../composables/useTaskFinder';
 import { searchCachedTasks } from '../composables/useCachedReads';
 import { forgetCachedCopy } from '../composables/useCacheStorage';
 import { sharedCache } from '../composables/useCachedTasks';
@@ -80,16 +80,43 @@ async function runSearch() {
 
   searchedLocally.value = local !== null;
   results.value = withoutStaleCopies(local ?? matchTasks(tasks.value, asked), workspaceStore.workspaces);
+  if (results.value.length === 0 && looksLikeTaskId(asked)) await showById(asked);
 }
 
 /**
- * Offer the ID lookup only when the search has come up empty — until then the
- * query is answered by rows the user can already see, and firing one request
- * per workspace behind that would be noise.
+ * Each ID lookup of this opening, by ID and the workspaces asked: one request
+ * per workspace, so the search re-run when the recent list lands, or Enter on
+ * an ID already looked up, must not send them again.
  */
-const canResolveId = computed(
-  () => results.value.length === 0 && looksLikeTaskId(query.value) && !resolving.value
-);
+let lookups = new Map();
+
+/** The task with ID `id` in any of the user's workspaces, or null. */
+function lookUp(id) {
+  const workspaceIds = workspaceStore.workspaces.map((w) => w.id);
+  const key = `${id}\u0000${workspaceIds.join(',')}`;
+  if (!lookups.has(key)) {
+    lookups.set(
+      key,
+      resolveTaskById(id, workspaceIds, getTask).then(
+        (found) => found && { ...found.task, workspaceId: found.task.workspaceId ?? found.workspaceId }
+      )
+    );
+  }
+  return lookups.get(key);
+}
+
+/**
+ * List the task a full ID names when no saved task matched it: the ID's shape
+ * is the gate, so an ordinary word never becomes a request.
+ */
+async function showById(asked) {
+  resolving.value = true;
+  const task = await lookUp(asked.trim());
+  if (asked !== query.value) return;
+  resolving.value = false;
+  if (task) results.value = [task];
+  else notFound.value = true;
+}
 
 /** How many recent tasks the fallback has to work with. */
 const loadedCount = computed(() => tasks.value.length);
@@ -124,6 +151,7 @@ watch(
     notFound.value = false;
     results.value = [];
     searchEpisode.reset();
+    lookups = new Map();
     searchedLocally.value = false;
     await nextTick();
     inputRef.value?.focus();
@@ -134,6 +162,7 @@ watch(
 watch(query, () => {
   highlighted.value = 0;
   notFound.value = false;
+  resolving.value = false;
   runSearch();
 });
 
@@ -176,27 +205,10 @@ async function open(task) {
 async function submit() {
   const hit = results.value[highlighted.value];
   if (hit) return open(hit);
-  if (!canResolveId.value) return;
-
-  resolving.value = true;
-  notFound.value = false;
-  try {
-    const found = await resolveTaskById(
-      query.value.trim(),
-      workspaceStore.workspaces.map((w) => w.id),
-      getTask
-    );
-    if (found) {
-      // The other way out of the finder, and just as much a search that landed.
-      recordUiAction(TELEMETRY_UI_SEARCH_OPEN, route);
-      emit('close');
-      router.push(taskRoute(found.task, found.workspaceId));
-      return;
-    }
-    notFound.value = true;
-  } finally {
-    resolving.value = false;
-  }
+  // Enter before the lookup answered opens the task once it does.
+  if (!looksLikeTaskId(query.value)) return;
+  const task = await lookUp(query.value.trim());
+  if (task) open(task);
 }
 </script>
 
@@ -246,9 +258,6 @@ async function submit() {
             <p v-else-if="resolving" class="text-[12px] text-gray-400 dark:text-zinc-500">Looking that ID up across your workspaces…</p>
             <p v-else-if="notFound" class="text-[12px] text-gray-500 dark:text-zinc-400">
               No task with that ID in any of your workspaces.
-            </p>
-            <p v-else-if="canResolveId" class="text-[12px] text-gray-500 dark:text-zinc-400">
-              Not in the recent tasks. Press <span class="font-semibold text-gray-900 dark:text-zinc-100">Enter</span> to look this ID up across your workspaces.
             </p>
             <p v-else-if="query" class="text-[12px] text-gray-500 dark:text-zinc-400">
               <span v-if="searchedLocally">No match in the tasks saved on this device.</span>

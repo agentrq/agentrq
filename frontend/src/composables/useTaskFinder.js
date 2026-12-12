@@ -17,14 +17,16 @@
  *    case where the task is old. So a query that looks like an ID and matches
  *    nothing is asked for by ID, against each of the user's workspaces.
  *
- * The second lookup is deliberately *not* run while typing: it is one request
- * per workspace, so it waits for the user to commit to the query.
+ * The second lookup is one request per workspace, so it runs only for a query
+ * of an ID's exact shape that nothing saved matched, and once per ID.
  *
  * Each of those requests is `GET /workspaces/:id/tasks/:taskID`, which the
  * backend answers with `WHERE id = ? AND workspace_id = ? AND user_id = ?`. All
  * three columns are in the query, so a task is only ever returned to the user it
  * belongs to — there is no lookup by task ID alone anywhere in this path.
  */
+
+import { ID_PREFIX_MIN } from './useTaskIndex';
 
 /**
  * Task IDs are monoflake base62: **always exactly 11 characters**, because
@@ -74,7 +76,7 @@ export function matchTasks(tasks, query, limit = 8) {
   const rank = (task) => {
     const id = String(task?.id ?? '').toLowerCase();
     if (id === q) return 0;
-    if (id.startsWith(q)) return 1;
+    if (q.length >= ID_PREFIX_MIN && id.startsWith(q)) return 1;
     if (String(task?.title ?? '').toLowerCase().includes(q)) return 2;
     return -1;
   };

@@ -116,7 +116,9 @@ export async function searchCachedTasks(db, query, options = {}) {
   // has. Saying so is more useful than returning everything.
   if (ranges.length === 0) return null;
 
-  const keyLists = await Promise.all(ranges.map((range) => taskKeysForTerm(db, range)));
+  const keyLists = await Promise.all(
+    ranges.map(async (group) => (await Promise.all(group.map((range) => taskKeysForTerm(db, range)))).flat())
+  );
   const keys = intersect(keyLists);
   if (keys.length === 0) return [];
 

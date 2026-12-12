@@ -181,6 +181,28 @@ describe('searchCachedTasks', () => {
     db.close()
   })
 
+  it('finds a task by its whole ID or by its first 3 characters or more, in any case', async () => {
+    const db = await openCache({ userId: 'u1', factory })
+    await cacheTask(db, makeTask({ id: '0nVqwjg6JyH', title: 'Pricing copy', body: '' }), { storage: allOn })
+    await cacheTask(db, makeTask({ id: '0nAAAAAAAAA', title: 'Other', body: '' }), { storage: allOn })
+
+    expect((await searchCachedTasks(db, '0nVqwjg6JyH', opts)).map((r) => r.id)).toEqual(['0nVqwjg6JyH'])
+    expect((await searchCachedTasks(db, '0NVQ', opts)).map((r) => r.id)).toEqual(['0nVqwjg6JyH'])
+    expect((await searchCachedTasks(db, '0nV', opts)).map((r) => r.id)).toEqual(['0nVqwjg6JyH'])
+    expect(await searchCachedTasks(db, '0n', opts)).toEqual([])
+    db.close()
+  })
+
+  it('narrows an ID prefix with a word, and lists a task once when both match', async () => {
+    const db = await openCache({ userId: 'u1', factory })
+    await cacheTask(db, makeTask({ id: 'billxxxxxxx', title: 'Billing work', body: '' }), { storage: allOn })
+    await cacheTask(db, makeTask({ id: 'billyyyyyyy', title: 'Unrelated', body: '' }), { storage: allOn })
+
+    expect((await searchCachedTasks(db, 'bill', opts)).map((r) => r.id)).toEqual(['billxxxxxxx', 'billyyyyyyy'])
+    expect((await searchCachedTasks(db, 'bill work', opts)).map((r) => r.id)).toEqual(['billxxxxxxx'])
+    db.close()
+  })
+
   it('caps the list so the panel stays a panel', async () => {
     const db = await openCache({ userId: 'u1', factory })
     for (let i = 0; i < 20; i += 1) {

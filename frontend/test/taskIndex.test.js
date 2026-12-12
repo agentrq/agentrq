@@ -103,6 +103,16 @@ describe('taskTerms', () => {
     expect(taskTerms(task).slice(0, 3)).toEqual(['distinctive', 'title', 'here'])
   })
 
+  it('indexes the ID first, so a pasted ID finds the task and the cap never drops it', () => {
+    const task = {
+      id: '0nVqwjg6JyH',
+      title: 'Billing fix',
+      body: Array.from({ length: MAX_TERMS + 50 }, (_, i) => `filler${i}`).join(' '),
+    }
+    expect(taskTerms(task).slice(0, 3)).toEqual(['#0nvqwjg6jyh', 'billing', 'fix'])
+    expect(taskTerms(task)).toHaveLength(MAX_TERMS)
+  })
+
   it('copes with a task missing either half', () => {
     expect(taskTerms({ title: 'Only a title' })).toEqual(['only', 'title'])
     expect(taskTerms({ body: 'Only a body' })).toEqual(['only', 'body'])
@@ -112,19 +122,30 @@ describe('taskTerms', () => {
 })
 
 describe('termRanges', () => {
-  it('builds one prefix range per token', () => {
+  it('builds one group per token: its words and, from 3 characters, its IDs', () => {
     const ranges = termRanges('billing refunds', KeyRange)
 
     expect(ranges).toHaveLength(2)
-    expect(ranges[0].lower).toBe('billing')
-    expect(ranges[0].upper).toBe('billing￿')
+    expect(ranges[0].map((r) => [r.lower, r.upper])).toEqual([
+      ['billing', 'billing￿'],
+      ['#billing', '#billing￿'],
+    ])
+  })
+
+  it('never seeks an ID for a token shorter than 3 characters', () => {
+    const [group] = termRanges('0n', KeyRange)
+
+    expect(group).toHaveLength(1)
+    expect(group[0].includes('0nwhatever')).toBe(true)
+    expect(group[0].includes('#0nvqwjg6jyh')).toBe(false)
+    expect(termRanges('0nV', KeyRange)[0][1].includes('#0nvqwjg6jyh')).toBe(true)
   })
 
   it('matches a term the user has only partly typed', () => {
     // This is what saves the index from having to store every prefix of every
     // word: `￿` is the largest code unit, so the bound covers exactly the
     // terms beginning with the token.
-    const [range] = termRanges('bill', KeyRange)
+    const [[range]] = termRanges('bill', KeyRange)
 
     expect(range.includes('bill')).toBe(true)
     expect(range.includes('billing')).toBe(true)
@@ -232,6 +253,8 @@ describe('matchRank', () => {
 
   it('then an ID prefix, then a title match, then a body match', () => {
     expect(matchRank(task, '0iCYT')).toBe(1)
+    expect(matchRank(task, '0iC')).toBe(1)
+    expect(matchRank(task, '0i')).toBe(-1)
     expect(matchRank(task, 'billing')).toBe(2)
     expect(matchRank(task, 'refunds')).toBe(3)
   })

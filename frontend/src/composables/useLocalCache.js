@@ -2,6 +2,8 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
+import { taskTerms } from './useTaskIndex';
+
 /**
  * The local task cache: schema, writes, and clearing.
  *
@@ -31,8 +33,8 @@
  * of the record holding it. `toTaskRecord` and `toThreadRecord` drop it.
  */
 
-/** Bumping this runs `createSchema` again — see `openCache`. */
-export const DB_VERSION = 1;
+/** Bumping this runs `upgradeSchema` — see `openCache`. 2 added the ID terms. */
+export const DB_VERSION = 2;
 
 export const STORE_TASKS = 'tasks';
 export const STORE_THREADS = 'threads';
@@ -182,6 +184,27 @@ export function databaseName(userId) {
   return `agentrq-cache:${userId}`;
 }
 
+/**
+ * Bring a database at `oldVersion` up to `DB_VERSION`. Runs inside
+ * `onupgradeneeded`, in its version-change transaction `tx`.
+ */
+export function upgradeSchema(db, tx, oldVersion) {
+  if (oldVersion < 1) return createSchema(db);
+  // From version 1: version 2 added the ID terms.
+  retermTasks(tx.objectStore(STORE_TASKS));
+}
+
+/** Recompute every saved task's terms, so a task saved before IDs were terms finds by ID. */
+function retermTasks(store) {
+  const req = store.openCursor();
+  req.onsuccess = () => {
+    const cursor = req.result;
+    if (!cursor) return;
+    cursor.update({ ...cursor.value, terms: taskTerms(cursor.value) });
+    cursor.continue();
+  };
+}
+
 /** Create the stores and indexes. Runs inside `onupgradeneeded`. */
 export function createSchema(db) {
   const tasks = db.createObjectStore(STORE_TASKS, { keyPath: ['workspaceId', 'id'] });
@@ -287,7 +310,7 @@ export async function openCache({ userId, factory = globalThis.indexedDB, versio
   }
 
   return new Promise((resolve) => {
-    req.onupgradeneeded = () => createSchema(req.result);
+    req.onupgradeneeded = (event) => upgradeSchema(req.result, req.transaction, event.oldVersion);
     req.onerror = () => resolve(null);
     // Another tab is holding the old version open. Waiting would hang the app.
     req.onblocked = () => resolve(null);
