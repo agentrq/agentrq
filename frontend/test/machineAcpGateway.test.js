@@ -79,6 +79,17 @@ describe('MachineAcpGateway', () => {
     expect(q('acp-gateway-read-error').textContent).toContain('bad')
   })
 
+  it('offers to clear a setting the machine could not use', async () => {
+    fetchMachineAcpGateway.mockResolvedValue({ program: '', error: 'gateway/work.json: no such file' })
+    setMachineAcpGateway.mockResolvedValue({})
+    await mount()
+    button('Clear').click()
+    await settle()
+    expect(setMachineAcpGateway).toHaveBeenCalledWith('m1', '')
+    expect(q('acp-gateway-read-error')).toBeNull()
+    expect(button('Clear')).toBeUndefined()
+  })
+
   it('saves a trimmed path, and shows what the machine answered', async () => {
     setMachineAcpGateway.mockResolvedValue({ program: GW, default: '' })
     await mount()

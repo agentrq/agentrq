@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -145,8 +146,8 @@ func gatewayEnv(path string, setenv func(k, v string) error) error {
 }
 
 // useGateway makes the acp-gateway named in the environment the one every
-// launch and lookup runs, refusing to start with one it could not run: a
-// machine with no registry would otherwise fail every launch, quietly.
+// launch and lookup runs, and says why when it names one it could not run,
+// which is then left unused.
 func useGateway(getenv func(string) string) error {
 	path, ok := lookupEnv(getenv, envACPGateway)
 	if !ok {
@@ -157,6 +158,14 @@ func useGateway(getenv func(string) string) error {
 	}
 	supervisor.SetGatewayProgram(path)
 	return nil
+}
+
+// applyGateway is [useGateway] for serve, which never stops on it: a program
+// it could not run is reported to w and npx runs instead.
+func applyGateway(getenv func(string) string, w io.Writer) {
+	if err := useGateway(getenv); err != nil {
+		fmt.Fprintf(w, "agentrqd: %v; running acp-gateway with npx\n", err)
+	}
 }
 
 // packageIndexes hands --npm-registry and --pypi-index to every process the
@@ -256,9 +265,11 @@ func cmdServe(ctx context.Context, args []string) error {
 	if err := indexes(os.Setenv); err != nil {
 		return err
 	}
-	if err := useGateway(os.Getenv); err != nil {
-		return err
-	}
+	// Only --acp-gateway, checked above, refuses to start. The variable is
+	// also what a restart or update from the panel re-execs with: refusing
+	// then, when the program has since moved, would leave the machine
+	// offline with nothing on the panel to bring it back.
+	applyGateway(os.Getenv, os.Stderr)
 
 	st, err := stores()
 	if err != nil {

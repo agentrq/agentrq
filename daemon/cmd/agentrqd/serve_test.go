@@ -198,9 +198,17 @@ func TestACPGateway(t *testing.T) {
 	if err := cmdServe(context.Background(), []string{"--acp-gateway", "acp-gateway"}); err == nil || !strings.Contains(err.Error(), "--acp-gateway") {
 		t.Errorf("serve with a bare --acp-gateway: %v", err)
 	}
-	t.Setenv(envACPGateway, "acp-gateway")
-	if err := cmdServe(context.Background(), nil); err == nil || !strings.Contains(err.Error(), envACPGateway) {
-		t.Errorf("serve with a bare %s: %v", envACPGateway, err)
+	// The variable a restart re-execs with is not a reason to stay offline:
+	// serve says why and runs npx.
+	var said strings.Builder
+	applyGateway(getenv(gw+"-missing"), &said)
+	if !strings.Contains(said.String(), envACPGateway) || !strings.Contains(said.String(), "with npx") {
+		t.Errorf("a missing one said %q", said.String())
+	}
+	said.Reset()
+	applyGateway(getenv(gw), &said)
+	if said.Len() != 0 {
+		t.Errorf("a good one said %q", said.String())
 	}
 }
 

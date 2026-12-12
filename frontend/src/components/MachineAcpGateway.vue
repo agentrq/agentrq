@@ -122,7 +122,9 @@ watch(() => props.online, (online) => { if (online) load() })
       <p v-if="saveError" :class="ERROR" data-test="acp-gateway-save-error">{{ saveError }}</p>
       <!-- The custom agent form's buttons, in the same place. -->
       <div class="flex items-center justify-end gap-2">
-        <button v-if="program" type="button" :disabled="saving" :class="SECONDARY_BUTTON" data-test="acp-gateway-clear" @click="save('')">
+        <!-- Also when the machine could not use what is saved: clearing is
+             how a person removes a setting the page cannot show. -->
+        <button v-if="program || readError" type="button" :disabled="saving" :class="SECONDARY_BUTTON" data-test="acp-gateway-clear" @click="save('')">
           Clear
         </button>
         <button type="submit" :disabled="saving || !changed" :class="PRIMARY_BUTTON">{{ saving ? 'Saving…' : 'Save' }}</button>

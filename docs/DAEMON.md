@@ -539,8 +539,11 @@ air-gapped server: the full path of an acp-gateway already installed there,
 such as `/opt/acp-gateway/bin/acp-gateway`. Launches and the agent and model
 lists then run it instead of `npx -y @agentrq/acp-gateway@latest`, so nothing
 is fetched to start the gateway. It is kept across restarts and updates like
-the indexes, and can be set as `AGENTRQD_ACP_GATEWAY` instead. The daemon
-refuses to start with one that is not a full path to a program it can run.
+the indexes, and can be set as `AGENTRQD_ACP_GATEWAY` instead. `--acp-gateway`
+refuses a path that is not a full path to a program it can run. A program that
+goes missing later, or a bad `AGENTRQD_ACP_GATEWAY`, does not stop the daemon:
+it logs why and runs npx, so a restart from the panel never leaves the machine
+offline.
 Agents still come from the registry unless they are custom agents (above),
 whose commands are full paths too.
 
