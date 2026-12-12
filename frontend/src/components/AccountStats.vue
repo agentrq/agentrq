@@ -63,16 +63,19 @@
                worse than a plain row. -->
           <component
             :is="row.name ? 'router-link' : 'div'"
-            v-for="row in breakdown"
+            v-for="row in rows"
             :key="row.workspaceId"
             :to="row.name ? analyticsRoute(row) : undefined"
             :title="row.name ? `Analytics for ${row.name}` : undefined"
             class="group flex items-center gap-4 px-2 py-3 border-b border-gray-100 dark:border-zinc-800/60 text-left transition-colors"
             :class="row.name ? 'hover:bg-gray-50 dark:hover:bg-zinc-800/40 cursor-pointer' : 'cursor-default'"
           >
-            <span class="flex-1 min-w-0 flex items-center gap-2">
+            <!-- Each fork right under its parent, indented with the fork mark
+                 and named without the parent's prefix, as the sidebar draws it. -->
+            <span class="flex-1 min-w-0 flex items-center gap-2" :class="{ 'pl-4': row.parent }" :data-test="row.parent ? 'stats-fork' : undefined">
               <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="row.name ? 'bg-zinc-800 dark:bg-[#aec477]' : 'bg-gray-300 dark:bg-zinc-700'"></span>
-              <span v-if="row.name" class="text-[11px] font-black text-gray-800 dark:text-zinc-200 truncate group-hover:text-black dark:group-hover:text-white group-hover:underline decoration-1 underline-offset-2 transition-colors">{{ row.name }}</span>
+              <ForkIcon v-if="row.parent" class="w-3 h-3 shrink-0 -ml-1 opacity-70 text-gray-500 dark:text-zinc-400" />
+              <span v-if="row.name" class="text-[11px] font-black text-gray-800 dark:text-zinc-200 truncate group-hover:text-black dark:group-hover:text-white group-hover:underline decoration-1 underline-offset-2 transition-colors">{{ row.parent ? forkShortName(row, row.parent) : row.name }}</span>
               <!-- Telemetry outlives the workspace it was recorded in. The row
                    is kept rather than dropped so the breakdown still adds up to
                    the totals above, but there is nothing to navigate to. -->
@@ -123,6 +126,9 @@ import { computed } from 'vue';
 import { fetchUserStats, fetchUserTaskLatency } from '../api';
 import StatsPanels from './StatsPanels.vue';
 import TaskLatencyPanel from './TaskLatencyPanel.vue';
+import ForkIcon from './ForkIcon.vue';
+import { forkShortName, workspaceTree } from '../composables/useWorkspaceForks';
+import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useStatsRange, statsPalette } from '../composables/useStatsRange';
 import { workspaceRoute } from '../composables/useWorkspaceSwitcher';
 import { useThemeStore } from '../stores/themeStore';
@@ -146,6 +152,21 @@ const {
 } = useStatsRange({ fetchStats: fetchUserStats });
 
 const breakdown = computed(() => stats.value?.workspaces ?? []);
+
+/**
+ * The breakdown as the sidebar groups it: each fork right under its parent,
+ * parents still busiest first and a family's forks busiest first. The stats
+ * rows do not say which workspace is a fork; the loaded workspace list does.
+ * A fork whose parent had no activity in the range stands on its own.
+ */
+const workspaceStore = useWorkspaceStore();
+const rows = computed(() => {
+  const forkOf = new Map(workspaceStore.workspaces.map((w) => [String(w.id), w.forkOfId]));
+  const tree = workspaceTree(
+    breakdown.value.map((row) => ({ ...row, id: row.workspaceId, forkOfId: forkOf.get(String(row.workspaceId)) }))
+  );
+  return tree.flatMap((g) => [g.workspace, ...g.forks.map((f) => ({ ...f, parent: g.workspace }))]);
+});
 
 // The share bar is relative to the busiest workspace rather than to the total:
 // with a dozen workspaces every bar would otherwise be a sliver, and the
