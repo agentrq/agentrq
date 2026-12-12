@@ -493,6 +493,7 @@ binary back — it is kept for exactly that reason.
 |---|---|
 | Config | `~/.config/agentrqd/config.json` (`%AppData%\agentrqd` on Windows) |
 | Custom ACP agents | `.../agentrqd/agents/<profile>.json`, one per account |
+| ACP gateway set from the machine page | `.../agentrqd/gateway/<profile>.json`, one per account |
 | Tokens | one `0600` file per profile in `.../agentrqd/tokens/` |
 | Local status | `.../agentrqd/status.json`, what `agentrqd status` reads |
 | Workspaces created without a folder | `~/.agentrq/<workspace id>` |
@@ -542,6 +543,14 @@ the indexes, and can be set as `AGENTRQD_ACP_GATEWAY` instead. The daemon
 refuses to start with one that is not a full path to a program it can run.
 Agents still come from the registry unless they are custom agents (above),
 whose commands are full paths too.
+
+The same can be set per account from the machine's page instead: under
+**Custom Agents**, **ACP gateway** takes the program's full path, which the
+machine checks is there before saving. That account's launches and lists then
+run it, whatever `--acp-gateway` says; clearing it goes back to
+`--acp-gateway`, or to npx without one. It is kept on the machine in
+`gateway/<profile>.json` beside the config, never on the server, and needs an
+agentrqd new enough to offer it; an older one says to update.
 
 #### How many agents run here
 

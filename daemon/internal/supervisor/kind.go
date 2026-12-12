@@ -250,7 +250,7 @@ func Resolve(kind Kind, p Params) (Command, error) {
 		// A custom agent is started from its own command, which goes last,
 		// after `--`; a registry agent by its id.
 		head, tail := gatewayAgentArgs(p.Profile, p.Agent)
-		argv := append(gatewayArgv(), head...)
+		argv := append(gatewayArgv(p.Profile), head...)
 		if p.Model != "" {
 			argv = append(argv, "--model", p.Model)
 		}

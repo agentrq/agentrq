@@ -52,6 +52,7 @@ import LaunchTargetInput from '../components/LaunchTargetInput.vue'
 import { WORKSPACE_ICON } from '../composables/useTeamMode'
 import MachineUsageTiles from '../components/MachineUsageTiles.vue'
 import MachineCustomAgents from '../components/MachineCustomAgents.vue'
+import MachineAcpGateway from '../components/MachineAcpGateway.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { useAgentLaunch } from '../composables/useAgentLaunch'
 import { useLaunchPicker } from '../composables/useAgentPicker'
@@ -753,7 +754,10 @@ async function restartSession(s) {
              (`agentrqd enroll --name`, defaulting to the hostname), and a
              name editable here as well is one that can disagree with the box
              it belongs to. -->
-        <MachineCustomAgents v-if="activeTab === 'custom-agents'" :machine-id="machineId" :online="!!machine.online" />
+        <div v-if="activeTab === 'custom-agents'" class="space-y-10">
+          <MachineCustomAgents :machine-id="machineId" :online="!!machine.online" />
+          <MachineAcpGateway :machine-id="machineId" :online="!!machine.online" />
+        </div>
 
         <div v-if="activeTab === 'settings'" class="space-y-6">
           <h2 class="text-sm font-bold text-gray-800 dark:text-zinc-200">Settings</h2>

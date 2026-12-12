@@ -266,6 +266,8 @@ func cmdServe(ctx context.Context, args []string) error {
 	}
 	// Custom ACP agents, which the machine page adds, sit beside the config.
 	supervisor.SetCustomAgentsDir(filepath.Join(st.dir, "agents"))
+	// So is the acp-gateway program each account names there.
+	supervisor.SetGatewayDir(filepath.Join(st.dir, "gateway"))
 	file, err := st.load()
 	if err != nil {
 		return err

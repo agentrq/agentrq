@@ -345,6 +345,9 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 	case wire.OpListCustomAgents, wire.OpSaveCustomAgent, wire.OpRemoveCustomAgent:
 		// Its own goroutine: saving looks the program up on disk.
 		go l.customAgents(conn, c)
+	case wire.OpGetAcpGateway, wire.OpSetAcpGateway:
+		// Its own goroutine: setting looks the program up on disk.
+		go l.acpGateway(conn, c)
 	case wire.OpSessionLimit:
 		l.sessionLimit(c)
 	case wire.OpRemoveForkDir:
@@ -508,7 +511,7 @@ func (l *Link) caps() *wire.SessionCaps {
 
 // capabilities is what the hello says this daemon can do.
 func (l *Link) capabilities() []string {
-	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents}
+	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents, wire.CapabilityAcpGateway}
 	if l.Restarter != nil {
 		caps = append(caps, wire.CapabilityRestart)
 	}
@@ -605,6 +608,34 @@ func (l *Link) customAgents(conn *Conn, c wire.Control) {
 		out.Agents = []wire.CustomAgent{}
 	}
 	_ = conn.Control(wire.Control{ID: c.ID, Op: wire.OpCustomAgents, Body: mustJSON(out)})
+}
+
+// acpGateway reads or sets the acp-gateway this profile runs, and answers
+// with the setting as it now stands. A change is logged here, on the machine
+// whose program it changes.
+func (l *Link) acpGateway(conn *Conn, c wire.Control) {
+	var err error
+	if c.Op == wire.OpSetAcpGateway {
+		var r wire.SetAcpGateway
+		if err = json.Unmarshal(c.Body, &r); err == nil {
+			if err = supervisor.SetProfileGateway(l.Profile, r.Program); err == nil {
+				l.Log.Info("acp-gateway program set", "profile", l.Profile, "program", r.Program)
+			}
+		}
+	}
+	out := wire.AcpGateway{Default: supervisor.GatewayDefault()}
+	var readErr error
+	out.Program, readErr = supervisor.ProfileGateway(l.Profile)
+	if err == nil {
+		err = readErr
+	}
+	if err != nil {
+		l.Log.Warn("acp-gateway program", "op", string(c.Op), "error", err)
+		// Shown to a person on the machine page: the package's prefix
+		// means nothing there.
+		out.Error = strings.TrimPrefix(err.Error(), "supervisor: ")
+	}
+	_ = conn.Control(wire.Control{ID: c.ID, Op: wire.OpAcpGateway, Body: mustJSON(out)})
 }
 
 // resizeScreen matches a session's screen to its new window; see

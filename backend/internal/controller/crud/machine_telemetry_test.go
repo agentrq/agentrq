@@ -476,7 +476,7 @@ func TestRecordSessionKillIgnoresAnUnreadableUser(t *testing.T) {
 }
 
 func TestRecordMachineCommandCountsThePerson(t *testing.T) {
-	for _, action := range []entity.Action{entity.ActionMachineRestart, entity.ActionMachineUpdate, entity.ActionMachineCustomAgentSave, entity.ActionMachineCustomAgentRemove} {
+	for _, action := range []entity.Action{entity.ActionMachineRestart, entity.ActionMachineUpdate, entity.ActionMachineCustomAgentSave, entity.ActionMachineCustomAgentRemove, entity.ActionMachineAcpGatewaySet} {
 		env := newMachineTelemetryEnv(t)
 
 		env.controller.RecordMachineCommand(t.Context(), entity.RecordMachineCommandRequest{
@@ -576,6 +576,7 @@ func TestMachineActionsStringify(t *testing.T) {
 		entity.ActionMachineUpdate:            "machine_update",
 		entity.ActionMachineCustomAgentSave:   "machine_custom_agent_save",
 		entity.ActionMachineCustomAgentRemove: "machine_custom_agent_remove",
+		entity.ActionMachineAcpGatewaySet:     "machine_acp_gateway_set",
 	} {
 		if got := action.String(); got != name {
 			t.Errorf("%d: got %q, want %q", action, got, name)
@@ -603,6 +604,7 @@ func TestMachineActionsAreDistinct(t *testing.T) {
 		entity.ActionMachineUpdate,
 		entity.ActionMachineCustomAgentSave,
 		entity.ActionMachineCustomAgentRemove,
+		entity.ActionMachineAcpGatewaySet,
 	} {
 		if seen[a] {
 			t.Errorf("%v (%s) is used twice", a, a.String())

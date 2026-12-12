@@ -264,6 +264,9 @@ describe('parity with the interface', () => {
     // as they decide what to type in a terminal.
     saveMachineCustomAgent: 'names a program the machine will run; a deliberate non-grant',
     removeMachineCustomAgent: 'changes the same list as saveMachineCustomAgent; the same non-grant',
+    // The acp-gateway is a program the machine runs on every launch, so
+    // naming it is the same grant as adding a custom agent.
+    setMachineAcpGateway: 'names a program the machine will run; the same non-grant',
     // Where the server is, for the two callers that have to address it from
     // outside the renderer. Not an action.
     serverOrigin: 'returns an address the page uses, not an action',

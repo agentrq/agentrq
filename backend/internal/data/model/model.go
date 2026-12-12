@@ -1081,6 +1081,9 @@ const (
 	// emitted by the backend.
 	ActionIDMachineCustomAgentSave
 	ActionIDMachineCustomAgentRemove
+	// The acp-gateway program an account runs on a machine, set or cleared
+	// from its page; emitted by the backend.
+	ActionIDMachineAcpGatewaySet
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

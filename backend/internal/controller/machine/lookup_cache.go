@@ -146,6 +146,27 @@ func (c *LookupCache) Forget(keys ...LookupKey) {
 	}
 }
 
+// ForgetMachine is [LookupCache.Forget] for every lookup on one machine,
+// whatever its agent: what the machine runs to answer them has changed.
+func (c *LookupCache) ForgetMachine(machineID int64) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key := range c.entries {
+		if key.MachineID == machineID {
+			delete(c.entries, key)
+		}
+	}
+	for key, call := range c.inflight {
+		if key.MachineID == machineID {
+			call.forgotten = true
+			delete(c.inflight, key)
+		}
+	}
+}
+
 // store keeps body under key and drops what has expired. Called with mu held.
 func (c *LookupCache) store(key LookupKey, body []byte) {
 	now := c.now()

@@ -55,7 +55,7 @@ func ListAcpAgents(ctx context.Context, profile string) []wire.AcpAgent {
 	defer cancel()
 	// npx, and the registry and token it reads, may be the login shell's.
 	env := gitEnv()
-	cmd := gatewayCommand(ctx, env, "--list-agents", "--json")
+	cmd := gatewayCommand(ctx, profile, env, "--list-agents", "--json")
 	return withCustomAgents(profile, gatewayAgents(cmd))
 }
 
@@ -101,7 +101,7 @@ func ListAcpModels(ctx context.Context, profile, dir, agent string) wire.AcpMode
 	env := gitEnv()
 	head, tail := gatewayAgentArgs(profile, agent)
 	args := append(append([]string{"--list-models"}, head...), "--json")
-	cmd := gatewayCommand(ctx, env, append(args, tail...)...)
+	cmd := gatewayCommand(ctx, profile, env, append(args, tail...)...)
 	if home, err := os.UserHomeDir(); err == nil {
 		dir = expandTilde(dir, home)
 	}

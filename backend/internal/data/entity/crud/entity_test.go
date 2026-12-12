@@ -83,6 +83,7 @@ func TestActionString(t *testing.T) {
 		{ActionMachineUpdate, "machine_update"},
 		{ActionMachineCustomAgentSave, "machine_custom_agent_save"},
 		{ActionMachineCustomAgentRemove, "machine_custom_agent_remove"},
+		{ActionMachineAcpGatewaySet, "machine_acp_gateway_set"},
 		{ActionUISidePanelOpen, "ui_side_panel_open"},
 		{ActionUISidePanelLink, "ui_side_panel_link"},
 		{ActionOAuthConsentAllow, "oauth_consent_allow"},

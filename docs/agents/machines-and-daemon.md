@@ -58,9 +58,11 @@ pseudo-terminals, and streams them to the browser.
   under a registry id. A launch names it by id (`gatewayAgentArgs`) and reads
   the file each time, so a change needs no restart. Saving and removing stay out of WebMCP and
   CoreMCP: an agent that could add a program could then start it.
-- **Start acp-gateway only through `gatewayArgv`/`gatewayCommand`**, never a
-  literal `npx`: `--acp-gateway` replaces it on machines with no registry, and
-  a call that skips it fails only there.
+- **Start acp-gateway only through `gatewayArgv`/`gatewayCommand`**, with the
+  profile, never a literal `npx`: the account's `gateway/<profile>.json`, then
+  `--acp-gateway`, replace it on machines with no registry, and a call that
+  skips it fails only there. Setting it stays out of WebMCP and CoreMCP, as a
+  custom agent's save does: it names a program the machine runs.
 - **`allowUnverified` is a person's tick box, and only that.** The gateway
   installs an agent with no registry checksum only with
   `--allow-unverified-agent`; the launch forms ask when agentrqd's agent list

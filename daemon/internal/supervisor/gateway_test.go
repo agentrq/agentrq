@@ -85,7 +85,129 @@ func TestAGivenGatewayReplacesNpx(t *testing.T) {
 	}
 
 	useGateway(t, "")
-	if got := gatewayArgv(); !reflect.DeepEqual(got, gatewayNpx) {
+	if got := gatewayArgv(""); !reflect.DeepEqual(got, gatewayNpx) {
 		t.Errorf("with none given = %q, want npx", got)
+	}
+}
+
+// useGatewayDir points the profiles' settings at a fresh folder for one test.
+func useGatewayDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "gateway")
+	SetGatewayDir(dir)
+	t.Cleanup(func() { SetGatewayDir("") })
+	return dir
+}
+
+// A profile's own program wins over the machine's, which wins over npx, and
+// only for that profile.
+func TestAProfilesGatewayIsItsOwn(t *testing.T) {
+	mine, machine := gatewayScript(t), gatewayScript(t)
+	useGatewayDir(t)
+	useGateway(t, machine)
+
+	if err := SetProfileGateway("work", mine); err != nil {
+		t.Fatal(err)
+	}
+	if got := gatewayArgv("work"); !reflect.DeepEqual(got, []string{mine}) {
+		t.Errorf("work = %q, want its own", got)
+	}
+	if got := gatewayArgv("home"); !reflect.DeepEqual(got, []string{machine}) {
+		t.Errorf("home = %q, want the machine's", got)
+	}
+	cmd, err := Resolve(KindACPGateway, Params{Profile: "work", Agent: "codex-acp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Argv[0] != mine {
+		t.Errorf("launch argv = %q", cmd.Argv)
+	}
+	if got := ListAcpAgents(context.Background(), "work"); len(got) != 1 || got[0].ID != "--list-agents --json" {
+		t.Errorf("agents = %+v", got)
+	}
+	if got, err := ProfileGateway("work"); got != mine || err != nil {
+		t.Errorf("ProfileGateway = %q, %v", got, err)
+	}
+	if GatewayDefault() != machine {
+		t.Errorf("default = %q", GatewayDefault())
+	}
+
+	// Cleared, twice: the second finds nothing to remove.
+	for range 2 {
+		if err := SetProfileGateway("work", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := gatewayArgv("work"); !reflect.DeepEqual(got, []string{machine}) {
+		t.Errorf("cleared = %q, want the machine's", got)
+	}
+}
+
+func TestSetProfileGatewayRefuses(t *testing.T) {
+	if err := SetProfileGateway("work", "acp-gateway"); !errors.Is(err, ErrNotFullPath) {
+		t.Errorf("a bare name: %v", err)
+	}
+	// No folder given.
+	if err := SetProfileGateway("work", ""); !errors.Is(err, ErrNoGatewayFile) {
+		t.Errorf("no folder: %v", err)
+	}
+	useGatewayDir(t)
+	if err := SetProfileGateway("../x", ""); !errors.Is(err, ErrNoGatewayFile) {
+		t.Errorf("a profile with no file: %v", err)
+	}
+	if got, err := ProfileGateway("../x"); got != "" || err != nil {
+		t.Errorf("ProfileGateway(no file) = %q, %v", got, err)
+	}
+}
+
+func TestSetProfileGatewayCannotWrite(t *testing.T) {
+	gw := gatewayScript(t)
+	// The folder is a file: nothing can be made in it.
+	blocker := filepath.Join(t.TempDir(), "gateway")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	SetGatewayDir(blocker)
+	t.Cleanup(func() { SetGatewayDir("") })
+	if err := SetProfileGateway("work", gw); err == nil {
+		t.Error("set in a folder that is a file: no error")
+	}
+	// Nor removed from: the path under it is not a folder.
+	if err := SetProfileGateway("work", ""); err == nil {
+		t.Error("clear in a folder that is a file: no error")
+	}
+}
+
+// A file that cannot be read, or names a program that cannot run, is no
+// setting: the machine's program runs, and the read says why.
+func TestAnUnreadableProfileGatewayIsNone(t *testing.T) {
+	dir := useGatewayDir(t)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "work.json")
+	for name, body := range map[string]string{
+		"not JSON":      "{",
+		"not a program": `{"program": "relative/acp-gateway"}`,
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ProfileGateway("work"); got != "" || err == nil {
+			t.Errorf("%s: ProfileGateway = %q, %v", name, got, err)
+		}
+		if got := gatewayArgv("work"); !reflect.DeepEqual(got, gatewayNpx) {
+			t.Errorf("%s: argv = %q, want npx", name, got)
+		}
+	}
+	// A folder where the file should be cannot be read at all.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ProfileGateway("work"); err == nil {
+		t.Error("a folder: no error")
 	}
 }

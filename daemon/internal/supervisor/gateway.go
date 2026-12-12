@@ -6,11 +6,14 @@ package supervisor
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 )
 
 // gatewayNpx is how acp-gateway is started when no program is given.
@@ -44,17 +47,110 @@ func CheckGatewayProgram(path string) error {
 	return nil
 }
 
-// gatewayArgv is how acp-gateway is started: the program given, or npx.
-func gatewayArgv() []string {
+// An account can also name its own acp-gateway, from the machine page. It is
+// kept on the machine, one file per profile like custom agents, so one
+// account's program is never run for another enrolled on the same machine.
+
+var (
+	// gatewayDir holds a <profile>.json per profile that names a program;
+	// blank, as in tests and before serve sets it, means none does.
+	gatewayDir string
+	// gatewayMu serialises writes across the profiles' links.
+	gatewayMu sync.Mutex
+)
+
+// ErrNoGatewayFile is a setting asked of a daemon that was given no folder
+// to keep it in, or for a profile it cannot name a file for.
+var ErrNoGatewayFile = errors.New("supervisor: no acp-gateway settings file")
+
+// SetGatewayDir names the folder the profiles' acp-gateway settings are kept
+// in. Called once by serve, before any link connects.
+func SetGatewayDir(dir string) { gatewayDir = dir }
+
+// gatewayFile is profile's file, or blank when there is none to name.
+func gatewayFile(profile string) string {
+	if gatewayDir == "" || !safeParam.MatchString(profile) {
+		return ""
+	}
+	return filepath.Join(gatewayDir, profile+".json")
+}
+
+type gatewayDoc struct {
+	Program string `json:"program"`
+}
+
+// ProfileGateway is the acp-gateway profile named, blank when it named none.
+// Read on every launch and lookup, so a change needs no restart.
+func ProfileGateway(profile string) (string, error) {
+	path := gatewayFile(profile)
+	if path == "" {
+		return "", nil
+	}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", path, err)
+	}
+	var doc gatewayDoc
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return "", fmt.Errorf("read %s: %w", path, err)
+	}
+	if doc.Program != "" {
+		// A hand edit the launch path could not run is no setting at all.
+		if err := CheckGatewayProgram(doc.Program); err != nil {
+			return "", fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	return doc.Program, nil
+}
+
+// SetProfileGateway names the acp-gateway profile runs, which must already
+// be on this machine; blank goes back to the machine's own.
+func SetProfileGateway(profile, program string) error {
+	if program != "" {
+		if err := CheckGatewayProgram(program); err != nil {
+			return err
+		}
+	}
+	path := gatewayFile(profile)
+	if path == "" {
+		return ErrNoGatewayFile
+	}
+	gatewayMu.Lock()
+	defer gatewayMu.Unlock()
+	if program == "" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove %s: %w", path, err)
+		}
+		return nil
+	}
+	b, _ := json.MarshalIndent(gatewayDoc{Program: program}, "", "  ")
+	return writeFileAtomic(path, ".gateway-*", append(b, '\n'))
+}
+
+// GatewayDefault is the acp-gateway a profile with no setting runs: the
+// machine's --acp-gateway, blank for npx.
+func GatewayDefault() string { return gatewayProgram }
+
+// gatewayArgv is how acp-gateway is started for profile: the program it
+// named, else the machine's, else npx. A setting that cannot be read is no
+// setting, and the page says why.
+func gatewayArgv(profile string) []string {
+	if p, _ := ProfileGateway(profile); p != "" {
+		return []string{p}
+	}
 	if gatewayProgram != "" {
 		return []string{gatewayProgram}
 	}
 	return append([]string(nil), gatewayNpx...)
 }
 
-// gatewayCommand runs acp-gateway with args in env, npx found on env's PATH.
-func gatewayCommand(ctx context.Context, env []string, args ...string) *exec.Cmd {
-	argv := append(gatewayArgv(), args...)
+// gatewayCommand runs profile's acp-gateway with args in env, npx found on
+// env's PATH.
+func gatewayCommand(ctx context.Context, profile string, env []string, args ...string) *exec.Cmd {
+	argv := append(gatewayArgv(profile), args...)
 	cmd := exec.CommandContext(ctx, commandIn(env, argv[0]), argv[1:]...)
 	cmd.Env = env
 	return cmd

@@ -125,7 +125,7 @@ func daemonFrames(relay *machine.Relay, rec daemonRecorder, notify notifier) fun
 			}
 			announceAsking(notify, s.Identity, rs.WorkspaceID, a.Asking)
 			return nil
-		case wire.OpAcpAgents, wire.OpAcpModels, wire.OpCustomAgents:
+		case wire.OpAcpAgents, wire.OpAcpModels, wire.OpCustomAgents, wire.OpAcpGateway:
 			// A reply to an on-demand acp-gateway lookup, correlated by id
 			// with whatever REST request sent it — never something this
 			// dispatcher itself acts on. A reply nothing is waiting for is a

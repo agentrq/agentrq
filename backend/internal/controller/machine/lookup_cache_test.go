@@ -361,3 +361,42 @@ func TestAForgottenFetchLeavesTheNewerOneShared(t *testing.T) {
 		t.Errorf("fetches = %d, want 1 shared by both callers", got)
 	}
 }
+
+// Forgetting a machine drops every lookup on it, whatever its agent, and a
+// fetch for one already running is not kept; another machine's stay.
+func TestLookupCacheForgetsAWholeMachine(t *testing.T) {
+	c, _ := cacheAt(10 * time.Minute)
+	var n atomic.Int32
+	models := LookupKey{MachineID: 11, Op: wire.OpListAcpModels, Agent: "codex-acp"}
+	other := LookupKey{MachineID: 12, Op: wire.OpListAcpAgents}
+	for _, key := range []LookupKey{agentsOn11, models, other} {
+		if _, err := c.Load(context.Background(), key, counting(&n, "a")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	done := make(chan struct{})
+	running := LookupKey{MachineID: 11, Op: wire.OpListAcpModels, Agent: "gemini"}
+	go func() {
+		_, _ = c.Load(context.Background(), running, func(context.Context) ([]byte, bool, error) {
+			close(started)
+			<-release
+			return []byte("old"), true, nil
+		})
+		close(done)
+	}()
+	<-started
+	c.ForgetMachine(11)
+	close(release)
+	<-done
+	for _, key := range []LookupKey{agentsOn11, models, other, running} {
+		if _, err := c.Load(context.Background(), key, counting(&n, "a")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := n.Load(); got != 6 {
+		t.Errorf("fetches = %d, want 6: every lookup on machine 11 asks again", got)
+	}
+	var nilCache *LookupCache
+	nilCache.ForgetMachine(11) // must not panic
+}

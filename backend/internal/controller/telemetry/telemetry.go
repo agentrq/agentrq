@@ -385,6 +385,8 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDMachineCustomAgentSave
 	case entity.ActionMachineCustomAgentRemove:
 		action = model.ActionIDMachineCustomAgentRemove
+	case entity.ActionMachineAcpGatewaySet:
+		action = model.ActionIDMachineAcpGatewaySet
 	case entity.ActionAgentConcurrencySelect:
 		action = model.ActionIDAgentConcurrencySelect
 	case entity.ActionAgentLaunchClaudeCode:

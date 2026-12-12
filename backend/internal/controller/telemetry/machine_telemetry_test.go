@@ -72,6 +72,7 @@ func TestMachineActionsPersistWithDistinctIDs(t *testing.T) {
 		{entity.ActionMachineUpdate, model.ActionIDMachineUpdate, 0, "machine updated"},
 		{entity.ActionMachineCustomAgentSave, model.ActionIDMachineCustomAgentSave, 0, "custom agent saved"},
 		{entity.ActionMachineCustomAgentRemove, model.ActionIDMachineCustomAgentRemove, 0, "custom agent removed"},
+		{entity.ActionMachineAcpGatewaySet, model.ActionIDMachineAcpGatewaySet, 0, "acp-gateway set"},
 		{entity.ActionMachineAdd, model.ActionIDMachineAdd, 0, "machine added"},
 		{entity.ActionMachineRemove, model.ActionIDMachineRemove, 0, "machine removed"},
 		{entity.ActionMachineDisable, model.ActionIDMachineDisable, 0, "machine disabled"},
