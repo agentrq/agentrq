@@ -13,7 +13,7 @@
  * Before this it sized itself to its output and pushed the page down forever.
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { PRIMARY_BUTTON, QUIET_DANGER_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
+import { PRIMARY_BUTTON, SECONDARY_BUTTON, QUIET_DANGER_COLORS, SECONDARY_COLORS, ICON_BUTTON } from '../utils/formStyles'
 import { useRoute, useRouter } from 'vue-router'
 import SessionTerminal from '../components/SessionTerminal.vue'
 import {
@@ -173,23 +173,32 @@ function confirmAction() {
         </p>
       </div>
 
-      <!-- The countdown stays on screen after the old session has ended:
-           it is what says another one is on its way. -->
+      <!-- Icons, as the session's row on the machine page and the confirms
+           they open: the arrow restarts, the square stops. The countdown
+           stays on screen after the old session has ended: it is what says
+           another one is on its way. -->
       <div class="shrink-0 flex items-center gap-2">
         <button
           v-if="restarting || (!ended && !loading && canRestart(session))"
           :disabled="Boolean(restarting)"
           @click="ask('restart')"
-          :class="SECONDARY_BUTTON"
+          :class="[ICON_BUTTON, SECONDARY_COLORS, restarting && 'pr-3']"
+          :title="restarting ? restartLabel(restarting, restartIn) : 'Restart this session'"
+          aria-label="Restart this session"
         >
-          {{ restartLabel(restarting, restartIn) }}
+          <SessionActionIcon action="restart" />
+          <span v-if="restarting">{{ restartLabel(restarting, restartIn) }}</span>
         </button>
         <button
           v-if="!ended && !loading && !restarting"
           @click="ask('stop')"
-          :class="QUIET_DANGER_BUTTON"
+          :class="[ICON_BUTTON, QUIET_DANGER_COLORS]"
+          title="Stop this session"
+          aria-label="Stop this session"
         >
-          Stop
+          <!-- The square is drawn smaller than the arrow; its box is the
+               arrow's, so the two buttons are one size. -->
+          <span class="h-5 w-5 grid place-items-center"><SessionActionIcon action="stop" /></span>
         </button>
       </div>
     </div>
