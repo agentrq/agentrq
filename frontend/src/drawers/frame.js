@@ -13,15 +13,26 @@ export function serveDrawer(draw, { win = window, doc = document } = {}) {
   const root = doc.getElementById('root');
   const post = (message) => win.parent.postMessage(message, '*');
 
+  // Whether a drawing is on screen, and the height last reported for it.
+  let shown = false;
+  let reported = 0;
+
   const measure = () => {
-    const height = Math.ceil(root.getBoundingClientRect().height);
-    post({ type: 'drawn', height: Math.max(height, 1) });
+    reported = Math.max(Math.ceil(root.getBoundingClientRect().height), 1);
+    post({ type: 'drawn', height: reported });
   };
+
+  // A drawing scaled to the frame's width grows taller when the frame widens
+  // after it was measured: measured once, its bottom would be cut off.
+  new win.ResizeObserver(() => {
+    if (shown && Math.max(Math.ceil(root.getBoundingClientRect().height), 1) !== reported) measure();
+  }).observe(root);
 
   win.addEventListener('message', async (event) => {
     const request = event.data;
     if (event.source !== win.parent || request?.type !== 'draw') return;
 
+    shown = false;
     try {
       root.replaceChildren();
       if (request.colour) doc.body.style.color = request.colour;
@@ -31,6 +42,7 @@ export function serveDrawer(draw, { win = window, doc = document } = {}) {
       await draw(root, request.source, { theme: request.theme, wide: request.wide === true });
       // Now, and again on the next frame if one ever comes: a window that is
       // not painting never runs the callback, and the block would wait forever.
+      shown = true;
       measure();
       win.requestAnimationFrame(measure);
     } catch (error) {
