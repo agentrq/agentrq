@@ -1344,3 +1344,22 @@ type SaveMachineCustomAgentRequest struct {
 	Name    string   `json:"name"`
 	Command []string `json:"command"`
 }
+
+// MachineAcpGateway is the acp-gateway program a machine runs for this
+// account, kept on the machine itself. Program is the account's own setting,
+// blank when it has none; Default is what runs then, the machine's
+// --acp-gateway, blank for npx. Unavailable says why there is nothing to
+// show: "offline" or "outdated", as for custom agents. Error says why the
+// account's setting could not be read.
+type MachineAcpGateway struct {
+	Program     string `json:"program"`
+	Default     string `json:"default"`
+	Unavailable string `json:"unavailable,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+// SetMachineAcpGatewayRequest names the acp-gateway a machine runs for this
+// account, by its full path there; blank goes back to the machine's own.
+type SetMachineAcpGatewayRequest struct {
+	Program string `json:"program"`
+}

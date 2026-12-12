@@ -135,18 +135,24 @@ func loadCustomAgents(path string) ([]wire.CustomAgent, error) {
 // saveCustomAgents writes agents to path atomically, so a crash midway
 // leaves the previous list rather than a file no launch can read.
 func saveCustomAgents(path string, agents []wire.CustomAgent) error {
+	b, _ := json.MarshalIndent(customAgentsDoc{Agents: agents}, "", "  ")
+	return writeFileAtomic(path, ".agents-*", append(b, '\n'))
+}
+
+// writeFileAtomic replaces path with b through a temporary file named by
+// pattern in its folder, which it makes if it is missing.
+func writeFileAtomic(path, pattern string, b []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", dir, err)
 	}
-	b, _ := json.MarshalIndent(customAgentsDoc{Agents: agents}, "", "  ")
-	tmp, err := os.CreateTemp(dir, ".agents-*")
+	tmp, err := os.CreateTemp(dir, pattern)
 	if err != nil {
-		return fmt.Errorf("create temp agents file: %w", err)
+		return fmt.Errorf("create temp file for %s: %w", path, err)
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
-	if err := writeAndClose(tmp, append(b, '\n')); err != nil {
-		return fmt.Errorf("write temp agents file: %w", err)
+	if err := writeAndClose(tmp, b); err != nil {
+		return fmt.Errorf("write temp file for %s: %w", path, err)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return fmt.Errorf("replace %s: %w", path, err)

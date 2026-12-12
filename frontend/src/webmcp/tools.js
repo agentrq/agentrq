@@ -1360,6 +1360,17 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       run: ({ machineId }) => api.fetchMachineCustomAgents(machineId),
     }),
     tool({
+      name: 'getMachineAcpGateway',
+      description:
+        'The acp-gateway program a machine runs for this account in place of npx, for a machine with no npm registry. ' +
+        'program is the account\'s own setting, blank when it has none; default is what runs then, blank for npx. ' +
+        'unavailable is "offline" or "outdated" when the machine cannot be asked. Only a person sets it, on the machine\'s page.',
+      properties: { machineId: MACHINE_ID },
+      required: ['machineId'],
+      readOnly: true,
+      run: ({ machineId }) => api.fetchMachineAcpGateway(machineId),
+    }),
+    tool({
       name: 'listAcpRegistryAgents',
       description:
         'Every agent in the official ACP registry: the ids acp-gateway accepts as launchAgent\'s agent, with a ' +

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -53,6 +54,9 @@ const (
 	envMaxPerProfile = "AGENTRQD_MAX_PER_PROFILE"
 	envMaxPerMachine = "AGENTRQD_MAX_PER_MACHINE"
 )
+
+// envACPGateway names the acp-gateway program run in place of npx.
+const envACPGateway = "AGENTRQD_ACP_GATEWAY"
 
 // capFlags adds --max-per-profile and --max-per-machine to a command. What it
 // returns is called after Parse: the caps from the flags given, then the
@@ -112,12 +116,63 @@ func lookupEnv(getenv func(string) string, name string) (string, bool) {
 	return v, v != ""
 }
 
-// indexFlags adds --npm-registry and --pypi-index to a command, serve's or
-// the enrolment's that starts it, and returns what applies them.
+// indexFlags adds --npm-registry, --pypi-index and --acp-gateway to a
+// command, serve's or the enrolment's that starts it, and returns what
+// applies them.
 func indexFlags(fs *flag.FlagSet) func(setenv func(k, v string) error) error {
 	npm := fs.String("npm-registry", "", "the npm registry npx installs acp-gateway and its agents from (default npm's own setting)")
 	pypi := fs.String("pypi-index", "", "the Python package index uvx installs agents from (default uv's own setting)")
-	return func(setenv func(k, v string) error) error { return packageIndexes(*npm, *pypi, setenv) }
+	gateway := fs.String("acp-gateway", "", "the acp-gateway program to run, by full path, instead of npx fetching it (default $"+envACPGateway+", else npx)")
+	return func(setenv func(k, v string) error) error {
+		if err := packageIndexes(*npm, *pypi, setenv); err != nil {
+			return err
+		}
+		return gatewayEnv(*gateway, setenv)
+	}
+}
+
+// gatewayEnv keeps --acp-gateway in the environment, as packageIndexes does
+// the indexes, so the serve an enrolment starts, and every restart or update
+// from the panel, runs the same program. Empty keeps what the environment
+// already says.
+func gatewayEnv(path string, setenv func(k, v string) error) error {
+	if path == "" {
+		return nil
+	}
+	if err := supervisor.CheckGatewayProgram(path); err != nil {
+		return fmt.Errorf("--acp-gateway: %w", err)
+	}
+	return setenv(envACPGateway, path)
+}
+
+// useGateway makes the acp-gateway named in the environment the one every
+// launch and lookup runs, and says why when it names one it could not run,
+// which is then left unused.
+func useGateway(getenv func(string) string) error {
+	path, ok := lookupEnv(getenv, envACPGateway)
+	if !ok {
+		return nil
+	}
+	if err := supervisor.CheckGatewayProgram(path); err != nil {
+		return fmt.Errorf("%s: %w", envACPGateway, err)
+	}
+	supervisor.SetGatewayProgram(path)
+	return nil
+}
+
+// useProfileDirs names where the machine page's per-account settings sit:
+// custom ACP agents and the acp-gateway program, beside the config.
+func useProfileDirs(dir string) {
+	supervisor.SetCustomAgentsDir(filepath.Join(dir, "agents"))
+	supervisor.SetGatewayDir(filepath.Join(dir, "gateway"))
+}
+
+// applyGateway is [useGateway] for serve, which never stops on it: a program
+// it could not run is reported to w and npx runs instead.
+func applyGateway(getenv func(string) string, w io.Writer) {
+	if err := useGateway(getenv); err != nil {
+		fmt.Fprintf(w, "agentrqd: %v; running acp-gateway with npx\n", err)
+	}
 }
 
 // packageIndexes hands --npm-registry and --pypi-index to every process the
@@ -217,13 +272,17 @@ func cmdServe(ctx context.Context, args []string) error {
 	if err := indexes(os.Setenv); err != nil {
 		return err
 	}
+	// Only --acp-gateway, checked above, refuses to start. The variable is
+	// also what a restart or update from the panel re-execs with: refusing
+	// then, when the program has since moved, would leave the machine
+	// offline with nothing on the panel to bring it back.
+	applyGateway(os.Getenv, os.Stderr)
 
 	st, err := stores()
 	if err != nil {
 		return err
 	}
-	// Custom ACP agents, which the machine page adds, sit beside the config.
-	supervisor.SetCustomAgentsDir(filepath.Join(st.dir, "agents"))
+	useProfileDirs(st.dir)
 	file, err := st.load()
 	if err != nil {
 		return err

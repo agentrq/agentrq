@@ -40,6 +40,12 @@ const (
 	OpSaveCustomAgent   Op = "saveCustomAgent"   // backend → daemon, correlated by ID
 	OpRemoveCustomAgent Op = "removeCustomAgent" // backend → daemon, correlated by ID
 	OpCustomAgents      Op = "customAgents"      // daemon → backend, reply
+	// The acp-gateway program the machine runs for this account, read and
+	// set from the machine page, answered with [OpAcpGateway]. Needs
+	// [CapabilityAcpGateway].
+	OpGetAcpGateway Op = "getAcpGateway" // backend → daemon, correlated by ID
+	OpSetAcpGateway Op = "setAcpGateway" // backend → daemon, correlated by ID
+	OpAcpGateway    Op = "acpGateway"    // daemon → backend, reply
 	// OpSessionAsking says a session's agent has shown a question waiting for a
 	// person for a while, or no longer does. An older backend ignores it.
 	OpSessionAsking Op = "sessionAsking" // daemon → backend
@@ -122,6 +128,10 @@ const CapabilityProfileSessions = "profileSessions"
 // CapabilityCustomAgents is a daemon that keeps custom ACP agents and
 // answers [OpListCustomAgents], [OpSaveCustomAgent] and [OpRemoveCustomAgent].
 const CapabilityCustomAgents = "customAgents"
+
+// CapabilityAcpGateway is a daemon that keeps an acp-gateway program per
+// account and answers [OpGetAcpGateway] and [OpSetAcpGateway].
+const CapabilityAcpGateway = "acpGateway"
 
 // CapabilityRestart is a daemon that honours [OpRestart], and CapabilityUpdate
 // one that can also install an [OpUpdateNow]. An older daemon ignores the op,
@@ -456,6 +466,22 @@ type RemoveCustomAgent struct {
 type CustomAgentsList struct {
 	Agents []CustomAgent `json:"agents"`
 	Error  string        `json:"error,omitempty"`
+}
+
+// SetAcpGateway is the body of [OpSetAcpGateway]: the full path of the
+// acp-gateway program to run for this account, blank to stop naming one.
+type SetAcpGateway struct {
+	Program string `json:"program"`
+}
+
+// AcpGateway answers [OpGetAcpGateway] and [OpSetAcpGateway]. Program is the
+// account's own setting, blank when it has none; Default is what runs then,
+// the machine's --acp-gateway, blank for npx. Error is why a set was refused,
+// or why the account's setting could not be read.
+type AcpGateway struct {
+	Program string `json:"program,omitempty"`
+	Default string `json:"default,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // AcpAgentsList answers [OpListAcpAgents].

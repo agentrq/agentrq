@@ -36,6 +36,8 @@ vi.mock('../src/api', () => ({
   fetchMachineCustomAgents: (...a) => fetchMachineCustomAgents(...a),
   saveMachineCustomAgent: (...a) => saveMachineCustomAgent(...a),
   removeMachineCustomAgent: (...a) => removeMachineCustomAgent(...a),
+  fetchMachineAcpGateway: () => Promise.resolve({ program: '', default: '' }),
+  setMachineAcpGateway: vi.fn(),
   API_BASE_URL: '/api/v1',
 }))
 
@@ -315,5 +317,7 @@ describe('MachineDetailView: the Custom Agents tab', () => {
     await settle()
     expect(fetchMachineCustomAgents).toHaveBeenCalledWith('m1')
     expect(text()).toContain('bub-acp-server --stdio')
+    // The acp-gateway setting sits under the list.
+    expect(text()).toContain('ACP gateway')
   })
 })

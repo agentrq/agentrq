@@ -1,0 +1,249 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: Apache-2.0
+
+package supervisor
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"testing"
+
+	"github.com/agentrq/agentrq/daemon/wire"
+)
+
+// useGateway makes path the gateway for one test.
+func useGateway(t *testing.T, path string) {
+	t.Helper()
+	SetGatewayProgram(path)
+	t.Cleanup(func() { SetGatewayProgram("") })
+}
+
+// gatewayScript writes an executable acp-gateway that prints its own
+// arguments as the one model, or agent, it knows.
+func gatewayScript(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("writes a POSIX shell script")
+	}
+	path := filepath.Join(t.TempDir(), "acp-gateway")
+	script := "#!/bin/sh\nprintf '{\"agents\":[{\"id\":\"%s\"}],\"models\":[{\"id\":\"%s\"}]}' \"$*\" \"$*\"\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestCheckGatewayProgram(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX paths and modes")
+	}
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "plain")
+	if err := os.WriteFile(plain, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckGatewayProgram(gatewayScript(t)); err != nil {
+		t.Errorf("an executable: %v", err)
+	}
+	if err := CheckGatewayProgram("acp-gateway"); !errors.Is(err, ErrNotFullPath) {
+		t.Errorf("a bare name: %v", err)
+	}
+	for _, bad := range []string{dir + "/a|b", dir, plain} {
+		if err := CheckGatewayProgram(bad); !errors.Is(err, ErrBadParameter) {
+			t.Errorf("%q: %v, want ErrBadParameter", bad, err)
+		}
+	}
+	if err := CheckGatewayProgram(filepath.Join(dir, "missing")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a missing program: %v", err)
+	}
+}
+
+// Every launch and lookup runs the program given instead of npx.
+func TestAGivenGatewayReplacesNpx(t *testing.T) {
+	gw := gatewayScript(t)
+	useGateway(t, gw)
+	t.Setenv("PATH", t.TempDir()) // no npx to fall back on
+
+	cmd, err := Resolve(KindACPGateway, Params{Agent: "codex-acp", Model: "gpt-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{gw, "--agent", "codex-acp", "--model", "gpt-5"}; !reflect.DeepEqual(cmd.Argv, want) {
+		t.Errorf("argv = %q, want %q", cmd.Argv, want)
+	}
+	if got := ListAcpAgents(context.Background(), ""); !reflect.DeepEqual(got, []wire.AcpAgent{{ID: "--list-agents --json"}}) {
+		t.Errorf("agents = %+v", got)
+	}
+	got := ListAcpModels(context.Background(), "", t.TempDir(), "gemini")
+	if len(got.Models) != 1 || got.Models[0].ID != "--list-models --agent gemini --json" {
+		t.Errorf("models = %+v", got.Models)
+	}
+
+	useGateway(t, "")
+	if got := gatewayArgv(""); !reflect.DeepEqual(got, gatewayNpx) {
+		t.Errorf("with none given = %q, want npx", got)
+	}
+}
+
+// useGatewayDir points the profiles' settings at a fresh folder for one test.
+func useGatewayDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "gateway")
+	SetGatewayDir(dir)
+	t.Cleanup(func() { SetGatewayDir("") })
+	return dir
+}
+
+// A profile's own program wins over the machine's, which wins over npx, and
+// only for that profile.
+func TestAProfilesGatewayIsItsOwn(t *testing.T) {
+	mine, machine := gatewayScript(t), gatewayScript(t)
+	useGatewayDir(t)
+	useGateway(t, machine)
+
+	if err := SetProfileGateway("work", mine); err != nil {
+		t.Fatal(err)
+	}
+	if got := gatewayArgv("work"); !reflect.DeepEqual(got, []string{mine}) {
+		t.Errorf("work = %q, want its own", got)
+	}
+	if got := gatewayArgv("home"); !reflect.DeepEqual(got, []string{machine}) {
+		t.Errorf("home = %q, want the machine's", got)
+	}
+	cmd, err := Resolve(KindACPGateway, Params{Profile: "work", Agent: "codex-acp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Argv[0] != mine {
+		t.Errorf("launch argv = %q", cmd.Argv)
+	}
+	if got := ListAcpAgents(context.Background(), "work"); len(got) != 1 || got[0].ID != "--list-agents --json" {
+		t.Errorf("agents = %+v", got)
+	}
+	if got, err := ProfileGateway("work"); got != mine || err != nil {
+		t.Errorf("ProfileGateway = %q, %v", got, err)
+	}
+	if GatewayDefault() != machine {
+		t.Errorf("default = %q", GatewayDefault())
+	}
+
+	// Cleared, twice: the second finds nothing to remove.
+	for range 2 {
+		if err := SetProfileGateway("work", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := gatewayArgv("work"); !reflect.DeepEqual(got, []string{machine}) {
+		t.Errorf("cleared = %q, want the machine's", got)
+	}
+}
+
+func TestSetProfileGatewayRefuses(t *testing.T) {
+	if err := SetProfileGateway("work", "acp-gateway"); !errors.Is(err, ErrNotFullPath) {
+		t.Errorf("a bare name: %v", err)
+	}
+	// No folder given.
+	if err := SetProfileGateway("work", ""); !errors.Is(err, ErrNoGatewayFile) {
+		t.Errorf("no folder: %v", err)
+	}
+	useGatewayDir(t)
+	if err := SetProfileGateway("../x", ""); !errors.Is(err, ErrNoGatewayFile) {
+		t.Errorf("a profile with no file: %v", err)
+	}
+	if got, err := ProfileGateway("../x"); got != "" || err != nil {
+		t.Errorf("ProfileGateway(no file) = %q, %v", got, err)
+	}
+}
+
+func TestSetProfileGatewayCannotWrite(t *testing.T) {
+	gw := gatewayScript(t)
+	// The folder is a file: nothing can be made in it.
+	blocker := filepath.Join(t.TempDir(), "gateway")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	SetGatewayDir(blocker)
+	t.Cleanup(func() { SetGatewayDir("") })
+	if err := SetProfileGateway("work", gw); err == nil {
+		t.Error("set in a folder that is a file: no error")
+	}
+	// Nor removed from: the path under it is not a folder.
+	if err := SetProfileGateway("work", ""); err == nil {
+		t.Error("clear in a folder that is a file: no error")
+	}
+}
+
+// A file that cannot be read, or names a program that cannot run, is no
+// setting: the machine's program runs, and the read says why.
+func TestAnUnreadableProfileGatewayIsNone(t *testing.T) {
+	dir := useGatewayDir(t)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "work.json")
+	for name, body := range map[string]string{
+		"not JSON":      "{",
+		"not a program": `{"program": "relative/acp-gateway"}`,
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ProfileGateway("work"); got != "" || err == nil {
+			t.Errorf("%s: ProfileGateway = %q, %v", name, got, err)
+		}
+		if got := gatewayArgv("work"); !reflect.DeepEqual(got, gatewayNpx) {
+			t.Errorf("%s: argv = %q, want npx", name, got)
+		}
+	}
+	// A folder where the file should be cannot be read at all.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ProfileGateway("work"); err == nil {
+		t.Error("a folder: no error")
+	}
+}
+
+func TestForgetProfile(t *testing.T) {
+	// No folders given: nothing to remove.
+	if err := ForgetProfile("work"); err != nil {
+		t.Fatal(err)
+	}
+	gwDir := useGatewayDir(t)
+	agentsDir := filepath.Join(t.TempDir(), "agents")
+	SetCustomAgentsDir(agentsDir)
+	t.Cleanup(func() { SetCustomAgentsDir("") })
+	for _, d := range []string{gwDir, agentsDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{"work", "home"} {
+			if err := os.WriteFile(filepath.Join(d, p+".json"), []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := ForgetProfile("work"); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{gwDir, agentsDir} {
+		if _, err := os.Stat(filepath.Join(d, "work.json")); !os.IsNotExist(err) {
+			t.Errorf("%s/work.json left: %v", d, err)
+		}
+		if _, err := os.Stat(filepath.Join(d, "home.json")); err != nil {
+			t.Errorf("%s/home.json removed: %v", d, err)
+		}
+	}
+	// Twice: nothing left is no error.
+	if err := ForgetProfile("work"); err != nil {
+		t.Fatal(err)
+	}
+}

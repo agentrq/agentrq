@@ -520,6 +520,33 @@ export async function removeMachineCustomAgent(machineId, id) {
 }
 
 /**
+ * The acp-gateway a machine runs for this account: `{ program, default,
+ * unavailable, error }`. `program` is the account's own setting, blank when it
+ * has none, and `default` what runs then, blank for npx. `unavailable` is
+ * "offline" or "outdated" when the machine cannot be asked.
+ */
+export async function fetchMachineAcpGateway(machineId) {
+  const res = await apiFetch(`${API_BASE_URL}/machines/${machineId}/acp-gateway`);
+  if (!res.ok) throw await responseError(res, 'Failed to load the acp-gateway setting');
+  return res.json();
+}
+
+/**
+ * Name the acp-gateway a machine runs for this account, by its full path
+ * there, or blank to go back to the machine's own. The machine refuses a
+ * program it does not have, and the error says so.
+ */
+export async function setMachineAcpGateway(machineId, program) {
+  const res = await apiFetch(`${API_BASE_URL}/machines/${machineId}/acp-gateway`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ program })
+  });
+  if (!res.ok) throw await responseError(res, 'Failed to save the acp-gateway setting');
+  return res.json();
+}
+
+/**
  * The official ACP registry's agents — the ids acp-gateway accepts — for the
  * launch forms' agent list.
  *

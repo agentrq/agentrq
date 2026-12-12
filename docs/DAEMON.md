@@ -493,6 +493,7 @@ binary back — it is kept for exactly that reason.
 |---|---|
 | Config | `~/.config/agentrqd/config.json` (`%AppData%\agentrqd` on Windows) |
 | Custom ACP agents | `.../agentrqd/agents/<profile>.json`, one per account |
+| ACP gateway set from the machine page | `.../agentrqd/gateway/<profile>.json`, one per account |
 | Tokens | one `0600` file per profile in `.../agentrqd/tokens/` |
 | Local status | `.../agentrqd/status.json`, what `agentrqd status` reads |
 | Workspaces created without a folder | `~/.agentrq/<workspace id>` |
@@ -509,10 +510,12 @@ pasted into a bug report. The tokens directory is.
 agentrqd enroll --server <url> --code <code> [--profile <id>]
                 [--proxy <url>] [--no-proxy <hosts>]
                 [--npm-registry <url>] [--pypi-index <url>]
+                [--acp-gateway <path>]
 agentrqd serve  [--profile <id>] [--foreground] [--verbose]
                 [--max-per-profile <n>] [--max-per-machine <n>]
                 [--forks-dir <path>] [--proxy <url>] [--no-proxy <hosts>]
                 [--npm-registry <url>] [--pypi-index <url>]
+                [--acp-gateway <path>]
 agentrqd stop
 agentrqd status
 agentrqd disable --profile <id>
@@ -530,6 +533,32 @@ updates from the panel, and `agentrqd enroll` takes them too, for the daemon
 it starts. Credentials never go in the URL, where every `ps`
 would show them: npm reads its token from `~/.npmrc`, and uv reads a login
 from `~/.netrc`.
+
+`--acp-gateway` is for a machine with no npm registry at all, such as an
+air-gapped server: the full path of an acp-gateway already installed there,
+such as `/opt/acp-gateway/bin/acp-gateway`. Launches and the agent and model
+lists then run it instead of `npx -y @agentrq/acp-gateway@latest`, so nothing
+is fetched to start the gateway. It is kept across restarts and updates like
+the indexes, and can be set as `AGENTRQD_ACP_GATEWAY` instead. `--acp-gateway`
+refuses a path that is not a full path to a program it can run. A program that
+goes missing later, or a bad `AGENTRQD_ACP_GATEWAY`, does not stop the daemon:
+it logs why and runs npx, so a restart from the panel never leaves the machine
+offline.
+Agents still come from the registry unless they are custom agents (above),
+whose commands are full paths too.
+
+The same can be set per account from the machine's page instead: under
+**Custom Agents**, **ACP gateway** takes the program's full path, which the
+machine checks is there before saving. That account's launches and lists then
+run it, whatever `--acp-gateway` says; clearing it goes back to
+`--acp-gateway`, or to npx without one. It is kept on the machine in
+`gateway/<profile>.json` beside the config, never on the server, and needs an
+agentrqd new enough to offer it; an older one says to update.
+
+Both this and custom agents belong to the account that saved them. Enrolling a
+profile id for a different account, or on a different server, deletes them
+first, so the new account never runs a program the last one chose; the same
+account re-enrolling keeps them.
 
 #### How many agents run here
 

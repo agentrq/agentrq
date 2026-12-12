@@ -51,6 +51,7 @@ func (h *handler) registerMachineRoutes() {
 	h.router.Post(_routePathMachineUpdate, h.approveMachineUpdate())
 	h.router.Post(_routePathMachineRestart, h.restartDaemon())
 	h.registerMachineCustomAgentRoutes()
+	h.registerMachineAcpGatewayRoutes()
 }
 
 // approveMachineUpdate tells a daemon to install the release it offered.

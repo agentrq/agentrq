@@ -2102,6 +2102,9 @@ const (
 	// A custom ACP agent saved to, or removed from, a machine from its page.
 	ActionMachineCustomAgentSave   Action = 173
 	ActionMachineCustomAgentRemove Action = 174
+	// The acp-gateway program an account runs on a machine, set or cleared
+	// from its page.
+	ActionMachineAcpGatewaySet Action = 175
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2491,6 +2494,8 @@ func (a Action) String() string {
 		return "machine_custom_agent_save"
 	case ActionMachineCustomAgentRemove:
 		return "machine_custom_agent_remove"
+	case ActionMachineAcpGatewaySet:
+		return "machine_acp_gateway_set"
 	}
 	return "unknown"
 }

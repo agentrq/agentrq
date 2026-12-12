@@ -50,3 +50,9 @@ func FromCustomAgentWiresToMachineCustomAgentViews(agents []wire.CustomAgent) []
 	}
 	return out
 }
+
+// FromAcpGatewayWireToMachineAcpGatewayView maps a machine's acp-gateway
+// setting, as it sent it, to the machine page's.
+func FromAcpGatewayWireToMachineAcpGatewayView(g wire.AcpGateway) view.MachineAcpGateway {
+	return view.MachineAcpGateway{Program: g.Program, Default: g.Default, Error: g.Error}
+}
