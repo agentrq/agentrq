@@ -160,6 +160,13 @@ func useGateway(getenv func(string) string) error {
 	return nil
 }
 
+// useProfileDirs names where the machine page's per-account settings sit:
+// custom ACP agents and the acp-gateway program, beside the config.
+func useProfileDirs(dir string) {
+	supervisor.SetCustomAgentsDir(filepath.Join(dir, "agents"))
+	supervisor.SetGatewayDir(filepath.Join(dir, "gateway"))
+}
+
 // applyGateway is [useGateway] for serve, which never stops on it: a program
 // it could not run is reported to w and npx runs instead.
 func applyGateway(getenv func(string) string, w io.Writer) {
@@ -275,10 +282,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	// Custom ACP agents, which the machine page adds, sit beside the config.
-	supervisor.SetCustomAgentsDir(filepath.Join(st.dir, "agents"))
-	// So is the acp-gateway program each account names there.
-	supervisor.SetGatewayDir(filepath.Join(st.dir, "gateway"))
+	useProfileDirs(st.dir)
 	file, err := st.load()
 	if err != nil {
 		return err

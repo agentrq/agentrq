@@ -25,6 +25,7 @@ import (
 	"github.com/agentrq/agentrq/daemon/internal/guard"
 	"github.com/agentrq/agentrq/daemon/internal/localstatus"
 	"github.com/agentrq/agentrq/daemon/internal/secret"
+	"github.com/agentrq/agentrq/daemon/internal/supervisor"
 )
 
 // version is stamped at build time with -ldflags "-X main.version=…".
@@ -207,9 +208,19 @@ func cmdEnrol(ctx context.Context, args []string) error {
 		UserID:    resp.UserID,
 		Insecure:  resolved.Insecure,
 	}
+	// What the machine page saved for this profile id belongs to the account
+	// that saved it. Kept only when the same account re-enrols on the same
+	// server; otherwise the new account would run the old one's programs.
+	old, findErr := file.Find(p.ID)
+	if findErr != nil || old.ServerURL != p.ServerURL || old.UserID != p.UserID {
+		useProfileDirs(st.dir)
+		if err := supervisor.ForgetProfile(p.ID); err != nil {
+			return fmt.Errorf("clear %q's settings from its last account: %w", p.ID, err)
+		}
+	}
 	// Re-enrolment refreshes rather than duplicating: running this again on an
 	// already-enrolled machine is a thing people do, and it should be harmless.
-	if _, findErr := file.Find(p.ID); findErr == nil {
+	if findErr == nil {
 		file, err = file.Replace(p)
 	} else {
 		file, err = file.Add(p)

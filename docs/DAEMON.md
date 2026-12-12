@@ -555,6 +555,11 @@ run it, whatever `--acp-gateway` says; clearing it goes back to
 `gateway/<profile>.json` beside the config, never on the server, and needs an
 agentrqd new enough to offer it; an older one says to update.
 
+Both this and custom agents belong to the account that saved them. Enrolling a
+profile id for a different account, or on a different server, deletes them
+first, so the new account never runs a program the last one chose; the same
+account re-enrolling keeps them.
+
 #### How many agents run here
 
 Two caps bound how many agents run here at once: one per account (profile),

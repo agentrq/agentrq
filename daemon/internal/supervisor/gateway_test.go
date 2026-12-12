@@ -211,3 +211,39 @@ func TestAnUnreadableProfileGatewayIsNone(t *testing.T) {
 		t.Error("a folder: no error")
 	}
 }
+
+func TestForgetProfile(t *testing.T) {
+	// No folders given: nothing to remove.
+	if err := ForgetProfile("work"); err != nil {
+		t.Fatal(err)
+	}
+	gwDir := useGatewayDir(t)
+	agentsDir := filepath.Join(t.TempDir(), "agents")
+	SetCustomAgentsDir(agentsDir)
+	t.Cleanup(func() { SetCustomAgentsDir("") })
+	for _, d := range []string{gwDir, agentsDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{"work", "home"} {
+			if err := os.WriteFile(filepath.Join(d, p+".json"), []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := ForgetProfile("work"); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{gwDir, agentsDir} {
+		if _, err := os.Stat(filepath.Join(d, "work.json")); !os.IsNotExist(err) {
+			t.Errorf("%s/work.json left: %v", d, err)
+		}
+		if _, err := os.Stat(filepath.Join(d, "home.json")); err != nil {
+			t.Errorf("%s/home.json removed: %v", d, err)
+		}
+	}
+	// Twice: nothing left is no error.
+	if err := ForgetProfile("work"); err != nil {
+		t.Fatal(err)
+	}
+}

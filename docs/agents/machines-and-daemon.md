@@ -63,6 +63,10 @@ pseudo-terminals, and streams them to the browser.
   `--acp-gateway`, replace it on machines with no registry, and a call that
   skips it fails only there. Setting it stays out of WebMCP and CoreMCP, as a
   custom agent's save does: it names a program the machine runs.
+- **Enrolment calls `ForgetProfile` unless the same account re-enrols on the
+  same server.** `agents/` and `gateway/` are keyed by profile id alone, so a
+  profile id taken by another account would otherwise run the last one's
+  programs.
 - **`allowUnverified` is a person's tick box, and only that.** The gateway
   installs an agent with no registry checksum only with
   `--allow-unverified-agent`; the launch forms ask when agentrqd's agent list
