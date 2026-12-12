@@ -521,8 +521,11 @@ func TestListAcpAgentsDoesNotBlockTheSocket(t *testing.T) {
 	h := start(t, b)
 
 	release := make(chan struct{})
-	h.link.ListAcpAgents = func(context.Context) []wire.AcpAgent {
+	h.link.ListAcpAgents = func(_ context.Context, profile string) []wire.AcpAgent {
 		<-release
+		if profile != "work" {
+			return nil
+		}
 		return []wire.AcpAgent{{ID: "codex-acp", Name: "Codex", Runtimes: []string{"npx"}}}
 	}
 
@@ -658,9 +661,9 @@ func TestListAcpModelsRepliesWithTheAgentAndModels(t *testing.T) {
 	b := newBackend(t)
 	h := start(t, b)
 
-	var gotDir, gotAgent string
-	h.link.ListAcpModels = func(_ context.Context, dir, agent string) wire.AcpModelsList {
-		gotDir, gotAgent = dir, agent
+	var gotProfile, gotDir, gotAgent string
+	h.link.ListAcpModels = func(_ context.Context, profile, dir, agent string) wire.AcpModelsList {
+		gotProfile, gotDir, gotAgent = profile, dir, agent
 		return wire.AcpModelsList{Models: []wire.AcpModel{{ID: "gpt-5.5", Name: "5.5", Current: true}},
 			Modes: []wire.AcpMode{{ID: "plan", Name: "Plan"}}, CurrentMode: "plan"}
 	}
@@ -676,8 +679,8 @@ func TestListAcpModelsRepliesWithTheAgentAndModels(t *testing.T) {
 
 	waitFor(t, func() bool { return len(b.controls(t, wire.OpAcpModels)) > 0 }, "no reply to listAcpModels")
 
-	if gotDir != "/work/ws" || gotAgent != "codex-acp" {
-		t.Errorf("ListAcpModels called with dir=%q agent=%q", gotDir, gotAgent)
+	if gotProfile != "work" || gotDir != "/work/ws" || gotAgent != "codex-acp" {
+		t.Errorf("ListAcpModels called with profile=%q dir=%q agent=%q", gotProfile, gotDir, gotAgent)
 	}
 	replies := b.controls(t, wire.OpAcpModels)
 	if replies[0].ID != "req-2" {

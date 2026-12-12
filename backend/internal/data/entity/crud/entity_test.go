@@ -81,6 +81,8 @@ func TestActionString(t *testing.T) {
 		{ActionUISpinUp, "ui_spin_up"},
 		{ActionMachineRestart, "machine_restart"},
 		{ActionMachineUpdate, "machine_update"},
+		{ActionMachineCustomAgentSave, "machine_custom_agent_save"},
+		{ActionMachineCustomAgentRemove, "machine_custom_agent_remove"},
 		{ActionUISidePanelOpen, "ui_side_panel_open"},
 		{ActionUISidePanelLink, "ui_side_panel_link"},
 		{ActionOAuthConsentAllow, "oauth_consent_allow"},

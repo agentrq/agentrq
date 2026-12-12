@@ -50,13 +50,18 @@ type jsonModels struct {
 // here: an empty list, never an error. This backs an autocomplete a person
 // can always bypass by typing, and there is nothing an error could tell them
 // that dropping into free text does not already say.
-func ListAcpAgents(ctx context.Context) []wire.AcpAgent {
+func ListAcpAgents(ctx context.Context, profile string) []wire.AcpAgent {
 	ctx, cancel := context.WithTimeout(ctx, listAgentsTimeout)
 	defer cancel()
 	// npx, and the registry and token it reads, may be the login shell's.
 	env := gitEnv()
 	cmd := exec.CommandContext(ctx, commandIn(env, "npx"), "-y", "@agentrq/acp-gateway@latest", "--list-agents", "--json")
 	cmd.Env = env
+	return withCustomAgents(profile, gatewayAgents(cmd))
+}
+
+// gatewayAgents is the gateway's answer, nil when there is none to read.
+func gatewayAgents(cmd *exec.Cmd) []wire.AcpAgent {
 	out, err := cmd.Output()
 	if err != nil {
 		return nil
@@ -88,14 +93,16 @@ func ListAcpAgents(ctx context.Context) []wire.AcpAgent {
 // is checked the same way before os/exec sees it — refusing anything that is
 // not a plain identifier is what stops a value being read as a flag by the
 // process being run.
-func ListAcpModels(ctx context.Context, dir, agent string) wire.AcpModelsList {
+func ListAcpModels(ctx context.Context, profile, dir, agent string) wire.AcpModelsList {
 	if err := checkParam("agent", agent); err != nil {
 		return wire.AcpModelsList{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, listModelsTimeout)
 	defer cancel()
 	env := gitEnv()
-	cmd := exec.CommandContext(ctx, commandIn(env, "npx"), "-y", "@agentrq/acp-gateway@latest", "--list-models", "--agent", agent, "--json")
+	head, tail := gatewayAgentArgs(profile, agent)
+	args := append(append([]string{"-y", "@agentrq/acp-gateway@latest", "--list-models"}, head...), "--json")
+	cmd := exec.CommandContext(ctx, commandIn(env, "npx"), append(args, tail...)...)
 	if home, err := os.UserHomeDir(); err == nil {
 		dir = expandTilde(dir, home)
 	}

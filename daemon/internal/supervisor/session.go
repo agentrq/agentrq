@@ -324,6 +324,7 @@ func workspaceDir(dir string) (string, error) {
 // write the MCP config, then spawn. Everything that can be refused is refused
 // before a process exists, so a rejected request leaves nothing behind.
 func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*Session, error) {
+	req.Params.Profile = profile
 	cmd, err := Resolve(req.Kind, req.Params)
 	if err != nil {
 		return nil, err

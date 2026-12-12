@@ -261,7 +261,8 @@ func (c *controller) RestartDaemon(ctx context.Context, req entity.RestartDaemon
 	return &entity.RestartDaemonResponse{MachineID: m.ID, RunningVersion: m.Version}, nil
 }
 
-// RecordMachineCommand counts a restart or update a person sent a machine.
+// RecordMachineCommand counts a restart, an update or a custom agent change
+// a person sent a machine.
 //
 // Emitted by the handler once the daemon has been sent it, like
 // RecordSessionKill, and with no error for the same reason: the command has

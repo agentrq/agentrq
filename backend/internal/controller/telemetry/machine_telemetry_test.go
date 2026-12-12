@@ -70,6 +70,8 @@ func TestMachineActionsPersistWithDistinctIDs(t *testing.T) {
 		{entity.ActionMachineEnrolCodeCreate, model.ActionIDMachineEnrolCodeCreate, 0, "enrolment code created"},
 		{entity.ActionMachineRestart, model.ActionIDMachineRestart, 0, "machine restarted"},
 		{entity.ActionMachineUpdate, model.ActionIDMachineUpdate, 0, "machine updated"},
+		{entity.ActionMachineCustomAgentSave, model.ActionIDMachineCustomAgentSave, 0, "custom agent saved"},
+		{entity.ActionMachineCustomAgentRemove, model.ActionIDMachineCustomAgentRemove, 0, "custom agent removed"},
 		{entity.ActionMachineAdd, model.ActionIDMachineAdd, 0, "machine added"},
 		{entity.ActionMachineRemove, model.ActionIDMachineRemove, 0, "machine removed"},
 		{entity.ActionMachineDisable, model.ActionIDMachineDisable, 0, "machine disabled"},

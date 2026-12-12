@@ -8,6 +8,8 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	"github.com/agentrq/agentrq/daemon/wire"
 )
 
 // FromHTTPRequestToEnrolMachineRequestEntity reads an enrolment request.
@@ -36,4 +38,15 @@ func FromHTTPRequestToEnrolMachineRequestEntity(c fiber.Ctx) *entity.EnrolMachin
 		Arch:     payload.Arch,
 		Version:  payload.Version,
 	}
+}
+
+// FromCustomAgentWiresToMachineCustomAgentViews maps a machine's custom ACP
+// agents, as it sent them, to the machine page's. Never nil, so the page
+// gets a list.
+func FromCustomAgentWiresToMachineCustomAgentViews(agents []wire.CustomAgent) []view.MachineCustomAgent {
+	out := make([]view.MachineCustomAgent, 0, len(agents))
+	for _, a := range agents {
+		out = append(out, view.MachineCustomAgent{ID: a.ID, Name: a.Name, Command: a.Command})
+	}
+	return out
 }

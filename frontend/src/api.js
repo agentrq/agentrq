@@ -485,6 +485,41 @@ export async function fetchAcpAgents(machineId) {
 }
 
 /**
+ * A machine's custom ACP agents: ones the registry does not list, kept by
+ * agentrqd on that machine with the command that starts each. Answers
+ * `{ agents, unavailable }`, where `unavailable` is "offline" or "outdated"
+ * when the machine cannot be asked.
+ */
+export async function fetchMachineCustomAgents(machineId) {
+  const res = await apiFetch(`${API_BASE_URL}/machines/${machineId}/custom-agents`);
+  if (!res.ok) throw await responseError(res, 'Failed to load custom agents');
+  return res.json();
+}
+
+/**
+ * Add a custom ACP agent to a machine, or replace the one with that id. The
+ * machine refuses a program it does not have, and the error says so.
+ */
+export async function saveMachineCustomAgent(machineId, id, { name = '', command = [] }) {
+  const res = await apiFetch(`${API_BASE_URL}/machines/${machineId}/custom-agents/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, command })
+  });
+  if (!res.ok) throw await responseError(res, 'Failed to save the custom agent');
+  return res.json();
+}
+
+/** Remove a custom ACP agent from a machine. */
+export async function removeMachineCustomAgent(machineId, id) {
+  const res = await apiFetch(`${API_BASE_URL}/machines/${machineId}/custom-agents/${encodeURIComponent(id)}`, {
+    method: 'DELETE'
+  });
+  if (!res.ok) throw await responseError(res, 'Failed to remove the custom agent');
+  return res.json();
+}
+
+/**
  * The official ACP registry's agents — the ids acp-gateway accepts — for the
  * launch forms' agent list.
  *

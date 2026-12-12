@@ -52,6 +52,12 @@ pseudo-terminals, and streams them to the browser.
   and the reason exists only in that machine's daemon log. A failing exit is
   explained the same way, by the terminal's last line: an ended session's
   terminal cannot be opened, so that line is otherwise never seen.
+- **A custom ACP agent's command lives in agentrqd's `agents/<profile>.json`,
+  never on the server**, which only relays the machine page's save and remove.
+  Per profile: one file would let an account start a program another added
+  under a registry id. A launch names it by id (`gatewayAgentArgs`) and reads
+  the file each time, so a change needs no restart. Saving and removing stay out of WebMCP and
+  CoreMCP: an agent that could add a program could then start it.
 - **`allowUnverified` is a person's tick box, and only that.** The gateway
   installs an agent with no registry checksum only with
   `--allow-unverified-agent`; the launch forms ask when agentrqd's agent list

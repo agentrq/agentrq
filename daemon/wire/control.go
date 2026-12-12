@@ -33,6 +33,13 @@ const (
 	OpAcpAgents       Op = "acpAgents"       // daemon → backend, reply
 	OpListAcpModels   Op = "listAcpModels"   // backend → daemon, correlated by ID
 	OpAcpModels       Op = "acpModels"       // daemon → backend, reply
+	// The machine's custom ACP agents: listed, saved and removed from the
+	// machine page, answered with [OpCustomAgents]. Needs
+	// [CapabilityCustomAgents].
+	OpListCustomAgents  Op = "listCustomAgents"  // backend → daemon, correlated by ID
+	OpSaveCustomAgent   Op = "saveCustomAgent"   // backend → daemon, correlated by ID
+	OpRemoveCustomAgent Op = "removeCustomAgent" // backend → daemon, correlated by ID
+	OpCustomAgents      Op = "customAgents"      // daemon → backend, reply
 	// OpSessionAsking says a session's agent has shown a question waiting for a
 	// person for a while, or no longer does. An older backend ignores it.
 	OpSessionAsking Op = "sessionAsking" // daemon → backend
@@ -111,6 +118,10 @@ const CapabilityACPVersion = "acpVersion"
 // An older one names every profile's, so a session it names that the backend
 // has no row for may well be another account's, and must be left alone.
 const CapabilityProfileSessions = "profileSessions"
+
+// CapabilityCustomAgents is a daemon that keeps custom ACP agents and
+// answers [OpListCustomAgents], [OpSaveCustomAgent] and [OpRemoveCustomAgent].
+const CapabilityCustomAgents = "customAgents"
 
 // CapabilityRestart is a daemon that honours [OpRestart], and CapabilityUpdate
 // one that can also install an [OpUpdateNow]. An older daemon ignores the op,
@@ -423,6 +434,28 @@ type AcpAgent struct {
 	// registry publishes no checksum for, so launching it needs
 	// [StartSession.AllowUnverified].
 	Unverified bool `json:"unverified,omitempty"`
+}
+
+// CustomAgent is an ACP agent the registry does not list, kept by the
+// machine and started from Command, the program and its arguments. Command is
+// the machine's: the server only relays it from the machine page and stores
+// it nowhere, and a launch names the agent by ID alone.
+type CustomAgent struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name,omitempty"`
+	Command []string `json:"command"`
+}
+
+// RemoveCustomAgent is the body of [OpRemoveCustomAgent].
+type RemoveCustomAgent struct {
+	ID string `json:"id"`
+}
+
+// CustomAgentsList answers every custom-agent op with the machine's agents as
+// they now stand, and Error when a save or remove was refused.
+type CustomAgentsList struct {
+	Agents []CustomAgent `json:"agents"`
+	Error  string        `json:"error,omitempty"`
 }
 
 // AcpAgentsList answers [OpListAcpAgents].

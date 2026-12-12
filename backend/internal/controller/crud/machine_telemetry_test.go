@@ -476,7 +476,7 @@ func TestRecordSessionKillIgnoresAnUnreadableUser(t *testing.T) {
 }
 
 func TestRecordMachineCommandCountsThePerson(t *testing.T) {
-	for _, action := range []entity.Action{entity.ActionMachineRestart, entity.ActionMachineUpdate} {
+	for _, action := range []entity.Action{entity.ActionMachineRestart, entity.ActionMachineUpdate, entity.ActionMachineCustomAgentSave, entity.ActionMachineCustomAgentRemove} {
 		env := newMachineTelemetryEnv(t)
 
 		env.controller.RecordMachineCommand(t.Context(), entity.RecordMachineCommandRequest{
@@ -559,21 +559,23 @@ func TestRecordTerminalViewIgnoresAnUnknownUser(t *testing.T) {
 // the counts cannot be told apart when they are read back.
 func TestMachineActionsStringify(t *testing.T) {
 	for action, name := range map[entity.Action]string{
-		entity.ActionMachineAdd:             "machine_add",
-		entity.ActionMachineRemove:          "machine_remove",
-		entity.ActionMachineDisable:         "machine_disable",
-		entity.ActionMachineEnable:          "machine_enable",
-		entity.ActionMachineSessionCreate:   "machine_session_create",
-		entity.ActionMachineSessionOpen:     "machine_session_open",
-		entity.ActionMachineSessionClose:    "machine_session_close",
-		entity.ActionMachineSessionKill:     "machine_session_kill",
-		entity.ActionMachineSessionResume:   "machine_session_resume",
-		entity.ActionMachineSessionRefuse:   "machine_session_refuse",
-		entity.ActionMachineTerminalOpen:    "machine_terminal_open",
-		entity.ActionMachineTerminalClose:   "machine_terminal_close",
-		entity.ActionMachineEnrolCodeCreate: "machine_enrol_code_create",
-		entity.ActionMachineRestart:         "machine_restart",
-		entity.ActionMachineUpdate:          "machine_update",
+		entity.ActionMachineAdd:               "machine_add",
+		entity.ActionMachineRemove:            "machine_remove",
+		entity.ActionMachineDisable:           "machine_disable",
+		entity.ActionMachineEnable:            "machine_enable",
+		entity.ActionMachineSessionCreate:     "machine_session_create",
+		entity.ActionMachineSessionOpen:       "machine_session_open",
+		entity.ActionMachineSessionClose:      "machine_session_close",
+		entity.ActionMachineSessionKill:       "machine_session_kill",
+		entity.ActionMachineSessionResume:     "machine_session_resume",
+		entity.ActionMachineSessionRefuse:     "machine_session_refuse",
+		entity.ActionMachineTerminalOpen:      "machine_terminal_open",
+		entity.ActionMachineTerminalClose:     "machine_terminal_close",
+		entity.ActionMachineEnrolCodeCreate:   "machine_enrol_code_create",
+		entity.ActionMachineRestart:           "machine_restart",
+		entity.ActionMachineUpdate:            "machine_update",
+		entity.ActionMachineCustomAgentSave:   "machine_custom_agent_save",
+		entity.ActionMachineCustomAgentRemove: "machine_custom_agent_remove",
 	} {
 		if got := action.String(); got != name {
 			t.Errorf("%d: got %q, want %q", action, got, name)
@@ -599,6 +601,8 @@ func TestMachineActionsAreDistinct(t *testing.T) {
 		entity.ActionMachineEnrolCodeCreate,
 		entity.ActionMachineRestart,
 		entity.ActionMachineUpdate,
+		entity.ActionMachineCustomAgentSave,
+		entity.ActionMachineCustomAgentRemove,
 	} {
 		if seen[a] {
 			t.Errorf("%v (%s) is used twice", a, a.String())

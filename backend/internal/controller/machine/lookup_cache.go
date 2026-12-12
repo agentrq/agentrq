@@ -59,6 +59,9 @@ type lookupCall struct {
 	done chan struct{}
 	body []byte
 	err  error
+	// forgotten is a fetch [LookupCache.Forget] outdated while it ran: its
+	// answer still goes to whoever waits, but is not kept.
+	forgotten bool
 }
 
 // NewLookupCache makes an empty cache whose entries live for ttl.
@@ -114,12 +117,33 @@ func (c *LookupCache) run(ctx context.Context, key LookupKey, call *lookupCall, 
 	call.body, call.err = body, err
 
 	c.mu.Lock()
-	delete(c.inflight, key)
-	if err == nil && keep {
+	// Forget may have handed the key to a newer fetch: that one is not ours.
+	if c.inflight[key] == call {
+		delete(c.inflight, key)
+	}
+	if err == nil && keep && !call.forgotten {
 		c.store(key, body)
 	}
 	c.mu.Unlock()
 	close(call.done)
+}
+
+// Forget drops what is kept under keys, and keeps nothing from a fetch for
+// one of them that is already running: the machine's answer has changed.
+// Their expiry slots stay queued; store skips a key no longer kept.
+func (c *LookupCache) Forget(keys ...LookupKey) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, key := range keys {
+		delete(c.entries, key)
+		if call, ok := c.inflight[key]; ok {
+			call.forgotten = true
+			delete(c.inflight, key)
+		}
+	}
 }
 
 // store keeps body under key and drops what has expired. Called with mu held.

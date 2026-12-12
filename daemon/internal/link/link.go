@@ -75,8 +75,8 @@ type Link struct {
 	// ListAcpAgents and ListAcpModels ask the gateway what it can run,
 	// injected so a dispatch test does not have to shell out to npx. Nil
 	// defaults to the supervisor package's real implementation.
-	ListAcpAgents func(ctx context.Context) []wire.AcpAgent
-	ListAcpModels func(ctx context.Context, dir, agent string) wire.AcpModelsList
+	ListAcpAgents func(ctx context.Context, profile string) []wire.AcpAgent
+	ListAcpModels func(ctx context.Context, profile, dir, agent string) wire.AcpModelsList
 
 	streams  *streams
 	viewers  *viewerCount
@@ -342,6 +342,9 @@ func (l *Link) dispatch(ctx context.Context, conn *Conn, f wire.Frame) {
 		go l.listAcpAgents(ctx, conn, c)
 	case wire.OpListAcpModels:
 		go l.listAcpModels(ctx, conn, c)
+	case wire.OpListCustomAgents, wire.OpSaveCustomAgent, wire.OpRemoveCustomAgent:
+		// Its own goroutine: saving looks the program up on disk.
+		go l.customAgents(conn, c)
 	case wire.OpSessionLimit:
 		l.sessionLimit(c)
 	case wire.OpRemoveForkDir:
@@ -505,7 +508,7 @@ func (l *Link) caps() *wire.SessionCaps {
 
 // capabilities is what the hello says this daemon can do.
 func (l *Link) capabilities() []string {
-	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions}
+	caps := []string{wire.CapabilityFork, wire.CapabilityForkCleanup, wire.CapabilityClaudeOptions, wire.CapabilityAutocompact, wire.CapabilityACPVersion, wire.CapabilityProfileSessions, wire.CapabilityCustomAgents}
 	if l.Restarter != nil {
 		caps = append(caps, wire.CapabilityRestart)
 	}
@@ -534,7 +537,7 @@ func (l *Link) listAcpAgents(ctx context.Context, conn *Conn, c wire.Control) {
 	if fn == nil {
 		fn = supervisor.ListAcpAgents
 	}
-	agents := fn(ctx)
+	agents := fn(ctx, l.Profile)
 	_ = conn.Control(wire.Control{
 		ID:   c.ID,
 		Op:   wire.OpAcpAgents,
@@ -554,13 +557,54 @@ func (l *Link) listAcpModels(ctx context.Context, conn *Conn, c wire.Control) {
 	if fn == nil {
 		fn = supervisor.ListAcpModels
 	}
-	list := fn(ctx, req.Dir, req.Agent)
+	list := fn(ctx, l.Profile, req.Dir, req.Agent)
 	list.Agent = req.Agent
 	_ = conn.Control(wire.Control{
 		ID:   c.ID,
 		Op:   wire.OpAcpModels,
 		Body: mustJSON(list),
 	})
+}
+
+// customAgents lists, saves or removes this profile's custom ACP agents, and
+// answers with the list as it now stands. A change is logged here, on the
+// machine whose agents it changes.
+func (l *Link) customAgents(conn *Conn, c wire.Control) {
+	var (
+		agents []wire.CustomAgent
+		err    error
+	)
+	switch c.Op {
+	case wire.OpSaveCustomAgent:
+		var a wire.CustomAgent
+		if err = json.Unmarshal(c.Body, &a); err == nil {
+			if agents, err = supervisor.SaveCustomAgent(l.Profile, a); err == nil {
+				l.Log.Info("custom ACP agent saved", "profile", l.Profile, "agent", a.ID, "command", strings.Join(a.Command, " "))
+			}
+		}
+	case wire.OpRemoveCustomAgent:
+		var r wire.RemoveCustomAgent
+		if err = json.Unmarshal(c.Body, &r); err == nil {
+			if agents, err = supervisor.RemoveCustomAgent(l.Profile, r.ID); err == nil {
+				l.Log.Info("custom ACP agent removed", "profile", l.Profile, "agent", r.ID)
+			}
+		}
+	default:
+		agents, err = supervisor.CustomAgents(l.Profile)
+	}
+	out := wire.CustomAgentsList{Agents: agents}
+	if err != nil {
+		l.Log.Warn("custom ACP agents", "op", string(c.Op), "error", err)
+		// Shown to a person on the machine page: the package's prefix
+		// means nothing there.
+		out.Error = strings.TrimPrefix(err.Error(), "supervisor: ")
+		// The list as it stands, whatever was refused.
+		out.Agents, _ = supervisor.CustomAgents(l.Profile)
+	}
+	if out.Agents == nil {
+		out.Agents = []wire.CustomAgent{}
+	}
+	_ = conn.Control(wire.Control{ID: c.ID, Op: wire.OpCustomAgents, Body: mustJSON(out)})
 }
 
 // resizeScreen matches a session's screen to its new window; see
