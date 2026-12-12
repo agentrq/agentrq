@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -156,6 +157,50 @@ func TestForksDir(t *testing.T) {
 	}
 	if err := cmdServe(context.Background(), []string{"--forks-dir", "forks"}); err == nil || !strings.Contains(err.Error(), "--forks-dir") {
 		t.Errorf("serve with a relative --forks-dir: %v", err)
+	}
+}
+
+// --acp-gateway runs a gateway already on the machine instead of npx, for a
+// machine with no registry. It is kept in the environment, so the serve an
+// enrolment starts runs it too, and serve refuses one it could not run.
+func TestACPGateway(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX modes")
+	}
+	gw := filepath.Join(t.TempDir(), "acp-gateway")
+	if err := os.WriteFile(gw, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	set := map[string]string{}
+	setenv := func(k, v string) error { set[k] = v; return nil }
+	if err := gatewayEnv("", setenv); err != nil || len(set) != 0 {
+		t.Errorf("none = %v, set %v", err, set)
+	}
+	if err := gatewayEnv(gw, setenv); err != nil || set[envACPGateway] != gw {
+		t.Errorf("given = %v, set %v", err, set)
+	}
+	if err := gatewayEnv("acp-gateway", setenv); err == nil || !strings.Contains(err.Error(), "--acp-gateway") {
+		t.Errorf("a bare name: %v", err)
+	}
+
+	getenv := func(v string) func(string) string { return func(string) string { return v } }
+	if err := useGateway(getenv("")); err != nil {
+		t.Errorf("none: %v", err)
+	}
+	if err := useGateway(getenv(gw)); err != nil {
+		t.Errorf("given: %v", err)
+	}
+	t.Cleanup(func() { supervisor.SetGatewayProgram("") })
+	if err := useGateway(getenv(gw + "-missing")); err == nil || !strings.Contains(err.Error(), envACPGateway) {
+		t.Errorf("a missing one: %v", err)
+	}
+
+	if err := cmdServe(context.Background(), []string{"--acp-gateway", "acp-gateway"}); err == nil || !strings.Contains(err.Error(), "--acp-gateway") {
+		t.Errorf("serve with a bare --acp-gateway: %v", err)
+	}
+	t.Setenv(envACPGateway, "acp-gateway")
+	if err := cmdServe(context.Background(), nil); err == nil || !strings.Contains(err.Error(), envACPGateway) {
+		t.Errorf("serve with a bare %s: %v", envACPGateway, err)
 	}
 }
 

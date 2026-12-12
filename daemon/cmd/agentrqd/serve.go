@@ -54,6 +54,9 @@ const (
 	envMaxPerMachine = "AGENTRQD_MAX_PER_MACHINE"
 )
 
+// envACPGateway names the acp-gateway program run in place of npx.
+const envACPGateway = "AGENTRQD_ACP_GATEWAY"
+
 // capFlags adds --max-per-profile and --max-per-machine to a command. What it
 // returns is called after Parse: the caps from the flags given, then the
 // environment, then the default.
@@ -112,12 +115,48 @@ func lookupEnv(getenv func(string) string, name string) (string, bool) {
 	return v, v != ""
 }
 
-// indexFlags adds --npm-registry and --pypi-index to a command, serve's or
-// the enrolment's that starts it, and returns what applies them.
+// indexFlags adds --npm-registry, --pypi-index and --acp-gateway to a
+// command, serve's or the enrolment's that starts it, and returns what
+// applies them.
 func indexFlags(fs *flag.FlagSet) func(setenv func(k, v string) error) error {
 	npm := fs.String("npm-registry", "", "the npm registry npx installs acp-gateway and its agents from (default npm's own setting)")
 	pypi := fs.String("pypi-index", "", "the Python package index uvx installs agents from (default uv's own setting)")
-	return func(setenv func(k, v string) error) error { return packageIndexes(*npm, *pypi, setenv) }
+	gateway := fs.String("acp-gateway", "", "the acp-gateway program to run, by full path, instead of npx fetching it (default $"+envACPGateway+", else npx)")
+	return func(setenv func(k, v string) error) error {
+		if err := packageIndexes(*npm, *pypi, setenv); err != nil {
+			return err
+		}
+		return gatewayEnv(*gateway, setenv)
+	}
+}
+
+// gatewayEnv keeps --acp-gateway in the environment, as packageIndexes does
+// the indexes, so the serve an enrolment starts, and every restart or update
+// from the panel, runs the same program. Empty keeps what the environment
+// already says.
+func gatewayEnv(path string, setenv func(k, v string) error) error {
+	if path == "" {
+		return nil
+	}
+	if err := supervisor.CheckGatewayProgram(path); err != nil {
+		return fmt.Errorf("--acp-gateway: %w", err)
+	}
+	return setenv(envACPGateway, path)
+}
+
+// useGateway makes the acp-gateway named in the environment the one every
+// launch and lookup runs, refusing to start with one it could not run: a
+// machine with no registry would otherwise fail every launch, quietly.
+func useGateway(getenv func(string) string) error {
+	path, ok := lookupEnv(getenv, envACPGateway)
+	if !ok {
+		return nil
+	}
+	if err := supervisor.CheckGatewayProgram(path); err != nil {
+		return fmt.Errorf("%s: %w", envACPGateway, err)
+	}
+	supervisor.SetGatewayProgram(path)
+	return nil
 }
 
 // packageIndexes hands --npm-registry and --pypi-index to every process the
@@ -215,6 +254,9 @@ func cmdServe(ctx context.Context, args []string) error {
 		return err
 	}
 	if err := indexes(os.Setenv); err != nil {
+		return err
+	}
+	if err := useGateway(os.Getenv); err != nil {
 		return err
 	}
 

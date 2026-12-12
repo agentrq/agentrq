@@ -35,10 +35,12 @@ const usage = `agentrqd — the AgentRQ machine daemon
   agentrqd enroll --server <url> --code <code> [--profile <id>] [--insecure]
                   [--proxy <url>] [--no-proxy <hosts>]
                   [--npm-registry <url>] [--pypi-index <url>]
+                  [--acp-gateway <path>]
   agentrqd serve [--profile <id>] [--foreground] [--verbose]
                  [--max-per-profile <n>] [--max-per-machine <n>]
                  [--forks-dir <path>] [--proxy <url>] [--no-proxy <hosts>]
                  [--npm-registry <url>] [--pypi-index <url>]
+                 [--acp-gateway <path>]
   agentrqd stop
   agentrqd update [--proxy <url>] [--no-proxy <hosts>] [version]
   agentrqd rollback

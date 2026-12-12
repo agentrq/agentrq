@@ -509,10 +509,12 @@ pasted into a bug report. The tokens directory is.
 agentrqd enroll --server <url> --code <code> [--profile <id>]
                 [--proxy <url>] [--no-proxy <hosts>]
                 [--npm-registry <url>] [--pypi-index <url>]
+                [--acp-gateway <path>]
 agentrqd serve  [--profile <id>] [--foreground] [--verbose]
                 [--max-per-profile <n>] [--max-per-machine <n>]
                 [--forks-dir <path>] [--proxy <url>] [--no-proxy <hosts>]
                 [--npm-registry <url>] [--pypi-index <url>]
+                [--acp-gateway <path>]
 agentrqd stop
 agentrqd status
 agentrqd disable --profile <id>
@@ -530,6 +532,16 @@ updates from the panel, and `agentrqd enroll` takes them too, for the daemon
 it starts. Credentials never go in the URL, where every `ps`
 would show them: npm reads its token from `~/.npmrc`, and uv reads a login
 from `~/.netrc`.
+
+`--acp-gateway` is for a machine with no npm registry at all, such as an
+air-gapped server: the full path of an acp-gateway already installed there,
+such as `/opt/acp-gateway/bin/acp-gateway`. Launches and the agent and model
+lists then run it instead of `npx -y @agentrq/acp-gateway@latest`, so nothing
+is fetched to start the gateway. It is kept across restarts and updates like
+the indexes, and can be set as `AGENTRQD_ACP_GATEWAY` instead. The daemon
+refuses to start with one that is not a full path to a program it can run.
+Agents still come from the registry unless they are custom agents (above),
+whose commands are full paths too.
 
 #### How many agents run here
 
