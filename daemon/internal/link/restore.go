@@ -69,6 +69,7 @@ func (l *Link) Restore(ctx context.Context, conn *Conn, s restore.Session) {
 
 	kind := supervisor.Kind(s.Kind)
 	cmd, err := supervisor.Resolve(kind, supervisor.Params{
+		Profile:         s.Profile,
 		Workspace:       s.Workspace,
 		ServerName:      s.ServerName,
 		Model:           s.Model,

@@ -298,11 +298,14 @@ The gateway always runs in ACP v1, where it only bridges the agent and AgentRQ
 speaks ACP itself. It needs an agentrqd newer than 0.10.3; a launch on an older
 one is refused.
 
-It will not run a shell, and it will not run a command the server sends it. The
-control panel asks for a *kind* — one of those two names — and the daemon
-decides what that means from its own configuration. A backend that has been
-taken over cannot ask this machine to run `/bin/sh`, because there is no
-message that says "run this".
+It will not run a shell. A launch asks for a *kind* — one of those two names —
+and an agent by its id, and the daemon decides what that means from its own
+configuration. The one exception is a custom ACP agent (below): adding one from
+the machine page sends the daemon the program it is to start, so anyone who can
+sign in to the account can add one, exactly as they can already type into an
+agent's terminal. The daemon refuses a program not given by its full path, one
+that is not on the machine, and any shell or `cmd.exe` metacharacter, and logs
+every change.
 
 What it *can* do, once one of those two is running, is send it keystrokes. That
 is the feature. An agent at a terminal can do whatever you could do at that
@@ -310,6 +313,25 @@ terminal.
 
 The one other program it starts is `git`, and only to make a workspace fork's
 folder: `git worktree add` with arguments it builds itself, never a shell.
+
+### Custom ACP agents
+
+An ACP agent the ACP registry does not list, such as one you built yourself,
+can still be started here. On the machine's page, **Custom Agents** adds one:
+an id, an optional name, and the command that starts it serving ACP over stdio,
+such as `/usr/local/bin/bub-acp-server` or `"C:\Program Files\My Agent\agent.exe" --acp`.
+The program must be given by its full path, quoted if it has a space, and the
+machine checks it is there before saving. The agent then shows in **New
+Session** with the registry's, and starts as `acp-gateway -- <your command>`. A
+custom agent with a registry agent's id replaces it for your account on this
+machine.
+
+They are kept on the machine, one file per account in `agents/` beside the
+config, never on the server: an account enrolled on the same machine neither
+sees nor starts another's. They need agentrqd 0.22.17 or newer. Removing one
+leaves sessions already running it alone. An entry the machine cannot run,
+such as a hand edit, is left out and named on the page; the next change drops
+it.
 
 ### The workspace's folder is made if it is missing
 
@@ -470,6 +492,7 @@ binary back — it is kept for exactly that reason.
 | What | Where |
 |---|---|
 | Config | `~/.config/agentrqd/config.json` (`%AppData%\agentrqd` on Windows) |
+| Custom ACP agents | `.../agentrqd/agents/<profile>.json`, one per account |
 | Tokens | one `0600` file per profile in `.../agentrqd/tokens/` |
 | Local status | `.../agentrqd/status.json`, what `agentrqd status` reads |
 | Workspaces created without a folder | `~/.agentrq/<workspace id>` |

@@ -41,6 +41,9 @@ var (
 
 // Params are the values the backend may influence, and the only ones.
 type Params struct {
+	// Profile is the account the launch is for, whose custom agents an
+	// acp-gateway agent id may name. [Supervisor.Start] sets it.
+	Profile string
 	// Workspace is the workspace name claude-code reports itself as.
 	Workspace string
 	// ServerName is the MCP server's name in .mcp.json, which is also what
@@ -244,10 +247,10 @@ func Resolve(kind Kind, p Params) (Command, error) {
 				return Command{}, err
 			}
 		}
-		argv := []string{
-			"npx", "-y", "@agentrq/acp-gateway@latest",
-			"--agent", p.Agent,
-		}
+		// A custom agent is started from its own command, which goes last,
+		// after `--`; a registry agent by its id.
+		head, tail := gatewayAgentArgs(p.Profile, p.Agent)
+		argv := append([]string{"npx", "-y", "@agentrq/acp-gateway@latest"}, head...)
 		if p.Model != "" {
 			argv = append(argv, "--model", p.Model)
 		}
@@ -260,9 +263,11 @@ func Resolve(kind Kind, p Params) (Command, error) {
 		if p.Mode != "" {
 			argv = append(argv, "--mode", p.Mode)
 		}
-		if p.AllowUnverified {
+		// Only an install from the registry is checked against a checksum.
+		if p.AllowUnverified && tail == nil {
 			argv = append(argv, "--allow-unverified-agent")
 		}
+		argv = append(argv, tail...)
 		// The gateway reads .mcp.json from its working directory, exactly as
 		// claude-code does — `make remote-agy` works only because it is run
 		// from the repository root, which has one. Without it the gateway

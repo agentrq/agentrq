@@ -2099,6 +2099,9 @@ const (
 	// A mode picked for a native ACP agent's session, from the picker or
 	// with /mode.
 	ActionAgentModeSelect Action = 172
+	// A custom ACP agent saved to, or removed from, a machine from its page.
+	ActionMachineCustomAgentSave   Action = 173
+	ActionMachineCustomAgentRemove Action = 174
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2484,6 +2487,10 @@ func (a Action) String() string {
 		return "ui_issue_report"
 	case ActionAgentModeSelect:
 		return "agent_mode_select"
+	case ActionMachineCustomAgentSave:
+		return "machine_custom_agent_save"
+	case ActionMachineCustomAgentRemove:
+		return "machine_custom_agent_remove"
 	}
 	return "unknown"
 }

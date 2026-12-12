@@ -222,6 +222,8 @@ func cmdServe(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Custom ACP agents, which the machine page adds, sit beside the config.
+	supervisor.SetCustomAgentsDir(filepath.Join(st.dir, "agents"))
 	file, err := st.load()
 	if err != nil {
 		return err

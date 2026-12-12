@@ -274,10 +274,10 @@ func TestATimedOutProfileTakesItsChildrenWithIt(t *testing.T) {
 func TestTheGatewayLookupsSeeTheProfile(t *testing.T) {
 	dir := npxOnly(t, "#!/bin/sh\nprintf '{\"agents\":[{\"id\":\"%s\"}],\"models\":[{\"id\":\"%s\"}]}' \"$NPM_TOKEN\" \"$NPM_TOKEN\"\n")
 	withProfileEnv(t, "NPM_TOKEN=from-profile", "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if got := ListAcpAgents(t.Context()); len(got) != 1 || got[0].ID != "from-profile" {
+	if got := ListAcpAgents(t.Context(), ""); len(got) != 1 || got[0].ID != "from-profile" {
 		t.Errorf("ListAcpAgents = %+v, want npx to see the profile's token", got)
 	}
-	if got := ListAcpModels(t.Context(), t.TempDir(), "codex-acp").Models; len(got) != 1 || got[0].ID != "from-profile" {
+	if got := ListAcpModels(t.Context(), "", t.TempDir(), "codex-acp").Models; len(got) != 1 || got[0].ID != "from-profile" {
 		t.Errorf("ListAcpModels = %+v, want npx to see the profile's token", got)
 	}
 }

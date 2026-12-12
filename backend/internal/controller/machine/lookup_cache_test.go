@@ -264,3 +264,100 @@ func TestNilLookupCacheFetchesEveryTime(t *testing.T) {
 		t.Errorf("fetched %d times, want 2", n.Load())
 	}
 }
+
+func TestLookupCacheForgetsWhatChanged(t *testing.T) {
+	c, _ := cacheAt(10 * time.Minute)
+	var n atomic.Int32
+	other := LookupKey{MachineID: 12, Op: wire.OpListAcpAgents}
+	for _, key := range []LookupKey{agentsOn11, other} {
+		if _, err := c.Load(context.Background(), key, counting(&n, "a")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.Forget(agentsOn11, LookupKey{MachineID: 99})
+	for _, key := range []LookupKey{agentsOn11, other} {
+		if _, err := c.Load(context.Background(), key, counting(&n, "a")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := n.Load(); got != 3 {
+		t.Errorf("fetches = %d, want 3: only the forgotten key asks again", got)
+	}
+}
+
+// A fetch already running when its key is forgotten started before the
+// change: its caller still gets the answer, but it is not kept.
+func TestLookupCacheKeepsNothingFromAFetchItForgot(t *testing.T) {
+	c, _ := cacheAt(10 * time.Minute)
+	started, release := make(chan struct{}), make(chan struct{})
+	done := make(chan string)
+	go func() {
+		body, _ := c.Load(context.Background(), agentsOn11, func(context.Context) ([]byte, bool, error) {
+			close(started)
+			<-release
+			return []byte("old"), true, nil
+		})
+		done <- string(body)
+	}()
+	<-started
+	c.Forget(agentsOn11)
+	close(release)
+	if got := <-done; got != "old" {
+		t.Errorf("the waiting caller got %q", got)
+	}
+	var n atomic.Int32
+	body, _ := c.Load(context.Background(), agentsOn11, counting(&n, "new"))
+	if string(body) != "new" || n.Load() != 1 {
+		t.Errorf("after forgetting: %q from %d fetches, want a fresh answer", body, n.Load())
+	}
+}
+
+func TestNilLookupCacheForgetsNothing(t *testing.T) {
+	var c *LookupCache
+	c.Forget(agentsOn11) // must not panic
+}
+
+// A forgotten fetch that ends after a newer one has started for its key
+// leaves the newer one shared: callers in between ask the machine once.
+func TestAForgottenFetchLeavesTheNewerOneShared(t *testing.T) {
+	c, _ := cacheAt(10 * time.Minute)
+	oldStarted, releaseOld := make(chan struct{}), make(chan struct{})
+	oldDone := make(chan struct{})
+	go func() {
+		_, _ = c.Load(context.Background(), agentsOn11, func(context.Context) ([]byte, bool, error) {
+			close(oldStarted)
+			<-releaseOld
+			return []byte("old"), true, nil
+		})
+		close(oldDone)
+	}()
+	<-oldStarted
+	c.Forget(agentsOn11)
+
+	var n atomic.Int32
+	newStarted, releaseNew := make(chan struct{}), make(chan struct{})
+	slow := func(context.Context) ([]byte, bool, error) {
+		if n.Add(1) == 1 {
+			close(newStarted)
+		}
+		<-releaseNew
+		return []byte("new"), true, nil
+	}
+	first := make(chan string)
+	go func() { body, _ := c.Load(context.Background(), agentsOn11, slow); first <- string(body) }()
+	<-newStarted
+	close(releaseOld)
+	<-oldDone
+
+	second := make(chan string)
+	go func() { body, _ := c.Load(context.Background(), agentsOn11, slow); second <- string(body) }()
+	// Give the second Load time to join or, wrongly, start its own fetch.
+	time.Sleep(20 * time.Millisecond)
+	close(releaseNew)
+	if a, b := <-first, <-second; a != "new" || b != "new" {
+		t.Errorf("answers %q and %q, want the newer fetch's", a, b)
+	}
+	if got := n.Load(); got != 1 {
+		t.Errorf("fetches = %d, want 1 shared by both callers", got)
+	}
+}

@@ -259,6 +259,11 @@ describe('parity with the interface', () => {
     // terminal socket, so a tool that minted one would be the grant above
     // wearing a different name.
     terminalTicket: 'mints the credential for that same socket; the same non-grant',
+    // Saving a custom ACP agent names a program the machine will run, and an
+    // agent that could add one could then launch it: a person decides that,
+    // as they decide what to type in a terminal.
+    saveMachineCustomAgent: 'names a program the machine will run; a deliberate non-grant',
+    removeMachineCustomAgent: 'changes the same list as saveMachineCustomAgent; the same non-grant',
     // Where the server is, for the two callers that have to address it from
     // outside the renderer. Not an action.
     serverOrigin: 'returns an address the page uses, not an action',

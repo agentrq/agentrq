@@ -50,6 +50,7 @@ func (h *handler) registerMachineRoutes() {
 	h.router.Delete(_routePathMachines+"/:id", h.deleteMachine())
 	h.router.Post(_routePathMachineUpdate, h.approveMachineUpdate())
 	h.router.Post(_routePathMachineRestart, h.restartDaemon())
+	h.registerMachineCustomAgentRoutes()
 }
 
 // approveMachineUpdate tells a daemon to install the release it offered.

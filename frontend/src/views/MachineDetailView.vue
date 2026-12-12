@@ -51,6 +51,7 @@ import UnverifiedAgentConsent from '../components/UnverifiedAgentConsent.vue'
 import LaunchTargetInput from '../components/LaunchTargetInput.vue'
 import { WORKSPACE_ICON } from '../composables/useTeamMode'
 import MachineUsageTiles from '../components/MachineUsageTiles.vue'
+import MachineCustomAgents from '../components/MachineCustomAgents.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { useAgentLaunch } from '../composables/useAgentLaunch'
 import { useLaunchPicker } from '../composables/useAgentPicker'
@@ -117,6 +118,11 @@ const outdated = computed(() => daemonOutdated(machine.value?.version))
 const TABS = [
   { id: 'sessions', label: 'Sessions', icon: 'M4 6h16M4 12h16M4 18h7' },
   { id: 'new-session', label: 'New Session', icon: 'M12 4v16m8-8H4' },
+  {
+    id: 'custom-agents',
+    label: 'Custom Agents',
+    icon: 'M17 14v6m-3-3h6M6 10h2a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v2a2 2 0 002 2zm10 0h2a2 2 0 002-2V6a2 2 0 00-2-2h-2a2 2 0 00-2 2v2a2 2 0 002 2zM6 20h2a2 2 0 002-2v-2a2 2 0 00-2-2H6a2 2 0 00-2 2v2a2 2 0 002 2z',
+  },
   {
     id: 'info',
     label: 'Machine Info',
@@ -747,6 +753,8 @@ async function restartSession(s) {
              (`agentrqd enroll --name`, defaulting to the hostname), and a
              name editable here as well is one that can disagree with the box
              it belongs to. -->
+        <MachineCustomAgents v-if="activeTab === 'custom-agents'" :machine-id="machineId" :online="!!machine.online" />
+
         <div v-if="activeTab === 'settings'" class="space-y-6">
           <h2 class="text-sm font-bold text-gray-800 dark:text-zinc-200">Settings</h2>
 

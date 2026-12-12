@@ -1319,3 +1319,28 @@ type AttachPanoFilesRequest struct {
 type AttachPanoFilesResponse struct {
 	Attachments []PanoFile `json:"attachments"`
 }
+
+// MachineCustomAgent is one of a machine's custom ACP agents: one the ACP
+// registry does not list, which the machine starts from Command.
+type MachineCustomAgent struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name,omitempty"`
+	Command []string `json:"command"`
+}
+
+// MachineCustomAgents is a machine's custom ACP agents, kept on the machine
+// itself. Unavailable says why there are none to show: "offline", a machine
+// not connected, or "outdated", an agentrqd too old to keep them.
+type MachineCustomAgents struct {
+	Agents      []MachineCustomAgent `json:"agents"`
+	Unavailable string               `json:"unavailable,omitempty"`
+	// Error says why some of the machine's custom agents were left out.
+	Error string `json:"error,omitempty"`
+}
+
+// SaveMachineCustomAgentRequest adds a custom ACP agent to a machine, or
+// replaces the one with that id.
+type SaveMachineCustomAgentRequest struct {
+	Name    string   `json:"name"`
+	Command []string `json:"command"`
+}

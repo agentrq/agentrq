@@ -1349,6 +1349,17 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       run: ({ machineId }) => api.fetchAcpAgents(machineId),
     }),
     tool({
+      name: 'listMachineCustomAgents',
+      description:
+        'The custom ACP agents a machine keeps: ones the registry does not list, each with the command that starts it, ' +
+        'launched by id like any other. unavailable is "offline" or "outdated" when the machine cannot be asked. ' +
+        'Only a person adds or removes one, on the machine\'s page.',
+      properties: { machineId: MACHINE_ID },
+      required: ['machineId'],
+      readOnly: true,
+      run: ({ machineId }) => api.fetchMachineCustomAgents(machineId),
+    }),
+    tool({
       name: 'listAcpRegistryAgents',
       description:
         'Every agent in the official ACP registry: the ids acp-gateway accepts as launchAgent\'s agent, with a ' +

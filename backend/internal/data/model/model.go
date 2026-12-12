@@ -1077,6 +1077,10 @@ const (
 	// A mode picked for a native ACP agent's session, from the picker or
 	// with /mode; emitted by the backend.
 	ActionIDAgentModeSelect
+	// A custom ACP agent saved to, or removed from, a machine from its page;
+	// emitted by the backend.
+	ActionIDMachineCustomAgentSave
+	ActionIDMachineCustomAgentRemove
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,
