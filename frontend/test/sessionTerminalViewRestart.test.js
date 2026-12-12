@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * Restarting a session from its terminal: Restart beside Stop, a countdown
+ * Restarting a session from its terminal: Restart beside Stop, both icons, a countdown
  * that stays on screen after the old session has ended, and the new
  * terminal it ends at. The restart itself is tested in sessionRestart.test.js.
  */
@@ -48,12 +48,16 @@ const { useToasts } = await import('../src/composables/useToasts')
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 const button = (label) => [...document.body.querySelectorAll('button')].find((b) => b.textContent.trim() === label)
+// The header's Restart and Stop are icons, found by what they say to a screen reader.
+const RESTART = 'Restart this session'
+const STOP = 'Stop this session'
+const iconButton = (label) => document.body.querySelector(`button[aria-label="${label}"]`)
 // The dialog's confirm: drawn after the header, so the last button of that name.
 const confirmButton = (label) => [...document.body.querySelectorAll('button')].filter((b) => b.textContent.trim() === label).at(-1)
 
 // Restart, then the confirm it now asks for (#1832).
 async function restartConfirmed() {
-  button('Restart').click()
+  iconButton(RESTART).click()
   await settle()
   confirmButton('Restart').click()
 }
@@ -84,7 +88,7 @@ afterEach(() => {
 describe('SessionTerminalView: restarting the session', () => {
   it('stops it, starts it again, and opens the new terminal', async () => {
     await mount()
-    expect(button('Stop')).toBeTruthy()
+    expect(iconButton(STOP)).toBeTruthy()
     await restartConfirmed()
     await settle()
 
@@ -99,14 +103,15 @@ describe('SessionTerminalView: restarting the session', () => {
     await mount()
     await restartConfirmed()
     await settle()
-    expect(button('Restarting in 10').disabled).toBe(true)
-    expect(button('Stop')).toBeFalsy()
+    expect(iconButton(RESTART).textContent.trim()).toBe('Restarting in 10')
+    expect(iconButton(RESTART).disabled).toBe(true)
+    expect(iconButton(STOP)).toBeFalsy()
 
     streamHandler({ type: 'session.updated', payload: { id: 'sess-1', status: 'killed' } })
     await settle()
     next()
     await settle()
-    expect(button('Restarting in 9')).toBeTruthy()
+    expect(iconButton(RESTART).textContent.trim()).toBe('Restarting in 9')
   })
 
   it('says why when the start is refused', async () => {
@@ -138,13 +143,13 @@ describe('SessionTerminalView: restarting the session', () => {
   it('offers no restart for a session that names no workspace, or has ended', async () => {
     session = { ...session, workspaceId: '' }
     await mount()
-    expect(button('Restart')).toBeFalsy()
-    expect(button('Stop')).toBeTruthy()
+    expect(iconButton(RESTART)).toBeFalsy()
+    expect(iconButton(STOP)).toBeTruthy()
     app.unmount()
 
     session = { ...session, workspaceId: 'ws1', status: 'exited' }
     await mount()
-    expect(button('Restart')).toBeFalsy()
+    expect(iconButton(RESTART)).toBeFalsy()
   })
 })
 
@@ -153,7 +158,7 @@ describe('SessionTerminalView: Restart and Stop ask first (#1832)', () => {
 
   it('does nothing on the first click of Restart, and nothing at all on Cancel', async () => {
     await mount()
-    button('Restart').click()
+    iconButton(RESTART).click()
     await settle()
     expect(dialogText()).toContain('Restart this session')
     // The row's arrow, not DeleteModal's bin: this is no delete.
@@ -169,7 +174,7 @@ describe('SessionTerminalView: Restart and Stop ask first (#1832)', () => {
 
   it('stops the session only after the confirm', async () => {
     await mount()
-    button('Stop').click()
+    iconButton(STOP).click()
     await settle()
     expect(dialogText()).toContain('Stop this session')
     expect(document.body.querySelector('[role="dialog"] rect')).not.toBe(null)
@@ -186,10 +191,34 @@ describe('SessionTerminalView: Restart and Stop ask first (#1832)', () => {
   it('says why when the stop is refused', async () => {
     killSession.mockRejectedValue(new Error('that machine is not connected'))
     await mount()
-    button('Stop').click()
+    iconButton(STOP).click()
     await settle()
     confirmButton('Stop').click()
     await settle()
     expect(useToasts().toasts.value.at(-1)?.message).toBe('that machine is not connected')
+  })
+})
+
+describe('SessionTerminalView: Restart and Stop are icons', () => {
+  it('draws the arrow and the square the confirms show, with no words beside them', async () => {
+    await mount()
+    const restart = iconButton(RESTART)
+    const stop = iconButton(STOP)
+    expect(restart.textContent.trim()).toBe('')
+    expect(stop.textContent.trim()).toBe('')
+    expect(restart.title).toBe(RESTART)
+    expect(stop.title).toBe(STOP)
+    expect(restart.querySelector('polyline')).not.toBe(null)
+    expect(stop.querySelector('rect')).not.toBe(null)
+    // Stop keeps the red of the button that asks before it destroys.
+    expect(stop.classList.contains('text-red-600')).toBe(true)
+  })
+
+  it('names the countdown in its tooltip while a restart is on its way', async () => {
+    step = () => new Promise(() => {})
+    await mount()
+    await restartConfirmed()
+    await settle()
+    expect(iconButton(RESTART).title).toBe('Restarting in 10')
   })
 })

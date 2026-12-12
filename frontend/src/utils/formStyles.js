@@ -127,6 +127,13 @@ export const SECONDARY_BUTTON = `${BUTTON} px-5 ${SECONDARY_COLORS} ${DISABLED_B
 
 export const CANCEL_BUTTON = `${BUTTON} px-4 ${CANCEL_COLORS} ${DISABLED_BUTTON}`;
 
+/**
+ * A button that is its icon alone, square around a 20px icon (44 on touch);
+ * add the colours of the kind it stands for. Give it a title and an
+ * aria-label, since it has no words.
+ */
+export const ICON_BUTTON = `${BUTTON} px-2 pointer-coarse:min-w-11 ${DISABLED_BUTTON}`;
+
 /** The confirm of what cannot be undone, as a delete dialog's. */
 export const DANGER_BUTTON =
   `${BUTTON} px-5 bg-red-600 text-white border-transparent hover:bg-red-700 ${DISABLED_BUTTON}`;
