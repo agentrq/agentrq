@@ -298,11 +298,14 @@ func TestGetAuthenticatedUser_WithoutASignedInUser(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
-	var user map[string]string
+	var user struct {
+		ID    string `json:"id"`
+		Email string `json:"email"`
+	}
 	if err := json.Unmarshal([]byte(body), &user); err != nil {
 		t.Fatal(err)
 	}
-	if user["id"] != "u1" || user["email"] != "" {
+	if user.ID != "u1" || user.Email != "" {
 		t.Errorf("user = %v, want id u1 and no email", user)
 	}
 }
@@ -518,8 +521,17 @@ func TestNew_PushRoutesAndSessionClaims(t *testing.T) {
 		TokenSvc: tokens,
 		Router:   app.Group(_routeBasePath),
 		PushCtrl: &mockPushController{vapidPublicKey: "vapid-key"},
+		// An add-on's routes come after core's: a core path stays core's.
+		AddOnRoutes: []func(fiber.Router){func(r fiber.Router) {
+			r.Get("/addon/ping", func(c fiber.Ctx) error { return c.SendString("pong") })
+			r.Get("/workspaces", func(c fiber.Ctx) error { return c.SendString("taken") })
+		}},
 	}); err != nil {
 		t.Fatal(err)
+	}
+
+	if resp, body := get(t, app, "/api/v1/addon/ping"); resp.StatusCode != http.StatusOK || body != "pong" {
+		t.Errorf("add-on route: %d %s", resp.StatusCode, body)
 	}
 
 	resp, body := get(t, app, "/api/v1/push/vapid-public-key")
@@ -528,7 +540,7 @@ func TestNew_PushRoutesAndSessionClaims(t *testing.T) {
 	}
 
 	resp, body = get(t, app, "/api/v1/workspaces")
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK || body == "taken" {
 		t.Fatalf("list: %d %s", resp.StatusCode, body)
 	}
 	claims, _ := ctrl.ctx.Value(auth.CtxKeyMCPClaims).(*auth.Claims)

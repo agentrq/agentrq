@@ -32,7 +32,7 @@ export default defineConfig({
     // api.js reads `window` at module scope, and the click-outside directive
     // works on `document` — both need a DOM even for non-component tests.
     environment: 'jsdom',
-    include: ['test/**/*.test.js'],
+    include: ['test/**/*.test.js', 'addons/*/test/**/*.test.js'],
     // Styles are irrelevant to behaviour here, and processing them would drag
     // the whole Tailwind pipeline into every run.
     css: false,
@@ -40,6 +40,8 @@ export default defineConfig({
       provider: 'v8',
       include: [
         'src/app.js',
+        'src/addons.js',
+        'addons/**/*.{js,vue}',
         'src/pageKey.js',
         'src/useEventBus.js',
         'src/stores/platformStore.js',
@@ -273,6 +275,7 @@ export default defineConfig({
         'src/components/ToolCallInspector.vue',
         'src/components/DiffView.vue',
       ],
+      exclude: ['addons/*/test/**', 'addons/external.js'],
       reporter: ['text', 'lcov'],
       thresholds: {
         lines: 100,

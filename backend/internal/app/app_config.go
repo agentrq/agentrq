@@ -22,18 +22,24 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
-// LoadConfig reads every block of the server's config. A block left out here
-// is silently its zero value: its settings do nothing.
-func LoadConfig(cfgSvc config.Service) (Config, error) {
-	var cfg Config
-	for key, dst := range map[string]any{
+// coreBlocks are the blocks the server reads itself, each with where in cfg
+// it goes.
+func coreBlocks(cfg *Config) map[string]any {
+	return map[string]any{
 		"app": &cfg.App, "auth": &cfg.Auth, "smtp": &cfg.SMTP, "ssl": &cfg.SSL, "slack": &cfg.Slack, "githubApp": &cfg.GitHubApp, "gitlabApp": &cfg.GitLabApp,
 		"webPush": &cfg.WebPush, "network": &cfg.Network, "storage": &cfg.Storage, "memory": &cfg.Memory,
 		"skills": &cfg.Skills, "pano": &cfg.Pano, "hooks": &cfg.Hooks, "machines": &cfg.Machines, "account": &cfg.Account, "teams": &cfg.Teams, "mcp": &cfg.MCP,
 		"idgen": &cfg.Idgen, "ddos": &cfg.Ddos, "ratelimit": &cfg.Ratelimit, "sentry": &cfg.Sentry,
 		"sentryFrontend": &cfg.SentryFrontend,
 		"prometheus":     &cfg.Prometheus, "telemetry": &cfg.Telemetry,
-	} {
+	}
+}
+
+// LoadConfig reads every block of the server's config. A block left out of
+// coreBlocks is silently its zero value: its settings do nothing.
+func LoadConfig(cfgSvc config.Service) (Config, error) {
+	var cfg Config
+	for key, dst := range coreBlocks(&cfg) {
 		if err := cfgSvc.Populate(key, dst); err != nil {
 			return Config{}, fmt.Errorf("%s: %w", key, err)
 		}
@@ -46,6 +52,10 @@ func LoadConfig(cfgSvc config.Service) (Config, error) {
 // config from it: the blocks stored there win over yaml and env vars, and any
 // block not stored yet is stored from them first.
 func Load(cfgSvc config.Service) (Config, error) {
+	cfgSvc, err := withAddOnDefaults(cfgSvc)
+	if err != nil {
+		return Config{}, err
+	}
 	yamlCfg, err := LoadConfig(cfgSvc)
 	if err != nil {
 		return Config{}, err
@@ -101,6 +111,9 @@ func checkConfig(c config.Service) error {
 		return err
 	}
 	if err := checkLimits(cfg); err != nil {
+		return err
+	}
+	if err := checkAddOns(c); err != nil {
 		return err
 	}
 	if err := auth.CheckOAuth2Providers(cfg.Auth.OAuth2Providers); err != nil {

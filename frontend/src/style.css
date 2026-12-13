@@ -12,6 +12,8 @@
  * also holds in the production Docker image, which copies only ./frontend.
  */
 @source './';
+/* The add-ons in this repository, beside src/ (frontend/addons). */
+@source '../addons';
 
 @custom-variant dark (&:where(.dark, .dark *));
 @import '@fontsource-variable/inter';

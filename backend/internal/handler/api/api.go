@@ -82,6 +82,11 @@ type (
 		Teams     teamctrl.Controller
 		// TeamView is team mode: a team's shared work, read-only.
 		TeamView teamview.Controller
+		// AddOns are the add-ons that are on, which the web app shows.
+		AddOns []string
+		// AddOnRoutes are their routes, added after every core route so
+		// none of an add-on's paths or middleware takes one over.
+		AddOnRoutes []func(fiber.Router)
 		// AppConfig is the stored config, for the admin pages; nil, they have
 		// no config page.
 		AppConfig appconfig.Controller
@@ -146,6 +151,7 @@ type (
 		hooks            hookctrl.Controller
 		teams            teamctrl.Controller
 		teamView         teamview.Controller
+		addOns           []string
 		appConfig        appconfig.Controller
 		loginIcons       loginicon.Controller
 		oauth2Logins     []OAuth2Login
@@ -200,6 +206,7 @@ func New(p Params) (Handler, error) {
 		hooks:            p.Hooks,
 		teams:            p.Teams,
 		teamView:         p.TeamView,
+		addOns:           p.AddOns,
 		appConfig:        p.AppConfig,
 		loginIcons:       p.LoginIcons,
 		oauth2Logins:     p.OAuth2Logins,
@@ -252,6 +259,9 @@ func New(p Params) (Handler, error) {
 	}
 	if p.PushCtrl != nil {
 		h.registerPushRoutes(p.PushCtrl)
+	}
+	for _, add := range p.AddOnRoutes {
+		add(h.router)
 	}
 
 	return h, nil
@@ -455,11 +465,16 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "not authenticated"})
 		}
 		// Return full user info from locals
+		addOns := h.addOns
+		if addOns == nil {
+			addOns = []string{}
+		}
 		return c.JSON(fiber.Map{
 			"id":      userID,
 			"email":   getLocalString("user_email"),
 			"name":    getLocalString("user_name"),
 			"picture": getLocalString("user_picture"),
+			"addons":  addOns,
 		})
 	}
 }
