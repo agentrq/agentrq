@@ -15,7 +15,7 @@
       "sizes": ["any"]
     }
   ],
-  "version": "0.22.17",
+  "version": "0.22.18",
   "remotes": [
     {
       "type": "streamable-http",
