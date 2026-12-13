@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"gorm.io/gorm"
@@ -147,6 +148,9 @@ func recordTaskStateTransition(tx *gorm.DB, t model.Task, from, to model.TaskSta
 	}).Error; err != nil {
 		return err
 	}
+	if err := runHooks(hooks.taskChanged, func(f func(*gorm.DB, addon.Task) error) error { return f(tx, addOnTask(t)) }); err != nil {
+		return err
+	}
 	if !isClosedTaskState(to) {
 		return nil
 	}
@@ -184,7 +188,7 @@ func hasRequestStatus(metadata []byte) bool {
 // only, so nothing that reads the status behaves differently for it.
 func syncNeedsInput(tx *gorm.DB, taskID int64) error {
 	var t model.Task
-	err := tx.Select("id, user_id, workspace_id, status").Where("id = ?", taskID).Take(&t).Error
+	err := tx.Select("id, user_id, workspace_id, status, title, created_at, updated_at").Where("id = ?", taskID).Take(&t).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
 	}

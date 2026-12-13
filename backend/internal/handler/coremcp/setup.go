@@ -166,7 +166,7 @@ func (h *handler) serveSetupPage(w http.ResponseWriter, r *http.Request) {
 	_ = setupTemplate.Execute(w, setupPageData{
 		Endpoint: oauthIdentityFor(r).resource,
 		Logo:     logo,
-		Tools:    setupTools,
+		Tools:    setupToolsFor(h.addOns),
 	})
 }
 

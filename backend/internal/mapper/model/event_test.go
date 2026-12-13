@@ -22,9 +22,9 @@ func TestFromEventModelToEventEntity(t *testing.T) {
 
 func TestFromEventTriggerModelToEventTriggerEntity(t *testing.T) {
 	got := FromEventTriggerModelToEventTriggerEntity(model.EventTrigger{ID: 30, CreatedAt: at, UpdatedAt: at.Add(1), EventID: 10, WorkspaceID: 20,
-		UserID: 9, Title: "t", Body: "b", Assignee: "human", CronSchedule: "@daily", AllowAllCommands: true, EmitEventID: 11})
+		UserID: 9, Title: "t", Body: "b", Assignee: "human", CronSchedule: "@daily", AllowAllCommands: true, EmitEventID: 11, TargetKind: "box", TargetID: 7})
 	want := entity.EventTrigger{ID: 30, CreatedAt: at, UpdatedAt: at.Add(1), EventID: 10, WorkspaceID: 20,
-		UserID: 9, Title: "t", Body: "b", Assignee: "human", CronSchedule: "@daily", AllowAllCommands: true, EmitEventID: 11}
+		UserID: 9, Title: "t", Body: "b", Assignee: "human", CronSchedule: "@daily", AllowAllCommands: true, EmitEventID: 11, TargetKind: "box", TargetID: 7}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the trigger came out as %+v, want %+v", got, want)
 	}

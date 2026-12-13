@@ -24,6 +24,7 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/column"
@@ -135,26 +136,31 @@ type WorkspaceServer struct {
 	deleteMemory          DeleteMemoryFunc
 	skills                SkillStore
 	pano                  crud.PanoController
-	siteTools             SiteToolsBackend
-	recordToolCall        RecordToolCallFunc
-	updateToolCallStatus  UpdateToolCallStatusFunc
-	plans                 TaskPlanStore
-	agentSessions         AgentSessionStore
-	bus                   *eventbus.Bus
-	idgen                 idgen.Service
-	storage               storage.Service
-	pubsub                pubsub.Service
-	tokenSvc              auth.TokenService
-	autoAllowedToolsMu    sync.RWMutex
-	autoAllowedTools      []string
-	permissionRequestsMu  sync.RWMutex
-	permissionRequests    map[string]string // requestID -> sessionID
-	requestToolsMu        sync.RWMutex
-	requestTools          map[string]string // requestID -> toolName
-	requestParamsMu       sync.RWMutex
-	requestParams         map[string]*agentlink.PermissionRequest
-	sessionTasksMu        sync.RWMutex
-	sessionTasks          map[string]int64 // sessionID -> taskID
+	// addOnTools and addOnGets are the add-ons' parts, which Extend adds,
+	// and addOnActionTools their tools as help lists them.
+	addOnTools           []addon.Tool
+	addOnGets            []addon.WorkspaceGet
+	addOnActionTools     []ActionTool
+	siteTools            SiteToolsBackend
+	recordToolCall       RecordToolCallFunc
+	updateToolCallStatus UpdateToolCallStatusFunc
+	plans                TaskPlanStore
+	agentSessions        AgentSessionStore
+	bus                  *eventbus.Bus
+	idgen                idgen.Service
+	storage              storage.Service
+	pubsub               pubsub.Service
+	tokenSvc             auth.TokenService
+	autoAllowedToolsMu   sync.RWMutex
+	autoAllowedTools     []string
+	permissionRequestsMu sync.RWMutex
+	permissionRequests   map[string]string // requestID -> sessionID
+	requestToolsMu       sync.RWMutex
+	requestTools         map[string]string // requestID -> toolName
+	requestParamsMu      sync.RWMutex
+	requestParams        map[string]*agentlink.PermissionRequest
+	sessionTasksMu       sync.RWMutex
+	sessionTasks         map[string]int64 // sessionID -> taskID
 
 	requestTaskIDsMu      sync.RWMutex
 	requestTaskIDs        map[string]int64 // requestID -> taskID (resolved at request time)
@@ -609,12 +615,7 @@ func NewWorkspaceServer(
 		InputSchema: ActionInputSchema[SkillsParams](ps.skillsActions()),
 	}, ps.handleSkills)
 
-	mcp.AddTool(mcpSrv, &mcp.Tool{
-		Name:        "workspace",
-		Description: WorkspaceToolDescription,
-		Annotations: mcphint.Write("This workspace and its events"),
-		InputSchema: ActionInputSchema[WorkspaceParams](ps.workspaceActions()),
-	}, ps.handleWorkspace)
+	ps.addWorkspaceTool(mcpSrv)
 
 	mcp.AddTool(mcpSrv, &mcp.Tool{
 		Name:        "pano",
@@ -639,7 +640,7 @@ func NewWorkspaceServer(
 	ps.serveBuiltinSkills(mcpSrv)
 
 	// Add middleware to handle incoming notifications (like permission_request)
-	mcpSrv.AddReceivingMiddleware(ps.notificationMiddleware, ps.discoverCacheMiddleware, ActionToolsMiddleware(actionToolNames, legacyTools))
+	mcpSrv.AddReceivingMiddleware(ps.notificationMiddleware, ps.discoverCacheMiddleware, ActionToolsMiddleware(ps.isActionTool, legacyTools))
 	mcpSrv.AddReceivingMiddleware(ToolErrorsMiddleware(ps.emitToolError))
 
 	cp := http.NewCrossOriginProtection()
@@ -2149,6 +2150,11 @@ func (ps *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.Call
 
 	content := fmt.Sprintf("Workspace: %s\nDescription: %s\n\nTask Statistics:\n- Not Started: %d\n- Ongoing: %d\n- Completed: %d\n- Rejected: %d\n- Blocked: %d",
 		name, desc, stats["notstarted"], stats["ongoing"], stats["completed"], stats["rejected"], stats["blocked"])
+	more, err := ps.addOnGetText(ctx, req)
+	if err != nil {
+		return toolError("%s", err.Error()), nil, nil
+	}
+	content += more
 
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: content}},

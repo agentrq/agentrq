@@ -54,6 +54,10 @@ func (c *controller) ensureActiveWorkspace(ctx context.Context, id int64, userID
 }
 
 func (c *controller) CreateTask(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
+	return c.CreateTaskStoring(ctx, req, nil)
+}
+
+func (c *controller) CreateTaskStoring(ctx context.Context, req entity.CreateTaskRequest, store TaskStore) (*entity.CreateTaskResponse, error) {
 	// Refused before the limiter, so a malformed request costs no quota.
 	if !validAssignee(req.Task.Assignee) {
 		return nil, entity.ErrInvalidAssignee
@@ -183,6 +187,8 @@ func (c *controller) CreateTask(ctx context.Context, req entity.CreateTaskReques
 	if req.PanoDocID != 0 {
 		link := model.PanoDocTask{ID: c.idgen.NextID(), CreatedAt: now, UserID: userID, DocID: req.PanoDocID, TaskID: taskID, WorkspaceID: m.WorkspaceID}
 		created, err = c.repository.CreateTaskLinkingPanoDoc(ctx, m, link, now.UTC())
+	} else if store != nil {
+		created, err = c.repository.CreateTaskStoring(ctx, m, store)
 	} else {
 		created, err = c.repository.CreateTask(ctx, m)
 	}
@@ -612,6 +618,7 @@ func (c *controller) RespondToTask(ctx context.Context, req entity.RespondToTask
 		if err := c.repository.CreateMessage(ctx, msg); err != nil {
 			return nil, err
 		}
+		c.heardMessage(ctx, m, msg)
 		c.emitEvent(ctx, entity.CRUDEvent{
 			Action:       entity.ActionMessageCreate,
 			WorkspaceID:  req.WorkspaceID,
@@ -1005,6 +1012,7 @@ func (c *controller) postHumanMessage(ctx context.Context, workspaceID int64, m 
 // humanMessagePosted announces the person's stored message and resumes its
 // task.
 func (c *controller) humanMessagePosted(ctx context.Context, workspaceID int64, m model.Task, msg model.Message) (entity.Task, error) {
+	c.heardMessage(ctx, m, msg)
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionMessageCreate,
 		WorkspaceID:  workspaceID,
@@ -1104,7 +1112,7 @@ func (c *controller) DeleteTask(ctx context.Context, req entity.DeleteTaskReques
 func (c *controller) UpdateMessageMetadata(ctx context.Context, req entity.UpdateMessageMetadataRequest) error {
 	// Let's verify task access
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
-	_, err := c.repository.GetTaskRow(ctx, req.WorkspaceID, req.TaskID, uid)
+	t, err := c.repository.GetTaskRow(ctx, req.WorkspaceID, req.TaskID, uid)
 	if err != nil {
 		return err
 	}
@@ -1116,6 +1124,14 @@ func (c *controller) UpdateMessageMetadata(ctx context.Context, req entity.Updat
 
 	if err := c.repository.UpdateMessageMetadata(ctx, req.TaskID, req.MessageID, b); err != nil {
 		return err
+	}
+	// A card changed in place, by the person: it carries only the card,
+	// since its text was heard when it was written. Another task's message
+	// changed nothing.
+	if modelMapper.AddOnCard(b) != nil {
+		if m, err := c.repository.SystemGetMessage(ctx, req.MessageID); err == nil && m.TaskID == req.TaskID {
+			c.heardMessage(ctx, t, model.Message{ID: req.MessageID, TaskID: req.TaskID, Sender: "human", Metadata: b})
+		}
 	}
 	c.emitEvent(ctx, entity.CRUDEvent{
 		Action:       entity.ActionMessageUpdate,

@@ -34,5 +34,7 @@ func FromEventTriggerModelToEventTriggerEntity(m model.EventTrigger) entity.Even
 		CronSchedule:     m.CronSchedule,
 		AllowAllCommands: m.AllowAllCommands,
 		EmitEventID:      m.EmitEventID,
+		TargetKind:       m.TargetKind,
+		TargetID:         m.TargetID,
 	}
 }

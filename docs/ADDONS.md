@@ -66,11 +66,52 @@ func init() {
   - `DataDir`, a folder of the add-on's own that outlives a restart.
   - `Count`, one of the add-on's `Telemetry` actions, counted as the server's
     `addon` action under `<name>.<action>`.
+  - `Caller`, who makes the change a context carries: its origin (`api`,
+    `mcp`, …), and the workspace and agent when an agent makes it.
+  - `CreateTask`, a task made as the new task form makes one, the add-on's
+    rows saved by `store` in the same transaction; its events follow once it
+    commits. What the server refuses for a reason a person should read (a
+    limit, an assignee that is not valid) is an `*addon.Refusal`, with the
+    status and message its own REST API answers: answer it with those.
+  - `AgentNames`, the names of the agents changes are put down to, as the
+    server names them: one that just connected too, before its row is
+    written.
+  - `Live`, a change told to a user's open pages; `Listening` and
+    `AnyListening` say whether anyone would hear it.
 - `License` and `LicenseURL` name the add-on's license when it is not the
   server's: the admin config page warns of it on the add-on's block.
   `LicenseEmail`, a bare address, and `LicenseSubject` say whom to ask for
   another license, and the warning offers them as a mail link; an add-on
   that names a license must name its email too.
+- `Hooks` run inside the transaction of the server's own change (a task's
+  status, a task moved to another workspace, a deleted task or workspace, a
+  member leaving a team, …). A hook's error rolls the change back.
+  `TaskChanged` follows a change of status only, with the task as that
+  change left it; `TaskMoved` follows a task moved by a person or by its fork
+  merging into the parent, with the workspace it came from. They are set on
+  `AddOn`, not built, and run whether the add-on is on or not: its tables are
+  there either way, so its rows follow the server's while it is off. To tell of what a hook changed,
+  use `addon.AfterCommit(tx, f)`: `f` runs once the change commits, never if
+  it rolls back. With the add-on off, `Build` has not run: `f` has no
+  `Host` to tell through then, and should do nothing.
+- `Parts` may also add:
+  - `Messages`, each message saved on a task: a reply, an edit, or a card
+    updated in place, which carries only the card.
+  - `WorkspaceTools` and `SupervisorTools`, MCP tools on every workspace's
+    server and on the account's supervisor server. Make each action with
+    `addon.NewToolAction`; the server counts the call and runs it as the
+    agent calling, and an error is the tool's answer. A tool's `Reference`
+    is served beside the built-in skill as `references/<name>.md`. A name is
+    lower case letters, and no tool's of either server, nor another
+    add-on's; a call is counted as `<add-on>.<tool>`.
+  - `WorkspaceGet`, a line of the workspace tool's `get`.
+    `SupervisorInstructions`, a line of the supervisor's instructions.
+  - `Triggers`, a target an event trigger may name in place of a workspace,
+    as `targetKind` (the target's `Kind`, lower case letters, one add-on's
+    alone) and `targetId`. `Check` refuses a trigger before it is saved,
+    `Fire` makes the work when its event fires, and `Made` lists what it
+    made under `Key` in the event's task listing (`made`). An add-on deletes
+    the triggers into a target it deletes, from `addon.TriggersTable`.
 - A route that takes a workspace id checks it first:
   `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
   (owned, shared with the user's team, or a fork of either), and a route

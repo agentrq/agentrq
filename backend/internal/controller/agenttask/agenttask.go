@@ -15,6 +15,7 @@ import (
 
 	"github.com/mustafaturan/monoflake"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -43,6 +44,16 @@ type Deps struct {
 	Writers Writers
 	// Names files the names a task's agent session runs on.
 	Names Names
+	// Messages hears each message the agent saves on a task, for the
+	// add-ons that are on; nil hears none.
+	Messages func(ctx context.Context, m addon.Message)
+}
+
+// heard tells the add-ons of message m, saved on task t.
+func (c Controller) heard(ctx context.Context, t model.Task, m model.Message) {
+	if c.Messages != nil {
+		c.Messages(ctx, modelMapper.FromMessageModelToAddOnMessage(ctx, t, m))
+	}
 }
 
 // Controller is one workspace's tasks, as its agent changes them.

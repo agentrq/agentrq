@@ -2838,7 +2838,7 @@ paths:
                     items: { $ref: '#/components/schemas/EventTrigger' }
     post:
       tags: [Events]
-      summary: Subscribe a workspace to an event
+      summary: Subscribe a workspace, or an add-on's target, to an event
       description: |
         `{{EVENT_PAYLOAD}}` and `{{EVENT_FAQ}}` are substituted into `body`
         when the trigger fires. The title is static text and is never
@@ -2857,6 +2857,7 @@ paths:
                 type: object
                 properties:
                   eventTrigger: { $ref: '#/components/schemas/EventTrigger' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/InvalidPayload' }
 
   /events/{id}/triggers/{triggerID}:
@@ -2896,12 +2897,24 @@ paths:
     get:
       tags: [Events]
       summary: Tasks spawned by this event
+      description: |
+        `made` is what the triggers into add-ons' targets made of the
+        event, under each target's key; it is left out when no add-on that
+        is on lists any.
       responses:
         '200':
           description: OK
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/TaskList' }
+              schema:
+                type: object
+                properties:
+                  tasks:
+                    type: array
+                    items: { $ref: '#/components/schemas/Task' }
+                  made:
+                    type: object
+                    additionalProperties: true
 
   # ── Hooks ───────────────────────────────────────────────────────────────────
   /hooks:
@@ -5010,6 +5023,7 @@ components:
         owner: { $ref: '#/components/schemas/TeamOwner' }
         forkOfId: { type: string, description: 'The parent, for a fork.' }
         teamWorkspaceId: { type: string, description: 'The team workspace it is shared into, whose skills are at `/teams/{teamId}/team-workspaces/{teamWorkspaceId}/skills`.' }
+        tasks: { type: boolean, description: 'Whether the team reads its tasks: its share holds none back.' }
     TeamTask:
       description: A task in team mode. The `url` of each of its files, and of its messages' files, is the team's attachment route.
       allOf:
@@ -6136,14 +6150,23 @@ components:
 
     EventTrigger:
       type: object
+      description: |
+        Creates a task in `workspaceId`, or has an add-on make its work in
+        its target, `targetKind` and `targetId`: one or the other, the other
+        left out. A trigger into a target has no assignee, schedule,
+        command rule or event to emit.
       properties:
         id: { type: string }
         createdAt: { type: string, format: date-time }
         eventId: { type: string }
         workspaceId: { type: string }
+        targetKind:
+          type: string
+          description: The kind of an add-on's target, such as one an add-on that is on names.
+        targetId: { type: string }
         title: { type: string }
         body: { type: string }
-        assignee: { type: string, enum: [human, agent] }
+        assignee: { type: string, enum: [human, agent, ''] }
         cronSchedule: { type: string }
         allowAllCommands: { type: boolean }
         emitEventId:
@@ -6154,8 +6177,16 @@ components:
 
     EventTriggerInput:
       type: object
+      description: |
+        Names `workspaceId`, or `targetKind` and `targetId`, not both. A
+        trigger into a target takes no `emitEventId`, and its `assignee`,
+        `cronSchedule` and `allowAllCommands` are dropped. An unknown kind,
+        or a target its add-on refuses, is answered 422; one it does not
+        have, 404.
       properties:
         workspaceId: { type: string }
+        targetKind: { type: string }
+        targetId: { type: string }
         title: { type: string }
         body: { type: string }
         assignee: { type: string, enum: [human, agent] }

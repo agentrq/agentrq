@@ -15,6 +15,16 @@
 import { marked } from 'marked';
 
 import '../utils/markedAutolinks';
+import { GITHUB_MARK } from '../utils/githubConnect';
+
+// The GitLab mark, from Simple Icons (CC0).
+const GITLAB_MARK = 'm23.6004 9.5927-.0337-.0862L20.3.9814a.851.851 0 0 0-.3362-.405.8748.8748 0 0 0-.9997.0539.8748.8748 0 0 0-.29.4399l-2.2055 6.748H7.5375l-2.2057-6.748a.8573.8573 0 0 0-.29-.4412.8748.8748 0 0 0-.9997-.0537.8585.8585 0 0 0-.3362.4049L.4332 9.5015l-.0325.0862a6.0657 6.0657 0 0 0 2.0119 7.0105l.0113.0087.03.0213 4.976 3.7264 2.462 1.8633 1.4995 1.1321a1.0085 1.0085 0 0 0 1.2197 0l1.4995-1.1321 2.4619-1.8633 5.006-3.7489.0125-.01a6.0682 6.0682 0 0 0 2.0094-7.003z';
+
+/** The host's mark a numbered link (`classifyLink`'s `mark`) is drawn with, as a 24-unit path. */
+export const LINK_MARKS = { github: GITHUB_MARK, gitlab: GITLAB_MARK };
+
+/** The chain a link without a host's mark is drawn with, as a 24-unit stroke path. */
+export const LINK_ICON = 'M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1';
 
 /** The groups, in the order the panel lists them. */
 export const LINK_GROUPS = [
@@ -32,8 +42,11 @@ const GITHUB_KINDS = { pull: 'pr', issues: 'issue', 'actions/runs': 'run' };
 // self-hosted GitLab is recognised too; the namespace may hold subgroups.
 const GITLAB_ITEM = /^\/(.+)\/([^/]+)\/-\/(merge_requests|issues|work_items|pipelines)\/(\d+)(?:\/|$)/;
 const GITLAB_KINDS = { merge_requests: 'pr', issues: 'issue', work_items: 'issue', pipelines: 'run' };
+// A teammate's task in team mode is the same task (TEAM_PREFIX drops the team).
 const TASK_PATHS = [/^\/workspaces\/([^/]+)\/tasks\/([^/]+)\/?$/, /^\/tasks\/[^/]+\/([^/]+)\/([^/]+)\/?$/];
 const PANO_PATH = /^\/pano\/([^/]+)\/?$/;
+// A page under a team (`/teams/<id>/pano/<doc>`) is the same page as without it.
+const TEAM_PREFIX = /^\/teams\/[^/]+(?=\/)/;
 
 // Messages keep their objects while the task is open, so each is lexed once,
 // and again only if its text changes.
@@ -118,8 +131,9 @@ export function pathTitle(pathname) {
  *
  * @param {{ href: string, text?: string }} link
  * @param {string} origin this server's origin; a relative link is resolved against it
+ * @param {Array<{ kind: string, pattern: RegExp }>} linkPaths the add-ons' pages of this server, as src/addons.js's `linkPaths` gives them
  */
-export function classifyLink(link, origin) {
+export function classifyLink(link, origin, linkPaths = []) {
   let url;
   try {
     url = new URL(link.href, origin);
@@ -152,13 +166,19 @@ export function classifyLink(link, origin) {
 
   if (url.origin === origin) {
     const to = url.pathname + url.search + url.hash;
+    const path = url.pathname.replace(TEAM_PREFIX, '');
     for (const pattern of TASK_PATHS) {
-      const task = url.pathname.match(pattern);
+      const task = path.match(pattern);
       if (task && task[2] !== 'new') {
         return { kind: 'task', key: `${task[1]}/${task[2]}`, to, taskId: task[2], label: text || task[2] };
       }
     }
-    const pano = url.pathname.match(PANO_PATH);
+    // An add-on's path keeps its team, so it is read before the prefix is dropped.
+    for (const { kind, pattern } of linkPaths) {
+      const page = url.pathname.match(pattern);
+      if (page) return { kind, key: page.slice(1).join('/'), to, label: text || page.at(-1) };
+    }
+    const pano = path.match(PANO_PATH);
     if (pano && pano[1] !== 'new' && pano[1] !== 'chat') {
       return { kind: 'pano', key: pano[1], to, label: text || pano[1] };
     }
@@ -177,10 +197,10 @@ export function classifyLink(link, origin) {
  * Pano links, by their title, whether or not the conversation mentions them.
  *
  * @param {{ body?: string, messages?: Array<{ text?: string }> }} task
- * @param {{ origin: string, taskId?: string, panoDocs?: Array<{ id: string, title: string }> }} context
+ * @param {{ origin: string, taskId?: string, panoDocs?: Array<{ id: string, title: string }>, linkPaths?: Array<{ kind: string, pattern: RegExp }> }} context
  * @returns {{ total: number, groups: Array<{ kind: string, label: string, links: object[] }> }}
  */
-export function taskLinks(task, { origin, taskId, panoDocs = [] }) {
+export function taskLinks(task, { origin, taskId, panoDocs = [], linkPaths = [] }) {
   const links = [...linksInText(task?.body), ...(task?.messages || []).flatMap(messageLinks)];
   // Each listed link by kind and key, and whether its label is a title.
   const seen = new Map();
@@ -192,7 +212,7 @@ export function taskLinks(task, { origin, taskId, panoDocs = [] }) {
     byKind.pano.push(entry);
   }
   for (const link of links) {
-    const found = classifyLink(link, origin);
+    const found = classifyLink(link, origin, linkPaths);
     if (!found || (found.kind === 'task' && found.taskId === taskId)) continue;
     const titled = Boolean(readableText(link));
     const listed = seen.get(`${found.kind} ${found.key}`);
@@ -208,6 +228,18 @@ export function taskLinks(task, { origin, taskId, panoDocs = [] }) {
     byKind[found.kind].push(found);
   }
 
-  const groups = LINK_GROUPS.map((g) => ({ ...g, links: byKind[g.kind] })).filter((g) => g.links.length);
+  return groupLinks(Object.values(byKind).flat());
+}
+
+/**
+ * Links already read (each with the `kind` `classifyLink` gives it) in
+ * `LINK_GROUPS`' groups and order, each group keeping the links' own order;
+ * an empty group is left out.
+ *
+ * @param {Array<{ kind: string }>} links
+ * @returns {{ total: number, groups: Array<{ kind: string, label: string, links: object[] }> }}
+ */
+export function groupLinks(links) {
+  const groups = LINK_GROUPS.map((g) => ({ ...g, links: links.filter((l) => l.kind === g.kind) })).filter((g) => g.links.length);
   return { total: groups.reduce((n, g) => n + g.links.length, 0), groups };
 }

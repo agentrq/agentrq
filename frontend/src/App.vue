@@ -564,6 +564,7 @@ import { fetchUser, fetchWorkspaces, API_BASE_URL, TELEMETRY_UI_COPY_CODE, TELEM
 // The whole module, because the WebMCP catalogue mirrors it function for
 // function — naming each one here would be a second list to keep in step.
 import * as api from './api'
+import { addOnApi, addOnsOn } from './addons'
 import { useToasts } from './composables/useToasts'
 import { useEventBus } from './useEventBus'
 import { duplicateNotice, profileDisplay } from './composables/useProfileDisplay'
@@ -1331,7 +1332,9 @@ const loadUser = async () => {
 async function offerWebMCPTools() {
   if (webmcp) return
   try {
-    webmcp = await connectWebMCP({ api, router })
+    // The add-ons' calls and tools too, of those that are on.
+    const addOns = addOnsOn(user.value)
+    webmcp = await connectWebMCP({ api: { ...api, ...addOnApi(addOns) }, router, addOns })
   } catch (err) {
     // An agent-facing extra must never cost the person their interface.
     console.error('Failed to register WebMCP tools:', err)

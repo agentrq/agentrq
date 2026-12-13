@@ -18,6 +18,19 @@ import { useToasts } from './useToasts';
 
 const TEAM_PREFIX = /^\/teams\/([^/]+)(?=\/|$)/;
 
+// The add-ons' team sections (src/addons.js hands them over as it loads).
+const sections = [];
+
+/** Adds team sections, `[{ pattern, landing, editable, nav }]`. */
+export function addTeamSections(list) {
+  sections.push(...list);
+}
+
+/** The add-on team section a page is in, by its path without the team ('/things/1'), or null. */
+export function teamSectionAt(path) {
+  return sections.find((s) => s.pattern.test(path)) ?? null;
+}
+
 /** The team a route shows, '' in Me mode. */
 /** The team icon's SVG path: the Team switch, and a team skill in the `/` menu. */
 export const TEAM_ICON = 'M18 18.72a9.094 9.094 0 003.741-.479 3 3 0 00-4.682-2.72m.94 3.198l.001.031c0 .225-.012.447-.037.666A11.944 11.944 0 0112 21c-2.17 0-4.207-.576-5.963-1.584A6.062 6.062 0 016 18.719m12 0a5.971 5.971 0 00-.941-3.197m0 0A5.995 5.995 0 0012 12.75a5.995 5.995 0 00-5.058 2.772m0 0a3 3 0 00-4.681 2.72 8.986 8.986 0 003.74.477m.94-3.197a5.971 5.971 0 00-.94 3.197M15 6.75a3 3 0 11-6 0 3 3 0 016 0zm6 3a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0zm-13.5 0a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z';
@@ -119,7 +132,8 @@ export function lastPage(teamId, storage = globalThis.sessionStorage) {
 /**
  * Where the Me | Team switch takes the page on screen, `route`, into team
  * `teamId` ('' for Me): the same page when both modes have it (Kanban, Pano,
- * a task list, a workspace yours or shared under its name), else the last page
+ * a task list, a workspace yours or shared under its name; an add-on's team
+ * section from one team to another), else the last page
  * seen there in this tab, else that mode's home. `mine` is your workspaces,
  * `shared` the target team's.
  */
@@ -128,6 +142,10 @@ export function switchTarget(route, teamId, { mine = [], shared = [], storage } 
   const into = (rest, query) => ({ path: teamId ? teamPath(teamId, rest) : rest, ...(query && { query }) });
   if (path.startsWith('/kanban')) return into('/kanban');
   if (path.startsWith('/pano')) return into('/pano');
+  // Only a team has an add-on's team sections: the same section's landing in
+  // another team, or Me's last page.
+  const section = teamSectionAt(path);
+  if (teamId && section) return into(section.landing);
   // The workspace on screen: by its name in a team, by its id in Me.
   const wsId = /^\/workspaces\/([^/]+)/.exec(path)?.[1];
   const ws = wsId ? mine.find((w) => String(w.id) === wsId) : null;

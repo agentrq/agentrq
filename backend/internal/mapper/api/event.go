@@ -93,7 +93,8 @@ func FromHTTPRequestToCreateEventTriggerRequestEntity(c fiber.Ctx) *entity.Creat
 		return nil
 	}
 	workspaceID := monoflake.IDFromBase62(payload.WorkspaceID).Int64()
-	if payload.Title == "" || workspaceID == 0 {
+	targetID := monoflake.IDFromBase62(payload.TargetID).Int64()
+	if payload.Title == "" || workspaceID == 0 && targetID == 0 {
 		return nil
 	}
 	assignee := payload.Assignee
@@ -109,6 +110,8 @@ func FromHTTPRequestToCreateEventTriggerRequestEntity(c fiber.Ctx) *entity.Creat
 		CronSchedule:     payload.CronSchedule,
 		AllowAllCommands: payload.AllowAllCommands,
 		EmitEventID:      monoflake.IDFromBase62(payload.EmitEventID).Int64(),
+		TargetKind:       payload.TargetKind,
+		TargetID:         targetID,
 	}
 }
 
@@ -127,7 +130,8 @@ func FromHTTPRequestToUpdateEventTriggerRequestEntity(c fiber.Ctx) *entity.Updat
 		return nil
 	}
 	workspaceID := monoflake.IDFromBase62(payload.WorkspaceID).Int64()
-	if payload.Title == "" || workspaceID == 0 {
+	targetID := monoflake.IDFromBase62(payload.TargetID).Int64()
+	if payload.Title == "" || workspaceID == 0 && targetID == 0 {
 		return nil
 	}
 	assignee := payload.Assignee
@@ -143,6 +147,8 @@ func FromHTTPRequestToUpdateEventTriggerRequestEntity(c fiber.Ctx) *entity.Updat
 		CronSchedule:     payload.CronSchedule,
 		AllowAllCommands: payload.AllowAllCommands,
 		EmitEventID:      monoflake.IDFromBase62(payload.EmitEventID).Int64(),
+		TargetKind:       payload.TargetKind,
+		TargetID:         targetID,
 	}
 }
 
@@ -181,7 +187,7 @@ func FromListTasksFromEventResponseEntityToHTTPResponse(rs *entity.ListTasksFrom
 	for i, t := range rs.Tasks {
 		tasks[i] = FromEntityTaskToView(t)
 	}
-	payload, _ := json.Marshal(view.ListTasksResponse{Tasks: tasks})
+	payload, _ := json.Marshal(view.EventTasksResponse{Tasks: tasks, Made: rs.Made})
 	return payload
 }
 
@@ -202,7 +208,7 @@ func fromEntityEventTriggerToView(t entity.EventTrigger) view.EventTrigger {
 		ID:               monoflake.ID(t.ID).String(),
 		CreatedAt:        t.CreatedAt,
 		EventID:          monoflake.ID(t.EventID).String(),
-		WorkspaceID:      monoflake.ID(t.WorkspaceID).String(),
+		TargetKind:       t.TargetKind,
 		Title:            t.Title,
 		Body:             t.Body,
 		Assignee:         t.Assignee,
@@ -211,6 +217,11 @@ func fromEntityEventTriggerToView(t entity.EventTrigger) view.EventTrigger {
 	}
 	if t.EmitEventID != 0 {
 		v.EmitEventID = monoflake.ID(t.EmitEventID).String()
+	}
+	if t.TargetKind == "" {
+		v.WorkspaceID = monoflake.ID(t.WorkspaceID).String()
+	} else {
+		v.TargetID = monoflake.ID(t.TargetID).String()
 	}
 	return v
 }

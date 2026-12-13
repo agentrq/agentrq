@@ -198,6 +198,11 @@ type (
 		CronSchedule     string `gorm:"type:varchar(64)"`
 		AllowAllCommands bool   `gorm:"default:false"`
 		EmitEventID      int64  `gorm:"index:idx_event_triggers_emit_event_id"` // event this trigger's task emits on completion
+		// TargetKind names an add-on's target the trigger makes its work in,
+		// TargetID, in place of a task in WorkspaceID, which is 0 then; ''
+		// for a workspace's trigger.
+		TargetKind string `gorm:"type:varchar(32);not null;default:'';index:idx_event_triggers_target,priority:1"`
+		TargetID   int64  `gorm:"not null;default:0;index:idx_event_triggers_target,priority:2"`
 	}
 
 	// Workflow is a named, self-contained graph of events and workspaces
@@ -1214,6 +1219,8 @@ const (
 	SubActionIDMCPFollowUpTask
 	// The workspace task tool's updateBody action.
 	SubActionIDMCPUpdateTaskBody
+	// A tool of an add-on's, which only Prometheus names.
+	SubActionIDMCPAddOnTool
 )
 
 // ForkSettings is the one list of what a workspace fork inherits from its

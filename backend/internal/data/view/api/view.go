@@ -591,6 +591,13 @@ type (
 		Tasks []Task `json:"tasks"`
 	}
 
+	// EventTasksResponse is what an event's triggers made: its tasks, and
+	// what the add-ons' triggers made, by each target's key.
+	EventTasksResponse struct {
+		Tasks []Task         `json:"tasks"`
+		Made  map[string]any `json:"made,omitempty"`
+	}
+
 	RespondToTaskRequest struct {
 		Response TaskResponse `json:"response"`
 	}
@@ -1049,11 +1056,15 @@ type (
 
 	// EventTrigger views
 
+	// EventTrigger makes a task in WorkspaceID, or its work in an add-on's
+	// target, TargetKind's TargetID: one of the two, the other left out.
 	EventTrigger struct {
 		ID               string    `json:"id"`
 		CreatedAt        time.Time `json:"createdAt"`
 		EventID          string    `json:"eventId"`
-		WorkspaceID      string    `json:"workspaceId"`
+		WorkspaceID      string    `json:"workspaceId,omitempty"`
+		TargetKind       string    `json:"targetKind,omitempty"`
+		TargetID         string    `json:"targetId,omitempty"`
 		Title            string    `json:"title"`
 		Body             string    `json:"body"`
 		Assignee         string    `json:"assignee"`
@@ -1063,7 +1074,9 @@ type (
 	}
 
 	CreateEventTriggerRequest struct {
-		WorkspaceID      string `json:"workspaceId"`
+		WorkspaceID      string `json:"workspaceId,omitempty"`
+		TargetKind       string `json:"targetKind,omitempty"`
+		TargetID         string `json:"targetId,omitempty"`
 		Title            string `json:"title"`
 		Body             string `json:"body"`
 		Assignee         string `json:"assignee"`
@@ -1077,7 +1090,9 @@ type (
 	}
 
 	UpdateEventTriggerRequest struct {
-		WorkspaceID      string `json:"workspaceId"`
+		WorkspaceID      string `json:"workspaceId,omitempty"`
+		TargetKind       string `json:"targetKind,omitempty"`
+		TargetID         string `json:"targetId,omitempty"`
 		Title            string `json:"title"`
 		Body             string `json:"body"`
 		Assignee         string `json:"assignee"`

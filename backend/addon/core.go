@@ -1,0 +1,143 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package addon
+
+import (
+	"time"
+
+	"gorm.io/gorm"
+)
+
+// Hooks are an add-on's part in the server's own changes. Each runs inside
+// the transaction of the change it follows, on tx, so the add-on's rows move
+// with the server's or not at all; an error rolls the change back. A nil
+// hook does nothing. They run for every add-on registered, on or off, in
+// the order the add-ons registered: they are set with AddOn, not built.
+//
+// A hook writes only the add-on's own tables, and reads what it needs in tx:
+// it must not start another transaction, nor publish anything itself, since
+// the change may still roll back. It tells of its change with AfterCommit.
+// With the add-on off there is no Host, and nothing to tell: what f does
+// with one, it does only once Build has run.
+type Hooks struct {
+	// TaskChanged follows a task whose status changed, its row held; a
+	// change that leaves the status runs none. t's other fields are as of
+	// that change.
+	TaskChanged func(tx *gorm.DB, t Task) error
+	// TaskMoved follows a task moved to another workspace from
+	// fromWorkspaceID, its row held: moved by a person, or by its fork
+	// merging into the parent.
+	TaskMoved func(tx *gorm.DB, t Task, fromWorkspaceID int64) error
+	// TaskDeleting runs first when a task is deleted; tasks selects its row
+	// from the tasks table. userID deletes it, at at.
+	TaskDeleting func(tx *gorm.DB, tasks *gorm.DB, userID int64, at time.Time) error
+	// TasksDeleted runs once the rows naming the deleted tasks are gone,
+	// before the tasks' own; taskIDs is a subquery or a slice of their ids.
+	TasksDeleted func(tx *gorm.DB, taskIDs any) error
+	// WorkspaceArchived follows a workspace archived by userID at at.
+	WorkspaceArchived func(tx *gorm.DB, workspaceID, userID int64, at time.Time) error
+	// WorkspaceDeleting runs first when a workspace is deleted, and
+	// WorkspaceDeleted after its row is gone, whose lock an add-on's change
+	// to the workspace may wait on.
+	WorkspaceDeleting func(tx *gorm.DB, workspaceID, userID int64, at time.Time) error
+	WorkspaceDeleted  func(tx *gorm.DB, workspaceID int64) error
+	// WorkspaceIDReset moves what userID's workspace oldID made, in the
+	// add-on's tables, to newID.
+	WorkspaceIDReset func(tx *gorm.DB, userID, oldID, newID int64) error
+	// TeamDeleting runs before a team's rows go.
+	TeamDeleting func(tx *gorm.DB, teamID int64) error
+	// MemberLeaving runs once userID is out of the team, which they left or
+	// callerID removed them from, before their shares go.
+	MemberLeaving func(tx *gorm.DB, teamID, callerID, userID int64, at time.Time) error
+	// WorkspaceUnshared runs when a workspace stops being shared with a
+	// team, or its tasks, shared until then, are held back from the team.
+	WorkspaceUnshared func(tx *gorm.DB, teamID, workspaceID, userID int64, at time.Time) error
+	// PanoDocUnshared runs when a Pano doc leaves a team, or every team, as
+	// it is deleted, when teamID is 0.
+	PanoDocUnshared func(tx *gorm.DB, teamID, docID int64) error
+}
+
+// Task is a task as a hook and Host.CreateTask give it.
+type Task struct {
+	ID int64
+	// UserID is its owner's id, and WorkspaceID its workspace's.
+	UserID      int64
+	WorkspaceID int64
+	Title       string
+	// Status is one of notstarted, ongoing, blocked, completed, rejected
+	// and cron.
+	Status    string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// NewTask is a task Host.CreateTask creates. It is created as any task is:
+// the account's limits, the workspace's checks and defaults, then its
+// events.
+type NewTask struct {
+	// UserID is the account that creates it, in its own workspace or one
+	// shared with it, WorkspaceID.
+	UserID      int64
+	WorkspaceID int64
+	Title       string
+	Body        string
+	// Assignee is agent or human; empty is agent.
+	Assignee string
+	// BySupervisor creates it as the account's supervisor agent does.
+	BySupervisor bool
+	// AllowAllCommands lets its agent run commands without asking, and
+	// ClearContext starts that agent afresh, as the new task form offers.
+	AllowAllCommands bool
+	ClearContext     bool
+	// ChosenAgent, ChosenModel and ChosenEffort are the agent, model and
+	// effort picked for it, by name; empty leaves the workspace's.
+	ChosenAgent  string
+	ChosenModel  string
+	ChosenEffort string
+}
+
+// Message is a message saved on a task, as Parts.Messages hears it.
+type Message struct {
+	ID     int64
+	TaskID int64
+	// UserID owns the task, in WorkspaceID.
+	UserID      int64
+	WorkspaceID int64
+	// Sender is human or agent.
+	Sender string
+	Text   string
+	// Card is the message's A2UI card, as JSON, when it has one.
+	Card []byte
+	// ByWorkspaceID is the workspace whose agent wrote it, and AgentID that
+	// agent; 0 when it is none.
+	ByWorkspaceID int64
+	AgentID       int64
+}
+
+// Caller is who makes the change a context carries.
+type Caller struct {
+	// Origin is how it came in: api, mcp, scheduler, slack, or invalid when
+	// the server did it of its own accord.
+	Origin string
+	// WorkspaceID is the workspace whose agent makes it, and AgentID that
+	// agent; 0 when a person does.
+	WorkspaceID int64
+	AgentID     int64
+}
+
+// FromAgent is whether an agent makes the change: over MCP, or named.
+func (c Caller) FromAgent() bool { return c.Origin == "mcp" || c.AgentID != 0 }
+
+// LiveEvent is a change a user's open pages are told of, over the stream
+// they follow.
+type LiveEvent struct {
+	// Type names the change, for the page to act on: name an add-on's so
+	// that no core event has it, as team.project.updated.
+	Type string
+	// TeamID is the team it is in, if any, for a page of that team.
+	TeamID int64
+	// Payload is sent as JSON.
+	Payload any
+}

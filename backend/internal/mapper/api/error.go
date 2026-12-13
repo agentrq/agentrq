@@ -29,6 +29,18 @@ type httpError struct {
 }
 
 func FromErrorToHTTPResponse(err error) ([]byte, int) {
+	code, msg := FromErrorToStatus(err)
+	e := httpError{}
+	e.Error.Code = code
+	e.Error.Message = msg
+
+	b, _ := json.Marshal(e)
+	return b, code
+}
+
+// FromErrorToStatus is the status and message the REST API answers err
+// with: 500 and a message that says nothing for an error it does not know.
+func FromErrorToStatus(err error) (int, string) {
 	code := http.StatusInternalServerError
 	msg := "internal server error"
 
@@ -42,6 +54,7 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	var a2uiErr *entity.A2uiActionError
 	var handOffErr *entity.HandOffError
 	var exportErr *entity.AccountExportThrottled
+	var triggerErr *entity.TriggerError
 	if errors.Is(err, entity.ErrNotFound) {
 		code = http.StatusNotFound
 		msg = "not found"
@@ -95,6 +108,9 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	} else if errors.As(err, &exportErr) {
 		code = http.StatusTooManyRequests
 		msg = exportErr.Error()
+	} else if errors.As(err, &triggerErr) {
+		code = http.StatusUnprocessableEntity
+		msg = triggerErr.Message
 	} else if errors.As(err, &teamErr) {
 		code = teamErrorStatus[teamErr.Kind]
 		msg = teamErr.Message
@@ -109,13 +125,7 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 		code = http.StatusTooManyRequests
 		msg = "rate limit exceeded"
 	}
-
-	e := httpError{}
-	e.Error.Code = code
-	e.Error.Message = msg
-
-	b, _ := json.Marshal(e)
-	return b, code
+	return code, msg
 }
 
 // FromMessageToHTTPResponse renders an error whose text is meant for the user.

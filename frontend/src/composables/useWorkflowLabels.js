@@ -68,8 +68,11 @@ export function nodeTooltip(node) {
  * node itself only has room for the first half.
  */
 function taskLine(target) {
+  // An add-on's target by its kind ('board'), else the workspace.
+  const kind = target?.targetKind;
+  const where = kind ? kind.charAt(0).toUpperCase() + kind.slice(1) : 'Workspace';
   const title = target?.title?.trim();
-  return title ? `Workspace · creates "${title}"` : 'Workspace';
+  return title ? `${where} · creates "${title}"` : where;
 }
 
 function scheduleLine(target) {

@@ -29,6 +29,8 @@ import { columnOffsets, enforceEdgeGaps, nodeWidth } from '../composables/useWor
 import DeleteModal from '../components/DeleteModal.vue';
 import LoadingState from '../components/LoadingState.vue';
 import { taskDotClass } from '../composables/useTaskStatusStyle';
+import { onAddOns, triggerTargets } from '../addons';
+import { loadTriggerSources, triggerTarget } from '../utils/triggerTargets';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import LoadMoreButton from '../components/LoadMoreButton.vue';
 
@@ -99,6 +101,20 @@ function workspaceName(id) {
   return workspaceLabel(workspacesById.value, id);
 }
 
+// The add-ons' kinds of target that are on: a trigger into another kind is
+// not listed. Their targets are read only once a global trigger names one: a
+// trigger into one creates the add-on's work there and has no workspace.
+const targetKinds = onAddOns().then(triggerTargets);
+const kinds = ref([]);
+const triggerSources = ref([]);
+const withoutForeignTargets = (list) => list.filter((t) => !t.targetKind || kinds.value.some((k) => k.kind === t.targetKind));
+const kindOf = (trigger) => kinds.value.find((k) => k.kind === trigger.targetKind);
+
+function triggerTargetName(trigger) {
+  if (!trigger.targetKind) return workspaceName(trigger.workspaceId);
+  return triggerTarget(trigger, triggerSources.value)?.target?.name ?? `(${kindOf(trigger).label} out of reach)`;
+}
+
 // stepsByEvent groups the fan-out for each event.
 const stepsByEvent = computed(() => {
   const map = {};
@@ -140,6 +156,7 @@ watch(graphEventIds, (ids, previous) => {
 const MAX_GLOBAL_CHAIN_DEPTH = 6;
 
 async function loadGlobalTriggers() {
+  kinds.value = await targetKinds;
   const seed = graphEventIds.value;
   if (seed.length === 0) {
     globalTriggers.value = {};
@@ -161,7 +178,7 @@ async function loadGlobalTriggers() {
     const results = await Promise.all(frontier.map(async id => {
       try {
         const data = await fetchEventTriggers(id);
-        return [id, data.eventTriggers ?? []];
+        return [id, withoutForeignTargets(data.eventTriggers ?? [])];
       } catch {
         return [id, []];
       }
@@ -185,6 +202,9 @@ async function loadGlobalTriggers() {
   globalTriggers.value = Object.fromEntries(
     Object.entries(byEvent).filter(([, list]) => list.length > 0),
   );
+  const used = new Set(Object.values(byEvent).flatMap(list => list.map(t => t.targetKind)));
+  const named = kinds.value.filter(k => used.has(k.kind));
+  if (named.length) triggerSources.value = await loadTriggerSources(named);
 }
 
 /**
@@ -285,7 +305,7 @@ const graph = computed(() => {
           triggerId: trigger.id,
           trigger,
           eventId,
-          label: workspaceName(trigger.workspaceId),
+          label: triggerTargetName(trigger),
           column: source.column + 1,
           height: NODE_HEIGHT,
         };
@@ -1020,7 +1040,7 @@ onWebMCPChange(async () => {
                         : node.kind === 'global'
                         ? 'text-gray-500 dark:text-zinc-500 bg-gray-100 dark:bg-zinc-800'
                         : 'text-gray-600 dark:text-zinc-300 bg-gray-100 dark:bg-zinc-800'">
-                    {{ node.kind === 'event' || node.kind === 'global-event' ? 'event' : 'agent' }}
+                    {{ node.kind === 'event' || node.kind === 'global-event' ? 'event' : node.trigger?.targetKind ? kindOf(node.trigger).makes : 'agent' }}
                   </span>
                   <span
                     @mouseenter="tooltipStore.show($event, nodeTooltip(node), 'top')"

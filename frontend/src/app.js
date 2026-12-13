@@ -25,6 +25,7 @@ import { rememberedTeam } from './stores/teamStore'
 import { rememberPage, teamLanding } from './composables/useTeamMode'
 import { firstMachineLanding } from './composables/useFirstMachine'
 import { startSentry } from './utils/sentry'
+import { teamPageRoutes } from './addons'
 
 // The Pano's board, shared by its two routes below.
 const PanoView = () => import('./views/PanoView.vue')
@@ -160,6 +161,9 @@ routes.push(...[...routes.filter((r) => TEAM_PAGES.includes(r.path)), ...TEAM_ON
   path: `/teams/:teamId${r.path}`,
   ...(r.path === '/workspaces/:id' && { children: r.children.filter((c) => c.path === 'tasks/:taskId') }),
 })))
+// The add-ons' team pages, each of any add-on the bundle holds: one that is
+// off draws nothing there, as an unknown path.
+routes.push(...teamPageRoutes())
 
 /**
  * The operator's pages, in the web build only. Public to the user guard: they

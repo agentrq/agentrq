@@ -165,14 +165,16 @@ func (s *WorkspaceServer) eventsActions() []mcpevent.ToolAction {
 		mcpevent.NewToolAction("listTriggers", "List an event's triggers: everything that happens when it fires.", s.handleListEventTriggers).
 			WithExample(`{"eventId": "0kEvt7hQx2M"}`).
 			ReadOnly(),
-		mcpevent.NewToolAction("createTrigger", "React to an event: when it fires, create a task in a workspace.", s.handleCreateEventTrigger).
-			WithDetails("The body may carry {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}; the title only {{EVENT_SUBJECT}}, a hook's one-line subject such as Jira issue ABC-1234. emitEventId chains a second event to the task's completion. A cron schedule is at most hourly.").
+		s.triggerAction(mcpevent.NewToolAction("createTrigger", "React to an event: when it fires, create a task in a workspace.", s.handleCreateEventTrigger),
+			mcpevent.NewToolAction("createTrigger", "React to an event: when it fires, create a task in a workspace, or make an add-on's work in its target.", s.handleCreateTargetEventTrigger)).
+			WithDetails("The body may carry {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}; the title only {{EVENT_SUBJECT}}, a hook's one-line subject such as Jira issue ABC-1234. emitEventId chains a second event to the task's completion. A cron schedule is at most hourly." + s.targetsDetails()).
 			WithExample(`{"eventId": "0kEvt7hQx2M", "workspaceId": "0ZzhYQG2qtl", "title": "Write the release notes", "body": "{{EVENT_PAYLOAD}}", "emitEventId": "0kEvt9notes"}`),
 		mcpevent.NewToolAction("getTrigger", "Get an event trigger.", s.handleGetEventTrigger).
 			WithExample(`{"triggerId": "0kTrg3aB9cD"}`).
 			ReadOnly(),
-		mcpevent.NewToolAction("updateTrigger", "Rewrite an event trigger.", s.handleUpdateEventTrigger).
-			WithDetails("Every field is written as given, so send the ones to keep as well.").
+		s.triggerAction(mcpevent.NewToolAction("updateTrigger", "Rewrite an event trigger.", s.handleUpdateEventTrigger),
+			mcpevent.NewToolAction("updateTrigger", "Rewrite an event trigger.", s.handleUpdateTargetEventTrigger)).
+			WithDetails("Every field is written as given, so send the ones to keep as well." + s.targetsDetails()).
 			WithExample(`{"triggerId": "0kTrg3aB9cD", "workspaceId": "0ZzhYQG2qtl", "title": "Write the release notes", "body": "{{EVENT_PAYLOAD}}"}`),
 		mcpevent.NewToolAction("deleteTrigger", "Delete an event trigger, leaving its event in place.", s.handleDeleteEventTrigger).
 			WithExample(`{"triggerId": "0kTrg3aB9cD"}`),
@@ -231,7 +233,7 @@ func (s *WorkspaceServer) machinesActions() []mcpevent.ToolAction {
 
 // tools are the server's tools, as the help tool lists them.
 func (s *WorkspaceServer) tools() []mcpevent.ActionTool {
-	return []mcpevent.ActionTool{
+	return append([]mcpevent.ActionTool{
 		{Name: "workspace", Summary: "The account's workspaces, and their forks.", Actions: s.workspaceActions()},
 		{Name: "task", Summary: "The tasks of every workspace.", Actions: s.taskActions()},
 		{Name: "memory", Summary: "A workspace's memory, read-only.", Actions: s.memoryActions()},
@@ -240,7 +242,7 @@ func (s *WorkspaceServer) tools() []mcpevent.ActionTool {
 		{Name: "workflows", Summary: "Graphs of events and the workspaces they hand off to.", Actions: s.workflowsActions()},
 		{Name: "machines", Summary: "Machines running agentrqd, and the agents on them.", Actions: s.machinesActions()},
 		{Name: "pano", Summary: "Markdown docs every workspace of the account shares.", Actions: mcpevent.PanoActions(nil, "", 0)},
-	}
+	}, s.addOnTools...)
 }
 
 // runTool runs one call of the action tool tool. An action records itself;

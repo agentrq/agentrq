@@ -1422,9 +1422,19 @@ export async function fetchEventTriggers(eventId) {
   return res.json();
 }
 
-export async function createEventTrigger(eventId, { workspaceId, title, body, assignee = 'agent', cronSchedule = '', allowAllCommands = false, emitEventId = '' }) {
+// A trigger names a workspace, where it creates a task, or an add-on's target
+// (targetKind, targetId), where the add-on creates its own work; never both.
+// A target takes no assignee, schedule, YOLO mode or event to fire, so its
+// trigger sends none.
+function triggerPayload({ workspaceId = '', targetKind = '', targetId = '', title, body, assignee = 'agent', cronSchedule = '', allowAllCommands = false, emitEventId = '' }) {
+  if (targetKind) return { targetKind, targetId, title, body };
   const payload = { workspaceId, title, body, assignee, cronSchedule, allowAllCommands };
   if (emitEventId) payload.emitEventId = emitEventId;
+  return payload;
+}
+
+export async function createEventTrigger(eventId, trigger) {
+  const payload = triggerPayload(trigger);
   const res = await apiFetch(`${API_BASE_URL}/events/${eventId}/triggers`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1434,9 +1444,8 @@ export async function createEventTrigger(eventId, { workspaceId, title, body, as
   return res.json();
 }
 
-export async function updateEventTrigger(eventId, triggerId, { workspaceId, title, body, assignee = 'agent', cronSchedule = '', allowAllCommands = false, emitEventId = '' }) {
-  const payload = { workspaceId, title, body, assignee, cronSchedule, allowAllCommands };
-  if (emitEventId) payload.emitEventId = emitEventId;
+export async function updateEventTrigger(eventId, triggerId, trigger) {
+  const payload = triggerPayload(trigger);
   const res = await apiFetch(`${API_BASE_URL}/events/${eventId}/triggers/${triggerId}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -1841,10 +1850,14 @@ async function teamError(res, fallback) {
     err.conflict = true;
     err.version = body.version;
   }
+  // A refusal that names a path (a change that would close a loop) keeps it.
+  if (Array.isArray(body?.error?.path)) err.path = body.error.path;
   return err;
 }
 
-async function teamCall(path, fallback, { method = 'GET', body } = {}) {
+// Every team call goes through here, an add-on's too, so a refusal reads the
+// same whatever made it.
+export async function teamCall(path, fallback, { method = 'GET', body } = {}) {
   const init = { method };
   if (body !== undefined) {
     init.headers = { 'Content-Type': 'application/json' };

@@ -20,6 +20,9 @@ import (
 type AgentPresence interface {
 	IsAgentConnected(workspaceID int64) bool
 	AgentModels(workspaceID int64) *agentlink.ModelsSnapshot
+	// AgentClient is the client the workspace's connected agent named
+	// itself; nil when none is connected.
+	AgentClient(workspaceID int64) *agentlink.ClientInfo
 }
 
 // The states an agent reads as.

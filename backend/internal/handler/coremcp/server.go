@@ -39,6 +39,10 @@ type WorkspaceServer struct {
 	pubsub       pubsub.Service
 	listeners    *TaskListeners
 	skills       *mcpskill.Set
+	// addOns are the add-ons' parts, and addOnTools their tools as help
+	// lists them.
+	addOns     AddOns
+	addOnTools []mcpevent.ActionTool
 }
 
 // ForkMerger is forkmerge.Merger: the merge REST runs too, so mergeFork stops
@@ -49,7 +53,7 @@ type ForkMerger interface {
 
 // NewServer creates a single MCP server instance with tools that span all user-accessible endpoints.
 func NewServer(crudCtrl crud.Controller, baseURL string, pubsubSvc pubsub.Service) *WorkspaceServer {
-	return newServer(crudCtrl, baseURL, pubsubSvc, NewTaskListeners())
+	return newServer(crudCtrl, baseURL, pubsubSvc, NewTaskListeners(), AddOns{})
 }
 
 // The title, description and website match the registry manifest (serverManifest).
@@ -70,7 +74,7 @@ const (
 		"The skill at skill://agentrq/SKILL.md (skills/list, resources/read) is the full supervisor guide."
 )
 
-func newServer(crudCtrl crud.Controller, baseURL string, pubsubSvc pubsub.Service, listeners *TaskListeners) *WorkspaceServer {
+func newServer(crudCtrl crud.Controller, baseURL string, pubsubSvc pubsub.Service, listeners *TaskListeners, addOns AddOns) *WorkspaceServer {
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:        "agentrq",
 		Title:       serverTitle,
@@ -85,7 +89,7 @@ func newServer(crudCtrl crud.Controller, baseURL string, pubsubSvc pubsub.Servic
 			},
 		},
 	}, &mcp.ServerOptions{
-		Instructions:       serverInstructions,
+		Instructions:       instructions(addOns),
 		Capabilities:       skillsCapabilities(),
 		SubscribeHandler:   subscribeNothing,
 		UnsubscribeHandler: unsubscribeNothing,
@@ -107,7 +111,8 @@ func newServer(crudCtrl crud.Controller, baseURL string, pubsubSvc pubsub.Servic
 		baseURL:      baseURL,
 		pubsub:       pubsubSvc,
 		listeners:    listeners,
-		skills:       builtinSkills,
+		skills:       skillsFor(addOns.Tools),
+		addOns:       addOns,
 	}
 
 	ws.registerTools()
@@ -442,8 +447,9 @@ func (s *WorkspaceServer) registerTools() {
 	mcp.AddTool(s.server, &mcp.Tool{Name: "workflows", Description: workflowsToolDescription, Annotations: mcphint.Overwrite("Manage workflows"), InputSchema: mcpevent.ActionInputSchema[WorkflowsToolParams](s.workflowsActions())}, s.handleWorkflowsTool)
 	mcp.AddTool(s.server, &mcp.Tool{Name: "machines", Description: machinesToolDescription, Annotations: mcphint.Overwrite("Manage machines and agents"), InputSchema: mcpevent.ActionInputSchema[MachinesToolParams](s.machinesActions())}, s.handleMachinesTool)
 	s.registerPanoTools()
+	s.registerAddOns()
 	mcp.AddTool(s.server, &mcp.Tool{Name: "help", Description: helpToolDescription, Annotations: mcphint.Read("How to call these tools")}, s.handleHelpTool)
-	s.server.AddReceivingMiddleware(mcpevent.ActionToolsMiddleware(actionToolNames, legacyTools))
+	s.server.AddReceivingMiddleware(mcpevent.ActionToolsMiddleware(s.isActionTool, legacyTools))
 	s.server.AddReceivingMiddleware(s.readOnlyToolsMiddleware)
 
 	// Resources, prompts and skills — see resources.go, task_resources.go,

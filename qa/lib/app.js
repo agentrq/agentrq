@@ -136,9 +136,10 @@ export function unique(prefix) {
 }
 
 // Opens an MCP session on the workspace's server the way an agent does: with
-// the workspace token, and a session of its own. Returns a function calling one
-// of its tools, which resolves to the response's text.
-export async function agentSession(page, workspaceId) {
+// the workspace token, and a session of its own, introducing itself as
+// `client`. Returns a function calling one of its tools, which resolves to the
+// response's text.
+export async function agentSession(page, workspaceId, { client = 'agentrq-qa' } = {}) {
   const { token } = await expectOk(await page.request.get(`${API}/workspaces/${workspaceId}/token`), 'reading the workspace token')
   const url = `/mcp/${workspaceId}?token=${encodeURIComponent(token)}`
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }
@@ -147,7 +148,7 @@ export async function agentSession(page, workspaceId) {
     if (!res.ok()) throw new Error(`MCP ${body.method} answered ${res.status()}: ${await res.text()}`)
     return res
   }
-  const init = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'agentrq-qa', version: '0' } } })
+  const init = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: client, version: '0' } } })
   const session = init.headers()['mcp-session-id']
   await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, session)
   let id = 1

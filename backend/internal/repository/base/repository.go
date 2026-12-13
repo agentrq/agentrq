@@ -69,6 +69,9 @@ type Repository interface {
 	MergeForkIntoParent(ctx context.Context, forkID, parentID int64) ([]int64, error)
 
 	// Task
+	// CreateTaskStoring is CreateTask, calling store in its transaction
+	// once the task's row is written; an error from store creates nothing.
+	CreateTaskStoring(ctx context.Context, t model.Task, store func(tx *gorm.DB, t model.Task) error) (model.Task, error)
 	CreateTask(ctx context.Context, t model.Task) (model.Task, error)
 	// CreateTaskWithMessages writes a task and its messages together, or
 	// neither.
@@ -604,7 +607,7 @@ func (r *repository) CountUnfinishedTasks(ctx context.Context, workspaceIDs []in
 
 func (r *repository) MergeForkIntoParent(ctx context.Context, forkID, parentID int64) ([]int64, error) {
 	var moved []int64
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		var fork model.Workspace
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("id = ? AND fork_of_id = ?", forkID, parentID).
@@ -641,6 +644,9 @@ func (r *repository) MergeForkIntoParent(ctx context.Context, forkID, parentID i
 		if left > 0 {
 			return &UnfinishedForkError{Left: left}
 		}
+		if err := forkTasksMoved(tx, moved, forkID); err != nil {
+			return err
+		}
 
 		// The columns a task move keeps in step (MoveTask, UpdateTask).
 		for _, m := range []any{&model.ToolCall{}, &model.SlackTaskThread{}, &model.TaskStateTransition{}, &model.TaskLatency{}} {
@@ -668,6 +674,24 @@ func (r *repository) MergeForkIntoParent(ctx context.Context, forkID, parentID i
 	return moved, nil
 }
 
+// forkTasksMoved runs the TaskMoved hooks for each task of the fork the
+// merge moved; with none set, it reads nothing.
+func forkTasksMoved(tx *gorm.DB, moved []int64, forkID int64) error {
+	if len(hooks.taskMoved) == 0 || len(moved) == 0 {
+		return nil
+	}
+	var tasks []model.Task
+	if err := tx.Where("id IN ?", moved).Order("id").Find(&tasks).Error; err != nil {
+		return err
+	}
+	for _, t := range tasks {
+		if err := taskMoved(tx, t, forkID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // UnfinishedForkError refuses a merge while Left of the fork's tasks are not
 // finished; the refused merge has changed nothing.
 type UnfinishedForkError struct{ Left int64 }
@@ -683,9 +707,16 @@ func UnfinishedForkMessage(n int64) string {
 }
 
 func (r *repository) ArchiveWorkspace(ctx context.Context, p model.Workspace) (model.Workspace, error) {
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		if err := tx.Save(&p).Error; err != nil {
 			return err
+		}
+		if p.ArchivedAt != nil {
+			if err := runHooks(hooks.workspaceArchived, func(f func(*gorm.DB, int64, int64, time.Time) error) error {
+				return f(tx, p.ID, p.UserID, *p.ArchivedAt)
+			}); err != nil {
+				return err
+			}
 		}
 		return deleteEventRouting(tx, p.ID)
 	})
@@ -706,13 +737,20 @@ func deleteEventRouting(tx *gorm.DB, workspaceID int64) error {
 }
 
 func (r *repository) DeleteWorkspace(ctx context.Context, id int64, userID int64) error {
-	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	return r.change(ctx, func(tx *gorm.DB) error {
 		return deleteWorkspaceRows(tx, id, userID)
 	})
 }
 
 // deleteWorkspaceRows deletes a workspace and everything in it, inside tx.
 func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
+	// 0. What an add-on keeps on it goes first.
+	if err := runHooks(hooks.workspaceDeleting, func(f func(*gorm.DB, int64, int64, time.Time) error) error {
+		return f(tx, id, userID, time.Now().UTC())
+	}); err != nil {
+		return err
+	}
+
 	// 1. Delete everything that references any task in this workspace.
 	//    Tool calls matter as much as messages here: they carry the same
 	//    foreign key to tasks.id, so leaving them would refuse the delete
@@ -738,6 +776,9 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 	}
 	// Docs belong to the account and stay; only their links to its tasks go.
 	if err := tx.Where("workspace_id = ?", id).Delete(&model.PanoDocTask{}).Error; err != nil {
+		return err
+	}
+	if err := runHooks(hooks.tasksDeleted, func(f func(*gorm.DB, any) error) error { return f(tx, taskIDs) }); err != nil {
 		return err
 	}
 	// Skills belong to the account and stay; only their being on here goes.
@@ -789,7 +830,8 @@ func deleteWorkspaceRows(tx *gorm.DB, id int64, userID int64) error {
 	if res.RowsAffected == 0 {
 		return ErrNotFound
 	}
-	return nil
+	// 4. After the workspace's row, whose lock an add-on's rows may wait on.
+	return runHooks(hooks.workspaceDeleted, func(f func(*gorm.DB, int64) error) error { return f(tx, id) })
 }
 
 // supervisorWorkspaceName is the workspace whose agent agentrqd launches with
@@ -837,7 +879,7 @@ var workspaceIDTables = []any{
 // it, every row naming it, and the attachment links kept under it, all in one
 // transaction. UpdateColumn leaves updated_at alone, so nothing reorders.
 func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID int64) error {
-	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	return r.change(ctx, func(tx *gorm.DB) error {
 		if err := revokeSupervisorID(tx, oldID, userID); err != nil {
 			return err
 		}
@@ -882,6 +924,11 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 		if err := tx.Model(&model.TaskStateTransition{}).Where("user_id = ? AND by_workspace_id = ?", userID, oldID).UpdateColumn("by_workspace_id", newID).Error; err != nil {
 			return err
 		}
+		if err := runHooks(hooks.workspaceIDReset, func(f func(*gorm.DB, int64, int64, int64) error) error {
+			return f(tx, userID, oldID, newID)
+		}); err != nil {
+			return err
+		}
 
 		// A public attachment link names its file, kept under the content
 		// workspace: this one, for its own tasks and its forks'.
@@ -898,13 +945,23 @@ func (r *repository) ResetWorkspaceID(ctx context.Context, oldID, newID, userID 
 // ── Tasks ─────────────────────────────────────────────────────────────────────
 
 func (r *repository) CreateTask(ctx context.Context, t model.Task) (model.Task, error) {
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	return r.CreateTaskStoring(ctx, t, nil)
+}
+
+// CreateTaskStoring is CreateTask, calling store, when not nil, in its
+// transaction once the task's row is written: an error from store creates
+// nothing.
+func (r *repository) CreateTaskStoring(ctx context.Context, t model.Task, store func(tx *gorm.DB, t model.Task) error) (model.Task, error) {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		// Only the task row: a task copied from a loaded one must not take
 		// that task's messages and tool calls (#921).
 		if err := tx.Omit(clause.Associations).Create(&t).Error; err != nil {
 			return err
 		}
-		return recordTaskStateTransition(tx, t, model.TaskStateNone, model.TaskStateFromStatus(t.Status))
+		if err := recordTaskStateTransition(tx, t, model.TaskStateNone, model.TaskStateFromStatus(t.Status)); err != nil || store == nil {
+			return err
+		}
+		return store(tx, t)
 	})
 	if err != nil {
 		return model.Task{}, err
@@ -913,7 +970,7 @@ func (r *repository) CreateTask(ctx context.Context, t model.Task) (model.Task, 
 }
 
 func (r *repository) CreateTaskWithMessages(ctx context.Context, t model.Task, msgs []model.Message) (model.Task, error) {
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		// Only the task row: a task copied from a loaded one must not take
 		// that task's messages and tool calls (#921).
 		if err := tx.Omit(clause.Associations).Create(&t).Error; err != nil {
@@ -1214,7 +1271,7 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 		selected = append(selected, c)
 	}
 	var res model.Task
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		var prev model.Task
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", t.ID).Take(&prev).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1239,6 +1296,9 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 			if err := tx.Model(&model.TaskLatency{}).
 				Where("task_id = ?", t.ID).
 				Update("workspace_id", res.WorkspaceID).Error; err != nil {
+				return err
+			}
+			if err := taskMoved(tx, res, prev.WorkspaceID); err != nil {
 				return err
 			}
 		}
@@ -1270,7 +1330,14 @@ func (r *repository) UpdateTask(ctx context.Context, t model.Task, columns ...st
 // delete — it is cleared anyway, because a row keyed by a task id that no
 // longer exists is never going to be read again.
 func (r *repository) DeleteTask(ctx context.Context, workspaceID, taskID int64, userID int64) error {
-	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	return r.change(ctx, func(tx *gorm.DB) error {
+		// 0. What an add-on keeps on it goes first.
+		if err := runHooks(hooks.taskDeleting, func(f func(*gorm.DB, *gorm.DB, int64, time.Time) error) error {
+			return f(tx, tx.Model(&model.Task{}).Where("id = ? AND workspace_id = ? AND user_id = ?", taskID, workspaceID, userID), userID, time.Now().UTC())
+		}); err != nil {
+			return err
+		}
+
 		// 1. Delete everything that references this task
 		if err := tx.Where("task_id = ?", taskID).Delete(&model.Message{}).Error; err != nil {
 			return err
@@ -1291,6 +1358,9 @@ func (r *repository) DeleteTask(ctx context.Context, workspaceID, taskID int64, 
 			return err
 		}
 		if err := tx.Where("task_id = ?", taskID).Delete(&model.PanoDocTask{}).Error; err != nil {
+			return err
+		}
+		if err := runHooks(hooks.tasksDeleted, func(f func(*gorm.DB, any) error) error { return f(tx, []int64{taskID}) }); err != nil {
 			return err
 		}
 
@@ -1322,7 +1392,7 @@ func (r *repository) CreateMessage(ctx context.Context, m model.Message) error {
 	if !hasRequestStatus(m.Metadata) {
 		return r.conn(ctx).Create(&m).Error
 	}
-	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	return r.change(ctx, func(tx *gorm.DB) error {
 		if err := tx.Create(&m).Error; err != nil {
 			return err
 		}
@@ -1343,7 +1413,7 @@ func (r *repository) UpdateMessageMetadata(ctx context.Context, taskID int64, me
 	if !hasRequestStatus(metadata) {
 		return update(r.conn(ctx))
 	}
-	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	return r.change(ctx, func(tx *gorm.DB) error {
 		if err := update(tx); err != nil {
 			return err
 		}
@@ -1688,7 +1758,7 @@ func (r *repository) SystemCheckTaskExists(ctx context.Context, workspaceID, par
 // conflict is skipped rather than raised and logged.
 func (r *repository) SystemCreateCronRun(ctx context.Context, t model.Task) (bool, error) {
 	created := false
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&t)
 		if res.Error != nil || res.RowsAffected == 0 {
 			return res.Error
@@ -1705,7 +1775,7 @@ func (r *repository) SystemCreateCronRun(ctx context.Context, t model.Task) (boo
 // instances tick the same minute exactly one of them gets true.
 func (r *repository) SystemStartOneTimeTask(ctx context.Context, t model.Task) (bool, error) {
 	started := false
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		res := tx.Model(&model.Task{}).
 			Where("id = ? AND status = ?", t.ID, "cron").
 			Updates(map[string]any{
@@ -2551,8 +2621,14 @@ func (r *repository) SystemDeleteOrphanedEventRouting(ctx context.Context) (int6
 	var deleted int64
 	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		workspaceIDs := tx.Model(&model.Workspace{}).Select("id").Where("archived_at IS NULL")
+		// A trigger into an add-on's target names no workspace: the add-on
+		// deletes it with its target.
 		for _, m := range []any{&model.EventTrigger{}, &model.WorkflowStep{}} {
-			res := tx.Where("workspace_id NOT IN (?)", workspaceIDs).Delete(m)
+			q := tx.Where("workspace_id NOT IN (?)", workspaceIDs)
+			if _, ok := m.(*model.EventTrigger); ok {
+				q = q.Where("target_kind = ''")
+			}
+			res := q.Delete(m)
 			if res.Error != nil {
 				return res.Error
 			}
@@ -2625,6 +2701,7 @@ func (r *repository) UpdateEventTrigger(ctx context.Context, id int64, userID in
 	existing.CronSchedule = t.CronSchedule
 	existing.AllowAllCommands = t.AllowAllCommands
 	existing.EmitEventID = t.EmitEventID
+	existing.TargetKind, existing.TargetID = t.TargetKind, t.TargetID
 	existing.UpdatedAt = time.Now()
 	if err := r.conn(ctx).Save(&existing).Error; err != nil {
 		return model.EventTrigger{}, err

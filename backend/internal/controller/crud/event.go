@@ -129,36 +129,7 @@ func (c *controller) CreateEventTrigger(ctx context.Context, req entity.CreateEv
 		return nil, fmt.Errorf("event not found")
 	}
 
-	// Verify the target workspace belongs to this user.
-	ok, err := c.repository.CheckWorkspaceAccess(ctx, req.WorkspaceID, uid)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, fmt.Errorf("workspace not found")
-	}
-
-	if req.Title == "" {
-		return nil, fmt.Errorf("title is required")
-	}
-
-	if req.CronSchedule != "" {
-		if err := schedule.ValidateCronGranularity(req.CronSchedule); err != nil {
-			return nil, err
-		}
-	}
-
-	if req.EmitEventID != 0 {
-		if _, err := c.repository.GetEvent(ctx, req.EmitEventID, uid); err != nil {
-			return nil, fmt.Errorf("emit event not found")
-		}
-	}
-
-	now := time.Now()
-	m := model.EventTrigger{
-		ID:               c.idgen.NextID(),
-		CreatedAt:        now,
-		UpdatedAt:        now,
+	m := targetTrigger(model.EventTrigger{
 		EventID:          req.EventID,
 		WorkspaceID:      req.WorkspaceID,
 		UserID:           uid,
@@ -168,8 +139,33 @@ func (c *controller) CreateEventTrigger(ctx context.Context, req entity.CreateEv
 		CronSchedule:     req.CronSchedule,
 		AllowAllCommands: req.AllowAllCommands,
 		EmitEventID:      req.EmitEventID,
+		TargetKind:       req.TargetKind,
+		TargetID:         req.TargetID,
+	})
+	// Verify the target workspace belongs to this user, or the add-on takes
+	// its target.
+	if err := c.checkTriggerTarget(ctx, m); err != nil {
+		return nil, err
 	}
 
+	if req.Title == "" {
+		return nil, fmt.Errorf("title is required")
+	}
+
+	if m.CronSchedule != "" {
+		if err := schedule.ValidateCronGranularity(m.CronSchedule); err != nil {
+			return nil, err
+		}
+	}
+
+	if m.EmitEventID != 0 {
+		if _, err := c.repository.GetEvent(ctx, m.EmitEventID, uid); err != nil {
+			return nil, fmt.Errorf("emit event not found")
+		}
+	}
+
+	now := time.Now()
+	m.ID, m.CreatedAt, m.UpdatedAt = c.idgen.NextID(), now, now
 	created, err := c.repository.CreateEventTrigger(ctx, m)
 	if err != nil {
 		return nil, err
@@ -192,6 +188,7 @@ func (c *controller) ListEventTriggers(ctx context.Context, req entity.ListEvent
 	if err != nil {
 		return nil, err
 	}
+	models = c.listedTriggers(models)
 	triggers := make([]entity.EventTrigger, len(models))
 	for i, m := range models {
 		triggers[i] = modelMapper.FromEventTriggerModelToEventTriggerEntity(m)
@@ -209,28 +206,15 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 		return nil, fmt.Errorf("title is required")
 	}
 
-	// Verify the target workspace belongs to this user.
-	ok, err := c.repository.CheckWorkspaceAccess(ctx, req.WorkspaceID, uid)
+	// The stored trigger, for the event it belongs to.
+	prev, err := c.repository.GetEventTrigger(ctx, req.ID, uid)
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
-		return nil, fmt.Errorf("workspace not found")
-	}
-
-	if req.CronSchedule != "" {
-		if err := schedule.ValidateCronGranularity(req.CronSchedule); err != nil {
-			return nil, err
-		}
-	}
-
-	if req.EmitEventID != 0 {
-		if _, err := c.repository.GetEvent(ctx, req.EmitEventID, uid); err != nil {
-			return nil, fmt.Errorf("emit event not found")
-		}
-	}
-
-	updated, err := c.repository.UpdateEventTrigger(ctx, req.ID, uid, model.EventTrigger{
+	t := targetTrigger(model.EventTrigger{
+		ID:               req.ID,
+		UserID:           uid,
+		EventID:          prev.EventID,
 		WorkspaceID:      req.WorkspaceID,
 		Title:            req.Title,
 		Body:             req.Body,
@@ -238,7 +222,28 @@ func (c *controller) UpdateEventTrigger(ctx context.Context, req entity.UpdateEv
 		CronSchedule:     req.CronSchedule,
 		AllowAllCommands: req.AllowAllCommands,
 		EmitEventID:      req.EmitEventID,
+		TargetKind:       req.TargetKind,
+		TargetID:         req.TargetID,
 	})
+	// Verify the target workspace belongs to this user, or the add-on takes
+	// its target.
+	if err := c.checkTriggerTarget(ctx, t); err != nil {
+		return nil, err
+	}
+
+	if t.CronSchedule != "" {
+		if err := schedule.ValidateCronGranularity(t.CronSchedule); err != nil {
+			return nil, err
+		}
+	}
+
+	if t.EmitEventID != 0 {
+		if _, err := c.repository.GetEvent(ctx, t.EmitEventID, uid); err != nil {
+			return nil, fmt.Errorf("emit event not found")
+		}
+	}
+
+	updated, err := c.repository.UpdateEventTrigger(ctx, req.ID, uid, t)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +265,7 @@ func (c *controller) ListTasksFromEvent(ctx context.Context, req entity.ListTask
 	for i, m := range models {
 		tasks[i] = modelMapper.FromTaskModelToTaskEntity(m)
 	}
-	return &entity.ListTasksFromEventResponse{Tasks: tasks}, nil
+	return &entity.ListTasksFromEventResponse{Tasks: tasks, Made: c.madeOfEvent(ctx, uid, req.EventID)}, nil
 }
 
 // ── Validation helpers ────────────────────────────────────────────────────────

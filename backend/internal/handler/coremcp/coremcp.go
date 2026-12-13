@@ -59,6 +59,8 @@ type Params struct {
 	// TaskListeners hears of the task changes the supervisor listens to.
 	// Optional: the server keeps its own when nil.
 	TaskListeners *TaskListeners
+	// AddOns are what the add-ons that are on add to the server.
+	AddOns AddOns
 }
 
 type Handler interface{}
@@ -71,6 +73,8 @@ type handler struct {
 	cimd          auth.CIMDResolver
 	baseURL       string
 	domain        string
+	// addOns are the server's, whose tools the setup page lists.
+	addOns AddOns
 }
 
 func corsWrapper(h http.Handler) http.Handler {
@@ -101,7 +105,7 @@ func New(p Params) (Handler, error) {
 		cimd = auth.NewCIMDResolver()
 	}
 
-	srv := newServer(p.Crud, p.BaseURL, p.PubSub, cmp.Or(p.TaskListeners, NewTaskListeners()))
+	srv := newServer(p.Crud, p.BaseURL, p.PubSub, cmp.Or(p.TaskListeners, NewTaskListeners()), p.AddOns)
 	srv.forks = p.ForkMerger
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
@@ -116,6 +120,7 @@ func New(p Params) (Handler, error) {
 		cimd:          cimd,
 		baseURL:       p.BaseURL,
 		domain:        p.Domain,
+		addOns:        p.AddOns,
 	}
 	h.revoked = newRevokedWorkspaces(func(ctx context.Context, since time.Time) ([]int64, error) {
 		return h.crud.ListRevokedWorkspaceIDs(ctx, since)

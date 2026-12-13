@@ -7,6 +7,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -438,7 +439,7 @@ func TestAddOnActors(t *testing.T) {
 // cannot hold one stops it.
 func TestAddOnHostDataDir(t *testing.T) {
 	dir := t.TempDir()
-	h, err := addOnServices{storageDir: dir}.host(addon.AddOn{Name: "notes"})
+	h, err := (&addOnServices{storageDir: dir}).host(addon.AddOn{Name: "notes"})
 	if err != nil || h.DataDir != filepath.Join(dir, "addons", "notes") {
 		t.Fatalf("data dir %q, %v", h.DataDir, err)
 	}
@@ -452,7 +453,7 @@ func TestAddOnHostDataDir(t *testing.T) {
 		t.Errorf("host %+v", h)
 	}
 	bus := newFakeBus()
-	h, _ = addOnServices{storageDir: dir, pubsub: bus}.host(addon.AddOn{Name: "notes"})
+	h, _ = (&addOnServices{storageDir: dir, pubsub: bus}).host(addon.AddOn{Name: "notes"})
 	h.Count(context.Background(), addon.Count{Action: "add"})
 	if len(bus.published) != 1 || bus.published[0].SubAction != "notes.add" {
 		t.Errorf("counted %+v", bus.published)
@@ -462,7 +463,7 @@ func TestAddOnHostDataDir(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (addOnServices{storageDir: file}).host(addon.AddOn{Name: "notes"}); err == nil {
+	if _, err := (&addOnServices{storageDir: file}).host(addon.AddOn{Name: "notes"}); err == nil {
 		t.Error("a storage dir that is a file")
 	}
 }
@@ -485,5 +486,35 @@ func TestSMTPMailer(t *testing.T) {
 	}
 	if smtpMailer(smtp.Config{Enabled: true, Host: "mail"}, svc) != svc {
 		t.Error("no mailer with SMTP on")
+	}
+}
+
+// fakeAgentNames names agent 7 and fails when asked to.
+type fakeAgentNames struct{ err error }
+
+func (f fakeAgentNames) Names(_ context.Context, agentIDs, modelIDs []int64) (map[int64]string, map[int64]string, error) {
+	if f.err != nil {
+		return nil, nil, f.err
+	}
+	if len(agentIDs) != 1 || agentIDs[0] != 7 || modelIDs != nil {
+		return nil, nil, fmt.Errorf("asked for %v and %v", agentIDs, modelIDs)
+	}
+	return map[int64]string{7: "Claude Code"}, nil, nil
+}
+
+// An add-on names agents as the server does, and is told when it cannot.
+func TestAddOnAgentNames(t *testing.T) {
+	s := &addOnServices{names: fakeAgentNames{}, storageDir: t.TempDir()}
+	h, err := s.host(addon.AddOn{Name: "names"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names, err := h.AgentNames(context.Background(), []int64{7}); err != nil || names[7] != "Claude Code" {
+		t.Errorf("named %v, %v", names, err)
+	}
+	failing := errors.New("down")
+	s.names = fakeAgentNames{err: failing}
+	if _, err := h.AgentNames(context.Background(), []int64{7}); !errors.Is(err, failing) {
+		t.Errorf("the failure is %v", err)
 	}
 }

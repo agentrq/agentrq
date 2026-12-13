@@ -47,6 +47,10 @@ type DeleteEventParams struct {
 	EventID string `json:"eventId" jsonschema:"Event ID (base62)"`
 }
 
+// CreateEventTriggerParams is a trigger into a workspace. A server whose
+// add-ons have a trigger target takes CreateTargetEventTriggerParams instead,
+// the same fields with targetKind and targetId, so a server without one
+// never offers them.
 type CreateEventTriggerParams struct {
 	EventID          string `json:"eventId" jsonschema:"The event this trigger listens to"`
 	WorkspaceID      string `json:"workspaceId" jsonschema:"The workspace the task is created in"`
@@ -56,6 +60,26 @@ type CreateEventTriggerParams struct {
 	CronSchedule     string `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule for the spawned task. Hourly granularity at most: the minute field must be a single fixed number"`
 	AllowAllCommands bool   `json:"allowAllCommands,omitempty" jsonschema:"Let the spawned task run commands without asking for permission"`
 	EmitEventID      string `json:"emitEventId,omitempty" jsonschema:"Event to publish when the spawned task completes. This is how one system hands off to the next"`
+	// TargetKind and TargetID are never read from a payload here: a server
+	// whose add-ons have a trigger target takes the Target variant instead.
+	TargetKind string `json:"-"`
+	TargetID   string `json:"-"`
+}
+
+// CreateTargetEventTriggerParams is CreateEventTriggerParams with
+// targetKind and targetId. Its fields match one for one, so one converts to
+// the other.
+type CreateTargetEventTriggerParams struct {
+	EventID          string `json:"eventId" jsonschema:"The event this trigger listens to"`
+	WorkspaceID      string `json:"workspaceId,omitempty" jsonschema:"The workspace the task is created in. Name this, or targetKind and targetId, not both"`
+	Title            string `json:"title" jsonschema:"Task title. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
+	Body             string `json:"body,omitempty" jsonschema:"Task body. {{EVENT_PAYLOAD}} and {{EVENT_FAQ}} are replaced with what the publisher sent"`
+	Assignee         string `json:"assignee,omitempty" jsonschema:"enum: agent, human. Defaults to agent"`
+	CronSchedule     string `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule for the spawned task. Hourly granularity at most: the minute field must be a single fixed number"`
+	AllowAllCommands bool   `json:"allowAllCommands,omitempty" jsonschema:"Let the spawned task run commands without asking for permission"`
+	EmitEventID      string `json:"emitEventId,omitempty" jsonschema:"Event to publish when the spawned task completes. This is how one system hands off to the next"`
+	TargetKind       string `json:"targetKind,omitempty" jsonschema:"An add-on's target the trigger makes its work in, in place of a task in a workspace: help names the kinds. Name this and targetId, or workspaceId, not both; such a trigger takes no assignee, cronSchedule, allowAllCommands or emitEventId"`
+	TargetID         string `json:"targetId,omitempty" jsonschema:"The id (base62) of the add-on's target targetKind names"`
 }
 
 type ListEventTriggersParams struct {
@@ -66,6 +90,8 @@ type GetEventTriggerParams struct {
 	TriggerID string `json:"triggerId" jsonschema:"Event trigger ID (base62)"`
 }
 
+// UpdateEventTriggerParams rewrites a trigger into a workspace; see
+// CreateEventTriggerParams.
 type UpdateEventTriggerParams struct {
 	TriggerID        string `json:"triggerId" jsonschema:"Event trigger ID (base62)"`
 	WorkspaceID      string `json:"workspaceId" jsonschema:"The workspace the task is created in"`
@@ -75,6 +101,25 @@ type UpdateEventTriggerParams struct {
 	CronSchedule     string `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule for the spawned task, hourly at most"`
 	AllowAllCommands bool   `json:"allowAllCommands,omitempty" jsonschema:"Let the spawned task run commands without asking for permission"`
 	EmitEventID      string `json:"emitEventId,omitempty" jsonschema:"Event to publish when the spawned task completes"`
+	// TargetKind and TargetID are never read from a payload here: a server
+	// whose add-ons have a trigger target takes the Target variant instead.
+	TargetKind string `json:"-"`
+	TargetID   string `json:"-"`
+}
+
+// UpdateTargetEventTriggerParams is UpdateEventTriggerParams with
+// targetKind and targetId.
+type UpdateTargetEventTriggerParams struct {
+	TriggerID        string `json:"triggerId" jsonschema:"Event trigger ID (base62)"`
+	WorkspaceID      string `json:"workspaceId,omitempty" jsonschema:"The workspace the task is created in. Name this, or targetKind and targetId, not both"`
+	Title            string `json:"title" jsonschema:"Task title. {{EVENT_SUBJECT}} is replaced with the event's one-line subject, such as Jira issue ABC-1234, which a hook sets; nothing else is substituted here"`
+	Body             string `json:"body,omitempty" jsonschema:"Task body. {{EVENT_PAYLOAD}} and {{EVENT_FAQ}} are replaced with what the publisher sent"`
+	Assignee         string `json:"assignee,omitempty" jsonschema:"enum: agent, human. Defaults to agent"`
+	CronSchedule     string `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule for the spawned task, hourly at most"`
+	AllowAllCommands bool   `json:"allowAllCommands,omitempty" jsonschema:"Let the spawned task run commands without asking for permission"`
+	EmitEventID      string `json:"emitEventId,omitempty" jsonschema:"Event to publish when the spawned task completes"`
+	TargetKind       string `json:"targetKind,omitempty" jsonschema:"An add-on's target the trigger makes its work in, in place of a task in a workspace: help names the kinds. Name this and targetId, or workspaceId, not both; such a trigger takes no assignee, cronSchedule, allowAllCommands or emitEventId"`
+	TargetID         string `json:"targetId,omitempty" jsonschema:"The id (base62) of the add-on's target targetKind names"`
 }
 
 type DeleteEventTriggerParams struct {
@@ -157,11 +202,19 @@ func (s *WorkspaceServer) handleCreateEventTrigger(ctx context.Context, req *mcp
 		CronSchedule:     args.CronSchedule,
 		AllowAllCommands: args.AllowAllCommands,
 		EmitEventID:      parseID(args.EmitEventID),
+		TargetKind:       args.TargetKind,
+		TargetID:         parseID(args.TargetID),
 	})
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
 	return textResponse(string(apiMapper.FromCreateEventTriggerResponseEntityToHTTPResponse(res))), nil, nil
+}
+
+// handleCreateTargetEventTrigger is handleCreateEventTrigger on a server
+// that offers targetKind and targetId.
+func (s *WorkspaceServer) handleCreateTargetEventTrigger(ctx context.Context, req *mcp.CallToolRequest, args CreateTargetEventTriggerParams) (*mcp.CallToolResult, any, error) {
+	return s.handleCreateEventTrigger(ctx, req, CreateEventTriggerParams(args))
 }
 
 func (s *WorkspaceServer) handleListEventTriggers(ctx context.Context, req *mcp.CallToolRequest, args ListEventTriggersParams) (*mcp.CallToolResult, any, error) {
@@ -200,11 +253,19 @@ func (s *WorkspaceServer) handleUpdateEventTrigger(ctx context.Context, req *mcp
 		CronSchedule:     args.CronSchedule,
 		AllowAllCommands: args.AllowAllCommands,
 		EmitEventID:      parseID(args.EmitEventID),
+		TargetKind:       args.TargetKind,
+		TargetID:         parseID(args.TargetID),
 	})
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
 	return textResponse(string(apiMapper.FromUpdateEventTriggerResponseEntityToHTTPResponse(res))), nil, nil
+}
+
+// handleUpdateTargetEventTrigger is handleUpdateEventTrigger on a server
+// that offers targetKind and targetId.
+func (s *WorkspaceServer) handleUpdateTargetEventTrigger(ctx context.Context, req *mcp.CallToolRequest, args UpdateTargetEventTriggerParams) (*mcp.CallToolResult, any, error) {
+	return s.handleUpdateEventTrigger(ctx, req, UpdateEventTriggerParams(args))
 }
 
 func (s *WorkspaceServer) handleDeleteEventTrigger(ctx context.Context, req *mcp.CallToolRequest, args DeleteEventTriggerParams) (*mcp.CallToolResult, any, error) {

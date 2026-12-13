@@ -85,6 +85,20 @@ describe('connectWebMCP', () => {
     expect(router.push).not.toHaveBeenCalled();
   });
 
+  it('refuses a page of an add-on that is off, which draws nothing, and opens one that is on', async () => {
+    const at = (path) => ({ matched: path.includes('/boards') ? [{ meta: {} }, { meta: { addOn: 'boards' } }] : [{ meta: {} }] });
+    for (const [addOns, opens] of [[[], false], [[{ name: 'boards' }], true]]) {
+      const ctx = context();
+      const router = { ...routerAt({ path: '/' }), resolve: at };
+      await connectWebMCP({ api: {}, router, context: ctx, addOns });
+      const go = navigateTool(ctx).execute({ path: '/teams/tm1/boards' }, {});
+      if (opens) await go;
+      else await expect(go).rejects.toThrow('No page at /teams/tm1/boards');
+      await navigateTool(ctx).execute({ path: '/events' }, {});
+      expect(router.push.mock.calls.map(([p]) => p)).toEqual(opens ? ['/teams/tm1/boards', '/events'] : ['/events']);
+    }
+  });
+
   it('answers getCurrentPage from where the user is now, not where they were', async () => {
     const ctx = context();
     const router = routerAt({ path: '/', params: {}, query: {} });

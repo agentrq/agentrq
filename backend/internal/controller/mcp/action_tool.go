@@ -44,16 +44,24 @@ type ToolAction struct {
 // NewToolAction is an action whose payload decodes into T, the parameter type of
 // the handler that runs it.
 func NewToolAction[T any](name, summary string, handler func(context.Context, *mcp.CallToolRequest, T) (*mcp.CallToolResult, any, error)) ToolAction {
-	return ToolAction{Name: name, Summary: summary, payload: reflect.TypeFor[T](), run: func(ctx context.Context, req *mcp.CallToolRequest, a ToolAction, payload map[string]any) (*mcp.CallToolResult, any, error) {
-		var p T
-		payload, err := a.unalias(payload)
+	return NewTypedToolAction(name, summary, reflect.TypeFor[T](), func(ctx context.Context, req *mcp.CallToolRequest, p any) (*mcp.CallToolResult, any, error) {
+		return handler(ctx, req, p.(T))
+	})
+}
+
+// NewTypedToolAction is NewToolAction for a payload type known only at run
+// time, as an add-on's: handler gets a value of payload, a struct type.
+func NewTypedToolAction(name, summary string, payload reflect.Type, handler func(context.Context, *mcp.CallToolRequest, any) (*mcp.CallToolResult, any, error)) ToolAction {
+	return ToolAction{Name: name, Summary: summary, payload: payload, run: func(ctx context.Context, req *mcp.CallToolRequest, a ToolAction, raw map[string]any) (*mcp.CallToolResult, any, error) {
+		p := reflect.New(payload)
+		raw, err := a.unalias(raw)
 		if err != nil {
 			return toolError("%s: %v; %s", name, err, a.usage()), nil, nil
 		}
-		if err := decodePayload(payload, &p); err != nil {
+		if err := decodePayload(raw, p.Interface()); err != nil {
 			return toolError("%s: %v; %s", name, err, a.usage()), nil, nil
 		}
-		return handler(ctx, req, p)
+		return handler(ctx, req, p.Elem().Interface())
 	}}
 }
 
@@ -345,7 +353,9 @@ func jsonKind(t reflect.Type) string {
 // retired tool name runs as the action it became, its arguments the payload.
 // And a call to an action tool that puts the payload's fields beside action,
 // as the pano tool once took them, has them moved into the payload.
-func ActionToolsMiddleware(actionTools []string, legacy map[string]LegacyTool) mcp.Middleware {
+// isActionTool is asked at each call, so a tool added before the server is
+// served is one too.
+func ActionToolsMiddleware(isActionTool func(name string) bool, legacy map[string]LegacyTool) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			call, ok := req.(*mcp.CallToolRequest)
@@ -353,7 +363,7 @@ func ActionToolsMiddleware(actionTools []string, legacy map[string]LegacyTool) m
 				return next(ctx, method, req)
 			}
 			l, retired := legacy[call.Params.Name]
-			if !retired && !slices.Contains(actionTools, call.Params.Name) {
+			if !retired && !isActionTool(call.Params.Name) {
 				return next(ctx, method, req)
 			}
 			var args map[string]any

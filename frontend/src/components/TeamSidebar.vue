@@ -14,11 +14,11 @@
       <span class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Team</span>
     </div>
 
-    <router-link v-for="item in items" :key="item.label" :to="link(item.to)"
+    <router-link v-for="item in shownItems" :key="item.label" :to="link(item.to)"
                  @mouseenter="showTooltip($event, item.label)" @mouseleave="hideTooltip"
                  class="items-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
                  :class="['flex', expanded ? '' : 'justify-center', rowClass(item.active())]">
-      <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+      <svg class="w-4 h-4 shrink-0" fill="none" :viewBox="item.grid ? `0 0 ${item.grid} ${item.grid}` : '0 0 24 24'" stroke="currentColor" :stroke-width="item.grid ? 1 : 1.5">
         <path :transform="item.transform" stroke-linecap="round" stroke-linejoin="round" :d="item.icon" />
       </svg>
       <span v-if="expanded">{{ item.label }}</span>
@@ -63,6 +63,7 @@ import { useRoute } from 'vue-router';
 import { useTeamStore } from '../stores/teamStore';
 import { lostTeam, mePath, teamWorkspaceList, teamWorkspaceSettings, useTeamMode } from '../composables/useTeamMode';
 import OwnerAvatar from './OwnerAvatar.vue';
+import { teamSections, useAddOns } from '../addons';
 
 defineProps({
   expanded: { type: Boolean, default: true },
@@ -73,6 +74,7 @@ defineProps({
 const route = useRoute();
 const store = useTeamStore();
 const { teamId, link, leaveTeam } = useTeamMode();
+const addOns = useAddOns();
 
 const rowClass = (active) => (active
   ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white'
@@ -89,6 +91,13 @@ const items = [
   { label: 'Tasks', to: '/tasks/active', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2', active: () => (page().startsWith('/tasks/') || page().startsWith('/kanban')) && !route.query.workspace },
   { label: 'Pano', to: '/pano', transform: 'rotate(-5 12 12)', icon: 'M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM20 15h-4a1 1 0 0 0-1 1v4', active: () => page().startsWith('/pano') },
 ];
+
+// The add-ons' sections that are on, after Tasks, each lit on any of its pages.
+const shownItems = computed(() => [
+  items[0],
+  ...teamSections(addOns.value).filter((s) => s.nav).map((s) => ({ ...s.nav, active: () => s.pattern.test(page()) })),
+  ...items.slice(1),
+]);
 
 const loaded = computed(() => teamId.value in store.workspacesByTeam);
 const workspaces = computed(() => teamWorkspaceList(store.workspacesOf(teamId.value)));

@@ -383,7 +383,7 @@ func TestAddOnHost(t *testing.T) {
 	w := &workspaces{}
 	cfg := Config{ConfigSvc: bundledConfig(t)}
 	cfg.App.BaseURL = "https://app.example"
-	h, err := addOnServices{cfg: cfg, workspaces: w, storageDir: t.TempDir()}.host(addon.AddOn{Name: "probe"})
+	h, err := (&addOnServices{cfg: cfg, workspaces: w, storageDir: t.TempDir()}).host(addon.AddOn{Name: "probe"})
 	if err != nil || h.Config == nil || h.Origin != "https://app.example" {
 		t.Errorf("host %+v, %v", h, err)
 	}

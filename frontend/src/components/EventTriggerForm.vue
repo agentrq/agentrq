@@ -6,10 +6,13 @@
 
 <script setup>
 /**
- * A trigger: the task this event creates in a workspace. Its instructions can
- * carry what the event was sent with, through {{EVENT_PAYLOAD}} and
- * {{EVENT_FAQ}}; its title only the event's one-line subject, through
- * {{EVENT_SUBJECT}}, which a hook sets, such as "Jira issue ABC-1234".
+ * A trigger: the task this event creates in a workspace, or what it creates
+ * in an add-on's target (src/addons.js `triggerTargets`), picked in one
+ * list. Its instructions can carry what the event was sent with, through
+ * {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}; its title only the event's one-line
+ * subject, through {{EVENT_SUBJECT}}, which a hook sets, such as
+ * "Jira issue ABC-1234". A target's work has no assignee, YOLO mode or event
+ * to fire, so a target hides them.
  */
 import { computed, nextTick, onMounted, reactive, ref, useId } from 'vue'
 import { insertAtCursor } from '../utils/insertAtCursor'
@@ -18,9 +21,13 @@ import { focusFirstInvalid, formKeyAction, submitHint } from '../utils/forms'
 import { usesCommandKey } from '../composables/useKeyboardShortcuts'
 import FormField from './FormField.vue'
 import SegmentedControl from './SegmentedControl.vue'
+import TriggerTargetPicker from './TriggerTargetPicker.vue'
+import { article, capital, parseTarget, targetValue } from '../utils/triggerTargets'
 
 const props = defineProps({
   workspaces: { type: Array, default: () => [] },
+  // The add-ons' kinds of target, each with its groups read (loadTriggerSources).
+  sources: { type: Array, default: () => [] },
   // The events the task may fire once completed: every other event.
   events: { type: Array, default: () => [] },
   trigger: { type: Object, default: null },
@@ -46,14 +53,15 @@ const YOLO = [
 
 const editing = computed(() => !!props.trigger)
 const form = reactive({
-  workspaceId: props.trigger?.workspaceId ?? '',
+  target: targetValue(props.trigger),
   title: props.trigger?.title ?? '',
   body: props.trigger?.body ?? '',
-  assignee: props.trigger?.assignee ?? 'agent',
+  // A target's trigger stores no assignee: switched to a workspace, it is an agent's.
+  assignee: props.trigger?.assignee || 'agent',
   allowAllCommands: !!props.trigger?.allowAllCommands,
   emitEventId: props.trigger?.emitEventId ?? '',
 })
-const errors = reactive({ workspaceId: '', title: '' })
+const errors = reactive({ target: '', title: '' })
 const formEl = ref(null)
 const bodyEl = ref(null)
 const titleEl = ref(null)
@@ -63,6 +71,20 @@ const yoloId = `${headingId}-yolo`
 const keys = submitHint(usesCommandKey())
 const assigneeHelp = computed(() => ASSIGNEES.find((a) => a.value === form.assignee).description)
 const usesPayload = computed(() => form.body.includes(PAYLOAD))
+// The add-on's kind of target picked, null for a workspace or none yet.
+const source = computed(() => {
+  const { kind } = parseTarget(form.target)
+  return (kind && props.sources.find((s) => s.kind === kind)) || null
+})
+const noun = computed(() => source.value?.makes ?? 'task')
+// The other places, after "workspace": " or the board".
+const others = computed(() => props.sources.map((s) => ` or the ${s.label}`).join(''))
+const intro = computed(() => props.sources.map((s) => `, or ${article(s.makes)} ${s.makes} in the ${s.label}`).join(''))
+const targetHelp = computed(() => {
+  if (source.value) return source.value.help
+  if (!props.sources.length) return 'It gets a task each time.'
+  return `A workspace gets a task${props.sources.map((s) => `, ${article(s.label)} ${s.label} ${article(s.makes)} ${s.makes}`).join('')}.`
+})
 
 async function insert(token) {
   const { value, caret } = insertAtCursor(form.body, token, bodyEl.value)
@@ -82,9 +104,9 @@ async function insertSubject() {
 }
 
 function validate() {
-  errors.workspaceId = form.workspaceId ? '' : 'Pick the workspace that gets the task.'
-  errors.title = form.title.trim() ? '' : 'Give the task a title.'
-  return !errors.workspaceId && !errors.title
+  errors.target = form.target ? '' : `Pick the workspace${others.value} that gets it.`
+  errors.title = form.title.trim() ? '' : `Give the ${noun.value} a title.`
+  return !errors.target && !errors.title
 }
 
 async function submit() {
@@ -94,8 +116,13 @@ async function submit() {
     focusFirstInvalid(formEl.value)
     return
   }
+  const { kind, id } = parseTarget(form.target)
+  if (kind) {
+    emit('submit', { targetKind: kind, targetId: id, title: form.title.trim(), body: form.body })
+    return
+  }
   emit('submit', {
-    workspaceId: form.workspaceId,
+    workspaceId: id,
     title: form.title.trim(),
     body: form.body,
     assignee: form.assignee,
@@ -115,7 +142,7 @@ function onKeydown(event) {
   else emit('cancel')
 }
 
-onMounted(() => formEl.value.querySelector(editing.value ? 'input' : 'select').focus())
+onMounted(() => formEl.value.querySelector(editing.value ? 'input' : '[data-test="trigger-target"]').focus())
 </script>
 
 <template>
@@ -124,21 +151,17 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : 'select').f
     <div class="p-4 sm:p-5 space-y-6">
       <div>
         <h3 :id="headingId" class="text-sm font-bold text-gray-900 dark:text-zinc-50">{{ editing ? 'Edit trigger' : 'New trigger' }}</h3>
-        <p :class="HELP" class="mt-0.5">Each time this event fires, a task is created in the workspace you pick.</p>
+        <p :class="HELP" class="mt-0.5">Each time this event fires, a task is created in the workspace you pick{{ intro }}.</p>
       </div>
 
       <div class="grid gap-6 lg:grid-cols-2">
-        <FormField v-slot="f" label="Workspace" required :error="errors.workspaceId"
-          description="Where the task is created.">
-          <select :id="f.id" v-model="form.workspaceId" data-test="trigger-workspace" required
-            :aria-describedby="f.describedBy" :aria-invalid="f.invalid" :class="fieldClass(f.invalid)"
-            @change="errors.workspaceId = ''">
-            <option value="" disabled>Select a workspace…</option>
-            <option v-for="ws in workspaces" :key="ws.id" :value="ws.id">{{ ws.name }}</option>
-          </select>
+        <FormField v-slot="f" label="Create in" required :error="errors.target"
+          :description="targetHelp">
+          <TriggerTargetPicker v-model="form.target" :id="f.id" :described-by="f.describedBy" :invalid="f.invalid"
+            :workspaces="workspaces" :sources="sources" @update:model-value="errors.target = ''" />
         </FormField>
 
-        <FormField label="Task title" required :error="errors.title">
+        <FormField :label="`${capital(noun)} title`" required :error="errors.title">
           <template #aside>
             <button type="button" data-test="insert-subject" :title="`The event's one-line subject, such as Jira issue ABC-1234: inserts ${SUBJECT}`"
               class="inline-flex items-center gap-1 h-6 px-2 -my-1 rounded-md border border-gray-200 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-900 text-[11px] font-semibold text-gray-700 dark:text-zinc-200 hover:bg-gray-100 dark:hover:bg-zinc-800 hover:border-gray-300 dark:hover:border-zinc-600 transition-colors"
@@ -160,7 +183,7 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : 'select').f
         </FormField>
       </div>
 
-      <FormField v-slot="f" label="Instructions" optional>
+      <FormField v-slot="f" :label="source ? 'Description' : 'Instructions'" optional>
         <div class="rounded-lg border border-gray-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 transition-shadow focus-within:border-gray-900 dark:focus-within:border-zinc-300 focus-within:ring-2 focus-within:ring-gray-900/10 dark:focus-within:ring-white/10">
           <div role="toolbar" :aria-controls="f.id" aria-label="Insert a variable"
             class="flex flex-wrap items-center gap-1.5 px-2 py-1.5 border-b border-gray-200 dark:border-zinc-800">
@@ -184,14 +207,14 @@ onMounted(() => formEl.value.querySelector(editing.value ? 'input' : 'select').f
         <p v-if="!usesPayload" data-test="trigger-payload-hint" role="status"
           class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 rounded-lg bg-sky-50 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/30 text-xs text-sky-800 dark:text-sky-200">
           <svg class="w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-7-4a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM9 9a.75.75 0 0 0 0 1.5h.253a.25.25 0 0 1 .244.304l-.459 2.066A1.75 1.75 0 0 0 10.747 15H11a.75.75 0 0 0 0-1.5h-.253a.25.25 0 0 1-.244-.304l.459-2.066A1.75 1.75 0 0 0 9.253 9H9Z" clip-rule="evenodd" /></svg>
-          <span class="flex-1 min-w-[12rem]">This task won't include what the event carried.</span>
+          <span class="flex-1 min-w-[12rem]">This {{ noun }} won't include what the event carried.</span>
           <button type="button" data-test="trigger-payload-insert" class="font-bold underline underline-offset-2 hover:opacity-80" @click="insert(PAYLOAD)">
             Insert the payload
           </button>
         </p>
       </FormField>
 
-      <div class="space-y-3">
+      <div v-if="!source" class="space-y-3">
         <div class="flex flex-wrap gap-x-10 gap-y-6">
           <fieldset :aria-describedby="`${headingId}-assignee`">
             <legend :class="LABEL" class="mb-1.5">Who works on it</legend>

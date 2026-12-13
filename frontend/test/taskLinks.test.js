@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { describe, it, expect } from 'vitest'
-import { classifyLink, linksInText, pathTitle, taskLinks } from '../src/composables/useTaskLinks'
+import { LINK_ICON, LINK_MARKS, classifyLink, groupLinks, linksInText, pathTitle, taskLinks } from '../src/composables/useTaskLinks'
+import { GITHUB_MARK } from '../src/utils/githubConnect'
+import { boards } from './addOnFixture'
 
 const origin = 'https://app.agentrq.com'
 
@@ -84,6 +86,24 @@ describe('classifyLink', () => {
     expect(classifyLink({ href: '/pano/chat' }, origin).kind).toBe('external')
   })
 
+  it('reads a page under a team as the same page', () => {
+    expect(classifyLink({ href: '/teams/tm1/workspaces/w1/tasks/t2' }, origin)).toMatchObject({ kind: 'task', key: 'w1/t2', to: '/teams/tm1/workspaces/w1/tasks/t2' })
+    expect(classifyLink({ href: '/teams/tm1/pano/d1' }, origin)).toMatchObject({ kind: 'pano', key: 'd1' })
+  })
+
+  it('reads an add-on\'s page by its path, team included, and only when one is given', () => {
+    const paths = boards.linkPaths
+    expect(classifyLink({ href: `${origin}/teams/tm1/boards/B-42/`, text: 'Crash on save' }, origin, paths))
+      .toEqual({ kind: 'issue', key: 'tm1/B-42', to: '/teams/tm1/boards/B-42/', label: 'Crash on save' })
+    expect(classifyLink({ href: '/teams/tm1/boards/B-42' }, origin, paths).label).toBe('B-42')
+    // Not its path, or no add-on: a page like any other.
+    expect(classifyLink({ href: '/teams/tm1/boards/b-42' }, origin, paths).kind).toBe('external')
+    expect(classifyLink({ href: '/boards/B-42' }, origin, paths).kind).toBe('external')
+    expect(classifyLink({ href: '/teams/tm1/boards/B-42' }, origin).kind).toBe('external')
+    // Another server's is not this one's page.
+    expect(classifyLink({ href: 'https://other.example/teams/tm1/boards/B-42' }, origin, paths).kind).toBe('external')
+  })
+
   it('treats a task path on another server as external', () => {
     expect(classifyLink({ href: 'https://other.example/workspaces/w1/tasks/t2' }, origin))
       .toMatchObject({ kind: 'external', label: 't2', site: 'other.example' })
@@ -95,6 +115,29 @@ describe('classifyLink', () => {
     expect(classifyLink({ href: 'https://www.example.com/guides/prompt-caching.html?x=1#top' }, origin))
       .toMatchObject({ label: 'prompt caching', site: 'example.com' })
     expect(classifyLink({ href: 'https://example.com/a/b/', text: 'https://example.com/a/b/' }, origin).label).toBe('b')
+  })
+})
+
+describe('groupLinks', () => {
+  it('puts links already read in the panel\'s groups and order, each keeping its own order', () => {
+    const links = [
+      { kind: 'task', key: 'a' }, { kind: 'issue', key: 'b' }, { kind: 'pr', key: 'c' }, { kind: 'issue', key: 'd' },
+    ]
+    expect(groupLinks(links)).toEqual({
+      total: 4,
+      groups: [
+        { kind: 'pr', label: 'Pull requests', links: [links[2]] },
+        { kind: 'issue', label: 'Issues', links: [links[1], links[3]] },
+        { kind: 'task', label: 'Tasks', links: [links[0]] },
+      ],
+    })
+    expect(groupLinks([])).toEqual({ total: 0, groups: [] })
+  })
+
+  it('draws a host\'s link with its mark, any other with the chain', () => {
+    expect(LINK_MARKS.github).toBe(GITHUB_MARK)
+    expect(LINK_MARKS.gitlab).toMatch(/^m23\.6004/)
+    expect(LINK_ICON).toMatch(/^M13\.828/)
   })
 })
 
@@ -164,6 +207,14 @@ describe('taskLinks', () => {
     const result = taskLinks(task, { origin })
     expect(kinds(result)).toEqual([['pr', ['front#1']], ['issue', ['back#2']]])
     expect(result.groups[1].label).toBe('Issues')
+  })
+
+  it('lists an add-on\'s pages in the group it names, once each, titled by a later mention', () => {
+    const task = { body: `https://github.com/a/back/issues/2 then ${origin}/teams/tm1/boards/B-7`, messages: [{ text: `[Login fails](/teams/tm1/boards/B-7/)` }] }
+    const result = taskLinks(task, { origin, linkPaths: boards.linkPaths })
+    expect(kinds(result)).toEqual([['issue', ['back#2', 'Login fails']]])
+    expect(result.groups[0].links[1]).toMatchObject({ key: 'tm1/B-7', to: '/teams/tm1/boards/B-7' })
+    expect(kinds(taskLinks(task, { origin }))).toEqual([['issue', ['back#2']], ['external', ['B 7', 'Login fails']]])
   })
 
   it('lists Actions runs after issues, a run and its jobs once, apart from a pull request of the same number', () => {

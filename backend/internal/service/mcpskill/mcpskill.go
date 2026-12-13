@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"mime"
 	"path"
 	"slices"
@@ -165,6 +166,29 @@ func MustLoad(fsys fs.FS, root string) *Set {
 		panic(err)
 	}
 	return set
+}
+
+// With is the set with files added to skill, or replacing its own, by
+// their path in it, such as references/x.md; s is left as it is. A skill
+// the set does not have takes none.
+func (s *Set) With(skill string, files map[string][]byte) *Set {
+	out := &Set{files: maps.Clone(s.files), entries: slices.Clone(s.entries)}
+	i := slices.IndexFunc(out.entries, func(e Entry) bool { return e.Frontmatter["name"] == skill })
+	if i < 0 {
+		return s
+	}
+	entry := &out.entries[i]
+	entry.Resources = slices.Clone(entry.Resources)
+	for _, p := range slices.Sorted(maps.Keys(files)) {
+		r := out.add(scheme+skill+"/"+p, files[p])
+		if j := slices.IndexFunc(entry.Resources, func(old Resource) bool { return old.URI == r.URI }); j >= 0 {
+			entry.Resources[j] = r
+		} else {
+			entry.Resources = append(entry.Resources, r)
+		}
+	}
+	out.index()
+	return out
 }
 
 // Entries are the skills, in name order.

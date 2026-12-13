@@ -6,6 +6,7 @@ package addon
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -184,5 +185,14 @@ func TestEventTypes(t *testing.T) {
 	got[0].Type = "changed"
 	if EventTypes()[0].Type != "task.created" {
 		t.Error("a caller changed the list")
+	}
+}
+
+// A refusal reads as its message, and is found in a wrapped error.
+func TestRefusal(t *testing.T) {
+	var r *Refusal
+	err := fmt.Errorf("issue: %w", &Refusal{Status: 429, Message: "rate limit exceeded"})
+	if !errors.As(err, &r) || r.Status != 429 || r.Error() != "rate limit exceeded" {
+		t.Errorf("%v = %+v", err, r)
 	}
 }

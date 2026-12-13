@@ -21,6 +21,14 @@ import (
 type fakePresence struct {
 	connected map[int64]bool
 	models    map[int64]string
+	clients   map[int64]string
+}
+
+func (f fakePresence) AgentClient(id int64) *agentlink.ClientInfo {
+	if n, ok := f.clients[id]; ok {
+		return &agentlink.ClientInfo{Name: n}
+	}
+	return nil
 }
 
 func (f fakePresence) IsAgentConnected(id int64) bool { return f.connected[id] }
