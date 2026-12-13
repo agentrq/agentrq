@@ -17,7 +17,7 @@ type (
 		AddOn *AppConfigurationAddOn `json:"addon,omitempty"`
 	}
 
-	// AppConfigurationAddOn is the add-on a block belongs to, and the licence
+	// AppConfigurationAddOn is the add-on a block belongs to, and the license
 	// it is under when it is not the server's.
 	AppConfigurationAddOn struct {
 		Name           string `json:"name"`

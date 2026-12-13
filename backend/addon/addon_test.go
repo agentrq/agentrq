@@ -73,17 +73,17 @@ func TestRegisterRefusesWhatIsNotValid(t *testing.T) {
 		"defaults turned on":        {AddOn{Name: "notes", Block: "b", Build: build, Defaults: []byte("enabled: true\n")}, "notes's defaults turn it on"},
 		"a telemetry dash":          {AddOn{Name: "notes", Block: "b", Build: build, Telemetry: []TelemetryAction{{Name: "note-add"}}}, `telemetry action "note-add" is not a name`},
 		"a telemetry digit":         {AddOn{Name: "notes", Block: "b", Build: build, Telemetry: []TelemetryAction{{Name: "1add"}}}, `telemetry action "1add" is not a name`},
-		"a licence link not https":  {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseEmail: "hi@example.com", LicenseURL: "javascript:alert(1)"}, `notes's licence link "javascript:alert(1)" is not an https URL`},
-		"a licence link no host":    {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseEmail: "hi@example.com", LicenseURL: "https:///x"}, "is not an https URL"},
-		"a licence link unparsed":   {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseEmail: "hi@example.com", LicenseURL: "https://x/%zz"}, "is not an https URL"},
-		"a licence link unnamed":    {AddOn{Name: "notes", Block: "b", Build: build, LicenseURL: "https://example.com/l"}, "notes links a licence it does not name"},
-		"a licence with no contact": {AddOn{Name: "notes", Block: "b", Build: build, License: "L"}, "notes names a licence but no licence email to ask for another"},
-		"a contact with no licence": {AddOn{Name: "notes", Block: "b", Build: build, LicenseEmail: "hi@example.com"}, "notes names a licence contact but no licence"},
-		"a subject with no licence": {AddOn{Name: "notes", Block: "b", Build: build, LicenseSubject: "s"}, "notes names a licence contact but no licence"},
-		"a contact not an address":  {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseEmail: "hi"}, `notes's licence email "hi" is not a bare address`},
+		"a license link not https":  {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseEmail: "hi@example.com", LicenseURL: "javascript:alert(1)"}, `notes's license link "javascript:alert(1)" is not an https URL`},
+		"a license link no host":    {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseEmail: "hi@example.com", LicenseURL: "https:///x"}, "is not an https URL"},
+		"a license link unparsed":   {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseEmail: "hi@example.com", LicenseURL: "https://x/%zz"}, "is not an https URL"},
+		"a license link unnamed":    {AddOn{Name: "notes", Block: "b", Build: build, LicenseURL: "https://example.com/l"}, "notes links a license it does not name"},
+		"a license with no contact": {AddOn{Name: "notes", Block: "b", Build: build, License: "L"}, "notes names a license but no license email to ask for another"},
+		"a contact with no license": {AddOn{Name: "notes", Block: "b", Build: build, LicenseEmail: "hi@example.com"}, "notes names a license contact but no license"},
+		"a subject with no license": {AddOn{Name: "notes", Block: "b", Build: build, LicenseSubject: "s"}, "notes names a license contact but no license"},
+		"a contact not an address":  {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseEmail: "hi"}, `notes's license email "hi" is not a bare address`},
 		"a contact with a name":     {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseEmail: "Hi <hi@example.com>"}, "is not a bare address"},
 		"a contact as a mail link":  {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseEmail: "hi@example.com?cc=x@example.com"}, "is not a bare address"},
-		"a subject of two lines":    {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseEmail: "hi@example.com", LicenseSubject: "a\nBcc: x@example.com"}, "notes's licence subject is not one line of up to 200 bytes"},
+		"a subject of two lines":    {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseEmail: "hi@example.com", LicenseSubject: "a\nBcc: x@example.com"}, "notes's license subject is not one line of up to 200 bytes"},
 		"a subject too long":        {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseEmail: "hi@example.com", LicenseSubject: strings.Repeat("s", 201)}, "is not one line"},
 		"telemetry twice":           {AddOn{Name: "notes", Block: "b", Build: build, Telemetry: []TelemetryAction{{Name: "add"}, {Name: "add", NotStored: true}}}, "notes counts add twice"},
 	} {
@@ -156,7 +156,7 @@ func TestTablePrefix(t *testing.T) {
 }
 
 // An add-on may count its own actions under names of its own, and name its
-// licence.
+// license.
 func TestRegisterTakesTelemetryNames(t *testing.T) {
 	a := valid()
 	a.Telemetry = []TelemetryAction{{Name: "add"}, {Name: "deliver_failed", NotStored: true}}

@@ -15,7 +15,7 @@ type AppConfiguration struct {
 	AddOn *AppConfigurationAddOn
 }
 
-// AppConfigurationAddOn is the add-on a block belongs to, and the licence it
+// AppConfigurationAddOn is the add-on a block belongs to, and the license it
 // is under when it is not the server's.
 type AppConfigurationAddOn struct {
 	Name           string

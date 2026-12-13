@@ -593,7 +593,7 @@ func TestUpdateErrors(t *testing.T) {
 	})
 }
 
-// An add-on's block names the add-on, and its licence; the server's own
+// An add-on's block names the add-on, and its license; the server's own
 // blocks name none.
 func TestAnAddOnsBlockNamesItsAddOn(t *testing.T) {
 	ctx := context.Background()

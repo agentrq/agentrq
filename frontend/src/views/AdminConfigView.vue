@@ -59,7 +59,7 @@
                 </div>
               </div>
               <p v-if="CONFIG_HELP[current.key]" data-test="config-block-help" class="mt-2 max-w-2xl text-sm/6 text-gray-500 dark:text-zinc-400">{{ CONFIG_HELP[current.key] }}</p>
-              <!-- An add-on under a licence of its own says so before an admin turns it on. -->
+              <!-- An add-on under a license of its own says so before an admin turns it on. -->
               <div v-if="current.addon?.license" data-test="config-addon-license" role="note"
                 class="mt-4 max-w-2xl flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
                 <svg class="w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
@@ -67,8 +67,8 @@
                   This add-on is under the
                   <a v-if="current.addon.licenseUrl" data-test="config-addon-license-link" :href="current.addon.licenseUrl" target="_blank" rel="noopener noreferrer"
                     class="font-bold underline underline-offset-2">{{ current.addon.license }}</a><span v-else class="font-bold">{{ current.addon.license }}</span>,
-                  not AgentRQ's licence. Check that its terms allow your use before you turn it on.
-                  <template v-if="current.addon.licenseEmail">For a commercial licence, email
+                  not AgentRQ's license. Check that its terms allow your use before you turn it on.
+                  <template v-if="current.addon.licenseEmail">For a commercial license, email
                     <a data-test="config-addon-license-contact" :href="licenseMail(current.addon)"
                       class="font-bold underline underline-offset-2">{{ current.addon.licenseEmail }}</a>.</template>
                 </span>
@@ -113,7 +113,7 @@ const TITLES = {
 }
 
 // licenseMail is the mail link that asks an add-on's licensor for another
-// licence, with the subject it asked for. The server takes only a bare
+// license, with the subject it asked for. The server takes only a bare
 // address and a one-line subject.
 function licenseMail(addon) {
   const subject = addon.licenseSubject ? `?subject=${encodeURIComponent(addon.licenseSubject)}` : ''

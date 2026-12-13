@@ -163,12 +163,12 @@ describe('AdminConfigView', () => {
     expect(q(el, 'config-webPush.subscriber').value).toBe('mailto:x')
   })
 
-  it("lists add-ons under Add-ons, and warns of one under a licence of its own", async () => {
+  it("lists add-ons under Add-ons, and warns of one under a license of its own", async () => {
     const list = [
       ...blocks(),
       { key: 'webhook', value: { enabled: false }, addon: { name: 'webhook', license: 'PolyForm Noncommercial License 1.0.0', licenseUrl: 'https://polyformproject.org/licenses/noncommercial/1.0.0', licenseEmail: 'hi@agentrq.com', licenseSubject: 'Commercial License for Webhooks Add-on' } },
-      { key: 'notes', value: { enabled: false }, addon: { name: 'notes', license: 'Notes Licence', licenseEmail: 'notes@example.com' } },
-      { key: 'bare', value: { enabled: false }, addon: { name: 'bare', license: 'Bare Licence' } },
+      { key: 'notes', value: { enabled: false }, addon: { name: 'notes', license: 'Notes License', licenseEmail: 'notes@example.com' } },
+      { key: 'bare', value: { enabled: false }, addon: { name: 'bare', license: 'Bare License' } },
       { key: 'quiet', value: { enabled: false }, addon: { name: 'quiet' } },
     ]
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: list }, 200]] })
@@ -180,25 +180,25 @@ describe('AdminConfigView', () => {
     await openTab(el, 'webhook')
     const note = q(el, 'config-addon-license')
     expect(note.textContent.replace(/\s+/g, ' ').trim()).toBe(
-      "This add-on is under the PolyForm Noncommercial License 1.0.0, not AgentRQ's licence. Check that its terms allow your use before you turn it on. For a commercial licence, email hi@agentrq.com.")
+      "This add-on is under the PolyForm Noncommercial License 1.0.0, not AgentRQ's license. Check that its terms allow your use before you turn it on. For a commercial license, email hi@agentrq.com.")
     expect(q(el, 'config-addon-license-contact').getAttribute('href')).toBe('mailto:hi@agentrq.com?subject=Commercial%20License%20for%20Webhooks%20Add-on')
     const link = q(el, 'config-addon-license-link')
     expect(link.getAttribute('href')).toBe('https://polyformproject.org/licenses/noncommercial/1.0.0')
     expect(link.getAttribute('rel')).toBe('noopener noreferrer')
 
-    // A licence with no link is named all the same.
+    // A license with no link is named all the same.
     await openTab(el, 'notes')
-    expect(q(el, 'config-addon-license').textContent).toContain('Notes Licence')
+    expect(q(el, 'config-addon-license').textContent).toContain('Notes License')
     expect(q(el, 'config-addon-license-link')).toBeNull()
     // A contact with no subject is a plain mail link.
     expect(q(el, 'config-addon-license-contact').getAttribute('href')).toBe('mailto:notes@example.com')
 
-    // One with no contact names its licence and offers none.
+    // One with no contact names its license and offers none.
     await openTab(el, 'bare')
-    expect(q(el, 'config-addon-license').textContent).toContain('Bare Licence')
+    expect(q(el, 'config-addon-license').textContent).toContain('Bare License')
     expect(q(el, 'config-addon-license-contact')).toBeNull()
 
-    // An add-on under the server's own licence says nothing.
+    // An add-on under the server's own license says nothing.
     await openTab(el, 'quiet')
     expect(q(el, 'config-addon-license')).toBeNull()
   })

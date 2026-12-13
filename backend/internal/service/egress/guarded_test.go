@@ -77,7 +77,7 @@ func TestTheGuardedDialerRefusesSpecialUseAddresses(t *testing.T) {
 		t.Errorf("own addresses unknown: err = %v", err)
 	}
 	d.own = noOwn
-	// Each checked address in turn, until one connects; a cancelled request
+	// Each checked address in turn, until one connects; a canceled request
 	// tries no more.
 	var tried []string
 	d.lookup = lookupOf("10.0.0.6", "10.0.0.7", "10.0.0.8")
@@ -92,10 +92,10 @@ func TestTheGuardedDialerRefusesSpecialUseAddresses(t *testing.T) {
 		t.Errorf("fallback: tried %v, err = %v", tried, err)
 	}
 	tried = nil
-	cancelled, cancel := context.WithCancel(ctx)
+	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := d.DialContext(cancelled, "tcp", "x.io:443"); !errors.Is(err, errDown) || len(tried) != 1 {
-		t.Errorf("cancelled: tried %v, err = %v", tried, err)
+	if _, err := d.DialContext(canceled, "tcp", "x.io:443"); !errors.Is(err, errDown) || len(tried) != 1 {
+		t.Errorf("canceled: tried %v, err = %v", tried, err)
 	}
 	d.dial = dial
 	d = &guardedDialer{lookup: lookupOf(), dial: dial, proxy: noProxy, own: noOwn}

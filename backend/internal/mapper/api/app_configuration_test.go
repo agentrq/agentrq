@@ -11,7 +11,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
-// A block an add-on reads names it and its licence; the server's own names
+// A block an add-on reads names it and its license; the server's own names
 // none.
 func TestAppConfigurationViews(t *testing.T) {
 	notes := &entity.AppConfigurationAddOn{Name: "notes", License: "PolyForm Noncommercial License 1.0.0", LicenseURL: "https://polyformproject.org/licenses/noncommercial/1.0.0", LicenseEmail: "hi@example.com", LicenseSubject: "Commercial License for Notes Add-on"}

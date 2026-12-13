@@ -61,14 +61,14 @@ type AddOn struct {
 	// Telemetry are the actions the add-on counts with Host.Count. Each is
 	// counted as the server's addon action, labelled <Name>.<action>.
 	Telemetry []TelemetryAction
-	// License names the licence the add-on is under when it is not the
+	// License names the license the add-on is under when it is not the
 	// server's own, and LicenseURL, an https link, its terms. The admin's
 	// config page warns of it on the add-on's block.
 	License    string
 	LicenseURL string
-	// LicenseEmail is whom to ask for another licence, a bare address, and
+	// LicenseEmail is whom to ask for another license, a bare address, and
 	// LicenseSubject the subject to ask with. An add-on that names a
-	// licence names its contact too: the warning offers it as a mail link.
+	// license names its contact too: the warning offers it as a mail link.
 	LicenseEmail   string
 	LicenseSubject string
 }
@@ -226,10 +226,10 @@ func check(a AddOn, before []AddOn) error {
 	if a.LicenseURL != "" {
 		u, err := url.Parse(a.LicenseURL)
 		if err != nil || u.Scheme != "https" || u.Host == "" {
-			return fmt.Errorf("%s's licence link %q is not an https URL", a.Name, a.LicenseURL)
+			return fmt.Errorf("%s's license link %q is not an https URL", a.Name, a.LicenseURL)
 		}
 		if a.License == "" {
-			return fmt.Errorf("%s links a licence it does not name", a.Name)
+			return fmt.Errorf("%s links a license it does not name", a.Name)
 		}
 	}
 	if err := checkLicenseContact(a); err != nil {
@@ -259,27 +259,27 @@ func check(a AddOn, before []AddOn) error {
 	return nil
 }
 
-// maxLicenseSubject is the longest subject a licence contact may suggest.
+// maxLicenseSubject is the longest subject a license contact may suggest.
 const maxLicenseSubject = 200
 
-// checkLicenseContact refuses an add-on under a licence of its own with no
+// checkLicenseContact refuses an add-on under a license of its own with no
 // one to ask for another, and a contact that would not make a mail link.
 func checkLicenseContact(a AddOn) error {
 	if a.License == "" {
 		if a.LicenseEmail != "" || a.LicenseSubject != "" {
-			return fmt.Errorf("%s names a licence contact but no licence", a.Name)
+			return fmt.Errorf("%s names a license contact but no license", a.Name)
 		}
 		return nil
 	}
 	if a.LicenseEmail == "" {
-		return fmt.Errorf("%s names a licence but no licence email to ask for another", a.Name)
+		return fmt.Errorf("%s names a license but no license email to ask for another", a.Name)
 	}
 	if addr, err := mail.ParseAddress(a.LicenseEmail); err != nil || addr.Address != a.LicenseEmail || addr.Name != "" ||
 		strings.ContainsAny(a.LicenseEmail, "?&") {
-		return fmt.Errorf("%s's licence email %q is not a bare address", a.Name, a.LicenseEmail)
+		return fmt.Errorf("%s's license email %q is not a bare address", a.Name, a.LicenseEmail)
 	}
 	if len(a.LicenseSubject) > maxLicenseSubject || strings.ContainsAny(a.LicenseSubject, "\r\n") {
-		return fmt.Errorf("%s's licence subject is not one line of up to %d bytes", a.Name, maxLicenseSubject)
+		return fmt.Errorf("%s's license subject is not one line of up to %d bytes", a.Name, maxLicenseSubject)
 	}
 	return nil
 }

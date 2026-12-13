@@ -44,7 +44,7 @@ func withAddOnDefaults(c config.Service) (config.Service, error) {
 }
 
 // addOnBlocks are the add-ons' blocks, by key, for the admin's config page:
-// which add-on reads each, and its licence.
+// which add-on reads each, and its license.
 func addOnBlocks() map[string]entity.AppConfigurationAddOn {
 	out := map[string]entity.AppConfigurationAddOn{}
 	for _, a := range addon.Registered() {

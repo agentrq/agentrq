@@ -66,11 +66,11 @@ func init() {
   - `DataDir`, a folder of the add-on's own that outlives a restart.
   - `Count`, one of the add-on's `Telemetry` actions, counted as the server's
     `addon` action under `<name>.<action>`.
-- `License` and `LicenseURL` name the add-on's licence when it is not the
+- `License` and `LicenseURL` name the add-on's license when it is not the
   server's: the admin config page warns of it on the add-on's block.
   `LicenseEmail`, a bare address, and `LicenseSubject` say whom to ask for
-  another licence, and the warning offers them as a mail link; an add-on
-  that names a licence must name its email too.
+  another license, and the warning offers them as a mail link; an add-on
+  that names a license must name its email too.
 - A route that takes a workspace id checks it first:
   `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
   (owned, shared with the user's team, or a fork of either), and a route
@@ -111,5 +111,5 @@ Build AgentRQ with your add-on imported:
    `frontend/addons`, not `node_modules`: a package with its own classes adds
    `@source` for itself to `frontend/src/style.css` in your build.
 
-3. Build as usual. Each add-on's files stay under their own licence, which
+3. Build as usual. Each add-on's files stay under their own license, which
    the admin config page names on its block; AgentRQ's stay under AgentRQ's.
