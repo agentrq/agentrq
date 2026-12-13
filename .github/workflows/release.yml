@@ -117,6 +117,29 @@ jobs:
           gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
           echo "Published $TAG" >> "$GITHUB_STEP_SUMMARY"
 
+  # agentrq-pro is AgentRQ with the paid add-ons built in: once a release is
+  # published, its Follow agentrq workflow moves its pin to it and releases
+  # its image. Without the token it only warns: that workflow's daily run
+  # finds the release anyway.
+  pro:
+    name: Tell agentrq-pro
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Send agentrq-release
+        env:
+          GH_TOKEN: ${{ secrets.AGENTRQ_PRO_BOT_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::AGENTRQ_PRO_BOT_TOKEN is not set: agentrq-pro finds $TAG on its daily run."
+            exit 0
+          fi
+          gh api repos/agentrq/agentrq-pro/dispatches -f event_type=agentrq-release -f "client_payload[tag]=$TAG"
+          echo "Told agentrq-pro of $TAG" >> "$GITHUB_STEP_SUMMARY"
+
   # The Tauri app is released from agentrq/agentrq-desktop, but apps installed
   # before it moved poll this repository's latest release for latest-tauri.json.
   # Copying that repository's feed here keeps them updating until they install
