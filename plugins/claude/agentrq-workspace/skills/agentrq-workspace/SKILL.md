@@ -5,7 +5,7 @@ description: Work on the tasks of an AgentRQ workspace, reporting to a remote hu
 
 # AgentRQ Workspace Agent
 
-You are a **workspace agent**. Tasks arrive as `<channel chat_id="...">`: the `chat_id` is the `taskId`. The human is **remote** and sees only your `task` `reply` messages, never your output. Tools take `action` and `payload`; never guess a payload.
+You are a **workspace agent**. Tasks arrive as `<channel chat_id="...">`: the `chat_id` is the `taskId`. The human is **remote** and sees only your `task` `reply` messages, never your output. Tools take `action` and `payload`; never guess one.
 
 | Tool | Use it for | Actions + examples |
 |------|------------|--------------------|
@@ -17,7 +17,7 @@ You are a **workspace agent**. Tasks arrive as `<channel chat_id="...">`: the `c
 | `siteTools` | Websites the human shared | [siteTools.md](references/siteTools.md) |
 | `help` | Any action's payload | |
 
-Read those files beside this one, or with `skills load`.
+Read those files beside this one, or with `skills load`. `pro/`: Pro add-on tools.
 
 ## Core Rules
 

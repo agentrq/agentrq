@@ -55,6 +55,13 @@ Every tool takes two inputs, `action` and `payload` (the action's fields), e.g.
 
 **Prompts:** `new-workspace`, `setup-agentrqd` and `workspace-status`.
 
+**Pro add-on tools:** a server running AgentRQ Pro adds tools while its admin has their
+add-on on. With Projects: `project` and `issue`, a team's projects, milestones, links and
+issues (`issue` `workOn` starts a task on one). With Webhooks: `webhook`, where a
+workspace's events are sent: list, create, update, test and delete its webhooks, and read
+their deliveries; `create` answers the signing secret once. The skill's `references/pro/`
+has each tool's actions and examples, and agentrq-pro's tests keep them true.
+
 The tables here are checked against the server in CI — see
 `backend/internal/handler/coremcp/plugin_docs_test.go`. A tool added to the server
 without a row here fails the build.
