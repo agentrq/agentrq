@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/gofiber/fiber/v3"
 )
@@ -99,6 +100,14 @@ func TestOAuth2Callback(t *testing.T) {
 			if ctrl.sawEmail != "" || strings.Contains(setCookies(resp), "at=") {
 				t.Errorf("state %q: signed in anyway", q)
 			}
+		}
+	})
+
+	t.Run("sends a sign-in the license has no room for back to the login page", func(t *testing.T) {
+		app, _ := oauth2App("/agentrq", exchanged, entity.ErrLicenseUserLimit, &authPathTokens{})
+		resp, _ := errPathDo(t, app, http.MethodGet, "/auth/oauth2/gitlab/callback?code=c1"+state, "")
+		if loc, want := resp.Header.Get("Location"), "/agentrq/login?error=licenseUserLimit"; resp.StatusCode != http.StatusFound || loc != want {
+			t.Errorf("status %d, Location = %q, want 302 to %q", resp.StatusCode, loc, want)
 		}
 	})
 

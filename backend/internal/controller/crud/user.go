@@ -13,6 +13,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	modelMapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -100,7 +101,18 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 		return nil, err
 	}
 
-	// Not found, create new
+	// Not found: a new account, if the license has room for it. Two
+	// sign-ins at once may both pass; the limit is for the paying
+	// customer, who gains nothing by racing it.
+	if max := license.LimitsOf(ctx, c.license).MaxUsers; max > 0 {
+		n, err := c.repository.CountUsers(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if n >= int64(max) {
+			return nil, entity.ErrLicenseUserLimit
+		}
+	}
 	id := c.idgen.NextID()
 	picture := req.Picture
 	if pic := c.mirrorPicture(ctx, id, req.Picture, ""); pic != "" {

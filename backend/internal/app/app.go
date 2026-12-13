@@ -53,6 +53,7 @@ import (
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ddos"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/licenselock"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ratelimit"
 	handlercoremcp "github.com/agentrq/agentrq/backend/internal/handler/coremcp"
 	"github.com/agentrq/agentrq/backend/internal/handler/health"
@@ -73,6 +74,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/image"
 	"github.com/agentrq/agentrq/backend/internal/service/kv"
 	"github.com/agentrq/agentrq/backend/internal/service/latencyaggregator"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 	svclog "github.com/agentrq/agentrq/backend/internal/service/log"
 	"github.com/agentrq/agentrq/backend/internal/service/memq"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
@@ -111,7 +113,9 @@ type (
 			// load balancer stops routing here before the listener closes.
 			DrainDelay time.Duration `yaml:"drainDelay"`
 		} `yaml:"app"`
-		SSL struct {
+		// License is the edition the admin chose, and its key.
+		License license.Config `yaml:"license"`
+		SSL     struct {
 			Enabled            bool   `yaml:"enabled"`
 			CacheDir           string `yaml:"cacheDir"`
 			LetsencryptEmail   string `yaml:"letsencryptEmail"`
@@ -229,6 +233,9 @@ type (
 		// AppConfig is the stored config Load read, for the admin pages; nil,
 		// they have no config page.
 		AppConfig appconfig.Controller `yaml:"-"`
+		// LicenseSvc is the license Load read, which an admin's save
+		// changes; nil, New makes it from License.
+		LicenseSvc license.Service `yaml:"-"`
 		// The built web app, served at the root; main passes the copy built
 		// into the binary.
 		Web fs.FS `yaml:"-"`
@@ -291,6 +298,9 @@ func New(cfg Config) (*App, error) {
 	cfg.App.BaseURL = strings.TrimSuffix(cfg.App.BaseURL, "/")
 	if cfg.App.BaseURL == "" {
 		cfg.App.BaseURL = fmt.Sprintf("http://localhost:%d", cfg.App.Port)
+	}
+	if cfg.LicenseSvc == nil {
+		cfg.LicenseSvc = license.New(cfg.License, cfg.App.BaseURL, nil)
 	}
 
 	// Normalize base path: strip trailing slash, ensure leading slash if non-empty.
@@ -479,6 +489,7 @@ func New(cfg Config) (*App, error) {
 		GitQueue:         gitQueue,
 		MemoryPeers:      teamview.MemoryPeersFor(repo),
 		AddOns:           addOnCrud(addOns),
+		License:          cfg.LicenseSvc,
 	})
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.
@@ -509,6 +520,7 @@ func New(cfg Config) (*App, error) {
 		BaseURL:                 cfg.App.BaseURL,
 		MaxInvitesPerDay:        cfg.Teams.MaxInvitesPerDay,
 		MaxInvitesPerUserPerDay: cfg.Teams.MaxInvitesPerUserPerDay,
+		License:                 cfg.LicenseSvc,
 	})
 	startInvitationExpirySweep(appCtx, teamCtrl, invitationExpirySweep)
 	teamViewCtrl := teamview.New(teamview.Params{
@@ -831,6 +843,7 @@ func New(cfg Config) (*App, error) {
 		AddOnRoutes:      addOnRoutes(addOns),
 		AddOns:           addOnNames(addOns),
 		AppConfig:        cfg.AppConfig,
+		License:          cfg.LicenseSvc,
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
 		OAuth2Logins:     oauth2Logins,
 	}); err != nil {
@@ -952,6 +965,8 @@ func New(cfg Config) (*App, error) {
 	mux.Handle("/", fiberHandler)
 
 	var finalRouter = publicFilesFirst(mux, fiberHandler)
+	// Inside the throttles, so a locked server still counts what it refuses.
+	finalRouter = licenselock.New(cfg.LicenseSvc)(finalRouter)
 	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc)(finalRouter)
 	finalRouter = ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)(finalRouter)
 	finalRouter = clients.Middleware(finalRouter)
@@ -1010,6 +1025,7 @@ func newLauncher(cfg Config, secure bool, c agentlaunch.Crud, agents agentlaunch
 		URLs:     agentlaunch.URLs{Base: cfg.App.BaseURL, Domain: cfg.App.Domain, Secure: secure},
 		// Only v1 exists on this server yet; v2 stays off.
 		ACPEnabled: func(v string) bool { return v == "1" },
+		License:    cfg.LicenseSvc,
 	}
 }
 

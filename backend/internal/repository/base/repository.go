@@ -416,6 +416,8 @@ type Repository interface {
 	BackfillTaskLatency(ctx context.Context, hourCut, dayCut int64) (int, error)
 	FindUserByEmail(ctx context.Context, email string) (model.User, error)
 	CreateUser(ctx context.Context, u model.User) (model.User, error)
+	CountUsers(ctx context.Context) (int64, error)
+	LicenseSeats(ctx context.Context, email string, now time.Time) (int64, bool, error)
 	UpdateUser(ctx context.Context, u model.User) (model.User, error)
 	GetNextTask(ctx context.Context, workspaceID int64, userID int64) (model.Task, error)
 	GetGlobalTaskStats(ctx context.Context, userID int64) (pending, scheduled int64, err error)
@@ -2179,6 +2181,35 @@ func (r *repository) CreateUser(ctx context.Context, u model.User) (model.User, 
 		return model.User{}, err
 	}
 	return u, nil
+}
+
+// CountUsers counts the server's accounts.
+func (r *repository) CountUsers(ctx context.Context) (int64, error) {
+	var n int64
+	err := r.conn(ctx).Model(&model.User{}).Count(&n).Error
+	return n, err
+}
+
+// LicenseSeats counts the seats a license's user limit holds: the accounts,
+// and the addresses with an open invitation and no account yet. It says too
+// whether email, lowercase as invitations keep it, has an account.
+func (r *repository) LicenseSeats(ctx context.Context, email string, now time.Time) (int64, bool, error) {
+	users, err := r.CountUsers(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	var known int64
+	if err := r.conn(ctx).Model(&model.User{}).Where("LOWER(email) = ?", email).Count(&known).Error; err != nil {
+		return 0, false, err
+	}
+	var invited int64
+	err = r.conn(ctx).Model(&model.TeamInvitation{}).
+		Where("expires_at > ? AND "+pendingInvitation+" AND email NOT IN (SELECT LOWER(email) FROM users WHERE email IS NOT NULL)", now).
+		Distinct("email").Count(&invited).Error
+	if err != nil {
+		return 0, false, err
+	}
+	return users + invited, known > 0, nil
 }
 
 func (r *repository) UpdateUser(ctx context.Context, u model.User) (model.User, error) {

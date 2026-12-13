@@ -19,6 +19,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/gitsync"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/image"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/ratelimit"
 	"github.com/agentrq/agentrq/backend/internal/service/skillimport"
@@ -69,6 +70,8 @@ type (
 		// AddOns are the parts of the add-ons that are on the controller
 		// runs; none when empty.
 		AddOns AddOns
+		// License limits the accounts a sign-in may create; nil, none.
+		License license.Limiter
 	}
 
 	// TaskAgentNames is the part of the taskagent controller a task's
@@ -120,6 +123,7 @@ type (
 		avatars    avatar.Service
 		pubsub     pubsub.Service
 		limiter    ratelimit.Limiter
+		license    license.Limiter
 
 		skillStorage storage.Service
 		panoStorage  storage.Service
@@ -182,6 +186,7 @@ func New(p Params) Controller {
 		gitSyncDelay:     gitSyncDelay,
 		memoryPeers:      p.MemoryPeers,
 		addOns:           p.AddOns,
+		license:          p.License,
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
 	"github.com/agentrq/agentrq/backend/internal/service/gitlabapp"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/server"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
@@ -27,7 +28,7 @@ import (
 func coreBlocks(cfg *Config) map[string]any {
 	return map[string]any{
 		"app": &cfg.App, "auth": &cfg.Auth, "smtp": &cfg.SMTP, "ssl": &cfg.SSL, "slack": &cfg.Slack, "githubApp": &cfg.GitHubApp, "gitlabApp": &cfg.GitLabApp,
-		"webPush": &cfg.WebPush, "network": &cfg.Network, "storage": &cfg.Storage, "memory": &cfg.Memory,
+		"license": &cfg.License, "webPush": &cfg.WebPush, "network": &cfg.Network, "storage": &cfg.Storage, "memory": &cfg.Memory,
 		"skills": &cfg.Skills, "pano": &cfg.Pano, "hooks": &cfg.Hooks, "machines": &cfg.Machines, "account": &cfg.Account, "teams": &cfg.Teams, "mcp": &cfg.MCP,
 		"idgen": &cfg.Idgen, "ddos": &cfg.Ddos, "ratelimit": &cfg.Ratelimit, "sentry": &cfg.Sentry,
 		"sentryFrontend": &cfg.SentryFrontend,
@@ -64,8 +65,12 @@ func Load(cfgSvc config.Service) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	// The license takes an admin's save at once: the setup step comes
+	// before anything else, and must not wait for a restart.
+	var lic license.Service
 	stored, err := appconfig.New(appconfig.Params{
 		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.WorkspaceTokenKey, Check: checkConfig, AddOns: addOnBlocks(),
+		Saved: func(key string, next config.Service) { licenseSaved(lic, key, next) },
 	})
 	if err == nil {
 		cfgSvc, err = stored.Load(context.Background())
@@ -80,7 +85,20 @@ func Load(cfgSvc config.Service) (Config, error) {
 	}
 	cfg.DB = db
 	cfg.AppConfig = stored
+	lic = license.New(cfg.License, cfg.App.BaseURL, nil)
+	cfg.LicenseSvc = lic
 	return cfg, nil
+}
+
+// licenseSaved gives lic the license block an admin saved. The block passed
+// checkConfig, so it reads.
+func licenseSaved(lic license.Service, key string, next config.Service) {
+	if key != "license" || lic == nil {
+		return
+	}
+	var c license.Config
+	_ = next.Populate("license", &c)
+	lic.Set(context.Background(), c)
 }
 
 // openMigratedDatabase opens the database and brings its schema up to date.
@@ -114,6 +132,9 @@ func checkConfig(c config.Service) error {
 		return err
 	}
 	if err := checkAddOns(c); err != nil {
+		return err
+	}
+	if err := license.Check(cfg.License); err != nil {
 		return err
 	}
 	if err := auth.CheckOAuth2Providers(cfg.Auth.OAuth2Providers); err != nil {

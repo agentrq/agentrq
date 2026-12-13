@@ -14,6 +14,7 @@ import (
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/daemon/wire"
 	"github.com/mustafaturan/monoflake"
 )
@@ -47,6 +48,13 @@ type fakeCrud struct {
 	killed     []entity.RecordSessionKillRequest
 	options    []entity.RecordSessionOptionsRequest
 	optionsErr error
+
+	liveAgents int
+	runningErr error
+}
+
+func (f *fakeCrud) CountRunningAgents(context.Context, string) (int, error) {
+	return f.liveAgents, f.runningErr
 }
 
 func (f *fakeCrud) RecordSessionOptions(_ context.Context, req entity.RecordSessionOptionsRequest) error {
@@ -522,6 +530,29 @@ func TestLaunch_UnderTheCapOrWithNone(t *testing.T) {
 				t.Fatalf("Launch: %v", err)
 			}
 		})
+	}
+}
+
+type limits license.Limits
+
+func (l limits) Limits(context.Context) license.Limits { return license.Limits(l) }
+
+func TestLaunch_TheLicenseLimitsRunningAgents(t *testing.T) {
+	l, crud, _ := launcher(wire.CapabilityClaudeOptions)
+	l.License = limits{MaxRunningAgentsPerUser: 2}
+	crud.liveAgents = 2
+	_, err := l.Launch(context.Background(), request("claude-code"))
+	wantRefusal(t, err, entity.ErrLaunchBusy, "2 agents already running on your machines, and this server's license allows 2 at once")
+
+	crud.liveAgents = 1
+	if _, err := l.Launch(context.Background(), request("claude-code")); err != nil {
+		t.Fatalf("under the limit: %v", err)
+	}
+
+	boom := errors.New("boom")
+	crud.runningErr = boom
+	if _, err := l.Launch(context.Background(), request("claude-code")); !errors.Is(err, boom) {
+		t.Fatalf("a count that fails: %v", err)
 	}
 }
 

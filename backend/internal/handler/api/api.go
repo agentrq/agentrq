@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/licenselock"
 
 	zlog "github.com/rs/zerolog/log"
 
@@ -35,6 +36,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
@@ -90,6 +92,9 @@ type (
 		// AppConfig is the stored config, for the admin pages; nil, they have
 		// no config page.
 		AppConfig appconfig.Controller
+		// License is the server's license, which the admin pages show; nil,
+		// they show none.
+		License license.Service
 		// LoginIcons keeps sign-in providers' icons; nil, the admin page
 		// cannot upload one.
 		LoginIcons loginicon.Controller
@@ -153,6 +158,7 @@ type (
 		teamView         teamview.Controller
 		addOns           []string
 		appConfig        appconfig.Controller
+		license          license.Service
 		loginIcons       loginicon.Controller
 		oauth2Logins     []OAuth2Login
 		sentry           sentryRelay
@@ -208,6 +214,7 @@ func New(p Params) (Handler, error) {
 		teamView:         p.TeamView,
 		addOns:           p.AddOns,
 		appConfig:        p.AppConfig,
+		license:          p.License,
 		loginIcons:       p.LoginIcons,
 		oauth2Logins:     p.OAuth2Logins,
 		sentry:           newSentryRelay(p.Sentry),
@@ -449,6 +456,26 @@ func (h *handler) logout() fiber.Handler {
 	}
 }
 
+// licenseNotice is what every user is told of a licensed edition whose key
+// does not hold; nil when there is nothing to tell.
+func (h *handler) licenseNotice(c fiber.Ctx) *view.LicenseNotice {
+	if h.license == nil {
+		return nil
+	}
+	ctx, cancel := newContext(c)
+	defer cancel()
+	st := h.license.State(ctx)
+	if !st.Edition.Licensed() || st.Status == license.StatusOK {
+		return nil
+	}
+	n := &view.LicenseNotice{Locked: st.Locked, Message: licenselock.Message(st)}
+	if !st.Locked && !st.GraceEnds.IsZero() {
+		t := st.GraceEnds.UTC()
+		n.LocksAt = &t
+	}
+	return n
+}
+
 func (h *handler) getAuthenticatedUser() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		getLocalString := func(key string) string {
@@ -469,13 +496,19 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 		if addOns == nil {
 			addOns = []string{}
 		}
-		return c.JSON(fiber.Map{
+		out := fiber.Map{
 			"id":      userID,
 			"email":   getLocalString("user_email"),
 			"name":    getLocalString("user_name"),
 			"picture": getLocalString("user_picture"),
 			"addons":  addOns,
-		})
+		}
+		// A licensed edition whose key does not hold: the app warns through
+		// the grace, and shows the lock after it.
+		if l := h.licenseNotice(c); l != nil {
+			out["license"] = l
+		}
+		return c.JSON(out)
 	}
 }
 
@@ -609,6 +642,9 @@ func (h *handler) googleCallback() fiber.Handler {
 			Name:    user.Name,
 			Picture: user.Picture,
 		})
+		if errors.Is(err, entity.ErrLicenseUserLimit) {
+			return h.refuseSignIn(c, "licenseUserLimit")
+		}
 		if err != nil {
 			zlog.Error().Err(err).Msg("Failed to sync user")
 			c.Set(_headerContentType, _mimeJSON)
@@ -689,6 +725,9 @@ func (h *handler) githubCallback() fiber.Handler {
 			Name:    user.Name,
 			Picture: user.Picture,
 		})
+		if errors.Is(err, entity.ErrLicenseUserLimit) {
+			return h.refuseSignIn(c, "licenseUserLimit")
+		}
 		if err != nil {
 			zlog.Error().Err(err).Msg("Failed to sync GitHub user")
 			c.Set(_headerContentType, _mimeJSON)

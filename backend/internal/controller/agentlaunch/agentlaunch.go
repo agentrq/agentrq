@@ -20,6 +20,7 @@ import (
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/daemon/wire"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -54,6 +55,7 @@ type (
 		RecordTelemetry(ctx context.Context, rq entity.RecordTelemetryRequest) error
 		RecordSessionKill(ctx context.Context, req entity.RecordSessionKillRequest)
 		RecordSessionOptions(ctx context.Context, req entity.RecordSessionOptionsRequest) error
+		CountRunningAgents(ctx context.Context, userID string) (int, error)
 	}
 
 	// Agents answers whether an agent is talking to a workspace right now:
@@ -81,6 +83,8 @@ type (
 		// ACPEnabled says whether this server offers native ACP of a version
 		// ("1"). Nil offers none.
 		ACPEnabled func(version string) bool
+		// License limits the agents one account runs at once; nil, none.
+		License license.Limiter
 
 		// launching holds the workspaces, and with several agents allowed the
 		// agents, with a launch between its checks and its session row, on
@@ -233,6 +237,15 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 			"set this workspace's working directory before launching an agent")
 	}
 
+	if max := license.LimitsOf(ctx, l.License).MaxRunningAgentsPerUser; max > 0 {
+		n, err := l.Crud.CountRunningAgents(ctx, rq.UserID)
+		if err != nil {
+			return nil, err
+		}
+		if n >= max {
+			return nil, busy(fmt.Sprintf("%d agents already running on your machines, and this server's license allows %d at once", n, max))
+		}
+	}
 	machine, err := l.Crud.GetMachine(ctx, entity.GetMachineRequest{UserID: rq.UserID, MachineID: rq.MachineID})
 	if err != nil {
 		return nil, err

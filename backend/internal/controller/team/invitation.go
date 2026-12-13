@@ -19,6 +19,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -93,6 +94,9 @@ func (c *controller) CreateInvitation(ctx context.Context, ch entity.TeamChange,
 	}
 	email, err := cleanEmail(email)
 	if err != nil {
+		return entity.CreateTeamInvitationResponse{}, err
+	}
+	if err := c.licenseRoom(ctx, email); err != nil {
 		return entity.CreateTeamInvitationResponse{}, err
 	}
 	team, err := c.repo.GetTeam(ctx, ch.TeamID)
@@ -376,5 +380,23 @@ func (c *controller) DeclineInvitation(ctx context.Context, userID, invitationID
 		return err
 	}
 	c.emit(ctx, entity.ActionTeamInviteDecline, userID, 0, inv.TeamID)
+	return nil
+}
+
+// licenseRoom refuses an invitation to an address with no account when the
+// license's accounts are all taken, or held by open invitations: an
+// invitation is an account to be, and accepting it must not fail later.
+func (c *controller) licenseRoom(ctx context.Context, email string) error {
+	max := license.LimitsOf(ctx, c.license).MaxUsers
+	if max <= 0 {
+		return nil
+	}
+	seats, known, err := c.repo.LicenseSeats(ctx, email, c.now())
+	if err != nil {
+		return fromRepo(err)
+	}
+	if !known && seats >= int64(max) {
+		return teamErr(entity.TeamForbidden, "this server's license allows %d accounts, and every one is taken or invited", max)
+	}
 	return nil
 }

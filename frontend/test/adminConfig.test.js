@@ -38,6 +38,8 @@ const blocks = () => [
 function serve(replies) {
   const seen = []
   vi.stubGlobal('fetch', vi.fn((url, init = {}) => {
+    // The layout's license check is every admin page's, not this one's.
+    if (url === '/admin/v1/license') return Promise.resolve(new Response(JSON.stringify({ status: 'notNeeded' }), { status: 200 }))
     seen.push({ url, init })
     const key = `${init.method || 'GET'} ${url}`
     const [body, status] = replies[key]?.shift() ?? [{ error: { message: 'not found' } }, 404]

@@ -621,3 +621,30 @@ func TestAnAddOnsBlockNamesItsAddOn(t *testing.T) {
 		t.Fatalf("Update = %+v, %v", got, err)
 	}
 }
+
+func TestUpdateTellsSavedOfTheBlock(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	var key string
+	var size int
+	c, err := New(Params{DB: dbConn{db}, Base: testBase(t, baseYAML), Key: testKey, Check: func(config.Service) error { return nil },
+		Saved: func(k string, next config.Service) {
+			var mem struct {
+				MaxFileSize int `yaml:"maxFileSize"`
+			}
+			_ = next.Populate("memory", &mem)
+			key, size = k, mem.MaxFileSize
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "memory", Value: json.RawMessage(`{"maxFileSize":7}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if key != "memory" || size != 7 {
+		t.Fatalf("saved %q with %d, want memory with 7", key, size)
+	}
+}

@@ -9,6 +9,7 @@ export const ADMIN_BASE_URL = `${cleanBase}/admin/v1`;
 
 import { createAuthedFetch } from './composables/useAuthedFetch';
 import { apiBreaker } from './utils/circuitBreaker';
+import { watchForLock } from './utils/licenseLock';
 
 /**
  * Every call in this module goes through here rather than through fetch.
@@ -22,7 +23,7 @@ import { apiBreaker } from './utils/circuitBreaker';
  * rather than hammering it.
  */
 export const apiFetch = createAuthedFetch({
-  fetchImpl: apiBreaker.wrap((input, init) => fetch(input, init)),
+  fetchImpl: watchForLock(apiBreaker.wrap((input, init) => fetch(input, init))),
   refreshUrl: `${API_BASE_URL}/auth/refresh`,
 });
 
@@ -1801,6 +1802,24 @@ export async function fetchAdminConfigurations() {
   if (res.status === 401) return null;
   if (!res.ok) throw await responseError(res, 'Failed to fetch the config');
   return (await res.json()).configurations;
+}
+
+// The server's license: its edition, how its key stands and what the key
+// grants, and whether an admin has yet to choose one; null once the admin
+// session has ended.
+// The license notice the signed-in user is given, read fresh, past the
+// cached user: null while the license holds.
+export async function fetchLicenseNotice() {
+  const res = await apiFetch(`${API_BASE_URL}/auth/user`);
+  if (!res.ok) return null;
+  return (await res.json()).license ?? null;
+}
+
+export async function fetchAdminLicense() {
+  const res = await fetch(`${ADMIN_BASE_URL}/license`);
+  if (res.status === 401) return null;
+  if (!res.ok) throw await responseError(res, 'Failed to fetch the license');
+  return res.json();
 }
 
 // Replaces one block, which takes effect when the server next starts. A value

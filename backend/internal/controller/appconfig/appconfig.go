@@ -75,6 +75,9 @@ type (
 		Check func(config.Service) error
 		// AddOns are the add-ons' blocks, by key.
 		AddOns map[string]entity.AppConfigurationAddOn
+		// Saved, if set, is told of each block saved, with the config it
+		// makes, for a setting that takes effect at once.
+		Saved func(key string, next config.Service)
 	}
 
 	controller struct {
@@ -83,6 +86,7 @@ type (
 		key    string
 		check  func(config.Service) error
 		addOns map[string]entity.AppConfigurationAddOn
+		saved  func(key string, next config.Service)
 	}
 )
 
@@ -91,7 +95,7 @@ func New(p Params) (Controller, error) {
 	if len(p.Key) != 32 {
 		return nil, fmt.Errorf("auth.workspaceTokenKey: the config is encrypted with it, so it must be 32 bytes, not %d", len(p.Key))
 	}
-	return &controller{db: p.DB, base: p.Base, key: p.Key, check: p.Check, addOns: p.AddOns}, nil
+	return &controller{db: p.DB, base: p.Base, key: p.Key, check: p.Check, addOns: p.AddOns, saved: p.Saved}, nil
 }
 
 // Keys lists the blocks kept in the database.
@@ -183,6 +187,9 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	row := c.row(rq.Key, block)
 	if err := c.db.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
 		return nil, err
+	}
+	if c.saved != nil {
+		c.saved(rq.Key, next)
 	}
 	return &entity.AppConfiguration{Key: rq.Key, Value: masked(val), AddOn: c.addOn(rq.Key)}, nil
 }

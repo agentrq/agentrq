@@ -331,6 +331,25 @@ gzip -c agentrq-hook-github_1.0.0.wasm | curl -s "$AGENTRQ_BASE_URL/admin/v1/hoo
 
 `PUT /admin/v1/hooks/<id>` upgrades one with a new version of the same hook. That is refused when it would break a registration: an event someone routes is gone, an input becomes required, or an input changes type or stops being secret. `PATCH` with `{"enabled": false}` turns a hook off for every account, and `DELETE` removes one that nothing registers.
 
+### License
+
+The admin chooses the license the server runs under, on the first admin page after
+signing in at `/admin`: until then every admin page opens that setup step, and the
+server runs under the GNU AGPLv3. It can be changed later on the Config page's License
+tab. A save takes effect at once on the instance that took it; the others take it when
+they restart.
+
+A licensed edition needs a key that holds. Once its key expires, every user sees a
+banner for 7 days, and then the server locks: users see a locked page, the API and
+agents' MCP calls are refused, and only the admin pages work. A key that is missing, not
+genuine, or for another host locks at once. Your data is kept, and saving a key that
+holds on the admin's License tab unlocks the server straight away.
+
+| Variable | Default | Description |
+|---|---|---|
+| `AGENTRQ_LICENSE_EDITION` | *(empty)* | `agplv3`, `polyform-noncommercial` or `commercial`. Empty until an admin chooses. Seeds the stored config at the first start only. |
+| `AGENTRQ_LICENSE_KEY` | *(empty)* | The key Contextual, Inc. issued for this server's host, required by the two licensed editions. It may limit the server's accounts, which refuses a new sign-up and an invitation to a new address once they are taken, counting open invitations, and the agents one account runs at once on all its machines. Add-ons with no key of their own use this one. For a key, email hi@agentrq.com. |
+
 ### Machines
 
 | Variable | Default | Description |

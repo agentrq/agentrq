@@ -84,6 +84,9 @@ func (h *handler) oauth2Callback() fiber.Handler {
 			Name:    user.Name,
 			Picture: user.Picture,
 		})
+		if errors.Is(err, entity.ErrLicenseUserLimit) {
+			return h.refuseSignIn(c, "licenseUserLimit")
+		}
 		if err != nil {
 			zlog.Error().Err(err).Str("provider", p.ID).Msg("Failed to sync OAuth2 user")
 			return sendError(c, err)

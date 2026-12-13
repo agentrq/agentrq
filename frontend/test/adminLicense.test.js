@@ -1,0 +1,258 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/**
+ * The server's license on the admin pages: the call behind it, the panel
+ * that chooses it, the setup step that comes first, the banner on every
+ * admin page, and its tab on the config page.
+ */
+
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { createApp, h, nextTick } from 'vue'
+
+const replace = vi.fn()
+const route = { path: '/admin/stats', query: {} }
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ replace, push: vi.fn() }),
+  useRoute: () => route,
+}))
+
+const RouterLink = { props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) }
+
+import { fetchAdminLicense } from '../src/api'
+import { useToasts } from '../src/composables/useToasts'
+import AdminLicensePanel from '../src/components/AdminLicensePanel.vue'
+import LicenseStatusNote from '../src/components/LicenseStatusNote.vue'
+import AdminLayout from '../src/components/AdminLayout.vue'
+import AdminSetupView from '../src/views/AdminSetupView.vue'
+import AdminConfigView from '../src/views/AdminConfigView.vue'
+
+const LICENSE = '/admin/v1/license'
+const CONFIGS = '/admin/v1/configurations'
+
+// Answers each call with the next reply for its method and path.
+function serve(replies) {
+  const seen = []
+  vi.stubGlobal('fetch', vi.fn((url, init = {}) => {
+    seen.push({ url, init })
+    const key = `${init.method || 'GET'} ${url}`
+    const [body, status] = replies[key]?.shift() ?? [{ error: { message: 'not found' } }, 404]
+    return Promise.resolve(new Response(body === undefined ? null : JSON.stringify(body), { status }))
+  }))
+  return seen
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 0))
+const apps = []
+const q = (el, t) => el.querySelector(`[data-test="${t}"]`)
+
+async function mount(component, props = {}) {
+  const el = document.createElement('div')
+  document.body.append(el)
+  const app = createApp({ render: () => h(component, props) })
+  app.component('RouterLink', RouterLink)
+  app.mount(el)
+  apps.push(app)
+  await settle()
+  await nextTick()
+  return el
+}
+
+async function pick(el, id) {
+  const radio = q(el, `license-edition-${id}`).querySelector('input')
+  radio.checked = true
+  radio.dispatchEvent(new Event('change'))
+  await nextTick()
+}
+
+async function typeKey(el, value) {
+  const area = q(el, 'license-key')
+  area.value = value
+  area.dispatchEvent(new Event('input'))
+  await nextTick()
+}
+
+const OK = {
+  edition: 'commercial', setupRequired: false, status: 'ok',
+  key: { type: 'commercial', serverName: 'a.example', subject: 'Acme', addons: [], maxUsers: 5, maxRunningAgentsPerUser: 2, expiresAt: '2027-01-02T00:00:00Z' },
+}
+
+afterEach(() => {
+  apps.splice(0).forEach((app) => app.unmount())
+  document.body.innerHTML = ''
+  vi.unstubAllGlobals()
+  replace.mockClear()
+  route.path = '/admin/stats'
+  useToasts().toasts.value = []
+})
+
+describe('fetchAdminLicense', () => {
+  it('reads the license, is null once signed out, and says what failed', async () => {
+    serve({ [`GET ${LICENSE}`]: [[OK, 200], [{}, 401], [{ error: { message: 'boom' } }, 500]] })
+    expect(await fetchAdminLicense()).toEqual(OK)
+    expect(await fetchAdminLicense()).toBeNull()
+    await expect(fetchAdminLicense()).rejects.toThrow('boom')
+  })
+})
+
+describe('LicenseStatusNote', () => {
+  const text = async (status) => (await mount(LicenseStatusNote, { status })).textContent.trim()
+
+  it('says how the license stands', async () => {
+    expect(await text(null)).toBe('')
+    expect(await text({ status: 'unset' })).toContain('No license chosen yet')
+    expect(await text({ status: 'notNeeded' })).toContain('no key, and no limit')
+    expect(await text({ status: 'expired', reason: 'the license key expired on 2026-01-01' }))
+      .toBe('The license key does not hold: the license key expired on 2026-01-01.')
+    expect(await text({ status: 'expired', reason: 'it ended', locksAt: '2027-01-09T00:00:00Z' }))
+      .toBe(`The license key does not hold: it ended. The server locks on ${new Date('2027-01-09T00:00:00Z').toLocaleDateString()} unless a new key is saved.`)
+    expect(await text({ status: 'invalid', reason: 'not genuine', locked: true }))
+      .toBe('The server is locked: not genuine. Users and agents are refused until a key that holds is saved here.')
+    expect(await text(OK)).toBe(`Licensed to Acme for a.example, until ${new Date('2027-01-02T00:00:00Z').toLocaleDateString()}: 5 accounts, 2 running agents per account.`)
+    expect(await text({ status: 'ok', key: { serverName: 'b.example', maxUsers: 0, maxRunningAgentsPerUser: 0 } }))
+      .toBe('Licensed for b.example, with no end date: no limit on accounts, no limit on running agents per account.')
+  })
+
+  it('marks a key that does not hold', async () => {
+    const el = await mount(LicenseStatusNote, { status: { status: 'otherServer', reason: 'x' } })
+    expect(q(el, 'license-status').className).toContain('amber')
+  })
+})
+
+describe('AdminLicensePanel', () => {
+  it('starts on the AGPLv3, with no key, and saves it', async () => {
+    const seen = serve({
+      [`GET ${LICENSE}`]: [[{ status: 'unset', setupRequired: true }, 200], [{ status: 'notNeeded' }, 200]],
+      [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'agplv3', key: '' } }, 200]],
+    })
+    const saved = vi.fn()
+    const el = await mount(AdminLicensePanel, { block: {}, onSaved: saved })
+    expect(q(el, 'license-status').dataset.status).toBe('unset')
+    expect(q(el, 'license-edition-agplv3').querySelector('input').checked).toBe(true)
+    expect(q(el, 'license-key')).toBeNull()
+    q(el, 'license-save').click()
+    await settle()
+    await nextTick()
+    expect(JSON.parse(seen[1].init.body)).toEqual({ value: { edition: 'agplv3', key: '' } })
+    expect(saved).toHaveBeenCalledWith({ key: 'license', value: { edition: 'agplv3', key: '' } })
+    expect(q(el, 'license-status').dataset.status).toBe('notNeeded')
+  })
+
+  it('needs a key for a licensed edition, and shows what the server refused', async () => {
+    const seen = serve({
+      [`GET ${LICENSE}`]: [[OK, 200]],
+      [`PUT ${CONFIGS}/license`]: [[{ error: { message: 'license.key: not genuine' } }, 422]],
+    })
+    const el = await mount(AdminLicensePanel, { block: { edition: 'agplv3' } })
+    await pick(el, 'commercial')
+    expect(q(el, 'license-save').disabled).toBe(true)
+    await typeKey(el, '  jwt  ')
+    expect(q(el, 'license-save').disabled).toBe(false)
+    q(el, 'license-save').click()
+    await settle()
+    await nextTick()
+    expect(JSON.parse(seen[1].init.body)).toEqual({ value: { edition: 'commercial', key: 'jwt' } })
+    expect(q(el, 'license-error').textContent).toContain('not genuine')
+  })
+
+  it('keeps a stored key, and goes to sign-in once the session ended', async () => {
+    serve({ [`GET ${LICENSE}`]: [[OK, 200]], [`PUT ${CONFIGS}/license`]: [[{}, 401]] })
+    const el = await mount(AdminLicensePanel, { block: { edition: 'polyform-noncommercial', key: 'k1' } })
+    expect(q(el, 'license-key').value).toBe('k1')
+    q(el, 'license-save').click()
+    await settle()
+    expect(replace).toHaveBeenCalledWith('/admin/login')
+  })
+
+  it('goes to sign-in, or says what failed, when the status cannot be read', async () => {
+    serve({ [`GET ${LICENSE}`]: [[{}, 401]] })
+    await mount(AdminLicensePanel, { block: {} })
+    expect(replace).toHaveBeenCalledWith('/admin/login')
+
+    serve({ [`GET ${LICENSE}`]: [[{ error: { message: 'down' } }, 500]] })
+    const el = await mount(AdminLicensePanel, { block: {} })
+    expect(q(el, 'license-error').textContent).toContain('down')
+  })
+})
+
+describe('AdminLayout', () => {
+  it('sends an admin to setup until a license is chosen', async () => {
+    serve({ [`GET ${LICENSE}`]: [[{ status: 'unset', setupRequired: true }, 200]] })
+    await mount(AdminLayout)
+    expect(replace).toHaveBeenCalledWith('/admin/setup')
+  })
+
+  it('stays on setup itself', async () => {
+    route.path = '/admin/setup'
+    serve({ [`GET ${LICENSE}`]: [[{ status: 'unset', setupRequired: true }, 200]] })
+    await mount(AdminLayout)
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('shows a key that does not hold on every page', async () => {
+    serve({ [`GET ${LICENSE}`]: [[{ edition: 'commercial', status: 'expired', reason: 'it ended' }, 200]] })
+    const el = await mount(AdminLayout)
+    expect(q(el, 'admin-license-banner').textContent).toContain('it ended')
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('shows nothing for a license that holds, or one it cannot read', async () => {
+    serve({ [`GET ${LICENSE}`]: [[OK, 200]] })
+    expect(q(await mount(AdminLayout), 'admin-license-banner')).toBeNull()
+    serve({ [`GET ${LICENSE}`]: [[{}, 401]] })
+    expect(q(await mount(AdminLayout), 'admin-license-banner')).toBeNull()
+    serve({})
+    expect(q(await mount(AdminLayout), 'admin-license-banner')).toBeNull()
+    expect(replace).not.toHaveBeenCalled()
+  })
+})
+
+describe('AdminSetupView', () => {
+  it('saves the license, then opens the admin pages', async () => {
+    route.path = '/admin/setup'
+    serve({
+      [`GET ${LICENSE}`]: [[{ status: 'unset', setupRequired: true }, 200], [{ status: 'unset', setupRequired: true }, 200], [{ status: 'notNeeded' }, 200]],
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'app', value: {} }, { key: 'license', value: { edition: '', key: '' } }] }, 200]],
+      [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'agplv3', key: '' } }, 200]],
+    })
+    const el = await mount(AdminSetupView)
+    expect(q(el, 'license-save').textContent.trim()).toBe('Save and continue')
+    q(el, 'license-save').click()
+    await settle()
+    expect(replace).toHaveBeenCalledWith('/admin/stats')
+    expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved the license.'])
+  })
+
+  it('starts empty without a stored block, signs in again, and says what failed', async () => {
+    route.path = '/admin/setup'
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: [] }, 200]] })
+    expect(q(await mount(AdminSetupView), 'license-panel')).not.toBeNull()
+
+    serve({ [`GET ${CONFIGS}`]: [[{}, 401]] })
+    await mount(AdminSetupView)
+    expect(replace).toHaveBeenCalledWith('/admin/login')
+
+    serve({ [`GET ${CONFIGS}`]: [[{ error: { message: 'db down' } }, 500]] })
+    expect(q(await mount(AdminSetupView), 'setup-error').textContent).toContain('db down')
+  })
+})
+
+describe('AdminConfigView', () => {
+  it('lists the license first, and saves it from its own panel', async () => {
+    serve({
+      [`GET ${LICENSE}`]: [[OK, 200], [OK, 200], [OK, 200]],
+      [`GET ${CONFIGS}`]: [[{ configurations: [{ key: 'app', value: { port: 3000 } }, { key: 'license', value: { edition: 'commercial', key: 'k' } }] }, 200]],
+      [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'agplv3', key: '' } }, 200]],
+    })
+    const el = await mount(AdminConfigView)
+    expect(q(el, 'license-panel')).not.toBeNull()
+    expect(q(el, 'config-save')).toBeNull()
+    await pick(el, 'agplv3')
+    q(el, 'license-save').click()
+    await settle()
+    await nextTick()
+    expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved the license. It takes effect now.'])
+    expect(q(el, 'license-edition-agplv3').querySelector('input').checked).toBe(true)
+  })
+})

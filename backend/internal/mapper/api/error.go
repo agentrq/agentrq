@@ -55,6 +55,9 @@ func FromErrorToStatus(err error) (int, string) {
 	var handOffErr *entity.HandOffError
 	var exportErr *entity.AccountExportThrottled
 	var triggerErr *entity.TriggerError
+	if errors.Is(err, entity.ErrLicenseUserLimit) {
+		return http.StatusForbidden, err.Error()
+	}
 	if errors.Is(err, entity.ErrNotFound) {
 		code = http.StatusNotFound
 		msg = "not found"
