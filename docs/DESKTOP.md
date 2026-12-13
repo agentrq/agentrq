@@ -320,6 +320,7 @@ once; then remove the Electron app the way you remove any other.
 The app is built and released from
 [agentrq/agentrq-desktop](https://github.com/agentrq/agentrq-desktop), which
 pins this repository as a submodule and builds the same renderer from
-`frontend/src`. A change to the web app reaches the desktop app when that pin
-moves. How to build it, run it against a local server and verify it is in its
+`frontend/src`. A change to the web app reaches the desktop app with the next
+AgentRQ release: the desktop app moves its pin to each release and ships the
+same version. How to build it, run it against a local server and verify it is in its
 README.
