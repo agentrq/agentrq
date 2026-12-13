@@ -1,0 +1,62 @@
+name: Docker pull stats
+
+# Docker Hub keeps only the running total of pulls, so the history is ours to
+# record. At 01:00 UTC this reads the total for agentrq/agentrq and adds a row
+# for the day before (date, total, pulls that day) to docker-pulls.csv on the
+# `stats` branch. A branch of its own, so a daily commit never touches main.
+on:
+  schedule:
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: docker-pull-stats
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Record yesterday's pulls
+        env:
+          REPO: agentrq/agentrq
+          BRANCH: stats
+          FILE: docker-pulls.csv
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
+            git checkout -q -B "$BRANCH" "origin/$BRANCH"
+          else
+            git checkout -q --orphan "$BRANCH"
+            git rm -rfq .
+            echo 'date,total,pulls' > "$FILE"
+          fi
+
+          total=$(curl -fsS --retry 3 "https://hub.docker.com/v2/repositories/$REPO/" | jq -er '.pull_count')
+          day=$(date -u -d yesterday +%F)
+
+          # A rerun on the same day records nothing new.
+          if grep -q "^$day," "$FILE"; then
+            echo "$day already recorded"
+            exit 0
+          fi
+
+          last=$(tail -n 1 "$FILE" | cut -d, -f2)
+          if [[ "$last" =~ ^[0-9]+$ ]]; then pulls=$((total - last)); else pulls=''; fi
+          echo "$day,$total,$pulls" >> "$FILE"
+          echo "$day: total $total, pulls ${pulls:-n/a}"
+
+          git add "$FILE"
+          git commit -qm "stats: Docker pulls for $day"
+          git push -q origin "$BRANCH"
