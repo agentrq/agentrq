@@ -3,7 +3,8 @@ name: Docker pull stats
 # Docker Hub keeps only the running total of pulls, so the history is ours to
 # record. At 01:00 UTC this reads the total for agentrq/agentrq and adds a row
 # for the day before (date, total, pulls that day) to docker-pulls.csv on the
-# `stats` branch. A branch of its own, so a daily commit never touches main.
+# `stats` branch, and redraws docker-pulls-{light,dark}.svg there, which the README shows.
+# A branch of its own, so a daily commit never touches main.
 on:
   schedule:
     - cron: '0 1 * * *'
@@ -25,6 +26,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+
       - name: Record yesterday's pulls
         env:
           REPO: agentrq/agentrq
@@ -34,6 +40,9 @@ jobs:
           set -euo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          # Taken before the checkout below swaps the tree for the stats branch.
+          cp .github/scripts/docker-pull-chart.mjs "$RUNNER_TEMP/chart.mjs"
 
           if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
             git checkout -q -B "$BRANCH" "origin/$BRANCH"
@@ -46,17 +55,18 @@ jobs:
           total=$(curl -fsS --retry 3 "https://hub.docker.com/v2/repositories/$REPO/" | jq -er '.pull_count')
           day=$(date -u -d yesterday +%F)
 
-          # A rerun on the same day records nothing new.
+          # A rerun on the same day records nothing new, but still redraws.
           if grep -q "^$day," "$FILE"; then
             echo "$day already recorded"
-            exit 0
+          else
+            last=$(tail -n 1 "$FILE" | cut -d, -f2)
+            if [[ "$last" =~ ^[0-9]+$ ]]; then pulls=$((total - last)); else pulls=''; fi
+            echo "$day,$total,$pulls" >> "$FILE"
+            echo "$day: total $total, pulls ${pulls:-n/a}"
           fi
 
-          last=$(tail -n 1 "$FILE" | cut -d, -f2)
-          if [[ "$last" =~ ^[0-9]+$ ]]; then pulls=$((total - last)); else pulls=''; fi
-          echo "$day,$total,$pulls" >> "$FILE"
-          echo "$day: total $total, pulls ${pulls:-n/a}"
-
-          git add "$FILE"
+          node "$RUNNER_TEMP/chart.mjs" "$FILE" "${FILE%.csv}"
+          git add "$FILE" "${FILE%.csv}"-*.svg
+          if git diff --cached --quiet; then exit 0; fi
           git commit -qm "stats: Docker pulls for $day"
           git push -q origin "$BRANCH"
