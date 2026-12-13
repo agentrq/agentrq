@@ -239,15 +239,52 @@ func TestSkills_DirectoryRead(t *testing.T) {
 	if rpcErr != nil {
 		t.Fatalf("resources/directory/read of the references: %v", rpcErr)
 	}
-	references, _ := rs["resources"].([]any)
-	if len(references) != len(builtinSkills.Files())-1 {
-		t.Errorf("the references directory lists %d files, want every file but the SKILL.md (%d)", len(references), len(builtinSkills.Files())-1)
+	// Its children: the files right inside it, and a directory for each
+	// folder, such as pro/ for the add-ons' tools, read in turn.
+	children := func(dir string) (files int, dirs []string) {
+		seen := map[string]bool{}
+		for uri := range builtinSkills.Files() {
+			rest, ok := strings.CutPrefix(uri, dir+"/")
+			if !ok {
+				continue
+			}
+			if sub, _, nested := strings.Cut(rest, "/"); nested {
+				if !seen[sub] {
+					seen[sub] = true
+					dirs = append(dirs, dir+"/"+sub)
+				}
+			} else {
+				files++
+			}
+		}
+		return files, dirs
 	}
-	for _, r := range references {
-		if r := r.(map[string]any); r["mimeType"] != "text/markdown" || !strings.HasPrefix(r["uri"].(string), "skill://agentrq/references/") {
-			t.Errorf("the references directory lists %v, want markdown files inside it", r)
+	var read func(dir string, rs map[string]any)
+	read = func(dir string, rs map[string]any) {
+		files, dirs := children(dir)
+		listed, _ := rs["resources"].([]any)
+		if len(listed) != files+len(dirs) {
+			t.Errorf("%s lists %d children, want %d files and %d directories", dir, len(listed), files, len(dirs))
+		}
+		for _, r := range listed {
+			r := r.(map[string]any)
+			uri, _ := r["uri"].(string)
+			switch {
+			case slices.Contains(dirs, uri) && r["mimeType"] == "inode/directory":
+				sub, rpcErr := skillsRPC(t, mcpskill.MethodDirectoryRead, `"uri":"`+uri+`"`)
+				if rpcErr != nil {
+					t.Fatalf("resources/directory/read of %s: %v", uri, rpcErr)
+				}
+				read(uri, sub)
+			case r["mimeType"] != "text/markdown" || !strings.HasPrefix(uri, dir+"/"):
+				t.Errorf("%s lists %v, want markdown files and directories inside it", dir, r)
+			}
 		}
 	}
+	if _, dirs := children("skill://agentrq/references"); len(dirs) == 0 {
+		t.Error("the references have no folder, so reading one goes untested")
+	}
+	read("skill://agentrq/references", rs)
 
 	for _, uri := range []string{supervisorSkillURI, "skill://nope", "skill://agentrq/", "skill:"} {
 		_, rpcErr := skillsRPC(t, mcpskill.MethodDirectoryRead, `"uri":"`+uri+`"`)

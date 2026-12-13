@@ -24,6 +24,12 @@ Ask `help` rather than guessing a payload: with no input it lists every tool and
 actions, `{"action": "events"}` one tool's actions, and `{"action": "events.createTrigger"}`
 one action's payload with an example.
 
+A server running AgentRQ Pro may add tools while its admin has their add-on on: `project`
+and `issue` (a team's projects, milestones, links and issues; `issue` `workOn` starts a
+task on one) and `webhook` (where a workspace's events are sent; `create` answers the
+signing secret once, and nothing shows it after). They answer `help` like the others; use
+them only when the tool list has them.
+
 ## Rules
 
 1. **Discover before creating.** Use `workspace.list` and `task.listAll` to find the

@@ -47,6 +47,11 @@ them: with no input every tool and its actions, `{"action": "task"}` one tool's 
 The servers still answer calls to the tools these replaced (`reply`, `createTask`,
 `loadMemory`, …), so older clients keep working, but new ones should use the tools above.
 
+**Pro add-on tools:** on a server running AgentRQ Pro with the Projects add-on on, a
+workspace's agent also has `project` and `issue`: the team projects the workspace works
+on, their milestones and their issues. The skill's `references/pro/` has their actions and
+examples, and agentrq-pro's tests keep them true. Webhooks are the supervisor's alone.
+
 The tables here are checked against the server in CI — see
 `backend/internal/handler/coremcp/plugin_docs_test.go`. A tool added to the server
 without a row here fails the build.
