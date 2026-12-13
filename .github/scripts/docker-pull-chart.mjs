@@ -1,3 +1,6 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+
 /**
  * Draw docker-pulls.csv (date,total,pulls) as SVG bar charts of pulls a day,
  * one for GitHub's light theme and one for its dark theme, which the README
