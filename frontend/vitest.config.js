@@ -67,6 +67,7 @@ export default defineConfig({
         'src/components/AdminLicensePanel.vue',
         'src/components/LicenseStatusNote.vue',
         'src/views/AdminSetupView.vue',
+        'src/components/StickyActions.vue',
         'src/views/LicenseLockedView.vue',
         'src/components/LicenseGraceBanner.vue',
         'src/utils/licenseLock.js',

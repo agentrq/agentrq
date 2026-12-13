@@ -291,4 +291,37 @@ describe('AdminStatsView', () => {
     await nextTick()
     expect(nav.classList).toContain('hidden')
   })
+
+  it('starts with the sidebar collapsed to its icons, and expands it', async () => {
+    serve({ [STATS]: [SOME, 200] })
+    const el = await mount(AdminStatsView)
+    const nav = q(el, 'admin-nav')
+    const toggle = q(el, 'admin-collapse')
+    expect(nav.classList).toContain('md:w-16')
+    expect(nav.textContent).not.toContain('Stats')
+    expect(toggle.getAttribute('title')).toBe('Expand sidebar')
+    expect(el.querySelector('a[href="/admin/stats"]').getAttribute('title')).toBe('Stats')
+    expect(q(el, 'admin-logout').getAttribute('title')).toBe('Sign out')
+
+    toggle.click()
+    await nextTick()
+    expect(nav.classList).toContain('md:w-64')
+    expect(nav.textContent).toContain('Stats')
+    expect(nav.textContent).toContain('Sign out')
+    expect(toggle.getAttribute('title')).toBe('Collapse sidebar')
+    expect(el.querySelector('a[href="/admin/stats"]').getAttribute('title')).toBeNull()
+    expect(q(el, 'admin-logout').getAttribute('title')).toBeNull()
+
+    // The open phone drawer shows the labels, collapsed or not.
+    toggle.click()
+    q(el, 'admin-menu').dispatchEvent(new MouseEvent('click'))
+    await nextTick()
+    expect(nav.textContent).toContain('Stats')
+  })
+
+  it('scrolls the whole page on its surface, unless the page fills it', async () => {
+    serve({ [STATS]: [SOME, 200] })
+    const el = await mount(AdminStatsView)
+    expect(q(el, 'admin-surface').classList).toContain('overflow-y-auto')
+  })
 })

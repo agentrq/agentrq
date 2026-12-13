@@ -5,8 +5,8 @@
 -->
 
 <template>
-  <AdminLayout>
-    <div class="flex flex-col w-full">
+  <AdminLayout fill>
+    <div class="flex flex-col w-full flex-1 min-h-0">
       <div class="w-full px-4 py-2 mb-6 shrink-0">
         <p class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Setup · step 1 of 1</p>
         <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 leading-tight">Choose the license</h1>
@@ -14,11 +14,14 @@
           Before anything else, choose the license this server runs under. You can change it later on the Config page.
         </p>
       </div>
-      <div class="px-4 pb-10 max-w-3xl">
+      <div class="px-4 flex-1 min-h-0 flex flex-col">
         <div v-if="error" data-test="setup-error" role="alert" :class="ERROR">{{ error }}</div>
         <LoadingState v-else-if="!block" class="py-8" />
-        <div v-else :class="[FORM_CARD, 'p-4 sm:p-8']">
-          <AdminLicensePanel :block="block" save-label="Save and continue" @saved="done" />
+        <!-- The card scrolls; Save and continue stays at its bottom. -->
+        <div v-else :class="[FORM_CARD, 'flex-1 min-h-0 overflow-y-auto']">
+          <div class="p-4 sm:p-8 min-h-full flex flex-col">
+            <AdminLicensePanel :block="block" save-label="Save and continue" :cancellable="false" @saved="done" />
+          </div>
         </div>
       </div>
     </div>

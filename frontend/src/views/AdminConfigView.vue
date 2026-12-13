@@ -5,8 +5,8 @@
 -->
 
 <template>
-  <AdminLayout>
-    <div class="flex flex-col w-full">
+  <AdminLayout fill>
+    <div class="flex flex-col w-full flex-1 min-h-0">
       <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4">
         <div class="flex flex-col min-w-0 flex-1">
           <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Config</h1>
@@ -17,7 +17,7 @@
         </div>
       </div>
 
-      <div class="px-4 flex flex-col gap-4 pb-10">
+      <div class="px-4 flex flex-col gap-4 flex-1 min-h-0">
         <div v-if="error" data-test="config-error" role="alert"
           class="p-3 rounded-sm bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-xs text-red-700 dark:text-red-300 break-words">
           {{ error }}
@@ -25,7 +25,7 @@
 
         <LoadingState v-if="blocks === null" class="py-8" />
 
-        <div v-else-if="blocks.length" class="flex flex-col md:flex-row gap-4 md:gap-8 min-w-0">
+        <div v-else-if="blocks.length" class="flex flex-col md:flex-row gap-4 md:gap-8 min-w-0 flex-1 min-h-0">
           <!-- On a phone the tabs are a select, so nothing scrolls sideways. -->
           <select data-test="config-tab-select" :value="active" @change="active = $event.target.value" aria-label="Config section"
             :class="['md:hidden', FIELD]">
@@ -35,33 +35,25 @@
           </select>
 
           <!-- The workspace settings' sidebar, in small categories. -->
-          <div class="hidden md:block w-48 shrink-0">
+          <div class="hidden md:block w-48 shrink-0 overflow-y-auto no-scrollbar">
             <SettingsTabs v-model="active" :tabs="navTabs" label="Config sections" id-prefix="config-tab" />
           </div>
 
           <section v-if="current" role="tabpanel" :aria-labelledby="`config-tab-${current.key}`" data-test="config-panel"
-            class="flex-1 min-w-0 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm p-4 sm:p-8 flex flex-col gap-6 shadow-sm">
+            class="flex-1 min-w-0 min-h-0 overflow-y-auto bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-sm shadow-sm">
+            <!-- The panel scrolls; its Cancel and Save stay at its bottom. -->
+            <div class="p-4 sm:p-8 flex flex-col gap-6 min-h-full">
             <header class="pb-6 border-b border-gray-100 dark:border-zinc-800">
               <div class="flex items-start justify-between gap-4">
                 <div class="min-w-0">
                   <h2 class="text-base/7 font-semibold text-gray-900 dark:text-white">{{ title(current.key) }}</h2>
                   <p class="text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ current.key }}</p>
                 </div>
-                <div v-if="current.key !== 'license'" class="flex items-center gap-2 shrink-0">
-                  <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
-                    :class="SECONDARY_BUTTON">
-                    Reset
-                  </button>
-                  <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key)" @click="save(current.key)"
-                    :class="PRIMARY_BUTTON">
-                    Save
-                  </button>
-                </div>
               </div>
-              <p v-if="CONFIG_HELP[current.key]" data-test="config-block-help" class="mt-2 max-w-2xl text-sm/6 text-gray-500 dark:text-zinc-400">{{ CONFIG_HELP[current.key] }}</p>
+              <p v-if="CONFIG_HELP[current.key]" data-test="config-block-help" class="mt-2 text-sm/6 text-gray-500 dark:text-zinc-400">{{ CONFIG_HELP[current.key] }}</p>
               <!-- An add-on under a license of its own says so before an admin turns it on. -->
               <div v-if="current.addon?.license" data-test="config-addon-license" role="note"
-                class="mt-4 max-w-2xl flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
+                class="mt-4 flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
                 <svg class="w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
                 <span>
                   This add-on is under the
@@ -76,7 +68,20 @@
             </header>
             <!-- The license is chosen from its editions, and takes effect at once. -->
             <AdminLicensePanel v-if="current.key === 'license'" :block="current.value" @saved="licenseSaved" />
-            <AdminConfigFields v-else :fields="drafts[current.key]" :original="current.value" :path="current.key" />
+            <template v-else>
+              <AdminConfigFields :fields="drafts[current.key]" :original="current.value" :path="current.key" />
+              <StickyActions>
+                <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
+                  :class="SECONDARY_BUTTON">
+                  Cancel
+                </button>
+                <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key)" @click="save(current.key)"
+                  :class="PRIMARY_BUTTON">
+                  Save
+                </button>
+              </StickyActions>
+            </template>
+            </div>
           </section>
         </div>
       </div>
@@ -94,6 +99,7 @@ import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
 import LoadingState from '../components/LoadingState.vue'
 import AdminConfigFields from '../components/AdminConfigFields.vue'
+import StickyActions from '../components/StickyActions.vue'
 import AdminLicensePanel from '../components/AdminLicensePanel.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
