@@ -72,6 +72,10 @@ func unreadBlocks(c config.Service, editionBlocks []string) []string {
 // config from it: the blocks stored there win over yaml and env vars, and any
 // block not stored yet is stored from them first.
 func Load(cfgSvc config.Service) (Config, error) {
+	cfgSvc, err := withAddOnDefaults(cfgSvc)
+	if err != nil {
+		return Config{}, err
+	}
 	yamlCfg, err := LoadConfig(cfgSvc)
 	if err != nil {
 		return Config{}, err
@@ -82,7 +86,7 @@ func Load(cfgSvc config.Service) (Config, error) {
 	}
 	stored, err := appconfig.New(appconfig.Params{
 		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.WorkspaceTokenKey, Check: checkConfig,
-		Unread: unreadBlocks(cfgSvc, extension.Default().Blocks()),
+		Unread: unreadBlocks(cfgSvc, editionAndAddOnBlocks()),
 	})
 	if err == nil {
 		cfgSvc, err = stored.Load(context.Background())
@@ -131,6 +135,9 @@ func checkConfig(c config.Service) error {
 		return err
 	}
 	if err := extension.Default().Check(c); err != nil {
+		return err
+	}
+	if err := checkAddOns(c); err != nil {
 		return err
 	}
 	if err := auth.CheckOAuth2Providers(cfg.Auth.OAuth2Providers); err != nil {

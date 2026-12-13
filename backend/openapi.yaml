@@ -5594,6 +5594,10 @@ components:
         email: { type: string }
         name: { type: string }
         picture: { type: string }
+        addons:
+          type: array
+          items: { type: string }
+          description: The names of the server's add-ons that are on, which the web app shows.
 
     Workspace:
       type: object

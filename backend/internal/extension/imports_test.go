@@ -124,3 +124,134 @@ func TestTheImportCheckReportsWhatItCannotRead(t *testing.T) {
 		t.Fatal("a missing root passed")
 	}
 }
+
+const (
+	modulePath     = "github.com/agentrq/agentrq/backend"
+	commercialSPDX = "SPDX-License-Identifier: LicenseRef-AgentRQ-Commercial"
+	agplSPDX       = "SPDX-License-Identifier: AGPL-3.0-only"
+)
+
+// commercialPackageImports lists every Go file under root that carries the
+// AGPL licence line yet imports a package whose files carry the commercial one, other
+// than the server's entry file. It holds wherever commercial code lives: the
+// edition, and any commercial add-on in addons/<name>, which an AGPL file
+// importing would link into the open-source binary.
+func commercialPackageImports(root string) ([]string, error) {
+	type file struct {
+		rel        string
+		comm, agpl bool
+		imports    []string
+	}
+	var files []file
+	commercialDirs := map[string]bool{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			name := d.Name()
+			if name == "testdata" || name == "node_modules" || (rel != "." && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_"))) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(rel, ".go") {
+			return nil
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, src, parser.ImportsOnly|parser.ParseComments)
+		if err != nil {
+			return err
+		}
+		head := strings.Join(strings.SplitN(string(src), "\n", 9)[:min(8, strings.Count(string(src), "\n")+1)], "\n")
+		fl := file{rel: rel, comm: strings.Contains(head, commercialSPDX), agpl: strings.Contains(head, agplSPDX)}
+		for _, spec := range f.Imports {
+			imp, _ := strconv.Unquote(spec.Path.Value)
+			fl.imports = append(fl.imports, imp)
+		}
+		if fl.comm {
+			commercialDirs[filepath.ToSlash(filepath.Dir(rel))] = true
+		}
+		files = append(files, fl)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var found []string
+	for _, f := range files {
+		// A file with no licence line, a generated mock, is not ours to judge.
+		if !f.agpl || f.rel == entryFile {
+			continue
+		}
+		for _, imp := range f.imports {
+			if dir, ok := strings.CutPrefix(imp, modulePath+"/"); ok && commercialDirs[dir] {
+				found = append(found, f.rel+": "+imp)
+			}
+		}
+	}
+	return found, nil
+}
+
+// No AGPL file imports commercial code, wherever it lives.
+func TestNoAGPLFileImportsCommercialCode(t *testing.T) {
+	found, err := commercialPackageImports(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) > 0 {
+		t.Fatalf("an AGPL file imports commercial code; only %s may:\n%s", entryFile, strings.Join(found, "\n"))
+	}
+}
+
+// The check finds an AGPL file importing a commercial add-on, and lets a
+// commercial file, the entry file and a free add-on through.
+func TestTheLicenceCheckCatchesAnAGPLImportOfACommercialAddOn(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, src string) {
+		t.Helper()
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const agpl = "// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial\n\n"
+	const comm = "// " + commercialSPDX + "\n\n"
+	write("addons/paid/paid.go", comm+"package paid\n")
+	write("addons/free/free.go", agpl+"package free\n")
+	write("addons/addons.go", agpl+"package addons\n\nimport (\n\t_ \""+modulePath+"/addons/free\"\n\t_ \""+modulePath+"/addons/paid\"\n)\n")
+	write("commercial/register.go", comm+"package commercial\n\nimport _ \""+modulePath+"/addons/paid\"\n")
+	write(entryFile, agpl+"//go:build commercial\n\npackage main\n\nimport _ \""+modulePath+"/addons/paid\"\n")
+	write("internal/app/app_test.go", agpl+"package app\n\nimport _ \""+modulePath+"/addons/paid\"\n")
+	write("short.go", "package x")
+	write("internal/mocks/mock.go", "package mocks\n\nimport _ \""+modulePath+"/addons/paid\"\n")
+	write("_hidden/x.go", agpl+"package x\n\nimport _ \""+modulePath+"/addons/paid\"\n")
+
+	found, err := commercialPackageImports(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"addons/addons.go: " + modulePath + "/addons/paid",
+		"internal/app/app_test.go: " + modulePath + "/addons/paid",
+	}
+	if !reflect.DeepEqual(found, want) {
+		t.Fatalf("found %q, want %q", found, want)
+	}
+
+	write("broken.go", "package")
+	if _, err := commercialPackageImports(root); err == nil {
+		t.Fatal("a file that does not parse passed")
+	}
+	if _, err := commercialPackageImports(filepath.Join(root, "missing")); err == nil {
+		t.Fatal("a missing root passed")
+	}
+}

@@ -93,6 +93,7 @@ describe('the open-source registry', () => {
     expect(edition.teamPages).toEqual([])
     expect(edition.teamSections).toEqual([])
     expect(edition.teamSettingsParts).toEqual([])
+    expect(edition.editionAddOns).toEqual([])
     expect(edition.adminConfig).toEqual({ features: [], sections: {}, help: {} })
     expect(edition.shortcutGroups).toEqual([])
     expect(edition.triggerTargets).toBeNull()
@@ -111,6 +112,7 @@ describe('the open-source registry', () => {
     const team = { pattern: /^\/x$/, landing: '/x' }
     const slots = edition.slotsOf({ edition: 'x', teamSections: [team], adminConfig: { features: ['x'] }, webmcp: () => ({ teamPages: ['x'] }) })
     expect(slots.teamSections).toEqual([team])
+    expect(edition.slotsOf({ addOns: [{ name: 'paid' }] }).addOns).toEqual([{ name: 'paid' }])
     expect(slots.adminConfig).toEqual({ features: ['x'], sections: {}, help: {} })
     expect(slots.webmcp({}).teamPages).toEqual(['x'])
     expect(slots.webmcp({}).tools()).toEqual([])

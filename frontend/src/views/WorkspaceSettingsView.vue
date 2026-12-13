@@ -554,6 +554,11 @@
                   </div>
                 </div>
 
+                <!-- An add-on's own tab, drawn by the add-on. -->
+                <template v-for="tab in addOnTabs" :key="tab.id">
+                  <component :is="tab.component" v-if="activeTab === tab.id" :workspace-id="workspaceId" :is-fork="isFork" />
+                </template>
+
                 <!-- An extension's own tab.
                      Never a component from the extension and never its markup:
                      it returns the same node vocabulary everything else does,
@@ -637,6 +642,7 @@ import { ref, onMounted, computed, watch } from 'vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import { ACTIONS, CANCEL_BUTTON, DANGER_BUTTON, FIELD, HELP, LABEL, PRIMARY_BUTTON, QUIET_DANGER_BUTTON, READONLY_FIELD, SECONDARY_BUTTON } from '../utils/formStyles';
 import { useRoute, useRouter } from 'vue-router';
+import { useAddOns, workspaceSettingsTabs } from '../addons';
 import { API_BASE_URL, getWorkspace, updateWorkspace, archiveWorkspace, unarchiveWorkspace, deleteWorkspace, resetWorkspaceId, setWorkspaceSlackChannel, removeWorkspaceSlackChannel } from '../api';
 import { useToasts } from '../composables/useToasts';
 import { usePushNotifications } from '../composables/usePushNotifications';
@@ -914,8 +920,12 @@ const DANGER_TAB = { id: 'danger', label: 'Danger Zone', divider: true, danger: 
 // Git Sync is offered only once an admin has set up GitHub or GitLab.
 const canGitSync = ref(false);
 gitHosts().then((h) => { canGitSync.value = h.github || h.gitlab; });
+// The add-ons the server has on add their tabs after the built-in ones.
+const addOns = useAddOns();
+const addOnTabs = computed(() => workspaceSettingsTabs(addOns.value));
 const sidebarTabs = computed(() => [
   ...navItems.filter((t) => t.id !== 'git' || canGitSync.value),
+  ...addOnTabs.value.map(({ id, label, icon }) => ({ id, label, icon })),
   ...extensionTabs.tabs.value.map((tab, i) => ({ id: tab.id, label: tab.label, icon: EXTENSION_ICON, divider: i === 0 })),
   DANGER_TAB,
 ]);

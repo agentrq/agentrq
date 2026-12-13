@@ -21,6 +21,7 @@ index: the detail lives in `docs/agents/`, one note per subsystem.
 
 - `backend/` — Go backend (Fiber HTTP, GORM, MCP server)
 - `backend/commercial/`, `frontend/src/commercial/` — the **commercial edition** (Team Projects), licensed only under `LICENSE-COMMERCIAL`; see the rule below
+- `backend/addons/<name>`, `frontend/addons/<name>` — **add-ons**, features an admin turns on, each registered through the public `backend/addon` package and `frontend/src/addons.js`; each picks its licence (see [the note](docs/agents/addons.md))
 - `frontend/` — Vue3 frontend, and the single source of UI for **both** the web and desktop builds
 - `desktop/` — the code the desktop app (agentrq/agentrq-desktop, Tauri) builds from here: its renderer entry, the `window.agentrq` bridge contract and the extension host
 - `daemon/` — `agentrqd`, which runs agents on somebody's machine. A **separate Go module**, wired in with a `replace` directive, and **Apache-2.0**: it must never import the AGPL `backend/`
@@ -89,6 +90,10 @@ Each line says what the note will stop you getting wrong.
   revoked invitations. In team mode, the two checks every read starts from,
   why a teammate's task events carry a type of their own, and why a team's
   memory is an index built at each load.
+- **[Add-ons](docs/agents/addons.md)** — `backend/addon`, `backend/addons/`,
+  `frontend/addons/`. Why the registration API is public, why an add-on's
+  tables are migrated while it is off, why a commercial add-on is never in
+  the free lists, and how another repository's add-on is built in.
 - **[Team projects](docs/agents/projects.md)** — projects, milestones, links,
   project workspaces and issues, with the full REST contract. Why every cap is
   counted under a row lock, and issue locks go task, project, issue; why a
@@ -135,6 +140,9 @@ area they belong to — while adding a route, or a single API call.
 
 - **API naming**: All JSON fields in API requests and responses MUST use `camelCase` (e.g., `workspaceId`, `createdAt`). Never use `snake_case` in the API surface.
 - **Backend layers**: Follow view-entity-model separation; only `view` structs define the API schema. Avoid using repository directly from handlers; use controller methods instead.
+- **An add-on's tables are named `addon_<add-on>_<table, plural>`**, set by
+  the model's `TableName`; `addon.Register` refuses any other, so an add-on
+  never collides with a core table or another add-on's.
 - **SQL text is constant; values go through `?`.** Never paste request input
   into a query, an ORDER BY, a column or a table name. A test in the
   repository fails on SQL built at run time outside a short reviewed list.

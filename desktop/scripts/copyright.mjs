@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 
-import { carriesNotice, failureReport, isOurs, withNotice } from '../src/copyright.js'
+import { addOnLicences, addOnOf, carriesNotice, failureReport, isOurs, mixedAddOns, withNotice } from '../src/copyright.js'
 
 /** The repository, not this package: the notice belongs on every file in it. */
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url))
@@ -27,24 +27,34 @@ const tracked = () =>
     .filter(isOurs)
 
 const fix = process.argv.includes('--fix')
-const files = tracked()
+const files = tracked().map((path) => {
+  const full = fileURLToPath(new URL(path, `file://${REPO_ROOT}`))
+  return { path, full, contents: readFileSync(full, 'utf8') }
+})
+// The line each add-on's files already carry, which --fix gives a new one.
+const licences = addOnLicences(files.filter(({ path, contents }) => carriesNotice(contents, path)))
 const missing = []
 
-for (const path of files) {
-  const full = fileURLToPath(new URL(path, `file://${REPO_ROOT}`))
-  const contents = readFileSync(full, 'utf8')
-  if (carriesNotice(contents, path)) continue
+for (const file of files) {
+  if (carriesNotice(file.contents, file.path)) continue
 
-  if (fix) writeFileSync(full, withNotice(contents, path))
-  else missing.push(path)
+  if (fix) {
+    file.contents = withNotice(file.contents, file.path, licences.get(addOnOf(file.path)))
+    writeFileSync(file.full, file.contents)
+  } else missing.push(file.path)
 }
 
-if (fix) {
-  console.log(`✓ ${files.length} source files carry the notice`)
-} else if (missing.length > 0) {
+if (missing.length > 0) {
   // The header each file needs depends on its folder, so each is shown with its own.
   console.error(failureReport(missing))
   process.exit(1)
-} else {
-  console.log(`✓ ${files.length} source files carry the copyright notice`)
 }
+
+// An add-on is licensed one way, in every file: --fix cannot choose which.
+const mixed = mixedAddOns(files)
+for (const { name, lines } of mixed) {
+  console.error(`✗ add-on ${name} mixes licence lines: ${lines.map((l) => l || '(none)').join(', ')}`)
+}
+if (mixed.length > 0) process.exit(1)
+
+console.log(`✓ ${files.length} source files carry the ${fix ? 'notice' : 'copyright notice'}`)
