@@ -24,7 +24,8 @@ const TaskToolDescription = "Work on this workspace's tasks and talk to the huma
 // reads and writes the files on disk, so no base64 passes through the agent's
 // context. It is for the workspace server only: agentrq-ws reads a workspace's
 // .mcp.json.
-const TaskCLIHint = " Prefer the shell for attachments to save tokens: `npx -y @agentrq/agentrq-ws@latest reply <taskId> \"text\" --attach a.png` " +
+const TaskCLIHint = " Prefer the shell for attachments to save tokens, and for a card over about 1 KB, whose inline JSON can fail to parse: " +
+	"`npx -y @agentrq/agentrq-ws@latest reply <taskId> \"text\" --attach a.png --ui @card.json` " +
 	"and `task create <title> --body @brief.md --attach a.png` upload files from disk, and `attachment get <attachmentId> --task <taskId> --out DIR` " +
 	"downloads one there, printing its path; see `--help`."
 
@@ -47,7 +48,7 @@ func (ps *WorkspaceServer) taskActions() []ToolAction {
 		NewToolAction("updateBody", "Replace a not started task's body, its description; refused once the task has started.", ps.handleUpdateTaskBody).
 			WithExample(`{"taskId": "0kGogHmaqvZ", "body": "Check the v0.9.20 notes, and the changelog, before Friday."}`),
 		NewToolAction("reply", "Post a message to the task, optionally with attachments and an A2UI card. The human sees only these.", ps.handleReply).
-			WithDetails("Send a ui card, not text alone, whenever the message has structure: progress steps, results, a table, a choice. text stays the one-line fallback for push, email and Slack. One card per task: the example creates it; later replies send only updateComponents or updateDataModel with its surfaceId, and it updates in place. Guide: skill://agentrq/references/a2ui.md.").
+			WithDetails("Send a ui card, not text alone, whenever the message has structure: progress steps, results, a table, a choice. text stays the one-line fallback for push, email and Slack. One card per task: the example creates it; later replies send only updateComponents or updateDataModel with its surfaceId, and it updates in place. A card over about 1 KB goes from a file, `npx -y @agentrq/agentrq-ws@latest reply <taskId> \"text\" --ui @card.json`: inline, a long one can fail to parse before it is sent. Guide: skill://agentrq/references/a2ui.md.").
 			WithExample(`{"taskId": "0kGogHmaqvZ", "text": "Build passed: 412 tests.", "attachments": [{"filename": "chart.png", "mimeType": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}], "ui": [{"version": "1.0", "createSurface": {"surfaceId": "build", "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}}, {"version": "1.0", "updateComponents": {"surfaceId": "build", "components": [{"id": "root", "component": "Card", "child": "col"}, {"id": "col", "component": "Column", "children": ["title", "chart"]}, {"id": "title", "component": "Text", "text": "## Build passed"}, {"id": "chart", "component": "Image", "url": "attachment:chart.png"}]}}]}`),
 		NewToolAction("elicit", "Ask the human a question and wait for the answer: {action, content}, action being accept, decline or cancel.", ps.handleElicit).
 			WithDetails("mode a2ui draws the question as a card, ui being reply's, with no media: a Button's click answers, content being {name, context, dataModel}.").
