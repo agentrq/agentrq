@@ -115,8 +115,8 @@ Each line says what the note will stop you getting wrong.
   what workspace 0 means.
 - **[The server's license](docs/agents/license.md)** — the edition an admin
   chooses, and the key whose limits gate sign-ups, invitations and agent
-  launches. Why the public key is agentrq-pro's, and why an expired key still
-  passes the config check.
+  launches. Why the public key is agentrq-pro's, why an expired key still
+  passes the config check, and what a lock must leave open.
 - **[Storage and public links](docs/agents/storage.md)** — every attachment and
   skill file has a public link that is its only credential, predictable by
   design. Why the three checks on the unauthenticated `/storage/` route must

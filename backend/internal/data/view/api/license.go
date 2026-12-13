@@ -18,8 +18,21 @@ type (
 		// otherServer; Reason says why, when it is not ok.
 		Status string `json:"status"`
 		Reason string `json:"reason,omitempty"`
+		// Locked says everything but the admin pages is refused; LocksAt,
+		// through an expired key's grace, when it will be.
+		Locked  bool       `json:"locked"`
+		LocksAt *time.Time `json:"locksAt,omitempty"`
 		// Key is what the key grants, when it is genuine.
 		Key *LicenseKey `json:"key,omitempty"`
+	}
+
+	// LicenseNotice is what every user is told of a licensed edition whose
+	// key does not hold: through an expired key's grace, LocksAt says when
+	// the server locks; once Locked, everything but sign-in is refused.
+	LicenseNotice struct {
+		Locked  bool       `json:"locked"`
+		Message string     `json:"message"`
+		LocksAt *time.Time `json:"locksAt,omitempty"`
 	}
 
 	// LicenseKey is what a genuine key grants; 0 is no limit.

@@ -33,6 +33,8 @@ const text = computed(() => {
   const s = props.status
   if (s.status === 'unset') return 'No license chosen yet. The server runs under the GNU AGPLv3 until an admin chooses one.'
   if (s.status === 'notNeeded') return 'The server runs under the GNU AGPLv3: no key, and no limit on accounts or agents.'
+  if (s.locked) return `The server is locked: ${s.reason}. Users and agents are refused until a key that holds is saved here.`
+  if (s.locksAt) return `The license key does not hold: ${s.reason}. The server locks on ${new Date(s.locksAt).toLocaleDateString()} unless a new key is saved.`
   if (problem.value) return `The license key does not hold: ${s.reason}.`
   const k = s.key
   const until = k.expiresAt ? `until ${new Date(k.expiresAt).toLocaleDateString()}` : 'with no end date'

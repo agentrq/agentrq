@@ -53,6 +53,7 @@ import (
 	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ddos"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/licenselock"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/ratelimit"
 	handlercoremcp "github.com/agentrq/agentrq/backend/internal/handler/coremcp"
 	"github.com/agentrq/agentrq/backend/internal/handler/health"
@@ -964,6 +965,8 @@ func New(cfg Config) (*App, error) {
 	mux.Handle("/", fiberHandler)
 
 	var finalRouter = publicFilesFirst(mux, fiberHandler)
+	// Inside the throttles, so a locked server still counts what it refuses.
+	finalRouter = licenselock.New(cfg.LicenseSvc)(finalRouter)
 	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc)(finalRouter)
 	finalRouter = ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)(finalRouter)
 	finalRouter = clients.Middleware(finalRouter)

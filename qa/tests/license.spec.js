@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { test, expect } from '../lib/fixtures.js'
-import { clientAddress } from '../lib/app.js'
+import { clientAddress, signIn } from '../lib/app.js'
 import { rootToken } from '../lib/settings.js'
 
 const LICENSE = '/admin/v1/license'
@@ -52,4 +52,31 @@ test('an admin chooses the license before anything else, and a licensed edition 
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.screenshot({ path: test.info().outputPath('license-config-phone.png'), fullPage: true })
+})
+
+// The server's lock is in the backend's own tests: a lock needs a key that
+// does not hold, and saving one is refused. This shows what a user then sees,
+// from the answers a locked server gives.
+test('a user sees the grace banner, and then the locked page', async ({ page }) => {
+  await signIn(page)
+  const user = await (await page.request.get('/api/v1/auth/user')).json()
+  const locksAt = new Date(Date.now() + 3 * 86400e3).toISOString()
+  let license = { locked: false, message: "This server's license has expired. Ask the server's admin to renew it.", locksAt }
+  await page.route('**/api/v1/auth/user', (route) => route.fulfill({ json: { ...user, license } }))
+
+  await page.goto('/')
+  await expect(page.getByTestId('license-grace')).toContainText('The server locks on')
+  await page.screenshot({ path: test.info().outputPath('license-grace.png') })
+
+  license = { locked: true, message: license.message }
+  await page.route('**/api/v1/workspaces*', (route) => route.fulfill({
+    status: 403, headers: { 'X-AgentRQ-License': 'locked' }, json: { error: { message: license.message, code: 403 } },
+  }))
+  await page.goto('/kanban')
+  await expect(page).toHaveURL(/\/license-locked$/)
+  await expect(page.getByTestId('license-locked')).toContainText('This server is locked')
+  await expect(page.getByTestId('license-locked')).toContainText('has expired')
+  await page.screenshot({ path: test.info().outputPath('license-locked.png') })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.screenshot({ path: test.info().outputPath('license-locked-phone.png') })
 })

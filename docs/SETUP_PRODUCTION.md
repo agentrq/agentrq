@@ -339,6 +339,12 @@ server runs under the GNU AGPLv3. It can be changed later on the Config page's L
 tab. A save takes effect at once on the instance that took it; the others take it when
 they restart.
 
+A licensed edition needs a key that holds. Once its key expires, every user sees a
+banner for 7 days, and then the server locks: users see a locked page, the API and
+agents' MCP calls are refused, and only the admin pages work. A key that is missing, not
+genuine, or for another host locks at once. Your data is kept, and saving a key that
+holds on the admin's License tab unlocks the server straight away.
+
 | Variable | Default | Description |
 |---|---|---|
 | `AGENTRQ_LICENSE_EDITION` | *(empty)* | `agplv3`, `polyform-noncommercial` or `commercial`. Empty until an admin chooses. Seeds the stored config at the first start only. |

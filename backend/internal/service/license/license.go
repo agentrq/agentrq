@@ -85,6 +85,11 @@ type (
 		Key *Key
 		// Reason says why the status is not ok, for the admin.
 		Reason string
+		// Locked is a licensed edition whose key does not hold: everything
+		// but the admin pages is refused. An expired key locks only once
+		// GraceEnds has passed; until then the server warns.
+		Locked    bool
+		GraceEnds time.Time
 	}
 
 	claims struct {
@@ -179,6 +184,11 @@ func Check(c Config) error {
 	return nil
 }
 
+// Grace is how long a server runs on after its key expires, warning, before
+// it locks. A key that is missing, not genuine or for another server has no
+// date to count from, and locks at once.
+const Grace = 7 * 24 * time.Hour
+
 // Limiter is the part of Service a gate reads; nil allows anything.
 type Limiter interface {
 	Limits(ctx context.Context) Limits
@@ -196,8 +206,8 @@ func LimitsOf(ctx context.Context, l Limiter) Limits {
 type Service interface {
 	// State is the edition and its key, at now.
 	State(ctx context.Context) State
-	// Limits are the limits in force: a current key's, for a licensed
-	// edition; none otherwise.
+	// Limits are the limits in force: a current key's, or an expired one's
+	// in its grace, for a licensed edition; none otherwise.
 	Limits(ctx context.Context) Limits
 	// Key is the key as the admin saved it, for the add-ons whose own is
 	// empty.
@@ -227,6 +237,24 @@ func (s *service) Set(_ context.Context, c Config) { s.cfg.Store(&c) }
 func (s *service) Key(context.Context) string { return strings.TrimSpace(s.cfg.Load().Key) }
 
 func (s *service) State(context.Context) State {
+	now := s.now()
+	st := s.status(now)
+	switch st.Status {
+	case StatusOK, StatusUnset, StatusNotNeeded:
+	case StatusExpired:
+		// A key not valid yet has no end to count the grace from: it locks.
+		if !st.Key.ExpiresAt.IsZero() {
+			st.GraceEnds = st.Key.ExpiresAt.Add(Grace)
+		}
+		st.Locked = !now.Before(st.GraceEnds)
+	default:
+		st.Locked = true
+	}
+	return st
+}
+
+// status is how the edition and its key stand at now.
+func (s *service) status(now time.Time) State {
 	c := s.cfg.Load()
 	st := State{Edition: c.Edition}
 	switch {
@@ -237,7 +265,7 @@ func (s *service) State(context.Context) State {
 		st.Status = StatusNotNeeded
 		return st
 	}
-	k, err := Verify(c.Key, s.now())
+	k, err := Verify(c.Key, now)
 	switch {
 	case errors.Is(err, ErrNoKey):
 		st.Status, st.Reason = StatusNoKey, "the "+string(c.Edition)+" edition needs a license key"
@@ -261,8 +289,10 @@ func (s *service) State(context.Context) State {
 	return st
 }
 
+// Limits are a current key's, and an expired one's through its grace; a
+// locked server refuses more than they would.
 func (s *service) Limits(ctx context.Context) Limits {
-	if st := s.State(ctx); st.Status == StatusOK {
+	if st := s.State(ctx); st.Status == StatusOK || (st.Status == StatusExpired && !st.Locked) {
 		return st.Key.Limits
 	}
 	return Limits{}

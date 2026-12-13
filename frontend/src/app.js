@@ -24,6 +24,7 @@ import { usePlatformStore } from './stores/platformStore'
 import { rememberedTeam } from './stores/teamStore'
 import { rememberPage, teamLanding } from './composables/useTeamMode'
 import { firstMachineLanding } from './composables/useFirstMachine'
+import { LOCKED_EVENT, LOCKED_PATH, lockMessage } from './utils/licenseLock'
 import { startSentry } from './utils/sentry'
 import { teamPageRoutes } from './addons'
 
@@ -143,7 +144,9 @@ export const routes = [
   { path: '/workflows', component: () => import('./views/WorkflowsView.vue') },
   { path: '/workflows/:id', component: () => import('./views/WorkflowDetailView.vue'), meta: { remount: true } },
 
-  { path: '/login', component: () => import('./views/LoginView.vue'), meta: { public: true } }
+  { path: '/login', component: () => import('./views/LoginView.vue'), meta: { public: true } },
+  // Public, so the guard lets it through while everything else is refused.
+  { path: LOCKED_PATH, component: () => import('./views/LicenseLockedView.vue'), meta: { public: true } }
 ]
 
 // The pages a team shows too, under /teams/<teamId>: the same page, of the
@@ -212,6 +215,10 @@ export function createAuthGuard(fetchUserFn = fetchUser, onSignedIn = () => {}) 
     try {
       const user = await fetchUserFn()
       if (!user) return '/login'
+      if (user.license?.locked) {
+        lockMessage.value = user.license.message
+        return LOCKED_PATH
+      }
     } catch {
       return '/login'
     }
@@ -255,6 +262,11 @@ export function createAgentRQApp({ history, platform = 'web', os = '' } = {}) {
   router.beforeEach((to, from) => firstMachineLanding(to, from))
   // Where the switch returns to a mode with no page like the one on screen.
   router.afterEach((to, _from, failure) => { if (!failure) rememberPage(to) })
+
+  // A call refused by the lock mid-session: the locked page, from any other.
+  window.addEventListener(LOCKED_EVENT, () => {
+    if (router.currentRoute.value.path !== LOCKED_PATH) router.replace(LOCKED_PATH)
+  })
 
   const pinia = createPinia()
   const app = createApp(App)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/licenselock"
 
 	zlog "github.com/rs/zerolog/log"
 
@@ -455,6 +456,26 @@ func (h *handler) logout() fiber.Handler {
 	}
 }
 
+// licenseNotice is what every user is told of a licensed edition whose key
+// does not hold; nil when there is nothing to tell.
+func (h *handler) licenseNotice(c fiber.Ctx) *view.LicenseNotice {
+	if h.license == nil {
+		return nil
+	}
+	ctx, cancel := newContext(c)
+	defer cancel()
+	st := h.license.State(ctx)
+	if !st.Edition.Licensed() || st.Status == license.StatusOK {
+		return nil
+	}
+	n := &view.LicenseNotice{Locked: st.Locked, Message: licenselock.Message(st)}
+	if !st.Locked && !st.GraceEnds.IsZero() {
+		t := st.GraceEnds.UTC()
+		n.LocksAt = &t
+	}
+	return n
+}
+
 func (h *handler) getAuthenticatedUser() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		getLocalString := func(key string) string {
@@ -475,13 +496,19 @@ func (h *handler) getAuthenticatedUser() fiber.Handler {
 		if addOns == nil {
 			addOns = []string{}
 		}
-		return c.JSON(fiber.Map{
+		out := fiber.Map{
 			"id":      userID,
 			"email":   getLocalString("user_email"),
 			"name":    getLocalString("user_name"),
 			"picture": getLocalString("user_picture"),
 			"addons":  addOns,
-		})
+		}
+		// A licensed edition whose key does not hold: the app warns through
+		// the grace, and shows the lock after it.
+		if l := h.licenseNotice(c); l != nil {
+			out["license"] = l
+		}
+		return c.JSON(out)
 	}
 }
 

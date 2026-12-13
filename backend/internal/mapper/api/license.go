@@ -15,7 +15,11 @@ import (
 func FromLicenseStateToHTTPResponse(s license.State) []byte {
 	out := view.LicenseStatus{
 		Edition: string(s.Edition), SetupRequired: s.Edition == license.Unset,
-		Status: string(s.Status), Reason: s.Reason,
+		Status: string(s.Status), Reason: s.Reason, Locked: s.Locked,
+	}
+	if !s.Locked && !s.GraceEnds.IsZero() {
+		t := s.GraceEnds.UTC()
+		out.LocksAt = &t
 	}
 	if k := s.Key; k != nil {
 		out.Key = &view.LicenseKey{

@@ -85,6 +85,7 @@ describe('routes', () => {
       '/workflows',
       '/workflows/:id',
       '/login',
+      '/license-locked',
       // A team's pages that Me has too: the same page, of its shared work.
       '/teams/:teamId/tasks/:filter',
       '/teams/:teamId/tasks/:filter/:workspaceId/:taskId',
@@ -116,9 +117,10 @@ describe('routes', () => {
 
   // An invitation link may be opened signed out; the page offers the sign-in
   // itself and comes back to the link after it.
-  it('marks only the login route and the invitation link public', () => {
+  // And the locked page, shown while everything else is refused.
+  it('marks only the login route, the invitation link and the locked page public', () => {
     const publicRoutes = routes.filter((r) => r.meta?.public).map((r) => r.path)
-    expect(publicRoutes).toEqual(['/invite', '/login'])
+    expect(publicRoutes).toEqual(['/invite', '/login', '/license-locked'])
   })
 
   it('lazy-loads every view, so no route pulls its component into the entry chunk', () => {
@@ -188,6 +190,14 @@ describe('createAuthGuard', () => {
     const destination = await createAuthGuard(async () => ({ id: 'user-1' }))({ meta: {} })
 
     expect(destination).toBeUndefined()
+  })
+
+  it('shows the locked page while the license is locked, in its words', async () => {
+    const { lockMessage } = await import('../src/utils/licenseLock')
+    const destination = await createAuthGuard(async () => ({ id: 'user-1', license: { locked: true, message: 'Expired.' } }))({ meta: {} })
+    expect(destination).toBe('/license-locked')
+    expect(lockMessage.value).toBe('Expired.')
+    expect(await createAuthGuard(async () => ({ id: 'user-1', license: { locked: false } }))({ meta: {} })).toBeUndefined()
   })
 
   it('redirects to login when there is no user', async () => {
@@ -326,6 +336,16 @@ describe('createAgentRQApp', () => {
     await router.push('/')
     expect(router.currentRoute.value.path).toBe('/')
     signedInUser.mockResolvedValue(null)
+  })
+
+  it('moves to the locked page when a call meets the lock, once', async () => {
+    const { router } = createAgentRQApp({ history: createMemoryHistory() })
+    await router.push('/login')
+    window.dispatchEvent(new CustomEvent('agentrq:license-locked'))
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/license-locked'))
+    const replace = vi.spyOn(router, 'replace')
+    window.dispatchEvent(new CustomEvent('agentrq:license-locked'))
+    expect(replace).not.toHaveBeenCalled()
   })
 
   it('records the platform it was created for', () => {

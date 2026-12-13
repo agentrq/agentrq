@@ -36,6 +36,7 @@ type grant struct {
 	typ, server   string
 	users, agents int
 	expires       time.Time
+	notBefore     time.Time
 }
 
 func sign(t *testing.T, priv ed25519.PrivateKey, g grant) string {
@@ -46,6 +47,9 @@ func sign(t *testing.T, priv ed25519.PrivateKey, g grant) string {
 	c.Subject, c.IssuedAt = "Acme", jwtv5.NewNumericDate(now.AddDate(0, 0, -1))
 	if !g.expires.IsZero() {
 		c.ExpiresAt = jwtv5.NewNumericDate(g.expires)
+	}
+	if !g.notBefore.IsZero() {
+		c.NotBefore = jwtv5.NewNumericDate(g.notBefore)
 	}
 	s, err := jwtv5.NewWithClaims(jwtv5.SigningMethodEdDSA, c).SignedString(priv)
 	if err != nil {
@@ -194,5 +198,40 @@ func TestLimitsOf(t *testing.T) {
 	s := New(Config{Edition: Commercial, Key: sign(t, priv, grant{typ: "commercial", server: "a.example", users: 3})}, "https://a.example", func() time.Time { return now })
 	if LimitsOf(ctx, s).MaxUsers != 3 {
 		t.Fatal("the key's limits")
+	}
+}
+
+func TestServiceLocks(t *testing.T) {
+	priv := testKey(t)
+	ctx := context.Background()
+	clock := now.Add(2 * time.Hour)
+	s := New(Config{Edition: Commercial, Key: sign(t, priv, grant{typ: "commercial", server: "a.example", users: 4, expires: now.Add(time.Hour)})},
+		"https://a.example", func() time.Time { return clock })
+
+	st := s.State(ctx)
+	if st.Status != StatusExpired || st.Locked || !st.GraceEnds.Equal(now.Add(time.Hour+Grace)) || s.Limits(ctx).MaxUsers != 4 {
+		t.Fatalf("in its grace: %+v, limits %+v", st, s.Limits(ctx))
+	}
+	clock = st.GraceEnds
+	if st := s.State(ctx); !st.Locked || s.Limits(ctx) != (Limits{}) {
+		t.Fatalf("past its grace: %+v", st)
+	}
+
+	for name, c := range map[string]Config{
+		"no key":         {Edition: Commercial},
+		"not genuine":    {Edition: NonCommercial, Key: "x"},
+		"another server": {Edition: Commercial, Key: sign(t, priv, grant{typ: "commercial", server: "b.example"})},
+		"not valid yet":  {Edition: Commercial, Key: sign(t, priv, grant{typ: "commercial", server: "a.example", notBefore: clock.Add(time.Hour)})},
+	} {
+		s.Set(ctx, c)
+		if st := s.State(ctx); !st.Locked || !st.GraceEnds.IsZero() {
+			t.Errorf("%s: %+v", name, st)
+		}
+	}
+	for _, c := range []Config{{}, {Edition: AGPL}, {Edition: Commercial, Key: sign(t, priv, grant{typ: "commercial", server: "a.example"})}} {
+		s.Set(ctx, c)
+		if st := s.State(ctx); st.Locked {
+			t.Errorf("%q locked: %+v", c.Edition, st)
+		}
 	}
 }

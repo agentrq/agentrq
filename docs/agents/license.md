@@ -15,3 +15,8 @@
   block; the setup step must not wait for a restart.
 - **An invitation to an address with no account takes a seat**: refusing only at
   sign-up would fail an invitation already sent.
+- **A licensed edition whose key does not hold locks the server**, in
+  `licenselock`, outside Fiber so MCP is refused too. Never AGPL fallback: the
+  human chose the lock. An expired key gets `Grace` first; a missing, forged or
+  other-server key has no date to count from and locks at once. `/admin`,
+  `/api/v1/auth/` and the web app stay open, or no one could save a new key.
