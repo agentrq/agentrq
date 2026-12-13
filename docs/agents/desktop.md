@@ -7,7 +7,9 @@ builds from it: `frontend/`, the renderer entry in `desktop/src/renderer`, the
 bridge contract in `desktop/src/contract.js`, and the extension host in
 `desktop/src/main/extensions` and `desktop/src/main/side-panel`. **CI here cannot
 see it break**: a change to any of those reaches the app when agentrq-desktop
-next moves its pin, and fails there. No workflow here runs `desktop/`'s tests
+moves its pin, which it does by itself on each release here, and fails there.
+A release that changes `desktop/` code waits there for a review, since it may
+need porting to Tauri. No workflow here runs `desktop/`'s tests
 either: run `npm run test:coverage` there (and agentrq-desktop's core
 `cargo test`, which reads files from here) before pushing a change to it.
 

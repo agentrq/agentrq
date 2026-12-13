@@ -1,0 +1,44 @@
+name: Tauri updater feed
+
+# Apps installed before the Tauri app moved to agentrq/agentrq-desktop poll
+# this repository's latest release for latest-tauri.json. Release copies it
+# when this repository is tagged, but that is before agentrq-desktop has
+# released the same version (it pairs with this release afterwards), so the
+# copy is one version behind. This brings it up to date once agentrq-desktop
+# publishes, and copies nothing while the two already agree.
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: tauri-feed
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  copy:
+    name: Copy the Tauri updater feed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Copy latest-tauri.json from agentrq-desktop
+        run: |
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          if ! gh release download -p latest-tauri.json --repo agentrq/agentrq-desktop -O desktop.json; then
+            echo "::warning::agentrq/agentrq-desktop has no latest-tauri.json yet; nothing to copy."
+            exit 0
+          fi
+          want=$(jq -r .version desktop.json)
+          have=$(gh release download "$tag" -p latest-tauri.json --repo "$GITHUB_REPOSITORY" -O - 2> /dev/null | jq -r .version || true)
+          if [ "$want" = "$have" ]; then
+            echo "$tag's feed already offers $want." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cp desktop.json latest-tauri.json
+          gh release upload "$tag" latest-tauri.json --clobber --repo "$GITHUB_REPOSITORY"
+          echo "$tag's feed now offers $want (was ${have:-none})." >> "$GITHUB_STEP_SUMMARY"
