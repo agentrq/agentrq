@@ -16,7 +16,7 @@ import (
 func FromAppConfigurationEntitiesToHTTPResponse(es []entity.AppConfiguration) []byte {
 	out := view.ListAppConfigurationsResponse{Configurations: make([]view.AppConfiguration, len(es))}
 	for i, e := range es {
-		out.Configurations[i] = view.AppConfiguration{Key: e.Key, Value: e.Value}
+		out.Configurations[i] = fromAppConfigurationEntityToView(e)
 	}
 	b, _ := json.Marshal(out)
 	return b
@@ -24,8 +24,19 @@ func FromAppConfigurationEntitiesToHTTPResponse(es []entity.AppConfiguration) []
 
 // FromAppConfigurationEntityToHTTPResponse renders one config block.
 func FromAppConfigurationEntityToHTTPResponse(e *entity.AppConfiguration) []byte {
-	b, _ := json.Marshal(view.AppConfiguration{Key: e.Key, Value: e.Value})
+	b, _ := json.Marshal(fromAppConfigurationEntityToView(*e))
 	return b
+}
+
+func fromAppConfigurationEntityToView(e entity.AppConfiguration) view.AppConfiguration {
+	v := view.AppConfiguration{Key: e.Key, Value: e.Value}
+	if e.AddOn != nil {
+		v.AddOn = &view.AppConfigurationAddOn{
+			Name: e.AddOn.Name, License: e.AddOn.License, LicenseURL: e.AddOn.LicenseURL,
+			LicenseEmail: e.AddOn.LicenseEmail, LicenseSubject: e.AddOn.LicenseSubject,
+		}
+	}
+	return v
 }
 
 // FromHTTPRequestToUpdateAppConfigurationRequestEntity reads the block named

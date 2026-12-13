@@ -7,6 +7,7 @@ package telemetry
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -35,6 +36,16 @@ type (
 		// SkipStorage records nothing in the database, while the Registerer
 		// still counts every action.
 		SkipStorage bool
+		// AddOnActions are the add-ons' own actions, each counted as
+		// ActionAddOn under its label, <add-on>.<action>.
+		AddOnActions []AddOnAction
+	}
+
+	// AddOnAction is an add-on's action: its label, and whether it is
+	// counted on Prometheus only.
+	AddOnAction struct {
+		Label     string
+		NotStored bool
 	}
 
 	Controller interface {
@@ -58,6 +69,10 @@ type (
 		hooksPrimed map[string]struct{}
 		// skipStorage writes no telemetry or MCP client row.
 		skipStorage bool
+		// subActions are crudSubActions with the add-ons' labels, and
+		// notStored the package's with the add-on actions not stored.
+		subActions map[entity.Action][]string
+		notStored  map[fmt.Stringer]struct{}
 
 		// seenClients caches MCPClient IDs already persisted so recordMCPClient
 		// doesn't hit the DB for every single event from an already-known client.
@@ -84,6 +99,14 @@ func New(p Params) Controller {
 		seenClients: make(map[int64]struct{}),
 		hooksPrimed: make(map[string]struct{}),
 		skipStorage: p.SkipStorage,
+		subActions:  maps.Clone(crudSubActions),
+		notStored:   maps.Clone(notStored),
+	}
+	for _, a := range p.AddOnActions {
+		c.subActions[entity.ActionAddOn] = append(c.subActions[entity.ActionAddOn], a.Label)
+		if a.NotStored {
+			c.notStored[crudSubAction{entity.ActionAddOn, a.Label}] = struct{}{}
+		}
 	}
 	if p.Registerer != nil {
 		c.actions = prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -108,7 +131,7 @@ func New(p Params) Controller {
 func (c *controller) primeActions() {
 	for id := 0; id < 256; id++ {
 		if _, ok := crudActionID(entity.Action(id)); ok && !slices.Contains(entity.HookActions, entity.Action(id)) {
-			subs, ok := crudSubActions[entity.Action(id)]
+			subs, ok := c.subActions[entity.Action(id)]
 			if !ok {
 				subs = []string{""}
 			}
@@ -141,7 +164,7 @@ func (c *controller) primeHook(hook string) {
 	}
 	c.hooksPrimed[hook] = struct{}{}
 	for _, action := range entity.HookActions {
-		subs, ok := crudSubActions[action]
+		subs, ok := c.subActions[action]
 		if !ok {
 			subs = []string{""}
 		}
@@ -174,11 +197,15 @@ type crudSubAction struct {
 	name   string
 }
 
-func (s crudSubAction) String() string {
-	if s.name == "" || slices.Contains(crudSubActions[s.action], s.name) {
-		return s.name
+func (s crudSubAction) String() string { return s.name }
+
+// crudSub is the label an action's sub-action is counted under: one of its
+// sub-actions, else "unknown", so a caller cannot grow the label set.
+func (c *controller) crudSub(action entity.Action, name string) crudSubAction {
+	if name != "" && !slices.Contains(c.subActions[action], name) {
+		name = "unknown"
 	}
-	return "unknown"
+	return crudSubAction{action, name}
 }
 
 // enqueue counts a telemetry row on Prometheus under the action's name and,
@@ -196,8 +223,8 @@ func (c *controller) enqueueHook(t model.Telemetry, action, tool fmt.Stringer, h
 		}
 		c.actions.WithLabelValues(action.String(), tool.String(), hook).Inc()
 	}
-	_, skip := notStored[action]
-	_, skipSub := notStored[tool]
+	_, skip := c.notStored[action]
+	_, skipSub := c.notStored[tool]
 	if c.skipStorage || skip || skipSub {
 		return
 	}
@@ -275,7 +302,7 @@ func (c *controller) recordCRUD(event entity.CRUDEvent) {
 		OccurredAt:  time.Now().Unix(),
 		Action:      action,
 		Actor:       uint8(event.Actor),
-	}, event.Action, crudSubAction{event.Action, event.SubAction}, hookLabel(event))
+	}, event.Action, c.crudSub(event.Action, event.SubAction), hookLabel(event))
 	// A scheduled task is also a task create.
 	if event.Action == entity.ActionTaskFromScheduled {
 		c.enqueue(model.Telemetry{
@@ -387,6 +414,8 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDMachineCustomAgentRemove
 	case entity.ActionMachineAcpGatewaySet:
 		action = model.ActionIDMachineAcpGatewaySet
+	case entity.ActionAddOn:
+		action = model.ActionIDAddOn
 	case entity.ActionAgentConcurrencySelect:
 		action = model.ActionIDAgentConcurrencySelect
 	case entity.ActionAgentLaunchClaudeCode:

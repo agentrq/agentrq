@@ -592,3 +592,32 @@ func TestUpdateErrors(t *testing.T) {
 		}
 	})
 }
+
+// An add-on's block names the add-on, and its license; the server's own
+// blocks name none.
+func TestAnAddOnsBlockNamesItsAddOn(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	notes := entity.AppConfigurationAddOn{Name: "notes", License: "PolyForm Noncommercial License 1.0.0", LicenseURL: "https://polyformproject.org/licenses/noncommercial/1.0.0", LicenseEmail: "hi@example.com", LicenseSubject: "Commercial License for Notes Add-on"}
+	c, err := New(Params{DB: dbConn{db}, Base: testBase(t, baseYAML), Key: testKey, Check: func(config.Service) error { return nil },
+		AddOns: map[string]entity.AppConfigurationAddOn{"smtp": notes}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	list, err := c.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range list {
+		if (b.Key == "smtp") != (b.AddOn != nil) || b.AddOn != nil && *b.AddOn != notes {
+			t.Errorf("%s names %+v", b.Key, b.AddOn)
+		}
+	}
+	got, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "smtp", Value: json.RawMessage(`{"host":"mail2"}`)})
+	if err != nil || got.AddOn == nil || *got.AddOn != notes {
+		t.Fatalf("Update = %+v, %v", got, err)
+	}
+}

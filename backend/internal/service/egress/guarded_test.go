@@ -1,0 +1,198 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package egress
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+var errDown = errors.New("down")
+
+func lookupOf(ips ...string) func(context.Context, string, string) ([]net.IP, error) {
+	return func(context.Context, string, string) ([]net.IP, error) {
+		out := make([]net.IP, len(ips))
+		for i, s := range ips {
+			out[i] = net.ParseIP(s)
+		}
+		return out, nil
+	}
+}
+
+// noOwn is a server with no address of its own beyond loopback.
+func noOwn() ([]net.Addr, error) { return nil, nil }
+
+func TestTheGuardedDialerRefusesSpecialUseAddresses(t *testing.T) {
+	ctx := context.Background()
+	var dialed string
+	dial := func(_ context.Context, _, addr string) (net.Conn, error) { dialed = addr; return nil, errDown }
+	noProxy := func(*http.Request) (*url.URL, error) { return nil, nil }
+
+	d := &guardedDialer{lookup: lookupOf("93.184.216.34", "10.0.0.1"), dial: dial, proxy: noProxy, own: noOwn}
+	if _, err := d.DialContext(ctx, "tcp", "x.io:443"); err == nil || !strings.Contains(err.Error(), "special-use") {
+		t.Errorf("a private address: err = %v", err)
+	}
+	d.allowPrivate = true
+	// Both are tried, the last one last.
+	if _, err := d.DialContext(ctx, "tcp", "x.io:443"); !errors.Is(err, errDown) || dialed != "10.0.0.1:443" {
+		t.Errorf("allowed: dialed %q, err = %v", dialed, err)
+	}
+	// Never what only the server's machine should reach: loopback, the
+	// unspecified address that reaches it, link-local, where a cloud's
+	// metadata service answers, in an IPv6 address too, and the server's
+	// own addresses.
+	d.own = func() ([]net.Addr, error) {
+		return []net.Addr{&net.IPAddr{IP: net.ParseIP("10.9.9.9")}, &net.IPNet{IP: net.ParseIP("10.0.0.5"), Mask: net.CIDRMask(24, 32)}}, nil
+	}
+	for _, ip := range []string{"127.0.0.1", "::1", "0.0.0.0", "169.254.169.254", "fe80::1", "ff02::1",
+		"64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1", "64:ff9b::7f00:1", "10.0.0.5"} {
+		dialed = ""
+		d.lookup = lookupOf("93.184.216.34", ip)
+		if _, err := d.DialContext(ctx, "tcp", "x.io:443"); err == nil || !strings.Contains(err.Error(), "only the server's own machine") || dialed != "" {
+			t.Errorf("%s, private allowed: dialed %q, err = %v", ip, dialed, err)
+		}
+	}
+	// The other addresses of a private network, and those an IPv6 address
+	// carries, are the allowed private network's.
+	for _, ip := range []string{"10.0.0.6", "64:ff9b::a00:6", "2002:a00:6::1", "fd00::1"} {
+		dialed = ""
+		d.lookup = lookupOf(ip)
+		if _, err := d.DialContext(ctx, "tcp", "x.io:443"); !errors.Is(err, errDown) || dialed == "" {
+			t.Errorf("%s, private allowed: dialed %q, err = %v", ip, dialed, err)
+		}
+	}
+	d.own = func() ([]net.Addr, error) { return nil, errDown }
+	if _, err := d.DialContext(ctx, "tcp", "x.io:443"); !errors.Is(err, errDown) || !strings.Contains(err.Error(), "own addresses") {
+		t.Errorf("own addresses unknown: err = %v", err)
+	}
+	d.own = noOwn
+	// Each checked address in turn, until one connects; a canceled request
+	// tries no more.
+	var tried []string
+	d.lookup = lookupOf("10.0.0.6", "10.0.0.7", "10.0.0.8")
+	d.dial = func(_ context.Context, _, addr string) (net.Conn, error) {
+		tried = append(tried, addr)
+		if addr == "10.0.0.7:443" {
+			return &net.TCPConn{}, nil
+		}
+		return nil, errDown
+	}
+	if c, err := d.DialContext(ctx, "tcp", "x.io:443"); err != nil || c == nil || len(tried) != 2 {
+		t.Errorf("fallback: tried %v, err = %v", tried, err)
+	}
+	tried = nil
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := d.DialContext(canceled, "tcp", "x.io:443"); !errors.Is(err, errDown) || len(tried) != 1 {
+		t.Errorf("canceled: tried %v, err = %v", tried, err)
+	}
+	d.dial = dial
+	d = &guardedDialer{lookup: lookupOf(), dial: dial, proxy: noProxy, own: noOwn}
+	if _, err := d.DialContext(ctx, "tcp", "x.io:443"); err == nil || !strings.Contains(err.Error(), "did not resolve") {
+		t.Errorf("no address: err = %v", err)
+	}
+	d.lookup = func(context.Context, string, string) ([]net.IP, error) { return nil, errDown }
+	if _, err := d.DialContext(ctx, "tcp", "x.io:443"); !errors.Is(err, errDown) {
+		t.Errorf("lookup: err = %v", err)
+	}
+	if _, err := d.DialContext(ctx, "tcp", "no-port"); err == nil {
+		t.Error("an address without a port was dialed")
+	}
+	// Through a proxy chosen by the request's scheme.
+	var scheme string
+	d = &guardedDialer{lookup: lookupOf("93.184.216.34"), dial: dial, proxyTLS: &tls.Config{}, own: noOwn,
+		proxy: func(r *http.Request) (*url.URL, error) {
+			scheme = r.URL.Scheme
+			return url.Parse("http://proxy.local:3128")
+		}}
+	if _, err := d.DialContext(context.WithValue(ctx, schemeKey{}, "http"), "tcp", "x.io:80"); err == nil || scheme != "http" || dialed != "proxy.local:3128" {
+		t.Errorf("proxied: scheme %q, dialed %q, err = %v", scheme, dialed, err)
+	}
+	d.proxy = func(r *http.Request) (*url.URL, error) { scheme = r.URL.Scheme; return nil, errDown }
+	if _, err := d.DialContext(ctx, "tcp", "x.io:443"); !errors.Is(err, errDown) || scheme != "https" {
+		t.Errorf("proxy error: scheme %q, err = %v", scheme, err)
+	}
+}
+
+func TestTheGuardedClientRefusesLoopbackEvenWithPrivateNetworksAllowed(t *testing.T) {
+	rcv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "http://elsewhere.invalid/")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(rcv.Close)
+	for _, allowPrivate := range []bool{false, true} {
+		_, err := GuardedClient(time.Second, allowPrivate).Post(rcv.URL, "application/json", nil)
+		if err == nil || !strings.Contains(err.Error(), "resolves to 127.0.0.1, which only the server's own machine may reach") {
+			t.Errorf("allowPrivate %v: err = %v", allowPrivate, err)
+		}
+	}
+	// A private address, allowed: reached through the scheme's proxy choice,
+	// and a redirect is answered, not followed. The receiver stands in for
+	// 10.0.0.7.
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(rcv.URL, "http://"))
+	var scheme string
+	d := &guardedDialer{
+		lookup: lookupOf("10.0.0.7"),
+		dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if addr != "10.0.0.7:"+port {
+				return nil, fmt.Errorf("dialed %s", addr)
+			}
+			return (&net.Dialer{}).DialContext(ctx, network, "127.0.0.1:"+port)
+		},
+		proxy:        func(r *http.Request) (*url.URL, error) { scheme = r.URL.Scheme; return nil, nil },
+		allowPrivate: true,
+		own:          noOwn,
+	}
+	res, err := guardedClient(d, time.Second).Post("http://hooks.example:"+port+"/in", "application/json", nil)
+	if err != nil || res.StatusCode != http.StatusFound || scheme != "http" {
+		t.Fatalf("private, allowed: scheme %q, err = %v", scheme, err)
+	}
+	res.Body.Close()
+}
+
+func TestAGuardedClientWithNoTimeoutHasTheDefault(t *testing.T) {
+	c := GuardedClient(0, false)
+	if c.Timeout != DefaultTimeout {
+		t.Errorf("timeout = %v", c.Timeout)
+	}
+	if tr := c.Transport.(schemeInContext).next.(*http.Transport); tr.IdleConnTimeout != idleTimeout || tr.TLSHandshakeTimeout != DefaultTimeout {
+		t.Errorf("transport = idle %v, handshake %v", tr.IdleConnTimeout, tr.TLSHandshakeTimeout)
+	}
+}
+
+func TestEmbeddedIPv4(t *testing.T) {
+	for ip, want := range map[string]string{
+		"64:ff9b::a9fe:a9fe": "169.254.169.254", "2002:a9fe:a9fe::1": "169.254.169.254",
+		"2001:db8::1": "", "169.254.169.254": "", "::ffff:10.0.0.1": "",
+	} {
+		got := embeddedIPv4(net.ParseIP(ip))
+		if (want == "" && got != nil) || (want != "" && !got.Equal(net.ParseIP(want))) {
+			t.Errorf("embeddedIPv4(%s) = %v, want %q", ip, got, want)
+		}
+	}
+	if embeddedIPv4(net.IP{1, 2, 3}) != nil {
+		t.Error("a malformed address carried one")
+	}
+}
+
+func TestIsLoopback(t *testing.T) {
+	for ip, want := range map[string]bool{
+		"127.0.0.1": true, "127.8.9.10": true, "::1": true, "0.0.0.0": true, "::": true, "::ffff:127.0.0.1": true,
+		"10.0.0.1": false, "93.184.216.34": false,
+	} {
+		if got := IsLoopback(net.ParseIP(ip)); got != want {
+			t.Errorf("IsLoopback(%s) = %v, want %v", ip, got, want)
+		}
+	}
+}

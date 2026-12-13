@@ -1,0 +1,340 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package app
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	zlog "github.com/rs/zerolog/log"
+	"gorm.io/gorm"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
+	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
+	"github.com/agentrq/agentrq/backend/internal/service/egress"
+	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/security"
+	"github.com/agentrq/agentrq/backend/internal/service/smtp"
+)
+
+// addOnRepo is what an add-on's host reads.
+type addOnRepo interface {
+	SystemGetUser(ctx context.Context, id int64) (model.User, error)
+	SystemGetWorkspace(ctx context.Context, id int64) (model.Workspace, error)
+	SystemGetTask(ctx context.Context, id int64) (model.Task, error)
+	SystemGetMessage(ctx context.Context, id int64) (model.Message, error)
+	GetPanoDoc(ctx context.Context, userID, id int64, now time.Time) (model.PanoDoc, error)
+	PanoDocWorkspace(ctx context.Context, userID, id int64) (int64, error)
+	GetSession(ctx context.Context, id, userID int64) (model.Session, error)
+}
+
+// addOnPubSub is the event bus an add-on's host reads and counts on.
+type addOnPubSub interface {
+	Publish(ctx context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error)
+	Subscribe(ctx context.Context, req pubsub.SubscribeRequest) (*pubsub.SubscribeResponse, error)
+	Unsubscribe(ctx context.Context, req pubsub.UnsubscribeRequest) error
+}
+
+// addOnServices are the server's services each add-on's host is made of.
+type addOnServices struct {
+	cfg        Config
+	db         func(context.Context) *gorm.DB
+	nextID     func() int64
+	workspaces crud.Controller
+	repo       addOnRepo
+	pubsub     addOnPubSub
+	// mailer sends email; nil when the server sends none.
+	mailer smtp.Service
+	// storageDir holds each add-on's DataDir.
+	storageDir string
+	// tokenKey seals what the add-ons store.
+	tokenKey string
+}
+
+// addOnDataDir is the storage dir's folder that holds each add-on's own.
+const addOnDataDir = "addons"
+
+// host is what an add-on is built from: the server's services, and the
+// checks its own routes make.
+func (s addOnServices) host(a addon.AddOn) (addon.Host, error) {
+	dir := filepath.Join(s.storageDir, addOnDataDir, a.Name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return addon.Host{}, err
+	}
+	return addon.Host{
+		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID, Origin: s.cfg.App.BaseURL,
+		UserID: signedInUserID, CanOpenWorkspace: workspaceOpener(s.workspaces),
+		Events:    s.events,
+		Snapshot:  s.snapshot,
+		Workspace: s.workspace,
+		Email:     s.email,
+		Seal:      s.seal,
+		Open:      s.open,
+		HTTPClient: func(o addon.HTTPOptions) *http.Client {
+			return egress.GuardedClient(o.Timeout, o.AllowPrivateNetworks)
+		},
+		DataDir: dir,
+		Count:   func(ctx context.Context, c addon.Count) { s.count(ctx, a.Name, c) },
+	}, nil
+}
+
+// signedInUserID is the id the signed-in middleware leaves on the request.
+func signedInUserID(c fiber.Ctx) string {
+	id, _ := c.Locals("user_id").(string)
+	return id
+}
+
+// workspaceOpener checks access to a workspace as the server's own routes
+// do: owned, shared with the user's team, or a fork of either.
+func workspaceOpener(workspaces crud.Controller) func(context.Context, string, int64) error {
+	return func(ctx context.Context, userID string, workspaceID int64) error {
+		_, err := workspaces.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: userID})
+		return err
+	}
+}
+
+// addOnEventBuffer is how many events wait for an add-on to read them. The
+// reader of the bus never queries, so the bus drops an event, after its
+// timeout, only while this is full.
+const addOnEventBuffer = 1024
+
+// events reads the bus into a buffer, and the buffer, once each event is
+// named and its workspace known, into the add-on's channel.
+func (s addOnServices) events(ctx context.Context) (<-chan addon.Event, error) {
+	res, err := s.pubsub.Subscribe(ctx, pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD})
+	if err != nil {
+		return nil, err
+	}
+	buf := make(chan entity.CRUDEvent, addOnEventBuffer)
+	out := make(chan addon.Event)
+	go func() {
+		defer close(buf)
+		defer func() {
+			_ = s.pubsub.Unsubscribe(context.Background(), pubsub.UnsubscribeRequest{PubSubID: entity.PubSubTopicCRUD, ID: res.ID})
+		}()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case msg, ok := <-res.Events:
+				if !ok {
+					return
+				}
+				// Most events are no add-on's: drop those before queueing.
+				if ev, ok := msg.(entity.CRUDEvent); ok && addOnEventType(ev) != "" {
+					select {
+					case buf <- ev:
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
+		}
+	}()
+	go func() {
+		defer close(out)
+		for ev := range buf {
+			e, err := s.toAddOnEvent(ctx, ev)
+			if err != nil {
+				zlog.Error().Err(err).Str("action", ev.Action.String()).Msg("[addon] failed to read an event's workspace")
+				continue
+			}
+			select {
+			case out <- e:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out, nil
+}
+
+// toAddOnEvent is a bus event as an add-on reads it. A person's Pano edit
+// names no workspace: it is given the doc's.
+func (s addOnServices) toAddOnEvent(ctx context.Context, ev entity.CRUDEvent) (addon.Event, error) {
+	wsID := ev.WorkspaceID
+	if wsID == 0 && ev.ResourceType == entity.ResourcePano {
+		id, err := s.repo.PanoDocWorkspace(ctx, ev.UserID, ev.ResourceID)
+		if err != nil && !errors.Is(err, entity.ErrNotFound) {
+			return addon.Event{}, err
+		}
+		wsID = id
+	}
+	e := addon.Event{
+		Type: addOnEventType(ev), WorkspaceID: wsID, UserID: ev.UserID,
+		ResourceID: ev.ResourceID, Actor: actorName(ev.Actor), Origin: ev.Origin.String(),
+	}
+	if ev.ResourceType != 0 {
+		e.Resource = ev.ResourceType.String()
+	}
+	return e, nil
+}
+
+// actorName is an actor as an add-on reads it.
+func actorName(a entity.Actor) string {
+	switch a {
+	case entity.ActorHuman:
+		return "human"
+	case entity.ActorAgent:
+		return "agent"
+	case entity.ActorExtension:
+		return "extension"
+	case entity.ActorHook:
+		return "hook"
+	}
+	return "system"
+}
+
+// actorOf is the actor an add-on names.
+func actorOf(name string) entity.Actor {
+	switch name {
+	case "human":
+		return entity.ActorHuman
+	case "agent":
+		return entity.ActorAgent
+	case "extension":
+		return entity.ActorExtension
+	case "hook":
+		return entity.ActorHook
+	}
+	return 0
+}
+
+// snapshot reads the resource an event is about, as the REST API returns
+// it; an empty key when it names none, or it is gone.
+func (s addOnServices) snapshot(ctx context.Context, e addon.Event) (string, any, error) {
+	key, v, err := s.readSnapshot(ctx, e)
+	if errors.Is(err, entity.ErrNotFound) {
+		// Gone by now, as a deleted task is: the event names its id.
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	return key, v, nil
+}
+
+func (s addOnServices) readSnapshot(ctx context.Context, e addon.Event) (string, any, error) {
+	if e.ResourceID == 0 {
+		return "", nil, nil
+	}
+	switch e.Resource {
+	case entity.ResourceTask.String():
+		t, err := s.repo.SystemGetTask(ctx, e.ResourceID)
+		if err != nil {
+			return "", nil, err
+		}
+		return "task", mapper.FromTaskEntityToSnapshotView(modelmapper.FromTaskModelToTaskEntity(t)), nil
+	case entity.ResourceMessage.String():
+		m, err := s.repo.SystemGetMessage(ctx, e.ResourceID)
+		if err != nil {
+			return "", nil, err
+		}
+		return "message", mapper.FromMessageEntityToSnapshotView(modelmapper.FromMessageModelToMessageEntity(m)), nil
+	case entity.ResourceWorkspace.String():
+		w, err := s.repo.SystemGetWorkspace(ctx, e.ResourceID)
+		if err != nil {
+			return "", nil, err
+		}
+		if w.UserID == 0 {
+			return "", nil, entity.ErrNotFound // deleted
+		}
+		return "workspace", mapper.FromWorkspaceEntityToSnapshotView(modelmapper.FromWorkspaceModelToWorkspaceEntity(w)), nil
+	case entity.ResourcePano.String():
+		d, err := s.repo.GetPanoDoc(ctx, e.UserID, e.ResourceID, time.Now())
+		if err != nil {
+			return "", nil, err
+		}
+		return "panoDoc", mapper.FromPanoDocEntityToSnapshotView(crud.FromPanoDocModelToPanoDocEntity(d)), nil
+	case entity.ResourceSession.String():
+		sess, err := s.repo.GetSession(ctx, e.ResourceID, e.UserID)
+		if err != nil {
+			return "", nil, err
+		}
+		return "session", crud.FromSessionModelToSessionViewEntity(sess), nil
+	}
+	return "", nil, nil
+}
+
+// workspace reads a workspace, whoever owns it.
+func (s addOnServices) workspace(ctx context.Context, id int64) (addon.Workspace, error) {
+	w, err := s.repo.SystemGetWorkspace(ctx, id)
+	if errors.Is(err, entity.ErrNotFound) || err == nil && w.UserID == 0 {
+		return addon.Workspace{}, addon.ErrNotFound
+	}
+	if err != nil {
+		return addon.Workspace{}, err
+	}
+	return addon.Workspace{ID: w.ID, UserID: w.UserID, Name: w.Name, ForkOfID: w.ForkOfID}, nil
+}
+
+// email sends an account a plain text email, when the server sends email
+// and the account has an address.
+func (s addOnServices) email(ctx context.Context, userID int64, subject, body string) error {
+	if s.mailer == nil {
+		return nil
+	}
+	u, err := s.repo.SystemGetUser(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if u.Email == "" {
+		return nil
+	}
+	return s.mailer.Send(ctx, smtp.SendRequest{To: []string{u.Email}, Subject: subject, Body: body})
+}
+
+// seal encrypts a secret with the server's key, its nonce in front.
+func (s addOnServices) seal(plain string) (string, error) {
+	sealed, nonce, err := security.Encrypt(plain, s.tokenKey)
+	if err != nil {
+		return "", err
+	}
+	return nonce + ":" + sealed, nil
+}
+
+// open decrypts what seal sealed.
+func (s addOnServices) open(stored string) (string, error) {
+	nonce, sealed, ok := strings.Cut(stored, ":")
+	if !ok {
+		return "", errors.New("not a sealed secret")
+	}
+	return security.Decrypt(sealed, s.tokenKey, nonce)
+}
+
+// count counts an add-on's action as the server's addon action, under its
+// label.
+func (s addOnServices) count(ctx context.Context, name string, c addon.Count) {
+	origin := entity.GetOrigin(ctx)
+	if origin == entity.OriginInvalid {
+		origin = entity.OriginAPI
+	}
+	_, _ = s.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
+		Action: entity.ActionAddOn, SubAction: name + "." + c.Action, UserID: c.UserID, WorkspaceID: c.WorkspaceID,
+		ResourceType: entity.ResourceAddOn, Actor: actorOf(c.Actor), Origin: origin,
+	}})
+}
+
+// addOnTelemetry are the add-ons' telemetry actions, under their labels.
+func addOnTelemetry() []telemetry.AddOnAction {
+	var out []telemetry.AddOnAction
+	for _, a := range addon.Registered() {
+		for _, t := range a.Telemetry {
+			out = append(out, telemetry.AddOnAction{Label: a.Name + "." + t.Name, NotStored: t.NotStored})
+		}
+	}
+	return out
+}

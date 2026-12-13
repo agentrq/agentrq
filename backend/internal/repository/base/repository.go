@@ -274,6 +274,9 @@ type Repository interface {
 	// A doc expired by now is not there for any of them but the sweep's.
 	ListPanoDocs(ctx context.Context, userID int64, now time.Time) ([]model.PanoDoc, error)
 	GetPanoDoc(ctx context.Context, userID, id int64, now time.Time) (model.PanoDoc, error)
+	// PanoDocWorkspace is the workspace that last wrote a Pano doc of the
+	// account's, or wrote it first; 0 when none did.
+	PanoDocWorkspace(ctx context.Context, userID, id int64) (int64, error)
 	ListExpiredPanoDocs(ctx context.Context, now time.Time, limit int) ([]model.PanoDoc, error)
 	SavePanoDoc(ctx context.Context, d model.PanoDoc, create bool, add []model.PanoFile, drop []int64, links []model.PanoDocTask) error
 	ListPanoFiles(ctx context.Context, docID int64) ([]model.PanoFile, error)

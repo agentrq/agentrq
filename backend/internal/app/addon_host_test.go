@@ -1,0 +1,489 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package app
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mustafaturan/monoflake"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
+	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/agentrq/agentrq/backend/internal/service/smtp"
+)
+
+// fakeAddOnRepo answers each read with its row, or err.
+type fakeAddOnRepo struct {
+	err       error
+	reads     []string
+	user      int64
+	ws        model.Workspace
+	panoWS    int64
+	panoErr   error
+	userEmail string
+}
+
+func (f *fakeAddOnRepo) SystemGetUser(_ context.Context, id int64) (model.User, error) {
+	return model.User{ID: id, Email: f.userEmail}, f.err
+}
+
+func (f *fakeAddOnRepo) SystemGetTask(_ context.Context, id int64) (model.Task, error) {
+	f.reads = append(f.reads, "task")
+	return model.Task{ID: id, WorkspaceID: 5, Title: "t"}, f.err
+}
+
+func (f *fakeAddOnRepo) SystemGetMessage(_ context.Context, id int64) (model.Message, error) {
+	f.reads = append(f.reads, "message")
+	return model.Message{ID: id, TaskID: 3, Text: "hi"}, f.err
+}
+
+func (f *fakeAddOnRepo) SystemGetWorkspace(_ context.Context, id int64) (model.Workspace, error) {
+	f.reads = append(f.reads, "workspace")
+	w := f.ws
+	w.ID = id
+	return w, f.err
+}
+
+func (f *fakeAddOnRepo) GetPanoDoc(_ context.Context, userID, id int64, _ time.Time) (model.PanoDoc, error) {
+	f.reads, f.user = append(f.reads, "pano"), userID
+	return model.PanoDoc{ID: id, UserID: userID, Title: "doc", Markdown: "# body"}, f.err
+}
+
+func (f *fakeAddOnRepo) PanoDocWorkspace(_ context.Context, userID, id int64) (int64, error) {
+	f.user = userID
+	if f.panoErr != nil {
+		return 0, f.panoErr
+	}
+	return f.panoWS, nil
+}
+
+func (f *fakeAddOnRepo) GetSession(_ context.Context, id, userID int64) (model.Session, error) {
+	f.reads, f.user = append(f.reads, "session"), userID
+	return model.Session{ID: id, MachineID: 4}, f.err
+}
+
+// fakeBus is the event bus: what is sent on ch is the subscriber's, and
+// what is published is kept.
+type fakeBus struct {
+	ch     chan any
+	subErr error
+
+	mu           sync.Mutex
+	published    []entity.CRUDEvent
+	unsubscribed []int64
+}
+
+func newFakeBus() *fakeBus { return &fakeBus{ch: make(chan any)} }
+
+func (b *fakeBus) Publish(_ context.Context, req pubsub.PublishRequest) (*pubsub.PublishResponse, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.published = append(b.published, req.Event.(entity.CRUDEvent))
+	return &pubsub.PublishResponse{}, nil
+}
+
+func (b *fakeBus) Subscribe(_ context.Context, req pubsub.SubscribeRequest) (*pubsub.SubscribeResponse, error) {
+	if b.subErr != nil {
+		return nil, b.subErr
+	}
+	if req.PubSubID != entity.PubSubTopicCRUD {
+		return nil, errors.New("not the CRUD topic")
+	}
+	return &pubsub.SubscribeResponse{ID: 42, Events: b.ch}, nil
+}
+
+func (b *fakeBus) Unsubscribe(_ context.Context, req pubsub.UnsubscribeRequest) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.unsubscribed = append(b.unsubscribed, req.ID)
+	return nil
+}
+
+func (b *fakeBus) unsubscribedIDs() []int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.unsubscribed)
+}
+
+// next is the next event out, or fails after a while.
+func next(t *testing.T, out <-chan addon.Event) addon.Event {
+	t.Helper()
+	select {
+	case e, ok := <-out:
+		if !ok {
+			t.Fatal("the events ended")
+		}
+		return e
+	case <-time.After(5 * time.Second):
+		t.Fatal("no event")
+	}
+	return addon.Event{}
+}
+
+// closed waits for out to close.
+func closed(t *testing.T, out <-chan addon.Event) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case _, ok := <-out:
+			if !ok {
+				return
+			}
+		case <-deadline:
+			t.Fatal("the events never ended")
+		}
+	}
+}
+
+// An add-on is sent the events it may be, named, each with its workspace:
+// a person's Pano edit gets its doc's. The rest never reach it.
+func TestAddOnEvents(t *testing.T) {
+	bus := newFakeBus()
+	repo := &fakeAddOnRepo{panoWS: 11}
+	s := addOnServices{pubsub: bus, repo: repo}
+	ctx, cancel := context.WithCancel(context.Background())
+	out, err := s.events(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus.ch <- "not an event"
+	bus.ch <- entity.CRUDEvent{Action: entity.ActionUIIssueReport, WorkspaceID: 5}
+	bus.ch <- entity.CRUDEvent{Action: entity.ActionGitSyncPush, SubAction: entity.GitSyncPushFailed, WorkspaceID: 5}
+	bus.ch <- entity.CRUDEvent{Action: entity.ActionTaskCreate, WorkspaceID: 5, UserID: 7, ResourceType: entity.ResourceTask, ResourceID: 3, Actor: entity.ActorAgent, Origin: entity.OriginMCP}
+	want := addon.Event{Type: "task.created", WorkspaceID: 5, UserID: 7, Resource: "task", ResourceID: 3, Actor: "agent", Origin: "mcp"}
+	if got := next(t, out); got != want {
+		t.Errorf("task = %+v, want %+v", got, want)
+	}
+	bus.ch <- entity.CRUDEvent{Action: entity.ActionGitSyncPush, SubAction: entity.GitSyncPushSuccess, WorkspaceID: 5}
+	if got := next(t, out); got.Type != "workspace.gitSyncPushed" || got.Resource != "" || got.Actor != "system" || got.Origin != "invalid" {
+		t.Errorf("push = %+v", got)
+	}
+	bus.ch <- entity.CRUDEvent{Action: entity.ActionPanoUpdate, UserID: 7, ResourceType: entity.ResourcePano, ResourceID: 9}
+	if got := next(t, out); got.Type != "pano.updated" || got.WorkspaceID != 11 || repo.user != 7 {
+		t.Errorf("pano = %+v", got)
+	}
+	// A doc gone by now names no workspace; one that cannot be read is
+	// dropped.
+	repo.panoErr = entity.ErrNotFound
+	bus.ch <- entity.CRUDEvent{Action: entity.ActionPanoDelete, UserID: 7, ResourceType: entity.ResourcePano, ResourceID: 9}
+	if got := next(t, out); got.Type != "pano.deleted" || got.WorkspaceID != 0 {
+		t.Errorf("gone pano = %+v", got)
+	}
+	repo.panoErr = errors.New("db down")
+	bus.ch <- entity.CRUDEvent{Action: entity.ActionPanoUpdate, UserID: 7, ResourceType: entity.ResourcePano, ResourceID: 9}
+	bus.ch <- entity.CRUDEvent{Action: entity.ActionTaskDelete, WorkspaceID: 5, ResourceType: entity.ResourceTask, ResourceID: 3}
+	if got := next(t, out); got.Type != "task.deleted" {
+		t.Errorf("after a dropped event = %+v", got)
+	}
+	cancel()
+	closed(t, out)
+	if got := bus.unsubscribedIDs(); !slices.Equal(got, []int64{42}) {
+		t.Errorf("unsubscribed %v", got)
+	}
+}
+
+// The events end when the bus closes the subscription, and an add-on that
+// stops reading holds no goroutine once its ctx ends.
+func TestAddOnEventsEnd(t *testing.T) {
+	bus := newFakeBus()
+	out, err := addOnServices{pubsub: bus, repo: &fakeAddOnRepo{}}.events(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(bus.ch)
+	closed(t, out)
+
+	// Nobody reads: the buffer fills, and the reader waits on it.
+	bus = newFakeBus()
+	ctx, cancel := context.WithCancel(context.Background())
+	out, err = addOnServices{pubsub: bus, repo: &fakeAddOnRepo{}}.events(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range addOnEventBuffer + 2 {
+		bus.ch <- entity.CRUDEvent{Action: entity.ActionTaskCreate, WorkspaceID: 5}
+	}
+	cancel()
+	closed(t, out)
+	deadline := time.After(5 * time.Second)
+	for len(bus.unsubscribedIDs()) == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("never unsubscribed")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	bus = newFakeBus()
+	bus.subErr = errors.New("no bus")
+	if _, err := (addOnServices{pubsub: bus}).events(context.Background()); !errors.Is(err, bus.subErr) {
+		t.Errorf("a bus that refuses = %v", err)
+	}
+}
+
+// The events an add-on is sent are the ones addon.EventTypes lists, each
+// once.
+func TestAddOnEventsAreTheListedOnes(t *testing.T) {
+	listed := map[string]bool{}
+	for _, e := range addon.EventTypes() {
+		listed[e.Type] = true
+	}
+	sent := map[string]entity.Action{gitSyncPushed: entity.ActionGitSyncPush}
+	for a, typ := range addOnEvents {
+		if prev, ok := sent[typ]; ok {
+			t.Errorf("%s is sent for %s and %s", typ, prev, a)
+		}
+		sent[typ] = a
+		if !listed[typ] {
+			t.Errorf("%s (%s) is not in addon.EventTypes", typ, a)
+		}
+	}
+	for typ := range listed {
+		if _, ok := sent[typ]; !ok {
+			t.Errorf("%s is listed but never sent", typ)
+		}
+	}
+}
+
+func TestAddOnSnapshots(t *testing.T) {
+	ctx := context.Background()
+	ev := func(r entity.ResourceType, id int64) addon.Event {
+		return addon.Event{Resource: r.String(), ResourceID: id, UserID: 7, WorkspaceID: 5}
+	}
+	repo := &fakeAddOnRepo{ws: model.Workspace{UserID: 7, Name: "ws", Icon: "data:icon"}}
+	s := addOnServices{repo: repo}
+
+	key, v, err := s.snapshot(ctx, ev(entity.ResourceTask, 3))
+	if tv, ok := v.(view.Task); err != nil || key != "task" || !ok || tv.ID != monoflake.ID(3).String() || tv.Title != "t" {
+		t.Errorf("task = %q, %+v, %v", key, v, err)
+	}
+	key, v, err = s.snapshot(ctx, ev(entity.ResourceMessage, 8))
+	if mv, ok := v.(view.Message); err != nil || key != "message" || !ok || mv.ID != monoflake.ID(8).String() || mv.Text != "hi" {
+		t.Errorf("message = %q, %+v, %v", key, v, err)
+	}
+	key, v, err = s.snapshot(ctx, ev(entity.ResourceWorkspace, 6))
+	if wv, ok := v.(view.Workspace); err != nil || key != "workspace" || !ok || wv.ID != monoflake.ID(6).String() || wv.Name != "ws" || wv.Icon != "" {
+		t.Errorf("workspace = %q, %+v, %v", key, v, err)
+	}
+	key, v, err = s.snapshot(ctx, ev(entity.ResourcePano, 9))
+	if pv, ok := v.(view.PanoDoc); err != nil || key != "panoDoc" || !ok || pv.Title != "doc" || pv.Markdown != "" || repo.user != 7 {
+		t.Errorf("pano = %q, %+v, %v", key, v, err)
+	}
+	repo.user = 0
+	key, v, err = s.snapshot(ctx, ev(entity.ResourceSession, 10))
+	if sv, ok := v.(entity.SessionView); err != nil || key != "session" || !ok || sv.ID != monoflake.ID(10).String() || repo.user != 7 {
+		t.Errorf("session = %q, %+v, %v", key, v, err)
+	}
+
+	// A resource no event is about, an event naming none, and a deleted
+	// workspace, which has no user, have no snapshot; nothing is read.
+	repo.reads = nil
+	for name, e := range map[string]addon.Event{
+		"a machine": ev(entity.ResourceMachine, 1),
+		"no id":     ev(entity.ResourceTask, 0),
+	} {
+		if key, v, err := s.snapshot(ctx, e); err != nil || key != "" || v != nil {
+			t.Errorf("%s = %q, %+v, %v", name, key, v, err)
+		}
+	}
+	if len(repo.reads) != 0 {
+		t.Errorf("read %v", repo.reads)
+	}
+	repo.ws = model.Workspace{}
+	if key, v, err := s.snapshot(ctx, ev(entity.ResourceWorkspace, 5)); err != nil || key != "" || v != nil {
+		t.Errorf("deleted workspace = %q, %+v, %v", key, v, err)
+	}
+}
+
+func TestAddOnSnapshotsOfWhatCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	failing := errors.New("db down")
+	for _, r := range []entity.ResourceType{entity.ResourceTask, entity.ResourceMessage, entity.ResourceWorkspace, entity.ResourcePano, entity.ResourceSession} {
+		e := addon.Event{Resource: r.String(), ResourceID: 6, UserID: 7}
+		// Gone by now: no snapshot, and no error.
+		s := addOnServices{repo: &fakeAddOnRepo{err: entity.ErrNotFound}}
+		if key, v, err := s.snapshot(ctx, e); err != nil || key != "" || v != nil {
+			t.Errorf("%s gone = %q, %+v, %v", r, key, v, err)
+		}
+		s = addOnServices{repo: &fakeAddOnRepo{err: failing}}
+		if key, v, err := s.snapshot(ctx, e); !errors.Is(err, failing) || key != "" || v != nil {
+			t.Errorf("%s failing = %q, %+v, %v", r, key, v, err)
+		}
+	}
+}
+
+func TestAddOnWorkspace(t *testing.T) {
+	ctx := context.Background()
+	repo := &fakeAddOnRepo{ws: model.Workspace{UserID: 7, Name: "fork", ForkOfID: 4, Icon: "data:x"}}
+	s := addOnServices{repo: repo}
+	if w, err := s.workspace(ctx, 5); err != nil || w != (addon.Workspace{ID: 5, UserID: 7, Name: "fork", ForkOfID: 4}) {
+		t.Errorf("workspace = %+v, %v", w, err)
+	}
+	repo.ws = model.Workspace{}
+	if _, err := s.workspace(ctx, 5); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("deleted = %v", err)
+	}
+	repo.err = entity.ErrNotFound
+	if _, err := s.workspace(ctx, 5); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("missing = %v", err)
+	}
+	repo.err = errors.New("db down")
+	if _, err := s.workspace(ctx, 5); !errors.Is(err, repo.err) {
+		t.Errorf("failing = %v", err)
+	}
+}
+
+// fakeMailer keeps what it is given, and answers err.
+type fakeMailer struct {
+	sent []smtp.SendRequest
+	err  error
+}
+
+func (m *fakeMailer) Send(_ context.Context, req smtp.SendRequest) error {
+	m.sent = append(m.sent, req)
+	return m.err
+}
+
+func TestAddOnEmail(t *testing.T) {
+	ctx := context.Background()
+	repo := &fakeAddOnRepo{userEmail: "ada@example.com"}
+	// No mailer: the server sends no email, and that is no error.
+	if err := (addOnServices{repo: repo}).email(ctx, 7, "s", "b"); err != nil {
+		t.Errorf("no mailer = %v", err)
+	}
+	m := &fakeMailer{}
+	s := addOnServices{repo: repo, mailer: m}
+	if err := s.email(ctx, 7, "Turned off", "body"); err != nil || len(m.sent) != 1 ||
+		!slices.Equal(m.sent[0].To, []string{"ada@example.com"}) || m.sent[0].Subject != "Turned off" || m.sent[0].Body != "body" {
+		t.Errorf("sent %+v, %v", m.sent, err)
+	}
+	m.err = errors.New("smtp down")
+	if err := s.email(ctx, 7, "s", "b"); !errors.Is(err, m.err) {
+		t.Errorf("smtp down = %v", err)
+	}
+	repo.userEmail = ""
+	m.sent, m.err = nil, nil
+	if err := s.email(ctx, 7, "s", "b"); err != nil || len(m.sent) != 0 {
+		t.Errorf("no address: sent %+v, %v", m.sent, err)
+	}
+	repo.err = errors.New("db down")
+	if err := s.email(ctx, 7, "s", "b"); !errors.Is(err, repo.err) {
+		t.Errorf("no user = %v", err)
+	}
+}
+
+func TestAddOnSealAndOpen(t *testing.T) {
+	s := addOnServices{tokenKey: "0123456789abcdef0123456789abcdef"}
+	sealed, err := s.seal("whsec_x")
+	if err != nil || sealed == "whsec_x" {
+		t.Fatalf("seal = %q, %v", sealed, err)
+	}
+	if plain, err := s.open(sealed); err != nil || plain != "whsec_x" {
+		t.Errorf("open = %q, %v", plain, err)
+	}
+	if _, err := s.open("no-nonce"); err == nil {
+		t.Error("opened what was never sealed")
+	}
+	if _, err := (addOnServices{tokenKey: "short"}).seal("x"); err == nil {
+		t.Error("sealed with a key too short")
+	}
+}
+
+// An add-on's count is the server's addon action, under the add-on's label,
+// on the CRUD bus.
+func TestAddOnCount(t *testing.T) {
+	bus := newFakeBus()
+	s := addOnServices{pubsub: bus}
+	s.count(context.Background(), "notes", addon.Count{Action: "add", UserID: 7, WorkspaceID: 5, Actor: "human"})
+	s.count(entity.WithOrigin(context.Background(), entity.OriginMCP), "notes", addon.Count{Action: "sync"})
+	want := []entity.CRUDEvent{
+		{Action: entity.ActionAddOn, SubAction: "notes.add", UserID: 7, WorkspaceID: 5, ResourceType: entity.ResourceAddOn, Actor: entity.ActorHuman, Origin: entity.OriginAPI},
+		{Action: entity.ActionAddOn, SubAction: "notes.sync", ResourceType: entity.ResourceAddOn, Origin: entity.OriginMCP},
+	}
+	if !slices.Equal(bus.published, want) {
+		t.Errorf("published %+v", bus.published)
+	}
+}
+
+func TestAddOnActors(t *testing.T) {
+	for a, name := range map[entity.Actor]string{
+		entity.ActorHuman: "human", entity.ActorAgent: "agent", entity.ActorExtension: "extension", entity.ActorHook: "hook", 0: "system",
+	} {
+		if got := actorName(a); got != name {
+			t.Errorf("actorName(%d) = %q", a, got)
+		}
+		if got := actorOf(name); got != a {
+			t.Errorf("actorOf(%q) = %d", name, got)
+		}
+	}
+	if actorOf("") != 0 {
+		t.Error("no actor is someone")
+	}
+}
+
+// Each add-on has a folder of its own, made for it; a storage dir that
+// cannot hold one stops it.
+func TestAddOnHostDataDir(t *testing.T) {
+	dir := t.TempDir()
+	h, err := addOnServices{storageDir: dir}.host(addon.AddOn{Name: "notes"})
+	if err != nil || h.DataDir != filepath.Join(dir, "addons", "notes") {
+		t.Fatalf("data dir %q, %v", h.DataDir, err)
+	}
+	if fi, err := os.Stat(h.DataDir); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("data dir: %v, %v", fi, err)
+	}
+	if c := h.HTTPClient(addon.HTTPOptions{Timeout: time.Second}); c == nil || c.Timeout != time.Second || c.CheckRedirect == nil {
+		t.Errorf("client %+v", c)
+	}
+	if h.Events == nil || h.Snapshot == nil || h.Workspace == nil || h.Email == nil || h.Seal == nil || h.Open == nil {
+		t.Errorf("host %+v", h)
+	}
+	bus := newFakeBus()
+	h, _ = addOnServices{storageDir: dir, pubsub: bus}.host(addon.AddOn{Name: "notes"})
+	h.Count(context.Background(), addon.Count{Action: "add"})
+	if len(bus.published) != 1 || bus.published[0].SubAction != "notes.add" {
+		t.Errorf("counted %+v", bus.published)
+	}
+
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (addOnServices{storageDir: file}).host(addon.AddOn{Name: "notes"}); err == nil {
+		t.Error("a storage dir that is a file")
+	}
+}
+
+func TestAddOnTelemetry(t *testing.T) {
+	withAddOns(t,
+		addon.AddOn{Name: "notes", Block: "notes", Build: probeBuild, Telemetry: []addon.TelemetryAction{{Name: "add"}, {Name: "sync", NotStored: true}}},
+		addon.AddOn{Name: "quiet", Block: "quiet", Build: probeBuild},
+	)
+	got := addOnTelemetry()
+	if len(got) != 2 || got[0].Label != "notes.add" || got[0].NotStored || got[1].Label != "notes.sync" || !got[1].NotStored {
+		t.Errorf("telemetry %+v", got)
+	}
+}
+
+func TestSMTPMailer(t *testing.T) {
+	svc := &fakeMailer{}
+	if smtpMailer(smtp.Config{}, svc) != nil || smtpMailer(smtp.Config{Enabled: true}, svc) != nil {
+		t.Error("a mailer with SMTP off")
+	}
+	if smtpMailer(smtp.Config{Enabled: true, Host: "mail"}, svc) != svc {
+		t.Error("no mailer with SMTP on")
+	}
+}

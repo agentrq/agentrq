@@ -382,3 +382,30 @@ func TestPrometheus_HookLabel(t *testing.T) {
 		t.Fatalf("counted %v, want 5", sum)
 	}
 }
+
+// An add-on's action is counted as addon under its label, each starting at
+// 0; one it does not list is "unknown", and one it counts on Prometheus only
+// is never stored.
+func TestPrometheus_AddOnActions(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	c := New(Params{Registerer: reg, AddOnActions: []AddOnAction{
+		{Label: "notes.add"}, {Label: "notes.sync", NotStored: true},
+	}}).(*controller)
+	for _, l := range []string{"notes.add", "notes.sync"} {
+		if got := countOf(c, "addon", l); got != 0 {
+			t.Fatalf("%s primed at %v, want 0", l, got)
+		}
+	}
+	for _, sub := range []string{"notes.add", "notes.sync", "notes.made_up"} {
+		c.recordCRUD(entity.CRUDEvent{Action: entity.ActionAddOn, SubAction: sub, WorkspaceID: 5, ResourceType: entity.ResourceAddOn})
+	}
+	for _, l := range []string{"notes.add", "notes.sync", "unknown"} {
+		if got := countOf(c, "addon", l); got != 1 {
+			t.Errorf("%s counted %v, want 1", l, got)
+		}
+	}
+	rows := queued(c)
+	if len(rows) != 2 || rows[0].Action != model.ActionIDAddOn || rows[1].Action != model.ActionIDAddOn || rows[0].WorkspaceID != 5 {
+		t.Fatalf("queued %+v, want notes.add and the unknown one", rows)
+	}
+}

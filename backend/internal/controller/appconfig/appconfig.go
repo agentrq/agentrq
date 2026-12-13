@@ -73,13 +73,16 @@ type (
 		Key string
 		// Check refuses a config the server could not start with.
 		Check func(config.Service) error
+		// AddOns are the add-ons' blocks, by key.
+		AddOns map[string]entity.AppConfigurationAddOn
 	}
 
 	controller struct {
-		db    dbconn.DBConn
-		base  config.Service
-		key   string
-		check func(config.Service) error
+		db     dbconn.DBConn
+		base   config.Service
+		key    string
+		check  func(config.Service) error
+		addOns map[string]entity.AppConfigurationAddOn
 	}
 )
 
@@ -88,7 +91,7 @@ func New(p Params) (Controller, error) {
 	if len(p.Key) != 32 {
 		return nil, fmt.Errorf("auth.workspaceTokenKey: the config is encrypted with it, so it must be 32 bytes, not %d", len(p.Key))
 	}
-	return &controller{db: p.DB, base: p.Base, key: p.Key, check: p.Check}, nil
+	return &controller{db: p.DB, base: p.Base, key: p.Key, check: p.Check, addOns: p.AddOns}, nil
 }
 
 // Keys lists the blocks kept in the database.
@@ -144,7 +147,7 @@ func (c *controller) List(ctx context.Context) ([]entity.AppConfiguration, error
 	out := make([]entity.AppConfiguration, 0, len(stored))
 	for _, key := range c.keys() {
 		if val, ok := stored[key]; ok {
-			out = append(out, entity.AppConfiguration{Key: key, Value: masked(val)})
+			out = append(out, entity.AppConfiguration{Key: key, Value: masked(val), AddOn: c.addOn(key)})
 		}
 	}
 	return out, nil
@@ -181,7 +184,7 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	if err := c.db.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
 		return nil, err
 	}
-	return &entity.AppConfiguration{Key: rq.Key, Value: masked(val)}, nil
+	return &entity.AppConfiguration{Key: rq.Key, Value: masked(val), AddOn: c.addOn(rq.Key)}, nil
 }
 
 // keepSecrets gives each secret in old that block sends back as the mask, or
@@ -330,4 +333,13 @@ func strip(key string, block map[string]any) map[string]any {
 		delete(block, f)
 	}
 	return block
+}
+
+// addOn is the add-on that reads a block; nil for the server's own.
+func (c *controller) addOn(key string) *entity.AppConfigurationAddOn {
+	a, ok := c.addOns[key]
+	if !ok {
+		return nil
+	}
+	return &a
 }

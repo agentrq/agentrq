@@ -364,3 +364,21 @@ func movePanoAssignees(tx *gorm.DB, fork model.Workspace, parentID int64) error 
 // panoLabel is a workspace's name as an assigned item's link text, the way the
 // board writes it.
 var panoLabel = strings.NewReplacer("[", "", "]", "", "\n", "").Replace
+
+// PanoDocWorkspace is the workspace that last wrote a Pano doc of the
+// account's, or wrote it first; 0 when none did.
+func (r *repository) PanoDocWorkspace(ctx context.Context, userID, id int64) (int64, error) {
+	var d model.PanoDoc
+	err := r.conn(ctx).Select("created_by_workspace_id", "updated_by_workspace_id").
+		Where("id = ? AND user_id = ?", id, userID).First(&d).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	if d.UpdatedByWorkspaceID != 0 {
+		return d.UpdatedByWorkspaceID, nil
+	}
+	return d.CreatedByWorkspaceID, nil
+}

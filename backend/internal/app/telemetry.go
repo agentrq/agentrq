@@ -30,6 +30,8 @@ func telemetryParams(cfg TelemetryConfig, db dbconn.DBConn, ps pubsub.Service, r
 		BatchSize:   1000,
 		Interval:    5 * time.Second,
 		SkipStorage: !cfg.Database,
+		// Each add-on linked, on or not: its series are primed at 0.
+		AddOnActions: addOnTelemetry(),
 	}
 	if cfg.Prometheus {
 		p.Registerer = registerer

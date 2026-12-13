@@ -59,6 +59,20 @@
                 </div>
               </div>
               <p v-if="CONFIG_HELP[current.key]" data-test="config-block-help" class="mt-2 max-w-2xl text-sm/6 text-gray-500 dark:text-zinc-400">{{ CONFIG_HELP[current.key] }}</p>
+              <!-- An add-on under a license of its own says so before an admin turns it on. -->
+              <div v-if="current.addon?.license" data-test="config-addon-license" role="note"
+                class="mt-4 max-w-2xl flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
+                <svg class="w-4 h-4 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 5a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 5Zm0 9a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clip-rule="evenodd" /></svg>
+                <span>
+                  This add-on is under the
+                  <a v-if="current.addon.licenseUrl" data-test="config-addon-license-link" :href="current.addon.licenseUrl" target="_blank" rel="noopener noreferrer"
+                    class="font-bold underline underline-offset-2">{{ current.addon.license }}</a><span v-else class="font-bold">{{ current.addon.license }}</span>,
+                  not AgentRQ's license. Check that its terms allow your use before you turn it on.
+                  <template v-if="current.addon.licenseEmail">For a commercial license, email
+                    <a data-test="config-addon-license-contact" :href="licenseMail(current.addon)"
+                      class="font-bold underline underline-offset-2">{{ current.addon.licenseEmail }}</a>.</template>
+                </span>
+              </div>
             </header>
             <AdminConfigFields :fields="drafts[current.key]" :original="current.value" :path="current.key" />
           </section>
@@ -98,6 +112,14 @@ const TITLES = {
   prometheus: 'Prometheus', s3: 'S3', sentry: 'Sentry', sentryFrontend: 'Sentry (frontend)', smtp: 'SMTP', ssl: 'SSL', webPush: 'Web push', githubApp: 'GitHub App', gitlabApp: 'GitLab app',
 }
 
+// licenseMail is the mail link that asks an add-on's licensor for another
+// license, with the subject it asked for. The server takes only a bare
+// address and a one-line subject.
+function licenseMail(addon) {
+  const subject = addon.licenseSubject ? `?subject=${encodeURIComponent(addon.licenseSubject)}` : ''
+  return `mailto:${addon.licenseEmail}${subject}`
+}
+
 function title(key) {
   if (TITLES[key]) return TITLES[key]
   const words = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase()
@@ -105,8 +127,9 @@ function title(key) {
 }
 
 /**
- * The sidebar's categories, in order. A block no category names, such as one
- * a later release adds, is listed under Other, so it is never left out.
+ * The sidebar's categories, in order. The add-ons' blocks are listed under
+ * Add-ons. A block no category names, such as one a later release adds, is
+ * listed under Other, so it is never left out.
  */
 const CATEGORIES = [
   ['General', ['app']],
@@ -122,7 +145,8 @@ const groups = computed(() => {
   const byKey = new Map(blocks.value.map((b) => [b.key, b]))
   const named = new Set(CATEGORIES.flatMap(([, keys]) => keys))
   const out = CATEGORIES.map(([name, keys]) => ({ name, blocks: keys.filter((k) => byKey.has(k)).map((k) => byKey.get(k)) }))
-  out.push({ name: 'Other', blocks: blocks.value.filter((b) => !named.has(b.key)) })
+  out.push({ name: 'Add-ons', blocks: blocks.value.filter((b) => b.addon && !named.has(b.key)) })
+  out.push({ name: 'Other', blocks: blocks.value.filter((b) => !b.addon && !named.has(b.key)) })
   return out.filter((g) => g.blocks.length)
 })
 

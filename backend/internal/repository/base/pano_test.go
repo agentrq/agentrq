@@ -573,3 +573,42 @@ func TestPanoRepository_VersionGuardsAnUpdate(t *testing.T) {
 		t.Errorf("after an update the doc is at %d, %v, want version 2", d.Version, err)
 	}
 }
+
+func TestPanoDocWorkspace(t *testing.T) {
+	db, r := panoDB(t)
+	ctx := context.Background()
+	for _, d := range []model.PanoDoc{
+		{ID: 1, UserID: 7, CreatedByWorkspaceID: 10, UpdatedByWorkspaceID: 11},
+		{ID: 2, UserID: 7, CreatedByWorkspaceID: 10},
+		{ID: 3, UserID: 7},
+	} {
+		if err := db.Create(&d).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		user, id, want int64
+		err            error
+	}{
+		{7, 1, 11, nil},
+		{7, 2, 10, nil},
+		{7, 3, 0, nil},
+		{8, 1, 0, ErrNotFound},
+		{7, 9, 0, ErrNotFound},
+	} {
+		got, err := r.PanoDocWorkspace(ctx, tc.user, tc.id)
+		if got != tc.want || !errors.Is(err, tc.err) {
+			t.Errorf("PanoDocWorkspace(%d, %d) = %d, %v; want %d, %v", tc.user, tc.id, got, err, tc.want, tc.err)
+		}
+	}
+
+	failing := errors.New("injected")
+	_ = db.Callback().Query().Before("gorm:query").Register("fail", func(tx *gorm.DB) {
+		if tx.Statement.Table == "pano_docs" {
+			_ = tx.AddError(failing)
+		}
+	})
+	if _, err := r.PanoDocWorkspace(ctx, 7, 1); !errors.Is(err, failing) {
+		t.Errorf("with the read failing = %v", err)
+	}
+}

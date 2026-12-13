@@ -19,6 +19,9 @@ package addon
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/mail"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -55,6 +58,19 @@ type AddOn struct {
 	// Build makes the add-on's parts on the server's services; it runs only
 	// when the add-on is on.
 	Build func(h Host) (Parts, error)
+	// Telemetry are the actions the add-on counts with Host.Count. Each is
+	// counted as the server's addon action, labelled <Name>.<action>.
+	Telemetry []TelemetryAction
+	// License names the license the add-on is under when it is not the
+	// server's own, and LicenseURL, an https link, its terms. The admin's
+	// config page warns of it on the add-on's block.
+	License    string
+	LicenseURL string
+	// LicenseEmail is whom to ask for another license, a bare address, and
+	// LicenseSubject the subject to ask with. An add-on that names a
+	// license names its contact too: the warning offers it as a mail link.
+	LicenseEmail   string
+	LicenseSubject string
 }
 
 // Config reads the server's config.
@@ -80,6 +96,39 @@ type Host struct {
 	// route answers as not found. A route that takes a workspace id makes it
 	// before it reads or writes anything of that workspace's.
 	CanOpenWorkspace func(ctx context.Context, userID string, workspaceID int64) error
+	// Events sends the server's events, as this instance makes them, until
+	// ctx ends; the channel is closed then. Read it without pause: an event
+	// the add-on is too slow to take is dropped.
+	Events func(ctx context.Context) (<-chan Event, error)
+	// Snapshot is the resource an event is about, as the REST API returns
+	// it, under its key in an event's data: task, message, workspace,
+	// panoDoc or session. It carries no secret, no task's conversation and
+	// no Pano doc's markdown. The key is empty when the event names none,
+	// or it is gone, as an ended session usually is by its session.ended.
+	Snapshot func(ctx context.Context, e Event) (key string, value any, err error)
+	// Workspace reads a workspace, whoever owns it; ErrNotFound when there
+	// is none, or it was deleted.
+	Workspace func(ctx context.Context, id int64) (Workspace, error)
+	// Email sends a plain text email to an account, when the server sends
+	// email and the account has an address; otherwise it does nothing. It
+	// returns once the mail server took it.
+	Email func(ctx context.Context, userID int64, subject, body string) error
+	// Seal encrypts a secret the add-on stores and must read back, with the
+	// server's key, which never leaves the server; Open decrypts it.
+	Seal func(plain string) (string, error)
+	Open func(sealed string) (string, error)
+	// HTTPClient is a client for URLs an account chose. It dials only an
+	// address it checked: never loopback, the server's own addresses or
+	// link-local and, unless allowed, no private or special-use one. It goes
+	// through the proxy the environment names, and follows no redirect.
+	// Make one and reuse it: each has its own pool of connections.
+	HTTPClient func(o HTTPOptions) *http.Client
+	// DataDir is a folder of the add-on's own on the server's disk, there
+	// across restarts.
+	DataDir string
+	// Count counts one of the add-on's Telemetry actions; a name it does
+	// not list is counted as unknown.
+	Count func(ctx context.Context, c Count)
 }
 
 // Parts are what an add-on adds to the server. Their zero value adds
@@ -98,7 +147,10 @@ var (
 	registry []AddOn
 )
 
-var namePattern = regexp.MustCompile(`^[a-z][a-z0-9]{0,30}$`)
+var (
+	namePattern      = regexp.MustCompile(`^[a-z][a-z0-9]{0,30}$`)
+	telemetryPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,30}$`)
+)
 
 // Register adds an add-on to the server. It panics on an add-on that is not
 // valid, or whose name or block another has: like a package that registers
@@ -171,6 +223,28 @@ func check(a AddOn, before []AddOn) error {
 			return fmt.Errorf("%s's defaults turn it on: an admin does that", a.Name)
 		}
 	}
+	if a.LicenseURL != "" {
+		u, err := url.Parse(a.LicenseURL)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return fmt.Errorf("%s's license link %q is not an https URL", a.Name, a.LicenseURL)
+		}
+		if a.License == "" {
+			return fmt.Errorf("%s links a license it does not name", a.Name)
+		}
+	}
+	if err := checkLicenseContact(a); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, t := range a.Telemetry {
+		if !telemetryPattern.MatchString(t.Name) {
+			return fmt.Errorf("%s's telemetry action %q is not a name: lower case letters, digits and underscores, starting with a letter", a.Name, t.Name)
+		}
+		if seen[t.Name] {
+			return fmt.Errorf("%s counts %s twice", a.Name, t.Name)
+		}
+		seen[t.Name] = true
+	}
 	prefix := TablePrefix(a.Name)
 	cache := &sync.Map{}
 	for _, m := range a.Models {
@@ -181,6 +255,31 @@ func check(a AddOn, before []AddOn) error {
 		if !strings.HasPrefix(s.Table, prefix) || len(s.Table) == len(prefix) {
 			return fmt.Errorf("%s's table %s does not start with %s", a.Name, s.Table, prefix)
 		}
+	}
+	return nil
+}
+
+// maxLicenseSubject is the longest subject a license contact may suggest.
+const maxLicenseSubject = 200
+
+// checkLicenseContact refuses an add-on under a license of its own with no
+// one to ask for another, and a contact that would not make a mail link.
+func checkLicenseContact(a AddOn) error {
+	if a.License == "" {
+		if a.LicenseEmail != "" || a.LicenseSubject != "" {
+			return fmt.Errorf("%s names a license contact but no license", a.Name)
+		}
+		return nil
+	}
+	if a.LicenseEmail == "" {
+		return fmt.Errorf("%s names a license but no license email to ask for another", a.Name)
+	}
+	if addr, err := mail.ParseAddress(a.LicenseEmail); err != nil || addr.Address != a.LicenseEmail || addr.Name != "" ||
+		strings.ContainsAny(a.LicenseEmail, "?&") {
+		return fmt.Errorf("%s's license email %q is not a bare address", a.Name, a.LicenseEmail)
+	}
+	if len(a.LicenseSubject) > maxLicenseSubject || strings.ContainsAny(a.LicenseSubject, "\r\n") {
+		return fmt.Errorf("%s's license subject is not one line of up to %d bytes", a.Name, maxLicenseSubject)
 	}
 	return nil
 }
