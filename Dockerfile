@@ -56,6 +56,8 @@ COPY daemon /daemon
 COPY backend/go.mod backend/go.sum ./
 RUN GO111MODULE=on go mod download
 
+COPY backend/addon addon
+COPY backend/addons addons
 COPY backend/internal internal
 COPY backend/cmd cmd
 
@@ -75,8 +77,9 @@ ENV GOARCH=${TARGETARCH}
 # Using CGO_ENABLED=0 since we are using the pure Go SQLite driver
 ENV CGO_ENABLED=0
 
-# Compile statically so we can safely use the scratch image
-RUN go build -v -ldflags="-w -s" -o agentrq cmd/server/main.go
+# Compile statically so we can safely use the scratch image. The package, not
+# main.go: its other files register the add-ons.
+RUN go build -v -ldflags="-w -s" -o agentrq ./cmd/server
 
 # Create a "nobody" non-root user
 RUN echo "nobody:x:65534:65534:Nobody:/:" > /etc_passwd

@@ -102,3 +102,50 @@ func TestOverlayRefusesABadBlock(t *testing.T) {
 		t.Fatalf("a base that cannot be read: %v", err)
 	}
 }
+
+func TestDefaultsLieUnderTheConfig(t *testing.T) {
+	base := overlayBase(t)
+	svc, err := Defaults(base, map[string][]byte{
+		"smtp":  []byte("host: default\nlimit: 5\n"),
+		"notes": []byte("enabled: false\nmaxPerWorkspace: 10\n"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Host  string `yaml:"host"`
+		Limit int    `yaml:"limit"`
+	}
+	if err := svc.Populate("smtp", &got); err != nil || got.Host != "mail" || got.Limit != 5 {
+		t.Fatalf("smtp = %+v, %v: base's fields win, the default fills the rest", got, err)
+	}
+	var notes struct {
+		Enabled bool `yaml:"enabled"`
+		Max     int  `yaml:"maxPerWorkspace"`
+	}
+	if err := svc.Populate("notes", &notes); err != nil || notes.Enabled || notes.Max != 10 {
+		t.Fatalf("notes = %+v, %v", notes, err)
+	}
+	if keys := svc.Keys(); !slices.Equal(keys, []string{"ddos", "notes", "smtp"}) {
+		t.Fatalf("Keys = %v", keys)
+	}
+	// A placeholder is filled in, as in the server's own yaml.
+	t.Setenv("AGENTRQ_NOTES_SECRET", "s3cret")
+	svc, err = Defaults(base, map[string][]byte{"notes": []byte("enabled: ${AGENTRQ_NOTES_ON:false}\nsecret: ${AGENTRQ_NOTES_SECRET}\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var filled struct {
+		Enabled bool   `yaml:"enabled"`
+		Secret  string `yaml:"secret"`
+	}
+	if err := svc.Populate("notes", &filled); err != nil || filled.Enabled || filled.Secret != "s3cret" {
+		t.Fatalf("notes = %+v, %v: placeholders not filled in", filled, err)
+	}
+	if _, err := Defaults(base, map[string][]byte{"smtp": []byte(`[1, 2`)}); err == nil || !strings.HasPrefix(err.Error(), "smtp: ") {
+		t.Fatalf("a default that is not yaml: %v", err)
+	}
+	if _, err := Defaults(failingConfig{base}, map[string][]byte{"smtp": []byte(`{}`)}); err == nil || err.Error() != "smtp: unreadable" {
+		t.Fatalf("a base that cannot be read: %v", err)
+	}
+}

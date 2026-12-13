@@ -253,6 +253,9 @@ type (
 		// gitQueue holds the queued git sync pushes, on disk, closed on
 		// shutdown once its workers stopped.
 		gitQueue fq.FileQueue
+		// addOns are the add-ons that are on, stopped on shutdown once the
+		// app context is cancelled.
+		addOns []builtAddOn
 		// db is closed last on shutdown, when New opened it: closing waits
 		// for the background sweeps' queries in flight.
 		db         dbconn.DBConn
@@ -469,6 +472,11 @@ func New(cfg Config) (*App, error) {
 	// stays on disk, and is pushed after the next start.
 	if err := crudCtrl.StartGitSync(appCtx); err != nil {
 		return nil, fmt.Errorf("git sync: %w", err)
+	}
+	// The add-ons that are on: none unless one registered.
+	addOns, err := buildAddOns(cfg.ConfigSvc, addOnHost(cfg, db.Conn, ids.NextID, crudCtrl))
+	if err != nil {
+		return nil, err
 	}
 	hookCtrl := hook.New(hook.Params{
 		Repository: repo,
@@ -807,6 +815,8 @@ func New(cfg Config) (*App, error) {
 		Hooks:            hookCtrl,
 		Teams:            teamCtrl,
 		TeamView:         teamViewCtrl,
+		AddOnRoutes:      addOnRoutes(addOns),
+		AddOns:           addOnNames(addOns),
 		AppConfig:        cfg.AppConfig,
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
 		OAuth2Logins:     oauth2Logins,
@@ -958,8 +968,13 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("server service: %w", err)
 	}
 
+	// Last, so no step after it can fail and leave their work running.
+	if err := startAddOns(appCtx, appCancel, addOns); err != nil {
+		return nil, err
+	}
+
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, probes: probes, memq: mqSvc, gitQueue: gitQueue, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, probes: probes, memq: mqSvc, gitQueue: gitQueue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1267,6 +1282,9 @@ func (a *App) Shutdown(ctx context.Context) error {
 	if a.gitQueue != nil {
 		a.gitQueue.Close(ctx)
 	}
+	if aerr := stopAddOns(ctx, a.addOns); aerr != nil {
+		zlog.Warn().Err(aerr).Msg("shutdown: an add-on did not stop")
+	}
 	if a.telemetry != nil {
 		a.telemetry.Close()
 	}
@@ -1317,7 +1335,7 @@ func publicFilesFirst(mux, fiber http.Handler) http.Handler {
 
 // migratedModels is every table AutoMigrate keeps in step with its model.
 func migratedModels() []any {
-	return []any{
+	return append([]any{
 		&model.Workspace{},
 		&model.Task{},
 		&model.Message{},
@@ -1384,7 +1402,7 @@ func migratedModels() []any {
 		&model.PanoDocShare{},
 		&model.TeamManagementActivity{},
 		&model.MemoryExclusion{},
-	}
+	}, addOnModels()...)
 }
 
 // teamMailer is the mailer team invitations are sent with; nil when email
