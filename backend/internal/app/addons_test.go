@@ -20,6 +20,8 @@ import (
 	"github.com/mustafaturan/monoflake"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
@@ -46,6 +48,13 @@ func (p *probe) addOn() addon.AddOn {
 			return addon.Parts{
 				Routes: func(r fiber.Router) {
 					r.Get("/probe/ping", func(c fiber.Ctx) error { return c.SendString("pong") })
+					r.Get("/probe/workspaces/:id", func(c fiber.Ctx) error {
+						id := monoflake.IDFromBase62(c.Params("id")).Int64()
+						if err := h.CanOpenWorkspace(c.Context(), h.UserID(c), id); err != nil {
+							return c.Status(fiber.StatusNotFound).SendString(h.UserID(c))
+						}
+						return c.SendString(h.UserID(c))
+					})
 					// A core path and middleware, which must take nothing over.
 					r.Use(func(c fiber.Ctx) error { return c.SendString("taken") })
 					r.Get("/workflows", func(c fiber.Ctx) error { return c.SendString("taken") })
@@ -92,6 +101,10 @@ func TestAnAddOnThatIsOnIsServed(t *testing.T) {
 	if code, body := signedInGet(t, a, "/api/v1/auth/user"); code != 200 || !strings.Contains(body, `"addons":["probe"]`) {
 		t.Errorf("GET /auth/user = %d %s", code, body)
 	}
+	// Another account's workspace, or none: not found, for the signed-in user.
+	if code, body := signedInGet(t, a, "/api/v1/probe/workspaces/"+monoflake.ID(99).String()); code != 404 || body != monoflake.ID(482467435371298817).String() {
+		t.Errorf("GET /probe/workspaces/<not theirs> = %d %q", code, body)
+	}
 	if code, body := signedInGet(t, a, "/api/v1/workflows"); code != 200 || body == "taken" {
 		t.Errorf("an add-on took over GET /workflows: %d %q", code, body)
 	}
@@ -126,6 +139,16 @@ func TestAnAddOnThatIsOffIsNotBuilt(t *testing.T) {
 	}
 	if p.started.Load() != 0 || p.host.DB != nil {
 		t.Errorf("an add-on that is off was built")
+	}
+}
+
+// A config an add-on's check refuses stops the start, even one stored before
+// the add-on was linked, which no save ever checked.
+func TestAnAddOnThatRefusesTheConfigStopsTheStart(t *testing.T) {
+	failing := errors.New("refused")
+	withAddOns(t, addon.AddOn{Name: "picky", Block: "picky", Build: probeBuild, Check: func(addon.Config) error { return failing }})
+	if a, err := New(testConfig(t)); !errors.Is(err, failing) {
+		t.Errorf("New = %v, %v", a, err)
 	}
 }
 
@@ -173,6 +196,12 @@ func TestWithAddOnDefaults(t *testing.T) {
 	}
 	if on, err := addon.Enabled(svc, addon.Registered()[0]); err != nil || on || !slices.Contains(svc.Keys(), "bare") {
 		t.Errorf("an add-on with no defaults is seeded off: %v, %v, %v", on, err, svc.Keys())
+	}
+	// One that reads a core block is refused before its defaults are
+	// merged into that block.
+	withAddOns(t, addon.AddOn{Name: "ssl", Block: "ssl", Defaults: []byte("hijacked: true\n"), Build: probeBuild})
+	if _, err := withAddOnDefaults(base); err == nil || !strings.Contains(err.Error(), "one of the server's own blocks") {
+		t.Errorf("a core block: %v", err)
 	}
 }
 
@@ -231,6 +260,16 @@ func TestBuildAddOns(t *testing.T) {
 	withAddOns(t, addon.AddOn{Name: "listy", Block: "listy", Build: probeBuild})
 	if _, err := buildAddOns(svc, addon.Host{}); err == nil {
 		t.Error("an enabled that is not a bool was built")
+	}
+	// The add-ons' checks run at start too, not only when a block is saved:
+	// a stored config was never checked for an add-on linked after it.
+	withAddOns(t, addon.AddOn{Name: "picky", Block: "on", Build: probeBuild, Check: func(addon.Config) error { return failing }})
+	if _, err := buildAddOns(svc, addon.Host{}); !errors.Is(err, failing) {
+		t.Errorf("a check that refuses: %v", err)
+	}
+	withAddOns(t, addon.AddOn{Name: "teams", Block: "teams", Build: probeBuild})
+	if _, err := buildAddOns(svc, addon.Host{}); err == nil {
+		t.Error("an add-on reading a core block was built")
 	}
 	if names := addOnNames(nil); names == nil || len(names) != 0 {
 		t.Errorf("no add-on is named %v", names)
@@ -295,6 +334,44 @@ func TestStartAndStopAddOns(t *testing.T) {
 	err = stopAddOns(ctx, []builtAddOn{{name: "a", parts: addon.Parts{Stop: bad}}, {name: "b", parts: addon.Parts{Stop: bad}}})
 	if !errors.Is(err, failing) || !strings.Contains(err.Error(), "add-on a: ") || !strings.Contains(err.Error(), "add-on b: ") {
 		t.Errorf("stops that fail: %v", err)
+	}
+}
+
+// workspaces answers GetWorkspace, as the server's own routes ask it.
+type workspaces struct {
+	crud.Controller
+	err error
+	got entity.GetWorkspaceRequest
+}
+
+func (w *workspaces) GetWorkspace(_ context.Context, rq entity.GetWorkspaceRequest) (*entity.GetWorkspaceResponse, error) {
+	w.got = rq
+	return &entity.GetWorkspaceResponse{}, w.err
+}
+
+func TestAddOnHost(t *testing.T) {
+	w := &workspaces{}
+	cfg := Config{ConfigSvc: bundledConfig(t)}
+	cfg.App.BaseURL = "https://app.example"
+	h := addOnHost(cfg, nil, nil, w)
+	if h.Config == nil || h.Origin != "https://app.example" {
+		t.Errorf("host %+v", h)
+	}
+	if err := h.CanOpenWorkspace(context.Background(), "u1", 7); err != nil || w.got.ID != 7 || w.got.UserID != "u1" {
+		t.Errorf("an open workspace: %v, asked %+v", err, w.got)
+	}
+	w.err = entity.ErrNotFound
+	if err := h.CanOpenWorkspace(context.Background(), "u1", 8); !errors.Is(err, entity.ErrNotFound) {
+		t.Errorf("another's workspace: %v", err)
+	}
+	app := fiber.New()
+	app.Get("/", func(c fiber.Ctx) error { return c.SendString("[" + h.UserID(c) + "]") })
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, _ := io.ReadAll(res.Body); string(body) != "[]" {
+		t.Errorf("no one signed in: %s", body)
 	}
 }
 

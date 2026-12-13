@@ -29,5 +29,11 @@ on `/admin/config`. Nothing is registered yet.
   listed on the admin page. Refused: a block core or a service
   (`serviceBlocks`) reads, which the add-on's `enabled` would write into, and
   `Defaults` that turn it on, which only an admin does.
+- **`checkAddOns` runs at start as well as on every save.** A stored config
+  was never checked against an add-on linked after it was saved.
+- **Build the server package, never `main.go` alone** (`go build ./cmd/server`):
+  the files beside it register the add-ons.
+- **An add-on's route checks a workspace id with `Host.CanOpenWorkspace`**,
+  core's own check. The signed-in middleware says only who the user is.
 - **The server says which are on** in `GET /auth/user`'s `addons`, and the app
   shows only those: a bundle may hold an add-on the server does not run.

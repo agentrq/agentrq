@@ -39,7 +39,8 @@ func TestRegisterKeepsTheOrder(t *testing.T) {
 		t.Fatalf("a new registry holds %v", got)
 	}
 	Register(valid())
-	second := AddOn{Name: "board2", Block: "board", Build: build}
+	// enabled may be a placeholder the environment fills in.
+	second := AddOn{Name: "board2", Block: "board", Build: build, Defaults: []byte("enabled: ${AGENTRQ_BOARD_ON:false}\n")}
 	Register(second)
 	got := Registered()
 	if len(got) != 2 || got[0].Name != "notes" || got[1].Name != "board2" {

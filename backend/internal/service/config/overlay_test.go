@@ -129,6 +129,19 @@ func TestDefaultsLieUnderTheConfig(t *testing.T) {
 	if keys := svc.Keys(); !slices.Equal(keys, []string{"ddos", "notes", "smtp"}) {
 		t.Fatalf("Keys = %v", keys)
 	}
+	// A placeholder is filled in, as in the server's own yaml.
+	t.Setenv("AGENTRQ_NOTES_SECRET", "s3cret")
+	svc, err = Defaults(base, map[string][]byte{"notes": []byte("enabled: ${AGENTRQ_NOTES_ON:false}\nsecret: ${AGENTRQ_NOTES_SECRET}\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var filled struct {
+		Enabled bool   `yaml:"enabled"`
+		Secret  string `yaml:"secret"`
+	}
+	if err := svc.Populate("notes", &filled); err != nil || filled.Enabled || filled.Secret != "s3cret" {
+		t.Fatalf("notes = %+v, %v: placeholders not filled in", filled, err)
+	}
 	if _, err := Defaults(base, map[string][]byte{"smtp": []byte(`[1, 2`)}); err == nil || !strings.HasPrefix(err.Error(), "smtp: ") {
 		t.Fatalf("a default that is not yaml: %v", err)
 	}

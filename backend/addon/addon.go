@@ -40,7 +40,11 @@ type AddOn struct {
 	Block string
 	// Defaults is the block's yaml, seeded where the server's config has no
 	// such block. enabled is false in it, or left out: Register refuses an
-	// add-on that would turn itself on, since an admin turns it on.
+	// add-on that would turn itself on, since an admin turns it on. A
+	// ${VAR:default} placeholder is filled in from the environment, as in the
+	// server's own yaml. The admin page shows every field in clear but those
+	// whose name holds secret, password, token, privateKey or apiKey: name a
+	// secret so.
 	Defaults []byte
 	// Models are the add-on's tables, migrated with core's.
 	Models []any
@@ -68,6 +72,14 @@ type Host struct {
 	NextID func() int64
 	// Origin is the web app's, which the add-on's links start with.
 	Origin string
+	// UserID is the signed-in user's id, in a request to one of the add-on's
+	// routes.
+	UserID func(c fiber.Ctx) string
+	// CanOpenWorkspace is nil when the user may open the workspace, by the
+	// check the server's own routes make, and an error when not, which a
+	// route answers as not found. A route that takes a workspace id makes it
+	// before it reads or writes anything of that workspace's.
+	CanOpenWorkspace func(ctx context.Context, userID string, workspaceID int64) error
 }
 
 // Parts are what an add-on adds to the server. Their zero value adds
@@ -149,13 +161,13 @@ func check(a AddOn, before []AddOn) error {
 		}
 	}
 	if a.Defaults != nil {
-		var def struct {
-			Enabled bool `yaml:"enabled"`
-		}
+		// A map, not a bool: enabled may be a placeholder, which the
+		// environment fills in; the server checks it at start.
+		def := map[string]any{}
 		if err := yaml.Unmarshal(a.Defaults, &def); err != nil {
 			return fmt.Errorf("%s's defaults: %w", a.Name, err)
 		}
-		if def.Enabled {
+		if def["enabled"] == true {
 			return fmt.Errorf("%s's defaults turn it on: an admin does that", a.Name)
 		}
 	}

@@ -40,10 +40,18 @@ func init() {
   the admin config page. It may not be a block the server already reads, and
   `Defaults` may not set `enabled: true`: only an admin turns an add-on on. `Check` may refuse a config, so an admin cannot save
   one that would stop the next start.
+- `Defaults` may hold `${VAR:default}` placeholders, filled in from the
+  environment as in the server's own yaml. The admin config page shows every
+  field in clear except one whose name contains `secret`, `password`,
+  `token`, `privateKey` or `apiKey`: name a secret field that way.
 - `Build` runs only when the add-on is on. `Host` gives the config, the
   database, new ids and the web app's origin; `Parts` adds routes under the
   signed-in `/api/v1`, after the server's own, so a path the server already
   serves stays the server's; and work started and stopped with the server.
+- A route that takes a workspace id checks it first:
+  `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
+  (owned, shared with the user's team, or a fork of either), and a route
+  answers its error as not found.
 
 The web app side is an object, `{ name, workspaceSettingsTabs }`, with each
 tab `{ id, label, icon, component }`; the component is given `workspaceId`

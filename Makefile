@@ -24,7 +24,7 @@ backend:
 			AGENTRQ_AUTH_JWT_SECRET="$$(cat .env.jwt-secret)"; \
 			export AGENTRQ_AUTH_JWT_SECRET; \
 		fi; \
-		go build -o agentrq_binary main.go; ./agentrq_binary
+		go build -o agentrq_binary .; ./agentrq_binary
 
 # Start the frontend dev server
 frontend:

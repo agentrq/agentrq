@@ -22,7 +22,6 @@ import (
 	"github.com/getsentry/sentry-go"
 	zlog "github.com/rs/zerolog/log"
 
-	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
@@ -445,12 +444,6 @@ func New(cfg Config) (*App, error) {
 
 	rateLimiter := svclimit.New()
 
-	// The add-ons that are on: none unless one registered.
-	addOns, err := buildAddOns(cfg.ConfigSvc, addon.Host{Config: cfg.ConfigSvc, DB: db.Conn, NextID: ids.NextID, Origin: cfg.App.BaseURL})
-	if err != nil {
-		return nil, err
-	}
-
 	gitQueue, err := newGitSyncQueue(cfg.Storage.StorageDir)
 	if err != nil {
 		return nil, fmt.Errorf("git sync queue: %w", err)
@@ -479,6 +472,11 @@ func New(cfg Config) (*App, error) {
 	// stays on disk, and is pushed after the next start.
 	if err := crudCtrl.StartGitSync(appCtx); err != nil {
 		return nil, fmt.Errorf("git sync: %w", err)
+	}
+	// The add-ons that are on: none unless one registered.
+	addOns, err := buildAddOns(cfg.ConfigSvc, addOnHost(cfg, db.Conn, ids.NextID, crudCtrl))
+	if err != nil {
+		return nil, err
 	}
 	hookCtrl := hook.New(hook.Params{
 		Repository: repo,

@@ -141,8 +141,8 @@ func Overlay(base Service, blocks map[string][]byte) (Service, error) {
 func Defaults(base Service, blocks map[string][]byte) (Service, error) {
 	under := make(map[string][]byte, len(blocks))
 	for key, raw := range blocks {
-		def := map[string]any{}
-		if err := yaml.Unmarshal(raw, &def); err != nil {
+		def, err := parse(raw)
+		if err != nil {
 			return nil, fmt.Errorf("%s: %w", key, err)
 		}
 		own := map[string]any{}
@@ -220,7 +220,11 @@ func load(fsys fs.FS, name string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parse(raw)
+}
 
+// parse reads yaml as load does, its placeholders filled in after the parse.
+func parse(raw []byte) (map[string]any, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return nil, err
