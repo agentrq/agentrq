@@ -1,6 +1,6 @@
 # memory
 
-The workspace's memory: notes that outlive a task, shared by every agent working here, now and later. Save what would save the next agent the same detour, and keep each entry to one fact or rule.
+The workspace's memory: notes that outlive a task, shared by every agent working here, now and later. Save what would save the next agent the same detour, and keep each entry to one fact or rule. A name is lowercase words joined by single hyphens and ending in `.md`, like `local-env.md`; one without `.md` is refused.
 
 - `load`: a memory by `name`; with none, `memory.md`, the index of everything remembered. Start every task with it, then load the `memory://<name>` entries it links that look relevant.
 Examples:

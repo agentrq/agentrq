@@ -21,7 +21,7 @@ import (
 //
 // The memory belongs to the workspace rather than to the agent that wrote it,
 // so several agents working the same workspace share one set of notes. Any
-// number of named memories can live side by side; MEMORY.md is the one agents
+// number of named memories can live side by side; memory.md is the one agents
 // are told to read first, which makes it the natural place for an index to the
 // rest.
 //
@@ -81,19 +81,19 @@ type DeleteMemoryFunc func(ctx context.Context, name string) (deleted bool, err 
 
 // LoadMemoryParams is the input to the loadMemory tool.
 type LoadMemoryParams struct {
-	Name string `json:"name,omitempty" jsonschema:"Which memory to read. Defaults to MEMORY.md, the index that says what else this workspace remembers. In a workspace shared with a team the index lists each member's memory as <workspaceId>/memory.md, which this reads."`
+	Name string `json:"name,omitempty" jsonschema:"Which memory to read. Defaults to memory.md, the index that says what else this workspace remembers. In a workspace shared with a team the index lists each member's memory as <workspaceId>/memory.md, which this reads."`
 }
 
 // SaveMemoryParams is the input to the saveMemory tool.
 type SaveMemoryParams struct {
-	Name    string `json:"name,omitempty" jsonschema:"Which memory to write. Defaults to MEMORY.md, the index that says what else this workspace remembers."`
+	Name    string `json:"name,omitempty" jsonschema:"Which memory to write. Defaults to memory.md, the index that says what else this workspace remembers."`
 	Content string `json:"content" jsonschema:"The full new content. This replaces the memory entirely — there is no append, so include everything worth keeping."`
 	Version int64  `json:"version,omitempty" jsonschema:"The memory's version, as load last showed it. Required to change a memory that exists, refused if it has changed since; leave it out to create one."`
 }
 
 // DeleteMemoryParams is the input to the deleteMemory tool.
 type DeleteMemoryParams struct {
-	Name string `json:"name,omitempty" jsonschema:"Which memory to delete. Defaults to MEMORY.md, the index that says what else this workspace remembers."`
+	Name string `json:"name,omitempty" jsonschema:"Which memory to delete. Defaults to memory.md, the index that says what else this workspace remembers."`
 }
 
 // memoryNamePattern is the shape a stored name takes: a lowercase slug with a

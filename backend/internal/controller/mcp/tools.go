@@ -46,6 +46,7 @@ type (
 
 const (
 	MemoryToolDescription = "This workspace's memory: notes that outlive a task, shared by every agent working here. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
+		"Names are lowercase words joined by single hyphens and ending in .md, like local-env.md. " +
 		"load {name}: a memory, " + DefaultMemoryName + " (the index) when no name is given; call it at the start of a task. save {name, content, version}: replaces a memory whole; changing one needs the version load showed, and if refused, load again, merge, retry. delete {name}: removes one."
 	SkillsToolDescription = "The skills this workspace can use. Two inputs: action, and payload, the action's fields; help gives an action's payload and an example. " +
 		"search {q}: finds a skill by name or description. load {uri}: a skill's SKILL.md or one of its files, by skill:// URI, when the work needs it. save {uri, content}: writes a skill file. delete {uri}: removes a skill or a file." +
