@@ -25,6 +25,7 @@ import (
 	"sync"
 
 	"github.com/gofiber/fiber/v3"
+	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
 )
@@ -38,7 +39,8 @@ type AddOn struct {
 	// core's; its enabled field turns the add-on on.
 	Block string
 	// Defaults is the block's yaml, seeded where the server's config has no
-	// such block. enabled is false in it, or left out.
+	// such block. enabled is false in it, or left out: Register refuses an
+	// add-on that would turn itself on, since an admin turns it on.
 	Defaults []byte
 	// Models are the add-on's tables, migrated with core's.
 	Models []any
@@ -148,6 +150,17 @@ func check(a AddOn, before []AddOn) error {
 		}
 		if b.Block == a.Block {
 			return fmt.Errorf("%s and %s both read the %s block", b.Name, a.Name, a.Block)
+		}
+	}
+	if a.Defaults != nil {
+		var def struct {
+			Enabled bool `yaml:"enabled"`
+		}
+		if err := yaml.Unmarshal(a.Defaults, &def); err != nil {
+			return fmt.Errorf("%s's defaults: %w", a.Name, err)
+		}
+		if def.Enabled {
+			return fmt.Errorf("%s's defaults turn it on: an admin does that", a.Name)
 		}
 	}
 	prefix := TablePrefix(a.Name)

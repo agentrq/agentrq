@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * The add-ons the app knows: this repository's (addons/index.js) and another
+ * The add-ons the app knows: this repository's (addons/index.js), the
+ * edition's (its `addOns` slot, where a commercial one is listed) and another
  * repository's (addons/external.js, untracked, and absent unless a build
  * writes it: the glob then finds nothing). The server says which are on, in
  * the signed-in user's `addons`, and only those show.
@@ -16,12 +17,13 @@ import { computed, ref } from 'vue'
 
 import inRepo from '../addons/index.js'
 import { fetchUser } from './api'
+import { editionAddOns } from './edition'
 
 const external = import.meta.glob('../addons/external.js', { eager: true, import: 'default' })
 
-/** Every add-on the bundle holds, the external ones after this repository's. */
-export function registeredAddOns(own = inRepo, more = external) {
-  return [...own, ...Object.values(more).flat()]
+/** Every add-on the bundle holds: this repository's, then the edition's, then the external ones. */
+export function registeredAddOns(own = inRepo, more = external, edition = editionAddOns) {
+  return [...own, ...edition, ...Object.values(more).flat()]
 }
 
 /** The add-ons the user's server has on, in the bundle's order. */

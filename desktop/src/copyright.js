@@ -229,9 +229,12 @@ function withoutRefused(text, path, within = 8) {
  * package appears to say about itself. The same habit keeps a module's own
  * leading comment its own everywhere else.
  */
-export function withNotice(contents, path) {
+export function withNotice(contents, path, licence = '') {
   const text = String(contents ?? '')
-  const wanted = noticeFor(path)
+  // A new file in a commercial add-on takes the line the add-on's other files carry.
+  const wanted = addOnOf(path) && licence === SPDX_COMMERCIAL
+    ? COMMENT[extensionOf(path)]([...NOTICE_LINES, SPDX_COMMERCIAL])
+    : noticeFor(path)
   if (!wanted || carriesNotice(text, path)) return text
 
   // A notice under another licence line (a file moved into or out of a
@@ -262,11 +265,22 @@ export function licenceOf(contents, within = 8) {
  * would leave its licence to whichever file a reader opened.
  */
 export function mixedAddOns(files) {
+  return [...licencesByAddOn(files)].filter(([, found]) => found.size > 1).map(([name, found]) => ({ name, lines: [...found].sort() }))
+}
+
+/** The licence line each add-on's files all carry; an add-on whose files mix lines has none. */
+export function addOnLicences(files) {
+  const one = new Map()
+  for (const [name, found] of licencesByAddOn(files)) if (found.size === 1) one.set(name, [...found][0])
+  return one
+}
+
+function licencesByAddOn(files) {
   const lines = new Map()
   for (const { path, contents } of files) {
     const name = addOnOf(path)
     if (!name) continue
     lines.set(name, new Set([...(lines.get(name) ?? []), licenceOf(contents)]))
   }
-  return [...lines].filter(([, found]) => found.size > 1).map(([name, found]) => ({ name, lines: [...found].sort() }))
+  return lines
 }

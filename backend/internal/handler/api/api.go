@@ -83,6 +83,9 @@ type (
 		Extension Extension
 		// AddOns are the add-ons that are on, which the web app shows.
 		AddOns []string
+		// AddOnRoutes are their routes, added after every core route so
+		// none of an add-on's paths or middleware takes one over.
+		AddOnRoutes []func(fiber.Router)
 		// AppConfig is the stored config, for the admin pages; nil, they have
 		// no config page.
 		AppConfig appconfig.Controller
@@ -258,6 +261,9 @@ func New(p Params) (Handler, error) {
 	}
 	if p.PushCtrl != nil {
 		h.registerPushRoutes(p.PushCtrl)
+	}
+	for _, add := range p.AddOnRoutes {
+		add(h.router)
 	}
 
 	return h, nil

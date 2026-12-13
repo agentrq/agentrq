@@ -28,6 +28,9 @@ export function slotsOf(r) {
     teamSections: r.teamSections ?? [],
     // Parts of a team's settings header, each given the team.
     teamSettingsParts: r.teamSettingsParts ?? [],
+    // The edition's add-ons, as src/addons.js describes them: a commercial
+    // add-on is listed here, never in addons/index.js.
+    addOns: r.addOns ?? [],
     // The server config's blocks the admin pages know: their category, sections and help.
     adminConfig: { features: [], sections: {}, help: {}, ...r.adminConfig },
     // Keyboard shortcuts by scope: [{ scope, title, shortcuts }].
@@ -64,6 +67,7 @@ export const editionApi = slots.api;
 export const teamPages = slots.teamPages;
 export const teamSections = slots.teamSections;
 export const teamSettingsParts = slots.teamSettingsParts;
+export const editionAddOns = slots.addOns;
 export const adminConfig = slots.adminConfig;
 export const shortcutGroups = slots.shortcutGroups;
 export const triggerTargets = slots.triggerTargets;

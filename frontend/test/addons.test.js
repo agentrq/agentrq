@@ -28,8 +28,10 @@ describe('add-ons', () => {
     expect(registeredAddOns()).toEqual([])
   })
 
-  it('puts the external add-ons after this repository\'s', () => {
+  it('puts the edition\'s add-ons after this repository\'s, and the external ones last', () => {
+    const paid = { name: 'paid' }
     expect(registeredAddOns([notes], { '../addons/external.js': [board] })).toEqual([notes, board])
+    expect(registeredAddOns([notes], { '../addons/external.js': [board] }, [paid])).toEqual([notes, paid, board])
     expect(registeredAddOns([notes], {})).toEqual([notes])
   })
 

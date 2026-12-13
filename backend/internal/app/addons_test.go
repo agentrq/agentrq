@@ -17,7 +17,6 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/extension"
-	handlerapi "github.com/agentrq/agentrq/backend/internal/handler/api"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
 
@@ -43,6 +42,9 @@ func (p *probe) addOn() addon.AddOn {
 			return addon.Parts{
 				Routes: func(r fiber.Router) {
 					r.Get("/probe/ping", func(c fiber.Ctx) error { return c.SendString("pong") })
+					// A core path and middleware, which must take nothing over.
+					r.Use(func(c fiber.Ctx) error { return c.SendString("taken") })
+					r.Get("/workflows", func(c fiber.Ctx) error { return c.SendString("taken") })
 				},
 				Start: func(context.Context) error { p.started.Add(1); return nil },
 				Stop:  func(context.Context) error { p.stopped.Add(1); return nil },
@@ -85,6 +87,9 @@ func TestAnAddOnThatIsOnIsServed(t *testing.T) {
 	}
 	if code, body := signedInGet(t, a, "/api/v1/auth/user"); code != 200 || !strings.Contains(body, `"addons":["probe"]`) {
 		t.Errorf("GET /auth/user = %d %s", code, body)
+	}
+	if code, body := signedInGet(t, a, "/api/v1/workflows"); code != 200 || body == "taken" {
+		t.Errorf("an add-on took over GET /workflows: %d %q", code, body)
 	}
 	if p.started.Load() != 1 || p.host.DB == nil || p.host.NextID == nil || p.host.NextID() == 0 || p.host.Config == nil {
 		t.Errorf("started %d times on %+v", p.started.Load(), p.host)
@@ -171,10 +176,6 @@ func TestWithAddOnDefaults(t *testing.T) {
 	if on, err := addon.Enabled(svc, addon.Registered()[0]); err != nil || on || !slices.Contains(svc.Keys(), "bare") {
 		t.Errorf("an add-on with no defaults is seeded off: %v, %v, %v", on, err, svc.Keys())
 	}
-	withAddOns(t, addon.AddOn{Name: "bad", Block: "bad", Defaults: []byte("[1, 2"), Build: probeBuild})
-	if _, err := withAddOnDefaults(base); err == nil {
-		t.Error("defaults that are not yaml were seeded")
-	}
 }
 
 func probeBuild(addon.Host) (addon.Parts, error) { return addon.Parts{}, nil }
@@ -192,6 +193,7 @@ func TestCheckAddOns(t *testing.T) {
 	}
 	for name, a := range map[string]addon.AddOn{
 		"one of core's blocks":    {Name: "teams", Block: "teams", Build: probeBuild},
+		"a service's block":       {Name: "postgres", Block: "postgres", Build: probeBuild},
 		"an enabled not a bool":   {Name: "listy", Block: "listy", Build: probeBuild},
 		"a check that refuses it": {Name: "picky", Block: "picky", Build: probeBuild, Check: func(addon.Config) error { return failing }},
 	} {
@@ -203,6 +205,11 @@ func TestCheckAddOns(t *testing.T) {
 	withAddOns(t, addon.AddOn{Name: "teams", Block: "teams", Build: probeBuild})
 	if err := checkAddOns(svc); err == nil || !strings.Contains(err.Error(), "add-on teams reads teams, one of the server's own blocks") {
 		t.Errorf("core's block: %v", err)
+	}
+	withEdition(t, extension.Edition{Name: "probe", Blocks: []string{"projects"}})
+	withAddOns(t, addon.AddOn{Name: "projects", Block: "projects", Build: probeBuild})
+	if err := checkAddOns(svc); err == nil || !strings.Contains(err.Error(), "add-on projects reads projects") {
+		t.Errorf("the edition's block: %v", err)
 	}
 	withAddOns(t, addon.AddOn{Name: "picky", Block: "picky", Build: probeBuild, Check: func(addon.Config) error { return failing }})
 	setConfigEnv(t)
@@ -237,28 +244,21 @@ func TestBuildAddOns(t *testing.T) {
 	}
 }
 
-func TestWithAddOnRoutes(t *testing.T) {
-	if got := withAddOnRoutes(handlerapi.Extension{}, []builtAddOn{{name: "quiet"}}); got.Routes != nil {
+func TestAddOnRoutes(t *testing.T) {
+	if got := addOnRoutes([]builtAddOn{{name: "quiet"}}); got != nil {
 		t.Error("no routes made some")
 	}
 	var order []string
-	edition := handlerapi.Extension{Routes: func(fiber.Router) { order = append(order, "edition") }}
-	if got := withAddOnRoutes(edition, nil); got.Routes == nil {
-		t.Fatal("the edition's routes went")
-	}
-	got := withAddOnRoutes(edition, []builtAddOn{
+	got := addOnRoutes([]builtAddOn{
 		{name: "a", parts: addon.Parts{Routes: func(fiber.Router) { order = append(order, "a") }}},
 		{name: "quiet"},
 		{name: "b", parts: addon.Parts{Routes: func(fiber.Router) { order = append(order, "b") }}},
 	})
-	got.Routes(fiber.New())
-	if !slices.Equal(order, []string{"edition", "a", "b"}) {
-		t.Errorf("routes added in order %v", order)
+	for _, add := range got {
+		add(fiber.New())
 	}
-	order = nil
-	withAddOnRoutes(handlerapi.Extension{}, []builtAddOn{{name: "a", parts: addon.Parts{Routes: func(fiber.Router) { order = append(order, "a") }}}}).Routes(fiber.New())
-	if !slices.Equal(order, []string{"a"}) {
-		t.Errorf("an add-on's routes alone: %v", order)
+	if !slices.Equal(order, []string{"a", "b"}) {
+		t.Errorf("routes added in order %v", order)
 	}
 }
 
@@ -267,16 +267,39 @@ func TestStartAndStopAddOns(t *testing.T) {
 	ok := func(context.Context) error { return nil }
 	bad := func(context.Context) error { return failing }
 	ctx := context.Background()
-	if err := startAddOns(ctx, []builtAddOn{{name: "quiet"}, {name: "a", parts: addon.Parts{Start: ok, Stop: ok}}}); err != nil {
+	never := func() { t.Error("cancelled after every add-on started") }
+	if err := startAddOns(ctx, never, []builtAddOn{{name: "quiet"}, {name: "a", parts: addon.Parts{Start: ok, Stop: ok}}}); err != nil {
 		t.Errorf("start: %v", err)
 	}
-	if err := startAddOns(ctx, []builtAddOn{{name: "a", parts: addon.Parts{Start: bad}}}); !errors.Is(err, failing) || !strings.HasPrefix(err.Error(), "add-on a: ") {
+	// One fails to start: the work is cancelled, and those started before it
+	// are waited for, with any error they stop with.
+	var cancelled atomic.Bool
+	var stopped []string
+	stop := func(name string, err error) func(context.Context) error {
+		return func(context.Context) error {
+			if !cancelled.Load() {
+				t.Errorf("%s stopped before its work was cancelled", name)
+			}
+			stopped = append(stopped, name)
+			return err
+		}
+	}
+	err := startAddOns(ctx, func() { cancelled.Store(true) }, []builtAddOn{
+		{name: "a", parts: addon.Parts{Start: ok, Stop: stop("a", nil)}},
+		{name: "b", parts: addon.Parts{Start: ok, Stop: stop("b", errors.New("stuck"))}},
+		{name: "c", parts: addon.Parts{Start: bad, Stop: stop("c", nil)}},
+		{name: "d", parts: addon.Parts{Start: ok, Stop: stop("d", nil)}},
+	})
+	if !errors.Is(err, failing) || !strings.HasPrefix(err.Error(), "add-on c: ") || !strings.Contains(err.Error(), "add-on b: stuck") {
 		t.Errorf("a start that fails: %v", err)
+	}
+	if !slices.Equal(stopped, []string{"a", "b"}) {
+		t.Errorf("stopped %v, want those started before the failure", stopped)
 	}
 	if err := stopAddOns(ctx, []builtAddOn{{name: "quiet"}, {name: "a", parts: addon.Parts{Stop: ok}}}); err != nil {
 		t.Errorf("stop: %v", err)
 	}
-	err := stopAddOns(ctx, []builtAddOn{{name: "a", parts: addon.Parts{Stop: bad}}, {name: "b", parts: addon.Parts{Stop: bad}}})
+	err = stopAddOns(ctx, []builtAddOn{{name: "a", parts: addon.Parts{Stop: bad}}, {name: "b", parts: addon.Parts{Stop: bad}}})
 	if !errors.Is(err, failing) || !strings.Contains(err.Error(), "add-on a: ") || !strings.Contains(err.Error(), "add-on b: ") {
 		t.Errorf("stops that fail: %v", err)
 	}

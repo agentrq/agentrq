@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -462,9 +463,6 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := startAddOns(appCtx, addOns); err != nil {
-		return nil, err
-	}
 
 	gitQueue, err := newGitSyncQueue(cfg.Storage.StorageDir)
 	if err != nil {
@@ -848,7 +846,8 @@ func New(cfg Config) (*App, error) {
 		Hooks:            hookCtrl,
 		Teams:            teamCtrl,
 		TeamView:         teamViewCtrl,
-		Extension:        withAddOnRoutes(served.API, addOns),
+		Extension:        served.API,
+		AddOnRoutes:      addOnRoutes(addOns),
 		AddOns:           addOnNames(addOns),
 		AppConfig:        cfg.AppConfig,
 		LoginIcons:       loginicon.New(loginicon.Params{Storage: loginIconStorageSvc, Image: imgSvc}),
@@ -999,6 +998,11 @@ func New(cfg Config) (*App, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("server service: %w", err)
+	}
+
+	// Last, so no step after it can fail and leave their work running.
+	if err := startAddOns(appCtx, appCancel, addOns); err != nil {
+		return nil, err
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
@@ -1421,7 +1425,7 @@ func migratedModels() []any {
 		&model.PanoDocShare{},
 		&model.TeamManagementActivity{},
 		&model.MemoryExclusion{},
-	}, append(extension.Default().Models(), addOnModels()...)...)
+	}, append(slices.Clone(extension.Default().Models()), addOnModels()...)...)
 }
 
 // teamMailer is the mailer team invitations are sent with; nil when email

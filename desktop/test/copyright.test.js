@@ -12,6 +12,7 @@ import {
   SPDX_APACHE,
   SPDX_AGPL_ONLY,
   SPDX_COMMERCIAL,
+  addOnLicences,
   addOnOf,
   carriesNotice,
   extensionOf,
@@ -468,5 +469,15 @@ describe('add-ons', () => {
     ]
     expect(mixedAddOns(files)).toEqual([{ name: 'mixed', lines: [SPDX, SPDX_COMMERCIAL].sort() }])
     expect(mixedAddOns([])).toEqual([])
+    expect(addOnLicences(files)).toEqual(new Map([['free', SPDX], ['paid', SPDX_COMMERCIAL]]))
+  })
+
+  it('gives a new file the line its add-on carries when fixing', () => {
+    const path = 'backend/addons/paid/new.go'
+    expect(withNotice('package x\n', path, SPDX_COMMERCIAL)).toBe(commercial(path))
+    expect(withNotice('package x\n', path, SPDX)).toBe(dual(path))
+    expect(withNotice('package x\n', path)).toBe(dual(path))
+    // Outside an add-on, the folder decides: the commercial line is never taken.
+    expect(withNotice('package x\n', 'backend/a.go', SPDX_COMMERCIAL)).toBe(dual('backend/a.go'))
   })
 })

@@ -37,11 +37,13 @@ func init() {
 - `Name` is lower case letters and digits. Every table is
   `addon_<name>_<plural>`; the server refuses to start otherwise.
 - `Block` is the add-on's config block, seeded from `Defaults` and listed on
-  the admin config page. `Check` may refuse a config, so an admin cannot save
+  the admin config page. It may not be a block the server already reads, and
+  `Defaults` may not set `enabled: true`: only an admin turns an add-on on. `Check` may refuse a config, so an admin cannot save
   one that would stop the next start.
 - `Build` runs only when the add-on is on. `Host` gives the config, the
   database, new ids and the web app's origin; `Parts` adds routes under the
-  signed-in `/api/v1`, and work started and stopped with the server.
+  signed-in `/api/v1`, after the server's own, so a path the server already
+  serves stays the server's; and work started and stopped with the server.
 
 The web app side is an object, `{ name, workspaceSettingsTabs }`, with each
 tab `{ id, label, icon, component }`; the component is given `workspaceId`
@@ -53,7 +55,8 @@ Server code goes in `backend/addons/<name>`, imported from
 `backend/addons/addons.go`; web app code in `frontend/addons/<name>`, listed
 in `frontend/addons/index.js`. Each add-on chooses its licence, the AGPL line
 or the commercial one, and carries it in every file. A commercial add-on is
-registered from the commercial edition, never from those two lists.
+registered from the commercial edition, never from those two lists: on the
+server from its entry, in the web app in its registry's `addOns`.
 
 ## From another repository
 

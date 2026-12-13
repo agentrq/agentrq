@@ -521,8 +521,17 @@ func TestNew_PushRoutesAndSessionClaims(t *testing.T) {
 		TokenSvc: tokens,
 		Router:   app.Group(_routeBasePath),
 		PushCtrl: &mockPushController{vapidPublicKey: "vapid-key"},
+		// An add-on's routes come after core's: a core path stays core's.
+		AddOnRoutes: []func(fiber.Router){func(r fiber.Router) {
+			r.Get("/addon/ping", func(c fiber.Ctx) error { return c.SendString("pong") })
+			r.Get("/workspaces", func(c fiber.Ctx) error { return c.SendString("taken") })
+		}},
 	}); err != nil {
 		t.Fatal(err)
+	}
+
+	if resp, body := get(t, app, "/api/v1/addon/ping"); resp.StatusCode != http.StatusOK || body != "pong" {
+		t.Errorf("add-on route: %d %s", resp.StatusCode, body)
 	}
 
 	resp, body := get(t, app, "/api/v1/push/vapid-public-key")
@@ -531,7 +540,7 @@ func TestNew_PushRoutesAndSessionClaims(t *testing.T) {
 	}
 
 	resp, body = get(t, app, "/api/v1/workspaces")
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK || body == "taken" {
 		t.Fatalf("list: %d %s", resp.StatusCode, body)
 	}
 	claims, _ := ctrl.ctx.Value(auth.CtxKeyMCPClaims).(*auth.Claims)

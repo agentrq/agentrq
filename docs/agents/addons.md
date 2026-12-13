@@ -21,15 +21,21 @@ on `/admin/config`. Nothing is registered yet.
   no migration, and are named `addon_<name>_<plural>`: `Register` refuses any
   other, at start.
 - **Build runs only when it is on**, at start: the config is read once, so
-  turning one on or off takes a restart, like any other block.
+  turning one on or off takes a restart, like any other block. **Start runs
+  last in `New`**: an earlier failure would leave its work running unstopped.
+- **Its routes are added after every core route.** Fiber matches in order, so
+  an add-on's path or `Use` registered earlier takes a core route over.
 - **Its block is seeded from its `Defaults` under the config**
   (`config.Defaults`), so yaml and the stored row still win, and the block is
-  listed on the admin page. A block that is one of core's is refused.
+  listed on the admin page. Refused: a block core, a service (`readElsewhere`)
+  or the edition reads, which the add-on's `enabled` would write into, and
+  `Defaults` that turn it on, which only an admin does.
 - **The server says which are on** in `GET /auth/user`'s `addons`, and the app
   shows only those: a bundle may hold an add-on the server does not run.
 - **Each add-on picks one licence for both its folders**: the dual line, or
   the commercial one. `copyright.mjs` fails a mix, and
   `TestNoAGPLFileImportsCommercialCode` fails an AGPL file importing a
   commercial package, which would link it into the open-source binary. So a
-  commercial add-on is listed by the commercial edition, never in the free
-  lists.
+  commercial add-on is listed by the commercial edition (the frontend's
+  `addOns` slot), never in the free lists. `--fix` gives a new file the line
+  its add-on's other files carry.

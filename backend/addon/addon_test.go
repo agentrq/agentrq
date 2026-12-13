@@ -29,7 +29,7 @@ func (bare) TableName() string { return "addon_notes_" }
 func build(Host) (Parts, error) { return Parts{}, nil }
 
 func valid() AddOn {
-	return AddOn{Name: "notes", Block: "notes", Models: []any{&note{}}, Build: build}
+	return AddOn{Name: "notes", Block: "notes", Defaults: []byte("enabled: false\ngreeting: hi\n"), Models: []any{&note{}}, Build: build}
 }
 
 func TestRegisterKeepsTheOrder(t *testing.T) {
@@ -68,6 +68,8 @@ func TestRegisterRefusesWhatIsNotValid(t *testing.T) {
 		"a table of another":   {AddOn{Name: "notes", Block: "b", Build: build, Models: []any{&plain{}}}, "table plains does not start with addon_notes_"},
 		"a table named prefix": {AddOn{Name: "notes", Block: "b", Build: build, Models: []any{&bare{}}}, "does not start with addon_notes_"},
 		"a model gorm refuses": {AddOn{Name: "notes", Block: "b", Build: build, Models: []any{42}}, "notes: "},
+		"defaults not yaml":    {AddOn{Name: "notes", Block: "b", Build: build, Defaults: []byte("[1, 2")}, "notes's defaults: "},
+		"defaults turned on":   {AddOn{Name: "notes", Block: "b", Build: build, Defaults: []byte("enabled: true\n")}, "notes's defaults turn it on"},
 	} {
 		if err := check(tc.a, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
