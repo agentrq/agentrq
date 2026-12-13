@@ -104,7 +104,7 @@ type Host struct {
 	// it, under its key in an event's data: task, message, workspace,
 	// panoDoc or session. It carries no secret, no task's conversation and
 	// no Pano doc's markdown. The key is empty when the event names none,
-	// or it is gone.
+	// or it is gone, as an ended session usually is by its session.ended.
 	Snapshot func(ctx context.Context, e Event) (key string, value any, err error)
 	// Workspace reads a workspace, whoever owns it; ErrNotFound when there
 	// is none, or it was deleted.
@@ -118,9 +118,10 @@ type Host struct {
 	Seal func(plain string) (string, error)
 	Open func(sealed string) (string, error)
 	// HTTPClient is a client for URLs an account chose. It dials only an
-	// address it checked, never the server's own machine and, unless
-	// allowed, no private or special-use one; it goes through the proxy the
-	// environment names, and follows no redirect.
+	// address it checked: never loopback, the server's own addresses or
+	// link-local and, unless allowed, no private or special-use one. It goes
+	// through the proxy the environment names, and follows no redirect.
+	// Make one and reuse it: each has its own pool of connections.
 	HTTPClient func(o HTTPOptions) *http.Client
 	// DataDir is a folder of the add-on's own on the server's disk, there
 	// across restarts.

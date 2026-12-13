@@ -11,16 +11,16 @@ import (
 	"github.com/mustafaturan/monoflake"
 )
 
-// PanoDocEntity is a doc's row: the markdown, files and comments stay out.
+// A Pano doc is its row: the markdown, files and comments stay out.
 func TestPanoDocEntity(t *testing.T) {
-	d := PanoDocEntity(model.PanoDoc{ID: 7, UserID: 1, Title: "doc", Markdown: "# body", CreatedByWorkspaceID: 5, Version: 3})
+	d := FromPanoDocModelToPanoDocEntity(model.PanoDoc{ID: 7, UserID: 1, Title: "doc", Markdown: "# body", CreatedByWorkspaceID: 5, Version: 3})
 	if d.ID != 7 || d.Title != "doc" || d.CreatedByWorkspaceID != 5 || d.Version != 3 || d.Markdown != "" || d.Files != nil || d.Comments != nil {
 		t.Errorf("PanoDocEntity = %+v", d)
 	}
 }
 
 func TestSessionEntity(t *testing.T) {
-	s := SessionEntity(model.Session{ID: 10, MachineID: 4, Agent: "claude", Status: "running"})
+	s := FromSessionModelToSessionViewEntity(model.Session{ID: 10, MachineID: 4, Agent: "claude", Status: "running"})
 	if s.ID != monoflake.ID(10).String() || s.MachineID != monoflake.ID(4).String() || s.Agent != "claude" || s.Status != "running" {
 		t.Errorf("SessionEntity = %+v", s)
 	}

@@ -258,13 +258,13 @@ func (s addOnServices) readSnapshot(ctx context.Context, e addon.Event) (string,
 		if err != nil {
 			return "", nil, err
 		}
-		return "panoDoc", mapper.FromPanoDocEntityToSnapshotView(crud.PanoDocEntity(d)), nil
+		return "panoDoc", mapper.FromPanoDocEntityToSnapshotView(crud.FromPanoDocModelToPanoDocEntity(d)), nil
 	case entity.ResourceSession.String():
 		sess, err := s.repo.GetSession(ctx, e.ResourceID, e.UserID)
 		if err != nil {
 			return "", nil, err
 		}
-		return "session", crud.SessionEntity(sess), nil
+		return "session", crud.FromSessionModelToSessionViewEntity(sess), nil
 	}
 	return "", nil, nil
 }

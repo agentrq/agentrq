@@ -61,7 +61,8 @@ func init() {
   - `Seal` and `Open`, for a secret the add-on must read back: the key stays
     in the server.
   - `HTTPClient`, for URLs an account chose: it never reaches the server's own
-    machine, nor a private network unless allowed, and follows no redirect.
+    machine (loopback or its own addresses) or link-local, nor a private
+    network unless allowed, and follows no redirect. Make one and reuse it.
   - `DataDir`, a folder of the add-on's own that outlives a restart.
   - `Count`, one of the add-on's `Telemetry` actions, counted as the server's
     `addon` action under `<name>.<action>`.

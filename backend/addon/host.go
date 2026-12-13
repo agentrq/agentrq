@@ -21,7 +21,8 @@ type Event struct {
 	// Type is the event's name, one of EventTypes: task.created, …
 	Type string
 	// WorkspaceID is the workspace it happened in, a fork's own id for a
-	// fork's; a Pano doc's event names the workspace that last wrote it.
+	// fork's; a Pano doc's event names the workspace that last wrote it. A
+	// person's pano.deleted names none: the doc is gone by then.
 	WorkspaceID int64
 	// UserID is the account whose resource it is.
 	UserID int64
@@ -103,10 +104,12 @@ type Workspace struct {
 
 // HTTPOptions shape the client Host.HTTPClient makes.
 type HTTPOptions struct {
-	// Timeout bounds each request, from dialling to the end of the body.
+	// Timeout bounds each request, from dialling to the end of the body;
+	// zero is 30 seconds.
 	Timeout time.Duration
 	// AllowPrivateNetworks lets a request reach a private or special-use
-	// address. The server's own machine stays out of reach either way.
+	// address. Loopback, the server's own addresses and link-local, where a
+	// cloud's metadata service answers, stay out of reach either way.
 	AllowPrivateNetworks bool
 }
 

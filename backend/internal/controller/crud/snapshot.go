@@ -9,10 +9,10 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-// PanoDocEntity is a Pano doc's row as the API's entity, without its
+// FromPanoDocModelToPanoDocEntity is a Pano doc's row as the API's entity, without its
 // markdown, files and comments: what an add-on's event about it carries.
-func PanoDocEntity(d model.PanoDoc) entity.PanoDoc { return fromModelPanoDoc(d) }
+func FromPanoDocModelToPanoDocEntity(d model.PanoDoc) entity.PanoDoc { return fromModelPanoDoc(d) }
 
-// SessionEntity is a session as the REST API returns it, for an add-on's
+// FromSessionModelToSessionViewEntity is a session as the REST API returns it, for an add-on's
 // event about it.
-func SessionEntity(s model.Session) entity.SessionView { return toSessionView(s) }
+func FromSessionModelToSessionViewEntity(s model.Session) entity.SessionView { return toSessionView(s) }
