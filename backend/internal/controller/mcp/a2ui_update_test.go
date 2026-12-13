@@ -305,3 +305,29 @@ func TestHandleReply_AnUpdateNeedsTheValidator(t *testing.T) {
 		t.Errorf("update = %v", res)
 	}
 }
+
+func TestHandleReply_ASecondCreateSurfaceSaysHowToUpdate(t *testing.T) {
+	e := newA2UIReplyEnv(t)
+	e.withThread(postedCard(t, e, 555))
+
+	res, _, err := e.ps.handleReply(context.Background(), nil, a2uiReplyParams(a2uiTestCard))
+	if err != nil || res.IsError {
+		t.Fatalf("reply = %v, %v", res, err)
+	}
+	if got := toolText(res); !strings.HasPrefix(got, `reply sent, as a second card "pr-1"`) || !strings.Contains(got, "send ui without createSurface") {
+		t.Errorf("answer = %q, want the hint to update the card in place", got)
+	}
+	if e.replies != 1 {
+		t.Errorf("replies = %d, want the second card still posted", e.replies)
+	}
+}
+
+func TestHandleReply_AFirstCardIsJustSent(t *testing.T) {
+	e := newA2UIReplyEnv(t)
+	e.withThread(model.Message{ID: 500, TaskID: 42, Text: "hello"})
+
+	res, _, _ := e.ps.handleReply(context.Background(), nil, a2uiReplyParams(a2uiTestCard))
+	if got := toolText(res); got != "reply sent" {
+		t.Errorf("answer = %q, want reply sent", got)
+	}
+}

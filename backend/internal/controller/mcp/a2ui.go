@@ -112,6 +112,19 @@ func (ps *WorkspaceServer) updateCard(ctx context.Context, req *mcp.CallToolRequ
 	}, nil, nil
 }
 
+// newCardSent is the answer to a reply that posts card surfaceID: when the
+// task already has a card by that id, it says how to update that one in place
+// rather than posting another.
+func (ps *WorkspaceServer) newCardSent(ctx context.Context, taskID int64, surfaceID string) string {
+	if ps.getTask == nil {
+		return "reply sent"
+	}
+	if _, err := ps.findCard(ctx, taskID, surfaceID); err != nil {
+		return "reply sent"
+	}
+	return fmt.Sprintf("reply sent, as a second card %q in this task: to update a card in place, send ui without createSurface, only updateComponents or updateDataModel with its surfaceId", surfaceID)
+}
+
 // findCard is the task's newest message whose card is surfaceID.
 func (ps *WorkspaceServer) findCard(ctx context.Context, taskID int64, surfaceID string) (int64, error) {
 	task, err := ps.getTask(ctx, taskID)

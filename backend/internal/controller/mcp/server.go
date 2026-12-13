@@ -1665,6 +1665,7 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 	unsave := ps.saveAttachments(taskID, atts)
 
 	var metadata any
+	sent := "reply sent"
 	if len(params.UI) > 0 {
 		card, err := ps.replyCard(ctx, taskID, params.UI, atts)
 		if err != nil {
@@ -1675,6 +1676,7 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 			}, nil, nil
 		}
 		metadata = card
+		sent = ps.newCardSent(ctx, taskID, card.SurfaceID)
 	}
 
 	msgID, err := ps.reply(ps.withTaskAgent(ctx, req, taskID), params.TaskID, params.Text, atts, metadata)
@@ -1693,7 +1695,7 @@ func (ps *WorkspaceServer) handleReply(ctx context.Context, req *mcp.CallToolReq
 	ps.noteSessionTask(req, taskID)
 
 	return &mcp.CallToolResult{
-		Content: []mcp.Content{&mcp.TextContent{Text: "reply sent"}},
+		Content: []mcp.Content{&mcp.TextContent{Text: sent}},
 	}, nil, nil
 }
 

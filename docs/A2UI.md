@@ -34,7 +34,7 @@ Then the card stays in the thread read-only, the button you pressed marked, and 
 
 ## A card that updates
 
-A reply whose card starts with no `createSurface` updates the task's newest card with that `surfaceId` instead of posting a new one: a progress card can move from "building" to "412 tests passed" in place. Components are replaced by id, the card's data is written path by path, and the reply's text replaces the message's text. `deleteSurface` removes the card and leaves the message with its new text.
+A reply whose card starts with no `createSurface` updates the task's newest card with that `surfaceId` instead of posting a new one: a progress card can move from "building" to "412 tests passed" in place. Components are replaced by id, the card's data is written path by path, and the reply's text replaces the message's text. `deleteSurface` removes the card and leaves the message with its new text. A reply that starts with `createSurface` always posts a new card; when the task already has a card with that `surfaceId`, the agent is told how to update that one in place instead.
 
 An update is an edit, not a new message: it sends no push, Slack or email notification. The whole card is checked again after the update, and an update is refused when no card in the task has that id, when the card has been answered, when it is a question asked with `elicit`, or when it attaches files (an updated card shows only the files its first reply attached).
 
