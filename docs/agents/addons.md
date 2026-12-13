@@ -44,4 +44,6 @@ on `/admin/config`. Nothing is registered yet.
   buffer, or a slow database drops other readers' events.
 - **An add-on's telemetry is one `addon` action**, its label from the
   add-on's `Telemetry` list, primed at start; another counts as `unknown`.
-- **`LicenseURL` must be https**: the admin page puts it in an `href`.
+- **`LicenseURL` must be https**: the admin page puts it in an `href`. So
+  does a `mailto:` of `LicenseEmail` and `LicenseSubject`, which is why the
+  email must be a bare address and the subject one line.

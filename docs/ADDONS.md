@@ -67,6 +67,9 @@ func init() {
     `addon` action under `<name>.<action>`.
 - `License` and `LicenseURL` name the add-on's licence when it is not the
   server's: the admin config page warns of it on the add-on's block.
+  `LicenseEmail`, a bare address, and `LicenseSubject` say whom to ask for
+  another licence, and the warning offers them as a mail link; an add-on
+  that names a licence must name its email too.
 - A route that takes a workspace id checks it first:
   `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
   (owned, shared with the user's team, or a fork of either), and a route

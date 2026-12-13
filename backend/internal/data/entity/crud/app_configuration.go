@@ -18,9 +18,11 @@ type AppConfiguration struct {
 // AppConfigurationAddOn is the add-on a block belongs to, and the licence it
 // is under when it is not the server's.
 type AppConfigurationAddOn struct {
-	Name       string
-	License    string
-	LicenseURL string
+	Name           string
+	License        string
+	LicenseURL     string
+	LicenseEmail   string
+	LicenseSubject string
 }
 
 // UpdateAppConfigurationRequest replaces the block Key with Value, a JSON

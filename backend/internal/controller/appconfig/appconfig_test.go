@@ -598,7 +598,7 @@ func TestUpdateErrors(t *testing.T) {
 func TestAnAddOnsBlockNamesItsAddOn(t *testing.T) {
 	ctx := context.Background()
 	db := testDB(t)
-	notes := entity.AppConfigurationAddOn{Name: "notes", License: "PolyForm Noncommercial License 1.0.0", LicenseURL: "https://polyformproject.org/licenses/noncommercial/1.0.0"}
+	notes := entity.AppConfigurationAddOn{Name: "notes", License: "PolyForm Noncommercial License 1.0.0", LicenseURL: "https://polyformproject.org/licenses/noncommercial/1.0.0", LicenseEmail: "hi@example.com", LicenseSubject: "Commercial License for Notes Add-on"}
 	c, err := New(Params{DB: dbConn{db}, Base: testBase(t, baseYAML), Key: testKey, Check: func(config.Service) error { return nil },
 		AddOns: map[string]entity.AppConfigurationAddOn{"smtp": notes}})
 	if err != nil {

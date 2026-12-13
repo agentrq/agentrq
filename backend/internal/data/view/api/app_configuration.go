@@ -20,9 +20,11 @@ type (
 	// AppConfigurationAddOn is the add-on a block belongs to, and the licence
 	// it is under when it is not the server's.
 	AppConfigurationAddOn struct {
-		Name       string `json:"name"`
-		License    string `json:"license,omitempty"`
-		LicenseURL string `json:"licenseUrl,omitempty"`
+		Name           string `json:"name"`
+		License        string `json:"license,omitempty"`
+		LicenseURL     string `json:"licenseUrl,omitempty"`
+		LicenseEmail   string `json:"licenseEmail,omitempty"`
+		LicenseSubject string `json:"licenseSubject,omitempty"`
 	}
 
 	ListAppConfigurationsResponse struct {

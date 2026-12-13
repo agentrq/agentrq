@@ -68,6 +68,9 @@
                   <a v-if="current.addon.licenseUrl" data-test="config-addon-license-link" :href="current.addon.licenseUrl" target="_blank" rel="noopener noreferrer"
                     class="font-bold underline underline-offset-2">{{ current.addon.license }}</a><span v-else class="font-bold">{{ current.addon.license }}</span>,
                   not AgentRQ's licence. Check that its terms allow your use before you turn it on.
+                  <template v-if="current.addon.licenseEmail">For a commercial licence, email
+                    <a data-test="config-addon-license-contact" :href="licenseMail(current.addon)"
+                      class="font-bold underline underline-offset-2">{{ current.addon.licenseEmail }}</a>.</template>
                 </span>
               </div>
             </header>
@@ -107,6 +110,14 @@ const busy = ref(false)
 const TITLES = {
   ddos: 'DDoS', mcp: 'MCP', pubsub: 'Pub/Sub', ratelimit: 'Rate limit',
   prometheus: 'Prometheus', s3: 'S3', sentry: 'Sentry', sentryFrontend: 'Sentry (frontend)', smtp: 'SMTP', ssl: 'SSL', webPush: 'Web push', githubApp: 'GitHub App', gitlabApp: 'GitLab app',
+}
+
+// licenseMail is the mail link that asks an add-on's licensor for another
+// licence, with the subject it asked for. The server takes only a bare
+// address and a one-line subject.
+function licenseMail(addon) {
+  const subject = addon.licenseSubject ? `?subject=${encodeURIComponent(addon.licenseSubject)}` : ''
+  return `mailto:${addon.licenseEmail}${subject}`
 }
 
 function title(key) {

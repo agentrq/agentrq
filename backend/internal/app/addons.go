@@ -48,7 +48,10 @@ func withAddOnDefaults(c config.Service) (config.Service, error) {
 func addOnBlocks() map[string]entity.AppConfigurationAddOn {
 	out := map[string]entity.AppConfigurationAddOn{}
 	for _, a := range addon.Registered() {
-		out[a.Block] = entity.AppConfigurationAddOn{Name: a.Name, License: a.License, LicenseURL: a.LicenseURL}
+		out[a.Block] = entity.AppConfigurationAddOn{
+			Name: a.Name, License: a.License, LicenseURL: a.LicenseURL,
+			LicenseEmail: a.LicenseEmail, LicenseSubject: a.LicenseSubject,
+		}
 	}
 	return out
 }

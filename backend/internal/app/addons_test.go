@@ -44,6 +44,7 @@ func (p *probe) addOn() addon.AddOn {
 	return addon.AddOn{
 		Name: "probe", Block: "probe", Defaults: []byte("enabled: false\ngreeting: hello\n"),
 		License: "Probe Licence", LicenseURL: "https://example.com/licence",
+		LicenseEmail: "licence@example.com", LicenseSubject: "Commercial License for Probe Add-on",
 		Models: []any{&probeItem{}},
 		Build: func(h addon.Host) (addon.Parts, error) {
 			p.host = h
@@ -191,7 +192,7 @@ func TestTheAdminConfigListsAnAddOnsBlock(t *testing.T) {
 		t.Errorf("the admin page lists %v", keys)
 	}
 	for _, b := range blocks {
-		if (b.Key == "probe") != (b.AddOn != nil) || b.AddOn != nil && (b.AddOn.Name != "probe" || b.AddOn.License != "Probe Licence") {
+		if (b.Key == "probe") != (b.AddOn != nil) || b.AddOn != nil && (b.AddOn.Name != "probe" || b.AddOn.License != "Probe Licence" || b.AddOn.LicenseEmail != "licence@example.com" || b.AddOn.LicenseSubject != "Commercial License for Probe Add-on") {
 			t.Errorf("%s names the add-on %+v", b.Key, b.AddOn)
 		}
 	}

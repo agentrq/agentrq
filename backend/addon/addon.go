@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"regexp"
 	"slices"
@@ -65,6 +66,11 @@ type AddOn struct {
 	// config page warns of it on the add-on's block.
 	License    string
 	LicenseURL string
+	// LicenseEmail is whom to ask for another licence, a bare address, and
+	// LicenseSubject the subject to ask with. An add-on that names a
+	// licence names its contact too: the warning offers it as a mail link.
+	LicenseEmail   string
+	LicenseSubject string
 }
 
 // Config reads the server's config.
@@ -225,6 +231,9 @@ func check(a AddOn, before []AddOn) error {
 			return fmt.Errorf("%s links a licence it does not name", a.Name)
 		}
 	}
+	if err := checkLicenseContact(a); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	for _, t := range a.Telemetry {
 		if !telemetryPattern.MatchString(t.Name) {
@@ -245,6 +254,31 @@ func check(a AddOn, before []AddOn) error {
 		if !strings.HasPrefix(s.Table, prefix) || len(s.Table) == len(prefix) {
 			return fmt.Errorf("%s's table %s does not start with %s", a.Name, s.Table, prefix)
 		}
+	}
+	return nil
+}
+
+// maxLicenseSubject is the longest subject a licence contact may suggest.
+const maxLicenseSubject = 200
+
+// checkLicenseContact refuses an add-on under a licence of its own with no
+// one to ask for another, and a contact that would not make a mail link.
+func checkLicenseContact(a AddOn) error {
+	if a.License == "" {
+		if a.LicenseEmail != "" || a.LicenseSubject != "" {
+			return fmt.Errorf("%s names a licence contact but no licence", a.Name)
+		}
+		return nil
+	}
+	if a.LicenseEmail == "" {
+		return fmt.Errorf("%s names a licence but no licence email to ask for another", a.Name)
+	}
+	if addr, err := mail.ParseAddress(a.LicenseEmail); err != nil || addr.Address != a.LicenseEmail || addr.Name != "" ||
+		strings.ContainsAny(a.LicenseEmail, "?&") {
+		return fmt.Errorf("%s's licence email %q is not a bare address", a.Name, a.LicenseEmail)
+	}
+	if len(a.LicenseSubject) > maxLicenseSubject || strings.ContainsAny(a.LicenseSubject, "\r\n") {
+		return fmt.Errorf("%s's licence subject is not one line of up to %d bytes", a.Name, maxLicenseSubject)
 	}
 	return nil
 }
