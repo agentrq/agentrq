@@ -1,0 +1,55 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+import { test, expect } from '../lib/fixtures.js'
+import { clientAddress } from '../lib/app.js'
+import { rootToken } from '../lib/settings.js'
+
+const LICENSE = '/admin/v1/license'
+const BLOCK = '/admin/v1/configurations/license'
+
+test('an admin chooses the license before anything else, and a licensed edition needs a genuine key', async ({ page }) => {
+  await page.setExtraHTTPHeaders({ 'X-Real-IP': clientAddress() })
+  await page.goto('/admin/login')
+  await page.getByPlaceholder('Paste access token...').fill(rootToken)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page).toHaveURL(/\/admin\/stats$/)
+
+  // A server no admin chose a license for yet.
+  const cleared = await page.request.put(BLOCK, { data: { value: { edition: '', key: '' } } })
+  expect(cleared.status(), 'clearing the edition').toBe(200)
+  expect(await (await page.request.get(LICENSE)).json()).toMatchObject({ edition: '', setupRequired: true, status: 'unset' })
+
+  await page.goto('/admin/config')
+  await expect(page, 'setup comes first').toHaveURL(/\/admin\/setup$/)
+  await expect(page.getByRole('heading', { name: 'Choose the license' })).toBeVisible()
+  await expect(page.getByTestId('license-status')).toContainText('No license chosen yet')
+  await page.screenshot({ path: test.info().outputPath('license-setup.png'), fullPage: true })
+
+  // A licensed edition is refused without a genuine key, saying why.
+  await page.getByTestId('license-edition-commercial').click()
+  await expect(page.getByTestId('license-save')).toBeDisabled()
+  await page.getByTestId('license-key').fill('not-a-key')
+  await page.getByTestId('license-save').click()
+  await expect(page.getByTestId('license-error')).toContainText('license.key: the license key is not genuine')
+  await page.screenshot({ path: test.info().outputPath('license-refused.png'), fullPage: true })
+  expect((await (await page.request.get(LICENSE)).json()).status, 'nothing was saved').toBe('unset')
+
+  // The AGPLv3 needs no key, and opens the admin pages.
+  await page.getByTestId('license-edition-agplv3').click()
+  await expect(page.getByTestId('license-key')).toHaveCount(0)
+  await page.getByTestId('license-save').click()
+  await expect(page).toHaveURL(/\/admin\/stats$/)
+  expect(await (await page.request.get(LICENSE)).json()).toMatchObject({ edition: 'agplv3', setupRequired: false, status: 'notNeeded' })
+
+  // The License tab comes first on the config page.
+  await page.goto('/admin/config')
+  await expect(page).toHaveURL(/\/admin\/config$/)
+  await expect(page.getByTestId('license-panel')).toBeVisible()
+  await expect(page.getByTestId('license-status')).toContainText('runs under the GNU AGPLv3')
+  await page.screenshot({ path: test.info().outputPath('license-config.png'), fullPage: true })
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.screenshot({ path: test.info().outputPath('license-config-phone.png'), fullPage: true })
+})

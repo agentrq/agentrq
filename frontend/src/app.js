@@ -174,7 +174,8 @@ export const adminRoutes = [
   { path: '/admin/login', component: () => import('./views/LoginView.vue'), props: { admin: true }, meta: { public: true } },
   { path: '/admin/stats', component: () => import('./views/AdminStatsView.vue'), meta: { public: true } },
   { path: '/admin/hooks', component: () => import('./views/AdminHooksView.vue'), meta: { public: true } },
-  { path: '/admin/config', component: () => import('./views/AdminConfigView.vue'), meta: { public: true } }
+  { path: '/admin/config', component: () => import('./views/AdminConfigView.vue'), meta: { public: true } },
+  { path: '/admin/setup', component: () => import('./views/AdminSetupView.vue'), meta: { public: true } }
 ]
 
 /**

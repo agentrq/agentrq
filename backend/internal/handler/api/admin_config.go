@@ -16,6 +16,9 @@ import (
 // registerAdminConfigRoutes adds the stored config, one block per yaml
 // namespace. A saved block takes effect when the server next starts.
 func (h *handler) registerAdminConfigRoutes(r fiber.Router) {
+	if h.license != nil {
+		r.Get("/license", h.getLicense())
+	}
 	if h.appConfig == nil {
 		return
 	}
@@ -42,6 +45,17 @@ func (h *handler) uploadLoginIcon() fiber.Handler {
 		}
 		c.Set(_headerContentType, _mimeJSON)
 		return c.Status(fiber.StatusCreated).Send(mapper.FromUploadLoginIconResponseEntityToHTTPResponse(rs))
+	}
+}
+
+// getLicense is the edition and how its key stands now, which the setup
+// step and the config page show.
+func (h *handler) getLicense() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		ctx, cancel := newContext(c)
+		defer cancel()
+		c.Set(_headerContentType, _mimeJSON)
+		return c.Send(mapper.FromLicenseStateToHTTPResponse(h.license.State(ctx)))
 	}
 }
 

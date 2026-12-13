@@ -39,6 +39,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 )
@@ -105,6 +106,7 @@ type Controller interface {
 // Repository is what the controller reads and writes.
 type Repository interface {
 	SystemGetUser(ctx context.Context, id int64) (model.User, error)
+	LicenseSeats(ctx context.Context, email string, now time.Time) (int64, bool, error)
 	GetWorkspace(ctx context.Context, id int64, userID int64) (model.Workspace, error)
 
 	CreateTeam(ctx context.Context, team model.Team, first model.TeamMember, act model.TeamManagementActivity) error
@@ -169,6 +171,8 @@ type Params struct {
 	// MaxInvitesPerUserPerDay is how many invitations one account may create
 	// in any 24 hours, across all its teams; 0 is no such cap.
 	MaxInvitesPerUserPerDay int
+	// License limits the accounts invitations may bring; nil, none.
+	License license.Limiter
 	// Now is the clock; nil is time.Now in UTC.
 	Now func() time.Time
 }
@@ -182,6 +186,7 @@ type controller struct {
 	baseURL   string
 	maxInvite int
 	maxByUser int
+	license   license.Limiter
 	now       func() time.Time
 }
 
@@ -190,7 +195,7 @@ func New(p Params) Controller {
 	c := &controller{
 		repo: p.Repository, ids: p.IDGen, pubsub: p.PubSub, skills: p.Skills, mailer: p.Mailer,
 		baseURL: strings.TrimRight(p.BaseURL, "/"), maxInvite: p.MaxInvitesPerDay,
-		maxByUser: p.MaxInvitesPerUserPerDay, now: p.Now,
+		maxByUser: p.MaxInvitesPerUserPerDay, license: p.License, now: p.Now,
 	}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }

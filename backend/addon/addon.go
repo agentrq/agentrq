@@ -93,6 +93,9 @@ type Host struct {
 	NextID func() int64
 	// Origin is the web app's, which the add-on's links start with.
 	Origin string
+	// LicenseKey is the server's own license key, as its admin saved it:
+	// the key an add-on whose own key is empty checks instead.
+	LicenseKey string
 	// UserID is the signed-in user's id, in a request to one of the add-on's
 	// routes.
 	UserID func(c fiber.Ctx) string

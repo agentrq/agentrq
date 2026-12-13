@@ -1803,6 +1803,16 @@ export async function fetchAdminConfigurations() {
   return (await res.json()).configurations;
 }
 
+// The server's license: its edition, how its key stands and what the key
+// grants, and whether an admin has yet to choose one; null once the admin
+// session has ended.
+export async function fetchAdminLicense() {
+  const res = await fetch(`${ADMIN_BASE_URL}/license`);
+  if (res.status === 401) return null;
+  if (!res.ok) throw await responseError(res, 'Failed to fetch the license');
+  return res.json();
+}
+
 // Replaces one block, which takes effect when the server next starts. A value
 // the server could not start with is refused, saying which setting. The block
 // as stored, or null once the admin session has ended.

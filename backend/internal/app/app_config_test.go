@@ -138,7 +138,7 @@ func TestLoadStoresTheConfigThenPrefersIt(t *testing.T) {
 			for _, r := range rows {
 				keys = append(keys, r.ConfigKey)
 			}
-			want := "account app artifacts auth ddos githubApp gitlabApp hooks machines mcp memory network pano prometheus pubsub ratelimit s3 sentry sentryFrontend skills slack smtp ssl storage teams telemetry webPush"
+			want := "account app artifacts auth ddos githubApp gitlabApp hooks license machines mcp memory network pano prometheus pubsub ratelimit s3 sentry sentryFrontend skills slack smtp ssl storage teams telemetry webPush"
 			if got := strings.Join(keys, " "); got != want {
 				t.Fatalf("stored blocks = %s\nwant %s", got, want)
 			}
@@ -283,6 +283,8 @@ func TestCheckConfig(t *testing.T) {
 		{"prometheus", `{"enabled":true,"token":"short"}`, "prometheus.token: must be 32 characters"},
 		{"gitlabApp", `{"host":"https://gitlab.com"}`, "gitlabApp.host: "},
 		{"gitlabApp", `{"enabled":true,"clientId":""}`, "gitlabApp: clientId and clientSecret are required"},
+		{"license", `{"edition":"gpl"}`, "license.edition: "},
+		{"license", `{"edition":"commercial","key":""}`, "license.key: no license key"},
 	} {
 		svc, err := config.Overlay(base, map[string][]byte{tc.key: []byte(tc.block)})
 		if err != nil {

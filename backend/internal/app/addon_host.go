@@ -28,6 +28,7 @@ import (
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
@@ -85,7 +86,8 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 	}
 	return addon.Host{
 		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID, Origin: s.cfg.App.BaseURL,
-		UserID: signedInUserID,
+		LicenseKey: licenseKey(s.cfg.LicenseSvc),
+		UserID:     signedInUserID,
 		CanOpenWorkspace: func(ctx context.Context, userID string, workspaceID int64) error {
 			return workspaceOpener(s.workspaces)(ctx, userID, workspaceID)
 		},
@@ -455,4 +457,13 @@ func addOnTelemetry() []telemetry.AddOnAction {
 		}
 	}
 	return out
+}
+
+// licenseKey is the server's license key as its admin saved it; none
+// without a license.
+func licenseKey(l license.Service) string {
+	if l == nil {
+		return ""
+	}
+	return l.Key(context.Background())
 }

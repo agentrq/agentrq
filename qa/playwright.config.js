@@ -72,6 +72,9 @@ export default defineConfig({
         AGENTRQ_STORAGE_DIR: dataDir,
         AGENTRQ_RATELIMIT_ENABLED: 'false',
         AGENTRQ_DDOS_ENABLED: 'false',
+        // Chosen, so the admin pages open without the setup step;
+        // license.spec.js clears it to walk that step.
+        AGENTRQ_LICENSE_EDITION: 'agplv3',
         // Low, so teams.spec.js reaches a team's daily invitation cap.
         AGENTRQ_TEAMS_MAX_INVITES_PER_DAY: '2',
         // The admin sign-in allows one try per client every ten minutes; each

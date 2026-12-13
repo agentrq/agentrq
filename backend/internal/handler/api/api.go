@@ -35,6 +35,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
@@ -90,6 +91,9 @@ type (
 		// AppConfig is the stored config, for the admin pages; nil, they have
 		// no config page.
 		AppConfig appconfig.Controller
+		// License is the server's license, which the admin pages show; nil,
+		// they show none.
+		License license.Service
 		// LoginIcons keeps sign-in providers' icons; nil, the admin page
 		// cannot upload one.
 		LoginIcons loginicon.Controller
@@ -153,6 +157,7 @@ type (
 		teamView         teamview.Controller
 		addOns           []string
 		appConfig        appconfig.Controller
+		license          license.Service
 		loginIcons       loginicon.Controller
 		oauth2Logins     []OAuth2Login
 		sentry           sentryRelay
@@ -208,6 +213,7 @@ func New(p Params) (Handler, error) {
 		teamView:         p.TeamView,
 		addOns:           p.AddOns,
 		appConfig:        p.AppConfig,
+		license:          p.License,
 		loginIcons:       p.LoginIcons,
 		oauth2Logins:     p.OAuth2Logins,
 		sentry:           newSentryRelay(p.Sentry),
@@ -609,6 +615,9 @@ func (h *handler) googleCallback() fiber.Handler {
 			Name:    user.Name,
 			Picture: user.Picture,
 		})
+		if errors.Is(err, entity.ErrLicenseUserLimit) {
+			return h.refuseSignIn(c, "licenseUserLimit")
+		}
 		if err != nil {
 			zlog.Error().Err(err).Msg("Failed to sync user")
 			c.Set(_headerContentType, _mimeJSON)
@@ -689,6 +698,9 @@ func (h *handler) githubCallback() fiber.Handler {
 			Name:    user.Name,
 			Picture: user.Picture,
 		})
+		if errors.Is(err, entity.ErrLicenseUserLimit) {
+			return h.refuseSignIn(c, "licenseUserLimit")
+		}
 		if err != nil {
 			zlog.Error().Err(err).Msg("Failed to sync GitHub user")
 			c.Set(_headerContentType, _mimeJSON)

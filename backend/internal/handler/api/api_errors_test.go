@@ -421,6 +421,17 @@ func TestOAuthCallback(t *testing.T) {
 				})
 			}
 
+			t.Run("sends a sign-in the license has no room for back to the login page", func(t *testing.T) {
+				app, _ := newApp("/agentrq", exchanged, fmt.Errorf("wrapped: %w", entity.ErrLicenseUserLimit), &authPathTokens{})
+				resp, _ := errPathDo(t, app, http.MethodGet, p.path+"?code=c1", "")
+				if loc, want := resp.Header.Get("Location"), "/agentrq/login?error=licenseUserLimit"; resp.StatusCode != http.StatusFound || loc != want {
+					t.Errorf("status %d, Location = %q, want 302 to %q", resp.StatusCode, loc, want)
+				}
+				if strings.Contains(setCookies(resp), "at=") {
+					t.Errorf("a refused sign-in set a session: %s", setCookies(resp))
+				}
+			})
+
 			t.Run("sends an unverified email back to the login page", func(t *testing.T) {
 				refused := func(context.Context, string) (*auth.User, error) {
 					return nil, fmt.Errorf("wrapped: %w", auth.ErrEmailNotVerified)

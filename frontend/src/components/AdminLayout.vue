@@ -63,6 +63,10 @@
     <main class="grow min-w-0 min-h-0 flex flex-col md:py-4 md:pr-4">
       <div class="h-full overflow-y-auto min-w-0 md:rounded-sm page-surface md:border border-gray-200 dark:border-zinc-800 no-scrollbar">
         <div class="px-2 pt-4 pb-6 md:p-4 h-full flex flex-col">
+          <!-- A licensed edition whose key does not hold, on every admin page. -->
+          <div v-if="licenseProblem" data-test="admin-license-banner" class="px-4 mb-4">
+            <router-link to="/admin/config"><LicenseStatusNote :status="license" /></router-link>
+          </div>
           <slot />
         </div>
       </div>
@@ -71,9 +75,10 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { adminLogout } from '../api'
+import LicenseStatusNote from './LicenseStatusNote.vue'
+import { adminLogout, fetchAdminLicense } from '../api'
 
 /** The operator's pages, in sidebar order. Linked from nowhere else. */
 const ADMIN_PAGES = [
@@ -87,6 +92,20 @@ const menuOpen = ref(false)
 const router = useRouter()
 
 const emit = defineEmits(['sign-out'])
+
+const SETUP = '/admin/setup'
+const license = ref(null)
+const licenseProblem = computed(() => ['missing', 'invalid', 'expired', 'otherServer'].includes(license.value?.status))
+
+// Until an admin has chosen the license, setup comes before every other page.
+onMounted(async () => {
+  try {
+    license.value = await fetchAdminLicense()
+  } catch {
+    return // the page says what went wrong with its own calls
+  }
+  if (license.value?.setupRequired && route.path !== SETUP) router.replace(SETUP)
+})
 
 async function signOut() {
   emit('sign-out')

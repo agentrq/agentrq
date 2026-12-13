@@ -290,6 +290,7 @@ describe('parity with the interface', () => {
     // through the tools that already list it.
     exportAccountData: 'saves a file to the person\'s disk; its data is read through other tools',
     fetchAdminConfigurations: 'needs the operator session above; the same non-grant',
+    fetchAdminLicense: 'needs the operator session above; the same non-grant',
     updateAdminConfiguration: 'needs the operator session above; the same non-grant',
     uploadAdminLoginIcon: 'needs the operator session above; the same non-grant',
   };

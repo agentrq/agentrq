@@ -47,7 +47,7 @@
                   <h2 class="text-base/7 font-semibold text-gray-900 dark:text-white">{{ title(current.key) }}</h2>
                   <p class="text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ current.key }}</p>
                 </div>
-                <div class="flex items-center gap-2 shrink-0">
+                <div v-if="current.key !== 'license'" class="flex items-center gap-2 shrink-0">
                   <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
                     :class="SECONDARY_BUTTON">
                     Reset
@@ -74,7 +74,9 @@
                 </span>
               </div>
             </header>
-            <AdminConfigFields :fields="drafts[current.key]" :original="current.value" :path="current.key" />
+            <!-- The license is chosen from its editions, and takes effect at once. -->
+            <AdminLicensePanel v-if="current.key === 'license'" :block="current.value" @saved="licenseSaved" />
+            <AdminConfigFields v-else :fields="drafts[current.key]" :original="current.value" :path="current.key" />
           </section>
         </div>
       </div>
@@ -92,6 +94,7 @@ import { useRouter } from 'vue-router'
 import AdminLayout from '../components/AdminLayout.vue'
 import LoadingState from '../components/LoadingState.vue'
 import AdminConfigFields from '../components/AdminConfigFields.vue'
+import AdminLicensePanel from '../components/AdminLicensePanel.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
@@ -133,6 +136,7 @@ function title(key) {
  * listed under Other, so it is never left out.
  */
 const CATEGORIES = [
+  ['License', ['license']],
   ['General', ['app']],
   ['Security', ['auth', 'network', 'ssl', 'ddos', 'ratelimit']],
   ['Messaging', ['smtp', 'slack', 'webPush']],
@@ -204,6 +208,12 @@ async function save(key) {
   blocks.value = blocks.value.map((b) => (b.key === key ? saved : b))
   drafts[key] = copy(saved.value)
   addToast(`Saved ${title(key)}. It takes effect when the server restarts.`, 'success')
+}
+
+function licenseSaved(saved) {
+  blocks.value = blocks.value.map((b) => (b.key === 'license' ? saved : b))
+  drafts.license = copy(saved.value)
+  addToast('Saved the license. It takes effect now.', 'success')
 }
 
 onMounted(load)

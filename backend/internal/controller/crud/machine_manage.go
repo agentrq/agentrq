@@ -28,6 +28,9 @@ type MachineManageController interface {
 	// CountOnlineMachinesPerUser is the operator's count of machines online
 	// now, by owner, across every user.
 	CountOnlineMachinesPerUser(ctx context.Context) (map[string]int, error)
+	// CountRunningAgents counts the agents an account has starting or
+	// running, on all its machines.
+	CountRunningAgents(ctx context.Context, userID string) (int, error)
 	// RecordMachineMetrics stores what a daemon reported about its machine.
 	// Not part of the control panel's surface — the daemon socket calls it —
 	// but it belongs here rather than in a handler reaching for the
@@ -391,6 +394,18 @@ func (c *controller) GetMachine(ctx context.Context, req entity.GetMachineReques
 		counts = nil
 	}
 	return &entity.GetMachineResponse{Machine: toMachineView(m, time.Now(), counts[m.ID])}, nil
+}
+
+func (c *controller) CountRunningAgents(ctx context.Context, userID string) (int, error) {
+	counts, err := c.repository.CountLiveSessionsByUser(ctx, monoflake.IDFromBase62(userID).Int64())
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, c := range counts {
+		n += c
+	}
+	return n, nil
 }
 
 // CountOnlineMachinesPerUser counts each user's machines online now, keyed by

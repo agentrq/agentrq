@@ -11,6 +11,14 @@ app:
   # On shutdown, how long /readyz fails while requests are still served.
   drainDelay: ${AGENTRQ_APP_DRAIN_DELAY:0s}
 
+# The license the server runs under, which the admin chooses on the setup step:
+# agplv3 (no key, no limits), polyform-noncommercial or commercial, both with a
+# key Contextual, Inc. issues, which may limit the accounts and the agents each
+# runs at once. Empty until an admin chooses, and the server runs as agplv3.
+license:
+  edition: ${AGENTRQ_LICENSE_EDITION:}
+  key: ${AGENTRQ_LICENSE_KEY:}
+
 ssl:
   enabled: ${AGENTRQ_SSL_ENABLED:false}
   cacheDir: ${AGENTRQ_SSL_CACHE_DIR:/_certs}
