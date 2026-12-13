@@ -433,6 +433,13 @@ For running the production or development stack using the pre-built Docker image
 > [!NOTE]
 > **Agents / AI Assistants:** If you need to set up, configure, run, or diagnose a local self-hosted instance of AgentRQ using Docker, refer to [SETUP.md](SETUP.md) for step-by-step instructions, Docker run commands, and environment variable configurations.
 
+Pulls of [agentrq/agentrq](https://hub.docker.com/r/agentrq/agentrq) per day, updated daily ([data](https://github.com/agentrq/agentrq/blob/stats/docker-pulls.csv)):
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentrq/agentrq/stats/docker-pulls-dark.svg">
+  <img alt="Docker pulls per day" src="https://raw.githubusercontent.com/agentrq/agentrq/stats/docker-pulls-light.svg">
+</picture>
+
 ## 🤖 Agents
 
 Agents run on your own machines. Enrol a machine once on the **Machines** page
