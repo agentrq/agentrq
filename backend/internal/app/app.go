@@ -474,7 +474,10 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("git sync: %w", err)
 	}
 	// The add-ons that are on: none unless one registered.
-	addOns, err := buildAddOns(cfg.ConfigSvc, addOnHost(cfg, db.Conn, ids.NextID, crudCtrl))
+	addOns, err := buildAddOns(cfg.ConfigSvc, addOnServices{
+		cfg: cfg, db: db.Conn, nextID: ids.NextID, workspaces: crudCtrl, repo: repo, pubsub: pubsubSvc,
+		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.WorkspaceTokenKey,
+	}.host)
 	if err != nil {
 		return nil, err
 	}
@@ -1409,7 +1412,15 @@ func migratedModels() []any {
 // invitations are off or SMTP is not set up, and the inviter is given the link
 // instead.
 func teamMailer(emailInvites bool, cfg smtp.Config, svc smtp.Service) smtp.Service {
-	if !emailInvites || !cfg.Enabled || cfg.Host == "" {
+	if !emailInvites {
+		return nil
+	}
+	return smtpMailer(cfg, svc)
+}
+
+// smtpMailer is svc when SMTP is set up, else nil: the server sends no email.
+func smtpMailer(cfg smtp.Config, svc smtp.Service) smtp.Service {
+	if !cfg.Enabled || cfg.Host == "" {
 		return nil
 	}
 	return svc

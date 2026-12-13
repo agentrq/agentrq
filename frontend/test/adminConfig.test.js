@@ -163,6 +163,37 @@ describe('AdminConfigView', () => {
     expect(q(el, 'config-webPush.subscriber').value).toBe('mailto:x')
   })
 
+  it("lists add-ons under Add-ons, and warns of one under a licence of its own", async () => {
+    const list = [
+      ...blocks(),
+      { key: 'webhook', value: { enabled: false }, addon: { name: 'webhook', license: 'PolyForm Noncommercial License 1.0.0', licenseUrl: 'https://polyformproject.org/licenses/noncommercial/1.0.0' } },
+      { key: 'notes', value: { enabled: false }, addon: { name: 'notes', license: 'Notes Licence' } },
+      { key: 'quiet', value: { enabled: false }, addon: { name: 'quiet' } },
+    ]
+    serve({ [`GET ${CONFIGS}`]: [[{ configurations: list }, 200]] })
+    const el = await mount()
+    expect(qa(el, 'settings-group-name').map((g) => g.textContent.trim())).toEqual(['Security', 'Messaging', 'Features', 'Add-ons', 'Other'])
+    // The server's own blocks carry no warning.
+    expect(q(el, 'config-addon-license')).toBeNull()
+
+    await openTab(el, 'webhook')
+    const note = q(el, 'config-addon-license')
+    expect(note.textContent.replace(/\s+/g, ' ').trim()).toBe(
+      "This add-on is under the PolyForm Noncommercial License 1.0.0, not AgentRQ's licence. Check that its terms allow your use before you turn it on.")
+    const link = q(el, 'config-addon-license-link')
+    expect(link.getAttribute('href')).toBe('https://polyformproject.org/licenses/noncommercial/1.0.0')
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+
+    // A licence with no link is named all the same.
+    await openTab(el, 'notes')
+    expect(q(el, 'config-addon-license').textContent).toContain('Notes Licence')
+    expect(q(el, 'config-addon-license-link')).toBeNull()
+
+    // An add-on under the server's own licence says nothing.
+    await openTab(el, 'quiet')
+    expect(q(el, 'config-addon-license')).toBeNull()
+  })
+
   it('describes each block, group and setting in a line linked to its field', async () => {
     serve({ [`GET ${CONFIGS}`]: [[{ configurations: blocks() }, 200]] })
     const el = await mount()

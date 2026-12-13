@@ -1084,6 +1084,9 @@ const (
 	// The acp-gateway program an account runs on a machine, set or cleared
 	// from its page; emitted by the backend.
 	ActionIDMachineAcpGatewaySet
+	// An add-on's own action; which one is on Prometheus only, as its
+	// sub-action. Emitted by the backend.
+	ActionIDAddOn
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

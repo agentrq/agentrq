@@ -37,3 +37,11 @@ on `/admin/config`. Nothing is registered yet.
   core's own check. The signed-in middleware says only who the user is.
 - **The server says which are on** in `GET /auth/user`'s `addons`, and the app
   shows only those: a bundle may hold an add-on the server does not run.
+- **`Host.Events` is the CRUD bus under public names, never the bus itself.**
+  `addOnEvents` maps actions to `addon.EventTypes()`, and a test fails when
+  the two differ; a name, once listed, keeps its meaning, since an add-on may
+  store it. The bus's reader never queries: the Pano lookup runs after the
+  buffer, or a slow database drops other readers' events.
+- **An add-on's telemetry is one `addon` action**, its label from the
+  add-on's `Telemetry` list, primed at start; another counts as `unknown`.
+- **`LicenseURL` must be https**: the admin page puts it in an `href`.

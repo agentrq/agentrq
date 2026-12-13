@@ -13,10 +13,8 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	zlog "github.com/rs/zerolog/log"
-	"gorm.io/gorm"
 
 	"github.com/agentrq/agentrq/backend/addon"
-	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
@@ -43,6 +41,16 @@ func withAddOnDefaults(c config.Service) (config.Service, error) {
 		}
 	}
 	return config.Defaults(c, blocks)
+}
+
+// addOnBlocks are the add-ons' blocks, by key, for the admin's config page:
+// which add-on reads each, and its licence.
+func addOnBlocks() map[string]entity.AppConfigurationAddOn {
+	out := map[string]entity.AppConfigurationAddOn{}
+	for _, a := range addon.Registered() {
+		out[a.Block] = entity.AppConfigurationAddOn{Name: a.Name, License: a.License, LicenseURL: a.LicenseURL}
+	}
+	return out
 }
 
 // addOnModels are the add-ons' tables, migrated whether an add-on is on or
@@ -97,7 +105,7 @@ type builtAddOn struct {
 
 // buildAddOns builds the add-ons that are on, once the config passes their
 // checks: one stored before an add-on was linked was never checked for it.
-func buildAddOns(c config.Service, h addon.Host) ([]builtAddOn, error) {
+func buildAddOns(c config.Service, host func(addon.AddOn) (addon.Host, error)) ([]builtAddOn, error) {
 	if err := checkAddOns(c); err != nil {
 		return nil, err
 	}
@@ -107,6 +115,10 @@ func buildAddOns(c config.Service, h addon.Host) ([]builtAddOn, error) {
 		if on, _ := addon.Enabled(c, a); !on {
 			continue
 		}
+		h, err := host(a)
+		if err != nil {
+			return nil, fmt.Errorf("add-on %s: %w", a.Name, err)
+		}
 		parts, err := a.Build(h)
 		if err != nil {
 			return nil, fmt.Errorf("add-on %s: %w", a.Name, err)
@@ -115,30 +127,6 @@ func buildAddOns(c config.Service, h addon.Host) ([]builtAddOn, error) {
 		zlog.Info().Str("addon", a.Name).Msg("[app] add-on on")
 	}
 	return built, nil
-}
-
-// addOnHost is what the add-ons are built from: the server's services, and
-// the checks its own routes make.
-func addOnHost(cfg Config, db func(context.Context) *gorm.DB, nextID func() int64, workspaces crud.Controller) addon.Host {
-	return addon.Host{
-		Config: cfg.ConfigSvc, DB: db, NextID: nextID, Origin: cfg.App.BaseURL,
-		UserID: signedInUserID, CanOpenWorkspace: workspaceOpener(workspaces),
-	}
-}
-
-// signedInUserID is the id the signed-in middleware leaves on the request.
-func signedInUserID(c fiber.Ctx) string {
-	id, _ := c.Locals("user_id").(string)
-	return id
-}
-
-// workspaceOpener checks access to a workspace as the server's own routes
-// do: owned, shared with the user's team, or a fork of either.
-func workspaceOpener(workspaces crud.Controller) func(context.Context, string, int64) error {
-	return func(ctx context.Context, userID string, workspaceID int64) error {
-		_, err := workspaces.GetWorkspace(ctx, entity.GetWorkspaceRequest{ID: workspaceID, UserID: userID})
-		return err
-	}
 }
 
 // addOnNames are the names of the add-ons that are on, which the web app

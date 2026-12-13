@@ -12,6 +12,17 @@ type (
 	AppConfiguration struct {
 		Key   string          `json:"key"`
 		Value json.RawMessage `json:"value"`
+		// AddOn is the add-on that reads the block; absent for the server's
+		// own.
+		AddOn *AppConfigurationAddOn `json:"addon,omitempty"`
+	}
+
+	// AppConfigurationAddOn is the add-on a block belongs to, and the licence
+	// it is under when it is not the server's.
+	AppConfigurationAddOn struct {
+		Name       string `json:"name"`
+		License    string `json:"license,omitempty"`
+		LicenseURL string `json:"licenseUrl,omitempty"`
 	}
 
 	ListAppConfigurationsResponse struct {

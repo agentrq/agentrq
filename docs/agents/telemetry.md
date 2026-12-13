@@ -19,6 +19,10 @@ makes them self-evidently true. A few happen entirely in the browser and are
   Git Sync push's `success`/`failed`), each primed at 0; any other value
   counts as `unknown`. A `crudSubAction` key there skips storage for that
   outcome alone: a failed push is never stored, so a stored push happened.
+- **An add-on's actions are one stored action, `addon`**, with which one only
+  on Prometheus: its `sub_action` is `<add-on>.<action>` from the add-on's
+  `Telemetry`, added to `crudSubActions` per controller. Never a new action
+  per add-on: the IDs are core's, append only.
 - **A hook action's `hook` label comes from memory, never a query** on the
   emit path: a built-in's own name, `custom` for an account's own hook (its
   owner picks the name, which would grow the label set), `unknown` for a

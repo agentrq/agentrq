@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -42,6 +43,7 @@ type probe struct {
 func (p *probe) addOn() addon.AddOn {
 	return addon.AddOn{
 		Name: "probe", Block: "probe", Defaults: []byte("enabled: false\ngreeting: hello\n"),
+		License: "Probe Licence", LicenseURL: "https://example.com/licence",
 		Models: []any{&probeItem{}},
 		Build: func(h addon.Host) (addon.Parts, error) {
 			p.host = h
@@ -114,6 +116,20 @@ func TestAnAddOnThatIsOnIsServed(t *testing.T) {
 	if !p.host.DB(context.Background()).Migrator().HasTable("addon_probe_items") {
 		t.Error("the add-on's table was not migrated")
 	}
+	// The rest of the host is the server's own services.
+	if fi, err := os.Stat(p.host.DataDir); err != nil || !fi.IsDir() {
+		t.Errorf("data dir %q: %v", p.host.DataDir, err)
+	}
+	if _, err := p.host.Workspace(context.Background(), 99); !errors.Is(err, addon.ErrNotFound) {
+		t.Errorf("a workspace that is not there: %v", err)
+	}
+	evCtx, evCancel := context.WithCancel(context.Background())
+	events, err := p.host.Events(evCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evCancel()
+	closed(t, events)
 	if err := a.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -173,6 +189,11 @@ func TestTheAdminConfigListsAnAddOnsBlock(t *testing.T) {
 	}
 	if !slices.Contains(keys, "probe") {
 		t.Errorf("the admin page lists %v", keys)
+	}
+	for _, b := range blocks {
+		if (b.Key == "probe") != (b.AddOn != nil) || b.AddOn != nil && (b.AddOn.Name != "probe" || b.AddOn.License != "Probe Licence") {
+			t.Errorf("%s names the add-on %+v", b.Key, b.AddOn)
+		}
 	}
 	var probe struct {
 		Enabled  bool   `yaml:"enabled"`
@@ -240,6 +261,9 @@ func TestCheckAddOns(t *testing.T) {
 	}
 }
 
+// noHost is an empty host, for an add-on that reads none of it.
+func noHost(addon.AddOn) (addon.Host, error) { return addon.Host{}, nil }
+
 func TestBuildAddOns(t *testing.T) {
 	failing := errors.New("cannot build")
 	svc, err := config.Overlay(bundledConfig(t), map[string][]byte{
@@ -249,27 +273,32 @@ func TestBuildAddOns(t *testing.T) {
 		t.Fatal(err)
 	}
 	withAddOns(t, addon.AddOn{Name: "on", Block: "on", Build: probeBuild}, addon.AddOn{Name: "off", Block: "off", Build: probeBuild})
-	built, err := buildAddOns(svc, addon.Host{})
+	built, err := buildAddOns(svc, noHost)
 	if err != nil || len(built) != 1 || built[0].name != "on" {
 		t.Fatalf("built %v, %v", built, err)
 	}
 	withAddOns(t, addon.AddOn{Name: "broken", Block: "broken", Build: func(addon.Host) (addon.Parts, error) { return addon.Parts{}, failing }})
-	if _, err := buildAddOns(svc, addon.Host{}); !errors.Is(err, failing) || !strings.HasPrefix(err.Error(), "add-on broken: ") {
+	if _, err := buildAddOns(svc, noHost); !errors.Is(err, failing) || !strings.HasPrefix(err.Error(), "add-on broken: ") {
 		t.Errorf("a build that fails: %v", err)
 	}
 	withAddOns(t, addon.AddOn{Name: "listy", Block: "listy", Build: probeBuild})
-	if _, err := buildAddOns(svc, addon.Host{}); err == nil {
+	if _, err := buildAddOns(svc, noHost); err == nil {
 		t.Error("an enabled that is not a bool was built")
 	}
 	// The add-ons' checks run at start too, not only when a block is saved:
 	// a stored config was never checked for an add-on linked after it.
 	withAddOns(t, addon.AddOn{Name: "picky", Block: "on", Build: probeBuild, Check: func(addon.Config) error { return failing }})
-	if _, err := buildAddOns(svc, addon.Host{}); !errors.Is(err, failing) {
+	if _, err := buildAddOns(svc, noHost); !errors.Is(err, failing) {
 		t.Errorf("a check that refuses: %v", err)
 	}
 	withAddOns(t, addon.AddOn{Name: "teams", Block: "teams", Build: probeBuild})
-	if _, err := buildAddOns(svc, addon.Host{}); err == nil {
+	if _, err := buildAddOns(svc, noHost); err == nil {
 		t.Error("an add-on reading a core block was built")
+	}
+	// A host that cannot be made stops the start.
+	withAddOns(t, addon.AddOn{Name: "on", Block: "on", Build: probeBuild})
+	if _, err := buildAddOns(svc, func(addon.AddOn) (addon.Host, error) { return addon.Host{}, failing }); !errors.Is(err, failing) || !strings.HasPrefix(err.Error(), "add-on on: ") {
+		t.Errorf("a host that cannot be made: %v", err)
 	}
 	if names := addOnNames(nil); names == nil || len(names) != 0 {
 		t.Errorf("no add-on is named %v", names)
@@ -353,9 +382,9 @@ func TestAddOnHost(t *testing.T) {
 	w := &workspaces{}
 	cfg := Config{ConfigSvc: bundledConfig(t)}
 	cfg.App.BaseURL = "https://app.example"
-	h := addOnHost(cfg, nil, nil, w)
-	if h.Config == nil || h.Origin != "https://app.example" {
-		t.Errorf("host %+v", h)
+	h, err := addOnServices{cfg: cfg, workspaces: w, storageDir: t.TempDir()}.host(addon.AddOn{Name: "probe"})
+	if err != nil || h.Config == nil || h.Origin != "https://app.example" {
+		t.Errorf("host %+v, %v", h, err)
 	}
 	if err := h.CanOpenWorkspace(context.Background(), "u1", 7); err != nil || w.got.ID != 7 || w.got.UserID != "u1" {
 		t.Errorf("an open workspace: %v, asked %+v", err, w.got)

@@ -59,18 +59,25 @@ func TestRegisterRefusesWhatIsNotValid(t *testing.T) {
 		a    AddOn
 		want string
 	}{
-		"an empty name":        {AddOn{Block: "b", Build: build}, "is not an add-on name"},
-		"an upper case name":   {AddOn{Name: "Notes", Block: "b", Build: build}, "is not an add-on name"},
-		"a name with a dash":   {AddOn{Name: "my-notes", Block: "b", Build: build}, "is not an add-on name"},
-		"a leading digit":      {AddOn{Name: "1notes", Block: "b", Build: build}, "is not an add-on name"},
-		"a name too long":      {AddOn{Name: "a" + strings.Repeat("b", 31), Block: "b", Build: build}, "is not an add-on name"},
-		"no block":             {AddOn{Name: "notes", Build: build}, "names no config block"},
-		"no build":             {AddOn{Name: "notes", Block: "b"}, "has no Build"},
-		"a table of another":   {AddOn{Name: "notes", Block: "b", Build: build, Models: []any{&plain{}}}, "table plains does not start with addon_notes_"},
-		"a table named prefix": {AddOn{Name: "notes", Block: "b", Build: build, Models: []any{&bare{}}}, "does not start with addon_notes_"},
-		"a model gorm refuses": {AddOn{Name: "notes", Block: "b", Build: build, Models: []any{42}}, "notes: "},
-		"defaults not yaml":    {AddOn{Name: "notes", Block: "b", Build: build, Defaults: []byte("[1, 2")}, "notes's defaults: "},
-		"defaults turned on":   {AddOn{Name: "notes", Block: "b", Build: build, Defaults: []byte("enabled: true\n")}, "notes's defaults turn it on"},
+		"an empty name":            {AddOn{Block: "b", Build: build}, "is not an add-on name"},
+		"an upper case name":       {AddOn{Name: "Notes", Block: "b", Build: build}, "is not an add-on name"},
+		"a name with a dash":       {AddOn{Name: "my-notes", Block: "b", Build: build}, "is not an add-on name"},
+		"a leading digit":          {AddOn{Name: "1notes", Block: "b", Build: build}, "is not an add-on name"},
+		"a name too long":          {AddOn{Name: "a" + strings.Repeat("b", 31), Block: "b", Build: build}, "is not an add-on name"},
+		"no block":                 {AddOn{Name: "notes", Build: build}, "names no config block"},
+		"no build":                 {AddOn{Name: "notes", Block: "b"}, "has no Build"},
+		"a table of another":       {AddOn{Name: "notes", Block: "b", Build: build, Models: []any{&plain{}}}, "table plains does not start with addon_notes_"},
+		"a table named prefix":     {AddOn{Name: "notes", Block: "b", Build: build, Models: []any{&bare{}}}, "does not start with addon_notes_"},
+		"a model gorm refuses":     {AddOn{Name: "notes", Block: "b", Build: build, Models: []any{42}}, "notes: "},
+		"defaults not yaml":        {AddOn{Name: "notes", Block: "b", Build: build, Defaults: []byte("[1, 2")}, "notes's defaults: "},
+		"defaults turned on":       {AddOn{Name: "notes", Block: "b", Build: build, Defaults: []byte("enabled: true\n")}, "notes's defaults turn it on"},
+		"a telemetry dash":         {AddOn{Name: "notes", Block: "b", Build: build, Telemetry: []TelemetryAction{{Name: "note-add"}}}, `telemetry action "note-add" is not a name`},
+		"a telemetry digit":        {AddOn{Name: "notes", Block: "b", Build: build, Telemetry: []TelemetryAction{{Name: "1add"}}}, `telemetry action "1add" is not a name`},
+		"a licence link not https": {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseURL: "javascript:alert(1)"}, `notes's licence link "javascript:alert(1)" is not an https URL`},
+		"a licence link no host":   {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseURL: "https:///x"}, "is not an https URL"},
+		"a licence link unparsed":  {AddOn{Name: "notes", Block: "b", Build: build, License: "L", LicenseURL: "https://x/%zz"}, "is not an https URL"},
+		"a licence link unnamed":   {AddOn{Name: "notes", Block: "b", Build: build, LicenseURL: "https://example.com/l"}, "notes links a licence it does not name"},
+		"telemetry twice":          {AddOn{Name: "notes", Block: "b", Build: build, Telemetry: []TelemetryAction{{Name: "add"}, {Name: "add", NotStored: true}}}, "notes counts add twice"},
 	} {
 		if err := check(tc.a, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
@@ -137,5 +144,36 @@ func TestEnabledReadsTheBlock(t *testing.T) {
 func TestTablePrefix(t *testing.T) {
 	if got := TablePrefix("webhook"); got != "addon_webhook_" {
 		t.Errorf("TablePrefix = %q", got)
+	}
+}
+
+// An add-on may count its own actions under names of its own, and name its
+// licence.
+func TestRegisterTakesTelemetryNames(t *testing.T) {
+	a := valid()
+	a.Telemetry = []TelemetryAction{{Name: "add"}, {Name: "deliver_failed", NotStored: true}}
+	a.License, a.LicenseURL = "PolyForm Noncommercial License 1.0.0", "https://polyformproject.org/licenses/noncommercial/1.0.0"
+	if err := check(a, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The events are listed once each, under a namespace, and a caller cannot
+// change the list.
+func TestEventTypes(t *testing.T) {
+	got := EventTypes()
+	seen := map[string]bool{}
+	for _, e := range got {
+		if ns, name, ok := strings.Cut(e.Type, "."); !ok || ns == "" || name == "" || e.Description == "" {
+			t.Errorf("%+v is not a namespaced, described event", e)
+		}
+		if seen[e.Type] {
+			t.Errorf("%s is listed twice", e.Type)
+		}
+		seen[e.Type] = true
+	}
+	got[0].Type = "changed"
+	if EventTypes()[0].Type != "task.created" {
+		t.Error("a caller changed the list")
 	}
 }

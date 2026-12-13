@@ -1623,6 +1623,8 @@ const (
 	ResourceHookRegistration
 	ResourceTeam
 	ResourceTeamSkill
+	// ResourceAddOn is an add-on's own resource, which only it reads.
+	ResourceAddOn
 )
 
 func (r ResourceType) String() string {
@@ -1649,6 +1651,8 @@ func (r ResourceType) String() string {
 		return "team"
 	case ResourceTeamSkill:
 		return "team_skill"
+	case ResourceAddOn:
+		return "addon"
 	}
 	return "unknown"
 }
@@ -2105,6 +2109,9 @@ const (
 	// The acp-gateway program an account runs on a machine, set or cleared
 	// from its page.
 	ActionMachineAcpGatewaySet Action = 175
+	// An add-on's own action, under the sub-action <add-on>.<action> the
+	// add-on lists; emitted by the backend, through the add-on's Host.Count.
+	ActionAddOn Action = 176
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2496,6 +2503,8 @@ func (a Action) String() string {
 		return "machine_custom_agent_remove"
 	case ActionMachineAcpGatewaySet:
 		return "machine_acp_gateway_set"
+	case ActionAddOn:
+		return "addon"
 	}
 	return "unknown"
 }

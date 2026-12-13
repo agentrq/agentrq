@@ -11,6 +11,16 @@ import "encoding/json"
 type AppConfiguration struct {
 	Key   string
 	Value json.RawMessage
+	// AddOn is the add-on that reads the block; nil for the server's own.
+	AddOn *AppConfigurationAddOn
+}
+
+// AppConfigurationAddOn is the add-on a block belongs to, and the licence it
+// is under when it is not the server's.
+type AppConfigurationAddOn struct {
+	Name       string
+	License    string
+	LicenseURL string
 }
 
 // UpdateAppConfigurationRequest replaces the block Key with Value, a JSON

@@ -44,10 +44,29 @@ func init() {
   environment as in the server's own yaml. The admin config page shows every
   field in clear except one whose name contains `secret`, `password`,
   `token`, `privateKey` or `apiKey`: name a secret field that way.
-- `Build` runs only when the add-on is on. `Host` gives the config, the
-  database, new ids and the web app's origin; `Parts` adds routes under the
+- `Build` runs only when the add-on is on. `Parts` adds routes under the
   signed-in `/api/v1`, after the server's own, so a path the server already
   serves stays the server's; and work started and stopped with the server.
+- `Host` gives:
+  - `Config`, `DB`, `NextID` (ids unique across instances) and `Origin`, the
+    web app's.
+  - `Events`, the server's events under their public names (`task.created`,
+    `message.created`, …; `addon.EventTypes()` lists them), each with its
+    workspace, a fork's own. Read the channel without pause: an event the
+    add-on is too slow to take is dropped.
+  - `Snapshot`, the resource an event is about, as the REST API returns it,
+    without secrets, a task's conversation or a Pano doc's markdown.
+  - `Workspace`, any workspace's owner, name and fork parent.
+  - `Email`, a plain text email to an account, when the server sends email.
+  - `Seal` and `Open`, for a secret the add-on must read back: the key stays
+    in the server.
+  - `HTTPClient`, for URLs an account chose: it never reaches the server's own
+    machine, nor a private network unless allowed, and follows no redirect.
+  - `DataDir`, a folder of the add-on's own that outlives a restart.
+  - `Count`, one of the add-on's `Telemetry` actions, counted as the server's
+    `addon` action under `<name>.<action>`.
+- `License` and `LicenseURL` name the add-on's licence when it is not the
+  server's: the admin config page warns of it on the add-on's block.
 - A route that takes a workspace id checks it first:
   `h.CanOpenWorkspace(ctx, h.UserID(c), id)` makes the server's own check
   (owned, shared with the user's team, or a fork of either), and a route
@@ -88,5 +107,5 @@ Build AgentRQ with your add-on imported:
    `frontend/addons`, not `node_modules`: a package with its own classes adds
    `@source` for itself to `frontend/src/style.css` in your build.
 
-3. Build as usual. A server built this way is one work with AgentRQ, under
-   its licence.
+3. Build as usual. Each add-on's files stay under their own licence, which
+   the admin config page names on its block; AgentRQ's stay under AgentRQ's.

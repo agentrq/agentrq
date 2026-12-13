@@ -65,7 +65,7 @@ func Load(cfgSvc config.Service) (Config, error) {
 		return Config{}, err
 	}
 	stored, err := appconfig.New(appconfig.Params{
-		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.WorkspaceTokenKey, Check: checkConfig,
+		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.WorkspaceTokenKey, Check: checkConfig, AddOns: addOnBlocks(),
 	})
 	if err == nil {
 		cfgSvc, err = stored.Load(context.Background())
