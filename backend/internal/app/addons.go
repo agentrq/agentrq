@@ -126,6 +126,9 @@ func buildAddOns(c config.Service, host func(addon.AddOn) (addon.Host, error)) (
 		if err != nil {
 			return nil, fmt.Errorf("add-on %s: %w", a.Name, err)
 		}
+		if err := checkAddOnParts(a.Name, parts, built); err != nil {
+			return nil, err
+		}
 		built = append(built, builtAddOn{name: a.Name, parts: parts})
 		zlog.Info().Str("addon", a.Name).Msg("[app] add-on on")
 	}

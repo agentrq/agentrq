@@ -409,3 +409,35 @@ func TestPrometheus_AddOnActions(t *testing.T) {
 		t.Fatalf("queued %+v, want notes.add and the unknown one", rows)
 	}
 }
+
+// A call of an add-on's tool is a tool call counted under its label, each
+// starting at 0, and stored as an add-on's tool; a failed one too. A method
+// call is never counted under one.
+func TestPrometheus_AddOnTools(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	c := New(Params{Registerer: reg, AddOnTools: map[string]string{"pad": "notes.pad"}}).(*controller)
+	for _, action := range []string{"mcp_tool_call", "mcp_tool_call_error"} {
+		if got := countOf(c, action, "notes.pad"); got != 0 {
+			t.Fatalf("%s primed at %v, want 0", action, got)
+		}
+	}
+	if got := total(t, reg); got != 0 {
+		t.Fatalf("primed at %v", got)
+	}
+	c.recordMCP(mcp.MCPEvent{Action: mcp.ActionMCPToolCall, ToolName: "pad", WorkspaceID: 5})
+	c.recordMCP(mcp.MCPEvent{Action: mcp.ActionMCPToolCallError, ToolName: "pad", WorkspaceID: 5})
+	c.recordMCP(mcp.MCPEvent{Action: mcp.ActionMCPToolCall, ToolName: "getTask", WorkspaceID: 5})
+	for action, want := range map[string]float64{"mcp_tool_call": 1, "mcp_tool_call_error": 1, "mcp_method_call": 0} {
+		if got := countOf(c, action, "notes.pad"); got != want {
+			t.Errorf("%s counted %v, want %v", action, got, want)
+		}
+	}
+	if got := countOf(c, "mcp_tool_call", "unknown"); got != 0 {
+		t.Errorf("counted %v as unknown", got)
+	}
+	rows := queued(c)
+	if len(rows) != 3 || rows[0].SubActionID != model.SubActionIDMCPAddOnTool || rows[1].SubActionID != model.SubActionIDMCPAddOnTool ||
+		rows[2].SubActionID != model.SubActionIDMCPGetTask {
+		t.Fatalf("queued %+v", rows)
+	}
+}

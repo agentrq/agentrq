@@ -1351,6 +1351,10 @@ type (
 		CronSchedule     string
 		AllowAllCommands bool
 		EmitEventID      int64
+		// TargetKind and TargetID name an add-on's target the trigger makes
+		// its work in, when WorkspaceID is 0.
+		TargetKind string
+		TargetID   int64
 	}
 
 	CreateEventTriggerRequest struct {
@@ -1363,6 +1367,8 @@ type (
 		AllowAllCommands bool
 		EmitEventID      int64
 		UserID           string
+		TargetKind       string
+		TargetID         int64
 	}
 
 	CreateEventTriggerResponse struct {
@@ -1397,6 +1403,8 @@ type (
 		CronSchedule     string
 		AllowAllCommands bool
 		EmitEventID      int64
+		TargetKind       string
+		TargetID         int64
 	}
 
 	UpdateEventTriggerResponse struct {
@@ -1415,6 +1423,15 @@ type (
 
 	ListTasksFromEventResponse struct {
 		Tasks []Task
+		// Made is what the add-ons' triggers made of the event, by each
+		// target's key; nil when no add-on lists any.
+		Made map[string]any
+	}
+
+	// TriggerError refuses an event trigger: its target is not one the
+	// server has, or the trigger takes what its target does not.
+	TriggerError struct {
+		Message string
 	}
 
 	// Workflow entities (experimental)
@@ -1664,6 +1681,8 @@ const (
 	OriginScheduler
 	OriginSlack
 )
+
+func (e *TriggerError) Error() string { return e.Message }
 
 func (o Origin) String() string {
 	switch o {

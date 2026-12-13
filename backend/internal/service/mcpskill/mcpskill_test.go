@@ -275,3 +275,28 @@ func TestMustLoad(t *testing.T) {
 	}()
 	MustLoad(fstest.MapFS{}, "s")
 }
+
+// With adds files to one skill, or replaces its own, in a new set: the set
+// it is called on is left as it was.
+func TestWith(t *testing.T) {
+	s := MustLoad(fstest.MapFS{
+		"s/a/SKILL.md":        {Data: []byte("---\nname: a\ndescription: A.\n---\n# A\n")},
+		"s/a/references/r.md": {Data: []byte("r")},
+	}, "s")
+	w := s.With("a", map[string][]byte{"SKILL.md": []byte("---\nname: a\ndescription: A.\n---\n# A, more\n"), "references/x.md": []byte("x")})
+	if string(w.Files()["skill://a/SKILL.md"]) != "---\nname: a\ndescription: A.\n---\n# A, more\n" || string(w.Files()["skill://a/references/x.md"]) != "x" {
+		t.Errorf("with: %q", w.Files())
+	}
+	if res := w.Entries()[0].Resources; len(res) != 3 || res[0].URI != "skill://a/SKILL.md" || res[0].Size != len("---\nname: a\ndescription: A.\n---\n# A, more\n") || res[2].URI != "skill://a/references/x.md" {
+		t.Errorf("resources %+v", res)
+	}
+	if got := w.dirs["skill://a/references"]; len(got) != 2 {
+		t.Errorf("references dir lists %v", got)
+	}
+	if len(s.Files()) != 2 || len(s.Entries()[0].Resources) != 2 || string(s.Files()["skill://a/SKILL.md"]) != "---\nname: a\ndescription: A.\n---\n# A\n" {
+		t.Errorf("the set it was called on changed: %q", s.Files())
+	}
+	if s.With("b", map[string][]byte{"x.md": nil}) != s {
+		t.Error("a skill the set does not have took files")
+	}
+}

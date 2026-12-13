@@ -9,6 +9,8 @@ import * as api from '../src/api';
 import { MIN_FORK_VERSION } from '../src/composables/useMachineFormat';
 import { createRouter, createMemoryHistory } from 'vue-router';
 import { routes } from '../src/app';
+import { registeredAddOns } from '../src/addons';
+import { boards } from './addOnFixture.js';
 
 /**
  * An input carrying every field any tool asks for, so one object can drive the
@@ -232,6 +234,8 @@ describe('parity with the interface', () => {
   const NOT_TOOLS = {
     // Instrumentation the app records about itself, not an action a person takes.
     recordTelemetry: 'internal telemetry, not a UI capability',
+    // The fetch every team call goes through, exported for the add-ons' calls.
+    teamCall: 'the fetch the team calls go through, not an action',
     // Takes the one-time code GitHub hands the person's browser on its way
     // back from installing the app; there is nothing an agent could pass it.
     connectGitHub: 'finishes a GitHub install in the person\'s browser, with GitHub\'s one-time code',
@@ -341,6 +345,67 @@ describe('parity with the interface', () => {
     for (const name of Object.keys(NOT_TOOLS)) {
       expect(api, name).toHaveProperty(name);
     }
+  });
+});
+
+// An add-on's REST calls (its `api`) are mirrored by its own tools, as core's
+// api.js is by the catalogue: every add-on in the bundle, and the fixture's.
+describe('parity with an add-on\'s interface', () => {
+  const addOns = [...registeredAddOns(), boards];
+
+  async function usedBy(addOn) {
+    const { stub, calls } = recordingApi();
+    const catalogue = build({ api: stub, addOns: [addOn] });
+    const drive = (input) => Promise.all(catalogue.map((t) => Promise.resolve().then(() => t.execute(input, {})).catch(() => {})));
+    const driveActions = () => Promise.all(catalogue.flatMap((t) => (t.inputSchema.properties.action?.enum || [])
+      .map((action) => Promise.resolve().then(() => t.execute({ ...EVERY_FIELD, action }, {})).catch(() => {}))));
+    await drive(EVERY_FIELD);
+    await driveActions();
+    return new Set(calls.map((c) => c.method));
+  }
+
+  it.each(addOns.flatMap((a) => Object.keys(a.api ?? {}).map((name) => [a.name, name])))('%s exposes %s', async (addOn, name) => {
+    expect(await usedBy(addOns.find((a) => a.name === addOn))).toContain(name);
+  });
+});
+
+describe('an add-on\'s part of the catalogue', () => {
+  const find = (catalogue, name) => catalogue.find((t) => t.name === name);
+
+  it('is there only while the add-on is on', () => {
+    const off = build();
+    const on = build({ addOns: [boards] });
+    expect(find(off, 'readBoards')).toBeUndefined();
+    expect(find(on, 'readBoards').annotations.readOnlyHint).toBe(true);
+    expect(on).toHaveLength(off.length + 1);
+    expect(find(off, 'readTeams').inputSchema.properties.action.enum).not.toContain('boards');
+    expect(find(on, 'readTeams').inputSchema.properties.action.enum).toContain('boards');
+    expect(find(on, 'readTeams').description).toContain('boards (a team\'s boards)');
+    expect(find(on, 'readTeams').inputSchema.properties.q.description).toBe('For boards: words in the name.');
+    expect(find(on, 'navigate').description).toContain('{pano,boards}[/<id>]');
+    expect(find(off, 'navigate').description).toContain(',pano[/<id>]');
+  });
+
+  it('lets a trigger name the add-on\'s target instead of a workspace', () => {
+    const off = build();
+    const on = build({ addOns: [boards] });
+    for (const name of ['createEventTrigger', 'updateEventTrigger']) {
+      expect(find(off, name).inputSchema.required, name).toContain('workspaceId');
+      expect(find(on, name).inputSchema.required, name).not.toContain('workspaceId');
+      expect(Object.keys(find(on, name).inputSchema.properties), name).toEqual(expect.arrayContaining(['targetKind', 'targetId']));
+    }
+    expect(find(off, 'createEventTrigger').description).toMatch(/^Add a trigger, so publishing this event creates a task in a workspace\. In the body/);
+    expect(find(on, 'createEventTrigger').description).toContain('or a card on a team\'s board');
+    expect(find(on, 'updateEventTrigger').description).toContain('or targetKind and targetId for a card.');
+    expect(find(on, 'listEventTasks').description).toBe('Tasks that were spawned by an event, and the cards it made.');
+  });
+
+  it('runs the add-on\'s reads with the API it is given', async () => {
+    const { stub, calls } = recordingApi();
+    const on = build({ api: stub, addOns: [boards] });
+    await find(on, 'readTeams').execute({ action: 'boards', teamId: 'tm1' }, {});
+    await find(on, 'readBoards').execute({ teamId: 'tm2' }, {});
+    expect(calls).toEqual([{ method: 'listBoards', args: ['tm1'] }, { method: 'listBoards', args: ['tm2'] }]);
   });
 });
 

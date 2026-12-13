@@ -5,6 +5,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 	"gorm.io/gorm"
 
@@ -25,6 +27,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
@@ -50,14 +53,20 @@ type addOnPubSub interface {
 
 // addOnServices are the server's services each add-on's host is made of.
 type addOnServices struct {
-	cfg        Config
-	db         func(context.Context) *gorm.DB
-	nextID     func() int64
+	cfg    Config
+	db     func(context.Context) *gorm.DB
+	nextID func() int64
+	// workspaces is the controller, read only once a host's function runs:
+	// it is made after the add-ons, from their parts.
 	workspaces crud.Controller
-	repo       addOnRepo
-	pubsub     addOnPubSub
+	// bus tells the users' open pages of a change.
+	bus    addOnBus
+	repo   addOnRepo
+	pubsub addOnPubSub
 	// mailer sends email; nil when the server sends none.
 	mailer smtp.Service
+	// names names the agents changes are put down to.
+	names addOnAgentNames
 	// storageDir holds each add-on's DataDir.
 	storageDir string
 	// tokenKey seals what the add-ons store.
@@ -69,14 +78,17 @@ const addOnDataDir = "addons"
 
 // host is what an add-on is built from: the server's services, and the
 // checks its own routes make.
-func (s addOnServices) host(a addon.AddOn) (addon.Host, error) {
+func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 	dir := filepath.Join(s.storageDir, addOnDataDir, a.Name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return addon.Host{}, err
 	}
 	return addon.Host{
 		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID, Origin: s.cfg.App.BaseURL,
-		UserID: signedInUserID, CanOpenWorkspace: workspaceOpener(s.workspaces),
+		UserID: signedInUserID,
+		CanOpenWorkspace: func(ctx context.Context, userID string, workspaceID int64) error {
+			return workspaceOpener(s.workspaces)(ctx, userID, workspaceID)
+		},
 		Events:    s.events,
 		Snapshot:  s.snapshot,
 		Workspace: s.workspace,
@@ -88,7 +100,113 @@ func (s addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		},
 		DataDir: dir,
 		Count:   func(ctx context.Context, c addon.Count) { s.count(ctx, a.Name, c) },
+		Caller:  modelmapper.AddOnCaller,
+		CreateTask: func(ctx context.Context, t addon.NewTask, store func(tx *gorm.DB, t addon.Task) error) (addon.Task, error) {
+			return createAddOnTask(ctx, s.workspaces, t, store)
+		},
+		AgentNames:   s.agentNames,
+		Live:         s.live,
+		Listening:    s.listening,
+		AnyListening: s.anyListening,
 	}, nil
+}
+
+// addOnAgentNames names agents, those not yet written included.
+type addOnAgentNames interface {
+	Names(ctx context.Context, agentIDs, modelIDs []int64) (map[int64]string, map[int64]string, error)
+}
+
+// agentNames is the agents' names, by id.
+func (s *addOnServices) agentNames(ctx context.Context, agentIDs []int64) (map[int64]string, error) {
+	names, _, err := s.names.Names(ctx, agentIDs, nil)
+	return names, err
+}
+
+// addOnBus is the bus the users' open pages follow.
+type addOnBus interface {
+	Publish(workspaceID int64, userID string, evt eventbus.Event)
+	UserSubscribed(userID string) bool
+	AnyUserSubscribed() bool
+}
+
+// live tells the user's open pages of an add-on's change, on their account
+// stream.
+func (s *addOnServices) live(userID int64, e addon.LiveEvent) {
+	team := ""
+	if e.TeamID != 0 {
+		team = monoflake.ID(e.TeamID).String()
+	}
+	s.bus.Publish(0, monoflake.ID(userID).String(), eventbus.Event{Type: e.Type, TeamID: team, Payload: e.Payload})
+}
+
+// listening is whether any page of the user's is open.
+func (s *addOnServices) listening(userID int64) bool {
+	return s.bus.UserSubscribed(monoflake.ID(userID).String())
+}
+
+// anyListening is whether any page at all is open.
+func (s *addOnServices) anyListening() bool { return s.bus.AnyUserSubscribed() }
+
+// addOnTaskCreator creates a task as the server creates any.
+type addOnTaskCreator interface {
+	CreateTaskStoring(ctx context.Context, req entity.CreateTaskRequest, store crud.TaskStore) (*entity.CreateTaskResponse, error)
+}
+
+// createAddOnTask creates an add-on's task as the new task form does, or
+// as an agent does when an agent makes the change, store saving the
+// add-on's rows with it.
+func createAddOnTask(ctx context.Context, tasks addOnTaskCreator, t addon.NewTask, store func(tx *gorm.DB, t addon.Task) error) (addon.Task, error) {
+	createdBy := "human"
+	if t.BySupervisor || entity.GetOrigin(ctx) == entity.OriginMCP {
+		createdBy = "agent"
+	}
+	var saved crud.TaskStore
+	var storeErr error
+	if store != nil {
+		saved = func(tx *gorm.DB, m model.Task) error {
+			storeErr = store(tx, modelmapper.FromTaskModelToAddOnTask(m))
+			return storeErr
+		}
+	}
+	res, err := tasks.CreateTaskStoring(ctx, entity.CreateTaskRequest{
+		UserID: monoflake.ID(t.UserID).String(),
+		Task: entity.Task{
+			WorkspaceID:      t.WorkspaceID,
+			CreatedBy:        createdBy,
+			Assignee:         cmp.Or(t.Assignee, "agent"),
+			Title:            t.Title,
+			Body:             t.Body,
+			Status:           "notstarted",
+			AllowAllCommands: t.AllowAllCommands,
+			ClearContext:     t.ClearContext,
+			ChosenAgent:      t.ChosenAgent,
+			ChosenModel:      t.ChosenModel,
+			ChosenEffort:     t.ChosenEffort,
+		},
+		BySupervisor: t.BySupervisor,
+	}, saved)
+	if storeErr != nil && errors.Is(err, storeErr) {
+		return addon.Task{}, err
+	}
+	if err != nil {
+		return addon.Task{}, addOnError(err)
+	}
+	return addon.Task{ID: res.Task.ID, UserID: res.Task.UserID, WorkspaceID: res.Task.WorkspaceID, Title: res.Task.Title,
+		Status: res.Task.Status, CreatedAt: res.Task.CreatedAt, UpdatedAt: res.Task.UpdatedAt}, nil
+}
+
+// addOnError is a server's error as an add-on reads it: not found as
+// addon.ErrNotFound, a refusal the REST API words for a person as an
+// *addon.Refusal with its status and message, any other as it is.
+func addOnError(err error) error {
+	code, msg := mapper.FromErrorToStatus(err)
+	switch code {
+	case http.StatusInternalServerError:
+		return err
+	case http.StatusNotFound:
+		return addon.ErrNotFound
+	}
+	return &addon.Refusal{Status: code, Message: msg}
 }
 
 // signedInUserID is the id the signed-in middleware leaves on the request.

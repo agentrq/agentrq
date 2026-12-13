@@ -16,6 +16,7 @@ import { computed } from 'vue';
 
 import { SHORTCUTS, formatShortcut } from '../composables/useKeyboardShortcuts';
 import ModalShell from './ModalShell.vue';
+import { shortcutGroups, useAddOns } from '../addons';
 
 const props = defineProps({
   show: Boolean,
@@ -24,13 +25,16 @@ const props = defineProps({
 });
 const emit = defineEmits(['close']);
 
-const GROUPS = [
+// Core's scopes, then those of the add-ons that are on, in the bundle's order.
+const addOns = useAddOns();
+const scopes = computed(() => [
   { scope: 'global', title: 'Anywhere' },
   { scope: 'task', title: 'In a task' },
-];
+  ...shortcutGroups(addOns.value).map((g) => ({ scope: g.scope, title: g.title })),
+]);
 
 const groups = computed(() =>
-  GROUPS.map((group) => ({
+  scopes.value.map((group) => ({
     ...group,
     items: SHORTCUTS.filter((s) => s.scope === group.scope).map((s) => ({
       ...s,

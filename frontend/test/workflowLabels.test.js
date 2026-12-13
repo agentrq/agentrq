@@ -100,6 +100,16 @@ describe('nodeTooltip', () => {
     ].join('\n'))
   })
 
+  // A trigger into an add-on's target creates the add-on's work there, not a
+  // task in a workspace.
+  it('names an add-on target for a global trigger into one, by its kind', () => {
+    expect(nodeTooltip({
+      kind: 'global',
+      label: 'Checkout',
+      trigger: { targetKind: 'board', targetId: 'b1', title: 'Triage' },
+    })).toBe(['Checkout', 'Board · creates "Triage"', 'Global subscriber · always runs on this event'].join('\n'))
+  })
+
   it('has nothing to say about a node that is not there', () => {
     expect(nodeTooltip(null)).toBe('')
     expect(nodeTooltip({ kind: 'something-else', label: 'mystery' })).toBe('mystery')

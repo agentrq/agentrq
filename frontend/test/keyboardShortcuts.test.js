@@ -7,6 +7,9 @@ import { createApp, h } from 'vue'
 
 import {
   SHORTCUTS,
+  SHORTCUT_SCOPES,
+  addShortcutGroups,
+  matchShortcuts,
   dispatchShortcut,
   shortcutHint,
   formatShortcut,
@@ -18,6 +21,13 @@ import {
   useShortcuts,
   usesCommandKey,
 } from '../src/composables/useKeyboardShortcuts'
+
+// Two add-ons' screens, each binding C (src/addons.js hands them over); the
+// same group again is added once.
+const BOARDS = { scope: 'boards', title: 'On boards', shortcuts: [{ id: 'new-board', key: 'c', label: 'New board' }] }
+const CARDS = { scope: 'cards', title: 'In cards', shortcuts: [{ id: 'search-cards', key: '/', label: 'Search cards' }, { id: 'new-card', key: 'c', label: 'New card' }] }
+addShortcutGroups([BOARDS, CARDS])
+addShortcutGroups([BOARDS])
 
 /** A key event as the dispatcher sees it, with only what it reads. */
 const press = (key, extra = {}) => ({
@@ -55,12 +65,16 @@ describe('SHORTCUTS', () => {
     expect(claimed).toEqual(['k'])
   })
 
-  it('binds no two shortcuts to the same key', () => {
-    // A duplicate would not error — `matchShortcut` takes the first match — so
-    // the second binding would simply never fire.
-    const keys = SHORTCUTS.map((s) => `${s.mod ? 'mod+' : ''}${s.key}`);
-
-    expect(keys).toEqual([...new Set(keys)]);
+  it('binds no two shortcuts to the same key on one screen, and never shadows one that works anywhere', () => {
+    // Within a scope a duplicate would not error, so the second binding would
+    // simply never fire; a global key must stay global everywhere.
+    const keyOf = (s) => `${s.mod ? 'mod+' : ''}${s.key}`;
+    for (const scope of SHORTCUT_SCOPES) {
+      const keys = SHORTCUTS.filter((s) => s.scope === scope).map(keyOf);
+      expect(keys).toEqual([...new Set(keys)]);
+    }
+    const global = SHORTCUTS.filter((s) => s.scope === 'global').map(keyOf);
+    for (const s of SHORTCUTS.filter((x) => x.scope !== 'global')) expect(global).not.toContain(keyOf(s));
   });
 
   it('leaves Cmd/Ctrl+W to the browser, which closes the tab with it', () => {
@@ -77,7 +91,7 @@ describe('SHORTCUTS', () => {
     for (const s of SHORTCUTS) {
       expect(s.id).toBeTruthy()
       expect(s.key).toBeTruthy()
-      expect(['global', 'task']).toContain(s.scope)
+      expect(SHORTCUT_SCOPES).toContain(s.scope)
     }
   })
 })
@@ -261,6 +275,29 @@ describe('shortcutHint', () => {
 })
 
 describe('dispatchShortcut', () => {
+  it('sends a key two screens share to the one that is listening', () => {
+    // C is Chat in a task, and New card on an add-on's cards.
+    expect(SHORTCUT_SCOPES).toEqual(['global', 'task', 'boards', 'cards'])
+    expect(SHORTCUTS.filter((s) => s.scope === 'cards').map((s) => s.id)).toEqual(['search-cards', 'new-card'])
+    expect(matchShortcuts(press('c')).map((s) => s.id)).toEqual(['chat-view', 'new-board', 'new-card'])
+    expect(matchShortcuts({})).toEqual([])
+
+    const chat = vi.fn()
+    const issue = vi.fn()
+    const task = fakeLifecycle()
+    useShortcuts({ 'chat-view': chat }, task.options)
+    task.mount()
+    expect(dispatchShortcut(press('c'))).toBe('chat-view')
+
+    const issues = fakeLifecycle()
+    useShortcuts({ 'new-card': issue, 'search-cards': vi.fn() }, issues.options)
+    issues.mount()
+    expect(dispatchShortcut(press('c'))).toBe('new-card')
+    expect(dispatchShortcut(press('/'))).toBe('search-cards')
+    expect(chat).toHaveBeenCalledOnce()
+    expect(issue).toHaveBeenCalledOnce()
+  })
+
   it('does nothing when nobody is listening', () => {
     const event = press('n')
 
@@ -290,6 +327,16 @@ describe('dispatchShortcut', () => {
     const unclaimed = press('n')
     expect(dispatchShortcut(unclaimed)).toBeNull()
     expect(unclaimed.preventDefault).not.toHaveBeenCalled()
+  })
+
+  it('gives a key two scopes share to the one listening for it', () => {
+    const newBoard = vi.fn()
+    const { options, mount } = fakeLifecycle()
+    useShortcuts({ 'new-board': newBoard }, options)
+    mount()
+
+    expect(dispatchShortcut(press('c'))).toBe('new-board')
+    expect(newBoard).toHaveBeenCalledOnce()
   })
 
   it('reports a shortcut that actually ran', () => {

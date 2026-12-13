@@ -6,6 +6,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -46,5 +47,17 @@ func TestFromErrorToHTTPResponse_AnExportPastTheCap(t *testing.T) {
 	}
 	if status != http.StatusTooManyRequests || e.Error.Code != http.StatusTooManyRequests || e.Error.Message != "Your data can be exported 2 times a day" {
 		t.Errorf("status %d, body %s; want 429 with the cap", status, body)
+	}
+}
+
+// A trigger refused for what it names is 422, with the refusal.
+func TestFromErrorToHTTPResponse_ARefusedTrigger(t *testing.T) {
+	body, status := FromErrorToHTTPResponse(fmt.Errorf("create: %w", &entity.TriggerError{Message: "that box is full"}))
+	var e httpError
+	if err := json.Unmarshal(body, &e); err != nil {
+		t.Fatal(err)
+	}
+	if status != http.StatusUnprocessableEntity || e.Error.Message != "that box is full" {
+		t.Errorf("status %d, body %s", status, body)
 	}
 }

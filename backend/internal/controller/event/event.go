@@ -7,9 +7,11 @@ package event
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
@@ -25,6 +27,9 @@ type (
 		Repository base.Repository
 		PubSub     pubsub.Service
 		IDGen      idgen.Service
+		// Targets are the add-ons' trigger targets, which make the work of
+		// a trigger into one; a trigger into a target none has is skipped.
+		Targets []*addon.TriggerTarget
 	}
 
 	Controller interface {
@@ -32,17 +37,19 @@ type (
 	}
 
 	controller struct {
-		repo   base.Repository
-		pubsub pubsub.Service
-		ids    idgen.Service
+		repo    base.Repository
+		pubsub  pubsub.Service
+		ids     idgen.Service
+		targets []*addon.TriggerTarget
 	}
 )
 
 func New(p Params) Controller {
 	return &controller{
-		repo:   p.Repository,
-		pubsub: p.PubSub,
-		ids:    p.IDGen,
+		repo:    p.Repository,
+		pubsub:  p.PubSub,
+		ids:     p.IDGen,
+		targets: p.Targets,
 	}
 }
 
@@ -113,6 +120,10 @@ func (c *controller) processEvent(ctx context.Context, ev entity.EventPublishedP
 		// subscriber is outside the workflow, so its own chain continues
 		// through global triggers; inheriting the workflow would drag an
 		// unrelated pipeline into a graph that never declared it.
+		if trigger.TargetKind != "" {
+			c.fireTarget(ctx, trigger, ev, faqText)
+			continue
+		}
 		c.createTriggeredTask(ctx, trigger, ev, faqText)
 	}
 }
@@ -206,6 +217,25 @@ func (c *controller) createTriggeredTask(ctx context.Context, trigger model.Even
 			Origin:       entity.OriginAPI,
 		},
 	})
+}
+
+// fireTarget has the add-on whose target a trigger names make its work, as
+// the trigger's owner; it is skipped when no add-on that is on has the
+// target, or the add-on refuses.
+func (c *controller) fireTarget(ctx context.Context, trigger model.EventTrigger, ev entity.EventPublishedPayload, faqText string) {
+	i := slices.IndexFunc(c.targets, func(t *addon.TriggerTarget) bool { return t.Kind == trigger.TargetKind })
+	if i < 0 {
+		return
+	}
+	title := renderTitle(trigger.Title, ev)
+	if title == "" {
+		zlog.Warn().Int64("triggerID", trigger.ID).Msg("[event-consumer] rendered title is empty, skipping")
+		return
+	}
+	t := addon.Trigger{ID: trigger.ID, UserID: trigger.UserID, EventID: trigger.EventID, TargetID: trigger.TargetID, Title: trigger.Title, Body: trigger.Body}
+	if err := c.targets[i].Fire(ctx, t, title, renderTemplate(trigger.Body, ev.Payload, faqText)); err != nil {
+		zlog.Info().Err(err).Int64("triggerID", trigger.ID).Str("target", trigger.TargetKind).Msg("[event-consumer] nothing made, skipping")
+	}
 }
 
 // targetWorkspace resolves the workspace a trigger or step creates its task in.

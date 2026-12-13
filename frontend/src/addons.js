@@ -8,14 +8,45 @@
  * writes it: the glob then finds nothing). The server says which are on, in
  * the signed-in user's `addons`, and only those show.
  *
- * An add-on is `{ name, workspaceSettingsTabs }`: `name` is the server
- * add-on's, and each tab is `{ id, label, icon, component }`, drawn in a
- * workspace's settings with `workspaceId` and `isFork`.
+ * An add-on is `{ name, ...slots }`, `name` the server add-on's. Every slot
+ * is optional, and core reads each only here, merged across the add-ons that
+ * are on, so a caller never checks for one:
+ *
+ * - `workspaceSettingsTabs`: `[{ id, label, icon, component }]`, drawn in a
+ *   workspace's settings with `workspaceId` and `isFork`.
+ * - `api`: `{ name: fn }`, the REST calls its WebMCP tools make; WebMCP gets
+ *   them beside src/api.js's, and its tools mirror them as core's mirror
+ *   api.js (test/webmcpTools.test.js).
+ * - `teamPages`: route records under `/teams/:teamId`, without it. Registered
+ *   for every add-on the bundle holds; while the add-on is off, a page of it
+ *   shows what an unknown path does: nothing.
+ * - `teamSections`: `[{ pattern, landing, editable, nav? }]`, a team's
+ *   section of those pages: `pattern` matches a page's path without the
+ *   team, `landing` is where another team's section opens, `editable` drops
+ *   the team bar's "read-only", and `nav: { label, to, icon, grid? }` is its
+ *   row in the team sidebar (`grid`: the icon's viewBox side, 24 if unset).
+ * - `teamSettingsParts`: components drawn under a team's name on its
+ *   settings page, given `team`.
+ * - `adminConfig`: `{ features, sections, help }` for the server config's
+ *   blocks: `features` are listed under Features, `sections[block]` is
+ *   `{ off, sections: [{ title, help, keys }] }`, `help[path]` a line of help.
+ *   Every bundled add-on's, on or off: the admin turns it on there.
+ * - `shortcutGroups`: `[{ scope, title, shortcuts: [{ id, key, label, hint? }] }]`.
+ * - `triggerTargets`: where else an event's trigger may create its work, see
+ *   `triggerTargets` below.
+ * - `linkPaths`: `[{ kind, pattern }]`, its pages a task's Links panel
+ *   lists: a link to this server whose path (team included) `pattern`
+ *   matches goes in the group `kind` (one of useTaskLinks' LINK_GROUPS),
+ *   keyed by its captures and named by the last one, unless it has a title.
+ * - `webmcp(kit)`: what it adds to the WebMCP catalogue, given its building
+ *   blocks, see `addOnWebMCP` below.
  */
 import { computed, ref } from 'vue'
 
 import inRepo from '../addons/index.js'
 import { fetchUser } from './api'
+import { addShortcutGroups } from './composables/useKeyboardShortcuts'
+import { addTeamSections } from './composables/useTeamMode'
 
 const external = import.meta.glob('../addons/external.js', { eager: true, import: 'default' })
 
@@ -37,7 +68,158 @@ export function workspaceSettingsTabs(addOns) {
 
 /** The add-ons that are on, once the user is read; none until then, or if it cannot be. */
 export function useAddOns(all = registeredAddOns()) {
-  const user = ref(null)
-  fetchUser().then((u) => { user.value = u }, () => {})
-  return computed(() => addOnsOn(user.value, all))
+  const on = ref([])
+  onAddOns(all).then((list) => { on.value = list })
+  return computed(() => on.value)
 }
+
+/** The add-ons that are on, once the user is read; none if it cannot be. */
+export async function onAddOns(all = registeredAddOns()) {
+  try {
+    return addOnsOn(await fetchUser(), all)
+  } catch {
+    return []
+  }
+}
+
+/** Their REST calls, in one object. */
+export function addOnApi(addOns) {
+  return Object.assign({}, ...addOns.map((a) => a.api ?? {}))
+}
+
+// What a team page of an add-on that is off draws: nothing, as an unknown path.
+const OFF_PAGE = { name: 'AddOnOff', render: () => null }
+
+// A page's component, from `() => import(...)`, or the component itself.
+async function pageComponent(c) {
+  if (typeof c !== 'function') return c
+  const m = await c()
+  return m.default ?? m
+}
+
+/**
+ * Every bundled add-on's team pages as route records under `/teams/:teamId`,
+ * each loaded once the server is known to have its add-on on. `isOn(name)`
+ * says whether it is.
+ */
+export function teamPageRoutes(all = registeredAddOns(), isOn = addOnIsOn) {
+  return all.flatMap((a) => (a.teamPages ?? []).map((page) => ({
+    ...page,
+    path: `/teams/:teamId${page.path}`,
+    component: async () => ((await isOn(a.name)) ? pageComponent(page.component) : OFF_PAGE),
+    meta: { ...page.meta, addOn: a.name },
+  })))
+}
+
+/** Whether the signed-in user's server has add-on `name` on; false if that cannot be read. */
+export async function addOnIsOn(name) {
+  return (await onAddOns()).some((a) => a.name === name)
+}
+
+/** Their team sections. */
+export function teamSections(addOns) {
+  return addOns.flatMap((a) => a.teamSections ?? [])
+}
+
+/** Their parts of a team's settings header. */
+export function teamSettingsParts(addOns) {
+  return addOns.flatMap((a) => a.teamSettingsParts ?? [])
+}
+
+/** Their config blocks for the admin pages: every bundled add-on's. */
+export function adminConfig(all = registeredAddOns()) {
+  const parts = all.map((a) => a.adminConfig ?? {})
+  return {
+    features: parts.flatMap((c) => c.features ?? []),
+    sections: Object.assign({}, ...parts.map((c) => c.sections ?? {})),
+    help: Object.assign({}, ...parts.map((c) => c.help ?? {})),
+  }
+}
+
+/** Their keyboard shortcuts' groups. */
+export function shortcutGroups(addOns) {
+  return addOns.flatMap((a) => a.shortcutGroups ?? [])
+}
+
+/** Their pages a task's Links panel lists. */
+export function linkPaths(addOns) {
+  return addOns.flatMap((a) => a.linkPaths ?? [])
+}
+
+/**
+ * Where else an event's trigger may create its work: one entry per kind of
+ * target, the server's `targetKind`.
+ *
+ * `{ kind, label, makes, help, load, find, Icon, StatusIcon, statusLabel, key, madeLabel, itemRef, itemPlace }`:
+ * - `label` names one target ('board') and `makes` what each firing
+ *   creates in it ('card'); `help` is the line under the picker once one is
+ *   picked.
+ * - `load()` reads the person's targets in groups:
+ *   `[{ id, name, targets: [{ id, name, icon, color, archived }] }]`; none
+ *   when they cannot be read. An archived target is offered only when it is
+ *   the one already chosen.
+ * - `find(groups, targetId)` gives `{ target, group }`, or null once the
+ *   person cannot see it.
+ * - `Icon` draws a target (`icon`, `color`, `size`), `StatusIcon` an item it
+ *   made (`status`), whose status `statusLabel(status)` words.
+ * - `key` is where an event's task listing puts what it made (`made.<key>`):
+ *   items `{ id, title, status, createdAt }`, under the heading `madeLabel`;
+ *   `itemRef(item)` is the short reference shown before the title and
+ *   `itemPlace(item)` the target it is in.
+ */
+export function triggerTargets(addOns) {
+  return addOns.flatMap((a) => a.triggerTargets ?? [])
+}
+
+// The WebMCP additions when there are none: nothing to add, and the words that
+// end the sentences an add-on would go on with.
+const NO_WEBMCP = {
+  teamPages: [],
+  teamReads: () => ({}),
+  teamReadsText: '',
+  teamReadFields: {},
+  teamWrites: () => ({}),
+  teamWritesText: '',
+  teamWriteFields: {},
+  triggerCreateText: '',
+  triggerUpdateText: '',
+  triggerTasksText: '',
+  triggerFields: {},
+  triggerCreateFields: {},
+  tools: () => [],
+}
+
+/**
+ * What the add-ons that are on add to the WebMCP catalogue, each given its
+ * building blocks `kit`: their tools, their actions on readTeams and
+ * manageTeam, and the words and fields that name them, joined in order.
+ */
+export function addOnWebMCP(addOns, kit) {
+  const parts = addOns.filter((a) => a.webmcp).map((a) => ({ ...NO_WEBMCP, ...a.webmcp(kit) }))
+  const text = (key) => parts.map((p) => p[key]).join('')
+  const fields = (key) => Object.assign({}, ...parts.map((p) => p[key]))
+  const calls = (key) => (api) => Object.assign({}, ...parts.map((p) => p[key](api)))
+  return {
+    teamPages: parts.flatMap((p) => p.teamPages),
+    teamReads: calls('teamReads'),
+    teamReadsText: text('teamReadsText'),
+    teamReadFields: fields('teamReadFields'),
+    teamWrites: calls('teamWrites'),
+    teamWritesText: text('teamWritesText'),
+    teamWriteFields: fields('teamWriteFields'),
+    triggerCreateText: text('triggerCreateText') || '.',
+    triggerUpdateText: text('triggerUpdateText'),
+    triggerTasksText: text('triggerTasksText'),
+    triggerFields: fields('triggerFields'),
+    triggerCreateFields: fields('triggerCreateFields'),
+    tools: (api) => parts.flatMap((p) => p.tools(api)),
+  }
+}
+
+// Every bundled add-on's shortcuts and team sections, handed to the modules
+// that read them rather than read from here: an add-on's own modules import
+// those, and an import of this file from one would run before the add-on is.
+// A page of an add-on that is off draws nothing, so its keys and its section
+// are never reached; the help sheet and the sidebar show only those on.
+addShortcutGroups(shortcutGroups(registeredAddOns()))
+addTeamSections(teamSections(registeredAddOns()))

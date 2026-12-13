@@ -16,6 +16,8 @@ import { triggerWorkspaceTooltip, workspaceLabel } from '../composables/useWorkf
 import { taskDotClass } from '../composables/useTaskStatusStyle'
 import { STATUS_LABELS } from '../composables/useStreamToasts'
 import { usesCommandKey } from '../composables/useKeyboardShortcuts'
+import { onAddOns, triggerTargets } from '../addons'
+import { article, capital, loadTriggerSources, triggerTarget } from '../utils/triggerTargets'
 import { ACTIONS, CANCEL_BUTTON, FORM_CARD, PRIMARY_BUTTON, fieldClass } from '../utils/formStyles'
 import { formKeyAction, submitHint } from '../utils/forms'
 import DeleteModal from '../components/DeleteModal.vue'
@@ -109,7 +111,9 @@ async function loadTriggers({ quiet = false } = {}) {
   if (!quiet) loadingTriggers.value = true
   try {
     const data = await fetchEventTriggers(eventId)
-    triggers.value = data.eventTriggers ?? []
+    // A trigger into an add-on's target only while that add-on is on: else it is not listed.
+    kinds.value = await targetKinds
+    triggers.value = (data.eventTriggers ?? []).filter((t) => !t.targetKind || kinds.value.some((k) => k.kind === t.targetKind))
   } catch (e) {
     notifyError(e.message)
   } finally {
@@ -218,10 +222,36 @@ function workspaceName(wsId) {
   return workspaceLabel(workspacesById.value, wsId)
 }
 
+// The add-ons' kinds of target that are on, and each with its groups read:
+// where else a trigger may create its work.
+const targetKinds = onAddOns().then(triggerTargets)
+const kinds = ref([])
+const sources = ref([])
+
+async function loadSources() {
+  sources.value = await loadTriggerSources(await targetKinds)
+}
+
+// ", or a card in a board," after "a task in a workspace".
+const sourcesIntro = computed(() => sources.value.map((s) => `, or ${article(s.makes)} ${s.makes} in ${article(s.label)} ${s.label},`).join(''))
+
+// A target trigger's kind, target and group; no target before its kind is
+// read, or once the person cannot see it.
+const found = (t) => triggerTarget(t, sources.value) ?? { source: kinds.value.find((k) => k.kind === t.targetKind) }
+
+function targetTooltip(t) {
+  const { source, target, group } = found(t)
+  return target
+    ? `${target.name}\n${group.name} · ${article(source.makes)} ${source.makes} is created here when this event fires`
+    : `${capital(article(source.label))} ${source.label} you can no longer see`
+}
+
 // ── tasks ─────────────────────────────────────────────────────────────────────
 
 const TASKS_PAGE_SIZE = 10
 const tasks = ref([])
+// What the event created in the add-ons' targets, by kind, each newest first.
+const made = ref([])
 const loadingTasks = ref(false)
 const visibleTaskCount = ref(TASKS_PAGE_SIZE)
 const visibleTasks = computed(() => tasks.value.slice(0, visibleTaskCount.value))
@@ -236,6 +266,7 @@ async function loadTasks({ quiet = false } = {}) {
   try {
     const data = await fetchEventTasks(eventId)
     tasks.value = data.tasks ?? []
+    made.value = (await targetKinds).map((source) => ({ source, items: data.made?.[source.key] ?? [] })).filter((m) => m.items.length)
     if (!quiet) visibleTaskCount.value = TASKS_PAGE_SIZE
   } catch (e) {
     notifyError(e.message)
@@ -253,7 +284,7 @@ function formatDate(iso) {
 
 onMounted(async () => {
   if (!workspaceStore.workspaces.length) await workspaceStore.fetchWorkspaces()
-  await Promise.all([loadEvent(), loadTriggers(), loadTasks(), loadAllEvents()])
+  await Promise.all([loadEvent(), loadTriggers(), loadTasks(), loadAllEvents(), loadSources()])
 })
 
 // Quietly, so a browser agent's change does not blank the page; an open form
@@ -263,6 +294,7 @@ onWebMCPChange(() => Promise.all([
   loadTriggers({ quiet: true }),
   loadTasks({ quiet: true }),
   loadAllEvents(),
+  loadSources(),
 ]))
 
 const SECTION_TITLE = 'text-sm font-bold text-gray-900 dark:text-zinc-50'
@@ -346,14 +378,14 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
         <div class="flex items-start justify-between gap-4 mb-3">
           <div class="min-w-0">
             <h2 id="event-triggers-title" :class="SECTION_TITLE">Triggers</h2>
-            <p :class="SECTION_HELP">Each one creates a task in a workspace when this event fires.</p>
+            <p :class="SECTION_HELP">Each one creates a task in a workspace{{ sourcesIntro }} when this event fires.</p>
           </div>
           <PageActionButton v-if="!showNewTrigger" data-test="trigger-add" @click="openNewTrigger">
             <span>Add<span class="hidden sm:inline"> trigger</span></span>
           </PageActionButton>
         </div>
 
-        <EventTriggerForm v-if="showNewTrigger" class="mb-3" :workspaces="workspaceStore.workspaces" :events="allEvents"
+        <EventTriggerForm v-if="showNewTrigger" class="mb-3" :workspaces="workspaceStore.workspaces" :sources="sources" :events="allEvents"
           :busy="submittingTrigger" @submit="handleSubmitTrigger" @cancel="closeTriggerForm" />
 
         <div v-if="loadingTriggers" class="py-4">
@@ -369,7 +401,7 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
         </div>
         <ul v-else class="space-y-2" aria-label="Triggers">
           <li v-for="t in triggers" :key="t.id" data-test="trigger-row">
-            <EventTriggerForm v-if="editingTriggerId === t.id" :trigger="t" :workspaces="workspaceStore.workspaces" :events="allEvents"
+            <EventTriggerForm v-if="editingTriggerId === t.id" :trigger="t" :workspaces="workspaceStore.workspaces" :sources="sources" :events="allEvents"
               :busy="submittingTrigger" @submit="handleSubmitTrigger" @cancel="closeTriggerForm" />
             <div v-else
               class="group flex items-start gap-3 px-4 py-3 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-xl hover:border-gray-200 dark:hover:border-zinc-700 transition-colors">
@@ -380,7 +412,18 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
               </div>
               <div class="flex-1 min-w-0">
                 <div class="flex flex-col sm:flex-row sm:items-center gap-x-2 gap-y-0.5 min-w-0">
-                  <span
+                  <span v-if="t.targetKind" data-test="trigger-target"
+                    @mouseenter="tooltipStore.show($event, targetTooltip(t), 'top')"
+                    @mouseleave="tooltipStore.hide()"
+                    class="sm:max-w-[16rem] min-w-0 inline-flex items-center gap-1.5 text-[10px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-wider">
+                    <template v-if="found(t).target">
+                      <component :is="found(t).source.Icon" :icon="found(t).target.icon" :color="found(t).target.color" />
+                      <span class="truncate">{{ found(t).target.name }}</span>
+                      <span class="shrink-0 font-semibold normal-case tracking-normal text-gray-400 dark:text-zinc-500">{{ found(t).group.name }}</span>
+                    </template>
+                    <span v-else class="truncate">({{ found(t).source.label }} out of reach)</span>
+                  </span>
+                  <span v-else
                     @mouseenter="tooltipStore.show($event, triggerWorkspaceTooltip(workspaceName(t.workspaceId)), 'top')"
                     @mouseleave="tooltipStore.hide()"
                     class="sm:max-w-[12rem] truncate text-[10px] font-bold text-gray-500 dark:text-zinc-400 uppercase tracking-wider">{{ workspaceName(t.workspaceId) }}</span>
@@ -389,7 +432,10 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
                 </div>
                 <p v-if="t.body" class="text-xs text-gray-500 dark:text-zinc-400 truncate mt-0.5">{{ t.body }}</p>
                 <div class="flex items-center gap-1.5 mt-2 flex-wrap">
-                  <span data-test="trigger-assignee" class="inline-flex items-center h-5 px-1.5 rounded bg-gray-100 dark:bg-zinc-800 text-[10px] font-bold text-gray-600 dark:text-zinc-300 leading-none">
+                  <span v-if="t.targetKind" data-test="trigger-makes" class="inline-flex items-center h-5 px-1.5 rounded bg-gray-100 dark:bg-zinc-800 text-[10px] font-bold text-gray-600 dark:text-zinc-300 leading-none">
+                    {{ capital(found(t).source.makes) }}<template v-if="found(t).target?.archived"> · {{ found(t).source.label }} archived, paused</template>
+                  </span>
+                  <span v-else data-test="trigger-assignee" class="inline-flex items-center h-5 px-1.5 rounded bg-gray-100 dark:bg-zinc-800 text-[10px] font-bold text-gray-600 dark:text-zinc-300 leading-none">
                     {{ t.assignee === 'human' ? 'Human' : 'Agent' }}
                   </span>
                   <span v-if="t.assignee !== 'human' && t.allowAllCommands" data-test="trigger-yolo-badge"
@@ -423,19 +469,37 @@ const ICON_BUTTON = 'p-2 rounded-lg text-gray-400 dark:text-zinc-500 transition-
       <!-- Tasks From This Event -->
       <section v-else aria-labelledby="event-tasks-title">
         <div class="mb-3">
-          <h2 id="event-tasks-title" :class="SECTION_TITLE">Tasks created from this event</h2>
+          <h2 id="event-tasks-title" :class="SECTION_TITLE">{{ made.length ? 'Created from this event' : 'Tasks created from this event' }}</h2>
           <p :class="SECTION_HELP">Newest first, one for each trigger every time the event fired.</p>
         </div>
 
         <div v-if="loadingTasks" class="py-4">
           <LoadingState label="Loading tasks…" />
         </div>
-        <div v-else-if="tasks.length === 0"
+        <div v-else-if="tasks.length === 0 && made.length === 0"
           class="py-8 px-4 border border-dashed border-gray-200 dark:border-zinc-800 rounded-xl text-center">
           <p class="text-sm font-semibold text-gray-600 dark:text-zinc-300">No tasks yet</p>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-1">They appear here once the event fires.</p>
         </div>
-        <div v-else class="space-y-2">
+        <div v-for="m in loadingTasks ? [] : made" :key="m.source.kind" class="mb-6 last:mb-0" data-test="event-made">
+          <h3 v-if="tasks.length || made.length > 1" class="mb-2 text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">{{ m.source.madeLabel }}</h3>
+          <ul class="space-y-2" :aria-label="`${m.source.madeLabel} created from this event`">
+            <li v-for="i in m.items" :key="i.id" data-test="event-made-item"
+              class="flex items-center gap-3 px-4 py-3 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-xl">
+              <component :is="m.source.StatusIcon" :status="i.status" />
+              <div class="flex-1 min-w-0">
+                <p class="text-sm font-semibold text-gray-800 dark:text-zinc-200 truncate">
+                  <span class="font-mono text-xs font-medium text-gray-500 dark:text-zinc-400 mr-1.5">{{ m.source.itemRef(i) }}</span>{{ i.title }}
+                </p>
+                <p class="text-[11px] text-gray-500 dark:text-zinc-400 mt-0.5 truncate">
+                  {{ m.source.statusLabel(i.status) }} · {{ m.source.itemPlace(i) }} · <span class="tabular-nums">{{ formatDate(i.createdAt) }}</span>
+                </p>
+              </div>
+            </li>
+          </ul>
+        </div>
+        <div v-if="!loadingTasks && tasks.length" class="space-y-2">
+          <h3 v-if="made.length" class="mb-2 text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">Tasks</h3>
           <RouterLink
             v-for="t in visibleTasks"
             :key="t.id"

@@ -75,6 +75,14 @@ describe('ModalShell', () => {
     expect(card.className).not.toContain('max-w-lg')
   })
 
+  it('anchored, sits near the top on a phone and centres from sm up, so the keyboard never pushes it about', () => {
+    mount({ anchored: true })
+    const outer = document.querySelector('.modal-shell')
+    expect(outer.className).toContain('items-start sm:items-center pt-[8vh]')
+    expect(document.querySelector('.modal-shell-card').className).toContain('sm:my-auto')
+    expect(document.querySelector('.modal-shell-card').className).not.toMatch(/(^| )my-auto/)
+  })
+
   it('as a panel, puts the title and the ✕ in a slim header bar over a bare body', () => {
     const { onClose } = mount({ panel: true, title: 'Keyboard shortcuts' }, {
       default: () => h('section', { class: 'px-5' }, 'Anywhere'),

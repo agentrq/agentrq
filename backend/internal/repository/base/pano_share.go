@@ -83,7 +83,7 @@ func (r *repository) ListPanoDocShares(ctx context.Context, docID, userID int64)
 // the team or it was not shared there.
 func (r *repository) DeletePanoDocShare(ctx context.Context, docID, teamID, userID, version int64, act model.TeamManagementActivity) (int64, error) {
 	var next int64
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		var err error
 		if next, err = changeTeam(tx, teamID, userID, version, act.CreatedAt); err != nil {
 			return err
@@ -94,6 +94,9 @@ func (r *repository) DeletePanoDocShare(ctx context.Context, docID, teamID, user
 		}
 		if res.RowsAffected == 0 {
 			return ErrNotFound
+		}
+		if err := runHooks(hooks.panoDocUnshared, func(f func(*gorm.DB, int64, int64) error) error { return f(tx, teamID, docID) }); err != nil {
+			return err
 		}
 		act.TeamID, act.ActorUserID, act.Action = teamID, userID, model.TeamActivityPanoUnshared
 		return record(tx, act)

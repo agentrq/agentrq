@@ -30,6 +30,7 @@
 
 import { MIN_FORK_VERSION } from '../composables/useMachineFormat.js'
 import { DISPLAY_SETTINGS, TIME_FORMAT, TIME_FORMATS } from '../composables/useTimeFormat.js'
+import { addOnWebMCP } from '../addons.js'
 
 /** JSON Schema fragments, named once so the catalogue reads as intent. */
 const str = (description) => ({ type: 'string', description })
@@ -152,7 +153,7 @@ function dispatch(actions, toolName) {
   }
 }
 
-const TEAM_READS = (api) => ({
+const TEAM_READS = (api, WEBMCP) => ({
   list: () => api.listTeams(),
   get: ({ teamId }) => api.getTeam(teamId),
   members: ({ teamId }) => api.listTeamMembers(teamId),
@@ -173,12 +174,14 @@ const TEAM_READS = (api) => ({
   panoDocs: ({ teamId }) => api.listTeamPanoDocs(teamId),
   panoDoc: ({ teamId, docId }) => api.getTeamPanoDoc(teamId, docId),
   teamWorkspace: ({ teamId, teamWorkspaceId }) => api.getTeamWorkspace(teamId, teamWorkspaceId),
+  ...WEBMCP.teamReads(api),
 })
 
 // A change to a team names the version it was read at; the server refuses one
 // made over someone else's (409, conflict: true, with the current version).
-const TEAM_WRITES = (api) => ({
+const TEAM_WRITES = (api, WEBMCP) => ({
   rename: ({ teamId, name, version }) => api.renameTeam(teamId, name, version),
+  ...WEBMCP.teamWrites(api),
   delete: ({ teamId, version }) => api.deleteTeam(teamId, version),
   removeMember: ({ teamId, userId, version }) => api.removeTeamMember(teamId, userId, version),
   leave: ({ teamId, version }) => api.leaveTeam(teamId, version),
@@ -255,6 +258,12 @@ const before = (page) => ({ before: page })
 const after = (page) => ({ after: page })
 
 /**
+ * The building blocks an add-on's `webmcp(kit)` gets (src/addons.js), so it
+ * imports nothing of this file.
+ */
+const KIT = { str, int, bool, tool, seg, dispatch, before, after, WORKSPACE_ID, TEAM_ID }
+
+/**
  * Everything the interface can do.
  *
  * @param {object} deps
@@ -263,9 +272,16 @@ const after = (page) => ({ after: page })
  *        path that matches no route
  * @param {() => { path: string, params: object, query: object }} deps.currentPage
  *        where the person is right now
+ * @param {Array<object>} [deps.addOns] the add-ons that are on, whose tools,
+ *        actions and fields are added (src/addons.js)
  * @returns {Array<object>} descriptors ready for `registerTools`
  */
-export function createToolCatalogue({ api, navigate, currentPage }) {
+export function createToolCatalogue({ api, navigate, currentPage, addOns = [] }) {
+  const WEBMCP = addOnWebMCP(addOns, KIT)
+  // A team's pages with an id after them, as the navigate tool names them.
+  const TEAM_DOC_PAGES = ((pages) => (pages.length > 1 ? `{${pages.join(',')}}` : pages[0]))(['pano', ...WEBMCP.teamPages])
+  // A trigger names a workspace unless an add-on offers another place.
+  const TRIGGER_WHERE = Object.keys(WEBMCP.triggerFields).length ? [] : ['workspaceId']
   return [
     // ---- Where the person is, and taking them elsewhere --------------------
     tool({
@@ -280,18 +296,18 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
     tool({
       name: 'navigate',
       description:
-        'Go to an in-app path (?query ok); IDs: getCurrentPage/lists.\n' +
+        'Go to an in-app path (?query ok); IDs: getCurrentPage, lists.\n' +
         '- "/" workspaces, "/workspaces/new".\n' +
         '- "/kanban", "/tasks/<filter>" (active|notstarted|pending|ongoing|completed|scheduled) of all ' +
         'workspaces; + "/<w>/<t>[/instances]".\n' +
         '- "/workspaces/<id>" ("?filter=" as above); under it "/{board[/chat/<t>],analytics,settings}", ' +
         '"/settings/skills/<n>", "/tasks/{new,<t>}" + "/instances"|"/edit". Its ' +
         '"?tab=" general|automations|notifications|memories|presets|skills|sharing|slack|input|storage|danger.\n' +
-        '- "/events", "/events/hooks", "/workflows", "/pano", each + "/<id>"; "/{pano,events/hooks}/new", ' +
+        '- "/{events,events/hooks,workflows,pano}" each + "/<id>"; "/{pano,events/hooks}/new", ' +
         '"/{pano[/<id>],kanban}/chat/<w>/<t>".\n' +
         '- "/machines[/<id>]", "/sessions/<id>".\n' +
         '- "/extensions[/<n>/<page>]" (desktop).\n' +
-        '- "/team/new", "/invitations", "/settings" (account; ?tab=general|presets); team: "/teams/<id>" + "/{tasks/*,kanban[/chat/<w>/<t>],skills*,workspaces/<w>/tasks/<t>,team-workspaces/<w>/settings,analytics,settings,pano[/<id>]}"; ' +
+        '- "/team/new","/invitations","/settings" (account; ?tab=general|presets); team "/teams/<id>"+"/{tasks/*,kanban[/chat/<w>/<t>],skills*,workspaces/<w>/tasks/<t>,team-workspaces/<w>/settings,analytics,settings,' + TEAM_DOC_PAGES + '[/<id>]}"; ' +
         'settings "?tab=members|invitations|activity|workspaces|danger".\n' +
         'Else refused.',
       properties: { path: str('An in-app path beginning with "/", e.g. "/workspaces/<workspaceId>/board".') },
@@ -1493,30 +1509,34 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
     tool({
       name: 'createEventTrigger',
       description:
-        'Add a trigger, so publishing this event creates a task. In the body, {{EVENT_PAYLOAD}} ' +
+        'Add a trigger, so publishing this event creates a task in a workspace' + WEBMCP.triggerCreateText + ' ' +
+        'In the body, {{EVENT_PAYLOAD}} ' +
         'and {{EVENT_FAQ}} are replaced with what the publisher sent; in the title, only {{EVENT_SUBJECT}}, ' +
         "the event's one-line subject that a hook sets, such as Jira issue ABC-1234.",
       properties: {
         eventId: str('The event to trigger on.'),
         workspaceId: str('Where the task is created.'),
+        ...WEBMCP.triggerFields,
         title: str('Task title, which may use {{EVENT_SUBJECT}}; nothing else is substituted.'),
         body: str('Task body, which may use {{EVENT_PAYLOAD}} and {{EVENT_FAQ}}.'),
+        ...WEBMCP.triggerCreateFields,
         assignee: str('"agent" or "human". Defaults to "agent".'),
         cronSchedule: str('Optional cron expression.'),
         allowAllCommands: bool('Let the created task run commands unprompted.'),
         emitEventId: str('Optional second event published when the created task completes.'),
       },
-      required: ['eventId', 'workspaceId', 'title'],
+      required: ['eventId', ...TRIGGER_WHERE, 'title'],
       screen: before(eventPage),
       run: ({ eventId, ...trigger }) => api.createEventTrigger(eventId, trigger),
     }),
     tool({
       name: 'updateEventTrigger',
-      description: 'Change what a trigger creates.',
+      description: 'Change what a trigger creates, and where: workspaceId for a task' + WEBMCP.triggerUpdateText + '.',
       properties: {
         eventId: str('The event the trigger belongs to.'),
         triggerId: str('The trigger being changed.'),
         workspaceId: str('Where the task is created.'),
+        ...WEBMCP.triggerFields,
         title: str('Task title.'),
         body: str('Task body.'),
         assignee: str('"agent" or "human".'),
@@ -1524,7 +1544,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         allowAllCommands: bool('Let the created task run commands unprompted.'),
         emitEventId: str('Optional second event published on completion.'),
       },
-      required: ['eventId', 'triggerId', 'workspaceId', 'title'],
+      required: ['eventId', 'triggerId', ...TRIGGER_WHERE, 'title'],
       screen: before(eventPage),
       run: ({ eventId, triggerId, ...trigger }) => api.updateEventTrigger(eventId, triggerId, trigger),
     }),
@@ -1539,7 +1559,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
     }),
     tool({
       name: 'listEventTasks',
-      description: 'Tasks that were spawned by an event.',
+      description: 'Tasks that were spawned by an event' + WEBMCP.triggerTasksText + '.',
       properties: { eventId: str('The event ID.') },
       required: ['eventId'],
       readOnly: true,
@@ -1794,13 +1814,14 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         'A team\'s shared work, read-only: workspaces (each with the sharedName it shows under), ' +
         'tasks (status, workspace, member), task (taskId), analytics (range; workspace: one team workspace), ' +
         'panoDocs (docs members shared), panoDoc (docId). panoShares (docId: the teams a doc of yours is shared with). ' +
-        'teamWorkspace (teamWorkspaceId: its mission and self-learning note).',
+        'teamWorkspace (teamWorkspaceId: its mission and self-learning note).' + WEBMCP.teamReadsText,
       properties: {
-        action: { type: 'string', enum: Object.keys(TEAM_READS({})), description: 'What to read.' },
+        action: { type: 'string', enum: Object.keys(TEAM_READS({}, WEBMCP)), description: 'What to read.' },
         ...TEAM_FIELDS,
         teamWorkspaceId: TEAM_WORKSPACE_ID,
         taskId: TASK_ID,
         status: str('Comma-separated task statuses to keep, e.g. "ongoing,blocked".'),
+        ...WEBMCP.teamReadFields,
         workspace: str('A team workspace\'s sharedName, as the workspaces action reports it: only its tasks or analytics.'),
         range: str('For analytics: a range such as "7d" or "30d". Defaults to "7d".'),
         member: str('A member\'s user ID: only their tasks.'),
@@ -1812,7 +1833,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       },
       required: ['action'],
       readOnly: true,
-      run: dispatch(TEAM_READS(api), 'readTeams'),
+      run: dispatch(TEAM_READS(api, WEBMCP), 'readTeams'),
     }),
     tool({
       name: 'createTeam',
@@ -1825,7 +1846,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
     tool({
       name: 'manageTeam',
       description:
-        'Change a team; any member may. action: rename (name), delete, removeMember (userId), leave, ' +
+        'Change a team; any member may. action: rename (name), ' + WEBMCP.teamWritesText + 'delete, removeMember (userId), leave, ' +
         'invite (email; at most a few per team per day, 429 past it), revokeInvitation (invitationId), ' +
         'share/unshare (workspaceId: one of yours; share takes tasks, memory, false to hold that back, and sets them on a shared one), accept (token or invitationId), decline (invitationId), ' +
         'teammateMemory (workspaceId: one of yours, userId, included: whether its agent\'s memory index lists that teammate\'s memory), ' +
@@ -1833,10 +1854,11 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
         'Every change but accept, decline and teammateMemory takes the team\'s version, from get, members or invitations; ' +
         'one made after someone else\'s is refused with 409, conflict: true and the current version: read again, then retry.',
       properties: {
-        action: { type: 'string', enum: Object.keys(TEAM_WRITES({})), description: 'What to change.' },
+        action: { type: 'string', enum: Object.keys(TEAM_WRITES({}, WEBMCP)), description: 'What to change.' },
         ...TEAM_FIELDS,
         version: int('The team\'s version, as get, members or invitations last reported it.'),
         name: str('The team\'s new name, for rename.'),
+        ...WEBMCP.teamWriteFields,
         email: str('The email to invite.'),
         included: bool('For teammateMemory: true to include the teammate\'s memory, false to leave it out. Defaults to true.'),
         tasks: bool('For share: false holds the workspace\'s tasks back from the team. Defaults to true.'),
@@ -1852,7 +1874,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       required: ['action'],
       destructive: true,
       screen: before(teamWritePage),
-      run: dispatch(TEAM_WRITES(api), 'manageTeam'),
+      run: dispatch(TEAM_WRITES(api, WEBMCP), 'manageTeam'),
     }),
     tool({
       name: 'readTeamSkills',
@@ -1870,6 +1892,7 @@ export function createToolCatalogue({ api, navigate, currentPage }) {
       readOnly: true,
       run: dispatch(TEAM_SKILL_READS(api), 'readTeamSkills'),
     }),
+    ...WEBMCP.tools(api),
     tool({
       name: 'manageTeamSkills',
       description:

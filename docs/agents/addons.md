@@ -44,6 +44,33 @@ on `/admin/config`. Nothing is registered yet.
   buffer, or a slow database drops other readers' events.
 - **An add-on's telemetry is one `addon` action**, its label from the
   add-on's `Telemetry` list, primed at start; another counts as `unknown`.
+- **`Hooks` are on `AddOn`, not `Parts`, and run while it is off**: its
+  tables are migrated while off, so its rows must follow core's then too.
+- **Hooks run inside the change's transaction**, which `base.change` opens
+  in `addon.WithAfterCommit`: a hook tells of its change only through
+  `AfterCommit`, or a rollback leaves a page told of what never happened.
+  A new transaction that changes what a hook watches goes through `change`.
+  One inside another keeps its own queue, so a savepoint rolled back drops
+  only its own work.
+- **A task's workspace changes in two places**, `UpdateTask` and
+  `MergeForkIntoParent`: both run `TaskMoved`.
+- **`Host` answers core's refusals as `*addon.Refusal`**, through
+  `FromErrorToStatus`, the REST API's own mapping: an add-on cannot read
+  core's error types, and would answer a limit with a 500.
+- **The add-ons are built before the crud controller**, which runs their
+  parts; `addOnServices` reads the controller lazily for the host.
+- **An add-on's tool name, and a trigger target's kind, is checked at start**
+  (`checkAddOnParts`): a core tool's name, a retired one's, or another
+  add-on's would take a tool over. A tool name is checked against both
+  servers': telemetry knows a call by its name alone.
+- **`ActionToolsMiddleware` takes `isActionTool`**, the core names and the
+  add-ons': a flat call to an add-on's tool is folded into a payload too.
+- **A plugin docs test reads the tool names from source**, so the workspace
+  tool stays `mcp.AddTool(mcpSrv, &mcp.Tool{Name: "workspace"`.
+- **`targetKind`/`targetId` are on `events` only when an add-on has a
+  target** (the two Params types), and the trigger listing hides a target
+  no add-on that is on has. The orphan sweep deletes only rows with no
+  `target_kind`: the add-on deletes its own.
 - **`LicenseURL` must be https**: the admin page puts it in an `href`. So
   does a `mailto:` of `LicenseEmail` and `LicenseSubject`, which is why the
   email must be a bare address and the subject one line.

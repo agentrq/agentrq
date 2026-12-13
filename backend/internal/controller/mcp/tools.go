@@ -104,7 +104,7 @@ func (ps *WorkspaceServer) skillsActions() []ToolAction {
 
 func (ps *WorkspaceServer) workspaceActions() []ToolAction {
 	return []ToolAction{
-		NewToolAction("get", "Get this workspace's title and mission description.", func(ctx context.Context, req *mcp.CallToolRequest, _ GetWorkspaceParams) (*mcp.CallToolResult, any, error) {
+		NewToolAction("get", ps.workspaceGetSummary(), func(ctx context.Context, req *mcp.CallToolRequest, _ GetWorkspaceParams) (*mcp.CallToolResult, any, error) {
 			return ps.handleGetWorkspace(ctx, req, nil)
 		}),
 		NewToolAction("publishEvent", "Publish a named event, so subscriber workspaces get their trigger tasks.", ps.handlePublishEvent).
@@ -129,14 +129,14 @@ func (ps *WorkspaceServer) siteToolsActions() []ToolAction {
 
 // tools are the server's tools, as the help tool lists them.
 func (ps *WorkspaceServer) tools() []ActionTool {
-	return []ActionTool{
+	return append([]ActionTool{
 		{Name: "task", Summary: "This workspace's tasks, and talking to the human in them.", Actions: ps.taskActions()},
 		{Name: "memory", Summary: "Notes that outlive a task, shared by every agent here.", Actions: ps.memoryActions()},
 		{Name: "skills", Summary: "The skills this workspace can use.", Actions: ps.skillsActions()},
 		{Name: "workspace", Summary: "This workspace, and publishing its events.", Actions: ps.workspaceActions()},
 		{Name: "siteTools", Summary: "Websites the human shared from Chrome, and their tools.", Actions: ps.siteToolsActions()},
 		{Name: "pano", Summary: "Markdown docs every workspace of the account shares.", Actions: PanoActions(ps.pano, ps.userID, ps.contentID())},
-	}
+	}, ps.addOnActionTools...)
 }
 
 // runTool runs one call of the action tool tool. An action records itself;

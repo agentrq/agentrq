@@ -11,7 +11,11 @@
  * matters a line says whether a limit is counted by each instance on its own
  * or across all of them.
  */
+import { adminConfig } from '../addons';
+
 export const CONFIG_HELP = {
+  // The add-ons' blocks first; core's own below.
+  ...adminConfig().help,
   app: 'Where the server listens and the addresses people and agents reach it at.',
   'app.port': 'The port each instance listens on for HTTP. 3000 by default.',
   'app.sslPort': 'The port each instance listens on for HTTPS when SSL is on.',

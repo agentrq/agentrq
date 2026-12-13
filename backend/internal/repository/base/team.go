@@ -284,6 +284,9 @@ func deleteTeamRows(tx *gorm.DB, teamID int64, act model.TeamManagementActivity)
 	if err != nil {
 		return nil, err
 	}
+	if err := runHooks(hooks.teamDeleting, func(f func(*gorm.DB, int64) error) error { return f(tx, teamID) }); err != nil {
+		return nil, err
+	}
 	for _, m := range []any{&model.TeamMember{}, &model.TeamInvitation{}, &model.WorkspaceShare{}, &model.PanoDocShare{}, &model.TeamWorkspaceGitSync{}, &model.TeamWorkspace{}} {
 		if err := tx.Where("team_id = ?", teamID).Delete(m).Error; err != nil {
 			return nil, err
@@ -306,7 +309,7 @@ func deleteTeamRows(tx *gorm.DB, teamID int64, act model.TeamManagementActivity)
 // skills' blobs, to purge once it has committed.
 func (r *repository) DeleteTeam(ctx context.Context, teamID, callerID, version int64, act model.TeamManagementActivity, keep TeamSkillCopies) ([]string, error) {
 	var blobs []string
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		if _, err := changeTeam(tx, teamID, callerID, version, act.CreatedAt); err != nil {
 			return err
 		}
@@ -365,7 +368,7 @@ func member(tx *gorm.DB, teamID, userID int64) (model.TeamMember, error) {
 // activity deletedID. ErrNotFound when the caller or the member is not in
 // the team.
 func (r *repository) RemoveTeamMember(ctx context.Context, teamID, callerID, userID, version int64, act model.TeamManagementActivity, deletedID int64, keep TeamSkillCopies) (next int64, deleted bool, blobs []string, err error) {
-	err = r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err = r.change(ctx, func(tx *gorm.DB) error {
 		var err error
 		if next, err = changeTeam(tx, teamID, callerID, version, act.CreatedAt); err != nil {
 			return err
@@ -378,6 +381,11 @@ func (r *repository) RemoveTeamMember(ctx context.Context, teamID, callerID, use
 			return err
 		}
 		if err := tx.Where("id = ?", m.ID).Delete(&model.TeamMember{}).Error; err != nil {
+			return err
+		}
+		if err := runHooks(hooks.memberLeaving, func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
+			return f(tx, teamID, callerID, userID, act.CreatedAt)
+		}); err != nil {
 			return err
 		}
 		var shared []int64
@@ -676,7 +684,7 @@ func teamWorkspaceFor(tx *gorm.DB, tw model.TeamWorkspace, act model.TeamManagem
 func (r *repository) SetWorkspaceShare(ctx context.Context, s model.WorkspaceShare, tw model.TeamWorkspace, ids func() int64, version int64, act model.TeamManagementActivity) (WorkspaceShareWithTeam, int64, error) {
 	var out WorkspaceShareWithTeam
 	var next int64
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		var err error
 		if next, err = changeTeam(tx, s.TeamID, s.UserID, version, s.CreatedAt); err != nil {
 			return err
@@ -733,6 +741,14 @@ func (r *repository) SetWorkspaceShare(ctx context.Context, s model.WorkspaceSha
 				})
 			if res.Error != nil {
 				return res.Error
+			}
+		}
+		if !isNew && !old.HideTasks && s.HideTasks {
+			// Its tasks held back now, the team can no longer follow its work.
+			if err := runHooks(hooks.workspaceUnshared, func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
+				return f(tx, s.TeamID, s.WorkspaceID, s.UserID, s.UpdatedAt)
+			}); err != nil {
+				return err
 			}
 		}
 		if res.RowsAffected > 0 {
@@ -832,7 +848,7 @@ func (r *repository) ListWorkspaceShares(ctx context.Context, workspaceID, userI
 // in the team or it was not shared there.
 func (r *repository) DeleteWorkspaceShare(ctx context.Context, workspaceID, teamID, userID, version int64, act model.TeamManagementActivity, keep TeamSkillCopies) (int64, error) {
 	var next int64
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		var err error
 		if next, err = changeTeam(tx, teamID, userID, version, act.CreatedAt); err != nil {
 			return err
@@ -848,6 +864,11 @@ func (r *repository) DeleteWorkspaceShare(ctx context.Context, workspaceID, team
 			return ErrNotFound
 		}
 		if err := dropTeamSkillChoices(tx, teamID, []int64{workspaceID}); err != nil {
+			return err
+		}
+		if err := runHooks(hooks.workspaceUnshared, func(f func(*gorm.DB, int64, int64, int64, time.Time) error) error {
+			return f(tx, teamID, workspaceID, userID, act.CreatedAt)
+		}); err != nil {
 			return err
 		}
 		act.TeamID, act.ActorUserID, act.Action, act.TargetWorkspaceID = teamID, userID, model.TeamActivityWorkspaceUnshared, &workspaceID

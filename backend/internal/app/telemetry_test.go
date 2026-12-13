@@ -5,6 +5,8 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -28,7 +30,10 @@ func TestTelemetryParams(t *testing.T) {
 		{"prometheus on, /metrics off", TelemetryConfig{Database: true, Prometheus: true}, nil, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := telemetryParams(tc.cfg, nil, nil, tc.registerer)
+			p := telemetryParams(tc.cfg, nil, nil, tc.registerer, map[string]string{"pad": "notes.pad"})
+			if p.AddOnTools["pad"] != "notes.pad" {
+				t.Errorf("AddOnTools = %v", p.AddOnTools)
+			}
 			if p.SkipStorage == tc.wantStore {
 				t.Errorf("SkipStorage = %v, want %v", p.SkipStorage, !tc.wantStore)
 			}
@@ -66,5 +71,23 @@ func TestTelemetryConfig_Defaults(t *testing.T) {
 	t.Setenv("AGENTRQ_TELEMETRY_PROMETHEUS", "false")
 	if got := load(); got != (TelemetryConfig{Database: true}) {
 		t.Fatalf("prometheus off = %+v", got)
+	}
+}
+
+// failingTelemetry is a telemetry controller that fails to start.
+type failingTelemetry struct{ started bool }
+
+func (f *failingTelemetry) Start(context.Context) error {
+	f.started = true
+	return errors.New("no pubsub")
+}
+func (f *failingTelemetry) Close() {}
+
+// A controller that fails to start is logged, and the server goes on.
+func TestStartTelemetry(t *testing.T) {
+	f := &failingTelemetry{}
+	startTelemetry(context.Background(), f)
+	if !f.started {
+		t.Error("not started")
 	}
 }

@@ -5,6 +5,7 @@
 package api
 
 import (
+	"strings"
 	"testing"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -53,6 +54,8 @@ func TestFromHTTPRequestToCreateEventTriggerRequestEntity(t *testing.T) {
 			&entity.CreateEventTriggerRequest{EventID: 10, WorkspaceID: 20, Title: "Ship", Assignee: "agent"}},
 		{"no title", target, `{"workspaceId":"` + b62(20) + `"}`, nil},
 		{"no workspace", target, `{"title":"Ship"}`, nil},
+		{"an add-on's target", target, `{"targetKind":"box","targetId":"` + b62(7) + `","title":"Ship"}`,
+			&entity.CreateEventTriggerRequest{EventID: 10, TargetKind: "box", TargetID: 7, Title: "Ship", Assignee: "agent"}},
 		{"event 0", "/events/0/triggers", `{"workspaceId":"` + b62(20) + `","title":"Ship"}`, nil},
 		{"not JSON", target, `{`, nil},
 	})
@@ -70,6 +73,8 @@ func TestFromHTTPRequestToUpdateEventTriggerRequestEntity(t *testing.T) {
 			&entity.UpdateEventTriggerRequest{ID: 30, WorkspaceID: 20, Title: "Ship", Assignee: "agent"}},
 		{"no title", target, `{"workspaceId":"` + b62(20) + `"}`, nil},
 		{"workspace 0", target, `{"workspaceId":"0","title":"Ship"}`, nil},
+		{"an add-on's target", target, `{"targetKind":"box","targetId":"` + b62(7) + `","title":"Ship"}`,
+			&entity.UpdateEventTriggerRequest{ID: 30, TargetKind: "box", TargetID: 7, Title: "Ship", Assignee: "agent"}},
 		{"trigger 0", "/events/" + b62(10) + "/triggers/0", `{"workspaceId":"` + b62(20) + `","title":"Ship"}`, nil},
 		{"not JSON", target, `nope`, nil},
 	})
@@ -114,8 +119,15 @@ func TestEventTriggerResponses(t *testing.T) {
 		view.GetEventTriggerResponse{EventTrigger: wantLeaf})
 	raw := FromListEventTriggersResponseEntityToHTTPResponse(&entity.ListEventTriggersResponse{EventTriggers: []entity.EventTrigger{leaf, chained}})
 	checkResponse(t, raw, view.ListEventTriggersResponse{EventTriggers: []view.EventTrigger{wantLeaf, wantChained}})
-	if got := decodeResponse[map[string][]map[string]any](t, raw)["eventTriggers"][0]; got["emitEventId"] != nil {
-		t.Errorf("a trigger that emits nothing carries emitEventId %v", got["emitEventId"])
+	if got := decodeResponse[map[string][]map[string]any](t, raw)["eventTriggers"][0]; got["emitEventId"] != nil || got["targetKind"] != nil || got["targetId"] != nil {
+		t.Errorf("a trigger into a workspace carries emitEventId %v, or a target", got["emitEventId"])
+	}
+	// A trigger into an add-on's target names it, and no workspace.
+	boxed := entity.EventTrigger{ID: 31, CreatedAt: at, EventID: 10, TargetKind: "box", TargetID: 7, Title: "Ship"}
+	raw = FromGetEventTriggerResponseEntityToHTTPResponse(&entity.GetEventTriggerResponse{EventTrigger: boxed})
+	checkResponse(t, raw, view.GetEventTriggerResponse{EventTrigger: view.EventTrigger{ID: b62(31), CreatedAt: at, EventID: b62(10), TargetKind: "box", TargetID: b62(7), Title: "Ship"}})
+	if got := decodeResponse[map[string]map[string]any](t, raw)["eventTrigger"]; got["workspaceId"] != nil {
+		t.Errorf("a trigger into a target names workspace %v", got["workspaceId"])
 	}
 }
 
@@ -126,4 +138,11 @@ func TestFromListTasksFromEventResponseEntityToHTTPResponse(t *testing.T) {
 	checkResponse(t, raw, view.ListTasksResponse{Tasks: []view.Task{{
 		ID: b62(1), WorkspaceID: b62(20), EventID: b62(10), Title: "Ship", Status: "notstarted",
 	}}})
+	if strings.Contains(string(raw), `"made"`) {
+		t.Errorf("nothing made is listed: %s", raw)
+	}
+	raw = FromListTasksFromEventResponseEntityToHTTPResponse(&entity.ListTasksFromEventResponse{Tasks: []entity.Task{}, Made: map[string]any{"boxes": []int{7}}})
+	if string(raw) != `{"tasks":[],"made":{"boxes":[7]}}` {
+		t.Errorf("what the add-ons made: %s", raw)
+	}
 }

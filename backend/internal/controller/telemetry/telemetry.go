@@ -39,6 +39,9 @@ type (
 		// AddOnActions are the add-ons' own actions, each counted as
 		// ActionAddOn under its label, <add-on>.<action>.
 		AddOnActions []AddOnAction
+		// AddOnTools are the tools of the add-ons that are on, by name, each
+		// a tool call counted under its label, <add-on>.<tool>.
+		AddOnTools map[string]string
 	}
 
 	// AddOnAction is an add-on's action: its label, and whether it is
@@ -73,6 +76,8 @@ type (
 		// notStored the package's with the add-on actions not stored.
 		subActions map[entity.Action][]string
 		notStored  map[fmt.Stringer]struct{}
+		// addOnTools are Params.AddOnTools.
+		addOnTools map[string]string
 
 		// seenClients caches MCPClient IDs already persisted so recordMCPClient
 		// doesn't hit the DB for every single event from an already-known client.
@@ -101,6 +106,7 @@ func New(p Params) Controller {
 		skipStorage: p.SkipStorage,
 		subActions:  maps.Clone(crudSubActions),
 		notStored:   maps.Clone(notStored),
+		addOnTools:  p.AddOnTools,
 	}
 	for _, a := range p.AddOnActions {
 		c.subActions[entity.ActionAddOn] = append(c.subActions[entity.ActionAddOn], a.Label)
@@ -149,6 +155,11 @@ func (c *controller) primeActions() {
 			for name := range subActionIDByToolName {
 				if strings.ContainsAny(name, ":/") == method {
 					c.actions.WithLabelValues(action.String(), name, "")
+				}
+			}
+			if !method {
+				for _, label := range c.addOnTools {
+					c.actions.WithLabelValues(action.String(), label, "")
 				}
 			}
 		}
@@ -765,9 +776,10 @@ func (c *controller) recordMCP(event mcp.MCPEvent) {
 		return
 	}
 
-	var tool mcpTool
+	var tool fmt.Stringer = mcpTool("")
+	var sub uint8
 	if action.named() {
-		tool = mcpTool(event.ToolName)
+		tool, sub = c.toolOf(event.ToolName)
 	}
 
 	c.recordMCPClient(event.ClientID, event.ClientName, event.ClientVersion)
@@ -779,9 +791,24 @@ func (c *controller) recordMCP(event mcp.MCPEvent) {
 		Action:      uint8(action),
 		Actor:       uint8(event.Actor),
 		ClientID:    event.ClientID,
-		SubActionID: subActionIDByToolName[string(tool)],
+		SubActionID: sub,
 	}, action, tool)
 }
+
+// toolOf is the label an MCP call naming name is counted under, and the
+// sub-action it is stored as: an add-on's tool is stored as one, and only
+// its label says which.
+func (c *controller) toolOf(name string) (fmt.Stringer, uint8) {
+	if label, ok := c.addOnTools[name]; ok {
+		return addOnToolLabel(label), model.SubActionIDMCPAddOnTool
+	}
+	return mcpTool(name), subActionIDByToolName[name]
+}
+
+// addOnToolLabel is an add-on tool's label, <add-on>.<tool>.
+type addOnToolLabel string
+
+func (l addOnToolLabel) String() string { return string(l) }
 
 // mcpAction is a stored MCP telemetry action; its String is the name
 // Prometheus counts it under.

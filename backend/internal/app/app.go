@@ -22,6 +22,7 @@ import (
 	"github.com/getsentry/sentry-go"
 	zlog "github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agenttask"
@@ -432,11 +433,6 @@ func New(cfg Config) (*App, error) {
 	if cfg.Prometheus.Enabled {
 		metricsReg, metricsRegisterer = metricsRegistry(cfg.ConfigSvc.Version())
 	}
-	telemetryCtrl := telemetry.New(telemetryParams(cfg.Telemetry, db, pubsubSvc, metricsRegisterer))
-	if err := telemetryCtrl.Start(appCtx); err != nil {
-		zlog.Error().Err(err).Msg("failed to start telemetry controller")
-	}
-
 	tokenSvc := auth.NewTokenService(auth.TokenConfig{
 		APISecret: cfg.Auth.APIJWTSecret,
 		MCPSecret: cfg.Auth.MCPJWTSecret,
@@ -448,6 +444,21 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("git sync queue: %w", err)
 	}
+	// The add-ons that are on: none unless one registered. They are built
+	// before the controller, which runs their parts; their host reads it
+	// once it exists.
+	addOnSvc := &addOnServices{
+		cfg: cfg, db: db.Conn, nextID: ids.NextID, repo: repo, pubsub: pubsubSvc, bus: bus, names: taskAgentCtrl,
+		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.WorkspaceTokenKey,
+	}
+	addOns, err := buildAddOns(cfg.ConfigSvc, addOnSvc.host)
+	if err != nil {
+		return nil, err
+	}
+	// After the add-ons, whose tools' series it primes.
+	telemetryCtrl := telemetry.New(telemetryParams(cfg.Telemetry, db, pubsubSvc, metricsRegisterer, addOnToolLabels(addOns)))
+	startTelemetry(appCtx, telemetryCtrl)
+	base.SetHooks(addOnHooks(addon.Registered()))
 	crudCtrl := crud.New(crud.Params{
 		IDGen:            ids,
 		Repository:       repo,
@@ -467,20 +478,14 @@ func New(cfg Config) (*App, error) {
 		GitSync:          gitsync.New(),
 		GitQueue:         gitQueue,
 		MemoryPeers:      teamview.MemoryPeersFor(repo),
+		AddOns:           addOnCrud(addOns),
 	})
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.
 	if err := crudCtrl.StartGitSync(appCtx); err != nil {
 		return nil, fmt.Errorf("git sync: %w", err)
 	}
-	// The add-ons that are on: none unless one registered.
-	addOns, err := buildAddOns(cfg.ConfigSvc, addOnServices{
-		cfg: cfg, db: db.Conn, nextID: ids.NextID, workspaces: crudCtrl, repo: repo, pubsub: pubsubSvc,
-		mailer: smtpMailer(cfg.SMTP, smtpSvc), storageDir: cfg.Storage.StorageDir, tokenKey: cfg.Auth.WorkspaceTokenKey,
-	}.host)
-	if err != nil {
-		return nil, err
-	}
+	addOnSvc.workspaces = crudCtrl
 	hookCtrl := hook.New(hook.Params{
 		Repository: repo,
 		Storage:    hookStorageSvc,
@@ -558,11 +563,13 @@ func New(cfg Config) (*App, error) {
 	var launcher *agentlaunch.Launcher
 
 	// ── MCP manager ───────────────────────────────────────────────────────────
+	addOnTools, addOnGets := addOnWorkspaceParts(addOns)
+	addOnMessages := addOnCrud(addOns).Messages
 	mcpManager := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer {
 		workspace, workspaceOwner, contentID := agentworkspace.Resolve(context.Background(), repo, workspaceID, userID)
 		agentWorkspace := agentworkspace.New(agentworkspace.Deps{Repo: repo, IDs: ids, PubSub: pubsubSvc, Changed: crudCtrl.GitSyncChanged}, workspaceID, contentID, workspaceOwner, workspace)
 		memory := agentWorkspace.Memory()
-		tasks := agenttask.New(agenttask.Deps{Repo: repo, PubSub: pubsubSvc, Bus: bus, IDs: ids, Writers: crudCtrl, Names: taskAgentCtrl}, workspaceID, workspaceOwner, workspace)
+		tasks := agenttask.New(agenttask.Deps{Repo: repo, PubSub: pubsubSvc, Bus: bus, IDs: ids, Writers: crudCtrl, Names: taskAgentCtrl, Messages: addOnMessages}, workspaceID, workspaceOwner, workspace)
 
 		srv := mcp.NewWorkspaceServer(
 			workspaceID,
@@ -623,6 +630,7 @@ func New(cfg Config) (*App, error) {
 		srv.SetWorkspaceMission(agentWorkspace.Mission)
 		srv.SetAgentSessions(tasks.Sessions())
 		srv.SetTaskBodies(tasks.UpdateBody)
+		srv.Extend(addOnTools, addOnGets)
 		srv.StartPoller(tasks)
 		srv.StartPing()
 		return srv
@@ -673,6 +681,7 @@ func New(cfg Config) (*App, error) {
 		Repository: repo,
 		PubSub:     pubsubSvc,
 		IDGen:      ids,
+		Targets:    addOnTriggers(addOns),
 	})
 	if err := eventConsumer.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start event consumer")
@@ -773,6 +782,7 @@ func New(cfg Config) (*App, error) {
 
 		OpenAIAppsChallenge: cfg.MCP.OpenAIAppsChallenge,
 		TaskListeners:       taskListeners,
+		AddOns:              addOnSupervisorParts(addOns, taskAgentCtrl.Register),
 	}); err != nil {
 		return nil, fmt.Errorf("coremcp handler: %w", err)
 	}
@@ -1338,74 +1348,7 @@ func publicFilesFirst(mux, fiber http.Handler) http.Handler {
 
 // migratedModels is every table AutoMigrate keeps in step with its model.
 func migratedModels() []any {
-	return append([]any{
-		&model.Workspace{},
-		&model.Task{},
-		&model.Message{},
-		&model.Telemetry{},
-		&model.AppConfiguration{},
-		&model.MCPClient{},
-		&model.Agent{},
-		&model.AgentModel{},
-		&model.AgentEffort{},
-		&model.AgentMode{},
-		&model.AgentNote{},
-		&model.User{},
-		&model.SlackWorkspaceLink{},
-		&model.SlackTaskThread{},
-		&model.PushSubscription{},
-		&model.Event{},
-		&model.EventTrigger{},
-		&model.Workflow{},
-		&model.WorkflowStep{},
-		&model.ToolCall{},
-		&model.TaskPlan{},
-		&model.TaskAgentSession{},
-		&model.TaskStateTransition{},
-		&model.Memory{},
-		&model.Preset{},
-		&model.AccountSetting{},
-		&model.AccountExport{},
-		&model.GitHubInstallation{},
-		&model.GitLabConnection{},
-		&model.WorkspaceGitSync{},
-		&model.TeamWorkspaceGitSync{},
-		&model.Skill{},
-		&model.SkillFile{},
-		&model.SkillShare{},
-		&model.WorkspaceSkill{},
-		&model.PanoDoc{},
-		&model.PanoFile{},
-		&model.PanoComment{},
-		&model.PanoDocTask{},
-		&model.SiteShare{},
-		&model.Machine{},
-		&model.EnrolmentCode{},
-		&model.Session{},
-		&model.ForkFolder{},
-		&model.RevokedWorkspace{},
-		&model.HourlyTelemetry{},
-		&model.DailyTelemetry{},
-		&model.MonthlyTelemetry{},
-		&model.TelemetryAggregation{},
-		&model.TaskLatency{},
-		&model.HourlyTaskLatency{},
-		&model.DailyTaskLatency{},
-		&model.MonthlyTaskLatency{},
-		&model.Hook{},
-		&model.HookRegistration{},
-		&model.HookDelivery{},
-		&model.HookDeliveryKey{},
-		&model.Team{},
-		&model.TeamMember{},
-		&model.TeamInvitation{},
-		&model.WorkspaceShare{},
-		&model.TeamWorkspace{},
-		&model.TeamSkillChoice{},
-		&model.PanoDocShare{},
-		&model.TeamManagementActivity{},
-		&model.MemoryExclusion{},
-	}, addOnModels()...)
+	return append(model.Migrated(), addOnModels()...)
 }
 
 // teamMailer is the mailer team invitations are sent with; nil when email

@@ -14,6 +14,18 @@ import (
 // there, or no longer is.
 var ErrNotFound = errors.New("not found")
 
+// Refusal is what Host answers, as a *Refusal, for a change the server
+// refused for a reason a person should read: an account's limit, a
+// workspace that takes no new task, a field that is not valid. Status is
+// the HTTP status the server's own REST API answers it with, and Message
+// what it says there. Host answers any other error as it is.
+type Refusal struct {
+	Status  int
+	Message string
+}
+
+func (r *Refusal) Error() string { return r.Message }
+
 // Event is a change the server made: to a workspace, its tasks and their
 // messages, its Pano docs, its agents' sessions. An add-on reads them from
 // Host.Events.

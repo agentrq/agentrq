@@ -220,7 +220,7 @@ func (r *repository) ListPanoDocsNamingTasks(ctx context.Context, afterID int64,
 // docs, in one transaction: a doc that is gone or expired by now is
 // ErrNotFound, and no task is created.
 func (r *repository) CreateTaskLinkingPanoDoc(ctx context.Context, t model.Task, link model.PanoDocTask, now time.Time) (model.Task, error) {
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		if err := panoDocExists(tx, t.UserID, link.DocID, now); err != nil {
 			return err
 		}
@@ -285,7 +285,7 @@ func (r *repository) AddPanoComment(ctx context.Context, userID int64, c model.P
 // once this has committed.
 func (r *repository) DeletePanoDoc(ctx context.Context, userID, id int64) ([]string, error) {
 	var storageIDs []string
-	err := r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.change(ctx, func(tx *gorm.DB) error {
 		var d model.PanoDoc
 		err := tx.Select("id").Where("id = ? AND user_id = ?", id, userID).First(&d).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -306,13 +306,16 @@ func (r *repository) DeletePanoDoc(ctx context.Context, userID, id int64) ([]str
 		if err := tx.Where("doc_id = ?", id).Delete(&model.PanoDocTask{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("doc_id = ?", id).Delete(&model.PanoDocShare{}).Error; err != nil {
-			return err
-		}
 		if err := tx.Delete(&model.PanoDoc{}, id).Error; err != nil {
 			return err
 		}
-		return nil
+		// After the doc's row, whose lock an add-on's link to it may wait
+		// on, as its share with a team does: one made before is deleted
+		// here, and none can be made after.
+		if err := tx.Where("doc_id = ?", id).Delete(&model.PanoDocShare{}).Error; err != nil {
+			return err
+		}
+		return runHooks(hooks.panoDocUnshared, func(f func(*gorm.DB, int64, int64) error) error { return f(tx, 0, id) })
 	})
 	return storageIDs, err
 }

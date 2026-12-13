@@ -66,17 +66,22 @@ export function announceChanges(tool) {
  * @param {object} deps
  * @param {object} deps.api the API client
  * @param {import('vue-router').Router} deps.router
+ * @param {Array<object>} [deps.addOns] the add-ons that are on (src/addons.js)
  * @returns {Promise<{ status: string, registered: string[], refused: Array<object>, unregister: () => void }>}
  */
-export async function connectWebMCP({ api, router, context }) {
+export async function connectWebMCP({ api, router, context, addOns = [] }) {
   const controller = new AbortController()
+  const on = new Set(addOns.map((a) => a.name))
 
   const catalogue = createToolCatalogue({
     api,
+    addOns,
     // The route table has no catch-all, so an unknown path would push the
     // person onto a blank page; refusing it tells the agent its guess was wrong.
+    // So is a page of an add-on that is off, which draws nothing.
     navigate: (path) => {
-      if (!router.resolve(path).matched.length) {
+      const { matched } = router.resolve(path)
+      if (!matched.length || matched.some((r) => r.meta?.addOn && !on.has(r.meta.addOn))) {
         return Promise.reject(new Error(`No page at ${path}; see the navigate tool's description for the routes`))
       }
       return router.push(path)

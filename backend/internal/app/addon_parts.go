@@ -1,0 +1,172 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package app
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"slices"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	handlercoremcp "github.com/agentrq/agentrq/backend/internal/handler/coremcp"
+)
+
+// lowerName is a tool's or a trigger target's name: lower case letters.
+var lowerName = regexp.MustCompile(`^[a-z]{1,32}$`)
+
+// checkAddOnParts refuses the parts of add-on name that would clash with the
+// server's own, or with those of the add-ons built before it: a tool's name
+// on each server, and a trigger target's kind.
+func checkAddOnParts(name string, p addon.Parts, before []builtAddOn) error {
+	if err := checkAddOnTools(name, "workspace", p.WorkspaceTools, before); err != nil {
+		return err
+	}
+	if err := checkAddOnTools(name, "supervisor", p.SupervisorTools, before); err != nil {
+		return err
+	}
+	t := p.Triggers
+	if t == nil {
+		return nil
+	}
+	switch {
+	case !lowerName.MatchString(t.Kind):
+		return fmt.Errorf("add-on %s: trigger target %q is not a kind: lower case letters", name, t.Kind)
+	case t.Check == nil || t.Fire == nil:
+		return fmt.Errorf("add-on %s: trigger target %s needs Check and Fire", name, t.Kind)
+	case (t.Made == nil) != (t.Key == ""):
+		return fmt.Errorf("add-on %s: trigger target %s names Made and Key together, or neither", name, t.Kind)
+	}
+	for _, b := range before {
+		if b.parts.Triggers != nil && b.parts.Triggers.Kind == t.Kind {
+			return fmt.Errorf("add-on %s: %s already has the trigger target %s", name, b.name, t.Kind)
+		}
+	}
+	return nil
+}
+
+// checkAddOnTools refuses an add-on's tools on server that are not valid,
+// or whose name a tool of either server's own has, or another add-on's:
+// telemetry counts a call by the tool's name alone.
+func checkAddOnTools(name, server string, tools []addon.Tool, before []builtAddOn) error {
+	others := map[string]string{}
+	for _, b := range before {
+		for _, t := range slices.Concat(b.parts.WorkspaceTools, b.parts.SupervisorTools) {
+			others[t.Name] = b.name
+		}
+	}
+	seen := map[string]bool{}
+	for _, t := range tools {
+		switch {
+		case !lowerName.MatchString(t.Name):
+			return fmt.Errorf("add-on %s: %s tool %q is not a name: lower case letters", name, server, t.Name)
+		case mcp.ToolNameTaken(t.Name):
+			return fmt.Errorf("add-on %s: the workspace server has its own %s tool", name, t.Name)
+		case handlercoremcp.ToolNameTaken(t.Name):
+			return fmt.Errorf("add-on %s: the supervisor server has its own %s tool", name, t.Name)
+		case others[t.Name] != "":
+			return fmt.Errorf("add-on %s: %s already has a tool %s", name, others[t.Name], t.Name)
+		case seen[t.Name]:
+			return fmt.Errorf("add-on %s: it has the %s tool %s twice", name, server, t.Name)
+		case len(t.Actions) == 0:
+			return fmt.Errorf("add-on %s: %s tool %s has no actions", name, server, t.Name)
+		}
+		seen[t.Name] = true
+		actions := map[string]bool{}
+		for _, a := range t.Actions {
+			if a.Name == "" || a.Payload() == nil || actions[a.Name] {
+				return fmt.Errorf("add-on %s: %s tool %s's action %q is not made by NewToolAction, or is there twice", name, server, t.Name, a.Name)
+			}
+			actions[a.Name] = true
+		}
+	}
+	return nil
+}
+
+// addOnToolLabels are the labels telemetry counts the add-ons' tools under,
+// by the tool's name: <add-on>.<tool>.
+func addOnToolLabels(built []builtAddOn) map[string]string {
+	labels := map[string]string{}
+	for _, b := range built {
+		for _, t := range slices.Concat(b.parts.WorkspaceTools, b.parts.SupervisorTools) {
+			labels[t.Name] = b.name + "." + t.Name
+		}
+	}
+	return labels
+}
+
+// addOnHooks are the hooks of every add-on registered, on or off, in the
+// order they registered: an add-on's tables are there while it is off, and
+// its rows must follow the server's then too.
+func addOnHooks(all []addon.AddOn) []addon.Hooks {
+	hooks := make([]addon.Hooks, len(all))
+	for i, a := range all {
+		hooks[i] = a.Hooks
+	}
+	return hooks
+}
+
+// addOnTriggers are the add-ons' trigger targets.
+func addOnTriggers(built []builtAddOn) []*addon.TriggerTarget {
+	var targets []*addon.TriggerTarget
+	for _, b := range built {
+		if b.parts.Triggers != nil {
+			targets = append(targets, b.parts.Triggers)
+		}
+	}
+	return targets
+}
+
+// addOnCrud are the add-ons' parts the controller runs: every add-on hears
+// each message, in turn.
+func addOnCrud(built []builtAddOn) crud.AddOns {
+	var hear []func(context.Context, addon.Message)
+	for _, b := range built {
+		if b.parts.Messages != nil {
+			hear = append(hear, b.parts.Messages)
+		}
+	}
+	out := crud.AddOns{Triggers: addOnTriggers(built)}
+	if len(hear) > 0 {
+		out.Messages = func(ctx context.Context, m addon.Message) {
+			for _, f := range hear {
+				f(ctx, m)
+			}
+		}
+	}
+	return out
+}
+
+// addOnWorkspaceParts are the add-ons' parts of a workspace's server.
+func addOnWorkspaceParts(built []builtAddOn) ([]addon.Tool, []addon.WorkspaceGet) {
+	var tools []addon.Tool
+	var gets []addon.WorkspaceGet
+	for _, b := range built {
+		tools = append(tools, b.parts.WorkspaceTools...)
+		if b.parts.WorkspaceGet.Summary != "" || b.parts.WorkspaceGet.Text != nil {
+			gets = append(gets, b.parts.WorkspaceGet)
+		}
+	}
+	return tools, gets
+}
+
+// addOnSupervisorParts are the add-ons' parts of the supervisor's server,
+// the agents it names filed by register.
+func addOnSupervisorParts(built []builtAddOn, register func(context.Context, entity.TaskAgent) entity.TaskAgent) handlercoremcp.AddOns {
+	out := handlercoremcp.AddOns{RegisterTaskAgent: register}
+	for _, b := range built {
+		out.Tools = append(out.Tools, b.parts.SupervisorTools...)
+		if b.parts.SupervisorInstructions != "" {
+			out.Instructions = append(out.Instructions, b.parts.SupervisorInstructions)
+		}
+		if b.parts.Triggers != nil {
+			out.TriggerKinds = append(out.TriggerKinds, b.parts.Triggers.Kind)
+		}
+	}
+	return out
+}

@@ -66,6 +66,9 @@ type (
 		// TaskAgents names the agents in a task's history. Nil leaves them
 		// unnamed.
 		TaskAgents TaskAgentNames
+		// AddOns are the parts of the add-ons that are on the controller
+		// runs; none when empty.
+		AddOns AddOns
 	}
 
 	// TaskAgentNames is the part of the taskagent controller a task's
@@ -138,6 +141,7 @@ type (
 		gitBreakerMu   sync.Mutex
 		gitBreakers    map[string]gitBreaker
 		memoryPeers    MemoryPeers
+		addOns         AddOns
 	}
 
 	// MemoryPeers lists the members' workspaces whose memory userID's
@@ -177,6 +181,7 @@ func New(p Params) Controller {
 		gitSyncNotify:    make(chan struct{}, 1),
 		gitSyncDelay:     gitSyncDelay,
 		memoryPeers:      p.MemoryPeers,
+		addOns:           p.AddOns,
 	}
 }
 
@@ -231,6 +236,9 @@ type UserController interface {
 // TaskController defines task operations.
 type TaskController interface {
 	CreateTask(ctx context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error)
+	// CreateTaskStoring is CreateTask, calling store in the transaction that
+	// writes the task: an error from store creates nothing.
+	CreateTaskStoring(ctx context.Context, req entity.CreateTaskRequest, store TaskStore) (*entity.CreateTaskResponse, error)
 	GetTask(ctx context.Context, req entity.GetTaskRequest) (*entity.GetTaskResponse, error)
 	ListTaskToolCalls(ctx context.Context, req entity.ListTaskToolCallsRequest) (*entity.ListTaskToolCallsResponse, error)
 	GetTaskPlan(ctx context.Context, req entity.GetTaskPlanRequest) (*entity.GetTaskPlanResponse, error)

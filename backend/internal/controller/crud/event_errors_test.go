@@ -118,6 +118,7 @@ func TestListEventTriggers_RepositoryError(t *testing.T) {
 
 func TestUpdateEventTrigger_WorkspaceAccessCheckFails(t *testing.T) {
 	e := newTestController(t)
+	e.repo.EXPECT().GetEventTrigger(gomock.Any(), int64(200), testUserID).Return(model.EventTrigger{ID: 200, EventID: 100}, nil)
 	e.repo.EXPECT().CheckWorkspaceAccess(gomock.Any(), int64(10), testUserID).Return(false, errEventDBDown)
 
 	_, err := e.controller.UpdateEventTrigger(context.Background(), entity.UpdateEventTriggerRequest{

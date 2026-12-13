@@ -6,7 +6,10 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { createApp, h, reactive } from 'vue'
 
 const serverOrigin = vi.fn()
-vi.mock('../src/api', () => ({ serverOrigin: (...args) => serverOrigin(...args) }))
+const fetchUser = vi.fn()
+vi.mock('../src/api', () => ({ serverOrigin: (...args) => serverOrigin(...args), fetchUser: () => fetchUser() }))
+// addOnFixture.js's "boards", whose board pages the panel lists with the issues while it is on.
+vi.mock('../addons/index.js', async () => ({ default: [(await import('./addOnFixture.js')).boards] }))
 
 const { default: TaskLinksPanel } = await import('../src/components/TaskLinksPanel.vue')
 const { panelLinkFromEvent } = await import('../src/composables/useMarkdownLinks')
@@ -31,6 +34,8 @@ function mount(task, { taskId = 't1', pinned = false, panoDocs } = {}) {
 beforeEach(() => {
   serverOrigin.mockReset()
   serverOrigin.mockResolvedValue(window.location.origin)
+  fetchUser.mockReset()
+  fetchUser.mockResolvedValue({ addons: [] })
 })
 
 afterEach(() => {
@@ -147,6 +152,27 @@ describe('TaskLinksPanel', () => {
     expect(issue.querySelector('[data-testid="task-links-github"]')).not.toBeNull()
     issue.click()
     expect(state.followed).toBe(1)
+  })
+
+  it('lists an add-on\'s page that is on with the issues, routed in the app', async () => {
+    fetchUser.mockResolvedValue({ addons: ['boards'] })
+    const { q, state } = mount({ body: `See [Crash on save](${window.location.origin}/teams/tm1/boards/B-42) and https://github.com/agentrq/agentrq/issues/1447`, messages: [] })
+    await settle()
+    expect(q('task-links-summary').textContent).toBe('· Crash on save · agentrq#1447')
+    q('task-links-toggle').click()
+    await settle()
+    const [board] = q('task-links-issue').querySelectorAll('a')
+    expect(board.getAttribute('data-to')).toBe('/teams/tm1/boards/B-42')
+    expect(board.textContent.trim()).toBe('Crash on save')
+    board.click()
+    expect(state.followed).toBe(1)
+  })
+
+  it('lists an add-on\'s page as any other while the add-on is off', async () => {
+    const { q } = mount({ body: `${window.location.origin}/teams/tm1/boards/B-42`, messages: [] })
+    await settle()
+    expect(q('task-links-issue')).toBeNull()
+    expect(q('task-links-summary').textContent).toBe('· B 42')
   })
 
   it('shows an Actions run as a short GitHub chip, like a pull request', async () => {

@@ -22,7 +22,7 @@ func FromTeamWorkspaceEntityToOwnerView(w entity.TeamWorkspace) view.TeamOwner {
 
 // FromTeamWorkspaceEntityToView is a workspace as a team sees it.
 func FromTeamWorkspaceEntityToView(w entity.TeamWorkspace) view.TeamWorkspace {
-	v := view.TeamWorkspace{ID: id62(w.ID), Name: w.Name, SharedName: w.SharedName, Owner: FromTeamWorkspaceEntityToOwnerView(w)}
+	v := view.TeamWorkspace{ID: id62(w.ID), Name: w.Name, SharedName: w.SharedName, Owner: FromTeamWorkspaceEntityToOwnerView(w), Tasks: w.Tasks}
 	if w.TeamWorkspaceID != 0 {
 		v.TeamWorkspaceID = id62(w.TeamWorkspaceID)
 	}

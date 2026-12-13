@@ -12,8 +12,9 @@
 //
 // An add-on's config block is seeded, and so listed on the admin's config
 // page, like core's. Its enabled field is what turns it on: Build runs only
-// then, at start. Its tables are migrated whether it is on or not, so turning
-// it on needs nothing else.
+// then, at start. Its tables are migrated, and its Hooks run, whether it is
+// on or not, so its rows stay true to the server's and turning it on needs
+// nothing else.
 package addon
 
 import (
@@ -51,6 +52,10 @@ type AddOn struct {
 	Defaults []byte
 	// Models are the add-on's tables, migrated with core's.
 	Models []any
+	// Hooks are the add-on's part in the server's own changes. They run
+	// whether the add-on is on or not, as its tables are there either way:
+	// its rows follow the server's even while it is off.
+	Hooks Hooks
 	// Check refuses a config the add-on would not start with; nil accepts
 	// any. It runs whether the add-on is on or not, so an admin cannot save
 	// a block that would stop the next start.
@@ -129,6 +134,29 @@ type Host struct {
 	// Count counts one of the add-on's Telemetry actions; a name it does
 	// not list is counted as unknown.
 	Count func(ctx context.Context, c Count)
+	// Caller is who makes the change ctx carries: a request to one of the
+	// add-on's routes, a call of one of its tools, or a hook's
+	// tx.Statement.Context.
+	Caller func(ctx context.Context) Caller
+	// CreateTask creates a task as the server creates any, and calls store
+	// in the transaction that saves it, the task's row written and held:
+	// the add-on's rows that name it are saved with it or not at all, and
+	// an error from store is CreateTask's, as it is. Its events follow once
+	// it commits. The server's refusal is a *Refusal, a workspace the user
+	// may not open ErrNotFound.
+	CreateTask func(ctx context.Context, t NewTask, store func(tx *gorm.DB, t Task) error) (Task, error)
+	// AgentNames names the agents a change was put down to (Caller's
+	// AgentID, Message's), by id, as the server names them: one just
+	// registered too, before its row is written. An id it does not know is
+	// left out.
+	AgentNames func(ctx context.Context, agentIDs []int64) (map[int64]string, error)
+	// Live tells the user's open pages of a change, on this instance, as
+	// the server tells its own; Listening is whether any page of the user's
+	// is open, and AnyListening whether any page at all is, so that an
+	// add-on finds whom to tell only when someone listens.
+	Live         func(userID int64, e LiveEvent)
+	Listening    func(userID int64) bool
+	AnyListening func() bool
 }
 
 // Parts are what an add-on adds to the server. Their zero value adds
@@ -140,6 +168,20 @@ type Parts struct {
 	Start func(ctx context.Context) error
 	// Stop waits for that work to finish, within ctx.
 	Stop func(ctx context.Context) error
+	// Messages hears each message saved on a task, once it is: a reply, an
+	// edit, or a card updated in place, which carries only the card.
+	Messages func(ctx context.Context, m Message)
+	// WorkspaceTools are added to every workspace's MCP server, and
+	// WorkspaceGet to its workspace tool's get action.
+	WorkspaceTools []Tool
+	WorkspaceGet   WorkspaceGet
+	// SupervisorTools are added to the account's supervisor server, and
+	// SupervisorInstructions is a line of that server's instructions' list
+	// of tools.
+	SupervisorTools        []Tool
+	SupervisorInstructions string
+	// Triggers let an event trigger make the add-on's work; nil makes none.
+	Triggers *TriggerTarget
 }
 
 var (

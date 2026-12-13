@@ -17,6 +17,7 @@
         <TeamNameEditor :team="team" input-class="text-lg md:text-2xl h-9 font-black" />
       </h1>
       <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">Team settings · {{ members.length }} {{ members.length === 1 ? 'member' : 'members' }}</p>
+      <component :is="part" v-for="(part, i) in addOnParts" :key="i" :team="team" />
     </div>
 
     <div class="flex-1 px-4 pb-20 min-w-0">
@@ -164,7 +165,12 @@ import InviteLinkModal from '../components/InviteLinkModal.vue';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
 import TeamNameEditor from '../components/TeamNameEditor.vue';
+import { teamSettingsParts, useAddOns } from '../addons';
 import WorkspaceSharing from '../components/WorkspaceSharing.vue';
+
+// The add-ons' parts of the header, of those that are on.
+const addOns = useAddOns();
+const addOnParts = computed(() => teamSettingsParts(addOns.value));
 
 const TABS = [
   { id: 'members', label: 'Members', icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z' },
