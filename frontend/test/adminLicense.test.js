@@ -137,6 +137,38 @@ describe('AdminLicensePanel', () => {
     expect(JSON.parse(seen[1].init.body)).toEqual({ value: { edition: 'agplv3', key: '' } })
     expect(saved).toHaveBeenCalledWith({ key: 'license', value: { edition: 'agplv3', key: '' } })
     expect(q(el, 'license-status').dataset.status).toBe('notNeeded')
+    expect(q(el, 'license-cancel').disabled).toBe(true)
+  })
+
+  it('cancels back to the license as stored, and a save moves what Cancel puts back', async () => {
+    serve({
+      [`GET ${LICENSE}`]: [[OK, 200], [OK, 200]],
+      [`PUT ${CONFIGS}/license`]: [[{ key: 'license', value: { edition: 'commercial', key: 'k2' } }, 200], [{}, 200]],
+    })
+    const el = await mount(AdminLicensePanel, { block: { edition: 'polyform-noncommercial', key: 'k1' } })
+    expect(q(el, 'sticky-actions').contains(q(el, 'license-save'))).toBe(true)
+    expect(q(el, 'license-cancel').disabled).toBe(true)
+    await typeKey(el, 'k9')
+    expect(q(el, 'license-cancel').disabled).toBe(false)
+    await pick(el, 'agplv3')
+    expect(q(el, 'license-cancel').disabled).toBe(false)
+    q(el, 'license-cancel').click()
+    await nextTick()
+    expect(q(el, 'license-edition-polyform-noncommercial').querySelector('input').checked).toBe(true)
+    expect(q(el, 'license-key').value).toBe('k1')
+
+    await pick(el, 'commercial')
+    await typeKey(el, 'k2')
+    q(el, 'license-save').click()
+    await settle()
+    await nextTick()
+    expect(q(el, 'license-cancel').disabled).toBe(true)
+
+    // A stored block with nothing in it is the AGPLv3.
+    q(el, 'license-save').click()
+    await settle()
+    await nextTick()
+    expect(q(el, 'license-cancel').disabled).toBe(false)
   })
 
   it('needs a key for a licensed edition, and shows what the server refused', async () => {
@@ -218,6 +250,7 @@ describe('AdminSetupView', () => {
     })
     const el = await mount(AdminSetupView)
     expect(q(el, 'license-save').textContent.trim()).toBe('Save and continue')
+    expect(q(el, 'license-cancel')).toBeNull()
     q(el, 'license-save').click()
     await settle()
     expect(replace).toHaveBeenCalledWith('/admin/stats')

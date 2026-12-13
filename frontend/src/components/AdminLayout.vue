@@ -19,11 +19,12 @@
     </button>
     <div v-if="menuOpen" data-test="admin-menu-overlay" @click="menuOpen = false" class="md:hidden fixed inset-0 bg-black/70 backdrop-blur-sm z-[90]"></div>
 
-    <nav :class="[
-        menuOpen ? 'flex w-[280px] shadow-2xl' : 'hidden w-64',
-        'md:flex md:w-64 md:shadow-none fixed inset-y-0 left-0 z-[100] md:relative bg-white md:bg-zinc-100 dark:bg-zinc-950 shrink-0 flex-col h-full p-4 max-md:pt-[calc(1rem+env(safe-area-inset-top))] max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]',
+    <nav data-test="admin-nav" :class="[
+        menuOpen ? 'flex w-[280px] shadow-2xl' : 'hidden',
+        narrow ? 'md:w-16 px-2 py-4' : 'md:w-64 p-4',
+        'md:flex md:shadow-none fixed inset-y-0 left-0 z-[100] md:relative bg-white md:bg-zinc-100 dark:bg-zinc-950 shrink-0 flex-col h-full transition-all duration-300 ease-in-out max-md:pt-[calc(1rem+env(safe-area-inset-top))] max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]',
       ]">
-      <div class="flex items-center gap-2.5 p-1 pb-1">
+      <div :class="['flex p-1 pb-1', narrow ? 'flex-col items-center gap-2' : 'items-center gap-2.5']">
         <div class="w-8 h-8 flex items-center justify-center shrink-0">
           <svg viewBox="0 0 24 24" class="w-6 h-6 text-gray-700 dark:text-zinc-100" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
@@ -32,39 +33,53 @@
             <path d="M9.5 12h5" />
           </svg>
         </div>
-        <span class="text-sm font-bold text-gray-800 dark:text-zinc-200">AgentRQ</span>
+        <span v-if="!narrow" class="grow text-sm font-bold text-gray-800 dark:text-zinc-200">AgentRQ</span>
+        <!-- Collapsed at first, as the app's own sidebar is. -->
+        <button data-test="admin-collapse" type="button" @click="collapsed = !collapsed"
+          class="hidden md:inline-flex items-center justify-center text-gray-500 hover:text-gray-900 dark:hover:text-white size-8 transition-all duration-200 shrink-0 rounded-sm hover:bg-gray-100 dark:hover:bg-zinc-800"
+          :title="collapsed ? 'Expand sidebar' : 'Collapse sidebar'" :aria-label="collapsed ? 'Expand sidebar' : 'Collapse sidebar'">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+            :class="['transition-transform duration-300', collapsed ? 'rotate-180' : '']" aria-hidden="true">
+            <path d="m15 18-6-6 6-6" />
+          </svg>
+        </button>
       </div>
 
-      <div class="flex-1 min-h-0 overflow-y-auto px-2 mt-5 space-y-0.5">
-        <div class="p-2">
+      <div :class="['flex-1 min-h-0 overflow-y-auto mt-5 space-y-0.5', narrow ? '' : 'px-2']">
+        <div v-if="!narrow" class="p-2">
           <span class="text-[11px] font-medium text-gray-500 dark:text-zinc-400">Admin</span>
         </div>
         <router-link v-for="item in ADMIN_PAGES" :key="item.to" :to="item.to" @click="menuOpen = false"
-          class="flex items-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
-          :class="route.path === item.to
+          :title="narrow ? item.label : undefined" :aria-label="item.label"
+          class="flex items-center gap-2.5 py-1.5 text-xs transition-all duration-150 rounded-md"
+          :class="[narrow ? 'justify-center px-2' : 'px-2', route.path === item.to
             ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white'
-            : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'">
+            : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50']">
           <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" :d="item.icon" />
           </svg>
-          <span>{{ item.label }}</span>
+          <span v-if="!narrow">{{ item.label }}</span>
         </router-link>
       </div>
 
-      <button data-test="admin-logout" type="button" @click="signOut"
-        class="mx-2 flex items-center gap-2.5 px-2 py-1.5 text-xs rounded-md text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50 transition-all duration-150">
+      <button data-test="admin-logout" type="button" @click="signOut" :title="narrow ? 'Sign out' : undefined" aria-label="Sign out"
+        :class="narrow ? 'justify-center' : 'mx-2'"
+        class="flex items-center gap-2.5 px-2 py-1.5 text-xs rounded-md text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50 transition-all duration-150">
         <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15M12 9l-3 3m0 0l3 3m-3-3h12.75" />
         </svg>
-        <span>Sign out</span>
+        <span v-if="!narrow">Sign out</span>
       </button>
     </nav>
 
     <main class="grow min-w-0 min-h-0 flex flex-col md:py-4 md:pr-4">
-      <div class="h-full overflow-y-auto min-w-0 md:rounded-sm page-surface md:border border-gray-200 dark:border-zinc-800 no-scrollbar">
-        <div class="px-2 pt-4 pb-6 md:p-4 h-full flex flex-col">
+      <!-- The page scrolls inside its surface, as the app's own pages do; a
+           fill page scrolls its own parts, keeping its header and actions put. -->
+      <div data-test="admin-surface" :class="['h-full min-w-0 min-h-0 md:rounded-sm page-surface md:border border-gray-200 dark:border-zinc-800 no-scrollbar', fill ? 'overflow-hidden' : 'overflow-y-auto']">
+        <!-- Phones keep clear of the floating Menu button at the bottom. -->
+        <div :class="['px-2 pt-4 md:p-4 h-full min-h-0 flex flex-col', fill ? 'pb-14' : 'pb-6']">
           <!-- A licensed edition whose key does not hold, on every admin page. -->
-          <div v-if="licenseProblem" data-test="admin-license-banner" class="px-4 mb-4">
+          <div v-if="licenseProblem" data-test="admin-license-banner" class="px-4 mb-4 shrink-0">
             <router-link to="/admin/config"><LicenseStatusNote :status="license" /></router-link>
           </div>
           <slot />
@@ -87,8 +102,16 @@ const ADMIN_PAGES = [
   { to: '/admin/config', label: 'Config', icon: 'M10.5 6h9.75M10.5 6a1.5 1.5 0 11-3 0m3 0a1.5 1.5 0 10-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-9.75 0h9.75' },
 ]
 
+defineProps({
+  /** The page fills the surface and scrolls its own parts. */
+  fill: { type: Boolean, default: false },
+})
+
 const route = useRoute()
 const menuOpen = ref(false)
+const collapsed = ref(true)
+// The open phone drawer always shows the labels.
+const narrow = computed(() => collapsed.value && !menuOpen.value)
 const router = useRouter()
 
 const emit = defineEmits(['sign-out'])

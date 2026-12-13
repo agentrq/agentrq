@@ -5,7 +5,7 @@
 -->
 
 <template>
-  <div class="flex flex-col gap-6" data-test="license-panel">
+  <div class="flex flex-col gap-6 flex-1" data-test="license-panel">
     <LicenseStatusNote :status="status" />
 
     <fieldset class="flex flex-col gap-3">
@@ -40,11 +40,14 @@
 
     <div v-if="error" data-test="license-error" role="alert" :class="ERROR">{{ error }}</div>
 
-    <div class="flex justify-end">
+    <StickyActions>
+      <button v-if="cancellable" type="button" data-test="license-cancel" :disabled="busy || !changed" @click="cancel" :class="SECONDARY_BUTTON">
+        Cancel
+      </button>
       <button type="button" data-test="license-save" :disabled="busy || !edition || (needsKey && !key)" @click="save" :class="PRIMARY_BUTTON">
         {{ saveLabel }}
       </button>
-    </div>
+    </StickyActions>
   </div>
 </template>
 
@@ -56,13 +59,16 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import LicenseStatusNote from './LicenseStatusNote.vue'
-import { ERROR, FIELD, HELP, LABEL, PRIMARY_BUTTON } from '../utils/formStyles'
+import StickyActions from './StickyActions.vue'
+import { ERROR, FIELD, HELP, LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { fetchAdminLicense, updateAdminConfiguration } from '../api'
 
 const props = defineProps({
   /** The license block as stored: { edition, key }. */
   block: { type: Object, required: true },
   saveLabel: { type: String, default: 'Save' },
+  /** Offers Cancel, which puts back the license as stored. */
+  cancellable: { type: Boolean, default: true },
 })
 const emit = defineEmits(['saved'])
 
@@ -73,7 +79,10 @@ const EDITIONS = [
     title: 'GNU AGPLv3',
     summary: 'Free for any use, commercial too, as long as you share the source of any change you make with the people who use your server.',
     includes: ['AgentRQ itself, with no limit on accounts or agents', 'No license key'],
-    excludes: ['Commercial use of the Pro add-ons, which need a license of their own'],
+    excludes: [
+      'Commercial use of the Pro add-ons, which need a license of their own',
+      'Scaling out across several instances: the server runs as one',
+    ],
     url: 'https://www.gnu.org/licenses/agpl-3.0.html',
   },
   {
@@ -81,7 +90,11 @@ const EDITIONS = [
     title: 'PolyForm Noncommercial 1.0.0',
     summary: 'For noncommercial use only: personal projects, research, hobbies, charities, schools and public bodies.',
     includes: ['AgentRQ itself, and the Pro add-ons the key names', 'The accounts and running agents the key allows, if it sets a limit'],
-    excludes: ['Any commercial use', 'Use after the key expires: the server locks 7 days later'],
+    excludes: [
+      'Any commercial use',
+      'Scaling out across several instances: the server runs as one',
+      'Use after the key expires: the server locks 7 days later',
+    ],
     url: 'https://polyformproject.org/licenses/noncommercial/1.0.0/',
   },
   {
@@ -92,6 +105,7 @@ const EDITIONS = [
       'No restriction on use while the key is current, commercial use included',
       'AgentRQ itself, and the Pro add-ons the key names',
       'The accounts and running agents the key allows, if it sets a limit',
+      'Horizontal autoscaling across many instances, with an additional component on purchase',
     ],
     excludes: ['Use after the key expires: the server locks 7 days later'],
     url: 'https://agentrq.com',
@@ -99,13 +113,22 @@ const EDITIONS = [
 ]
 
 const router = useRouter()
-const edition = ref(props.block.edition || 'agplv3')
-const key = ref(props.block.key || '')
+// The license as stored, which Cancel puts back and a save moves on.
+const stored = ref({ edition: props.block.edition || 'agplv3', key: props.block.key || '' })
+const edition = ref(stored.value.edition)
+const key = ref(stored.value.key)
 const status = ref(null)
 const busy = ref(false)
 const error = ref('')
 
 const needsKey = computed(() => edition.value !== 'agplv3')
+const changed = computed(() => edition.value !== stored.value.edition || (needsKey.value && key.value !== stored.value.key))
+
+function cancel() {
+  edition.value = stored.value.edition
+  key.value = stored.value.key
+  error.value = ''
+}
 
 async function loadStatus() {
   const s = await fetchAdminLicense()
@@ -119,6 +142,7 @@ async function save() {
   try {
     const saved = await updateAdminConfiguration('license', { edition: edition.value, key: needsKey.value ? key.value : '' })
     if (saved === null) return router.replace('/admin/login')
+    stored.value = { edition: saved.value?.edition || 'agplv3', key: saved.value?.key || '' }
     await loadStatus()
     emit('saved', saved)
   } catch (err) {
