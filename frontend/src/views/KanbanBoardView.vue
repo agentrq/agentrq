@@ -200,7 +200,6 @@ import { readCachedTasks, readAllCachedTasks, shouldPaintCache } from '../compos
 import { taskAccentClass } from '../composables/useTaskStatusStyle';
 import { cardFooter, timingAfterMove } from '../composables/useCardTiming';
 import { getOrder, sortColumn, orderBetween } from '../composables/useKanbanOrder';
-import { useKanbanScheduled } from '../composables/useKanbanScheduled';
 import { useCron } from '../composables/useCron';
 import LoadMoreButton from '../components/LoadMoreButton.vue';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
@@ -296,8 +295,7 @@ const handleAction = async (task, action) => {
 // sorted newest first, not by hand (see useKanbanOrder), so a drop within it
 // does nothing and completed/rejected cards keep their exact status.
 // Scheduled ('cron') tasks are templates with a status that never changes, so
-// their column takes no drag in or out. A workspace's board always shows it;
-// the board of every workspace, where the list runs long, only once its toggle is on.
+// their column takes no drag in or out. Every board shows it.
 const allColumns = [
   { id: 'scheduled', title: 'Scheduled', statuses: ['cron'], locked: true, dot: 'bg-cyan-300 shadow-[0_0_8px_rgba(103,232,249,0.4)]' },
   { id: 'notstarted', title: 'Not Started', statuses: ['notstarted'], dropStatus: 'notstarted', dot: 'bg-gray-400 dark:bg-zinc-500' },
@@ -306,9 +304,8 @@ const allColumns = [
   { id: 'done', title: 'Done', statuses: ['completed', 'rejected'], dropStatus: 'completed', sortBy: 'recent', dot: 'bg-green-500' },
 ];
 
-const { showScheduled } = useKanbanScheduled();
 // Hidden while a card's chat is open beside the board, which needs the room.
-const scheduledShown = computed(() => !route.params.taskId && (!isGlobal.value || showScheduled.value));
+const scheduledShown = computed(() => !route.params.taskId);
 const columns = computed(() => allColumns.filter(c => c.id !== 'scheduled' || scheduledShown.value));
 const columnById = Object.fromEntries(allColumns.map(c => [c.id, c]));
 
@@ -725,7 +722,7 @@ watch([workspaceId, teamId, teamFilters], () => {
   loadAll();
 });
 
-// Turned on after the board loaded: the column fetches its own tasks.
+// Back once the chat beside the board closes: the column fetches its own tasks.
 watch(scheduledShown, (on) => {
   if (on) loadColumn('scheduled');
 });
