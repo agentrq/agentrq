@@ -135,6 +135,29 @@ serves, and the signed calls it accepts and makes.
     `{"error":"cluster_event_invalid"}`. Success is `204`, after
     `Bus.Deliver`, which **never forwards again**, or two instances without a
     page open would bounce an event forever.
+- **CRUD events for an account owned elsewhere** run their in-memory
+  consumers on the owner: the supervisor's task listens and allow-all, which
+  hold state only where the account's MCP sessions are. In cluster mode the
+  node subscribes to the CRUD topic itself (`homeCRUD`), and queues each task
+  or message event whose `userId` is outside the owned set; every other
+  consumer still runs once, here. As for live events, 4 workers, each with a
+  queue of 256 picked by the same account hash, send them in order per
+  account, through the cluster proxy, to the owner's `POST /internal/v1/crud`,
+  with `X-AgentRQ-Account`; a 3 s call, and a drop, counted, when a queue is
+  full or a call failed.
+  - The body is
+    `{"account":"<decimal>","origin":"<instance id>","action":<n>,"workspaceId":"<decimal, omitted for none>","resourceType":<n>,"resourceId":"<decimal>"}`,
+    `action` and `resourceType` being the event's own codes. An account
+    other than the signed `X-AgentRQ-Account` answers `400`
+    `{"error":"cluster_account_mismatch"}`, a body it cannot read `400`
+    `{"error":"cluster_event_invalid"}`. Success is `204`, and the consumers
+    run after it.
+  - **A received event never enters the CRUD topic**: push, email, Slack,
+    telemetry, add-on events and named events would run twice, and it would
+    be forwarded again. A copy whose `origin` is this instance already ran
+    here, and is dropped.
+  - Counted in `agentrq_cluster_crud_events_total{result}`: `forwarded`,
+    `applied`, `dropped_self`, `dropped_overflow`, `dropped_failed`.
 - **Gate an event on `Bus.Listening`/`AnyListening`, never
   `UserSubscribed`**: in cluster mode they are true for an account owned
   elsewhere, and always, respectively. A check of pages open here alone

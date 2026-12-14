@@ -138,6 +138,10 @@ type clusterNode struct {
 	// events sends the bus's events for accounts owned elsewhere to their
 	// owner.
 	events *eventForwarder
+	// crud sends CRUD events for accounts owned elsewhere to their owner;
+	// nil until homeCRUD.
+	crud       *crudForwarder
+	instanceID string
 }
 
 // clusterHeld is what an instance holds for an account in its own memory,
@@ -174,14 +178,15 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 	})
 
 	return &clusterNode{
-		internal: internal,
-		listener: ln,
-		owned:    owned,
-		proxy:    proxy,
-		record:   clusteraccount.New(owned, clients.Trusted),
-		routes:   routes,
-		metrics:  m,
-		events:   events,
+		internal:   internal,
+		listener:   ln,
+		owned:      owned,
+		proxy:      proxy,
+		record:     clusteraccount.New(owned, clients.Trusted),
+		routes:     routes,
+		metrics:    m,
+		events:     events,
+		instanceID: cl.InstanceID,
 	}, nil
 }
 
@@ -228,6 +233,9 @@ func releaseAccount(held clusterHeld, owned ownedaccounts.Controller, m *cluster
 // shutdown.
 func (n *clusterNode) serve() {
 	n.events.start()
+	if n.crud != nil {
+		n.crud.start()
+	}
 	go n.listen()
 }
 
@@ -244,6 +252,9 @@ func (n *clusterNode) shutdown(ctx context.Context) error {
 	err := n.internal.ShutdownWithContext(ctx)
 	_ = n.listener.Close()
 	n.events.stop()
+	if n.crud != nil {
+		n.crud.stop()
+	}
 	return err
 }
 
@@ -262,6 +273,7 @@ type clusterMetrics struct {
 	labelReads     *prometheus.CounterVec
 	daemonRefusals prometheus.Counter
 	events         *prometheus.CounterVec
+	crudEvents     *prometheus.CounterVec
 	registerer     prometheus.Registerer
 }
 
@@ -317,13 +329,26 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	for _, result := range []string{eventForwarded, eventDelivered, eventDroppedOverflow, eventDroppedFailed} {
 		m.events.WithLabelValues(result)
 	}
-	registerer.MustRegister(m.refusals, m.proxyCalls, m.fanoutCalls, m.slackCalls, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.events)
+	m.crudEvents = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_crud_events_total",
+		Help: "CRUD events for accounts owned elsewhere, whose in-memory consumers run on the owner, by result: forwarded; applied here from another instance; dropped_self, made here; dropped_overflow, the queue full; dropped_failed, the proxy call failed.",
+	}, []string{"result"})
+	for _, result := range []string{crudForwarded, crudApplied, crudDroppedSelf, crudDroppedOverflow, crudDroppedFailed} {
+		m.crudEvents.WithLabelValues(result)
+	}
+	registerer.MustRegister(m.refusals, m.proxyCalls, m.fanoutCalls, m.slackCalls, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.events, m.crudEvents)
 	return m
 }
 
 func (m *clusterMetrics) event(result string) {
 	if m.events != nil {
 		m.events.WithLabelValues(result).Inc()
+	}
+}
+
+func (m *clusterMetrics) crudEvent(result string) {
+	if m.crudEvents != nil {
+		m.crudEvents.WithLabelValues(result).Inc()
 	}
 }
 

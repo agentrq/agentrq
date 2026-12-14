@@ -1015,6 +1015,10 @@ func New(cfg Config) (*App, error) {
 	inboundSlack := slackCtrl
 	if cluster != nil {
 		inboundSlack = cluster.homeSlack(slackCtrl, repo)
+		// The CRUD consumers that hold memory run on the account's owner too.
+		if err := cluster.homeCRUD(pubsubSvc, crudInMemory(repo, taskListeners, mcpManager)); err != nil {
+			return nil, err
+		}
 	}
 	handlerslack.New(handlerslack.Params{
 		SlackCtrl: inboundSlack,

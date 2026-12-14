@@ -26,3 +26,13 @@ type ClusterDeliverRequest struct {
 	// Event is the event's JSON, compact, as the bus sends it.
 	Event []byte
 }
+
+// ClusterCRUDRequest is a CRUD event one instance sends, through the cluster
+// proxy, to the instance that owns its account, so the consumers that hold
+// state in memory run there.
+type ClusterCRUDRequest struct {
+	// Origin is the instance the event was made on.
+	Origin string
+	// Event is the event; its UserID is the account it is for.
+	Event CRUDEvent
+}

@@ -264,7 +264,7 @@ func TestClusterModeOffAddsNothing(t *testing.T) {
 		t.Fatalf("the internal address is taken: %v", err)
 	}
 	_ = ln.Close()
-	for _, path := range []string{"/internal/v1/ping", "/internal/v1/connections", "/internal/v1/accounts/" + testClusterAccount + "/release", "/internal/v1/deliver", "/api/v1/events/stream"} {
+	for _, path := range []string{"/internal/v1/ping", "/internal/v1/connections", "/internal/v1/accounts/" + testClusterAccount + "/release", "/internal/v1/deliver", "/internal/v1/crud", "/api/v1/events/stream"} {
 		code, body := proxiedGet(t, a, path)
 		if strings.Contains(body, `"instanceId"`) || strings.Contains(body, `"byAccount"`) {
 			t.Errorf("GET %s = %d %s: an internal route is served", path, code, body)
