@@ -5,6 +5,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterclient"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -247,6 +249,11 @@ func TestClusterModeOffAddsNothing(t *testing.T) {
 	if a.cluster != nil {
 		t.Fatal("cluster mode off built the cluster node")
 	}
+	// The bus forwards nothing: an event with no page open here is dropped,
+	// as before cluster mode.
+	if a.bus.Forwarding() {
+		t.Error("cluster mode off set a forwarder on the bus")
+	}
 	if listening(addr) {
 		t.Errorf("something listens on %s", addr)
 	}
@@ -255,7 +262,7 @@ func TestClusterModeOffAddsNothing(t *testing.T) {
 		t.Fatalf("the internal address is taken: %v", err)
 	}
 	_ = ln.Close()
-	for _, path := range []string{"/internal/v1/ping", "/internal/v1/accounts/" + testClusterAccount + "/release", "/api/v1/events/stream"} {
+	for _, path := range []string{"/internal/v1/ping", "/internal/v1/accounts/" + testClusterAccount + "/release", "/internal/v1/deliver", "/api/v1/events/stream"} {
 		code, body := proxiedGet(t, a, path)
 		if strings.Contains(body, `"instanceId"`) {
 			t.Errorf("GET %s = %d %s: the ping is served", path, code, body)
@@ -329,6 +336,16 @@ func TestClusterModeOn(t *testing.T) {
 		t.Errorf("unsigned ping = %d %q", code, body)
 	}
 
+	// A forwarded event is delivered here.
+	deliver := []byte(`{"account":"` + testClusterAccount + `","event":{"type":"x"}}`)
+	req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/internal/v1/deliver", bytes.NewReader(deliver))
+	req.Header = signer.Sign(context.Background(), http.MethodPost, "/internal/v1/deliver", testClusterAccount, deliver)
+	if res, err := http.DefaultClient.Do(req); err != nil || res.StatusCode != http.StatusNoContent {
+		t.Errorf("deliver = %v %v", res, err)
+	} else {
+		res.Body.Close()
+	}
+
 	// Slack's routes are served in cluster mode too.
 	if code, _ := proxiedGet(t, a, "/slack/events"); code != http.StatusMethodNotAllowed {
 		t.Errorf("GET /slack/events = %d, want Slack's own 405", code)
@@ -350,7 +367,7 @@ func TestClusterModeOn(t *testing.T) {
 		t.Error("a Fiber route did not record the account")
 	}
 	// Anyone but the proxy is not believed.
-	req := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/workspaces", nil)
+	req = httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/workspaces", nil)
 	req.RemoteAddr = "198.51.100.7:40000"
 	req.Header.Set(clusterauth.HeaderAccount, "99")
 	// Naming the proxy in the forwarding headers does not make it the proxy.
@@ -403,6 +420,8 @@ func TestClusterModeOn(t *testing.T) {
 		"agentrq_cluster_owned_accounts{app_version=",
 		`agentrq_cluster_internal_refusals_total{app_version=`,
 		`reason="protocol"} 2`, // the unsigned ping and release
+		`result="delivered"} 1`,
+		`result="dropped_overflow"} 0`,
 		`agentrq_cluster_released_total{app_version=`,
 		`kind="acp_link"} 0`,
 		`kind="mcp_server"} 0`,
@@ -489,7 +508,7 @@ func TestAFailedStartReleasesTheInternalAddress(t *testing.T) {
 // A listener that cannot serve is logged, not a panic.
 func TestAnInternalListenerThatCannotServeReturns(t *testing.T) {
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, newClusterMetrics(nil), nil)
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, newClusterMetrics(nil), nil, eventbus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +532,7 @@ func (brokenListener) Accept() (net.Conn, error) { return nil, errors.New("accep
 // fail the shutdown: it is logged, and the rest of the shutdown goes on.
 func TestShutdownGoesOnPastASlowInternalCall(t *testing.T) {
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, newClusterMetrics(nil), nil)
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, newClusterMetrics(nil), nil, eventbus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

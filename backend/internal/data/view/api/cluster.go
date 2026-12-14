@@ -4,12 +4,24 @@
 
 package api
 
+import "encoding/json"
+
 type (
 	// ClusterPing answers the cluster proxy's GET /internal/v1/ping: which instance
 	// it reached, and the protocol it speaks.
 	ClusterPing struct {
 		InstanceID string `json:"instanceId"`
 		Protocol   string `json:"protocol"`
+	}
+
+	// ClusterDeliver is the body of POST /internal/v1/deliver: a live event
+	// for Account, in decimal, which must be the signed X-AgentRQ-Account.
+	// WorkspaceID, in decimal, is the workspace stream it is also for; empty
+	// for none.
+	ClusterDeliver struct {
+		Account     string          `json:"account"`
+		WorkspaceID string          `json:"workspaceId,omitempty"`
+		Event       json.RawMessage `json:"event"`
 	}
 
 	// ClusterRelease answers the cluster proxy's POST

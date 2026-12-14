@@ -986,7 +986,7 @@ func New(cfg Config) (*App, error) {
 	// Cluster mode only: off, there is no listener, set or middleware.
 	var cluster *clusterNode
 	if cfg.Cluster.Enabled {
-		if cluster, err = newClusterNode(cfg.Cluster, clients, clusterHeld{acp: acpV1Hub, mcp: mcpManager}, clusterStats, clusterStats.gitSyncOnJoin(appCtx, crudCtrl.GitSyncJoined)); err != nil {
+		if cluster, err = newClusterNode(cfg.Cluster, clients, clusterHeld{acp: acpV1Hub, mcp: mcpManager}, clusterStats, clusterStats.gitSyncOnJoin(appCtx, crudCtrl.GitSyncJoined), bus); err != nil {
 			return nil, err
 		}
 		defer func() {

@@ -20,6 +20,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clusteraccount"
 	"github.com/agentrq/agentrq/backend/internal/handler/internalapi"
@@ -27,6 +28,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterclient"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 	"github.com/prometheus/client_golang/prometheus"
@@ -132,6 +134,9 @@ type clusterNode struct {
 	// routes is the internal group, behind the signature check.
 	routes  fiber.Router
 	metrics *clusterMetrics
+	// events sends the bus's events for accounts owned elsewhere to their
+	// owner.
+	events *eventForwarder
 }
 
 // clusterHeld is what an instance holds for an account in its own memory,
@@ -142,9 +147,10 @@ type clusterHeld struct {
 }
 
 // newClusterNode binds the internal address, so a taken port stops startup,
-// and builds the rest, counting on m. held is what release lets go of;
-// onJoin runs when an account joins the owned set.
-func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHeld, m *clusterMetrics, onJoin func(account int64)) (*clusterNode, error) {
+// and builds the rest, counting on m: from then on bus forwards what it
+// has no subscriber for, and delivers what is forwarded here. held is what
+// release lets go of; onJoin runs when an account joins the owned set.
+func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHeld, m *clusterMetrics, onJoin func(account int64), bus *eventbus.Bus) (*clusterNode, error) {
 	ln, err := net.Listen("tcp", cl.InternalAddr)
 	if err != nil {
 		return nil, fmt.Errorf("cluster: listen on cluster.internalAddr: %w", err)
@@ -153,17 +159,27 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 	owned := ownedaccounts.New(onJoin)
 	m.ownedSize(owned.Len)
 
+	proxy := clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth, Observe: m.proxyCall})
+	events := newEventForwarder(owned, proxy, m)
+	bus.Forward(events)
+
 	internal := fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024})
-	_, routes := internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused, Release: releaseAccount(held, owned, m)})
+	_, routes := internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused, Release: releaseAccount(held, owned, m),
+		Deliver: func(rq entity.ClusterDeliverRequest) {
+			bus.Deliver(rq.WorkspaceID, monoflake.ID(rq.Account).String(), rq.Event)
+			m.event(eventDelivered)
+		},
+	})
 
 	return &clusterNode{
 		internal: internal,
 		listener: ln,
 		owned:    owned,
-		proxy:    clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth, Observe: m.proxyCall}),
+		proxy:    proxy,
 		record:   clusteraccount.New(owned, clients.Trusted),
 		routes:   routes,
 		metrics:  m,
+		events:   events,
 	}, nil
 }
 
@@ -193,8 +209,10 @@ func releaseAccount(held clusterHeld, owned ownedaccounts.Controller, m *cluster
 	}
 }
 
-// serve answers on the internal listener until shutdown.
+// serve answers on the internal listener, and forwards events, until
+// shutdown.
 func (n *clusterNode) serve() {
+	n.events.start()
 	go n.listen()
 }
 
@@ -210,6 +228,7 @@ func (n *clusterNode) listen() {
 func (n *clusterNode) shutdown(ctx context.Context) error {
 	err := n.internal.ShutdownWithContext(ctx)
 	_ = n.listener.Close()
+	n.events.stop()
 	return err
 }
 
@@ -226,6 +245,7 @@ type clusterMetrics struct {
 	gitSyncJoins   *prometheus.CounterVec
 	labelReads     *prometheus.CounterVec
 	daemonRefusals prometheus.Counter
+	events         *prometheus.CounterVec
 	registerer     prometheus.Registerer
 }
 
@@ -269,8 +289,21 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Name: "agentrq_cluster_daemon_refusals_total",
 		Help: "agentrqd connects refused for naming no account (no X-AgentRQ-User-Id).",
 	})
-	registerer.MustRegister(m.refusals, m.proxyCalls, m.slackCalls, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals)
+	m.events = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_events_total",
+		Help: "Live events for accounts owned elsewhere, by result: forwarded; delivered here from another instance; dropped_overflow, the queue full; dropped_failed, the proxy call failed.",
+	}, []string{"result"})
+	for _, result := range []string{eventForwarded, eventDelivered, eventDroppedOverflow, eventDroppedFailed} {
+		m.events.WithLabelValues(result)
+	}
+	registerer.MustRegister(m.refusals, m.proxyCalls, m.slackCalls, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.events)
 	return m
+}
+
+func (m *clusterMetrics) event(result string) {
+	if m.events != nil {
+		m.events.WithLabelValues(result).Inc()
+	}
 }
 
 // gitSyncOnJoin is the owned set's onJoin: it asks retry, in the

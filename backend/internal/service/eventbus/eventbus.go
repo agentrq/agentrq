@@ -9,6 +9,7 @@ package eventbus
 import (
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 )
 
 // Event is a named payload pushed to SSE subscribers.
@@ -24,7 +25,25 @@ type Bus struct {
 	mu            sync.RWMutex
 	workspaceSubs map[int64][]chan []byte  // workspaceID → channels
 	userSubs      map[string][]chan []byte // userID → channels
+	// forward takes a user's event when the user has no account stream
+	// here; unset unless cluster mode is on. Atomic: it is set while
+	// scheduled work may already publish.
+	forward atomic.Pointer[forwarder]
 }
+
+// Forwarder sends events on to the instance that holds a user's pages, in
+// cluster mode.
+type Forwarder interface {
+	// Elsewhere reports whether the user's pages may be open on another
+	// instance.
+	Elsewhere(userID string) bool
+	// Offer takes an event, as its JSON, for a user with no account stream
+	// here. It must never wait.
+	Offer(workspaceID int64, userID string, data []byte)
+}
+
+// forwarder boxes a Forwarder for the atomic pointer.
+type forwarder struct{ Forwarder }
 
 func New() *Bus {
 	return &Bus{
@@ -57,6 +76,22 @@ func (b *Bus) AnyUserSubscribed() bool {
 		}
 	}
 	return false
+}
+
+// Listening reports whether an event for the user can reach a page: an
+// account stream here, or in cluster mode one on another instance. Check
+// it, not UserSubscribed, before building an event only to skip it.
+func (b *Bus) Listening(userID string) bool {
+	if f := b.forward.Load(); f != nil && f.Elsewhere(userID) {
+		return true
+	}
+	return b.UserSubscribed(userID)
+}
+
+// AnyListening reports whether any page at all may be open: in cluster mode,
+// on another instance too.
+func (b *Bus) AnyListening() bool {
+	return b.forward.Load() != nil || b.AnyUserSubscribed()
 }
 
 // UserSubscribed reports whether the user has an account stream open here.
@@ -109,6 +144,33 @@ func (b *Bus) publish(workspaceID int64, userID string, evt Event, transient boo
 	if err != nil {
 		return
 	}
+	// A transient event is stale by the time another instance gets it.
+	if b.deliver(workspaceID, userID, data, transient) || transient || userID == "" {
+		return
+	}
+	if f := b.forward.Load(); f != nil {
+		f.Offer(workspaceID, userID, data)
+	}
+}
+
+// Forward hands f each event for a user with no account stream here, so
+// another instance can deliver it. Cluster mode only.
+func (b *Bus) Forward(f Forwarder) {
+	b.forward.Store(&forwarder{f})
+}
+
+// Forwarding is whether a forwarder is set: only in cluster mode.
+func (b *Bus) Forwarding() bool { return b.forward.Load() != nil }
+
+// Deliver sends an event another instance forwarded, already JSON, to the
+// subscribers here only: it is never forwarded again.
+func (b *Bus) Deliver(workspaceID int64, userID string, data []byte) {
+	b.deliver(workspaceID, userID, data, false)
+}
+
+// deliver sends data to the workspace's and the user's subscribers here,
+// and reports whether the user has an account stream here.
+func (b *Bus) deliver(workspaceID int64, userID string, data []byte, transient bool) bool {
 	line := append([]byte("data: "), data...)
 	line = append(line, '\n', '\n')
 
@@ -123,11 +185,13 @@ func (b *Bus) publish(workspaceID int64, userID string, evt Event, transient boo
 	}
 
 	// Also send to global subscribers for this user
-	if userID != "" {
-		for _, ch := range b.userSubs[userID] {
-			send(ch, line, transient)
-		}
+	if userID == "" {
+		return false
 	}
+	for _, ch := range b.userSubs[userID] {
+		send(ch, line, transient)
+	}
+	return len(b.userSubs[userID]) > 0
 }
 
 // send never blocks: a slow consumer misses the event.

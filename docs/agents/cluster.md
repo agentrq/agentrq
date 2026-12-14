@@ -100,3 +100,30 @@ serves, and the signed calls it accepts and makes.
 - **Metrics** are `agentrq_cluster_*`, built in `newClusterMetrics`, which
   `New` calls only in cluster mode: a nil `*clusterMetrics` is how a piece
   built before the node knows cluster mode is off.
+- **Events for an account owned elsewhere**: `Bus.publish` hands an event
+  for a user with no account stream here to the forwarder `Bus.Forward`
+  set; one for an account in the owned set is dropped, as off, since it has
+  no stream anywhere. Transient events are never forwarded. The rest are queued and
+  sent as a signed call through the cluster proxy to the owner's
+  `POST /internal/v1/deliver`, with `X-AgentRQ-Account`.
+  - **Publish never waits on the network.** Four workers, each with a queue
+    of 256; an account always goes to the same one, so its events keep their
+    order. A full queue drops the event and counts it. A call has 3 s, and a
+    failure is dropped and counted, never retried: an owner that is down
+    costs one call per event. All of it is counted in
+    `agentrq_cluster_events_total{result}`.
+  - The body is
+    `{"account":"<decimal>","workspaceId":"<decimal, omitted for none>","event":<the event's JSON>}`.
+    An account other than the signed `X-AgentRQ-Account` answers `400`
+    `{"error":"cluster_account_mismatch"}`, a body it cannot read `400`
+    `{"error":"cluster_event_invalid"}`. Success is `204`, after
+    `Bus.Deliver`, which **never forwards again**, or two instances without a
+    page open would bounce an event forever.
+- **Gate an event on `Bus.Listening`/`AnyListening`, never
+  `UserSubscribed`**: in cluster mode they are true for an account owned
+  elsewhere, and always, respectively. A check of pages open here alone
+  skips the event the proxy would have carried, as team task and skill
+  events and add-ons' `Live` once did.
+- **An account's queue comes from a hash of its id**, never `id % n`: an
+  id's low bits are the node that made it, so one node's accounts would
+  share one worker.
