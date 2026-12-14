@@ -27,6 +27,20 @@ The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
 - **Calls to the proxy** go through `service/clusterclient`, which never
   uses `HTTPS_PROXY` and never follows a redirect: either would carry a
   signed internal call somewhere else.
+- **Slack runs on the account's owner**: its requests carry no AgentRQ
+  credential, so in cluster mode `slackctrl.Home` finds the account before
+  anything touches `MCPManager` or spends a cap, and re-sends a call owned
+  elsewhere to `/internal/v1/slack/*`, which runs the *unwrapped* controller,
+  so nothing is re-sent twice. Slack's signature is checked where Slack's
+  request lands, before any re-send; the owner trusts the signed cluster
+  call. A slash command waits at most 2.5 s for the owner, inside Slack's 3 s.
+  The routes are `POST /internal/v1/slack/` + `events` (Slack's event
+  payload), `commands` (`{"channelId","text"}`, answered `200` with Slack's
+  reply `{"text","ephemeral","error"?}`), `approvals` and `permissions` (a
+  button press, `{"actionId","channelId","messageTs","userId","userName"}`).
+  All but `commands` answer `202` at once; a bad body is `400`. Each call is
+  counted in `agentrq_cluster_slack_calls_total{path, where}`, `where` being
+  `local`, `forwarded` or `received`.
 
 Where the next slices plug in: A1 (release) adds
 `POST /internal/v1/accounts/{id}/release` and calls `owned.Release`; A2 and

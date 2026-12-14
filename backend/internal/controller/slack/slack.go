@@ -108,15 +108,16 @@ type SlackEventPayload struct {
 	} `json:"event"`
 }
 
-// SlackBlockAction represents a single Slack Block Kit button click.
+// SlackBlockAction represents a single Slack Block Kit button click. In
+// cluster mode it is re-sent to the account's owner as JSON.
 type SlackBlockAction struct {
-	ActionID string
+	ActionID string `json:"actionId"`
 	// ResponseURL is used to update the Slack message in-place.
-	ChannelID        string
-	MessageTS        string
-	UserName         string
-	UserID           string
-	WorkspaceOwnerID string // base62 user ID of the workspace owner (resolved from workspace)
+	ChannelID        string `json:"channelId"`
+	MessageTS        string `json:"messageTs"`
+	UserName         string `json:"userName"`
+	UserID           string `json:"userId"`
+	WorkspaceOwnerID string `json:"workspaceOwnerId,omitempty"` // base62 user ID of the workspace owner (resolved from workspace)
 }
 
 type controller struct {

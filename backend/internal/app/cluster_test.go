@@ -261,6 +261,10 @@ func TestClusterModeOffAddsNothing(t *testing.T) {
 			t.Errorf("GET %s = %d %s: the ping is served", path, code, body)
 		}
 	}
+	// Slack's routes are served as always, by the Slack controller itself.
+	if code, _ := proxiedGet(t, a, "/slack/events"); code != http.StatusMethodNotAllowed {
+		t.Errorf("GET /slack/events = %d, want Slack's own 405", code)
+	}
 }
 
 // proxiedGet sends a request as the trusted proxy would: from 127.0.0.1,
@@ -323,6 +327,11 @@ func TestClusterModeOn(t *testing.T) {
 	}
 	if code, body := ping(false); code != http.StatusBadRequest || body != `{"error":"cluster_protocol_unsupported"}` {
 		t.Errorf("unsigned ping = %d %q", code, body)
+	}
+
+	// Slack's routes are served in cluster mode too.
+	if code, _ := proxiedGet(t, a, "/slack/events"); code != http.StatusMethodNotAllowed {
+		t.Errorf("GET /slack/events = %d, want Slack's own 405", code)
 	}
 
 	// Not on the public router, in cluster mode either.
@@ -389,6 +398,7 @@ func TestClusterMetricsWithoutPrometheus(t *testing.T) {
 	m := newClusterMetrics(nil)
 	m.refused(clusterauth.ReasonSkew)
 	m.proxyCall("ok", time.Second)
+	m.slackCall("/internal/v1/slack/events", "local")
 	m.ownedSize(func() int { t.Error("read the size with no registry"); return 0 })
 }
 
