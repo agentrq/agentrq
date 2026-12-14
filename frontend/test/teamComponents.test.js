@@ -473,11 +473,12 @@ describe('the team sidebar', () => {
     expect(api.fetchTeamWorkspaces).toHaveBeenCalledWith('tm1');
 
     // No Kanban: the board is a button on the team's tasks page.
-    expect(text($('[data-test=team-sidebar]'))).toMatch(/^Team Tasks Pano Workspaces /);
+    // Pano, then Tasks: the Me sidebar's order.
+    expect(text($('[data-test=team-sidebar]'))).toMatch(/^Team Pano Tasks Workspaces /);
     const links = [...$$('[data-test=team-sidebar] > a'), ...$$('[data-test=team-workspace]')].map((a) => [text(a), a.getAttribute('href')]);
     expect(links).toEqual([
-      ['Tasks', '/teams/tm1/tasks/active'],
       ['Pano', '/teams/tm1/pano'],
+      ['Tasks', '/teams/tm1/tasks/active'],
       ['Backend C D +1', '/teams/tm1/tasks/active?workspace=Backend'],
       ['docs B F', '/teams/tm1/tasks/active?workspace=docs'],
     ]);
@@ -489,10 +490,10 @@ describe('the team sidebar', () => {
     expect($$('[data-test=team-workspace]')[1].className).toContain('pr-2');
     // The Pano icon tilts as it does in the Me sidebar; the others stay upright.
     const tilt = $$('[data-test=team-sidebar] > a path').slice(0, 2).map((p) => p.getAttribute('transform'));
-    expect(tilt).toEqual([null, 'rotate(-5 12 12)']);
+    expect(tilt).toEqual(['rotate(-5 12 12)', null]);
     // Tasks wears the Kanban icon, as in the Me sidebar.
-    expect($$('[data-test=team-sidebar] > a path')[0].getAttribute('d')).toMatch(/^M4 5a1 1 0 011-1h3/);
-    expect($$('[data-test=team-sidebar] > a')[0].classList.contains('bg-gray-200')).toBe(true);
+    expect($$('[data-test=team-sidebar] > a path')[1].getAttribute('d')).toMatch(/^M4 5a1 1 0 011-1h3/);
+    expect($$('[data-test=team-sidebar] > a')[1].classList.contains('bg-gray-200')).toBe(true);
 
     const first = $$('[data-test=team-sidebar] > a')[0];
     first.dispatchEvent(new Event('mouseenter'));
@@ -523,13 +524,13 @@ describe('the team sidebar', () => {
     useTaskView().rememberBoard(true);
     await mount(TeamSidebar, { path: '/teams/tm1/pano' });
     const hrefs = () => [...$$('[data-test=team-sidebar] > a'), ...$$('[data-test=team-workspace]')].map((a) => a.getAttribute('href'));
-    expect(hrefs()).toEqual(['/teams/tm1/kanban', '/teams/tm1/pano', '/teams/tm1/kanban?workspace=docs']);
+    expect(hrefs()).toEqual(['/teams/tm1/pano', '/teams/tm1/kanban', '/teams/tm1/kanban?workspace=docs']);
     app.unmount();
     const width = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 });
     try {
       await mount(TeamSidebar, { path: '/teams/tm1/pano' });
-      expect(hrefs()).toEqual(['/teams/tm1/tasks/active', '/teams/tm1/pano', '/teams/tm1/tasks/active?workspace=docs']);
+      expect(hrefs()).toEqual(['/teams/tm1/pano', '/teams/tm1/tasks/active', '/teams/tm1/tasks/active?workspace=docs']);
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
     }

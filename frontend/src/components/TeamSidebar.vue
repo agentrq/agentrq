@@ -94,11 +94,12 @@ const items = [
   { label: 'Pano', to: '/pano', transform: 'rotate(-5 12 12)', icon: 'M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM20 15h-4a1 1 0 0 0-1 1v4', active: () => page().startsWith('/pano') },
 ];
 
-// The add-ons' sections that are on, after Tasks, each lit on any of its pages.
+// Pano, then Tasks, in the Me sidebar's order (its Workspaces has no team
+// page); the add-ons' sections that are on after Tasks, each lit on any of its pages.
 const shownItems = computed(() => [
+  items[1],
   { ...items[0], to: tasksPage.value },
   ...teamSections(addOns.value).filter((s) => s.nav).map((s) => ({ ...s.nav, active: () => s.pattern.test(page()) })),
-  ...items.slice(1),
 ]);
 
 const loaded = computed(() => teamId.value in store.workspacesByTeam);
