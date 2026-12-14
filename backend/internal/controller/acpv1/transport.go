@@ -158,6 +158,7 @@ type connection struct {
 	token       string // the bridge's bearer token: handed to the agent, never logged
 	meta        bridgeMeta
 	timing      timing
+	hubClosing  <-chan struct{} // the hub's, closed as the server shuts down
 
 	// deliverMu makes counting a frame and handing it to the engine one step,
 	// which a resume waits for: a frame read on a dropping socket is either
@@ -193,11 +194,21 @@ func newConnection(id string, workspaceID int64, userID string, meta bridgeMeta)
 	return c
 }
 
-func (c *connection) ID() string                 { return c.id }
-func (c *connection) Meta() bridgeMeta           { return c.meta }
-func (c *connection) WorkspaceID() int64         { return c.workspaceID }
-func (c *connection) UserID() string             { return c.userID }
-func (c *connection) Token() string              { return c.token }
+func (c *connection) ID() string         { return c.id }
+func (c *connection) Meta() bridgeMeta   { return c.meta }
+func (c *connection) WorkspaceID() int64 { return c.workspaceID }
+func (c *connection) UserID() string     { return c.userID }
+func (c *connection) Token() string      { return c.token }
+
+// serverClosing reports whether the server has begun shutting down.
+func (c *connection) serverClosing() bool {
+	select {
+	case <-c.hubClosing:
+		return true
+	default:
+		return false
+	}
+}
 func (c *connection) OnFrame(fn func([]byte))    { c.onFrame = fn }
 func (c *connection) OnControl(fn func(control)) { c.onControl = fn }
 func (c *connection) Done() <-chan struct{}      { return c.done }

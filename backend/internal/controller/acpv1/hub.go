@@ -20,14 +20,16 @@ var errTooManyConnections = errors.New("too many agent connections")
 // connection is counted from admission until its End, including its grace
 // window.
 type Hub struct {
-	mu      sync.Mutex
-	byID    map[string]*connection
-	perWS   map[int64]int
-	perUser map[string]int
+	closing   chan struct{} // closed by CloseAll
+	closeOnce sync.Once
+	mu        sync.Mutex
+	byID      map[string]*connection
+	perWS     map[int64]int
+	perUser   map[string]int
 }
 
 func NewHub() *Hub {
-	return &Hub{byID: map[string]*connection{}, perWS: map[int64]int{}, perUser: map[string]int{}}
+	return &Hub{closing: make(chan struct{}), byID: map[string]*connection{}, perWS: map[int64]int{}, perUser: map[string]int{}}
 }
 
 // admit creates and registers a connection, or refuses past the limits. The
@@ -55,6 +57,7 @@ func (h *Hub) replace(old *connection, token string, meta bridgeMeta) *connectio
 func (h *Hub) registerLocked(workspaceID int64, userID, token string, meta bridgeMeta) *connection {
 	c := newConnection(rand.Text(), workspaceID, userID, meta)
 	c.token = token
+	c.hubClosing = h.closing
 	h.byID[c.id] = c
 	h.perWS[workspaceID]++
 	h.perUser[userID]++
@@ -100,6 +103,7 @@ func (h *Hub) removeLocked(c *connection) {
 // CloseAll tells every bridge the server is going away, then ends each
 // connection. Called from App.Shutdown.
 func (h *Hub) CloseAll(reason string) {
+	h.closeOnce.Do(func() { close(h.closing) })
 	h.mu.Lock()
 	all := make([]*connection, 0, len(h.byID))
 	for _, c := range h.byID {
