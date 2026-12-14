@@ -76,8 +76,36 @@ func TestBlockEndedTask(t *testing.T) {
 		*updates = nil
 		rec.ps.AttachAgentLink(&fakeLink{id: "acp1:c"})
 		rec.ps.HandleAgentIdentity(ctx, "acp1:c", agentlink.IdentityReport{Agent: "codex-acp", Name: "codex"})
-		if ok, err := rec.ps.BlockEndedTask(ctx, "acp1:a", 1); ok || err != nil || len(*updates) != 0 {
-			t.Fatalf("BlockEndedTask returned %v, %v with updates %v, want the task left to its agent", ok, err, *updates)
+		for range 2 {
+			if ok, err := rec.ps.BlockEndedTask(ctx, "acp1:a", 1); ok || err != nil || len(*updates) != 0 {
+				t.Fatalf("BlockEndedTask returned %v, %v with updates %v, want the task left to its agent", ok, err, *updates)
+			}
+		}
+		// The task is acp1:c's to settle as it ends, once.
+		rec.ps.DetachAgentLink(ctx, "acp1:c")
+		if left := rec.ps.TasksLeftTo("acp1:c"); !slices.Equal(left, []int64{1}) {
+			t.Fatalf("TasksLeftTo gave %v, want [1]", left)
+		}
+		if left := rec.ps.TasksLeftTo("acp1:c"); left != nil {
+			t.Fatalf("TasksLeftTo gave %v a second time, want nothing", left)
+		}
+	})
+
+	t.Run("a link already gone keeps nothing for its agent", func(t *testing.T) {
+		store := &fakeSessions{}
+		rec, updates := setup(t, map[int64]string{1: "ongoing"})
+		rec.ps.SetAgentSessions(store)
+		rec.ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
+			return entity.Task{ID: taskID, Status: "ongoing"}, nil
+		}
+		if rec.ps.leaveTo("acp1:gone", 1) {
+			t.Fatal("leaveTo filed a task for a link not attached")
+		}
+		if ok, err := rec.ps.BlockEndedTask(ctx, "acp1:a", 1); !ok || err != nil || len(*updates) != 1 {
+			t.Fatalf("BlockEndedTask returned %v, %v with updates %v, want the task blocked", ok, err, *updates)
+		}
+		if got := rec.ps.TaskAgentContext(ctx, "acp1:gone"); got != ctx {
+			t.Fatal("TaskAgentContext changed the context of a link that named no agent")
 		}
 	})
 

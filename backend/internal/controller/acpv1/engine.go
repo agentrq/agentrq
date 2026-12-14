@@ -376,17 +376,26 @@ func (e *engineV1) teardown() {
 		e.ws.ClosePermissionRequest(context.Background(), requestID)
 	}
 	if attached {
+		// Taken before the detach, which lets the link's name go: a block
+		// made a grace window later still names the agent.
+		agentCtx := e.ws.TaskAgentContext(context.Background(), e.linkID)
 		e.ws.DetachAgentLink(context.Background(), e.linkID)
+		for _, taskID := range e.ws.TasksLeftTo(e.linkID) {
+			idle[taskID] = true
+		}
 		// After the detach, so no new task is offered to the link meanwhile.
 		switch {
 		case errors.Is(cause, errServerShutdown), errors.Is(cause, errReplaced), len(idle) == 0:
-		case errors.Is(cause, errGraceExpired):
-			e.blockEndedTasks(idle)
+		case errors.Is(cause, errBridgeBye), errors.Is(cause, errProcessExited):
+			// Often a relaunch: the tasks stay ongoing for a grace window,
+			// for the agent to come back to. Not once the server is going.
+			time.AfterFunc(e.c.timing.grace, func() {
+				if !e.c.serverClosing() {
+					e.blockEndedTasks(agentCtx, idle)
+				}
+			})
 		default:
-			// The bridge saying goodbye, or the agent exiting, is often a
-			// relaunch: its tasks stay ongoing for a grace window, for the
-			// agent to come back to.
-			time.AfterFunc(e.c.timing.grace, func() { e.blockEndedTasks(idle) })
+			e.blockEndedTasks(agentCtx, idle)
 		}
 	}
 	e.stop()
@@ -399,10 +408,10 @@ func (e *engineV1) teardown() {
 // does every task when the server itself is going away, the bridge has
 // already started over on a new connection, or the agent came back within
 // the grace window (BlockEndedTask's to say). It may run after the engine
-// stopped, so its note does not use the engine's context.
-func (e *engineV1) blockEndedTasks(tasks map[int64]bool) {
+// stopped, so it works in ctx, which names the agent, not the engine's.
+func (e *engineV1) blockEndedTasks(ctx context.Context, tasks map[int64]bool) {
 	for taskID := range tasks {
-		blocked, err := e.ws.BlockEndedTask(context.Background(), e.linkID, taskID)
+		blocked, err := e.ws.BlockEndedTask(ctx, e.linkID, taskID)
 		if err != nil {
 			zlog.Warn().Err(err).Int64("task_id", taskID).Msg("acp v1: could not block a task whose agent session ended")
 			continue
@@ -410,7 +419,7 @@ func (e *engineV1) blockEndedTasks(tasks map[int64]bool) {
 		if !blocked {
 			continue
 		}
-		if _, err := e.ws.PostAgentReply(context.Background(), e.linkID, taskID, noteSessionEnded); err != nil {
+		if _, err := e.ws.PostAgentReply(ctx, e.linkID, taskID, noteSessionEnded); err != nil {
 			zlog.Error().Err(err).Int64("task_id", taskID).Msg("acp v1: could not post a turn note")
 		}
 	}

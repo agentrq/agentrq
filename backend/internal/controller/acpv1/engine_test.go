@@ -49,8 +49,11 @@ type recorder struct {
 	ended     []int64 // tasks BlockEndedTask was asked about
 	endedNot  bool    // BlockEndedTask answers that it left the task alone
 	failEnd   error
-	onAttach  func(agentlink.Link) // runs as the link attaches, as a push may
-	super     bool                 // the supervisor workspace
+	// endedUnnamed: BlockEndedTask was called without the agent's context.
+	endedUnnamed bool
+	leftTo       []int64              // what TasksLeftTo hands over
+	onAttach     func(agentlink.Link) // runs as the link attaches, as a push may
+	super        bool                 // the supervisor workspace
 
 	permissions []agentlink.PermissionRequest
 	closed      []string // permission requests closed
@@ -263,11 +266,29 @@ func (r *recorder) MarkTaskBlocked(_ context.Context, _ string, taskID int64) er
 	return r.failBlock
 }
 
-func (r *recorder) BlockEndedTask(_ context.Context, _ string, taskID int64) (bool, error) {
+func (r *recorder) BlockEndedTask(ctx context.Context, _ string, taskID int64) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.ended = append(r.ended, taskID)
+	if ctx.Value(agentCtxKey{}) == nil {
+		r.endedUnnamed = true
+	}
 	return r.failEnd == nil && !r.endedNot, r.failEnd
+}
+
+func (r *recorder) TasksLeftTo(string) []int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	left := r.leftTo
+	r.leftTo = nil
+	return left
+}
+
+// agentCtxKey marks the context TaskAgentContext made.
+type agentCtxKey struct{}
+
+func (r *recorder) TaskAgentContext(ctx context.Context, _ string) context.Context {
+	return context.WithValue(ctx, agentCtxKey{}, true)
 }
 
 func (r *recorder) OfferNextTask(context.Context) int64 {
@@ -1796,8 +1817,8 @@ func TestEngine(t *testing.T) {
 				})
 				rec.wait(t, func() bool { return len(rec.ended) == 1 })
 				rec.read(func() {
-					if !slices.Equal(rec.ended, []int64{42}) || !slices.Equal(rec.replies, []string{"42|" + noteSessionEnded}) {
-						t.Fatalf("ended %v and replies %q, want 42 blocked with the session-ended note", rec.ended, rec.replies)
+					if !slices.Equal(rec.ended, []int64{42}) || !slices.Equal(rec.replies, []string{"42|" + noteSessionEnded}) || rec.endedUnnamed {
+						t.Fatalf("ended %v (unnamed %v) and replies %q, want 42 blocked in the agent's name with the session-ended note", rec.ended, rec.endedUnnamed, rec.replies)
 					}
 				})
 			})
@@ -1817,6 +1838,41 @@ func TestEngine(t *testing.T) {
 		rec.read(func() {
 			if !slices.Equal(rec.ended, []int64{42}) || !slices.Equal(rec.replies, []string{"42|" + noteSessionEnded}) {
 				t.Fatalf("ended %v and replies %q, want 42 blocked with the session-ended note", rec.ended, rec.replies)
+			}
+		})
+	})
+
+	t.Run("the server shutting down within the grace window blocks nothing", func(t *testing.T) {
+		shrink(t, &graceWindow, 200*time.Millisecond)
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		l.DeliverTask(context.Background(), 42, "go")
+		a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		a.control(`{"agentrqBridge":"bye"}`)
+		rec.wait(t, func() bool { return len(rec.detached) == 1 })
+		a.hub.CloseAll("the server is shutting down")
+		time.Sleep(400 * time.Millisecond)
+		rec.read(func() {
+			if len(rec.ended) != 0 {
+				t.Fatalf("ended %v, want nothing blocked by a server going away", rec.ended)
+			}
+		})
+	})
+
+	// A task kept for this link, its agent come back, is this link's to
+	// settle: otherwise nothing looks at it again.
+	t.Run("a task left to the link is settled as the link ends", func(t *testing.T) {
+		shrink(t, &graceWindow, 50*time.Millisecond)
+		rec := &recorder{leftTo: []int64{7}}
+		a := startAgent(t, rec)
+		a.ready(rec, `{"sessionId":"idle-1"}`)
+		a.drop()
+		rec.wait(t, func() bool { return len(rec.ended) == 1 && len(rec.replies) == 1 })
+		rec.read(func() {
+			if !slices.Equal(rec.ended, []int64{7}) || rec.replies[0] != "7|"+noteSessionEnded {
+				t.Fatalf("ended %v and replies %q, want 7 blocked with the session-ended note", rec.ended, rec.replies)
 			}
 		})
 	})

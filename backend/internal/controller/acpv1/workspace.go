@@ -52,6 +52,13 @@ type Workspace interface {
 	// that held it has ended, reporting whether it did: one already moved on,
 	// held by another link, or whose agent has come back, is left alone.
 	BlockEndedTask(ctx context.Context, linkID string, taskID int64) (bool, error)
+	// TasksLeftTo hands over, once, the tasks BlockEndedTask left ongoing for
+	// the link, its agent come back: they are the link's to settle as it ends,
+	// after its detach.
+	TasksLeftTo(linkID string) []int64
+	// TaskAgentContext is ctx naming the link's agent, as the link's own task
+	// changes are made.
+	TaskAgentContext(ctx context.Context, linkID string) context.Context
 	OfferNextTask(ctx context.Context) int64
 	AgentSession(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool)
 	SaveAgentSession(ctx context.Context, taskID int64, s agentlink.Session)
