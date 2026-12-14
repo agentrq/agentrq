@@ -391,6 +391,7 @@ func (h *StreamableHTTPHandler) newSession(server *Server, id string) *httpSessi
 		stateless: h.opts.Stateless,
 		byRequest: map[jsonrpc.ID]*stream{},
 		done:      make(chan struct{}),
+		lastSeen:  time.Now(),
 	}
 	sess.session = newServerSession(server, id, sess, transportVersions(server.versions, h.opts.Stateless))
 	sess.session.onClose = func() { h.forget(sess) }
@@ -648,6 +649,8 @@ func (h *StreamableHTTPHandler) servePOST(w http.ResponseWriter, req *http.Reque
 			defer sess.session.Close()
 		}
 	}
+	sess.touch(1)
+	defer sess.touch(-1)
 
 	ctx := req.Context()
 	if len(p.calls) == 0 {
@@ -817,6 +820,41 @@ type httpSession struct {
 	streams    []*stream
 	closed     bool
 	done       chan struct{}
+	// pushed is set once the client opens its push stream, a GET.
+	pushed bool
+	// inFlight counts the client's POSTs still running; lastSeen is when
+	// the last one ended, or when the session began.
+	inFlight int
+	lastSeen time.Time
+}
+
+// touch counts a POST in (+1) or out (-1).
+func (s *httpSession) touch(delta int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inFlight += delta
+	s.lastSeen = time.Now()
+}
+
+// Streamless reports whether the session's client never opened a stream the
+// server can push on, so that no ping can reach it, and how long it has gone
+// without a request: 0 while one runs. Such a client only POSTs, and is still
+// there however long a ping would fail. Only a stateful Streamable HTTP
+// session can be streamless.
+func (ss *ServerSession) Streamless() (idle time.Duration, streamless bool) {
+	s, ok := ss.out.(*httpSession)
+	if !ok || s.stateless {
+		return 0, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pushed {
+		return 0, false
+	}
+	if s.inFlight > 0 {
+		return 0, true
+	}
+	return time.Since(s.lastSeen), true
 }
 
 // receive runs a notification, or hands over a response to a call the
@@ -878,6 +916,7 @@ func (s *httpSession) attachStandalone(w http.ResponseWriter) *stream {
 	st := newStream(w, nil, false, false)
 	st.held = true
 	s.standalone = st
+	s.pushed = true
 	return st
 }
 

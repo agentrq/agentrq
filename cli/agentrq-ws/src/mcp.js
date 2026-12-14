@@ -164,8 +164,8 @@ export class McpClient {
         message = await this.post({ jsonrpc: '2.0', id, method, params })
         break
       } catch (err) {
-        // The server drops, once a minute, every session with no SSE GET stream,
-        // and a CLI never opens one: any request of a command can meet the drop.
+        // A session the server no longer holds (a restart or deploy, or one
+        // idle past its time) is 404: any request of a command can meet it.
         // The 404 comes before the call runs, so sending it again is safe.
         if (method === 'initialize' || attempt >= MAX_SESSION_ATTEMPTS || !isLostSession(err)) throw err
         this.sessionId = null
