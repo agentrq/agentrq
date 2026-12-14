@@ -75,6 +75,27 @@ serves, and the signed calls it accepts and makes.
     `releaseWait`, 10 s): a caller's timeout must be longer.
   - Known gap: MCP servers are matched by their workspace's owner, so a
     teammate's server for a team workspace is not released with the teammate.
+- **Once per account, not once per instance.** Off, the git sync retries
+  every failed account at start; on, it retries none, and an account's
+  failed sync is queued when it joins the owned set (`GitSyncJoined`, one
+  indexed read), so only its owner pushes it, and, like the boot retry, once
+  a process: a re-join after a release is not checked again. A job that
+  runs "for every account" at start belongs in the owned set's onJoin, not
+  in `New`.
+  - Known gaps: a failed push is retried at the account's next request, not
+    at start, so an idle account waits. A push queued before a release
+    still runs on the old instance, and a team workspace's row is pushed by
+    whichever member's push reaches it, so two instances can push one
+    branch at once; the next push, which compares digests, settles it.
+- **A cache filled where a row is read misses on N-1 instances.** Hook
+  labels read the registration and its hook on a miss, in cluster mode only
+  (`hook.Params.OnLabelRead`); off, a miss stays `unknown` and reads nothing.
+- **A daemon connect without `X-AgentRQ-User-Id` is 401**, before the
+  handler, as the proxy answers it: served here, the machine would register
+  on an instance its owner's pages never reach. Off, it is served as before.
+- **Metrics** are `agentrq_cluster_*`, built in `newClusterMetrics`, which
+  `New` calls only in cluster mode: a nil `*clusterMetrics` is how a piece
+  built before the node knows cluster mode is off.
 - **Events for an account owned elsewhere**: `Bus.publish` hands an event
   for a user with no account stream here to the forwarder `Bus.Forward`
   set; one for an account in the owned set is dropped, as off, since it has

@@ -137,6 +137,13 @@ func TestFailedGitSyncAccountsIncludeTeamWorkspaces(t *testing.T) {
 		if ids, err := r.ListFailedGitSyncAccounts(ctx); err != nil || fmt.Sprint(ids) != "[10 20 30]" {
 			t.Errorf("failed accounts: %v (%v), want [10 20 30]", ids, err)
 		}
+		// One account at a time, as a cluster instance asks when it is
+		// routed there: by its own sync, a team workspace's, or none.
+		for account, want := range map[int64]bool{30: true, 10: true, 20: true, 40: false, 50: false, 60: false} {
+			if failed, err := r.HasFailedGitSync(ctx, account); err != nil || failed != want {
+				t.Errorf("account %d failed: %v (%v), want %v", account, failed, err, want)
+			}
+		}
 	})
 }
 
@@ -186,6 +193,14 @@ func TestTeamWorkspaceGitSyncFailsWithItsStatements(t *testing.T) {
 		}},
 		{"workspace_git_syncs", func(r Repository) error {
 			_, err := r.ListFailedGitSyncAccounts(context.Background())
+			return err
+		}},
+		{"workspace_git_syncs", func(r Repository) error {
+			_, err := r.HasFailedGitSync(context.Background(), tsAlice)
+			return err
+		}},
+		{"team_workspace_git_syncs", func(r Repository) error {
+			_, err := r.HasFailedGitSync(context.Background(), tsAlice)
 			return err
 		}},
 	} {

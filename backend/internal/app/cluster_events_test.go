@@ -72,7 +72,7 @@ func (r *relay) Route(ctx context.Context, req clusterclient.Request) (*clusterc
 func newEventNode(t *testing.T, bus *eventbus.Bus, p clusterclient.Service, start bool) *clusterNode {
 	t.Helper()
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, prometheus.NewRegistry(), bus)
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, newClusterMetrics(prometheus.NewRegistry()), nil, bus)
 	if err != nil {
 		t.Fatal(err)
 	}

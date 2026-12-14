@@ -30,7 +30,7 @@ func TestOnlyATrustedProxysAccountIsRecorded(t *testing.T) {
 		{"not an address", "somewhere:5555", "42", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			owned := ownedaccounts.New()
+			owned := ownedaccounts.New(nil)
 			served := false
 			h := New(owned, resolver.Trusted)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served = true }))
 			r := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream", nil)

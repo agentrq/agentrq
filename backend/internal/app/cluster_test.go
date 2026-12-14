@@ -508,7 +508,7 @@ func TestAFailedStartReleasesTheInternalAddress(t *testing.T) {
 // A listener that cannot serve is logged, not a panic.
 func TestAnInternalListenerThatCannotServeReturns(t *testing.T) {
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, nil, eventbus.New())
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, newClusterMetrics(nil), nil, eventbus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +532,7 @@ func (brokenListener) Accept() (net.Conn, error) { return nil, errors.New("accep
 // fail the shutdown: it is logged, and the rest of the shutdown goes on.
 func TestShutdownGoesOnPastASlowInternalCall(t *testing.T) {
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, nil, eventbus.New())
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, newClusterMetrics(nil), nil, eventbus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

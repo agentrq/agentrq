@@ -466,7 +466,7 @@ func (c *controller) emitSubAction(ctx context.Context, action entity.Action, su
 	_, _ = c.pubsub.Publish(ctx, pubsub.PublishRequest{PubSubID: entity.PubSubTopicCRUD, Event: entity.CRUDEvent{
 		Action: action, UserID: userID, ResourceType: entity.ResourceHookRegistration,
 		ResourceID: registrationID, Actor: actor, Origin: origin, SubAction: subAction,
-		Hook: c.hookLabel(registrationID),
+		Hook: c.hookLabel(ctx, registrationID),
 	}})
 }
 
@@ -485,8 +485,31 @@ func (c *controller) rememberHook(registrationID int64, h model.Hook) {
 }
 
 // hookLabel is the label rememberHook kept for a registration, or "unknown"
-// for one this instance has not read since it started.
-func (c *controller) hookLabel(registrationID int64) string {
+// for one this instance has not read since it started. In cluster mode a
+// miss reads the registration and its hook, by their ids, and keeps the
+// label; one gone, or a failed read, is "unknown" and kept for no one.
+func (c *controller) hookLabel(ctx context.Context, registrationID int64) string {
+	if label, ok := c.hookLabels.Load(registrationID); ok {
+		return label.(string)
+	}
+	if c.onLabelRead == nil {
+		return entity.HookLabelUnknown
+	}
+	result := LabelReadKnown
+	reg, err := c.repo.GetHookRegistrationByID(ctx, registrationID)
+	var h model.Hook
+	if err == nil {
+		h, err = c.usableHook(ctx, reg.UserID, reg.HookID, true)
+	}
+	switch {
+	case errors.Is(err, base.ErrNotFound):
+		result = LabelReadMissing
+	case err != nil:
+		result = LabelReadError
+	default:
+		c.rememberHook(registrationID, h)
+	}
+	c.onLabelRead(result)
 	if label, ok := c.hookLabels.Load(registrationID); ok {
 		return label.(string)
 	}

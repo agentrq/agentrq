@@ -147,17 +147,16 @@ type clusterHeld struct {
 }
 
 // newClusterNode binds the internal address, so a taken port stops startup,
-// and builds the rest: from then on bus forwards what it has no subscriber
-// for, and delivers what is forwarded here. Metrics go in through
-// registerer, nil when prometheus is off.
-func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHeld, registerer prometheus.Registerer, bus *eventbus.Bus) (*clusterNode, error) {
+// and builds the rest, counting on m: from then on bus forwards what it
+// has no subscriber for, and delivers what is forwarded here. held is what
+// release lets go of; onJoin runs when an account joins the owned set.
+func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHeld, m *clusterMetrics, onJoin func(account int64), bus *eventbus.Bus) (*clusterNode, error) {
 	ln, err := net.Listen("tcp", cl.InternalAddr)
 	if err != nil {
 		return nil, fmt.Errorf("cluster: listen on cluster.internalAddr: %w", err)
 	}
-	m := newClusterMetrics(registerer)
 	auth := clusterauth.New(clusterauth.Params{Secret: cl.Secret, Previous: cl.SecretPrevious, From: cl.InstanceID})
-	owned := ownedaccounts.New()
+	owned := ownedaccounts.New(onJoin)
 	m.ownedSize(owned.Len)
 
 	proxy := clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth, Observe: m.proxyCall})
@@ -234,16 +233,24 @@ func (n *clusterNode) shutdown(ctx context.Context) error {
 }
 
 // clusterMetrics counts what cluster mode does; with no registerer, nothing.
+// New builds it only in cluster mode, so a nil one also means cluster mode
+// is off, for the pieces built before the node (requireDaemonAccount,
+// hookLabelReads).
 type clusterMetrics struct {
-	refusals     *prometheus.CounterVec
-	proxyCalls   *prometheus.HistogramVec
-	slackCalls   *prometheus.CounterVec
-	releases     prometheus.Counter
-	releasedHeld *prometheus.CounterVec
-	events       *prometheus.CounterVec
-	registerer   prometheus.Registerer
+	refusals       *prometheus.CounterVec
+	proxyCalls     *prometheus.HistogramVec
+	slackCalls     *prometheus.CounterVec
+	releases       prometheus.Counter
+	releasedHeld   *prometheus.CounterVec
+	gitSyncJoins   *prometheus.CounterVec
+	labelReads     *prometheus.CounterVec
+	daemonRefusals prometheus.Counter
+	events         *prometheus.CounterVec
+	registerer     prometheus.Registerer
 }
 
+// newClusterMetrics registers cluster mode's metrics on registerer, nil
+// when prometheus is off.
 func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	m := &clusterMetrics{registerer: registerer}
 	if registerer == nil {
@@ -270,6 +277,18 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Name: "agentrq_cluster_released_total",
 		Help: "What releasing accounts ended here, by kind: acp_link, mcp_server.",
 	}, []string{"kind"})
+	m.gitSyncJoins = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_git_sync_joins_total",
+		Help: "Accounts joining the owned set, checked for a failed git sync push, by result: queued, clean, error.",
+	}, []string{"result"})
+	m.labelReads = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_hook_label_reads_total",
+		Help: "Hook labels this instance had not kept, read from the database, by result: known, missing, error.",
+	}, []string{"result"})
+	m.daemonRefusals = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "agentrq_cluster_daemon_refusals_total",
+		Help: "agentrqd connects refused for naming no account (no X-AgentRQ-User-Id).",
+	})
 	m.events = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "agentrq_cluster_events_total",
 		Help: "Live events for accounts owned elsewhere, by result: forwarded; delivered here from another instance; dropped_overflow, the queue full; dropped_failed, the proxy call failed.",
@@ -277,7 +296,7 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	for _, result := range []string{eventForwarded, eventDelivered, eventDroppedOverflow, eventDroppedFailed} {
 		m.events.WithLabelValues(result)
 	}
-	registerer.MustRegister(m.refusals, m.proxyCalls, m.slackCalls, m.releases, m.releasedHeld, m.events)
+	registerer.MustRegister(m.refusals, m.proxyCalls, m.slackCalls, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.events)
 	return m
 }
 
@@ -286,6 +305,65 @@ func (m *clusterMetrics) event(result string) {
 		m.events.WithLabelValues(result).Inc()
 	}
 }
+
+// gitSyncOnJoin is the owned set's onJoin: it asks retry, in the
+// background, whether the account's last git sync push failed and queue it
+// again, so that only the account's owner retries it. retry is
+// crud's GitSyncJoined.
+func (m *clusterMetrics) gitSyncOnJoin(ctx context.Context, retry func(context.Context, int64) (bool, error)) func(int64) {
+	return func(account int64) {
+		go func() {
+			queued, err := retry(ctx, account)
+			result := "clean"
+			switch {
+			case err != nil:
+				result = "error"
+				zlog.Warn().Err(err).Int64("user", account).Msg("[cluster] read an account's failed git sync")
+			case queued:
+				result = "queued"
+			}
+			if m.gitSyncJoins != nil {
+				m.gitSyncJoins.WithLabelValues(result).Inc()
+			}
+		}()
+	}
+}
+
+// hookLabelReads is the hooks controller's OnLabelRead: nil with cluster
+// mode off, where a label not kept stays "unknown" and reads nothing.
+func (m *clusterMetrics) hookLabelReads() func(result string) {
+	if m == nil {
+		return nil
+	}
+	return func(result string) {
+		if m.labelReads != nil {
+			m.labelReads.WithLabelValues(result).Inc()
+		}
+	}
+}
+
+// requireDaemonAccount refuses an agentrqd connect without
+// X-AgentRQ-User-Id with 401, as the cluster proxy does:
+// served, the machine would register on an instance its owner's pages may
+// never reach. With cluster mode off it is next itself.
+func (m *clusterMetrics) requireDaemonAccount(next http.Handler) http.Handler {
+	if m == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(daemonAccountHeader) == "" {
+			if m.daemonRefusals != nil {
+				m.daemonRefusals.Inc()
+			}
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// daemonAccountHeader names the account an agentrqd connect is for.
+const daemonAccountHeader = "X-AgentRQ-User-Id"
 
 func (m *clusterMetrics) refused(reason clusterauth.Reason) {
 	if m.refusals != nil {
