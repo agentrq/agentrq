@@ -52,7 +52,12 @@ instance. This note is how the backend side is wired.
   every failed account at start; on, it retries none, and an account's
   failed sync is queued when it joins the owned set (`GitSyncJoined`, one
   indexed read), so only its owner pushes it, and, like the boot retry, once
-  a process: a re-join after a release is not checked again. A job that runs "for every
+  a process: a re-join after a release is not checked again.
+  - Known gaps: a failed push is retried at the account's next request, not
+    at start, so an idle account waits. A push queued before a release
+    still runs on the old instance, and a team workspace's row is pushed by
+    whichever member's push reaches it, so two instances can push one
+    branch at once; the next push, which compares digests, settles it. A job that runs "for every
   account" at start belongs in the owned set's onJoin, not in `New`.
 - **A cache filled where a row is read misses on N-1 instances.** Hook
   labels read the registration and its hook on a miss, in cluster mode only
