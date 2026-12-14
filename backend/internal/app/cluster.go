@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
+	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
@@ -132,11 +134,18 @@ type clusterNode struct {
 	events *eventForwarder
 }
 
+// clusterHeld is what an instance holds for an account in its own memory,
+// and lets go of when the account moves.
+type clusterHeld struct {
+	acp *acpv1.Hub
+	mcp *mcp.Manager
+}
+
 // newClusterNode binds the internal address, so a taken port stops startup,
 // and builds the rest: from then on bus forwards what it has no subscriber
 // for, and delivers what is forwarded here. Metrics go in through
 // registerer, nil when prometheus is off.
-func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, registerer prometheus.Registerer, bus *eventbus.Bus) (*clusterNode, error) {
+func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHeld, registerer prometheus.Registerer, bus *eventbus.Bus) (*clusterNode, error) {
 	ln, err := net.Listen("tcp", cl.InternalAddr)
 	if err != nil {
 		return nil, fmt.Errorf("cluster: listen on cluster.internalAddr: %w", err)
@@ -151,7 +160,7 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, registerer pro
 	bus.Forward(events.offer)
 
 	internal := fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024})
-	internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused,
+	internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused, Release: releaseAccount(held, owned, m),
 		Deliver: func(rq entity.ClusterDeliverRequest) {
 			bus.Deliver(rq.WorkspaceID, monoflake.ID(rq.Account).String(), rq.Event)
 			m.event(eventDelivered)
@@ -166,6 +175,23 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, registerer pro
 		record:   clusteraccount.New(owned, clients.Trusted),
 		events:   events,
 	}, nil
+}
+
+// releaseAccount lets go of an account the proxy moved to another instance,
+// before the proxy closes its connections: its native ACP links end as at
+// shutdown, so no task is left blocked or told the connection was lost; its
+// MCP workspace servers stop, so none polls or offers tasks here; and it
+// leaves the owned set, so its events are forwarded to the new owner.
+func releaseAccount(held clusterHeld, owned ownedaccounts.Controller, m *clusterMetrics) internalapi.ReleaseFunc {
+	return func(_ context.Context, account int64) (int, int) {
+		userID := monoflake.ID(account).String()
+		links := held.acp.CloseAccount(userID, "the account moved to another instance")
+		servers := held.mcp.RemoveAccount(userID)
+		owned.Release(account)
+		m.released(links, servers)
+		zlog.Info().Int64("account", account).Int("acp_links", links).Int("mcp_servers", servers).Msg("[cluster] released an account")
+		return links, servers
+	}
 }
 
 // serve answers on the internal listener, and forwards events, until
@@ -193,10 +219,12 @@ func (n *clusterNode) shutdown(ctx context.Context) error {
 
 // clusterMetrics counts what cluster mode does; with no registerer, nothing.
 type clusterMetrics struct {
-	refusals   *prometheus.CounterVec
-	proxyCalls *prometheus.HistogramVec
-	events     *prometheus.CounterVec
-	registerer prometheus.Registerer
+	refusals     *prometheus.CounterVec
+	proxyCalls   *prometheus.HistogramVec
+	releases     prometheus.Counter
+	releasedHeld *prometheus.CounterVec
+	events       *prometheus.CounterVec
+	registerer   prometheus.Registerer
 }
 
 func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
@@ -213,6 +241,14 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Help:    "Calls to agentrq-rp's /internal/v1/route, by result: ok, refused, transport.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"result"})
+	m.releases = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "agentrq_cluster_releases_total",
+		Help: "Accounts the cluster proxy released from this instance, those that held nothing included.",
+	})
+	m.releasedHeld = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_released_total",
+		Help: "What releasing accounts ended here, by kind: acp_link, mcp_server.",
+	}, []string{"kind"})
 	m.events = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "agentrq_cluster_events_total",
 		Help: "Live events for accounts owned elsewhere, by result: forwarded; delivered here from another instance; dropped_overflow, the queue full; dropped_failed, the proxy call failed.",
@@ -220,7 +256,7 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	for _, result := range []string{eventForwarded, eventDelivered, eventDroppedOverflow, eventDroppedFailed} {
 		m.events.WithLabelValues(result)
 	}
-	registerer.MustRegister(m.refusals, m.proxyCalls, m.events)
+	registerer.MustRegister(m.refusals, m.proxyCalls, m.releases, m.releasedHeld, m.events)
 	return m
 }
 
@@ -239,6 +275,14 @@ func (m *clusterMetrics) refused(reason clusterauth.Reason) {
 func (m *clusterMetrics) proxyCall(result string, took time.Duration) {
 	if m.proxyCalls != nil {
 		m.proxyCalls.WithLabelValues(result).Observe(took.Seconds())
+	}
+}
+
+func (m *clusterMetrics) released(links, servers int) {
+	if m.releases != nil {
+		m.releases.Inc()
+		m.releasedHeld.WithLabelValues("acp_link").Add(float64(links))
+		m.releasedHeld.WithLabelValues("mcp_server").Add(float64(servers))
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -35,9 +36,13 @@ type relay struct {
 	to    *clusterNode
 	calls atomic.Int32
 	block bool
+	// bounded is whether every call had a deadline within eventCallTimeout.
+	bounded atomic.Bool
 }
 
 func (r *relay) Route(ctx context.Context, req clusterclient.Request) (*clusterclient.Response, error) {
+	deadline, ok := ctx.Deadline()
+	r.bounded.Store(ok && time.Until(deadline) <= eventCallTimeout && (r.calls.Load() == 0 || r.bounded.Load()))
 	r.calls.Add(1)
 	if r.block {
 		<-ctx.Done()
@@ -67,7 +72,7 @@ func (r *relay) Route(ctx context.Context, req clusterclient.Request) (*clusterc
 func newEventNode(t *testing.T, bus *eventbus.Bus, p clusterclient.Service, start bool) *clusterNode {
 	t.Helper()
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, prometheus.NewRegistry(), bus)
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, prometheus.NewRegistry(), bus)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +85,15 @@ func newEventNode(t *testing.T, bus *eventbus.Bus, p clusterclient.Service, star
 		_ = n.listener.Close()
 	})
 	return n
+}
+
+// queued is how many events wait in all of n's queues.
+func queued(n *clusterNode) int {
+	total := 0
+	for _, q := range n.events.queues {
+		total += len(q)
+	}
+	return total
 }
 
 func eventCount(n *clusterNode, result string) float64 {
@@ -152,13 +166,14 @@ func TestAnOwnedAccountsEventIsNotForwarded(t *testing.T) {
 	n.owned.Record(testEventAccount)
 	bus.Publish(7, monoflake.ID(testEventAccount).String(), eventbus.Event{Type: "task.updated"})
 	bus.Publish(7, "!", eventbus.Event{Type: "task.updated"})
-	if len(n.events.queue) != 0 || p.calls.Load() != 0 || eventCount(n, eventForwarded) != 0 {
-		t.Errorf("queued %d, routed %d", len(n.events.queue), p.calls.Load())
+	if queued(n) != 0 || p.calls.Load() != 0 || eventCount(n, eventForwarded) != 0 {
+		t.Errorf("queued %d, routed %d", queued(n), p.calls.Load())
 	}
 }
 
 // A full queue never holds up publish: the event over is dropped and
-// counted. A call the proxy fails is counted as dropped too.
+// counted. A call the proxy fails is counted as dropped too, and never
+// retried. One account fills only its own queue.
 func TestForwardingNeverBlocksPublish(t *testing.T) {
 	bus := eventbus.New()
 	n := newEventNode(t, bus, &relay{t: t}, false)
@@ -178,11 +193,42 @@ func TestForwardingNeverBlocksPublish(t *testing.T) {
 	if got := eventCount(n, eventDroppedOverflow); got != 3 {
 		t.Errorf("dropped on overflow %v", got)
 	}
+	if queued(n) != eventQueueSize {
+		t.Errorf("queued %d: one account filled more than its queue", queued(n))
+	}
+	p := n.events.proxy.(*relay)
 	n.events.start()
 	waitFor(t, "the queue to drain", func() bool { return eventCount(n, eventDroppedFailed) == eventQueueSize })
+	if p.calls.Load() != eventQueueSize {
+		t.Errorf("%d calls for %d events: a failure was retried", p.calls.Load(), eventQueueSize)
+	}
 }
 
-// Shutdown cuts a call the proxy is holding.
+// An account's events reach its owner in the order they were published,
+// while other accounts' go out alongside.
+func TestAnAccountsEventsKeepTheirOrder(t *testing.T) {
+	busA, busB := eventbus.New(), eventbus.New()
+	b := newEventNode(t, busB, &relay{t: t}, true)
+	a := newEventNode(t, busA, &relay{t: t, to: b}, true)
+	user := monoflake.ID(testEventAccount).String()
+	ch := busB.Subscribe(0, user)
+	defer busB.Unsubscribe(0, user, ch)
+	const n = 30 // within a subscriber's buffer
+	for i := range n {
+		busA.Publish(0, user, eventbus.Event{Type: "e", Payload: i})
+		busA.Publish(0, monoflake.ID(testEventAccount+1+int64(i%3)).String(), eventbus.Event{Type: "other"})
+	}
+	for i := range n {
+		want := "data: {\"type\":\"e\",\"payload\":" + strconv.Itoa(i) + "}\n\n"
+		if got := receive(t, ch); got != want {
+			t.Fatalf("event %d = %q", i, got)
+		}
+	}
+	waitFor(t, "every call", func() bool { return eventCount(a, eventForwarded)+eventCount(a, eventDroppedFailed) == 2*n })
+}
+
+// Shutdown cuts a call the proxy is holding, and every call has a deadline
+// of its own.
 func TestStopCutsACallInFlight(t *testing.T) {
 	bus := eventbus.New()
 	p := &relay{t: t, block: true}
@@ -195,6 +241,9 @@ func TestStopCutsACallInFlight(t *testing.T) {
 	case <-stopped:
 	case <-time.After(5 * time.Second):
 		t.Fatal("stop waited on the proxy")
+	}
+	if !p.bounded.Load() {
+		t.Error("a call to the proxy had no deadline of its own")
 	}
 }
 

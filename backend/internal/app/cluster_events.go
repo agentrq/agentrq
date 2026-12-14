@@ -8,6 +8,7 @@ import (
 	"context"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -19,11 +20,16 @@ import (
 )
 
 const (
-	// eventQueueSize is how many events wait for the proxy before more are
-	// dropped: publish never waits for it.
-	eventQueueSize = 1024
 	// eventWorkers is how many calls to the proxy are in flight at once.
+	// Each has a queue of its own, and an account always the same one, so
+	// an account's events arrive in the order they were published.
 	eventWorkers = 4
+	// eventQueueSize is how many events wait for one worker before more
+	// are dropped: publish never waits for it.
+	eventQueueSize = 256
+	// eventCallTimeout bounds one call: a live event is stale long before
+	// the client's own timeout, and a hung proxy must not hold a worker.
+	eventCallTimeout = 3 * time.Second
 )
 
 // The results agentrq_cluster_events_total counts.
@@ -40,7 +46,7 @@ type eventForwarder struct {
 	owned   ownedaccounts.Controller
 	proxy   clusterclient.Service
 	metrics *clusterMetrics
-	queue   chan entity.ClusterDeliverRequest
+	queues  [eventWorkers]chan entity.ClusterDeliverRequest
 	ctx     context.Context
 	cancel  context.CancelFunc
 	done    sync.WaitGroup
@@ -48,7 +54,11 @@ type eventForwarder struct {
 
 func newEventForwarder(owned ownedaccounts.Controller, proxy clusterclient.Service, m *clusterMetrics) *eventForwarder {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &eventForwarder{owned: owned, proxy: proxy, metrics: m, queue: make(chan entity.ClusterDeliverRequest, eventQueueSize), ctx: ctx, cancel: cancel}
+	f := &eventForwarder{owned: owned, proxy: proxy, metrics: m, ctx: ctx, cancel: cancel}
+	for i := range f.queues {
+		f.queues[i] = make(chan entity.ClusterDeliverRequest, eventQueueSize)
+	}
+	return f
 }
 
 // offer queues an event for the owner, without waiting. An owned account's
@@ -59,7 +69,7 @@ func (f *eventForwarder) offer(workspaceID int64, userID string, data []byte) {
 		return
 	}
 	select {
-	case f.queue <- entity.ClusterDeliverRequest{Account: account, WorkspaceID: workspaceID, Event: data}:
+	case f.queues[account%eventWorkers] <- entity.ClusterDeliverRequest{Account: account, WorkspaceID: workspaceID, Event: data}:
 	default:
 		f.metrics.event(eventDroppedOverflow)
 	}
@@ -67,9 +77,9 @@ func (f *eventForwarder) offer(workspaceID int64, userID string, data []byte) {
 
 // start runs the workers until stop.
 func (f *eventForwarder) start() {
-	for range eventWorkers {
+	for _, queue := range f.queues {
 		f.done.Add(1)
-		go f.work()
+		go f.work(queue)
 	}
 }
 
@@ -79,13 +89,16 @@ func (f *eventForwarder) stop() {
 	f.done.Wait()
 }
 
-func (f *eventForwarder) work() {
+// work sends queue's events one at a time, in order. A failed call is not
+// retried: the event is dropped, so an owner that is down costs one call per
+// event and no more.
+func (f *eventForwarder) work(queue chan entity.ClusterDeliverRequest) {
 	defer f.done.Done()
 	for {
 		select {
 		case <-f.ctx.Done():
 			return
-		case rq := <-f.queue:
+		case rq := <-queue:
 			f.send(rq)
 		}
 	}
@@ -93,7 +106,9 @@ func (f *eventForwarder) work() {
 
 // send has the proxy deliver one event at its account's owner.
 func (f *eventForwarder) send(rq entity.ClusterDeliverRequest) {
-	_, err := f.proxy.Route(f.ctx, clusterclient.Request{
+	ctx, cancel := context.WithTimeout(f.ctx, eventCallTimeout)
+	defer cancel()
+	_, err := f.proxy.Route(ctx, clusterclient.Request{
 		Account: strconv.FormatInt(rq.Account, 10),
 		Path:    internalapi.DeliverPath,
 		Body:    mapper.FromClusterDeliverRequestEntityToHTTPRequest(rq),

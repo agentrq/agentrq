@@ -133,6 +133,9 @@ func (b *Bus) Forward(f Forwarder) {
 	b.forward.Store(&f)
 }
 
+// Forwarding is whether a forwarder is set: only in cluster mode.
+func (b *Bus) Forwarding() bool { return b.forward.Load() != nil }
+
 // Deliver sends an event another instance forwarded, already JSON, to the
 // subscribers here only: it is never forwarded again.
 func (b *Bus) Deliver(workspaceID int64, userID string, data []byte) {

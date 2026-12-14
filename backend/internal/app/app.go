@@ -985,7 +985,7 @@ func New(cfg Config) (*App, error) {
 	// Cluster mode only: off, there is no listener, set or middleware.
 	var cluster *clusterNode
 	if cfg.Cluster.Enabled {
-		if cluster, err = newClusterNode(cfg.Cluster, clients, metricsRegisterer, bus); err != nil {
+		if cluster, err = newClusterNode(cfg.Cluster, clients, clusterHeld{acp: acpV1Hub, mcp: mcpManager}, metricsRegisterer, bus); err != nil {
 			return nil, err
 		}
 		addOnSvc.owned = cluster.owned

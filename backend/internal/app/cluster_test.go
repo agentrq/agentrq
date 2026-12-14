@@ -249,6 +249,11 @@ func TestClusterModeOffAddsNothing(t *testing.T) {
 	if a.cluster != nil {
 		t.Fatal("cluster mode off built the cluster node")
 	}
+	// The bus forwards nothing: an event with no page open here is dropped,
+	// as before cluster mode.
+	if a.bus.Forwarding() {
+		t.Error("cluster mode off set a forwarder on the bus")
+	}
 	if listening(addr) {
 		t.Errorf("something listens on %s", addr)
 	}
@@ -257,7 +262,7 @@ func TestClusterModeOffAddsNothing(t *testing.T) {
 		t.Fatalf("the internal address is taken: %v", err)
 	}
 	_ = ln.Close()
-	for _, path := range []string{"/internal/v1/ping", "/api/v1/events/stream"} {
+	for _, path := range []string{"/internal/v1/ping", "/internal/v1/accounts/" + testClusterAccount + "/release", "/internal/v1/deliver", "/api/v1/events/stream"} {
 		code, body := proxiedGet(t, a, path)
 		if strings.Contains(body, `"instanceId"`) {
 			t.Errorf("GET %s = %d %s: the ping is served", path, code, body)
@@ -328,7 +333,7 @@ func TestClusterModeOn(t *testing.T) {
 	}
 
 	// A forwarded event is delivered here.
-	deliver := []byte(`{"event":{"type":"x"}}`)
+	deliver := []byte(`{"account":"` + testClusterAccount + `","event":{"type":"x"}}`)
 	req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/internal/v1/deliver", bytes.NewReader(deliver))
 	req.Header = signer.Sign(context.Background(), http.MethodPost, "/internal/v1/deliver", testClusterAccount, deliver)
 	if res, err := http.DefaultClient.Do(req); err != nil || res.StatusCode != http.StatusNoContent {
@@ -364,7 +369,40 @@ func TestClusterModeOn(t *testing.T) {
 		t.Error("an account from an untrusted peer was recorded")
 	}
 
-	// The metrics: the owned set's size, the refusal by reason.
+	// The proxy releases the account: it leaves the owned set, idempotently,
+	// and nobody else's does; a release unsigned or signed for another
+	// account changes nothing.
+	a.cluster.owned.Record(7)
+	release := func(signedFor string) (int, string) {
+		path := "/internal/v1/accounts/" + testClusterAccount + "/release"
+		req, _ := http.NewRequest(http.MethodPost, "http://"+addr+path, nil)
+		if signedFor != "" {
+			req.Header = signer.Sign(context.Background(), http.MethodPost, path, signedFor, nil)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
+	}
+	if code, _ := release(""); code != http.StatusBadRequest || !a.cluster.owned.Owns(482467435371298817) {
+		t.Errorf("an unsigned release = %d, owned %v", code, a.cluster.owned.Owns(482467435371298817))
+	}
+	if code, _ := release("7"); code != http.StatusBadRequest || !a.cluster.owned.Owns(482467435371298817) || !a.cluster.owned.Owns(7) {
+		t.Errorf("a release signed for another account = %d", code)
+	}
+	for range 2 {
+		if code, body := release(testClusterAccount); code != http.StatusOK || body != `{"account":"`+testClusterAccount+`","acpLinks":0,"mcpServers":0}` {
+			t.Errorf("release = %d %s", code, body)
+		}
+	}
+	if a.cluster.owned.Owns(482467435371298817) || !a.cluster.owned.Owns(7) {
+		t.Errorf("after the release: released account owned %v, another %v", a.cluster.owned.Owns(482467435371298817), a.cluster.owned.Owns(7))
+	}
+
+	// The metrics: the owned set's size, the refusal by reason, releases.
 	scrape := httptest.NewRequest(http.MethodGet, "http://localhost/metrics?prometheus_token="+testMetricsToken, nil)
 	rec := httptest.NewRecorder()
 	a.server.(http.Handler).ServeHTTP(rec, scrape)
@@ -372,9 +410,12 @@ func TestClusterModeOn(t *testing.T) {
 	for _, want := range []string{
 		"agentrq_cluster_owned_accounts{app_version=",
 		`agentrq_cluster_internal_refusals_total{app_version=`,
-		`reason="protocol"} 1`,
+		`reason="protocol"} 2`, // the unsigned ping and release
 		`result="delivered"} 1`,
 		`result="dropped_overflow"} 0`,
+		`agentrq_cluster_released_total{app_version=`,
+		`kind="acp_link"} 0`,
+		`kind="mcp_server"} 0`,
 	} {
 		if !strings.Contains(metrics, want) {
 			t.Errorf("metrics lack %s", want)
@@ -382,6 +423,9 @@ func TestClusterModeOn(t *testing.T) {
 	}
 	if !regexp.MustCompile(`(?m)^agentrq_cluster_owned_accounts\{[^}]*\} 1$`).MatchString(metrics) {
 		t.Errorf("owned accounts not exported as 1")
+	}
+	if !regexp.MustCompile(`(?m)^agentrq_cluster_releases_total\{[^}]*\} 2$`).MatchString(metrics) {
+		t.Errorf("releases not exported as 2")
 	}
 
 	// The client for the proxy is built, and counts what it does.
@@ -403,6 +447,7 @@ func TestClusterMetricsWithoutPrometheus(t *testing.T) {
 	m := newClusterMetrics(nil)
 	m.refused(clusterauth.ReasonSkew)
 	m.proxyCall("ok", time.Second)
+	m.released(1, 1)
 	m.ownedSize(func() int { t.Error("read the size with no registry"); return 0 })
 }
 
@@ -453,7 +498,7 @@ func TestAFailedStartReleasesTheInternalAddress(t *testing.T) {
 // A listener that cannot serve is logged, not a panic.
 func TestAnInternalListenerThatCannotServeReturns(t *testing.T) {
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, nil, eventbus.New())
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, nil, eventbus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,7 +522,7 @@ func (brokenListener) Accept() (net.Conn, error) { return nil, errors.New("accep
 // fail the shutdown: it is logged, and the rest of the shutdown goes on.
 func TestShutdownGoesOnPastASlowInternalCall(t *testing.T) {
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, nil, eventbus.New())
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, nil, eventbus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

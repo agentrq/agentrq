@@ -27,24 +27,49 @@ The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
 - **Calls to the proxy** go through `service/clusterclient`, which never
   uses `HTTPS_PROXY` and never follows a redirect: either would carry a
   signed internal call somewhere else.
+- **Release** (`POST /internal/v1/accounts/{id}/release`, `{id}` equal to the
+  signed `X-AgentRQ-Account`) ends the account's ACP links with
+  `errAccountReleased`: teardown then blocks no idle task, and a cut turn gets
+  its footer but no connection-lost note, since the new owner carries it on. A
+  dropped socket would block them after the grace window. A goodbye's grace
+  timer armed before the release blocks nothing either (`Hub.releasesOf`).
+  `CloseAccount` waits, up to `releaseWait`, for the links' teardown, so what
+  it says is said while the account is still owned here. Release then removes
+  the MCP servers of the workspaces the account owns, and drops it from the
+  owned set. Idempotent, and the proxy calls it again after closing the
+  connections: a link admitted after the first call is then in its grace
+  window, where release still ends it. Off, the route does not exist.
+  - The body is empty. An `{id}` that is not an account key answers `400`
+    `{"error":"cluster_account_invalid"}`; one that is not the signed
+    `X-AgentRQ-Account` answers `400` `{"error":"cluster_account_mismatch"}`,
+    so a signature for one account never releases another. Success is `200`
+    `{"account":"<key>","acpLinks":<n>,"mcpServers":<n>}`, both `0` for an
+    account that held nothing, sent once the links have torn down (within
+    `releaseWait`, 10 s): a caller's timeout must be longer.
+  - Known gap: MCP servers are matched by their workspace's owner, so a
+    teammate's server for a team workspace is not released with the teammate.
 
 - **Events for an account owned elsewhere**: `Bus.publish` hands an event
   for a user with no account stream here to `Bus.Forward`'s func; one for an
   account in the owned set is dropped, as off, since it has no stream
-  anywhere. Transient events are never forwarded. The rest are queued (1024,
-  dropped and counted when full: publish never waits) and sent as a signed
-  call through the cluster proxy to the owner's `POST /internal/v1/deliver`,
-  with `X-AgentRQ-Account`. The body is
-  `{"workspaceId":"<decimal, omitted for none>","event":<the event's JSON>}`;
-  the owner answers `204` and calls `Bus.Deliver`, which **never forwards
-  again**, or two instances without a page open would bounce an event
-  forever. Another call to the owner can reuse this pattern.
+  anywhere. Transient events are never forwarded. The rest are queued and
+  sent as a signed call through the cluster proxy to the owner's
+  `POST /internal/v1/deliver`, with `X-AgentRQ-Account`.
+  - **Publish never waits on the network.** Four workers, each with a queue
+    of 256; an account always goes to the same one, so its events keep their
+    order. A full queue drops the event and counts it. A call has 3 s, and a
+    failure is dropped and counted, never retried: an owner that is down
+    costs one call per event.
+  - The body is
+    `{"account":"<decimal>","workspaceId":"<decimal, omitted for none>","event":<the event's JSON>}`.
+    An account other than the signed `X-AgentRQ-Account` answers `400`
+    `{"error":"cluster_account_mismatch"}`, a body it cannot read `400`
+    `{"error":"cluster_event_invalid"}`. Success is `204`, after
+    `Bus.Deliver`, which **never forwards again**, or two instances without a
+    page open would bounce an event forever.
 - **The add-on host's gates read the owned set**: in cluster mode
   `Listening` is true for an account owned elsewhere and `AnyListening`
   always, or an add-on skips the `Live` the proxy would have carried.
 
-Where the next slices plug in: A1 (release) adds
-`POST /internal/v1/accounts/{id}/release` and calls `owned.Release`; A2 and
-A3 forward through `clusterNode.proxy` only for accounts `owned.Owns` is false
-for; A4 re-sends Slack calls through it; A5 re-reads `/pub/stats` in cluster
-mode.
+Later work plugs in the same way: Slack calls are re-sent through
+`clusterNode.proxy`, and `/pub/stats` is re-read in cluster mode.

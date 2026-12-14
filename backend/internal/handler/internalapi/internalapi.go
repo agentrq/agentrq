@@ -8,12 +8,14 @@
 package internalapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/gofiber/fiber/v3"
@@ -26,6 +28,19 @@ const Prefix = "/internal/v1"
 // instance forwarded for an account it owns.
 const DeliverPath = Prefix + "/deliver"
 
+// The refusals of a release or a deliver that say why: the path or body
+// names no account, or another one than the signed X-AgentRQ-Account; or a
+// deliver's body is not a workspace id and a JSON object event.
+const (
+	ErrorAccountInvalid  = "cluster_account_invalid"
+	ErrorAccountMismatch = "cluster_account_mismatch"
+	ErrorEventInvalid    = "cluster_event_invalid"
+)
+
+// ReleaseFunc lets go of an account the proxy moved elsewhere, and says
+// how many native ACP links and MCP workspace servers it ended.
+type ReleaseFunc func(ctx context.Context, account int64) (acpLinks, mcpServers int)
+
 // Params wires the internal routes.
 type Params struct {
 	// Router is the internal listener's own Fiber app, never the public one.
@@ -37,6 +52,8 @@ type Params struct {
 	// Deliver, if set, serves DeliverPath: it sends a forwarded event to
 	// this instance's subscribers, and never forwards it again.
 	Deliver func(rq entity.ClusterDeliverRequest)
+	// Release serves POST /internal/v1/accounts/{id}/release.
+	Release ReleaseFunc
 }
 
 // Handler holds what the internal routes answer with.
@@ -45,12 +62,13 @@ type Handler struct {
 	instanceID string
 	onRefuse   func(clusterauth.Reason)
 	deliver    func(entity.ClusterDeliverRequest)
+	release    ReleaseFunc
 }
 
 // New puts the verification in front of every route of p.Router, then the
 // routes. Later slices add theirs to the group New returns.
 func New(p Params) (*Handler, fiber.Router) {
-	h := &Handler{auth: p.Auth, instanceID: p.InstanceID, onRefuse: p.OnRefuse, deliver: p.Deliver}
+	h := &Handler{auth: p.Auth, instanceID: p.InstanceID, onRefuse: p.OnRefuse, deliver: p.Deliver, release: p.Release}
 	if h.onRefuse == nil {
 		h.onRefuse = func(clusterauth.Reason) {}
 	}
@@ -60,6 +78,7 @@ func New(p Params) (*Handler, fiber.Router) {
 	if h.deliver != nil {
 		group.Post(strings.TrimPrefix(DeliverPath, Prefix), h.Deliver)
 	}
+	group.Post("/accounts/:id/release", h.Release)
 	return h, group
 }
 
@@ -97,12 +116,34 @@ func (h *Handler) Ping(c fiber.Ctx) error {
 	return c.Send(mapper.FromClusterPingToHTTPResponse(h.instanceID, clusterauth.Protocol))
 }
 
-// Deliver sends a forwarded event to the account's open pages here.
+// Deliver sends a forwarded event to the account's open pages here. The
+// body's account must be the one the signed X-AgentRQ-Account names.
 func (h *Handler) Deliver(c fiber.Ctx) error {
 	rq := mapper.FromHTTPRequestToClusterDeliverRequestEntity(c)
 	if rq == nil {
-		return fiber.ErrBadRequest
+		c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+		return c.Status(fiber.StatusBadRequest).Send(mapper.FromClusterErrorToHTTPResponse(ErrorEventInvalid))
+	}
+	if c.Get(clusterauth.HeaderAccount) != strconv.FormatInt(rq.Account, 10) {
+		c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+		return c.Status(fiber.StatusBadRequest).Send(mapper.FromClusterErrorToHTTPResponse(ErrorAccountMismatch))
 	}
 	h.deliver(*rq)
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// Release lets go of the account the path names, which must be the one the
+// signed X-AgentRQ-Account names. Idempotent: an account holding nothing
+// here is released too, with nothing ended.
+func (h *Handler) Release(c fiber.Ctx) error {
+	c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	account, ok := ownedaccounts.ParseAccount(c.Params("id"))
+	if !ok {
+		return c.Status(fiber.StatusBadRequest).Send(mapper.FromClusterErrorToHTTPResponse(ErrorAccountInvalid))
+	}
+	if c.Get(clusterauth.HeaderAccount) != c.Params("id") {
+		return c.Status(fiber.StatusBadRequest).Send(mapper.FromClusterErrorToHTTPResponse(ErrorAccountMismatch))
+	}
+	links, servers := h.release(c.Context(), account)
+	return c.Send(mapper.FromClusterReleaseToHTTPResponse(account, links, servers))
 }

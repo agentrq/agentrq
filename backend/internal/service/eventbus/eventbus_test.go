@@ -92,11 +92,17 @@ type forwarded struct {
 func TestForwardOnlyWhatHasNoStreamHere(t *testing.T) {
 	bus := New()
 	bus.Publish(7, "u1", Event{Type: "off"}) // no forwarder: as before
+	if bus.Forwarding() {
+		t.Fatal("a new bus forwards")
+	}
 
 	var got []forwarded
 	bus.Forward(func(workspaceID int64, userID string, data []byte) {
 		got = append(got, forwarded{workspaceID, userID, string(data)})
 	})
+	if !bus.Forwarding() {
+		t.Fatal("Forward set no forwarder")
+	}
 	ws := bus.Subscribe(7, "")
 	defer bus.Unsubscribe(7, "", ws)
 	bus.Publish(7, "u1", Event{Type: "task.updated", Payload: map[string]int{"n": 1}, TeamID: "t"})

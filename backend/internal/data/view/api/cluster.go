@@ -15,11 +15,23 @@ type (
 	}
 
 	// ClusterDeliver is the body of POST /internal/v1/deliver: a live event
-	// for the account X-AgentRQ-Account names. WorkspaceID, in decimal, is
-	// the workspace stream it is also for; empty for none.
+	// for Account, in decimal, which must be the signed X-AgentRQ-Account.
+	// WorkspaceID, in decimal, is the workspace stream it is also for; empty
+	// for none.
 	ClusterDeliver struct {
+		Account     string          `json:"account"`
 		WorkspaceID string          `json:"workspaceId,omitempty"`
 		Event       json.RawMessage `json:"event"`
+	}
+
+	// ClusterRelease answers the cluster proxy's POST
+	// /internal/v1/accounts/{id}/release: the account, in the protocol's
+	// decimal, and what releasing it ended here. Both are 0 for an account
+	// that held nothing.
+	ClusterRelease struct {
+		Account    string `json:"account"`
+		ACPLinks   int    `json:"acpLinks"`
+		MCPServers int    `json:"mcpServers"`
 	}
 
 	// ClusterError is the one refusal of an internal call that says why: a

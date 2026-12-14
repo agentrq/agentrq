@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
+	zlog "github.com/rs/zerolog/log"
 )
 
 var errTooManyConnections = errors.New("too many agent connections")
@@ -26,10 +28,11 @@ type Hub struct {
 	byID      map[string]*connection
 	perWS     map[int64]int
 	perUser   map[string]int
+	releases  map[string]uint64 // CloseAccount calls so far, by account
 }
 
 func NewHub() *Hub {
-	return &Hub{closing: make(chan struct{}), byID: map[string]*connection{}, perWS: map[int64]int{}, perUser: map[string]int{}}
+	return &Hub{closing: make(chan struct{}), byID: map[string]*connection{}, perWS: map[int64]int{}, perUser: map[string]int{}, releases: map[string]uint64{}}
 }
 
 // admit creates and registers a connection, or refuses past the limits. The
@@ -58,6 +61,7 @@ func (h *Hub) registerLocked(workspaceID int64, userID, token string, meta bridg
 	c := newConnection(rand.Text(), workspaceID, userID, meta)
 	c.token = token
 	c.hubClosing = h.closing
+	c.hub = h
 	h.byID[c.id] = c
 	h.perWS[workspaceID]++
 	h.perUser[userID]++
@@ -114,4 +118,48 @@ func (h *Hub) CloseAll(reason string) {
 		c.Control(control{Kind: "error", Error: "server_shutdown", Message: reason})
 		c.endWith(websocket.CloseGoingAway, reason, fmt.Errorf("%w: %s", errServerShutdown, reason))
 	}
+}
+
+// CloseAccount ends one account's connections as CloseAll ends them all, for
+// an account moved to another instance, and returns how many it ended. The
+// bridge is told the server is going away, the one word it reconnects on,
+// and reaches the account's new owner. The hub stays open.
+//
+// It returns once each connection's engine has torn down, or after
+// releaseWait: what a teardown says, the agent gone and its permission cards
+// closed, is then said while the account is still this instance's, not after
+// its new owner has taken the agent up.
+func (h *Hub) CloseAccount(userID, reason string) int {
+	h.mu.Lock()
+	h.releases[userID]++
+	var account []*connection
+	for _, c := range h.byID {
+		if c.userID == userID {
+			account = append(account, c)
+		}
+	}
+	h.mu.Unlock()
+	for _, c := range account {
+		c.Control(control{Kind: "error", Error: "server_shutdown", Message: reason})
+		c.endWith(websocket.CloseGoingAway, reason, fmt.Errorf("%w: %s", errAccountReleased, reason))
+	}
+	timeout := time.After(releaseWait)
+	for _, c := range account {
+		if stopped := c.engineStopped(); stopped != nil {
+			select {
+			case <-stopped:
+			case <-timeout:
+				zlog.Warn().Str("user_id", userID).Msg("acp v1: a released account's links did not tear down in time")
+				return len(account)
+			}
+		}
+	}
+	return len(account)
+}
+
+// releasesOf counts the releases of userID's account so far.
+func (h *Hub) releasesOf(userID string) uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.releases[userID]
 }

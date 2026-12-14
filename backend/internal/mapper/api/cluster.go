@@ -11,13 +11,18 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
-	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/gofiber/fiber/v3"
 )
 
 // FromClusterPingToHTTPResponse is the answer to an internal ping.
 func FromClusterPingToHTTPResponse(instanceID, protocol string) []byte {
 	b, _ := json.Marshal(view.ClusterPing{InstanceID: instanceID, Protocol: protocol})
+	return b
+}
+
+// FromClusterReleaseToHTTPResponse is the answer to an account's release.
+func FromClusterReleaseToHTTPResponse(account int64, acpLinks, mcpServers int) []byte {
+	b, _ := json.Marshal(view.ClusterRelease{Account: strconv.FormatInt(account, 10), ACPLinks: acpLinks, MCPServers: mcpServers})
 	return b
 }
 
@@ -30,7 +35,7 @@ func FromClusterErrorToHTTPResponse(code string) []byte {
 // FromClusterDeliverRequestEntityToHTTPRequest is the body this instance
 // sends to have an event delivered at the account's owner.
 func FromClusterDeliverRequestEntityToHTTPRequest(rq entity.ClusterDeliverRequest) []byte {
-	body := view.ClusterDeliver{Event: rq.Event}
+	body := view.ClusterDeliver{Account: strconv.FormatInt(rq.Account, 10), Event: rq.Event}
 	if rq.WorkspaceID != 0 {
 		body.WorkspaceID = strconv.FormatInt(rq.WorkspaceID, 10)
 	}
@@ -38,16 +43,16 @@ func FromClusterDeliverRequestEntityToHTTPRequest(rq entity.ClusterDeliverReques
 	return b
 }
 
-// FromHTTPRequestToClusterDeliverRequestEntity reads a delivered event: the
-// account from the signed X-AgentRQ-Account, the event a JSON object. Nil if
-// any of it is missing or malformed.
+// FromHTTPRequestToClusterDeliverRequestEntity reads a delivered event's
+// body: the account, the event a JSON object. Nil if any of it is missing or
+// malformed. The handler checks the account against the signed one.
 func FromHTTPRequestToClusterDeliverRequestEntity(c fiber.Ctx) *entity.ClusterDeliverRequest {
-	account, ok := parseClusterID(c.Get(clusterauth.HeaderAccount))
-	if !ok {
-		return nil
-	}
 	var body view.ClusterDeliver
 	if err := json.Unmarshal(c.Body(), &body); err != nil {
+		return nil
+	}
+	account, ok := parseClusterID(body.Account)
+	if !ok {
 		return nil
 	}
 	var workspaceID int64
