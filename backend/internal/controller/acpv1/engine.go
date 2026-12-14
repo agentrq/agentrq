@@ -354,7 +354,8 @@ func (e *engineV1) teardown() {
 		switch {
 		case s.busy && !s.restarting:
 			cut[s.taskID] = s
-		case s.taskID != 0:
+		case s.taskID != 0 && !s.restarting:
+			// A restart is no turn, and teardown says nothing of it.
 			idle[s.taskID] = true
 		}
 	}
