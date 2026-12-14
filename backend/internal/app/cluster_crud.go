@@ -21,10 +21,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-// crudQueueSize is how many CRUD events wait for the worker before more are
-// dropped: the topic never waits for it.
-const crudQueueSize = 1024
-
 // The results agentrq_cluster_crud_events_total counts.
 const (
 	crudForwarded       = "forwarded"
@@ -45,10 +41,13 @@ type crudForwarder struct {
 	metrics *clusterMetrics
 	topic   pubsub.Service
 	sub     *pubsub.SubscribeResponse
-	queue   chan entity.CRUDEvent
-	ctx     context.Context
-	cancel  context.CancelFunc
-	done    sync.WaitGroup
+	// queues are the workers' queues, eventWorkers of them, picked by
+	// eventQueue: one owner that hangs holds up only its share of accounts,
+	// and an account's events go out in the order they came.
+	queues [eventWorkers]chan entity.CRUDEvent
+	ctx    context.Context
+	cancel context.CancelFunc
+	done   sync.WaitGroup
 }
 
 // homeCRUD runs a CRUD event's in-memory consumers, apply, on its account's
@@ -60,8 +59,10 @@ func (n *clusterNode) homeCRUD(topic pubsub.Service, apply func(context.Context,
 		return fmt.Errorf("cluster: subscribe the CRUD forwarder: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	n.crud = &crudForwarder{origin: n.instanceID, owned: n.owned, proxy: n.proxy, metrics: n.metrics, topic: topic, sub: sub,
-		queue: make(chan entity.CRUDEvent, crudQueueSize), ctx: ctx, cancel: cancel}
+	n.crud = &crudForwarder{origin: n.instanceID, owned: n.owned, proxy: n.proxy, metrics: n.metrics, topic: topic, sub: sub, ctx: ctx, cancel: cancel}
+	for i := range n.crud.queues {
+		n.crud.queues[i] = make(chan entity.CRUDEvent, eventQueueSize)
+	}
 	internalapi.CRUD(n.routes, func(rq entity.ClusterCRUDRequest) {
 		// Made here, its consumers already ran here.
 		if rq.Origin == n.instanceID {
@@ -98,15 +99,15 @@ func (f *crudForwarder) offer(ev entity.CRUDEvent) {
 		return
 	}
 	select {
-	case f.queue <- ev:
+	case f.queues[eventQueue(ev.UserID)] <- ev:
 	default:
 		f.metrics.crudEvent(crudDroppedOverflow)
 	}
 }
 
-// start reads the topic and runs the worker until stop.
+// start reads the topic and runs the workers until stop.
 func (f *crudForwarder) start() {
-	f.done.Add(2)
+	f.done.Add(1)
 	go func() {
 		defer f.done.Done()
 		for msg := range f.sub.Events {
@@ -115,10 +116,13 @@ func (f *crudForwarder) start() {
 			}
 		}
 	}()
-	go f.work()
+	for _, queue := range f.queues {
+		f.done.Add(1)
+		go f.work(queue)
+	}
 }
 
-// stop leaves the topic and ends the worker, cutting a call in flight; what
+// stop leaves the topic and ends the workers, cutting a call in flight; what
 // is queued is lost.
 func (f *crudForwarder) stop() {
 	_ = f.topic.Unsubscribe(context.Background(), pubsub.UnsubscribeRequest{PubSubID: entity.PubSubTopicCRUD, ID: f.sub.ID})
@@ -126,15 +130,15 @@ func (f *crudForwarder) stop() {
 	f.done.Wait()
 }
 
-// work sends the queue's events one at a time, in order. A failed call is
+// work sends queue's events one at a time, in order. A failed call is
 // dropped, not retried, as a live event's is.
-func (f *crudForwarder) work() {
+func (f *crudForwarder) work(queue chan entity.CRUDEvent) {
 	defer f.done.Done()
 	for {
 		select {
 		case <-f.ctx.Done():
 			return
-		case ev := <-f.queue:
+		case ev := <-queue:
 			f.send(ev)
 		}
 	}

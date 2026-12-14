@@ -124,10 +124,10 @@ serves, and the signed calls it accepts and makes.
   hold state only where the account's MCP sessions are. In cluster mode the
   node subscribes to the CRUD topic itself (`homeCRUD`), and queues each task
   or message event whose `userId` is outside the owned set; every other
-  consumer still runs once, here. One worker sends them in order, through the
-  cluster proxy, to the owner's `POST /internal/v1/crud`, with
-  `X-AgentRQ-Account`; a queue of 1024, a 3 s call, and a drop, counted, when
-  full or failed, as for live events.
+  consumer still runs once, here. The live events' workers and queues, by
+  the same account hash, send them in order per account, through the cluster
+  proxy, to the owner's `POST /internal/v1/crud`, with `X-AgentRQ-Account`; a
+  3 s call, and a drop, counted, when a queue is full or a call failed.
   - The body is
     `{"account":"<decimal>","origin":"<instance id>","action":<n>,"workspaceId":"<decimal, omitted for none>","resourceType":<n>,"resourceId":"<decimal>"}`,
     `action` and `resourceType` being the event's own codes. An account

@@ -219,8 +219,8 @@ func TestAnOwnedAccountsCRUDEventIsNotForwarded(t *testing.T) {
 	cc.other.owned.Record(testCRUDAccount())
 	cc.otherTopic.publish(entity.CRUDEvent{Action: entity.ActionTaskAllowAllCommandsToggle, WorkspaceID: testCRUDWorkspace, UserID: testCRUDAccount(), ResourceType: entity.ResourceTask, ResourceID: testCRUDTask})
 	time.Sleep(50 * time.Millisecond)
-	if len(cc.other.crud.queue) != 0 || cc.routed.Load() != 0 || crudCount(cc.other, crudForwarded) != 0 {
-		t.Errorf("queued %d, routed %d", len(cc.other.crud.queue), cc.routed.Load())
+	if queued := len(cc.other.crud.queues[eventQueue(testCRUDAccount())]); queued != 0 || cc.routed.Load() != 0 || crudCount(cc.other, crudForwarded) != 0 {
+		t.Errorf("queued %d, routed %d", queued, cc.routed.Load())
 	}
 }
 
@@ -293,7 +293,7 @@ func TestCRUDForwardingNeverBlocks(t *testing.T) {
 	ev := entity.CRUDEvent{Action: entity.ActionTaskUpdate, UserID: testCRUDAccount(), ResourceType: entity.ResourceTask, ResourceID: testCRUDTask}
 	done := make(chan struct{})
 	go func() {
-		for range crudQueueSize + 3 {
+		for range eventQueueSize + 3 {
 			n.crud.offer(ev)
 		}
 		close(done)
@@ -303,14 +303,60 @@ func TestCRUDForwardingNeverBlocks(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("offer blocked on a full queue")
 	}
-	if got := crudCount(n, crudDroppedOverflow); got != 3 || len(n.crud.queue) != crudQueueSize {
-		t.Errorf("dropped on overflow %v, queued %d", got, len(n.crud.queue))
+	queue := n.crud.queues[eventQueue(testCRUDAccount())]
+	if got := crudCount(n, crudDroppedOverflow); got != 3 || len(queue) != eventQueueSize {
+		t.Errorf("dropped on overflow %v, queued %d", got, len(queue))
 	}
 	n.crud.start()
 	t.Cleanup(n.crud.stop)
-	waitUntil(t, "the queue to drain", func() bool { return crudCount(n, crudDroppedFailed) == crudQueueSize })
-	if p.calls.Load() != crudQueueSize || !p.bounded.Load() {
-		t.Errorf("%d calls for %d events, bounded %v", p.calls.Load(), crudQueueSize, p.bounded.Load())
+	waitUntil(t, "the queue to drain", func() bool { return crudCount(n, crudDroppedFailed) == eventQueueSize })
+	if p.calls.Load() != eventQueueSize || !p.bounded.Load() {
+		t.Errorf("%d calls for %d events, bounded %v", p.calls.Load(), eventQueueSize, p.bounded.Load())
+	}
+}
+
+// hangsFor is a proxy whose calls for one account hang until their
+// deadline; every other call succeeds and is counted.
+type hangsFor struct {
+	account string
+	sent    atomic.Int32
+}
+
+func (h *hangsFor) Route(ctx context.Context, req clusterclient.Request) (*clusterclient.Response, error) {
+	if req.Account == h.account {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	h.sent.Add(1)
+	return &clusterclient.Response{Status: http.StatusNoContent}, nil
+}
+
+// An owner that hangs holds up only the accounts sharing its worker: an
+// account on another worker is still forwarded.
+func TestAHungOwnerHoldsUpNoOtherWorker(t *testing.T) {
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), testClients(t), clusterHeld{}, newClusterMetrics(prometheus.NewRegistry()), nil, eventbus.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = n.listener.Close() })
+	if err := n.homeCRUD(&fakeTopic{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	hung := testCRUDAccount()
+	other := hung + 1
+	for eventQueue(other) == eventQueue(hung) {
+		other++
+	}
+	p := &hangsFor{account: strconv.FormatInt(hung, 10)}
+	n.crud.proxy = p
+	n.crud.start()
+	t.Cleanup(n.crud.stop)
+	for _, account := range []int64{hung, hung, other} {
+		n.crud.offer(entity.CRUDEvent{Action: entity.ActionTaskUpdate, UserID: account, ResourceType: entity.ResourceTask, ResourceID: testCRUDTask})
+	}
+	waitUntil(t, "the other account's event", func() bool { return p.sent.Load() == 1 })
+	if crudCount(n, crudDroppedFailed) != 0 {
+		t.Errorf("a hung call ended within %v", eventCallTimeout)
 	}
 }
 
