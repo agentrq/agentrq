@@ -73,7 +73,7 @@ type Service interface {
 
 // Params sets up a Service.
 type Params struct {
-	// ProxyURL is the proxy's internal base URL, such as http://rp:9091.
+	// ProxyURL is the proxy's internal base URL, such as http://proxy:9091.
 	ProxyURL string
 	Auth     clusterauth.Service
 	// Timeout bounds one call; zero is DefaultTimeout.

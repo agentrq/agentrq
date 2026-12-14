@@ -94,14 +94,14 @@ func TestClusterModeReadsItsEnvVars(t *testing.T) {
 	t.Setenv("AGENTRQ_CLUSTER_ENABLED", "true")
 	t.Setenv("AGENTRQ_INSTANCE_ID", "agentrq-3")
 	t.Setenv("AGENTRQ_CLUSTER_INTERNAL_ADDR", "10.0.0.5:9090")
-	t.Setenv("AGENTRQ_CLUSTER_PROXY_URL", "http://rp.internal:9091")
+	t.Setenv("AGENTRQ_CLUSTER_PROXY_URL", "http://proxy.internal:9091")
 	t.Setenv("AGENTRQ_CLUSTER_SECRET", testClusterSecret)
 	t.Setenv("AGENTRQ_CLUSTER_SECRET_PREVIOUS", testClusterSecret+"-old")
 	cfg, err := LoadConfig(bundledConfig(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ClusterConfig{Enabled: true, InstanceID: "agentrq-3", InternalAddr: "10.0.0.5:9090", ProxyURL: "http://rp.internal:9091", Secret: testClusterSecret, SecretPrevious: testClusterSecret + "-old"}
+	want := ClusterConfig{Enabled: true, InstanceID: "agentrq-3", InternalAddr: "10.0.0.5:9090", ProxyURL: "http://proxy.internal:9091", Secret: testClusterSecret, SecretPrevious: testClusterSecret + "-old"}
 	if cfg.Cluster != want {
 		t.Errorf("cluster = %+v", cfg.Cluster)
 	}
@@ -149,15 +149,15 @@ func TestCheckClusterNamesWhatIsMissing(t *testing.T) {
 		{name: "the plain port of TLS", env: map[string]string{"PORT": "3000", "AGENTRQ_SSL_ENABLED": "true", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:80"}, want: "must not use a public port"},
 		{name: "443 without TLS", env: map[string]string{"PORT": "3000", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:443"}},
 		{name: "no proxy", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": ""}, want: "cluster.proxyUrl (AGENTRQ_CLUSTER_PROXY_URL)"},
-		{name: "proxy not http", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "rp.internal:9091"}, want: "cluster.proxyUrl"},
+		{name: "proxy not http", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "proxy.internal:9091"}, want: "cluster.proxyUrl"},
 		{name: "proxy not a URL", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://bad\x7f"}, want: "cluster.proxyUrl"},
 		{name: "a 32-byte secret is enough", env: map[string]string{"AGENTRQ_CLUSTER_SECRET": strings.Repeat("s", 32), "AGENTRQ_CLUSTER_SECRET_PREVIOUS": strings.Repeat("p", 32)}},
-		{name: "proxy with a path", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://rp.internal:9091/base"}, want: "cluster.proxyUrl (AGENTRQ_CLUSTER_PROXY_URL) must be an http(s) URL with no path"},
-		{name: "proxy with a query", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://rp.internal:9091?x=1"}, want: "cluster.proxyUrl"},
-		{name: "proxy with a fragment", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://rp.internal:9091#x"}, want: "cluster.proxyUrl"},
-		{name: "proxy with credentials", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://u:p@rp.internal:9091"}, want: "cluster.proxyUrl"},
-		{name: "proxy with a trailing slash", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://rp.internal:9091/"}},
-		{name: "https proxy", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "https://rp.internal"}},
+		{name: "proxy with a path", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://proxy.internal:9091/base"}, want: "cluster.proxyUrl (AGENTRQ_CLUSTER_PROXY_URL) must be an http(s) URL with no path"},
+		{name: "proxy with a query", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://proxy.internal:9091?x=1"}, want: "cluster.proxyUrl"},
+		{name: "proxy with a fragment", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://proxy.internal:9091#x"}, want: "cluster.proxyUrl"},
+		{name: "proxy with credentials", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://u:p@proxy.internal:9091"}, want: "cluster.proxyUrl"},
+		{name: "proxy with a trailing slash", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://proxy.internal:9091/"}},
+		{name: "https proxy", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "https://proxy.internal"}},
 		{name: "store name in any case", change: map[string][]byte{"hooks": []byte(`{"storage":" S3 "}`)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -184,7 +184,7 @@ func checkClusterWith(t *testing.T, env map[string]string, change map[string][]b
 	t.Setenv("AGENTRQ_CLUSTER_ENABLED", "true")
 	t.Setenv("AGENTRQ_INSTANCE_ID", "agentrq-0")
 	t.Setenv("AGENTRQ_CLUSTER_INTERNAL_ADDR", "10.0.0.5:9090")
-	t.Setenv("AGENTRQ_CLUSTER_PROXY_URL", "http://rp.internal:9091")
+	t.Setenv("AGENTRQ_CLUSTER_PROXY_URL", "http://proxy.internal:9091")
 	t.Setenv("AGENTRQ_CLUSTER_SECRET", testClusterSecret)
 	t.Setenv("AGENTRQ_TRUSTED_PROXIES", "10.0.0.2")
 	for k, v := range env {
@@ -261,6 +261,10 @@ func TestClusterModeOffAddsNothing(t *testing.T) {
 			t.Errorf("GET %s = %d %s: the ping is served", path, code, body)
 		}
 	}
+	// Slack's routes are served as always, by the Slack controller itself.
+	if code, _ := proxiedGet(t, a, "/slack/events"); code != http.StatusMethodNotAllowed {
+		t.Errorf("GET /slack/events = %d, want Slack's own 405", code)
+	}
 }
 
 // proxiedGet sends a request as the trusted proxy would: from 127.0.0.1,
@@ -323,6 +327,11 @@ func TestClusterModeOn(t *testing.T) {
 	}
 	if code, body := ping(false); code != http.StatusBadRequest || body != `{"error":"cluster_protocol_unsupported"}` {
 		t.Errorf("unsigned ping = %d %q", code, body)
+	}
+
+	// Slack's routes are served in cluster mode too.
+	if code, _ := proxiedGet(t, a, "/slack/events"); code != http.StatusMethodNotAllowed {
+		t.Errorf("GET /slack/events = %d, want Slack's own 405", code)
 	}
 
 	// Not on the public router, in cluster mode either.
@@ -428,6 +437,7 @@ func TestClusterMetricsWithoutPrometheus(t *testing.T) {
 	m := newClusterMetrics(nil)
 	m.refused(clusterauth.ReasonSkew)
 	m.proxyCall("ok", time.Second)
+	m.slackCall("/internal/v1/slack/events", "local")
 	m.released(1, 1)
 	m.ownedSize(func() int { t.Error("read the size with no registry"); return 0 })
 }
