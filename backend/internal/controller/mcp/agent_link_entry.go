@@ -204,15 +204,20 @@ func (ps *WorkspaceServer) MarkTaskBlocked(ctx context.Context, linkID string, t
 // BlockEndedTask moves an ongoing task to blocked once the agent session that
 // held it has ended, and reports whether it did. Left ongoing, the task reads
 // as worked on by nobody, for ever, and the workspace's agent keeps it as its
-// task. A task another attached link holds is still being worked on there; one
-// the agent already moved on, to blocked, completed or rejected, is left as it
-// is.
+// task. A task another attached link holds is still being worked on there, and
+// one another link runs the task's agent for (any link, for a task naming no
+// agent) is that agent come back, relaunched, to carry on; one the agent
+// already moved on, to blocked, completed or rejected, is left as it is.
 func (ps *WorkspaceServer) BlockEndedTask(ctx context.Context, linkID string, taskID int64) (bool, error) {
+	t, err := ps.getTask(ctx, taskID)
+	if err != nil || t.Status != "ongoing" {
+		return false, err
+	}
 	for _, l := range ps.agentLinks() {
 		if l.ID() == linkID {
 			continue
 		}
-		if owns, _ := l.Dispatch(taskID); owns {
+		if owns, _ := l.Dispatch(taskID); owns || ps.runsAgent(ps.reportedAgent(l.ID()), t.ChosenAgentID) {
 			return false, nil
 		}
 	}

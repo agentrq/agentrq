@@ -60,6 +60,27 @@ func TestBlockEndedTask(t *testing.T) {
 		}
 	})
 
+	// A relaunched agent comes back on a new link: the task is its again.
+	t.Run("a task whose agent came back on another link stays ongoing; another agent's link does not keep it", func(t *testing.T) {
+		store := &fakeSessions{}
+		rec, updates := setup(t, map[int64]string{1: "ongoing"})
+		rec.ps.SetAgentSessions(store)
+		rec.ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
+			return entity.Task{ID: taskID, Status: "ongoing", ChosenAgentID: store.AgentID("codex-acp")}, nil
+		}
+		rec.ps.AttachAgentLink(&fakeLink{id: "acp1:b"})
+		rec.ps.HandleAgentIdentity(ctx, "acp1:b", agentlink.IdentityReport{Agent: "gemini", Name: "gemini-cli"})
+		if ok, err := rec.ps.BlockEndedTask(ctx, "acp1:a", 1); !ok || err != nil {
+			t.Fatalf("BlockEndedTask returned %v, %v with another agent attached, want the task blocked", ok, err)
+		}
+		*updates = nil
+		rec.ps.AttachAgentLink(&fakeLink{id: "acp1:c"})
+		rec.ps.HandleAgentIdentity(ctx, "acp1:c", agentlink.IdentityReport{Agent: "codex-acp", Name: "codex"})
+		if ok, err := rec.ps.BlockEndedTask(ctx, "acp1:a", 1); ok || err != nil || len(*updates) != 0 {
+			t.Fatalf("BlockEndedTask returned %v, %v with updates %v, want the task left to its agent", ok, err, *updates)
+		}
+	})
+
 	t.Run("a read or a write that fails is reported", func(t *testing.T) {
 		errDown := errors.New("database unavailable")
 		rec, _ := setup(t, nil)

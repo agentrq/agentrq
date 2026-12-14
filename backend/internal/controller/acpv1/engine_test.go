@@ -1772,16 +1772,48 @@ func TestEngine(t *testing.T) {
 	})
 
 	// A task the agent held, with no turn running on it, is worked on by
-	// nobody once the session ends: left ongoing, it never moves again.
-	t.Run("a session ending blocks the tasks it held between turns, with a note", func(t *testing.T) {
+	// nobody once the session ends: left ongoing, it never moves again. A
+	// goodbye or an exit is often a relaunch, so it waits a grace window first.
+	t.Run("a session ending blocks the tasks it held between turns, with a note, after the grace window", func(t *testing.T) {
+		for name, end := range map[string]string{
+			"bye":  `{"agentrqBridge":"bye"}`,
+			"exit": `{"agentrqBridge":"exit","code":1}`,
+		} {
+			t.Run(name, func(t *testing.T) {
+				shrink(t, &graceWindow, 300*time.Millisecond)
+				rec := &recorder{}
+				a := startAgent(t, rec)
+				l := a.ready(rec, `{"sessionId":"idle-1"}`)
+				l.DeliverTask(context.Background(), 42, "go")
+				a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+				rec.wait(t, func() bool { return rec.ends(42) == 1 })
+				a.control(end)
+				rec.wait(t, func() bool { return len(rec.detached) == 1 })
+				rec.read(func() {
+					if len(rec.ended) != 0 {
+						t.Fatalf("ended %v at once, want the grace window waited out", rec.ended)
+					}
+				})
+				rec.wait(t, func() bool { return len(rec.ended) == 1 })
+				rec.read(func() {
+					if !slices.Equal(rec.ended, []int64{42}) || !slices.Equal(rec.replies, []string{"42|" + noteSessionEnded}) {
+						t.Fatalf("ended %v and replies %q, want 42 blocked with the session-ended note", rec.ended, rec.replies)
+					}
+				})
+			})
+		}
+	})
+
+	t.Run("a connection lost past grace blocks its idle tasks at once", func(t *testing.T) {
+		shrink(t, &graceWindow, 50*time.Millisecond)
 		rec := &recorder{}
 		a := startAgent(t, rec)
 		l := a.ready(rec, `{"sessionId":"idle-1"}`)
 		l.DeliverTask(context.Background(), 42, "go")
 		a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
 		rec.wait(t, func() bool { return rec.ends(42) == 1 })
-		a.control(`{"agentrqBridge":"bye"}`)
-		rec.wait(t, func() bool { return len(rec.detached) == 1 })
+		a.drop()
+		rec.wait(t, func() bool { return len(rec.ended) == 1 && len(rec.replies) == 1 })
 		rec.read(func() {
 			if !slices.Equal(rec.ended, []int64{42}) || !slices.Equal(rec.replies, []string{"42|" + noteSessionEnded}) {
 				t.Fatalf("ended %v and replies %q, want 42 blocked with the session-ended note", rec.ended, rec.replies)
@@ -1789,16 +1821,39 @@ func TestEngine(t *testing.T) {
 		})
 	})
 
+	t.Run("a note that cannot be posted still leaves the task blocked", func(t *testing.T) {
+		shrink(t, &graceWindow, 50*time.Millisecond)
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		l.DeliverTask(context.Background(), 42, "go")
+		a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		rec.mu.Lock()
+		rec.failReply = errors.New("db down")
+		rec.mu.Unlock()
+		a.control(`{"agentrqBridge":"bye"}`)
+		rec.wait(t, func() bool { return len(rec.ended) == 1 })
+		time.Sleep(50 * time.Millisecond)
+		rec.read(func() {
+			if !slices.Equal(rec.ended, []int64{42}) || len(rec.replies) != 0 {
+				t.Fatalf("ended %v and replies %q, want 42 blocked and no note", rec.ended, rec.replies)
+			}
+		})
+	})
+
 	t.Run("a task the workspace leaves alone, or cannot block, gets no note", func(t *testing.T) {
 		for name, rec := range map[string]*recorder{"left alone": {endedNot: true}, "failed": {failEnd: errors.New("db down")}} {
 			t.Run(name, func(t *testing.T) {
+				shrink(t, &graceWindow, 50*time.Millisecond)
 				a := startAgent(t, rec)
 				l := a.ready(rec, `{"sessionId":"idle-1"}`)
 				l.DeliverTask(context.Background(), 42, "go")
 				a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
 				rec.wait(t, func() bool { return rec.ends(42) == 1 })
 				a.control(`{"agentrqBridge":"bye"}`)
-				rec.wait(t, func() bool { return len(rec.detached) == 1 })
+				rec.wait(t, func() bool { return len(rec.ended) == 1 })
+				time.Sleep(50 * time.Millisecond)
 				rec.read(func() {
 					if !slices.Equal(rec.ended, []int64{42}) || len(rec.replies) != 0 {
 						t.Fatalf("ended %v and replies %q, want 42 asked about and no note", rec.ended, rec.replies)

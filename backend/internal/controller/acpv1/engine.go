@@ -378,8 +378,15 @@ func (e *engineV1) teardown() {
 	if attached {
 		e.ws.DetachAgentLink(context.Background(), e.linkID)
 		// After the detach, so no new task is offered to the link meanwhile.
-		if !errors.Is(cause, errServerShutdown) && !errors.Is(cause, errReplaced) {
+		switch {
+		case errors.Is(cause, errServerShutdown), errors.Is(cause, errReplaced), len(idle) == 0:
+		case errors.Is(cause, errGraceExpired):
 			e.blockEndedTasks(idle)
+		default:
+			// The bridge saying goodbye, or the agent exiting, is often a
+			// relaunch: its tasks stay ongoing for a grace window, for the
+			// agent to come back to.
+			time.AfterFunc(e.c.timing.grace, func() { e.blockEndedTasks(idle) })
 		}
 	}
 	e.stop()
@@ -389,8 +396,10 @@ func (e *engineV1) teardown() {
 // running on them, from ongoing to blocked, each with a note: the agent that
 // had them is gone, so nobody works on them until the person answers. A cut
 // turn's task stays ongoing, for the next connection to carry on with, and so
-// does every task when the server itself is going away, or the bridge has
-// already started over on a new connection: it carries on there.
+// does every task when the server itself is going away, the bridge has
+// already started over on a new connection, or the agent came back within
+// the grace window (BlockEndedTask's to say). It may run after the engine
+// stopped, so its note does not use the engine's context.
 func (e *engineV1) blockEndedTasks(tasks map[int64]bool) {
 	for taskID := range tasks {
 		blocked, err := e.ws.BlockEndedTask(context.Background(), e.linkID, taskID)
@@ -398,8 +407,11 @@ func (e *engineV1) blockEndedTasks(tasks map[int64]bool) {
 			zlog.Warn().Err(err).Int64("task_id", taskID).Msg("acp v1: could not block a task whose agent session ended")
 			continue
 		}
-		if blocked {
-			e.note(taskID, noteSessionEnded)
+		if !blocked {
+			continue
+		}
+		if _, err := e.ws.PostAgentReply(context.Background(), e.linkID, taskID, noteSessionEnded); err != nil {
+			zlog.Error().Err(err).Int64("task_id", taskID).Msg("acp v1: could not post a turn note")
 		}
 	}
 }
