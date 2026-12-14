@@ -88,7 +88,7 @@ deaf after a long deploy instead of starting over.
 The minute ping closes a session it cannot reach, except one whose client
 never opened a push stream: a ping cannot reach that client at all, and a
 client that only POSTs (Antigravity) took the 404 as final. Such a session
-goes after 24 h with no request.
+goes after 24 h with no request, the longest idle first past 100 a workspace.
 
 A POST whose call is still unanswered sends an SSE comment every 25 s. Keep
 it: `elicit` waits up to an hour, and a silent connection is dropped by Bun's

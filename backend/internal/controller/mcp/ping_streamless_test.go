@@ -19,9 +19,15 @@ import (
 func pingTestSession(t *testing.T) (ps *WorkspaceServer, url, session string, call func() (int, string)) {
 	t.Helper()
 	ps, srv := newProtocolTestWorkspace(t)
-	url = srv.URL
+	session, call = postOnlySession(t, srv.URL)
+	return ps, srv.URL, session, call
+}
+
+// postOnlySession opens another such session on the server at url.
+func postOnlySession(t *testing.T, url string) (session string, call func() (int, string)) {
+	t.Helper()
 	const version = "2025-11-25"
-	status, out, hdr := mcpPost(t, srv.URL, map[string]string{"MCP-Protocol-Version": version},
+	status, out, hdr := mcpPost(t, url, map[string]string{"MCP-Protocol-Version": version},
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"`+version+
 			`","capabilities":{},"clientInfo":{"name":"post-only","version":"1"}}}`)
 	if status != http.StatusOK {
@@ -29,13 +35,13 @@ func pingTestSession(t *testing.T) (ps *WorkspaceServer, url, session string, ca
 	}
 	session = hdr.Get("Mcp-Session-Id")
 	headers := map[string]string{"MCP-Protocol-Version": version, "Mcp-Session-Id": session}
-	mcpPost(t, srv.URL, headers, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	mcpPost(t, url, headers, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 	call = func() (int, string) {
-		status, out, _ := mcpPost(t, srv.URL, headers,
+		status, out, _ := mcpPost(t, url, headers,
 			`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"help","arguments":{}}}`)
 		return status, string(out)
 	}
-	return ps, url, session, call
+	return session, call
 }
 
 // settle gives an eviction pingSessions started time to land.
@@ -63,6 +69,23 @@ func TestPingSessionsClosesIdleStreamlessSession(t *testing.T) {
 	settle()
 	if status, out := call(); status != http.StatusNotFound || !strings.Contains(out, "session not found") {
 		t.Fatalf("the call after its session idled out: %d %s", status, out)
+	}
+}
+
+// Past maxStreamlessSessions, the longest idle go first.
+func TestPingSessionsCapsStreamlessSessions(t *testing.T) {
+	ps, url, _, older := pingTestSession(t)
+	time.Sleep(20 * time.Millisecond)
+	_, newer := postOnlySession(t, url)
+	old := maxStreamlessSessions
+	maxStreamlessSessions = 1
+	t.Cleanup(func() { maxStreamlessSessions = old })
+	ps.pingSessions(streamlessSessionTTL)
+	if status, out := older(); status != http.StatusNotFound {
+		t.Fatalf("the longest idle session past the cap: %d %s", status, out)
+	}
+	if status, out := newer(); status != http.StatusOK {
+		t.Fatalf("the session within the cap: %d %s", status, out)
 	}
 }
 
