@@ -53,39 +53,22 @@
       <div class="flex items-center gap-2">
         
         <!-- Mobile Search Button -->
-        <button @click="openSearch" 
-                class="@min-[48rem]:hidden h-8 w-8 text-gray-500 hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center shrink-0" 
-                title="Search Tasks">
-          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-          </svg>
-        </button>
+        <ToolbarIconButton icon="search" label="Search Tasks" @click="openSearch" class="@min-[48rem]:hidden" />
 
         <!-- Filters Toggle (Mobile) -->
-        <button @click="showMobileFilters = !showMobileFilters" 
-                class="@min-[48rem]:hidden h-8 w-8 text-gray-500 hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center shrink-0" 
-                :class="{'bg-gray-100 dark:bg-zinc-800 text-black dark:text-white border-black dark:border-white': showMobileFilters}"
-                title="Filters">
-          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 4h13M3 8h9m-9 4h6m4 0l4-4m0 0l4 4m-4-4v12" /></svg>
-        </button>
+        <ToolbarIconButton icon="filters" label="Filters" :pressed="showMobileFilters" @click="showMobileFilters = !showMobileFilters" class="@min-[48rem]:hidden" />
 
         <TaskViewSwitcher v-if="showMobileFilters || !isMobile"
              @navigate="isMobile && (showMobileFilters = false)"
              :class="[showMobileFilters ? 'fixed top-[70px] right-4 z-50 flex shadow-xl border-gray-900 dark:border-white animate-in fade-in slide-in-from-top-2' : 'hidden @min-[48rem]:flex']" />
         <!-- The team's analytics, or the team workspace's when one is picked. -->
-        <button v-if="isTeamMode" data-test="team-analytics" @click="router.push(link({ path: '/analytics', query: teamWorkspace ? { workspace: teamWorkspace } : {} }))"
-                class="h-8 w-8 text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center shrink-0" title="Analytics">
-          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z" /></svg>
-        </button>
+        <ToolbarIconButton v-if="isTeamMode" data-test="team-analytics" icon="analytics" label="Analytics" @click="router.push(link({ path: '/analytics', query: teamWorkspace ? { workspace: teamWorkspace } : {} }))" />
         <!-- A team workspace's skills: there is no list across the team. -->
-        <button v-if="isTeamMode && teamWorkspace" data-test="team-skills-link" @click="router.push(link({ path: '/skills', query: { workspace: teamWorkspace } }))"
-                class="h-8 w-8 text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center shrink-0" title="Skills" aria-label="Skills">
-          <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 11.5v9M12 11.5c-2-1.3-4.5-2-7.5-2V19c3 0 5.5.7 7.5 2M12 11.5c2-1.3 4.5-2 7.5-2V19c-3 0-5.5.7-7.5 2M15.5 1.5c.3 1.6 1.4 2.7 3 3-1.6.3-2.7 1.4-3 3-.3-1.6-1.4-2.7-3-3 1.6-.3 2.7-1.4 3-3zM8 3.5c.2.9.6 1.3 1.5 1.5-.9.2-1.3.6-1.5 1.5-.2-.9-.6-1.3-1.5-1.5.9-.2 1.3-.6 1.5-1.5z" /></svg>
-        </button>
+        <ToolbarIconButton v-if="isTeamMode && teamWorkspace" data-test="team-skills-link" icon="skills" label="Skills" @click="router.push(link({ path: '/skills', query: { workspace: teamWorkspace } }))" />
         <!-- Team mode: whose, and which team workspace. -->
         <TeamTaskFilters v-if="isTeamMode" />
         <template v-if="!isTeamMode">
-          <div class="w-px h-4 bg-gray-200 dark:bg-zinc-800"></div>
+          <ToolbarDivider />
           <NewTaskButton />
         </template>
       </div>
@@ -262,6 +245,8 @@ import { cacheTasks, sharedCache } from '../composables/useCachedTasks';
 import { readAllCachedTasks, shouldPaintCache } from '../composables/useCachedReads';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
 import TaskViewSwitcher from '../components/TaskViewSwitcher.vue';
+import ToolbarDivider from '../components/ToolbarDivider.vue';
+import ToolbarIconButton from '../components/ToolbarIconButton.vue';
 import TeamTaskFilters from '../components/TeamTaskFilters.vue';
 import { useTeamStore } from '../stores/teamStore';
 import { lostTeam, teamEvent, teamSettings, useTeamMode } from '../composables/useTeamMode';

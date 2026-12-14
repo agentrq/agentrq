@@ -24,6 +24,7 @@ This document outlines the core design principles and UI patterns to ensure cons
 - **A page's "+ New / + Add" button is `PageActionButton.vue`** (New Task's look), never a hand-rolled one; a test fails on a copy.
 - **A primary button is a `formStyles` token** (`PRIMARY_BUTTON`, `CHAT_PRIMARY_BUTTON` in the chat and feeds, `COMPACT_PRIMARY_BUTTON`), never a copied black class string; a test fails on one.
 - **Either/or and tab switches are `SegmentedControl.vue`**, never a row of styled buttons.
+- **A page's title row is shared parts, all 32px**: `ToolbarIconButton.vue` (icon-only buttons), `ToolbarDivider.vue`, `TaskViewSwitcher.vue` (task lists and the board), `ItemPicker.vue`, `PageActionButton.vue`. A test fails on a hand-rolled icon button or divider.
 - **A settings page's sidebar is `SettingsTabs.vue`**, and its fields, labels and buttons come from `utils/formStyles.js`; a test fails on the old grey field or a copied tab.
 - **A page waits behind `LoadingState.vue`**, saying "Loading…", and **a count is `COUNT_BADGE`** (`ALERT_BADGE` when it asks for action) from `formStyles.js`; a test fails on a hand-rolled spinner, pill or hover shadow.
 - **Cards**:

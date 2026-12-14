@@ -17,7 +17,7 @@
         <TaskViewSwitcher class="flex" />
         <TeamTaskFilters v-if="isTeamMode" />
         <template v-else>
-          <div class="w-px h-4 bg-gray-200 dark:bg-zinc-800"></div>
+          <ToolbarDivider />
           <NewTaskButton />
         </template>
       </div>
@@ -33,6 +33,7 @@ import { useViewport } from '../composables/useViewport';
 import KanbanBoardView from './KanbanBoardView.vue';
 import NewTaskButton from '../components/NewTaskButton.vue';
 import TaskViewSwitcher from '../components/TaskViewSwitcher.vue';
+import ToolbarDivider from '../components/ToolbarDivider.vue';
 import TeamTaskFilters from '../components/TeamTaskFilters.vue';
 import { useTeamMode } from '../composables/useTeamMode';
 

@@ -17,27 +17,14 @@
     </span>
 
     <div class="relative flex items-center">
-      <button data-test="team-actions-search" @click="openSearch"
-              class="@min-[48rem]:hidden h-8 w-8 text-gray-500 hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center shrink-0 mr-1"
-              title="Search Tasks">
-        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-      </button>
-      <button data-test="team-actions-filters" @click="showFilters = !showFilters"
-              class="@min-[48rem]:hidden h-8 w-8 text-gray-500 hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center shrink-0"
-              :class="{ 'bg-gray-100 dark:bg-zinc-800 text-black dark:text-white border-black dark:border-white': showFilters }"
-              title="Filters">
-        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 4h13M3 8h9m-9 4h6m4 0l4-4m0 0l4 4m-4-4v12" /></svg>
-      </button>
+      <ToolbarIconButton data-test="team-actions-search" icon="search" label="Search Tasks" @click="openSearch" class="@min-[48rem]:hidden mr-1" />
+      <ToolbarIconButton data-test="team-actions-filters" icon="filters" label="Filters" :pressed="showFilters" @click="showFilters = !showFilters" class="@min-[48rem]:hidden" />
       <TaskViewSwitcher data-test="team-actions-statuses" @navigate="showFilters = false"
            :class="showFilters ? 'absolute top-10 right-0 z-50 flex shadow-2xl border-gray-900 dark:border-white w-max' : 'hidden @min-[48rem]:flex items-center'" />
     </div>
 
-    <button v-for="b in buttons" :key="b.id" :data-test="b.test" :title="b.title" :aria-label="b.title"
-            @click="go(b.path)"
-            class="h-8 w-8 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 border rounded-lg transition-all shadow-sm flex items-center justify-center"
-            :class="[b.id === current ?'bg-gray-100 dark:bg-zinc-800 text-black dark:text-white border-black dark:border-white' : 'text-gray-500 dark:text-zinc-400 bg-white dark:bg-zinc-900 border-gray-100 dark:border-zinc-800']">
-      <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" :d="b.icon" /></svg>
-    </button>
+    <ToolbarIconButton v-for="b in buttons" :key="b.id" :data-test="b.test" :icon="b.id" :label="b.title"
+                       :pressed="b.id === current" @click="go(b.path)" />
   </div>
 </template>
 
@@ -48,6 +35,7 @@ import { useTeamMode } from '../composables/useTeamMode';
 import { shortcutHint, usesCommandKey } from '../composables/useKeyboardShortcuts';
 import { usePlatformStore } from '../stores/platformStore';
 import TaskViewSwitcher from './TaskViewSwitcher.vue';
+import ToolbarIconButton from './ToolbarIconButton.vue';
 
 defineProps({ current: { type: String, default: '' } });
 
@@ -60,8 +48,8 @@ const workspace = computed(() => (typeof route.query.workspace === 'string' ? ro
 const showFilters = ref(false);
 
 const ALL = [
-  { id: 'analytics', test: 'team-analytics', title: 'Analytics', path: '/analytics', icon: 'M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z' },
-  { id: 'skills', test: 'team-skills-link', title: 'Skills', path: '/skills', icon: 'M12 11.5v9M12 11.5c-2-1.3-4.5-2-7.5-2V19c3 0 5.5.7 7.5 2M12 11.5c2-1.3 4.5-2 7.5-2V19c-3 0-5.5.7-7.5 2M15.5 1.5c.3 1.6 1.4 2.7 3 3-1.6.3-2.7 1.4-3 3-.3-1.6-1.4-2.7-3-3 1.6-.3 2.7-1.4 3-3zM8 3.5c.2.9.6 1.3 1.5 1.5-.9.2-1.3.6-1.5 1.5-.2-.9-.6-1.3-1.5-1.5.9-.2 1.3-.6 1.5-1.5z' },
+  { id: 'analytics', test: 'team-analytics', title: 'Analytics', path: '/analytics' },
+  { id: 'skills', test: 'team-skills-link', title: 'Skills', path: '/skills' },
 ];
 const buttons = computed(() => ALL.filter((b) => b.id !== 'skills' || workspace.value));
 

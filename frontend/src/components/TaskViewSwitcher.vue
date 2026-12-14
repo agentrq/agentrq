@@ -14,7 +14,7 @@
      under 64rem beside an open sidebar on a laptop. -->
 <template>
   <div data-test="task-view-switcher"
-       class="h-8 p-0.5 bg-gray-100 dark:bg-zinc-800 rounded-md border border-gray-200 dark:border-zinc-700/50 overflow-x-auto no-scrollbar">
+       class="h-8 p-0.5 items-center bg-gray-100 dark:bg-zinc-800 rounded-md border border-gray-200 dark:border-zinc-700/50 overflow-x-auto no-scrollbar">
     <button v-for="v in views" :key="v.id" :data-test="`task-view-${v.id}`"
             @click="go(v)"
             @mouseenter="tooltipStore.show($event, v.label, 'bottom')"
