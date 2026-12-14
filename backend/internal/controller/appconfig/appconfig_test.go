@@ -438,6 +438,11 @@ s3:
   creds:
     secretAccessKey: sk
     accessKey: ak
+license:
+  edition: commercial
+  key: lk
+webhooks:
+  licenseKey: wk
 `
 	c := newTestController(t, db, testBase(t, yaml), nil)
 	if _, err := c.Load(ctx); err != nil {
@@ -450,6 +455,9 @@ s3:
 	}
 	if shown["smtp"] != `{"host":"mail","password":"••••••••","unsetToken":""}` || shown["s3"] != `{"bucket":"b","creds":{"accessKey":"ak","secretAccessKey":"••••••••"}}` {
 		t.Fatalf("List = %v", shown)
+	}
+	if shown["license"] != `{"edition":"commercial","key":"••••••••"}` || shown["webhooks"] != `{"licenseKey":"••••••••"}` {
+		t.Fatalf("license keys shown: %v", shown)
 	}
 
 	update := func(key, value string) string {

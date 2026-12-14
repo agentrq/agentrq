@@ -45,8 +45,9 @@ var (
 const SecretMask = "••••••••"
 
 // secretField names a setting that holds a secret: a password, a token, a
-// private or API key, a client or signing secret.
-var secretField = regexp.MustCompile(`(?i)secret|password|token|privatekey|apikey`)
+// private, API or license key (the license block's is plain `key`), a client
+// or signing secret.
+var secretField = regexp.MustCompile(`(?i)secret|password|token|privatekey|apikey|licensekey|^key$`)
 
 // isSecret is a setting whose name says it holds a secret; a link is never
 // one, such as a sign-in provider's tokenUrl.
