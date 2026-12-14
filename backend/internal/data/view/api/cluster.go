@@ -43,6 +43,23 @@ type (
 		MCPServers int    `json:"mcpServers"`
 	}
 
+	// ClusterSlackAccount is the body of POST /internal/v1/slack/account: a
+	// request Slack signed to path, its Content-Type, X-Slack-Request-Timestamp
+	// and X-Slack-Signature, and its raw body in standard base64.
+	ClusterSlackAccount struct {
+		Path        string `json:"path"`
+		ContentType string `json:"contentType"`
+		Timestamp   string `json:"timestamp"`
+		Signature   string `json:"signature"`
+		Body        string `json:"body"`
+	}
+
+	// ClusterSlackAccountAnswer answers it: the account the request acts
+	// for, in decimal; empty when it acts for none.
+	ClusterSlackAccountAnswer struct {
+		Account string `json:"account"`
+	}
+
 	// ClusterError is the one refusal of an internal call that says why: a
 	// protocol this instance does not speak.
 	ClusterError struct {
