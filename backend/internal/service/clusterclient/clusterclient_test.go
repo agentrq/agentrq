@@ -200,3 +200,38 @@ func TestARedirectIsNotFollowed(t *testing.T) {
 		t.Errorf("observed %q", o.all())
 	}
 }
+
+// Get calls the proxy's own route, signed for no account, and is not counted
+// under Observe; a refusal is a StatusError, as Route's.
+func TestGetCallsTheProxysOwnRoute(t *testing.T) {
+	verifier := clusterauth.New(clusterauth.Params{Secret: testSecret, From: "proxy:0"})
+	var verr error
+	var account, contentType string
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		verr = verifier.Verify(r.Context(), r.Method, r.RequestURI, r.Header, nil)
+		account, contentType = r.Header.Get(clusterauth.HeaderAccount), r.Header.Get("Content-Type")
+		if r.Method != http.MethodGet || r.URL.Path != "/internal/v1/fanout/connections" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"byAccount":{}}`))
+	}))
+	defer proxy.Close()
+
+	var o observed
+	c := New(Params{ProxyURL: proxy.URL, Auth: signer(), Observe: o.observe})
+	res, err := c.Get(context.Background(), "/internal/v1/fanout/connections")
+	if err != nil || res.Status != http.StatusOK || string(res.Body) != `{"byAccount":{}}` {
+		t.Fatalf("Get = %+v, %v", res, err)
+	}
+	if verr != nil || account != "" || contentType != "" {
+		t.Errorf("the proxy got verify %v, account %q, content type %q", verr, account, contentType)
+	}
+	var status *StatusError
+	if _, err := c.Get(context.Background(), "/internal/v1/other"); !errors.As(err, &status) || status.Status != http.StatusNotFound {
+		t.Errorf("a refused Get = %v", err)
+	}
+	if o.all() != "" {
+		t.Errorf("Get was observed: %q", o.all())
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
+	"github.com/agentrq/agentrq/backend/internal/controller/clusterconnections"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
@@ -169,6 +170,7 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 			bus.Deliver(rq.WorkspaceID, monoflake.ID(rq.Account).String(), rq.Event)
 			m.event(eventDelivered)
 		},
+		Connections: held.mcp.ConnectionsByUser,
 	})
 
 	return &clusterNode{
@@ -181,6 +183,19 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 		metrics:  m,
 		events:   events,
 	}, nil
+}
+
+// newClusterConnections counts the agent streams on every instance through
+// the cluster proxy's fan-out, signed as this instance, falling back to
+// local's count. Each fan-out is counted by result in m.
+func newClusterConnections(cl ClusterConfig, local func() map[string]int, m *clusterMetrics) clusterconnections.Controller {
+	auth := clusterauth.New(clusterauth.Params{Secret: cl.Secret, Previous: cl.SecretPrevious, From: cl.InstanceID})
+	return clusterconnections.New(clusterconnections.Params{
+		InstanceID: cl.InstanceID,
+		Proxy:      clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth}),
+		Local:      local,
+		Observe:    m.fanoutCall,
+	})
 }
 
 // homeSlack runs Slack's calls on each account's owner: Slack's requests
@@ -239,6 +254,7 @@ func (n *clusterNode) shutdown(ctx context.Context) error {
 type clusterMetrics struct {
 	refusals       *prometheus.CounterVec
 	proxyCalls     *prometheus.HistogramVec
+	fanoutCalls    *prometheus.HistogramVec
 	slackCalls     *prometheus.CounterVec
 	releases       prometheus.Counter
 	releasedHeld   *prometheus.CounterVec
@@ -263,6 +279,11 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	m.proxyCalls = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "agentrq_cluster_proxy_call_seconds",
 		Help:    "Calls through the cluster proxy to an account's owner, by result: ok, refused, transport.",
+		Buckets: prometheus.DefBuckets,
+	}, []string{"result"})
+	m.fanoutCalls = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "agentrq_cluster_fanout_call_seconds",
+		Help:    "Connection counts asked of every instance through the cluster proxy, by result: ok, partial, refused, invalid, transport.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"result"})
 	m.slackCalls = prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -296,7 +317,7 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	for _, result := range []string{eventForwarded, eventDelivered, eventDroppedOverflow, eventDroppedFailed} {
 		m.events.WithLabelValues(result)
 	}
-	registerer.MustRegister(m.refusals, m.proxyCalls, m.slackCalls, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.events)
+	registerer.MustRegister(m.refusals, m.proxyCalls, m.fanoutCalls, m.slackCalls, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.events)
 	return m
 }
 
@@ -374,6 +395,12 @@ func (m *clusterMetrics) refused(reason clusterauth.Reason) {
 func (m *clusterMetrics) proxyCall(result string, took time.Duration) {
 	if m.proxyCalls != nil {
 		m.proxyCalls.WithLabelValues(result).Observe(took.Seconds())
+	}
+}
+
+func (m *clusterMetrics) fanoutCall(result string, took time.Duration) {
+	if m.fanoutCalls != nil {
+		m.fanoutCalls.WithLabelValues(result).Observe(took.Seconds())
 	}
 }
 

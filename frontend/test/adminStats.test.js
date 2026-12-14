@@ -325,3 +325,34 @@ describe('AdminStatsView', () => {
     expect(q(el, 'admin-surface').classList).toContain('overflow-y-auto')
   })
 })
+
+describe('AdminStatsView in cluster mode', () => {
+  const cluster = (c) => ({ mcpConnections: 1, machines: 0, users: [{ userId: 'u1', mcpConnections: 1, machines: 0 }], cluster: c })
+
+  it('says how many instances were counted, and nothing partial when all answered', async () => {
+    serve({ [STATS]: [cluster({ instances: ['a', 'b'], missing: [], partial: false }), 200] })
+    const el = await mount(AdminStatsView)
+    expect(q(el, 'admin-cluster').textContent).toBe('MCP connections are counted across 2 server instances; machines online across all of them.')
+    expect(q(el, 'admin-partial')).toBeNull()
+  })
+
+  it('names the instances that did not answer', async () => {
+    serve({ [STATS]: [cluster({ instances: ['a'], missing: ['b', 'c'], partial: true }), 200] })
+    const el = await mount(AdminStatsView)
+    expect(q(el, 'admin-cluster').textContent).toContain('across 1 server instance;')
+    expect(q(el, 'admin-partial').textContent).toBe('Partial: b, c did not answer.')
+  })
+
+  it('says the proxy did not answer when it names no missing instance', async () => {
+    serve({ [STATS]: [cluster({ instances: ['a'], missing: [], partial: true }), 200] })
+    const el = await mount(AdminStatsView)
+    expect(q(el, 'admin-partial').textContent).toBe('Partial: the cluster proxy did not answer.')
+  })
+
+  it('keeps the one-instance note off cluster mode', async () => {
+    serve({ [STATS]: [{ mcpConnections: 0, machines: 0, users: [] }, 200] })
+    const el = await mount(AdminStatsView)
+    expect(q(el, 'admin-cluster')).toBeNull()
+    expect(el.textContent).toContain('counted on the server instance that answered')
+  })
+})

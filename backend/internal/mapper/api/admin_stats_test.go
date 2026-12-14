@@ -4,7 +4,11 @@
 
 package api
 
-import "testing"
+import (
+	"testing"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+)
 
 func TestFromAdminStatsToHTTPResponse(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -29,5 +33,23 @@ func TestFromAdminStatsToHTTPResponse(t *testing.T) {
 				t.Errorf("got %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// In cluster mode the same rows, counted on the instances it names, and a
+// cluster object that says so; the fields before it are unchanged.
+func TestFromClusterAdminStatsToHTTPResponse(t *testing.T) {
+	got := string(FromClusterAdminStatsToHTTPResponse(entity.ClusterConnections{
+		ByUser:    map[string]int{"alice": 3},
+		Instances: []string{"a"},
+		Missing:   []string{"b"},
+		Partial:   true,
+	}, map[string]int{"bob": 1}))
+	want := `{"mcpConnections":3,"machines":1,"users":[` +
+		`{"userId":"alice","mcpConnections":3,"machines":0},` +
+		`{"userId":"bob","mcpConnections":0,"machines":1}],` +
+		`"cluster":{"instances":["a"],"missing":["b"],"partial":true}}`
+	if got != want {
+		t.Errorf("got %s, want %s", got, want)
 	}
 }

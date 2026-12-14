@@ -4,6 +4,18 @@
 
 package crud
 
+// ClusterConnections are the agent streams open across the cluster, by
+// base62 user id as mcp.Manager.ConnectionsByUser keys them, and the
+// instances they were counted on.
+type ClusterConnections struct {
+	ByUser    map[string]int
+	Instances []string
+	Missing   []string
+	// Partial is true when an instance or the proxy did not answer: ByUser
+	// then leaves out what they hold.
+	Partial bool
+}
+
 // ClusterDeliverRequest is a live event one instance forwards, through the
 // cluster proxy, to the instance that owns the account.
 type ClusterDeliverRequest struct {

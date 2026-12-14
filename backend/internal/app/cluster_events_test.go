@@ -40,6 +40,11 @@ type relay struct {
 	bounded atomic.Bool
 }
 
+// Get is never called from event forwarding.
+func (r *relay) Get(context.Context, string) (*clusterclient.Response, error) {
+	panic("events are routed, never a Get")
+}
+
 func (r *relay) Route(ctx context.Context, req clusterclient.Request) (*clusterclient.Response, error) {
 	deadline, ok := ctx.Deadline()
 	r.bounded.Store(ok && time.Until(deadline) <= eventCallTimeout && (r.calls.Load() == 0 || r.bounded.Load()))

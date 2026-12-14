@@ -39,4 +39,20 @@ type (
 	ClusterError struct {
 		Error string `json:"error"`
 	}
+
+	// ClusterConnections answers GET /internal/v1/connections: the agent
+	// streams open on this instance, by decimal account key.
+	ClusterConnections struct {
+		Instance  string         `json:"instance"`
+		ByAccount map[string]int `json:"byAccount"`
+	}
+
+	// ClusterFanoutConnections is the cluster proxy's answer to GET
+	// /internal/v1/fanout/connections: every answering instance's streams,
+	// summed by account, and the instances that did not answer.
+	ClusterFanoutConnections struct {
+		ByAccount map[string]int `json:"byAccount"`
+		Instances []string       `json:"instances"`
+		Missing   []string       `json:"missing"`
+	}
 )

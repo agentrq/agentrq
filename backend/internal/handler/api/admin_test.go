@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -231,6 +232,47 @@ func TestGetAdminStats_RefusesWithoutAnAdminToken(t *testing.T) {
 			status, body := getAdminStats(t, adminApp(tc.rootToken, &fakeMCPManager{connections: map[string]int{"alice": 1}}), tc.header)
 			if status != http.StatusUnauthorized || body != `{"error":"admin session required"}` {
 				t.Errorf("answered %d %s, want 401 admin session required", status, body)
+			}
+		})
+	}
+}
+
+// fakeClusterConns is a count across the cluster.
+type fakeClusterConns struct{ counts entity.ClusterConnections }
+
+func (f fakeClusterConns) Count(context.Context) entity.ClusterConnections { return f.counts }
+
+// In cluster mode the streams are the cluster's count, not this instance's,
+// and the answer says where they were counted and whether any is missing;
+// off, the answer has no cluster object at all.
+func TestAdminStats_InClusterModeCountsEveryInstance(t *testing.T) {
+	for name, tc := range map[string]struct {
+		counts entity.ClusterConnections
+		want   string
+	}{
+		"whole": {
+			counts: entity.ClusterConnections{ByUser: map[string]int{"alice": 3, "bob": 2}, Instances: []string{"a", "b"}, Missing: []string{}},
+			want: `{"mcpConnections":5,"machines":1,"users":[` +
+				`{"userId":"alice","mcpConnections":3,"machines":0},` +
+				`{"userId":"bob","mcpConnections":2,"machines":1}],` +
+				`"cluster":{"instances":["a","b"],"missing":[],"partial":false}}`,
+		},
+		"partial": {
+			counts: entity.ClusterConnections{ByUser: map[string]int{"alice": 3}, Instances: []string{"a"}, Missing: []string{"b"}, Partial: true},
+			want: `{"mcpConnections":3,"machines":1,"users":[` +
+				`{"userId":"alice","mcpConnections":3,"machines":0},` +
+				`{"userId":"bob","mcpConnections":0,"machines":1}],` +
+				`"cluster":{"instances":["a"],"missing":["b"],"partial":true}}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := fiber.New()
+			h := &handler{rootToken: "s3cret", mcpManager: &fakeMCPManager{connections: map[string]int{"carol": 9}},
+				crud: adminCrud{machines: map[string]int{"bob": 1}}, clusterConns: fakeClusterConns{tc.counts}}
+			h.registerAdminRoutes(app)
+			resp, body := adminLogin(t, app, "s3cret", nil)
+			if status, got := getAdminStats(t, app, map[string]string{"Cookie": _adminCookie + "=" + adminCookie(resp).Value}); status != http.StatusOK || got != tc.want {
+				t.Errorf("login %s; stats answered %d %s, want %s", body, status, got, tc.want)
 			}
 		})
 	}

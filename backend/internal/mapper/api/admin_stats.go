@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"slices"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 )
 
@@ -17,6 +18,21 @@ import (
 // by connections, then machines, then user id, so two reads of the same state
 // agree.
 func FromAdminStatsToHTTPResponse(mcpConnections, machines map[string]int) []byte {
+	data, _ := json.Marshal(adminStats(mcpConnections, machines))
+	return data
+}
+
+// FromClusterAdminStatsToHTTPResponse is FromAdminStatsToHTTPResponse in
+// cluster mode, with the MCP connections counted on every instance that
+// answered, and which those were.
+func FromClusterAdminStatsToHTTPResponse(connections entity.ClusterConnections, machines map[string]int) []byte {
+	out := adminStats(connections.ByUser, machines)
+	out.Cluster = &view.AdminStatsCluster{Instances: connections.Instances, Missing: connections.Missing, Partial: connections.Partial}
+	data, _ := json.Marshal(out)
+	return data
+}
+
+func adminStats(mcpConnections, machines map[string]int) view.AdminStats {
 	rows := make(map[string]*view.UserAdminStats, len(mcpConnections)+len(machines))
 	row := func(userID string) *view.UserAdminStats {
 		if rows[userID] == nil {
@@ -43,6 +59,5 @@ func FromAdminStatsToHTTPResponse(mcpConnections, machines map[string]int) []byt
 			cmp.Compare(a.UserID, b.UserID),
 		)
 	})
-	data, _ := json.Marshal(out)
-	return data
+	return out
 }
