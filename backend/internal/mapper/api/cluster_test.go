@@ -18,6 +18,9 @@ func TestClusterResponses(t *testing.T) {
 	if got := string(FromClusterErrorToHTTPResponse("cluster_protocol_unsupported")); got != `{"error":"cluster_protocol_unsupported"}` {
 		t.Errorf("error = %s", got)
 	}
+	if got := string(FromClusterReleaseToHTTPResponse(482467435371298817, 2, 1)); got != `{"account":"482467435371298817","acpLinks":2,"mcpServers":1}` {
+		t.Errorf("release = %s", got)
+	}
 }
 
 // Streams by base62 user id go out by decimal account key, and two ids of

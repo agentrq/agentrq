@@ -19,6 +19,12 @@ func FromClusterPingToHTTPResponse(instanceID, protocol string) []byte {
 	return b
 }
 
+// FromClusterReleaseToHTTPResponse is the answer to an account's release.
+func FromClusterReleaseToHTTPResponse(account int64, acpLinks, mcpServers int) []byte {
+	b, _ := json.Marshal(view.ClusterRelease{Account: strconv.FormatInt(account, 10), ACPLinks: acpLinks, MCPServers: mcpServers})
+	return b
+}
+
 // FromClusterErrorToHTTPResponse is the body of an internal call's refusal.
 func FromClusterErrorToHTTPResponse(code string) []byte {
 	b, _ := json.Marshal(view.ClusterError{Error: code})

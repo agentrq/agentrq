@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -118,5 +119,72 @@ func TestHub(t *testing.T) {
 			<-c.Done()
 		}
 		waitFor(t, func() bool { all, _, _ := h.Hub.count(); return all == 0 })
+	})
+
+	t.Run("CloseAccount stops waiting for a teardown after releaseWait", func(t *testing.T) {
+		shrink(t, &releaseWait, 30*time.Millisecond)
+		h := NewHub()
+		stuck, _ := h.admit(100, "user-1", "t", bridgeMeta{})
+		stuck.engineRunning() // an engine that never finishes tearing down
+		started := time.Now()
+		if n := h.CloseAccount("user-1", "moved"); n != 1 {
+			t.Fatalf("CloseAccount ended %d connections, want 1", n)
+		}
+		if took := time.Since(started); took > 2*time.Second {
+			t.Fatalf("CloseAccount waited %v for a stuck teardown", took)
+		}
+		if loose := newConnection("x", 100, "user-1", bridgeMeta{}); loose.accountReleases() != 0 {
+			t.Fatal("a connection no hub admitted counts releases")
+		}
+		if h.releasesOf("user-1") != 1 || h.releasesOf("user-2") != 0 {
+			t.Fatalf("releases counted %d and %d, want 1 and 0", h.releasesOf("user-1"), h.releasesOf("user-2"))
+		}
+	})
+
+	t.Run("CloseAccount ends only that account's connections, as released, and leaves the hub open", func(t *testing.T) {
+		srv, engines, h := serveHub(t)
+		ws := dial(t, srv, "")
+		welcomeOf(t, readFrame(t, ws))
+		e := <-engines                                            // user-1's, with a socket
+		idle, _ := h.Hub.admit(200, "user-1", "t", bridgeMeta{})  // user-1's, in its grace window
+		other, _ := h.Hub.admit(100, "user-2", "t", bridgeMeta{}) // another account's
+
+		if n := h.Hub.CloseAccount("user-1", "the account moved to another instance"); n != 2 {
+			t.Fatalf("CloseAccount ended %d connections, want 2", n)
+		}
+		got, err := decodeControl([]byte(readFrame(t, ws)))
+		if err != nil || got.Kind != "error" || got.Error != "server_shutdown" || got.Message != "the account moved to another instance" {
+			t.Fatalf("the bridge read %+v, want a server_shutdown error frame, which it reconnects on", got)
+		}
+		if code := closeCodeOf(t, ws); code != websocket.CloseGoingAway {
+			t.Fatalf("the socket closed with %d, want %d", code, websocket.CloseGoingAway)
+		}
+		for _, c := range []*connection{e.c, idle} {
+			<-c.Done()
+			if !errors.Is(c.Err(), errAccountReleased) {
+				t.Fatalf("a connection ended with %v, want %v", c.Err(), errAccountReleased)
+			}
+		}
+		waitFor(t, func() bool { all, _, _ := h.Hub.count(); return all == 1 })
+		select {
+		case <-other.Done():
+			t.Fatal("another account's connection was ended")
+		default:
+		}
+		if other.serverClosing() {
+			t.Fatal("releasing an account closed the hub")
+		}
+		if n := h.Hub.CloseAccount("user-1", "again"); n != 0 {
+			t.Fatalf("a second release ended %d connections, want 0", n)
+		}
+
+		// The account may move back here: its next link is let in and
+		// served as any other.
+		again := dial(t, srv, "")
+		welcomeOf(t, readFrame(t, again))
+		if e := <-engines; e.c.userID != "user-1" {
+			t.Fatalf("the next link is %q's", e.c.userID)
+		}
+		waitFor(t, func() bool { all, _, user1 := h.Hub.count(); return all == 2 && user1 == 1 })
 	})
 }
