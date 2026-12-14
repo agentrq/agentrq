@@ -7,8 +7,11 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 	"maps"
+	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,6 +23,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 	"github.com/golang/mock/gomock"
+	"github.com/jackc/pgx/v5"
 	"github.com/mustafaturan/monoflake"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"gorm.io/gorm"
@@ -58,7 +62,6 @@ func newPGCluster(t *testing.T) *pgCluster {
 	pc.owner = newNotifyNode(t, "agentrq-owner", pc.ownerBus, store)
 	pc.other = newNotifyNode(t, "agentrq-other", pc.otherBus, store)
 	pc.third = newNotifyNode(t, "agentrq-third", pc.thirdBus, store)
-	pc.owner.owned.Record(testEventAccount)
 
 	repo := mock_repo.NewMockRepository(gomock.NewController(t))
 	repo.EXPECT().SystemGetTask(gomock.Any(), testCRUDTask).Return(model.Task{ID: testCRUDTask, WorkspaceID: testCRUDWorkspace, CreatedByWorkspaceID: testCRUDDelegator}, nil).AnyTimes()
@@ -78,6 +81,8 @@ func newPGCluster(t *testing.T) *pgCluster {
 	for _, n := range []*clusterNode{pc.owner, pc.other, pc.third} {
 		waitUntil(t, n.notify.origin+" to listen", func() bool { return testutil.ToFloat64(n.metrics.listener) == 1 })
 	}
+	// Joined once every instance listens, its fence is not lost.
+	pc.owner.owned.Record(testEventAccount)
 	fenceThrough(t, pc.owner, testEventAccount)
 	return pc
 }
@@ -449,5 +454,107 @@ func TestPGAHandoffNeverAppliesANoticeTwice(t *testing.T) {
 	nothingMore(t, thirdCh)
 	if got := noticeCount(pc.owner, entity.ClusterNoticeEvent, notifyApplied); got != 1 {
 		t.Errorf("the old owner applied %v", got)
+	}
+}
+
+// blackHole forwards TCP connections to target until frozen; frozen, it
+// drops what either side sends, as a network that lost the path silently
+// does, and holds every connection open.
+type blackHole struct {
+	ln     net.Listener
+	frozen atomic.Bool
+	mu     sync.Mutex
+	conns  []net.Conn
+}
+
+func newBlackHole(t *testing.T, target string) *blackHole {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &blackHole{ln: ln}
+	t.Cleanup(func() {
+		_ = ln.Close()
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for _, c := range b.conns {
+			_ = c.Close()
+		}
+	})
+	go func() {
+		for {
+			in, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			out, err := net.Dial("tcp", target)
+			if err != nil {
+				_ = in.Close()
+				continue
+			}
+			b.mu.Lock()
+			b.conns = append(b.conns, in, out)
+			b.mu.Unlock()
+			go b.pipe(in, out)
+			go b.pipe(out, in)
+		}
+	}()
+	return b
+}
+
+func (b *blackHole) pipe(from, to net.Conn) {
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := from.Read(buf)
+		if err != nil {
+			return
+		}
+		if !b.frozen.Load() {
+			if _, err := to.Write(buf[:n]); err != nil {
+				return
+			}
+		}
+	}
+}
+
+// A listener whose connection went silent, sending no error, notices it
+// within its idle check and a ping, reconnects once the path is back, and
+// its owner applies notices again.
+func TestPGAListenerOnASilentConnectionReconnects(t *testing.T) {
+	retry, idle, call := notifyRetryBase, notifyIdleCheck, notifyCallTimeout
+	notifyRetryBase, notifyIdleCheck, notifyCallTimeout = 10*time.Millisecond, 100*time.Millisecond, 500*time.Millisecond
+	t.Cleanup(func() { notifyRetryBase, notifyIdleCheck, notifyCallTimeout = retry, idle, call })
+	store, _ := pgNotifyStore(t)
+	cfg, err := pgx.ParseConfig(store.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hole := newBlackHole(t, net.JoinHostPort(cfg.Host, fmt.Sprint(cfg.Port)))
+	proxied := store
+	proxied.DSN += " host=127.0.0.1 port=" + fmt.Sprint(hole.ln.Addr().(*net.TCPAddr).Port)
+	ownerBus, otherBus := eventbus.New(), eventbus.New()
+	owner := newNotifyNode(t, "agentrq-owner", ownerBus, proxied)
+	other := newNotifyNode(t, "agentrq-other", otherBus, store)
+	owner.notify.start()
+	other.notify.start()
+	for _, n := range []*clusterNode{owner, other} {
+		waitUntil(t, n.notify.origin+" to listen", func() bool { return testutil.ToFloat64(n.metrics.listener) == 1 })
+	}
+	owner.owned.Record(testEventAccount)
+	waitUntil(t, "the owner's fence", func() bool { return isAdmitted(owner, testEventAccount) })
+
+	hole.frozen.Store(true)
+	waitUntil(t, "the silent connection to be dropped", func() bool {
+		return testutil.ToFloat64(owner.metrics.listener) == 0 && testutil.ToFloat64(owner.metrics.connects.WithLabelValues("error")) >= 1
+	})
+	hole.frozen.Store(false)
+	waitUntil(t, "the reconnect", func() bool { return testutil.ToFloat64(owner.metrics.listener) == 1 })
+
+	user := monoflake.ID(testEventAccount).String()
+	ch := ownerBus.Subscribe(0, user)
+	otherBus.Publish(0, user, eventbus.Event{Type: "after"})
+	if got := receive(t, ch); got != "data: {\"type\":\"after\",\"payload\":null}\n\n" {
+		t.Errorf("after the reconnect: %q", got)
 	}
 }

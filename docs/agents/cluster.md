@@ -148,15 +148,18 @@ serves, and the signed calls it accepts and makes.
   in one transaction.
 - **A new owner is fenced.** Owned sets never overlap, but each instance
   checks ownership when its own listener receives a notice. A new owner whose
-  listener is behind could apply one its old owner already applied. So, the
-  first time an account is met after joining, the instance notifies itself
-  a `fence` and drops the account's notices until that fence comes back
-  (every listener receives in commit order). A release forgets the account,
-  so it is fenced again on rejoining. A fence that hasn't come back in 5 s is
-  sent again. Never apply a notice by ownership alone.
+  listener is behind could apply one its old owner already applied. So, on
+  joining (onJoin), the instance notifies itself a `fence` and drops the
+  account's notices until a fence comes back (every listener receives in
+  commit order). A release forgets the account, so it is fenced again on
+  rejoining. A notice for an account with no fence back for 5 s sends
+  another, and any fence since the join admits. Never apply a notice by
+  ownership alone.
 - **At most once, never twice.** The listener has a pgx connection of its
   own, not the pool. It creates the table if missing, then `LISTEN`s, and
-  reconnects with backoff (250 ms doubling to 15 s). What is sent while it
+  reconnects with backoff (250 ms doubling to 15 s). After 30 s with no
+  notification it pings, within 3 s: a failover can leave a dead socket
+  that sends no error for minutes. What is sent while it
   is away is lost: nothing replays. Every instance sweeps notices older than
   5 minutes each minute.
 - **Counted** in `agentrq_cluster_notify_total{kind,result}`, the result being

@@ -176,11 +176,18 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 		return nil, fmt.Errorf("cluster: listen on cluster.internalAddr: %w", err)
 	}
 	auth := clusterauth.New(clusterauth.Params{Secret: cl.Secret, Previous: cl.SecretPrevious, From: cl.InstanceID})
-	owned := ownedaccounts.New(onJoin)
+	// Set before any account can join: only a proxied request records one.
+	var notify *clusterNotifier
+	owned := ownedaccounts.New(func(account int64) {
+		notify.join(account)
+		if onJoin != nil {
+			onJoin(account)
+		}
+	})
 	m.ownedSize(owned.Len)
 
 	proxy := clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth, Observe: m.proxyCall})
-	notify := newClusterNotifier(cl.InstanceID, owned, m, store, bus.Deliver)
+	notify = newClusterNotifier(cl.InstanceID, owned, m, store, bus.Deliver)
 	bus.Forward(notify)
 
 	internal := fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024})

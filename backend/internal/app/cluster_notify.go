@@ -16,6 +16,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -65,6 +66,10 @@ var (
 	// another is sent: one dropped or missed must not fence an account for
 	// good.
 	notifyFenceRetry = 5 * time.Second
+	// notifyIdleCheck is how long the listener waits for a notification
+	// before it pings its connection: one a failover or a partition left
+	// dead may send no error for minutes.
+	notifyIdleCheck = 30 * time.Second
 	// Every notifySweepEvery, each instance deletes the notices older than
 	// notifySweepAge: their owner never read them.
 	notifySweepEvery = time.Minute
@@ -120,7 +125,7 @@ type clusterNotifier struct {
 	// mu guards admitted and fencing: see admit.
 	mu       sync.Mutex
 	admitted map[int64]struct{}
-	fencing  map[int64]fence
+	fencing  map[int64]*fenceWait
 	ctx      context.Context
 	cancel   context.CancelFunc
 	done     sync.WaitGroup
@@ -130,7 +135,7 @@ func newClusterNotifier(origin string, owned ownedaccounts.Controller, m *cluste
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &clusterNotifier{origin: origin, owned: owned, metrics: m, store: store, deliver: deliver,
 		apply:  func(context.Context, entity.CRUDEvent) {},
-		recent: newRecentIDs(notifyRecentIDs), admitted: map[int64]struct{}{}, fencing: map[int64]fence{}, ctx: ctx, cancel: cancel}
+		recent: newRecentIDs(notifyRecentIDs), admitted: map[int64]struct{}{}, fencing: map[int64]*fenceWait{}, ctx: ctx, cancel: cancel}
 	for i := range f.queues {
 		f.queues[i] = make(chan entity.ClusterNotice, notifyQueueSize)
 	}
@@ -300,20 +305,22 @@ func (f *clusterNotifier) receive(payload string) {
 	f.metrics.notice(n.Kind, notifyApplied)
 }
 
-// fence is a fence this instance sent itself: its id, and when.
-type fence struct {
-	id string
-	at time.Time
+// fenceWait is the fences this instance sent itself for an account since
+// it joined it, any of which admits it, and when it sent the last.
+type fenceWait struct {
+	ids map[string]struct{}
+	at  time.Time
 }
 
 // admit reports whether a notice for account, owned here, may be applied:
 // only one committed after this instance joined the account. The previous
 // owner applied those committed before it let go, so applying them here too
 // would apply them twice. A listener receives notices in the order they were
-// committed, so the first time an account is met after joining, this
-// instance sends itself a fence and drops the account's notices until the
-// fence comes back: every one after it was committed after the join. Losing
-// the few in between is acceptable; applying one twice is not.
+// committed, so on joining (join), or the first time an account is met
+// after it, this instance sends itself a fence and drops the account's
+// notices until the fence comes back: every one after it was committed after
+// the join. Losing the few in between is acceptable; applying one twice is
+// not.
 func (f *clusterNotifier) admit(account int64) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -325,15 +332,37 @@ func (f *clusterNotifier) admit(account int64) bool {
 	if !f.owned.Owns(account) {
 		return false
 	}
-	if m, ok := f.fencing[account]; ok && time.Since(m.at) < notifyFenceRetry {
-		return false
+	if w := f.fencing[account]; w == nil || time.Since(w.at) >= notifyFenceRetry {
+		f.sendFence(account)
 	}
-	f.fencing[account] = fence{id: f.enqueue(entity.ClusterNotice{Account: account, Kind: entity.ClusterNoticeFence}), at: time.Now()}
 	return false
 }
 
-// fenced admits the account a fence came back for, if admit is waiting for
-// that fence and the account is still owned here. Another instance's fence
+// join sends the fence of an account that joined the owned set, so it is
+// usually back before the account's first notice: the owned set's onJoin.
+func (f *clusterNotifier) join(account int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.admitted[account]; ok || f.fencing[account] != nil || !f.owned.Owns(account) {
+		return
+	}
+	f.sendFence(account)
+}
+
+// sendFence queues a fence for account, and adds it to those admit waits
+// for. Under mu.
+func (f *clusterNotifier) sendFence(account int64) {
+	w := f.fencing[account]
+	if w == nil {
+		w = &fenceWait{ids: map[string]struct{}{}}
+		f.fencing[account] = w
+	}
+	w.ids[f.enqueue(entity.ClusterNotice{Account: account, Kind: entity.ClusterNoticeFence})] = struct{}{}
+	w.at = time.Now()
+}
+
+// fenced admits the account a fence came back for, if it is one sent since
+// the account last joined and the account is still owned here. Another instance's fence
 // is not for this one.
 func (f *clusterNotifier) fenced(n entity.ClusterNotice) {
 	if n.Origin != f.origin {
@@ -341,7 +370,11 @@ func (f *clusterNotifier) fenced(n entity.ClusterNotice) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if m, ok := f.fencing[n.Account]; !ok || m.id != n.ID {
+	w := f.fencing[n.Account]
+	if w == nil {
+		return
+	}
+	if _, ok := w.ids[n.ID]; !ok {
 		return
 	}
 	delete(f.fencing, n.Account)
@@ -411,26 +444,52 @@ func (f *clusterNotifier) session() bool {
 	}
 	// So an operator can tell it in pg_stat_activity.
 	cfg.RuntimeParams["application_name"] = "agentrq-listener " + f.origin
-	conn, err := pgx.ConnectConfig(f.ctx, cfg)
+	// Bounded: a server that accepts and never answers must not hold the
+	// listener for good.
+	setup, cancel := context.WithTimeout(f.ctx, notifyCallTimeout)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(setup, cfg)
 	if err != nil {
 		f.metrics.listenerConnect(false)
 		return false
 	}
-	defer conn.Close(context.Background())
+	defer func() {
+		closing, cancel := context.WithTimeout(context.Background(), notifyCallTimeout)
+		defer cancel()
+		_ = conn.Close(closing)
+	}()
 	// One simple-protocol round trip: the table, then LISTEN.
-	if _, err := conn.Exec(f.ctx, notifySetupSQL); err != nil {
+	if _, err := conn.Exec(setup, notifySetupSQL); err != nil {
 		f.metrics.listenerConnect(false)
 		return false
 	}
 	f.metrics.listenerConnect(true)
 	f.metrics.listening(true)
 	for {
-		n, err := conn.WaitForNotification(f.ctx)
+		n, err := f.wait(conn)
 		if err != nil {
 			return true
 		}
-		f.receive(n.Payload)
+		if n != nil {
+			f.receive(n.Payload)
+		}
 	}
+}
+
+// wait waits for the next notification, and after notifyIdleCheck with none
+// pings the connection: nil, nil when it answers. An error means the
+// connection is lost, or stop.
+func (f *clusterNotifier) wait(conn *pgx.Conn) (*pgconn.Notification, error) {
+	idle, cancel := context.WithTimeout(f.ctx, notifyIdleCheck)
+	defer cancel()
+	n, err := conn.WaitForNotification(idle)
+	if err == nil || f.ctx.Err() != nil || idle.Err() == nil {
+		return n, err
+	}
+	// pgx keeps the connection after a timeout.
+	ping, cancel := context.WithTimeout(f.ctx, notifyCallTimeout)
+	defer cancel()
+	return nil, conn.Ping(ping)
 }
 
 // sweep deletes, every notifySweepEvery, the notices no owner read in time.
