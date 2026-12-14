@@ -46,14 +46,18 @@ serves, and the signed calls it accepts and makes.
   elsewhere to `/internal/v1/slack/*`, which runs the *unwrapped* controller,
   so nothing is re-sent twice. Slack's signature is checked where Slack's
   request lands, before any re-send; the owner trusts the signed cluster
-  call. A slash command waits at most 2.5 s for the owner, inside Slack's 3 s.
+  call, but finds the call's account again and refuses one that is not the
+  signed `X-AgentRQ-Account` (`400 cluster_account_mismatch`). A slash
+  command waits at most 2.5 s for the owner, lookups included, inside Slack's
+  3 s; past it the owner may still create the task, so the reply never says
+  to try again.
   The routes are `POST /internal/v1/slack/` + `events` (Slack's event
   payload), `commands` (`{"channelId","text"}`, answered `200` with Slack's
   reply `{"text","ephemeral","error"?}`), `approvals` and `permissions` (a
   button press, `{"actionId","channelId","messageTs","userId","userName"}`).
   All but `commands` answer `202` at once; a bad body is `400`. Each call is
   counted in `agentrq_cluster_slack_calls_total{path, where}`, `where` being
-  `local`, `forwarded` or `received`.
+  `local`, `forwarded`, `received` or `refused`.
 - **Release** (`POST /internal/v1/accounts/{id}/release`, `{id}` equal to the
   signed `X-AgentRQ-Account`) ends the account's ACP links with
   `errAccountReleased`: teardown then blocks no idle task, and a cut turn gets
