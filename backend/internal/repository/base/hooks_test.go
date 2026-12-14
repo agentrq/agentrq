@@ -340,7 +340,7 @@ func TestTeamHooks(t *testing.T) {
 	db, r := hooked(t, rec)
 	ctx := context.Background()
 	first := model.TeamMember{ID: 1, TeamID: 1, UserID: 10, CreatedAt: teamT0}
-	if err := r.CreateTeam(ctx, model.Team{ID: 1, Name: "core", CreatedAt: teamT0}, first, act()); err != nil {
+	if err := r.CreateTeam(ctx, model.Team{ID: 1, Name: "core", CreatedAt: teamT0}, first, 0, act()); err != nil {
 		t.Fatal(err)
 	}
 	db.Create(&model.TeamMember{ID: 2, TeamID: 1, UserID: 11})

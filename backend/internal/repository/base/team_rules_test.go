@@ -165,7 +165,7 @@ func TestTeamChecksSeeWhatChangedWhileTheyWaitedForTheLock(t *testing.T) {
 			name:   "accepting an invitation whose inviter was removed meanwhile",
 			seed:   invite(1, 11),
 			change: removeMember(11),
-			op:     func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, newcomer, teamT0, act()) },
+			op:     func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, newcomer, teamT0, 0, act()) },
 			want:   ErrInvitationNotPending,
 			check: func(t *testing.T, db *gorm.DB) {
 				if n := countTeamRows(db, &model.TeamMember{}, "user_id = ?", newcomer.UserID); n != 0 {
@@ -180,7 +180,7 @@ func TestTeamChecksSeeWhatChangedWhileTheyWaitedForTheLock(t *testing.T) {
 			change: func(tx *gorm.DB) error {
 				return tx.Model(&model.TeamInvitation{}).Where("id = 1").Update("revoked_at", teamT0).Error
 			},
-			op:   func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, newcomer, teamT0, act()) },
+			op:   func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, newcomer, teamT0, 0, act()) },
 			want: ErrInvitationNotPending,
 		},
 		{
@@ -194,7 +194,7 @@ func TestTeamChecksSeeWhatChangedWhileTheyWaitedForTheLock(t *testing.T) {
 				}
 				return tx.Where("id = 1").Delete(&model.Team{}).Error
 			},
-			op:   func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, newcomer, teamT0, act()) },
+			op:   func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, newcomer, teamT0, 0, act()) },
 			want: ErrNotFound,
 			check: func(t *testing.T, db *gorm.DB) {
 				if n := countTeamRows(db, &model.TeamMember{}, "team_id = 1"); n != 0 {
@@ -285,7 +285,7 @@ func TestAcceptingNeedsAnInviterStillInTheTeam(t *testing.T) {
 				t.Fatal(err)
 			}
 			m := model.TeamMember{ID: 200 + id, TeamID: c.memberOf, UserID: 200 + id}
-			err := r.AcceptTeamInvitation(ctx, id, m, teamT0, act())
+			err := r.AcceptTeamInvitation(ctx, id, m, teamT0, 0, act())
 			if !errors.Is(err, c.want) || (c.want == nil && err != nil) {
 				t.Errorf("%s returned %v, want %v", c.name, err, c.want)
 			}
@@ -341,13 +341,13 @@ func TestAcceptingRefusesARevokedOrExpiredInvitation(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := model.TeamMember{ID: 40, TeamID: 1, UserID: 40}
-		if err := r.AcceptTeamInvitation(ctx, 1, m, teamT0, act()); !errors.Is(err, ErrInvitationNotPending) {
+		if err := r.AcceptTeamInvitation(ctx, 1, m, teamT0, 0, act()); !errors.Is(err, ErrInvitationNotPending) {
 			t.Errorf("accepting a revoked invitation returned %v, want ErrInvitationNotPending", err)
 		}
-		if err := r.AcceptTeamInvitation(ctx, 2, m, expiring.ExpiresAt, act()); !errors.Is(err, ErrInvitationNotPending) {
+		if err := r.AcceptTeamInvitation(ctx, 2, m, expiring.ExpiresAt, 0, act()); !errors.Is(err, ErrInvitationNotPending) {
 			t.Errorf("accepting at the moment it expires returned %v, want ErrInvitationNotPending", err)
 		}
-		if err := r.AcceptTeamInvitation(ctx, 2, m, expiring.ExpiresAt.Add(-time.Second), act()); err != nil {
+		if err := r.AcceptTeamInvitation(ctx, 2, m, expiring.ExpiresAt.Add(-time.Second), 0, act()); err != nil {
 			t.Errorf("accepting a second before it expires returned %v", err)
 		}
 	})

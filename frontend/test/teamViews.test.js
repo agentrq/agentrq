@@ -57,6 +57,12 @@ async function flush() {
 }
 
 const fail = (status, message = `failed ${status}`) => Object.assign(new Error(message), { status });
+const teamLimit = () => Object.assign(fail(403, 'you are in the most teams this server allows (1): leave one first'), { reason: 'teamLimit' });
+// The mail a Pro link opens, read back: its address, subject and body.
+const mail = (href) => {
+  const url = new URL(href);
+  return { to: url.pathname, subject: url.searchParams.get('subject'), body: url.searchParams.get('body') };
+};
 
 let app;
 let el;
@@ -193,7 +199,28 @@ describe('creating a team', () => {
     await type($('#team-name'), 'Core');
     await submit($('form'));
     expect(text($('[data-test=create-error]'))).toBe('A team needs a name');
+    expect($('[data-test=create-pro-link]')).toBe(null);
     expect(router.currentRoute.value.path).toBe('/team/new');
+  });
+
+  it('offers Pro, by mail, when the account is in the most teams the server allows', async () => {
+    api.createTeam.mockRejectedValue(teamLimit());
+    await mount('/team/new');
+    await type($('#team-name'), 'Core');
+    await submit($('form'));
+    expect(text($('[data-test=create-error]'))).toBe('you are in the most teams this server allows (1): leave one first');
+    const link = $('[data-test=create-pro-link]');
+    expect(text(link)).toBe('Switch to Pro for more limits');
+    const m = mail(link.getAttribute('href'));
+    expect(m.to).toBe('hi@agentrq.com');
+    expect(m.subject).toBe('AgentRQ Pro: more teams per account');
+    expect(m.body).toContain('What the server said: you are in the most teams this server allows (1): leave one first');
+    expect(m.body).toContain(`Server: ${window.location.origin}`);
+    expect(m.body).not.toMatch(/\n\n\n/);
+    // A refusal for any other reason takes the link away.
+    api.createTeam.mockRejectedValue(new Error('A team needs a name'));
+    await submit($('form'));
+    expect($('[data-test=create-pro-link]')).toBe(null);
   });
 });
 
@@ -759,7 +786,28 @@ describe('the invitations inbox', () => {
     api.listMyInvitations.mockResolvedValue({ invitations: [inbox()[1]] });
     await click($('[data-test=invitation-accept]'));
     expect(toasts()).toEqual(['This invitation is no longer valid']);
+    expect(useToasts().toasts.value[0].link).toBe(null);
     expect($$('[data-test=invitation-card]')).toHaveLength(1);
+    expect(router.currentRoute.value.path).toBe('/invitations');
+  });
+
+  it('offers Pro in the toast when the account is in the most teams the server allows', async () => {
+    api.listMyInvitations.mockResolvedValue({ invitations: inbox() });
+    api.acceptInvitationById.mockRejectedValue(teamLimit());
+    await mount('/invitations');
+    await click($('[data-test=invitation-accept]'));
+    expect(toasts()).toEqual(['you are in the most teams this server allows (1): leave one first']);
+    const { link } = useToasts().toasts.value[0];
+    expect(link.label).toBe('Switch to Pro for more limits');
+    const was = window.location;
+    const opened = { href: '' };
+    Object.defineProperty(window, 'location', { configurable: true, value: { origin: was.origin, set href(v) { opened.href = v; } } });
+    try {
+      link.run();
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: was });
+    }
+    expect(mail(opened.href).subject).toBe('AgentRQ Pro: more teams per account');
     expect(router.currentRoute.value.path).toBe('/invitations');
   });
 
@@ -915,6 +963,18 @@ describe('the invitation link', () => {
     await click($('[data-test=accept-button]'));
     expect(card().dataset.state).toBe('wrongEmail');
     expect(text($('[data-test=accept-wrong-email]'))).toBe('This invitation is for c***@acme.com: sign in with that account');
+  });
+
+  it('says the account is in the most teams the server allows, offering Pro rather than another account', async () => {
+    api.fetchUser.mockResolvedValue(ME);
+    api.previewInvitation.mockResolvedValue(preview());
+    api.acceptInvitation.mockRejectedValue(teamLimit());
+    await mount('/invite#t1');
+    await click($('[data-test=accept-button]'));
+    expect(card().dataset.state).toBe('teamLimit');
+    expect(text($('[data-test=accept-team-limit]'))).toBe('you are in the most teams this server allows (1): leave one first');
+    expect(mail($('[data-test=accept-pro-link]').getAttribute('href')).to).toBe('hi@agentrq.com');
+    expect($('[data-test=accept-wrong-email]')).toBe(null);
   });
 
   it('says an unknown invitation is no longer valid', async () => {

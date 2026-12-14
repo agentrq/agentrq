@@ -21,6 +21,8 @@
 //     in the team. A team creates at most MaxInvitesPerDay invitations in any
 //     24 hours, and an account at most MaxInvitesPerUserPerDay across all its
 //     teams.
+//   - An account is in at most MaxTeamsPerUser teams: past it, creating a
+//     team or accepting an invitation is refused.
 //   - Only a workspace's owner shares it, and only with a team they are in.
 //     A fork is never shared on its own: it follows its parent.
 package team
@@ -109,7 +111,7 @@ type Repository interface {
 	LicenseSeats(ctx context.Context, email string, now time.Time) (int64, bool, error)
 	GetWorkspace(ctx context.Context, id int64, userID int64) (model.Workspace, error)
 
-	CreateTeam(ctx context.Context, team model.Team, first model.TeamMember, act model.TeamManagementActivity) error
+	CreateTeam(ctx context.Context, team model.Team, first model.TeamMember, maxTeams int64, act model.TeamManagementActivity) error
 	GetTeam(ctx context.Context, id int64) (model.Team, error)
 	ListTeamsForUser(ctx context.Context, userID int64) ([]base.TeamWithCount, error)
 	CountTeamMembers(ctx context.Context, teamID int64) (int64, error)
@@ -125,7 +127,7 @@ type Repository interface {
 	GetTeamInvitationByTokenHash(ctx context.Context, tokenHash string) (model.TeamInvitation, error)
 	RevokeTeamInvitation(ctx context.Context, teamID, callerID, version, id int64, act model.TeamManagementActivity) (int64, error)
 	DeclineTeamInvitation(ctx context.Context, teamID, id int64, act model.TeamManagementActivity) error
-	AcceptTeamInvitation(ctx context.Context, id int64, member model.TeamMember, now time.Time, act model.TeamManagementActivity) error
+	AcceptTeamInvitation(ctx context.Context, id int64, member model.TeamMember, now time.Time, maxTeams int64, act model.TeamManagementActivity) error
 	MarkExpiredTeamInvitations(ctx context.Context, now time.Time, limit int) ([]model.TeamInvitation, error)
 	SetWorkspaceShare(ctx context.Context, s model.WorkspaceShare, tw model.TeamWorkspace, ids func() int64, version int64, act model.TeamManagementActivity) (base.WorkspaceShareWithTeam, int64, error)
 	ListWorkspaceShares(ctx context.Context, workspaceID, userID int64) ([]base.WorkspaceShareWithTeam, error)
@@ -171,6 +173,8 @@ type Params struct {
 	// MaxInvitesPerUserPerDay is how many invitations one account may create
 	// in any 24 hours, across all its teams; 0 is no such cap.
 	MaxInvitesPerUserPerDay int
+	// MaxTeamsPerUser is how many teams one account may be in; 0 is no cap.
+	MaxTeamsPerUser int
 	// License limits the accounts invitations may bring; nil, none.
 	License license.Limiter
 	// Now is the clock; nil is time.Now in UTC.
@@ -186,6 +190,7 @@ type controller struct {
 	baseURL   string
 	maxInvite int
 	maxByUser int
+	maxTeams  int
 	license   license.Limiter
 	now       func() time.Time
 }
@@ -195,7 +200,7 @@ func New(p Params) Controller {
 	c := &controller{
 		repo: p.Repository, ids: p.IDGen, pubsub: p.PubSub, skills: p.Skills, mailer: p.Mailer,
 		baseURL: strings.TrimRight(p.BaseURL, "/"), maxInvite: p.MaxInvitesPerDay,
-		maxByUser: p.MaxInvitesPerUserPerDay, license: p.License, now: p.Now,
+		maxByUser: p.MaxInvitesPerUserPerDay, maxTeams: p.MaxTeamsPerUser, license: p.License, now: p.Now,
 	}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }
@@ -276,11 +281,23 @@ func (c *controller) CreateTeam(ctx context.Context, userID int64, name string) 
 	first := model.TeamMember{ID: c.ids.NextID(), TeamID: team.ID, UserID: userID, CreatedAt: now, UpdatedAt: now}
 	act := c.activity()
 	act.ActorUserID = userID
-	if err := c.repo.CreateTeam(ctx, team, first, act); err != nil {
-		return entity.Team{}, err
+	if err := c.repo.CreateTeam(ctx, team, first, int64(c.maxTeams), act); err != nil {
+		return entity.Team{}, c.teamCap(err)
 	}
 	c.emit(ctx, entity.ActionTeamCreate, userID, 0, team.ID)
 	return entity.Team{ID: team.ID, Name: name, Version: 1, MemberCount: 1, CreatedAt: now}, nil
+}
+
+// teamCap turns the repository's base.ErrTeamCapReached into the person's
+// error, and returns any other as it is.
+func (c *controller) teamCap(err error) error {
+	if errors.Is(err, base.ErrTeamCapReached) {
+		return &entity.TeamError{
+			Kind: entity.TeamForbidden, Reason: entity.TeamLimitReason,
+			Message: fmt.Sprintf("you are in the most teams this server allows (%d): leave one first", c.maxTeams),
+		}
+	}
+	return err
 }
 
 // member is base.ErrNotFound unless the account is in the team.

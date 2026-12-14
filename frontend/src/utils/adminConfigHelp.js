@@ -152,6 +152,7 @@ export const CONFIG_HELP = {
   teams: 'Teams let accounts read the workspaces their members share with them. Limits here are counted across all instances.',
   'teams.maxInvitesPerDay': 'The invitations one team may create in any 24 hours, revoked ones included. 0 turns invitations off.',
   'teams.maxInvitesPerUserPerDay': 'The invitations one account may create in any 24 hours, across all its teams. 0 is no such cap.',
+  'teams.maxTeamsPerUser': 'The teams one account may be in. Past it, creating or joining a team is refused; an account already past it keeps its teams. 0 is no cap.',
   'teams.emailInvites': 'Emails invitations when SMTP is set up. Off, the person inviting shares the link themselves.',
   'teams.maxSkillsPerWorkspace': 'The most skills a team workspace may hold. 0 uses the default, 100.',
 

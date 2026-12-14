@@ -184,7 +184,7 @@ type Repository interface {
 	// with them. controller/team checks who may do what, except the rules a
 	// change committed meanwhile could break: those are checked here, under
 	// the team's lock.
-	CreateTeam(ctx context.Context, team model.Team, first model.TeamMember, act model.TeamManagementActivity) error
+	CreateTeam(ctx context.Context, team model.Team, first model.TeamMember, maxTeams int64, act model.TeamManagementActivity) error
 	GetTeam(ctx context.Context, id int64) (model.Team, error)
 	ListTeamsForUser(ctx context.Context, userID int64) ([]TeamWithCount, error)
 	CountTeamMembers(ctx context.Context, teamID int64) (int64, error)
@@ -200,7 +200,7 @@ type Repository interface {
 	GetTeamInvitationByTokenHash(ctx context.Context, tokenHash string) (model.TeamInvitation, error)
 	RevokeTeamInvitation(ctx context.Context, teamID, callerID, version, id int64, act model.TeamManagementActivity) (int64, error)
 	DeclineTeamInvitation(ctx context.Context, teamID, id int64, act model.TeamManagementActivity) error
-	AcceptTeamInvitation(ctx context.Context, id int64, member model.TeamMember, now time.Time, act model.TeamManagementActivity) error
+	AcceptTeamInvitation(ctx context.Context, id int64, member model.TeamMember, now time.Time, maxTeams int64, act model.TeamManagementActivity) error
 	MarkExpiredTeamInvitations(ctx context.Context, now time.Time, limit int) ([]model.TeamInvitation, error)
 	SetWorkspaceShare(ctx context.Context, s model.WorkspaceShare, tw model.TeamWorkspace, ids func() int64, version int64, act model.TeamManagementActivity) (WorkspaceShareWithTeam, int64, error)
 	ListWorkspaceShares(ctx context.Context, workspaceID, userID int64) ([]WorkspaceShareWithTeam, error)

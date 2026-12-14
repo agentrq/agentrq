@@ -48,6 +48,7 @@ import { acceptInvitationById, declineInvitation } from '../api';
 import { useTeamStore, rememberTeam } from '../stores/teamStore';
 import { useToasts } from '../composables/useToasts';
 import { expiresIn, joinedHome } from '../composables/useTeamMode';
+import { PRO_LINK_LABEL, isTeamLimit, proLimitsMailto } from '../utils/proLimits';
 
 const router = useRouter();
 const store = useTeamStore();
@@ -59,7 +60,9 @@ async function answer(i, work) {
   try {
     return await work();
   } catch (err) {
-    notifyError(err.message);
+    // Past the server's team limit: the toast offers Pro.
+    const pro = isTeamLimit(err) ? { label: PRO_LINK_LABEL, run: () => { window.location.href = proLimitsMailto(err.message); } } : null;
+    notifyError(err.message, null, pro);
     // Answered elsewhere, or no longer valid: the list says what is left.
     await store.load();
     return null;

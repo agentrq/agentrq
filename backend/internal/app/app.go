@@ -209,7 +209,10 @@ type (
 			// How many invitations one account may create in any 24 hours,
 			// across all its teams; 0 is no such cap.
 			MaxInvitesPerUserPerDay int `yaml:"maxInvitesPerUserPerDay"`
-			MaxSkillsPerWorkspace   int `yaml:"maxSkillsPerWorkspace"`
+			// How many teams one account may be in; 0 is no cap. Accounts
+			// already past it keep their teams.
+			MaxTeamsPerUser       int `yaml:"maxTeamsPerUser"`
+			MaxSkillsPerWorkspace int `yaml:"maxSkillsPerWorkspace"`
 			// Whether invitations are emailed when SMTP is set up; off, the
 			// inviter shares the link by hand.
 			EmailInvites bool `yaml:"emailInvites"`
@@ -520,6 +523,7 @@ func New(cfg Config) (*App, error) {
 		BaseURL:                 cfg.App.BaseURL,
 		MaxInvitesPerDay:        cfg.Teams.MaxInvitesPerDay,
 		MaxInvitesPerUserPerDay: cfg.Teams.MaxInvitesPerUserPerDay,
+		MaxTeamsPerUser:         cfg.Teams.MaxTeamsPerUser,
 		License:                 cfg.LicenseSvc,
 	})
 	startInvitationExpirySweep(appCtx, teamCtrl, invitationExpirySweep)
@@ -1424,6 +1428,8 @@ func checkLimits(cfg Config) error {
 		return fmt.Errorf("teams.maxInvitesPerDay: %d is negative", cfg.Teams.MaxInvitesPerDay)
 	case cfg.Teams.MaxInvitesPerUserPerDay < 0:
 		return fmt.Errorf("teams.maxInvitesPerUserPerDay: %d is negative", cfg.Teams.MaxInvitesPerUserPerDay)
+	case cfg.Teams.MaxTeamsPerUser < 0:
+		return fmt.Errorf("teams.maxTeamsPerUser: %d is negative", cfg.Teams.MaxTeamsPerUser)
 	case cfg.Teams.MaxSkillsPerWorkspace < 0:
 		return fmt.Errorf("teams.maxSkillsPerWorkspace: %d is negative", cfg.Teams.MaxSkillsPerWorkspace)
 	}

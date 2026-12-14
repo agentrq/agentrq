@@ -47,6 +47,14 @@
         <router-link to="/" class="inline-flex text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200 underline">Go to AgentRQ</router-link>
       </template>
 
+      <template v-else-if="state === 'teamLimit'">
+        <h1 class="text-xl font-black text-gray-900 dark:text-white leading-tight">You are in as many teams as this server allows</h1>
+        <p data-test="accept-team-limit" class="text-sm text-gray-500 dark:text-zinc-400">{{ err.message }}</p>
+        <a :href="proLimitsMailto(err.message)" data-test="accept-pro-link"
+           class="block text-sm font-semibold underline underline-offset-2 text-gray-900 dark:text-white">{{ PRO_LINK_LABEL }}</a>
+        <router-link to="/" class="inline-flex text-[11px] font-black uppercase tracking-widest text-gray-700 dark:text-zinc-200 underline">Go to AgentRQ</router-link>
+      </template>
+
       <template v-else-if="state === 'invalid'">
         <h1 class="text-xl font-black text-gray-900 dark:text-white leading-tight">Invitation not valid</h1>
         <p data-test="accept-invalid" class="text-sm text-gray-500 dark:text-zinc-400">
@@ -73,6 +81,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { acceptInvitation, fetchUser, previewInvitation } from '../api';
 import { useTeamStore, rememberTeam } from '../stores/teamStore';
 import { invitationState, joinedHome } from '../composables/useTeamMode';
+import { PRO_LINK_LABEL, proLimitsMailto } from '../utils/proLimits';
 
 const route = useRoute();
 const router = useRouter();

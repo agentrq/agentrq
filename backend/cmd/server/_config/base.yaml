@@ -182,6 +182,8 @@ hooks:
 # create at most maxInvitesPerDay invitations in any 24 hours, revoked ones included;
 # 0 turns invitations off. One account may create at most maxInvitesPerUserPerDay
 # across all its teams in the same window; 0 is no per-account cap.
+# One account may be in at most maxTeamsPerUser teams; past it, creating or joining
+# a team is refused, and an account already past it keeps its teams. 0 is no cap.
 # A team workspace holds at most maxSkillsPerWorkspace skills; 0 is the default, 100.
 # The most agents one account may run on one machine. A machine's page can set
 # a lower cap, never a higher one; 0 is no cap, and then a machine's page may set
@@ -198,6 +200,7 @@ account:
 teams:
   maxInvitesPerDay: ${AGENTRQ_TEAMS_MAX_INVITES_PER_DAY:10}
   maxInvitesPerUserPerDay: ${AGENTRQ_TEAMS_MAX_INVITES_PER_USER_PER_DAY:20}
+  maxTeamsPerUser: ${AGENTRQ_TEAMS_MAX_TEAMS_PER_USER:0}
   emailInvites: ${AGENTRQ_TEAMS_EMAIL_INVITES:true}
   maxSkillsPerWorkspace: ${AGENTRQ_TEAMS_MAX_SKILLS_PER_WORKSPACE:100}
 

@@ -3635,6 +3635,7 @@ paths:
     post:
       tags: [Teams]
       summary: Create a team, with the account its first member
+      description: Refused (403) when the account is already in `teams.maxTeamsPerUser` teams; 0 is no cap.
       requestBody:
         required: true
         content:
@@ -3647,6 +3648,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Team' }
         '400': { $ref: '#/components/responses/InvalidPayload' }
+        '403': { $ref: '#/components/responses/TeamRefused' }
         '422': { $ref: '#/components/responses/TeamRefused' }
 
   /teams/{teamId}:
@@ -3882,7 +3884,7 @@ paths:
     post:
       tags: [Teams]
       summary: Accept an invitation by its link's token
-      description: The account's email must be the invited address, ignoring case (403). Works once, within 7 days, and only while the inviter is still in the team (410).
+      description: The account's email must be the invited address, ignoring case (403). Works once, within 7 days, and only while the inviter is still in the team (410). Refused (403) when the account is already in `teams.maxTeamsPerUser` other teams.
       requestBody:
         required: true
         content:
@@ -3905,13 +3907,14 @@ paths:
     post:
       tags: [Teams]
       summary: Accept one of the account's invitations
-      description: Works once, within 7 days, and only while the inviter is still in the team (410).
+      description: Works once, within 7 days, and only while the inviter is still in the team (410). Refused (403) when the account is already in `teams.maxTeamsPerUser` other teams.
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Team' }
+        '403': { $ref: '#/components/responses/TeamRefused' }
         '404': { $ref: '#/components/responses/NotFound' }
         '410': { $ref: '#/components/responses/TeamRefused' }
 
@@ -5081,6 +5084,7 @@ components:
           properties:
             message: { type: string }
             code: { type: integer }
+            reason: { type: string, description: 'Set on a refusal a screen tells apart from others of its status: `teamLimit`, an account already in `teams.maxTeamsPerUser` teams.' }
 
     SimpleError:
       type: object

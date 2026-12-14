@@ -1871,6 +1871,9 @@ async function teamError(res, fallback) {
   }
   // A refusal that names a path (a change that would close a loop) keeps it.
   if (Array.isArray(body?.error?.path)) err.path = body.error.path;
+  // A refusal a screen tells apart from others of its status, such as a
+  // team limit, names its reason.
+  if (typeof body?.error?.reason === 'string') err.reason = body.error.reason;
   return err;
 }
 

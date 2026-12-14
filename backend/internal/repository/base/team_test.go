@@ -95,7 +95,7 @@ func forEachTeamDB(t *testing.T, fn func(t *testing.T, db *gorm.DB, r Repository
 			first := model.TeamMember{ID: 1, TeamID: 1, UserID: 10, CreatedAt: teamT0}
 			a := act()
 			a.ActorUserID = 10
-			if err := r.CreateTeam(context.Background(), model.Team{ID: 1, Name: "core", CreatedAt: teamT0}, first, a); err != nil {
+			if err := r.CreateTeam(context.Background(), model.Team{ID: 1, Name: "core", CreatedAt: teamT0}, first, 0, a); err != nil {
 				t.Fatal(err)
 			}
 			fn(t, db, r)
@@ -259,7 +259,7 @@ func TestCreateTeamStartsAtVersionOneAndRecordsIt(t *testing.T) {
 func TestTeamsListedForAMemberWithVersionAndCount(t *testing.T) {
 	forEachTeamDB(t, func(t *testing.T, db *gorm.DB, r Repository) {
 		ctx := context.Background()
-		if err := r.CreateTeam(ctx, model.Team{ID: 2, Name: "alpha", CreatedAt: teamT0}, model.TeamMember{ID: 2, TeamID: 2, UserID: 11}, act()); err != nil {
+		if err := r.CreateTeam(ctx, model.Team{ID: 2, Name: "alpha", CreatedAt: teamT0}, model.TeamMember{ID: 2, TeamID: 2, UserID: 11}, 0, act()); err != nil {
 			t.Fatal(err)
 		}
 		db.Create(&model.TeamMember{ID: 3, TeamID: 2, UserID: 10})
@@ -636,13 +636,13 @@ func TestInvitationsPendingAcceptedRevokedAndDeclined(t *testing.T) {
 		}
 
 		member := model.TeamMember{ID: 20, TeamID: 1, UserID: 11, CreatedAt: later}
-		if err := r.AcceptTeamInvitation(ctx, 3, member, later.Add(8*24*time.Hour), act()); !errors.Is(err, ErrInvitationNotPending) {
+		if err := r.AcceptTeamInvitation(ctx, 3, member, later.Add(8*24*time.Hour), 0, act()); !errors.Is(err, ErrInvitationNotPending) {
 			t.Errorf("accepting an expired invitation returned %v, want ErrInvitationNotPending", err)
 		}
 		if teamVersion(db, 1) != v {
 			t.Error("a refused accept moved the version")
 		}
-		if err := r.AcceptTeamInvitation(ctx, 3, member, later, act()); err != nil {
+		if err := r.AcceptTeamInvitation(ctx, 3, member, later, 0, act()); err != nil {
 			t.Fatal(err)
 		}
 		// The invitee never loaded the team: accepting moves it anyway.
@@ -653,14 +653,14 @@ func TestInvitationsPendingAcceptedRevokedAndDeclined(t *testing.T) {
 		if got := lastActivity(db, 1); got != "invitation.accepted 11 email:a@x.io {}" {
 			t.Errorf("accepting recorded %q", got)
 		}
-		if err := r.AcceptTeamInvitation(ctx, 3, member, later, act()); !errors.Is(err, ErrInvitationNotPending) {
+		if err := r.AcceptTeamInvitation(ctx, 3, member, later, 0, act()); !errors.Is(err, ErrInvitationNotPending) {
 			t.Errorf("accepting twice returned %v, want ErrInvitationNotPending", err)
 		}
 		if got, _ := r.GetTeamInvitation(ctx, 3); got.AcceptedAt == nil || got.AcceptedBy != 11 {
 			t.Errorf("the accepted invitation is %+v, want accepted by 11", got)
 		}
 		// A member accepting another invitation stays one member.
-		if err := r.AcceptTeamInvitation(ctx, 4, model.TeamMember{ID: 21, TeamID: 1, UserID: 11}, later, act()); err != nil {
+		if err := r.AcceptTeamInvitation(ctx, 4, model.TeamMember{ID: 21, TeamID: 1, UserID: 11}, later, 0, act()); err != nil {
 			t.Fatal(err)
 		}
 		v++
@@ -1030,7 +1030,7 @@ func TestOnlyOneParallelAcceptWins(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				m := model.TeamMember{ID: int64(100 + i), TeamID: 1, UserID: int64(20 + i)}
-				switch err := r.AcceptTeamInvitation(context.Background(), 1, m, teamT0, act()); {
+				switch err := r.AcceptTeamInvitation(context.Background(), 1, m, teamT0, 0, act()); {
 				case err == nil:
 					won.Add(1)
 				case errors.Is(err, ErrInvitationNotPending):
@@ -1452,13 +1452,13 @@ func TestTeamStatementFailures(t *testing.T) {
 		call        func(r Repository) error
 	}{
 		{"creating a team", "create", "teams", 0, nil, func(r Repository) error {
-			return r.CreateTeam(ctx, model.Team{ID: 2, Name: "x"}, model.TeamMember{ID: 3, TeamID: 2, UserID: 10}, act())
+			return r.CreateTeam(ctx, model.Team{ID: 2, Name: "x"}, model.TeamMember{ID: 3, TeamID: 2, UserID: 10}, 0, act())
 		}},
 		{"creating a team's first member", "create", "team_members", 0, nil, func(r Repository) error {
-			return r.CreateTeam(ctx, model.Team{ID: 2, Name: "x"}, model.TeamMember{ID: 3, TeamID: 2, UserID: 10}, act())
+			return r.CreateTeam(ctx, model.Team{ID: 2, Name: "x"}, model.TeamMember{ID: 3, TeamID: 2, UserID: 10}, 0, act())
 		}},
 		{"recording a team's creation", "create", "team_management_activities", 0, nil, func(r Repository) error {
-			return r.CreateTeam(ctx, model.Team{ID: 2, Name: "x"}, model.TeamMember{ID: 3, TeamID: 2, UserID: 10}, act())
+			return r.CreateTeam(ctx, model.Team{ID: 2, Name: "x"}, model.TeamMember{ID: 3, TeamID: 2, UserID: 10}, 0, act())
 		}},
 		{"listing teams", "row", "teams", 0, nil, func(r Repository) error { _, err := r.ListTeamsForUser(ctx, 10); return err }},
 		{"reading a team", "query", "teams", 0, nil, func(r Repository) error { _, err := r.GetTeam(ctx, 1); return err }},
@@ -1548,15 +1548,15 @@ func TestTeamStatementFailures(t *testing.T) {
 		{"reading the invitation to decline", "query", "team_invitations", 0, invite, func(r Repository) error { return r.DeclineTeamInvitation(ctx, 1, 1, act()) }},
 		{"declining an invitation", "update", "team_invitations", 0, invite, func(r Repository) error { return r.DeclineTeamInvitation(ctx, 1, 1, act()) }},
 		{"recording a decline", "create", "team_management_activities", 0, invite, func(r Repository) error { return r.DeclineTeamInvitation(ctx, 1, 1, act()) }},
-		{"moving the version to accept", "raw", "", 0, nil, func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, member, teamT0, act()) }},
+		{"moving the version to accept", "raw", "", 0, nil, func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, member, teamT0, 0, act()) }},
 		{"reading the invitation to accept", "query", "team_invitations", 0, invite, func(r Repository) error {
-			return r.AcceptTeamInvitation(ctx, 1, member, teamT0, act())
+			return r.AcceptTeamInvitation(ctx, 1, member, teamT0, 0, act())
 		}},
-		{"reading the inviter", "query", "team_members", 0, invite, func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, member, teamT0, act()) }},
-		{"marking an invitation accepted", "update", "team_invitations", 0, invite, func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, member, teamT0, act()) }},
-		{"adding the accepted member", "create", "team_members", 0, invite, func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, member, teamT0, act()) }},
+		{"reading the inviter", "query", "team_members", 0, invite, func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, member, teamT0, 0, act()) }},
+		{"marking an invitation accepted", "update", "team_invitations", 0, invite, func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, member, teamT0, 0, act()) }},
+		{"adding the accepted member", "create", "team_members", 0, invite, func(r Repository) error { return r.AcceptTeamInvitation(ctx, 1, member, teamT0, 0, act()) }},
 		{"recording an accept", "create", "team_management_activities", 0, invite, func(r Repository) error {
-			return r.AcceptTeamInvitation(ctx, 1, member, teamT0, act())
+			return r.AcceptTeamInvitation(ctx, 1, member, teamT0, 0, act())
 		}},
 		{"moving the version to share", "raw", "", 0, nil, func(r Repository) error {
 			_, _, err := r.SetWorkspaceShare(ctx, share, sharedIn(), testIDs, 1, act())
