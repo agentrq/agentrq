@@ -80,7 +80,7 @@
           <p class="text-[11px] text-gray-400 dark:text-zinc-500">
             <span v-if="!stats.cluster">MCP connections are counted on the server instance that answered; machines online are counted across all of them.</span>
             <span v-else data-test="admin-cluster">MCP connections are counted across {{ stats.cluster.instances.length }} server {{ stats.cluster.instances.length === 1 ? 'instance' : 'instances' }}; machines online across all of them.</span>
-            <span v-if="stats.cluster?.partial" data-test="admin-partial" class="font-bold text-gray-600 dark:text-zinc-300">Partial: {{ stats.cluster.missing.length ? `${stats.cluster.missing.join(', ')} did not answer` : 'the cluster proxy did not answer' }}.</span>
+            <span v-if="stats.cluster?.partial" data-test="admin-partial" class="font-bold text-gray-600 dark:text-zinc-300">Partial: {{ stats.cluster.missing.length ? `no recent count from ${stats.cluster.missing.join(', ')}` : 'the counts could not be read' }}.</span>
             <span v-if="updatedAt" data-test="admin-updated">Updated {{ updatedAt.toLocaleTimeString([], withClock({ hour: '2-digit', minute: '2-digit', second: '2-digit' })) }}.</span>
           </p>
         </template>

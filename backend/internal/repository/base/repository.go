@@ -138,6 +138,10 @@ type Repository interface {
 	SaveGitLabConnection(ctx context.Context, row model.GitLabConnection) error
 	RenewGitLabConnection(ctx context.Context, row model.GitLabConnection, oldRefresh string) (bool, error)
 	DeleteGitLabConnection(ctx context.Context, userID int64) error
+	// Cluster mode's agent stream counts, one row per instance.
+	SaveClusterStreamCount(ctx context.Context, row model.ClusterStreamCount) error
+	DeleteClusterStreamCount(ctx context.Context, instanceID string) error
+	ListClusterStreamCounts(ctx context.Context) ([]model.ClusterStreamCount, error)
 	GetWorkspaceGitSync(ctx context.Context, userID, workspaceID int64) (model.WorkspaceGitSync, error)
 	SaveWorkspaceGitSync(ctx context.Context, row model.WorkspaceGitSync) error
 	ListWorkspaceGitSyncs(ctx context.Context, userID int64) ([]model.WorkspaceGitSync, error)

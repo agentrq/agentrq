@@ -11,8 +11,8 @@ type ClusterConnections struct {
 	ByUser    map[string]int
 	Instances []string
 	Missing   []string
-	// Partial is true when an instance or the proxy did not answer: ByUser
-	// then leaves out what they hold.
+	// Partial is true when an instance's count is stale, or the counts
+	// could not be read: ByUser then leaves out what they hold.
 	Partial bool
 }
 

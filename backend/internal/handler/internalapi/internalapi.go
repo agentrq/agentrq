@@ -54,31 +54,27 @@ type Params struct {
 	Deliver func(rq entity.ClusterDeliverRequest)
 	// Release serves POST /internal/v1/accounts/{id}/release.
 	Release ReleaseFunc
-	// Connections counts the agent streams open here, by base62 user id.
-	Connections func() map[string]int
 }
 
 // Handler holds what the internal routes answer with.
 type Handler struct {
-	auth        clusterauth.Service
-	instanceID  string
-	onRefuse    func(clusterauth.Reason)
-	deliver     func(entity.ClusterDeliverRequest)
-	release     ReleaseFunc
-	connections func() map[string]int
+	auth       clusterauth.Service
+	instanceID string
+	onRefuse   func(clusterauth.Reason)
+	deliver    func(entity.ClusterDeliverRequest)
+	release    ReleaseFunc
 }
 
 // New puts the verification in front of every route of p.Router, then the
 // routes. Other routes are added to the group New returns.
 func New(p Params) (*Handler, fiber.Router) {
-	h := &Handler{auth: p.Auth, instanceID: p.InstanceID, onRefuse: p.OnRefuse, deliver: p.Deliver, release: p.Release, connections: p.Connections}
+	h := &Handler{auth: p.Auth, instanceID: p.InstanceID, onRefuse: p.OnRefuse, deliver: p.Deliver, release: p.Release}
 	if h.onRefuse == nil {
 		h.onRefuse = func(clusterauth.Reason) {}
 	}
 	p.Router.Use(h.Verify)
 	group := p.Router.Group(Prefix)
 	group.Get("/ping", h.Ping)
-	group.Get("/connections", h.Connections)
 	if h.deliver != nil {
 		group.Post(strings.TrimPrefix(DeliverPath, Prefix), h.Deliver)
 	}
@@ -118,13 +114,6 @@ func (h *Handler) Verify(c fiber.Ctx) error {
 func (h *Handler) Ping(c fiber.Ctx) error {
 	c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
 	return c.Send(mapper.FromClusterPingToHTTPResponse(h.instanceID, clusterauth.Protocol))
-}
-
-// Connections answers the agent streams open on this instance, by account,
-// for the cluster proxy's fan-out to sum.
-func (h *Handler) Connections(c fiber.Ctx) error {
-	c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
-	return c.Send(mapper.FromClusterConnectionsToHTTPResponse(h.instanceID, h.connections()))
 }
 
 // Deliver sends a forwarded event to the account's open pages here. The

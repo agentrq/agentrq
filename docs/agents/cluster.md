@@ -103,19 +103,21 @@ serves, and the signed calls it accepts and makes.
 - **Counts across instances never fail.** `/pub/stats` re-reads its totals
   every 30 s in cluster mode with telemetry stored, since every instance
   writes them; a read only raises a total, as the database lags this
-  instance by its unflushed telemetry. The internal
-  listener serves `GET /internal/v1/connections`, signed and with no account:
-  `{"instance":"<AGENTRQ_INSTANCE_ID>","byAccount":{"<account key>":<streams>}}`.
-  Admin stats read the cluster proxy's `GET /internal/v1/fanout/connections`
-  (`controller/clusterconnections`), which answers
-  `{"byAccount":{...},"instances":[...],"missing":[...]}`, the streams of the
-  instances that answered summed by account. A proxy failure, or a missing
-  instance, still shows what was counted, with `cluster.partial` set; the
-  `cluster` object is absent off cluster mode, so the existing fields keep
-  their shape. Fan-outs are counted in `agentrq_cluster_fanout_call_seconds`
-  by result.
-- **Account keys are decimal on the wire, base62 in `ConnectionsByUser`**:
-  the mapper converts both ways; a raw user id on the wire names no account.
+  instance by its unflushed telemetry.
+- **Agent stream counts go through Postgres, never another instance or the
+  cluster proxy**: instances share only the database and S3. Each writes its
+  own row of `cluster_stream_counts` at start and every 15 s, off any
+  request, and deletes it at shutdown (`controller/clusterconnections`).
+  Admin stats sum the rows written in the last 45 s; an older one is listed
+  in `cluster.missing`, with `cluster.partial` set, and an unreadable
+  database answers this instance's own count, partial. A failed write, read
+  or delete is counted in `agentrq_cluster_stream_counts_total{op, result}`,
+  never fatal. The `cluster` object is absent off cluster mode.
+- **The table exists only in cluster mode**: `New` migrates it, under the
+  migration lock, outside `model.Migrated`. Off, nothing writes or ticks.
+- **Account keys are decimal in the row, base62 in `ConnectionsByUser`**:
+  the mapper converts both ways, and a key that is no user id is left out,
+  never stored as account `0`.
 - **Events for an account owned elsewhere**: `Bus.publish` hands an event
   for a user with no account stream here to the forwarder `Bus.Forward`
   set; one for an account in the owned set is dropped, as off, since it has
