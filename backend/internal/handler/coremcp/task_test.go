@@ -62,6 +62,27 @@ func TestCreateTask_PassesClearContextThrough(t *testing.T) {
 	}
 }
 
+// Allow-all is set with the task: switched by a second call, the task is
+// already with its agent, whose first requests wait on the human.
+func TestCreateTask_PassesAllowAllCommandsThrough(t *testing.T) {
+	var got entity.CreateTaskRequest
+	ctrl := &mockTaskCrud{createTask: func(_ context.Context, req entity.CreateTaskRequest) (*entity.CreateTaskResponse, error) {
+		got = req
+		return &entity.CreateTaskResponse{Task: entity.Task{ID: testWorkspace}}, nil
+	}}
+
+	textOf(t, toolResult(taskServer(ctrl).handleCreateTask(authedContext(), nil, CreateTaskParams{
+		WorkspaceID:      base62(testWorkspace),
+		Title:            "Run the smoke test",
+		Assignee:         "agent",
+		AllowAllCommands: true,
+	})))
+
+	if !got.Task.AllowAllCommands {
+		t.Errorf("expected AllowAllCommands to be carried through to the create request")
+	}
+}
+
 // Omitting the field must not be silently coerced to true: a caller that
 // says nothing gets the target workspace's own default, applied downstream
 // in the crud controller, not a value forced here.

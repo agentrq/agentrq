@@ -119,9 +119,12 @@ var (
 	errGraceExpired = errors.New("the bridge did not come back within the grace window")
 	errBridgeBye    = errors.New("the bridge shut down")
 	errReplaced     = errors.New("the bridge started over on a new connection")
-	errNotResumable = errors.New("too much was sent while the bridge was away to resume")
-	errSlowBridge   = errors.New("the bridge stopped reading")
-	errNewSocket    = errors.New("the bridge resumed on a new socket")
+	// errServerShutdown ends every connection when this server goes away:
+	// the bridge reconnects to the next one, so nothing it held is over.
+	errServerShutdown = errors.New("the server is shutting down")
+	errNotResumable   = errors.New("too much was sent while the bridge was away to resume")
+	errSlowBridge     = errors.New("the bridge stopped reading")
+	errNewSocket      = errors.New("the bridge resumed on a new socket")
 )
 
 // engine is the ACP side of one connection (Task 5). run returns when the

@@ -99,6 +99,19 @@ func (m *Manager) SendPermissionVerdict(ctx context.Context, workspaceID int64, 
 	return srv.SendPermissionVerdict(ctx, taskID, requestID, behavior)
 }
 
+// AllowOutstandingRequests allows what a task is waiting on, once allow-all
+// is turned on for it, on the workspace's server if this instance runs one:
+// a request is waited on only where it was asked.
+func (m *Manager) AllowOutstandingRequests(ctx context.Context, workspaceID, taskID int64) int {
+	m.mu.RLock()
+	srv, ok := m.servers[workspaceID]
+	m.mu.RUnlock()
+	if !ok || srv == nil {
+		return 0
+	}
+	return srv.AllowOutstandingRequests(ctx, taskID)
+}
+
 // SupportsStop reports whether anything connected to the workspace can be asked
 // to stop a task. False for a workspace with no server running: there is
 // nothing connected to it, so there is nothing to ask.

@@ -167,6 +167,8 @@ type WorkspaceServer struct {
 	requestTaskIDs        map[string]int64 // requestID -> taskID (resolved at request time)
 	permissionResponsesMu sync.RWMutex
 	permissionResponses   map[string]int64 // requestID -> messageID
+	verdictsInFlightMu    sync.Mutex
+	verdictsInFlight      map[string]struct{} // requestID -> a verdict being delivered
 	undeliveredVerdictsMu sync.RWMutex
 	undeliveredVerdicts   map[string]string // requestID -> verdict the agent never received
 	toolCallIDsMu         sync.RWMutex
@@ -1005,6 +1007,32 @@ func (ps *WorkspaceServer) denyOutstandingRequests(ctx context.Context, taskID i
 		denied++
 	}
 	return denied
+}
+
+// AllowOutstandingRequests allows, as the task's allow-all does, every
+// approval a task is waiting on once allow-all is turned on for it. A request
+// is checked against the setting only as it arrives, so without this one made
+// before the switch (a task created, then switched by a second call) keeps
+// waiting on a person the setting says need not be asked.
+func (ps *WorkspaceServer) AllowOutstandingRequests(ctx context.Context, taskID int64) int {
+	ids := ps.outstandingRequestIDs(taskID)
+	if len(ids) == 0 {
+		return 0
+	}
+	if t, err := ps.getTask(ctx, taskID); err != nil || !t.AllowAllCommands {
+		return 0
+	}
+	allowed := 0
+	for _, requestID := range ids {
+		if err := ps.sendVerdict(ctx, taskID, requestID, "allow", verdictAutomatic, ""); err != nil {
+			zlog.Warn().Err(err).Str("request_id", requestID).Int64("task_id", taskID).
+				Msg("could not allow an approval the task was waiting on when allow-all was turned on")
+			continue
+		}
+		ps.emitTelemetry(ctx, ActionMCPNotification, "permission_auto_allow", clientIdentity{})
+		allowed++
+	}
+	return allowed
 }
 
 // closeOutstandingRequests marks a stopped task's approval requests as no
@@ -2501,11 +2529,6 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 					"inputPreview": p.InputPreview,
 					"status":       "pending",
 				}
-				// Store resolved taskID with the request for later use in SendPermissionVerdict
-				ps.requestTaskIDsMu.Lock()
-				ps.requestTaskIDs[p.RequestID] = taskID
-				ps.requestTaskIDsMu.Unlock()
-
 				if tcID := ps.persistToolCall(ctx, taskID, p, "pending"); tcID != 0 {
 					ps.toolCallIDsMu.Lock()
 					ps.toolCallIDs[p.RequestID] = tcID
@@ -2518,6 +2541,13 @@ func (ps *WorkspaceServer) notificationMiddleware(next mcp.MethodHandler) mcp.Me
 					ps.permissionResponses[p.RequestID] = msgID
 					ps.permissionResponsesMu.Unlock()
 				}
+				// Filed under its task only once its card is known, so allow-all
+				// switched on now finds the card to update, then checked again for a
+				// switch that looked before the request was filed.
+				ps.requestTaskIDsMu.Lock()
+				ps.requestTaskIDs[p.RequestID] = taskID
+				ps.requestTaskIDsMu.Unlock()
+				ps.recheckAllowAll(ctx, taskID, p.RequestID)
 			} else {
 				zlog.Warn().Str("request_id", p.RequestID).Str("session_id", sessID).Msg("could not relay permission request: no active task")
 			}
@@ -2767,6 +2797,15 @@ func (ps *WorkspaceServer) SendPermissionVerdictFrom(ctx context.Context, taskID
 }
 
 func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, requestID string, behavior string, origin verdictOrigin, decidedBy string) error {
+	// One verdict at a time per request: a person's answer and allow-all
+	// switched on can race, and both getting through answers the agent twice
+	// and leaves the card saying whichever wrote last. The second finds the
+	// request gone once the first has answered it.
+	if !ps.claimVerdict(requestID) {
+		return fmt.Errorf("request already being answered (expired): %s", requestID)
+	}
+	defer ps.releaseVerdict(requestID)
+
 	ps.permissionRequestsMu.RLock()
 	sessID, ok := ps.permissionRequests[requestID]
 	ps.permissionRequestsMu.RUnlock()
@@ -2928,6 +2967,39 @@ func (ps *WorkspaceServer) sendVerdict(ctx context.Context, taskID int64, reques
 
 	ps.cleanupRequest(requestID)
 	return nil
+}
+
+// claimVerdict takes the right to answer a request, false while another
+// verdict for it is being delivered.
+func (ps *WorkspaceServer) claimVerdict(requestID string) bool {
+	ps.verdictsInFlightMu.Lock()
+	defer ps.verdictsInFlightMu.Unlock()
+	if _, busy := ps.verdictsInFlight[requestID]; busy {
+		return false
+	}
+	if ps.verdictsInFlight == nil {
+		ps.verdictsInFlight = make(map[string]struct{})
+	}
+	ps.verdictsInFlight[requestID] = struct{}{}
+	return true
+}
+
+func (ps *WorkspaceServer) releaseVerdict(requestID string) {
+	ps.verdictsInFlightMu.Lock()
+	defer ps.verdictsInFlightMu.Unlock()
+	delete(ps.verdictsInFlight, requestID)
+}
+
+// recheckAllowAll answers a request whose card was just posted, when allow-all
+// was turned on for its task meanwhile: the switch answers only the requests
+// already waiting, and this one was not among them yet.
+func (ps *WorkspaceServer) recheckAllowAll(ctx context.Context, taskID int64, requestID string) {
+	if t, err := ps.getTask(ctx, taskID); err != nil || !t.AllowAllCommands {
+		return
+	}
+	if ps.sendVerdict(ctx, taskID, requestID, "allow", verdictAutomatic, "") == nil {
+		ps.emitTelemetry(ctx, ActionMCPNotification, "permission_auto_allow", clientIdentity{})
+	}
 }
 
 // deliverVerdict hands a permission verdict ("allow" | "deny") to the session
@@ -3249,11 +3321,6 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 			"inputPreview": p.InputPreview,
 			"status":       "pending",
 		}
-		// Store resolved taskID with the request for later use in SendPermissionVerdict
-		ps.requestTaskIDsMu.Lock()
-		ps.requestTaskIDs[p.RequestID] = taskID
-		ps.requestTaskIDsMu.Unlock()
-
 		if tcID := ps.persistToolCall(ctx, taskID, p, "pending"); tcID != 0 {
 			ps.toolCallIDsMu.Lock()
 			ps.toolCallIDs[p.RequestID] = tcID
@@ -3266,6 +3333,13 @@ func (ps *WorkspaceServer) relayPermissionRequest(ctx context.Context, sessionID
 			ps.permissionResponses[p.RequestID] = msgID
 			ps.permissionResponsesMu.Unlock()
 		}
+		// Filed under its task only once its card is known, so allow-all
+		// switched on now finds the card to update, then checked again for a
+		// switch that looked before the request was filed.
+		ps.requestTaskIDsMu.Lock()
+		ps.requestTaskIDs[p.RequestID] = taskID
+		ps.requestTaskIDsMu.Unlock()
+		ps.recheckAllowAll(ctx, taskID, p.RequestID)
 	} else {
 		ps.sessionTasksMu.RLock()
 		var currentSessions []string

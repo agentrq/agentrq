@@ -726,6 +726,7 @@ func New(cfg Config) (*App, error) {
 			go livestream.ForwardCRUDEvent(context.Background(), repo, crudCtrl, bus, event)
 			go livestream.SyncPanoAssignees(context.Background(), crudCtrl, bus, event)
 			go livestream.NotifyTaskListeners(context.Background(), repo, taskListeners, event)
+			go allowWhenAllowAll(context.Background(), mcpManager, event)
 		}
 		zlog.Warn().Msg("[app] central SSE forwarder pubsub channel closed")
 	}()
