@@ -81,7 +81,8 @@ func typedTool[In, Out any](t *Tool, h ToolHandlerFor[In, Out]) (*Tool, ToolHand
 		if res == nil {
 			res = &CallToolResult{}
 		}
-		if output == nil {
+		// A failure carries no structured content, which the protocol allows.
+		if output == nil || res.IsError {
 			return res, nil
 		}
 		var outval any = out

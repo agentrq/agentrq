@@ -149,8 +149,7 @@ func TestRunPano_EveryAction(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakePano{}
-			res := RunPano(context.Background(), f, user, ws, tc.params)
-			text, isErr := call(res, nil, nil)
+			text, isErr := call(RunPano(context.Background(), f, user, ws, tc.params))
 			if isErr {
 				t.Fatalf("RunPano answered the error %q, want a result", text)
 			}
@@ -195,7 +194,7 @@ func TestRunPano_Refusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakePano{}
-			text, isErr := call(RunPano(context.Background(), f, "user-1", 100, tc.params), nil, nil)
+			text, isErr := call(RunPano(context.Background(), f, "user-1", 100, tc.params))
 			if !isErr || !strings.HasPrefix(text, tc.want) {
 				t.Errorf("RunPano answered %q (error %v), want an error starting %q", text, isErr, tc.want)
 			}
@@ -229,7 +228,7 @@ func TestRunPano_PassesOnTheControllersError(t *testing.T) {
 				{entity.ErrNotFound, "Pano doc not found"},
 				{errors.New("database unavailable"), "failed to " + action.verb + " the Pano doc: database unavailable"},
 			} {
-				text, isErr := call(RunPano(context.Background(), &fakePano{err: e.err}, "user-1", 100, PanoParams{Action: action.name, Payload: action.payload}), nil, nil)
+				text, isErr := call(RunPano(context.Background(), &fakePano{err: e.err}, "user-1", 100, PanoParams{Action: action.name, Payload: action.payload}))
 				if !isErr || text != e.want {
 					t.Errorf("for %v RunPano answered %q (error %v), want the error %q", e.err, text, isErr, e.want)
 				}
@@ -286,7 +285,7 @@ func TestPanoParams_ColorEnumIsThePanosColors(t *testing.T) {
 
 // A section no heading names is refused, listing the headings to choose from.
 func TestRunPano_ReadsAMissingSection(t *testing.T) {
-	text, isErr := call(RunPano(context.Background(), &fakePano{}, "user-1", 100, PanoParams{Action: "read", Payload: map[string]any{"id": docID, "section": "Rollout"}}), nil, nil)
+	text, isErr := call(RunPano(context.Background(), &fakePano{}, "user-1", 100, PanoParams{Action: "read", Payload: map[string]any{"id": docID, "section": "Rollout"}}))
 	if want := "no heading is \"Rollout\"; the headings:\n# Plan"; !isErr || text != want {
 		t.Errorf("RunPano answered %q (error %v), want the error %q", text, isErr, want)
 	}

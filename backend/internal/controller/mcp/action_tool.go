@@ -162,6 +162,56 @@ func ActionInputSchema[P any](actions []ToolAction) *jsonschema.Schema {
 	return s
 }
 
+// ActionResult is every tool's structured result, one generic shape for all
+// of them: the action that ran, what it answered as text, and the value it
+// answered with when that is data rather than a sentence.
+type ActionResult struct {
+	Action string `json:"action"`
+	Text   string `json:"text"`
+	Data   any    `json:"data,omitempty"`
+}
+
+// ActionOutputSchema is every tool's output schema, ActionResult's, with data
+// left as any JSON value. A new schema at each call: AddTool resolves it.
+func ActionOutputSchema() *jsonschema.Schema {
+	return &jsonschema.Schema{
+		Type: "object",
+		Properties: map[string]*jsonschema.Schema{
+			"action": {Type: "string", Description: "The action that ran."},
+			"text":   {Type: "string", Description: "The result as text, as the content carries it."},
+			"data":   {Description: "The result as data, for an action that answers with any."},
+		},
+		Required: []string{"action", "text"},
+	}
+}
+
+// ActionOutput is res as action's structured result: its text, and as data
+// the JSON value a result helper put in its structured content. A failure has
+// none, as the protocol allows.
+func ActionOutput(action string, res *mcp.CallToolResult) (*mcp.CallToolResult, any, error) {
+	if res == nil {
+		res = &mcp.CallToolResult{Content: []mcp.Content{}}
+	}
+	if res.IsError {
+		return res, nil, nil
+	}
+	var text strings.Builder
+	for _, c := range res.Content {
+		if t, ok := c.(*mcp.TextContent); ok {
+			text.WriteString(t.Text)
+		}
+	}
+	out := ActionResult{Action: action, Text: text.String(), Data: res.StructuredContent}
+	res.StructuredContent = nil
+	return res, out, nil
+}
+
+// DataResult is a result whose text is v as JSON, and whose data is v.
+func DataResult(v any) *mcp.CallToolResult {
+	b, _ := json.Marshal(v)
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}, StructuredContent: json.RawMessage(b)}
+}
+
 // ToolsHelp is the help tool: with no topic every tool and its actions, with
 // "tool" that tool's actions, and with "tool.action" that action's payload.
 func ToolsHelp(tools []ActionTool, topic string) *mcp.CallToolResult {
@@ -191,8 +241,17 @@ func ToolsHelp(tools []ActionTool, topic string) *mcp.CallToolResult {
 	return toolError("there is no tool %q: the tools are %s", name, strings.Join(names, ", "))
 }
 
-// RunAction runs one call of the action tool tool: help, or one of actions.
+// RunAction runs one call of the action tool tool, help or one of actions,
+// and gives its result in the generic structured shape, ActionResult.
 func RunAction(ctx context.Context, req *mcp.CallToolRequest, tool string, actions []ToolAction, action string, payload map[string]any) (*mcp.CallToolResult, any, error) {
+	res, _, err := runAction(ctx, req, tool, actions, action, payload)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ActionOutput(action, res)
+}
+
+func runAction(ctx context.Context, req *mcp.CallToolRequest, tool string, actions []ToolAction, action string, payload map[string]any) (*mcp.CallToolResult, any, error) {
 	if action == "help" {
 		var p struct {
 			Topic string `json:"topic,omitempty"`

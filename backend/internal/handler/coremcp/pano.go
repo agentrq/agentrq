@@ -17,7 +17,7 @@ import (
 )
 
 func (s *WorkspaceServer) registerPanoTools() {
-	mcp.AddTool(s.server, &mcp.Tool{Name: "pano", Description: mcpevent.PanoToolDescription, Annotations: mcphint.Overwrite("Read and write Pano docs"), InputSchema: mcpevent.ActionInputSchema[mcpevent.PanoParams](mcpevent.PanoActions(nil, "", 0))}, s.handlePano)
+	mcp.AddTool(s.server, &mcp.Tool{Name: "pano", Description: mcpevent.PanoToolDescription, Annotations: mcphint.Overwrite("Read and write Pano docs"), InputSchema: mcpevent.ActionInputSchema[mcpevent.PanoParams](mcpevent.PanoActions(nil, "", 0)), OutputSchema: mcpevent.ActionOutputSchema()}, s.handlePano)
 }
 
 // handlePano runs the workspace server's pano tool for the supervisor, which
@@ -34,7 +34,7 @@ func (s *WorkspaceServer) handlePano(ctx context.Context, req *mcp.CallToolReque
 	}
 	for _, w := range res.Workspaces {
 		if w.Name == agentlaunch.SupervisorWorkspaceName && w.ForkOfID == 0 {
-			return mcpevent.RunPano(entity.WithAgentWorkspace(ctx, w.ID), s.pano, userID, w.ID, args), nil, nil
+			return mcpevent.RunPano(entity.WithAgentWorkspace(ctx, w.ID), s.pano, userID, w.ID, args)
 		}
 	}
 	return errorResponse(errors.New("this account has no supervisor workspace to write the Pano as")), nil, nil

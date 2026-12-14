@@ -6,7 +6,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -166,7 +165,7 @@ func panoPart(d entity.PanoDoc, p PanoReadPayload) *mcp.CallToolResult {
 		for _, h := range crud.PanoOutline(d.Markdown) {
 			v.Headings = append(v.Headings, panoHeadingView(h))
 		}
-		return jsonResult(v)
+		return DataResult(v)
 	}
 	h, markdown, err := crud.PanoSection(d.Markdown, p.Section)
 	if err != nil {
@@ -174,7 +173,7 @@ func panoPart(d entity.PanoDoc, p PanoReadPayload) *mcp.CallToolResult {
 	}
 	hv := panoHeadingView(h)
 	v.Heading, v.Markdown = &hv, markdown
-	return jsonResult(v)
+	return DataResult(v)
 }
 
 // panoAuthor names who wrote something: a workspace's id, or "human".
@@ -243,11 +242,6 @@ func panoUploads(files []PanoFileParam) []entity.PanoUpload {
 	return out
 }
 
-func jsonResult(v any) *mcp.CallToolResult {
-	b, _ := json.Marshal(v)
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
-}
-
 // panoFailure is a refusal passed on as written, a missing doc as such, or
 // any other error prefixed with what was being attempted.
 func panoFailure(err error, action string) *mcp.CallToolResult {
@@ -286,7 +280,7 @@ func PanoActions(pano crud.PanoController, userID string, workspaceID int64) []T
 			}
 			v := panoDocViewOf(rs.Doc)
 			v.Markdown = ""
-			return jsonResult(v), nil, nil
+			return DataResult(v), nil, nil
 		}).WithExample(`{"title": "Release plan", "markdown": "# Release plan\n\n- [ ] Tag v0.9.20", "color": "green"}`),
 		NewToolAction("edit", "Change part of a doc without sending it whole: append text, or replace a text that occurs exactly once. Needs the version you read. Returns the doc without its markdown.", func(ctx context.Context, _ *mcp.CallToolRequest, p PanoEditPayload) (*mcp.CallToolResult, any, error) {
 			id, bad := docID(p.ID)
@@ -303,7 +297,7 @@ func PanoActions(pano crud.PanoController, userID string, workspaceID int64) []T
 			}
 			v := panoDocViewOf(rs.Doc)
 			v.Markdown = ""
-			return jsonResult(v), nil, nil
+			return DataResult(v), nil, nil
 		}).WithExample(`{"id": "0kGpezGeuxt", "version": 3, "ops": [{"op": "replace", "oldString": "- [ ] Tag v0.9.20", "newString": "- [x] Tag v0.9.20"}, {"op": "append", "text": "\n- [ ] Announce"}]}`),
 		NewToolAction("read", "Read a doc, with its linked files; or with outline, only its headings; or with section, only that section.", func(ctx context.Context, _ *mcp.CallToolRequest, p PanoReadPayload) (*mcp.CallToolResult, any, error) {
 			id, bad := docID(p.ID)
@@ -320,7 +314,7 @@ func PanoActions(pano crud.PanoController, userID string, workspaceID int64) []T
 			if p.Outline || p.Section != "" {
 				return panoPart(rs.Doc, p), nil, nil
 			}
-			return jsonResult(panoDocViewOf(rs.Doc)), nil, nil
+			return DataResult(panoDocViewOf(rs.Doc)), nil, nil
 		}).WithExample(`{"id": "0kGpezGeuxt", "section": "Rollout"}`).ReadOnly(),
 		NewToolAction("comment", "Add a comment to a doc.", func(ctx context.Context, _ *mcp.CallToolRequest, p PanoCommentPayload) (*mcp.CallToolResult, any, error) {
 			id, bad := docID(p.ID)
@@ -331,7 +325,7 @@ func PanoActions(pano crud.PanoController, userID string, workspaceID int64) []T
 			if err != nil {
 				return panoFailure(err, "comment on"), nil, nil
 			}
-			return jsonResult(panoCommentView{ID: monoflake.ID(rs.Comment.ID).String(), Author: panoAuthor(rs.Comment.WorkspaceID), Body: rs.Comment.Body, CreatedAt: rs.Comment.CreatedAt.UTC().Format(time.RFC3339)}), nil, nil
+			return DataResult(panoCommentView{ID: monoflake.ID(rs.Comment.ID).String(), Author: panoAuthor(rs.Comment.WorkspaceID), Body: rs.Comment.Body, CreatedAt: rs.Comment.CreatedAt.UTC().Format(time.RFC3339)}), nil, nil
 		}).WithExample(`{"id": "0kGpezGeuxt", "comment": "Done on our side."}`),
 		NewToolAction("attach", "Add files to a doc that its markdown need not link.", func(ctx context.Context, _ *mcp.CallToolRequest, p PanoAttachPayload) (*mcp.CallToolResult, any, error) {
 			id, bad := docID(p.ID)
@@ -342,7 +336,7 @@ func PanoActions(pano crud.PanoController, userID string, workspaceID int64) []T
 			if err != nil {
 				return panoFailure(err, "attach to"), nil, nil
 			}
-			return jsonResult(map[string]any{"attachments": panoFileViews(rs.Attachments)}), nil, nil
+			return DataResult(map[string]any{"attachments": panoFileViews(rs.Attachments)}), nil, nil
 		}).WithExample(`{"id": "0kGpezGeuxt", "files": [{"filename": "notes.txt", "mimeType": "text/plain", "data": "aGVsbG8="}]}`),
 		NewToolAction("delete", "Delete a doc.", func(ctx context.Context, _ *mcp.CallToolRequest, p PanoDeletePayload) (*mcp.CallToolResult, any, error) {
 			id, bad := docID(p.ID)
@@ -359,10 +353,9 @@ func PanoActions(pano crud.PanoController, userID string, workspaceID int64) []T
 
 // RunPano does one pano tool call for the account userID, as the workspace
 // workspaceID: what both MCP servers' pano tools run.
-func RunPano(ctx context.Context, pano crud.PanoController, userID string, workspaceID int64, p PanoParams) *mcp.CallToolResult {
+func RunPano(ctx context.Context, pano crud.PanoController, userID string, workspaceID int64, p PanoParams) (*mcp.CallToolResult, any, error) {
 	ctx = entity.WithOrigin(ctx, entity.OriginMCP)
-	res, _, _ := RunAction(ctx, nil, "pano", PanoActions(pano, userID, workspaceID), p.Action, p.Payload)
-	return res
+	return RunAction(ctx, nil, "pano", PanoActions(pano, userID, workspaceID), p.Action, p.Payload)
 }
 
 func (ps *WorkspaceServer) handlePano(ctx context.Context, req *mcp.CallToolRequest, params PanoParams) (*mcp.CallToolResult, any, error) {
@@ -373,5 +366,5 @@ func (ps *WorkspaceServer) handlePano(ctx context.Context, req *mcp.CallToolRequ
 	// A doc this agent writes is linked to its own task: the fork's, for a
 	// fork, though the doc's author is the parent.
 	ctx = entity.WithAgentWorkspace(ctx, ps.workspaceID)
-	return RunPano(ctx, ps.pano, ps.userID, ps.contentID(), params), nil, nil
+	return RunPano(ctx, ps.pano, ps.userID, ps.contentID(), params)
 }

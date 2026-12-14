@@ -59,6 +59,15 @@ gateway, CLI or extension installed before the merge may still call it.
 
 Payloads are strict: a wrong field name is refused, and the refusal ends with the action's fields and its example. The one alias, skills.search `query` for `q`, was a human decision (sent with `q`, refused); add no other without one.
 
+## One generic output schema
+
+Every tool on both servers, help and add-ons' included, declares
+`ActionOutputSchema()` and answers `{action, text, data?}` through `RunAction`
+or `ActionOutput`; a new tool without it fails the output-schema tests. An
+action answering with JSON builds it with `DataResult` (CoreMCP:
+`jsonResponse`), so the value is `data` too. The human chose `data` as any,
+never a `oneOf` of action types.
+
 ## What an agent reports leaves with its link
 
 Models, commands and the usage ring come only from native ACP

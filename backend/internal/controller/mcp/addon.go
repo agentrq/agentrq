@@ -103,10 +103,11 @@ func (ps *WorkspaceServer) Extend(tools []addon.Tool, gets []addon.WorkspaceGet)
 			return ctx, call, nil
 		})
 		mcp.AddTool(ps.mcpServer, &mcp.Tool{
-			Name:        t.Name,
-			Description: t.Description,
-			Annotations: AddOnToolAnnotations(t),
-			InputSchema: ActionInputSchema[WorkspaceParams](actions),
+			Name:         t.Name,
+			Description:  t.Description,
+			Annotations:  AddOnToolAnnotations(t),
+			InputSchema:  ActionInputSchema[WorkspaceParams](actions),
+			OutputSchema: ActionOutputSchema(),
 		}, func(ctx context.Context, req *mcp.CallToolRequest, p WorkspaceParams) (*mcp.CallToolResult, any, error) {
 			return ps.runTool(ctx, req, t.Name, actions, p.Action, p.Payload)
 		})
@@ -165,10 +166,11 @@ func (ps *WorkspaceServer) addOnGetText(ctx context.Context, req *mcp.CallToolRe
 // addWorkspaceTool lists the workspace tool.
 func (ps *WorkspaceServer) addWorkspaceTool(mcpSrv *mcp.Server) {
 	mcp.AddTool(mcpSrv, &mcp.Tool{
-		Name:        "workspace",
-		Description: WorkspaceToolDescription,
-		Annotations: mcphint.Write("This workspace and its events"),
-		InputSchema: ActionInputSchema[WorkspaceParams](ps.workspaceActions()),
+		Name:         "workspace",
+		Description:  WorkspaceToolDescription,
+		Annotations:  mcphint.Write("This workspace and its events"),
+		InputSchema:  ActionInputSchema[WorkspaceParams](ps.workspaceActions()),
+		OutputSchema: ActionOutputSchema(),
 	}, ps.handleWorkspace)
 }
 

@@ -39,10 +39,11 @@ func (s *WorkspaceServer) registerAddOns() {
 			s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, t.Name, 0)
 		}, s.asSupervisor)
 		mcp.AddTool(s.server, &mcp.Tool{
-			Name:        t.Name,
-			Description: t.Description,
-			Annotations: mcpevent.AddOnToolAnnotations(t),
-			InputSchema: mcpevent.ActionInputSchema[WorkspaceToolParams](actions),
+			Name:         t.Name,
+			Description:  t.Description,
+			Annotations:  mcpevent.AddOnToolAnnotations(t),
+			InputSchema:  mcpevent.ActionInputSchema[WorkspaceToolParams](actions),
+			OutputSchema: mcpevent.ActionOutputSchema(),
 		}, func(ctx context.Context, req *mcp.CallToolRequest, p WorkspaceToolParams) (*mcp.CallToolResult, any, error) {
 			return s.runTool(ctx, req, t.Name, actions, p.Action, p.Payload)
 		})

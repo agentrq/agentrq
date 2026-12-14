@@ -280,7 +280,7 @@ func (s *WorkspaceServer) handleMachinesTool(ctx context.Context, req *mcp.CallT
 
 func (s *WorkspaceServer) handleHelpTool(ctx context.Context, req *mcp.CallToolRequest, p HelpToolParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "help", 0)
-	return mcpevent.ToolsHelp(s.tools(), p.Action), nil, nil
+	return mcpevent.ActionOutput("help", mcpevent.ToolsHelp(s.tools(), p.Action))
 }
 
 // legacyTools are the supervisor tools the action tools replaced.

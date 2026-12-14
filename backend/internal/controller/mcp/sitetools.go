@@ -155,8 +155,7 @@ func (ps *WorkspaceServer) handleListSiteTools(ctx context.Context, req *mcp.Cal
 		}
 		listing.Tools = page
 	}
-	b, _ := json.Marshal(listing)
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}, nil, nil
+	return DataResult(listing), nil, nil
 }
 
 // checkSiteToolsSearch says what is wrong with a q or pattern, or "" when it is
@@ -219,8 +218,7 @@ func (ps *WorkspaceServer) handleGetSiteToolDefinition(ctx context.Context, req 
 	if refusal != nil {
 		return refusal, nil, nil
 	}
-	b, _ := json.Marshal(tool)
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}, nil, nil
+	return DataResult(tool), nil, nil
 }
 
 // findSiteTool looks up a shared site's tool, or says why it cannot, naming

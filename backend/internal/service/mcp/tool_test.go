@@ -327,3 +327,18 @@ func TestApplySchemaBadDefault(t *testing.T) {
 		t.Errorf("output with a broken default = %v", err)
 	}
 }
+
+// A failure carries no structured content, even from a tool with an output
+// schema: the protocol asks for none.
+func TestTypedToolFailureHasNoStructuredContent(t *testing.T) {
+	s := NewServer(&Implementation{Name: "t", Version: "1"}, nil)
+	AddTool(s, &Tool{Name: "fails"}, func(context.Context, *CallToolRequest, struct{}) (*CallToolResult, report, error) {
+		res := &CallToolResult{}
+		res.SetError(errors.New("no"))
+		return res, report{}, nil
+	})
+	res, err := callTyped(t, s, "fails", `{}`)
+	if err != nil || !res.IsError || res.StructuredContent != nil || resultText(res) != "no" {
+		t.Errorf("a failure = %+v, %v", res, err)
+	}
+}

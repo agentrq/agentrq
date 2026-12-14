@@ -103,7 +103,27 @@
           },
           "additionalProperties": false
         },
-        "name": "help"
+        "name": "help",
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "description": "The action that ran."
+            },
+            "data": {
+              "description": "The result as data, for an action that answers with any."
+            },
+            "text": {
+              "type": "string",
+              "description": "The result as text, as the content carries it."
+            }
+          },
+          "required": [
+            "action",
+            "text"
+          ]
+        }
       },
       {
         "annotations": {
@@ -138,7 +158,27 @@
           ],
           "additionalProperties": false
         },
-        "name": "memory"
+        "name": "memory",
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "description": "The action that ran."
+            },
+            "data": {
+              "description": "The result as data, for an action that answers with any."
+            },
+            "text": {
+              "type": "string",
+              "description": "The result as text, as the content carries it."
+            }
+          },
+          "required": [
+            "action",
+            "text"
+          ]
+        }
       },
       {
         "annotations": {
@@ -176,7 +216,27 @@
           ],
           "additionalProperties": false
         },
-        "name": "pano"
+        "name": "pano",
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "description": "The action that ran."
+            },
+            "data": {
+              "description": "The result as data, for an action that answers with any."
+            },
+            "text": {
+              "type": "string",
+              "description": "The result as text, as the content carries it."
+            }
+          },
+          "required": [
+            "action",
+            "text"
+          ]
+        }
       },
       {
         "annotations": {
@@ -211,7 +271,27 @@
           ],
           "additionalProperties": false
         },
-        "name": "siteTools"
+        "name": "siteTools",
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "description": "The action that ran."
+            },
+            "data": {
+              "description": "The result as data, for an action that answers with any."
+            },
+            "text": {
+              "type": "string",
+              "description": "The result as text, as the content carries it."
+            }
+          },
+          "required": [
+            "action",
+            "text"
+          ]
+        }
       },
       {
         "annotations": {
@@ -247,7 +327,27 @@
           ],
           "additionalProperties": false
         },
-        "name": "skills"
+        "name": "skills",
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "description": "The action that ran."
+            },
+            "data": {
+              "description": "The result as data, for an action that answers with any."
+            },
+            "text": {
+              "type": "string",
+              "description": "The result as text, as the content carries it."
+            }
+          },
+          "required": [
+            "action",
+            "text"
+          ]
+        }
       },
       {
         "annotations": {
@@ -286,7 +386,27 @@
           ],
           "additionalProperties": false
         },
-        "name": "task"
+        "name": "task",
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "description": "The action that ran."
+            },
+            "data": {
+              "description": "The result as data, for an action that answers with any."
+            },
+            "text": {
+              "type": "string",
+              "description": "The result as text, as the content carries it."
+            }
+          },
+          "required": [
+            "action",
+            "text"
+          ]
+        }
       },
       {
         "annotations": {
@@ -320,7 +440,27 @@
           ],
           "additionalProperties": false
         },
-        "name": "workspace"
+        "name": "workspace",
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "description": "The action that ran."
+            },
+            "data": {
+              "description": "The result as data, for an action that answers with any."
+            },
+            "text": {
+              "type": "string",
+              "description": "The result as text, as the content carries it."
+            }
+          },
+          "required": [
+            "action",
+            "text"
+          ]
+        }
       }
     ]
   }

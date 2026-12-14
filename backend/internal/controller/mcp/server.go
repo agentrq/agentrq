@@ -595,46 +595,52 @@ func NewWorkspaceServer(
 	// One tool for the tasks: each action is run by the handler of the tool
 	// it replaced, so get and getAttachment lose their read-only hint.
 	mcp.AddTool(mcpSrv, &mcp.Tool{
-		Name:        "task",
-		Description: TaskToolDescription + TaskCLIHint,
-		Annotations: mcphint.Write("Work on tasks"),
-		InputSchema: ActionInputSchema[TaskParams](ps.taskActions()),
+		Name:         "task",
+		Description:  TaskToolDescription + TaskCLIHint,
+		Annotations:  mcphint.Write("Work on tasks"),
+		InputSchema:  ActionInputSchema[TaskParams](ps.taskActions()),
+		OutputSchema: ActionOutputSchema(),
 	}, ps.handleTask)
 
 	mcp.AddTool(mcpSrv, &mcp.Tool{
-		Name:        "memory",
-		Description: MemoryToolDescription,
-		Annotations: mcphint.Overwrite("Read and write this workspace's memory"),
-		InputSchema: ActionInputSchema[MemoryParams](ps.memoryActions()),
+		Name:         "memory",
+		Description:  MemoryToolDescription,
+		Annotations:  mcphint.Overwrite("Read and write this workspace's memory"),
+		InputSchema:  ActionInputSchema[MemoryParams](ps.memoryActions()),
+		OutputSchema: ActionOutputSchema(),
 	}, ps.handleMemory)
 
 	mcp.AddTool(mcpSrv, &mcp.Tool{
-		Name:        "skills",
-		Description: SkillsToolDescription,
-		Annotations: mcphint.Overwrite("Find, read and write skills"),
-		InputSchema: ActionInputSchema[SkillsParams](ps.skillsActions()),
+		Name:         "skills",
+		Description:  SkillsToolDescription,
+		Annotations:  mcphint.Overwrite("Find, read and write skills"),
+		InputSchema:  ActionInputSchema[SkillsParams](ps.skillsActions()),
+		OutputSchema: ActionOutputSchema(),
 	}, ps.handleSkills)
 
 	ps.addWorkspaceTool(mcpSrv)
 
 	mcp.AddTool(mcpSrv, &mcp.Tool{
-		Name:        "pano",
-		Description: PanoToolDescription + PanoCLIHint,
-		Annotations: mcphint.Overwrite("Read and write Pano docs"),
-		InputSchema: ActionInputSchema[PanoParams](PanoActions(ps.pano, ps.userID, ps.contentID())),
+		Name:         "pano",
+		Description:  PanoToolDescription + PanoCLIHint,
+		Annotations:  mcphint.Overwrite("Read and write Pano docs"),
+		InputSchema:  ActionInputSchema[PanoParams](PanoActions(ps.pano, ps.userID, ps.contentID())),
+		OutputSchema: ActionOutputSchema(),
 	}, ps.handlePano)
 
 	mcp.AddTool(mcpSrv, &mcp.Tool{
-		Name:        "siteTools",
-		Description: SiteToolsToolDescription,
-		Annotations: mcphint.OpenWorld(mcphint.Write("Shared websites' tools")),
-		InputSchema: ActionInputSchema[SiteToolsParams](ps.siteToolsActions()),
+		Name:         "siteTools",
+		Description:  SiteToolsToolDescription,
+		Annotations:  mcphint.OpenWorld(mcphint.Write("Shared websites' tools")),
+		InputSchema:  ActionInputSchema[SiteToolsParams](ps.siteToolsActions()),
+		OutputSchema: ActionOutputSchema(),
 	}, ps.handleSiteTools)
 
 	mcp.AddTool(mcpSrv, &mcp.Tool{
-		Name:        "help",
-		Description: HelpToolDescription,
-		Annotations: mcphint.Read("How to call these tools"),
+		Name:         "help",
+		Description:  HelpToolDescription,
+		Annotations:  mcphint.Read("How to call these tools"),
+		OutputSchema: ActionOutputSchema(),
 	}, ps.handleHelp)
 
 	ps.serveBuiltinSkills(mcpSrv)
@@ -1775,10 +1781,7 @@ func (ps *WorkspaceServer) handleGetAttachment(ctx context.Context, req *mcp.Cal
 			}, nil, nil
 		}
 	}
-	b, _ := json.Marshal(out)
-	return &mcp.CallToolResult{
-		Content: []mcp.Content{&mcp.TextContent{Text: string(b)}},
-	}, nil, nil
+	return DataResult(out), nil, nil
 }
 
 // AttachmentView is what both servers' getAttachment answer: the link or the

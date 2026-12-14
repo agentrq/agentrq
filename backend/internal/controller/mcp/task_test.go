@@ -101,7 +101,7 @@ func TestTaskTool_Help(t *testing.T) {
 }
 
 func TestPano_Help(t *testing.T) {
-	res := RunPano(context.Background(), nil, "u", 1, PanoParams{Action: "help", Payload: map[string]any{"topic": "save"}})
+	res, _, _ := RunPano(context.Background(), nil, "u", 1, PanoParams{Action: "help", Payload: map[string]any{"topic": "save"}})
 	text, isErr := taskResult(t, res)
 	if isErr || !strings.Contains(text, `Usage: pano {"action": "save", "payload": {"title": <string>, "markdown": <string>, ...}}`) ||
 		!strings.Contains(text, "  color                string   One of: yellow, pink, green, blue, orange, purple, amber.") {

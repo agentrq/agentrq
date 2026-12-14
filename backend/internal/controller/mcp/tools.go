@@ -166,7 +166,7 @@ func (ps *WorkspaceServer) handleSiteTools(ctx context.Context, req *mcp.CallToo
 
 func (ps *WorkspaceServer) handleHelp(ctx context.Context, req *mcp.CallToolRequest, p HelpParams) (*mcp.CallToolResult, any, error) {
 	ps.emitTelemetry(ctx, ActionMCPToolCall, "help", clientIdentityFromRequest(req))
-	return ToolsHelp(ps.tools(), p.Action), nil, nil
+	return ActionOutput("help", ToolsHelp(ps.tools(), p.Action))
 }
 
 // legacyTools are the workspace tools the action tools replaced.
