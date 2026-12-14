@@ -252,7 +252,7 @@ func (m *clusterMetrics) hookLabelReads() func(result string) {
 }
 
 // requireDaemonAccount refuses an agentrqd connect without
-// X-AgentRQ-User-Id with 401, as the cluster proxy does (docs/CLUSTER.md):
+// X-AgentRQ-User-Id with 401, as the cluster proxy does:
 // served, the machine would register on an instance its owner's pages may
 // never reach. With cluster mode off it is next itself.
 func (m *clusterMetrics) requireDaemonAccount(next http.Handler) http.Handler {
