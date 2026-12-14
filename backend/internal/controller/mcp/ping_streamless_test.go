@@ -1,0 +1,155 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package mcp
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+// pingTestSession opens a session on a workspace server the way a client
+// that only POSTs does. call makes a tool call on it.
+func pingTestSession(t *testing.T) (ps *WorkspaceServer, url, session string, call func() (int, string)) {
+	t.Helper()
+	ps, srv := newProtocolTestWorkspace(t)
+	url = srv.URL
+	const version = "2025-11-25"
+	status, out, hdr := mcpPost(t, srv.URL, map[string]string{"MCP-Protocol-Version": version},
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"`+version+
+			`","capabilities":{},"clientInfo":{"name":"post-only","version":"1"}}}`)
+	if status != http.StatusOK {
+		t.Fatalf("initialize: got %d: %s", status, out)
+	}
+	session = hdr.Get("Mcp-Session-Id")
+	headers := map[string]string{"MCP-Protocol-Version": version, "Mcp-Session-Id": session}
+	mcpPost(t, srv.URL, headers, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	call = func() (int, string) {
+		status, out, _ := mcpPost(t, srv.URL, headers,
+			`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"help","arguments":{}}}`)
+		return status, string(out)
+	}
+	return ps, url, session, call
+}
+
+// settle gives an eviction pingSessions started time to land.
+func settle() { time.Sleep(200 * time.Millisecond) }
+
+// A client that never opens a push stream keeps its session through the
+// pings: one ping round once closed it, and every call after was 404
+// "session not found" for the rest of the task.
+func TestPingSessionsKeepsStreamlessSession(t *testing.T) {
+	ps, _, _, call := pingTestSession(t)
+	if status, out := call(); status != http.StatusOK {
+		t.Fatalf("first call: %d %s", status, out)
+	}
+	ps.pingSessions(streamlessSessionTTL)
+	settle()
+	if status, out := call(); status != http.StatusOK || strings.Contains(out, "session not found") {
+		t.Fatalf("the call after a ping round: %d %s", status, out)
+	}
+}
+
+// One left idle past the TTL goes.
+func TestPingSessionsClosesIdleStreamlessSession(t *testing.T) {
+	ps, _, _, call := pingTestSession(t)
+	ps.pingSessions(0)
+	settle()
+	if status, out := call(); status != http.StatusNotFound || !strings.Contains(out, "session not found") {
+		t.Fatalf("the call after its session idled out: %d %s", status, out)
+	}
+}
+
+// A client whose push stream is gone is still evicted, so that it opens a
+// new session, push stream and all, rather than carrying on deaf.
+func TestPingSessionsEvictsSessionThatLostItsStream(t *testing.T) {
+	ps, url, session, call := pingTestSession(t)
+	_, cancel := openPushStream(t, url, session)
+	cancel()
+	settle()
+	ps.pingSessions(streamlessSessionTTL)
+	settle()
+	if status, out := call(); status != http.StatusNotFound || !strings.Contains(out, "session not found") {
+		t.Fatalf("the call after its push stream closed: %d %s", status, out)
+	}
+}
+
+// A client that answers a ping with an error is still there: it keeps its
+// session.
+func TestPingSessionsKeepsSessionAnsweringWithAnError(t *testing.T) {
+	ps, url, session, call := pingTestSession(t)
+	push, _ := openPushStream(t, url, session)
+	ps.pingSessions(streamlessSessionTTL)
+	var ping struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+	}
+	for ping.Method != "ping" {
+		line, err := push.ReadString('\n')
+		if err != nil {
+			t.Fatalf("no ping came: %v", err)
+		}
+		if data, ok := strings.CutPrefix(strings.TrimSpace(line), "data: "); ok {
+			_ = json.Unmarshal([]byte(data), &ping)
+		}
+	}
+	answer := `{"jsonrpc":"2.0","id":` + string(ping.ID) + `,"error":{"code":-32603,"message":"busy"}}`
+	if status, out, _ := mcpPost(t, url, map[string]string{"MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": session}, answer); status != http.StatusAccepted {
+		t.Fatalf("the answer was refused: %d %s", status, out)
+	}
+	settle()
+	if status, out := call(); status != http.StatusOK {
+		t.Fatalf("the call after an answered ping: %d %s", status, out)
+	}
+}
+
+// openPushStream opens the session's push stream and waits until it is open.
+func openPushStream(t *testing.T, url, session string) (*bufio.Reader, func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Mcp-Session-Id", session)
+	req.Header.Set("MCP-Protocol-Version", "2025-11-25")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	stop := func() { cancel(); resp.Body.Close() }
+	t.Cleanup(stop)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET answered %d", resp.StatusCode)
+	}
+	r := bufio.NewReader(resp.Body)
+	if _, err := r.ReadString('\n'); err != nil {
+		t.Fatalf("the push stream never opened: %v", err)
+	}
+	return r, stop
+}
+
+// StartPing runs a round every pingInterval.
+func TestStartPingRunsRounds(t *testing.T) {
+	ps, _, _, call := pingTestSession(t)
+	oldTTL, oldInterval := streamlessSessionTTL, pingInterval
+	streamlessSessionTTL, pingInterval = 0, 10*time.Millisecond
+	t.Cleanup(func() { streamlessSessionTTL, pingInterval = oldTTL, oldInterval })
+	ps.StartPing()
+	t.Cleanup(ps.Close)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if status, _ := call(); status == http.StatusNotFound {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no ping round closed the idle session")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

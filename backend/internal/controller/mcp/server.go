@@ -1038,12 +1038,22 @@ func (ps *WorkspaceServer) closeRequest(ctx context.Context, taskID int64, reque
 	ps.cleanupRequest(requestID)
 }
 
+// streamlessSessionTTL is how long a session whose client never opened a push
+// stream is kept with no request. A test may shorten it.
+var streamlessSessionTTL = 24 * time.Hour
+
+// pingInterval is how often StartPing pings. Never lengthen it: the ping is
+// the only traffic on an idle push stream, and proxies cut idle connections
+// at 60-100 s. A test may shorten it.
+var pingInterval = 60 * time.Second
+
 // StartPing pings all connected MCP client sessions every minute to keep connections alive.
 // If a session's underlying stream is already closed or times out, it is explicitly closed
 // so it leaves the server's session registry, preventing repeated errors.
 func (ps *WorkspaceServer) StartPing() {
+	interval, ttl := pingInterval, streamlessSessionTTL
 	go func() {
-		ticker := time.NewTicker(60 * time.Second)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -1051,29 +1061,44 @@ func (ps *WorkspaceServer) StartPing() {
 				return
 			case <-ticker.C:
 			}
-			for sess := range ps.mcpServer.Sessions() {
-				sess := sess // shadow for closure capture
-				go func() {
-					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-					defer cancel()
-					if err := sess.Ping(ctx, nil); err != nil {
-						errStr := err.Error()
-						// Treat timeout, stream closed, or already closed as reasons to evict
-						if errors.Is(err, context.DeadlineExceeded) ||
-							strings.Contains(errStr, "stream not connected") ||
-							strings.Contains(errStr, "already closed") {
-							zlog.Debug().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", sess.ID()).Msg("MCP session unhealthy; evicting from registry")
-							if closeErr := sess.Close(); closeErr != nil {
-								zlog.Debug().Err(closeErr).Str("session_id", sess.ID()).Msg("MCP session close error (expected)")
-							}
-						} else {
-							zlog.Warn().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", sess.ID()).Msg("MCP ping error")
-						}
-					}
-				}()
-			}
+			ps.pingSessions(ttl)
 		}
 	}()
+}
+
+// pingSessions is one round of StartPing; ttl is streamlessSessionTTL.
+//
+// A session whose client never opened a push stream is not pinged: a ping
+// has no way to reach it, so it would fail at once and close a session its
+// client is still using, and that client's next call would be 404 for good.
+// Such a session goes only after ttl with no request.
+func (ps *WorkspaceServer) pingSessions(ttl time.Duration) {
+	for sess := range ps.mcpServer.Sessions() {
+		sess := sess // shadow for closure capture
+		if idle, streamless := sess.Streamless(); streamless {
+			if idle >= ttl {
+				zlog.Debug().Int64("workspace_id", ps.workspaceID).Str("session_id", sess.ID()).Dur("idle", idle).Msg("MCP session with no push stream idle; closing")
+				_ = sess.Close()
+			}
+			continue
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if err := sess.Ping(ctx, nil); err != nil {
+				errStr := err.Error()
+				// Treat timeout, stream closed, or already closed as reasons to evict
+				if errors.Is(err, context.DeadlineExceeded) ||
+					strings.Contains(errStr, "stream not connected") ||
+					strings.Contains(errStr, "already closed") {
+					zlog.Debug().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", sess.ID()).Msg("MCP session unhealthy; evicting from registry")
+					_ = sess.Close()
+				} else {
+					zlog.Warn().Err(err).Int64("workspace_id", ps.workspaceID).Str("session_id", sess.ID()).Msg("MCP ping error")
+				}
+			}
+		}()
+	}
 }
 
 // ClearSettleDelay is how long the push waits after typing into the terminal.

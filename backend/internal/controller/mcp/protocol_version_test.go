@@ -23,6 +23,13 @@ import (
 
 func newProtocolTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	_, srv := newProtocolTestWorkspace(t)
+	return srv
+}
+
+// newProtocolTestWorkspace is newProtocolTestServer with its workspace server.
+func newProtocolTestWorkspace(t *testing.T) (*WorkspaceServer, *httptest.Server) {
+	t.Helper()
 	ctrl := gomock.NewController(t)
 	t.Cleanup(ctrl.Finish)
 	pub := mock_pubsub.NewMockService(ctrl)
@@ -46,7 +53,7 @@ func newProtocolTestServer(t *testing.T) *httptest.Server {
 	)
 	srv := httptest.NewServer(ps.Handler())
 	t.Cleanup(srv.Close)
-	return srv
+	return ps, srv
 }
 
 // mcpPost issues a single JSON-RPC request, unwrapping the SSE framing the
