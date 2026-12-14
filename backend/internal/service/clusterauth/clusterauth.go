@@ -3,9 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // Package clusterauth signs and verifies the internal calls between agentrq
-// instances and agentrq-rp, protocol v1. agentrq-rp implements the same
-// rules from docs/CLUSTER.md and checks itself against
-// testdata/hmac_vectors.json, so a change here is a protocol change.
+// instances and the cluster proxy, protocol v1. testdata/hmac_vectors.json
+// pins the signature, so a change here is a protocol change.
 package clusterauth
 
 import (

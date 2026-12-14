@@ -33,17 +33,17 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-// ClusterConfig runs this instance as one of several behind agentrq-rp. Off
+// ClusterConfig runs this instance as one of several behind the cluster proxy. Off
 // by default, and off none of the cluster code runs. Env-only: the instance
 // id and address differ per instance, and the stored config is shared.
 type ClusterConfig struct {
 	Enabled bool `yaml:"enabled"`
-	// InstanceID names this instance on the proxy's ring: AGENTRQ_INSTANCE_ID.
+	// InstanceID names this instance to the cluster proxy: AGENTRQ_INSTANCE_ID.
 	InstanceID string `yaml:"instanceId"`
 	// InternalAddr is the private host:port /internal/v1/* is served on.
 	InternalAddr string `yaml:"internalAddr"`
-	// ProxyURL is agentrq-rp's internal base URL, which routes this
-	// instance's calls to an account's owner.
+	// ProxyURL is the cluster proxy's internal base URL, through which this
+	// instance's calls reach an account's owner.
 	ProxyURL string `yaml:"proxyUrl"`
 	// Secret signs and verifies internal calls; SecretPrevious also
 	// verifies, while a secret is rotated.
@@ -94,7 +94,7 @@ func checkCluster(cfg Config, c config.Service) error {
 		return fmt.Errorf("cluster: cluster.secretPrevious (AGENTRQ_CLUSTER_SECRET_PREVIOUS) must be at least %d bytes when set", clusterauth.MinSecretBytes)
 	case strings.TrimSpace(cfg.Network.TrustedProxies) == "":
 		// The owned set believes the proxy's stamp only from a trusted peer.
-		return errors.New("cluster: network.trustedProxies (AGENTRQ_TRUSTED_PROXIES) must name agentrq-rp's addresses")
+		return errors.New("cluster: network.trustedProxies (AGENTRQ_TRUSTED_PROXIES) must name the cluster proxy's addresses")
 	}
 	_, port, err := net.SplitHostPort(cl.InternalAddr)
 	if err != nil {
@@ -113,7 +113,7 @@ func checkCluster(cfg Config, c config.Service) error {
 	// target, so anything before it would differ from what is sent.
 	if u, err := url.Parse(cl.ProxyURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
 		strings.TrimSuffix(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		return fmt.Errorf("cluster: cluster.proxyUrl (AGENTRQ_CLUSTER_PROXY_URL) must be an http(s) URL with no path, such as http://rp:9091: %q", cl.ProxyURL)
+		return fmt.Errorf("cluster: cluster.proxyUrl (AGENTRQ_CLUSTER_PROXY_URL) must be an http(s) URL with no path, such as http://proxy:9091: %q", cl.ProxyURL)
 	}
 	return nil
 }
@@ -125,7 +125,7 @@ type clusterNode struct {
 	internal *fiber.App
 	listener net.Listener
 	owned    ownedaccounts.Controller
-	// proxy is for the slices that route calls through agentrq-rp.
+	// proxy sends calls through the cluster proxy to an account's owner.
 	proxy clusterclient.Service
 	// record wraps the public router, so it sees every request.
 	record func(http.Handler) http.Handler
@@ -177,11 +177,11 @@ func (n *clusterNode) homeSlack(inner slackctrl.Controller, repo base.Repository
 	return slackctrl.Home(inner, slackctrl.HomeParams{Repository: repo, Owns: n.owned.Owns, Proxy: n.proxy, Observe: n.metrics.slackCall})
 }
 
-// releaseAccount lets go of an account the proxy moved to another instance,
-// before the proxy closes its connections: its native ACP links end as at
-// shutdown, so no task is left blocked or told the connection was lost; its
-// MCP workspace servers stop, so none polls or offers tasks here; and it
-// leaves the owned set, so its events are forwarded to the new owner.
+// releaseAccount lets go of an account that moved to another instance: its
+// native ACP links end as at shutdown, so no task is left blocked or told the
+// connection was lost; its MCP workspace servers stop, so none polls or offers
+// tasks here; and it leaves the owned set, so its events are forwarded to the
+// new owner.
 func releaseAccount(held clusterHeld, owned ownedaccounts.Controller, m *clusterMetrics) internalapi.ReleaseFunc {
 	return func(_ context.Context, account int64) (int, int) {
 		userID := monoflake.ID(account).String()
@@ -235,7 +235,7 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	}, []string{"reason"})
 	m.proxyCalls = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "agentrq_cluster_proxy_call_seconds",
-		Help:    "Calls to agentrq-rp's /internal/v1/route, by result: ok, refused, transport.",
+		Help:    "Calls through the cluster proxy to an account's owner, by result: ok, refused, transport.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"result"})
 	m.slackCalls = prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -287,6 +287,6 @@ func (m *clusterMetrics) ownedSize(size func() int) {
 	}
 	m.registerer.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "agentrq_cluster_owned_accounts",
-		Help: "Accounts agentrq-rp routes to this instance.",
+		Help: "Accounts the cluster proxy sends to this instance.",
 	}, func() float64 { return float64(size()) }))
 }
