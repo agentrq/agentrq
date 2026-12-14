@@ -15,7 +15,7 @@ import (
 )
 
 // Every supervisor tool declares the workspace server's generic output
-// schema: an action, its text, and any data.
+// schema: any data.
 func TestEveryToolDeclaresTheGenericOutputSchema(t *testing.T) {
 	want, _ := json.Marshal(mcpevent.ActionOutputSchema())
 	for _, tool := range listedTools(t) {
@@ -29,7 +29,7 @@ func TestEveryToolDeclaresTheGenericOutputSchema(t *testing.T) {
 	}
 }
 
-// The help tool answers with the generic structured result.
+// The help tool answers with the generic structured result, its text as data.
 func TestHelpAnswersStructured(t *testing.T) {
 	srv := NewServer(&taskCrud{}, "https://agentrq.example", nil)
 	ctx := context.Background()
@@ -50,9 +50,11 @@ func TestHelpAnswersStructured(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := json.Marshal(res.StructuredContent)
-	var got mcpevent.ActionResult
+	var got struct {
+		Data string `json:"data"`
+	}
 	_ = json.Unmarshal(b, &got)
-	if got.Action != "help" || got.Text == "" || got.Text != res.Content[0].(*mcp.TextContent).Text || got.Data != nil {
+	if got.Data == "" || got.Data != res.Content[0].(*mcp.TextContent).Text {
 		t.Errorf("help answered %s", b)
 	}
 }

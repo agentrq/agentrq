@@ -107,21 +107,12 @@
         "outputSchema": {
           "type": "object",
           "properties": {
-            "action": {
-              "type": "string",
-              "description": "The action that ran."
-            },
             "data": {
-              "description": "The result as data, for an action that answers with any."
-            },
-            "text": {
-              "type": "string",
-              "description": "The result as text, as the content carries it."
+              "description": "The result: the value of an action that answers with data, else its text."
             }
           },
           "required": [
-            "action",
-            "text"
+            "data"
           ]
         }
       },
@@ -162,21 +153,12 @@
         "outputSchema": {
           "type": "object",
           "properties": {
-            "action": {
-              "type": "string",
-              "description": "The action that ran."
-            },
             "data": {
-              "description": "The result as data, for an action that answers with any."
-            },
-            "text": {
-              "type": "string",
-              "description": "The result as text, as the content carries it."
+              "description": "The result: the value of an action that answers with data, else its text."
             }
           },
           "required": [
-            "action",
-            "text"
+            "data"
           ]
         }
       },
@@ -220,21 +202,12 @@
         "outputSchema": {
           "type": "object",
           "properties": {
-            "action": {
-              "type": "string",
-              "description": "The action that ran."
-            },
             "data": {
-              "description": "The result as data, for an action that answers with any."
-            },
-            "text": {
-              "type": "string",
-              "description": "The result as text, as the content carries it."
+              "description": "The result: the value of an action that answers with data, else its text."
             }
           },
           "required": [
-            "action",
-            "text"
+            "data"
           ]
         }
       },
@@ -275,21 +248,12 @@
         "outputSchema": {
           "type": "object",
           "properties": {
-            "action": {
-              "type": "string",
-              "description": "The action that ran."
-            },
             "data": {
-              "description": "The result as data, for an action that answers with any."
-            },
-            "text": {
-              "type": "string",
-              "description": "The result as text, as the content carries it."
+              "description": "The result: the value of an action that answers with data, else its text."
             }
           },
           "required": [
-            "action",
-            "text"
+            "data"
           ]
         }
       },
@@ -331,21 +295,12 @@
         "outputSchema": {
           "type": "object",
           "properties": {
-            "action": {
-              "type": "string",
-              "description": "The action that ran."
-            },
             "data": {
-              "description": "The result as data, for an action that answers with any."
-            },
-            "text": {
-              "type": "string",
-              "description": "The result as text, as the content carries it."
+              "description": "The result: the value of an action that answers with data, else its text."
             }
           },
           "required": [
-            "action",
-            "text"
+            "data"
           ]
         }
       },
@@ -390,21 +345,12 @@
         "outputSchema": {
           "type": "object",
           "properties": {
-            "action": {
-              "type": "string",
-              "description": "The action that ran."
-            },
             "data": {
-              "description": "The result as data, for an action that answers with any."
-            },
-            "text": {
-              "type": "string",
-              "description": "The result as text, as the content carries it."
+              "description": "The result: the value of an action that answers with data, else its text."
             }
           },
           "required": [
-            "action",
-            "text"
+            "data"
           ]
         }
       },
@@ -444,21 +390,12 @@
         "outputSchema": {
           "type": "object",
           "properties": {
-            "action": {
-              "type": "string",
-              "description": "The action that ran."
-            },
             "data": {
-              "description": "The result as data, for an action that answers with any."
-            },
-            "text": {
-              "type": "string",
-              "description": "The result as text, as the content carries it."
+              "description": "The result: the value of an action that answers with data, else its text."
             }
           },
           "required": [
-            "action",
-            "text"
+            "data"
           ]
         }
       }

@@ -15,8 +15,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
 
-// Every tool declares the one generic output schema: an action, its text,
-// and any data.
+// Every tool declares the one generic output schema: any data.
 func TestEveryToolDeclaresTheGenericOutputSchema(t *testing.T) {
 	want, _ := json.Marshal(ActionOutputSchema())
 	var wantSchema map[string]any
@@ -28,8 +27,8 @@ func TestEveryToolDeclaresTheGenericOutputSchema(t *testing.T) {
 	}
 }
 
-// A call over the wire answers with the generic structured result beside the
-// text it always gave.
+// A call over the wire answers with the generic structured result, its text
+// as data, beside the text it always gave.
 func TestAToolCallAnswersStructured(t *testing.T) {
 	srv := newProtocolTestServer(t)
 	const version = "2025-06-18"
@@ -47,39 +46,41 @@ func TestAToolCallAnswersStructured(t *testing.T) {
 			Content []struct {
 				Text string `json:"text"`
 			} `json:"content"`
-			StructuredContent ActionResult `json:"structuredContent"`
+			StructuredContent struct {
+				Data string `json:"data"`
+			} `json:"structuredContent"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(out, &env); err != nil {
 		t.Fatalf("decode %s: %v", out, err)
 	}
 	got := env.Result.StructuredContent
-	if got.Action != "help" || got.Text == "" || len(env.Result.Content) != 1 || got.Text != env.Result.Content[0].Text || got.Data != nil {
+	if got.Data == "" || len(env.Result.Content) != 1 || got.Data != env.Result.Content[0].Text {
 		t.Errorf("help answered %s", out)
 	}
 }
 
 func TestActionOutput(t *testing.T) {
-	res, out, err := ActionOutput("get", nil)
-	if err != nil || res == nil || !reflect.DeepEqual(out, ActionResult{Action: "get"}) {
+	res, out, err := ActionOutput(nil)
+	if err != nil || res == nil || !reflect.DeepEqual(out, ActionResult{Data: ""}) {
 		t.Errorf("no result = %+v, %+v, %v; want an empty text", res, out, err)
 	}
 
 	failed := toolError("no such task")
-	res, out, err = ActionOutput("get", failed)
+	res, out, err = ActionOutput(failed)
 	if res != failed || out != nil || err != nil {
 		t.Errorf("a failure = %+v, %+v, %v; want it as it was, with no structured result", res, out, err)
 	}
 
-	res, out, _ = ActionOutput("read", DataResult(map[string]any{"id": "x", "version": 2}))
+	res, out, _ = ActionOutput(DataResult(map[string]any{"id": "x", "version": 2}))
 	got := out.(ActionResult)
-	if got.Action != "read" || got.Text != `{"id":"x","version":2}` || string(got.Data.(json.RawMessage)) != got.Text || res.StructuredContent != nil {
+	if string(got.Data.(json.RawMessage)) != `{"id":"x","version":2}` || res.StructuredContent != nil {
 		t.Errorf("a data result = %+v (structured %v)", got, res.StructuredContent)
 	}
 
-	res, out, _ = ActionOutput("list", &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "a"}, &mcp.ImageContent{MIMEType: "image/png"}, &mcp.TextContent{Text: "b"}}})
-	if got := out.(ActionResult); got.Text != "ab" || got.Data != nil {
-		t.Errorf("mixed content = %+v, want its text joined and no data", got)
+	_, out, _ = ActionOutput(&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "a"}, &mcp.ImageContent{MIMEType: "image/png"}, &mcp.TextContent{Text: "b"}}})
+	if got := out.(ActionResult); got.Data != "ab" {
+		t.Errorf("mixed content = %+v, want its text joined as data", got)
 	}
 }
 

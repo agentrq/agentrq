@@ -163,37 +163,37 @@ func ActionInputSchema[P any](actions []ToolAction) *jsonschema.Schema {
 }
 
 // ActionResult is every tool's structured result, one generic shape for all
-// of them: the action that ran, what it answered as text, and the value it
-// answered with when that is data rather than a sentence.
+// of them: the result as data, the JSON value of an action that answers with
+// one, else its text. The protocol wants an object, so data is wrapped.
 type ActionResult struct {
-	Action string `json:"action"`
-	Text   string `json:"text"`
-	Data   any    `json:"data,omitempty"`
+	Data any `json:"data"`
 }
 
 // ActionOutputSchema is every tool's output schema, ActionResult's, with data
-// left as any JSON value. A new schema at each call: AddTool resolves it.
+// any JSON value. A new schema at each call: AddTool resolves it.
 func ActionOutputSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{
 		Type: "object",
 		Properties: map[string]*jsonschema.Schema{
-			"action": {Type: "string", Description: "The action that ran."},
-			"text":   {Type: "string", Description: "The result as text, as the content carries it."},
-			"data":   {Description: "The result as data, for an action that answers with any."},
+			"data": {Description: "The result: the value of an action that answers with data, else its text."},
 		},
-		Required: []string{"action", "text"},
+		Required: []string{"data"},
 	}
 }
 
-// ActionOutput is res as action's structured result: its text, and as data
-// the JSON value a result helper put in its structured content. A failure has
+// ActionOutput is res as a structured result: as data, the JSON value a
+// result helper put in its structured content, else its text. A failure has
 // none, as the protocol allows.
-func ActionOutput(action string, res *mcp.CallToolResult) (*mcp.CallToolResult, any, error) {
+func ActionOutput(res *mcp.CallToolResult) (*mcp.CallToolResult, any, error) {
 	if res == nil {
 		res = &mcp.CallToolResult{Content: []mcp.Content{}}
 	}
 	if res.IsError {
 		return res, nil, nil
+	}
+	if data := res.StructuredContent; data != nil {
+		res.StructuredContent = nil
+		return res, ActionResult{Data: data}, nil
 	}
 	var text strings.Builder
 	for _, c := range res.Content {
@@ -201,9 +201,7 @@ func ActionOutput(action string, res *mcp.CallToolResult) (*mcp.CallToolResult, 
 			text.WriteString(t.Text)
 		}
 	}
-	out := ActionResult{Action: action, Text: text.String(), Data: res.StructuredContent}
-	res.StructuredContent = nil
-	return res, out, nil
+	return res, ActionResult{Data: text.String()}, nil
 }
 
 // DataResult is a result whose text is v as JSON, and whose data is v.
@@ -248,7 +246,7 @@ func RunAction(ctx context.Context, req *mcp.CallToolRequest, tool string, actio
 	if err != nil {
 		return nil, nil, err
 	}
-	return ActionOutput(action, res)
+	return ActionOutput(res)
 }
 
 func runAction(ctx context.Context, req *mcp.CallToolRequest, tool string, actions []ToolAction, action string, payload map[string]any) (*mcp.CallToolResult, any, error) {
