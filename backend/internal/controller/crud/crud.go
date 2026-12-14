@@ -144,6 +144,9 @@ type (
 		gitQueue       fq.FileQueue
 		gitSyncStarted atomic.Bool
 		gitSyncOnJoin  bool
+		// gitSyncJoined holds the accounts GitSyncJoined has checked: as
+		// the boot retry runs once a process, so does an account's.
+		gitSyncJoined  sync.Map
 		gitSyncNotify  chan struct{}
 		gitSyncPending sync.Map
 		gitSyncDelay   time.Duration

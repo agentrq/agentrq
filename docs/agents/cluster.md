@@ -51,7 +51,8 @@ instance. This note is how the backend side is wired.
 - **Once per account, not once per instance.** Off, the git sync retries
   every failed account at start; on, it retries none, and an account's
   failed sync is queued when it joins the owned set (`GitSyncJoined`, one
-  indexed read), so only its owner pushes it. A job that runs "for every
+  indexed read), so only its owner pushes it, and, like the boot retry, once
+  a process: a re-join after a release is not checked again. A job that runs "for every
   account" at start belongs in the owned set's onJoin, not in `New`.
 - **A cache filled where a row is read misses on N-1 instances.** Hook
   labels read the registration and its hook on a miss, in cluster mode only

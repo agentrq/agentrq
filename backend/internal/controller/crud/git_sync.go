@@ -67,6 +67,8 @@ type GitSyncController interface {
 	// GitSyncJoined queues the account again if its last push failed, and
 	// reports whether it did: in cluster mode, when the account is routed
 	// to this instance, in place of StartGitSync's retry of every account.
+	// Like that retry, it checks an account once a process: an account
+	// routed back here later is not checked again, unless the read failed.
 	GitSyncJoined(ctx context.Context, userID int64) (bool, error)
 	// GitSyncChanged queues a push of the synced workspaces the account's
 	// skills or memory reach, its own and its teams', after they changed.
@@ -308,9 +310,16 @@ func (c *controller) GitSyncJoined(ctx context.Context, userID int64) (bool, err
 	if !c.gitSyncStarted.Load() {
 		return false, nil
 	}
+	if _, seen := c.gitSyncJoined.LoadOrStore(userID, struct{}{}); seen {
+		return false, nil
+	}
 	failed, err := c.repository.HasFailedGitSync(ctx, userID)
-	if err != nil || !failed {
+	if err != nil {
+		c.gitSyncJoined.Delete(userID)
 		return false, err
+	}
+	if !failed {
+		return false, nil
 	}
 	c.GitSyncChanged(ctx, userID)
 	return true, nil

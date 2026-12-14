@@ -13,6 +13,7 @@ import (
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/hookrunner"
 )
 
@@ -175,7 +176,18 @@ func TestTelemetryReadsAMissInClusterMode(t *testing.T) {
 	if got := cold.hookLabel(ctx, reg.ID); got != "github" {
 		t.Errorf("after a failed read, the label is %q, want github", got)
 	}
-	want := []string{LabelReadKnown, LabelReadKnown, LabelReadMissing, LabelReadError, LabelReadKnown}
+	// A registration whose hook is gone is "unknown" and kept for no one:
+	// the next miss reads again.
+	cold.hookLabels.Delete(own.ID)
+	f.repo.fail["GetHook"] = base.ErrNotFound
+	if got := cold.hookLabel(ctx, own.ID); got != entity.HookLabelUnknown {
+		t.Errorf("a registration whose hook is gone is labelled %q, want unknown", got)
+	}
+	if _, kept := cold.hookLabels.Load(own.ID); kept {
+		t.Error("a label was kept for a registration whose hook is gone")
+	}
+	delete(f.repo.fail, "GetHook")
+	want := []string{LabelReadKnown, LabelReadKnown, LabelReadMissing, LabelReadError, LabelReadKnown, LabelReadMissing}
 	if !slices.Equal(reads, want) {
 		t.Errorf("reads %v, want %v", reads, want)
 	}
