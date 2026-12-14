@@ -68,7 +68,7 @@ func (l gormLogger) Error(_ context.Context, msg string, args ...any) {
 	}
 }
 
-func (l gormLogger) Trace(_ context.Context, begin time.Time, fc func() (string, int64), err error) {
+func (l gormLogger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
 	elapsed := time.Since(begin)
 	var ev *zerolog.Event
 	var msg string
@@ -89,18 +89,20 @@ func (l gormLogger) Trace(_ context.Context, begin time.Time, fc func() (string,
 	caller := utils.FileWithLineNum()
 	ev.Str("caller", caller).Str("sql", sql).Int64("rows", rows).Dur("elapsed", elapsed).Msg(_logPrefix + msg)
 	if failed {
-		reportQueryError(err, caller)
+		reportQueryError(ctx, err, caller)
 	}
 }
 
 // reportQueryError sends a failed query to Sentry, tagged with the repository
 // line that ran it. The SQL stays out: its values may be anybody's data. Not
 // a fault: a query its caller cancelled, such as a closed request's, and a
-// duplicate key, which the repository answers as a conflict. A hub of its
-// own, since the global one's scope stack is shared by every goroutine.
-// Sentry off, the hub's client is a no-op one, which sends nothing.
-func reportQueryError(err error, caller string) {
-	if errors.Is(err, context.Canceled) || errors.Is(err, gorm.ErrDuplicatedKey) {
+// duplicate key, which the repository answers as a conflict. A cancelled
+// query is known by its context too: pgx interrupts one mid-write with a
+// past socket deadline and returns that i/o timeout, not context.Canceled.
+// A hub of its own, since the global one's scope stack is shared by every
+// goroutine. Sentry off, the hub's client is a no-op one, which sends nothing.
+func reportQueryError(ctx context.Context, err error, caller string) {
+	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, gorm.ErrDuplicatedKey) {
 		return
 	}
 	hub := sentry.CurrentHub().Clone()

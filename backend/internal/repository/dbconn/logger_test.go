@@ -111,7 +111,8 @@ func withSentry(t *testing.T) *sentry.MockTransport {
 }
 
 // A failed query reaches Sentry with its caller and without its SQL; not
-// found, a cancelled query, a duplicate key and a slow one do not.
+// found, a cancelled query (by its error or its context), a duplicate key
+// and a slow one do not.
 func TestLoggerReportsFailedQueries(t *testing.T) {
 	captureLog(t)
 	transport := withSentry(t)
@@ -121,6 +122,9 @@ func TestLoggerReportsFailedQueries(t *testing.T) {
 	Logger.Trace(ctx, time.Now(), query, fmt.Errorf("closed: %w", context.Canceled))
 	Logger.Trace(ctx, time.Now(), query, fmt.Errorf("insert: %w", gorm.ErrDuplicatedKey))
 	Logger.Trace(ctx, slow, query, nil)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	Logger.Trace(cancelled, time.Now(), query, errors.New("write failed: write tcp: i/o timeout"))
 	Logger.Trace(ctx, time.Now(), query, errors.New("value too long for type character varying(128)"))
 
 	events := transport.Events()
