@@ -1,0 +1,771 @@
+{
+  "protocol": 1,
+  "description": "Golden account-extraction vectors for the agentrq cluster protocol. Each vector is a request at an entry; expect.account is the account key (the int64 id in decimal) a proxy must read from it, or null when it names none, and expect.source is where it was read. Tokens are real, minted by agentrq's token service with fixed test keys at the clock below, and are read, never verified.",
+  "spec": "docs/CLUSTER.md",
+  "regenerate": "cd backend && go test ./internal/service/auth -run ClusterVectors -update",
+  "clock": "2000-01-03T00:00:00Z",
+  "domain": "example.test",
+  "accounts": {
+    "7301234567890123456": "8hLjMy0Qexc",
+    "7301234567899876543": "8hLjMy15aBT"
+  },
+  "vectors": [
+    {
+      "name": "daemon-user-header",
+      "note": "agentrqd names its account in X-AgentRQ-User-Id, base62. Its bearer is an opaque machine token: never read",
+      "entry": {
+        "kind": "daemon",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/daemon/connect"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer opaque-machine-token",
+          "X-AgentRQ-Machine-Id": "8hLjMy0Q8qP",
+          "X-AgentRQ-User-Id": "8hLjMy0Qexc"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "header:X-AgentRQ-User-Id"
+      }
+    },
+    {
+      "name": "daemon-no-user-header",
+      "note": "without the header the connect names no account",
+      "entry": {
+        "kind": "daemon",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/daemon/connect"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer opaque-machine-token"
+        }
+      },
+      "expect": {
+        "account": null
+      }
+    },
+    {
+      "name": "terminal-ticket",
+      "note": "",
+      "entry": {
+        "kind": "terminal",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/sessions/8hLjMy0Q8qQ/terminal"
+      },
+      "request": {
+        "query": {
+          "ticket": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyI3MzAxMjM0NTY3ODkwMDAwMDAyIiwidGVybWluYWxfdGlja2V0Il0sImV4cCI6OTQ2ODU3NjYwfQ.RsEzZhUk3bCIWov9QB2_Ye5EgmQXjYAYeUzuvIi7PoE"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "query:ticket"
+      }
+    },
+    {
+      "name": "terminal-cookie",
+      "note": "a page loaded before tickets still opens the socket with its cookie",
+      "entry": {
+        "kind": "terminal",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/sessions/8hLjMy0Q8qQ/terminal"
+      },
+      "request": {
+        "cookies": {
+          "at": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJhY3RvcjpodW1hbiJdLCJleHAiOjk0Njk0NDAwMCwiZW1haWwiOiJhQGV4YW1wbGUudGVzdCIsIm5hbWUiOiJBIn0.WVOw0YB4CALjlNFqEy6sqiWLo1udqv6JOi4ahdCRyAE"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "cookie:at"
+      }
+    },
+    {
+      "name": "terminal-ticket-before-cookie",
+      "note": "order: the ticket wins over the cookie",
+      "entry": {
+        "kind": "terminal",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/sessions/8hLjMy0Q8qQ/terminal"
+      },
+      "request": {
+        "cookies": {
+          "at": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkxNWFCVCIsImF1ZCI6WyJhY3RvcjpodW1hbiJdLCJleHAiOjk0Njk0NDAwMCwiZW1haWwiOiJiQGV4YW1wbGUudGVzdCIsIm5hbWUiOiJCIn0.NizR_g9iGtfagqlqJf_Xp2VOrlUbg2ofDdmzDhH6uSQ"
+        },
+        "query": {
+          "ticket": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyI3MzAxMjM0NTY3ODkwMDAwMDAyIiwidGVybWluYWxfdGlja2V0Il0sImV4cCI6OTQ2ODU3NjYwfQ.RsEzZhUk3bCIWov9QB2_Ye5EgmQXjYAYeUzuvIi7PoE"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "query:ticket"
+      }
+    },
+    {
+      "name": "browser-ticket",
+      "note": "",
+      "entry": {
+        "kind": "browser",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/browser/connect"
+      },
+      "request": {
+        "query": {
+          "browser": "b1",
+          "ticket": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJicm93c2VyX3RpY2tldCJdLCJleHAiOjk0Njg1NzY2MH0.poejhn9BmRzgH6IWjqUeibyiD3rEEG6YsMX1W3DTCEI"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "query:ticket"
+      }
+    },
+    {
+      "name": "acp-bearer",
+      "note": "",
+      "entry": {
+        "kind": "acp",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/acp/v1"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyI4aExqTXkwUThxUCIsImFjY2VzcyJdLCJleHAiOjk3ODM5MzYwMH0.-FNOcM83T-CzRj33Sc4V4vl2V2QecKbNsyIcS_Rlnd4"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "header:Authorization"
+      }
+    },
+    {
+      "name": "acp-on-workspace-host",
+      "note": "acp-gateway reaches native ACP on the workspace's MCP host too",
+      "entry": {
+        "kind": "acp",
+        "method": "GET",
+        "host": "1jgyvnc1jjblt.mcp.example.test",
+        "path": "/api/acp/v1"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyI4aExqTXkwUThxUCIsImFjY2VzcyJdLCJleHAiOjk3ODM5MzYwMH0.-FNOcM83T-CzRj33Sc4V4vl2V2QecKbNsyIcS_Rlnd4"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "header:Authorization"
+      }
+    },
+    {
+      "name": "workspace-mcp-path-bearer",
+      "note": "",
+      "entry": {
+        "kind": "workspace-mcp",
+        "method": "POST",
+        "host": "app.example.test",
+        "path": "/mcp/8hLjMy0Q8qP"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyI4aExqTXkwUThxUCIsImFjY2VzcyJdLCJleHAiOjk3ODM5MzYwMH0.-FNOcM83T-CzRj33Sc4V4vl2V2QecKbNsyIcS_Rlnd4"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "header:Authorization"
+      }
+    },
+    {
+      "name": "workspace-mcp-path-query-token",
+      "note": "",
+      "entry": {
+        "kind": "workspace-mcp",
+        "method": "POST",
+        "host": "app.example.test",
+        "path": "/mcp/8hLjMy0Q8qP"
+      },
+      "request": {
+        "query": {
+          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyI4aExqTXkwUThxUCIsImFjY2VzcyJdLCJleHAiOjk3ODM5MzYwMH0.-FNOcM83T-CzRj33Sc4V4vl2V2QecKbNsyIcS_Rlnd4"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "query:token"
+      }
+    },
+    {
+      "name": "workspace-mcp-host-bearer",
+      "note": "the host's first label is the workspace id in base36",
+      "entry": {
+        "kind": "workspace-mcp",
+        "method": "GET",
+        "host": "1jgyvnc1jjblt.mcp.example.test",
+        "path": "/"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyI4aExqTXkwUThxUCIsImFjY2VzcyJdLCJleHAiOjk3ODM5MzYwMH0.-FNOcM83T-CzRj33Sc4V4vl2V2QecKbNsyIcS_Rlnd4"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "header:Authorization"
+      }
+    },
+    {
+      "name": "workspace-mcp-query-token-before-bearer",
+      "note": "order: ?token= wins over the bearer",
+      "entry": {
+        "kind": "workspace-mcp",
+        "method": "POST",
+        "host": "app.example.test",
+        "path": "/mcp/8hLjMy0Q8qP"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkxNWFCVCIsImF1ZCI6WyI4aExqTXkwUThxUCIsImFjY2VzcyJdLCJleHAiOjk3ODM5MzYwMH0.7XDuQ9ngSt1pJEO379j9JgL8irUDESEAbGgsLUpJq_k"
+        },
+        "query": {
+          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyI4aExqTXkwUThxUCIsImFjY2VzcyJdLCJleHAiOjk3ODM5MzYwMH0.-FNOcM83T-CzRj33Sc4V4vl2V2QecKbNsyIcS_Rlnd4"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "query:token"
+      }
+    },
+    {
+      "name": "workspace-mcp-session-id-only",
+      "note": "the Mcp-Session-Id is never a source: with no token the instance refuses the request",
+      "entry": {
+        "kind": "workspace-mcp",
+        "method": "POST",
+        "host": "app.example.test",
+        "path": "/mcp/8hLjMy0Q8qP"
+      },
+      "request": {
+        "headers": {
+          "Mcp-Session-Id": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyI4aExqTXkwUThxUCJdLCJpYXQiOjk0Njg1NzYwMCwianRpIjoiS0dZN1A1SjNPWUxURU9TSDNGSU9GWklVU0IiLCJwdiI6IjIwMjUtMDYtMTgiLCJjbiI6InZlY3RvcnMiLCJjdiI6IjEifQ.sSHok5NwyBiA_fI2j_51aAJwL_Ozf5HDEkRGlGfA8t8"
+        }
+      },
+      "expect": {
+        "account": null
+      }
+    },
+    {
+      "name": "workspace-mcp-cookie-ignored",
+      "note": "the workspace MCP reads no cookie",
+      "entry": {
+        "kind": "workspace-mcp",
+        "method": "POST",
+        "host": "app.example.test",
+        "path": "/mcp/8hLjMy0Q8qP"
+      },
+      "request": {
+        "cookies": {
+          "at": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJhY3RvcjpodW1hbiJdLCJleHAiOjk0Njk0NDAwMCwiZW1haWwiOiJhQGV4YW1wbGUudGVzdCIsIm5hbWUiOiJBIn0.WVOw0YB4CALjlNFqEy6sqiWLo1udqv6JOi4ahdCRyAE"
+        }
+      },
+      "expect": {
+        "account": null
+      }
+    },
+    {
+      "name": "supervisor-mcp-path-bearer",
+      "note": "",
+      "entry": {
+        "kind": "supervisor-mcp",
+        "method": "POST",
+        "host": "app.example.test",
+        "path": "/mcp"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJjb3JlbWNwIiwiYWNjZXNzIl0sImV4cCI6OTQ2ODg2NDAwfQ.g1u94qkcuwwEehSjsQ5Rd8IER1PzNc3bWizunfZlq-g"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "header:Authorization"
+      }
+    },
+    {
+      "name": "supervisor-mcp-host-read-only",
+      "note": "",
+      "entry": {
+        "kind": "supervisor-mcp",
+        "method": "POST",
+        "host": "mcp.example.test",
+        "path": "/"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJjb3JlbWNwOnJlYWQiLCJhY2Nlc3MiXSwiZXhwIjo5NDY4ODY0MDB9.NKQRuI2iWAecvmJuKYL71NNyMg-1LL92doZXJTAnQXw"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "header:Authorization"
+      }
+    },
+    {
+      "name": "supervisor-mcp-launch-token",
+      "note": "",
+      "entry": {
+        "kind": "supervisor-mcp",
+        "method": "POST",
+        "host": "mcp.example.test",
+        "path": "/"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJjb3JlbWNwIiwibGF1bmNoIiwid29ya3NwYWNlOjhoTGpNeTBROHFQIl0sImV4cCI6OTQ5NDQ5NjAwfQ.m2mZx0pEyAQu7yujQVue0W5zvolTNh9Uiqqjb_v70cc"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "header:Authorization"
+      }
+    },
+    {
+      "name": "supervisor-mcp-query-token",
+      "note": "",
+      "entry": {
+        "kind": "supervisor-mcp",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/mcp"
+      },
+      "request": {
+        "query": {
+          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJjb3JlbWNwIiwiYWNjZXNzIl0sImV4cCI6OTQ2ODg2NDAwfQ.g1u94qkcuwwEehSjsQ5Rd8IER1PzNc3bWizunfZlq-g"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "query:token"
+      }
+    },
+    {
+      "name": "supervisor-mcp-cookie",
+      "note": "",
+      "entry": {
+        "kind": "supervisor-mcp",
+        "method": "POST",
+        "host": "app.example.test",
+        "path": "/mcp"
+      },
+      "request": {
+        "cookies": {
+          "at": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJhY3RvcjpodW1hbiJdLCJleHAiOjk0Njk0NDAwMCwiZW1haWwiOiJhQGV4YW1wbGUudGVzdCIsIm5hbWUiOiJBIn0.WVOw0YB4CALjlNFqEy6sqiWLo1udqv6JOi4ahdCRyAE"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "cookie:at"
+      }
+    },
+    {
+      "name": "supervisor-mcp-bearer-before-cookie",
+      "note": "order: on the supervisor the bearer wins over the cookie",
+      "entry": {
+        "kind": "supervisor-mcp",
+        "method": "POST",
+        "host": "app.example.test",
+        "path": "/mcp"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkxNWFCVCIsImF1ZCI6WyJjb3JlbWNwIiwiYWNjZXNzIl0sImV4cCI6OTQ2ODg2NDAwfQ.Q6JRSJFvW_c6tyYgHcZjzozj-9x0LOoZ4R7W5Wk9vHw"
+        },
+        "cookies": {
+          "at": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJhY3RvcjpodW1hbiJdLCJleHAiOjk0Njk0NDAwMCwiZW1haWwiOiJhQGV4YW1wbGUudGVzdCIsIm5hbWUiOiJBIn0.WVOw0YB4CALjlNFqEy6sqiWLo1udqv6JOi4ahdCRyAE"
+        }
+      },
+      "expect": {
+        "account": "7301234567899876543",
+        "source": "header:Authorization"
+      }
+    },
+    {
+      "name": "workspace-path-on-mcp-host",
+      "note": "/mcp/{id} is the workspace MCP on any host",
+      "entry": {
+        "kind": "workspace-mcp",
+        "method": "POST",
+        "host": "mcp.example.test",
+        "path": "/mcp/8hLjMy0Q8qP"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyI4aExqTXkwUThxUCIsImFjY2VzcyJdLCJleHAiOjk3ODM5MzYwMH0.-FNOcM83T-CzRj33Sc4V4vl2V2QecKbNsyIcS_Rlnd4"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "header:Authorization"
+      }
+    },
+    {
+      "name": "rest-cookie",
+      "note": "",
+      "entry": {
+        "kind": "app",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/workspaces"
+      },
+      "request": {
+        "cookies": {
+          "at": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJhY3RvcjpodW1hbiJdLCJleHAiOjk0Njk0NDAwMCwiZW1haWwiOiJhQGV4YW1wbGUudGVzdCIsIm5hbWUiOiJBIn0.WVOw0YB4CALjlNFqEy6sqiWLo1udqv6JOi4ahdCRyAE"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "cookie:at"
+      }
+    },
+    {
+      "name": "account-event-stream",
+      "note": "",
+      "entry": {
+        "kind": "app",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/events/stream"
+      },
+      "request": {
+        "cookies": {
+          "at": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJhY3RvcjpodW1hbiJdLCJleHAiOjk0Njk0NDAwMCwiZW1haWwiOiJhQGV4YW1wbGUudGVzdCIsIm5hbWUiOiJBIn0.WVOw0YB4CALjlNFqEy6sqiWLo1udqv6JOi4ahdCRyAE"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "cookie:at"
+      }
+    },
+    {
+      "name": "workspace-event-stream",
+      "note": "",
+      "entry": {
+        "kind": "app",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/workspaces/8hLjMy0Q8qP/events"
+      },
+      "request": {
+        "cookies": {
+          "at": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJhY3RvcjpodW1hbiJdLCJleHAiOjk0Njk0NDAwMCwiZW1haWwiOiJhQGV4YW1wbGUudGVzdCIsIm5hbWUiOiJBIn0.WVOw0YB4CALjlNFqEy6sqiWLo1udqv6JOi4ahdCRyAE"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "cookie:at"
+      }
+    },
+    {
+      "name": "app-shell",
+      "note": "",
+      "entry": {
+        "kind": "app",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/"
+      },
+      "request": {
+        "cookies": {
+          "at": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJhY3RvcjpodW1hbiJdLCJleHAiOjk0Njk0NDAwMCwiZW1haWwiOiJhQGV4YW1wbGUudGVzdCIsIm5hbWUiOiJBIn0.WVOw0YB4CALjlNFqEy6sqiWLo1udqv6JOi4ahdCRyAE"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "cookie:at"
+      }
+    },
+    {
+      "name": "rest-cookie-before-bearer",
+      "note": "order: REST reads only the cookie, so a bearer naming another account changes nothing",
+      "entry": {
+        "kind": "app",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/workspaces"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkxNWFCVCIsImF1ZCI6WyI4aExqTXkwUThxUCIsImFjY2VzcyJdLCJleHAiOjk3ODM5MzYwMH0.7XDuQ9ngSt1pJEO379j9JgL8irUDESEAbGgsLUpJq_k"
+        },
+        "cookies": {
+          "at": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJhY3RvcjpodW1hbiJdLCJleHAiOjk0Njk0NDAwMCwiZW1haWwiOiJhQGV4YW1wbGUudGVzdCIsIm5hbWUiOiJBIn0.WVOw0YB4CALjlNFqEy6sqiWLo1udqv6JOi4ahdCRyAE"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "cookie:at"
+      }
+    },
+    {
+      "name": "rest-bearer-only",
+      "note": "REST reads no bearer",
+      "entry": {
+        "kind": "app",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/workspaces"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyI4aExqTXkwUThxUCIsImFjY2VzcyJdLCJleHAiOjk3ODM5MzYwMH0.-FNOcM83T-CzRj33Sc4V4vl2V2QecKbNsyIcS_Rlnd4"
+        }
+      },
+      "expect": {
+        "account": null
+      }
+    },
+    {
+      "name": "expired-cookie",
+      "note": "an expired token still names its account; the instance answers 401",
+      "entry": {
+        "kind": "app",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/workspaces"
+      },
+      "request": {
+        "cookies": {
+          "at": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJhY3RvcjpodW1hbiJdLCJleHAiOjk0Njc3MTIwMCwiZW1haWwiOiJhQGV4YW1wbGUudGVzdCIsIm5hbWUiOiJBIn0.RJKJ9GTQ4JaCePMRv7iqgRVTtztMl4--pUZ9OUplz_g"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "cookie:at"
+      }
+    },
+    {
+      "name": "forged-signature",
+      "note": "read, not verified: a token signed with another key still routes, and the instance refuses it",
+      "entry": {
+        "kind": "app",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/workspaces"
+      },
+      "request": {
+        "cookies": {
+          "at": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJhY3RvcjpodW1hbiJdLCJleHAiOjk0Njk0NDAwMH0.mrARLHuPJAbPkQEvPbajJjIv3POejcgXEUzVxj1rsDs"
+        }
+      },
+      "expect": {
+        "account": "7301234567890123456",
+        "source": "cookie:at"
+      }
+    },
+    {
+      "name": "malformed-cookie",
+      "note": "",
+      "entry": {
+        "kind": "app",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/workspaces"
+      },
+      "request": {
+        "cookies": {
+          "at": "not-a-jwt"
+        }
+      },
+      "expect": {
+        "account": null,
+        "source": "cookie:at"
+      }
+    },
+    {
+      "name": "malformed-payload",
+      "note": "",
+      "entry": {
+        "kind": "app",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/workspaces"
+      },
+      "request": {
+        "cookies": {
+          "at": "eyJhbGciOiJIUzI1NiJ9.!!!.c2ln"
+        }
+      },
+      "expect": {
+        "account": null,
+        "source": "cookie:at"
+      }
+    },
+    {
+      "name": "sub-not-an-account",
+      "note": "a dynamic client id is a JWT whose sub is not base62",
+      "entry": {
+        "kind": "workspace-mcp",
+        "method": "POST",
+        "host": "app.example.test",
+        "path": "/mcp/8hLjMy0Q8qP"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkeW5hbWljX2NsaWVudCIsImF1ZCI6WyJkeW5hbWljX2NsaWVudCJdLCJleHAiOjEyNjIyMTc2MDAsInJlZGlyZWN0X3VyaXMiOlsiaHR0cHM6Ly9jbGllbnQuZXhhbXBsZS50ZXN0L2NiIl0sImNsaWVudF9uYW1lIjoidmVjdG9ycyJ9.6-HlxWCRZaJ_VS72g94b4ymoG0NNCeXSsWclbEsNLsY"
+        }
+      },
+      "expect": {
+        "account": null,
+        "source": "header:Authorization"
+      }
+    },
+    {
+      "name": "malformed-first-source-no-fallthrough",
+      "note": "the first source present decides, even when it names no account",
+      "entry": {
+        "kind": "workspace-mcp",
+        "method": "POST",
+        "host": "app.example.test",
+        "path": "/mcp/8hLjMy0Q8qP"
+      },
+      "request": {
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyI4aExqTXkwUThxUCIsImFjY2VzcyJdLCJleHAiOjk3ODM5MzYwMH0.-FNOcM83T-CzRj33Sc4V4vl2V2QecKbNsyIcS_Rlnd4"
+        },
+        "query": {
+          "token": "not-a-jwt"
+        }
+      },
+      "expect": {
+        "account": null,
+        "source": "query:token"
+      }
+    },
+    {
+      "name": "rest-no-credential",
+      "note": "",
+      "entry": {
+        "kind": "app",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/api/v1/workspaces"
+      },
+      "request": {},
+      "expect": {
+        "account": null
+      }
+    },
+    {
+      "name": "refresh-cookie-only",
+      "note": "the rt cookie is never read; a refresh may go to any instance",
+      "entry": {
+        "kind": "app",
+        "method": "POST",
+        "host": "app.example.test",
+        "path": "/api/v1/auth/refresh"
+      },
+      "request": {
+        "cookies": {
+          "rt": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4aExqTXkwUWV4YyIsImF1ZCI6WyJyZWZyZXNoOmh1bWFuIl0sImV4cCI6OTQ3MDMwNDAwfQ._NK0k_o6fAEqNZ3BR7PM75d4rEZwgtEViSy3ggaiJ5s"
+        }
+      },
+      "expect": {
+        "account": null
+      }
+    },
+    {
+      "name": "pub-stats",
+      "note": "",
+      "entry": {
+        "kind": "app",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/pub/stats"
+      },
+      "request": {},
+      "expect": {
+        "account": null
+      }
+    },
+    {
+      "name": "storage",
+      "note": "",
+      "entry": {
+        "kind": "app",
+        "method": "GET",
+        "host": "app.example.test",
+        "path": "/storage/attachments/x.png"
+      },
+      "request": {},
+      "expect": {
+        "account": null
+      }
+    },
+    {
+      "name": "hook",
+      "note": "",
+      "entry": {
+        "kind": "app",
+        "method": "POST",
+        "host": "app.example.test",
+        "path": "/api/v1/hooks/in/abc"
+      },
+      "request": {},
+      "expect": {
+        "account": null
+      }
+    },
+    {
+      "name": "slack",
+      "note": "",
+      "entry": {
+        "kind": "app",
+        "method": "POST",
+        "host": "app.example.test",
+        "path": "/slack/interactions"
+      },
+      "request": {},
+      "expect": {
+        "account": null
+      }
+    },
+    {
+      "name": "workspace-oauth-token",
+      "note": "",
+      "entry": {
+        "kind": "app",
+        "method": "POST",
+        "host": "app.example.test",
+        "path": "/mcp/8hLjMy0Q8qP/oauth2/token"
+      },
+      "request": {},
+      "expect": {
+        "account": null
+      }
+    },
+    {
+      "name": "supervisor-oauth-token",
+      "note": "",
+      "entry": {
+        "kind": "app",
+        "method": "POST",
+        "host": "mcp.example.test",
+        "path": "/oauth2/token"
+      },
+      "request": {},
+      "expect": {
+        "account": null
+      }
+    }
+  ]
+}
