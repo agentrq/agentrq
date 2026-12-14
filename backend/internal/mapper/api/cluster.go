@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"strconv"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
@@ -25,6 +26,27 @@ func FromClusterPingToHTTPResponse(instanceID, protocol string) []byte {
 func FromClusterReleaseToHTTPResponse(account int64, acpLinks, mcpServers int) []byte {
 	b, _ := json.Marshal(view.ClusterRelease{Account: strconv.FormatInt(account, 10), ACPLinks: acpLinks, MCPServers: mcpServers})
 	return b
+}
+
+// FromClusterMembersToHTTPResponse answers GET /internal/v1/members.
+func FromClusterMembersToHTTPResponse(m entity.ClusterMembers) []byte {
+	b, _ := json.Marshal(view.ClusterMembers{Now: clusterTime(m.Now), Current: fromClusterMemberList(m.Current), Next: fromClusterMemberList(m.Next)})
+	return b
+}
+
+func fromClusterMemberList(l *entity.ClusterMemberList) *view.ClusterMemberList {
+	if l == nil {
+		return nil
+	}
+	out := &view.ClusterMemberList{Epoch: l.Epoch, EffectiveAt: clusterTime(l.EffectiveAt), Members: make([]view.ClusterMember, 0, len(l.Members))}
+	for _, m := range l.Members {
+		out.Members = append(out.Members, view.ClusterMember{ID: m.ID, UpstreamAddr: m.UpstreamAddr, InternalAddr: m.InternalAddr})
+	}
+	return out
+}
+
+func clusterTime(t time.Time) string {
+	return t.UTC().Format(time.RFC3339Nano)
 }
 
 // FromClusterErrorToHTTPResponse is the body of an internal call's refusal.

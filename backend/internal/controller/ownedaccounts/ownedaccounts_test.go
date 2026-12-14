@@ -91,3 +91,26 @@ func TestParseAccount(t *testing.T) {
 		}
 	}
 }
+
+func TestFenceEmptiesTheSetUntilUnfence(t *testing.T) {
+	joins := 0
+	s := New(func(int64) { joins++ })
+	s.Record(42)
+	s.Record(7)
+	dropped := s.Fence()
+	if len(dropped) != 2 || s.Len() != 0 || s.Owns(42) {
+		t.Fatalf("fenced: dropped %v, len %d", dropped, s.Len())
+	}
+	s.Record(42)
+	if s.Owns(42) || s.Len() != 0 || joins != 2 {
+		t.Errorf("a fenced set recorded: owns %v, len %d, joins %d", s.Owns(42), s.Len(), joins)
+	}
+	if again := s.Fence(); len(again) != 0 {
+		t.Errorf("a second fence dropped %v", again)
+	}
+	s.Unfence()
+	s.Record(42)
+	if !s.Owns(42) || joins != 3 {
+		t.Errorf("after unfence: owns %v, joins %d", s.Owns(42), joins)
+	}
+}

@@ -4,6 +4,11 @@
 
 package crud
 
+import (
+	"slices"
+	"time"
+)
+
 // ClusterConnections are the agent streams open across the cluster, by
 // base62 user id as mcp.Manager.ConnectionsByUser keys them, and the
 // instances they were counted on.
@@ -35,4 +40,34 @@ type ClusterCRUDRequest struct {
 	Origin string
 	// Event is the event; its UserID is the account it is for.
 	Event CRUDEvent
+}
+
+// ClusterMembers is the cluster's live list as the database holds it: its
+// clock, the list in force (nil before the first takes effect) and the next
+// one published, nil when none is waiting.
+type ClusterMembers struct {
+	Now     time.Time
+	Current *ClusterMemberList
+	Next    *ClusterMemberList
+}
+
+// ClusterMemberList is one numbered list of live instances, in force from
+// EffectiveAt until the next one's. A published list never changes.
+type ClusterMemberList struct {
+	Epoch       int64
+	EffectiveAt time.Time
+	Members     []ClusterMember
+}
+
+// Has reports whether the instance is in the list; false for no list.
+func (l *ClusterMemberList) Has(instanceID string) bool {
+	return l != nil && slices.ContainsFunc(l.Members, func(m ClusterMember) bool { return m.ID == instanceID })
+}
+
+// ClusterMember is one live instance: the address the cluster proxy sends
+// public traffic to, and its internal listener's.
+type ClusterMember struct {
+	ID           string
+	UpstreamAddr string
+	InternalAddr string
 }

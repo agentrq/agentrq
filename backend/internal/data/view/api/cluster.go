@@ -68,4 +68,29 @@ type (
 		Instances []string       `json:"instances"`
 		Missing   []string       `json:"missing"`
 	}
+
+	// ClusterMembers answers GET /internal/v1/members: the database's clock,
+	// the live list in force and the one published to take its place, null
+	// when there is none. Times are RFC 3339 with nanoseconds, in UTC.
+	ClusterMembers struct {
+		Now     string             `json:"now"`
+		Current *ClusterMemberList `json:"current"`
+		Next    *ClusterMemberList `json:"next"`
+	}
+
+	// ClusterMemberList is one numbered list of live instances, in force
+	// from EffectiveAt.
+	ClusterMemberList struct {
+		Epoch       int64           `json:"epoch"`
+		EffectiveAt string          `json:"effectiveAt"`
+		Members     []ClusterMember `json:"members"`
+	}
+
+	// ClusterMember is one instance in a list: its id, the address public
+	// traffic reaches it on, and its internal listener's.
+	ClusterMember struct {
+		ID           string `json:"id"`
+		UpstreamAddr string `json:"upstreamAddr"`
+		InternalAddr string `json:"internalAddr"`
+	}
 )

@@ -35,7 +35,19 @@ const (
 	ErrorAccountInvalid  = "cluster_account_invalid"
 	ErrorAccountMismatch = "cluster_account_mismatch"
 	ErrorEventInvalid    = "cluster_event_invalid"
+	// ErrorFenced refuses owner-only work while this instance is out of the
+	// cluster's live list.
+	ErrorFenced = "cluster_fenced"
+	// ErrorMembersUnavailable says the live list could not be read.
+	ErrorMembersUnavailable = "cluster_members_unavailable"
 )
+
+// MembersPath is where the cluster proxy reads the live list of instances,
+// from any of them.
+const MembersPath = Prefix + "/members"
+
+// MembersFunc reads the live list from the database, its clock included.
+type MembersFunc func(ctx context.Context) (entity.ClusterMembers, error)
 
 // ReleaseFunc lets go of an account that moved elsewhere, and says
 // how many native ACP links and MCP workspace servers it ended.
@@ -56,6 +68,10 @@ type Params struct {
 	Release ReleaseFunc
 	// Connections counts the agent streams open here, by base62 user id.
 	Connections func() map[string]int
+	// Fenced, if set, reports whether this instance is fenced: out of the
+	// list in force. Then every route but ping, connections, members and
+	// release answers 503, as all the others are owner-only work.
+	Fenced func() bool
 }
 
 // Handler holds what the internal routes answer with.
@@ -66,16 +82,20 @@ type Handler struct {
 	deliver     func(entity.ClusterDeliverRequest)
 	release     ReleaseFunc
 	connections func() map[string]int
+	fenced      func() bool
 }
 
 // New puts the verification in front of every route of p.Router, then the
 // routes. Other routes are added to the group New returns.
 func New(p Params) (*Handler, fiber.Router) {
-	h := &Handler{auth: p.Auth, instanceID: p.InstanceID, onRefuse: p.OnRefuse, deliver: p.Deliver, release: p.Release, connections: p.Connections}
+	h := &Handler{auth: p.Auth, instanceID: p.InstanceID, onRefuse: p.OnRefuse, deliver: p.Deliver, release: p.Release, connections: p.Connections, fenced: p.Fenced}
 	if h.onRefuse == nil {
 		h.onRefuse = func(clusterauth.Reason) {}
 	}
 	p.Router.Use(h.Verify)
+	if h.fenced != nil {
+		p.Router.Use(h.OwnerOnly)
+	}
 	group := p.Router.Group(Prefix)
 	group.Get("/ping", h.Ping)
 	group.Get("/connections", h.Connections)
@@ -112,6 +132,32 @@ func (h *Handler) Verify(c fiber.Ctx) error {
 	// No body: the status says all a caller is told.
 	c.Status(fiber.StatusUnauthorized)
 	return nil
+}
+
+// OwnerOnly refuses, while this instance is fenced, every call that does an
+// account owner's work: all but ping, connections, members and release,
+// which a fenced instance still answers.
+func (h *Handler) OwnerOnly(c fiber.Ctx) error {
+	path := c.Path()
+	open := path == Prefix+"/ping" || path == Prefix+"/connections" || path == MembersPath || strings.HasPrefix(path, Prefix+"/accounts/")
+	if open || !h.fenced() {
+		return c.Next()
+	}
+	c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	return c.Status(fiber.StatusServiceUnavailable).Send(mapper.FromClusterErrorToHTTPResponse(ErrorFenced))
+}
+
+// Members serves MembersPath on routes: the live list of instances, as
+// the database holds it, read by members.
+func Members(routes fiber.Router, members MembersFunc) {
+	routes.Get(strings.TrimPrefix(MembersPath, Prefix), func(c fiber.Ctx) error {
+		c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+		m, err := members(c.Context())
+		if err != nil {
+			return c.Status(fiber.StatusServiceUnavailable).Send(mapper.FromClusterErrorToHTTPResponse(ErrorMembersUnavailable))
+		}
+		return c.Send(mapper.FromClusterMembersToHTTPResponse(m))
+	})
 }
 
 // Ping answers which instance the proxy reached.

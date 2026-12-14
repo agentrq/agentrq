@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/gofiber/fiber/v3"
@@ -157,5 +158,17 @@ func TestClusterCRUDRequest(t *testing.T) {
 		if got := read(body); got != nil {
 			t.Errorf("%s = %+v", name, got)
 		}
+	}
+}
+
+func TestFromClusterMembersToHTTPResponse(t *testing.T) {
+	at := time.Date(2026, 12, 14, 22, 0, 0, 5, time.FixedZone("x", -3600))
+	got := string(FromClusterMembersToHTTPResponse(entity.ClusterMembers{
+		Now:     at,
+		Current: &entity.ClusterMemberList{Epoch: 2, EffectiveAt: at, Members: []entity.ClusterMember{{ID: "a", UpstreamAddr: "a:1", InternalAddr: "a:2"}}},
+	}))
+	want := `{"now":"2026-12-14T23:00:00.000000005Z","current":{"epoch":2,"effectiveAt":"2026-12-14T23:00:00.000000005Z","members":[{"id":"a","upstreamAddr":"a:1","internalAddr":"a:2"}]},"next":null}`
+	if got != want {
+		t.Errorf("got %s", got)
 	}
 }
