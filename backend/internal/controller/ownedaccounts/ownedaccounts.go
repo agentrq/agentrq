@@ -18,7 +18,8 @@ type Controller interface {
 	// Owns reports whether the proxy has routed the account here since its
 	// last release.
 	Owns(account int64) bool
-	// Record adds an account the proxy routed here.
+	// Record adds an account the proxy routed here, calling the set's
+	// onJoin when it was not in the set.
 	Record(account int64)
 	// Release drops an account the proxy moved elsewhere.
 	Release(account int64)
@@ -29,11 +30,13 @@ type Controller interface {
 type controller struct {
 	mu       sync.RWMutex
 	accounts map[int64]struct{}
+	onJoin   func(account int64)
 }
 
-// New returns an empty set.
-func New() Controller {
-	return &controller{accounts: map[int64]struct{}{}}
+// New returns an empty set. onJoin, if not nil, runs once each time an
+// account joins it, on the request that recorded it, outside the lock.
+func New(onJoin func(account int64)) Controller {
+	return &controller{accounts: map[int64]struct{}{}, onJoin: onJoin}
 }
 
 func (c *controller) Owns(account int64) bool {
@@ -44,14 +47,19 @@ func (c *controller) Owns(account int64) bool {
 }
 
 // Record runs on every routed request, so the common case, an account
-// already in the set, takes only the read lock.
+// already in the set, takes only the read lock. The write lock checks again,
+// so two first requests at once join the account once.
 func (c *controller) Record(account int64) {
 	if c.Owns(account) {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	_, ok := c.accounts[account]
 	c.accounts[account] = struct{}{}
+	c.mu.Unlock()
+	if !ok && c.onJoin != nil {
+		c.onJoin(account)
+	}
 }
 
 func (c *controller) Release(account int64) {

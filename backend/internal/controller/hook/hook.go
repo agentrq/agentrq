@@ -127,7 +127,20 @@ type Params struct {
 	DeliveryRetention time.Duration
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// OnLabelRead is set in cluster mode, where a hook's requests reach
+	// every instance: a registration's label this instance has not kept is
+	// then read from the database, and each read counted under its result,
+	// a LabelRead*. Nil, such a label is "unknown".
+	OnLabelRead func(result string)
 }
+
+// What a label read on a miss found: the label, no registration or hook, or
+// a failed read.
+const (
+	LabelReadKnown   = "known"
+	LabelReadMissing = "missing"
+	LabelReadError   = "error"
+)
 
 type controller struct {
 	repo           Repository
@@ -141,6 +154,7 @@ type controller struct {
 	baseURL        string
 	retention      time.Duration
 	now            func() time.Time
+	onLabelRead    func(result string)
 	q              *queue
 	// hookLabels maps a registration's id to its hook's label on telemetry,
 	// filled wherever the hook is read anyway, so counting one reads nothing.
@@ -152,7 +166,7 @@ func New(p Params) Controller {
 	c := &controller{
 		repo: p.Repository, blobs: p.Storage, runner: p.Runner, ids: p.IDGen, events: p.Events, pubsub: p.PubSub,
 		allowUserHooks: p.AllowUserHooks, tokenKey: p.TokenKey, baseURL: p.BaseURL,
-		retention: p.DeliveryRetention, now: p.Now, q: newQueue(),
+		retention: p.DeliveryRetention, now: p.Now, onLabelRead: p.OnLabelRead, q: newQueue(),
 	}
 	if c.now == nil {
 		c.now = time.Now

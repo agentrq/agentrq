@@ -28,6 +28,21 @@ The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
   uses `HTTPS_PROXY` and never follows a redirect: either would carry a
   signed internal call somewhere else.
 
+- **Once per account, not once per instance.** Off, the git sync retries
+  every failed account at start; on, it retries none, and an account's
+  failed sync is queued when it joins the owned set (`GitSyncJoined`, one
+  indexed read), so only its owner pushes it. A job that runs "for every
+  account" at start belongs in the owned set's onJoin, not in `New`.
+- **A cache filled where a row is read misses on N-1 instances.** Hook
+  labels read the registration and its hook on a miss, in cluster mode only
+  (`hook.Params.OnLabelRead`); off, a miss stays `unknown` and reads nothing.
+- **A daemon connect without `X-AgentRQ-User-Id` is 401**, before the
+  handler, as the proxy answers it: served here, the machine would register
+  on an instance its owner's pages never reach. Off, it is served as before.
+- **Metrics** are `agentrq_cluster_*`, built in `newClusterMetrics`, which
+  `New` calls only in cluster mode: a nil `*clusterMetrics` is how a piece
+  built before the node knows cluster mode is off.
+
 Where the next slices plug in: A1 (release) adds
 `POST /internal/v1/accounts/{id}/release` and calls `owned.Release`; A2 and
 A3 forward through `clusterNode.proxy` only for accounts `owned.Owns` is false

@@ -64,6 +64,10 @@ type GitSyncController interface {
 	// restart loses no push. Without a queue, or a push service, changes
 	// queue nothing.
 	StartGitSync(ctx context.Context) error
+	// GitSyncJoined queues the account again if its last push failed, and
+	// reports whether it did: in cluster mode, when the account is routed
+	// to this instance, in place of StartGitSync's retry of every account.
+	GitSyncJoined(ctx context.Context, userID int64) (bool, error)
 	// GitSyncChanged queues a push of the synced workspaces the account's
 	// skills or memory reach, its own and its teams', after they changed.
 	// Only the workspaces whose skills or memory differ from their last push
@@ -287,6 +291,9 @@ func (c *controller) StartGitSync(ctx context.Context) error {
 	for range gitSyncWorkers {
 		go c.runGitSync(ctx)
 	}
+	if c.gitSyncOnJoin {
+		return nil
+	}
 	ids, err := c.repository.ListFailedGitSyncAccounts(ctx)
 	if err != nil {
 		return err
@@ -295,6 +302,18 @@ func (c *controller) StartGitSync(ctx context.Context) error {
 		c.GitSyncChanged(ctx, id)
 	}
 	return nil
+}
+
+func (c *controller) GitSyncJoined(ctx context.Context, userID int64) (bool, error) {
+	if !c.gitSyncStarted.Load() {
+		return false, nil
+	}
+	failed, err := c.repository.HasFailedGitSync(ctx, userID)
+	if err != nil || !failed {
+		return false, err
+	}
+	c.GitSyncChanged(ctx, userID)
+	return true, nil
 }
 
 // GitSyncChanged queues the account once: while it waits, more changes join
