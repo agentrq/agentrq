@@ -109,7 +109,7 @@ func New(p Params) Service {
 	return &service{
 		base:    strings.TrimSuffix(p.ProxyURL, "/"),
 		auth:    p.Auth,
-		client:  &http.Client{Timeout: timeout, Transport: transport},
+		client:  &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: noRedirects},
 		observe: observe,
 	}
 }
@@ -125,6 +125,12 @@ func newTransport() *http.Transport {
 		IdleConnTimeout:       90 * time.Second,
 		ResponseHeaderTimeout: DefaultTimeout,
 	}
+}
+
+// noRedirects hands a redirect back as the answer: following one would send
+// a signed internal call to wherever the Location points.
+func noRedirects(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 func (s *service) Route(ctx context.Context, req Request) (*Response, error) {

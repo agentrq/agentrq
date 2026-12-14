@@ -110,12 +110,22 @@ func TestEveryVectorThroughTheListener(t *testing.T) {
 func TestNoPathIsReachedUnsigned(t *testing.T) {
 	app := newInternalApp(clusterauth.New(clusterauth.Params{Secret: "internalapi-test-secret-0123456789ab"}), nil)
 	for _, path := range []string{"/internal/v1/ping", "/internal/v1/accounts/1/release", "/", "/metrics"} {
+		// No protocol header at all is a protocol this side does not know.
 		res, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
 		if err != nil {
 			t.Fatal(err)
 		}
+		if res.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s with no headers = %d", path, res.StatusCode)
+		}
+		// Protocol 1 and nothing else is unsigned.
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set(clusterauth.HeaderProtocol, clusterauth.Protocol)
+		if res, err = app.Test(req); err != nil {
+			t.Fatal(err)
+		}
 		if res.StatusCode != http.StatusUnauthorized {
-			t.Errorf("%s = %d", path, res.StatusCode)
+			t.Errorf("%s unsigned = %d", path, res.StatusCode)
 		}
 	}
 }

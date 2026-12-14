@@ -24,8 +24,9 @@ The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
   address**, so its middleware wraps *outside* `clientip`, which rewrites
   `RemoteAddr` to the client. It wraps the whole router, so the mux routes
   (SSE, WebSockets) are recorded as well as Fiber's.
-- **Calls to the proxy** go through `service/clusterclient`, whose transport
-  never uses `HTTPS_PROXY`.
+- **Calls to the proxy** go through `service/clusterclient`, which never
+  uses `HTTPS_PROXY` and never follows a redirect: either would carry a
+  signed internal call somewhere else.
 
 Where the next slices plug in: A1 (release) adds
 `POST /internal/v1/accounts/{id}/release` and calls `owned.Release`; A2 and

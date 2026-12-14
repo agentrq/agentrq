@@ -48,7 +48,8 @@ const (
 type Reason string
 
 const (
-	// ReasonProtocol: the protocol header names a version other than 1.
+	// ReasonProtocol: the protocol header is absent or names a version
+	// other than 1.
 	ReasonProtocol Reason = "protocol"
 	// ReasonMissing: a required header is absent.
 	ReasonMissing Reason = "missing"
@@ -152,11 +153,8 @@ func (s *service) Sign(_ context.Context, method, target, account string, body [
 }
 
 func (s *service) Verify(_ context.Context, method, target string, header http.Header, body []byte) error {
-	protocol := header.Get(HeaderProtocol)
-	if protocol == "" {
-		return &Refusal{Status: http.StatusUnauthorized, Reason: ReasonMissing}
-	}
-	if protocol != Protocol {
+	// No protocol header is a protocol this side does not know.
+	if header.Get(HeaderProtocol) != Protocol {
 		return &Refusal{Status: http.StatusBadRequest, Reason: ReasonProtocol}
 	}
 	from, ts, sig := header.Get(HeaderFrom), header.Get(HeaderTime), header.Get(HeaderSignature)
@@ -174,8 +172,9 @@ func (s *service) Verify(_ context.Context, method, target string, header http.H
 	given := []byte(sig)
 	// Both secrets are always tried, so the time taken does not tell which
 	// one matched.
-	current := hmac.Equal(given, []byte(signaturePrefix+signature(s.secret, canonical)))
-	previous := s.previous != "" && hmac.Equal(given, []byte(signaturePrefix+signature(s.previous, canonical)))
+	// A secret too short to be one never verifies, however it got here.
+	current := len(s.secret) >= MinSecretBytes && hmac.Equal(given, []byte(signaturePrefix+signature(s.secret, canonical)))
+	previous := len(s.previous) >= MinSecretBytes && hmac.Equal(given, []byte(signaturePrefix+signature(s.previous, canonical)))
 	if !current && !previous {
 		return &Refusal{Status: http.StatusUnauthorized, Reason: ReasonSignature}
 	}

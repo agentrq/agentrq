@@ -175,3 +175,28 @@ func TestTheDefaults(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// A redirect is the answer, a refused one: the signed call never goes on to
+// the Location.
+func TestARedirectIsNotFollowed(t *testing.T) {
+	followed := false
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { followed = true }))
+	defer elsewhere.Close()
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+"/steal", http.StatusTemporaryRedirect)
+	}))
+	defer proxy.Close()
+	var o observed
+	res, err := New(Params{ProxyURL: proxy.URL, Auth: signer(), Observe: o.observe}).
+		Route(context.Background(), Request{Account: "1", Path: "/internal/v1/deliver", Body: []byte(`{}`)})
+	var status *StatusError
+	if !errors.As(err, &status) || status.Status != http.StatusTemporaryRedirect || res == nil || res.Status != http.StatusTemporaryRedirect {
+		t.Fatalf("res = %+v, err = %v", res, err)
+	}
+	if followed {
+		t.Error("the redirect was followed")
+	}
+	if o.all() != ResultRefused {
+		t.Errorf("observed %q", o.all())
+	}
+}

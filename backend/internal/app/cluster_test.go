@@ -143,10 +143,20 @@ func TestCheckClusterNamesWhatIsMissing(t *testing.T) {
 		{name: "short previous", env: map[string]string{"AGENTRQ_CLUSTER_SECRET_PREVIOUS": "old"}, want: "cluster.secretPrevious (AGENTRQ_CLUSTER_SECRET_PREVIOUS)"},
 		{name: "no internal address", env: map[string]string{"AGENTRQ_CLUSTER_INTERNAL_ADDR": ""}, want: "cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR)"},
 		{name: "no port", env: map[string]string{"AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5"}, want: "cluster.internalAddr"},
+		{name: "no trusted proxies", env: map[string]string{"AGENTRQ_TRUSTED_PROXIES": " "}, want: "network.trustedProxies (AGENTRQ_TRUSTED_PROXIES)"},
+		{name: "the public port", env: map[string]string{"PORT": "3000", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:3000"}, want: "cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must not use a public port (3000)"},
+		{name: "the TLS port", env: map[string]string{"PORT": "3000", "AGENTRQ_SSL_ENABLED": "true", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:443"}, want: "must not use a public port (3000, 80, 443)"},
+		{name: "the plain port of TLS", env: map[string]string{"PORT": "3000", "AGENTRQ_SSL_ENABLED": "true", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:80"}, want: "must not use a public port"},
+		{name: "443 without TLS", env: map[string]string{"PORT": "3000", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:443"}},
 		{name: "no proxy", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": ""}, want: "cluster.proxyUrl (AGENTRQ_CLUSTER_PROXY_URL)"},
 		{name: "proxy not http", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "rp.internal:9091"}, want: "cluster.proxyUrl"},
 		{name: "proxy not a URL", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://bad\x7f"}, want: "cluster.proxyUrl"},
 		{name: "a 32-byte secret is enough", env: map[string]string{"AGENTRQ_CLUSTER_SECRET": strings.Repeat("s", 32), "AGENTRQ_CLUSTER_SECRET_PREVIOUS": strings.Repeat("p", 32)}},
+		{name: "proxy with a path", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://rp.internal:9091/base"}, want: "cluster.proxyUrl (AGENTRQ_CLUSTER_PROXY_URL) must be an http(s) URL with no path"},
+		{name: "proxy with a query", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://rp.internal:9091?x=1"}, want: "cluster.proxyUrl"},
+		{name: "proxy with a fragment", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://rp.internal:9091#x"}, want: "cluster.proxyUrl"},
+		{name: "proxy with credentials", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://u:p@rp.internal:9091"}, want: "cluster.proxyUrl"},
+		{name: "proxy with a trailing slash", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://rp.internal:9091/"}},
 		{name: "https proxy", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "https://rp.internal"}},
 		{name: "store name in any case", change: map[string][]byte{"hooks": []byte(`{"storage":" S3 "}`)}},
 	} {
@@ -176,6 +186,7 @@ func checkClusterWith(t *testing.T, env map[string]string, change map[string][]b
 	t.Setenv("AGENTRQ_CLUSTER_INTERNAL_ADDR", "10.0.0.5:9090")
 	t.Setenv("AGENTRQ_CLUSTER_PROXY_URL", "http://rp.internal:9091")
 	t.Setenv("AGENTRQ_CLUSTER_SECRET", testClusterSecret)
+	t.Setenv("AGENTRQ_TRUSTED_PROXIES", "10.0.0.2")
 	for k, v := range env {
 		t.Setenv(k, v)
 	}
@@ -211,6 +222,7 @@ func TestCheckClusterNamesABlockItCannotRead(t *testing.T) {
 	base := bundledConfig(t)
 	cfg := Config{Cluster: clusterBlock("10.0.0.5:9090")}
 	cfg.Idgen.Node = 7
+	cfg.Network.TrustedProxies = "10.0.0.2"
 	ready, _ := config.Overlay(base, clusterReady)
 	for key, want := range map[string]string{"postgres": "cluster: postgres: bad yaml", "skills": "cluster: skills: bad yaml", "s3": "cluster: s3.endpoint and s3.bucket"} {
 		if err := checkCluster(cfg, failingPopulate{ready, key}); err == nil || !strings.HasPrefix(err.Error(), want) {
@@ -309,7 +321,7 @@ func TestClusterModeOn(t *testing.T) {
 	if code, body := ping(true); code != http.StatusOK || body != `{"instanceId":"agentrq-0","protocol":"1"}` {
 		t.Errorf("signed ping = %d %s", code, body)
 	}
-	if code, body := ping(false); code != http.StatusUnauthorized || body != "" {
+	if code, body := ping(false); code != http.StatusBadRequest || body != `{"error":"cluster_protocol_unsupported"}` {
 		t.Errorf("unsigned ping = %d %q", code, body)
 	}
 
@@ -332,6 +344,9 @@ func TestClusterModeOn(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/workspaces", nil)
 	req.RemoteAddr = "198.51.100.7:40000"
 	req.Header.Set(clusterauth.HeaderAccount, "99")
+	// Naming the proxy in the forwarding headers does not make it the proxy.
+	req.Header.Set("X-Real-IP", "127.0.0.1")
+	req.Header.Set("X-Forwarded-For", "127.0.0.1")
 	a.server.(http.Handler).ServeHTTP(httptest.NewRecorder(), req)
 	if a.cluster.owned.Owns(99) {
 		t.Error("an account from an untrusted peer was recorded")
@@ -345,7 +360,7 @@ func TestClusterModeOn(t *testing.T) {
 	for _, want := range []string{
 		"agentrq_cluster_owned_accounts{app_version=",
 		`agentrq_cluster_internal_refusals_total{app_version=`,
-		`reason="missing"} 1`,
+		`reason="protocol"} 1`,
 	} {
 		if !strings.Contains(metrics, want) {
 			t.Errorf("metrics lack %s", want)

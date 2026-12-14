@@ -11,6 +11,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,12 +87,28 @@ func checkCluster(cfg Config, c config.Service) error {
 		return fmt.Errorf("cluster: cluster.secret (AGENTRQ_CLUSTER_SECRET) must be at least %d bytes", clusterauth.MinSecretBytes)
 	case cl.SecretPrevious != "" && len(cl.SecretPrevious) < clusterauth.MinSecretBytes:
 		return fmt.Errorf("cluster: cluster.secretPrevious (AGENTRQ_CLUSTER_SECRET_PREVIOUS) must be at least %d bytes when set", clusterauth.MinSecretBytes)
+	case strings.TrimSpace(cfg.Network.TrustedProxies) == "":
+		// The owned set believes the proxy's stamp only from a trusted peer.
+		return errors.New("cluster: network.trustedProxies (AGENTRQ_TRUSTED_PROXIES) must name agentrq-rp's addresses")
 	}
-	if _, _, err := net.SplitHostPort(cl.InternalAddr); err != nil {
+	_, port, err := net.SplitHostPort(cl.InternalAddr)
+	if err != nil {
 		return fmt.Errorf("cluster: cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must be a host:port: %q", cl.InternalAddr)
 	}
-	if u, err := url.Parse(cl.ProxyURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf("cluster: cluster.proxyUrl (AGENTRQ_CLUSTER_PROXY_URL) must be an http(s) URL: %q", cl.ProxyURL)
+	// The public server listens on every interface: a port it uses would put
+	// /internal/v1/* on the public address.
+	public := []string{strconv.Itoa(cfg.App.Port)}
+	if cfg.SSL.Enabled {
+		public = append(public, "80", "443")
+	}
+	if slices.Contains(public, port) {
+		return fmt.Errorf("cluster: cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must not use a public port (%s): %q", strings.Join(public, ", "), cl.InternalAddr)
+	}
+	// No path, query or fragment: the client signs /internal/v1/route as the
+	// target, so anything before it would differ from what is sent.
+	if u, err := url.Parse(cl.ProxyURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		strings.TrimSuffix(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return fmt.Errorf("cluster: cluster.proxyUrl (AGENTRQ_CLUSTER_PROXY_URL) must be an http(s) URL with no path, such as http://rp:9091: %q", cl.ProxyURL)
 	}
 	return nil
 }

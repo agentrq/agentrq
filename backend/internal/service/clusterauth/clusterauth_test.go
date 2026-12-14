@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -181,5 +182,24 @@ func TestUnixSecondsRefusesWhatCouldOverflow(t *testing.T) {
 	}
 	if _, ok := unixSeconds("12 3"); ok {
 		t.Error("a space read")
+	}
+}
+
+// A short secret never verifies, not even a signature made with it: only
+// checkCluster stands between a config and New.
+func TestAShortSecretNeverVerifies(t *testing.T) {
+	now := func() time.Time { return time.Unix(1765720000, 0) }
+	for _, p := range []Params{{Secret: ""}, {Secret: "short"}, {Secret: strings.Repeat("s", MinSecretBytes-1)}, {Secret: strings.Repeat("c", MinSecretBytes), Previous: "short"}} {
+		short := p.Secret
+		if p.Previous != "" {
+			short = p.Previous
+		}
+		h := New(Params{Secret: short, From: "proxy:rp-0", Now: now}).Sign(context.Background(), "GET", "/internal/v1/ping", "", nil)
+		p.Now = now
+		err := New(p).Verify(context.Background(), "GET", "/internal/v1/ping", h, nil)
+		var refusal *Refusal
+		if !errors.As(err, &refusal) || refusal.Reason != ReasonSignature {
+			t.Errorf("secret %q previous %q: err = %v", p.Secret, p.Previous, err)
+		}
 	}
 }

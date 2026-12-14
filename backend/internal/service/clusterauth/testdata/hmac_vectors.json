@@ -793,7 +793,7 @@
     },
     {
       "name": "missing_protocol",
-      "description": "A call with no protocol header is not a cluster call: 401.",
+      "description": "No protocol header is a protocol this side does not know: 400 with the same JSON body as an unknown one, before anything else is checked.",
       "now": 1765720000,
       "verifier": {
         "secret": "agentrq-cluster-vectors-current-secret-0000000001",
@@ -822,10 +822,12 @@
         }
       },
       "expect": {
-        "status": 401,
-        "body": null
+        "status": 400,
+        "body": {
+          "error": "cluster_protocol_unsupported"
+        }
       },
-      "reason": "missing"
+      "reason": "protocol"
     },
     {
       "name": "missing_signature",
