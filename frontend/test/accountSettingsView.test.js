@@ -4,7 +4,8 @@
 
 /**
  * The account settings page, mounted: its tabs follow ?tab=, the clock is
- * picked and saved at once (and put back when refused), the Presets tab
+ * picked and saved at once (and put back when refused), Notifications
+ * silences toasts on this device, the Presets tab
  * keeps the account's own presets, Connections is there only when the admin
  * set up GitHub or GitLab, and Profile shows who the account is and downloads
  * its data.
@@ -141,6 +142,19 @@ describe('the account settings page', () => {
     await settle()
     expect(createAccountPreset).toHaveBeenCalledWith('retro', 'run the retro')
     expect(el.querySelectorAll('[data-test=preset-row]').length).toBe(2)
+  })
+
+  it('silences toasts in every workspace on this device from the Notifications tab', async () => {
+    const { isToastSilenced } = await import('../src/composables/useToastSilence')
+    const { q } = await mount()
+    q('settings-tab-notifications').click()
+    await settle()
+    expect(replace).toHaveBeenCalledWith({ path: '/settings', query: { tab: 'notifications' } })
+    expect(q('settings-notifications')).not.toBeNull()
+    q('toast-silence-start').click()
+    await settle()
+    expect(q('toast-silence-until')).not.toBeNull()
+    expect(isToastSilenced({ kind: 'reply', workspaceId: 'any' })).toBe(true)
   })
 
   it('opens General for a tab it does not have', async () => {

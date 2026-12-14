@@ -595,6 +595,7 @@ import { offerHomeScreen } from './utils/iosHomeScreen'
 import { canInstall, promptInstall } from './utils/installPrompt'
 import { followLaunchShortcut } from './utils/launchShortcut'
 import { toastFor, createPresenceToasts } from './composables/useStreamToasts'
+import { isToastSilenced } from './composables/useToastSilence'
 import { createHiddenTabNotifier, pageUnattended, showSystemNotification } from './composables/useHiddenTabNotifications'
 import Toast from './components/Toast.vue'
 import DeleteModal from './components/DeleteModal.vue'
@@ -1104,7 +1105,11 @@ const closeOverlaysOnEscape = (e) => {
 const { connect, disconnect, isConnected, onEvent } = useEventBus(undefined, { buffer: false, isPublicPage: () => isLoginPage.value })
 
 // A stream toast names the workspace it happened in, as the card's eyebrow.
-const showStreamToast = (toast) => notifyEvent(toast, workspaceStore.getWorkspace(toast.workspaceId)?.name ?? '')
+// Held back while this device has silenced its kind, for the account or the workspace.
+const showStreamToast = (toast) => {
+  if (isToastSilenced(toast)) return
+  notifyEvent(toast, workspaceStore.getWorkspace(toast.workspaceId)?.name ?? '')
+}
 
 // The same news as a system notification while nobody is looking at the tab,
 // where a toast goes unseen. Not when Web Push already brings it.
