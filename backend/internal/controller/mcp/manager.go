@@ -59,6 +59,25 @@ func (m *Manager) Remove(workspaceID int64) {
 	}
 }
 
+// RemoveAccount tears down every server of the workspaces userID owns, as
+// Remove does one, and returns how many it removed: the account moved to
+// another instance, and a server left here would poll and offer its tasks.
+func (m *Manager) RemoveAccount(userID string) int {
+	m.mu.Lock()
+	var removed []*WorkspaceServer
+	for id, srv := range m.servers {
+		if srv != nil && srv.userID == userID {
+			removed = append(removed, srv)
+			delete(m.servers, id)
+		}
+	}
+	m.mu.Unlock()
+	for _, srv := range removed {
+		srv.Close()
+	}
+	return len(removed)
+}
+
 // IsAgentConnected returns true if any agent is currently connected to the workspace server.
 func (m *Manager) IsAgentConnected(workspaceID int64) bool {
 	m.mu.RLock()
