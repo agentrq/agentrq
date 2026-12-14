@@ -5,7 +5,7 @@
 package api
 
 type (
-	// ClusterPing answers agentrq-rp's GET /internal/v1/ping: which instance
+	// ClusterPing answers the cluster proxy's GET /internal/v1/ping: which instance
 	// it reached, and the protocol it speaks.
 	ClusterPing struct {
 		InstanceID string `json:"instanceId"`

@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-// Package internalapi serves /internal/v1/*, the calls agentrq-rp makes to
+// Package internalapi serves /internal/v1/*, the calls the cluster proxy makes to
 // this instance in cluster mode, on a listener of its own on a private
 // address. Every call is verified before any route sees it.
 package internalapi
@@ -28,7 +28,7 @@ const (
 	ErrorAccountMismatch = "cluster_account_mismatch"
 )
 
-// ReleaseFunc lets go of an account the proxy moved elsewhere, and says
+// ReleaseFunc lets go of an account that moved elsewhere, and says
 // how many native ACP links and MCP workspace servers it ended.
 type ReleaseFunc func(ctx context.Context, account int64) (acpLinks, mcpServers int)
 
@@ -56,7 +56,7 @@ type Handler struct {
 }
 
 // New puts the verification in front of every route of p.Router, then the
-// routes. Later slices add theirs to the group New returns.
+// routes. Other routes are added to the group New returns.
 func New(p Params) (*Handler, fiber.Router) {
 	h := &Handler{auth: p.Auth, instanceID: p.InstanceID, onRefuse: p.OnRefuse, release: p.Release, connections: p.Connections}
 	if h.onRefuse == nil {

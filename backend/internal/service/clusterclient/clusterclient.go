@@ -2,9 +2,9 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-// Package clusterclient makes this instance's signed calls to the cluster proxy:
-// POST /internal/v1/route, which hands each one to the instance that owns
-// the account, and the proxy's own GET routes, such as its fan-outs.
+// Package clusterclient makes this instance's signed calls through the
+// cluster proxy: to the instance that owns an account, and to the proxy's
+// own GET routes, such as its fan-outs.
 package clusterclient
 
 import (
@@ -78,7 +78,7 @@ type Service interface {
 
 // Params sets up a Service.
 type Params struct {
-	// ProxyURL is the proxy's internal base URL, such as http://rp:9091.
+	// ProxyURL is the proxy's internal base URL, such as http://proxy:9091.
 	ProxyURL string
 	Auth     clusterauth.Service
 	// Timeout bounds one call; zero is DefaultTimeout.
