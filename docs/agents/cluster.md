@@ -110,9 +110,15 @@ serves, and the signed calls it accepts and makes.
   request, and deletes it at shutdown (`controller/clusterconnections`).
   Admin stats sum the rows written in the last 45 s; an older one is listed
   in `cluster.missing`, with `cluster.partial` set, and an unreadable
-  database answers this instance's own count, partial. A failed write, read
-  or delete is counted in `agentrq_cluster_stream_counts_total{op, result}`,
-  never fatal. The `cluster` object is absent off cluster mode.
+  database answers this instance's own count, partial. **Age is the
+  database's clock, never an instance's**: `updated_at` is
+  `CURRENT_TIMESTAMP`, and a read judges it by the database's now, as
+  instances' clocks may disagree. A row 10 min old is an instance gone
+  without a clean shutdown: left out, and pruned after each write, or it
+  stays missing for good. The shutdown delete has its own timeout, since the
+  drain may have spent shutdown's. A failed write, prune, read or delete is
+  counted in `agentrq_cluster_stream_counts_total{op, result}`, never fatal.
+  The `cluster` object is absent off cluster mode.
 - **The table exists only in cluster mode**: `New` migrates it, under the
   migration lock, outside `model.Migrated`. Off, nothing writes or ticks.
 - **Account keys are decimal in the row, base62 in `ConnectionsByUser`**:

@@ -7,7 +7,6 @@ package model
 import (
 	"encoding/json"
 	"strconv"
-	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/mustafaturan/monoflake"
@@ -16,8 +15,9 @@ import (
 // FromConnectionsByUserToClusterStreamCountModel is an instance's row: its
 // streams by base62 user id, as mcp.Manager.ConnectionsByUser keys them,
 // stored by decimal account key. A key that is no user id names no account,
-// and is left out rather than stored as "0".
-func FromConnectionsByUserToClusterStreamCountModel(instanceID string, byUser map[string]int, at time.Time) model.ClusterStreamCount {
+// and is left out rather than stored as "0". UpdatedAt is left for the
+// database's clock.
+func FromConnectionsByUserToClusterStreamCountModel(instanceID string, byUser map[string]int) model.ClusterStreamCount {
 	byAccount := make(map[string]int, len(byUser))
 	for userID, n := range byUser {
 		if account := monoflake.IDFromBase62(userID).Int64(); account > 0 {
@@ -25,7 +25,7 @@ func FromConnectionsByUserToClusterStreamCountModel(instanceID string, byUser ma
 		}
 	}
 	b, _ := json.Marshal(byAccount)
-	return model.ClusterStreamCount{InstanceID: instanceID, ByAccount: string(b), UpdatedAt: at}
+	return model.ClusterStreamCount{InstanceID: instanceID, ByAccount: string(b)}
 }
 
 // FromClusterStreamCountModelToConnectionsByUser reads a row's streams back

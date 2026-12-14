@@ -196,7 +196,7 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 
 // newClusterConnections counts the agent streams on every instance from
 // the counts each writes to the database, and writes this instance's,
-// local's, once the node serves. Each write, read and delete is counted by
+// local's, once the node serves. Each write, prune, read and delete is counted by
 // result in m.
 func newClusterConnections(cl ClusterConfig, store clusterconnections.Store, local func() map[string]int, m *clusterMetrics) *clusterconnections.Counts {
 	return clusterconnections.New(clusterconnections.Params{
@@ -318,9 +318,9 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	}, []string{"result"})
 	m.streamCounts = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "agentrq_cluster_stream_counts_total",
-		Help: "Agent stream counts in the shared database, by op and result: write, this instance's every 15 s; read, every instance's for admin stats; delete, this instance's at shutdown; each ok or error.",
+		Help: "Agent stream counts in the shared database, by op and result: write, this instance's every 15 s; prune, after each write, of counts not written for 10 min; read, every instance's for admin stats; delete, this instance's at shutdown; each ok or error.",
 	}, []string{"op", "result"})
-	for _, op := range []string{clusterconnections.OpWrite, clusterconnections.OpRead, clusterconnections.OpDelete} {
+	for _, op := range []string{clusterconnections.OpWrite, clusterconnections.OpPrune, clusterconnections.OpRead, clusterconnections.OpDelete} {
 		for _, result := range []string{clusterconnections.ResultOK, clusterconnections.ResultError} {
 			m.streamCounts.WithLabelValues(op, result)
 		}

@@ -141,7 +141,8 @@ type Repository interface {
 	// Cluster mode's agent stream counts, one row per instance.
 	SaveClusterStreamCount(ctx context.Context, row model.ClusterStreamCount) error
 	DeleteClusterStreamCount(ctx context.Context, instanceID string) error
-	ListClusterStreamCounts(ctx context.Context) ([]model.ClusterStreamCount, error)
+	DeleteClusterStreamCountsOlderThan(ctx context.Context, age time.Duration) error
+	ListClusterStreamCounts(ctx context.Context) ([]model.ClusterStreamCount, time.Time, error)
 	GetWorkspaceGitSync(ctx context.Context, userID, workspaceID int64) (model.WorkspaceGitSync, error)
 	SaveWorkspaceGitSync(ctx context.Context, row model.WorkspaceGitSync) error
 	ListWorkspaceGitSyncs(ctx context.Context, userID int64) ([]model.WorkspaceGitSync, error)

@@ -7,7 +7,6 @@ package model
 import (
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
@@ -16,12 +15,11 @@ import (
 // one account summed, and a key that is no user id is left out, never
 // stored as account "0".
 func TestFromConnectionsByUserToClusterStreamCountModel(t *testing.T) {
-	at := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
-	got := FromConnectionsByUserToClusterStreamCountModel("agentrq-0", map[string]int{"0Zdhll2UkRl": 2, "Zdhll2UkRl": 1, "00000000007": 4, "": 5}, at)
-	if want := (model.ClusterStreamCount{InstanceID: "agentrq-0", ByAccount: `{"482467435371298817":3,"7":4}`, UpdatedAt: at}); got != want {
+	got := FromConnectionsByUserToClusterStreamCountModel("agentrq-0", map[string]int{"0Zdhll2UkRl": 2, "Zdhll2UkRl": 1, "00000000007": 4, "": 5})
+	if want := (model.ClusterStreamCount{InstanceID: "agentrq-0", ByAccount: `{"482467435371298817":3,"7":4}`}); got != want {
 		t.Errorf("row = %+v, want %+v", got, want)
 	}
-	if got := FromConnectionsByUserToClusterStreamCountModel("agentrq-0", nil, at); got.ByAccount != `{}` {
+	if got := FromConnectionsByUserToClusterStreamCountModel("agentrq-0", nil); got.ByAccount != `{}` {
 		t.Errorf("none = %s", got.ByAccount)
 	}
 }
