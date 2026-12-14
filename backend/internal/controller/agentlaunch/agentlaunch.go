@@ -91,6 +91,9 @@ type (
 		// this instance.
 		mu        sync.Mutex
 		launching map[launchKey]struct{}
+		// starting counts each user's launches in flight past the
+		// license's agent limit, which the session rows do not show yet.
+		starting map[string]int
 	}
 
 	// launchKey is what one launch at a time holds: a workspace, and the
@@ -242,9 +245,12 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 		if err != nil {
 			return nil, err
 		}
-		if n >= max {
-			return nil, busy(fmt.Sprintf("%d agents already running on your machines, and this server's license allows %d at once", n, max))
+		// The account's launches in flight count too, or parallel launches
+		// in its workspaces would all pass the same count.
+		if n, ok := l.holdSeat(rq.UserID, n, max); !ok {
+			return nil, busy(fmt.Sprintf("%d agents already running or starting on your machines, and this server's license allows %d at once", n, max))
 		}
+		defer l.freeSeat(rq.UserID)
 	}
 	machine, err := l.Crud.GetMachine(ctx, entity.GetMachineRequest{UserID: rq.UserID, MachineID: rq.MachineID})
 	if err != nil {
@@ -424,6 +430,32 @@ func (l *Launcher) release(key launchKey) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.launching, key)
+}
+
+// holdSeat takes one of a user's running-agent seats for a launch in flight,
+// unless the running agents and the launches already in flight fill them; it
+// answers how many those are. Held on this instance; a launch that has just
+// written its session row may count twice until freeSeat, never not at all.
+func (l *Launcher) holdSeat(userID string, running, max int) (int, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := running + l.starting[userID]
+	if n >= max {
+		return n, false
+	}
+	if l.starting == nil {
+		l.starting = map[string]int{}
+	}
+	l.starting[userID]++
+	return n, true
+}
+
+func (l *Launcher) freeSeat(userID string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.starting[userID]--; l.starting[userID] <= 0 {
+		delete(l.starting, userID)
+	}
 }
 
 // Stop asks the machines running a workspace's agents to stop them: the one

@@ -27,14 +27,15 @@ func serve(h http.Handler, path string) *httptest.ResponseRecorder {
 
 func TestALockedServerRefusesTheUsersAPIAndTheAgents(t *testing.T) {
 	h := New(state{Edition: license.Commercial, Status: license.StatusExpired, Locked: true}, "mcp.example.com")(ok)
-	for _, p := range []string{"/api/v1/workspaces", "/api/acp/v1", "/api/v1/daemon/connect", "/mcp", "/mcp/abc"} {
+	for _, p := range []string{"/api/v1/workspaces", "/API/v1/Workspaces", "/api/acp/v1", "/api/v1/daemon/connect", "/mcp", "/mcp/abc",
+		"/slack/events", "/slack/commands", "/slack/interactions", "/slack/oauth/callback"} {
 		rec := serve(h, p)
 		if rec.Code != http.StatusForbidden || rec.Header().Get(Header) != "locked" ||
 			rec.Body.String() != `{"error":{"message":"This server's license has expired. Ask the server's admin to renew it.","code":403}}`+"\n" {
 			t.Errorf("%s = %d %q %s", p, rec.Code, rec.Header().Get(Header), rec.Body)
 		}
 	}
-	for _, p := range []string{"/api/v1/auth/user", "/api/v1/auth/refresh", "/admin/v1/license", "/auth/admin/login", "/", "/workspaces", "/mcpx"} {
+	for _, p := range []string{"/api/v1/auth/user", "/API/v1/Auth/refresh", "/admin/v1/license", "/auth/admin/login", "/", "/workspaces", "/mcpx"} {
 		if rec := serve(h, p); rec.Code != http.StatusTeapot {
 			t.Errorf("%s = %d, want it through", p, rec.Code)
 		}

@@ -99,8 +99,9 @@ type Host struct {
 	LicenseKey string
 	// LicenseEdition is the license the admin chose the server runs under:
 	// agplv3, polyform-noncommercial or commercial, and empty until one is
-	// chosen. Like LicenseKey, it is read when the add-on is built: a change
-	// reaches the add-on at the next start.
+	// chosen. It says nothing of the key: an add-on that needs a licensed
+	// edition checks its key too. Like LicenseKey, it is read when the
+	// add-on is built: a change reaches the add-on at the next start.
 	LicenseEdition string
 	// UserID is the signed-in user's id, in a request to one of the add-on's
 	// routes.

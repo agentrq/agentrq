@@ -1011,6 +1011,9 @@ type (
 		Email   string
 		Name    string
 		Picture string
+		// Root is the server's root administrator, whom the license's
+		// account limit never keeps out: it is how a full server is run.
+		Root bool
 	}
 
 	FindOrCreateUserResponse struct {

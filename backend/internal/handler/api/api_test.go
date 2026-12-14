@@ -933,7 +933,11 @@ func TestSignInIssuesBothCookies(t *testing.T) {
 		rootLoginEnabled: true,
 		rootToken:        "root-secret",
 		crud: &mockCrudController{
-			findOrCreateUserFunc: func(context.Context, entity.FindOrCreateUserRequest) (*entity.FindOrCreateUserResponse, error) {
+			findOrCreateUserFunc: func(_ context.Context, rq entity.FindOrCreateUserRequest) (*entity.FindOrCreateUserResponse, error) {
+				// The root administrator, whom the license's account limit never keeps out.
+				if !rq.Root {
+					return nil, errors.New("root sign-in did not say it is root")
+				}
 				return &entity.FindOrCreateUserResponse{User: entity.User{ID: 1, Email: "root@agentrq.local"}}, nil
 			},
 		},

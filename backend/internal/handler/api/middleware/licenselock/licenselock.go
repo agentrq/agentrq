@@ -68,17 +68,18 @@ func New(lic Stater, mcpHost string) func(http.Handler) http.Handler {
 }
 
 // guarded is a request the lock refuses: the users' API, but for its sign-in
-// and session routes, which the app shows the lock from, and the agents'
-// MCP servers, which include every path on CoreMCP's own host: it serves
-// MCP at "/", which the paths alone would let through.
+// and session routes, which the app shows the lock from; Slack, where users
+// work too; and the agents' MCP servers, which include every path on
+// CoreMCP's own host: it serves MCP at "/", which the paths alone would let
+// through. The path is compared in lower case, as Fiber routes it.
 func guarded(r *http.Request, mcpHost string) bool {
-	path := r.URL.Path
+	path := strings.ToLower(r.URL.Path)
 	switch {
 	case mcpHost != "" && hostOf(r.Host) == mcpHost:
 		return true
 	case strings.HasPrefix(path, "/api/v1/auth/"):
 		return false
-	case strings.HasPrefix(path, "/api/"), path == "/mcp", strings.HasPrefix(path, "/mcp/"):
+	case strings.HasPrefix(path, "/api/"), strings.HasPrefix(path, "/slack/"), path == "/mcp", strings.HasPrefix(path, "/mcp/"):
 		return true
 	}
 	return false

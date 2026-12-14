@@ -542,11 +542,28 @@ func TestLaunch_TheLicenseLimitsRunningAgents(t *testing.T) {
 	l.License = limits{MaxRunningAgentsPerUser: 2}
 	crud.liveAgents = 2
 	_, err := l.Launch(context.Background(), request("claude-code"))
-	wantRefusal(t, err, entity.ErrLaunchBusy, "2 agents already running on your machines, and this server's license allows 2 at once")
+	wantRefusal(t, err, entity.ErrLaunchBusy, "2 agents already running or starting on your machines, and this server's license allows 2 at once")
 
 	crud.liveAgents = 1
 	if _, err := l.Launch(context.Background(), request("claude-code")); err != nil {
 		t.Fatalf("under the limit: %v", err)
+	}
+
+	if len(l.starting) != 0 {
+		t.Fatalf("a launch left its seat held: %v", l.starting)
+	}
+
+	// A launch in flight holds its seat until its session row is written:
+	// parallel launches in other workspaces count it.
+	rq := request("claude-code")
+	if _, ok := l.holdSeat(rq.UserID, 1, 2); !ok {
+		t.Fatal("the first seat")
+	}
+	_, err = l.Launch(context.Background(), rq)
+	wantRefusal(t, err, entity.ErrLaunchBusy, "2 agents already running or starting on your machines, and this server's license allows 2 at once")
+	l.freeSeat(rq.UserID)
+	if len(l.starting) != 0 {
+		t.Fatalf("seats left held: %v", l.starting)
 	}
 
 	boom := errors.New("boom")
