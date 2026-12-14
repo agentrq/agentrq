@@ -4,11 +4,12 @@
   SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 -->
 
-<!-- The controls at the right of a team page's title, like a workspace's own:
-     the find-task hint, the task lists by status and the board, then
-     analytics and skills,
-     the current one pressed. All for the team workspace in ?workspace=, or
-     the whole team. Skills only with a workspace: a team has none of its own. -->
+<!-- The controls at the right of a team page's title, in a workspace's own
+     order: the find-task hint, the task lists by status and the board, then
+     analytics, skills and settings, the current one pressed. All for the team
+     workspace in ?workspace=, or the whole team. Skills and settings only with
+     a workspace: a team has none of its own. The slot is the row's end, where
+     a workspace has New Task. -->
 <template>
   <div class="flex items-center gap-2 shrink-0">
     <span class="hidden @min-[64rem]:flex items-center gap-1.5 mr-1 text-gray-400 dark:text-zinc-500 select-none">
@@ -25,13 +26,17 @@
 
     <ToolbarIconButton v-for="b in buttons" :key="b.id" :data-test="b.test" :icon="b.id" :label="b.title"
                        :pressed="b.id === current" @click="go(b.path)" />
+    <ToolbarIconButton v-if="settingsTo" data-test="team-workspace-settings-link" icon="settings" label="Workspace Settings"
+                       @click="router.push(settingsTo)" />
+    <slot />
   </div>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useTeamMode } from '../composables/useTeamMode';
+import { teamWorkspaceList, teamWorkspaceSettings, useTeamMode } from '../composables/useTeamMode';
+import { useTeamStore } from '../stores/teamStore';
 import { shortcutHint, usesCommandKey } from '../composables/useKeyboardShortcuts';
 import { usePlatformStore } from '../stores/platformStore';
 import TaskViewSwitcher from './TaskViewSwitcher.vue';
@@ -41,7 +46,8 @@ defineProps({ current: { type: String, default: '' } });
 
 const route = useRoute();
 const router = useRouter();
-const { link } = useTeamMode();
+const { link, teamId } = useTeamMode();
+const store = useTeamStore();
 const platformStore = usePlatformStore();
 const findTaskHint = computed(() => shortcutHint('find-task', { mac: usesCommandKey(platformStore.$state) }));
 const workspace = computed(() => (typeof route.query.workspace === 'string' ? route.query.workspace : ''));
@@ -52,6 +58,11 @@ const ALL = [
   { id: 'skills', test: 'team-skills-link', title: 'Skills', path: '/skills' },
 ];
 const buttons = computed(() => ALL.filter((b) => b.id !== 'skills' || workspace.value));
+// The team workspace's settings, once one of its shares has made it one.
+const settingsTo = computed(() => {
+  const id = workspace.value && teamWorkspaceList(store.workspacesOf(teamId.value)).find((g) => g.name === workspace.value)?.teamWorkspaceId;
+  return id ? teamWorkspaceSettings(teamId.value, id) : null;
+});
 
 function go(path) {
   router.push(link({ path, query: workspace.value ? { workspace: workspace.value } : {} }));

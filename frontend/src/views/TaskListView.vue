@@ -40,18 +40,25 @@
                        @submit="extensions.submit" @close="extensions.dismiss" />
 
     <!-- Global Header -->
-    <div class="w-full px-4 py-2 mb-6 shrink-0 flex flex-row items-start justify-between gap-4"
-         :class="{'hidden @min-[40rem]:flex': selectedTaskId}">
+    <!-- A team's title stands above its controls on a phone, as a
+         workspace's does: they are too many to share its line. -->
+    <div class="w-full px-4 py-2 mb-6 shrink-0 flex justify-between"
+         :class="[isTeamMode ? 'flex-col @min-[40rem]:flex-row @min-[40rem]:items-start gap-3 @min-[40rem]:gap-4' : 'flex-row items-start gap-4', {'hidden @min-[40rem]:flex': selectedTaskId}]">
       <div class="flex flex-col min-w-0 flex-1">
-        <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">{{ title }}</h1>
-        <p v-if="isTeamMode && teamWorkspace" class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5 truncate">{{ teamWorkspace }}</p>
+        <!-- A team workspace's list is titled by its name, as a workspace's
+             own page is, with no agent dot: its members' agents are many. -->
+        <h1 class="text-lg @min-[48rem]:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight" :class="{ 'tracking-tight': teamWorkspace }">{{ teamWorkspace || title }}</h1>
       </div>
 
-
+      <!-- A team's controls are its other pages', the workspace page's set;
+           whose tasks and which workspace stand where New Task does. -->
+      <TeamWorkspaceActions v-if="isTeamMode">
+        <ToolbarDivider />
+        <TeamTaskFilters />
+      </TeamWorkspaceActions>
 
       <!-- Filters Segment Control (Top Right) -->
-      <div class="flex items-center gap-2">
-        
+      <div v-else class="flex items-center gap-2">
         <!-- Mobile Search Button -->
         <ToolbarIconButton icon="search" label="Search Tasks" @click="openSearch" class="@min-[48rem]:hidden" />
 
@@ -61,16 +68,8 @@
         <TaskViewSwitcher v-if="showMobileFilters || !isMobile"
              @navigate="isMobile && (showMobileFilters = false)"
              :class="[showMobileFilters ? 'fixed top-[70px] right-4 z-50 flex shadow-xl border-gray-900 dark:border-white animate-in fade-in slide-in-from-top-2' : 'hidden @min-[48rem]:flex']" />
-        <!-- The team's analytics, or the team workspace's when one is picked. -->
-        <ToolbarIconButton v-if="isTeamMode" data-test="team-analytics" icon="analytics" label="Analytics" @click="router.push(link({ path: '/analytics', query: teamWorkspace ? { workspace: teamWorkspace } : {} }))" />
-        <!-- A team workspace's skills: there is no list across the team. -->
-        <ToolbarIconButton v-if="isTeamMode && teamWorkspace" data-test="team-skills-link" icon="skills" label="Skills" @click="router.push(link({ path: '/skills', query: { workspace: teamWorkspace } }))" />
-        <!-- Team mode: whose, and which team workspace. -->
-        <TeamTaskFilters v-if="isTeamMode" />
-        <template v-if="!isTeamMode">
-          <ToolbarDivider />
-          <NewTaskButton />
-        </template>
+        <ToolbarDivider />
+        <NewTaskButton />
       </div>
     </div>
 
@@ -248,6 +247,7 @@ import TaskViewSwitcher from '../components/TaskViewSwitcher.vue';
 import ToolbarDivider from '../components/ToolbarDivider.vue';
 import ToolbarIconButton from '../components/ToolbarIconButton.vue';
 import TeamTaskFilters from '../components/TeamTaskFilters.vue';
+import TeamWorkspaceActions from '../components/TeamWorkspaceActions.vue';
 import { useTeamStore } from '../stores/teamStore';
 import { lostTeam, teamEvent, teamSettings, useTeamMode } from '../composables/useTeamMode';
 

@@ -674,6 +674,28 @@ describe('the team\'s task list (/teams/<id>/tasks)', () => {
     expect(push).toHaveBeenLastCalledWith({ path: '/teams/tm1/tasks/pending/tw1/t1', query: { workspace: 'Backend' } })
   })
 
+  it('is titled by the team workspace on screen, with no agent dot, or by the list for the whole team', async () => {
+    let el = await mount(TaskListView)
+    const h1 = () => el.querySelector('h1')
+    expect(h1().textContent).toBe('Backend')
+    expect(h1().className).toContain('tracking-tight')
+    expect(h1().parentElement.querySelector('p')).toBe(null)
+    expect(el.querySelector('[data-test=workspace-status-dot]')).toBe(null)
+    // Above its controls on a phone, as a workspace's title is.
+    expect(h1().parentElement.parentElement.className).toContain('flex-col @min-[40rem]:flex-row')
+    // Whose and which stand where a workspace has New Task, behind a divider.
+    expect(el.querySelector('[data-test=team-task-filters]').previousElementSibling.getAttribute('aria-hidden')).toBe('true')
+    route.query = {}
+    el = await mount(TaskListView)
+    expect(h1().textContent).toBe('Pending on Me')
+    expect(h1().className).not.toContain('tracking-tight')
+    // Your own list keeps its one line.
+    route.path = '/tasks/pending'
+    el = await mount(TaskListView)
+    expect(h1().parentElement.parentElement.className).toContain('flex-row items-start')
+    expect(h1().parentElement.parentElement.className).not.toContain('flex-col')
+  })
+
   it('opens the analytics of the team workspace on screen, or of the whole team', async () => {
     let el = await mount(TaskListView)
     el.querySelector('[data-test=team-analytics]').click()
@@ -692,7 +714,7 @@ describe('the team\'s task list (/teams/<id>/tasks)', () => {
     route.query = { workspace: 'Backend', member: 'u2' }
     route.path = '/teams/tm1/tasks/ongoing'
     let el = await mount(TaskListView)
-    const labels = () => [...el.querySelectorAll('[data-test=task-view-switcher] button')].map((b) => b.getAttribute('aria-label'))
+    const labels = () => [...el.querySelectorAll('[data-test=task-view-switcher] button, [data-test=team-actions-statuses] button')].map((b) => b.getAttribute('aria-label'))
     expect(labels()).toEqual(['Active', 'Not Started', 'Ongoing', 'Completed', 'Kanban board'])
     expect(el.querySelector('[data-test=task-view-ongoing]').getAttribute('aria-pressed')).toBe('true')
     el.querySelector('[data-test=task-view-kanban]').click()

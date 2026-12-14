@@ -1457,6 +1457,33 @@ describe('a team\'s analytics', () => {
     expect(here().fullPath).toBe('/teams/tm1/tasks/completed');
   });
 
+  it('opens the team workspace\'s settings once it is one, last of the buttons, then whatever the page puts at the end', async () => {
+    api.fetchTeamWorkspaces.mockResolvedValue({ workspaces: [
+      { id: 'w1', name: 'api', owner: alice },
+      { id: 'w2', name: 'Backend', owner: alice, teamWorkspaceId: 'tw9' },
+    ] });
+    const page = (path) => mount(defineComponent({
+      setup() {
+        useTeamStore().loadWorkspaces('tm1');
+        return () => h(TeamWorkspaceActions, null, { default: () => h('span', { 'data-test': 'end' }) });
+      },
+    }), { path });
+    await page('/teams/tm1/tasks/active?workspace=Backend');
+    const settings = $('[data-test=team-workspace-settings-link]');
+    expect(settings.getAttribute('aria-label')).toBe('Workspace Settings');
+    expect(settings.previousElementSibling.getAttribute('data-test')).toBe('team-skills-link');
+    expect(settings.nextElementSibling.getAttribute('data-test')).toBe('end');
+    await click(settings);
+    expect(here().fullPath).toBe('/teams/tm1/team-workspaces/tw9/settings?tab=general');
+    // Not before a share has made it a team workspace, nor for a name no one shares.
+    for (const path of ['/teams/tm1/tasks/active?workspace=api', '/teams/tm1/tasks/active?workspace=gone', '/teams/tm1/tasks/active']) {
+      app.unmount();
+      await page(path);
+      expect($('[data-test=team-workspace-settings-link]'), path).toBe(null);
+      expect($('[data-test=end]'), path).not.toBe(null);
+    }
+  });
+
   it('opens the board of the team workspace on screen, on a large screen only', async () => {
     await mount(TeamWorkspaceActions, { path: '/teams/tm1/skills?workspace=Backend', props: { current: 'skills' } });
     const board = $('[data-test=task-view-kanban]');
