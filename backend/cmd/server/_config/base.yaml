@@ -247,8 +247,8 @@ s3:
   publicUrl: "${AGENTRQ_S3_PUBLIC_URL:}"
 
 
-# Cluster mode: one of several instances behind agentrq-rp, which pins each
-# account to one instance. Off by default, and off nothing of it runs. On, it
+# Cluster mode: one of several instances behind the cluster proxy, which
+# sends each account to one instance. Off by default, and off nothing of it runs. On, it
 # needs postgres, s3 for every store above, MONOFLAKE_NODE, and
 # network.trustedProxies naming the proxy; the instance
 # id and the internal address differ per instance, so this block is read from
@@ -256,7 +256,7 @@ s3:
 # port the public server uses, serving
 # /internal/v1/* to the proxy, every call signed with the shared secret (32
 # bytes at least); secretPrevious also verifies while the secret is rotated.
-# proxyUrl is the proxy's internal base URL. See docs/CLUSTER.md.
+# proxyUrl is the proxy's internal base URL.
 cluster:
   enabled: ${AGENTRQ_CLUSTER_ENABLED:false}
   instanceId: "${AGENTRQ_INSTANCE_ID:}"

@@ -1,5 +1,5 @@
 {
-  "description": "Golden vectors for the HMAC on internal calls between agentrq instances and agentrq-rp, cluster protocol v1. agentrq tests its signer and verifier against every vector (backend/internal/service/clusterauth); agentrq-rp copies this file per agentrq tag and runs the same checks. docs/CLUSTER.md is the prose spec.",
+  "description": "Golden vectors for the HMAC on internal calls between agentrq instances and the cluster proxy, cluster protocol v1. agentrq tests its signer and verifier against every vector (backend/internal/service/clusterauth).",
   "protocol": "1",
   "headers": {
     "protocol": "X-AgentRQ-Cluster-Protocol: 1",
