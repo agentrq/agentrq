@@ -6,6 +6,9 @@
 - **The public key is agentrq-pro's** (`publicKey`): one key licenses the server
   and its add-ons, and `Host.LicenseKey` gives add-ons with no key of their own
   the server's. Change it in both repositories or neither.
+- **`-tags agentrq_qa` swaps the public key for a QA one** (`qakey.go`), whose
+  private half agentrq-pro's end-to-end checks publish. Never build a release
+  with it.
 - **`Check` passes a genuine key that has expired.** It runs at every start, and
   refusing there would keep the server from starting. Which server a key names is
   checked at run time only, for the same reason.
