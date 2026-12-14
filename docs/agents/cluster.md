@@ -57,8 +57,9 @@ serves, and the signed calls it accepts and makes.
   its account is the `X-AgentRQ-Account` a *trusted* proxy stamped, read
   from the request's context (`clusteraccount.Stamped`: by then `clientip`
   has rewritten the peer), or if it acts for none. Another account's stamp
-  or none is a bare `503` before the handler, so nothing runs and Slack
-  retries. Off, `Wrap` is nil and the handlers are registered as they are.
+  or none, or its own lookup failing or passing 500 ms, is a bare `503`
+  before the handler, so nothing runs. Slack retries an event, but never a
+  command or a button press: those show Slack's error. Off, `Wrap` is nil and the handlers are registered as they are.
   `/slack/oauth/callback` carries the person's session and is never wrapped.
   Both steps count in `agentrq_cluster_slack_requests_total{path, step,
   result}`.

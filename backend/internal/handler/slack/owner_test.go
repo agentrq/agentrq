@@ -45,7 +45,12 @@ func (f *finder) find(name string) (int64, error) {
 	return 0, nil
 }
 
-func (f *finder) Event(_ context.Context, p slackctrl.SlackEventPayload) (int64, error) {
+func (f *finder) Event(ctx context.Context, p slackctrl.SlackEventPayload) (int64, error) {
+	if p.Event.Channel == "slow" {
+		// A read that outlasts its deadline.
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
 	return f.find("event:" + p.Event.Channel)
 }
 
@@ -184,7 +189,7 @@ func TestOwnerHandlesItsOwnAccount(t *testing.T) {
 }
 
 // A request for an account that is not the stamped one, or that carries no
-// stamp, is refused with 503, so Slack retries it, and nothing of it runs.
+// stamp, is refused with 503, and nothing of it runs.
 func TestOwnerRefusesAnotherAccount(t *testing.T) {
 	press := func() *http.Request {
 		return formRequest(PathInteractions, url.Values{"payload": {`{"type":"block_actions","actions":[{"action_id":"task_permission:mine:t:r:allow"},{"action_id":"task_respond:mine:t:allow"}]}`}})
@@ -231,7 +236,7 @@ func (f *ownerFixture) nothingRan(t *testing.T) {
 
 // What the guard cannot place: an unsigned request reaches the handler,
 // which refuses it as it always has; one it cannot read is refused 400,
-// and one whose lookup failed 503; neither runs.
+// and one whose lookup failed or outlasted AccountDeadline 503; none runs.
 func TestOwnerUnsignedUnreadableAndFailed(t *testing.T) {
 	f := newOwnerFixture(true)
 	f.svc.verifyErr = errors.New("invalid signature")
@@ -249,12 +254,19 @@ func TestOwnerUnsignedUnreadableAndFailed(t *testing.T) {
 	if rr := f.serve(stamped(mention("fail"), "42")); rr.Code != http.StatusServiceUnavailable {
 		t.Errorf("a failed lookup answered %d", rr.Code)
 	}
+	start := time.Now()
+	if rr := f.serve(stamped(mention("slow"), "42")); rr.Code != http.StatusServiceUnavailable {
+		t.Errorf("a late lookup answered %d", rr.Code)
+	}
+	if took := time.Since(start); took > AccountDeadline+time.Second {
+		t.Errorf("a late lookup took %v", took)
+	}
 	r := httptest.NewRequest(http.MethodPost, PathEvents, nil)
 	r.Body = io.NopCloser(failingBody{})
 	if rr := f.serve(r); rr.Code != http.StatusBadRequest {
 		t.Errorf("a body that cannot be read answered %d", rr.Code)
 	}
-	want := PathEvents + " unsigned," + PathInteractions + " invalid," + PathEvents + " error"
+	want := PathEvents + " unsigned," + PathInteractions + " invalid," + PathEvents + " error," + PathEvents + " error"
 	if got := strings.Join(f.observed, ","); got != want {
 		t.Errorf("observed %s, want %s", got, want)
 	}

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
@@ -109,6 +110,11 @@ const (
 	OwnerError     = "error"
 )
 
+// AccountDeadline bounds the owner's own lookup of a request's account, as
+// the cluster proxy's lookup is bounded, so a slow read cannot spend Slack's
+// 3 s before the handler starts; past it the request is refused as failed.
+const AccountDeadline = 500 * time.Millisecond
+
 // OwnerParams wires Owner.
 type OwnerParams struct {
 	SlackSvc slacksvc.Service
@@ -124,8 +130,9 @@ type OwnerParams struct {
 // request to the owner of its account, stamped with it, so each runs on
 // one instance only. Owner runs a request signed by Slack only when the
 // account it acts for is the stamped one, or it acts for none; anything
-// else is refused with 503, before the handler sees it, and Slack retries
-// it.
+// else is refused with 503, before the handler sees it: Slack retries an
+// event, while a slash command or a button press shows Slack's error and
+// is not retried.
 func Owner(p OwnerParams) func(path string, next http.Handler) http.Handler {
 	observe := p.Observe
 	if observe == nil {
@@ -150,7 +157,9 @@ func Owner(p OwnerParams) func(path string, next http.Handler) http.Handler {
 				return
 			}
 			// A copy: the handler parses its form itself.
-			account, err := accountOf(r.Context(), p.Accounts, path, r.Clone(r.Context()), body)
+			ctx, cancel := context.WithTimeout(r.Context(), AccountDeadline)
+			account, err := accountOf(ctx, p.Accounts, path, r.Clone(ctx), body)
+			cancel()
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			stamped, ok := p.Stamped(r)
 			switch {
