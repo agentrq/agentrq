@@ -752,7 +752,6 @@ describe('the team\'s board (/teams/<id>/kanban)', () => {
     const { el, card, fire } = await mount({ component: KanbanView, workspaces: [{ id: 'ws1', name: 'ops' }] })
     expect(fetchTeamTasks).toHaveBeenCalledWith('tm1', expect.objectContaining({ status: 'ongoing', workspace: 'Backend', member: '' }))
     expect(fetchGlobalTasks).not.toHaveBeenCalled()
-    expect(el.textContent).toContain("Every shared workspace's tasks on one board.")
     expect([...el.querySelectorAll('a, button')].some((b) => /New task/i.test(b.textContent))).toBe(false)
 
     const n1 = card('Task n1')
@@ -773,6 +772,23 @@ describe('the team\'s board (/teams/<id>/kanban)', () => {
     n1.click()
     expect(push).toHaveBeenCalledWith({ path: '/teams/tm1/workspaces/theirs/tasks/n1', query: { workspace: 'Backend' } })
     expect(updateTaskStatus).not.toHaveBeenCalled()
+  })
+
+  it('is titled by the team workspace on screen, as a workspace\'s board is, or Kanban for the whole team', async () => {
+    let { el } = await mount({ component: KanbanView, workspaces: [{ id: 'ws1', name: 'ops' }] })
+    expect(el.querySelector('h1').textContent).toBe('Backend')
+    expect(el.querySelector('h1').className).toContain('tracking-tight')
+    expect(el.textContent).not.toContain('on one board')
+    // The workspace page's controls, then whose and which where New Task stands.
+    expect(el.querySelector('[data-test=team-analytics]')).not.toBe(null)
+    expect(el.querySelector('[data-test=team-skills-link]')).not.toBe(null)
+    const bar = el.querySelector('[data-test=team-task-filters]')
+    expect(bar.previousElementSibling.getAttribute('aria-hidden')).toBe('true')
+    route.query = {}
+    ;({ el } = await mount({ component: KanbanView, workspaces: [{ id: 'ws1', name: 'ops' }] }))
+    expect(el.querySelector('h1').textContent).toBe('Kanban')
+    expect(el.textContent).toContain("Every shared workspace's tasks on one board.")
+    expect(el.querySelector('[data-test=team-skills-link]')).toBe(null)
   })
 
   it('goes back to the team\'s task lists from its switcher, the board pressed, in the same filter', async () => {
