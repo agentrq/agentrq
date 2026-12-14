@@ -122,9 +122,13 @@ var (
 	// errServerShutdown ends every connection when this server goes away:
 	// the bridge reconnects to the next one, so nothing it held is over.
 	errServerShutdown = errors.New("the server is shutting down")
-	errNotResumable   = errors.New("too much was sent while the bridge was away to resume")
-	errSlowBridge     = errors.New("the bridge stopped reading")
-	errNewSocket      = errors.New("the bridge resumed on a new socket")
+	// errAccountReleased ends an account's connections when the account
+	// moves to another instance, which carries its tasks on: like a
+	// shutdown, nothing it held is over, and nothing is said in its tasks.
+	errAccountReleased = errors.New("the account moved to another instance")
+	errNotResumable    = errors.New("too much was sent while the bridge was away to resume")
+	errSlowBridge      = errors.New("the bridge stopped reading")
+	errNewSocket       = errors.New("the bridge resumed on a new socket")
 )
 
 // engine is the ACP side of one connection (Task 5). run returns when the
@@ -159,6 +163,7 @@ type connection struct {
 	meta        bridgeMeta
 	timing      timing
 	hubClosing  <-chan struct{} // the hub's, closed as the server shuts down
+	hub         *Hub            // the hub that admitted it; nil in tests that build one
 
 	// deliverMu makes counting a frame and handing it to the engine one step,
 	// which a resume waits for: a frame read on a dropping socket is either
@@ -178,6 +183,7 @@ type connection struct {
 	err       error
 	closeCode int // written by the writer once it has sent what was queued
 	closeText string
+	stopped   chan struct{} // closed once its engine has torn down; nil before one starts
 	done      chan struct{}
 	stateKick chan struct{}
 	onFrame   func([]byte)
@@ -209,6 +215,33 @@ func (c *connection) serverClosing() bool {
 		return false
 	}
 }
+
+// accountReleases counts the releases of the connection's account so far,
+// for a timer to tell whether the account moved while it waited.
+func (c *connection) accountReleases() uint64 {
+	if c.hub == nil {
+		return 0
+	}
+	return c.hub.releasesOf(c.userID)
+}
+
+// engineRunning gives the connection the channel its engine closes once it
+// has torn down.
+func (c *connection) engineRunning() chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stopped = make(chan struct{})
+	return c.stopped
+}
+
+// engineStopped is closed once the connection's engine has torn down, and is
+// nil if none was started.
+func (c *connection) engineStopped() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stopped
+}
+
 func (c *connection) OnFrame(fn func([]byte))    { c.onFrame = fn }
 func (c *connection) OnControl(fn func(control)) { c.onControl = fn }
 func (c *connection) Done() <-chan struct{}      { return c.done }

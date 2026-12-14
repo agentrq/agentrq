@@ -8,9 +8,11 @@
 package internalapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/gofiber/fiber/v3"
@@ -18,6 +20,17 @@ import (
 
 // Prefix is where every internal route lives.
 const Prefix = "/internal/v1"
+
+// The refusals of a release that say why: the path names no account, or
+// another one than the signed X-AgentRQ-Account.
+const (
+	ErrorAccountInvalid  = "cluster_account_invalid"
+	ErrorAccountMismatch = "cluster_account_mismatch"
+)
+
+// ReleaseFunc lets go of an account the proxy moved elsewhere, and says
+// how many native ACP links and MCP workspace servers it ended.
+type ReleaseFunc func(ctx context.Context, account int64) (acpLinks, mcpServers int)
 
 // Params wires the internal routes.
 type Params struct {
@@ -27,6 +40,8 @@ type Params struct {
 	InstanceID string
 	// OnRefuse, if set, is told the reason of every refused call.
 	OnRefuse func(reason clusterauth.Reason)
+	// Release serves POST /internal/v1/accounts/{id}/release.
+	Release ReleaseFunc
 }
 
 // Handler holds what the internal routes answer with.
@@ -34,18 +49,20 @@ type Handler struct {
 	auth       clusterauth.Service
 	instanceID string
 	onRefuse   func(clusterauth.Reason)
+	release    ReleaseFunc
 }
 
 // New puts the verification in front of every route of p.Router, then the
 // routes. Later slices add theirs to the group New returns.
 func New(p Params) (*Handler, fiber.Router) {
-	h := &Handler{auth: p.Auth, instanceID: p.InstanceID, onRefuse: p.OnRefuse}
+	h := &Handler{auth: p.Auth, instanceID: p.InstanceID, onRefuse: p.OnRefuse, release: p.Release}
 	if h.onRefuse == nil {
 		h.onRefuse = func(clusterauth.Reason) {}
 	}
 	p.Router.Use(h.Verify)
 	group := p.Router.Group(Prefix)
 	group.Get("/ping", h.Ping)
+	group.Post("/accounts/:id/release", h.Release)
 	return h, group
 }
 
@@ -81,4 +98,20 @@ func (h *Handler) Verify(c fiber.Ctx) error {
 func (h *Handler) Ping(c fiber.Ctx) error {
 	c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
 	return c.Send(mapper.FromClusterPingToHTTPResponse(h.instanceID, clusterauth.Protocol))
+}
+
+// Release lets go of the account the path names, which must be the one the
+// signed X-AgentRQ-Account names. Idempotent: an account holding nothing
+// here is released too, with nothing ended.
+func (h *Handler) Release(c fiber.Ctx) error {
+	c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	account, ok := ownedaccounts.ParseAccount(c.Params("id"))
+	if !ok {
+		return c.Status(fiber.StatusBadRequest).Send(mapper.FromClusterErrorToHTTPResponse(ErrorAccountInvalid))
+	}
+	if c.Get(clusterauth.HeaderAccount) != c.Params("id") {
+		return c.Status(fiber.StatusBadRequest).Send(mapper.FromClusterErrorToHTTPResponse(ErrorAccountMismatch))
+	}
+	links, servers := h.release(c.Context(), account)
+	return c.Send(mapper.FromClusterReleaseToHTTPResponse(account, links, servers))
 }

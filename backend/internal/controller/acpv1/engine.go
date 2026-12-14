@@ -367,9 +367,15 @@ func (e *engineV1) teardown() {
 	case errors.Is(cause, errBridgeBye):
 		note = noteGatewayShutDown
 	}
+	// A released account's turns go on at its new owner, which carries them
+	// on: no note says the connection was lost. The footer still ends the
+	// turn, as every turn's end must, or the composer stays locked.
+	released := errors.Is(cause, errAccountReleased)
 	for taskID, s := range cut {
 		e.endDraft(s)
-		e.note(taskID, note)
+		if !released {
+			e.note(taskID, note)
+		}
 		e.postTurnEnd(taskID, s)
 	}
 	for _, requestID := range e.settlePermissions("") {
@@ -385,12 +391,14 @@ func (e *engineV1) teardown() {
 		}
 		// After the detach, so no new task is offered to the link meanwhile.
 		switch {
-		case errors.Is(cause, errServerShutdown), errors.Is(cause, errReplaced), len(idle) == 0:
+		case errors.Is(cause, errServerShutdown), errors.Is(cause, errReplaced), released, len(idle) == 0:
 		case errors.Is(cause, errBridgeBye), errors.Is(cause, errProcessExited):
 			// Often a relaunch: the tasks stay ongoing for a grace window,
-			// for the agent to come back to. Not once the server is going.
+			// for the agent to come back to. Not once the server is going,
+			// nor once the account has moved: the agent comes back there.
+			releases := e.c.accountReleases()
 			time.AfterFunc(e.c.timing.grace, func() {
-				if !e.c.serverClosing() {
+				if !e.c.serverClosing() && e.c.accountReleases() == releases {
 					e.blockEndedTasks(agentCtx, idle)
 				}
 			})

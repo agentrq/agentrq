@@ -230,7 +230,7 @@ type (
 		// Telemetry says where recorded actions go: the database, which the
 		// stats pages read, and Prometheus, when it is enabled.
 		Telemetry TelemetryConfig `yaml:"telemetry"`
-		// Cluster runs this instance as one of several behind agentrq-rp.
+		// Cluster runs this instance as one of several behind the cluster proxy.
 		Cluster   ClusterConfig  `yaml:"cluster"`
 		ConfigSvc config.Service `yaml:"-"` // injected, not from YAML
 		// DB is the database Load opened and migrated; nil, New opens it.
@@ -995,7 +995,7 @@ func New(cfg Config) (*App, error) {
 	// Cluster mode only: off, there is no listener, set or middleware.
 	var cluster *clusterNode
 	if cfg.Cluster.Enabled {
-		if cluster, err = newClusterNode(cfg.Cluster, clients, clusterStats, clusterStats.gitSyncOnJoin(appCtx, crudCtrl.GitSyncJoined)); err != nil {
+		if cluster, err = newClusterNode(cfg.Cluster, clients, clusterHeld{acp: acpV1Hub, mcp: mcpManager}, clusterStats, clusterStats.gitSyncOnJoin(appCtx, crudCtrl.GitSyncJoined)); err != nil {
 			return nil, err
 		}
 		defer func() {

@@ -1,11 +1,11 @@
-# Cluster mode (agentrq-rp)
+# Cluster mode
 
-Several instances behind agentrq-rp, which pins each account to one instance.
-The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
+Several instances behind the cluster proxy, which sends each account to one
+instance. This note is how the backend side is wired.
 
 - **Off, nothing of it runs.** Every piece is built inside
   `if cfg.Cluster.Enabled` in `app.New` (`app/cluster.go`): no listener, no
-  route, no middleware, no goroutine. Keep a new slice behind the same `if`,
+  route, no middleware, no goroutine. Keep new cluster code behind the same `if`,
   and test its off path.
 - **The `cluster` block is env-only** (`envOnlyBlocks`): the instance id and
   internal address differ per instance, and the stored config is shared, so a
@@ -14,11 +14,11 @@ The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
   (say, skills back to local) cannot stop the next start.
 - **`/internal/v1/*` is served only on the internal listener**, a second Fiber
   app on `cluster.internalAddr`, never on the public router. The verify
-  middleware in `handler/internalapi` runs before every route there. A later
-  slice adds its route to the group `internalapi.New` returns.
+  middleware in `handler/internalapi` runs before every route there. A new
+  internal route goes in the group `internalapi.New` returns.
 - **The signature covers the raw target**: verify `c.OriginalURL()` and
   `c.BodyRaw()`, never a parsed path, decoded query or decompressed body.
-  `service/clusterauth/testdata/hmac_vectors.json` is copied by agentrq-rp:
+  `service/clusterauth/testdata/hmac_vectors.json` is shared with the cluster proxy:
   changing it, or the signing, is a protocol change.
 - **The owned set records `X-AgentRQ-Account` from a trusted proxy's own
   address**, so its middleware wraps *outside* `clientip`, which rewrites
@@ -27,7 +27,27 @@ The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
 - **Calls to the proxy** go through `service/clusterclient`, which never
   uses `HTTPS_PROXY` and never follows a redirect: either would carry a
   signed internal call somewhere else.
-
+- **Release** (`POST /internal/v1/accounts/{id}/release`, `{id}` equal to the
+  signed `X-AgentRQ-Account`) ends the account's ACP links with
+  `errAccountReleased`: teardown then blocks no idle task, and a cut turn gets
+  its footer but no connection-lost note, since the new owner carries it on. A
+  dropped socket would block them after the grace window. A goodbye's grace
+  timer armed before the release blocks nothing either (`Hub.releasesOf`).
+  `CloseAccount` waits, up to `releaseWait`, for the links' teardown, so what
+  it says is said while the account is still owned here. Release then removes
+  the MCP servers of the workspaces the account owns, and drops it from the
+  owned set. Idempotent, and the proxy calls it again after closing the
+  connections: a link admitted after the first call is then in its grace
+  window, where release still ends it. Off, the route does not exist.
+  - The body is empty. An `{id}` that is not an account key answers `400`
+    `{"error":"cluster_account_invalid"}`; one that is not the signed
+    `X-AgentRQ-Account` answers `400` `{"error":"cluster_account_mismatch"}`,
+    so a signature for one account never releases another. Success is `200`
+    `{"account":"<key>","acpLinks":<n>,"mcpServers":<n>}`, both `0` for an
+    account that held nothing, sent once the links have torn down (within
+    `releaseWait`, 10 s): a caller's timeout must be longer.
+  - Known gap: MCP servers are matched by their workspace's owner, so a
+    teammate's server for a team workspace is not released with the teammate.
 - **Once per account, not once per instance.** Off, the git sync retries
   every failed account at start; on, it retries none, and an account's
   failed sync is queued when it joins the owned set (`GitSyncJoined`, one
@@ -43,8 +63,6 @@ The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
   `New` calls only in cluster mode: a nil `*clusterMetrics` is how a piece
   built before the node knows cluster mode is off.
 
-Where the next slices plug in: A1 (release) adds
-`POST /internal/v1/accounts/{id}/release` and calls `owned.Release`; A2 and
-A3 forward through `clusterNode.proxy` only for accounts `owned.Owns` is false
-for; A4 re-sends Slack calls through it; A5 re-reads `/pub/stats` in cluster
-mode.
+Later work plugs in the same way: events are forwarded through
+`clusterNode.proxy` only for accounts `owned.Owns` is false for, Slack calls
+are re-sent through it, and `/pub/stats` is re-read in cluster mode.

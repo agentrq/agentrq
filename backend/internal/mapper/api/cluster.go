@@ -6,6 +6,7 @@ package api
 
 import (
 	"encoding/json"
+	"strconv"
 
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 )
@@ -13,6 +14,12 @@ import (
 // FromClusterPingToHTTPResponse is the answer to an internal ping.
 func FromClusterPingToHTTPResponse(instanceID, protocol string) []byte {
 	b, _ := json.Marshal(view.ClusterPing{InstanceID: instanceID, Protocol: protocol})
+	return b
+}
+
+// FromClusterReleaseToHTTPResponse is the answer to an account's release.
+func FromClusterReleaseToHTTPResponse(account int64, acpLinks, mcpServers int) []byte {
+	b, _ := json.Marshal(view.ClusterRelease{Account: strconv.FormatInt(account, 10), ACPLinks: acpLinks, MCPServers: mcpServers})
 	return b
 }
 

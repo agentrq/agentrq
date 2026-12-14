@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-// Package ownedaccounts is the set of accounts agentrq-rp routes to this
+// Package ownedaccounts is the set of accounts the cluster proxy routes to this
 // instance, in cluster mode. An event for an account in the set has its
 // subscribers here or nowhere, so it is never forwarded through the proxy.
 package ownedaccounts
