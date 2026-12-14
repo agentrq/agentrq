@@ -515,7 +515,8 @@ func TestClusterMetricsWithoutPrometheus(t *testing.T) {
 	m.slackCall("/internal/v1/slack/events", "local")
 	m.released(1, 1)
 	m.ownedSize(func() int { t.Error("read the size with no registry"); return 0 })
-	counts := newClusterConnections(clusterBlock("127.0.0.1:0"), func() map[string]int { return map[string]int{"x": 1} }, nil).Count(context.Background())
+	m.fanoutCall("ok", time.Second)
+	counts := newClusterConnections(clusterBlock("127.0.0.1:0"), func() map[string]int { return map[string]int{"x": 1} }, m).Count(context.Background())
 	if !counts.Partial || counts.ByUser["x"] != 1 {
 		t.Errorf("a fan-out to no proxy = %+v", counts)
 	}
@@ -568,7 +569,7 @@ func TestAFailedStartReleasesTheInternalAddress(t *testing.T) {
 // A listener that cannot serve is logged, not a panic.
 func TestAnInternalListenerThatCannotServeReturns(t *testing.T) {
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, nil)
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, newClusterMetrics(nil), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -592,7 +593,7 @@ func (brokenListener) Accept() (net.Conn, error) { return nil, errors.New("accep
 // fail the shutdown: it is logged, and the rest of the shutdown goes on.
 func TestShutdownGoesOnPastASlowInternalCall(t *testing.T) {
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, nil)
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, newClusterMetrics(nil), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

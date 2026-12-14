@@ -6,11 +6,14 @@ package hook
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/hookrunner"
 )
 
@@ -74,12 +77,12 @@ func TestTelemetryLearnsTheHookWhereItIsRead(t *testing.T) {
 	}
 
 	restart()
-	if got := f.ctl().hookLabel(f.reg.ID); got != entity.HookLabelUnknown {
+	if got := f.ctl().hookLabel(context.Background(), f.reg.ID); got != entity.HookLabelUnknown {
 		t.Fatalf("a fresh instance labels the registration %q, want unknown", got)
 	}
 	f.receive(t)
 	f.ctl().drain(ctx)
-	if got := f.ctl().hookLabel(f.reg.ID); got != "github" {
+	if got := f.ctl().hookLabel(context.Background(), f.reg.ID); got != "github" {
 		t.Errorf("after processing a request, the label is %q, want github", got)
 	}
 
@@ -87,14 +90,14 @@ func TestTelemetryLearnsTheHookWhereItIsRead(t *testing.T) {
 	if _, err := f.c.GetRegistration(ctx, user, f.reg.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.ctl().hookLabel(f.reg.ID); got != "github" {
+	if got := f.ctl().hookLabel(context.Background(), f.reg.ID); got != "github" {
 		t.Errorf("after showing the registration, the label is %q, want github", got)
 	}
 
 	// A hook gone is not remembered as anything.
 	restart()
 	f.ctl().rememberHook(f.reg.ID, model.Hook{})
-	if got := f.ctl().hookLabel(f.reg.ID); got != entity.HookLabelUnknown {
+	if got := f.ctl().hookLabel(context.Background(), f.reg.ID); got != entity.HookLabelUnknown {
 		t.Errorf("a missing hook is labelled %q, want unknown", got)
 	}
 }
@@ -123,13 +126,69 @@ func TestTelemetryForgetsADeletedRegistration(t *testing.T) {
 	if err := c.DeleteRegistration(ctx, user+1, reg.ID); err == nil {
 		t.Fatal("another account deleted the registration")
 	}
-	if got := c.hookLabel(reg.ID); got != "github" {
+	if got := c.hookLabel(ctx, reg.ID); got != "github" {
 		t.Errorf("after a refused delete the label is %q, want github", got)
 	}
 	if err := c.DeleteRegistration(ctx, user, reg.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := c.hookLabel(reg.ID); got != entity.HookLabelUnknown {
+	if got := c.hookLabel(ctx, reg.ID); got != entity.HookLabelUnknown {
 		t.Errorf("after the delete the label is %q, want unknown", got)
+	}
+}
+
+// In cluster mode a hook's requests reach any instance, so one that never
+// read the registration reads it, and its hook, on a miss, once: a built-in
+// hook by its name, an own hook as "custom". A registration or hook gone,
+// or a failed read, is "unknown", kept for no one, and counted apart.
+func TestTelemetryReadsAMissInClusterMode(t *testing.T) {
+	ctx := context.Background()
+	f := regSetup(t, true)
+	reg := f.create(t)
+	own, err := f.c.CreateRegistration(ctx, user, entity.HookRegistrationRequest{
+		HookID: f.own, Name: ptr("mine"), Inputs: map[string]any{"webhookSecret": "s"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reads []string
+	cold := New(Params{Repository: f.repo, Storage: f.blobs, Runner: modules, IDGen: &ids{n: 900}, PubSub: f.pub,
+		AllowUserHooks: true, TokenKey: key, OnLabelRead: func(r string) { reads = append(reads, r) }}).(*controller)
+
+	f.pub.got = nil
+	cold.received(ctx, model.HookDelivery{UserID: user, RegistrationID: reg.ID}, model.HookDeliveryPublished)
+	cold.received(ctx, model.HookDelivery{UserID: user, RegistrationID: reg.ID}, model.HookDeliveryPublished)
+	if got := f.hooks()[entity.ActionHookReceive]; len(got) != 2 || got[0] != "github" || got[1] != "github" {
+		t.Errorf("a cold instance sent hooks %v, want [github github]", got)
+	}
+	if got := cold.hookLabel(ctx, own.ID); got != entity.HookLabelCustom {
+		t.Errorf("an own hook is labelled %q, want custom", got)
+	}
+	if got := cold.hookLabel(ctx, reg.ID+own.ID); got != entity.HookLabelUnknown {
+		t.Errorf("a registration gone is labelled %q, want unknown", got)
+	}
+	f.repo.fail["GetHook"] = errors.New("db down")
+	cold.hookLabels.Delete(reg.ID)
+	if got := cold.hookLabel(ctx, reg.ID); got != entity.HookLabelUnknown {
+		t.Errorf("a failed read is labelled %q, want unknown", got)
+	}
+	delete(f.repo.fail, "GetHook")
+	if got := cold.hookLabel(ctx, reg.ID); got != "github" {
+		t.Errorf("after a failed read, the label is %q, want github", got)
+	}
+	// A registration whose hook is gone is "unknown" and kept for no one:
+	// the next miss reads again.
+	cold.hookLabels.Delete(own.ID)
+	f.repo.fail["GetHook"] = base.ErrNotFound
+	if got := cold.hookLabel(ctx, own.ID); got != entity.HookLabelUnknown {
+		t.Errorf("a registration whose hook is gone is labelled %q, want unknown", got)
+	}
+	if _, kept := cold.hookLabels.Load(own.ID); kept {
+		t.Error("a label was kept for a registration whose hook is gone")
+	}
+	delete(f.repo.fail, "GetHook")
+	want := []string{LabelReadKnown, LabelReadKnown, LabelReadMissing, LabelReadError, LabelReadKnown, LabelReadMissing}
+	if !slices.Equal(reads, want) {
+		t.Errorf("reads %v, want %v", reads, want)
 	}
 }

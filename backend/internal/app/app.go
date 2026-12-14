@@ -454,6 +454,13 @@ func New(cfg Config) (*App, error) {
 	if cfg.Prometheus.Enabled {
 		metricsReg, metricsRegisterer = metricsRegistry(cfg.ConfigSvc.Version())
 	}
+	// Cluster mode's metrics, nil with it off: the pieces built before the
+	// cluster node (the daemon guard, hook labels read on a miss) are then
+	// not there at all.
+	var clusterStats *clusterMetrics
+	if cfg.Cluster.Enabled {
+		clusterStats = newClusterMetrics(metricsRegisterer)
+	}
 	tokenSvc := auth.NewTokenService(auth.TokenConfig{
 		APISecret: cfg.Auth.APIJWTSecret,
 		MCPSecret: cfg.Auth.MCPJWTSecret,
@@ -498,9 +505,11 @@ func New(cfg Config) (*App, error) {
 		TaskAgents:       taskAgentCtrl,
 		GitSync:          gitsync.New(),
 		GitQueue:         gitQueue,
-		MemoryPeers:      teamview.MemoryPeersFor(repo),
-		AddOns:           addOnCrud(addOns),
-		License:          cfg.LicenseSvc,
+		// In cluster mode a failed push is retried by its account's owner.
+		GitSyncRetryOnJoin: cfg.Cluster.Enabled,
+		MemoryPeers:        teamview.MemoryPeersFor(repo),
+		AddOns:             addOnCrud(addOns),
+		License:            cfg.LicenseSvc,
 	})
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.
@@ -520,6 +529,7 @@ func New(cfg Config) (*App, error) {
 		TokenKey:          cfg.Auth.WorkspaceTokenKey,
 		BaseURL:           cfg.App.BaseURL,
 		DeliveryRetention: hookSettings.DeliveryRetention,
+		OnLabelRead:       clusterStats.hookLabelReads(),
 	})
 	hookCtrl.Start(appCtx)
 	teamCtrl := team.New(team.Params{
@@ -821,7 +831,7 @@ func New(cfg Config) (*App, error) {
 	// Cluster mode only: admin stats count the streams on every instance.
 	var clusterConns clusterconnections.Controller
 	if cfg.Cluster.Enabled {
-		clusterConns = newClusterConnections(cfg.Cluster, mcpManager.ConnectionsByUser, metricsRegisterer)
+		clusterConns = newClusterConnections(cfg.Cluster, mcpManager.ConnectionsByUser, clusterStats)
 	}
 
 	// API Handler
@@ -928,7 +938,7 @@ func New(cfg Config) (*App, error) {
 	// same structural reason: Fiber is mounted here through an adaptor that
 	// synthesises a fasthttp context, and a WebSocket upgrade needs to hijack
 	// the real connection, which a synthesised context has none of.
-	mux.Handle("/api/v1/daemon/connect", &machine.Handler{
+	mux.Handle("/api/v1/daemon/connect", clusterStats.requireDaemonAccount(&machine.Handler{
 		Registry: machineRegistry,
 		Auth:     machine.StoreAuthenticator{Store: repo},
 		DecodeID: func(s string) int64 { return monoflake.IDFromBase62(s).Int64() },
@@ -937,7 +947,7 @@ func New(cfg Config) (*App, error) {
 			// and the person watching the machines page may have none open.
 			bus.Publish(0, userID, evt)
 		}),
-	})
+	}))
 
 	// The browser's terminal socket, on the mux for the same hijacking reason.
 	mux.Handle("/api/v1/sessions/{id}/terminal", &machine.ViewerHandler{
@@ -988,7 +998,7 @@ func New(cfg Config) (*App, error) {
 	// Cluster mode only: off, there is no listener, set or middleware.
 	var cluster *clusterNode
 	if cfg.Cluster.Enabled {
-		if cluster, err = newClusterNode(cfg.Cluster, clients, clusterHeld{acp: acpV1Hub, mcp: mcpManager}, metricsRegisterer); err != nil {
+		if cluster, err = newClusterNode(cfg.Cluster, clients, clusterHeld{acp: acpV1Hub, mcp: mcpManager}, clusterStats, clusterStats.gitSyncOnJoin(appCtx, crudCtrl.GitSyncJoined)); err != nil {
 			return nil, err
 		}
 		defer func() {

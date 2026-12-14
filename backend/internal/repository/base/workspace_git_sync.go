@@ -68,6 +68,22 @@ func (r *repository) ListFailedGitSyncAccounts(ctx context.Context) ([]int64, er
 	return ids, nil
 }
 
+// HasFailedGitSync reports whether the account has a sync whose last push
+// failed, or was held back, as ListFailedGitSyncAccounts counts them: what a
+// cluster instance asks when the account is routed to it.
+func (r *repository) HasFailedGitSync(ctx context.Context, userID int64) (bool, error) {
+	for _, m := range []any{&model.WorkspaceGitSync{}, &model.TeamWorkspaceGitSync{}} {
+		var ids []int64
+		if err := r.conn(ctx).Model(m).Where("user_id = ? AND last_error <> ?", userID, "").Limit(1).Pluck("id", &ids).Error; err != nil {
+			return false, err
+		}
+		if len(ids) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // RecordWorkspaceGitSync stores how a push of the sync went: its digest,
 // time, commit, link and error. A sync deleted or replaced meanwhile, which
 // a new ID shows, is left alone.

@@ -745,3 +745,76 @@ func (e *gitSyncEnv) skillID(t *testing.T, name string) int64 {
 	}
 	return s.ID
 }
+
+// In cluster mode two instances on one database push each failed account
+// once between them: neither retries every account at start, and each
+// queues a failed account when the proxy routes it there. A clean account,
+// or one already pushed meanwhile, is not queued.
+func TestGitSync_ClusterRetriesOnJoinOnly(t *testing.T) {
+	e := newGitSyncEnv(t)
+	for _, row := range []any{
+		&model.WorkspaceGitSync{ID: 77, UserID: skOther, WorkspaceID: skForgn, Provider: "github", Repo: "o/r", Branch: "agentrq", LastError: "rate limited"},
+		&model.TeamWorkspaceGitSync{ID: 78, TeamID: 1, TeamWorkspaceID: 5, UserID: skUser, Provider: "github", Repo: "o/t", Branch: "agentrq", LastError: "boom"},
+	} {
+		if err := e.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, stop := context.WithCancel(e.ctx)
+	t.Cleanup(stop)
+	node := func() (Controller, *fakeFQ) {
+		q := &fakeFQ{}
+		return New(Params{Repository: e.c.repository, GitSync: e.pusher, GitQueue: q, GitSyncRetryOnJoin: true}), q
+	}
+	a, qa := node()
+	b, qb := node()
+
+	// Before the workers start, a join queues nothing.
+	if queued, err := a.GitSyncJoined(ctx, skOther); queued || err != nil {
+		t.Fatalf("a join before the start: %v, %v", queued, err)
+	}
+	for _, n := range []Controller{a, b} {
+		if err := n.StartGitSync(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(qa.queued())+len(qb.queued()) != 0 {
+		t.Fatalf("queued at start: %v and %v", qa.queued(), qb.queued())
+	}
+	// The proxy routes skOther to a and skUser, by a team workspace, to b;
+	// an account with no failed sync is left alone.
+	for _, join := range []struct {
+		n       Controller
+		account int64
+		want    bool
+	}{{a, skOther, true}, {b, skUser, true}, {a, skUser + 1000, false}} {
+		if queued, err := join.n.GitSyncJoined(ctx, join.account); queued != join.want || err != nil {
+			t.Errorf("join of %d: %v, %v; want %v", join.account, queued, err, join.want)
+		}
+	}
+	if got := append(qa.queued(), qb.queued()...); !slices.Equal(got, []int64{skOther, skUser}) {
+		t.Fatalf("queued after the joins: a %v, b %v", qa.queued(), qb.queued())
+	}
+
+	// An account routed back here later is not checked again, as the boot
+	// retry runs once a process: still failing, it is not queued twice.
+	if queued, err := a.GitSyncJoined(ctx, skOther); queued || err != nil {
+		t.Fatalf("a re-join: %v, %v", queued, err)
+	}
+	if got := qa.queued(); !slices.Equal(got, []int64{skOther}) {
+		t.Fatalf("queued after a re-join: %v", got)
+	}
+
+	// A read that fails queues nothing, and says so; the next join reads
+	// again.
+	failTeamSQL(e.db, "query", "FROM `team_workspace_git_syncs`", 0)
+	if queued, err := b.GitSyncJoined(ctx, skUser+1000); queued || err == nil {
+		t.Fatalf("a failed read: %v, %v", queued, err)
+	}
+	if err := e.db.Create(&model.WorkspaceGitSync{ID: 79, UserID: skUser + 1000, WorkspaceID: skForgn + 1, Provider: "github", Repo: "o/s", Branch: "agentrq", LastError: "boom"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if queued, err := b.GitSyncJoined(ctx, skUser+1000); !queued || err != nil {
+		t.Fatalf("a join after a failed read: %v, %v", queued, err)
+	}
+}

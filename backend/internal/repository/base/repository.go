@@ -142,6 +142,7 @@ type Repository interface {
 	SaveWorkspaceGitSync(ctx context.Context, row model.WorkspaceGitSync) error
 	ListWorkspaceGitSyncs(ctx context.Context, userID int64) ([]model.WorkspaceGitSync, error)
 	ListFailedGitSyncAccounts(ctx context.Context) ([]int64, error)
+	HasFailedGitSync(ctx context.Context, userID int64) (bool, error)
 	RecordWorkspaceGitSync(ctx context.Context, row model.WorkspaceGitSync) error
 	DeleteWorkspaceGitSync(ctx context.Context, userID, workspaceID int64) error
 	GetTeamWorkspaceGitSync(ctx context.Context, userID, teamID, teamWorkspaceID int64) (*model.TeamWorkspaceGitSync, error)

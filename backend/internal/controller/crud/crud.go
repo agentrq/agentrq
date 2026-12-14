@@ -60,6 +60,10 @@ type (
 		// GitSyncQueues. Nil turns that off.
 		GitSync  gitsync.Service
 		GitQueue fq.FileQueue
+		// GitSyncRetryOnJoin, in cluster mode, leaves the accounts whose
+		// last push failed out of StartGitSync: each is queued by
+		// GitSyncJoined on the one instance it is routed to instead.
+		GitSyncRetryOnJoin bool
 		// MemoryPeers is the members' workspaces whose memory a workspace's
 		// agent reads (teamview.MemoryPeers). Nil pushes only the
 		// workspace's own.
@@ -139,6 +143,10 @@ type (
 		gitSync        gitsync.Service
 		gitQueue       fq.FileQueue
 		gitSyncStarted atomic.Bool
+		gitSyncOnJoin  bool
+		// gitSyncJoined holds the accounts GitSyncJoined has checked: as
+		// the boot retry runs once a process, so does an account's.
+		gitSyncJoined  sync.Map
 		gitSyncNotify  chan struct{}
 		gitSyncPending sync.Map
 		gitSyncDelay   time.Duration
@@ -182,6 +190,7 @@ func New(p Params) Controller {
 		taskAgents:       p.TaskAgents,
 		gitSync:          p.GitSync,
 		gitQueue:         p.GitQueue,
+		gitSyncOnJoin:    p.GitSyncRetryOnJoin,
 		gitSyncNotify:    make(chan struct{}, 1),
 		gitSyncDelay:     gitSyncDelay,
 		memoryPeers:      p.MemoryPeers,

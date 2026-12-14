@@ -10,7 +10,7 @@ import (
 )
 
 func TestRecordOwnsRelease(t *testing.T) {
-	s := New()
+	s := New(nil)
 	if s.Owns(42) || s.Len() != 0 {
 		t.Fatal("a new set owns something")
 	}
@@ -28,7 +28,7 @@ func TestRecordOwnsRelease(t *testing.T) {
 }
 
 func TestConcurrentUse(t *testing.T) {
-	s := New()
+	s := New(nil)
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Add(1)
@@ -48,6 +48,34 @@ func TestConcurrentUse(t *testing.T) {
 	wg.Wait()
 	if s.Len() > 50 {
 		t.Errorf("len %d", s.Len())
+	}
+}
+
+// onJoin runs once per join: not for an account already in the set, again
+// after a release, and once when many first requests race.
+func TestOnJoin(t *testing.T) {
+	var mu sync.Mutex
+	joins := map[int64]int{}
+	s := New(func(a int64) {
+		mu.Lock()
+		defer mu.Unlock()
+		joins[a]++
+	})
+	s.Record(42)
+	s.Record(42)
+	s.Release(42)
+	s.Record(42)
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.Record(7)
+		}()
+	}
+	wg.Wait()
+	if joins[42] != 2 || joins[7] != 1 || len(joins) != 2 {
+		t.Errorf("joins %v, want 42 twice and 7 once", joins)
 	}
 }
 

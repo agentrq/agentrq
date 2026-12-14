@@ -143,16 +143,15 @@ type clusterHeld struct {
 }
 
 // newClusterNode binds the internal address, so a taken port stops startup,
-// and builds the rest. Metrics go in through registerer, nil when
-// prometheus is off.
-func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHeld, registerer prometheus.Registerer) (*clusterNode, error) {
+// and builds the rest, counting on m. held is what release lets go of;
+// onJoin runs when an account joins the owned set.
+func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHeld, m *clusterMetrics, onJoin func(account int64)) (*clusterNode, error) {
 	ln, err := net.Listen("tcp", cl.InternalAddr)
 	if err != nil {
 		return nil, fmt.Errorf("cluster: listen on cluster.internalAddr: %w", err)
 	}
-	m := newClusterMetrics(registerer)
 	auth := clusterauth.New(clusterauth.Params{Secret: cl.Secret, Previous: cl.SecretPrevious, From: cl.InstanceID})
-	owned := ownedaccounts.New()
+	owned := ownedaccounts.New(onJoin)
 	m.ownedSize(owned.Len)
 
 	internal := fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024})
@@ -171,27 +170,14 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 
 // newClusterConnections counts the agent streams on every instance through
 // the cluster proxy's fan-out, signed as this instance, falling back to
-// local's count. Each fan-out is counted by result in registerer.
-func newClusterConnections(cl ClusterConfig, local func() map[string]int, registerer prometheus.Registerer) clusterconnections.Controller {
+// local's count. Each fan-out is counted by result in m.
+func newClusterConnections(cl ClusterConfig, local func() map[string]int, m *clusterMetrics) clusterconnections.Controller {
 	auth := clusterauth.New(clusterauth.Params{Secret: cl.Secret, Previous: cl.SecretPrevious, From: cl.InstanceID})
-	var calls *prometheus.HistogramVec
-	if registerer != nil {
-		calls = prometheus.NewHistogramVec(prometheus.HistogramOpts{
-			Name:    "agentrq_cluster_fanout_call_seconds",
-			Help:    "Connection counts asked of every instance through the cluster proxy, by result: ok, partial, refused, invalid, transport.",
-			Buckets: prometheus.DefBuckets,
-		}, []string{"result"})
-		registerer.MustRegister(calls)
-	}
 	return clusterconnections.New(clusterconnections.Params{
 		InstanceID: cl.InstanceID,
 		Proxy:      clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth}),
 		Local:      local,
-		Observe: func(result string, took time.Duration) {
-			if calls != nil {
-				calls.WithLabelValues(result).Observe(took.Seconds())
-			}
-		},
+		Observe:    m.fanoutCall,
 	})
 }
 
@@ -242,15 +228,24 @@ func (n *clusterNode) shutdown(ctx context.Context) error {
 }
 
 // clusterMetrics counts what cluster mode does; with no registerer, nothing.
+// New builds it only in cluster mode, so a nil one also means cluster mode
+// is off, for the pieces built before the node (requireDaemonAccount,
+// hookLabelReads).
 type clusterMetrics struct {
-	refusals     *prometheus.CounterVec
-	proxyCalls   *prometheus.HistogramVec
-	slackCalls   *prometheus.CounterVec
-	releases     prometheus.Counter
-	releasedHeld *prometheus.CounterVec
-	registerer   prometheus.Registerer
+	refusals       *prometheus.CounterVec
+	proxyCalls     *prometheus.HistogramVec
+	fanoutCalls    *prometheus.HistogramVec
+	slackCalls     *prometheus.CounterVec
+	releases       prometheus.Counter
+	releasedHeld   *prometheus.CounterVec
+	gitSyncJoins   *prometheus.CounterVec
+	labelReads     *prometheus.CounterVec
+	daemonRefusals prometheus.Counter
+	registerer     prometheus.Registerer
 }
 
+// newClusterMetrics registers cluster mode's metrics on registerer, nil
+// when prometheus is off.
 func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	m := &clusterMetrics{registerer: registerer}
 	if registerer == nil {
@@ -265,6 +260,11 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Help:    "Calls through the cluster proxy to an account's owner, by result: ok, refused, transport.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"result"})
+	m.fanoutCalls = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "agentrq_cluster_fanout_call_seconds",
+		Help:    "Connection counts asked of every instance through the cluster proxy, by result: ok, partial, refused, invalid, transport.",
+		Buckets: prometheus.DefBuckets,
+	}, []string{"result"})
 	m.slackCalls = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "agentrq_cluster_slack_calls_total",
 		Help: "Slack calls, by path and where they ran: local, forwarded (re-sent to the owner), received (re-sent here).",
@@ -277,9 +277,80 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Name: "agentrq_cluster_released_total",
 		Help: "What releasing accounts ended here, by kind: acp_link, mcp_server.",
 	}, []string{"kind"})
-	registerer.MustRegister(m.refusals, m.proxyCalls, m.slackCalls, m.releases, m.releasedHeld)
+	m.gitSyncJoins = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_git_sync_joins_total",
+		Help: "Accounts joining the owned set, checked for a failed git sync push, by result: queued, clean, error.",
+	}, []string{"result"})
+	m.labelReads = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_hook_label_reads_total",
+		Help: "Hook labels this instance had not kept, read from the database, by result: known, missing, error.",
+	}, []string{"result"})
+	m.daemonRefusals = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "agentrq_cluster_daemon_refusals_total",
+		Help: "agentrqd connects refused for naming no account (no X-AgentRQ-User-Id).",
+	})
+	registerer.MustRegister(m.refusals, m.proxyCalls, m.fanoutCalls, m.slackCalls, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals)
 	return m
 }
+
+// gitSyncOnJoin is the owned set's onJoin: it asks retry, in the
+// background, whether the account's last git sync push failed and queue it
+// again, so that only the account's owner retries it. retry is
+// crud's GitSyncJoined.
+func (m *clusterMetrics) gitSyncOnJoin(ctx context.Context, retry func(context.Context, int64) (bool, error)) func(int64) {
+	return func(account int64) {
+		go func() {
+			queued, err := retry(ctx, account)
+			result := "clean"
+			switch {
+			case err != nil:
+				result = "error"
+				zlog.Warn().Err(err).Int64("user", account).Msg("[cluster] read an account's failed git sync")
+			case queued:
+				result = "queued"
+			}
+			if m.gitSyncJoins != nil {
+				m.gitSyncJoins.WithLabelValues(result).Inc()
+			}
+		}()
+	}
+}
+
+// hookLabelReads is the hooks controller's OnLabelRead: nil with cluster
+// mode off, where a label not kept stays "unknown" and reads nothing.
+func (m *clusterMetrics) hookLabelReads() func(result string) {
+	if m == nil {
+		return nil
+	}
+	return func(result string) {
+		if m.labelReads != nil {
+			m.labelReads.WithLabelValues(result).Inc()
+		}
+	}
+}
+
+// requireDaemonAccount refuses an agentrqd connect without
+// X-AgentRQ-User-Id with 401, as the cluster proxy does:
+// served, the machine would register on an instance its owner's pages may
+// never reach. With cluster mode off it is next itself.
+func (m *clusterMetrics) requireDaemonAccount(next http.Handler) http.Handler {
+	if m == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(daemonAccountHeader) == "" {
+			if m.daemonRefusals != nil {
+				m.daemonRefusals.Inc()
+			}
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// daemonAccountHeader names the account an agentrqd connect is for.
+const daemonAccountHeader = "X-AgentRQ-User-Id"
 
 func (m *clusterMetrics) refused(reason clusterauth.Reason) {
 	if m.refusals != nil {
@@ -290,6 +361,12 @@ func (m *clusterMetrics) refused(reason clusterauth.Reason) {
 func (m *clusterMetrics) proxyCall(result string, took time.Duration) {
 	if m.proxyCalls != nil {
 		m.proxyCalls.WithLabelValues(result).Observe(took.Seconds())
+	}
+}
+
+func (m *clusterMetrics) fanoutCall(result string, took time.Duration) {
+	if m.fanoutCalls != nil {
+		m.fanoutCalls.WithLabelValues(result).Observe(took.Seconds())
 	}
 }
 
