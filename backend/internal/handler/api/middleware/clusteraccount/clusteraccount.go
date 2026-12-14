@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-// Package clusteraccount records, in cluster mode, the account agentrq-rp
+// Package clusteraccount records, in cluster mode, the account the cluster proxy
 // stamped on a request into the set of accounts this instance owns.
 package clusteraccount
 

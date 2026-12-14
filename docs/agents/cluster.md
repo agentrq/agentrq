@@ -1,12 +1,13 @@
 # Cluster mode
 
-Several instances behind the cluster proxy, which sends each account to one
-instance. This note is how the backend side is wired.
+Several instances behind the cluster proxy, which sends each account's
+requests to one instance. This note covers only the instance's side: what it
+serves, and the signed calls it accepts and makes.
 
 - **Off, nothing of it runs.** Every piece is built inside
   `if cfg.Cluster.Enabled` in `app.New` (`app/cluster.go`): no listener, no
-  route, no middleware, no goroutine. Keep new cluster code behind the same `if`,
-  and test its off path.
+  route, no middleware, no goroutine. Keep new cluster code behind the same
+  `if`, and test its off path.
 - **The `cluster` block is env-only** (`envOnlyBlocks`): the instance id and
   internal address differ per instance, and the stored config is shared, so a
   row would give every instance the same ones. A new requirement goes in
@@ -15,18 +16,30 @@ instance. This note is how the backend side is wired.
 - **`/internal/v1/*` is served only on the internal listener**, a second Fiber
   app on `cluster.internalAddr`, never on the public router. The verify
   middleware in `handler/internalapi` runs before every route there. A new
-  internal route goes in the group `internalapi.New` returns.
+  route goes on the group `internalapi.New` returns.
+- **Every internal call is signed, both ways** (`service/clusterauth`). It
+  carries `X-AgentRQ-Cluster-Protocol: 1`, `X-AgentRQ-From-Instance`,
+  `X-AgentRQ-Account` (empty on a call about no one account),
+  `X-AgentRQ-Cluster-Time` (unix seconds) and `X-AgentRQ-Cluster-Signature`:
+  `v1=` and the hex HMAC-SHA256, under the shared secret, of `Canonical`. A
+  call in another protocol is `400` `{"error":"cluster_protocol_unsupported"}`;
+  a missing header, a time that is not unix seconds or is more than 60 s off,
+  or a signature no secret (`secret`, then `secretPrevious`) makes is a bare
+  `401`. Every refusal is counted by reason in
+  `agentrq_cluster_internal_refusals_total`.
 - **The signature covers the raw target**: verify `c.OriginalURL()` and
   `c.BodyRaw()`, never a parsed path, decoded query or decompressed body.
-  `service/clusterauth/testdata/hmac_vectors.json` is shared with the cluster proxy:
+  `service/clusterauth/testdata/hmac_vectors.json` pins the signing:
   changing it, or the signing, is a protocol change.
 - **The owned set records `X-AgentRQ-Account` from a trusted proxy's own
   address**, so its middleware wraps *outside* `clientip`, which rewrites
   `RemoteAddr` to the client. It wraps the whole router, so the mux routes
   (SSE, WebSockets) are recorded as well as Fiber's.
-- **Calls to the proxy** go through `service/clusterclient`, which never
-  uses `HTTPS_PROXY` and never follows a redirect: either would carry a
-  signed internal call somewhere else.
+- **Calls to another instance** go through `service/clusterclient`, signed and
+  sent to the cluster proxy's `cluster.proxyUrl`, which hands each to the
+  account's owner. It never uses `HTTPS_PROXY` and never follows a redirect:
+  either would carry a signed internal call somewhere else.
+- **Ping** (`GET /internal/v1/ping`) answers `{"instanceId","protocol"}`.
 - **Slack runs on the account's owner**: its requests carry no AgentRQ
   credential, so in cluster mode `slackctrl.Home` finds the account before
   anything touches `MCPManager` or spends a cap, and re-sends a call owned
@@ -50,9 +63,9 @@ instance. This note is how the backend side is wired.
   `CloseAccount` waits, up to `releaseWait`, for the links' teardown, so what
   it says is said while the account is still owned here. Release then removes
   the MCP servers of the workspaces the account owns, and drops it from the
-  owned set. Idempotent, and the proxy calls it again after closing the
-  connections: a link admitted after the first call is then in its grace
-  window, where release still ends it. Off, the route does not exist.
+  owned set. Idempotent: a link admitted after a first call is in its grace
+  window when a second comes, and release still ends it. Off, the route does
+  not exist.
   - The body is empty. An `{id}` that is not an account key answers `400`
     `{"error":"cluster_account_invalid"}`; one that is not the signed
     `X-AgentRQ-Account` answers `400` `{"error":"cluster_account_mismatch"}`,
@@ -83,7 +96,3 @@ instance. This note is how the backend side is wired.
 - **Metrics** are `agentrq_cluster_*`, built in `newClusterMetrics`, which
   `New` calls only in cluster mode: a nil `*clusterMetrics` is how a piece
   built before the node knows cluster mode is off.
-
-Later work plugs in the same way: events are forwarded through
-`clusterNode.proxy` only for accounts `owned.Owns` is false for, Slack calls
-are re-sent through it, and `/pub/stats` is re-read in cluster mode.

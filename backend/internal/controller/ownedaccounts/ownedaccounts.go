@@ -2,7 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-// Package ownedaccounts is the set of accounts the cluster proxy routes to this
+// Package ownedaccounts is the set of accounts the cluster proxy sends to this
 // instance, in cluster mode. An event for an account in the set has its
 // subscribers here or nowhere, so it is never forwarded through the proxy.
 package ownedaccounts
@@ -21,7 +21,7 @@ type Controller interface {
 	// Record adds an account the proxy routed here, calling the set's
 	// onJoin when it was not in the set.
 	Record(account int64)
-	// Release drops an account the proxy moved elsewhere.
+	// Release drops an account that moved elsewhere.
 	Release(account int64)
 	// Len is how many accounts are in the set.
 	Len() int
