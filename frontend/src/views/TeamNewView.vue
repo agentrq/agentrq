@@ -25,6 +25,8 @@
                  :class="FIELD" />
         </div>
         <p v-if="error" data-test="create-error" class="text-[11px] font-semibold text-red-600 dark:text-red-400">{{ error }}</p>
+        <a v-if="teamLimit" :href="proLimitsMailto(error)" data-test="create-pro-link"
+           class="block text-[11px] font-semibold underline underline-offset-2 text-gray-900 dark:text-white">{{ PRO_LINK_LABEL }}</a>
         <div class="flex justify-end">
           <button type="submit" :disabled="busy || !name.trim()"
                   :class="PRIMARY_BUTTON">
@@ -50,6 +52,7 @@ import { createTeam } from '../api';
 import { FIELD, LABEL, PRIMARY_BUTTON } from '../utils/formStyles';
 import { useTeamStore, rememberTeam } from '../stores/teamStore';
 import { teamSettings } from '../composables/useTeamMode';
+import { PRO_LINK_LABEL, isTeamLimit, proLimitsMailto } from '../utils/proLimits';
 
 const router = useRouter();
 const store = useTeamStore();
@@ -57,6 +60,7 @@ const store = useTeamStore();
 const name = ref('');
 const busy = ref(false);
 const error = ref('');
+const teamLimit = ref(false);
 const nameRef = ref(null);
 
 onMounted(() => nameRef.value?.focus());
@@ -64,6 +68,7 @@ onMounted(() => nameRef.value?.focus());
 async function create() {
   busy.value = true;
   error.value = '';
+  teamLimit.value = false;
   try {
     const team = await createTeam(name.value.trim());
     store.upsert(team);
@@ -72,6 +77,7 @@ async function create() {
     await router.push(teamSettings(team.id, 'invitations'));
   } catch (err) {
     error.value = err.message;
+    teamLimit.value = isTeamLimit(err);
   } finally {
     busy.value = false;
   }

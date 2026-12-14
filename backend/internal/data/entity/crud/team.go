@@ -212,7 +212,14 @@ const (
 type TeamError struct {
 	Kind    TeamErrorKind
 	Message string
+	// Reason names a refusal a screen tells apart from others of its kind,
+	// such as TeamLimitReason; empty for most.
+	Reason string
 }
+
+// TeamLimitReason is the refusal of an account already in the most teams
+// the server allows.
+const TeamLimitReason = "teamLimit"
 
 func (e *TeamError) Error() string { return e.Message }
 

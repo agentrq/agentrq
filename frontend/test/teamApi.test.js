@@ -137,6 +137,15 @@ describe('the team API', () => {
     expect(err.path).toEqual(['B-3', 'B-9']);
   });
 
+  it('reads a refusal\'s reason, and none when it names none', async () => {
+    fetch.mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ error: { code: 403, message: 'full', reason: 'teamLimit' } }) });
+    const err = await api.createTeam('Core').catch((e) => e);
+    expect(err.status).toBe(403);
+    expect(err.reason).toBe('teamLimit');
+    fetch.mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ error: { code: 403, message: 'not yours' } }) });
+    expect((await api.acceptInvitation('t').catch((e) => e)).reason).toBe(undefined);
+  });
+
   it('throws a stale save\'s message, with its status, so the editor can offer a reload', async () => {
     fetch.mockResolvedValueOnce({
       ok: false,

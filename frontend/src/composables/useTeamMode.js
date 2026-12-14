@@ -7,6 +7,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useTeamStore, rememberTeam } from '../stores/teamStore';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useToasts } from './useToasts';
+import { isTeamLimit } from '../utils/proLimits';
 
 /**
  * Team mode: the same pages, showing a team's shared work, read-only.
@@ -380,6 +381,7 @@ export const lostTeam = (err) => err?.status === 404 || err?.status === 403;
 
 /** One of the accept page's states, from what the preview or accept answered. */
 export function invitationState(preview, err) {
+  if (isTeamLimit(err)) return 'teamLimit';
   if (err?.status === 403) return 'wrongEmail';
   if (err?.status === 404 || err?.status === 410) return 'invalid';
   if (err) return 'error';

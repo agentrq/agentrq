@@ -352,11 +352,11 @@ func (c *controller) AcceptInvitationByID(ctx context.Context, userID, invitatio
 func (c *controller) accept(ctx context.Context, userID int64, inv model.TeamInvitation) (entity.Team, error) {
 	act := c.activity()
 	member := model.TeamMember{ID: c.ids.NextID(), TeamID: inv.TeamID, UserID: userID, CreatedAt: act.CreatedAt, UpdatedAt: act.CreatedAt}
-	if err := c.repo.AcceptTeamInvitation(ctx, inv.ID, member, act.CreatedAt, act); err != nil {
+	if err := c.repo.AcceptTeamInvitation(ctx, inv.ID, member, act.CreatedAt, int64(c.maxTeams), act); err != nil {
 		if errors.Is(err, base.ErrInvitationNotPending) {
 			return entity.Team{}, errGone
 		}
-		return entity.Team{}, err
+		return entity.Team{}, c.teamCap(err)
 	}
 	c.emit(ctx, entity.ActionTeamJoin, userID, 0, inv.TeamID)
 	return c.GetTeam(ctx, userID, inv.TeamID)

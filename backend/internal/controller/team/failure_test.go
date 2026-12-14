@@ -28,11 +28,11 @@ func (f failing) ListTeamsForUser(ctx context.Context, userID int64) ([]base.Tea
 	return f.Repository.ListTeamsForUser(ctx, userID)
 }
 
-func (f failing) CreateTeam(ctx context.Context, team model.Team, first model.TeamMember, act model.TeamManagementActivity) error {
+func (f failing) CreateTeam(ctx context.Context, team model.Team, first model.TeamMember, maxTeams int64, act model.TeamManagementActivity) error {
 	if f.method == "CreateTeam" {
 		return errDB
 	}
-	return f.Repository.CreateTeam(ctx, team, first, act)
+	return f.Repository.CreateTeam(ctx, team, first, maxTeams, act)
 }
 
 func (f failing) GetTeam(ctx context.Context, id int64) (model.Team, error) {
@@ -119,11 +119,11 @@ func (f failing) DeclineTeamInvitation(ctx context.Context, teamID, id int64, ac
 	return f.Repository.DeclineTeamInvitation(ctx, teamID, id, act)
 }
 
-func (f failing) AcceptTeamInvitation(ctx context.Context, id int64, member model.TeamMember, now time.Time, act model.TeamManagementActivity) error {
+func (f failing) AcceptTeamInvitation(ctx context.Context, id int64, member model.TeamMember, now time.Time, maxTeams int64, act model.TeamManagementActivity) error {
 	if f.method == "AcceptTeamInvitation" {
 		return errDB
 	}
-	return f.Repository.AcceptTeamInvitation(ctx, id, member, now, act)
+	return f.Repository.AcceptTeamInvitation(ctx, id, member, now, maxTeams, act)
 }
 
 func (f failing) ListWorkspaceShares(ctx context.Context, workspaceID, userID int64) ([]base.WorkspaceShareWithTeam, error) {
@@ -214,15 +214,15 @@ func (f failing) ListTeamWorkspaces(ctx context.Context, teamID int64) ([]base.T
 // another request, between the controller's check and its accept.
 type answeredFirst struct{ Repository }
 
-func (a answeredFirst) AcceptTeamInvitation(ctx context.Context, id int64, member model.TeamMember, now time.Time, act model.TeamManagementActivity) error {
+func (a answeredFirst) AcceptTeamInvitation(ctx context.Context, id int64, member model.TeamMember, now time.Time, maxTeams int64, act model.TeamManagementActivity) error {
 	other := member
 	other.ID, other.UserID = member.ID+1000, eve
 	otherAct := act
 	otherAct.ID, otherAct.ActorUserID = act.ID+1000, eve
-	if err := a.Repository.AcceptTeamInvitation(ctx, id, other, now, otherAct); err != nil {
+	if err := a.Repository.AcceptTeamInvitation(ctx, id, other, now, maxTeams, otherAct); err != nil {
 		return err
 	}
-	return a.Repository.AcceptTeamInvitation(ctx, id, member, now, act)
+	return a.Repository.AcceptTeamInvitation(ctx, id, member, now, maxTeams, act)
 }
 
 // declinedFirst is the real repository with every invitation declined, by

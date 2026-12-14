@@ -168,6 +168,7 @@ type option func(*Params)
 func withMailer(m *mailbox) option { return func(p *Params) { p.Mailer = m } }
 func withCap(n int) option         { return func(p *Params) { p.MaxInvitesPerDay = n } }
 func withUserCap(n int) option     { return func(p *Params) { p.MaxInvitesPerUserPerDay = n } }
+func withTeamCap(n int) option     { return func(p *Params) { p.MaxTeamsPerUser = n } }
 
 // each runs fn once per database, on a fresh cast.
 func each(t *testing.T, fn func(f *fixture), opts ...option) {
@@ -865,6 +866,36 @@ func TestThePerUserInvitationCapSpansTeams(t *testing.T) {
 		f.now = t0.Add(24 * time.Hour)
 		expectOK(t, "inviting once the window rolls", errOf(f.c.CreateInvitation(f.ctx, f.chOf(alice, ops), "u5@example.com")))
 	}, withUserCap(4))
+}
+
+// An account in MaxTeamsPerUser teams creates and joins no other, by the
+// link or from the inbox, and keeps the teams it is in.
+func TestAnAccountAtItsTeamCapCreatesAndJoinsNoOther(t *testing.T) {
+	each(t, func(f *fixture) {
+		const refusal = "you are in the most teams this server allows (1): leave one first"
+		_, err := f.c.CreateTeam(f.ctx, alice, "ops")
+		expectKind(t, "Alice creating a 2nd team", err, entity.TeamForbidden)
+		if err == nil || err.Error() != refusal {
+			t.Errorf("the refusal says %q", err)
+		}
+		if te, ok := err.(*entity.TeamError); !ok || te.Reason != entity.TeamLimitReason {
+			t.Errorf("the refusal is %#v, want reason %q", err, entity.TeamLimitReason)
+		}
+		must(f.c.CreateTeam(f.ctx, dave, "ops"))
+		rs := must(f.c.CreateInvitation(f.ctx, f.ch(alice), "dave@example.com"))
+		_, err = f.c.AcceptInvitation(f.ctx, dave, token(rs.Link))
+		expectKind(t, "Dave joining a 2nd team by the link", err, entity.TeamForbidden)
+		if err == nil || err.Error() != refusal {
+			t.Errorf("the refusal says %q", err)
+		}
+		expectKind(t, "Dave joining a 2nd team from the inbox", errOf(f.c.AcceptInvitationByID(f.ctx, dave, rs.Invitation.ID)), entity.TeamForbidden)
+		if teams := must(f.c.ListTeams(f.ctx, dave)); len(teams) != 1 || teams[0].Name != "ops" {
+			t.Errorf("Dave is in %+v, want ops only", teams)
+		}
+		// Leaving makes room: the invitation still waits.
+		expectOK(t, "Dave leaving ops", f.c.LeaveTeam(f.ctx, f.chOf(dave, must(f.c.ListTeams(f.ctx, dave))[0].ID)))
+		expectOK(t, "Dave joining once he left", errOf(f.c.AcceptInvitationByID(f.ctx, dave, rs.Invitation.ID)))
+	}, withTeamCap(1))
 }
 
 // Both caps apply: whichever is reached first answers, saying which.

@@ -38,6 +38,7 @@ func loadTeams(t *testing.T, name, env string) teamsConfig {
 type teamsConfig = struct {
 	MaxInvitesPerDay        int  `yaml:"maxInvitesPerDay"`
 	MaxInvitesPerUserPerDay int  `yaml:"maxInvitesPerUserPerDay"`
+	MaxTeamsPerUser         int  `yaml:"maxTeamsPerUser"`
 	MaxSkillsPerWorkspace   int  `yaml:"maxSkillsPerWorkspace"`
 	EmailInvites            bool `yaml:"emailInvites"`
 }
@@ -45,6 +46,7 @@ type teamsConfig = struct {
 const (
 	teamCapEnv  = "AGENTRQ_TEAMS_MAX_INVITES_PER_DAY"
 	userCapEnv  = "AGENTRQ_TEAMS_MAX_INVITES_PER_USER_PER_DAY"
+	teamsCapEnv = "AGENTRQ_TEAMS_MAX_TEAMS_PER_USER"
 	emailEnv    = "AGENTRQ_TEAMS_EMAIL_INVITES"
 	skillCapEnv = "AGENTRQ_TEAMS_MAX_SKILLS_PER_WORKSPACE"
 )
@@ -97,10 +99,27 @@ func TestTeamsPerUserInviteCapComesFromTheEnv(t *testing.T) {
 	}
 }
 
+func TestTeamsPerUserTeamCapDefaultsToNone(t *testing.T) {
+	if got := loadTeams(t, teamsCapEnv, "").MaxTeamsPerUser; got != 0 {
+		t.Errorf("teams.maxTeamsPerUser = %d with no env, want 0", got)
+	}
+}
+
+func TestTeamsPerUserTeamCapComesFromTheEnv(t *testing.T) {
+	for env, want := range map[string]int{"3": 3, "0": 0} {
+		t.Run(env, func(t *testing.T) {
+			if got := loadTeams(t, teamsCapEnv, env).MaxTeamsPerUser; got != want {
+				t.Errorf("teams.maxTeamsPerUser = %d with %q, want %d", got, env, want)
+			}
+		})
+	}
+}
+
 func TestNewRefusesANegativeInviteCap(t *testing.T) {
 	for key, set := range map[string]func(*Config){
 		"teams.maxInvitesPerDay":        func(c *Config) { c.Teams.MaxInvitesPerDay = -1 },
 		"teams.maxInvitesPerUserPerDay": func(c *Config) { c.Teams.MaxInvitesPerUserPerDay = -1 },
+		"teams.maxTeamsPerUser":         func(c *Config) { c.Teams.MaxTeamsPerUser = -1 },
 		"teams.maxSkillsPerWorkspace":   func(c *Config) { c.Teams.MaxSkillsPerWorkspace = -1 },
 	} {
 		t.Run(key, func(t *testing.T) {

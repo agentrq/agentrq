@@ -613,6 +613,7 @@ describe('invitations', () => {
     expect(invitationState({ teamName: 'Core' }, null)).toBe('ready');
     expect(invitationState({ emailMatches: false }, null)).toBe('wrongEmail');
     expect(invitationState(null, { status: 403 })).toBe('wrongEmail');
+    expect(invitationState({ emailMatches: true }, { status: 403, reason: 'teamLimit' })).toBe('teamLimit');
     expect(invitationState(null, { status: 410 })).toBe('invalid');
     expect(invitationState(null, { status: 404 })).toBe('invalid');
     expect(invitationState(null, { status: 500 })).toBe('error');

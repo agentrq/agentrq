@@ -27,6 +27,9 @@ var (
 	// ErrUserInvitationCapReached is an inviter who created their most
 	// invitations in the window, across every team.
 	ErrUserInvitationCapReached = errors.New("the inviter's invitation cap is reached")
+	// ErrTeamCapReached is an account already in the most teams one account
+	// may be in.
+	ErrTeamCapReached = errors.New("the account's team cap is reached")
 	// ErrInvitationPending is an address the team already has a pending
 	// invitation for.
 	ErrInvitationPending = errors.New("a pending invitation for the address exists")
@@ -162,6 +165,26 @@ func lockUser(tx *gorm.DB, userID int64) error {
 	return nil
 }
 
+// roomForTeam is ErrTeamCapReached when the account is in maxTeams teams or
+// more; 0 is no cap. It locks the account's row first, so two requests
+// adding the account to teams at once count one after the other.
+func roomForTeam(tx *gorm.DB, userID, maxTeams int64) error {
+	if maxTeams <= 0 {
+		return nil
+	}
+	if err := lockUser(tx, userID); err != nil {
+		return err
+	}
+	var n int64
+	if err := tx.Model(&model.TeamMember{}).Where("user_id = ?", userID).Count(&n).Error; err != nil {
+		return err
+	}
+	if n >= maxTeams {
+		return ErrTeamCapReached
+	}
+	return nil
+}
+
 // first reads the one row tx finds into a T, or ErrNotFound.
 func first[T any](tx *gorm.DB) (T, error) {
 	var rows []T
@@ -194,8 +217,13 @@ func record(tx *gorm.DB, act model.TeamManagementActivity) error {
 }
 
 // CreateTeam stores a team at version 1, its first member and the activity.
-func (r *repository) CreateTeam(ctx context.Context, team model.Team, first model.TeamMember, act model.TeamManagementActivity) error {
+// ErrTeamCapReached when that member is already in maxTeams teams (0 is no
+// cap).
+func (r *repository) CreateTeam(ctx context.Context, team model.Team, first model.TeamMember, maxTeams int64, act model.TeamManagementActivity) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := roomForTeam(tx, first.UserID, maxTeams); err != nil {
+			return err
+		}
 		team.Version = 1
 		if err := tx.Create(&team).Error; err != nil {
 			return err
@@ -579,8 +607,9 @@ func (r *repository) DeclineTeamInvitation(ctx context.Context, teamID, id int64
 // locked first: ErrNotFound when it is gone, or the invitation is not of it.
 // ErrInvitationNotPending when the invitation was accepted, revoked or
 // expired at now, by another accept meanwhile too, or its inviter is no
-// longer in the team.
-func (r *repository) AcceptTeamInvitation(ctx context.Context, id int64, m model.TeamMember, now time.Time, act model.TeamManagementActivity) error {
+// longer in the team. ErrTeamCapReached when the member, not yet in the
+// team, is already in maxTeams teams (0 is no cap).
+func (r *repository) AcceptTeamInvitation(ctx context.Context, id int64, m model.TeamMember, now time.Time, maxTeams int64, act model.TeamManagementActivity) error {
 	return r.conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := bumpTeam(tx, m.TeamID, now); err != nil {
 			return err
@@ -597,6 +626,16 @@ func (r *repository) AcceptTeamInvitation(ctx context.Context, id int64, m model
 			return ErrInvitationNotPending
 		case err != nil:
 			return err
+		}
+		if maxTeams > 0 {
+			switch _, err := member(tx, m.TeamID, m.UserID); {
+			case errors.Is(err, ErrNotFound):
+				if err := roomForTeam(tx, m.UserID, maxTeams); err != nil {
+					return err
+				}
+			case err != nil:
+				return err
+			}
 		}
 		err = tx.Model(&model.TeamInvitation{}).Where("id = ?", id).
 			Updates(map[string]any{"accepted_at": now, "accepted_by": m.UserID}).Error

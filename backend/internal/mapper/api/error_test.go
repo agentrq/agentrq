@@ -68,3 +68,15 @@ func TestFromErrorToHTTPResponse_AFullLicense(t *testing.T) {
 		t.Fatalf("= %d %s", code, body)
 	}
 }
+
+// A team refusal a screen tells apart carries its reason; others carry none.
+func TestFromErrorToHTTPResponse_ATeamRefusalsReason(t *testing.T) {
+	body, code := FromErrorToHTTPResponse(&entity.TeamError{Kind: entity.TeamForbidden, Reason: entity.TeamLimitReason, Message: "full"})
+	if want := `{"error":{"message":"full","code":403,"reason":"teamLimit"}}`; code != http.StatusForbidden || string(body) != want {
+		t.Errorf("= %d %s, want 403 %s", code, body, want)
+	}
+	body, _ = FromErrorToHTTPResponse(&entity.TeamError{Kind: entity.TeamForbidden, Message: "another address"})
+	if want := `{"error":{"message":"another address","code":403}}`; string(body) != want {
+		t.Errorf("= %s, want %s", body, want)
+	}
+}

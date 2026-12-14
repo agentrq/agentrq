@@ -25,6 +25,8 @@ type httpError struct {
 	Error struct {
 		Message string `json:"message"`
 		Code    int    `json:"code"`
+		// Reason tells a screen one refusal from others with its status.
+		Reason string `json:"reason,omitempty"`
 	} `json:"error"`
 }
 
@@ -33,6 +35,10 @@ func FromErrorToHTTPResponse(err error) ([]byte, int) {
 	e := httpError{}
 	e.Error.Code = code
 	e.Error.Message = msg
+	var teamErr *entity.TeamError
+	if errors.As(err, &teamErr) {
+		e.Error.Reason = teamErr.Reason
+	}
 
 	b, _ := json.Marshal(e)
 	return b, code
