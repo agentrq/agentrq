@@ -84,7 +84,7 @@
               </button>
 
               <!-- The task lists and the board (Top Right) -->
-              <TaskViewSwitcher v-if="showMobileFilters || !isMobile" compact :workspace-id="workspaceId"
+              <TaskViewSwitcher v-if="showMobileFilters || !isMobile" :workspace-id="workspaceId"
                    @navigate="showMobileFilters = false"
                    class="mr-2 transition-all duration-300"
                    :class="[showMobileFilters ? 'absolute top-10 left-0 z-50 flex shadow-2xl border-gray-900 dark:border-white w-max animate-in fade-in slide-in-from-top-2' : 'hidden @min-[48rem]:flex items-center']" />

@@ -552,6 +552,9 @@ describe('KanbanBoardView across every workspace', () => {
     // Your own board: the task lists' switcher, the board pressed, no Scheduled.
     expect([...el.querySelectorAll('[data-test=task-view-switcher] button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Active', 'Not Started', 'Pending on Me', 'Ongoing', 'Completed', 'Kanban board'])
     expect(el.querySelector('[data-test=task-view-kanban]').getAttribute('aria-pressed')).toBe('true')
+    // 32px, as every control in the row, and the divider before New Task.
+    expect(el.querySelector('[data-test=task-view-switcher]').classList.contains('h-8')).toBe(true)
+    expect(el.querySelector('[data-test=new-task]').previousElementSibling.classList.contains('w-px')).toBe(true)
     el.querySelector('[data-test=task-view-pending]').click()
     expect(push).toHaveBeenLastCalledWith({ path: '/tasks/pending', query: {} })
     expect(chip(card('Task a1')).textContent.trim()).toBe('alpha')

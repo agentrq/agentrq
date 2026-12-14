@@ -28,7 +28,7 @@
               title="Filters">
         <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 4h13M3 8h9m-9 4h6m4 0l4-4m0 0l4 4m-4-4v12" /></svg>
       </button>
-      <TaskViewSwitcher compact data-test="team-actions-statuses" @navigate="showFilters = false"
+      <TaskViewSwitcher data-test="team-actions-statuses" @navigate="showFilters = false"
            :class="showFilters ? 'absolute top-10 right-0 z-50 flex shadow-2xl border-gray-900 dark:border-white w-max' : 'hidden @min-[48rem]:flex items-center'" />
     </div>
 

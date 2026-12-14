@@ -738,16 +738,16 @@ describe('the picker', () => {
     expect(active().dataset.value).toBe('a');
   });
 
-  // In a toolbar, as tall as the status tabs beside it: 38px.
+  // In a toolbar, as tall as the status tabs and buttons beside it: 32px.
   it('stands as tall as the status tabs in a toolbar', async () => {
     await pick(people);
-    expect(trigger().classList.contains('h-9.5')).toBe(true);
+    expect(trigger().classList.contains('h-8')).toBe(true);
   });
 
   // On a narrow page: the icon, or the choice's avatar, and no label.
   it('folds to its icon on a narrow page', async () => {
     await pick(people, { icon: 'M1 1h2' });
-    expect(trigger().classList.contains('@max-[48rem]:h-8.5')).toBe(true);
+    expect(trigger().classList.contains('@max-[48rem]:w-8')).toBe(true);
     expect($('[data-test=picker-icon] path').getAttribute('d')).toBe('M1 1h2');
     expect(trigger().querySelector('.truncate').classList.contains('@max-[48rem]:hidden')).toBe(true);
   });
@@ -908,7 +908,7 @@ describe('the team task filters', () => {
     expect(text($('[data-test=team-filter-member]'))).toContain('Alice');
     expect(text($('[data-test=team-filter-workspace]'))).toContain('api');
     // Both fold on a narrow page.
-    for (const t of ['member', 'workspace']) expect($(`[data-test=team-filter-${t}]`).classList.contains('@max-[48rem]:h-8.5')).toBe(true);
+    for (const t of ['member', 'workspace']) expect($(`[data-test=team-filter-${t}]`).classList.contains('@max-[48rem]:w-8')).toBe(true);
 
     await click($('[data-test=team-filter-member]'));
     expect($('[data-test=team-filter-member-menu]').className).toContain('left-0');
@@ -952,10 +952,9 @@ describe('the task view switcher', () => {
   });
 
   it('switches a workspace\'s own lists and board, keeping its query', async () => {
-    await mount(TaskViewSwitcher, { path: '/workspaces/ws1?filter=ongoing&x=1', props: { workspaceId: 'ws1', compact: true } });
+    await mount(TaskViewSwitcher, { path: '/workspaces/ws1?filter=ongoing&x=1', props: { workspaceId: 'ws1' } });
     const pressed = () => $$('[data-test=task-view-switcher] [aria-pressed=true]').map((b) => b.getAttribute('aria-label'));
     expect(pressed()).toEqual(['Ongoing']);
-    expect($('[data-test=task-view-switcher]').classList.contains('h-8')).toBe(true);
     await click($('[data-test=task-view-kanban]'));
     expect(here().fullPath).toBe('/workspaces/ws1/board');
     expect(pressed()).toEqual(['Kanban board']);

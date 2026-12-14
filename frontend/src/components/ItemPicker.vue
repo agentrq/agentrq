@@ -19,7 +19,7 @@
   <div ref="root" class="relative" :class="block ? 'w-full' : 'inline-block min-w-0 max-w-[12rem]'" :data-shortcuts="open ? 'off' : null" @keydown="onKeydown">
     <button ref="trigger" type="button" :data-test="dataTest" :aria-label="ariaLabel" aria-haspopup="listbox" :aria-expanded="open"
             :disabled="disabled" @click="toggle"
-            :class="[block ? 'h-9' : 'h-9.5', icon ? '@max-[48rem]:h-8.5 @max-[48rem]:justify-center' : '']"
+            :class="[block ? 'h-9' : 'h-8', icon ? '@max-[48rem]:w-8 @max-[48rem]:justify-center' : '']"
             class="w-full flex items-center gap-1.5 min-w-0 px-2 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-lg text-xs text-gray-700 dark:text-zinc-200 hover:border-gray-300 dark:hover:border-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900/20 dark:focus-visible:ring-white/20 transition-colors disabled:opacity-50">
       <span v-if="selected?.owner" class="shrink-0 flex"><OwnerAvatar :owner="selected.owner" /></span>
       <span v-else-if="selected?.owners?.length" class="shrink-0 flex -space-x-1"><OwnerAvatar v-for="o in selected.owners.slice(0, 3)" :key="o.userId ?? o.name" :owner="o" /></span>

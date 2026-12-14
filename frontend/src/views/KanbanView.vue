@@ -16,7 +16,10 @@
       <div class="flex items-center gap-2 shrink-0">
         <TaskViewSwitcher class="flex" />
         <TeamTaskFilters v-if="isTeamMode" />
-        <NewTaskButton v-else />
+        <template v-else>
+          <div class="w-px h-4 bg-gray-200 dark:bg-zinc-800"></div>
+          <NewTaskButton />
+        </template>
       </div>
     </div>
     <KanbanBoardView />

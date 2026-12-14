@@ -14,16 +14,15 @@
      under 64rem beside an open sidebar on a laptop. -->
 <template>
   <div data-test="task-view-switcher"
-       class="p-0.5 bg-gray-100 dark:bg-zinc-800 rounded-md border border-gray-200 dark:border-zinc-700/50 overflow-x-auto no-scrollbar"
-       :class="compact && 'h-8'">
+       class="h-8 p-0.5 bg-gray-100 dark:bg-zinc-800 rounded-md border border-gray-200 dark:border-zinc-700/50 overflow-x-auto no-scrollbar">
     <button v-for="v in views" :key="v.id" :data-test="`task-view-${v.id}`"
             @click="go(v)"
             @mouseenter="tooltipStore.show($event, v.label, 'bottom')"
             @mouseleave="tooltipStore.hide()"
             :aria-label="v.label" :aria-pressed="v.id === current"
-            :class="[v.largeOnly ? 'hidden lg:flex' : 'flex', compact ? 'h-7 px-2' : 'p-2', v.id === current ? 'bg-white dark:bg-zinc-700 text-black dark:text-white shadow-sm' : 'text-gray-500 dark:text-zinc-400 hover:text-gray-700 dark:hover:text-zinc-300']"
-            class="items-center justify-center rounded-sm transition-all duration-200 whitespace-nowrap">
-      <svg :class="compact ? 'w-3.5 h-3.5' : 'w-4 h-4'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" :d="v.icon" /></svg>
+            :class="[v.largeOnly ? 'hidden lg:flex' : 'flex', v.id === current ? 'bg-white dark:bg-zinc-700 text-black dark:text-white shadow-sm' : 'text-gray-500 dark:text-zinc-400 hover:text-gray-700 dark:hover:text-zinc-300']"
+            class="h-7 px-2 items-center justify-center rounded-sm transition-all duration-200 whitespace-nowrap">
+      <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" :d="v.icon" /></svg>
     </button>
   </div>
 </template>
@@ -35,9 +34,9 @@ import { mePath, useTeamMode } from '../composables/useTeamMode';
 import { useTaskView } from '../composables/useTaskView';
 import { useTooltipStore } from '../stores/tooltipStore';
 
-// compact: the smaller one in a page's title row (a workspace, a team's
-// analytics and skills). workspaceId: that workspace's lists and board.
-const props = defineProps({ compact: Boolean, workspaceId: { type: String, default: '' } });
+// workspaceId: that workspace's lists and board. 32px high, as every control
+// in a page's title row.
+const props = defineProps({ workspaceId: { type: String, default: '' } });
 const emit = defineEmits(['navigate']);
 
 const route = useRoute();
