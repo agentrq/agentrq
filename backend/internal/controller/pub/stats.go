@@ -27,6 +27,10 @@ type (
 
 	StatsController interface {
 		Start(ctx context.Context) error
+		// RefreshEvery re-reads the totals every interval until ctx ends,
+		// for several instances sharing one database: each counts only its
+		// own events between reads.
+		RefreshEvery(ctx context.Context, every time.Duration)
 		Subscribe() chan []byte
 		Unsubscribe(ch chan []byte)
 	}
@@ -47,6 +51,9 @@ type (
 
 		wg   sync.WaitGroup
 		stop chan struct{}
+
+		// newTicker is time.NewTicker, as a channel and its stop.
+		newTicker func(time.Duration) (<-chan time.Time, func())
 	}
 )
 
@@ -58,6 +65,10 @@ func NewStatsController(p Params) StatsController {
 		inc:     make(map[uint8]int64),
 		clients: make(map[chan []byte]struct{}),
 		stop:    make(chan struct{}),
+		newTicker: func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTicker(d)
+			return t.C, t.Stop
+		},
 	}
 }
 
@@ -65,13 +76,7 @@ func (c *statsController) Start(ctx context.Context) error {
 	zlog.Info().Msg("[pub_stats] starting stats controller")
 
 	// 1. Load initial totals from Database
-	totals, err := c.repo.GetTelemetryActionCounts(ctx)
-	if err != nil {
-		zlog.Error().Err(err).Msg("[pub_stats] failed to load telemetry action counts")
-	} else {
-		c.mu.Lock()
-		c.totals = totals
-		c.mu.Unlock()
+	if totals, err := c.loadTotals(ctx); err == nil {
 		zlog.Info().Int("distinct_actions", len(totals)).Msg("[pub_stats] loaded baseline counts")
 	}
 
@@ -123,6 +128,37 @@ func (c *statsController) Start(ctx context.Context) error {
 	}()
 
 	return nil
+}
+
+// loadTotals replaces the totals with the database's, keeping them on an
+// error.
+func (c *statsController) loadTotals(ctx context.Context) (map[uint8]int64, error) {
+	totals, err := c.repo.GetTelemetryActionCounts(ctx)
+	if err != nil {
+		zlog.Error().Err(err).Msg("[pub_stats] failed to load telemetry action counts")
+		return nil, err
+	}
+	c.mu.Lock()
+	c.totals = totals
+	c.mu.Unlock()
+	return totals, nil
+}
+
+func (c *statsController) RefreshEvery(ctx context.Context, every time.Duration) {
+	ticks, stop := c.newTicker(every)
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		defer stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticks:
+				_, _ = c.loadTotals(ctx)
+			}
+		}
+	}()
 }
 
 func (c *statsController) Subscribe() chan []byte {

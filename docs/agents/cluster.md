@@ -28,6 +28,21 @@ The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
   uses `HTTPS_PROXY` and never follows a redirect: either would carry a
   signed internal call somewhere else.
 
+- **Counts across instances never fail.** `/pub/stats` re-reads its totals
+  every 30 s in cluster mode, since every instance writes them. The internal
+  listener serves `GET /internal/v1/connections`, signed and with no account:
+  `{"instance":"<AGENTRQ_INSTANCE_ID>","byAccount":{"<account key>":<streams>}}`.
+  Admin stats read the cluster proxy's `GET /internal/v1/fanout/connections`
+  (`controller/clusterconnections`), which answers
+  `{"byAccount":{...},"instances":[...],"missing":[...]}`, the streams of the
+  instances that answered summed by account. A proxy failure, or a missing
+  instance, still shows what was counted, with `cluster.partial` set; the
+  `cluster` object is absent off cluster mode, so the existing fields keep
+  their shape. Fan-outs are counted in `agentrq_cluster_fanout_call_seconds`
+  by result.
+- **Account keys are decimal on the wire, base62 in `ConnectionsByUser`**:
+  the mapper converts both ways; a raw user id on the wire names no account.
+
 Where the next slices plug in: A1 (release) adds
 `POST /internal/v1/accounts/{id}/release` and calls `owned.Release`; A2 and
 A3 forward through `clusterNode.proxy` only for accounts `owned.Owns` is false

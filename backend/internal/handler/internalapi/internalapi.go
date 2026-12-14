@@ -27,25 +27,29 @@ type Params struct {
 	InstanceID string
 	// OnRefuse, if set, is told the reason of every refused call.
 	OnRefuse func(reason clusterauth.Reason)
+	// Connections counts the agent streams open here, by base62 user id.
+	Connections func() map[string]int
 }
 
 // Handler holds what the internal routes answer with.
 type Handler struct {
-	auth       clusterauth.Service
-	instanceID string
-	onRefuse   func(clusterauth.Reason)
+	auth        clusterauth.Service
+	instanceID  string
+	onRefuse    func(clusterauth.Reason)
+	connections func() map[string]int
 }
 
 // New puts the verification in front of every route of p.Router, then the
 // routes. Later slices add theirs to the group New returns.
 func New(p Params) (*Handler, fiber.Router) {
-	h := &Handler{auth: p.Auth, instanceID: p.InstanceID, onRefuse: p.OnRefuse}
+	h := &Handler{auth: p.Auth, instanceID: p.InstanceID, onRefuse: p.OnRefuse, connections: p.Connections}
 	if h.onRefuse == nil {
 		h.onRefuse = func(clusterauth.Reason) {}
 	}
 	p.Router.Use(h.Verify)
 	group := p.Router.Group(Prefix)
 	group.Get("/ping", h.Ping)
+	group.Get("/connections", h.Connections)
 	return h, group
 }
 
@@ -81,4 +85,11 @@ func (h *Handler) Verify(c fiber.Ctx) error {
 func (h *Handler) Ping(c fiber.Ctx) error {
 	c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
 	return c.Send(mapper.FromClusterPingToHTTPResponse(h.instanceID, clusterauth.Protocol))
+}
+
+// Connections answers the agent streams open on this instance, by account,
+// for the cluster proxy's fan-out to sum.
+func (h *Handler) Connections(c fiber.Ctx) error {
+	c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	return c.Send(mapper.FromClusterConnectionsToHTTPResponse(h.instanceID, h.connections()))
 }

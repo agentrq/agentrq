@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -243,6 +244,7 @@ func TestClusterModeOffAddsNothing(t *testing.T) {
 		cfg.Cluster = clusterBlock(addr)
 		cfg.Cluster.Enabled = false
 		cfg.Network.TrustedProxies = "127.0.0.1"
+		cfg.Auth.RootAccessToken = testRootToken
 	})
 	if a.cluster != nil {
 		t.Fatal("cluster mode off built the cluster node")
@@ -255,12 +257,43 @@ func TestClusterModeOffAddsNothing(t *testing.T) {
 		t.Fatalf("the internal address is taken: %v", err)
 	}
 	_ = ln.Close()
-	for _, path := range []string{"/internal/v1/ping", "/api/v1/events/stream"} {
+	for _, path := range []string{"/internal/v1/ping", "/internal/v1/connections", "/api/v1/events/stream"} {
 		code, body := proxiedGet(t, a, path)
-		if strings.Contains(body, `"instanceId"`) {
-			t.Errorf("GET %s = %d %s: the ping is served", path, code, body)
+		if strings.Contains(body, `"instanceId"`) || strings.Contains(body, `"byAccount"`) {
+			t.Errorf("GET %s = %d %s: an internal route is served", path, code, body)
 		}
 	}
+	// Admin stats count this instance, as before cluster mode.
+	if got := adminStats(t, a); got != `{"mcpConnections":0,"machines":0,"users":[]}` {
+		t.Errorf("admin stats = %s", got)
+	}
+}
+
+const testRootToken = "app-cluster-test-root-token"
+
+// adminStats signs in as the operator and reads the admin stats.
+func adminStats(t *testing.T, a *App) string {
+	t.Helper()
+	serve := func(req *http.Request) (int, []byte) {
+		req.RemoteAddr = "192.0.2.1:40000"
+		rec := httptest.NewRecorder()
+		a.server.(http.Handler).ServeHTTP(rec, req)
+		return rec.Code, rec.Body.Bytes()
+	}
+	login := httptest.NewRequest(http.MethodPost, "http://localhost/auth/admin/login", strings.NewReader(`{"rootToken":"`+testRootToken+`"}`))
+	login.Header.Set("Content-Type", "application/json")
+	code, body := serve(login)
+	var out struct{ Token string }
+	if err := json.Unmarshal(body, &out); code != http.StatusOK || err != nil {
+		t.Fatalf("admin login = %d %s", code, body)
+	}
+	stats := httptest.NewRequest(http.MethodGet, "http://localhost/admin/v1/stats", nil)
+	stats.Header.Set("Authorization", "Bearer "+out.Token)
+	code, body = serve(stats)
+	if code != http.StatusOK {
+		t.Fatalf("admin stats = %d %s", code, body)
+	}
+	return string(body)
 }
 
 // proxiedGet sends a request as the trusted proxy would: from 127.0.0.1,
@@ -284,7 +317,22 @@ func proxiedGet(t *testing.T, a *App, path string) (int, string) {
 // recorded, on a mux route and a Fiber route alike, and from the trusted
 // proxy only; the metrics show both; shutdown closes the internal port.
 func TestClusterModeOn(t *testing.T) {
-	a, err := New(testConfig(t, clusterOn(t, "127.0.0.1:0")))
+	// The cluster proxy's fan-out: one instance answered, one is missing.
+	verifier := clusterauth.New(clusterauth.Params{Secret: testClusterSecret, From: "proxy:0"})
+	fanout := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/internal/v1/fanout/connections" ||
+			r.Header.Get(clusterauth.HeaderFrom) != "agentrq-0" ||
+			verifier.Verify(r.Context(), r.Method, r.RequestURI, r.Header, nil) != nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"byAccount":{"` + testClusterAccount + `":3},"instances":["agentrq-0"],"missing":["agentrq-1"]}`))
+	}))
+	defer fanout.Close()
+	a, err := New(testConfig(t, clusterOn(t, "127.0.0.1:0"), func(cfg *Config) {
+		cfg.Cluster.ProxyURL = fanout.URL
+		cfg.Auth.RootAccessToken = testRootToken
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,6 +373,32 @@ func TestClusterModeOn(t *testing.T) {
 		t.Errorf("unsigned ping = %d %q", code, body)
 	}
 
+	// The proxy reads this instance's streams, signed only.
+	connections := func(signed bool) (int, string) {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+addr+"/internal/v1/connections", nil)
+		if signed {
+			req.Header = signer.Sign(context.Background(), http.MethodGet, "/internal/v1/connections", "", nil)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
+	}
+	if code, body := connections(true); code != http.StatusOK || body != `{"instance":"agentrq-0","byAccount":{}}` {
+		t.Errorf("signed connections = %d %s", code, body)
+	}
+	if code, _ := connections(false); code != http.StatusBadRequest {
+		t.Errorf("unsigned connections = %d", code)
+	}
+	// Admin stats sum the fan-out's answer, and say an instance is missing.
+	if got, want := adminStats(t, a), `{"mcpConnections":3,"machines":0,"users":[{"userId":"0Zdhll2UkRl","mcpConnections":3,"machines":0}],`+
+		`"cluster":{"instances":["agentrq-0"],"missing":["agentrq-1"],"partial":true}}`; got != want {
+		t.Errorf("admin stats = %s, want %s", got, want)
+	}
+
 	// Not on the public router, in cluster mode either.
 	if _, body := proxiedGet(t, a, "/internal/v1/ping"); strings.Contains(body, `"instanceId"`) {
 		t.Errorf("the public router serves the ping: %s", body)
@@ -360,7 +434,9 @@ func TestClusterModeOn(t *testing.T) {
 	for _, want := range []string{
 		"agentrq_cluster_owned_accounts{app_version=",
 		`agentrq_cluster_internal_refusals_total{app_version=`,
-		`reason="protocol"} 1`,
+		`reason="protocol"} 2`, // the unsigned ping and connections
+		`agentrq_cluster_fanout_call_seconds_count{app_version=`,
+		`result="partial"} 1`,
 	} {
 		if !strings.Contains(metrics, want) {
 			t.Errorf("metrics lack %s", want)
@@ -390,6 +466,10 @@ func TestClusterMetricsWithoutPrometheus(t *testing.T) {
 	m.refused(clusterauth.ReasonSkew)
 	m.proxyCall("ok", time.Second)
 	m.ownedSize(func() int { t.Error("read the size with no registry"); return 0 })
+	counts := newClusterConnections(clusterBlock("127.0.0.1:0"), func() map[string]int { return map[string]int{"x": 1} }, nil).Count(context.Background())
+	if !counts.Partial || counts.ByUser["x"] != 1 {
+		t.Errorf("a fan-out to no proxy = %+v", counts)
+	}
 }
 
 // A taken internal address stops the start.
@@ -439,7 +519,7 @@ func TestAFailedStartReleasesTheInternalAddress(t *testing.T) {
 // A listener that cannot serve is logged, not a panic.
 func TestAnInternalListenerThatCannotServeReturns(t *testing.T) {
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, nil)
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +543,7 @@ func (brokenListener) Accept() (net.Conn, error) { return nil, errors.New("accep
 // fail the shutdown: it is logged, and the rest of the shutdown goes on.
 func TestShutdownGoesOnPastASlowInternalCall(t *testing.T) {
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, nil)
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

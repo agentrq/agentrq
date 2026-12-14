@@ -29,6 +29,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentworkspace"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	"github.com/agentrq/agentrq/backend/internal/controller/claudeterminal"
+	"github.com/agentrq/agentrq/backend/internal/controller/clusterconnections"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	eventctrl "github.com/agentrq/agentrq/backend/internal/controller/event"
 	"github.com/agentrq/agentrq/backend/internal/controller/forkmerge"
@@ -555,6 +556,10 @@ func New(cfg Config) (*App, error) {
 	if err := pubStatsCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start pub stats controller")
 	}
+	if cfg.Cluster.Enabled {
+		// Every instance writes the totals; each counts only its own events.
+		pubStatsCtrl.RefreshEvery(appCtx, pubStatsRefreshInterval)
+	}
 
 	// ── Scheduler ─────────────────────────────────────────────────────────────
 	schedSvc := scheduler.New(repo, ids, bus, pubsubSvc)
@@ -822,9 +827,16 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("mcp handler: %w", err)
 	}
 
+	// Cluster mode only: admin stats count the streams on every instance.
+	var clusterConns clusterconnections.Controller
+	if cfg.Cluster.Enabled {
+		clusterConns = newClusterConnections(cfg.Cluster, mcpManager.ConnectionsByUser, metricsRegisterer)
+	}
+
 	// API Handler
 	apiGroup := fiberApp.Group("/api/v1")
 	if _, err := handlerapi.New(handlerapi.Params{
+		ClusterConns:     clusterConns,
 		Crud:             crudCtrl,
 		Auth:             authSvc,
 		GithubAuth:       githubAuthSvc,
@@ -985,7 +997,7 @@ func New(cfg Config) (*App, error) {
 	// Cluster mode only: off, there is no listener, set or middleware.
 	var cluster *clusterNode
 	if cfg.Cluster.Enabled {
-		if cluster, err = newClusterNode(cfg.Cluster, clients, metricsRegisterer); err != nil {
+		if cluster, err = newClusterNode(cfg.Cluster, clients, mcpManager.ConnectionsByUser, metricsRegisterer); err != nil {
 			return nil, err
 		}
 		defer func() {
@@ -1229,6 +1241,10 @@ var streamPing = []byte("event: ping\ndata: {}\n\n")
 
 // streamPingInterval is how often it goes out; a var so a test need not wait.
 var streamPingInterval = 30 * time.Second
+
+// pubStatsRefreshInterval is how often /pub/stats re-reads its totals in
+// cluster mode.
+const pubStatsRefreshInterval = 30 * time.Second
 
 func eventsHandler(ctrl crud.Controller, bus *eventbus.Bus, tokenSvc auth.TokenService) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

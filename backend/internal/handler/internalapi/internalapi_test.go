@@ -44,7 +44,7 @@ type hmacVectors struct {
 
 func newInternalApp(auth clusterauth.Service, onRefuse func(clusterauth.Reason)) *fiber.App {
 	app := fiber.New()
-	New(Params{Router: app, Auth: auth, InstanceID: "agentrq-0", OnRefuse: onRefuse})
+	New(Params{Router: app, Auth: auth, InstanceID: "agentrq-0", OnRefuse: onRefuse, Connections: func() map[string]int { return nil }})
 	return app
 }
 
@@ -109,7 +109,7 @@ func TestEveryVectorThroughTheListener(t *testing.T) {
 // Every path on the listener is behind the check, those with no route too.
 func TestNoPathIsReachedUnsigned(t *testing.T) {
 	app := newInternalApp(clusterauth.New(clusterauth.Params{Secret: "internalapi-test-secret-0123456789ab"}), nil)
-	for _, path := range []string{"/internal/v1/ping", "/internal/v1/accounts/1/release", "/", "/metrics"} {
+	for _, path := range []string{"/internal/v1/ping", "/internal/v1/connections", "/internal/v1/accounts/1/release", "/", "/metrics"} {
 		// No protocol header at all is a protocol this side does not know.
 		res, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
 		if err != nil {
@@ -168,5 +168,37 @@ func TestASignedCallReachesALaterRoute(t *testing.T) {
 	got, _ := io.ReadAll(res.Body)
 	if res.StatusCode != http.StatusOK || string(got) != body {
 		t.Errorf("%d %s", res.StatusCode, got)
+	}
+}
+
+// A signed GET /internal/v1/connections answers exactly protocol 1's JSON:
+// this instance, and its streams by decimal account key.
+func TestConnectionsAnswersThePinnedJSON(t *testing.T) {
+	auth := clusterauth.New(clusterauth.Params{Secret: "internalapi-test-secret-0123456789ab", From: "proxy:0"})
+	app := fiber.New()
+	New(Params{Router: app, Auth: auth, InstanceID: "agentrq-0", Connections: func() map[string]int {
+		// 482467435371298817 and 7, as the MCP manager keys them.
+		return map[string]int{"0Zdhll2UkRl": 3, "00000000007": 1}
+	}})
+	get := func(signed bool) (int, string, string) {
+		req := httptest.NewRequest(http.MethodGet, "/internal/v1/connections", nil)
+		if signed {
+			for k, v := range auth.Sign(context.Background(), http.MethodGet, "/internal/v1/connections", "", nil) {
+				req.Header[k] = v
+			}
+		}
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body), res.Header.Get("Content-Type")
+	}
+	if code, body, ct := get(true); code != http.StatusOK || ct != "application/json" ||
+		body != `{"instance":"agentrq-0","byAccount":{"482467435371298817":3,"7":1}}` {
+		t.Errorf("signed = %d %s (%s)", code, body, ct)
+	}
+	if code, body, _ := get(false); code != http.StatusBadRequest || body != `{"error":"cluster_protocol_unsupported"}` {
+		t.Errorf("unsigned = %d %s", code, body)
 	}
 }

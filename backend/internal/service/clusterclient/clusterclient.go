@@ -2,9 +2,9 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-// Package clusterclient makes this instance's signed calls to agentrq-rp's
+// Package clusterclient makes this instance's signed calls to the cluster proxy:
 // POST /internal/v1/route, which hands each one to the instance that owns
-// the account.
+// the account, and the proxy's own GET routes, such as its fan-outs.
 package clusterclient
 
 import (
@@ -70,6 +70,10 @@ type Response struct {
 // Service routes calls through the proxy.
 type Service interface {
 	Route(ctx context.Context, req Request) (*Response, error)
+	// Get calls one of the proxy's own internal routes, about no account.
+	// It is not counted under Observe, which is for Route: the caller
+	// counts it.
+	Get(ctx context.Context, path string) (*Response, error)
 }
 
 // Params sets up a Service.
@@ -138,30 +142,41 @@ func (s *service) Route(ctx context.Context, req Request) (*Response, error) {
 		return nil, ErrNoAccount
 	}
 	target := RoutePath + "?" + PathParam + "=" + url.QueryEscape(req.Path)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base+target, bytes.NewReader(req.Body))
+	return s.do(ctx, http.MethodPost, target, req.Account, req.Body, s.observe)
+}
+
+func (s *service) Get(ctx context.Context, path string) (*Response, error) {
+	return s.do(ctx, http.MethodGet, path, "", nil, func(string, time.Duration) {})
+}
+
+// do sends one signed call, target being the path and query signed and sent.
+func (s *service) do(ctx context.Context, method, target, account string, body []byte, observe func(string, time.Duration)) (*Response, error) {
+	httpReq, err := http.NewRequestWithContext(ctx, method, s.base+target, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("clusterclient: %w", err)
 	}
-	httpReq.Header = s.auth.Sign(ctx, http.MethodPost, target, req.Account, req.Body)
-	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header = s.auth.Sign(ctx, method, target, account, body)
+	if method == http.MethodPost {
+		httpReq.Header.Set("Content-Type", "application/json")
+	}
 
 	start := time.Now()
 	res, err := s.client.Do(httpReq)
 	if err != nil {
-		s.observe(ResultTransport, time.Since(start))
+		observe(ResultTransport, time.Since(start))
 		return nil, fmt.Errorf("clusterclient: %w", err)
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, MaxResponseBytes))
+	data, err := io.ReadAll(io.LimitReader(res.Body, MaxResponseBytes))
 	if err != nil {
-		s.observe(ResultTransport, time.Since(start))
+		observe(ResultTransport, time.Since(start))
 		return nil, fmt.Errorf("clusterclient: read the answer: %w", err)
 	}
-	out := &Response{Status: res.StatusCode, Body: body}
+	out := &Response{Status: res.StatusCode, Body: data}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		s.observe(ResultRefused, time.Since(start))
+		observe(ResultRefused, time.Since(start))
 		return out, &StatusError{Status: res.StatusCode}
 	}
-	s.observe(ResultOK, time.Since(start))
+	observe(ResultOK, time.Since(start))
 	return out, nil
 }

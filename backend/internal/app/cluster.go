@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/clusterconnections"
 	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clusteraccount"
@@ -129,7 +130,7 @@ type clusterNode struct {
 // newClusterNode binds the internal address, so a taken port stops startup,
 // and builds the rest. Metrics go in through registerer, nil when
 // prometheus is off.
-func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, registerer prometheus.Registerer) (*clusterNode, error) {
+func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, connections func() map[string]int, registerer prometheus.Registerer) (*clusterNode, error) {
 	ln, err := net.Listen("tcp", cl.InternalAddr)
 	if err != nil {
 		return nil, fmt.Errorf("cluster: listen on cluster.internalAddr: %w", err)
@@ -140,7 +141,7 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, registerer pro
 	m.ownedSize(owned.Len)
 
 	internal := fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024})
-	internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused})
+	internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused, Connections: connections})
 
 	return &clusterNode{
 		internal: internal,
@@ -149,6 +150,32 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, registerer pro
 		proxy:    clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth, Observe: m.proxyCall}),
 		record:   clusteraccount.New(owned, clients.Trusted),
 	}, nil
+}
+
+// newClusterConnections counts the agent streams on every instance through
+// the cluster proxy's fan-out, signed as this instance, falling back to
+// local's count. Each fan-out is counted by result in registerer.
+func newClusterConnections(cl ClusterConfig, local func() map[string]int, registerer prometheus.Registerer) clusterconnections.Controller {
+	auth := clusterauth.New(clusterauth.Params{Secret: cl.Secret, Previous: cl.SecretPrevious, From: cl.InstanceID})
+	var calls *prometheus.HistogramVec
+	if registerer != nil {
+		calls = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "agentrq_cluster_fanout_call_seconds",
+			Help:    "Connection counts asked of every instance through the cluster proxy, by result: ok, partial, refused, invalid, transport.",
+			Buckets: prometheus.DefBuckets,
+		}, []string{"result"})
+		registerer.MustRegister(calls)
+	}
+	return clusterconnections.New(clusterconnections.Params{
+		InstanceID: cl.InstanceID,
+		Proxy:      clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth}),
+		Local:      local,
+		Observe: func(result string, took time.Duration) {
+			if calls != nil {
+				calls.WithLabelValues(result).Observe(took.Seconds())
+			}
+		},
+	})
 }
 
 // serve answers on the internal listener until shutdown.
