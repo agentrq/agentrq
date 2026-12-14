@@ -87,21 +87,21 @@ describe('an add-on\'s team pages', () => {
 })
 
 describe('an add-on\'s team section', () => {
-  it('is in the team sidebar, between Tasks and Pano, on its own grid', async () => {
+  it('is in the team sidebar, after Pano and Tasks, on its own grid', async () => {
     await mount(TeamSidebar, { path: '/teams/tm1/boards/b1' })
     const links = $$('[data-test=team-sidebar] > a')
     expect(links.map((a) => [a.textContent.trim(), a.getAttribute('href')])).toEqual([
+      ['Pano', '/teams/tm1/pano'],
       ['Tasks', '/teams/tm1/tasks/active'],
       ['Boards', '/teams/tm1/boards'],
-      ['Pano', '/teams/tm1/pano'],
     ])
-    expect(links[1].classList.contains('bg-gray-200')).toBe(true)
-    expect(links[1].querySelector('svg').getAttribute('viewBox')).toBe('0 0 16 16')
-    expect(links[1].querySelector('svg').getAttribute('stroke-width')).toBe('1')
+    expect(links[2].classList.contains('bg-gray-200')).toBe(true)
+    expect(links[2].querySelector('svg').getAttribute('viewBox')).toBe('0 0 16 16')
+    expect(links[2].querySelector('svg').getAttribute('stroke-width')).toBe('1')
     expect(links[0].querySelector('svg').getAttribute('viewBox')).toBe('0 0 24 24')
     await router.push('/teams/tm1/tasks/active')
     await flush()
-    expect(links[1].classList.contains('bg-gray-200')).toBe(false)
+    expect(links[2].classList.contains('bg-gray-200')).toBe(false)
   })
 
   it('is not read-only in the team bar when editable; the rest of team mode is', async () => {

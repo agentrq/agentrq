@@ -53,53 +53,22 @@
       <div class="flex items-center gap-2">
         
         <!-- Mobile Search Button -->
-        <button @click="openSearch" 
-                class="@min-[48rem]:hidden p-2 text-gray-500 hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center shrink-0" 
-                title="Search Tasks">
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-          </svg>
-        </button>
+        <ToolbarIconButton icon="search" label="Search Tasks" @click="openSearch" class="@min-[48rem]:hidden" />
 
         <!-- Filters Toggle (Mobile) -->
-        <button @click="showMobileFilters = !showMobileFilters" 
-                class="@min-[48rem]:hidden p-2 text-gray-500 hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center shrink-0" 
-                :class="{'bg-gray-100 dark:bg-zinc-800 text-black dark:text-white border-black dark:border-white': showMobileFilters}"
-                title="Filters">
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 4h13M3 8h9m-9 4h6m4 0l4-4m0 0l4 4m-4-4v12" /></svg>
-        </button>
+        <ToolbarIconButton icon="filters" label="Filters" :pressed="showMobileFilters" @click="showMobileFilters = !showMobileFilters" class="@min-[48rem]:hidden" />
 
-        <div v-if="showMobileFilters || !isMobile" 
-             class="p-0.5 bg-gray-100 dark:bg-zinc-800 rounded-md border border-gray-200 dark:border-zinc-700/50 flex overflow-x-auto no-scrollbar"
-             :class="[showMobileFilters ? 'fixed top-[70px] right-4 z-50 flex shadow-xl border-gray-900 dark:border-white animate-in fade-in slide-in-from-top-2' : 'hidden @min-[48rem]:flex']">
-          <button v-for="f in shownFilters" :key="f.id"
-                  @click="router.push(link({ path: `/tasks/${f.id}`, query: teamFilterQuery })); isMobile && (showMobileFilters = false)"
-                  @mouseenter="tooltipStore.show($event, f.label, 'bottom')"
-                  @mouseleave="tooltipStore.hide()"
-                  :class="[filterType === f.id ? 'bg-white dark:bg-zinc-700 text-black dark:text-white shadow-sm' : 'text-gray-500 dark:text-zinc-400 hover:text-gray-700 dark:hover:text-zinc-300']"
-                  class="p-2 rounded-sm transition-all duration-200 whitespace-nowrap">
-            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" :d="f.icon" />
-            </svg>
-          </button>
-        </div>
-
-        <!-- The team's board, in the same filters. Large screens only. -->
-        <TeamBoardToggle v-if="isTeamMode" />
+        <TaskViewSwitcher v-if="showMobileFilters || !isMobile"
+             @navigate="isMobile && (showMobileFilters = false)"
+             :class="[showMobileFilters ? 'fixed top-[70px] right-4 z-50 flex shadow-xl border-gray-900 dark:border-white animate-in fade-in slide-in-from-top-2' : 'hidden @min-[48rem]:flex']" />
         <!-- The team's analytics, or the team workspace's when one is picked. -->
-        <button v-if="isTeamMode" data-test="team-analytics" @click="router.push(link({ path: '/analytics', query: teamWorkspace ? { workspace: teamWorkspace } : {} }))"
-                class="h-9.5 w-9.5 @max-[48rem]:h-8.5 @max-[48rem]:w-8.5 text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center shrink-0" title="Analytics">
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z" /></svg>
-        </button>
+        <ToolbarIconButton v-if="isTeamMode" data-test="team-analytics" icon="analytics" label="Analytics" @click="router.push(link({ path: '/analytics', query: teamWorkspace ? { workspace: teamWorkspace } : {} }))" />
         <!-- A team workspace's skills: there is no list across the team. -->
-        <button v-if="isTeamMode && teamWorkspace" data-test="team-skills-link" @click="router.push(link({ path: '/skills', query: { workspace: teamWorkspace } }))"
-                class="h-9.5 w-9.5 @max-[48rem]:h-8.5 @max-[48rem]:w-8.5 text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center shrink-0" title="Skills" aria-label="Skills">
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 11.5v9M12 11.5c-2-1.3-4.5-2-7.5-2V19c3 0 5.5.7 7.5 2M12 11.5c2-1.3 4.5-2 7.5-2V19c-3 0-5.5.7-7.5 2M15.5 1.5c.3 1.6 1.4 2.7 3 3-1.6.3-2.7 1.4-3 3-.3-1.6-1.4-2.7-3-3 1.6-.3 2.7-1.4 3-3zM8 3.5c.2.9.6 1.3 1.5 1.5-.9.2-1.3.6-1.5 1.5-.2-.9-.6-1.3-1.5-1.5.9-.2 1.3-.6 1.5-1.5z" /></svg>
-        </button>
+        <ToolbarIconButton v-if="isTeamMode && teamWorkspace" data-test="team-skills-link" icon="skills" label="Skills" @click="router.push(link({ path: '/skills', query: { workspace: teamWorkspace } }))" />
         <!-- Team mode: whose, and which team workspace. -->
         <TeamTaskFilters v-if="isTeamMode" />
         <template v-if="!isTeamMode">
-          <div class="w-px h-4 bg-gray-200 dark:bg-zinc-800"></div>
+          <ToolbarDivider />
           <NewTaskButton />
         </template>
       </div>
@@ -253,7 +222,6 @@ import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/f
 import { useRoute, useRouter } from 'vue-router';
 import { fetchGlobalTasks, fetchTeamTasks, sendPermissionVerdict, updateTaskAssignee, updateTaskStatus, updateTaskOrder, deleteTask, moveTask } from '../api';
 import { useToasts } from '../composables/useToasts';
-import { useTooltipStore } from '../stores/tooltipStore';
 import { useCron } from '../composables/useCron';
 import { buildTaskGroups, pendingOnHuman } from '../composables/useTaskGroups';
 import { orderForStep } from '../composables/useKanbanOrder';
@@ -276,7 +244,9 @@ import { useExtensionSurfaces } from '../composables/useExtensionSurfaces';
 import { cacheTasks, sharedCache } from '../composables/useCachedTasks';
 import { readAllCachedTasks, shouldPaintCache } from '../composables/useCachedReads';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
-import TeamBoardToggle from '../components/TeamBoardToggle.vue';
+import TaskViewSwitcher from '../components/TaskViewSwitcher.vue';
+import ToolbarDivider from '../components/ToolbarDivider.vue';
+import ToolbarIconButton from '../components/ToolbarIconButton.vue';
 import TeamTaskFilters from '../components/TeamTaskFilters.vue';
 import { useTeamStore } from '../stores/teamStore';
 import { lostTeam, teamEvent, teamSettings, useTeamMode } from '../composables/useTeamMode';
@@ -299,10 +269,6 @@ const { teamId, isTeamMode, link, leaveTeam } = useTeamMode();
 const teamStore = useTeamStore();
 const teamMember = computed(() => (isTeamMode.value && typeof route.query.member === 'string' ? route.query.member : ''));
 const teamWorkspace = computed(() => (isTeamMode.value && typeof route.query.workspace === 'string' ? route.query.workspace : ''));
-const teamFilterQuery = computed(() => ({
-  ...(teamMember.value && { member: teamMember.value }),
-  ...(teamWorkspace.value && { workspace: teamWorkspace.value }),
-}));
 const teamWorkspaces = computed(() => teamStore.workspacesOf(teamId.value));
 const teamIsEmpty = computed(() => isTeamMode.value && teamId.value in teamStore.workspacesByTeam && teamWorkspaces.value.length === 0);
 // Read, never written: the shell keeps the store's agentConnected current from
@@ -314,7 +280,6 @@ const loadingMore = ref(false);
 const offset = ref(0);
 const limit = 10;
 const hasMore = ref(true);
-const tooltipStore = useTooltipStore();
 const showMobileFilters = ref(false);
 
 function openSearch() {
@@ -371,18 +336,6 @@ const emptyStateLabel = computed(() => {
       return 'No tasks match this category across your workspaces.';
   }
 });
-
-const filters = [
-  { id: 'active', label: 'Active', icon: 'M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z' },
-  { id: 'notstarted', label: 'Not Started', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2' },
-  { id: 'pending', label: 'Pending on Me', icon: 'M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z' },
-  { id: 'ongoing', label: 'Ongoing', icon: 'M13 10V3L4 14h7v7l9-11h-7z' },
-  { id: 'completed', label: 'Completed', icon: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z' },
-  { id: 'scheduled', label: 'Scheduled', icon: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z' }
-];
-
-// "Pending on Me" is about you, so a team has no such list.
-const shownFilters = computed(() => (isTeamMode.value ? filters.filter((f) => f.id !== 'pending') : filters));
 
 const displayGroups = computed(() =>
   buildTaskGroups(tasks.value, filterType.value, { nextRunAt: getNextRunDate })

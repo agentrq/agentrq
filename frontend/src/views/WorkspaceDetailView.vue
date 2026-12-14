@@ -68,52 +68,21 @@
             <!-- Filters Toggle & Menu Wrapper -->
             <div class="relative flex items-center">
               <!-- Mobile Search Button -->
-              <button @click="openSearch" 
-                      class="@min-[48rem]:hidden h-8 w-8 text-gray-500 hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center shrink-0 mr-1" 
-                      title="Search Tasks">
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                </svg>
-              </button>
+              <ToolbarIconButton icon="search" label="Search Tasks" @click="openSearch" class="@min-[48rem]:hidden mr-1" />
 
-              <button @click="showMobileFilters = !showMobileFilters" 
-                      class="@min-[48rem]:hidden h-8 w-8 text-gray-500 hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center shrink-0" 
-                      :class="{'bg-gray-100 dark:bg-zinc-800 text-black dark:text-white border-black dark:border-white': showMobileFilters}"
-                      title="Filters">
-                <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 4h13M3 8h9m-9 4h6m4 0l4-4m0 0l4 4m-4-4v12" /></svg>
-              </button>
+              <ToolbarIconButton icon="filters" label="Filters" :pressed="showMobileFilters" @click="showMobileFilters = !showMobileFilters" class="@min-[48rem]:hidden" />
 
-              <!-- Filters Segment Control (Top Right) -->
-              <div v-if="showMobileFilters || !isMobile" 
-                   class="h-8 p-0.5 bg-gray-100 dark:bg-zinc-800 rounded-md border border-gray-200 dark:border-zinc-700/50 mr-2 overflow-x-auto no-scrollbar transition-all duration-300"
-                   :class="[showMobileFilters ? 'absolute top-10 left-0 z-50 flex shadow-2xl border-gray-900 dark:border-white w-max animate-in fade-in slide-in-from-top-2' : 'hidden @min-[48rem]:flex items-center']">
-                <button v-for="f in filters" :key="f.id"
-                        @click="selectFilter(f.id)"
-                        @mouseenter="tooltipStore.show($event, f.label, 'bottom')"
-                        @mouseleave="tooltipStore.hide()"
-                        :class="[activeFilter === f.id ? 'bg-white dark:bg-zinc-700 text-black dark:text-white shadow-sm' : 'text-gray-500 dark:text-zinc-400 hover:text-gray-700 dark:hover:text-zinc-300']"
-                        class="h-7 px-2 rounded-sm transition-all duration-200 flex items-center justify-center">
-                  <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                    <path stroke-linecap="round" stroke-linejoin="round" :d="f.icon" />
-                  </svg>
-                </button>
-              </div>
+              <!-- The task lists and the board (Top Right) -->
+              <TaskViewSwitcher v-if="showMobileFilters || !isMobile" :workspace-id="workspaceId"
+                   @navigate="showMobileFilters = false"
+                   class="mr-2 transition-all duration-300"
+                   :class="[showMobileFilters ? 'absolute top-10 left-0 z-50 flex shadow-2xl border-gray-900 dark:border-white w-max animate-in fade-in slide-in-from-top-2' : 'hidden @min-[48rem]:flex items-center']" />
             </div>
 
-            <button @click="router.push(isBoard ? `/workspaces/${workspaceId}` : `/workspaces/${workspaceId}/board`)"
-                    class="h-8 w-8 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 border rounded-lg transition-all shadow-sm hidden @min-[48rem]:flex items-center justify-center"
-                    :class="isBoard ? 'bg-gray-100 dark:bg-zinc-800 text-black dark:text-white border-black dark:border-white' : 'text-gray-500 dark:text-zinc-400 bg-white dark:bg-zinc-900 border-gray-100 dark:border-zinc-800'"
-                    :title="isBoard ? 'List view' : 'Kanban board'">
-              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 5a1 1 0 011-1h3a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM15 5a1 1 0 011-1h3a1 1 0 011 1v9a1 1 0 01-1 1h-3a1 1 0 01-1-1V5z" /></svg>
-            </button>
-            <button @click="router.push(`/workspaces/${workspaceId}/analytics`)" class="h-8 w-8 text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center" title="Analytics">
-              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z" /></svg>
-            </button>
+            <ToolbarIconButton icon="analytics" label="Analytics" @click="router.push(`/workspaces/${workspaceId}/analytics`)" />
             <!-- This workspace's skills: the sidebar has no Skills page. Not
                  on its settings, whose own Skills tab is the same place. -->
-            <button v-if="!workspace?.archivedAt && sectionLabel !== 'Settings'" data-test="workspace-skills-link" @click="router.push(skillsTabPath(workspaceId))" class="h-8 w-8 text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center" title="Skills" aria-label="Skills">
-              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 11.5v9M12 11.5c-2-1.3-4.5-2-7.5-2V19c3 0 5.5.7 7.5 2M12 11.5c2-1.3 4.5-2 7.5-2V19c-3 0-5.5.7-7.5 2M15.5 1.5c.3 1.6 1.4 2.7 3 3-1.6.3-2.7 1.4-3 3-.3-1.6-1.4-2.7-3-3 1.6-.3 2.7-1.4 3-3zM8 3.5c.2.9.6 1.3 1.5 1.5-.9.2-1.3.6-1.5 1.5-.2-.9-.6-1.3-1.5-1.5.9-.2 1.3-.6 1.5-1.5z" /></svg>
-            </button>
+            <ToolbarIconButton v-if="!workspace?.archivedAt && sectionLabel !== 'Settings'" data-test="workspace-skills-link" icon="skills" label="Skills" @click="router.push(skillsTabPath(workspaceId))" />
             <!-- Watch the agent working here.
                  Beside the other workspace-wide controls, and present with a
                  task open or not, because it is the workspace's agent rather
@@ -121,32 +90,21 @@
                  to open and only for Claude Code, which is the kind this page
                  offers no other way to reach. -->
             <!-- Yellow while its agent's question waits there for the person. -->
-            <button v-if="terminalOffered"
-                    @click="router.push(terminalPath)"
-                    data-test="workspace-terminal"
-                    class="h-8 w-8 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border rounded-lg transition-all shadow-sm flex items-center justify-center"
-                    :class="terminalWaiting ? 'text-yellow-500 dark:text-yellow-400 border-yellow-300 dark:border-yellow-500/50' : 'text-emerald-600 dark:text-emerald-400 border-gray-100 dark:border-zinc-800'"
-                    :title="terminalWaiting ? 'Claude Code is waiting for you in its terminal' : terminalLabel">
-              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0021 18V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v12a2.25 2.25 0 002.25 2.25z" /></svg>
-            </button>
+            <ToolbarIconButton v-if="terminalOffered" data-test="workspace-terminal" icon="terminal"
+                               :tone="terminalWaiting ? 'waiting' : 'live'"
+                               :label="terminalWaiting ? 'Claude Code is waiting for you in its terminal' : terminalLabel"
+                               @click="router.push(terminalPath)" />
             <!-- The same icon in the offline grey, while no agent runs here:
                  it opens the start panel, which a phone otherwise keeps
                  hidden behind the task list. A wide screen already shows it. -->
-            <button v-else-if="isMobile && !isAgentConnected && !workspace?.archivedAt"
-                    @click="openStartAgent"
-                    data-test="workspace-start-agent"
-                    class="h-8 w-8 text-gray-400 dark:text-zinc-500 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center"
-                    title="Start an agent" aria-label="Start an agent">
-              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6.75 7.5l3 2.25-3 2.25m4.5 0h3m-9 8.25h13.5A2.25 2.25 0 0021 18V6a2.25 2.25 0 00-2.25-2.25H5.25A2.25 2.25 0 003 6v12a2.25 2.25 0 002.25 2.25z" /></svg>
-            </button>
-            <button v-if="!workspace?.archivedAt" @click="router.push(`/workspaces/${workspaceId}/settings`)" class="h-8 w-8 text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center justify-center" title="Workspace Settings">
-              <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /></svg>
-            </button>
+            <ToolbarIconButton v-else-if="isMobile && !isAgentConnected && !workspace?.archivedAt" data-test="workspace-start-agent"
+                               icon="terminal" tone="off" label="Start an agent" @click="openStartAgent" />
+            <ToolbarIconButton v-if="!workspace?.archivedAt" icon="settings" label="Workspace Settings" @click="router.push(`/workspaces/${workspaceId}/settings`)" />
             <!-- What extensions offer for this workspace. After our own items
                  and behind a divider, so installing something never shuffles
                  the button somebody's hand already knows. -->
             <template v-if="extensionActions.length > 0">
-              <div class="w-px h-4 bg-gray-200 dark:bg-zinc-800"></div>
+              <ToolbarDivider />
               <button v-for="action in extensionActions" :key="`${action.owner}:${action.id}`"
                       @click="runExtensionAction(action)"
                       class="h-8 px-2.5 text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 hover:text-black dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900 border border-gray-100 dark:border-zinc-800 rounded-lg transition-all shadow-sm flex items-center"
@@ -155,7 +113,7 @@
               </button>
             </template>
 
-            <div class="w-px h-4 bg-gray-200 dark:bg-zinc-800"></div>
+            <ToolbarDivider />
             <PageActionButton v-if="!workspace?.archivedAt" @click="router.push(`/workspaces/${workspaceId}/tasks/new`)"
                               title="New Task" aria-label="New Task">
               <span class="hidden @min-[40rem]:inline">New Task</span>
@@ -293,6 +251,9 @@ import { teamIdOf, withTeam } from '../composables/useTeamMode';
 import { skillsTabPath } from '../composables/useSkills';
 import ExtensionViewPanel from '../components/ExtensionViewPanel.vue';
 import TaskFeed from '../components/TaskFeed.vue';
+import TaskViewSwitcher from '../components/TaskViewSwitcher.vue';
+import ToolbarDivider from '../components/ToolbarDivider.vue';
+import ToolbarIconButton from '../components/ToolbarIconButton.vue';
 import LoadingState from '../components/LoadingState.vue';
 import StartAgentPanel from '../components/StartAgentPanel.vue';
 import CopyField from '../components/CopyField.vue';
@@ -348,14 +309,6 @@ function openSearch() {
 }
 
 const tooltipStore = useTooltipStore();
-const filters = [
-  { id: 'active', label: 'Active', icon: 'M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z' },
-  { id: 'notstarted', label: 'Not Started', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2' },
-  { id: 'pending', label: 'Pending on Me', icon: 'M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z' },
-  { id: 'ongoing', label: 'Ongoing', icon: 'M13 10V3L4 14h7v7l9-11h-7z' },
-  { id: 'completed', label: 'Completed', icon: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z' },
-  { id: 'scheduled', label: 'Scheduled', icon: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z' }
-];
 const taskFeed = ref(null);
 
 const { connect, disconnect, events, isConnected } = useEventBus(workspaceId);
@@ -469,19 +422,6 @@ onMounted(() => {
 onUnmounted(() => {
   disconnect();
 });
-
-function selectFilter(filterId) {
-  activeFilter.value = filterId;
-  if (isMobile.value) {
-    showMobileFilters.value = false;
-  }
-  tooltipStore.hide();
-  // Navigate to unselect task and update active filter in URL
-  router.push(withTeam({
-    path: `/workspaces/${workspaceId.value}`,
-    query: { ...route.query, filter: filterId }
-  }, teamIdOf(route)));
-}
 
 watch(() => route.query.filter, (newFilter) => {
   activeFilter.value = newFilter || 'active';

@@ -65,7 +65,7 @@ import TeamSidebar from '../src/components/TeamSidebar.vue';
 import TeamModeBar from '../src/components/TeamModeBar.vue';
 import TeamNameEditor from '../src/components/TeamNameEditor.vue';
 import TeamTaskFilters from '../src/components/TeamTaskFilters.vue';
-import TeamBoardToggle from '../src/components/TeamBoardToggle.vue';
+import TaskViewSwitcher from '../src/components/TaskViewSwitcher.vue';
 import ItemPicker from '../src/components/ItemPicker.vue';
 import OwnerAvatar from '../src/components/OwnerAvatar.vue';
 import WorkspaceSharing from '../src/components/WorkspaceSharing.vue';
@@ -73,6 +73,7 @@ import CloneTaskModal from '../src/components/CloneTaskModal.vue';
 import TeamAnalyticsView from '../src/views/TeamAnalyticsView.vue';
 import SkillsView from '../src/views/SkillsView.vue';
 import TeamWorkspaceActions from '../src/components/TeamWorkspaceActions.vue';
+import { useTaskView } from '../src/composables/useTaskView';
 
 const alice = { userId: 'u1', name: 'Alice', picture: 'https://x/a.png' };
 const bob = { userId: 'u2', name: 'Bob' };
@@ -144,6 +145,7 @@ const toasts = () => useToasts().toasts.value.map((t) => t.message);
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
+  useTaskView().rememberBoard(false);
   vi.clearAllMocks();
   useToasts().toasts.value = [];
   api.listTeams.mockResolvedValue({ teams: [] });
@@ -471,11 +473,12 @@ describe('the team sidebar', () => {
     expect(api.fetchTeamWorkspaces).toHaveBeenCalledWith('tm1');
 
     // No Kanban: the board is a button on the team's tasks page.
-    expect(text($('[data-test=team-sidebar]'))).toMatch(/^Team Tasks Pano Workspaces /);
+    // Pano, then Tasks: the Me sidebar's order.
+    expect(text($('[data-test=team-sidebar]'))).toMatch(/^Team Pano Tasks Workspaces /);
     const links = [...$$('[data-test=team-sidebar] > a'), ...$$('[data-test=team-workspace]')].map((a) => [text(a), a.getAttribute('href')]);
     expect(links).toEqual([
-      ['Tasks', '/teams/tm1/tasks/active'],
       ['Pano', '/teams/tm1/pano'],
+      ['Tasks', '/teams/tm1/tasks/active'],
       ['Backend C D +1', '/teams/tm1/tasks/active?workspace=Backend'],
       ['docs B F', '/teams/tm1/tasks/active?workspace=docs'],
     ]);
@@ -487,8 +490,10 @@ describe('the team sidebar', () => {
     expect($$('[data-test=team-workspace]')[1].className).toContain('pr-2');
     // The Pano icon tilts as it does in the Me sidebar; the others stay upright.
     const tilt = $$('[data-test=team-sidebar] > a path').slice(0, 2).map((p) => p.getAttribute('transform'));
-    expect(tilt).toEqual([null, 'rotate(-5 12 12)']);
-    expect($$('[data-test=team-sidebar] > a')[0].classList.contains('bg-gray-200')).toBe(true);
+    expect(tilt).toEqual(['rotate(-5 12 12)', null]);
+    // Tasks wears the Kanban icon, as in the Me sidebar.
+    expect($$('[data-test=team-sidebar] > a path')[1].getAttribute('d')).toMatch(/^M4 5a1 1 0 011-1h3/);
+    expect($$('[data-test=team-sidebar] > a')[1].classList.contains('bg-gray-200')).toBe(true);
 
     const first = $$('[data-test=team-sidebar] > a')[0];
     first.dispatchEvent(new Event('mouseenter'));
@@ -511,6 +516,23 @@ describe('the team sidebar', () => {
       await flush();
       const active = [...$$('[data-test=team-sidebar] a')].filter((a) => a.classList.contains('bg-gray-200'));
       expect(active.map(text), path).toEqual(label ? [label] : []);
+    }
+  });
+
+  it('opens the board from Tasks and the workspaces once the board was the last pick, on a large screen only', async () => {
+    api.fetchTeamWorkspaces.mockResolvedValue({ workspaces: [{ id: 'w2', name: 'docs', owner: bob }] });
+    useTaskView().rememberBoard(true);
+    await mount(TeamSidebar, { path: '/teams/tm1/pano' });
+    const hrefs = () => [...$$('[data-test=team-sidebar] > a'), ...$$('[data-test=team-workspace]')].map((a) => a.getAttribute('href'));
+    expect(hrefs()).toEqual(['/teams/tm1/pano', '/teams/tm1/kanban', '/teams/tm1/kanban?workspace=docs']);
+    app.unmount();
+    const width = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 });
+    try {
+      await mount(TeamSidebar, { path: '/teams/tm1/pano' });
+      expect(hrefs()).toEqual(['/teams/tm1/pano', '/teams/tm1/tasks/active', '/teams/tm1/tasks/active?workspace=docs']);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
     }
   });
 
@@ -716,16 +738,16 @@ describe('the picker', () => {
     expect(active().dataset.value).toBe('a');
   });
 
-  // In a toolbar, as tall as the status tabs beside it: 38px.
+  // In a toolbar, as tall as the status tabs and buttons beside it: 32px.
   it('stands as tall as the status tabs in a toolbar', async () => {
     await pick(people);
-    expect(trigger().classList.contains('h-9.5')).toBe(true);
+    expect(trigger().classList.contains('h-8')).toBe(true);
   });
 
   // On a narrow page: the icon, or the choice's avatar, and no label.
   it('folds to its icon on a narrow page', async () => {
     await pick(people, { icon: 'M1 1h2' });
-    expect(trigger().classList.contains('@max-[48rem]:h-8.5')).toBe(true);
+    expect(trigger().classList.contains('@max-[48rem]:w-8')).toBe(true);
     expect($('[data-test=picker-icon] path').getAttribute('d')).toBe('M1 1h2');
     expect(trigger().querySelector('.truncate').classList.contains('@max-[48rem]:hidden')).toBe(true);
   });
@@ -886,7 +908,7 @@ describe('the team task filters', () => {
     expect(text($('[data-test=team-filter-member]'))).toContain('Alice');
     expect(text($('[data-test=team-filter-workspace]'))).toContain('api');
     // Both fold on a narrow page.
-    for (const t of ['member', 'workspace']) expect($(`[data-test=team-filter-${t}]`).classList.contains('@max-[48rem]:h-8.5')).toBe(true);
+    for (const t of ['member', 'workspace']) expect($(`[data-test=team-filter-${t}]`).classList.contains('@max-[48rem]:w-8')).toBe(true);
 
     await click($('[data-test=team-filter-member]'));
     expect($('[data-test=team-filter-member-menu]').className).toContain('left-0');
@@ -900,27 +922,65 @@ describe('the team task filters', () => {
   });
 });
 
-describe('the team board toggle', () => {
+describe('the task view switcher', () => {
   it('opens the board from the task list in the same filters, and comes back pressed', async () => {
-    await mount(TeamBoardToggle, { path: '/teams/tm1/tasks/ongoing?member=u1&workspace=api&other=x' });
-    const toggle = () => $('[data-test=team-board-toggle]');
-    expect(toggle().getAttribute('title')).toBe('Kanban board');
-    expect(toggle().getAttribute('aria-pressed')).toBe('false');
-    // Large screens only.
-    expect(toggle().className).toContain('hidden lg:flex');
-    await click(toggle());
+    await mount(TaskViewSwitcher, { path: '/teams/tm1/tasks/ongoing?member=u1&workspace=api&other=x' });
+    const board = () => $('[data-test=task-view-kanban]');
+    const pressed = () => $$('[data-test=task-view-switcher] button').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.getAttribute('aria-label'));
+    // No Scheduled, and no Pending on Me in a team.
+    expect($$('[data-test=task-view-switcher] button').map((b) => b.getAttribute('aria-label'))).toEqual(['Active', 'Not Started', 'Ongoing', 'Completed', 'Kanban board']);
+    expect(pressed()).toEqual(['Ongoing']);
+    // The board on large screens only; the lists at every width.
+    expect(board().className).toContain('hidden lg:flex');
+    expect($('[data-test=task-view-ongoing]').classList.contains('hidden')).toBe(false);
+    await click(board());
     expect(here().fullPath).toBe('/teams/tm1/kanban?member=u1&workspace=api');
-    expect(toggle().getAttribute('title')).toBe('List view');
-    expect(toggle().getAttribute('aria-pressed')).toBe('true');
-    expect(toggle().classList.contains('border-black')).toBe(true);
-    await click(toggle());
+    expect(pressed()).toEqual(['Kanban board']);
+    expect(board().classList.contains('bg-white')).toBe(true);
+    await click($('[data-test=task-view-active]'));
     expect(here().fullPath).toBe('/teams/tm1/tasks/active?member=u1&workspace=api');
   });
 
+  it('remembers the board or the list in this browser', async () => {
+    await mount(TaskViewSwitcher, { path: '/teams/tm1/tasks/active' });
+    await click($('[data-test=task-view-kanban]'));
+    expect(useTaskView().prefersBoard.value).toBe(true);
+    expect(localStorage.getItem('agentrq:tasks:view')).toBe('kanban');
+    await click($('[data-test=task-view-completed]'));
+    expect(useTaskView().prefersBoard.value).toBe(false);
+    expect(localStorage.getItem('agentrq:tasks:view')).toBeNull();
+  });
+
+  it('switches a workspace\'s own lists and board, keeping its query', async () => {
+    await mount(TaskViewSwitcher, { path: '/workspaces/ws1?filter=ongoing&x=1', props: { workspaceId: 'ws1' } });
+    const pressed = () => $$('[data-test=task-view-switcher] [aria-pressed=true]').map((b) => b.getAttribute('aria-label'));
+    expect(pressed()).toEqual(['Ongoing']);
+    await click($('[data-test=task-view-kanban]'));
+    expect(here().fullPath).toBe('/workspaces/ws1/board');
+    expect(pressed()).toEqual(['Kanban board']);
+    await router.push('/workspaces/ws1/board/chat/t1');
+    await flush();
+    expect(pressed()).toEqual(['Kanban board']);
+    await click($('[data-test=task-view-pending]'));
+    expect(here().fullPath).toBe('/workspaces/ws1?filter=pending');
+    await router.push('/workspaces/ws1/settings');
+    await flush();
+    // No filter in the route: the default list.
+    expect(pressed()).toEqual(['Active']);
+  });
+
   it('carries no empty filter', async () => {
-    await mount(TeamBoardToggle, { path: '/teams/tm1/kanban?member=&workspace=api' });
-    await click($('[data-test=team-board-toggle]'));
+    await mount(TaskViewSwitcher, { path: '/teams/tm1/kanban?member=&workspace=api' });
+    await click($('[data-test=task-view-active]'));
     expect(here().fullPath).toBe('/teams/tm1/tasks/active?workspace=api');
+  });
+
+  it('offers Pending on Me outside a team, and presses nothing on another page', async () => {
+    await mount(TaskViewSwitcher, { path: '/analytics' });
+    expect($$('[data-test=task-view-switcher] button').map((b) => b.getAttribute('aria-label'))).toEqual(['Active', 'Not Started', 'Pending on Me', 'Ongoing', 'Completed', 'Kanban board']);
+    expect($$('[data-test=task-view-switcher] [aria-pressed=true]')).toEqual([]);
+    await click($('[data-test=task-view-kanban]'));
+    expect(here().fullPath).toBe('/kanban');
   });
 });
 
@@ -1339,7 +1399,7 @@ describe('a team\'s analytics', () => {
     await mount(TeamAnalyticsView, { path: '/teams/tm1/analytics' });
     expect(api.fetchTeamStats).toHaveBeenCalledWith('tm1', '7d', 0, 0, '');
     expect(text($('[data-test=team-analytics-scope]'))).toBe('All workspaces');
-    await click($('[data-test=team-actions-status-active]'));
+    await click($('[data-test=task-view-active]'));
     expect(here().fullPath).toBe('/teams/tm1/tasks/active');
 
     await router.push('/teams/tm1/analytics?workspace=Backend');
@@ -1347,7 +1407,7 @@ describe('a team\'s analytics', () => {
     expect(api.fetchTeamStats).toHaveBeenLastCalledWith('tm1', '7d', 0, 0, 'Backend');
     expect(text($('h1'))).toBe('Backend / Analytics');
     expect(text($('[data-test=team-analytics-scope]'))).toBe('Backend');
-    await click($('[data-test=team-actions-status-active]'));
+    await click($('[data-test=task-view-active]'));
     expect(here().fullPath).toBe('/teams/tm1/tasks/active?workspace=Backend');
 
     await router.push('/teams/tm1/analytics?workspace=Backend');
@@ -1362,7 +1422,7 @@ describe('a team\'s analytics', () => {
     const pressed = (sel) => $(sel).classList.contains('border-black');
     expect(pressed('[data-test=team-analytics]')).toBe(true);
     expect(pressed('[data-test=team-skills-link]')).toBe(false);
-    expect($$('[data-test=team-actions-statuses] button').map((b) => b.getAttribute('aria-label'))).toEqual(['Active', 'Not Started', 'Ongoing', 'Completed', 'Scheduled']);
+    expect($$('[data-test=team-actions-statuses] button').map((b) => b.getAttribute('aria-label'))).toEqual(['Active', 'Not Started', 'Ongoing', 'Completed', 'Kanban board']);
     await click($('[data-test=team-skills-link]'));
     expect(here().fullPath).toBe('/teams/tm1/skills?workspace=Backend');
     app.unmount();
@@ -1391,16 +1451,18 @@ describe('a team\'s analytics', () => {
   it('offers no skills for the whole team, and its statuses open the whole team\'s lists', async () => {
     await mount(TeamWorkspaceActions, { path: '/teams/tm1/analytics' });
     expect($('[data-test=team-skills-link]')).toBe(null);
-    await click($('[data-test=team-actions-status-completed]'));
+    await click($('[data-test=team-analytics]'));
+    expect(here().fullPath).toBe('/teams/tm1/analytics');
+    await click($('[data-test=task-view-completed]'));
     expect(here().fullPath).toBe('/teams/tm1/tasks/completed');
   });
 
   it('opens the board of the team workspace on screen, on a large screen only', async () => {
     await mount(TeamWorkspaceActions, { path: '/teams/tm1/skills?workspace=Backend', props: { current: 'skills' } });
-    const board = $('[data-test=team-board-toggle]');
-    expect(board.getAttribute('title')).toBe('Kanban board');
+    const board = $('[data-test=task-view-kanban]');
+    expect(board.getAttribute('aria-label')).toBe('Kanban board');
     expect(board.className).toContain('hidden lg:flex');
-    expect(board.classList.contains('border-black')).toBe(false);
+    expect(board.getAttribute('aria-pressed')).toBe('false');
     // The others show at every width.
     expect($('[data-test=team-analytics]').classList.contains('hidden')).toBe(false);
     await click(board);
@@ -1418,7 +1480,7 @@ describe('a team\'s analytics', () => {
     expect(strip().classList.contains('hidden')).toBe(true);
     await click($('[data-test=team-actions-filters]'));
     expect(strip().classList.contains('absolute')).toBe(true);
-    const status = $('[data-test=team-actions-status-ongoing]');
+    const status = $('[data-test=task-view-ongoing]');
     status.dispatchEvent(new MouseEvent('mouseenter'));
     status.dispatchEvent(new MouseEvent('mouseleave'));
     await click(status);

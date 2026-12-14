@@ -32,7 +32,7 @@
         Nothing shared yet.
       </p>
       <div v-for="g in workspaces" :key="g.name" class="relative group/row">
-        <router-link :to="link({ path: '/tasks/active', query: { workspace: g.name } })"
+        <router-link :to="link({ path: tasksPage, query: { workspace: g.name } })"
                      data-test="team-workspace"
                      @mouseenter="showTooltip($event, g.name)" @mouseleave="hideTooltip"
                      class="flex items-center gap-2.5 pl-2 py-1.5 text-xs transition-all duration-150 rounded-md"
@@ -62,6 +62,7 @@ import { computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useTeamStore } from '../stores/teamStore';
 import { lostTeam, mePath, teamWorkspaceList, teamWorkspaceSettings, useTeamMode } from '../composables/useTeamMode';
+import { useTasksPage } from '../composables/useTaskView';
 import OwnerAvatar from './OwnerAvatar.vue';
 import { teamSections, useAddOns } from '../addons';
 
@@ -75,6 +76,7 @@ const route = useRoute();
 const store = useTeamStore();
 const { teamId, link, leaveTeam } = useTeamMode();
 const addOns = useAddOns();
+const { tasksPage } = useTasksPage();
 
 const rowClass = (active) => (active
   ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white'
@@ -88,15 +90,16 @@ const COG = 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1
 
 const items = [
   // The board is the tasks page's other view, reached from its header.
-  { label: 'Tasks', to: '/tasks/active', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2', active: () => (page().startsWith('/tasks/') || page().startsWith('/kanban')) && !route.query.workspace },
+  { label: 'Tasks', to: '/tasks/active', icon: 'M4 5a1 1 0 011-1h3a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM15 5a1 1 0 011-1h3a1 1 0 011 1v9a1 1 0 01-1 1h-3a1 1 0 01-1-1V5z', active: () => (page().startsWith('/tasks/') || page().startsWith('/kanban')) && !route.query.workspace },
   { label: 'Pano', to: '/pano', transform: 'rotate(-5 12 12)', icon: 'M5 4h14a1 1 0 0 1 1 1v10l-5 5H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM20 15h-4a1 1 0 0 0-1 1v4', active: () => page().startsWith('/pano') },
 ];
 
-// The add-ons' sections that are on, after Tasks, each lit on any of its pages.
+// Pano, then Tasks, in the Me sidebar's order (its Workspaces has no team
+// page); the add-ons' sections that are on after Tasks, each lit on any of its pages.
 const shownItems = computed(() => [
-  items[0],
+  items[1],
+  { ...items[0], to: tasksPage.value },
   ...teamSections(addOns.value).filter((s) => s.nav).map((s) => ({ ...s.nav, active: () => s.pattern.test(page()) })),
-  ...items.slice(1),
 ]);
 
 const loaded = computed(() => teamId.value in store.workspacesByTeam);
