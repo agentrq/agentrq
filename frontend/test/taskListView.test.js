@@ -688,15 +688,22 @@ describe('the team\'s task list (/teams/<id>/tasks)', () => {
     expect(el.querySelector('[data-test=team-analytics]')).toBe(null)
   })
 
-  it('opens the team board in the same filters, and offers none on your own list', async () => {
+  it('switches lists and opens the team board in the same filters, from one switcher with no Scheduled', async () => {
     route.query = { workspace: 'Backend', member: 'u2' }
+    route.path = '/teams/tm1/tasks/ongoing'
     let el = await mount(TaskListView)
-    el.querySelector('[data-test=team-board-toggle]').click()
+    const labels = () => [...el.querySelectorAll('[data-test=task-view-switcher] button')].map((b) => b.getAttribute('aria-label'))
+    expect(labels()).toEqual(['Active', 'Not Started', 'Ongoing', 'Completed', 'Kanban board'])
+    expect(el.querySelector('[data-test=task-view-ongoing]').getAttribute('aria-pressed')).toBe('true')
+    el.querySelector('[data-test=task-view-kanban]').click()
     expect(push).toHaveBeenLastCalledWith({ path: '/teams/tm1/kanban', query: { member: 'u2', workspace: 'Backend' } })
-    // Your own list keeps Kanban in the sidebar.
+    // Your own list: Pending on Me too, and the board as well.
+    route.query = {}
     route.path = '/tasks/pending'
     el = await mount(TaskListView)
-    expect(el.querySelector('[data-test=team-board-toggle]')).toBe(null)
+    expect(labels()).toEqual(['Active', 'Not Started', 'Pending on Me', 'Ongoing', 'Completed', 'Kanban board'])
+    el.querySelector('[data-test=task-view-kanban]').click()
+    expect(push).toHaveBeenLastCalledWith({ path: '/kanban', query: {} })
   })
 
   it('opens the skills of the team workspace on screen, and offers none across the team', async () => {

@@ -19,8 +19,7 @@ const root = resolve(__dirname, '..')
 const NOT_A_CHOICE = {
   'src/App.vue': 'the theme picker in the account menu: three icons, no labels',
   'src/components/TeamSwitcher.vue': 'Me | the team, where the team pill renames the team in place and opens a menu',
-  'src/views/TaskListView.vue': 'the task filters: links to other pages',
-  'src/views/WorkspaceDetailView.vue': 'the task filters: links to other pages',
+  'src/components/TaskViewSwitcher.vue': 'the task lists and the board: links to other pages',
 }
 
 // A picked segment: white, raised, in a ternary on what is picked.

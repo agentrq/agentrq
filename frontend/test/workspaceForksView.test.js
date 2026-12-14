@@ -39,6 +39,7 @@ const { default: MoveTaskModal } = await import('../src/components/MoveTaskModal
 const { default: ContextMenu } = await import('../src/components/ContextMenu.vue')
 const { useWorkspaceStore } = await import('../src/stores/workspaceStore')
 const { useToasts } = await import('../src/composables/useToasts')
+const { useTaskView } = await import('../src/composables/useTaskView')
 
 const settle = () => new Promise((r) => setTimeout(r, 30))
 
@@ -82,6 +83,21 @@ afterEach(() => {
 
 describe('the sidebar', () => {
   const sidebar = () => mount(SidebarWorkspaces, { workspaces: [PARENT, FORK, WEB, SUPERVISOR] })
+
+  it('opens a workspace on its board once the board was the last pick, on a large screen only', async () => {
+    const hrefs = (el) => [...el.querySelectorAll('a')].map((a) => a.getAttribute('href'))
+    expect(hrefs(sidebar().el)).toEqual(['/workspaces/p1', '/workspaces/f1', '/workspaces/w1', '/workspaces/s1'])
+    useTaskView().rememberBoard(true)
+    const width = window.innerWidth
+    try {
+      expect(hrefs(sidebar().el)).toEqual(['/workspaces/p1/board', '/workspaces/f1/board', '/workspaces/w1/board', '/workspaces/s1/board'])
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 })
+      expect(hrefs(sidebar().el)).toEqual(['/workspaces/p1', '/workspaces/f1', '/workspaces/w1', '/workspaces/s1'])
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+      useTaskView().rememberBoard(false)
+    }
+  })
 
   it('lists each fork under its parent, indented, with the fork mark, its name without the parent\'s', async () => {
     const showTooltip = vi.fn()

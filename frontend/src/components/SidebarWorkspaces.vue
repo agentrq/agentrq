@@ -23,6 +23,7 @@ import { useWorkspaceStore } from '../stores/workspaceStore'
 import { useToasts } from '../composables/useToasts'
 import { useFormat } from '../composables/useFormat'
 import { sidebarActivity, workspaceDot } from '../composables/useWorkspaceOverview'
+import { useTasksPage } from '../composables/useTaskView'
 
 const props = defineProps({
   workspaces: { type: Array, default: () => [] },
@@ -37,6 +38,8 @@ const router = useRouter()
 const workspaceStore = useWorkspaceStore()
 const { toKebabCase } = useFormat()
 const workspaces = computed(() => props.workspaces)
+// A workspace opens on its board when that was the last pick, on a screen large enough for it.
+const { opensBoard } = useTasksPage()
 const activityOf = (ws) => sidebarActivity(props.overview.get(ws.id)?.counts, ws.agentConnected)
 const dotOf = (ws) => workspaceDot(props.overview.get(ws.id)?.counts, ws.agentConnected, ws.agentAsking === true)
 
@@ -93,7 +96,7 @@ function onWorkspaceMenuSelect(key) {
     <template v-for="group in workspaceGroups" :key="group.workspace.id">
       <div v-for="ws in [group.workspace, ...(isGroupCollapsed(group.workspace.id) ? [] : group.forks)]" :key="ws.id"
            class="relative group/row" :data-test="ws.forkOfId ? 'sidebar-fork' : 'sidebar-workspace'">
-        <router-link :to="`/workspaces/${ws.id}`"
+        <router-link :to="`/workspaces/${ws.id}${opensBoard ? '/board' : ''}`"
             @mouseenter="showTooltip($event, ws.name)" @mouseleave="hideTooltip"
             @contextmenu.prevent.stop="openWorkspaceMenu($event, ws)"
             @keydown="onWorkspaceRowKeydown($event, ws)"

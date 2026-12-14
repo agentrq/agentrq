@@ -174,18 +174,19 @@
             <span v-if="!isCollapsed || isMobileMenuOpen">Pano</span>
           </router-link>
 
-          <!-- Desktop and large screens only, like the workspace board it shows. -->
-          <router-link to="/kanban"
-              @mouseenter="showTooltip($event, 'Kanban')" @mouseleave="hideTooltip"
-              class="hidden md:flex items-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
+          <!-- The task lists and the board, as a team's Tasks: the board when it
+               was the last pick, on a screen large enough for it. -->
+          <router-link :to="tasksPage" data-test="sidebar-tasks"
+              @mouseenter="showTooltip($event, 'Tasks')" @mouseleave="hideTooltip"
+              class="flex items-center gap-2.5 px-2 py-1.5 text-xs transition-all duration-150 rounded-md"
               :class="[
                 (isCollapsed && !isMobileMenuOpen) ? 'justify-center' : '',
-                $route.path.startsWith('/kanban') ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'
+                ($route.path.startsWith('/kanban') || $route.path === '/tasks/active') ? 'bg-gray-200 dark:bg-zinc-800 text-black dark:text-white' : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-200 dark:hover:bg-zinc-700 hover:text-gray-900 dark:hover:text-zinc-50'
               ]">
             <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
               <path stroke-linecap="round" stroke-linejoin="round" d="M4 5a1 1 0 011-1h3a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM15 5a1 1 0 011-1h3a1 1 0 011 1v9a1 1 0 01-1 1h-3a1 1 0 01-1-1V5z" />
             </svg>
-            <span v-if="!isCollapsed || isMobileMenuOpen">Kanban</span>
+            <span v-if="!isCollapsed || isMobileMenuOpen">Tasks</span>
           </router-link>
 
           <template v-if="workspaces.length > 0 && (!isCollapsed || isMobileMenuOpen)">
@@ -603,6 +604,7 @@ import TeamSidebar from './components/TeamSidebar.vue'
 import TeamModeBar from './components/TeamModeBar.vue'
 import { useTeamStore } from './stores/teamStore'
 import { useTeamMode, mePath, MACHINE_ICON, WORKSPACE_ICON } from './composables/useTeamMode'
+import { useTasksPage } from './composables/useTaskView'
 import { coalesce, indexOverview } from './composables/useWorkspaceOverview'
 import { setBadge, waitingOnYou } from './composables/useAppBadge'
 import DesktopTitleBar from './components/DesktopTitleBar.vue'
@@ -1295,6 +1297,7 @@ const loadWorkspaces = () => workspaceStore.fetchWorkspaces()
 // Teams: the switch's list and badge, and the team on screen.
 const teamStore = useTeamStore()
 const { teamId, isTeamMode, team: currentTeam, link: teamLink } = useTeamMode()
+const { tasksPage } = useTasksPage()
 // A browser agent's team change (createTeam, manageTeam) re-reads the list.
 onWebMCPChange(() => teamStore.load())
 // The sidebar and every view read this one list, so a browser agent creating,

@@ -578,10 +578,14 @@ describe('KanbanBoardView across every workspace', () => {
 
   it('is what the Kanban page draws, under its heading', async () => {
     replace.mockClear()
+    route.path = '/kanban'
     const { el, card } = await mount({ component: KanbanView, workspaces })
     expect(el.querySelector('h1').textContent.trim()).toBe('Kanban')
-    // Your own board: the sidebar has its Kanban, the header no toggle.
-    expect(el.querySelector('[data-test=team-board-toggle]')).toBe(null)
+    // Your own board: the task lists' switcher, the board pressed, no Scheduled.
+    expect([...el.querySelectorAll('[data-test=task-view-switcher] button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Active', 'Not Started', 'Pending on Me', 'Ongoing', 'Completed', 'Kanban board'])
+    expect(el.querySelector('[data-test=task-view-kanban]').getAttribute('aria-pressed')).toBe('true')
+    el.querySelector('[data-test=task-view-pending]').click()
+    expect(push).toHaveBeenLastCalledWith({ path: '/tasks/pending', query: {} })
     expect(chip(card('Task a1')).textContent.trim()).toBe('alpha')
     expect(replace).not.toHaveBeenCalled()
   })
@@ -800,11 +804,11 @@ describe('the team\'s board (/teams/<id>/kanban)', () => {
     expect(updateTaskStatus).not.toHaveBeenCalled()
   })
 
-  it('goes back to the team\'s task list from its pressed board button, in the same filter', async () => {
+  it('goes back to the team\'s task lists from its switcher, the board pressed, in the same filter', async () => {
     const { el } = await mount({ component: KanbanView, workspaces: [{ id: 'ws1', name: 'ops' }] })
-    const toggle = el.querySelector('[data-test=team-board-toggle]')
-    expect(toggle.getAttribute('aria-pressed')).toBe('true')
-    toggle.click()
+    expect(el.querySelector('[data-test=task-view-kanban]').getAttribute('aria-pressed')).toBe('true')
+    expect(el.querySelector('[data-test=task-view-pending]')).toBe(null)
+    el.querySelector('[data-test=task-view-active]').click()
     expect(push).toHaveBeenLastCalledWith({ path: '/teams/tm1/tasks/active', query: { workspace: 'Backend' } })
   })
 

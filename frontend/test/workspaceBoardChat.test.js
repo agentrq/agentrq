@@ -60,7 +60,7 @@ describe('a workspace board with a card open beside it', () => {
   it('is still the board', async () => {
     await mount()
     expect(el.querySelector('h1').textContent).toMatch(/\/\s*Board/)
-    expect(el.querySelector('[title="List view"]')).not.toBe(null)
+    expect(el.querySelector('[data-test=task-view-kanban]').getAttribute('aria-pressed')).toBe('true')
     expect(replace).not.toHaveBeenCalled()
   })
 
