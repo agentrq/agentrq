@@ -188,7 +188,7 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 // and caps. It serves the calls re-sent here with inner, and returns the
 // controller the public Slack routes use, which re-sends the others.
 func (n *clusterNode) homeSlack(inner slackctrl.Controller, repo base.Repository) slackctrl.Controller {
-	internalapi.Slack(internalapi.SlackParams{Routes: n.routes, Ctrl: inner, Observe: n.metrics.slackCall})
+	internalapi.Slack(internalapi.SlackParams{Routes: n.routes, Ctrl: inner, Accounts: slackctrl.Accounts{Repository: repo}, Observe: n.metrics.slackCall})
 	return slackctrl.Home(inner, slackctrl.HomeParams{Repository: repo, Owns: n.owned.Owns, Proxy: n.proxy, Observe: n.metrics.slackCall})
 }
 
@@ -267,7 +267,7 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	}, []string{"result"})
 	m.slackCalls = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "agentrq_cluster_slack_calls_total",
-		Help: "Slack calls, by path and where they ran: local, forwarded (re-sent to the owner), received (re-sent here).",
+		Help: "Slack calls, by path and where they ran: local, forwarded (re-sent to the owner), received (re-sent here), refused (re-sent here for another account than the signed one).",
 	}, []string{"path", "where"})
 	m.releases = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "agentrq_cluster_releases_total",

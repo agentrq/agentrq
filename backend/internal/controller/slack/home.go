@@ -27,20 +27,26 @@ const (
 )
 
 // Where a Slack call ran, as Observe is told: here, as the account's owner
-// or for no account; re-sent to the owner; or re-sent here by another
-// instance.
+// or for no account; re-sent to the owner; re-sent here by another
+// instance; or re-sent here and refused, its account not the signed one.
 const (
 	HomeLocal     = "local"
 	HomeForwarded = "forwarded"
 	HomeReceived  = "received"
+	HomeRefused   = "refused"
 )
 
 // HomeCommandDeadline bounds a re-sent slash command, whose answer is
 // Slack's reply: Slack gives up after 3 s, and does not retry a command.
 const HomeCommandDeadline = 2500 * time.Millisecond
 
-// homeUnreachable is the slash command's answer when the owner did not.
+// homeUnreachable is the slash command's answer when the owner did not
+// answer and cannot have run it.
 const homeUnreachable = "⚠️ AgentRQ could not reach your workspace in time. Please try again."
+
+// homeLate is its answer when the owner may still be running it: the person
+// is not told to try again, which would create the task twice.
+const homeLate = "⚠️ AgentRQ did not hear back from your workspace in time. The task may still be created: check the workspace before trying again."
 
 // SlashCommand is a /t command re-sent to the account's owner.
 type SlashCommand struct {
@@ -70,10 +76,10 @@ type HomeParams struct {
 // requests carry no AgentRQ credential, so the proxy sends them anywhere.
 type home struct {
 	Controller
-	repo    base.Repository
-	owns    func(int64) bool
-	proxy   clusterclient.Service
-	observe func(string, string)
+	accounts Accounts
+	owns     func(int64) bool
+	proxy    clusterclient.Service
+	observe  func(string, string)
 }
 
 // Home wraps inner for cluster mode. Each inbound call finds its account
@@ -85,16 +91,64 @@ func Home(inner Controller, p HomeParams) Controller {
 	if observe == nil {
 		observe = func(string, string) {}
 	}
-	return &home{Controller: inner, repo: p.Repository, owns: p.Owns, proxy: p.Proxy, observe: observe}
+	return &home{Controller: inner, accounts: Accounts{Repository: p.Repository}, owns: p.Owns, proxy: p.Proxy, observe: observe}
+}
+
+// Accounts finds the account a Slack call acts for, as the Slack controller
+// does: the owner of the call's workspace, 0 when it names none. The
+// instance Slack reaches uses it to pick the owner, and the owner to check
+// the call's account against the signed one.
+type Accounts struct {
+	Repository base.Repository
+}
+
+// Event is the account of an event: a mention in a task's thread.
+func (a Accounts) Event(ctx context.Context, payload SlackEventPayload) int64 {
+	ev := payload.Event
+	if ev.Type != "app_mention" || ev.ThreadTS == "" {
+		return 0
+	}
+	thread, err := a.Repository.GetSlackTaskThreadByChannel(ctx, ev.Channel, ev.ThreadTS)
+	if err != nil {
+		return 0
+	}
+	return a.workspaceOwner(ctx, thread.WorkspaceID)
+}
+
+// Command is the account of a slash command: its channel's workspace.
+func (a Accounts) Command(ctx context.Context, channelID string) int64 {
+	link, err := a.Repository.GetSlackWorkspaceLinkByChannel(ctx, channelID)
+	if err != nil {
+		return 0
+	}
+	return a.workspaceOwner(ctx, link.WorkspaceID)
+}
+
+// Action is the account of a button's workspace, the second field of its
+// action id.
+func (a Accounts) Action(ctx context.Context, actionID string) int64 {
+	parts := strings.SplitN(actionID, ":", 3)
+	if len(parts) < 3 {
+		return 0
+	}
+	return a.workspaceOwner(ctx, monoflake.IDFromBase62(parts[1]).Int64())
+}
+
+// workspaceOwner is the account the Slack controller acts as for a
+// workspace; 0 when it is not found.
+func (a Accounts) workspaceOwner(ctx context.Context, workspaceID int64) int64 {
+	if workspaceID == 0 {
+		return 0
+	}
+	ws, err := a.Repository.SystemGetWorkspace(ctx, workspaceID)
+	if err != nil {
+		return 0
+	}
+	return ws.UserID
 }
 
 func (h *home) HandleSlackEvent(ctx context.Context, payload SlackEventPayload) error {
-	var account int64
-	if ev := payload.Event; ev.Type == "app_mention" && ev.ThreadTS != "" {
-		if thread, err := h.repo.GetSlackTaskThreadByChannel(ctx, ev.Channel, ev.ThreadTS); err == nil {
-			account = h.workspaceOwner(ctx, thread.WorkspaceID)
-		}
-	}
+	account := h.accounts.Event(ctx, payload)
 	if h.local(account, HomeEvents) {
 		return h.Controller.HandleSlackEvent(ctx, payload)
 	}
@@ -103,21 +157,27 @@ func (h *home) HandleSlackEvent(ctx context.Context, payload SlackEventPayload) 
 }
 
 func (h *home) HandleSlashCommand(ctx context.Context, channelID string, text string) (string, bool, error) {
-	var account int64
-	if link, err := h.repo.GetSlackWorkspaceLinkByChannel(ctx, channelID); err == nil {
-		account = h.workspaceOwner(ctx, link.WorkspaceID)
+	// The deadline starts before the account is found: Slack's 3 s do.
+	bounded, cancel := context.WithTimeout(ctx, HomeCommandDeadline)
+	defer cancel()
+	account := h.accounts.Command(bounded, channelID)
+	if account == 0 && bounded.Err() != nil {
+		// Not found in time, so not known to be this instance's: nothing ran.
+		return homeUnreachable, true, fmt.Errorf("slack: find the account of %s: %w", channelID, bounded.Err())
 	}
 	if h.local(account, HomeCommands) {
 		return h.Controller.HandleSlashCommand(ctx, channelID, text)
 	}
-	ctx, cancel := context.WithTimeout(ctx, HomeCommandDeadline)
-	defer cancel()
-	body, err := h.send(ctx, account, HomeCommands, SlashCommand{ChannelID: channelID, Text: text})
+	body, err := h.send(bounded, account, HomeCommands, SlashCommand{ChannelID: channelID, Text: text})
 	var answer SlashAnswer
 	if err == nil {
 		err = json.Unmarshal(body, &answer)
 	}
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			// The owner may have it and still be running it.
+			return homeLate, true, err
+		}
 		return homeUnreachable, true, err
 	}
 	if answer.Error != "" {
@@ -127,7 +187,7 @@ func (h *home) HandleSlashCommand(ctx context.Context, channelID string, text st
 }
 
 func (h *home) HandleTaskApproval(ctx context.Context, action SlackBlockAction) error {
-	account := h.actionAccount(ctx, action.ActionID)
+	account := h.accounts.Action(ctx, action.ActionID)
 	if h.local(account, HomeApprovals) {
 		return h.Controller.HandleTaskApproval(ctx, action)
 	}
@@ -136,7 +196,7 @@ func (h *home) HandleTaskApproval(ctx context.Context, action SlackBlockAction) 
 }
 
 func (h *home) HandleMCPPermission(ctx context.Context, action SlackBlockAction) error {
-	account := h.actionAccount(ctx, action.ActionID)
+	account := h.accounts.Action(ctx, action.ActionID)
 	if h.local(account, HomePermissions) {
 		return h.Controller.HandleMCPPermission(ctx, action)
 	}
@@ -153,29 +213,6 @@ func (h *home) local(account int64, path string) bool {
 	}
 	h.observe(path, HomeForwarded)
 	return false
-}
-
-// actionAccount is the account of a button's workspace, the second field of
-// its action id; 0 when it names none.
-func (h *home) actionAccount(ctx context.Context, actionID string) int64 {
-	parts := strings.SplitN(actionID, ":", 3)
-	if len(parts) < 3 {
-		return 0
-	}
-	return h.workspaceOwner(ctx, monoflake.IDFromBase62(parts[1]).Int64())
-}
-
-// workspaceOwner is the account the Slack controller acts as for a
-// workspace; 0 when it is not found.
-func (h *home) workspaceOwner(ctx context.Context, workspaceID int64) int64 {
-	if workspaceID == 0 {
-		return 0
-	}
-	ws, err := h.repo.SystemGetWorkspace(ctx, workspaceID)
-	if err != nil {
-		return 0
-	}
-	return ws.UserID
 }
 
 // send re-sends a call to the account's owner through the proxy.
