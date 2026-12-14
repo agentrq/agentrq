@@ -32,7 +32,12 @@ func TestOnlyATrustedProxysAccountIsRecorded(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			owned := ownedaccounts.New(nil)
 			served := false
-			h := New(owned, resolver.Trusted)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served = true }))
+			var stamped int64
+			var isStamped bool
+			h := New(owned, resolver.Trusted)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				served = true
+				stamped, isStamped = Stamped(r)
+			}))
 			r := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream", nil)
 			r.RemoteAddr = tc.remote
 			if tc.account != "" {
@@ -44,6 +49,10 @@ func TestOnlyATrustedProxysAccountIsRecorded(t *testing.T) {
 			}
 			if owned.Owns(42) != tc.want || (tc.want != (owned.Len() == 1)) {
 				t.Errorf("owns 42 = %v, len %d", owned.Owns(42), owned.Len())
+			}
+			// The handler sees the stamp only when the set took it.
+			if isStamped != tc.want || (tc.want && stamped != 42) {
+				t.Errorf("Stamped = %d, %v", stamped, isStamped)
 			}
 		})
 	}
