@@ -123,6 +123,10 @@ func buildAddOns(c config.Service, host func(addon.AddOn) (addon.Host, error)) (
 			return nil, fmt.Errorf("add-on %s: %w", a.Name, err)
 		}
 		parts, err := a.Build(h)
+		if errors.Is(err, addon.ErrNotLicensed) {
+			zlog.Warn().Err(err).Str("addon", a.Name).Msg("[app] add-on off: the server's license does not cover it")
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("add-on %s: %w", a.Name, err)
 		}

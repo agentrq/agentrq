@@ -35,13 +35,15 @@ func TestFindOrCreateUser_TheLicenseLimitsNewAccounts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newTestController(t)
 			e.controller.(*controller).license = maxUsers(3)
-			e.repo.EXPECT().FindUserByEmail(gomock.Any(), "new@example.com").Return(model.User{}, base.ErrNotFound)
-			e.repo.EXPECT().CountUsers(gomock.Any()).Return(tc.count, tc.countErr)
+			e.repo.EXPECT().FindUserByEmail(gomock.Any(), " New@Example.com").Return(model.User{}, base.ErrNotFound)
+			// The seats are counted apart from the address's own, as
+			// invitations keep it: lowercase.
+			e.repo.EXPECT().LicenseSeats(gomock.Any(), "new@example.com", gomock.Any()).Return(tc.count, false, tc.countErr)
 			if tc.countErr == nil && tc.count < 3 {
 				e.idgen.EXPECT().NextID().Return(int64(9))
 				e.repo.EXPECT().CreateUser(gomock.Any(), gomock.Any()).Return(model.User{}, boom)
 			}
-			_, err := e.controller.FindOrCreateUser(context.Background(), entity.FindOrCreateUserRequest{Email: "new@example.com"})
+			_, err := e.controller.FindOrCreateUser(context.Background(), entity.FindOrCreateUserRequest{Email: " New@Example.com"})
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}

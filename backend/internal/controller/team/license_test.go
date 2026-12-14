@@ -45,6 +45,14 @@ func TestCreateInvitation_TheLicenseCountsAccountsAndOpenInvitations(t *testing.
 		_, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "new2@example.com")
 		wantLicenseRefusal(t, err)
 
+		// The invited address holds its seat already: inviting it again is
+		// no new one, and meets the pending invitation, not the license.
+		_, err = f.c.CreateInvitation(f.ctx, f.ch(alice), "New1@example.com")
+		var te *entity.TeamError
+		if !errors.As(err, &te) || te.Kind != entity.TeamConflict {
+			t.Fatalf("inviting new1 again: err = %v, want the pending invitation's conflict", err)
+		}
+
 		// An account already on the server takes no new seat.
 		if _, err := f.c.CreateInvitation(f.ctx, f.ch(alice), "Dave@example.com"); err != nil {
 			t.Fatalf("an existing account: %v", err)

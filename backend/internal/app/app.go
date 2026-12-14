@@ -966,7 +966,7 @@ func New(cfg Config) (*App, error) {
 
 	var finalRouter = publicFilesFirst(mux, fiberHandler)
 	// Inside the throttles, so a locked server still counts what it refuses.
-	finalRouter = licenselock.New(cfg.LicenseSvc)(finalRouter)
+	finalRouter = licenselock.New(cfg.LicenseSvc, handlercoremcp.Host(cfg.App.Domain))(finalRouter)
 	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc)(finalRouter)
 	finalRouter = ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)(finalRouter)
 	finalRouter = clients.Middleware(finalRouter)

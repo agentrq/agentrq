@@ -126,12 +126,7 @@ func New(p Params) (Handler, error) {
 		return h.crud.ListRevokedWorkspaceIDs(ctx, since)
 	})
 
-	isLocal := p.Domain == "localhost" || p.Domain == "127.0.0.1" || p.Domain == ""
-
-	var hostPattern string
-	if !isLocal {
-		hostPattern = "mcp." + p.Domain
-	}
+	hostPattern := Host(p.Domain)
 
 	p.Mux.Handle("/mcp", corsWrapper(h.streamableHandler()))
 	if hostPattern != "" {
@@ -764,4 +759,13 @@ func (h *handler) oauthTokenHandler() http.Handler {
 			"expires_in":    int(auth.SupervisorAccessTokenTTL.Seconds()),
 		})
 	})
+}
+
+// Host is the host CoreMCP answers on at every path, "mcp." and the domain;
+// none for a local domain, which serves it at /mcp only.
+func Host(domain string) string {
+	if domain == "localhost" || domain == "127.0.0.1" || domain == "" {
+		return ""
+	}
+	return "mcp." + domain
 }

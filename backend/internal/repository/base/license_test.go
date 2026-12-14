@@ -48,23 +48,29 @@ func TestLicenseSeats(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n, err := r.CountUsers(ctx); err != nil || n != 2 {
-		t.Fatalf("CountUsers = %d, %v", n, err)
+	if n, err := r.(*repository).countUsers(ctx); err != nil || n != 2 {
+		t.Fatalf("countUsers = %d, %v", n, err)
 	}
 	seats, known, err := r.LicenseSeats(ctx, "ada@example.com", now)
 	if err != nil || seats != 3 || !known {
 		t.Fatalf("seats = %d, known %v, %v; want 3, true", seats, known, err)
 	}
-	if _, known, _ := r.LicenseSeats(ctx, "new@example.com", now); known {
-		t.Fatal("an address with no account is known")
+	// The invited address's own seat is left out: its account, or another
+	// invitation to it, takes no new one.
+	seats, known, err = r.LicenseSeats(ctx, "new@example.com", now)
+	if err != nil || seats != 2 || known {
+		t.Fatalf("seats = %d, known %v, %v; want 2, false", seats, known, err)
+	}
+	if seats, _, _ := r.LicenseSeats(ctx, "stranger@example.com", now); seats != 3 {
+		t.Fatalf("a stranger's = %d, want 3", seats)
 	}
 }
 
 func TestLicenseSeatsPassesOnAFailure(t *testing.T) {
 	ctx := context.Background()
 	r, _ := licenseRepo(t)
-	if _, err := r.CountUsers(ctx); err == nil {
-		t.Fatal("CountUsers without a users table")
+	if _, err := r.(*repository).countUsers(ctx); err == nil {
+		t.Fatal("countUsers without a users table")
 	}
 	if _, _, err := r.LicenseSeats(ctx, "a@example.com", time.Now()); err == nil {
 		t.Fatal("no users table")

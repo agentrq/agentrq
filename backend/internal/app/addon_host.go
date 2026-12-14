@@ -86,8 +86,9 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 	}
 	return addon.Host{
 		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID, Origin: s.cfg.App.BaseURL,
-		LicenseKey: licenseKey(s.cfg.LicenseSvc),
-		UserID:     signedInUserID,
+		LicenseKey:     licenseKey(s.cfg.LicenseSvc),
+		LicenseEdition: licenseEdition(s.cfg.LicenseSvc),
+		UserID:         signedInUserID,
 		CanOpenWorkspace: func(ctx context.Context, userID string, workspaceID int64) error {
 			return workspaceOpener(s.workspaces)(ctx, userID, workspaceID)
 		},
@@ -466,4 +467,12 @@ func licenseKey(l license.Service) string {
 		return ""
 	}
 	return l.Key(context.Background())
+}
+
+// licenseEdition is the edition the admin chose; none without a license.
+func licenseEdition(l license.Service) string {
+	if l == nil {
+		return ""
+	}
+	return string(l.State(context.Background()).Edition)
 }

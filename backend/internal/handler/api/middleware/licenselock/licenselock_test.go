@@ -26,7 +26,7 @@ func serve(h http.Handler, path string) *httptest.ResponseRecorder {
 }
 
 func TestALockedServerRefusesTheUsersAPIAndTheAgents(t *testing.T) {
-	h := New(state{Edition: license.Commercial, Status: license.StatusExpired, Locked: true})(ok)
+	h := New(state{Edition: license.Commercial, Status: license.StatusExpired, Locked: true}, "mcp.example.com")(ok)
 	for _, p := range []string{"/api/v1/workspaces", "/api/acp/v1", "/api/v1/daemon/connect", "/mcp", "/mcp/abc"} {
 		rec := serve(h, p)
 		if rec.Code != http.StatusForbidden || rec.Header().Get(Header) != "locked" ||
@@ -41,8 +41,28 @@ func TestALockedServerRefusesTheUsersAPIAndTheAgents(t *testing.T) {
 	}
 }
 
+// CoreMCP answers on its own host at every path, "/" included, which the
+// paths alone would let through.
+func TestALockedServerRefusesEveryPathOnCoreMCPsHost(t *testing.T) {
+	h := New(state{Edition: license.Commercial, Status: license.StatusInvalid, Locked: true}, "MCP.example.com")(ok)
+	for _, u := range []string{"https://mcp.example.com/", "https://MCP.Example.com:8443/", "https://mcp.example.com/oauth2/token", "https://mcp.example.com/robots.txt"} {
+		if rec := serve(h, u); rec.Code != http.StatusForbidden || rec.Header().Get(Header) != "locked" {
+			t.Errorf("%s = %d, want the lock", u, rec.Code)
+		}
+	}
+	for _, u := range []string{"https://app.example.com/", "https://example.com/", "https://amcp.example.com/"} {
+		if rec := serve(h, u); rec.Code != http.StatusTeapot {
+			t.Errorf("%s = %d, want it through", u, rec.Code)
+		}
+	}
+	// A local domain has no CoreMCP host: there it is /mcp, which the paths cover.
+	if rec := serve(New(state{Locked: true}, "")(ok), "https://mcp.example.com/"); rec.Code != http.StatusTeapot {
+		t.Errorf("no CoreMCP host = %d, want it through", rec.Code)
+	}
+}
+
 func TestAnUnlockedServerOrNoLicenseLetsAllThrough(t *testing.T) {
-	for _, h := range []http.Handler{New(state{Edition: license.Commercial, Status: license.StatusExpired})(ok), New(nil)(ok)} {
+	for _, h := range []http.Handler{New(state{Edition: license.Commercial, Status: license.StatusExpired}, "mcp.example.com")(ok), New(nil, "mcp.example.com")(ok)} {
 		if rec := serve(h, "/api/v1/workspaces"); rec.Code != http.StatusTeapot {
 			t.Errorf("= %d", rec.Code)
 		}

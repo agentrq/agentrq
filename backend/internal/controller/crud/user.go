@@ -7,6 +7,7 @@ package crud
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -101,11 +102,13 @@ func (c *controller) FindOrCreateUser(ctx context.Context, req entity.FindOrCrea
 		return nil, err
 	}
 
-	// Not found: a new account, if the license has room for it. Two
-	// sign-ins at once may both pass; the limit is for the paying
-	// customer, who gains nothing by racing it.
+	// Not found: a new account, if the license has room for it beside the
+	// seats others hold, open invitations included: a stranger must not
+	// take the seat an invitation holds, or the invitation would fail. Two
+	// sign-ins at once may both pass; the limit is for the paying customer,
+	// who gains nothing by racing it.
 	if max := license.LimitsOf(ctx, c.license).MaxUsers; max > 0 {
-		n, err := c.repository.CountUsers(ctx)
+		n, _, err := c.repository.LicenseSeats(ctx, strings.ToLower(strings.TrimSpace(req.Email)), time.Now())
 		if err != nil {
 			return nil, err
 		}

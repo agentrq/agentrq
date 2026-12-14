@@ -29,6 +29,9 @@ on `/admin/config`. Nothing is registered yet.
   listed on the admin page. Refused: a block core or a service
   (`serviceBlocks`) reads, which the add-on's `enabled` would write into, and
   `Defaults` that turn it on, which only an admin does.
+- **An add-on its license does not cover answers `addon.ErrNotLicensed`**
+  from Build: the server starts without it. Any other Build error stops the
+  start, which an unlicensed add-on must never do.
 - **`checkAddOns` runs at start as well as on every save.** A stored config
   was never checked against an add-on linked after it was saved.
 - **Build the server package, never `main.go` alone** (`go build ./cmd/server`):

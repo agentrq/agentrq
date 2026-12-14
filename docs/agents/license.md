@@ -14,9 +14,13 @@
 - **A save takes effect at once** (`appconfig.Params.Saved`), unlike every other
   block; the setup step must not wait for a restart.
 - **An invitation to an address with no account takes a seat**: refusing only at
-  sign-up would fail an invitation already sent.
+  sign-up would fail an invitation already sent. So sign-up counts invited
+  seats too, apart from the address's own (`LicenseSeats`), or a stranger
+  takes the seat an invitation holds.
 - **A licensed edition whose key does not hold locks the server**, in
   `licenselock`, outside Fiber so MCP is refused too. Never AGPL fallback: the
   human chose the lock. An expired key gets `Grace` first; a missing, forged or
   other-server key has no date to count from and locks at once. `/admin`,
   `/api/v1/auth/` and the web app stay open, or no one could save a new key.
+  Every path on CoreMCP's own host (`coremcp.Host`) is locked: it serves MCP
+  at `/`, which the path checks alone let through.

@@ -11,6 +11,7 @@ package licenselock
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"strings"
 
@@ -33,14 +34,16 @@ func Message(st license.State) string {
 	return "This server's license is not valid. Ask the server's admin."
 }
 
-// New wraps next; a nil lic locks nothing.
-func New(lic Stater) func(http.Handler) http.Handler {
+// New wraps next; a nil lic locks nothing. mcpHost is the host CoreMCP
+// answers on at every path (coremcp.Host), none on a local domain.
+func New(lic Stater, mcpHost string) func(http.Handler) http.Handler {
+	mcpHost = strings.ToLower(mcpHost)
 	return func(next http.Handler) http.Handler {
 		if lic == nil {
 			return next
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !guarded(r.URL.Path) {
+			if !guarded(r, mcpHost) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -64,15 +67,28 @@ func New(lic Stater) func(http.Handler) http.Handler {
 	}
 }
 
-// guarded is a path the lock refuses: the users' API, but for its sign-in
+// guarded is a request the lock refuses: the users' API, but for its sign-in
 // and session routes, which the app shows the lock from, and the agents'
-// MCP servers.
-func guarded(path string) bool {
+// MCP servers, which include every path on CoreMCP's own host: it serves
+// MCP at "/", which the paths alone would let through.
+func guarded(r *http.Request, mcpHost string) bool {
+	path := r.URL.Path
 	switch {
+	case mcpHost != "" && hostOf(r.Host) == mcpHost:
+		return true
 	case strings.HasPrefix(path, "/api/v1/auth/"):
 		return false
 	case strings.HasPrefix(path, "/api/"), path == "/mcp", strings.HasPrefix(path, "/mcp/"):
 		return true
 	}
 	return false
+}
+
+// hostOf is a request's host, lowercase and without its port, as the server
+// routes it.
+func hostOf(host string) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.ToLower(host)
 }
