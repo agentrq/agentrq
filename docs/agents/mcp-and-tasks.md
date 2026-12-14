@@ -64,7 +64,7 @@ Payloads are strict: a wrong field name is refused, and the refusal ends with th
 Every tool on both servers, help and add-ons' included, declares
 `ActionOutputSchema()` and answers `{data}` through `RunAction` or
 `ActionOutput`: an action answering with JSON builds it with `DataResult`
-(CoreMCP: `jsonResponse`) and that value is `data`, else its text is. A new
+(CoreMCP: `jsonResponse`, `rawJSONResponse`) and that value is `data`, else its text is. A new
 tool without it fails the output-schema tests. The human chose one `any`
 key: no `action` or `text` beside it, never a `oneOf` of action types.
 

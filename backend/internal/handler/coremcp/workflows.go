@@ -115,7 +115,7 @@ func (s *WorkspaceServer) handleListWorkflows(ctx context.Context, req *mcp.Call
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromListWorkflowsResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromListWorkflowsResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 func (s *WorkspaceServer) handleCreateWorkflow(ctx context.Context, req *mcp.CallToolRequest, args CreateWorkflowParams) (*mcp.CallToolResult, any, error) {
@@ -129,7 +129,7 @@ func (s *WorkspaceServer) handleCreateWorkflow(ctx context.Context, req *mcp.Cal
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromCreateWorkflowResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromCreateWorkflowResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 func (s *WorkspaceServer) handleGetWorkflow(ctx context.Context, req *mcp.CallToolRequest, args GetWorkflowParams) (*mcp.CallToolResult, any, error) {
@@ -141,7 +141,7 @@ func (s *WorkspaceServer) handleGetWorkflow(ctx context.Context, req *mcp.CallTo
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromGetWorkflowResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromGetWorkflowResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 func (s *WorkspaceServer) handleUpdateWorkflow(ctx context.Context, req *mcp.CallToolRequest, args UpdateWorkflowParams) (*mcp.CallToolResult, any, error) {
@@ -166,7 +166,7 @@ func (s *WorkspaceServer) handleUpdateWorkflow(ctx context.Context, req *mcp.Cal
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromUpdateWorkflowResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromUpdateWorkflowResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 func (s *WorkspaceServer) handleDeleteWorkflow(ctx context.Context, req *mcp.CallToolRequest, args DeleteWorkflowParams) (*mcp.CallToolResult, any, error) {
@@ -196,7 +196,7 @@ func (s *WorkspaceServer) handleCreateWorkflowStep(ctx context.Context, req *mcp
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromCreateWorkflowStepResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromCreateWorkflowStepResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 func (s *WorkspaceServer) handleListWorkflowSteps(ctx context.Context, req *mcp.CallToolRequest, args ListWorkflowStepsParams) (*mcp.CallToolResult, any, error) {
@@ -208,7 +208,7 @@ func (s *WorkspaceServer) handleListWorkflowSteps(ctx context.Context, req *mcp.
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromListWorkflowStepsResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromListWorkflowStepsResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 func (s *WorkspaceServer) handleDeleteWorkflowStep(ctx context.Context, req *mcp.CallToolRequest, args DeleteWorkflowStepParams) (*mcp.CallToolResult, any, error) {
@@ -232,7 +232,7 @@ func (s *WorkspaceServer) handleListWorkflowTasks(ctx context.Context, req *mcp.
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromListTasksFromWorkflowResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromListTasksFromWorkflowResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 func (s *WorkspaceServer) handleGetWorkflowText(ctx context.Context, req *mcp.CallToolRequest, args GetWorkflowTextParams) (*mcp.CallToolResult, any, error) {
@@ -260,5 +260,5 @@ func (s *WorkspaceServer) handleReplaceWorkflowFromText(ctx context.Context, req
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromReplaceWorkflowFromTextResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromReplaceWorkflowFromTextResponseEntityToHTTPResponse(res)), nil, nil
 }

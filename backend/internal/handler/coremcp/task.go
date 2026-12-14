@@ -121,9 +121,9 @@ func (s *WorkspaceServer) handleTask(ctx context.Context, req *mcp.CallToolReque
 // messageID, when not 0, is the message a reply posted.
 func taskChanged(verbose bool, t entity.Task, messageID int64, full func() []byte) *mcp.CallToolResult {
 	if verbose {
-		return textResponse(string(full()))
+		return rawJSONResponse(full())
 	}
-	return textResponse(string(apiMapper.FromTaskEntityToTaskSummaryMCPResponse(t, messageID)))
+	return rawJSONResponse(apiMapper.FromTaskEntityToTaskSummaryMCPResponse(t, messageID))
 }
 
 // How many tasks the task tool's changes action returns by default, and at
@@ -204,7 +204,7 @@ func (s *WorkspaceServer) handleTaskChanges(ctx context.Context, req *mcp.CallTo
 			}
 		}
 	}
-	return textResponse(string(apiMapper.FromTaskChangeEntitiesToTaskChangesMCPResponse(now, hasMore, changes))), nil, nil
+	return rawJSONResponse(apiMapper.FromTaskChangeEntitiesToTaskChangesMCPResponse(now, hasMore, changes)), nil, nil
 }
 
 // preview begins the newest of a conversation's messages, at most
@@ -387,7 +387,7 @@ func replyStates(tasks []entity.Task) []entity.TaskReplyState {
 func taskList(includeBody bool, res *entity.ListTasksResponse) *mcp.CallToolResult {
 	states := replyStates(res.Tasks)
 	if includeBody {
-		return textResponse(string(apiMapper.FromListTasksResponseEntityToMCPResponse(res, states)))
+		return rawJSONResponse(apiMapper.FromListTasksResponseEntityToMCPResponse(res, states))
 	}
-	return textResponse(string(apiMapper.FromListTasksResponseEntityToTaskListMCPResponse(res, states)))
+	return rawJSONResponse(apiMapper.FromListTasksResponseEntityToTaskListMCPResponse(res, states))
 }

@@ -66,3 +66,13 @@ func TestJSONResponse_IsTheResultsData(t *testing.T) {
 		t.Errorf("answered %q with data %v", toolText(res), res.StructuredContent)
 	}
 }
+
+// Bytes that are not JSON are only the text, never data the schema refuses.
+func TestRawJSONResponse(t *testing.T) {
+	if res := rawJSONResponse([]byte(`[1]`)); string(res.StructuredContent.(json.RawMessage)) != `[1]` || toolText(res) != `[1]` {
+		t.Errorf("JSON = %q with data %v", toolText(res), res.StructuredContent)
+	}
+	if res := rawJSONResponse(nil); res.StructuredContent != nil || toolText(res) != "" {
+		t.Errorf("no bytes = %q with data %v, want no data", toolText(res), res.StructuredContent)
+	}
+}

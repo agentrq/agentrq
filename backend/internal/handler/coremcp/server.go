@@ -195,8 +195,16 @@ func jsonResponse(data interface{}) *mcp.CallToolResult {
 	if err != nil {
 		return errorResponse(err)
 	}
+	return rawJSONResponse(b)
+}
+
+// rawJSONResponse answers with b, JSON, as the text and as the result's data.
+// Bytes that are not JSON are only the text.
+func rawJSONResponse(b []byte) *mcp.CallToolResult {
 	res := textResponse(string(b))
-	res.StructuredContent = json.RawMessage(b)
+	if json.Valid(b) {
+		res.StructuredContent = json.RawMessage(b)
+	}
 	return res
 }
 
@@ -491,10 +499,10 @@ func (s *WorkspaceServer) handleListWorkspaces(ctx context.Context, req *mcp.Cal
 	}
 
 	if !args.IncludeDetails {
-		return textResponse(string(apiMapper.FromListWorkspacesResponseEntityToMCPSummaryResponse(res))), nil, nil
+		return rawJSONResponse(apiMapper.FromListWorkspacesResponseEntityToMCPSummaryResponse(res)), nil, nil
 	}
 	b := apiMapper.FromListWorkspacesResponseEntityToMCPResponse(res, s.mcpURL)
-	return textResponse(string(b)), nil, nil
+	return rawJSONResponse(b), nil, nil
 }
 
 func (s *WorkspaceServer) handleCreateWorkspace(ctx context.Context, req *mcp.CallToolRequest, args CreateWorkspaceParams) (*mcp.CallToolResult, any, error) {
@@ -527,7 +535,7 @@ func (s *WorkspaceServer) handleCreateWorkspace(ctx context.Context, req *mcp.Ca
 	}
 
 	b := apiMapper.FromCreateWorkspaceResponseEntityToMCPResponse(res, s.mcpURL(res.Workspace.ID))
-	return textResponse(string(b)), nil, nil
+	return rawJSONResponse(b), nil, nil
 }
 
 func (s *WorkspaceServer) handleForkWorkspace(ctx context.Context, req *mcp.CallToolRequest, args ForkWorkspaceParams) (*mcp.CallToolResult, any, error) {
@@ -543,7 +551,7 @@ func (s *WorkspaceServer) handleForkWorkspace(ctx context.Context, req *mcp.Call
 	}
 
 	b := apiMapper.FromForkWorkspaceResponseEntityToMCPResponse(res, s.mcpURL(res.Workspace.ID))
-	return textResponse(string(b)), nil, nil
+	return rawJSONResponse(b), nil, nil
 }
 
 func (s *WorkspaceServer) handleMergeFork(ctx context.Context, req *mcp.CallToolRequest, args MergeForkParams) (*mcp.CallToolResult, any, error) {
@@ -557,7 +565,7 @@ func (s *WorkspaceServer) handleMergeFork(ctx context.Context, req *mcp.CallTool
 		return errorResponse(err), nil, nil
 	}
 
-	return textResponse(string(apiMapper.FromMergeForkResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromMergeForkResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 func (s *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.CallToolRequest, args GetWorkspaceParams) (*mcp.CallToolResult, any, error) {
@@ -577,7 +585,7 @@ func (s *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.CallT
 	s.fillAgent(&res.Workspace, activity, time.Now())
 
 	b := apiMapper.FromGetWorkspaceResponseEntityToMCPResponse(res, s.mcpURL(res.Workspace.ID))
-	return textResponse(string(b)), nil, nil
+	return rawJSONResponse(b), nil, nil
 }
 
 func (s *WorkspaceServer) handleUpdateWorkspace(ctx context.Context, req *mcp.CallToolRequest, args UpdateWorkspaceParams) (*mcp.CallToolResult, any, error) {
@@ -618,7 +626,7 @@ func (s *WorkspaceServer) handleUpdateWorkspace(ctx context.Context, req *mcp.Ca
 	}
 
 	b := apiMapper.FromUpdateWorkspaceResponseEntityToMCPResponse(&res.Workspace, s.mcpURL(res.Workspace.ID))
-	return textResponse(string(b)), nil, nil
+	return rawJSONResponse(b), nil, nil
 }
 
 func (s *WorkspaceServer) handleGetWorkspaceStats(ctx context.Context, req *mcp.CallToolRequest, args GetWorkspaceStatsParams) (*mcp.CallToolResult, any, error) {
@@ -770,7 +778,7 @@ func (s *WorkspaceServer) handleGetTask(ctx context.Context, req *mcp.CallToolRe
 	state := replyState(res.Task.Messages)
 	res.Task.Messages = withoutCards(messagesAfter(res.Task.Messages, since))
 
-	return textResponse(string(apiMapper.FromGetTaskResponseEntityToMCPResponse(res, state))), nil, nil
+	return rawJSONResponse(apiMapper.FromGetTaskResponseEntityToMCPResponse(res, state)), nil, nil
 }
 
 // handleTaskMessages answers what a task's thread says, oldest first, without
@@ -807,7 +815,7 @@ func (s *WorkspaceServer) handleTaskMessages(ctx context.Context, req *mcp.CallT
 		msgs = msgs[len(msgs)-limit:]
 	}
 	truncateMessages(msgs, args.MaxChars)
-	return textResponse(string(apiMapper.FromTaskEntityToTaskMessagesMCPResponse(res.Task, msgs, total))), nil, nil
+	return rawJSONResponse(apiMapper.FromTaskEntityToTaskMessagesMCPResponse(res.Task, msgs, total)), nil, nil
 }
 
 func (s *WorkspaceServer) handleRespondToTask(ctx context.Context, req *mcp.CallToolRequest, args RespondToTaskParams) (*mcp.CallToolResult, any, error) {
@@ -1011,7 +1019,7 @@ func (s *WorkspaceServer) handleListMemories(ctx context.Context, req *mcp.CallT
 	}
 
 	b := apiMapper.FromListMemoriesResponseEntityToHTTPResponse(res)
-	return textResponse(string(b)), nil, nil
+	return rawJSONResponse(b), nil, nil
 }
 
 func (s *WorkspaceServer) handleSearchSkills(ctx context.Context, req *mcp.CallToolRequest, args SearchSkillsParams) (*mcp.CallToolResult, any, error) {
@@ -1027,7 +1035,7 @@ func (s *WorkspaceServer) handleSearchSkills(ctx context.Context, req *mcp.CallT
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromSearchSkillsResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromSearchSkillsResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 // handleGetSkill returns one file with its skill's metadata; for a SKILL.md,
@@ -1056,7 +1064,7 @@ func (s *WorkspaceServer) handleGetSkill(ctx context.Context, req *mcp.CallToolR
 		}
 		res.Skill.Files = meta.Skill.Files
 	}
-	return textResponse(string(apiMapper.FromGetSkillFileResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromGetSkillFileResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 func (s *WorkspaceServer) handleGetMemory(ctx context.Context, req *mcp.CallToolRequest, args GetMemoryParams) (*mcp.CallToolResult, any, error) {
@@ -1072,5 +1080,5 @@ func (s *WorkspaceServer) handleGetMemory(ctx context.Context, req *mcp.CallTool
 	}
 
 	b := apiMapper.FromGetMemoryResponseEntityToHTTPResponse(res)
-	return textResponse(string(b)), nil, nil
+	return rawJSONResponse(b), nil, nil
 }

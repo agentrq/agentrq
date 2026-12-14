@@ -1988,8 +1988,7 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 			Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("failed to send elicitation request: %v", err)}},
 		}, nil, nil
 	}
-	resultJSON, _ := json.Marshal(resp)
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(resultJSON)}}}, nil, nil
+	return DataResult(resp), nil, nil
 }
 
 // errAskCancelled is askHuman's caller going away before the human answered.

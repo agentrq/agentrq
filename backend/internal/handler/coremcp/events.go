@@ -138,7 +138,7 @@ func (s *WorkspaceServer) handleListEvents(ctx context.Context, req *mcp.CallToo
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromListEventsResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromListEventsResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 func (s *WorkspaceServer) handleCreateEvent(ctx context.Context, req *mcp.CallToolRequest, args CreateEventParams) (*mcp.CallToolResult, any, error) {
@@ -151,7 +151,7 @@ func (s *WorkspaceServer) handleCreateEvent(ctx context.Context, req *mcp.CallTo
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromCreateEventResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromCreateEventResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 func (s *WorkspaceServer) handleGetEvent(ctx context.Context, req *mcp.CallToolRequest, args GetEventParams) (*mcp.CallToolResult, any, error) {
@@ -163,7 +163,7 @@ func (s *WorkspaceServer) handleGetEvent(ctx context.Context, req *mcp.CallToolR
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromGetEventResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromGetEventResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 func (s *WorkspaceServer) handleUpdateEvent(ctx context.Context, req *mcp.CallToolRequest, args UpdateEventParams) (*mcp.CallToolResult, any, error) {
@@ -176,7 +176,7 @@ func (s *WorkspaceServer) handleUpdateEvent(ctx context.Context, req *mcp.CallTo
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromUpdateEventResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromUpdateEventResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 func (s *WorkspaceServer) handleDeleteEvent(ctx context.Context, req *mcp.CallToolRequest, args DeleteEventParams) (*mcp.CallToolResult, any, error) {
@@ -208,7 +208,7 @@ func (s *WorkspaceServer) handleCreateEventTrigger(ctx context.Context, req *mcp
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromCreateEventTriggerResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromCreateEventTriggerResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 // handleCreateTargetEventTrigger is handleCreateEventTrigger on a server
@@ -226,7 +226,7 @@ func (s *WorkspaceServer) handleListEventTriggers(ctx context.Context, req *mcp.
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromListEventTriggersResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromListEventTriggersResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 func (s *WorkspaceServer) handleGetEventTrigger(ctx context.Context, req *mcp.CallToolRequest, args GetEventTriggerParams) (*mcp.CallToolResult, any, error) {
@@ -238,7 +238,7 @@ func (s *WorkspaceServer) handleGetEventTrigger(ctx context.Context, req *mcp.Ca
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromGetEventTriggerResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromGetEventTriggerResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 func (s *WorkspaceServer) handleUpdateEventTrigger(ctx context.Context, req *mcp.CallToolRequest, args UpdateEventTriggerParams) (*mcp.CallToolResult, any, error) {
@@ -259,7 +259,7 @@ func (s *WorkspaceServer) handleUpdateEventTrigger(ctx context.Context, req *mcp
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromUpdateEventTriggerResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromUpdateEventTriggerResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 // handleUpdateTargetEventTrigger is handleUpdateEventTrigger on a server
@@ -288,7 +288,7 @@ func (s *WorkspaceServer) handleListEventTasks(ctx context.Context, req *mcp.Cal
 	if err != nil {
 		return errorResponse(err), nil, nil
 	}
-	return textResponse(string(apiMapper.FromListTasksFromEventResponseEntityToHTTPResponse(res))), nil, nil
+	return rawJSONResponse(apiMapper.FromListTasksFromEventResponseEntityToHTTPResponse(res)), nil, nil
 }
 
 // triggerAssignee mirrors the REST mapper: a trigger with no assignee is for an
