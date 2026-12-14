@@ -21,6 +21,7 @@ import (
 	"time"
 
 	jwtv5 "github.com/golang-jwt/jwt/v5"
+	zlog "github.com/rs/zerolog/log"
 )
 
 // Edition is what the server runs under.
@@ -227,10 +228,16 @@ func New(c Config, origin string, now func() time.Time) Service {
 	if now == nil {
 		now = time.Now
 	}
+	if qaBuild {
+		zlog.Warn().Msg("[license] a QA build (-tags agentrq_qa): license keys are verified with the published QA key, so anyone can sign one. Never run it for real use")
+	}
 	s := &service{server: hostOf(origin), now: now}
 	s.cfg.Store(&c)
 	return s
 }
+
+// qaBuild is a server built with -tags agentrq_qa (qakey.go).
+var qaBuild = false
 
 func (s *service) Set(_ context.Context, c Config) { s.cfg.Store(&c) }
 
@@ -242,10 +249,7 @@ func (s *service) State(context.Context) State {
 	switch st.Status {
 	case StatusOK, StatusUnset, StatusNotNeeded:
 	case StatusExpired:
-		// A key not valid yet has no end to count the grace from: it locks.
-		if !st.Key.ExpiresAt.IsZero() {
-			st.GraceEnds = st.Key.ExpiresAt.Add(Grace)
-		}
+		st.GraceEnds = st.Key.ExpiresAt.Add(Grace)
 		st.Locked = !now.Before(st.GraceEnds)
 	default:
 		st.Locked = true
@@ -270,21 +274,25 @@ func (s *service) status(now time.Time) State {
 	case errors.Is(err, ErrNoKey):
 		st.Status, st.Reason = StatusNoKey, "the "+string(c.Edition)+" edition needs a license key"
 		return st
-	case errors.Is(err, ErrNotCurrent):
-		st.Key, st.Status, st.Reason = k, StatusExpired, "the license key expired on "+k.ExpiresAt.UTC().Format(time.DateOnly)
-		return st
-	case err != nil:
+	case err != nil && !errors.Is(err, ErrNotCurrent):
 		st.Status, st.Reason = StatusInvalid, err.Error()
 		return st
 	}
+	// Edition and server first, for a key that has ended too: only a key
+	// that held for this server gets an expired key's grace.
 	st.Key = k
 	switch {
 	case k.Type != string(c.Edition):
 		st.Status, st.Reason = StatusInvalid, fmt.Sprintf("the license key is for the %q edition, not %q", k.Type, c.Edition)
 	case !strings.EqualFold(k.ServerName, s.server):
 		st.Status, st.Reason = StatusOtherServer, fmt.Sprintf("the license key is for %q, and this server is %q", k.ServerName, s.server)
-	default:
+	case err == nil:
 		st.Status = StatusOK
+	case k.ExpiresAt.IsZero() || now.Before(k.ExpiresAt):
+		// Not current, and not ended: not begun yet, so no grace either.
+		st.Status, st.Reason = StatusInvalid, "the license key is not valid yet"
+	default:
+		st.Status, st.Reason = StatusExpired, "the license key expired on "+k.ExpiresAt.UTC().Format(time.DateOnly)
 	}
 	return st
 }

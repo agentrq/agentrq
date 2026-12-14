@@ -570,6 +570,7 @@ func (h *handler) rootLogin() fiber.Handler {
 		dbUser, err := h.crud.FindOrCreateUser(context.Background(), entity.FindOrCreateUserRequest{
 			Email: "root@agentrq.local",
 			Name:  "Root Administrator",
+			Root:  true,
 		})
 		if err != nil {
 			zlog.Error().Err(err).Msg("Failed to sync root user")

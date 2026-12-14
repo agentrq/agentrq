@@ -10,7 +10,7 @@ import "testing"
 
 // Only a server built with -tags agentrq_qa verifies with the QA key.
 func TestABuildWithoutTheQATagVerifiesWithTheRealKey(t *testing.T) {
-	if !verifyKey.Equal(mustPublicKey(publicKey)) {
-		t.Fatal("verifyKey is not the real public key")
+	if !verifyKey.Equal(mustPublicKey(publicKey)) || qaBuild {
+		t.Fatal("verifyKey is not the real public key, or the build says it is a QA one")
 	}
 }

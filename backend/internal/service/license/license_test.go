@@ -222,6 +222,12 @@ func TestServiceLocks(t *testing.T) {
 		"not genuine":    {Edition: NonCommercial, Key: "x"},
 		"another server": {Edition: Commercial, Key: sign(t, priv, grant{typ: "commercial", server: "b.example"})},
 		"not valid yet":  {Edition: Commercial, Key: sign(t, priv, grant{typ: "commercial", server: "a.example", notBefore: clock.Add(time.Hour)})},
+		// With an end, it still has not begun: no grace counts from that end.
+		"not valid yet, with an end": {Edition: Commercial, Key: sign(t, priv, grant{typ: "commercial", server: "a.example",
+			notBefore: clock.Add(time.Hour), expires: clock.Add(48 * time.Hour)})},
+		// An ended key gets its grace only if it held for this server.
+		"ended, another server":  {Edition: Commercial, Key: sign(t, priv, grant{typ: "commercial", server: "b.example", expires: clock.Add(-time.Hour)})},
+		"ended, another edition": {Edition: NonCommercial, Key: sign(t, priv, grant{typ: "commercial", server: "a.example", expires: clock.Add(-time.Hour)})},
 	} {
 		s.Set(ctx, c)
 		if st := s.State(ctx); !st.Locked || !st.GraceEnds.IsZero() {
@@ -233,5 +239,15 @@ func TestServiceLocks(t *testing.T) {
 		if st := s.State(ctx); st.Locked {
 			t.Errorf("%q locked: %+v", c.Edition, st)
 		}
+	}
+}
+
+// A QA build says so at every start: it takes keys anyone can sign.
+func TestNewWarnsOnAQABuild(t *testing.T) {
+	real := qaBuild
+	t.Cleanup(func() { qaBuild = real })
+	qaBuild = true
+	if New(Config{}, "", nil) == nil {
+		t.Fatal("no service")
 	}
 }

@@ -13,4 +13,7 @@ const qaPublicKey = `-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAmGcYk7edo8ndLUKTgX/0oPhgrlvfBgZg+Lt/tn2/GHQ=
 -----END PUBLIC KEY-----`
 
-func init() { verifyKey = mustPublicKey(qaPublicKey) }
+func init() {
+	verifyKey = mustPublicKey(qaPublicKey)
+	qaBuild = true
+}

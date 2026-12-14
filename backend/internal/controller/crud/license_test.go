@@ -51,6 +51,19 @@ func TestFindOrCreateUser_TheLicenseLimitsNewAccounts(t *testing.T) {
 	}
 }
 
+func TestFindOrCreateUser_TheRootAdministratorIsNeverKeptOut(t *testing.T) {
+	e := newTestController(t)
+	e.controller.(*controller).license = maxUsers(1)
+	boom := errors.New("boom")
+	e.repo.EXPECT().FindUserByEmail(gomock.Any(), "root@agentrq.local").Return(model.User{}, base.ErrNotFound)
+	// No seat count: it goes on to CreateUser.
+	e.idgen.EXPECT().NextID().Return(int64(9))
+	e.repo.EXPECT().CreateUser(gomock.Any(), gomock.Any()).Return(model.User{}, boom)
+	if _, err := e.controller.FindOrCreateUser(context.Background(), entity.FindOrCreateUserRequest{Email: "root@agentrq.local", Root: true}); !errors.Is(err, boom) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestFindOrCreateUser_AnExistingAccountSignsInWhenFull(t *testing.T) {
 	e := newTestController(t)
 	e.controller.(*controller).license = maxUsers(1)
