@@ -32,9 +32,9 @@ import (
 
 var (
 	// envOnlyBlocks never go in the database: it takes the database's own
-	// settings to read it, and idgen's node must differ on every instance
-	// while the database is shared.
-	envOnlyBlocks = []string{"idgen", "postgres", "sqlite"}
+	// settings to read it, and idgen's node and cluster's instance id and
+	// address must differ on every instance while the database is shared.
+	envOnlyBlocks = []string{"cluster", "idgen", "postgres", "sqlite"}
 	// envOnlyFields stay in env vars too: the key the rows are encrypted
 	// with, and the root token the admin pages are signed in with.
 	envOnlyFields = map[string][]string{"auth": {"rootAccessToken", "workspaceTokenKey"}}

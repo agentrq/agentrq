@@ -32,7 +32,7 @@ func coreBlocks(cfg *Config) map[string]any {
 		"skills": &cfg.Skills, "pano": &cfg.Pano, "hooks": &cfg.Hooks, "machines": &cfg.Machines, "account": &cfg.Account, "teams": &cfg.Teams, "mcp": &cfg.MCP,
 		"idgen": &cfg.Idgen, "ddos": &cfg.Ddos, "ratelimit": &cfg.Ratelimit, "sentry": &cfg.Sentry,
 		"sentryFrontend": &cfg.SentryFrontend,
-		"prometheus":     &cfg.Prometheus, "telemetry": &cfg.Telemetry,
+		"prometheus":     &cfg.Prometheus, "telemetry": &cfg.Telemetry, "cluster": &cfg.Cluster,
 	}
 }
 
@@ -129,6 +129,9 @@ func checkConfig(c config.Service) error {
 		return err
 	}
 	if err := checkLimits(cfg); err != nil {
+		return err
+	}
+	if err := checkCluster(cfg, c); err != nil {
 		return err
 	}
 	if err := checkAddOns(c); err != nil {
