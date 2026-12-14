@@ -5,9 +5,14 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
+	"strconv"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
+	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
+	"github.com/gofiber/fiber/v3"
 )
 
 // FromClusterPingToHTTPResponse is the answer to an internal ping.
@@ -20,4 +25,48 @@ func FromClusterPingToHTTPResponse(instanceID, protocol string) []byte {
 func FromClusterErrorToHTTPResponse(code string) []byte {
 	b, _ := json.Marshal(view.ClusterError{Error: code})
 	return b
+}
+
+// FromClusterDeliverRequestEntityToHTTPRequest is the body this instance
+// sends to have an event delivered at the account's owner.
+func FromClusterDeliverRequestEntityToHTTPRequest(rq entity.ClusterDeliverRequest) []byte {
+	body := view.ClusterDeliver{Event: rq.Event}
+	if rq.WorkspaceID != 0 {
+		body.WorkspaceID = strconv.FormatInt(rq.WorkspaceID, 10)
+	}
+	b, _ := json.Marshal(body)
+	return b
+}
+
+// FromHTTPRequestToClusterDeliverRequestEntity reads a delivered event: the
+// account from the signed X-AgentRQ-Account, the event a JSON object. Nil if
+// any of it is missing or malformed.
+func FromHTTPRequestToClusterDeliverRequestEntity(c fiber.Ctx) *entity.ClusterDeliverRequest {
+	account, ok := parseClusterID(c.Get(clusterauth.HeaderAccount))
+	if !ok {
+		return nil
+	}
+	var body view.ClusterDeliver
+	if err := json.Unmarshal(c.Body(), &body); err != nil {
+		return nil
+	}
+	var workspaceID int64
+	if body.WorkspaceID != "" {
+		if workspaceID, ok = parseClusterID(body.WorkspaceID); !ok {
+			return nil
+		}
+	}
+	// Compact, an event is one line: it is sent as one SSE data line.
+	var event bytes.Buffer
+	if json.Compact(&event, body.Event) != nil || event.Len() == 0 || event.Bytes()[0] != '{' {
+		return nil
+	}
+	return &entity.ClusterDeliverRequest{Account: account, WorkspaceID: workspaceID, Event: event.Bytes()}
+}
+
+// parseClusterID reads an id as the protocol writes it: a positive int64 in
+// decimal, with no sign.
+func parseClusterID(s string) (int64, bool) {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return n, err == nil && n > 0 && s[0] != '+'
 }

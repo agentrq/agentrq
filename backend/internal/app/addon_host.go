@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentrq/agentrq/backend/addon"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
+	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	"github.com/agentrq/agentrq/backend/internal/controller/telemetry"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -61,7 +62,11 @@ type addOnServices struct {
 	// it is made after the add-ons, from their parts.
 	workspaces crud.Controller
 	// bus tells the users' open pages of a change.
-	bus    addOnBus
+	bus addOnBus
+	// owned is the accounts routed here, in cluster mode only; nil
+	// otherwise. Read once a host's function runs: it is made after the
+	// add-ons.
+	owned  ownedaccounts.Controller
 	repo   addOnRepo
 	pubsub addOnPubSub
 	// mailer sends email; nil when the server sends none.
@@ -142,13 +147,21 @@ func (s *addOnServices) live(userID int64, e addon.LiveEvent) {
 	s.bus.Publish(0, monoflake.ID(userID).String(), eventbus.Event{Type: e.Type, TeamID: team, Payload: e.Payload})
 }
 
-// listening is whether any page of the user's is open.
+// listening is whether any page of the user's is open. In cluster mode an
+// account owned elsewhere may have its pages there, where live reaches them
+// through the proxy, so it counts as listening.
 func (s *addOnServices) listening(userID int64) bool {
+	if s.owned != nil && !s.owned.Owns(userID) {
+		return true
+	}
 	return s.bus.UserSubscribed(monoflake.ID(userID).String())
 }
 
-// anyListening is whether any page at all is open.
-func (s *addOnServices) anyListening() bool { return s.bus.AnyUserSubscribed() }
+// anyListening is whether any page at all is open: in cluster mode, on
+// another instance too.
+func (s *addOnServices) anyListening() bool {
+	return s.owned != nil || s.bus.AnyUserSubscribed()
+}
 
 // addOnTaskCreator creates a task as the server creates any.
 type addOnTaskCreator interface {

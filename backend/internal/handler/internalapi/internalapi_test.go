@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/gofiber/fiber/v3"
 )
@@ -168,5 +169,82 @@ func TestASignedCallReachesALaterRoute(t *testing.T) {
 	got, _ := io.ReadAll(res.Body)
 	if res.StatusCode != http.StatusOK || string(got) != body {
 		t.Errorf("%d %s", res.StatusCode, got)
+	}
+}
+
+// A signed deliver hands the event to Deliver and answers 204; a body it
+// cannot read is a 400 and delivers nothing; an unsigned or badly signed
+// one is refused before it, per the protocol.
+func TestDeliver(t *testing.T) {
+	auth := clusterauth.New(clusterauth.Params{Secret: "internalapi-test-secret-0123456789ab", From: "proxy:rp-0"})
+	var got []entity.ClusterDeliverRequest
+	var refused []clusterauth.Reason
+	app := fiber.New()
+	New(Params{Router: app, Auth: auth, InstanceID: "agentrq-0",
+		OnRefuse: func(r clusterauth.Reason) { refused = append(refused, r) },
+		Deliver:  func(rq entity.ClusterDeliverRequest) { got = append(got, rq) },
+	})
+	send := func(account, body string, sign func(http.Header)) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, DeliverPath, strings.NewReader(body))
+		for k, v := range auth.Sign(context.Background(), http.MethodPost, DeliverPath, account, []byte(body)) {
+			req.Header[k] = v
+		}
+		if sign != nil {
+			sign(req.Header)
+		}
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode
+	}
+	if code := send("42", `{"workspaceId":"7","event":{"type":"x"}}`, nil); code != http.StatusNoContent {
+		t.Errorf("signed deliver = %d", code)
+	}
+	if len(got) != 1 || got[0].Account != 42 || got[0].WorkspaceID != 7 || string(got[0].Event) != `{"type":"x"}` {
+		t.Errorf("delivered %+v", got)
+	}
+	if code := send("", `{"event":{"type":"x"}}`, nil); code != http.StatusBadRequest {
+		t.Errorf("no account = %d", code)
+	}
+	if code := send("42", `{"event":{"type":"x"}}`, func(h http.Header) {
+		h.Del(clusterauth.HeaderSignature)
+	}); code != http.StatusUnauthorized {
+		t.Errorf("unsigned = %d", code)
+	}
+	if code := send("42", `{"event":{"type":"x"}}`, func(h http.Header) {
+		h.Set(clusterauth.HeaderSignature, "v1="+strings.Repeat("0", 64))
+	}); code != http.StatusUnauthorized {
+		t.Errorf("badly signed = %d", code)
+	}
+	if code := send("42", `{"event":{"type":"x"}}`, func(h http.Header) {
+		h.Set(clusterauth.HeaderProtocol, "2")
+	}); code != http.StatusBadRequest {
+		t.Errorf("another protocol = %d", code)
+	}
+	if len(got) != 1 {
+		t.Errorf("a refused call delivered: %+v", got)
+	}
+	if len(refused) != 3 {
+		t.Errorf("refusals counted %v", refused)
+	}
+}
+
+// Without Deliver, there is no deliver route.
+func TestNoDeliverRouteWithoutDeliver(t *testing.T) {
+	auth := clusterauth.New(clusterauth.Params{Secret: "internalapi-test-secret-0123456789ab", From: "proxy:rp-0"})
+	app := newInternalApp(auth, nil)
+	body := `{"event":{"type":"x"}}`
+	req := httptest.NewRequest(http.MethodPost, DeliverPath, strings.NewReader(body))
+	for k, v := range auth.Sign(context.Background(), http.MethodPost, DeliverPath, "42", []byte(body)) {
+		req.Header[k] = v
+	}
+	res, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("deliver without Deliver = %d", res.StatusCode)
 	}
 }
