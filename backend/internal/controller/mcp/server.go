@@ -1003,6 +1003,32 @@ func (ps *WorkspaceServer) denyOutstandingRequests(ctx context.Context, taskID i
 	return denied
 }
 
+// AllowOutstandingRequests allows, as the task's allow-all does, every
+// approval a task is waiting on once allow-all is turned on for it. A request
+// is checked against the setting only as it arrives, so without this one made
+// before the switch (a task created, then switched by a second call) keeps
+// waiting on a person the setting says need not be asked.
+func (ps *WorkspaceServer) AllowOutstandingRequests(ctx context.Context, taskID int64) int {
+	ids := ps.outstandingRequestIDs(taskID)
+	if len(ids) == 0 {
+		return 0
+	}
+	if t, err := ps.getTask(ctx, taskID); err != nil || !t.AllowAllCommands {
+		return 0
+	}
+	allowed := 0
+	for _, requestID := range ids {
+		if err := ps.sendVerdict(ctx, taskID, requestID, "allow", verdictAutomatic, ""); err != nil {
+			zlog.Warn().Err(err).Str("request_id", requestID).Int64("task_id", taskID).
+				Msg("could not allow an approval the task was waiting on when allow-all was turned on")
+			continue
+		}
+		ps.emitTelemetry(ctx, ActionMCPNotification, "permission_auto_allow", clientIdentity{})
+		allowed++
+	}
+	return allowed
+}
+
 // closeOutstandingRequests marks a stopped task's approval requests as no
 // longer answerable.
 //

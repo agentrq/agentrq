@@ -300,6 +300,10 @@ type CreateTaskParams struct {
 	Assignee     string `json:"assignee,omitempty" jsonschema:"enum: human, agent"`
 	CronSchedule string `json:"cronSchedule,omitempty" jsonschema:"A 5-field cron schedule (minute hour dom month dow) to run the task on. A recurring task is at most hourly: a single minute 0-59, e.g. '30 * * * *'. A one-time task fixes dom and month, e.g. '30 14 25 4 *'."`
 	ParentID     string `json:"parentId,omitempty" jsonschema:"The task this one belongs under (base62)."`
+	// AllowAllCommands is set with the task, never after: an agent task is
+	// handed over as it is made, and a request its agent makes before a
+	// second call switches it waits on the human.
+	AllowAllCommands bool `json:"allowAllCommands,omitempty" jsonschema:"Let the task's agent run every command without asking for permission. Default: the workspace's setting."`
 	// ClearContext is unlisted: workspaces start tasks on a clean slate by
 	// default, and older supervisors still send it.
 	ClearContext bool `json:"clearContext,omitempty" mcp:"unlisted"`
@@ -729,14 +733,15 @@ func (s *WorkspaceServer) handleCreateTask(ctx context.Context, req *mcp.CallToo
 	res, err := s.crud.CreateTask(ctx, entity.CreateTaskRequest{
 		UserID: userID,
 		Task: entity.Task{
-			WorkspaceID:  parseID(args.WorkspaceID),
-			CreatedBy:    "agent",
-			Title:        args.Title,
-			Body:         args.Body,
-			Assignee:     assignee,
-			CronSchedule: args.CronSchedule,
-			ParentID:     parseID(args.ParentID),
-			ClearContext: args.ClearContext,
+			WorkspaceID:      parseID(args.WorkspaceID),
+			CreatedBy:        "agent",
+			Title:            args.Title,
+			Body:             args.Body,
+			Assignee:         assignee,
+			CronSchedule:     args.CronSchedule,
+			ParentID:         parseID(args.ParentID),
+			ClearContext:     args.ClearContext,
+			AllowAllCommands: args.AllowAllCommands,
 		},
 		BySupervisor: true,
 	})

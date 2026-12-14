@@ -349,9 +349,13 @@ func (e *engineV1) teardown() {
 	e.mu.Lock()
 	cause, attached := e.cause, e.attached
 	cut := map[int64]*session{}
+	idle := map[int64]bool{}
 	for _, s := range e.sessions.byID {
-		if s.busy && !s.restarting {
+		switch {
+		case s.busy && !s.restarting:
 			cut[s.taskID] = s
+		case s.taskID != 0:
+			idle[s.taskID] = true
 		}
 	}
 	e.mu.Unlock()
@@ -370,10 +374,32 @@ func (e *engineV1) teardown() {
 	for _, requestID := range e.settlePermissions("") {
 		e.ws.ClosePermissionRequest(context.Background(), requestID)
 	}
+	if attached && !errors.Is(cause, errServerShutdown) {
+		e.blockEndedTasks(idle)
+	}
 	if attached {
 		e.ws.DetachAgentLink(context.Background(), e.linkID)
 	}
 	e.stop()
+}
+
+// blockEndedTasks moves the tasks the agent held a session for, with no turn
+// running on them, from ongoing to blocked, each with a note: the agent that
+// had them is gone, so nobody works on them until the person answers. A cut
+// turn's task stays ongoing, for the next connection to carry on with, and so
+// does every task when the server itself is going away: the bridge comes back
+// to the next one.
+func (e *engineV1) blockEndedTasks(tasks map[int64]bool) {
+	for taskID := range tasks {
+		blocked, err := e.ws.BlockEndedTask(context.Background(), e.linkID, taskID)
+		if err != nil {
+			zlog.Warn().Err(err).Int64("task_id", taskID).Msg("acp v1: could not block a task whose agent session ended")
+			continue
+		}
+		if blocked {
+			e.note(taskID, noteSessionEnded)
+		}
+	}
 }
 
 // request answers the agent's requests: permissions and questions. Every

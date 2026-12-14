@@ -46,6 +46,9 @@ type recorder struct {
 	failMark  error
 	failBlock error
 	blocked   []int64
+	ended     []int64 // tasks BlockEndedTask was asked about
+	endedNot  bool    // BlockEndedTask answers that it left the task alone
+	failEnd   error
 	onAttach  func(agentlink.Link) // runs as the link attaches, as a push may
 	super     bool                 // the supervisor workspace
 
@@ -260,6 +263,13 @@ func (r *recorder) MarkTaskBlocked(_ context.Context, _ string, taskID int64) er
 	return r.failBlock
 }
 
+func (r *recorder) BlockEndedTask(_ context.Context, _ string, taskID int64) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ended = append(r.ended, taskID)
+	return r.failEnd == nil && !r.endedNot, r.failEnd
+}
+
 func (r *recorder) OfferNextTask(context.Context) int64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -352,6 +362,7 @@ type agent struct {
 	backlog  []rpcMessage
 	controls []control
 	syncs    int
+	hub      *Hub
 }
 
 type agentOpts struct {
@@ -385,7 +396,7 @@ func startAgentWith(t *testing.T, rec *recorder, o agentOpts) *agent {
 	if err != nil {
 		t.Fatalf("dial failed: %v (status %v)", err, resp)
 	}
-	a := &agent{t: t, srv: srv, hdr: hdr, ws: ws}
+	a := &agent{t: t, srv: srv, hdr: hdr, ws: ws, hub: h.Hub}
 	t.Cleanup(func() { _ = a.ws.Close() })
 	a.connID = welcomeOf(t, readFrame(t, ws)).ConnectionID
 	return a
@@ -1758,6 +1769,71 @@ func TestEngine(t *testing.T) {
 				t.Fatalf("replies were %q, want %q", rec.replies, want)
 			}
 		})
+	})
+
+	// A task the agent held, with no turn running on it, is worked on by
+	// nobody once the session ends: left ongoing, it never moves again.
+	t.Run("a session ending blocks the tasks it held between turns, with a note", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		l.DeliverTask(context.Background(), 42, "go")
+		a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		a.control(`{"agentrqBridge":"bye"}`)
+		rec.wait(t, func() bool { return len(rec.detached) == 1 })
+		rec.read(func() {
+			if !slices.Equal(rec.ended, []int64{42}) || !slices.Equal(rec.replies, []string{"42|" + noteSessionEnded}) {
+				t.Fatalf("ended %v and replies %q, want 42 blocked with the session-ended note", rec.ended, rec.replies)
+			}
+		})
+	})
+
+	t.Run("a task the workspace leaves alone, or cannot block, gets no note", func(t *testing.T) {
+		for name, rec := range map[string]*recorder{"left alone": {endedNot: true}, "failed": {failEnd: errors.New("db down")}} {
+			t.Run(name, func(t *testing.T) {
+				a := startAgent(t, rec)
+				l := a.ready(rec, `{"sessionId":"idle-1"}`)
+				l.DeliverTask(context.Background(), 42, "go")
+				a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+				rec.wait(t, func() bool { return rec.ends(42) == 1 })
+				a.control(`{"agentrqBridge":"bye"}`)
+				rec.wait(t, func() bool { return len(rec.detached) == 1 })
+				rec.read(func() {
+					if !slices.Equal(rec.ended, []int64{42}) || len(rec.replies) != 0 {
+						t.Fatalf("ended %v and replies %q, want 42 asked about and no note", rec.ended, rec.replies)
+					}
+				})
+			})
+		}
+	})
+
+	// A cut turn is the next connection's to carry on, so its task stays
+	// ongoing; the server going away ends nothing the bridge held.
+	t.Run("a cut turn, or the server shutting down, blocks nothing", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		l.DeliverTask(context.Background(), 42, "go")
+		a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		a.hub.CloseAll("the server is shutting down")
+		rec.wait(t, func() bool { return len(rec.detached) == 1 })
+
+		cut := &recorder{}
+		b := startAgent(t, cut)
+		m := b.ready(cut, `{"sessionId":"idle-1"}`)
+		m.DeliverTask(context.Background(), 43, "go")
+		b.expect("session/prompt")
+		b.control(`{"agentrqBridge":"bye"}`)
+		cut.wait(t, func() bool { return len(cut.detached) == 1 })
+		for _, r := range []*recorder{rec, cut} {
+			r.read(func() {
+				if len(r.ended) != 0 {
+					t.Fatalf("ended %v, want no task blocked", r.ended)
+				}
+			})
+		}
 	})
 
 	t.Run("the bridge saying goodbye mid-turn posts the shut-down note and ends the turn", func(t *testing.T) {

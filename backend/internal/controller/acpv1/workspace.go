@@ -48,6 +48,10 @@ type Workspace interface {
 	// MarkTaskBlocked moves an ongoing task to blocked: its turn failed, and
 	// nothing more happens on it until the person answers.
 	MarkTaskBlocked(ctx context.Context, linkID string, taskID int64) error
+	// BlockEndedTask moves an ongoing task to blocked once the agent session
+	// that held it has ended, reporting whether it did: one already moved on,
+	// or held by another link, is left alone.
+	BlockEndedTask(ctx context.Context, linkID string, taskID int64) (bool, error)
 	OfferNextTask(ctx context.Context) int64
 	AgentSession(ctx context.Context, taskID int64, agent string) (agentlink.Session, bool)
 	SaveAgentSession(ctx context.Context, taskID int64, s agentlink.Session)

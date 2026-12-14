@@ -197,15 +197,41 @@ func (ps *WorkspaceServer) MarkTaskOngoing(ctx context.Context, linkID string, t
 // back to ongoing. A task the agent already moved on, to blocked, completed or
 // rejected, is left as it is.
 func (ps *WorkspaceServer) MarkTaskBlocked(ctx context.Context, linkID string, taskID int64) error {
+	_, err := ps.blockOngoing(ctx, linkID, taskID)
+	return err
+}
+
+// BlockEndedTask moves an ongoing task to blocked once the agent session that
+// held it has ended, and reports whether it did. Left ongoing, the task reads
+// as worked on by nobody, for ever, and the workspace's agent keeps it as its
+// task. A task another attached link holds is still being worked on there; one
+// the agent already moved on, to blocked, completed or rejected, is left as it
+// is.
+func (ps *WorkspaceServer) BlockEndedTask(ctx context.Context, linkID string, taskID int64) (bool, error) {
+	for _, l := range ps.agentLinks() {
+		if l.ID() == linkID {
+			continue
+		}
+		if owns, _ := l.Dispatch(taskID); owns {
+			return false, nil
+		}
+	}
+	return ps.blockOngoing(ctx, linkID, taskID)
+}
+
+// blockOngoing moves an ongoing task to blocked, reporting whether it did.
+func (ps *WorkspaceServer) blockOngoing(ctx context.Context, linkID string, taskID int64) (bool, error) {
 	t, err := ps.getTask(ctx, taskID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if t.Status != "ongoing" {
-		return nil
+		return false, nil
 	}
-	_, err = ps.updateStatus(ps.linkTaskAgentContext(ctx, linkID), taskID, "blocked")
-	return err
+	if _, err = ps.updateStatus(ps.linkTaskAgentContext(ctx, linkID), taskID, "blocked"); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // OfferNextTask runs one poller tick now, for a link that has just freed a

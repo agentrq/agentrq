@@ -7,6 +7,7 @@ package acpv1
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/gorilla/websocket"
@@ -107,6 +108,6 @@ func (h *Hub) CloseAll(reason string) {
 	h.mu.Unlock()
 	for _, c := range all {
 		c.Control(control{Kind: "error", Error: "server_shutdown", Message: reason})
-		c.endWith(websocket.CloseGoingAway, reason, errors.New(reason))
+		c.endWith(websocket.CloseGoingAway, reason, fmt.Errorf("%w: %s", errServerShutdown, reason))
 	}
 }
