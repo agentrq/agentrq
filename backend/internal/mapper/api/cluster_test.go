@@ -36,6 +36,10 @@ func TestFromClusterConnectionsToHTTPResponse(t *testing.T) {
 	if got := string(FromClusterConnectionsToHTTPResponse("agentrq-0", nil)); got != `{"instance":"agentrq-0","byAccount":{}}` {
 		t.Errorf("none = %s", got)
 	}
+	// A key that is no user id is left out, never sent as account "0".
+	if got := string(FromClusterConnectionsToHTTPResponse("agentrq-0", map[string]int{"": 1, "00000000007": 2})); got != `{"instance":"agentrq-0","byAccount":{"7":2}}` {
+		t.Errorf("a bad key = %s", got)
+	}
 }
 
 func TestFromClusterFanoutHTTPResponseToClusterConnectionsEntity(t *testing.T) {
@@ -48,12 +52,14 @@ func TestFromClusterFanoutHTTPResponseToClusterConnectionsEntity(t *testing.T) {
 	}) {
 		t.Errorf("fan-out = %+v", got)
 	}
-	// Lists the proxy leaves out are empty, not null; none missing is whole.
-	got = FromClusterFanoutHTTPResponseToClusterConnectionsEntity([]byte(`{"byAccount":{}}`))
+	// A missing list the proxy leaves out is empty, not null; none missing
+	// is whole.
+	got = FromClusterFanoutHTTPResponseToClusterConnectionsEntity([]byte(`{"byAccount":{},"instances":[]}`))
 	if got == nil || got.Partial || got.Instances == nil || got.Missing == nil || len(got.ByUser) != 0 {
 		t.Errorf("empty fan-out = %+v", got)
 	}
-	for _, body := range []string{`not json`, `{"byAccount":{"alice":1}}`, `{"byAccount":{"0":1}}`, `{"byAccount":{"-7":1}}`} {
+	// What is not a fan-out answer is unreadable, not a whole count of zero.
+	for _, body := range []string{`not json`, `{}`, `null`, `{"instances":["a"]}`, `{"byAccount":{}}`, `{"byAccount":{"alice":1},"instances":["a"]}`, `{"byAccount":{"0":1},"instances":["a"]}`, `{"byAccount":{"-7":1},"instances":["a"]}`, `{"byAccount":{"+7":1},"instances":["a"]}`} {
 		if got := FromClusterFanoutHTTPResponseToClusterConnectionsEntity([]byte(body)); got != nil {
 			t.Errorf("%s = %+v, want nil", body, got)
 		}

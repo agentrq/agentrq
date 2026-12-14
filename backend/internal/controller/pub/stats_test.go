@@ -319,8 +319,8 @@ func TestActionName(t *testing.T) {
 	assert.Equal(t, "unknown", actionName(model.ActionIDMCPMethodCall))
 }
 
-// RefreshEvery re-reads the totals at each tick, keeps them when a read
-// fails, and stops its ticker when ctx ends.
+// RefreshEvery re-reads the totals at each tick, never lowering one, keeps
+// them when a read fails, and stops its ticker when ctx ends.
 func TestRefreshEveryReReadsTheTotalsUntilShutdown(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	repo := repomocks.NewMockRepository(ctrl)
@@ -333,10 +333,12 @@ func TestRefreshEveryReReadsTheTotalsUntilShutdown(t *testing.T) {
 		return ticks, func() { close(stopped) }
 	}
 	reads := make(chan struct{}, 3)
+	// This instance has counted 5 task updates the database does not hold yet.
+	c.totals[model.ActionIDTaskUpdate] = 5
 	gomock.InOrder(
 		repo.EXPECT().GetTelemetryActionCounts(gomock.Any()).DoAndReturn(func(context.Context) (map[uint8]int64, error) {
 			reads <- struct{}{}
-			return map[uint8]int64{model.ActionIDTaskCreate: 10}, nil
+			return map[uint8]int64{model.ActionIDTaskCreate: 10, model.ActionIDTaskUpdate: 3}, nil
 		}),
 		repo.EXPECT().GetTelemetryActionCounts(gomock.Any()).DoAndReturn(func(context.Context) (map[uint8]int64, error) {
 			reads <- struct{}{}
@@ -360,7 +362,7 @@ func TestRefreshEveryReReadsTheTotalsUntilShutdown(t *testing.T) {
 	cancel()
 	c.wg.Wait()
 	<-stopped
-	assert.Equal(t, map[uint8]int64{model.ActionIDTaskCreate: 10}, totals())
+	assert.Equal(t, map[uint8]int64{model.ActionIDTaskCreate: 10, model.ActionIDTaskUpdate: 5}, totals())
 }
 
 // Off cluster mode nobody calls RefreshEvery: the default ticker is the real

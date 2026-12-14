@@ -101,7 +101,9 @@ serves, and the signed calls it accepts and makes.
   `New` calls only in cluster mode: a nil `*clusterMetrics` is how a piece
   built before the node knows cluster mode is off.
 - **Counts across instances never fail.** `/pub/stats` re-reads its totals
-  every 30 s in cluster mode, since every instance writes them. The internal
+  every 30 s in cluster mode with telemetry stored, since every instance
+  writes them; a read only raises a total, as the database lags this
+  instance by its unflushed telemetry. The internal
   listener serves `GET /internal/v1/connections`, signed and with no account:
   `{"instance":"<AGENTRQ_INSTANCE_ID>","byAccount":{"<account key>":<streams>}}`.
   Admin stats read the cluster proxy's `GET /internal/v1/fanout/connections`

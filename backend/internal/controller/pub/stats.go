@@ -29,7 +29,8 @@ type (
 		Start(ctx context.Context) error
 		// RefreshEvery re-reads the totals every interval until ctx ends,
 		// for several instances sharing one database: each counts only its
-		// own events between reads.
+		// own events between reads. A read never lowers a total: the
+		// database lags this instance by its unflushed telemetry.
 		RefreshEvery(ctx context.Context, every time.Duration)
 		Subscribe() chan []byte
 		Unsubscribe(ch chan []byte)
@@ -144,6 +145,22 @@ func (c *statsController) loadTotals(ctx context.Context) (map[uint8]int64, erro
 	return totals, nil
 }
 
+// raiseTotals raises each total to the database's, where that is higher.
+// The database misses this instance's telemetry not yet flushed, so taking
+// its count as is would step a public total back until the next read.
+func (c *statsController) raiseTotals(ctx context.Context) {
+	totals, err := c.repo.GetTelemetryActionCounts(ctx)
+	if err != nil {
+		zlog.Error().Err(err).Msg("[pub_stats] failed to refresh telemetry action counts")
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for action, n := range totals {
+		c.totals[action] = max(c.totals[action], n)
+	}
+}
+
 func (c *statsController) RefreshEvery(ctx context.Context, every time.Duration) {
 	ticks, stop := c.newTicker(every)
 	c.wg.Add(1)
@@ -155,7 +172,7 @@ func (c *statsController) RefreshEvery(ctx context.Context, every time.Duration)
 			case <-ctx.Done():
 				return
 			case <-ticks:
-				_, _ = c.loadTotals(ctx)
+				c.raiseTotals(ctx)
 			}
 		}
 	}()

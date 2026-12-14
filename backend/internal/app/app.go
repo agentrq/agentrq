@@ -566,7 +566,7 @@ func New(cfg Config) (*App, error) {
 	if err := pubStatsCtrl.Start(context.Background()); err != nil {
 		zlog.Error().Err(err).Msg("failed to start pub stats controller")
 	}
-	if cfg.Cluster.Enabled {
+	if cfg.Cluster.Enabled && cfg.Telemetry.Database {
 		// Every instance writes the totals; each counts only its own events.
 		pubStatsCtrl.RefreshEvery(appCtx, pubStatsRefreshInterval)
 	}

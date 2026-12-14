@@ -39,7 +39,10 @@ func FromClusterErrorToHTTPResponse(code string) []byte {
 func FromClusterConnectionsToHTTPResponse(instanceID string, byUser map[string]int) []byte {
 	out := view.ClusterConnections{Instance: instanceID, ByAccount: make(map[string]int, len(byUser))}
 	for userID, n := range byUser {
-		out.ByAccount[strconv.FormatInt(monoflake.IDFromBase62(userID).Int64(), 10)] += n
+		// A key that is no user id names no account: never send it as "0".
+		if account := monoflake.IDFromBase62(userID).Int64(); account > 0 {
+			out.ByAccount[strconv.FormatInt(account, 10)] += n
+		}
 	}
 	b, _ := json.Marshal(out)
 	return b
@@ -47,11 +50,12 @@ func FromClusterConnectionsToHTTPResponse(instanceID string, byUser map[string]i
 
 // FromClusterFanoutHTTPResponseToClusterConnectionsEntity reads
 // the cluster proxy's fan-out answer, its decimal account keys back to base62 user
-// ids. Nil if the answer cannot be read, or names an account that is not a
-// positive decimal id. Partial is set when it names a missing instance.
+// ids. Nil if the answer cannot be read, lacks byAccount or instances, or
+// names an account that is not a positive decimal id. Partial is set when it
+// names a missing instance.
 func FromClusterFanoutHTTPResponseToClusterConnectionsEntity(body []byte) *entity.ClusterConnections {
 	var in view.ClusterFanoutConnections
-	if err := json.Unmarshal(body, &in); err != nil {
+	if err := json.Unmarshal(body, &in); err != nil || in.ByAccount == nil || in.Instances == nil {
 		return nil
 	}
 	out := &entity.ClusterConnections{
@@ -66,9 +70,6 @@ func FromClusterFanoutHTTPResponseToClusterConnectionsEntity(body []byte) *entit
 			return nil
 		}
 		out.ByUser[monoflake.ID(account).String()] += n
-	}
-	if out.Instances == nil {
-		out.Instances = []string{}
 	}
 	if out.Missing == nil {
 		out.Missing = []string{}
