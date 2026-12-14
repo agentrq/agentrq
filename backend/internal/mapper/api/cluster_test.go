@@ -69,3 +69,52 @@ func TestClusterDeliverRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestClusterCRUDBody(t *testing.T) {
+	ev := entity.CRUDEvent{Action: entity.ActionTaskAllowAllCommandsToggle, WorkspaceID: 42, UserID: 9, ResourceType: entity.ResourceTask, ResourceID: 77, Actor: entity.ActorHuman}
+	if got := string(FromClusterCRUDRequestEntityToHTTPRequest(entity.ClusterCRUDRequest{Origin: "agentrq-1", Event: ev})); got != `{"account":"9","origin":"agentrq-1","action":23,"workspaceId":"42","resourceType":3,"resourceId":"77"}` {
+		t.Errorf("with a workspace = %s", got)
+	}
+	ev.WorkspaceID = 0
+	if got := string(FromClusterCRUDRequestEntityToHTTPRequest(entity.ClusterCRUDRequest{Origin: "agentrq-1", Event: ev})); got != `{"account":"9","origin":"agentrq-1","action":23,"resourceType":3,"resourceId":"77"}` {
+		t.Errorf("without = %s", got)
+	}
+}
+
+func TestClusterCRUDRequest(t *testing.T) {
+	read := func(body string) *entity.ClusterCRUDRequest {
+		t.Helper()
+		var got *entity.ClusterCRUDRequest
+		app := fiber.New()
+		app.Post("/", func(c fiber.Ctx) error {
+			got = FromHTTPRequestToClusterCRUDRequestEntity(c)
+			return nil
+		})
+		if _, err := app.Test(httptest.NewRequest("POST", "/", strings.NewReader(body))); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	got := read(`{"account":"9","origin":"agentrq-1","action":23,"workspaceId":"42","resourceType":3,"resourceId":"77"}`)
+	want := entity.ClusterCRUDRequest{Origin: "agentrq-1", Event: entity.CRUDEvent{Action: entity.ActionTaskAllowAllCommandsToggle, WorkspaceID: 42, UserID: 9, ResourceType: entity.ResourceTask, ResourceID: 77}}
+	if got == nil || *got != want {
+		t.Errorf("a whole body = %+v", got)
+	}
+	if got := read(`{"account":"9","origin":"a","action":1,"resourceType":3,"resourceId":"77"}`); got == nil || got.Event.WorkspaceID != 0 {
+		t.Errorf("no workspace = %+v", got)
+	}
+	for name, body := range map[string]string{
+		"not json":          `{`,
+		"no account":        `{"origin":"a","action":1,"resourceType":3,"resourceId":"77"}`,
+		"no origin":         `{"account":"9","action":1,"resourceType":3,"resourceId":"77"}`,
+		"no action":         `{"account":"9","origin":"a","resourceType":3,"resourceId":"77"}`,
+		"no resource type":  `{"account":"9","origin":"a","action":1,"resourceId":"77"}`,
+		"no resource":       `{"account":"9","origin":"a","action":1,"resourceType":3}`,
+		"bad workspace":     `{"account":"9","origin":"a","action":1,"workspaceId":"x","resourceType":3,"resourceId":"77"}`,
+		"negative resource": `{"account":"9","origin":"a","action":1,"resourceType":3,"resourceId":"-77"}`,
+	} {
+		if got := read(body); got != nil {
+			t.Errorf("%s = %+v", name, got)
+		}
+	}
+}

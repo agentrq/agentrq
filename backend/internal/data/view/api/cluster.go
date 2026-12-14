@@ -24,6 +24,19 @@ type (
 		Event       json.RawMessage `json:"event"`
 	}
 
+	// ClusterCRUD is the body of POST /internal/v1/crud: a CRUD event for
+	// Account, in decimal, which must be the signed X-AgentRQ-Account. Origin
+	// is the instance that made it. Ids are decimal; action and resourceType
+	// are the event's own codes.
+	ClusterCRUD struct {
+		Account      string `json:"account"`
+		Origin       string `json:"origin"`
+		Action       int    `json:"action"`
+		WorkspaceID  string `json:"workspaceId,omitempty"`
+		ResourceType int    `json:"resourceType"`
+		ResourceID   string `json:"resourceId"`
+	}
+
 	// ClusterRelease answers the cluster proxy's POST
 	// /internal/v1/accounts/{id}/release: the account, in the protocol's
 	// decimal, and what releasing it ended here. Both are 0 for an account

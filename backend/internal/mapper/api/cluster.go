@@ -75,3 +75,53 @@ func parseClusterID(s string) (int64, bool) {
 	n, err := strconv.ParseInt(s, 10, 64)
 	return n, err == nil && n > 0 && s[0] != '+'
 }
+
+// FromClusterCRUDRequestEntityToHTTPRequest is the body this instance sends
+// to have a CRUD event's in-memory consumers run at the account's owner.
+func FromClusterCRUDRequestEntityToHTTPRequest(rq entity.ClusterCRUDRequest) []byte {
+	ev := rq.Event
+	body := view.ClusterCRUD{
+		Account:      strconv.FormatInt(ev.UserID, 10),
+		Origin:       rq.Origin,
+		Action:       int(ev.Action),
+		ResourceType: int(ev.ResourceType),
+		ResourceID:   strconv.FormatInt(ev.ResourceID, 10),
+	}
+	if ev.WorkspaceID != 0 {
+		body.WorkspaceID = strconv.FormatInt(ev.WorkspaceID, 10)
+	}
+	b, _ := json.Marshal(body)
+	return b
+}
+
+// FromHTTPRequestToClusterCRUDRequestEntity reads a forwarded CRUD event's
+// body: the account, the instance that made it, the resource and the
+// action. Nil if any of it is missing or malformed. The handler checks the
+// account against the signed one.
+func FromHTTPRequestToClusterCRUDRequestEntity(c fiber.Ctx) *entity.ClusterCRUDRequest {
+	var body view.ClusterCRUD
+	if err := json.Unmarshal(c.Body(), &body); err != nil {
+		return nil
+	}
+	account, ok := parseClusterID(body.Account)
+	if !ok || body.Origin == "" || body.Action <= 0 || body.ResourceType <= 0 {
+		return nil
+	}
+	resourceID, ok := parseClusterID(body.ResourceID)
+	if !ok {
+		return nil
+	}
+	var workspaceID int64
+	if body.WorkspaceID != "" {
+		if workspaceID, ok = parseClusterID(body.WorkspaceID); !ok {
+			return nil
+		}
+	}
+	return &entity.ClusterCRUDRequest{Origin: body.Origin, Event: entity.CRUDEvent{
+		Action:       entity.Action(body.Action),
+		WorkspaceID:  workspaceID,
+		UserID:       account,
+		ResourceType: entity.ResourceType(body.ResourceType),
+		ResourceID:   resourceID,
+	}}
+}
