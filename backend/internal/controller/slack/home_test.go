@@ -61,6 +61,11 @@ type fakeProxy struct {
 	err      error
 }
 
+// Get is never called from Slack's calls.
+func (p *fakeProxy) Get(context.Context, string) (*clusterclient.Response, error) {
+	panic("Slack's calls are routed, never a Get")
+}
+
 func (p *fakeProxy) Route(ctx context.Context, req clusterclient.Request) (*clusterclient.Response, error) {
 	p.reqs = append(p.reqs, req)
 	if d, ok := ctx.Deadline(); ok {

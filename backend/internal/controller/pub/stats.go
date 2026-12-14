@@ -27,6 +27,11 @@ type (
 
 	StatsController interface {
 		Start(ctx context.Context) error
+		// RefreshEvery re-reads the totals every interval until ctx ends,
+		// for several instances sharing one database: each counts only its
+		// own events between reads. A read never lowers a total: the
+		// database lags this instance by its unflushed telemetry.
+		RefreshEvery(ctx context.Context, every time.Duration)
 		Subscribe() chan []byte
 		Unsubscribe(ch chan []byte)
 	}
@@ -47,6 +52,9 @@ type (
 
 		wg   sync.WaitGroup
 		stop chan struct{}
+
+		// newTicker is time.NewTicker, as a channel and its stop.
+		newTicker func(time.Duration) (<-chan time.Time, func())
 	}
 )
 
@@ -58,6 +66,10 @@ func NewStatsController(p Params) StatsController {
 		inc:     make(map[uint8]int64),
 		clients: make(map[chan []byte]struct{}),
 		stop:    make(chan struct{}),
+		newTicker: func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTicker(d)
+			return t.C, t.Stop
+		},
 	}
 }
 
@@ -65,13 +77,7 @@ func (c *statsController) Start(ctx context.Context) error {
 	zlog.Info().Msg("[pub_stats] starting stats controller")
 
 	// 1. Load initial totals from Database
-	totals, err := c.repo.GetTelemetryActionCounts(ctx)
-	if err != nil {
-		zlog.Error().Err(err).Msg("[pub_stats] failed to load telemetry action counts")
-	} else {
-		c.mu.Lock()
-		c.totals = totals
-		c.mu.Unlock()
+	if totals, err := c.loadTotals(ctx); err == nil {
 		zlog.Info().Int("distinct_actions", len(totals)).Msg("[pub_stats] loaded baseline counts")
 	}
 
@@ -123,6 +129,53 @@ func (c *statsController) Start(ctx context.Context) error {
 	}()
 
 	return nil
+}
+
+// loadTotals replaces the totals with the database's, keeping them on an
+// error.
+func (c *statsController) loadTotals(ctx context.Context) (map[uint8]int64, error) {
+	totals, err := c.repo.GetTelemetryActionCounts(ctx)
+	if err != nil {
+		zlog.Error().Err(err).Msg("[pub_stats] failed to load telemetry action counts")
+		return nil, err
+	}
+	c.mu.Lock()
+	c.totals = totals
+	c.mu.Unlock()
+	return totals, nil
+}
+
+// raiseTotals raises each total to the database's, where that is higher.
+// The database misses this instance's telemetry not yet flushed, so taking
+// its count as is would step a public total back until the next read.
+func (c *statsController) raiseTotals(ctx context.Context) {
+	totals, err := c.repo.GetTelemetryActionCounts(ctx)
+	if err != nil {
+		zlog.Error().Err(err).Msg("[pub_stats] failed to refresh telemetry action counts")
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for action, n := range totals {
+		c.totals[action] = max(c.totals[action], n)
+	}
+}
+
+func (c *statsController) RefreshEvery(ctx context.Context, every time.Duration) {
+	ticks, stop := c.newTicker(every)
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		defer stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticks:
+				c.raiseTotals(ctx)
+			}
+		}
+	}()
 }
 
 func (c *statsController) Subscribe() chan []byte {

@@ -318,3 +318,58 @@ func TestActionName(t *testing.T) {
 	assert.Equal(t, "unknown", actionName(model.ActionIDUnknown))
 	assert.Equal(t, "unknown", actionName(model.ActionIDMCPMethodCall))
 }
+
+// RefreshEvery re-reads the totals at each tick, never lowering one, keeps
+// them when a read fails, and stops its ticker when ctx ends.
+func TestRefreshEveryReReadsTheTotalsUntilShutdown(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	repo := repomocks.NewMockRepository(ctrl)
+	c := NewStatsController(Params{Repository: repo}).(*statsController)
+	ticks := make(chan time.Time)
+	var every time.Duration
+	stopped := make(chan struct{})
+	c.newTicker = func(d time.Duration) (<-chan time.Time, func()) {
+		every = d
+		return ticks, func() { close(stopped) }
+	}
+	reads := make(chan struct{}, 3)
+	// This instance has counted 5 task updates the database does not hold yet.
+	c.totals[model.ActionIDTaskUpdate] = 5
+	gomock.InOrder(
+		repo.EXPECT().GetTelemetryActionCounts(gomock.Any()).DoAndReturn(func(context.Context) (map[uint8]int64, error) {
+			reads <- struct{}{}
+			return map[uint8]int64{model.ActionIDTaskCreate: 10, model.ActionIDTaskUpdate: 3}, nil
+		}),
+		repo.EXPECT().GetTelemetryActionCounts(gomock.Any()).DoAndReturn(func(context.Context) (map[uint8]int64, error) {
+			reads <- struct{}{}
+			return nil, errors.New("database away")
+		}),
+	)
+	ctx, cancel := context.WithCancel(context.Background())
+	c.RefreshEvery(ctx, 30*time.Second)
+	assert.Equal(t, 30*time.Second, every)
+
+	totals := func() map[uint8]int64 {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.totals
+	}
+	for range 2 {
+		ticks <- time.Now()
+		<-reads
+	}
+	// Once the loop has stopped, the second read is done: it kept the first.
+	cancel()
+	c.wg.Wait()
+	<-stopped
+	assert.Equal(t, map[uint8]int64{model.ActionIDTaskCreate: 10, model.ActionIDTaskUpdate: 5}, totals())
+}
+
+// Off cluster mode nobody calls RefreshEvery: the default ticker is the real
+// one, and stops.
+func TestTheDefaultTickerIsReal(t *testing.T) {
+	c := NewStatsController(Params{}).(*statsController)
+	ticks, stop := c.newTicker(time.Millisecond)
+	<-ticks
+	stop()
+}

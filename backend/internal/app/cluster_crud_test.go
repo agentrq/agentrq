@@ -318,6 +318,7 @@ func TestCRUDForwardingNeverBlocks(t *testing.T) {
 // hangsFor is a proxy whose calls for one account hang until their
 // deadline; every other call succeeds and is counted.
 type hangsFor struct {
+	clusterclient.Service
 	account string
 	sent    atomic.Int32
 }

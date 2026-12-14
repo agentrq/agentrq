@@ -100,6 +100,22 @@ serves, and the signed calls it accepts and makes.
 - **Metrics** are `agentrq_cluster_*`, built in `newClusterMetrics`, which
   `New` calls only in cluster mode: a nil `*clusterMetrics` is how a piece
   built before the node knows cluster mode is off.
+- **Counts across instances never fail.** `/pub/stats` re-reads its totals
+  every 30 s in cluster mode with telemetry stored, since every instance
+  writes them; a read only raises a total, as the database lags this
+  instance by its unflushed telemetry. The internal
+  listener serves `GET /internal/v1/connections`, signed and with no account:
+  `{"instance":"<AGENTRQ_INSTANCE_ID>","byAccount":{"<account key>":<streams>}}`.
+  Admin stats read the cluster proxy's `GET /internal/v1/fanout/connections`
+  (`controller/clusterconnections`), which answers
+  `{"byAccount":{...},"instances":[...],"missing":[...]}`, the streams of the
+  instances that answered summed by account. A proxy failure, or a missing
+  instance, still shows what was counted, with `cluster.partial` set; the
+  `cluster` object is absent off cluster mode, so the existing fields keep
+  their shape. Fan-outs are counted in `agentrq_cluster_fanout_call_seconds`
+  by result.
+- **Account keys are decimal on the wire, base62 in `ConnectionsByUser`**:
+  the mapper converts both ways; a raw user id on the wire names no account.
 - **Events for an account owned elsewhere**: `Bus.publish` hands an event
   for a user with no account stream here to the forwarder `Bus.Forward`
   set; one for an account in the owned set is dropped, as off, since it has
@@ -124,10 +140,11 @@ serves, and the signed calls it accepts and makes.
   hold state only where the account's MCP sessions are. In cluster mode the
   node subscribes to the CRUD topic itself (`homeCRUD`), and queues each task
   or message event whose `userId` is outside the owned set; every other
-  consumer still runs once, here. The live events' workers and queues, by
-  the same account hash, send them in order per account, through the cluster
-  proxy, to the owner's `POST /internal/v1/crud`, with `X-AgentRQ-Account`; a
-  3 s call, and a drop, counted, when a queue is full or a call failed.
+  consumer still runs once, here. As for live events, 4 workers, each with a
+  queue of 256 picked by the same account hash, send them in order per
+  account, through the cluster proxy, to the owner's `POST /internal/v1/crud`,
+  with `X-AgentRQ-Account`; a 3 s call, and a drop, counted, when a queue is
+  full or a call failed.
   - The body is
     `{"account":"<decimal>","origin":"<instance id>","action":<n>,"workspaceId":"<decimal, omitted for none>","resourceType":<n>,"resourceId":"<decimal>"}`,
     `action` and `resourceType` being the event's own codes. An account

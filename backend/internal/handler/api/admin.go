@@ -173,7 +173,8 @@ func (h *handler) adminLogout() fiber.Handler {
 }
 
 // getAdminStats serves the operator's per-user figures: the MCP streams open
-// on this instance, and the machines online.
+// on this instance, or in cluster mode on every instance that answered, and
+// the machines online.
 func (h *handler) getAdminStats() fiber.Handler {
 	return func(c fiber.Ctx) error {
 		c.Set(_headerContentType, _mimeJSON)
@@ -185,6 +186,9 @@ func (h *handler) getAdminStats() fiber.Handler {
 			e, status := mapper.FromErrorToHTTPResponse(err)
 			c.Status(status)
 			return c.Send(e)
+		}
+		if h.clusterConns != nil {
+			return c.Send(mapper.FromClusterAdminStatsToHTTPResponse(h.clusterConns.Count(ctx), machines))
 		}
 		return c.Send(mapper.FromAdminStatsToHTTPResponse(h.mcpManager.ConnectionsByUser(), machines))
 	}
