@@ -61,18 +61,34 @@ func newEventForwarder(owned ownedaccounts.Controller, proxy clusterclient.Servi
 	return f
 }
 
-// offer queues an event for the owner, without waiting. An owned account's
-// event has its subscribers here or nowhere, so it is not forwarded.
-func (f *eventForwarder) offer(workspaceID int64, userID string, data []byte) {
+// Elsewhere is whether userID is an account owned by another instance,
+// where its pages are.
+func (f *eventForwarder) Elsewhere(userID string) bool {
 	account := monoflake.IDFromBase62(userID).Int64()
-	if account <= 0 || f.owned.Owns(account) {
+	return account > 0 && !f.owned.Owns(account)
+}
+
+// Offer queues an event for the owner, without waiting. An owned account's
+// event has its subscribers here or nowhere, so it is not forwarded.
+func (f *eventForwarder) Offer(workspaceID int64, userID string, data []byte) {
+	if !f.Elsewhere(userID) {
 		return
 	}
+	account := monoflake.IDFromBase62(userID).Int64()
 	select {
-	case f.queues[account%eventWorkers] <- entity.ClusterDeliverRequest{Account: account, WorkspaceID: workspaceID, Event: data}:
+	case f.queues[eventQueue(account)] <- entity.ClusterDeliverRequest{Account: account, WorkspaceID: workspaceID, Event: data}:
 	default:
 		f.metrics.event(eventDroppedOverflow)
 	}
+}
+
+// eventQueue picks an account's queue. Not account%eventWorkers: an id's
+// low bits are the node that made it, so every account made on one node
+// would share one worker. A Fibonacci hash spreads every bit into the top
+// ones, which pick it (for up to 16 workers).
+func eventQueue(account int64) int {
+	h := uint64(account) * 0x9E3779B97F4A7C15
+	return int((h >> 60) % eventWorkers)
 }
 
 // start runs the workers until stop.

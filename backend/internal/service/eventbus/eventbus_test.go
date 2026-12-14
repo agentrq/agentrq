@@ -81,6 +81,14 @@ func TestPublishTransientLeavesRoom(t *testing.T) {
 	}
 }
 
+// funcForwarder forwards with its func; every user but "here" is elsewhere.
+type funcForwarder func(workspaceID int64, userID string, data []byte)
+
+func (funcForwarder) Elsewhere(userID string) bool { return userID != "here" }
+func (f funcForwarder) Offer(workspaceID int64, userID string, data []byte) {
+	f(workspaceID, userID, data)
+}
+
 type forwarded struct {
 	workspaceID int64
 	userID      string
@@ -97,9 +105,9 @@ func TestForwardOnlyWhatHasNoStreamHere(t *testing.T) {
 	}
 
 	var got []forwarded
-	bus.Forward(func(workspaceID int64, userID string, data []byte) {
+	bus.Forward(funcForwarder(func(workspaceID int64, userID string, data []byte) {
 		got = append(got, forwarded{workspaceID, userID, string(data)})
-	})
+	}))
 	if !bus.Forwarding() {
 		t.Fatal("Forward set no forwarder")
 	}
@@ -125,7 +133,7 @@ func TestForwardOnlyWhatHasNoStreamHere(t *testing.T) {
 // forwarded again, even with no account stream here.
 func TestDeliverIsLocalOnly(t *testing.T) {
 	bus := New()
-	bus.Forward(func(int64, string, []byte) { t.Error("a delivered event was forwarded") })
+	bus.Forward(funcForwarder(func(int64, string, []byte) { t.Error("a delivered event was forwarded") }))
 	ws := bus.Subscribe(7, "")
 	defer bus.Unsubscribe(7, "", ws)
 	user := bus.Subscribe(0, "u1")
@@ -139,5 +147,23 @@ func TestDeliverIsLocalOnly(t *testing.T) {
 	}
 	if len(ws) != 2 {
 		t.Errorf("workspace got %d events", len(ws))
+	}
+}
+
+// Off, only an account stream here is listening; with a forwarder, a user
+// elsewhere is too, and the cluster as a whole always is.
+func TestListening(t *testing.T) {
+	bus := New()
+	if bus.Listening("u1") || bus.AnyListening() {
+		t.Error("off: listening with no stream open")
+	}
+	ch := bus.Subscribe(0, "here")
+	if !bus.Listening("here") || !bus.AnyListening() || bus.Listening("u1") {
+		t.Error("off: a stream here is not listening, or another user is")
+	}
+	bus.Unsubscribe(0, "here", ch)
+	bus.Forward(funcForwarder(func(int64, string, []byte) {}))
+	if !bus.Listening("u1") || bus.Listening("here") || !bus.AnyListening() {
+		t.Error("on: wrong answer for a user elsewhere, or one owned here with no stream")
 	}
 }

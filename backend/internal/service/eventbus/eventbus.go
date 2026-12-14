@@ -28,12 +28,22 @@ type Bus struct {
 	// forward takes a user's event when the user has no account stream
 	// here; unset unless cluster mode is on. Atomic: it is set while
 	// scheduled work may already publish.
-	forward atomic.Pointer[Forwarder]
+	forward atomic.Pointer[forwarder]
 }
 
-// Forwarder takes an event, as its JSON, for a user with no account stream
-// here.
-type Forwarder func(workspaceID int64, userID string, data []byte)
+// Forwarder sends events on to the instance that holds a user's pages, in
+// cluster mode.
+type Forwarder interface {
+	// Elsewhere reports whether the user's pages may be open on another
+	// instance.
+	Elsewhere(userID string) bool
+	// Offer takes an event, as its JSON, for a user with no account stream
+	// here. It must never wait.
+	Offer(workspaceID int64, userID string, data []byte)
+}
+
+// forwarder boxes a Forwarder for the atomic pointer.
+type forwarder struct{ Forwarder }
 
 func New() *Bus {
 	return &Bus{
@@ -66,6 +76,22 @@ func (b *Bus) AnyUserSubscribed() bool {
 		}
 	}
 	return false
+}
+
+// Listening reports whether an event for the user can reach a page: an
+// account stream here, or in cluster mode one on another instance. Check
+// it, not UserSubscribed, before building an event only to skip it.
+func (b *Bus) Listening(userID string) bool {
+	if f := b.forward.Load(); f != nil && f.Elsewhere(userID) {
+		return true
+	}
+	return b.UserSubscribed(userID)
+}
+
+// AnyListening reports whether any page at all may be open: in cluster mode,
+// on another instance too.
+func (b *Bus) AnyListening() bool {
+	return b.forward.Load() != nil || b.AnyUserSubscribed()
 }
 
 // UserSubscribed reports whether the user has an account stream open here.
@@ -122,15 +148,15 @@ func (b *Bus) publish(workspaceID int64, userID string, evt Event, transient boo
 	if b.deliver(workspaceID, userID, data, transient) || transient || userID == "" {
 		return
 	}
-	if forward := b.forward.Load(); forward != nil {
-		(*forward)(workspaceID, userID, data)
+	if f := b.forward.Load(); f != nil {
+		f.Offer(workspaceID, userID, data)
 	}
 }
 
 // Forward hands f each event for a user with no account stream here, so
 // another instance can deliver it. Cluster mode only.
 func (b *Bus) Forward(f Forwarder) {
-	b.forward.Store(&f)
+	b.forward.Store(&forwarder{f})
 }
 
 // Forwarding is whether a forwarder is set: only in cluster mode.

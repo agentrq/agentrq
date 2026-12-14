@@ -27,6 +27,20 @@ The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
 - **Calls to the proxy** go through `service/clusterclient`, which never
   uses `HTTPS_PROXY` and never follows a redirect: either would carry a
   signed internal call somewhere else.
+- **Slack runs on the account's owner**: its requests carry no AgentRQ
+  credential, so in cluster mode `slackctrl.Home` finds the account before
+  anything touches `MCPManager` or spends a cap, and re-sends a call owned
+  elsewhere to `/internal/v1/slack/*`, which runs the *unwrapped* controller,
+  so nothing is re-sent twice. Slack's signature is checked where Slack's
+  request lands, before any re-send; the owner trusts the signed cluster
+  call. A slash command waits at most 2.5 s for the owner, inside Slack's 3 s.
+  The routes are `POST /internal/v1/slack/` + `events` (Slack's event
+  payload), `commands` (`{"channelId","text"}`, answered `200` with Slack's
+  reply `{"text","ephemeral","error"?}`), `approvals` and `permissions` (a
+  button press, `{"actionId","channelId","messageTs","userId","userName"}`).
+  All but `commands` answer `202` at once; a bad body is `400`. Each call is
+  counted in `agentrq_cluster_slack_calls_total{path, where}`, `where` being
+  `local`, `forwarded` or `received`.
 - **Release** (`POST /internal/v1/accounts/{id}/release`, `{id}` equal to the
   signed `X-AgentRQ-Account`) ends the account's ACP links with
   `errAccountReleased`: teardown then blocks no idle task, and a cut turn gets
@@ -67,9 +81,14 @@ The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
     `{"error":"cluster_event_invalid"}`. Success is `204`, after
     `Bus.Deliver`, which **never forwards again**, or two instances without a
     page open would bounce an event forever.
-- **The add-on host's gates read the owned set**: in cluster mode
-  `Listening` is true for an account owned elsewhere and `AnyListening`
-  always, or an add-on skips the `Live` the proxy would have carried.
+- **Gate an event on `Bus.Listening`/`AnyListening`, never
+  `UserSubscribed`**: in cluster mode they are true for an account owned
+  elsewhere, and always, respectively. A check of pages open here alone
+  skips the event the proxy would have carried, as team task and skill
+  events and add-ons' `Live` once did.
+- **An account's queue comes from a hash of its id**, never `id % n`: an
+  id's low bits are the node that made it, so one node's accounts would
+  share one worker.
 
 Later work plugs in the same way: Slack calls are re-sent through
 `clusterNode.proxy`, and `/pub/stats` is re-read in cluster mode.

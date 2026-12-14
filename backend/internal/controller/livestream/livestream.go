@@ -162,7 +162,7 @@ type teamReaders interface {
 // the team's task list shows it, with its owner and shared name, the same
 // in every team.
 func publishToTeams(ctx context.Context, repo teamReaders, bus *eventbus.Bus, workspaceID int64, evt eventbus.Event) {
-	if !bus.AnyUserSubscribed() {
+	if !bus.AnyListening() {
 		return
 	}
 	readers, err := repo.ListTeamReaders(ctx, workspaceID)
@@ -173,7 +173,7 @@ func publishToTeams(ctx context.Context, repo teamReaders, bus *eventbus.Bus, wo
 	var shown *entity.TeamWorkspace
 	for _, rd := range readers {
 		userID := monoflake.ID(rd.UserID).String()
-		if !bus.UserSubscribed(userID) {
+		if !bus.Listening(userID) {
 			continue
 		}
 		payload := evt.Payload
@@ -215,7 +215,7 @@ func publishTeamSkillChange(ctx context.Context, repo teamMembers, bus *eventbus
 	if ev.ResourceType != entity.ResourceTeamSkill {
 		return false
 	}
-	if !bus.AnyUserSubscribed() {
+	if !bus.AnyListening() {
 		return true
 	}
 	members, err := repo.ListTeamMembers(ctx, ev.TeamID)
@@ -226,7 +226,7 @@ func publishTeamSkillChange(ctx context.Context, repo teamMembers, bus *eventbus
 	evt := eventbus.Event{Type: teamEventPrefix + teamSkillEvents[ev.Action], TeamID: monoflake.ID(ev.TeamID).String(),
 		Payload: map[string]string{"id": monoflake.ID(ev.ResourceID).String()}}
 	for _, m := range members {
-		if userID := monoflake.ID(m.UserID).String(); bus.UserSubscribed(userID) {
+		if userID := monoflake.ID(m.UserID).String(); bus.Listening(userID) {
 			bus.Publish(0, userID, evt)
 		}
 	}

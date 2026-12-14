@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/internalapi"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterclient"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/mustafaturan/monoflake"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -100,7 +100,7 @@ func eventCount(n *clusterNode, result string) float64 {
 	return testutil.ToFloat64(n.events.metrics.events.WithLabelValues(result))
 }
 
-func waitFor(t *testing.T, what string, ok func() bool) {
+func waitUntil(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); !ok(); {
 		if time.Now().After(deadline) {
@@ -147,7 +147,7 @@ func TestAnEventIsForwardedOnceAndNeverAgain(t *testing.T) {
 
 	// Delivered where no page is open, it still goes nowhere else.
 	busA.Publish(0, user, eventbus.Event{Type: "named.event"})
-	waitFor(t, "two deliveries", func() bool { return eventCount(b, eventDelivered) == 2 })
+	waitUntil(t, "two deliveries", func() bool { return eventCount(b, eventDelivered) == 2 })
 	if toB.calls.Load() != 2 || eventCount(a, eventForwarded) != 2 {
 		t.Errorf("forwarded %d calls, counted %v", toB.calls.Load(), eventCount(a, eventForwarded))
 	}
@@ -198,7 +198,7 @@ func TestForwardingNeverBlocksPublish(t *testing.T) {
 	}
 	p := n.events.proxy.(*relay)
 	n.events.start()
-	waitFor(t, "the queue to drain", func() bool { return eventCount(n, eventDroppedFailed) == eventQueueSize })
+	waitUntil(t, "the queue to drain", func() bool { return eventCount(n, eventDroppedFailed) == eventQueueSize })
 	if p.calls.Load() != eventQueueSize {
 		t.Errorf("%d calls for %d events: a failure was retried", p.calls.Load(), eventQueueSize)
 	}
@@ -224,7 +224,7 @@ func TestAnAccountsEventsKeepTheirOrder(t *testing.T) {
 			t.Fatalf("event %d = %q", i, got)
 		}
 	}
-	waitFor(t, "every call", func() bool { return eventCount(a, eventForwarded)+eventCount(a, eventDroppedFailed) == 2*n })
+	waitUntil(t, "every call", func() bool { return eventCount(a, eventForwarded)+eventCount(a, eventDroppedFailed) == 2*n })
 }
 
 // Shutdown cuts a call the proxy is holding, and every call has a deadline
@@ -234,7 +234,7 @@ func TestStopCutsACallInFlight(t *testing.T) {
 	p := &relay{t: t, block: true}
 	n := newEventNode(t, bus, p, true)
 	bus.Publish(0, monoflake.ID(testEventAccount).String(), eventbus.Event{Type: "x"})
-	waitFor(t, "the call", func() bool { return p.calls.Load() == 1 })
+	waitUntil(t, "the call", func() bool { return p.calls.Load() == 1 })
 	stopped := make(chan struct{})
 	go func() { n.events.stop(); close(stopped) }()
 	select {
@@ -251,24 +251,46 @@ func TestStopCutsACallInFlight(t *testing.T) {
 // mode an account owned elsewhere counts as listening, and so does the
 // cluster as a whole.
 func TestAddOnGatesInClusterMode(t *testing.T) {
-	bus := eventbus.New()
-	off := &addOnServices{bus: bus}
+	offBus := eventbus.New()
+	off := &addOnServices{bus: offBus}
 	if off.listening(testEventAccount) || off.anyListening() {
 		t.Error("off: listening with no page open")
 	}
-	on := &addOnServices{bus: bus, owned: ownedaccounts.New()}
+	user := monoflake.ID(testEventAccount).String()
+	ch := offBus.Subscribe(0, user)
+	defer offBus.Unsubscribe(0, user, ch)
+	if !off.listening(testEventAccount) || !off.anyListening() {
+		t.Error("off: a page open here is not listening")
+	}
+
+	onBus := eventbus.New()
+	n := newEventNode(t, onBus, &relay{t: t}, false)
+	on := &addOnServices{bus: onBus}
 	if !on.listening(testEventAccount) || !on.anyListening() {
 		t.Error("on: an account owned elsewhere is not listening")
 	}
-	on.owned.Record(testEventAccount)
+	n.owned.Record(testEventAccount)
 	if on.listening(testEventAccount) {
 		t.Error("on: an owned account with no page open is listening")
 	}
-	user := monoflake.ID(testEventAccount).String()
-	ch := bus.Subscribe(0, user)
-	defer bus.Unsubscribe(0, user, ch)
-	if !on.listening(testEventAccount) || !off.listening(testEventAccount) || !off.anyListening() {
-		t.Error("a page open here is not listening")
+	if n.events.Elsewhere("!") {
+		t.Error("a user that is no account id is elsewhere")
+	}
+}
+
+// Accounts made on one node, whose ids share their low bits, still spread
+// over every worker.
+func TestOneNodesAccountsUseEveryWorker(t *testing.T) {
+	ids, err := idgen.New(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := map[int]bool{}
+	for range 64 {
+		used[eventQueue(ids.NextID())] = true
+	}
+	if len(used) != eventWorkers {
+		t.Errorf("64 accounts of one node used %d of %d workers", len(used), eventWorkers)
 	}
 }
 
