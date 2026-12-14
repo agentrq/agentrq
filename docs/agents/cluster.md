@@ -1,12 +1,13 @@
-# Cluster mode (agentrq-rp)
+# Cluster mode
 
-Several instances behind agentrq-rp, which pins each account to one instance.
-The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
+Several instances behind the cluster proxy, which sends each account's
+requests to one instance. This note covers only the instance's side: what it
+serves, and the signed calls it accepts and makes.
 
 - **Off, nothing of it runs.** Every piece is built inside
   `if cfg.Cluster.Enabled` in `app.New` (`app/cluster.go`): no listener, no
-  route, no middleware, no goroutine. Keep a new slice behind the same `if`,
-  and test its off path.
+  route, no middleware, no goroutine. Keep new cluster code behind the same
+  `if`, and test its off path.
 - **The `cluster` block is env-only** (`envOnlyBlocks`): the instance id and
   internal address differ per instance, and the stored config is shared, so a
   row would give every instance the same ones. A new requirement goes in
@@ -14,19 +15,31 @@ The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
   (say, skills back to local) cannot stop the next start.
 - **`/internal/v1/*` is served only on the internal listener**, a second Fiber
   app on `cluster.internalAddr`, never on the public router. The verify
-  middleware in `handler/internalapi` runs before every route there. A later
-  slice adds its route to the group `internalapi.New` returns.
+  middleware in `handler/internalapi` runs before every route there. A new
+  route goes on the group `internalapi.New` returns.
+- **Every internal call is signed, both ways** (`service/clusterauth`). It
+  carries `X-AgentRQ-Cluster-Protocol: 1`, `X-AgentRQ-From-Instance`,
+  `X-AgentRQ-Account` (empty on a call about no one account),
+  `X-AgentRQ-Cluster-Time` (unix seconds) and `X-AgentRQ-Cluster-Signature`:
+  `v1=` and the hex HMAC-SHA256, under the shared secret, of `Canonical`. A
+  call in another protocol is `400` `{"error":"cluster_protocol_unsupported"}`;
+  a missing header, a time that is not unix seconds or is more than 60 s off,
+  or a signature no secret (`secret`, then `secretPrevious`) makes is a bare
+  `401`. Every refusal is counted by reason in
+  `agentrq_cluster_internal_refusals_total`.
 - **The signature covers the raw target**: verify `c.OriginalURL()` and
   `c.BodyRaw()`, never a parsed path, decoded query or decompressed body.
-  `service/clusterauth/testdata/hmac_vectors.json` is copied by agentrq-rp:
+  `service/clusterauth/testdata/hmac_vectors.json` pins the signing:
   changing it, or the signing, is a protocol change.
 - **The owned set records `X-AgentRQ-Account` from a trusted proxy's own
   address**, so its middleware wraps *outside* `clientip`, which rewrites
   `RemoteAddr` to the client. It wraps the whole router, so the mux routes
   (SSE, WebSockets) are recorded as well as Fiber's.
-- **Calls to the proxy** go through `service/clusterclient`, which never
-  uses `HTTPS_PROXY` and never follows a redirect: either would carry a
-  signed internal call somewhere else.
+- **Calls to another instance** go through `service/clusterclient`, signed and
+  sent to the cluster proxy's `cluster.proxyUrl`, which hands each to the
+  account's owner. It never uses `HTTPS_PROXY` and never follows a redirect:
+  either would carry a signed internal call somewhere else.
+- **Ping** (`GET /internal/v1/ping`) answers `{"instanceId","protocol"}`.
 - **Slack runs on the account's owner**: its requests carry no AgentRQ
   credential, so in cluster mode `slackctrl.Home` finds the account before
   anything touches `MCPManager` or spends a cap, and re-sends a call owned
@@ -50,9 +63,9 @@ The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
   `CloseAccount` waits, up to `releaseWait`, for the links' teardown, so what
   it says is said while the account is still owned here. Release then removes
   the MCP servers of the workspaces the account owns, and drops it from the
-  owned set. Idempotent, and the proxy calls it again after closing the
-  connections: a link admitted after the first call is then in its grace
-  window, where release still ends it. Off, the route does not exist.
+  owned set. Idempotent: a link admitted after a first call is in its grace
+  window when a second comes, and release still ends it. Off, the route does
+  not exist.
   - The body is empty. An `{id}` that is not an account key answers `400`
     `{"error":"cluster_account_invalid"}`; one that is not the signed
     `X-AgentRQ-Account` answers `400` `{"error":"cluster_account_mismatch"}`,
@@ -62,18 +75,18 @@ The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
     `releaseWait`, 10 s): a caller's timeout must be longer.
   - Known gap: MCP servers are matched by their workspace's owner, so a
     teammate's server for a team workspace is not released with the teammate.
-
 - **Events for an account owned elsewhere**: `Bus.publish` hands an event
-  for a user with no account stream here to `Bus.Forward`'s func; one for an
-  account in the owned set is dropped, as off, since it has no stream
-  anywhere. Transient events are never forwarded. The rest are queued and
+  for a user with no account stream here to the forwarder `Bus.Forward`
+  set; one for an account in the owned set is dropped, as off, since it has
+  no stream anywhere. Transient events are never forwarded. The rest are queued and
   sent as a signed call through the cluster proxy to the owner's
   `POST /internal/v1/deliver`, with `X-AgentRQ-Account`.
   - **Publish never waits on the network.** Four workers, each with a queue
     of 256; an account always goes to the same one, so its events keep their
     order. A full queue drops the event and counts it. A call has 3 s, and a
     failure is dropped and counted, never retried: an owner that is down
-    costs one call per event.
+    costs one call per event. All of it is counted in
+    `agentrq_cluster_events_total{result}`.
   - The body is
     `{"account":"<decimal>","workspaceId":"<decimal, omitted for none>","event":<the event's JSON>}`.
     An account other than the signed `X-AgentRQ-Account` answers `400`
@@ -89,6 +102,3 @@ The protocol is `docs/CLUSTER.md`; this note is how the backend side is wired.
 - **An account's queue comes from a hash of its id**, never `id % n`: an
   id's low bits are the node that made it, so one node's accounts would
   share one worker.
-
-Later work plugs in the same way: Slack calls are re-sent through
-`clusterNode.proxy`, and `/pub/stats` is re-read in cluster mode.
