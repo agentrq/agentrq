@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -346,5 +347,74 @@ func TestHomeTouchesNothingOnANonOwner(t *testing.T) {
 	}
 	if len(proxy.reqs) != 4 {
 		t.Errorf("re-sent %d calls, want 4", len(proxy.reqs))
+	}
+}
+
+// A re-sent command that outlives its deadline may still run on the owner:
+// the person is not told to try again, which would create the task twice.
+func TestHomeSlashCommandPastItsDeadline(t *testing.T) {
+	r := newHomeRig(t)
+	r.repo.EXPECT().GetSlackWorkspaceLinkByChannel(gomock.Any(), "C1").Return(model.SlackWorkspaceLink{WorkspaceID: homeWorkspace}, nil)
+	r.workspaceOwned()
+	r.proxy.err = fmt.Errorf("clusterclient: %w", context.DeadlineExceeded)
+	msg, ephemeral, err := r.ctrl.HandleSlashCommand(context.Background(), "C1", "x")
+	if !errors.Is(err, context.DeadlineExceeded) || msg != homeLate || !ephemeral {
+		t.Errorf("answer = %q %v %v", msg, ephemeral, err)
+	}
+}
+
+// The deadline covers finding the account: a lookup that outlives it ends
+// the command, which ran nowhere, rather than running it here.
+func TestHomeSlashCommandLookupPastItsDeadline(t *testing.T) {
+	r := newHomeRig(t)
+	r.repo.EXPECT().GetSlackWorkspaceLinkByChannel(gomock.Any(), "C1").DoAndReturn(func(ctx context.Context, _ string) (model.SlackWorkspaceLink, error) {
+		d, ok := ctx.Deadline()
+		if !ok || time.Until(d) > HomeCommandDeadline {
+			t.Errorf("looked up with no deadline")
+		}
+		<-ctx.Done()
+		return model.SlackWorkspaceLink{}, ctx.Err()
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	msg, ephemeral, err := r.ctrl.HandleSlashCommand(ctx, "C1", "x")
+	if !errors.Is(err, context.Canceled) || msg != homeUnreachable || !ephemeral {
+		t.Errorf("answer = %q %v %v", msg, ephemeral, err)
+	}
+	if len(r.inner.calls) != 0 || len(r.proxy.reqs) != 0 || len(r.observed) != 0 {
+		t.Errorf("ran %v, re-sent %v, observed %v", r.inner.calls, r.proxy.reqs, r.observed)
+	}
+}
+
+// Accounts finds what the Slack controller acts for, and 0 for a call that
+// names nothing it can find.
+func TestAccounts(t *testing.T) {
+	r := newHomeRig(t)
+	a := Accounts{Repository: r.repo}
+	ctx := context.Background()
+	r.repo.EXPECT().GetSlackTaskThreadByChannel(gomock.Any(), "C1", "1.2").Return(model.SlackTaskThread{WorkspaceID: homeWorkspace}, nil)
+	r.repo.EXPECT().GetSlackWorkspaceLinkByChannel(gomock.Any(), "C1").Return(model.SlackWorkspaceLink{WorkspaceID: homeWorkspace}, nil)
+	r.repo.EXPECT().SystemGetWorkspace(gomock.Any(), homeWorkspace).Return(model.Workspace{UserID: homeAccount}, nil).Times(3)
+	if got := a.Event(ctx, homeMention("x")); got != homeAccount {
+		t.Errorf("Event = %d", got)
+	}
+	if got := a.Command(ctx, "C1"); got != homeAccount {
+		t.Errorf("Command = %d", got)
+	}
+	if got := a.Action(ctx, "task_respond:"+ws62()+":t:allow"); got != homeAccount {
+		t.Errorf("Action = %d", got)
+	}
+
+	notThread := homeMention("x")
+	notThread.Event.ThreadTS = ""
+	if a.Event(ctx, notThread) != 0 || a.Event(ctx, SlackEventPayload{}) != 0 || a.Action(ctx, "task_respond") != 0 {
+		t.Error("a call naming nothing has an account")
+	}
+	r.repo.EXPECT().GetSlackTaskThreadByChannel(gomock.Any(), "C9", "1.2").Return(model.SlackTaskThread{}, errors.New("not found"))
+	other := homeMention("x")
+	other.Event.Channel = "C9"
+	r.repo.EXPECT().SystemGetWorkspace(gomock.Any(), int64(5)).Return(model.Workspace{}, errors.New("not found"))
+	if a.Event(ctx, other) != 0 || a.workspaceOwner(ctx, 5) != 0 {
+		t.Error("a call naming what is not found has an account")
 	}
 }

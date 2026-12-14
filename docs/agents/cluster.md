@@ -46,14 +46,18 @@ serves, and the signed calls it accepts and makes.
   elsewhere to `/internal/v1/slack/*`, which runs the *unwrapped* controller,
   so nothing is re-sent twice. Slack's signature is checked where Slack's
   request lands, before any re-send; the owner trusts the signed cluster
-  call. A slash command waits at most 2.5 s for the owner, inside Slack's 3 s.
+  call, but finds the call's account again and refuses one that is not the
+  signed `X-AgentRQ-Account` (`400 cluster_account_mismatch`). A slash
+  command waits at most 2.5 s for the owner, lookups included, inside Slack's
+  3 s; past it the owner may still create the task, so the reply never says
+  to try again.
   The routes are `POST /internal/v1/slack/` + `events` (Slack's event
   payload), `commands` (`{"channelId","text"}`, answered `200` with Slack's
   reply `{"text","ephemeral","error"?}`), `approvals` and `permissions` (a
   button press, `{"actionId","channelId","messageTs","userId","userName"}`).
   All but `commands` answer `202` at once; a bad body is `400`. Each call is
   counted in `agentrq_cluster_slack_calls_total{path, where}`, `where` being
-  `local`, `forwarded` or `received`.
+  `local`, `forwarded`, `received` or `refused`.
 - **Release** (`POST /internal/v1/accounts/{id}/release`, `{id}` equal to the
   signed `X-AgentRQ-Account`) ends the account's ACP links with
   `errAccountReleased`: teardown then blocks no idle task, and a cut turn gets
@@ -110,3 +114,30 @@ serves, and the signed calls it accepts and makes.
   by result.
 - **Account keys are decimal on the wire, base62 in `ConnectionsByUser`**:
   the mapper converts both ways; a raw user id on the wire names no account.
+- **Events for an account owned elsewhere**: `Bus.publish` hands an event
+  for a user with no account stream here to the forwarder `Bus.Forward`
+  set; one for an account in the owned set is dropped, as off, since it has
+  no stream anywhere. Transient events are never forwarded. The rest are queued and
+  sent as a signed call through the cluster proxy to the owner's
+  `POST /internal/v1/deliver`, with `X-AgentRQ-Account`.
+  - **Publish never waits on the network.** Four workers, each with a queue
+    of 256; an account always goes to the same one, so its events keep their
+    order. A full queue drops the event and counts it. A call has 3 s, and a
+    failure is dropped and counted, never retried: an owner that is down
+    costs one call per event. All of it is counted in
+    `agentrq_cluster_events_total{result}`.
+  - The body is
+    `{"account":"<decimal>","workspaceId":"<decimal, omitted for none>","event":<the event's JSON>}`.
+    An account other than the signed `X-AgentRQ-Account` answers `400`
+    `{"error":"cluster_account_mismatch"}`, a body it cannot read `400`
+    `{"error":"cluster_event_invalid"}`. Success is `204`, after
+    `Bus.Deliver`, which **never forwards again**, or two instances without a
+    page open would bounce an event forever.
+- **Gate an event on `Bus.Listening`/`AnyListening`, never
+  `UserSubscribed`**: in cluster mode they are true for an account owned
+  elsewhere, and always, respectively. A check of pages open here alone
+  skips the event the proxy would have carried, as team task and skill
+  events and add-ons' `Live` once did.
+- **An account's queue comes from a hash of its id**, never `id % n`: an
+  id's low bits are the node that made it, so one node's accounts would
+  share one worker.

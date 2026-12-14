@@ -46,18 +46,47 @@ func (s *slackRecorder) HandleMCPPermission(_ context.Context, a slackctrl.Slack
 	return s.err
 }
 
+// slackAccounts finds account 42 for every call, but 7 for one naming
+// "other" and none for one naming "none".
+type slackAccounts struct{}
+
+func (slackAccounts) account(name string) int64 {
+	switch {
+	case strings.Contains(name, "other"):
+		return 7
+	case strings.Contains(name, "none"):
+		return 0
+	}
+	return 42
+}
+
+func (a slackAccounts) Event(_ context.Context, p slackctrl.SlackEventPayload) int64 {
+	return a.account(p.Event.Channel)
+}
+
+func (a slackAccounts) Command(_ context.Context, channelID string) int64 {
+	return a.account(channelID)
+}
+
+func (a slackAccounts) Action(_ context.Context, actionID string) int64 {
+	return a.account(actionID)
+}
+
 // newSlackApp serves the Slack routes with no signature check in front,
 // running each background call at once.
 func newSlackApp(rec *slackRecorder, observed *[]string) *fiber.App {
 	app := fiber.New()
 	observe := func(path, where string) { *observed = append(*observed, path+" "+where) }
-	Slack(SlackParams{Routes: app.Group(Prefix), Ctrl: rec, Observe: observe, Go: func(f func()) { f() }})
+	Slack(SlackParams{Routes: app.Group(Prefix), Ctrl: rec, Accounts: slackAccounts{}, Observe: observe, Go: func(f func()) { f() }})
 	return app
 }
 
+// post sends a call as signed for account 42.
 func post(t *testing.T, app *fiber.App, path, body string) (int, string) {
 	t.Helper()
-	res, err := app.Test(httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set(clusterauth.HeaderAccount, "42")
+	res, err := app.Test(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +158,34 @@ func TestSlackCallsRefuseABadBody(t *testing.T) {
 	}
 }
 
+// A call whose body acts for another account than the signed one, or for
+// none, is refused before anything runs, and counted as refused.
+func TestSlackCallsRefuseAnotherAccount(t *testing.T) {
+	rec := &slackRecorder{}
+	var observed []string
+	app := newSlackApp(rec, &observed)
+	for _, name := range []string{"other", "none"} {
+		calls := map[string]string{
+			slackctrl.HomeEvents:      `{"event":{"type":"app_mention","channel":"` + name + `","thread_ts":"1.2"}}`,
+			slackctrl.HomeCommands:    `{"channelId":"` + name + `","text":"x"}`,
+			slackctrl.HomeApprovals:   `{"actionId":"task_respond:` + name + `:t:allow"}`,
+			slackctrl.HomePermissions: `{"actionId":"task_permission:` + name + `:t:r:allow"}`,
+		}
+		for path, body := range calls {
+			code, answer := post(t, app, path, body)
+			if code != http.StatusBadRequest || !strings.Contains(answer, ErrorAccountMismatch) {
+				t.Errorf("%s for %s = %d %s", path, name, code, answer)
+			}
+		}
+	}
+	if len(rec.calls) != 0 {
+		t.Errorf("ran %v", rec.calls)
+	}
+	if len(observed) != 8 || !strings.HasSuffix(observed[0], " "+slackctrl.HomeRefused) {
+		t.Errorf("observed %v", observed)
+	}
+}
+
 // Without Observe or Go, a call is counted nowhere and runs in the
 // background; behind New, only a signed call reaches it.
 func TestSlackCallsDefaultsAndSignature(t *testing.T) {
@@ -137,7 +194,7 @@ func TestSlackCallsDefaultsAndSignature(t *testing.T) {
 	auth := clusterauth.New(clusterauth.Params{Secret: "internalapi-slack-secret-0123456789", From: "agentrq-0"})
 	app := fiber.New()
 	_, routes := New(Params{Router: app, Auth: auth, InstanceID: "agentrq-0"})
-	Slack(SlackParams{Routes: routes, Ctrl: &backgroundSlack{slackRecorder: rec, ran: ran}})
+	Slack(SlackParams{Routes: routes, Ctrl: &backgroundSlack{slackRecorder: rec, ran: ran}, Accounts: slackAccounts{}})
 
 	if code, _ := post(t, app, slackctrl.HomeEvents, `{}`); code != http.StatusBadRequest {
 		t.Errorf("an unsigned call = %d, want the protocol refusal", code)

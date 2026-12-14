@@ -11,8 +11,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/gofiber/fiber/v3"
@@ -21,11 +24,17 @@ import (
 // Prefix is where every internal route lives.
 const Prefix = "/internal/v1"
 
-// The refusals of a release that say why: the path names no account, or
-// another one than the signed X-AgentRQ-Account.
+// DeliverPath is where the proxy hands this instance a live event another
+// instance forwarded for an account it owns.
+const DeliverPath = Prefix + "/deliver"
+
+// The refusals of a release or a deliver that say why: the path or body
+// names no account, or another one than the signed X-AgentRQ-Account; or a
+// deliver's body is not a workspace id and a JSON object event.
 const (
 	ErrorAccountInvalid  = "cluster_account_invalid"
 	ErrorAccountMismatch = "cluster_account_mismatch"
+	ErrorEventInvalid    = "cluster_event_invalid"
 )
 
 // ReleaseFunc lets go of an account that moved elsewhere, and says
@@ -40,6 +49,9 @@ type Params struct {
 	InstanceID string
 	// OnRefuse, if set, is told the reason of every refused call.
 	OnRefuse func(reason clusterauth.Reason)
+	// Deliver, if set, serves DeliverPath: it sends a forwarded event to
+	// this instance's subscribers, and never forwards it again.
+	Deliver func(rq entity.ClusterDeliverRequest)
 	// Release serves POST /internal/v1/accounts/{id}/release.
 	Release ReleaseFunc
 	// Connections counts the agent streams open here, by base62 user id.
@@ -51,6 +63,7 @@ type Handler struct {
 	auth        clusterauth.Service
 	instanceID  string
 	onRefuse    func(clusterauth.Reason)
+	deliver     func(entity.ClusterDeliverRequest)
 	release     ReleaseFunc
 	connections func() map[string]int
 }
@@ -58,7 +71,7 @@ type Handler struct {
 // New puts the verification in front of every route of p.Router, then the
 // routes. Other routes are added to the group New returns.
 func New(p Params) (*Handler, fiber.Router) {
-	h := &Handler{auth: p.Auth, instanceID: p.InstanceID, onRefuse: p.OnRefuse, release: p.Release, connections: p.Connections}
+	h := &Handler{auth: p.Auth, instanceID: p.InstanceID, onRefuse: p.OnRefuse, deliver: p.Deliver, release: p.Release, connections: p.Connections}
 	if h.onRefuse == nil {
 		h.onRefuse = func(clusterauth.Reason) {}
 	}
@@ -66,6 +79,9 @@ func New(p Params) (*Handler, fiber.Router) {
 	group := p.Router.Group(Prefix)
 	group.Get("/ping", h.Ping)
 	group.Get("/connections", h.Connections)
+	if h.deliver != nil {
+		group.Post(strings.TrimPrefix(DeliverPath, Prefix), h.Deliver)
+	}
 	group.Post("/accounts/:id/release", h.Release)
 	return h, group
 }
@@ -109,6 +125,22 @@ func (h *Handler) Ping(c fiber.Ctx) error {
 func (h *Handler) Connections(c fiber.Ctx) error {
 	c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
 	return c.Send(mapper.FromClusterConnectionsToHTTPResponse(h.instanceID, h.connections()))
+}
+
+// Deliver sends a forwarded event to the account's open pages here. The
+// body's account must be the one the signed X-AgentRQ-Account names.
+func (h *Handler) Deliver(c fiber.Ctx) error {
+	rq := mapper.FromHTTPRequestToClusterDeliverRequestEntity(c)
+	if rq == nil {
+		c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+		return c.Status(fiber.StatusBadRequest).Send(mapper.FromClusterErrorToHTTPResponse(ErrorEventInvalid))
+	}
+	if c.Get(clusterauth.HeaderAccount) != strconv.FormatInt(rq.Account, 10) {
+		c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+		return c.Status(fiber.StatusBadRequest).Send(mapper.FromClusterErrorToHTTPResponse(ErrorAccountMismatch))
+	}
+	h.deliver(*rq)
+	return c.SendStatus(fiber.StatusNoContent)
 }
 
 // Release lets go of the account the path names, which must be the one the

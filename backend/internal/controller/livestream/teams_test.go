@@ -294,3 +294,28 @@ func TestPublishToTeams_Failures(t *testing.T) {
 		t.Errorf("a delete sent Bob %v after %d reads", b, repo.infoCalls)
 	}
 }
+
+// remoteForwarder stands in for cluster mode: every user's pages are on
+// another instance, and the events offered for them are kept.
+type remoteForwarder struct{ offered []string }
+
+func (*remoteForwarder) Elsewhere(string) bool { return true }
+func (f *remoteForwarder) Offer(_ int64, userID string, _ []byte) {
+	f.offered = append(f.offered, userID)
+}
+
+// In cluster mode a teammate whose pages are on another instance is still
+// sent a team's task and skill events, for the bus to forward: no page
+// open here is no reason to skip them.
+func TestTeamEventsReachTeammatesElsewhere(t *testing.T) {
+	bus := eventbus.New()
+	fwd := &remoteForwarder{}
+	bus.Forward(fwd)
+	repo := &teamReadersStub{readers: []base.TeamReader{{TeamID: 10, UserID: 2}}}
+	publishToTeams(context.Background(), repo, bus, 100, eventbus.Event{Type: "task.deleted", Payload: map[string]any{"id": "x"}})
+	members := &fakeTeamMembers{members: []base.TeamMemberWithUser{{TeamMember: model.TeamMember{UserID: 4}}}}
+	publishTeamSkillChange(context.Background(), members, bus, entity.CRUDEvent{Action: entity.ActionTeamSkillCreate, ResourceType: entity.ResourceTeamSkill, ResourceID: 50, TeamID: 11})
+	if want := []string{monoflake.ID(2).String(), monoflake.ID(4).String()}; strings.Join(fwd.offered, ",") != strings.Join(want, ",") {
+		t.Errorf("offered %v, want %v", fwd.offered, want)
+	}
+}

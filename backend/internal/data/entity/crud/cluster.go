@@ -15,3 +15,14 @@ type ClusterConnections struct {
 	// then leaves out what they hold.
 	Partial bool
 }
+
+// ClusterDeliverRequest is a live event one instance forwards, through the
+// cluster proxy, to the instance that owns the account.
+type ClusterDeliverRequest struct {
+	// Account is the user whose account stream it is for.
+	Account int64
+	// WorkspaceID is the workspace stream it is also for; zero for none.
+	WorkspaceID int64
+	// Event is the event's JSON, compact, as the bus sends it.
+	Event []byte
+}
