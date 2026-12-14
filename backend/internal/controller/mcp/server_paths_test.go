@@ -687,6 +687,11 @@ func TestPush_ToASessionWithNoStream(t *testing.T) {
 	if line := next(); strings.Contains(line, "dropped") || !strings.Contains(line, `"content":"delivered"`) {
 		t.Fatalf("the stream carried %s", line)
 	}
+
+	// Once the stream is gone, a push to the session fails, and is only logged.
+	_ = res.Body.Close()
+	time.Sleep(200 * time.Millisecond)
+	ps.SendChannelNotification(ctx, 7, "after the stream")
 }
 
 // Opening a push stream hands over only the verdicts held for that session.
