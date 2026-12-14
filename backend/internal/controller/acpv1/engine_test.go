@@ -1861,6 +1861,112 @@ func TestEngine(t *testing.T) {
 		})
 	})
 
+	// The account moved: its new owner carries the tasks on, so nothing is
+	// blocked, even past the grace window, and nothing is said in them. The
+	// release returns once the link has torn down, while the account is
+	// still this instance's.
+	t.Run("an account released blocks no idle task and posts no note", func(t *testing.T) {
+		shrink(t, &graceWindow, 50*time.Millisecond)
+		rec := &recorder{leftTo: []int64{7}}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		l.DeliverTask(context.Background(), 42, "go")
+		a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		if n := a.hub.CloseAccount("user-1", "the account moved to another instance"); n != 1 {
+			t.Fatalf("CloseAccount ended %d connections, want 1", n)
+		}
+		rec.read(func() {
+			if len(rec.detached) != 1 {
+				t.Fatalf("CloseAccount returned with %d links detached, want the teardown done", len(rec.detached))
+			}
+		})
+		time.Sleep(150 * time.Millisecond)
+		rec.read(func() {
+			if len(rec.ended) != 0 || len(rec.replies) != 0 {
+				t.Fatalf("ended %v and replies %q, want nothing blocked or said", rec.ended, rec.replies)
+			}
+		})
+	})
+
+	// A cut turn still ends, so the composer does not stay locked; only the
+	// connection-lost note is left out, as the new owner carries it on.
+	t.Run("an account released mid-turn ends the turn without the connection-lost note", func(t *testing.T) {
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		l.DeliverTask(context.Background(), 42, "go")
+		a.expect("session/prompt")
+		a.hub.CloseAccount("user-1", "the account moved to another instance")
+		rec.read(func() {
+			if len(rec.replies) != 0 || rec.ends(42) != 1 || len(rec.ended) != 0 {
+				t.Fatalf("replies %q, %d footers and ended %v, want one footer and nothing else", rec.replies, rec.ends(42), rec.ended)
+			}
+		})
+	})
+
+	// A link admitted just after a release, which the proxy's close then
+	// drops, sits in its grace window: the proxy's second release ends it
+	// there, before the window can run out and block what the new owner is
+	// carrying on.
+	t.Run("an account released while its socket is in the grace window blocks and says nothing", func(t *testing.T) {
+		for _, midTurn := range []bool{false, true} {
+			shrink(t, &graceWindow, 100*time.Millisecond)
+			rec := &recorder{}
+			a := startAgent(t, rec)
+			l := a.ready(rec, `{"sessionId":"idle-1"}`)
+			l.DeliverTask(context.Background(), 42, "go")
+			if midTurn {
+				a.expect("session/prompt")
+			} else {
+				a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+				rec.wait(t, func() bool { return rec.ends(42) == 1 })
+			}
+			a.drop()
+			waitFor(t, func() bool {
+				a.hub.mu.Lock()
+				c := a.hub.byID[a.connID]
+				a.hub.mu.Unlock()
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				return !c.attached
+			})
+			if n := a.hub.CloseAccount("user-1", "the account moved to another instance"); n != 1 {
+				t.Fatalf("CloseAccount ended %d connections, want the one in its grace window", n)
+			}
+			time.Sleep(250 * time.Millisecond)
+			rec.read(func() {
+				if len(rec.detached) != 1 || len(rec.ended) != 0 || len(rec.replies) != 0 || rec.ends(42) != 1 {
+					t.Fatalf("mid-turn %v: detached %d, ended %v, replies %q, %d footers, want the turn ended and nothing blocked or said", midTurn, len(rec.detached), rec.ended, rec.replies, rec.ends(42))
+				}
+			})
+		}
+	})
+
+	// The gateway said goodbye, so its tasks wait out a grace window for the
+	// agent to come back; the account moves meanwhile, and the agent comes
+	// back at its new owner. The timer must not block what is running there.
+	t.Run("an account released within a goodbye's grace window blocks nothing", func(t *testing.T) {
+		shrink(t, &graceWindow, 200*time.Millisecond)
+		rec := &recorder{}
+		a := startAgent(t, rec)
+		l := a.ready(rec, `{"sessionId":"idle-1"}`)
+		l.DeliverTask(context.Background(), 42, "go")
+		a.answer(a.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+		rec.wait(t, func() bool { return rec.ends(42) == 1 })
+		a.control(`{"agentrqBridge":"bye"}`)
+		rec.wait(t, func() bool { return len(rec.detached) == 1 })
+		if n := a.hub.CloseAccount("user-1", "the account moved to another instance"); n != 0 {
+			t.Fatalf("CloseAccount ended %d connections, want none: the link had already gone", n)
+		}
+		time.Sleep(400 * time.Millisecond)
+		rec.read(func() {
+			if len(rec.ended) != 0 {
+				t.Fatalf("ended %v, want nothing blocked once the account moved", rec.ended)
+			}
+		})
+	})
+
 	// A task kept for this link, its agent come back, is this link's to
 	// settle: otherwise nothing looks at it again.
 	t.Run("a task left to the link is settled as the link ends", func(t *testing.T) {

@@ -12,6 +12,16 @@ type (
 		Protocol   string `json:"protocol"`
 	}
 
+	// ClusterRelease answers the cluster proxy's POST
+	// /internal/v1/accounts/{id}/release: the account, in the protocol's
+	// decimal, and what releasing it ended here. Both are 0 for an account
+	// that held nothing.
+	ClusterRelease struct {
+		Account    string `json:"account"`
+		ACPLinks   int    `json:"acpLinks"`
+		MCPServers int    `json:"mcpServers"`
+	}
+
 	// ClusterError is the one refusal of an internal call that says why: a
 	// protocol this instance does not speak.
 	ClusterError struct {

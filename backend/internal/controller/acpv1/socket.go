@@ -121,7 +121,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) start(c *connection, ws *websocket.Conn) {
 	e := h.NewEngine(c)
 	_ = c.attach(ws, 0, false) // cannot fail: nothing was sent and nothing ended it
+	stopped := c.engineRunning()
 	go func() {
+		defer close(stopped)
 		err := e.run(context.Background(), c)
 		zlog.Info().Str("connection", c.ID()).Int64("workspace_id", c.WorkspaceID()).Err(err).Msg("acp v1: connection ended")
 		c.End(err)
