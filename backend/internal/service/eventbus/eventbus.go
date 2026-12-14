@@ -9,6 +9,7 @@ package eventbus
 import (
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 )
 
 // Event is a named payload pushed to SSE subscribers.
@@ -24,7 +25,15 @@ type Bus struct {
 	mu            sync.RWMutex
 	workspaceSubs map[int64][]chan []byte  // workspaceID → channels
 	userSubs      map[string][]chan []byte // userID → channels
+	// forward takes a user's event when the user has no account stream
+	// here; unset unless cluster mode is on. Atomic: it is set while
+	// scheduled work may already publish.
+	forward atomic.Pointer[Forwarder]
 }
+
+// Forwarder takes an event, as its JSON, for a user with no account stream
+// here.
+type Forwarder func(workspaceID int64, userID string, data []byte)
 
 func New() *Bus {
 	return &Bus{
@@ -109,6 +118,30 @@ func (b *Bus) publish(workspaceID int64, userID string, evt Event, transient boo
 	if err != nil {
 		return
 	}
+	// A transient event is stale by the time another instance gets it.
+	if b.deliver(workspaceID, userID, data, transient) || transient || userID == "" {
+		return
+	}
+	if forward := b.forward.Load(); forward != nil {
+		(*forward)(workspaceID, userID, data)
+	}
+}
+
+// Forward hands f each event for a user with no account stream here, so
+// another instance can deliver it. Cluster mode only.
+func (b *Bus) Forward(f Forwarder) {
+	b.forward.Store(&f)
+}
+
+// Deliver sends an event another instance forwarded, already JSON, to the
+// subscribers here only: it is never forwarded again.
+func (b *Bus) Deliver(workspaceID int64, userID string, data []byte) {
+	b.deliver(workspaceID, userID, data, false)
+}
+
+// deliver sends data to the workspace's and the user's subscribers here,
+// and reports whether the user has an account stream here.
+func (b *Bus) deliver(workspaceID int64, userID string, data []byte, transient bool) bool {
 	line := append([]byte("data: "), data...)
 	line = append(line, '\n', '\n')
 
@@ -123,11 +156,13 @@ func (b *Bus) publish(workspaceID int64, userID string, evt Event, transient boo
 	}
 
 	// Also send to global subscribers for this user
-	if userID != "" {
-		for _, ch := range b.userSubs[userID] {
-			send(ch, line, transient)
-		}
+	if userID == "" {
+		return false
 	}
+	for _, ch := range b.userSubs[userID] {
+		send(ch, line, transient)
+	}
+	return len(b.userSubs[userID]) > 0
 }
 
 // send never blocks: a slow consumer misses the event.

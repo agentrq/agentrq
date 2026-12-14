@@ -5,6 +5,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterclient"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -325,6 +327,16 @@ func TestClusterModeOn(t *testing.T) {
 		t.Errorf("unsigned ping = %d %q", code, body)
 	}
 
+	// A forwarded event is delivered here.
+	deliver := []byte(`{"event":{"type":"x"}}`)
+	req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/internal/v1/deliver", bytes.NewReader(deliver))
+	req.Header = signer.Sign(context.Background(), http.MethodPost, "/internal/v1/deliver", testClusterAccount, deliver)
+	if res, err := http.DefaultClient.Do(req); err != nil || res.StatusCode != http.StatusNoContent {
+		t.Errorf("deliver = %v %v", res, err)
+	} else {
+		res.Body.Close()
+	}
+
 	// Not on the public router, in cluster mode either.
 	if _, body := proxiedGet(t, a, "/internal/v1/ping"); strings.Contains(body, `"instanceId"`) {
 		t.Errorf("the public router serves the ping: %s", body)
@@ -341,7 +353,7 @@ func TestClusterModeOn(t *testing.T) {
 		t.Error("a Fiber route did not record the account")
 	}
 	// Anyone but the proxy is not believed.
-	req := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/workspaces", nil)
+	req = httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/workspaces", nil)
 	req.RemoteAddr = "198.51.100.7:40000"
 	req.Header.Set(clusterauth.HeaderAccount, "99")
 	// Naming the proxy in the forwarding headers does not make it the proxy.
@@ -361,6 +373,8 @@ func TestClusterModeOn(t *testing.T) {
 		"agentrq_cluster_owned_accounts{app_version=",
 		`agentrq_cluster_internal_refusals_total{app_version=`,
 		`reason="protocol"} 1`,
+		`result="delivered"} 1`,
+		`result="dropped_overflow"} 0`,
 	} {
 		if !strings.Contains(metrics, want) {
 			t.Errorf("metrics lack %s", want)
@@ -439,7 +453,7 @@ func TestAFailedStartReleasesTheInternalAddress(t *testing.T) {
 // A listener that cannot serve is logged, not a panic.
 func TestAnInternalListenerThatCannotServeReturns(t *testing.T) {
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, nil)
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, nil, eventbus.New())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +477,7 @@ func (brokenListener) Accept() (net.Conn, error) { return nil, errors.New("accep
 // fail the shutdown: it is logged, and the rest of the shutdown goes on.
 func TestShutdownGoesOnPastASlowInternalCall(t *testing.T) {
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, nil)
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, nil, eventbus.New())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -80,3 +80,58 @@ func TestPublishTransientLeavesRoom(t *testing.T) {
 		}
 	}
 }
+
+type forwarded struct {
+	workspaceID int64
+	userID      string
+	data        string
+}
+
+// Off, nothing is forwarded; on, only a stored event for a user with no
+// account stream here is, with the workspace and the event as published.
+func TestForwardOnlyWhatHasNoStreamHere(t *testing.T) {
+	bus := New()
+	bus.Publish(7, "u1", Event{Type: "off"}) // no forwarder: as before
+
+	var got []forwarded
+	bus.Forward(func(workspaceID int64, userID string, data []byte) {
+		got = append(got, forwarded{workspaceID, userID, string(data)})
+	})
+	ws := bus.Subscribe(7, "")
+	defer bus.Unsubscribe(7, "", ws)
+	bus.Publish(7, "u1", Event{Type: "task.updated", Payload: map[string]int{"n": 1}, TeamID: "t"})
+	bus.PublishTransient(7, "u1", Event{Type: "agent.draft"})
+	bus.Publish(7, "", Event{Type: "workspace.only"})
+	user := bus.Subscribe(0, "u2")
+	defer bus.Unsubscribe(0, "u2", user)
+	bus.Publish(7, "u2", Event{Type: "here"})
+
+	want := []forwarded{{7, "u1", `{"type":"task.updated","payload":{"n":1},"teamId":"t"}`}}
+	if len(got) != 1 || got[0] != want[0] {
+		t.Fatalf("forwarded %+v", got)
+	}
+	if len(ws) != 4 || len(user) != 1 {
+		t.Errorf("local subscribers got %d and %d events", len(ws), len(user))
+	}
+}
+
+// A delivered event reaches the subscribers here as it came, and is never
+// forwarded again, even with no account stream here.
+func TestDeliverIsLocalOnly(t *testing.T) {
+	bus := New()
+	bus.Forward(func(int64, string, []byte) { t.Error("a delivered event was forwarded") })
+	ws := bus.Subscribe(7, "")
+	defer bus.Unsubscribe(7, "", ws)
+	user := bus.Subscribe(0, "u1")
+	defer bus.Unsubscribe(0, "u1", user)
+
+	bus.Deliver(7, "u1", []byte(`{"type":"x"}`))
+	bus.Deliver(7, "u2", []byte(`{"type":"y"}`))
+	bus.Deliver(0, "", []byte(`{"type":"z"}`))
+	if got := string(<-user); got != "data: {\"type\":\"x\"}\n\n" {
+		t.Errorf("user got %q", got)
+	}
+	if len(ws) != 2 {
+		t.Errorf("workspace got %d events", len(ws))
+	}
+}

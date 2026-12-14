@@ -17,13 +17,16 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clusteraccount"
 	"github.com/agentrq/agentrq/backend/internal/handler/internalapi"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterclient"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/gofiber/fiber/v3"
+	"github.com/mustafaturan/monoflake"
 	"github.com/prometheus/client_golang/prometheus"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -124,12 +127,16 @@ type clusterNode struct {
 	proxy clusterclient.Service
 	// record wraps the public router, so it sees every request.
 	record func(http.Handler) http.Handler
+	// events sends the bus's events for accounts owned elsewhere to their
+	// owner.
+	events *eventForwarder
 }
 
 // newClusterNode binds the internal address, so a taken port stops startup,
-// and builds the rest. Metrics go in through registerer, nil when
-// prometheus is off.
-func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, registerer prometheus.Registerer) (*clusterNode, error) {
+// and builds the rest: from then on bus forwards what it has no subscriber
+// for, and delivers what is forwarded here. Metrics go in through
+// registerer, nil when prometheus is off.
+func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, registerer prometheus.Registerer, bus *eventbus.Bus) (*clusterNode, error) {
 	ln, err := net.Listen("tcp", cl.InternalAddr)
 	if err != nil {
 		return nil, fmt.Errorf("cluster: listen on cluster.internalAddr: %w", err)
@@ -139,20 +146,32 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, registerer pro
 	owned := ownedaccounts.New()
 	m.ownedSize(owned.Len)
 
+	proxy := clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth, Observe: m.proxyCall})
+	events := newEventForwarder(owned, proxy, m)
+	bus.Forward(events.offer)
+
 	internal := fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024})
-	internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused})
+	internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused,
+		Deliver: func(rq entity.ClusterDeliverRequest) {
+			bus.Deliver(rq.WorkspaceID, monoflake.ID(rq.Account).String(), rq.Event)
+			m.event(eventDelivered)
+		},
+	})
 
 	return &clusterNode{
 		internal: internal,
 		listener: ln,
 		owned:    owned,
-		proxy:    clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth, Observe: m.proxyCall}),
+		proxy:    proxy,
 		record:   clusteraccount.New(owned, clients.Trusted),
+		events:   events,
 	}, nil
 }
 
-// serve answers on the internal listener until shutdown.
+// serve answers on the internal listener, and forwards events, until
+// shutdown.
 func (n *clusterNode) serve() {
+	n.events.start()
 	go n.listen()
 }
 
@@ -168,6 +187,7 @@ func (n *clusterNode) listen() {
 func (n *clusterNode) shutdown(ctx context.Context) error {
 	err := n.internal.ShutdownWithContext(ctx)
 	_ = n.listener.Close()
+	n.events.stop()
 	return err
 }
 
@@ -175,6 +195,7 @@ func (n *clusterNode) shutdown(ctx context.Context) error {
 type clusterMetrics struct {
 	refusals   *prometheus.CounterVec
 	proxyCalls *prometheus.HistogramVec
+	events     *prometheus.CounterVec
 	registerer prometheus.Registerer
 }
 
@@ -192,8 +213,21 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Help:    "Calls to agentrq-rp's /internal/v1/route, by result: ok, refused, transport.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"result"})
-	registerer.MustRegister(m.refusals, m.proxyCalls)
+	m.events = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_events_total",
+		Help: "Live events for accounts owned elsewhere, by result: forwarded; delivered here from another instance; dropped_overflow, the queue full; dropped_failed, the proxy call failed.",
+	}, []string{"result"})
+	for _, result := range []string{eventForwarded, eventDelivered, eventDroppedOverflow, eventDroppedFailed} {
+		m.events.WithLabelValues(result)
+	}
+	registerer.MustRegister(m.refusals, m.proxyCalls, m.events)
 	return m
+}
+
+func (m *clusterMetrics) event(result string) {
+	if m.events != nil {
+		m.events.WithLabelValues(result).Inc()
+	}
 }
 
 func (m *clusterMetrics) refused(reason clusterauth.Reason) {
