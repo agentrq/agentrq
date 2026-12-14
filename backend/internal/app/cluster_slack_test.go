@@ -110,7 +110,7 @@ func newSlackCluster(t *testing.T) *slackCluster {
 
 	ownerBlock := clusterBlock("127.0.0.1:0")
 	ownerBlock.InstanceID = "agentrq-owner"
-	if sc.owner, err = newClusterNode(ownerBlock, clients, clusterHeld{}, newClusterMetrics(sc.ownerMetrics), nil, eventbus.New()); err != nil {
+	if sc.owner, err = newClusterNode(ownerBlock, clients, clusterHeld{}, newClusterMetrics(sc.ownerMetrics), nil, eventbus.New(), unreachableStore); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sc.owner.shutdown(context.Background()) })
@@ -148,7 +148,7 @@ func newSlackCluster(t *testing.T) *slackCluster {
 	otherBlock := clusterBlock("127.0.0.1:0")
 	otherBlock.InstanceID = "agentrq-other"
 	otherBlock.ProxyURL = proxy.URL
-	if sc.other, err = newClusterNode(otherBlock, clients, clusterHeld{}, newClusterMetrics(sc.otherMetrics), nil, eventbus.New()); err != nil {
+	if sc.other, err = newClusterNode(otherBlock, clients, clusterHeld{}, newClusterMetrics(sc.otherMetrics), nil, eventbus.New(), unreachableStore); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sc.other.shutdown(context.Background()) })

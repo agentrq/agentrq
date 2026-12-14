@@ -116,52 +116,51 @@ serves, and the signed calls it accepts and makes.
   by result.
 - **Account keys are decimal on the wire, base62 in `ConnectionsByUser`**:
   the mapper converts both ways; a raw user id on the wire names no account.
-- **Events for an account owned elsewhere**: `Bus.publish` hands an event
-  for a user with no account stream here to the forwarder `Bus.Forward`
-  set; one for an account in the owned set is dropped, as off, since it has
-  no stream anywhere. Transient events are never forwarded. The rest are queued and
-  sent as a signed call through the cluster proxy to the owner's
-  `POST /internal/v1/deliver`, with `X-AgentRQ-Account`.
-  - **Publish never waits on the network.** Four workers, each with a queue
-    of 256; an account always goes to the same one, so its events keep their
-    order. A full queue drops the event and counts it. A call has 3 s, and a
-    failure is dropped and counted, never retried: an owner that is down
-    costs one call per event. All of it is counted in
-    `agentrq_cluster_events_total{result}`.
-  - The body is
-    `{"account":"<decimal>","workspaceId":"<decimal, omitted for none>","event":<the event's JSON>}`.
-    An account other than the signed `X-AgentRQ-Account` answers `400`
-    `{"error":"cluster_account_mismatch"}`, a body it cannot read `400`
-    `{"error":"cluster_event_invalid"}`. Success is `204`, after
-    `Bus.Deliver`, which **never forwards again**, or two instances without a
-    page open would bounce an event forever.
-- **CRUD events for an account owned elsewhere** run their in-memory
-  consumers on the owner: the supervisor's task listens and allow-all, which
-  hold state only where the account's MCP sessions are. In cluster mode the
-  node subscribes to the CRUD topic itself (`homeCRUD`), and queues each task
-  or message event whose `userId` is outside the owned set; every other
-  consumer still runs once, here. As for live events, 4 workers, each with a
-  queue of 256 picked by the same account hash, send them in order per
-  account, through the cluster proxy, to the owner's `POST /internal/v1/crud`,
-  with `X-AgentRQ-Account`; a 3 s call, and a drop, counted, when a queue is
-  full or a call failed.
-  - The body is
-    `{"account":"<decimal>","origin":"<instance id>","action":<n>,"workspaceId":"<decimal, omitted for none>","resourceType":<n>,"resourceId":"<decimal>"}`,
-    `action` and `resourceType` being the event's own codes. An account
-    other than the signed `X-AgentRQ-Account` answers `400`
-    `{"error":"cluster_account_mismatch"}`, a body it cannot read `400`
-    `{"error":"cluster_event_invalid"}`. Success is `204`, and the consumers
-    run after it.
-  - **A received event never enters the CRUD topic**: push, email, Slack,
-    telemetry, add-on events and named events would run twice, and it would
-    be forwarded again. A copy whose `origin` is this instance already ran
-    here, and is dropped.
-  - Counted in `agentrq_cluster_crud_events_total{result}`: `forwarded`,
-    `applied`, `dropped_self`, `dropped_overflow`, `dropped_failed`.
+- **Events for an account owned elsewhere go through Postgres LISTEN/NOTIFY,
+  never through an internal call**, and exactly one instance applies each:
+  the account's owner (`app/cluster_notify.go`). Cluster mode therefore needs
+  Postgres; `checkCluster` refuses SQLite. Two kinds share one channel,
+  `agentrq_cluster`:
+  - `event`: `Bus.publish` hands the notifier (`Bus.Forward`) an event for a
+    user with no account stream here. An owned account's is dropped, as off,
+    since it has no stream anywhere; a transient one is never sent.
+  - `crud`: the notifier reads the CRUD topic (`homeCRUD`), and takes each
+    task or message event whose `userId` is outside the owned set. The owner
+    runs only the consumers that hold state in its memory: the supervisor's
+    task listens and allow-all.
+- **Sending never waits on the database.** Four workers, each with a queue of
+  256, picked by the account hash, so an account's events keep their order. A
+  full queue drops and counts. A worker runs `SELECT pg_notify` on the pool,
+  in no caller's transaction, within 3 s; a failure is dropped and counted,
+  never retried. The payload is `{"id","origin","account":"<decimal>","kind",…}`,
+  the event's own fields after (`workspaceId`, `event`; or `action`,
+  `resourceType`, `resourceId`). Past 7,900 bytes, the whole notice goes into
+  the UNLOGGED `cluster_notices` table, and the notification carries only
+  the header and `"row"`.
+- **Receiving, in this order:** drop its own `origin` (it ran here); ignore an
+  account not in the owned set; drop an `id` already applied (a bounded set
+  of the last 4,096); take an oversize body (`DELETE … RETURNING`, so only the
+  owner reads it); then `Bus.Deliver`, or the in-memory consumers. **A
+  received event is never published again**: not on the bus's forwarding,
+  not on the CRUD topic. Otherwise push, email, Slack, telemetry, add-on and
+  named events would run twice, and the event would bounce. The `id` is
+  random for another reason too: Postgres folds identical payloads notified
+  in one transaction.
+- **At most once, never twice.** The listener has a pgx connection of its
+  own, not the pool. It creates the table if missing, then `LISTEN`s, and
+  reconnects with backoff (250 ms doubling to 15 s). What is sent while it
+  is away is lost: nothing replays. Every instance sweeps notices older than
+  5 minutes each minute.
+- **Counted** in `agentrq_cluster_notify_total{kind,result}`, the result being
+  `published`, `applied`, `ignored_not_owner`, `dropped_self`,
+  `dropped_duplicate`, `dropped_overflow`, `dropped_failed` or `oversize`. The
+  listener is counted in `agentrq_cluster_notify_listening` and
+  `agentrq_cluster_notify_listener_connects_total{result}`, the sweep in
+  `agentrq_cluster_notify_swept_total`.
 - **Gate an event on `Bus.Listening`/`AnyListening`, never
   `UserSubscribed`**: in cluster mode they are true for an account owned
   elsewhere, and always, respectively. A check of pages open here alone
-  skips the event the proxy would have carried, as team task and skill
+  skips the event the notifier would have sent, as team task and skill
   events and add-ons' `Live` once did.
 - **An account's queue comes from a hash of its id**, never `id % n`: an
   id's low bits are the node that made it, so one node's accounts would

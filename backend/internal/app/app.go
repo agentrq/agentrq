@@ -998,7 +998,9 @@ func New(cfg Config) (*App, error) {
 	// Cluster mode only: off, there is no listener, set or middleware.
 	var cluster *clusterNode
 	if cfg.Cluster.Enabled {
-		if cluster, err = newClusterNode(cfg.Cluster, clients, clusterHeld{acp: acpV1Hub, mcp: mcpManager}, clusterStats, clusterStats.gitSyncOnJoin(appCtx, crudCtrl.GitSyncJoined), bus); err != nil {
+		// checkCluster read the block already.
+		pg, _ := clusterPostgres(cfg.ConfigSvc)
+		if cluster, err = newClusterNode(cfg.Cluster, clients, clusterHeld{acp: acpV1Hub, mcp: mcpManager}, clusterStats, clusterStats.gitSyncOnJoin(appCtx, crudCtrl.GitSyncJoined), bus, notifyStore{DSN: pg.DSN, DB: db}); err != nil {
 			return nil, err
 		}
 		defer func() {

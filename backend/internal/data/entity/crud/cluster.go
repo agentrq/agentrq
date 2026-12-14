@@ -16,23 +16,35 @@ type ClusterConnections struct {
 	Partial bool
 }
 
-// ClusterDeliverRequest is a live event one instance forwards, through the
-// cluster proxy, to the instance that owns the account.
-type ClusterDeliverRequest struct {
-	// Account is the user whose account stream it is for.
-	Account int64
-	// WorkspaceID is the workspace stream it is also for; zero for none.
-	WorkspaceID int64
-	// Event is the event's JSON, compact, as the bus sends it.
-	Event []byte
-}
+// The kinds of a ClusterNotice.
+const (
+	// ClusterNoticeEvent is a live event, for the account's open pages.
+	ClusterNoticeEvent = "event"
+	// ClusterNoticeCRUD is a CRUD event, for the consumers that hold state
+	// in the owner's memory.
+	ClusterNoticeCRUD = "crud"
+)
 
-// ClusterCRUDRequest is a CRUD event one instance sends, through the cluster
-// proxy, to the instance that owns its account, so the consumers that hold
-// state in memory run there.
-type ClusterCRUDRequest struct {
-	// Origin is the instance the event was made on.
+// ClusterNotice is an event one instance made for an account another
+// instance owns, sent to every instance through the shared database, and
+// applied only by the owner.
+type ClusterNotice struct {
+	// ID is unique to this notice: a receiver applies an id at most once.
+	ID string
+	// Origin is the instance that made it.
 	Origin string
-	// Event is the event; its UserID is the account it is for.
-	Event CRUDEvent
+	// Account is the user it is for.
+	Account int64
+	// Kind is ClusterNoticeEvent or ClusterNoticeCRUD.
+	Kind string
+	// Row, when not zero, is where the notice's whole body waits, too
+	// large to send inline; the rest but the header is then empty.
+	Row int64
+	// WorkspaceID is the workspace stream an event is also for; zero for
+	// none.
+	WorkspaceID int64
+	// Event is an event's JSON, compact, as the bus sends it.
+	Event []byte
+	// CRUD is a CRUD event; its UserID is Account.
+	CRUD CRUDEvent
 }

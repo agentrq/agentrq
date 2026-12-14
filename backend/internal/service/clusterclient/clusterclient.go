@@ -56,7 +56,7 @@ func (e *StatusError) Error() string {
 type Request struct {
 	// Account is the account's int64 id in decimal.
 	Account string
-	// Path is the internal path to call there, such as /internal/v1/deliver.
+	// Path is the internal path to call there, such as /internal/v1/slack/events.
 	Path string
 	Body []byte
 }
