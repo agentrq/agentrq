@@ -58,6 +58,21 @@ func sqliteStore(t *testing.T) notifyStore {
 	return notifyStore{DSN: testUnreachableDSN, DB: gormConn{db}}
 }
 
+// admitNow admits account on n as a fence that came back would.
+func admitNow(n *clusterNode, account int64) {
+	n.notify.mu.Lock()
+	defer n.notify.mu.Unlock()
+	n.notify.admitted[account] = struct{}{}
+}
+
+// isAdmitted is whether n applies notices for account.
+func isAdmitted(n *clusterNode, account int64) bool {
+	n.notify.mu.Lock()
+	defer n.notify.mu.Unlock()
+	_, ok := n.notify.admitted[account]
+	return ok
+}
+
 func noticeCount(n *clusterNode, kind, result string) float64 {
 	return testutil.ToFloat64(n.metrics.notices.WithLabelValues(kind, result))
 }
@@ -114,6 +129,7 @@ func TestANotificationIsAppliedOnlyByItsOwnerAndOnlyOnce(t *testing.T) {
 	bus := eventbus.New()
 	n := newNotifyNode(t, "agentrq-owner", bus, unreachableStore)
 	n.owned.Record(testEventAccount)
+	admitNow(n, testEventAccount)
 	user := monoflake.ID(testEventAccount).String()
 	ch := bus.Subscribe(0, user)
 	ws := bus.Subscribe(7, "")
@@ -154,6 +170,7 @@ func TestACRUDNotificationRunsTheConsumersOnTheOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.owned.Record(testEventAccount)
+	admitNow(n, testEventAccount)
 	ev := entity.CRUDEvent{Action: entity.ActionTaskAllowAllCommandsToggle, WorkspaceID: testCRUDWorkspace, UserID: testEventAccount, ResourceType: entity.ResourceTask, ResourceID: testCRUDTask}
 	payload := string(mapper.FromClusterNoticeEntityToJSON(entity.ClusterNotice{ID: "a", Origin: "agentrq-other", Account: testEventAccount, Kind: entity.ClusterNoticeCRUD, CRUD: ev}))
 	n.notify.receive(payload)
@@ -402,4 +419,72 @@ func TestAddOnGatesInClusterMode(t *testing.T) {
 	if n.notify.Elsewhere("!") {
 		t.Error("a user that is no account id is elsewhere")
 	}
+}
+
+// A new owner applies no notice for an account until its own fence comes
+// back: one received before may have been applied by the previous owner.
+// Only its own fence admits the account, one that comes back after a
+// release admits nothing, and a fence that never comes back is sent again.
+func TestANewOwnerAppliesOnlyWhatFollowsItsFence(t *testing.T) {
+	bus := eventbus.New()
+	n := newNotifyNode(t, "agentrq-owner", bus, unreachableStore)
+	ch := bus.Subscribe(0, monoflake.ID(testEventAccount).String())
+	queue := n.notify.queues[notifyQueue(testEventAccount)]
+	fenceOf := func(id, origin string) string {
+		return string(mapper.FromClusterNoticeEntityToJSON(entity.ClusterNotice{ID: id, Origin: origin, Account: testEventAccount, Kind: entity.ClusterNoticeFence}))
+	}
+	if n.notify.admit(testEventAccount) || queued(n) != 0 {
+		t.Fatal("an account owned elsewhere was admitted or fenced")
+	}
+
+	n.owned.Record(testEventAccount)
+	n.notify.receive(notice("a", "agentrq-other", testEventAccount, `{"type":"before"}`))
+	n.notify.receive(notice("b", "agentrq-other", testEventAccount, `{"type":"before"}`))
+	if got := noticeCount(n, entity.ClusterNoticeEvent, notifyDroppedFenced); got != 2 || queued(n) != 1 {
+		t.Fatalf("dropped %v behind the fence, %d fences queued", got, queued(n))
+	}
+	fence := <-queue
+	if fence.Kind != entity.ClusterNoticeFence || fence.Origin != "agentrq-owner" || fence.Account != testEventAccount || fence.ID == "" {
+		t.Fatalf("the fence is %+v", fence)
+	}
+	n.notify.receive(fenceOf(fence.ID, "agentrq-other"))
+	n.notify.receive(fenceOf("stale", "agentrq-owner"))
+	if isAdmitted(n, testEventAccount) {
+		t.Fatal("another instance's fence, or a stale one, admitted the account")
+	}
+	n.notify.receive(fenceOf(fence.ID, "agentrq-owner"))
+	if !isAdmitted(n, testEventAccount) || noticeCount(n, entity.ClusterNoticeFence, notifyApplied) != 1 {
+		t.Fatal("the fence that came back did not admit the account")
+	}
+	n.notify.receive(notice("c", "agentrq-other", testEventAccount, `{"type":"after"}`))
+	if got := receive(t, ch); got != "data: {\"type\":\"after\"}\n\n" {
+		t.Errorf("after the fence: %q", got)
+	}
+	nothingMore(t, ch)
+
+	// Released and joined again, it is fenced again; that fence, back after
+	// a second release, admits nothing.
+	n.owned.Release(testEventAccount)
+	n.notify.forget(testEventAccount)
+	n.owned.Record(testEventAccount)
+	n.notify.receive(notice("d", "agentrq-other", testEventAccount, `{"type":"x"}`))
+	again := <-queue
+	n.owned.Release(testEventAccount)
+	n.notify.receive(fenceOf(again.ID, "agentrq-owner"))
+	n.notify.forget(testEventAccount)
+	if isAdmitted(n, testEventAccount) {
+		t.Fatal("a fence back after the release admitted the account")
+	}
+
+	// A fence that does not come back in time is sent again.
+	retry := notifyFenceRetry
+	notifyFenceRetry = 0
+	t.Cleanup(func() { notifyFenceRetry = retry })
+	n.owned.Record(testEventAccount)
+	n.notify.receive(notice("e", "agentrq-other", testEventAccount, `{"type":"x"}`))
+	n.notify.receive(notice("f", "agentrq-other", testEventAccount, `{"type":"x"}`))
+	if queued(n) != 2 {
+		t.Errorf("%d fences queued, want 2", queued(n))
+	}
+	nothingMore(t, ch)
 }

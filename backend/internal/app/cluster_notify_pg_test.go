@@ -41,6 +41,7 @@ func pgNotifyStore(t *testing.T) (notifyStore, *gorm.DB) {
 type pgCluster struct {
 	owner, other, third    *clusterNode
 	ownerBus, otherBus     *eventbus.Bus
+	thirdBus               *eventbus.Bus
 	db                     *gorm.DB
 	ownerTopic, otherTopic *fakeTopic
 	listens                *fakeListens
@@ -53,10 +54,10 @@ type pgCluster struct {
 func newPGCluster(t *testing.T) *pgCluster {
 	t.Helper()
 	store, db := pgNotifyStore(t)
-	pc := &pgCluster{db: db, ownerBus: eventbus.New(), otherBus: eventbus.New(), ownerTopic: &fakeTopic{}, otherTopic: &fakeTopic{}, listens: &fakeListens{}, allower: &fakeAllower{}}
+	pc := &pgCluster{db: db, ownerBus: eventbus.New(), otherBus: eventbus.New(), thirdBus: eventbus.New(), ownerTopic: &fakeTopic{}, otherTopic: &fakeTopic{}, listens: &fakeListens{}, allower: &fakeAllower{}}
 	pc.owner = newNotifyNode(t, "agentrq-owner", pc.ownerBus, store)
 	pc.other = newNotifyNode(t, "agentrq-other", pc.otherBus, store)
-	pc.third = newNotifyNode(t, "agentrq-third", eventbus.New(), store)
+	pc.third = newNotifyNode(t, "agentrq-third", pc.thirdBus, store)
 	pc.owner.owned.Record(testEventAccount)
 
 	repo := mock_repo.NewMockRepository(gomock.NewController(t))
@@ -77,7 +78,18 @@ func newPGCluster(t *testing.T) *pgCluster {
 	for _, n := range []*clusterNode{pc.owner, pc.other, pc.third} {
 		waitUntil(t, n.notify.origin+" to listen", func() bool { return testutil.ToFloat64(n.metrics.listener) == 1 })
 	}
+	fenceThrough(t, pc.owner, testEventAccount)
 	return pc
+}
+
+// fenceThrough has n, which owns account, send its fence through the
+// database and wait for it to come back.
+func fenceThrough(t *testing.T, n *clusterNode, account int64) {
+	t.Helper()
+	if n.notify.admit(account) {
+		t.Fatalf("%s applied notices for %d before its fence came back", n.notify.origin, account)
+	}
+	waitUntil(t, n.notify.origin+"'s fence", func() bool { return isAdmitted(n, account) })
 }
 
 // notify sends payload on the channel, as a worker does.
@@ -397,5 +409,45 @@ func TestPGAListenerThatCannotSetUpRetries(t *testing.T) {
 	})
 	if testutil.ToFloat64(n.metrics.connects.WithLabelValues("ok")) != 0 || noticeTable(t, db) {
 		t.Error("a read-only connection set the listener up")
+	}
+}
+
+// An account moves to another owner while a notice for it is on its way.
+// The old owner applied it; the new one, whose listener is behind, receives
+// it after it joined and drops it, until its own fence comes back. From then
+// on, the new owner alone applies what is made for the account.
+func TestPGAHandoffNeverAppliesANoticeTwice(t *testing.T) {
+	pc := newPGCluster(t)
+	user := monoflake.ID(testEventAccount).String()
+	ownerCh := pc.ownerBus.Subscribe(0, user)
+	thirdCh := pc.thirdBus.Subscribe(0, user)
+	late := notice("late", "agentrq-other", testEventAccount, `{"type":"late"}`)
+	pc.notify(t, late)
+	if got := receive(t, ownerCh); got != "data: {\"type\":\"late\"}\n\n" {
+		t.Errorf("the old owner got %q", got)
+	}
+	waitUntil(t, "the third to ignore it", func() bool {
+		return noticeCount(pc.third, entity.ClusterNoticeEvent, notifyIgnoredNotOwner) == 1
+	})
+
+	pc.owner.owned.Release(testEventAccount)
+	pc.owner.notify.forget(testEventAccount)
+	pc.third.owned.Record(testEventAccount)
+	// The new owner's listener, behind, receives the notice only now.
+	pc.third.notify.receive(late)
+	nothingMore(t, thirdCh)
+	if got := noticeCount(pc.third, entity.ClusterNoticeEvent, notifyDroppedFenced); got != 1 {
+		t.Errorf("the new owner dropped %v notices behind its fence", got)
+	}
+	waitUntil(t, "the new owner's fence", func() bool { return isAdmitted(pc.third, testEventAccount) })
+
+	pc.otherBus.Publish(0, user, eventbus.Event{Type: "after"})
+	if got := receive(t, thirdCh); got != "data: {\"type\":\"after\",\"payload\":null}\n\n" {
+		t.Errorf("the new owner got %q", got)
+	}
+	nothingMore(t, ownerCh)
+	nothingMore(t, thirdCh)
+	if got := noticeCount(pc.owner, entity.ClusterNoticeEvent, notifyApplied); got != 1 {
+		t.Errorf("the old owner applied %v", got)
 	}
 }

@@ -138,7 +138,7 @@ serves, and the signed calls it accepts and makes.
   the UNLOGGED `cluster_notices` table, and the notification carries only
   the header and `"row"`.
 - **Receiving, in this order:** drop its own `origin` (it ran here); ignore an
-  account not in the owned set; drop an `id` already applied (a bounded set
+  account not in the owned set; drop it behind the fence (below); drop an `id` already applied (a bounded set
   of the last 4,096); take an oversize body (`DELETE … RETURNING`, so only the
   owner reads it); then `Bus.Deliver`, or the in-memory consumers. **A
   received event is never published again**: not on the bus's forwarding,
@@ -146,6 +146,14 @@ serves, and the signed calls it accepts and makes.
   named events would run twice, and the event would bounce. The `id` is
   random for another reason too: Postgres folds identical payloads notified
   in one transaction.
+- **A new owner is fenced.** Owned sets never overlap, but each instance
+  checks ownership when its own listener receives a notice. A new owner whose
+  listener is behind could apply one its old owner already applied. So, the
+  first time an account is met after joining, the instance notifies itself
+  a `fence` and drops the account's notices until that fence comes back
+  (every listener receives in commit order). A release forgets the account,
+  so it is fenced again on rejoining. A fence that hasn't come back in 5 s is
+  sent again. Never apply a notice by ownership alone.
 - **At most once, never twice.** The listener has a pgx connection of its
   own, not the pool. It creates the table if missing, then `LISTEN`s, and
   reconnects with backoff (250 ms doubling to 15 s). What is sent while it
@@ -153,7 +161,7 @@ serves, and the signed calls it accepts and makes.
   5 minutes each minute.
 - **Counted** in `agentrq_cluster_notify_total{kind,result}`, the result being
   `published`, `applied`, `ignored_not_owner`, `dropped_self`,
-  `dropped_duplicate`, `dropped_overflow`, `dropped_failed` or `oversize`. The
+  `dropped_fenced`, `dropped_duplicate`, `dropped_overflow`, `dropped_failed` or `oversize`. The
   listener is counted in `agentrq_cluster_notify_listening` and
   `agentrq_cluster_notify_listener_connects_total{result}`, the sweep in
   `agentrq_cluster_notify_swept_total`.

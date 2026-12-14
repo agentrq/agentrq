@@ -89,6 +89,8 @@ func FromClusterNoticeEntityToJSON(n entity.ClusterNotice) []byte {
 	switch {
 	case n.Row != 0:
 		body.Row = strconv.FormatInt(n.Row, 10)
+	case n.Kind == entity.ClusterNoticeFence:
+		// A fence is its header alone.
 	case n.Kind == entity.ClusterNoticeEvent:
 		body.WorkspaceID = formatClusterID(n.WorkspaceID)
 		body.Event = n.Event
@@ -112,18 +114,21 @@ func formatClusterID(id int64) string {
 
 // FromJSONToClusterNoticeEntity reads a notification: its id, origin,
 // account and kind, then either the row its body waits in, or the body
-// itself, an event a JSON object, a CRUD event its codes and ids. Nil if any
-// of it is missing or malformed.
+// itself, an event a JSON object, a CRUD event its codes and ids; a fence has
+// none. Nil if any of it is missing or malformed.
 func FromJSONToClusterNoticeEntity(b []byte) *entity.ClusterNotice {
 	var body view.ClusterNotice
 	if err := json.Unmarshal(b, &body); err != nil || body.ID == "" || body.Origin == "" {
 		return nil
 	}
 	account, ok := parseClusterID(body.Account)
-	if !ok || (body.Kind != entity.ClusterNoticeEvent && body.Kind != entity.ClusterNoticeCRUD) {
+	if !ok || (body.Kind != entity.ClusterNoticeEvent && body.Kind != entity.ClusterNoticeCRUD && body.Kind != entity.ClusterNoticeFence) {
 		return nil
 	}
 	n := &entity.ClusterNotice{ID: body.ID, Origin: body.Origin, Account: account, Kind: body.Kind}
+	if body.Kind == entity.ClusterNoticeFence {
+		return n
+	}
 	if body.Row != "" {
 		if n.Row, ok = parseClusterID(body.Row); !ok {
 			return nil

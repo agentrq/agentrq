@@ -184,7 +184,7 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 	bus.Forward(notify)
 
 	internal := fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024})
-	_, routes := internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused, Release: releaseAccount(held, owned, m),
+	_, routes := internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused, Release: releaseAccount(held, owned, notify.forget, m),
 		Connections: held.mcp.ConnectionsByUser,
 	})
 
@@ -227,13 +227,14 @@ func (n *clusterNode) homeSlack(inner slackctrl.Controller, repo base.Repository
 // native ACP links end as at shutdown, so no task is left blocked or told the
 // connection was lost; its MCP workspace servers stop, so none polls or offers
 // tasks here; and it leaves the owned set, so the events made for it here go to the
-// new owner.
-func releaseAccount(held clusterHeld, owned ownedaccounts.Controller, m *clusterMetrics) internalapi.ReleaseFunc {
+// new owner, and forget, so joining it again fences it again.
+func releaseAccount(held clusterHeld, owned ownedaccounts.Controller, forget func(account int64), m *clusterMetrics) internalapi.ReleaseFunc {
 	return func(_ context.Context, account int64) (int, int) {
 		userID := monoflake.ID(account).String()
 		links := held.acp.CloseAccount(userID, "the account moved to another instance")
 		servers := held.mcp.RemoveAccount(userID)
 		owned.Release(account)
+		forget(account)
 		m.released(links, servers)
 		zlog.Info().Int64("account", account).Int("acp_links", links).Int("mcp_servers", servers).Msg("[cluster] released an account")
 		return links, servers
@@ -331,12 +332,15 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	})
 	m.notices = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "agentrq_cluster_notify_total",
-		Help: "Notifications of events for accounts owned elsewhere, by kind (event, crud) and result: published; applied here, the account's owner; ignored_not_owner; dropped_self, made here; dropped_duplicate, an id already applied; dropped_overflow, the queue full; dropped_failed, a statement failed or a notification could not be read; oversize, sent through the notice table.",
+		Help: "Notifications of events for accounts owned elsewhere, by kind (event, crud; fence, an instance's own after joining an account) and result: published; applied here, the account's owner (a fence: came back); ignored_not_owner; dropped_self, made here; dropped_fenced, owned here but maybe applied by its previous owner; dropped_duplicate, an id already applied; dropped_overflow, the queue full; dropped_failed, a statement failed or a notification could not be read; oversize, sent through the notice table.",
 	}, []string{"kind", "result"})
 	for _, kind := range []string{entity.ClusterNoticeEvent, entity.ClusterNoticeCRUD} {
-		for _, result := range []string{notifyPublished, notifyApplied, notifyIgnoredNotOwner, notifyDroppedSelf, notifyDroppedDuplicate, notifyDroppedOverflow, notifyDroppedFailed, notifyOversize} {
+		for _, result := range []string{notifyPublished, notifyApplied, notifyIgnoredNotOwner, notifyDroppedSelf, notifyDroppedFenced, notifyDroppedDuplicate, notifyDroppedOverflow, notifyDroppedFailed, notifyOversize} {
 			m.notices.WithLabelValues(kind, result)
 		}
+	}
+	for _, result := range []string{notifyPublished, notifyApplied, notifyDroppedOverflow, notifyDroppedFailed} {
+		m.notices.WithLabelValues(entity.ClusterNoticeFence, result)
 	}
 	m.swepts = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "agentrq_cluster_notify_swept_total",

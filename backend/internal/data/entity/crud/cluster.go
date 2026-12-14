@@ -23,6 +23,9 @@ const (
 	// ClusterNoticeCRUD is a CRUD event, for the consumers that hold state
 	// in the owner's memory.
 	ClusterNoticeCRUD = "crud"
+	// ClusterNoticeFence is a notice an instance sends itself after joining
+	// an account: what it receives after it was committed after the join.
+	ClusterNoticeFence = "fence"
 )
 
 // ClusterNotice is an event one instance made for an account another
@@ -35,7 +38,7 @@ type ClusterNotice struct {
 	Origin string
 	// Account is the user it is for.
 	Account int64
-	// Kind is ClusterNoticeEvent or ClusterNoticeCRUD.
+	// Kind is ClusterNoticeEvent, ClusterNoticeCRUD or ClusterNoticeFence.
 	Kind string
 	// Row, when not zero, is where the notice's whole body waits, too
 	// large to send inline; the rest but the header is then empty.

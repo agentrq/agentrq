@@ -61,6 +61,10 @@ var (
 	// notifyRetryMax while it keeps failing.
 	notifyRetryBase = 250 * time.Millisecond
 	notifyRetryMax  = 15 * time.Second
+	// notifyFenceRetry is how long a fence may take to come back before
+	// another is sent: one dropped or missed must not fence an account for
+	// good.
+	notifyFenceRetry = 5 * time.Second
 	// Every notifySweepEvery, each instance deletes the notices older than
 	// notifySweepAge: their owner never read them.
 	notifySweepEvery = time.Minute
@@ -74,6 +78,7 @@ const (
 	notifyIgnoredNotOwner  = "ignored_not_owner"
 	notifyDroppedSelf      = "dropped_self"
 	notifyDroppedDuplicate = "dropped_duplicate"
+	notifyDroppedFenced    = "dropped_fenced"
 	notifyDroppedOverflow  = "dropped_overflow"
 	notifyDroppedFailed    = "dropped_failed"
 	notifyOversize         = "oversize"
@@ -112,16 +117,20 @@ type clusterNotifier struct {
 	queues [notifyWorkers]chan entity.ClusterNotice
 	// recent is read and written by the listener alone.
 	recent *recentIDs
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   sync.WaitGroup
+	// mu guards admitted and fencing: see admit.
+	mu       sync.Mutex
+	admitted map[int64]struct{}
+	fencing  map[int64]fence
+	ctx      context.Context
+	cancel   context.CancelFunc
+	done     sync.WaitGroup
 }
 
 func newClusterNotifier(origin string, owned ownedaccounts.Controller, m *clusterMetrics, store notifyStore, deliver func(int64, string, []byte)) *clusterNotifier {
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &clusterNotifier{origin: origin, owned: owned, metrics: m, store: store, deliver: deliver,
 		apply:  func(context.Context, entity.CRUDEvent) {},
-		recent: newRecentIDs(notifyRecentIDs), ctx: ctx, cancel: cancel}
+		recent: newRecentIDs(notifyRecentIDs), admitted: map[int64]struct{}{}, fencing: map[int64]fence{}, ctx: ctx, cancel: cancel}
 	for i := range f.queues {
 		f.queues[i] = make(chan entity.ClusterNotice, notifyQueueSize)
 	}
@@ -156,14 +165,15 @@ func (f *clusterNotifier) offerCRUD(ev entity.CRUDEvent) {
 }
 
 // enqueue gives n an id of its own and this instance as its origin, and
-// queues it, or drops it if its queue is full.
-func (f *clusterNotifier) enqueue(n entity.ClusterNotice) {
+// queues it, or drops it if its queue is full. It returns the id.
+func (f *clusterNotifier) enqueue(n entity.ClusterNotice) string {
 	n.ID, n.Origin = rand.Text(), f.origin
 	select {
 	case f.queues[notifyQueue(n.Account)] <- n:
 	default:
 		f.metrics.notice(n.Kind, notifyDroppedOverflow)
 	}
+	return n.ID
 }
 
 // notifyQueue picks an account's queue. Not account%notifyWorkers: an id's
@@ -260,11 +270,17 @@ func (f *clusterNotifier) receive(payload string) {
 	case n == nil:
 		f.metrics.notice(notifyKindUnknown, notifyDroppedFailed)
 		return
+	case n.Kind == entity.ClusterNoticeFence:
+		f.fenced(*n)
+		return
 	case n.Origin == f.origin:
 		f.metrics.notice(n.Kind, notifyDroppedSelf)
 		return
 	case !f.owned.Owns(n.Account):
 		f.metrics.notice(n.Kind, notifyIgnoredNotOwner)
+		return
+	case !f.admit(n.Account):
+		f.metrics.notice(n.Kind, notifyDroppedFenced)
 		return
 	case !f.recent.add(n.ID):
 		f.metrics.notice(n.Kind, notifyDroppedDuplicate)
@@ -282,6 +298,66 @@ func (f *clusterNotifier) receive(payload string) {
 		go f.apply(context.Background(), n.CRUD)
 	}
 	f.metrics.notice(n.Kind, notifyApplied)
+}
+
+// fence is a fence this instance sent itself: its id, and when.
+type fence struct {
+	id string
+	at time.Time
+}
+
+// admit reports whether a notice for account, owned here, may be applied:
+// only one committed after this instance joined the account. The previous
+// owner applied those committed before it let go, so applying them here too
+// would apply them twice. A listener receives notices in the order they were
+// committed, so the first time an account is met after joining, this
+// instance sends itself a fence and drops the account's notices until the
+// fence comes back: every one after it was committed after the join. Losing
+// the few in between is acceptable; applying one twice is not.
+func (f *clusterNotifier) admit(account int64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.admitted[account]; ok {
+		return true
+	}
+	// Under mu: a release forgets the account under mu after it left the
+	// owned set, so a fence is only ever sent while the account is owned.
+	if !f.owned.Owns(account) {
+		return false
+	}
+	if m, ok := f.fencing[account]; ok && time.Since(m.at) < notifyFenceRetry {
+		return false
+	}
+	f.fencing[account] = fence{id: f.enqueue(entity.ClusterNotice{Account: account, Kind: entity.ClusterNoticeFence}), at: time.Now()}
+	return false
+}
+
+// fenced admits the account a fence came back for, if admit is waiting for
+// that fence and the account is still owned here. Another instance's fence
+// is not for this one.
+func (f *clusterNotifier) fenced(n entity.ClusterNotice) {
+	if n.Origin != f.origin {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if m, ok := f.fencing[n.Account]; !ok || m.id != n.ID {
+		return
+	}
+	delete(f.fencing, n.Account)
+	if f.owned.Owns(n.Account) {
+		f.admitted[n.Account] = struct{}{}
+		f.metrics.notice(n.Kind, notifyApplied)
+	}
+}
+
+// forget drops what admit knows of an account this instance let go of, once
+// it left the owned set: joined again, it is fenced again.
+func (f *clusterNotifier) forget(account int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.admitted, account)
+	delete(f.fencing, account)
 }
 
 // take reads and deletes the row a large notice waits in, and returns the
