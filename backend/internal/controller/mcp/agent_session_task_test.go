@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
@@ -161,6 +162,47 @@ func TestAllowOutstandingRequests(t *testing.T) {
 		}
 		if _, _, verdicts := link.recorded(); len(verdicts) != 1 {
 			t.Fatalf("the link got %v, want one verdict", verdicts)
+		}
+	})
+
+	t.Run("a switch made while the card was being posted still answers it", func(t *testing.T) {
+		rec := newEntryServer(t)
+		link := attachLink(rec.ps, "acp1:a")
+		reads := 0
+		rec.ps.getTask = func(ctx context.Context, taskID int64) (entity.Task, error) {
+			reads++ // the third read is the check after the card is posted
+			return entity.Task{ID: taskID, Status: "ongoing", AllowAllCommands: reads >= 3}, nil
+		}
+		var cards []string
+		rec.ps.updateMessageMetadata = func(ctx context.Context, taskID, messageID int64, metadata any) error {
+			cards = append(cards, metadata.(map[string]any)["status"].(string))
+			return nil
+		}
+		rec.ps.HandlePermissionRequest(ctx, "acp1:a", agentlink.PermissionRequest{
+			RequestID: "acp1:a:s1:t2", TaskID: task, ToolName: "task", Description: "task", InputPreview: "{}",
+		})
+		if _, _, verdicts := link.recorded(); !slices.Equal(verdicts, []string{"acp1:a:s1:t2=allow"}) {
+			t.Fatalf("the link got %v, want the request allowed", verdicts)
+		}
+		if !slices.Equal(cards, []string{"allow"}) {
+			t.Fatalf("the card moved to %v, want allow", cards)
+		}
+	})
+
+	t.Run("a second verdict while one is being delivered is refused", func(t *testing.T) {
+		rec, link, _, _ := setup(t)
+		if !rec.ps.claimVerdict("acp1:a:s1:t1") {
+			t.Fatal("could not claim a request nobody is answering")
+		}
+		if err := rec.ps.SendPermissionVerdict(ctx, 42, "acp1:a:s1:t1", "deny"); err == nil || !strings.Contains(err.Error(), "(expired)") {
+			t.Fatalf("SendPermissionVerdict returned %v, want it refused as expired", err)
+		}
+		rec.ps.releaseVerdict("acp1:a:s1:t1")
+		if err := rec.ps.SendPermissionVerdict(ctx, 42, "acp1:a:s1:t1", "deny"); err != nil {
+			t.Fatalf("SendPermissionVerdict returned %v once released, want it delivered", err)
+		}
+		if _, _, verdicts := link.recorded(); !slices.Equal(verdicts, []string{"acp1:a:s1:t1=deny"}) {
+			t.Fatalf("the link got %v, want one deny", verdicts)
 		}
 	})
 }

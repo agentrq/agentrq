@@ -374,11 +374,12 @@ func (e *engineV1) teardown() {
 	for _, requestID := range e.settlePermissions("") {
 		e.ws.ClosePermissionRequest(context.Background(), requestID)
 	}
-	if attached && !errors.Is(cause, errServerShutdown) {
-		e.blockEndedTasks(idle)
-	}
 	if attached {
 		e.ws.DetachAgentLink(context.Background(), e.linkID)
+		// After the detach, so no new task is offered to the link meanwhile.
+		if !errors.Is(cause, errServerShutdown) && !errors.Is(cause, errReplaced) {
+			e.blockEndedTasks(idle)
+		}
 	}
 	e.stop()
 }
@@ -387,8 +388,8 @@ func (e *engineV1) teardown() {
 // running on them, from ongoing to blocked, each with a note: the agent that
 // had them is gone, so nobody works on them until the person answers. A cut
 // turn's task stays ongoing, for the next connection to carry on with, and so
-// does every task when the server itself is going away: the bridge comes back
-// to the next one.
+// does every task when the server itself is going away, or the bridge has
+// already started over on a new connection: it carries on there.
 func (e *engineV1) blockEndedTasks(tasks map[int64]bool) {
 	for taskID := range tasks {
 		blocked, err := e.ws.BlockEndedTask(context.Background(), e.linkID, taskID)

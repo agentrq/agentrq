@@ -1810,7 +1810,7 @@ func TestEngine(t *testing.T) {
 
 	// A cut turn is the next connection's to carry on, so its task stays
 	// ongoing; the server going away ends nothing the bridge held.
-	t.Run("a cut turn, or the server shutting down, blocks nothing", func(t *testing.T) {
+	t.Run("a cut turn, the server shutting down, or a replaced connection blocks nothing", func(t *testing.T) {
 		rec := &recorder{}
 		a := startAgent(t, rec)
 		l := a.ready(rec, `{"sessionId":"idle-1"}`)
@@ -1827,7 +1827,16 @@ func TestEngine(t *testing.T) {
 		b.expect("session/prompt")
 		b.control(`{"agentrqBridge":"bye"}`)
 		cut.wait(t, func() bool { return len(cut.detached) == 1 })
-		for _, r := range []*recorder{rec, cut} {
+		// The bridge starting over on a new connection carries on there.
+		over := &recorder{}
+		c := startAgent(t, over)
+		n := c.ready(over, `{"sessionId":"idle-1"}`)
+		n.DeliverTask(context.Background(), 44, "go")
+		c.answer(c.expect("session/prompt"), `{"stopReason":"end_turn"}`)
+		over.wait(t, func() bool { return over.ends(44) == 1 })
+		n.(*link).e.c.End(errReplaced)
+		over.wait(t, func() bool { return len(over.detached) == 1 })
+		for _, r := range []*recorder{rec, cut, over} {
 			r.read(func() {
 				if len(r.ended) != 0 {
 					t.Fatalf("ended %v, want no task blocked", r.ended)
