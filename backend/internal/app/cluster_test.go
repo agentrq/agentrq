@@ -263,6 +263,10 @@ func TestClusterModeOffAddsNothing(t *testing.T) {
 			t.Errorf("GET %s = %d %s: an internal route is served", path, code, body)
 		}
 	}
+	// Slack's routes are served as always, by the Slack controller itself.
+	if code, _ := proxiedGet(t, a, "/slack/events"); code != http.StatusMethodNotAllowed {
+		t.Errorf("GET /slack/events = %d, want Slack's own 405", code)
+	}
 	// Admin stats count this instance, as before cluster mode.
 	if got := adminStats(t, a); got != `{"mcpConnections":0,"machines":0,"users":[]}` {
 		t.Errorf("admin stats = %s", got)
@@ -398,6 +402,10 @@ func TestClusterModeOn(t *testing.T) {
 		`"cluster":{"instances":["agentrq-0"],"missing":["agentrq-1"],"partial":true}}`; got != want {
 		t.Errorf("admin stats = %s, want %s", got, want)
 	}
+	// Slack's routes are served in cluster mode too.
+	if code, _ := proxiedGet(t, a, "/slack/events"); code != http.StatusMethodNotAllowed {
+		t.Errorf("GET /slack/events = %d, want Slack's own 405", code)
+	}
 
 	// Not on the public router, in cluster mode either.
 	if _, body := proxiedGet(t, a, "/internal/v1/ping"); strings.Contains(body, `"instanceId"`) {
@@ -504,6 +512,7 @@ func TestClusterMetricsWithoutPrometheus(t *testing.T) {
 	m := newClusterMetrics(nil)
 	m.refused(clusterauth.ReasonSkew)
 	m.proxyCall("ok", time.Second)
+	m.slackCall("/internal/v1/slack/events", "local")
 	m.released(1, 1)
 	m.ownedSize(func() int { t.Error("read the size with no registry"); return 0 })
 	counts := newClusterConnections(clusterBlock("127.0.0.1:0"), func() map[string]int { return map[string]int{"x": 1} }, nil).Count(context.Background())

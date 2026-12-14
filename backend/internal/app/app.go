@@ -778,15 +778,6 @@ func New(cfg Config) (*App, error) {
 
 	mux := http.NewServeMux()
 
-	// Slack Webhook Handler
-	handlerslack.New(handlerslack.Params{
-		SlackCtrl: slackCtrl,
-		SlackSvc:  slackSvc,
-		TokenSvc:  tokenSvc,
-		BaseURL:   cfg.App.BaseURL,
-		Mux:       mux,
-	})
-
 	// One fork merge for REST and CoreMCP, so both stop the fork's agent first.
 	forkMerger := &forkmerge.Merger{Crud: crudCtrl, Machines: machineRegistry, Servers: mcpManager, Bus: bus}
 
@@ -1008,6 +999,20 @@ func New(cfg Config) (*App, error) {
 		// Outside clients.Middleware, so it sees the proxy's own address.
 		finalRouter = cluster.record(finalRouter)
 	}
+
+	// Slack Webhook Handler, after the cluster node: in cluster mode a call
+	// for an account owned elsewhere is re-sent to its owner.
+	inboundSlack := slackCtrl
+	if cluster != nil {
+		inboundSlack = cluster.homeSlack(slackCtrl, repo)
+	}
+	handlerslack.New(handlerslack.Params{
+		SlackCtrl: inboundSlack,
+		SlackSvc:  slackSvc,
+		TokenSvc:  tokenSvc,
+		BaseURL:   cfg.App.BaseURL,
+		Mux:       mux,
+	})
 	if cfg.Sentry.Enabled {
 		finalRouter = reportPanics(finalRouter)
 	}

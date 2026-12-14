@@ -20,9 +20,11 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/clusterconnections"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
+	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clusteraccount"
 	"github.com/agentrq/agentrq/backend/internal/handler/internalapi"
+	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterclient"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
@@ -128,6 +130,9 @@ type clusterNode struct {
 	proxy clusterclient.Service
 	// record wraps the public router, so it sees every request.
 	record func(http.Handler) http.Handler
+	// routes is the internal group, behind the signature check.
+	routes  fiber.Router
+	metrics *clusterMetrics
 }
 
 // clusterHeld is what an instance holds for an account in its own memory,
@@ -151,7 +156,7 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 	m.ownedSize(owned.Len)
 
 	internal := fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024})
-	internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused, Release: releaseAccount(held, owned, m), Connections: held.mcp.ConnectionsByUser})
+	_, routes := internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused, Release: releaseAccount(held, owned, m), Connections: held.mcp.ConnectionsByUser})
 
 	return &clusterNode{
 		internal: internal,
@@ -159,6 +164,8 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 		owned:    owned,
 		proxy:    clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth, Observe: m.proxyCall}),
 		record:   clusteraccount.New(owned, clients.Trusted),
+		routes:   routes,
+		metrics:  m,
 	}, nil
 }
 
@@ -186,6 +193,15 @@ func newClusterConnections(cl ClusterConfig, local func() map[string]int, regist
 			}
 		},
 	})
+}
+
+// homeSlack runs Slack's calls on each account's owner: Slack's requests
+// reach any instance, and the owner holds the account's workspace servers
+// and caps. It serves the calls re-sent here with inner, and returns the
+// controller the public Slack routes use, which re-sends the others.
+func (n *clusterNode) homeSlack(inner slackctrl.Controller, repo base.Repository) slackctrl.Controller {
+	internalapi.Slack(internalapi.SlackParams{Routes: n.routes, Ctrl: inner, Observe: n.metrics.slackCall})
+	return slackctrl.Home(inner, slackctrl.HomeParams{Repository: repo, Owns: n.owned.Owns, Proxy: n.proxy, Observe: n.metrics.slackCall})
 }
 
 // releaseAccount lets go of an account the proxy moved to another instance,
@@ -229,6 +245,7 @@ func (n *clusterNode) shutdown(ctx context.Context) error {
 type clusterMetrics struct {
 	refusals     *prometheus.CounterVec
 	proxyCalls   *prometheus.HistogramVec
+	slackCalls   *prometheus.CounterVec
 	releases     prometheus.Counter
 	releasedHeld *prometheus.CounterVec
 	registerer   prometheus.Registerer
@@ -248,6 +265,10 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Help:    "Calls to agentrq-rp's /internal/v1/route, by result: ok, refused, transport.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"result"})
+	m.slackCalls = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_slack_calls_total",
+		Help: "Slack calls, by path and where they ran: local, forwarded (re-sent to the owner), received (re-sent here).",
+	}, []string{"path", "where"})
 	m.releases = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "agentrq_cluster_releases_total",
 		Help: "Accounts the cluster proxy released from this instance, those that held nothing included.",
@@ -256,7 +277,7 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Name: "agentrq_cluster_released_total",
 		Help: "What releasing accounts ended here, by kind: acp_link, mcp_server.",
 	}, []string{"kind"})
-	registerer.MustRegister(m.refusals, m.proxyCalls, m.releases, m.releasedHeld)
+	registerer.MustRegister(m.refusals, m.proxyCalls, m.slackCalls, m.releases, m.releasedHeld)
 	return m
 }
 
@@ -269,6 +290,12 @@ func (m *clusterMetrics) refused(reason clusterauth.Reason) {
 func (m *clusterMetrics) proxyCall(result string, took time.Duration) {
 	if m.proxyCalls != nil {
 		m.proxyCalls.WithLabelValues(result).Observe(took.Seconds())
+	}
+}
+
+func (m *clusterMetrics) slackCall(path, where string) {
+	if m.slackCalls != nil {
+		m.slackCalls.WithLabelValues(path, where).Inc()
 	}
 }
 
