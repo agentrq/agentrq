@@ -9,6 +9,7 @@ package slack
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,7 +29,18 @@ type Params struct {
 	TokenSvc  auth.TokenService
 	BaseURL   string
 	Mux       *http.ServeMux
+	// Wrap, if set, wraps the handler of each signed path (events, commands,
+	// interactions): cluster mode's Owner. Nil, the handlers are served as
+	// they are.
+	Wrap func(path string, h http.Handler) http.Handler
 }
+
+// The paths Slack signs its requests to.
+const (
+	PathEvents       = "/slack/events"
+	PathCommands     = "/slack/commands"
+	PathInteractions = "/slack/interactions"
+)
 
 // New registers the Slack webhook routes on the provided mux.
 //
@@ -37,10 +49,14 @@ type Params struct {
 //	GET  /slack/oauth/callback — Slack OAuth v2 callback redirect
 //	POST /slack/commands     — Slack Slash Commands (e.g. /t)
 func New(p Params) {
-	p.Mux.Handle("/slack/events", eventsHandler(p.SlackSvc, p.SlackCtrl))
-	p.Mux.Handle("/slack/interactions", interactionsHandler(p.SlackSvc, p.SlackCtrl))
+	wrap := p.Wrap
+	if wrap == nil {
+		wrap = func(_ string, h http.Handler) http.Handler { return h }
+	}
+	p.Mux.Handle(PathEvents, wrap(PathEvents, eventsHandler(p.SlackSvc, p.SlackCtrl)))
+	p.Mux.Handle(PathInteractions, wrap(PathInteractions, interactionsHandler(p.SlackSvc, p.SlackCtrl)))
 	p.Mux.Handle("/slack/oauth/callback", oauthCallbackHandler(p.SlackSvc, p.SlackCtrl, p.TokenSvc, p.BaseURL))
-	p.Mux.Handle("/slack/commands", commandHandler(p.SlackSvc, p.SlackCtrl))
+	p.Mux.Handle(PathCommands, wrap(PathCommands, commandHandler(p.SlackSvc, p.SlackCtrl)))
 }
 
 // eventsHandler handles Slack Events API payloads.
@@ -109,38 +125,9 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.H
 			return
 		}
 
-		// Reconstruct request body for form parsing
-		r.Body = io.NopCloser(strings.NewReader(string(body)))
-		if err := r.ParseForm(); err != nil {
-			http.Error(w, "failed to parse form", http.StatusBadRequest)
-			return
-		}
-		payloadStr := r.FormValue("payload")
-		if payloadStr == "" {
-			// Try body directly (some Slack apps send JSON)
-			payloadStr = string(body)
-		}
-
-		var interaction struct {
-			Type string `json:"type"`
-			User struct {
-				ID       string `json:"id"`
-				Username string `json:"username"`
-			} `json:"user"`
-			Channel struct {
-				ID string `json:"id"`
-			} `json:"channel"`
-			Message struct {
-				Ts string `json:"ts"`
-			} `json:"message"`
-			Actions []struct {
-				ActionID string `json:"action_id"`
-				Value    string `json:"value"`
-			} `json:"actions"`
-		}
-
-		if err := json.Unmarshal([]byte(payloadStr), &interaction); err != nil {
-			http.Error(w, "invalid interaction payload", http.StatusBadRequest)
+		interaction, err := readInteraction(r, body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 
@@ -167,9 +154,9 @@ func interactionsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.H
 			go func(a slackctrl.SlackBlockAction) {
 				var handlerErr error
 				switch {
-				case strings.HasPrefix(a.ActionID, "task_respond:"):
+				case strings.HasPrefix(a.ActionID, approvalPrefix):
 					handlerErr = ctrl.HandleTaskApproval(context.Background(), a)
-				case strings.HasPrefix(a.ActionID, "task_permission:"):
+				case strings.HasPrefix(a.ActionID, permissionPrefix):
 					handlerErr = ctrl.HandleMCPPermission(context.Background(), a)
 				default:
 					zlog.Warn().Str("actionID", a.ActionID).Msg("[slack/interactions] unknown action_id prefix")
@@ -242,18 +229,14 @@ func commandHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.Handle
 			return
 		}
 
-		// Reconstruct request body for form parsing
-		r.Body = io.NopCloser(strings.NewReader(string(body)))
-		if err := r.ParseForm(); err != nil {
-			http.Error(w, "failed to parse form", http.StatusBadRequest)
+		cmd, err := readCommand(r, body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		text, channelID := cmd.text, cmd.channelID
 
-		command := r.FormValue("command")
-		text := r.FormValue("text")
-		channelID := r.FormValue("channel_id")
-
-		if command != "/t" {
+		if cmd.command != "/t" {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"response_type": "ephemeral",
@@ -278,4 +261,66 @@ func commandHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.Handle
 			"text":          msg,
 		})
 	})
+}
+
+// The action id prefixes of the buttons a press runs.
+const (
+	approvalPrefix   = "task_respond:"
+	permissionPrefix = "task_permission:"
+)
+
+// interaction is what the interactions handler reads of Slack's payload.
+type interaction struct {
+	Type string `json:"type"`
+	User struct {
+		ID       string `json:"id"`
+		Username string `json:"username"`
+	} `json:"user"`
+	Channel struct {
+		ID string `json:"id"`
+	} `json:"channel"`
+	Message struct {
+		Ts string `json:"ts"`
+	} `json:"message"`
+	Actions []struct {
+		ActionID string `json:"action_id"`
+		Value    string `json:"value"`
+	} `json:"actions"`
+}
+
+// readInteraction reads an interaction from its form's payload field, or
+// from the body itself, which some Slack apps send as JSON. The error is
+// what Slack is answered.
+func readInteraction(r *http.Request, body []byte) (interaction, error) {
+	var in interaction
+	// Reconstruct request body for form parsing
+	r.Body = io.NopCloser(strings.NewReader(string(body)))
+	if err := r.ParseForm(); err != nil {
+		return in, errors.New("failed to parse form")
+	}
+	payloadStr := r.FormValue("payload")
+	if payloadStr == "" {
+		// Try body directly (some Slack apps send JSON)
+		payloadStr = string(body)
+	}
+	if err := json.Unmarshal([]byte(payloadStr), &in); err != nil {
+		return in, errors.New("invalid interaction payload")
+	}
+	return in, nil
+}
+
+// slashCommand is what the commands handler reads of Slack's form.
+type slashCommand struct {
+	command, text, channelID string
+}
+
+// readCommand reads a slash command's form. The error is what Slack is
+// answered.
+func readCommand(r *http.Request, body []byte) (slashCommand, error) {
+	// Reconstruct request body for form parsing
+	r.Body = io.NopCloser(strings.NewReader(string(body)))
+	if err := r.ParseForm(); err != nil {
+		return slashCommand{}, errors.New("failed to parse form")
+	}
+	return slashCommand{command: r.FormValue("command"), text: r.FormValue("text"), channelID: r.FormValue("channel_id")}, nil
 }

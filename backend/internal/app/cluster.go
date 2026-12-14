@@ -25,11 +25,13 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clusteraccount"
 	"github.com/agentrq/agentrq/backend/internal/handler/internalapi"
+	handlerslack "github.com/agentrq/agentrq/backend/internal/handler/slack"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterclient"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 	"github.com/prometheus/client_golang/prometheus"
@@ -203,13 +205,21 @@ func newClusterConnections(cl ClusterConfig, local func() map[string]int, m *clu
 	})
 }
 
-// homeSlack runs Slack's calls on each account's owner: Slack's requests
-// reach any instance, and the owner holds the account's workspace servers
-// and caps. It serves the calls re-sent here with inner, and returns the
-// controller the public Slack routes use, which re-sends the others.
-func (n *clusterNode) homeSlack(inner slackctrl.Controller, repo base.Repository) slackctrl.Controller {
-	internalapi.Slack(internalapi.SlackParams{Routes: n.routes, Ctrl: inner, Accounts: slackctrl.Accounts{Repository: repo}, Observe: n.metrics.slackCall})
-	return slackctrl.Home(inner, slackctrl.HomeParams{Repository: repo, Owns: n.owned.Owns, Proxy: n.proxy, Observe: n.metrics.slackCall})
+// homeSlack runs each Slack request on its account's owner only, which
+// holds the account's workspace servers and caps. Slack's requests carry no
+// AgentRQ credential, so the cluster proxy first asks an instance, on the
+// internal route served here, which account a request acts for, then sends
+// it to that account's owner stamped with it. It returns the public Slack
+// routes' wrap, which runs a request only on the stamped account's owner.
+func (n *clusterNode) homeSlack(slack slacksvc.Service, repo base.Repository) func(string, http.Handler) http.Handler {
+	accounts := slackctrl.Accounts{Repository: repo}
+	internalapi.Slack(internalapi.SlackParams{
+		Routes:     n.routes,
+		Lookup:     handlerslack.Lookup{SlackSvc: slack, Accounts: accounts},
+		Unreadable: handlerslack.ErrUnreadable,
+		Observe:    n.metrics.slackStep(slackLookup),
+	})
+	return handlerslack.Owner(handlerslack.OwnerParams{SlackSvc: slack, Accounts: accounts, Stamped: clusteraccount.Stamped, Observe: n.metrics.slackStep(slackOwner)})
 }
 
 // releaseAccount lets go of an account that moved to another instance: its
@@ -266,7 +276,7 @@ type clusterMetrics struct {
 	refusals       *prometheus.CounterVec
 	proxyCalls     *prometheus.HistogramVec
 	fanoutCalls    *prometheus.HistogramVec
-	slackCalls     *prometheus.CounterVec
+	slack          *prometheus.CounterVec
 	releases       prometheus.Counter
 	releasedHeld   *prometheus.CounterVec
 	gitSyncJoins   *prometheus.CounterVec
@@ -298,10 +308,10 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Help:    "Connection counts asked of every instance through the cluster proxy, by result: ok, partial, refused, invalid, transport.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"result"})
-	m.slackCalls = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "agentrq_cluster_slack_calls_total",
-		Help: "Slack calls, by path and where they ran: local, forwarded (re-sent to the owner), received (re-sent here), refused (re-sent here for another account than the signed one).",
-	}, []string{"path", "where"})
+	m.slack = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_slack_requests_total",
+		Help: "Slack requests, by path, step and result. Step lookup, the cluster proxy asking which account a request acts for: account, none, unsigned, invalid, error. Step owner, a request on the public Slack routes: handled (its account the stamped one), none (it acts for no account), mismatch and unstamped (refused with 503, nothing run), unsigned, invalid, error.",
+	}, []string{"path", "step", "result"})
 	m.releases = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "agentrq_cluster_releases_total",
 		Help: "Accounts the cluster proxy released from this instance, those that held nothing included.",
@@ -336,7 +346,7 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	for _, result := range []string{crudForwarded, crudApplied, crudDroppedSelf, crudDroppedOverflow, crudDroppedFailed} {
 		m.crudEvents.WithLabelValues(result)
 	}
-	registerer.MustRegister(m.refusals, m.proxyCalls, m.fanoutCalls, m.slackCalls, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.events, m.crudEvents)
+	registerer.MustRegister(m.refusals, m.proxyCalls, m.fanoutCalls, m.slack, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.events, m.crudEvents)
 	return m
 }
 
@@ -429,9 +439,26 @@ func (m *clusterMetrics) fanoutCall(result string, took time.Duration) {
 	}
 }
 
-func (m *clusterMetrics) slackCall(path, where string) {
-	if m.slackCalls != nil {
-		m.slackCalls.WithLabelValues(path, where).Inc()
+// The steps a Slack request is counted at: the cluster proxy's lookup of
+// its account, and its check on the owner.
+const (
+	slackLookup = "lookup"
+	slackOwner  = "owner"
+)
+
+// slackStep counts Slack requests at step, by path and result. A path the
+// public routes do not serve is counted as other.
+func (m *clusterMetrics) slackStep(step string) func(path, result string) {
+	return func(path, result string) {
+		if m.slack == nil {
+			return
+		}
+		switch path {
+		case handlerslack.PathEvents, handlerslack.PathCommands, handlerslack.PathInteractions:
+		default:
+			path = "other"
+		}
+		m.slack.WithLabelValues(path, step, result).Inc()
 	}
 }
 

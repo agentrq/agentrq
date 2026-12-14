@@ -16,6 +16,20 @@ type ClusterConnections struct {
 	Partial bool
 }
 
+// ClusterSlackAccountRequest is a request Slack signed, which the cluster
+// proxy asks this instance the account of before it routes it.
+type ClusterSlackAccountRequest struct {
+	// Path is the public path Slack sent it to.
+	Path        string
+	ContentType string
+	// Timestamp and Signature are Slack's X-Slack-Request-Timestamp and
+	// X-Slack-Signature.
+	Timestamp string
+	Signature string
+	// Body is Slack's raw body.
+	Body []byte
+}
+
 // ClusterDeliverRequest is a live event one instance forwards, through the
 // cluster proxy, to the instance that owns the account.
 type ClusterDeliverRequest struct {

@@ -159,3 +159,36 @@ func TestClusterCRUDRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestClusterSlackAccount(t *testing.T) {
+	read := func(body string) *entity.ClusterSlackAccountRequest {
+		t.Helper()
+		var got *entity.ClusterSlackAccountRequest
+		app := fiber.New()
+		app.Post("/", func(c fiber.Ctx) error {
+			got = FromHTTPRequestToClusterSlackAccountRequestEntity(c)
+			return nil
+		})
+		if _, err := app.Test(httptest.NewRequest("POST", "/", strings.NewReader(body))); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	got := read(`{"path":"/slack/commands","contentType":"application/x-www-form-urlencoded","timestamp":"1700000000","signature":"v0=ab","body":"Y29tbWFuZD0lMkZ0"}`)
+	want := &entity.ClusterSlackAccountRequest{Path: "/slack/commands", ContentType: "application/x-www-form-urlencoded", Timestamp: "1700000000", Signature: "v0=ab", Body: []byte("command=%2Ft")}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("a whole body = %+v", got)
+	}
+	if got := read(`{`); got != nil {
+		t.Errorf("not JSON = %+v", got)
+	}
+	if got := read(`{"body":"not base64!"}`); got != nil {
+		t.Errorf("not base64 = %+v", got)
+	}
+	if got := string(FromClusterSlackAccountToHTTPResponse(482467435371298817)); got != `{"account":"482467435371298817"}` {
+		t.Errorf("an account = %s", got)
+	}
+	if got := string(FromClusterSlackAccountToHTTPResponse(0)); got != `{"account":""}` {
+		t.Errorf("no account = %s", got)
+	}
+}

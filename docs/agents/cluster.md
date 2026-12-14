@@ -40,24 +40,28 @@ serves, and the signed calls it accepts and makes.
   account's owner. It never uses `HTTPS_PROXY` and never follows a redirect:
   either would carry a signed internal call somewhere else.
 - **Ping** (`GET /internal/v1/ping`) answers `{"instanceId","protocol"}`.
-- **Slack runs on the account's owner**: its requests carry no AgentRQ
-  credential, so in cluster mode `slackctrl.Home` finds the account before
-  anything touches `MCPManager` or spends a cap, and re-sends a call owned
-  elsewhere to `/internal/v1/slack/*`, which runs the *unwrapped* controller,
-  so nothing is re-sent twice. Slack's signature is checked where Slack's
-  request lands, before any re-send; the owner trusts the signed cluster
-  call, but finds the call's account again and refuses one that is not the
-  signed `X-AgentRQ-Account` (`400 cluster_account_mismatch`). A slash
-  command waits at most 2.5 s for the owner, lookups included, inside Slack's
-  3 s; past it the owner may still create the task, so the reply never says
-  to try again.
-  The routes are `POST /internal/v1/slack/` + `events` (Slack's event
-  payload), `commands` (`{"channelId","text"}`, answered `200` with Slack's
-  reply `{"text","ephemeral","error"?}`), `approvals` and `permissions` (a
-  button press, `{"actionId","channelId","messageTs","userId","userName"}`).
-  All but `commands` answer `202` at once; a bad body is `400`. Each call is
-  counted in `agentrq_cluster_slack_calls_total{path, where}`, `where` being
-  `local`, `forwarded`, `received` or `refused`.
+- **A Slack request runs on its account's owner only, and no instance
+  re-sends one.** Slack's requests carry no AgentRQ credential, so the
+  cluster proxy first asks an instance `POST /internal/v1/slack/account`
+  (`{"path","contentType","timestamp","signature","body"}`, the body Slack's
+  raw bytes in standard base64). It verifies Slack's signature over the raw
+  body first (a bare `401`), then finds the account with
+  `handlerslack.Account`, the same reading the public handlers and
+  `slackctrl.Accounts` do: `200 {"account":"<decimal>"}`, or `""` for a
+  request that touches no account (`url_verification`, an unknown channel,
+  thread or command). An unreadable body is `400 cluster_slack_invalid`; a
+  failed or late lookup (500 ms) is a bare `503`, **never `""`**, which
+  would send it to any instance.
+- **On the public `/slack/events`, `/commands`, `/interactions`**,
+  `handlerslack.Owner` (cluster mode's `Params.Wrap`) runs a request only if
+  its account is the `X-AgentRQ-Account` a *trusted* proxy stamped, read
+  from the request's context (`clusteraccount.Stamped`: by then `clientip`
+  has rewritten the peer), or if it acts for none. Another account's stamp
+  or none is a bare `503` before the handler, so nothing runs and Slack
+  retries. Off, `Wrap` is nil and the handlers are registered as they are.
+  `/slack/oauth/callback` carries the person's session and is never wrapped.
+  Both steps count in `agentrq_cluster_slack_requests_total{path, step,
+  result}`.
 - **Release** (`POST /internal/v1/accounts/{id}/release`, `{id}` equal to the
   signed `X-AgentRQ-Account`) ends the account's ACP links with
   `errAccountReleased`: teardown then blocks no idle task, and a cut turn gets

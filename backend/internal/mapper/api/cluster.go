@@ -6,6 +6,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"strconv"
 
@@ -169,4 +170,30 @@ func FromHTTPRequestToClusterCRUDRequestEntity(c fiber.Ctx) *entity.ClusterCRUDR
 		ResourceType: entity.ResourceType(body.ResourceType),
 		ResourceID:   resourceID,
 	}}
+}
+
+// FromHTTPRequestToClusterSlackAccountRequestEntity reads the request the
+// cluster proxy asks the account of. Nil if the body is not JSON or Slack's
+// body not standard base64; the handler checks the rest.
+func FromHTTPRequestToClusterSlackAccountRequestEntity(c fiber.Ctx) *entity.ClusterSlackAccountRequest {
+	var in view.ClusterSlackAccount
+	if err := json.Unmarshal(c.Body(), &in); err != nil {
+		return nil
+	}
+	body, err := base64.StdEncoding.DecodeString(in.Body)
+	if err != nil {
+		return nil
+	}
+	return &entity.ClusterSlackAccountRequest{Path: in.Path, ContentType: in.ContentType, Timestamp: in.Timestamp, Signature: in.Signature, Body: body}
+}
+
+// FromClusterSlackAccountToHTTPResponse answers it: account in decimal, or
+// empty for none.
+func FromClusterSlackAccountToHTTPResponse(account int64) []byte {
+	out := view.ClusterSlackAccountAnswer{}
+	if account > 0 {
+		out.Account = strconv.FormatInt(account, 10)
+	}
+	b, _ := json.Marshal(out)
+	return b
 }

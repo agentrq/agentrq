@@ -531,7 +531,7 @@ func TestClusterMetricsWithoutPrometheus(t *testing.T) {
 	m := newClusterMetrics(nil)
 	m.refused(clusterauth.ReasonSkew)
 	m.proxyCall("ok", time.Second)
-	m.slackCall("/internal/v1/slack/events", "local")
+	m.slackStep(slackOwner)("/slack/events", "handled")
 	m.released(1, 1)
 	m.ownedSize(func() int { t.Error("read the size with no registry"); return 0 })
 	m.fanoutCall("ok", time.Second)
