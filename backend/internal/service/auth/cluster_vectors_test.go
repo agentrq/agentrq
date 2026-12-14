@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"flag"
 	"math"
+	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -65,10 +67,14 @@ type clusterEntry struct {
 	Path   string `json:"path"`
 }
 
+// clusterRequest is a request's credentials. Query is encoded as one pair per
+// name; RawQuery, when set, is the query exactly as sent instead. A Cookie
+// header is sent as written, before the cookies of Cookies.
 type clusterRequest struct {
-	Headers map[string]string `json:"headers,omitempty"`
-	Cookies map[string]string `json:"cookies,omitempty"`
-	Query   map[string]string `json:"query,omitempty"`
+	Headers  map[string]string `json:"headers,omitempty"`
+	Cookies  map[string]string `json:"cookies,omitempty"`
+	Query    map[string]string `json:"query,omitempty"`
+	RawQuery string            `json:"rawQuery,omitempty"`
 }
 
 // clusterExpect is the account key, or null when the request names none, and
@@ -122,7 +128,7 @@ func TestClusterVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(out, want) {
-		t.Fatalf("%s drifted from what the token service mints now. If the change is meant, regenerate it (%s), bump the cluster protocol in docs/CLUSTER.md if a proxy reads the account differently, and tell agentrq-rp", clusterVectorsPath, file.Regenerate)
+		t.Fatalf("%s drifted from what the token service mints now. If the change is meant, regenerate it (%s), bump the cluster protocol in docs/CLUSTER.md if a proxy reads the account differently, and tell the proxy's maintainers", clusterVectorsPath, file.Regenerate)
 	}
 }
 
@@ -210,10 +216,14 @@ func buildClusterVectors(t *testing.T) clusterVectorFile {
 			Entry:   e("daemon", "GET", app, "/api/v1/daemon/connect"),
 			Request: clusterRequest{Headers: map[string]string{"Authorization": "Bearer opaque-machine-token", "X-AgentRQ-Machine-Id": workspace, "X-AgentRQ-User-Id": user}},
 			Expect:  clusterExpect{Account: account, Source: "header:X-AgentRQ-User-Id"}},
-		{Name: "daemon-no-user-header", Note: "without the header the connect names no account",
+		{Name: "daemon-no-user-header", Note: "without the header the connect names no account, and the proxy answers 401 itself: a daemon is never routed to an instance that may not own it",
 			Entry:   e("daemon", "GET", app, "/api/v1/daemon/connect"),
 			Request: clusterRequest{Headers: map[string]string{"Authorization": "Bearer opaque-machine-token"}},
 			Expect:  clusterExpect{Account: none}},
+		{Name: "daemon-user-header-not-base62", Note: "names no account, so the proxy answers 401 itself",
+			Entry:   e("daemon", "GET", app, "/api/v1/daemon/connect"),
+			Request: clusterRequest{Headers: map[string]string{"Authorization": "Bearer opaque-machine-token", "X-AgentRQ-User-Id": "-" + user}},
+			Expect:  clusterExpect{Account: none, Source: "header:X-AgentRQ-User-Id"}},
 		// terminal
 		{Name: "terminal-ticket", Entry: e("terminal", "GET", app, terminalPath),
 			Request: clusterRequest{Query: map[string]string{"ticket": terminalTicket}},
@@ -281,9 +291,13 @@ func buildClusterVectors(t *testing.T) clusterVectorFile {
 			Entry:   e("supervisor-mcp", "POST", app, "/mcp"),
 			Request: clusterRequest{Headers: bearer(otherSupervisor), Cookies: map[string]string{"at": at}},
 			Expect:  clusterExpect{Account: otherKey, Source: "header:Authorization"}},
-		{Name: "workspace-path-on-mcp-host", Note: "/mcp/{id} is the workspace MCP on any host",
-			Entry:   e("workspace-mcp", "POST", mcpHost, "/mcp/"+workspace),
-			Request: clusterRequest{Headers: bearer(wsToken)},
+		{Name: "workspace-path-on-mcp-host", Note: "the instance serves the supervisor MCP at every path of mcp.<domain>, /mcp/{id} included, so it reads the cookie there",
+			Entry:   e("supervisor-mcp", "POST", mcpHost, "/mcp/"+workspace),
+			Request: clusterRequest{Cookies: map[string]string{"at": at}},
+			Expect:  clusterExpect{Account: account, Source: "cookie:at"}},
+		{Name: "acp-path-on-mcp-host", Note: "on mcp.<domain> even /api/acp/v1 is the supervisor MCP",
+			Entry:   e("supervisor-mcp", "GET", mcpHost, "/api/acp/v1"),
+			Request: clusterRequest{Headers: bearer(supervisor)},
 			Expect:  clusterExpect{Account: account, Source: "header:Authorization"}},
 		// REST, event streams, the app
 		{Name: "rest-cookie", Entry: e("app", "GET", app, "/api/v1/workspaces"),
@@ -329,6 +343,14 @@ func buildClusterVectors(t *testing.T) clusterVectorFile {
 			Entry:   e("workspace-mcp", "POST", app, "/mcp/"+workspace),
 			Request: clusterRequest{Query: map[string]string{"token": "not-a-jwt"}, Headers: bearer(wsToken)},
 			Expect:  clusterExpect{Account: none, Source: "query:token"}},
+		{Name: "malformed-query-pair-skipped", Note: "a pair with an invalid escape is skipped, as the instance skips it: the next token is the first value",
+			Entry:   e("workspace-mcp", "POST", app, "/mcp/"+workspace),
+			Request: clusterRequest{RawQuery: "token=%zz&token=" + wsToken},
+			Expect:  clusterExpect{Account: account, Source: "query:token"}},
+		{Name: "invalid-cookie-skipped", Note: "a cookie whose value holds a backslash is skipped, as the instance skips it: the next at is the first",
+			Entry:   e("app", "GET", app, "/api/v1/events/stream"),
+			Request: clusterRequest{Headers: map[string]string{"Cookie": `at=a\b; at=` + at}},
+			Expect:  clusterExpect{Account: account, Source: "cookie:at"}},
 		// no credential, unauthenticated routes
 		{Name: "rest-no-credential", Entry: e("app", "GET", app, "/api/v1/workspaces"),
 			Expect: clusterExpect{Account: none}},
@@ -341,7 +363,8 @@ func buildClusterVectors(t *testing.T) clusterVectorFile {
 		{Name: "hook", Entry: e("app", "POST", app, "/api/v1/hooks/in/abc"), Expect: clusterExpect{Account: none}},
 		{Name: "slack", Entry: e("app", "POST", app, "/slack/interactions"), Expect: clusterExpect{Account: none}},
 		{Name: "workspace-oauth-token", Entry: e("app", "POST", app, "/mcp/"+workspace+"/oauth2/token"), Expect: clusterExpect{Account: none}},
-		{Name: "supervisor-oauth-token", Entry: e("app", "POST", mcpHost, "/oauth2/token"), Expect: clusterExpect{Account: none}},
+		{Name: "supervisor-oauth-token", Note: "every path of mcp.<domain> is classified supervisor-mcp; its OAuth paths are stateless",
+			Entry: e("supervisor-mcp", "POST", mcpHost, "/oauth2/token"), Expect: clusterExpect{Account: none}},
 	}
 
 	return clusterVectorFile{
@@ -369,6 +392,8 @@ func clusterEntryKind(host, path string) string {
 	}
 	segs := strings.Split(strings.TrimPrefix(path, "/"), "/")
 	switch {
+	case host == "mcp."+clusterDomain:
+		return "supervisor-mcp"
 	case path == "/api/v1/daemon/connect":
 		return "daemon"
 	case len(segs) == 5 && segs[0] == "api" && segs[1] == "v1" && segs[2] == "sessions" && segs[3] != "" && segs[4] == "terminal":
@@ -381,7 +406,7 @@ func clusterEntryKind(host, path string) string {
 		return "workspace-mcp"
 	case len(segs) == 2 && segs[0] == "mcp" && segs[1] != "":
 		return "workspace-mcp"
-	case path == "/mcp" || (host == "mcp."+clusterDomain && path == "/"):
+	case path == "/mcp":
 		return "supervisor-mcp"
 	}
 	return "app"
@@ -398,15 +423,36 @@ var clusterSources = map[string][]string{
 	"app":            {"cookie:at"},
 }
 
+// clusterHTTPRequest builds the request a vector describes, so the reference
+// extractor parses its query and cookies with net/http, as the instance does.
+func clusterHTTPRequest(rq clusterRequest) *http.Request {
+	r := &http.Request{Header: http.Header{}, URL: &url.URL{RawQuery: rq.RawQuery}}
+	if rq.RawQuery == "" {
+		q := url.Values{}
+		for k, v := range rq.Query {
+			q.Set(k, v)
+		}
+		r.URL.RawQuery = q.Encode()
+	}
+	for k, v := range rq.Headers {
+		r.Header.Set(k, v)
+	}
+	for k, v := range rq.Cookies {
+		r.Header.Add("Cookie", k+"="+v)
+	}
+	return r
+}
+
 // extractClusterAccount is docs/CLUSTER.md's extraction: the first source
 // present decides, and a credential that names no account names none.
 func extractClusterAccount(kind string, rq clusterRequest) (*string, string) {
+	r := clusterHTTPRequest(rq)
 	for _, source := range clusterSources[kind] {
 		where, name, _ := strings.Cut(source, ":")
 		var value string
 		switch where {
 		case "header":
-			value = rq.Headers[name]
+			value = r.Header.Get(name)
 			if name == "Authorization" {
 				tok, ok := strings.CutPrefix(value, "Bearer ")
 				if !ok {
@@ -415,9 +461,11 @@ func extractClusterAccount(kind string, rq clusterRequest) (*string, string) {
 				value = tok
 			}
 		case "query":
-			value = rq.Query[name]
+			value = r.URL.Query().Get(name)
 		case "cookie":
-			value = rq.Cookies[name]
+			if c, err := r.Cookie(name); err == nil {
+				value = c.Value
+			}
 		}
 		if value == "" {
 			continue
