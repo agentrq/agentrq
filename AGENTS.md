@@ -106,6 +106,10 @@ Each line says what the note will stop you getting wrong.
 - **[The server's config](docs/agents/app-config.md)** — after the first
   start the database wins over yaml and env vars; what stays in env vars, and
   why a new startup check also goes in `checkConfig`.
+- **[Cluster mode](docs/agents/cluster.md)** — several instances behind
+  agentrq-rp. Why nothing of it runs when off, why its block is env-only,
+  why the internal routes have a listener of their own and verify the raw
+  target, and why the owned-accounts recorder wraps outside `clientip`.
 - **[Telemetry](docs/agents/telemetry.md)** — a new action is four places or it
   reads as zero, and the machine actions carry no workspace on purpose.
 - **[Events](docs/agents/events.md)** — experimental. Named signals that let one

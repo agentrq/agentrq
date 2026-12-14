@@ -1,0 +1,202 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clusteraccount"
+	"github.com/agentrq/agentrq/backend/internal/handler/internalapi"
+	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
+	"github.com/agentrq/agentrq/backend/internal/service/clusterclient"
+	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/gofiber/fiber/v3"
+	"github.com/prometheus/client_golang/prometheus"
+	zlog "github.com/rs/zerolog/log"
+)
+
+// ClusterConfig runs this instance as one of several behind agentrq-rp. Off
+// by default, and off none of the cluster code runs. Env-only: the instance
+// id and address differ per instance, and the stored config is shared.
+type ClusterConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// InstanceID names this instance on the proxy's ring: AGENTRQ_INSTANCE_ID.
+	InstanceID string `yaml:"instanceId"`
+	// InternalAddr is the private host:port /internal/v1/* is served on.
+	InternalAddr string `yaml:"internalAddr"`
+	// ProxyURL is agentrq-rp's internal base URL, which routes this
+	// instance's calls to an account's owner.
+	ProxyURL string `yaml:"proxyUrl"`
+	// Secret signs and verifies internal calls; SecretPrevious also
+	// verifies, while a secret is rotated.
+	Secret         string `yaml:"secret"`
+	SecretPrevious string `yaml:"secretPrevious"`
+}
+
+// clusterBlobStores are the stores that must all be in S3: another instance
+// reads what this one writes.
+var clusterBlobStores = []string{"artifacts", "skills", "pano", "hooks"}
+
+// checkCluster refuses cluster mode without what several instances need,
+// naming the missing setting.
+func checkCluster(cfg Config, c config.Service) error {
+	cl := cfg.Cluster
+	if !cl.Enabled {
+		return nil
+	}
+	var pg struct {
+		Enabled bool `yaml:"enabled"`
+	}
+	if err := c.Populate("postgres", &pg); err != nil {
+		return fmt.Errorf("cluster: postgres: %w", err)
+	}
+	if !pg.Enabled {
+		return errors.New("cluster: postgres.enabled (AGENTRQ_POSTGRES_ENABLED) must be true: SQLite is one instance's file")
+	}
+	for _, section := range clusterBlobStores {
+		var store BlobStorageConfig
+		if err := c.Populate(section, &store); err != nil {
+			return fmt.Errorf("cluster: %s: %w", section, err)
+		}
+		if !strings.EqualFold(strings.TrimSpace(store.Storage), blobStorageS3) {
+			return fmt.Errorf("cluster: %s.storage (AGENTRQ_%s_STORAGE) must be s3", section, strings.ToUpper(section))
+		}
+	}
+	if _, ok, err := bucketConfig(c); err != nil || !ok {
+		return errors.New("cluster: s3.endpoint and s3.bucket (AGENTRQ_S3_ENDPOINT, AGENTRQ_S3_BUCKET) must be set, for avatars and sign-in icons")
+	}
+	switch {
+	case cfg.Idgen.Node == 0:
+		return errors.New("cluster: idgen.node (MONOFLAKE_NODE) must be set, and differ on every instance")
+	case strings.TrimSpace(cl.InstanceID) == "":
+		return errors.New("cluster: cluster.instanceId (AGENTRQ_INSTANCE_ID) must be set, and differ on every instance")
+	case len(cl.Secret) < clusterauth.MinSecretBytes:
+		return fmt.Errorf("cluster: cluster.secret (AGENTRQ_CLUSTER_SECRET) must be at least %d bytes", clusterauth.MinSecretBytes)
+	case cl.SecretPrevious != "" && len(cl.SecretPrevious) < clusterauth.MinSecretBytes:
+		return fmt.Errorf("cluster: cluster.secretPrevious (AGENTRQ_CLUSTER_SECRET_PREVIOUS) must be at least %d bytes when set", clusterauth.MinSecretBytes)
+	}
+	if _, _, err := net.SplitHostPort(cl.InternalAddr); err != nil {
+		return fmt.Errorf("cluster: cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must be a host:port: %q", cl.InternalAddr)
+	}
+	if u, err := url.Parse(cl.ProxyURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("cluster: cluster.proxyUrl (AGENTRQ_CLUSTER_PROXY_URL) must be an http(s) URL: %q", cl.ProxyURL)
+	}
+	return nil
+}
+
+// clusterNode is what cluster mode adds to an instance: the internal
+// listener, the owned accounts and the client for the proxy. Nil when
+// cluster mode is off.
+type clusterNode struct {
+	internal *fiber.App
+	listener net.Listener
+	owned    ownedaccounts.Controller
+	// proxy is for the slices that route calls through agentrq-rp.
+	proxy clusterclient.Service
+	// record wraps the public router, so it sees every request.
+	record func(http.Handler) http.Handler
+}
+
+// newClusterNode binds the internal address, so a taken port stops startup,
+// and builds the rest. Metrics go in through registerer, nil when
+// prometheus is off.
+func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, registerer prometheus.Registerer) (*clusterNode, error) {
+	ln, err := net.Listen("tcp", cl.InternalAddr)
+	if err != nil {
+		return nil, fmt.Errorf("cluster: listen on cluster.internalAddr: %w", err)
+	}
+	m := newClusterMetrics(registerer)
+	auth := clusterauth.New(clusterauth.Params{Secret: cl.Secret, Previous: cl.SecretPrevious, From: cl.InstanceID})
+	owned := ownedaccounts.New()
+	m.ownedSize(owned.Len)
+
+	internal := fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024})
+	internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused})
+
+	return &clusterNode{
+		internal: internal,
+		listener: ln,
+		owned:    owned,
+		proxy:    clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth, Observe: m.proxyCall}),
+		record:   clusteraccount.New(owned, clients.Trusted),
+	}, nil
+}
+
+// serve answers on the internal listener until shutdown.
+func (n *clusterNode) serve() {
+	go n.listen()
+}
+
+func (n *clusterNode) listen() {
+	if err := n.internal.Listener(n.listener, fiber.ListenConfig{DisableStartupMessage: true}); err != nil {
+		zlog.Error().Err(err).Msg("[cluster] the internal listener stopped")
+	}
+}
+
+// shutdown stops the internal listener, letting calls in flight finish
+// within ctx. The listener is closed as well: a Serve that had not started
+// yet would otherwise miss the shutdown and keep it open.
+func (n *clusterNode) shutdown(ctx context.Context) error {
+	err := n.internal.ShutdownWithContext(ctx)
+	_ = n.listener.Close()
+	return err
+}
+
+// clusterMetrics counts what cluster mode does; with no registerer, nothing.
+type clusterMetrics struct {
+	refusals   *prometheus.CounterVec
+	proxyCalls *prometheus.HistogramVec
+	registerer prometheus.Registerer
+}
+
+func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
+	m := &clusterMetrics{registerer: registerer}
+	if registerer == nil {
+		return m
+	}
+	m.refusals = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_internal_refusals_total",
+		Help: "Internal calls refused, by reason: protocol, missing, time, skew, signature.",
+	}, []string{"reason"})
+	m.proxyCalls = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "agentrq_cluster_proxy_call_seconds",
+		Help:    "Calls to agentrq-rp's /internal/v1/route, by result: ok, refused, transport.",
+		Buckets: prometheus.DefBuckets,
+	}, []string{"result"})
+	registerer.MustRegister(m.refusals, m.proxyCalls)
+	return m
+}
+
+func (m *clusterMetrics) refused(reason clusterauth.Reason) {
+	if m.refusals != nil {
+		m.refusals.WithLabelValues(string(reason)).Inc()
+	}
+}
+
+func (m *clusterMetrics) proxyCall(result string, took time.Duration) {
+	if m.proxyCalls != nil {
+		m.proxyCalls.WithLabelValues(result).Observe(took.Seconds())
+	}
+}
+
+// ownedSize exports the owned set's size, read at each scrape.
+func (m *clusterMetrics) ownedSize(size func() int) {
+	if m.registerer == nil {
+		return
+	}
+	m.registerer.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "agentrq_cluster_owned_accounts",
+		Help: "Accounts agentrq-rp routes to this instance.",
+	}, func() float64 { return float64(size()) }))
+}

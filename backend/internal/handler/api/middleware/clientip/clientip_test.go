@@ -164,3 +164,18 @@ func TestFromRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestTrusted(t *testing.T) {
+	r, err := New("10.0.0.0/8, 192.0.2.7", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ip, want := range map[string]bool{"10.9.9.9": true, "192.0.2.7": true, "192.0.2.8": false, "203.0.113.1": false} {
+		if got := r.Trusted(net.ParseIP(ip)); got != want {
+			t.Errorf("Trusted(%s) = %v", ip, got)
+		}
+	}
+	if r.Trusted(nil) {
+		t.Error("no address is trusted")
+	}
+}

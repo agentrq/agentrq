@@ -230,7 +230,9 @@ type (
 		// Telemetry says where recorded actions go: the database, which the
 		// stats pages read, and Prometheus, when it is enabled.
 		Telemetry TelemetryConfig `yaml:"telemetry"`
-		ConfigSvc config.Service  `yaml:"-"` // injected, not from YAML
+		// Cluster runs this instance as one of several behind agentrq-rp.
+		Cluster   ClusterConfig  `yaml:"cluster"`
+		ConfigSvc config.Service `yaml:"-"` // injected, not from YAML
 		// DB is the database Load opened and migrated; nil, New opens it.
 		DB dbconn.DBConn `yaml:"-"`
 		// AppConfig is the stored config Load read, for the admin pages; nil,
@@ -272,6 +274,8 @@ type (
 		db         dbconn.DBConn
 		drainDelay time.Duration
 		cancel     context.CancelFunc
+		// cluster is nil unless cluster mode is on.
+		cluster *clusterNode
 	}
 )
 
@@ -280,6 +284,9 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 	if err := applyLimits(cfg); err != nil {
+		return nil, err
+	}
+	if err := checkCluster(cfg, cfg.ConfigSvc); err != nil {
 		return nil, err
 	}
 	hookSettings, err := cfg.Hooks.Settings()
@@ -975,6 +982,20 @@ func New(cfg Config) (*App, error) {
 	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc)(finalRouter)
 	finalRouter = ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)(finalRouter)
 	finalRouter = clients.Middleware(finalRouter)
+	// Cluster mode only: off, there is no listener, set or middleware.
+	var cluster *clusterNode
+	if cfg.Cluster.Enabled {
+		if cluster, err = newClusterNode(cfg.Cluster, clients, metricsRegisterer); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if cancelOnErr != nil {
+				_ = cluster.listener.Close()
+			}
+		}()
+		// Outside clients.Middleware, so it sees the proxy's own address.
+		finalRouter = cluster.record(finalRouter)
+	}
 	if cfg.Sentry.Enabled {
 		finalRouter = reportPanics(finalRouter)
 	}
@@ -1006,8 +1027,12 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 
+	if cluster != nil {
+		cluster.serve()
+	}
+
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, probes: probes, memq: mqSvc, gitQueue: gitQueue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{cluster: cluster, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, probes: probes, memq: mqSvc, gitQueue: gitQueue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1307,6 +1332,11 @@ func (a *App) Shutdown(ctx context.Context) error {
 		a.taskListeners.Close()
 	}
 	err := a.server.Shutdown(ctx)
+	if a.cluster != nil {
+		if cerr := a.cluster.shutdown(ctx); cerr != nil {
+			zlog.Warn().Err(cerr).Msg("shutdown: the internal listener did not stop cleanly")
+		}
+	}
 	a.cancel()
 	if a.memq != nil {
 		if qerr := a.memq.Drain(ctx); qerr != nil {

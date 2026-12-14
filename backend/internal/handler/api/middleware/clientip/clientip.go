@@ -60,6 +60,11 @@ func New(trustedProxies, header string) (*Resolver, error) {
 	return r, nil
 }
 
+// Trusted reports whether peer is one of the trusted proxies.
+func (r *Resolver) Trusted(peer net.IP) bool {
+	return r.isTrusted(peer)
+}
+
 func (r *Resolver) isTrusted(ip net.IP) bool {
 	for _, n := range r.trusted {
 		if n.Contains(ip) {

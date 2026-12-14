@@ -1,0 +1,488 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package app
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
+	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
+	"github.com/agentrq/agentrq/backend/internal/service/clusterclient"
+	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/gofiber/fiber/v3"
+)
+
+const (
+	testClusterSecret  = "app-cluster-test-secret-0123456789abcdef"
+	testClusterAccount = "482467435371298817"
+)
+
+// clusterReady is what cluster mode needs besides its own block: Postgres
+// named in the config, every store in S3, and the bucket.
+var clusterReady = map[string][]byte{
+	"postgres":  []byte(`{"enabled":true}`),
+	"artifacts": []byte(`{"storage":"s3"}`),
+	"skills":    []byte(`{"storage":"s3"}`),
+	"pano":      []byte(`{"storage":"s3"}`),
+	"hooks":     []byte(`{"storage":"s3"}`),
+	"s3":        []byte(`{"endpoint":"http://127.0.0.1:1","bucket":"b","accessKey":"k","secretAccessKey":"s"}`),
+}
+
+func clusterBlock(addr string) ClusterConfig {
+	return ClusterConfig{Enabled: true, InstanceID: "agentrq-0", InternalAddr: addr, ProxyURL: "http://127.0.0.1:1", Secret: testClusterSecret}
+}
+
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	return addr
+}
+
+func listening(addr string) bool {
+	c, err := net.DialTimeout("tcp", addr, time.Second)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
+// clusterOn sets up a test app in cluster mode: the database is opened on
+// SQLite first, since the config now names Postgres, which New never opens
+// when it is handed a database.
+func clusterOn(t *testing.T, addr string) func(*Config) {
+	return func(cfg *Config) {
+		db, err := openMigratedDatabase(cfg.ConfigSvc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close(context.Background()) })
+		cfg.DB = db
+		svc, err := config.Overlay(cfg.ConfigSvc, clusterReady)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.ConfigSvc = svc
+		cfg.Idgen.Node = 7
+		cfg.Network.TrustedProxies = "127.0.0.1"
+		cfg.Prometheus = PrometheusConfig{Enabled: true, Token: testMetricsToken}
+		cfg.Cluster = clusterBlock(addr)
+	}
+}
+
+// The env vars reach the block, and a config with all cluster mode needs
+// passes.
+func TestClusterModeReadsItsEnvVars(t *testing.T) {
+	setConfigEnv(t)
+	t.Setenv("AGENTRQ_CLUSTER_ENABLED", "true")
+	t.Setenv("AGENTRQ_INSTANCE_ID", "agentrq-3")
+	t.Setenv("AGENTRQ_CLUSTER_INTERNAL_ADDR", "10.0.0.5:9090")
+	t.Setenv("AGENTRQ_CLUSTER_PROXY_URL", "http://rp.internal:9091")
+	t.Setenv("AGENTRQ_CLUSTER_SECRET", testClusterSecret)
+	t.Setenv("AGENTRQ_CLUSTER_SECRET_PREVIOUS", testClusterSecret+"-old")
+	cfg, err := LoadConfig(bundledConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ClusterConfig{Enabled: true, InstanceID: "agentrq-3", InternalAddr: "10.0.0.5:9090", ProxyURL: "http://rp.internal:9091", Secret: testClusterSecret, SecretPrevious: testClusterSecret + "-old"}
+	if cfg.Cluster != want {
+		t.Errorf("cluster = %+v", cfg.Cluster)
+	}
+	if err := checkClusterWith(t, nil, nil); err != nil {
+		t.Errorf("a ready cluster config: %v", err)
+	}
+}
+
+// Off by default.
+func TestClusterModeIsOffByDefault(t *testing.T) {
+	setConfigEnv(t)
+	cfg, err := LoadConfig(bundledConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Cluster != (ClusterConfig{}) {
+		t.Errorf("cluster = %+v", cfg.Cluster)
+	}
+}
+
+// Each refusal names the setting that is missing.
+func TestCheckClusterNamesWhatIsMissing(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		env    map[string]string
+		change map[string][]byte
+		want   string
+	}{
+		{name: "sqlite", change: map[string][]byte{"postgres": []byte(`{"enabled":false}`)}, want: "postgres.enabled (AGENTRQ_POSTGRES_ENABLED)"},
+		{name: "local artifacts", change: map[string][]byte{"artifacts": []byte(`{"storage":"local"}`)}, want: "artifacts.storage (AGENTRQ_ARTIFACTS_STORAGE) must be s3"},
+		{name: "local skills", change: map[string][]byte{"skills": []byte(`{"storage":"local"}`)}, want: "skills.storage (AGENTRQ_SKILLS_STORAGE)"},
+		{name: "local pano", change: map[string][]byte{"pano": []byte(`{"storage":""}`)}, want: "pano.storage (AGENTRQ_PANO_STORAGE)"},
+		{name: "local hooks", change: map[string][]byte{"hooks": []byte(`{"storage":"local"}`)}, want: "hooks.storage (AGENTRQ_HOOKS_STORAGE)"},
+		{name: "no bucket", change: map[string][]byte{"s3": []byte(`{"endpoint":"http://127.0.0.1:1","bucket":""}`)}, want: "s3.endpoint and s3.bucket"},
+		{name: "no node", env: map[string]string{"MONOFLAKE_NODE": ""}, want: "idgen.node (MONOFLAKE_NODE)"},
+		{name: "no instance id", env: map[string]string{"AGENTRQ_INSTANCE_ID": " "}, want: "cluster.instanceId (AGENTRQ_INSTANCE_ID)"},
+		{name: "no secret", env: map[string]string{"AGENTRQ_CLUSTER_SECRET": ""}, want: "cluster.secret (AGENTRQ_CLUSTER_SECRET) must be at least 32 bytes"},
+		{name: "short secret", env: map[string]string{"AGENTRQ_CLUSTER_SECRET": strings.Repeat("s", 31)}, want: "cluster.secret (AGENTRQ_CLUSTER_SECRET)"},
+		{name: "short previous", env: map[string]string{"AGENTRQ_CLUSTER_SECRET_PREVIOUS": "old"}, want: "cluster.secretPrevious (AGENTRQ_CLUSTER_SECRET_PREVIOUS)"},
+		{name: "no internal address", env: map[string]string{"AGENTRQ_CLUSTER_INTERNAL_ADDR": ""}, want: "cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR)"},
+		{name: "no port", env: map[string]string{"AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5"}, want: "cluster.internalAddr"},
+		{name: "no proxy", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": ""}, want: "cluster.proxyUrl (AGENTRQ_CLUSTER_PROXY_URL)"},
+		{name: "proxy not http", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "rp.internal:9091"}, want: "cluster.proxyUrl"},
+		{name: "proxy not a URL", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://bad\x7f"}, want: "cluster.proxyUrl"},
+		{name: "a 32-byte secret is enough", env: map[string]string{"AGENTRQ_CLUSTER_SECRET": strings.Repeat("s", 32), "AGENTRQ_CLUSTER_SECRET_PREVIOUS": strings.Repeat("p", 32)}},
+		{name: "https proxy", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "https://rp.internal"}},
+		{name: "store name in any case", change: map[string][]byte{"hooks": []byte(`{"storage":" S3 "}`)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkClusterWith(t, tc.env, tc.change)
+			if tc.want == "" {
+				if err != nil {
+					t.Errorf("refused: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.HasPrefix(err.Error(), "cluster: ") || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// checkClusterWith is checkClusterConfig with env changed after the ready
+// env is set.
+func checkClusterWith(t *testing.T, env map[string]string, change map[string][]byte) error {
+	t.Helper()
+	setConfigEnv(t)
+	t.Setenv("MONOFLAKE_NODE", "7")
+	t.Setenv("AGENTRQ_CLUSTER_ENABLED", "true")
+	t.Setenv("AGENTRQ_INSTANCE_ID", "agentrq-0")
+	t.Setenv("AGENTRQ_CLUSTER_INTERNAL_ADDR", "10.0.0.5:9090")
+	t.Setenv("AGENTRQ_CLUSTER_PROXY_URL", "http://rp.internal:9091")
+	t.Setenv("AGENTRQ_CLUSTER_SECRET", testClusterSecret)
+	for k, v := range env {
+		t.Setenv(k, v)
+	}
+	blocks := map[string][]byte{}
+	for k, v := range clusterReady {
+		blocks[k] = v
+	}
+	for k, v := range change {
+		blocks[k] = v
+	}
+	svc, err := config.Overlay(bundledConfig(t), blocks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return checkConfig(svc)
+}
+
+type failingPopulate struct {
+	config.Service
+	key string
+}
+
+func (f failingPopulate) Populate(key string, dst any) error {
+	if key == f.key {
+		return errors.New("bad yaml")
+	}
+	return f.Service.Populate(key, dst)
+}
+
+// A block checkCluster cannot read is named.
+func TestCheckClusterNamesABlockItCannotRead(t *testing.T) {
+	setConfigEnv(t)
+	base := bundledConfig(t)
+	cfg := Config{Cluster: clusterBlock("10.0.0.5:9090")}
+	cfg.Idgen.Node = 7
+	ready, _ := config.Overlay(base, clusterReady)
+	for key, want := range map[string]string{"postgres": "cluster: postgres: bad yaml", "skills": "cluster: skills: bad yaml", "s3": "cluster: s3.endpoint and s3.bucket"} {
+		if err := checkCluster(cfg, failingPopulate{ready, key}); err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: %v", key, err)
+		}
+	}
+	if err := checkCluster(cfg, ready); err != nil {
+		t.Errorf("ready: %v", err)
+	}
+}
+
+// Cluster mode off: no listener opens even with an address set, nothing of
+// it is wired, /internal/v1/* is not served, and a stamped account is not
+// recorded anywhere.
+func TestClusterModeOffAddsNothing(t *testing.T) {
+	addr := freeAddr(t)
+	a := newTestApp(t, func(cfg *Config) {
+		cfg.Cluster = clusterBlock(addr)
+		cfg.Cluster.Enabled = false
+		cfg.Network.TrustedProxies = "127.0.0.1"
+	})
+	if a.cluster != nil {
+		t.Fatal("cluster mode off built the cluster node")
+	}
+	if listening(addr) {
+		t.Errorf("something listens on %s", addr)
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatalf("the internal address is taken: %v", err)
+	}
+	_ = ln.Close()
+	for _, path := range []string{"/internal/v1/ping", "/api/v1/events/stream"} {
+		code, body := proxiedGet(t, a, path)
+		if strings.Contains(body, `"instanceId"`) {
+			t.Errorf("GET %s = %d %s: the ping is served", path, code, body)
+		}
+	}
+}
+
+// proxiedGet sends a request as the trusted proxy would: from 127.0.0.1,
+// for a client it names in X-Real-IP, stamped with the account.
+func proxiedGet(t *testing.T, a *App, path string) (int, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil)
+	req.RemoteAddr = "127.0.0.1:40000"
+	req.Header.Set("X-Real-IP", "203.0.113.5")
+	req.Header.Set(clusterauth.HeaderAccount, testClusterAccount)
+	ctx, cancel := context.WithTimeout(req.Context(), 300*time.Millisecond)
+	defer cancel()
+	rec := httptest.NewRecorder()
+	a.server.(http.Handler).ServeHTTP(rec, req.WithContext(ctx))
+	body, _ := io.ReadAll(rec.Body)
+	return rec.Code, string(body)
+}
+
+// Cluster mode on, end to end: the internal listener answers a signed ping
+// and refuses an unsigned one, counting it; an account the proxy stamps is
+// recorded, on a mux route and a Fiber route alike, and from the trusted
+// proxy only; the metrics show both; shutdown closes the internal port.
+func TestClusterModeOn(t *testing.T) {
+	a, err := New(testConfig(t, clusterOn(t, "127.0.0.1:0")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	t.Cleanup(func() {
+		if !stopped {
+			_ = a.Shutdown(context.Background())
+		}
+	})
+	if a.cluster == nil {
+		t.Fatal("cluster mode on built no node")
+	}
+	addr := a.cluster.listener.Addr().String()
+
+	signer := clusterauth.New(clusterauth.Params{Secret: testClusterSecret, From: "proxy:rp-0"})
+	ping := func(signed bool) (int, string) {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+addr+"/internal/v1/ping", nil)
+		if signed {
+			req.Header = signer.Sign(context.Background(), http.MethodGet, "/internal/v1/ping", "", nil)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(body)
+	}
+	// The listener may still be starting.
+	deadline := time.Now().Add(5 * time.Second)
+	for !listening(addr) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if code, body := ping(true); code != http.StatusOK || body != `{"instanceId":"agentrq-0","protocol":"1"}` {
+		t.Errorf("signed ping = %d %s", code, body)
+	}
+	if code, body := ping(false); code != http.StatusUnauthorized || body != "" {
+		t.Errorf("unsigned ping = %d %q", code, body)
+	}
+
+	// Not on the public router, in cluster mode either.
+	if _, body := proxiedGet(t, a, "/internal/v1/ping"); strings.Contains(body, `"instanceId"`) {
+		t.Errorf("the public router serves the ping: %s", body)
+	}
+	a.cluster.owned.Release(482467435371298817)
+	// The account stream is a mux route, ahead of Fiber.
+	proxiedGet(t, a, "/api/v1/events/stream")
+	if !a.cluster.owned.Owns(482467435371298817) {
+		t.Error("an SSE route did not record the account")
+	}
+	a.cluster.owned.Release(482467435371298817)
+	proxiedGet(t, a, "/api/v1/workspaces")
+	if !a.cluster.owned.Owns(482467435371298817) {
+		t.Error("a Fiber route did not record the account")
+	}
+	// Anyone but the proxy is not believed.
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/workspaces", nil)
+	req.RemoteAddr = "198.51.100.7:40000"
+	req.Header.Set(clusterauth.HeaderAccount, "99")
+	a.server.(http.Handler).ServeHTTP(httptest.NewRecorder(), req)
+	if a.cluster.owned.Owns(99) {
+		t.Error("an account from an untrusted peer was recorded")
+	}
+
+	// The metrics: the owned set's size, the refusal by reason.
+	scrape := httptest.NewRequest(http.MethodGet, "http://localhost/metrics?prometheus_token="+testMetricsToken, nil)
+	rec := httptest.NewRecorder()
+	a.server.(http.Handler).ServeHTTP(rec, scrape)
+	metrics := rec.Body.String()
+	for _, want := range []string{
+		"agentrq_cluster_owned_accounts{app_version=",
+		`agentrq_cluster_internal_refusals_total{app_version=`,
+		`reason="missing"} 1`,
+	} {
+		if !strings.Contains(metrics, want) {
+			t.Errorf("metrics lack %s", want)
+		}
+	}
+	if !regexp.MustCompile(`(?m)^agentrq_cluster_owned_accounts\{[^}]*\} 1$`).MatchString(metrics) {
+		t.Errorf("owned accounts not exported as 1")
+	}
+
+	// The client for the proxy is built, and counts what it does.
+	if _, err := a.cluster.proxy.Route(context.Background(), clusterclient.Request{Account: testClusterAccount, Path: "/internal/v1/deliver"}); err == nil {
+		t.Error("a call to a proxy that is not there succeeded")
+	}
+
+	if err := a.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stopped = true
+	if listening(addr) {
+		t.Errorf("the internal listener still answers on %s after shutdown", addr)
+	}
+}
+
+// Without prometheus, cluster mode counts nothing and needs no registry.
+func TestClusterMetricsWithoutPrometheus(t *testing.T) {
+	m := newClusterMetrics(nil)
+	m.refused(clusterauth.ReasonSkew)
+	m.proxyCall("ok", time.Second)
+	m.ownedSize(func() int { t.Error("read the size with no registry"); return 0 })
+}
+
+// A taken internal address stops the start.
+func TestATakenInternalAddressStopsTheStart(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if _, err := New(testConfig(t, clusterOn(t, ln.Addr().String()))); err == nil || !strings.HasPrefix(err.Error(), "cluster: listen on cluster.internalAddr: ") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// New refuses cluster mode as checkConfig does.
+func TestNewRefusesAClusterModeItCannotRun(t *testing.T) {
+	_, err := New(testConfig(t, func(cfg *Config) { cfg.Cluster = clusterBlock("127.0.0.1:0") }))
+	if err == nil || !strings.Contains(err.Error(), "postgres.enabled") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// A start that fails after the internal address is bound lets it go.
+func TestAFailedStartReleasesTheInternalAddress(t *testing.T) {
+	failing := errors.New("will not start")
+	withAddOns(t, addon.AddOn{Name: "stubborn", Block: "stubborn", Build: func(addon.Host) (addon.Parts, error) {
+		return addon.Parts{Start: func(context.Context) error { return failing }}, nil
+	}})
+	addr := freeAddr(t)
+	_, err := New(testConfig(t, clusterOn(t, addr), func(cfg *Config) {
+		svc, err := config.Overlay(cfg.ConfigSvc, map[string][]byte{"stubborn": []byte("enabled: true\n")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.ConfigSvc = svc
+	}))
+	if !errors.Is(err, failing) {
+		t.Fatalf("err = %v", err)
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatalf("the internal address is still taken: %v", err)
+	}
+	_ = ln.Close()
+}
+
+// A listener that cannot serve is logged, not a panic.
+func TestAnInternalListenerThatCannotServeReturns(t *testing.T) {
+	clients, _ := clientip.New("", "")
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = n.listener.Close()
+	n.listener = brokenListener{n.listener}
+	done := make(chan struct{})
+	go func() { n.listen(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("listen on a closed listener did not return")
+	}
+}
+
+// brokenListener fails every accept with an error that is not a close.
+type brokenListener struct{ net.Listener }
+
+func (brokenListener) Accept() (net.Conn, error) { return nil, errors.New("accept failed") }
+
+// An internal call still running when the shutdown deadline passes does not
+// fail the shutdown: it is logged, and the rest of the shutdown goes on.
+func TestShutdownGoesOnPastASlowInternalCall(t *testing.T) {
+	clients, _ := clientip.New("", "")
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	entered := make(chan struct{})
+	n.internal.Get("/internal/v1/slow", func(c fiber.Ctx) error {
+		close(entered)
+		<-release
+		return nil
+	})
+	n.serve()
+	addr := n.listener.Addr().String()
+	for deadline := time.Now().Add(5 * time.Second); !listening(addr) && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	signer := clusterauth.New(clusterauth.Params{Secret: testClusterSecret, From: "proxy:rp-0"})
+	req, _ := http.NewRequest(http.MethodGet, "http://"+addr+"/internal/v1/slow", nil)
+	req.Header = signer.Sign(context.Background(), http.MethodGet, "/internal/v1/slow", "", nil)
+	go func() {
+		if res, err := http.DefaultClient.Do(req); err == nil {
+			res.Body.Close()
+		}
+	}()
+	<-entered
+	defer close(release)
+
+	var got steps
+	a := &App{server: &orderedServer{steps: &got}, cluster: n, cancel: func() { got = append(got, "cancel app context") }}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if err := a.Shutdown(ctx); err != nil {
+		t.Errorf("Shutdown = %v", err)
+	}
+	if strings.Join(got, ",") != "drain http,cancel app context" {
+		t.Errorf("steps %v", got)
+	}
+}
