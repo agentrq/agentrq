@@ -19,6 +19,7 @@ package addon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/mail"
@@ -96,6 +97,11 @@ type Host struct {
 	// LicenseKey is the server's own license key, as its admin saved it:
 	// the key an add-on whose own key is empty checks instead.
 	LicenseKey string
+	// LicenseEdition is the license the admin chose the server runs under:
+	// agplv3, polyform-noncommercial or commercial, and empty until one is
+	// chosen. Like LicenseKey, it is read when the add-on is built: a change
+	// reaches the add-on at the next start.
+	LicenseEdition string
 	// UserID is the signed-in user's id, in a request to one of the add-on's
 	// routes.
 	UserID func(c fiber.Ctx) string
@@ -191,6 +197,11 @@ var (
 	mu       sync.Mutex
 	registry []AddOn
 )
+
+// ErrNotLicensed is what Build answers, wrapped with the reason, when the
+// server's license does not cover the add-on: the server starts without it
+// and logs why, where any other error from Build stops the start.
+var ErrNotLicensed = errors.New("not licensed")
 
 var (
 	namePattern      = regexp.MustCompile(`^[a-z][a-z0-9]{0,30}$`)

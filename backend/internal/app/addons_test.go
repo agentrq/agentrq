@@ -7,6 +7,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -281,6 +282,14 @@ func TestBuildAddOns(t *testing.T) {
 	withAddOns(t, addon.AddOn{Name: "broken", Block: "broken", Build: func(addon.Host) (addon.Parts, error) { return addon.Parts{}, failing }})
 	if _, err := buildAddOns(svc, noHost); !errors.Is(err, failing) || !strings.HasPrefix(err.Error(), "add-on broken: ") {
 		t.Errorf("a build that fails: %v", err)
+	}
+	// One the license does not cover stays off, and the server starts.
+	unlicensed := func(addon.Host) (addon.Parts, error) {
+		return addon.Parts{}, fmt.Errorf("the server runs as agplv3: %w", addon.ErrNotLicensed)
+	}
+	withAddOns(t, addon.AddOn{Name: "broken", Block: "broken", Build: unlicensed}, addon.AddOn{Name: "on", Block: "on", Build: probeBuild})
+	if built, err := buildAddOns(svc, noHost); err != nil || len(built) != 1 || built[0].name != "on" {
+		t.Errorf("an unlicensed add-on: built %v, %v", built, err)
 	}
 	withAddOns(t, addon.AddOn{Name: "listy", Block: "listy", Build: probeBuild})
 	if _, err := buildAddOns(svc, noHost); err == nil {

@@ -32,13 +32,13 @@ func TestLicenseSavedTakesTheLicenseBlockAtOnce(t *testing.T) {
 }
 
 func TestAddOnsGetTheServersLicenseKey(t *testing.T) {
-	if licenseKey(nil) != "" {
-		t.Fatal("a key without a license")
+	if licenseKey(nil) != "" || licenseEdition(nil) != "" {
+		t.Fatal("a key or edition without a license")
 	}
 	s := &addOnServices{storageDir: t.TempDir()}
 	s.cfg.LicenseSvc = license.New(license.Config{Edition: license.Commercial, Key: " jwt "}, "", nil)
 	h, err := s.host(addon.AddOn{Name: "notes"})
-	if err != nil || h.LicenseKey != "jwt" {
-		t.Fatalf("key %q, %v", h.LicenseKey, err)
+	if err != nil || h.LicenseKey != "jwt" || h.LicenseEdition != "commercial" {
+		t.Fatalf("key %q, edition %q, %v", h.LicenseKey, h.LicenseEdition, err)
 	}
 }

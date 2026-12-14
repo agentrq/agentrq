@@ -416,7 +416,6 @@ type Repository interface {
 	BackfillTaskLatency(ctx context.Context, hourCut, dayCut int64) (int, error)
 	FindUserByEmail(ctx context.Context, email string) (model.User, error)
 	CreateUser(ctx context.Context, u model.User) (model.User, error)
-	CountUsers(ctx context.Context) (int64, error)
 	LicenseSeats(ctx context.Context, email string, now time.Time) (int64, bool, error)
 	UpdateUser(ctx context.Context, u model.User) (model.User, error)
 	GetNextTask(ctx context.Context, workspaceID int64, userID int64) (model.Task, error)
@@ -2183,18 +2182,20 @@ func (r *repository) CreateUser(ctx context.Context, u model.User) (model.User, 
 	return u, nil
 }
 
-// CountUsers counts the server's accounts.
-func (r *repository) CountUsers(ctx context.Context) (int64, error) {
+// countUsers counts the server's accounts.
+func (r *repository) countUsers(ctx context.Context) (int64, error) {
 	var n int64
 	err := r.conn(ctx).Model(&model.User{}).Count(&n).Error
 	return n, err
 }
 
-// LicenseSeats counts the seats a license's user limit holds: the accounts,
-// and the addresses with an open invitation and no account yet. It says too
-// whether email, lowercase as invitations keep it, has an account.
+// LicenseSeats counts the seats a license's user limit holds apart from
+// email's own: the accounts, and the other addresses with an open invitation
+// and no account yet. Email, lowercase as invitations keep it, is left out,
+// so an account or invitation for it is room the same seat already holds.
+// It says too whether email has an account.
 func (r *repository) LicenseSeats(ctx context.Context, email string, now time.Time) (int64, bool, error) {
-	users, err := r.CountUsers(ctx)
+	users, err := r.countUsers(ctx)
 	if err != nil {
 		return 0, false, err
 	}
@@ -2204,7 +2205,7 @@ func (r *repository) LicenseSeats(ctx context.Context, email string, now time.Ti
 	}
 	var invited int64
 	err = r.conn(ctx).Model(&model.TeamInvitation{}).
-		Where("expires_at > ? AND "+pendingInvitation+" AND email NOT IN (SELECT LOWER(email) FROM users WHERE email IS NOT NULL)", now).
+		Where("expires_at > ? AND email <> ? AND "+pendingInvitation+" AND email NOT IN (SELECT LOWER(email) FROM users WHERE email IS NOT NULL)", now, email).
 		Distinct("email").Count(&invited).Error
 	if err != nil {
 		return 0, false, err
