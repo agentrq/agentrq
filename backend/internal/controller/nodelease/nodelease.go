@@ -201,10 +201,13 @@ func Holder(instanceID string, hostname func() (string, error)) (string, error) 
 		return id, nil
 	}
 	host, err := hostname()
-	if err != nil || strings.TrimSpace(host) == "" {
-		return "", fmt.Errorf("%w: %v", ErrNoHolder, err)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNoHolder, err)
 	}
-	return strings.TrimSpace(host), nil
+	if host = strings.TrimSpace(host); host == "" {
+		return "", fmt.Errorf("%w: the host name is empty", ErrNoHolder)
+	}
+	return host, nil
 }
 
 // CheckNode is the last word on a number before idgen gets it.
@@ -349,6 +352,9 @@ func (l *lease) Mint(ids idgen.Service) idgen.Service {
 // renewal period for a renewal, which a process waking from a pause sends
 // at once, and then refuses: a panic, which a request's recover turns into
 // an error, as an id it might share with another instance is worse.
+//
+// The check is made again after minting: a process paused between the first
+// check and the mint wakes past its deadline, and its id is thrown away.
 func (l *lease) NextID() int64 {
 	if !l.valid() {
 		l.awaitRenewal()
@@ -356,7 +362,11 @@ func (l *lease) NextID() int64 {
 			panic(ErrLeaseExpired)
 		}
 	}
-	return l.ids.NextID()
+	id := l.ids.NextID()
+	if !l.valid() {
+		panic(ErrLeaseExpired)
+	}
+	return id
 }
 
 // valid is whether the lease is surely still this instance's.

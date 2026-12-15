@@ -186,3 +186,38 @@ func TestPGClusterModeNamesTheInstanceAfterTheLeasedNode(t *testing.T) {
 		t.Errorf("restart: node %d, id %q; want %d, %q", b.lease.Lease().Node, b.cluster.instanceID, node, a.cluster.instanceID)
 	}
 }
+
+// With cluster mode off, a lease table left by an earlier cluster run is
+// never read or written: a configured node another holder has live in it
+// starts as before, and the row is untouched.
+func TestPGClusterModeOffIgnoresALeaseTable(t *testing.T) {
+	dsn := freshPostgres(t)
+	db := openPostgres(t, dsn)
+	if err := leaserepo.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO cluster_node_leases (node, holder, token, expires_at) VALUES (7, 'elsewhere', 't', now() + interval '1 hour')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	row := func() string {
+		var s string
+		if err := db.Raw(`SELECT string_agg(concat_ws(',', node, holder, token, expires_at, released_at, pinned), ';') FROM cluster_node_leases`).Scan(&s).Error; err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := row()
+	a, err := New(testConfig(t, onPostgres(t, dsn, map[string][]byte{}), func(cfg *Config) { cfg.Idgen.Node = 7 }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.lease != nil {
+		t.Fatal("cluster mode off holds a node lease")
+	}
+	if err := a.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if after := row(); after != before {
+		t.Errorf("the lease table changed: %q, was %q", after, before)
+	}
+}

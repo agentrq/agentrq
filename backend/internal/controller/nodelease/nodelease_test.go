@@ -238,13 +238,44 @@ func TestHolder(t *testing.T) {
 	if got, err := Holder(" ", host); err != nil || got != "box-1" {
 		t.Errorf("host name: %q, %v", got, err)
 	}
-	for _, broken := range []func() (string, error){
-		func() (string, error) { return "", errDown },
-		func() (string, error) { return "  ", nil },
-	} {
-		if _, err := Holder("", broken); !errors.Is(err, ErrNoHolder) {
-			t.Errorf("no host name: %v", err)
-		}
+	if _, err := Holder("", func() (string, error) { return "", errDown }); !errors.Is(err, ErrNoHolder) || !errors.Is(err, errDown) {
+		t.Errorf("host name failing: %v", err)
+	}
+	_, err := Holder("", func() (string, error) { return "  ", nil })
+	if want := string(ErrNoHolder) + ": the host name is empty"; err == nil || err.Error() != want {
+		t.Errorf("empty host name: %v, want %q", err, want)
+	}
+}
+
+// pausingIDs is an idgen whose mint takes pause on the clock: a process
+// frozen between NextID's check and its mint.
+type pausingIDs struct {
+	c     *fakeClock
+	pause time.Duration
+}
+
+func (p pausingIDs) NextID() int64 {
+	p.c.move(time.Millisecond, p.pause)
+	return 1
+}
+
+// A process frozen after NextID's check but before its mint wakes past the
+// deadline: the id it minted is thrown away, never returned.
+func TestAProcessFrozenMidMintReturnsNoID(t *testing.T) {
+	c := newFakeClock()
+	l, _ := heldLease(t, &fakeRepo{err: errDown}, c)
+	c.advance(24 * time.Second)
+	l.Mint(pausingIDs{c: c, pause: time.Hour})
+	if !refuses(l) {
+		t.Error("returned an id minted past the deadline")
+	}
+
+	// A mint that lands before the deadline is returned.
+	c = newFakeClock()
+	l, _ = heldLease(t, &fakeRepo{err: errDown}, c)
+	l.Mint(pausingIDs{c: c, pause: time.Second})
+	if refuses(l) {
+		t.Error("refused an id minted 1 s after the claim")
 	}
 }
 
