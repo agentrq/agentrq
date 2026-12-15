@@ -102,3 +102,14 @@ type ClusterMember struct {
 	UpstreamAddr string
 	InternalAddr string
 }
+
+// ClusterNodeLease is the idgen node number this instance holds in the
+// database, in cluster mode: leased, or registered from idgen.node.
+type ClusterNodeLease struct {
+	// Node is 1-1023.
+	Node uint16
+	// Holder names this host: cluster.instanceId, else the host name.
+	Holder string
+	// Pinned is true for a number idgen.node set, false for a leased one.
+	Pinned bool
+}

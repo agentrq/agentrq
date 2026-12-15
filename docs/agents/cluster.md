@@ -62,8 +62,9 @@ serves, and the signed calls it accepts.
   never every interface (`newClusterNode` refuses a port alone). Detection
   runs in `New` only: `checkCluster`, run on an admin save too, must not do
   DNS. Never wrap the DSN parser's error: it may quote the password.
-- **The instance id defaults to `node-<idgen.node>`** (`processInstanceID`),
-  the node cluster mode already demands be unique. The cluster, paired
+- **The instance id defaults to `node-<node>`** (`processInstanceID`), the
+  node held in the database (node leases, below), so unique among live
+  instances and kept by a host across restarts. The cluster, paired
   machines and site tools all read that one id; with cluster mode off it is
   `instanceID`'s, as before. Every beat takes the row only when it holds
   this instance's addresses or is stale, in one statement: a first beat
@@ -173,9 +174,38 @@ serves, and the signed calls it accepts.
 - **A daemon connect without `X-AgentRQ-User-Id` is 401**, before the
   handler, as the proxy answers it: served here, the machine would register
   on an instance its owner's pages never reach. Off, it is served as before.
+- **Node leases** (`controller/nodelease` on `repository/nodelease`; `app`
+  only claims before `idgen.New`, starts, and releases at shutdown), on
+  Postgres only: every host runs the same config, so `idgen.node`
+  (`MONOFLAKE_NODE`) is optional.
+  - Unset, the instance leases a number from the logged
+    `cluster_node_leases` before `idgen.New`; set, it registers exactly that
+    one, `pinned`, and is refused while another holder has it live or in
+    quarantine. Leasing never picks a pinned number, so a hand-set host and
+    a leased one never collide.
+  - **A number is always 1-1023, checked three times**: the pick reads only
+    `generate_series(1, 1023)`, the column has a `CHECK`, and
+    `nodelease.CheckNode` refuses anything else before `idgen.New`. Never let
+    0 or 1024+ through: monoflake keeps 10 bits, so 1025 mints node 1's ids.
+    All 1023 held stops the start; nothing wraps or is reused early.
+  - Claims run in one transaction under `pg_advisory_xact_lock(lockKey)`,
+    and the claim's `ON CONFLICT … WHERE` refuses a live row and another
+    holder's row until `expires_at` + 10 min (database clock). The holder is
+    `cluster.instanceId`, else the host name: a restart gets its number back
+    (a clean stop sets `released_at`, which frees it at once for its own
+    holder only); after a kill -9 it waits up to TTL + margin for its old
+    lease to lapse, and a row still renewed after that is a live sibling on
+    the same host, so it takes a fresh number.
+  - TTL 30 s, renewed every 3 s by token. **`NextID` refuses (panics) once
+    25 s passed since the last renewal that landed was sent**, on the
+    monotonic or the wall clock, whichever is later: the monotonic clock
+    stops while a VM is suspended. **The instance exits 1 when a renewal
+    finds the row another token's, or renewals failed until that
+    deadline**: another instance may mint with that number from then on.
+    Released last in `Shutdown`, before the database closes.
 - **Metrics** are `agentrq_cluster_*` (membership: `heartbeats_total`,
   `members_lock_held`, `member_lists_published_total`, `fences_total`,
-  `fenced`), built in `newClusterMetrics`, which
+  `fenced`; the lease: `node`, `node_lease_renewals_failed_total`), built in `newClusterMetrics`, which
   `New` calls only in cluster mode: a nil `*clusterMetrics` is how a piece
   built before the node knows cluster mode is off.
 - **Counts across instances never fail.** `/pub/stats` re-reads its totals

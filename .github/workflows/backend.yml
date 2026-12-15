@@ -104,6 +104,7 @@ jobs:
       - name: Test
         run: |
           go test ./internal/app/
+          go test ./internal/repository/nodelease/ ./internal/controller/nodelease/
           go test ./internal/repository/base/ -run 'TaskChanges|CountNewMessages|StatusChanges|EditMessage|AnswerCard'
         working-directory: backend
         env:
