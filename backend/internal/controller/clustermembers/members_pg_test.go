@@ -77,6 +77,7 @@ func TestListFollowsTheLiveSet(t *testing.T) {
 	if c.holding.Load() {
 		quiet, b = b, c
 	}
+	stoppedDB := databaseNow(t, db)
 	quiet.halt()
 	stopped := time.Now()
 	var without storedList
@@ -95,6 +96,8 @@ func TestListFollowsTheLiveSet(t *testing.T) {
 	if since := without.Published.Sub(lastSeen); since < fastMembers.Live {
 		t.Errorf("left out %s after its last beat, before %s", since, fastMembers.Live)
 	}
+	// Main's waits bounded these; the bounds stay, on the database's times.
+	tookAtMost(t, quiet.self.ID+" out of a published list", stoppedDB, without.Published, 3*time.Second)
 	t.Logf("left out of a published list %s after it stopped", time.Since(stopped))
 	if got := ids(inForce(t, a)); !slices.Contains(got, quiet.self.ID) && time.Now().Before(without.EffectiveAt.Add(-50*time.Millisecond)) {
 		t.Errorf("the list without it is in force early: %v", got)
@@ -102,6 +105,7 @@ func TestListFollowsTheLiveSet(t *testing.T) {
 	waitFor(t, "the list without it in force", func() bool { got, ok := polledIDs(t, a); return ok && !slices.Contains(got, quiet.self.ID) })
 
 	// A draining instance beats on, and leaves the list.
+	drainedDB, drainedEpoch := databaseNow(t, db), lastEpoch(t, db)
 	b.Drain(context.Background())
 	var draining bool
 	if err := db.QueryRow(`SELECT draining FROM cluster_instances WHERE instance_id = $1`, b.self.ID).Scan(&draining); err != nil || !draining {
@@ -111,11 +115,30 @@ func TestListFollowsTheLiveSet(t *testing.T) {
 	if err := db.QueryRow(`SELECT draining FROM cluster_instances WHERE instance_id = $1 AND last_seen > now() - interval '1 second'`, b.self.ID).Scan(&draining); err != nil || !draining {
 		t.Errorf("a draining instance stopped beating: %v, %v", draining, err)
 	}
+	if l, ok := firstList(readLists(t, db), drainedEpoch, func(l storedList) bool { return !strings.Contains(l.Members, `"b"`) }); !ok {
+		t.Error("no list left the draining instance out")
+	} else {
+		tookAtMost(t, "only a in force", drainedDB, l.EffectiveAt, 3*time.Second)
+	}
 
 	// A new instance joins.
+	joinedDB, joinedEpoch := databaseNow(t, db), lastEpoch(t, db)
 	d := startMember(t, dsn, "d", fastMembers)
 	waitFor(t, "a and d in force", func() bool { got, ok := polledIDs(t, a); return ok && slices.Equal(got, []string{"a", "d"}) })
 	waitFor(t, "d serving", func() bool { return !d.fenced.Load() })
+	withD, ok := firstList(readLists(t, db), joinedEpoch, func(l storedList) bool { return strings.Contains(l.Members, `"d"`) })
+	if !ok {
+		t.Fatal("no list named the new instance")
+	}
+	tookAtMost(t, "a and d in force", joinedDB, withD.EffectiveAt, 3*time.Second)
+	// d unfenced, by the database's clock, at the list's time or after,
+	// within main's second.
+	lo, hi := dbClock(t, db)
+	unfenced := d.metrics.lastUnfence()
+	if unfenced.Add(hi).Before(withD.EffectiveAt) {
+		t.Errorf("d served %s before its list was in force", withD.EffectiveAt.Sub(unfenced.Add(hi)))
+	}
+	tookAtMost(t, "d serving", withD.EffectiveAt, unfenced.Add(lo), time.Second)
 
 	// Every list read before is still there as it was, the numbers follow
 	// one another, and each took effect Lead after its publication.
@@ -156,6 +179,7 @@ func TestFenceAtTheSwitch(t *testing.T) {
 		t.Fatalf("fences before = %v", got)
 	}
 
+	drainedDB := databaseNow(t, a.pool.DB)
 	b.Drain(context.Background())
 	var next storedList
 	waitFor(t, "a list without b", func() bool {
@@ -182,6 +206,7 @@ func TestFenceAtTheSwitch(t *testing.T) {
 	if latest < -2*fastMembers.Tick || earliest > 2*fastMembers.Tick {
 		t.Errorf("fenced between %s and %s before the switch", earliest, latest)
 	}
+	tookAtMost(t, "a list without b", drainedDB, next.Published, 3*time.Second)
 	if b.owned.Owns(42) || b.owned.Len() != 0 {
 		t.Error("a fenced instance still owns its account")
 	}
@@ -198,8 +223,11 @@ func TestFenceAtTheSwitch(t *testing.T) {
 
 	// Back from draining, b is listed again, and serves once that list is
 	// in force.
+	backDB := databaseNow(t, a.pool.DB)
 	b.draining.Store(false)
 	waitFor(t, "b serving again", func() bool { return !b.fenced.Load() })
+	lo, _ := dbClock(t, a.pool.DB)
+	tookAtMost(t, "b serving again", backDB, b.metrics.lastUnfence().Add(lo), 3*time.Second)
 	if !slices.Contains(ids(inForce(t, a)), "b") {
 		t.Error("b serves outside the list in force")
 	}

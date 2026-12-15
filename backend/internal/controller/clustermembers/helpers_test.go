@@ -50,8 +50,9 @@ type fakeMetrics struct {
 	publishes          int
 	fences             map[string]int
 	fenced, fencedSeen bool
-	// fencedAt is when the last fence was counted, as the fence ran.
-	fencedAt time.Time
+	// fencedAt is when the last fence was counted, as the fence ran;
+	// unfencedAt the same for the last unfence.
+	fencedAt, unfencedAt time.Time
 }
 
 func newFakeMetrics() *fakeMetrics { return &fakeMetrics{fences: map[string]int{}} }
@@ -88,6 +89,15 @@ func (m *fakeMetrics) FencedNow(fenced bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.fenced, m.fencedSeen = fenced, true
+	if !fenced {
+		m.unfencedAt = time.Now()
+	}
+}
+
+func (m *fakeMetrics) lastUnfence() time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.unfencedAt
 }
 
 func (m *fakeMetrics) fenceCount(reason string) int {
@@ -273,6 +283,60 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// dbClock is the database's clock against this one, from one read: a local
+// moment l was, by the database's clock, between l+lo and l+hi.
+func dbClock(t *testing.T, db *sql.DB) (lo, hi time.Duration) {
+	t.Helper()
+	sent := time.Now()
+	var now time.Time
+	if err := db.QueryRow(`SELECT now()`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	received := time.Now()
+	return now.Sub(received), now.Sub(sent)
+}
+
+// databaseNow is the database's now().
+func databaseNow(t *testing.T, db *sql.DB) time.Time {
+	t.Helper()
+	var now time.Time
+	if err := db.QueryRow(`SELECT now()`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	return now
+}
+
+// tookAtMost fails when what, from from to to by the database's clock,
+// took longer than limit: the bound a wait once had, asserted on when
+// things happened rather than on when a poll saw them.
+func tookAtMost(t *testing.T, what string, from, to time.Time, limit time.Duration) {
+	t.Helper()
+	if took := to.Sub(from); took > limit {
+		t.Errorf("%s took %s, more than %s", what, took, limit)
+	}
+}
+
+// firstList is the first list of lists, by epoch, after epoch since, that
+// has: the one that brought a change.
+func firstList(lists []storedList, since int64, has func(storedList) bool) (storedList, bool) {
+	for _, l := range lists {
+		if l.Epoch > since && has(l) {
+			return l, true
+		}
+	}
+	return storedList{}, false
+}
+
+// lastEpoch is the newest list's epoch, 0 for none.
+func lastEpoch(t *testing.T, db *sql.DB) int64 {
+	t.Helper()
+	var epoch int64
+	if err := db.QueryRow(`SELECT COALESCE(max(epoch), 0) FROM cluster_member_lists`).Scan(&epoch); err != nil {
+		t.Fatal(err)
+	}
+	return epoch
 }
 
 // storedList is a row of cluster_member_lists as stored, every time the
