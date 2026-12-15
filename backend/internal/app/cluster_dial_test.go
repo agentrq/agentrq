@@ -112,12 +112,12 @@ func forwardTarget(t *testing.T, name, upstream string) *dialTarget {
 			conns.Add(1)
 			go func() {
 				defer conns.Done()
-				defer c.Close()
+				defer func() { _ = c.Close() }()
 				up, err := net.DialTimeout("tcp", upstream, time.Second)
 				if err != nil {
 					return
 				}
-				defer up.Close()
+				defer func() { _ = up.Close() }()
 				done := make(chan struct{}, 2)
 				go func() { _, _ = io.Copy(up, c); done <- struct{}{} }()
 				go func() { _, _ = io.Copy(c, up); done <- struct{}{} }()
@@ -220,7 +220,7 @@ func proxyCall(t *testing.T, addr, method, path, account string, body []byte) (i
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	out, _ := io.ReadAll(res.Body)
 	return res.StatusCode, string(out)
 }
@@ -395,7 +395,7 @@ func TestTheDialCheckCatchesACallToAnotherInstance(t *testing.T) {
 		return addon.Parts{Start: func(context.Context) error {
 			for _, c := range []*http.Client{http.DefaultClient, own} {
 				if res, err := c.Get("http://" + peer.addr() + "/internal/v1/ping"); err == nil {
-					res.Body.Close()
+					_ = res.Body.Close()
 				}
 			}
 			close(called)
