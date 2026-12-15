@@ -1018,6 +1018,9 @@ func New(cfg Config) (*App, error) {
 		cluster.counts = streamCounts
 		// Outside clients.Middleware, so it sees the proxy's own address.
 		finalRouter = cluster.record(finalRouter)
+		if err := joinClusterMembers(appCtx, cluster, db, cfg.Cluster); err != nil {
+			return nil, err
+		}
 	}
 
 	// Slack Webhook Handler, after the cluster node: in cluster mode a
@@ -1364,6 +1367,10 @@ func (a *App) Run() error {
 // it returns.
 // Safe to call once on SIGINT/SIGTERM.
 func (a *App) Shutdown(ctx context.Context) error {
+	// First, so the next live list leaves this instance out while it drains.
+	if a.cluster != nil {
+		a.cluster.drain(ctx)
+	}
 	if a.probes != nil {
 		a.probes.Drain()
 	}

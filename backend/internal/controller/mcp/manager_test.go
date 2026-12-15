@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"slices"
 	"testing"
 )
 
@@ -148,5 +149,25 @@ func TestManager_AgentTaskBody(t *testing.T) {
 	}
 	if got := m.AgentTaskBody(ctx, 2, "user1", 7, 3, "Do it."); got != "Do it." {
 		t.Errorf("with no server, AgentTaskBody = %q, want the body alone", got)
+	}
+}
+
+// Accounts lists each owner with a server once; a server that could not be
+// made counts for no one.
+func TestManager_Accounts(t *testing.T) {
+	m := NewManager(func(workspaceID int64, userID string) *WorkspaceServer {
+		if workspaceID == 9 {
+			return nil
+		}
+		return &WorkspaceServer{workspaceID: workspaceID, userID: userID}
+	})
+	m.Get(1, "alice")
+	m.Get(2, "alice")
+	m.Get(3, "bob")
+	m.Get(9, "carol")
+	got := m.Accounts()
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"alice", "bob"}) {
+		t.Errorf("Accounts = %v", got)
 	}
 }

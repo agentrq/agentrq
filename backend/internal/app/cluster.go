@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
@@ -49,6 +50,9 @@ type ClusterConfig struct {
 	InstanceID string `yaml:"instanceId"`
 	// InternalAddr is the private host:port /internal/v1/* is served on.
 	InternalAddr string `yaml:"internalAddr"`
+	// UpstreamAddr is the host:port the cluster proxy sends this instance's
+	// public traffic to, as the live list of instances names it.
+	UpstreamAddr string `yaml:"upstreamAddr"`
 	// ProxyURL is the cluster proxy's internal base URL, through which this
 	// instance's calls reach an account's owner.
 	ProxyURL string `yaml:"proxyUrl"`
@@ -103,6 +107,9 @@ func checkCluster(cfg Config, c config.Service) error {
 	case strings.TrimSpace(cfg.Network.TrustedProxies) == "":
 		// The owned set believes the proxy's stamp only from a trusted peer.
 		return errors.New("cluster: network.trustedProxies (AGENTRQ_TRUSTED_PROXIES) must name the cluster proxy's addresses")
+	}
+	if host, port, err := net.SplitHostPort(cl.UpstreamAddr); err != nil || host == "" || port == "" {
+		return fmt.Errorf("cluster: cluster.upstreamAddr (AGENTRQ_CLUSTER_UPSTREAM_ADDR) must be the host:port the cluster proxy reaches this instance on: %q", cl.UpstreamAddr)
 	}
 	_, port, err := net.SplitHostPort(cl.InternalAddr)
 	if err != nil {
@@ -159,6 +166,15 @@ type clusterNode struct {
 	// notify sends the events made here for accounts owned elsewhere to
 	// their owner, and applies those sent here for accounts owned here.
 	notify *clusterNotifier
+	// members is this instance's part in the live list of instances; nil
+	// until joinMembers, and without Postgres.
+	members *membership
+	// fenced is set while this instance is out of the list in force:
+	// it then owns no account and does no owner's work.
+	fenced atomic.Bool
+	// sweeping is set while a fence's releaseHeld runs.
+	sweeping atomic.Bool
+	held     clusterHeld
 	// counts writes this instance's agent streams to the database; nil
 	// until New sets it.
 	counts     *clusterconnections.Counts
@@ -197,20 +213,82 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 	notify = newClusterNotifier(cl.InstanceID, owned, m, store, bus.Deliver)
 	bus.Forward(notify)
 
-	internal := fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024})
-	_, routes := internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused, Release: releaseAccount(held, owned, notify.forget, m)})
-
-	return &clusterNode{
-		internal:   internal,
+	n := &clusterNode{
+		internal:   fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024}),
 		listener:   ln,
 		owned:      owned,
 		proxy:      proxy,
-		record:     clusteraccount.New(owned, clients.Trusted),
-		routes:     routes,
 		metrics:    m,
 		notify:     notify,
+		held:       held,
 		instanceID: cl.InstanceID,
-	}, nil
+	}
+	n.record = clusteraccount.New(owned, clients.Trusted, n.fenced.Load)
+	_, n.routes = internalapi.New(internalapi.Params{Router: n.internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused, Release: releaseAccount(held, owned, notify.forget, m), Fenced: n.fenced.Load})
+	return n, nil
+}
+
+// joinMembers puts this instance in the cluster's live list, kept in db,
+// fenced until a list in force names it, and serves the list to the
+// cluster proxy. upstreamAddr is where the proxy sends its public traffic.
+func (n *clusterNode) joinMembers(ctx context.Context, db memberDB, upstreamAddr, internalAddr string, t membersTimings) error {
+	self := entity.ClusterMember{ID: n.instanceID, UpstreamAddr: upstreamAddr, InternalAddr: internalAddr}
+	ms, err := newMembership(ctx, db, self, t, n.metrics, n.fence, n.unfence)
+	if err != nil {
+		return err
+	}
+	n.members = ms
+	internalapi.Members(n.routes, ms.members)
+	return nil
+}
+
+// fence empties the owned set and keeps it empty, forgets the dropped
+// accounts' notices as a release does, so one recorded again fences its
+// notices anew, and lets go, in the
+// background, of everything this instance holds for any account. Membership
+// calls it again on every tick while fenced, so state a request already in
+// flight made after a sweep goes with the next one: fenced, every account's
+// state here is a stray.
+func (n *clusterNode) fence() {
+	n.fenced.Store(true)
+	for _, account := range n.owned.Fence() {
+		n.notify.forget(account)
+	}
+	if n.sweeping.CompareAndSwap(false, true) {
+		go func() {
+			defer n.sweeping.Store(false)
+			n.releaseHeld()
+		}()
+	}
+}
+
+// unfence lets the owned set record accounts again.
+func (n *clusterNode) unfence() {
+	n.owned.Unfence()
+	n.fenced.Store(false)
+}
+
+// releaseHeld ends every native ACP link and MCP workspace server here.
+func (n *clusterNode) releaseHeld() {
+	accounts := n.held.acp.Accounts()
+	for _, userID := range n.held.mcp.Accounts() {
+		if !slices.Contains(accounts, userID) {
+			accounts = append(accounts, userID)
+		}
+	}
+	for _, userID := range accounts {
+		links := n.held.acp.CloseAccount(userID, "this instance left the cluster")
+		servers := n.held.mcp.RemoveAccount(userID)
+		zlog.Info().Str("user_id", userID).Int("acp_links", links).Int("mcp_servers", servers).Msg("[cluster] fenced: let go of an account")
+	}
+}
+
+// drain marks this instance draining in the live list, so the next list
+// leaves it out. Nothing without membership.
+func (n *clusterNode) drain(ctx context.Context) {
+	if n.members != nil {
+		n.members.drain(ctx)
+	}
 }
 
 // newClusterConnections counts the agent streams on every instance from
@@ -278,6 +356,9 @@ func (n *clusterNode) serve() {
 	if n.counts != nil {
 		n.counts.Start()
 	}
+	if n.members != nil {
+		n.members.start()
+	}
 	n.notify.start()
 	go n.listen()
 }
@@ -294,6 +375,9 @@ func (n *clusterNode) listen() {
 func (n *clusterNode) shutdown(ctx context.Context) error {
 	err := n.internal.ShutdownWithContext(ctx)
 	_ = n.listener.Close()
+	if n.members != nil {
+		n.members.stop()
+	}
 	n.notify.stop()
 	if n.counts != nil {
 		// After the listener: the row goes once this instance serves no
@@ -321,6 +405,11 @@ type clusterMetrics struct {
 	swepts         prometheus.Counter
 	connects       *prometheus.CounterVec
 	listener       prometheus.Gauge
+	heartbeats     *prometheus.CounterVec
+	lockHolder     prometheus.Gauge
+	publishes      prometheus.Counter
+	fences         *prometheus.CounterVec
+	fencedGauge    prometheus.Gauge
 	registerer     prometheus.Registerer
 }
 
@@ -385,6 +474,32 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	for _, result := range []string{notifyPublished, notifyApplied, notifyDroppedOverflow, notifyDroppedFailed} {
 		m.notices.WithLabelValues(entity.ClusterNoticeFence, result)
 	}
+	m.heartbeats = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_heartbeats_total",
+		Help: "This instance's heartbeats in the database, by result: ok, failed.",
+	}, []string{"result"})
+	for _, result := range []string{"ok", "failed"} {
+		m.heartbeats.WithLabelValues(result)
+	}
+	m.lockHolder = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "agentrq_cluster_members_lock_held",
+		Help: "1 while this instance holds the members lock and publishes the live list of instances, else 0.",
+	})
+	m.publishes = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "agentrq_cluster_member_lists_published_total",
+		Help: "Live lists of instances this instance published, holding the members lock.",
+	})
+	m.fences = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_fences_total",
+		Help: "Times this instance fenced itself, dropping every account it owned, by reason: not_listed, out of the list in force; heartbeat, its heartbeats failing.",
+	}, []string{"reason"})
+	for _, reason := range []string{fenceNotListed, fenceHeartbeat} {
+		m.fences.WithLabelValues(reason)
+	}
+	m.fencedGauge = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "agentrq_cluster_fenced",
+		Help: "1 while this instance is fenced and serves no account, else 0.",
+	})
 	m.swepts = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "agentrq_cluster_notify_swept_total",
 		Help: "Large notifications' bodies deleted unread after their time.",
@@ -397,7 +512,8 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Name: "agentrq_cluster_notify_listening",
 		Help: "1 while the notification listener is connected and listening, else 0.",
 	})
-	registerer.MustRegister(m.refusals, m.proxyCalls, m.streamCounts, m.slack, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.notices, m.swepts, m.connects, m.listener)
+	registerer.MustRegister(m.refusals, m.proxyCalls, m.streamCounts, m.slack, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.notices, m.swepts, m.connects, m.listener,
+		m.heartbeats, m.lockHolder, m.publishes, m.fences, m.fencedGauge)
 	return m
 }
 
@@ -405,6 +521,50 @@ func (m *clusterMetrics) notice(kind, result string) {
 	if m.notices != nil {
 		m.notices.WithLabelValues(kind, result).Inc()
 	}
+}
+
+func (m *clusterMetrics) heartbeat(ok bool) {
+	if m.heartbeats == nil {
+		return
+	}
+	result := "ok"
+	if !ok {
+		result = "failed"
+	}
+	m.heartbeats.WithLabelValues(result).Inc()
+}
+
+func (m *clusterMetrics) lockHeld(held bool) {
+	if m.lockHolder != nil {
+		m.lockHolder.Set(gaugeBool(held))
+	}
+}
+
+func (m *clusterMetrics) published() {
+	if m.publishes != nil {
+		m.publishes.Inc()
+	}
+}
+
+// fence counts a fence, and fencedNow says whether the instance is fenced.
+func (m *clusterMetrics) fence(reason string) {
+	if m.fences != nil {
+		m.fences.WithLabelValues(reason).Inc()
+	}
+	m.fencedNow(true)
+}
+
+func (m *clusterMetrics) fencedNow(fenced bool) {
+	if m.fencedGauge != nil {
+		m.fencedGauge.Set(gaugeBool(fenced))
+	}
+}
+
+func gaugeBool(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func (m *clusterMetrics) swept(rows int64) {

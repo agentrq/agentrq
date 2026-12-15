@@ -4,7 +4,8 @@
 
 // Package clusteraccount records, in cluster mode, the account the cluster proxy
 // stamped on a request into the set of accounts this instance owns, and
-// keeps it on the request for Stamped.
+// keeps it on the request for Stamped. While the instance is fenced, it
+// refuses such a request instead.
 package clusteraccount
 
 import (
@@ -13,6 +14,8 @@ import (
 	"net/http"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
+	"github.com/agentrq/agentrq/backend/internal/handler/internalapi"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 )
 
@@ -26,10 +29,21 @@ type Recorder interface {
 // the peer as it connected, so New goes outside the middleware that
 // rewrites RemoteAddr to the client, which is why the account a trusted
 // proxy stamped is kept on the request's context, for Stamped.
-func New(owned Recorder, trusted func(peer net.IP) bool) func(http.Handler) http.Handler {
+//
+// While fenced reports true, this instance owns no account, so a request the
+// proxy stamped with one is account owner's work it must not do: it is
+// refused with 503 cluster_fenced, before anything holds state for the
+// account here. A request with no stamp is served as ever.
+func New(owned Recorder, trusted func(peer net.IP) bool, fenced func() bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if account, ok := ownedaccounts.ParseAccount(r.Header.Get(clusterauth.HeaderAccount)); ok && trusted(peer(r)) {
+				if fenced() {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = w.Write(mapper.FromClusterErrorToHTTPResponse(internalapi.ErrorFenced))
+					return
+				}
 				owned.Record(account)
 				r = r.WithContext(context.WithValue(r.Context(), stampKey{}, account))
 			}

@@ -51,7 +51,7 @@ const testUnreachableDSN = "host=127.0.0.1 port=1 user=agentrq dbname=agentrq ss
 var unreachableStore = notifyStore{DSN: testUnreachableDSN}
 
 func clusterBlock(addr string) ClusterConfig {
-	return ClusterConfig{Enabled: true, InstanceID: "agentrq-0", InternalAddr: addr, ProxyURL: "http://127.0.0.1:1", Secret: testClusterSecret}
+	return ClusterConfig{Enabled: true, InstanceID: "agentrq-0", InternalAddr: addr, UpstreamAddr: "127.0.0.1:8080", ProxyURL: "http://127.0.0.1:1", Secret: testClusterSecret}
 }
 
 func freeAddr(t *testing.T) string {
@@ -104,6 +104,7 @@ func TestClusterModeReadsItsEnvVars(t *testing.T) {
 	t.Setenv("AGENTRQ_CLUSTER_ENABLED", "true")
 	t.Setenv("AGENTRQ_INSTANCE_ID", "agentrq-3")
 	t.Setenv("AGENTRQ_CLUSTER_INTERNAL_ADDR", "10.0.0.5:9090")
+	t.Setenv("AGENTRQ_CLUSTER_UPSTREAM_ADDR", "10.0.0.5:8080")
 	t.Setenv("AGENTRQ_CLUSTER_PROXY_URL", "http://proxy.internal:9091")
 	t.Setenv("AGENTRQ_CLUSTER_SECRET", testClusterSecret)
 	t.Setenv("AGENTRQ_CLUSTER_SECRET_PREVIOUS", testClusterSecret+"-old")
@@ -111,7 +112,7 @@ func TestClusterModeReadsItsEnvVars(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ClusterConfig{Enabled: true, InstanceID: "agentrq-3", InternalAddr: "10.0.0.5:9090", ProxyURL: "http://proxy.internal:9091", Secret: testClusterSecret, SecretPrevious: testClusterSecret + "-old"}
+	want := ClusterConfig{Enabled: true, InstanceID: "agentrq-3", InternalAddr: "10.0.0.5:9090", UpstreamAddr: "10.0.0.5:8080", ProxyURL: "http://proxy.internal:9091", Secret: testClusterSecret, SecretPrevious: testClusterSecret + "-old"}
 	if cfg.Cluster != want {
 		t.Errorf("cluster = %+v", cfg.Cluster)
 	}
@@ -153,6 +154,9 @@ func TestCheckClusterNamesWhatIsMissing(t *testing.T) {
 		{name: "short secret", env: map[string]string{"AGENTRQ_CLUSTER_SECRET": strings.Repeat("s", 31)}, want: "cluster.secret (AGENTRQ_CLUSTER_SECRET)"},
 		{name: "short previous", env: map[string]string{"AGENTRQ_CLUSTER_SECRET_PREVIOUS": "old"}, want: "cluster.secretPrevious (AGENTRQ_CLUSTER_SECRET_PREVIOUS)"},
 		{name: "no internal address", env: map[string]string{"AGENTRQ_CLUSTER_INTERNAL_ADDR": ""}, want: "cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR)"},
+		{name: "no upstream address", env: map[string]string{"AGENTRQ_CLUSTER_UPSTREAM_ADDR": ""}, want: "cluster.upstreamAddr (AGENTRQ_CLUSTER_UPSTREAM_ADDR)"},
+		{name: "an upstream address without a host", env: map[string]string{"AGENTRQ_CLUSTER_UPSTREAM_ADDR": ":8080"}, want: "cluster.upstreamAddr (AGENTRQ_CLUSTER_UPSTREAM_ADDR)"},
+		{name: "an upstream address without a port", env: map[string]string{"AGENTRQ_CLUSTER_UPSTREAM_ADDR": "10.0.0.5:"}, want: "cluster.upstreamAddr (AGENTRQ_CLUSTER_UPSTREAM_ADDR)"},
 		{name: "no port", env: map[string]string{"AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5"}, want: "cluster.internalAddr"},
 		{name: "no trusted proxies", env: map[string]string{"AGENTRQ_TRUSTED_PROXIES": " "}, want: "network.trustedProxies (AGENTRQ_TRUSTED_PROXIES)"},
 		{name: "the public port", env: map[string]string{"PORT": "3000", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:3000"}, want: "cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must not use a public port (3000)"},
@@ -195,6 +199,7 @@ func checkClusterWith(t *testing.T, env map[string]string, change map[string][]b
 	t.Setenv("AGENTRQ_CLUSTER_ENABLED", "true")
 	t.Setenv("AGENTRQ_INSTANCE_ID", "agentrq-0")
 	t.Setenv("AGENTRQ_CLUSTER_INTERNAL_ADDR", "10.0.0.5:9090")
+	t.Setenv("AGENTRQ_CLUSTER_UPSTREAM_ADDR", "10.0.0.5:8080")
 	t.Setenv("AGENTRQ_CLUSTER_PROXY_URL", "http://proxy.internal:9091")
 	t.Setenv("AGENTRQ_CLUSTER_SECRET", testClusterSecret)
 	t.Setenv("AGENTRQ_TRUSTED_PROXIES", "10.0.0.2")

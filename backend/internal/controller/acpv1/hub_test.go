@@ -7,6 +7,7 @@ package acpv1
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -187,4 +188,22 @@ func TestHub(t *testing.T) {
 		}
 		waitFor(t, func() bool { all, _, user1 := h.Hub.count(); return all == 2 && user1 == 1 })
 	})
+}
+
+// Accounts lists each user with a connection once.
+func TestHubAccounts(t *testing.T) {
+	h := NewHub()
+	if got := h.Accounts(); len(got) != 0 {
+		t.Fatalf("an empty hub lists %v", got)
+	}
+	for _, user := range []string{"user-1", "user-1", "user-2"} {
+		if _, err := h.admit(100, user, "t", bridgeMeta{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := h.Accounts()
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"user-1", "user-2"}) {
+		t.Errorf("Accounts = %v", got)
+	}
 }

@@ -25,12 +25,19 @@ type Controller interface {
 	Release(account int64)
 	// Len is how many accounts are in the set.
 	Len() int
+	// Fence empties the set and keeps it empty, Record doing nothing, until
+	// Unfence: the instance is out of the cluster's live list, so the proxy
+	// sends its accounts elsewhere. It returns the accounts it dropped.
+	Fence() []int64
+	// Unfence lets Record add accounts again.
+	Unfence()
 }
 
 type controller struct {
 	mu       sync.RWMutex
 	accounts map[int64]struct{}
 	onJoin   func(account int64)
+	fenced   bool
 }
 
 // New returns an empty set. onJoin, if not nil, runs once each time an
@@ -55,9 +62,12 @@ func (c *controller) Record(account int64) {
 	}
 	c.mu.Lock()
 	_, ok := c.accounts[account]
-	c.accounts[account] = struct{}{}
+	joined := !ok && !c.fenced
+	if joined {
+		c.accounts[account] = struct{}{}
+	}
 	c.mu.Unlock()
-	if !ok && c.onJoin != nil {
+	if joined && c.onJoin != nil {
 		c.onJoin(account)
 	}
 }
@@ -66,6 +76,24 @@ func (c *controller) Release(account int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.accounts, account)
+}
+
+func (c *controller) Fence() []int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.fenced = true
+	dropped := make([]int64, 0, len(c.accounts))
+	for account := range c.accounts {
+		dropped = append(dropped, account)
+	}
+	clear(c.accounts)
+	return dropped
+}
+
+func (c *controller) Unfence() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.fenced = false
 }
 
 func (c *controller) Len() int {

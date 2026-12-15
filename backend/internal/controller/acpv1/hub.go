@@ -104,6 +104,17 @@ func (h *Hub) removeLocked(c *connection) {
 	}
 }
 
+// Accounts are the user ids with a connection here.
+func (h *Hub) Accounts() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]string, 0, len(h.perUser))
+	for userID := range h.perUser {
+		out = append(out, userID)
+	}
+	return out
+}
+
 // CloseAll tells every bridge the server is going away, then ends each
 // connection. Called from App.Shutdown.
 func (h *Hub) CloseAll(reason string) {

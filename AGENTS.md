@@ -109,7 +109,8 @@ Each line says what the note will stop you getting wrong.
 - **[Cluster mode](docs/agents/cluster.md)** — several instances behind
   the cluster proxy. Why nothing of it runs when off, why its block is env-only,
   why the internal routes have a listener of their own and verify the raw
-  target, and why the owned-accounts recorder wraps outside `clientip`.
+  target, why the owned-accounts recorder wraps outside `clientip`, and why
+  only the live list's lock session writes it and every time is the database's.
 - **[Telemetry](docs/agents/telemetry.md)** — a new action is four places or it
   reads as zero, and the machine actions carry no workspace on purpose.
 - **[Events](docs/agents/events.md)** — experimental. Named signals that let one

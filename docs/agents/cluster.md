@@ -40,6 +40,46 @@ serves, and the signed calls it accepts and makes.
   account's owner. It never uses `HTTPS_PROXY` and never follows a redirect:
   either would carry a signed internal call somewhere else.
 - **Ping** (`GET /internal/v1/ping`) answers `{"instanceId","protocol"}`.
+- **Membership** (`app/cluster_members.go`), on Postgres only: a database
+  handed to `New` that is not Postgres, in tests, runs without it.
+  - Every second each instance upserts its row in the UNLOGGED
+    `cluster_instances` (`cluster.upstreamAddr`, `internalAddr`, `last_seen`
+    = `now()`). Shutdown sets `draining` first, and waits, before anything
+    else stops, until the list without it is in force and it has fenced (up
+    to two leads: a list may be waiting already). A failed beat is counted,
+    never fatal. Postgres 14 or later, for `idle_session_timeout`: an older
+    server stops the start.
+  - One instance holds `pg_try_advisory_lock(membersLockKey)` on a session of
+    its own, which gets, with the lock only, `idle_session_timeout`,
+    `idle_in_transaction_session_timeout` and `tcp_user_timeout` of three
+    ticks: a holder cut off mid-transaction must not keep the lock for hours.
+    A session that misses the lock goes back to the pool untouched. It reads the live set (a beat within 3 s, not draining) and
+    inserts a list into the logged `cluster_member_lists`, both **on that
+    session**: a session that lost the lock is dead, so it can never write.
+    A list gets `epoch` n+1 and `effective_at` = `now()` + 5 s. It is never
+    updated, never empty, and never published while another waits for its
+    time, so there is at most one `next`. Any error closes the session, which
+    drops the lock. Every 60 s the holder deletes beats older than a minute
+    and lists older than the one in force.
+  - **Every time is the database's.** Never compare a row's time with
+    `time.Now()`: only durations are measured locally.
+  - `GET /internal/v1/members` answers `{"now","current","next"}`, each list
+    `{"epoch","effectiveAt","members":[{"id","upstreamAddr","internalAddr"}]}`,
+    or `null`. A failed read is `503` `{"error":"cluster_members_unavailable"}`.
+  - **Fencing.** An instance starts fenced. It is unfenced once a list in
+    force names it, at its own addresses: back under its id at a new
+    address, it waits for the list that sends traffic there. Timers armed from the `next` it read switch it at that
+    list's `effectiveAt`: a fence never late (less the read's time), an
+    unfence never early, so an old owner stops before a new one starts. It
+    also fences 3 s after its last beat landed, which disarms an unfence.
+    Fenced, it empties the owned set, refuses `Record`, lets go of every
+    ACP link and MCP server here, again on each tick while fenced, as a
+    request in flight at the fence may have made one, refuses a public request the proxy
+    stamped with an account, and answers every internal route but ping,
+    members, the Slack lookup and release, with `503`
+    `{"error":"cluster_fenced"}`. **New owner-only work, an event consumer
+    included, must check `clusterNode.fenced`, and whatever a release
+    forgets per account, a fence must forget too.**
 - **A Slack request runs on its account's owner only, and no instance
   re-sends one.** Slack's requests carry no AgentRQ credential, so the
   cluster proxy first asks an instance `POST /internal/v1/slack/account`
@@ -102,7 +142,9 @@ serves, and the signed calls it accepts and makes.
 - **A daemon connect without `X-AgentRQ-User-Id` is 401**, before the
   handler, as the proxy answers it: served here, the machine would register
   on an instance its owner's pages never reach. Off, it is served as before.
-- **Metrics** are `agentrq_cluster_*`, built in `newClusterMetrics`, which
+- **Metrics** are `agentrq_cluster_*` (membership: `heartbeats_total`,
+  `members_lock_held`, `member_lists_published_total`, `fences_total`,
+  `fenced`), built in `newClusterMetrics`, which
   `New` calls only in cluster mode: a nil `*clusterMetrics` is how a piece
   built before the node knows cluster mode is off.
 - **Counts across instances never fail.** `/pub/stats` re-reads its totals
