@@ -906,3 +906,122 @@ func TestMembersDrainStopsAtItsContext(t *testing.T) {
 		t.Errorf("drained in %s, draining %v", took, a.draining.Load())
 	}
 }
+
+// A start under the id of a live instance at other addresses is refused;
+// the same addresses are that instance restarting, and a stale row is an
+// instance gone.
+func TestMembersRefuseALiveInstanceWithTheSameID(t *testing.T) {
+	dsn := freshPostgres(t)
+	live := startMember(t, dsn, "x1", fastMembers)
+	waitMembers(t, 5*time.Second, "x1 beats", live.started.Load)
+	join := func(self entity.ClusterMember) error {
+		ms, err := newMembership(context.Background(), membersPool(t, dsn), self, fastMembers, newClusterMetrics(nil), func() {}, func() {})
+		if ms != nil {
+			ms.watchdog.Stop()
+		}
+		return err
+	}
+
+	err := join(entity.ClusterMember{ID: "x1", UpstreamAddr: "10.0.0.6:8080", InternalAddr: "x1:9090"})
+	if err == nil || !strings.Contains(err.Error(), `cluster: another live instance uses the instance id "x1": give every instance its own idgen.node`) || !strings.Contains(err.Error(), "MONOFLAKE_NODE") {
+		t.Errorf("another upstream address: %v", err)
+	}
+	if err := join(entity.ClusterMember{ID: "x1", UpstreamAddr: "x1:8080", InternalAddr: "10.0.0.6:9090"}); err == nil {
+		t.Error("another internal address was let in")
+	}
+	if err := join(entity.ClusterMember{ID: "x1", UpstreamAddr: "x1:8080", InternalAddr: "x1:9090"}); err != nil {
+		t.Errorf("the same addresses, a restart: %v", err)
+	}
+	if err := join(entity.ClusterMember{ID: "x2", UpstreamAddr: "10.0.0.6:8080", InternalAddr: "10.0.0.6:9090"}); err != nil {
+		t.Errorf("another id: %v", err)
+	}
+
+	live.halt()
+	if _, err := live.pool.Exec(`UPDATE cluster_instances SET last_seen = now() - interval '1 hour' WHERE instance_id = 'x1'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := join(entity.ClusterMember{ID: "x1", UpstreamAddr: "10.0.0.6:8080", InternalAddr: "10.0.0.6:9090"}); err != nil {
+		t.Errorf("a stale row: %v", err)
+	}
+}
+
+// Instances starting together under one id: the first beat is one atomic
+// statement, so exactly one starts, however they interleave.
+func TestMembersOneOfTwinsStartingTogetherStarts(t *testing.T) {
+	dsn := freshPostgres(t)
+	pool := membersPool(t, dsn)
+	if err := createMembersTables(context.Background(), pool); err != nil {
+		t.Fatal(err)
+	}
+	const twins = 8
+	var (
+		wg      sync.WaitGroup
+		started atomic.Int32
+		gate    = make(chan struct{})
+	)
+	for i := range twins {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-gate
+			self := entity.ClusterMember{ID: "x1", UpstreamAddr: fmt.Sprintf("10.0.0.%d:8080", i+1), InternalAddr: fmt.Sprintf("10.0.0.%d:9090", i+1)}
+			ms, err := newMembership(context.Background(), pool, self, fastMembers, newClusterMetrics(nil), func() {}, func() {})
+			switch {
+			case err == nil:
+				ms.watchdog.Stop()
+				started.Add(1)
+			case !strings.Contains(err.Error(), "another live instance uses the instance id"):
+				t.Errorf("twin %d: %v", i, err)
+			}
+		}()
+	}
+	close(gate)
+	wg.Wait()
+	if n := started.Load(); n != 1 {
+		t.Errorf("%d of %d twins started", n, twins)
+	}
+}
+
+// A first beat that fails stops the start, naming it.
+func TestMembersAFailedFirstBeatStopsTheStart(t *testing.T) {
+	db := membersPool(t, freshPostgres(t))
+	db.failExec.Store(true)
+	_, err := newMembership(context.Background(), db, entity.ClusterMember{ID: "x1", UpstreamAddr: "x1:8080", InternalAddr: "x1:9090"}, fastMembers, newClusterMetrics(nil), func() {}, func() {})
+	if err == nil || !strings.HasPrefix(err.Error(), "cluster: the first heartbeat: ") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// An instance whose row went stale and was taken by another live instance
+// beats no more over it and fences, and the other is never displaced: the
+// two cannot flap.
+func TestMembersATakenIDFencesAndNeverFlaps(t *testing.T) {
+	dsn := freshPostgres(t)
+	a := startMember(t, dsn, "x1", fastMembers)
+	waitMembers(t, 5*time.Second, "x1 serves", func() bool { return !a.fenced.Load() })
+
+	// a's beats stop past the live window; b starts under its id elsewhere.
+	a.pool.failExec.Store(true)
+	waitMembers(t, 5*time.Second, "a fences", a.fenced.Load)
+	time.Sleep(fastMembers.Live)
+	b, err := newMembership(context.Background(), membersPool(t, dsn), entity.ClusterMember{ID: "x1", UpstreamAddr: "10.0.0.6:8080", InternalAddr: "10.0.0.6:9090"}, fastMembers, newClusterMetrics(nil), func() {}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.start()
+	t.Cleanup(b.stop)
+
+	// a's beats come back: they change nothing, and a stays fenced.
+	a.pool.failExec.Store(false)
+	if err := a.beat(context.Background()); !errors.Is(err, errInstanceIDTaken) {
+		t.Fatalf("a's beat: %v", err)
+	}
+	time.Sleep(6 * fastMembers.Tick)
+	if !a.fenced.Load() {
+		t.Error("a unfenced under a taken id")
+	}
+	var upstream string
+	if err := a.pool.QueryRow(`SELECT upstream_addr FROM cluster_instances WHERE instance_id = 'x1'`).Scan(&upstream); err != nil || upstream != "10.0.0.6:8080" {
+		t.Errorf("the row is %q, %v: b was displaced", upstream, err)
+	}
+}

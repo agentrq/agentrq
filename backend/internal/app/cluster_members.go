@@ -55,6 +55,9 @@ const (
 	// The migration lock, migrationLockKey, for the transaction.
 	sqlMembersSchemaLock = `SELECT pg_advisory_xact_lock(27416758083416689)`
 	// $5 is true on this process's first beat, which restarts started_at.
+	// The row is taken only when it is this instance's own (the same
+	// addresses) or stale ($6, the live window): a beat under the id of
+	// another live instance changes no row, in one atomic statement.
 	sqlMembersBeat = `INSERT INTO cluster_instances (instance_id, upstream_addr, internal_addr, started_at, last_seen, draining)
 VALUES ($1, $2, $3, now(), now(), $4)
 ON CONFLICT (instance_id) DO UPDATE SET
@@ -62,7 +65,9 @@ ON CONFLICT (instance_id) DO UPDATE SET
 	internal_addr = EXCLUDED.internal_addr,
 	started_at = CASE WHEN $5::boolean THEN EXCLUDED.started_at ELSE cluster_instances.started_at END,
 	last_seen = EXCLUDED.last_seen,
-	draining = EXCLUDED.draining`
+	draining = EXCLUDED.draining
+WHERE (cluster_instances.upstream_addr = EXCLUDED.upstream_addr AND cluster_instances.internal_addr = EXCLUDED.internal_addr)
+	OR cluster_instances.last_seen < now() - make_interval(secs => $6)`
 	sqlMembersView = `WITH clock AS (SELECT now() AS t),
 cur AS (SELECT l.epoch, l.members, l.effective_at FROM cluster_member_lists l, clock WHERE l.effective_at <= clock.t ORDER BY l.epoch DESC LIMIT 1),
 nxt AS (SELECT l.epoch, l.members, l.effective_at FROM cluster_member_lists l, clock WHERE l.effective_at > clock.t ORDER BY l.epoch LIMIT 1)
@@ -195,6 +200,14 @@ func newMembership(ctx context.Context, db memberDB, self entity.ClusterMember, 
 		return nil, fmt.Errorf("cluster: create the membership tables: %w", err)
 	}
 	ms := &membership{db: db, self: self, t: t, metrics: m, onFence: onFence, onUnfence: onUnfence}
+	// The first beat, here, so a start under a live instance's id stops.
+	if err := ms.write(ctx); err != nil {
+		if errors.Is(err, errInstanceIDTaken) {
+			return nil, fmt.Errorf("cluster: another live instance uses the instance id %q: give every instance its own idgen.node (MONOFLAKE_NODE), and its own cluster.instanceId (AGENTRQ_INSTANCE_ID) if one is set", self.ID)
+		}
+		return nil, fmt.Errorf("cluster: the first heartbeat: %w", err)
+	}
+	ms.started.Store(true)
 	// Fenced already, so it fires to no effect until a beat lands.
 	ms.watchdog = time.AfterFunc(t.FenceAfter, func() { ms.fence(fenceHeartbeat) })
 	ms.fenced.Store(true)
@@ -308,16 +321,38 @@ func (ms *membership) tick(ctx context.Context) {
 func (ms *membership) beat(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, ms.t.Tick)
 	defer cancel()
-	_, err := ms.db.ExecContext(ctx, sqlMembersBeat, ms.self.ID, ms.self.UpstreamAddr, ms.self.InternalAddr, ms.draining.Load(), !ms.started.Load())
+	err := ms.write(ctx)
 	ms.metrics.heartbeat(err == nil)
-	if err != nil {
+	switch {
+	case errors.Is(err, errInstanceIDTaken):
+		// Its row went stale, and another instance took the id: beat no more
+		// over it, and let the watchdog fence this one.
+		zlog.Error().Str("instance", ms.self.ID).Msg("[cluster] another live instance took this instance id: fencing; give every instance its own idgen.node (MONOFLAKE_NODE)")
+		return err
+	case err != nil:
 		zlog.Warn().Err(err).Msg("[cluster] a heartbeat failed")
 		return err
 	}
-	ms.started.Store(true)
 	ms.mu.Lock()
 	ms.watchdog.Reset(ms.t.FenceAfter)
 	ms.mu.Unlock()
+	return nil
+}
+
+// errInstanceIDTaken is a beat that changed no row: another live instance
+// beats under this id, at other addresses.
+var errInstanceIDTaken = errors.New("cluster: another live instance uses this instance id")
+
+// write upserts this instance's row, unless another live instance holds it.
+func (ms *membership) write(ctx context.Context) error {
+	res, err := ms.db.ExecContext(ctx, sqlMembersBeat, ms.self.ID, ms.self.UpstreamAddr, ms.self.InternalAddr, ms.draining.Load(), !ms.started.Load(), ms.t.Live.Seconds())
+	if err != nil {
+		return err
+	}
+	// The driver reads the count from the command tag: it never fails.
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errInstanceIDTaken
+	}
 	return nil
 }
 
