@@ -307,7 +307,7 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
         '"/{pano[/<id>],kanban}/chat/<w>/<t>".\n' +
         '- "/machines[/<id>]", "/sessions/<id>".\n' +
         '- "/extensions[/<n>/<page>]" (desktop).\n' +
-        '- "/team/new","/invitations","/settings" (account; ?tab=general|presets); team "/teams/<id>"+"/{tasks/*,kanban[/chat/<w>/<t>],skills*,workspaces/<w>/tasks/<t>,team-workspaces/<w>/settings,analytics,settings,' + TEAM_DOC_PAGES + '[/<id>]}"; ' +
+        '- "/team/new","/invitations","/settings" (account; ?tab=general|notifications|presets); team "/teams/<id>"+"/{tasks/*,kanban[/chat/<w>/<t>],skills*,workspaces/<w>/tasks/<t>,team-workspaces/<w>/settings,analytics,settings,' + TEAM_DOC_PAGES + '[/<id>]}"; ' +
         'settings "?tab=members|invitations|activity|workspaces|danger".\n' +
         'Else refused.',
       properties: { path: str('An in-app path beginning with "/", e.g. "/workspaces/<workspaceId>/board".') },

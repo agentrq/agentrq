@@ -329,6 +329,10 @@
                         </button>
                       </div>
                    </div>
+
+                   <div class="pt-8 border-t border-gray-100 dark:border-zinc-800">
+                      <ToastSilence :workspace-id="workspaceId" />
+                   </div>
                 </div>
 
                 <!-- Memories: memory.md, following its links in place. -->
@@ -665,6 +669,7 @@ import { teamTextInUse } from '../composables/useTeamTexts';
 import TeammateMemories from '../components/TeammateMemories.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import SettingsTabs from '../components/SettingsTabs.vue';
+import ToastSilence from '../components/ToastSilence.vue';
 import SkillPage from '../components/SkillPage.vue';
 import SkillsPanel from '../components/SkillsPanel.vue';
 import WorkspaceGitSync from '../components/WorkspaceGitSync.vue';

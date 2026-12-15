@@ -123,4 +123,18 @@ describe('workspace settings push availability probe', () => {
     expect(el.querySelector('[data-test="push-home-screen"]')).toBeNull()
     vi.restoreAllMocks()
   })
+
+  it('silences this workspace\'s toasts on this device from the Notifications tab', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: () => Promise.resolve({ publicKey: '' }) })
+    const { isToastSilenced } = await import('../src/composables/useToastSilence')
+
+    const { el } = await mount()
+    expect(el.querySelector('[data-test="workspace-toast-silence"]')).not.toBeNull()
+    el.querySelector('[data-test="toast-silence-start"]').click()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(el.querySelector('[data-test="toast-silence-until"]')).not.toBeNull()
+    expect(isToastSilenced({ kind: 'reply', workspaceId: 'ws1' })).toBe(true)
+    expect(isToastSilenced({ kind: 'reply', workspaceId: 'ws2' })).toBe(false)
+    vi.restoreAllMocks()
+  })
 })
