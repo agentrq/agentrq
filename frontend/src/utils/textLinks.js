@@ -130,7 +130,10 @@ marked.use({
     name: 'textLink',
     level: 'inline',
     start: textLinkStart,
-    tokenizer(src) {
+    tokenizer(src, tokens) {
+      // `src` starts at the candidate, and marked hides the character before
+      // it from `start` too: only the token before tells `my_ENG-42` apart.
+      if (JOINED.test(tokens.at(-1)?.raw.at(-1) ?? '')) return undefined;
       return textLinkToken(src, this.lexer.state);
     },
   }],

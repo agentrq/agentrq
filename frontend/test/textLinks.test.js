@@ -71,6 +71,18 @@ describe('bare text an add-on links', () => {
     }
   });
 
+  it('leaves a candidate joined to the text before it, wherever that text was cut', () => {
+    setTextLinks([issues, projects]);
+    for (const text of [
+      'my_ENG-42', '_ENG-42', '/ENG-42', '-ENG-42', 'xENG-42', '\u00e9ENG-42', 'line\nxENG-42', 'foo\\_ENG-42',
+      '(/a/b_ENG-42)', 'me@example.com/ENG-42', 'id_0kP3aRt7Qwz',
+    ]) {
+      expect(anchors(renderMarkdown(text)).filter((a) => a.hasAttribute(APP_LINK_ATTR)), text).toEqual([]);
+      expect(linksInText(text).filter((l) => l.href.startsWith('/teams/')), text).toEqual([]);
+    }
+    expect(anchors(renderMarkdown('my_ENG-42 then ENG-7, **bold** ENG-8')).map((a) => a.textContent)).toEqual(['ENG-7', 'ENG-8']);
+  });
+
   it('links a candidate at a sentence end or in emphasis', () => {
     setTextLinks([issues]);
     expect(anchors(renderMarkdown('ENG-1. **ENG-2**, (ENG-3) #ENG-4-')).map((a) => a.textContent)).toEqual(['ENG-1', 'ENG-2', 'ENG-3', 'ENG-4']);
