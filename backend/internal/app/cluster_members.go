@@ -77,6 +77,9 @@ FROM clock LEFT JOIN cur ON true LEFT JOIN nxt ON true`
 	set_config('idle_in_transaction_session_timeout', $2, false) IS NOT NULL AND
 	set_config('tcp_user_timeout', $2, false) IS NOT NULL
 ELSE false END`
+	// A live row under this instance's id, read before the first beat.
+	sqlMembersSameID = `SELECT upstream_addr, internal_addr FROM cluster_instances
+WHERE instance_id = $1 AND last_seen >= now() - make_interval(secs => $2)`
 	sqlMembersNewest = `SELECT members, effective_at > now() FROM cluster_member_lists ORDER BY epoch DESC LIMIT 1`
 	sqlMembersLive   = `SELECT instance_id, upstream_addr, internal_addr FROM cluster_instances
 WHERE NOT draining AND last_seen >= now() - make_interval(secs => $1) ORDER BY instance_id`
@@ -194,6 +197,9 @@ func newMembership(ctx context.Context, db memberDB, self entity.ClusterMember, 
 	if err := createMembersTables(ctx, db); err != nil {
 		return nil, fmt.Errorf("cluster: create the membership tables: %w", err)
 	}
+	if err := refuseLiveTwin(ctx, db, self, t.Live); err != nil {
+		return nil, err
+	}
 	ms := &membership{db: db, self: self, t: t, metrics: m, onFence: onFence, onUnfence: onUnfence}
 	// Fenced already, so it fires to no effect until a beat lands.
 	ms.watchdog = time.AfterFunc(t.FenceAfter, func() { ms.fence(fenceHeartbeat) })
@@ -211,6 +217,24 @@ func membersServerSupported(version int) error {
 		return fmt.Errorf("cluster: cluster mode needs Postgres 14 or later; this server is %d", version)
 	}
 	return nil
+}
+
+// refuseLiveTwin stops the start when another live instance beats under
+// self's id: the beats upsert on the id, so the two would overwrite each
+// other's row. A live row at self's own addresses is this instance
+// restarting.
+func refuseLiveTwin(ctx context.Context, db memberDB, self entity.ClusterMember, live time.Duration) error {
+	var upstream, internal string
+	err := db.QueryRowContext(ctx, sqlMembersSameID, self.ID, live.Seconds()).Scan(&upstream, &internal)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("cluster: read the live instances: %w", err)
+	case upstream == self.UpstreamAddr && internal == self.InternalAddr:
+		return nil
+	}
+	return fmt.Errorf("cluster: another live instance uses the instance id %q, at %s and %s: give every instance its own idgen.node (MONOFLAKE_NODE), and its own cluster.instanceId (AGENTRQ_INSTANCE_ID) if one is set", self.ID, upstream, internal)
 }
 
 // createMembersTables runs under the migration lock, taken for the

@@ -44,8 +44,11 @@ import (
 type ClusterConfig struct {
 	Enabled bool `yaml:"enabled"`
 	// InstanceID names this instance to the cluster proxy: AGENTRQ_INSTANCE_ID.
+	// Unset, it is "node-<idgen.node>", which already differs per instance.
 	InstanceID string `yaml:"instanceId"`
 	// InternalAddr is the private host:port /internal/v1/* is served on.
+	// Either address may be a port alone: the host is then detected at
+	// startup, the source address of the route to Postgres.
 	InternalAddr string `yaml:"internalAddr"`
 	// UpstreamAddr is the host:port the cluster proxy sends this instance's
 	// public traffic to, as the live list of instances names it.
@@ -92,8 +95,6 @@ func checkCluster(cfg Config, c config.Service) error {
 	switch {
 	case cfg.Idgen.Node == 0:
 		return errors.New("cluster: idgen.node (MONOFLAKE_NODE) must be set, and differ on every instance")
-	case strings.TrimSpace(cl.InstanceID) == "":
-		return errors.New("cluster: cluster.instanceId (AGENTRQ_INSTANCE_ID) must be set, and differ on every instance")
 	case len(cl.Secret) < clusterauth.MinSecretBytes:
 		return fmt.Errorf("cluster: cluster.secret (AGENTRQ_CLUSTER_SECRET) must be at least %d bytes", clusterauth.MinSecretBytes)
 	case cl.SecretPrevious != "" && len(cl.SecretPrevious) < clusterauth.MinSecretBytes:
@@ -106,12 +107,14 @@ func checkCluster(cfg Config, c config.Service) error {
 		// The owned set believes the proxy's stamp only from a trusted peer.
 		return errors.New("cluster: network.trustedProxies (AGENTRQ_TRUSTED_PROXIES) must name the cluster proxy's addresses")
 	}
-	if host, port, err := net.SplitHostPort(cl.UpstreamAddr); err != nil || host == "" || port == "" {
-		return fmt.Errorf("cluster: cluster.upstreamAddr (AGENTRQ_CLUSTER_UPSTREAM_ADDR) must be the host:port the cluster proxy reaches this instance on: %q", cl.UpstreamAddr)
+	// A port alone (":8080") is completed at startup with the address
+	// detected from the route to Postgres (clusterAddrDetector).
+	if _, port, err := net.SplitHostPort(cl.UpstreamAddr); err != nil || port == "" {
+		return fmt.Errorf("cluster: cluster.upstreamAddr (AGENTRQ_CLUSTER_UPSTREAM_ADDR) must be the host:port the cluster proxy reaches this instance on, or :port to detect the host: %q", cl.UpstreamAddr)
 	}
 	_, port, err := net.SplitHostPort(cl.InternalAddr)
-	if err != nil {
-		return fmt.Errorf("cluster: cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must be a host:port: %q", cl.InternalAddr)
+	if err != nil || port == "" {
+		return fmt.Errorf("cluster: cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must be a host:port, or :port to detect the host: %q", cl.InternalAddr)
 	}
 	// The public server listens on every interface: its port would put
 	// /internal/v1/* on the public address.

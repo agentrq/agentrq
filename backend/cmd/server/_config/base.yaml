@@ -260,7 +260,12 @@ s3:
 # bytes at least); secretPrevious also verifies while the secret is rotated.
 # upstreamAddr is the host:port the proxy sends this instance's public
 # traffic to, published in the live list of instances the instances keep in
-# Postgres.
+# Postgres. Either address may be a port alone (":8080"): the host is then
+# the address this instance reaches the first postgres.dsn host from, found
+# at startup (instances run with host networking). Set the full host:port
+# when that is loopback, as with Postgres on the same host. instanceId,
+# unset, is node-<MONOFLAKE_NODE>; a start under the id of another live
+# instance is refused.
 cluster:
   enabled: ${AGENTRQ_CLUSTER_ENABLED:false}
   instanceId: "${AGENTRQ_INSTANCE_ID:}"

@@ -906,3 +906,41 @@ func TestMembersDrainStopsAtItsContext(t *testing.T) {
 		t.Errorf("drained in %s, draining %v", took, a.draining.Load())
 	}
 }
+
+// A start under the id of a live instance at other addresses is refused;
+// the same addresses are that instance restarting, and a stale row is an
+// instance gone.
+func TestMembersRefuseALiveInstanceWithTheSameID(t *testing.T) {
+	dsn := freshPostgres(t)
+	live := startMember(t, dsn, "x1", fastMembers)
+	waitMembers(t, 5*time.Second, "x1 beats", live.started.Load)
+	join := func(self entity.ClusterMember) error {
+		ms, err := newMembership(context.Background(), membersPool(t, dsn), self, fastMembers, newClusterMetrics(nil), func() {}, func() {})
+		if ms != nil {
+			ms.watchdog.Stop()
+		}
+		return err
+	}
+
+	err := join(entity.ClusterMember{ID: "x1", UpstreamAddr: "10.0.0.6:8080", InternalAddr: "x1:9090"})
+	if err == nil || !strings.Contains(err.Error(), `cluster: another live instance uses the instance id "x1", at x1:8080 and x1:9090`) || !strings.Contains(err.Error(), "MONOFLAKE_NODE") {
+		t.Errorf("another upstream address: %v", err)
+	}
+	if err := join(entity.ClusterMember{ID: "x1", UpstreamAddr: "x1:8080", InternalAddr: "10.0.0.6:9090"}); err == nil {
+		t.Error("another internal address was let in")
+	}
+	if err := join(entity.ClusterMember{ID: "x1", UpstreamAddr: "x1:8080", InternalAddr: "x1:9090"}); err != nil {
+		t.Errorf("the same addresses, a restart: %v", err)
+	}
+	if err := join(entity.ClusterMember{ID: "x2", UpstreamAddr: "10.0.0.6:8080", InternalAddr: "10.0.0.6:9090"}); err != nil {
+		t.Errorf("another id: %v", err)
+	}
+
+	live.halt()
+	if _, err := live.pool.Exec(`UPDATE cluster_instances SET last_seen = now() - interval '1 hour' WHERE instance_id = 'x1'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := join(entity.ClusterMember{ID: "x1", UpstreamAddr: "10.0.0.6:8080", InternalAddr: "10.0.0.6:9090"}); err != nil {
+		t.Errorf("a stale row: %v", err)
+	}
+}

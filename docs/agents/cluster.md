@@ -49,6 +49,22 @@ serves, and the signed calls it accepts.
   once a server has started with it on, turn it off on `/admin/config`, since
   the env var no longer wins. With `app.cookieSecure` unset, the auth cookie
   is Secure in cluster mode, as it is with `ssl` on.
+- **An address may be a port alone** (`:8080`). Instances run with host
+  networking on private hosts, in no DNS, so at startup the host is the
+  source address the kernel picks to reach the first Postgres host of
+  `postgres.dsn` (`clusterAddrDetector`: a UDP connect, which sends
+  nothing). Loopback, link-local or unspecified, a unix socket, or a name
+  that does not resolve stops the start: set the full host:port, as when
+  Postgres is on the instance's own host. A full host:port is never
+  touched, and the internal listener binds exactly what is advertised,
+  never every interface. Detection runs in `New` only: `checkCluster`, run
+  on an admin save too, must not do DNS.
+- **The instance id defaults to `node-<idgen.node>`** (`processInstanceID`),
+  the node cluster mode already demands be unique. The cluster, paired
+  machines and site tools all read that one id. A start under the id of a
+  live row at other addresses is refused before the first beat
+  (`refuseLiveTwin`), as the beats upsert on the id; the same addresses
+  are a restart.
 - **Ping** (`GET /internal/v1/ping`) answers `{"instanceId","protocol"}`.
 - **Membership** (`app/cluster_members.go`), on Postgres only: a database
   handed to `New` that is not Postgres, in tests, runs without it.

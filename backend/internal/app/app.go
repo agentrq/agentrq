@@ -342,6 +342,13 @@ func New(cfg Config) (*App, error) {
 	if err := startSentry(cfg.Sentry, cfg.ConfigSvc); err != nil {
 		return nil, err
 	}
+	if cfg.Cluster.Enabled {
+		// checkCluster read the block already.
+		pg, _ := clusterPostgres(cfg.ConfigSvc)
+		if err := clusterAddrs.fill(appCtx, &cfg.Cluster, pg.DSN); err != nil {
+			return nil, err
+		}
+	}
 
 	// ── Database (config-driven) ──────────────────────────────────────────
 	db := cfg.DB
@@ -360,6 +367,11 @@ func New(cfg Config) (*App, error) {
 
 	// ── Core Services ──────────────────────────────────────────────────────────
 	idgenNode := idgenNodeFor(cfg.Idgen.Node, net.Interfaces)
+	// One id for every reader: the cluster, paired machines, site tools.
+	processID := processInstanceID(cfg.Cluster, idgenNode)
+	if cfg.Cluster.Enabled {
+		cfg.Cluster.InstanceID = processID
+	}
 	ids, err := idgen.New(idgenNode)
 	if err != nil {
 		return nil, fmt.Errorf("idgen: %w", err)
@@ -588,10 +600,10 @@ func New(cfg Config) (*App, error) {
 	// socket, and only the process holding it can), the daemon mount below, and
 	// each workspace's MCP server, which sends /clear down a session's terminal
 	// before pushing a task that asked for a clean context.
-	machineRegistry := machine.NewRegistry(instanceID(idgenNode))
+	machineRegistry := machine.NewRegistry(processID)
 	// The browsers whose sockets this process holds. Call ids must be
 	// unguessable: a result is matched to its call by id alone.
-	siteHub := sitetools.NewHub(instanceID(idgenNode), rand.Text)
+	siteHub := sitetools.NewHub(processID, rand.Text)
 	machineRelay := machine.NewRelay(machineRegistry)
 
 	// The agent launch, built below once the MCP manager it needs exists; the
