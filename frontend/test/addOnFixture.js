@@ -89,8 +89,11 @@ export const boards = {
   },
   shortcutGroups: [{ scope: 'boards', title: "On a team's boards", shortcuts: [{ id: 'new-board', key: 'b', label: 'New board' }] }],
   triggerTargets: [board],
-  // A board's page, listed with a task's issues.
-  linkPaths: [{ kind: 'issue', pattern: /^\/teams\/([^/]+)\/boards\/(B-\d+)\/?$/ }],
+  // A board's card, listed with a task's issues, and a lane, by its id, with its projects.
+  linkPaths: [
+    { kind: 'issue', pattern: /^\/teams\/([^/]+)\/boards\/(B-\d+)\/?$/, mark: 'agentrq' },
+    { kind: 'project', pattern: /^\/teams\/([^/]+)\/lanes\/([0-9A-Za-z]+)\/?$/, mark: 'agentrq' },
+  ],
   // A bare card number, B-1 on board t1's page.
   textLinks: [{ pattern: /B-\d+/, resolve: (m) => ({ to: `/teams/t1/boards/${m[0]}` }) }],
   webmcp: (kit) => ({

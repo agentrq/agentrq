@@ -348,7 +348,8 @@ func New(cfg Config) (*App, error) {
 		}
 	}()
 
-	svclog.Setup(cfg.ConfigSvc)
+	// The edition as the server starts, as the add-ons read it.
+	svclog.Setup(cfg.ConfigSvc, license.Edition(licenseEdition(cfg.LicenseSvc)).Licensed())
 	if err := startSentry(cfg.Sentry, cfg.ConfigSvc); err != nil {
 		return nil, err
 	}

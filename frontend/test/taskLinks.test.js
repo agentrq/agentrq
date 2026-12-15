@@ -94,8 +94,13 @@ describe('classifyLink', () => {
   it('reads an add-on\'s page by its path, team included, and only when one is given', () => {
     const paths = boards.linkPaths
     expect(classifyLink({ href: `${origin}/teams/tm1/boards/B-42/`, text: 'Crash on save' }, origin, paths))
-      .toEqual({ kind: 'issue', key: 'tm1/B-42', to: '/teams/tm1/boards/B-42/', label: 'Crash on save' })
-    expect(classifyLink({ href: '/teams/tm1/boards/B-42' }, origin, paths).label).toBe('B-42')
+      .toEqual({ kind: 'issue', key: 'tm1/B-42', to: '/teams/tm1/boards/B-42/', label: 'Crash on save', mark: 'agentrq', code: 'B-42', name: 'Crash on save' })
+    expect(classifyLink({ href: '/teams/tm1/boards/B-42' }, origin, paths)).toMatchObject({ label: 'B-42', code: 'B-42', name: '' })
+    // A bare key linked in a message is its own text: no title to show after it.
+    expect(classifyLink({ href: '/teams/tm1/boards/B-42', text: 'B-42' }, origin, paths)).toMatchObject({ label: 'B-42', code: 'B-42', name: '' })
+    // Without a mark it is named by its title alone.
+    expect(classifyLink({ href: '/teams/tm1/boards/B-42', text: 'Crash' }, origin, [{ ...paths[0], mark: undefined }]))
+      .toEqual({ kind: 'issue', key: 'tm1/B-42', to: '/teams/tm1/boards/B-42', label: 'Crash' })
     // Not its path, or no add-on: a page like any other.
     expect(classifyLink({ href: '/teams/tm1/boards/b-42' }, origin, paths).kind).toBe('external')
     expect(classifyLink({ href: '/boards/B-42' }, origin, paths).kind).toBe('external')
@@ -207,6 +212,13 @@ describe('taskLinks', () => {
     const result = taskLinks(task, { origin })
     expect(kinds(result)).toEqual([['pr', ['front#1']], ['issue', ['back#2']]])
     expect(result.groups[1].label).toBe('Issues')
+  })
+
+  it('leads a marked page with its key, unless the key is an opaque id and the page has a title', () => {
+    const paths = [{ kind: 'project', pattern: /^\/teams\/([^/]+)\/projects\/([^/]+)\/?$/, mark: 'agentrq' }]
+    expect(classifyLink({ href: '/teams/tm1/projects/0kP3aRt7Qwz', text: 'Website' }, origin, paths)).toMatchObject({ mark: 'agentrq', code: '', label: 'Website' })
+    expect(classifyLink({ href: '/teams/tm1/projects/0kP3aRt7Qwz' }, origin, paths)).toMatchObject({ code: '0kP3aRt7Qwz', name: '', label: '0kP3aRt7Qwz' })
+    expect(classifyLink({ href: '/teams/tm1/projects/web', text: 'Website' }, origin, paths)).toMatchObject({ code: 'web', name: 'Website' })
   })
 
   it('lists an add-on\'s pages in the group it names, once each, titled by a later mention', () => {
