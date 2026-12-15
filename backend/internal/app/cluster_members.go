@@ -50,6 +50,8 @@ const (
 	effective_at timestamptz NOT NULL,
 	published_at timestamptz NOT NULL
 )`
+	// The lock's session needs idle_session_timeout, from Postgres 14.
+	sqlMembersServerVersion = `SELECT current_setting('server_version_num')::int`
 	// The migration lock, migrationLockKey, for the transaction.
 	sqlMembersSchemaLock = `SELECT pg_advisory_xact_lock(27416758083416689)`
 	// $5 is true on this process's first beat, which restarts started_at.
@@ -182,6 +184,13 @@ type membership struct {
 // newMembership creates the tables if they are missing and returns the
 // membership, fenced: the instance serves once a list in force names it.
 func newMembership(ctx context.Context, db memberDB, self entity.ClusterMember, t membersTimings, m *clusterMetrics, onFence, onUnfence func()) (*membership, error) {
+	var version int
+	if err := db.QueryRowContext(ctx, sqlMembersServerVersion).Scan(&version); err != nil {
+		return nil, fmt.Errorf("cluster: read the Postgres version: %w", err)
+	}
+	if err := membersServerSupported(version); err != nil {
+		return nil, err
+	}
 	if err := createMembersTables(ctx, db); err != nil {
 		return nil, fmt.Errorf("cluster: create the membership tables: %w", err)
 	}
@@ -192,6 +201,16 @@ func newMembership(ctx context.Context, db memberDB, self entity.ClusterMember, 
 	onFence()
 	m.fencedNow(true)
 	return ms, nil
+}
+
+// membersServerSupported refuses a Postgres before 14, which has no
+// idle_session_timeout: no instance could ever hold the members lock, and
+// every one would stay fenced.
+func membersServerSupported(version int) error {
+	if version < 140000 {
+		return fmt.Errorf("cluster: cluster mode needs Postgres 14 or later; this server is %d", version)
+	}
+	return nil
 }
 
 // createMembersTables runs under the migration lock, taken for the
@@ -244,14 +263,34 @@ func (ms *membership) stop() {
 	ms.disarmLocked()
 }
 
-// drain marks this instance draining, at once: the next list leaves it out.
+// drain marks this instance draining, at once, so the next list leaves it
+// out, and waits until that list is in force and this instance fenced: until
+// then the proxy still sends it its accounts. A list may be waiting already,
+// so that is up to two leads and the ticks to read them; ctx ends it sooner.
 func (ms *membership) drain(ctx context.Context) {
 	ms.draining.Store(true)
 	_ = ms.beat(ctx)
+	ctx, cancel := context.WithTimeout(ctx, 2*ms.t.Lead+3*ms.t.Tick)
+	defer cancel()
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	for !ms.fenced.Load() {
+		select {
+		case <-ctx.Done():
+			zlog.Warn().Str("instance", ms.self.ID).Msg("[cluster] stopping before a list without this instance is in force")
+			return
+		case <-poll.C:
+		}
+	}
 }
 
 // tick beats and, when the beat lands, judges this instance by the lists.
+// Fenced, it first fences again, which sweeps what a request in flight at
+// the fence may have left.
 func (ms *membership) tick(ctx context.Context) {
+	if ms.fenced.Load() {
+		ms.onFence()
+	}
 	if ms.beat(ctx) != nil {
 		return
 	}
@@ -341,13 +380,13 @@ func readMembers(b []byte) ([]storedMember, error) {
 func (ms *membership) judge(v entity.ClusterMembers, took time.Duration) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
-	listed := v.Current.Has(ms.self.ID)
+	listed := v.Current.Has(ms.self)
 	if listed {
 		ms.unfenceLocked()
 	} else {
 		ms.fenceLocked(fenceNotListed)
 	}
-	if v.Next == nil || v.Next.Has(ms.self.ID) == listed {
+	if v.Next == nil || v.Next.Has(ms.self) == listed {
 		ms.disarmLocked()
 		return
 	}

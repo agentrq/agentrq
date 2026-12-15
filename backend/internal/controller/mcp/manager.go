@@ -59,6 +59,24 @@ func (m *Manager) Remove(workspaceID int64) {
 	}
 }
 
+// Accounts are the user ids that own a server here.
+func (m *Manager) Accounts() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	seen := map[string]struct{}{}
+	var out []string
+	for _, srv := range m.servers {
+		if srv == nil {
+			continue
+		}
+		if _, ok := seen[srv.userID]; !ok {
+			seen[srv.userID] = struct{}{}
+			out = append(out, srv.userID)
+		}
+	}
+	return out
+}
+
 // RemoveAccount tears down every server of the workspaces userID owns, as
 // Remove does one, and returns how many it removed: the account moved to
 // another instance, and a server left here would poll and offer its tasks.

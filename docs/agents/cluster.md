@@ -44,9 +44,11 @@ serves, and the signed calls it accepts and makes.
   handed to `New` that is not Postgres, in tests, runs without it.
   - Every second each instance upserts its row in the UNLOGGED
     `cluster_instances` (`cluster.upstreamAddr`, `internalAddr`, `last_seen`
-    = `now()`). Shutdown sets `draining` first: with `app.drainDelay` over
-    6 s the list without it is in force before it stops serving. A failed
-    beat is counted, never fatal.
+    = `now()`). Shutdown sets `draining` first, and waits, before anything
+    else stops, until the list without it is in force and it has fenced (up
+    to two leads: a list may be waiting already). A failed beat is counted,
+    never fatal. Postgres 14 or later, for `idle_session_timeout`: an older
+    server stops the start.
   - One instance holds `pg_try_advisory_lock(membersLockKey)` on a session of
     its own, which gets, with the lock only, `idle_session_timeout`,
     `idle_in_transaction_session_timeout` and `tcp_user_timeout` of three
@@ -65,17 +67,19 @@ serves, and the signed calls it accepts and makes.
     `{"epoch","effectiveAt","members":[{"id","upstreamAddr","internalAddr"}]}`,
     or `null`. A failed read is `503` `{"error":"cluster_members_unavailable"}`.
   - **Fencing.** An instance starts fenced. It is unfenced once a list in
-    force names it. Timers armed from the `next` it read switch it at that
+    force names it, at its own addresses: back under its id at a new
+    address, it waits for the list that sends traffic there. Timers armed from the `next` it read switch it at that
     list's `effectiveAt`: a fence never late (less the read's time), an
     unfence never early, so an old owner stops before a new one starts. It
     also fences 3 s after its last beat landed, which disarms an unfence.
-    Fenced, it empties the owned set, refuses `Record`, lets go of its
-    accounts' ACP links and MCP servers, refuses a public request the proxy
+    Fenced, it empties the owned set, refuses `Record`, lets go of every
+    ACP link and MCP server here, again on each tick while fenced, as a
+    request in flight at the fence may have made one, refuses a public request the proxy
     stamped with an account, and answers every internal route but ping,
     members, the Slack lookup and release, with `503`
     `{"error":"cluster_fenced"}`. **New owner-only work, an event consumer
     included, must check `clusterNode.fenced`, and whatever a release
-    forgets per account, `releaseHeld` must forget too.**
+    forgets per account, a fence must forget too.**
 - **A Slack request runs on its account's owner only, and no instance
   re-sends one.** Slack's requests carry no AgentRQ credential, so the
   cluster proxy first asks an instance `POST /internal/v1/slack/account`

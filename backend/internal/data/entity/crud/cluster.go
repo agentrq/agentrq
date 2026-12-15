@@ -73,9 +73,11 @@ type ClusterMemberList struct {
 	Members     []ClusterMember
 }
 
-// Has reports whether the instance is in the list; false for no list.
-func (l *ClusterMemberList) Has(instanceID string) bool {
-	return l != nil && slices.ContainsFunc(l.Members, func(m ClusterMember) bool { return m.ID == instanceID })
+// Has reports whether the list names m at m's addresses: an instance back
+// under its id at a new address is not in a list that sends its traffic to
+// the old one. False for no list.
+func (l *ClusterMemberList) Has(m ClusterMember) bool {
+	return l != nil && slices.Contains(l.Members, m)
 }
 
 // ClusterMember is one live instance: the address the cluster proxy sends

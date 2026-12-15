@@ -158,7 +158,9 @@ type clusterNode struct {
 	// fenced is set while this instance is out of the list in force:
 	// it then owns no account and does no owner's work.
 	fenced atomic.Bool
-	held   clusterHeld
+	// sweeping is set while a fence's releaseHeld runs.
+	sweeping atomic.Bool
+	held     clusterHeld
 	// counts writes this instance's agent streams to the database; nil
 	// until New sets it.
 	counts     *clusterconnections.Counts
@@ -224,12 +226,20 @@ func (n *clusterNode) joinMembers(ctx context.Context, db memberDB, upstreamAddr
 	return nil
 }
 
-// fence empties the owned set and keeps it empty, and lets go of what this
-// instance holds for the accounts it dropped, in the background.
+// fence empties the owned set and keeps it empty, and lets go, in the
+// background, of everything this instance holds for any account. Membership
+// calls it again on every tick while fenced, so state a request already in
+// flight made after a sweep goes with the next one: fenced, every account's
+// state here is a stray.
 func (n *clusterNode) fence() {
 	n.fenced.Store(true)
-	dropped := n.owned.Fence()
-	go n.releaseHeld(dropped)
+	n.owned.Fence()
+	if n.sweeping.CompareAndSwap(false, true) {
+		go func() {
+			defer n.sweeping.Store(false)
+			n.releaseHeld()
+		}()
+	}
 }
 
 // unfence lets the owned set record accounts again.
@@ -238,14 +248,18 @@ func (n *clusterNode) unfence() {
 	n.fenced.Store(false)
 }
 
-// releaseHeld ends the native ACP links and MCP workspace servers of
-// accounts this instance no longer owns.
-func (n *clusterNode) releaseHeld(accounts []int64) {
-	for _, account := range accounts {
-		userID := monoflake.ID(account).String()
+// releaseHeld ends every native ACP link and MCP workspace server here.
+func (n *clusterNode) releaseHeld() {
+	accounts := n.held.acp.Accounts()
+	for _, userID := range n.held.mcp.Accounts() {
+		if !slices.Contains(accounts, userID) {
+			accounts = append(accounts, userID)
+		}
+	}
+	for _, userID := range accounts {
 		links := n.held.acp.CloseAccount(userID, "this instance left the cluster")
 		servers := n.held.mcp.RemoveAccount(userID)
-		zlog.Info().Int64("account", account).Int("acp_links", links).Int("mcp_servers", servers).Msg("[cluster] fenced: let go of an account")
+		zlog.Info().Str("user_id", userID).Int("acp_links", links).Int("mcp_servers", servers).Msg("[cluster] fenced: let go of an account")
 	}
 }
 

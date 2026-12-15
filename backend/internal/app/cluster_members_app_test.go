@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
+	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -248,11 +251,36 @@ func TestClusterMembersJoinFailures(t *testing.T) {
 	if err := joinClusterMembers(context.Background(), n, invalidPool{}, ClusterConfig{}); err == nil || !strings.Contains(err.Error(), "membership pool") {
 		t.Errorf("no pool: %v", err)
 	}
-	pool := &flakyDB{}
-	pool.failBegin.Store(true)
-	if err := n.joinMembers(context.Background(), pool, "a:1", "a:2", fastMembers); err == nil || n.members != nil {
-		t.Errorf("no tables: %v", err)
+	// A database no one answers on.
+	unreachable, err := sql.Open("pgx", "host=127.0.0.1 port=1 user=x dbname=x sslmode=disable connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { unreachable.Close() })
+	if err := n.joinMembers(context.Background(), &flakyDB{DB: unreachable}, "a:1", "a:2", fastMembers); err == nil || n.members != nil {
+		t.Errorf("no database: %v", err)
 	}
 	// Without membership a node drains nothing.
 	n.drain(context.Background())
+}
+
+// A fence lets go of every account's links and servers here, whether or
+// not the owned set named the account, and a sweep already running is not
+// started twice.
+func TestClusterFenceSweepsEverythingHeld(t *testing.T) {
+	workspaces := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer { return &mcp.WorkspaceServer{} })
+	workspaces.Get(1, "u1")
+	n := &clusterNode{metrics: newClusterMetrics(nil), owned: ownedaccounts.New(nil), held: clusterHeld{acp: acpv1.NewHub(), mcp: workspaces}}
+	n.sweeping.Store(true)
+	n.fence()
+	if len(workspaces.Accounts()) != 1 || !n.fenced.Load() {
+		t.Fatal("a second sweep started while one runs")
+	}
+	n.sweeping.Store(false)
+	n.fence()
+	waitMembers(t, time.Second, "the sweep", func() bool { return len(workspaces.Accounts()) == 0 && !n.sweeping.Load() })
+	n.unfence()
+	if n.fenced.Load() {
+		t.Error("still fenced")
+	}
 }

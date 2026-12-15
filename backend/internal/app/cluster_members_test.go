@@ -778,6 +778,18 @@ func TestMembersTablesFailures(t *testing.T) {
 		t.Error("no transaction, no error")
 	}
 	pool.failBegin.Store(false)
+	// A version that cannot be read, or is before 14, stops the start.
+	pool.failQuery.Store(true)
+	if _, err := newMembership(context.Background(), pool, self, fastMembers, m, func() {}, func() {}); err == nil || !strings.Contains(err.Error(), "Postgres version") {
+		t.Errorf("no version: %v", err)
+	}
+	pool.failQuery.Store(false)
+	if err := membersServerSupported(130022); err == nil || !strings.Contains(err.Error(), "Postgres 14 or later") {
+		t.Errorf("Postgres 13: %v", err)
+	}
+	if err := membersServerSupported(140000); err != nil {
+		t.Errorf("Postgres 14: %v", err)
+	}
 	// Another start holds the lock past this one's deadline.
 	other, err := pool.Conn(context.Background())
 	if err != nil {
@@ -870,4 +882,17 @@ func TestMembersLockSession(t *testing.T) {
 		t.Error("held without its timeouts")
 	}
 	waitMembers(t, time.Second, "the lock let go", func() bool { n, _ := lockHolders(t, admin); return n == 0 })
+}
+
+// drain waits for the fence, but never past its context.
+func TestMembersDrainStopsAtItsContext(t *testing.T) {
+	a := newMember(t, freshPostgres(t), "a", fastMembers)
+	a.fenced.Store(false)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	started := time.Now()
+	a.drain(ctx)
+	if took := time.Since(started); took > time.Second || !a.draining.Load() {
+		t.Errorf("drained in %s, draining %v", took, a.draining.Load())
+	}
 }
