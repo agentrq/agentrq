@@ -34,8 +34,8 @@ func TestSetupStampsEveryLine(t *testing.T) {
 	cfg.EXPECT().Version().Return("v0.13.2").AnyTimes()
 	cfg.EXPECT().Env().Return("production").AnyTimes()
 
-	Setup(cfg)
-	Setup(cfg)
+	Setup(cfg, true)
+	Setup(cfg, true)
 	var buf bytes.Buffer
 	log.Logger = log.Logger.Output(&buf)
 	stdlog.Print("http: TLS handshake error")
@@ -59,13 +59,16 @@ func TestSetupStampsEveryLine(t *testing.T) {
 
 	config.ProVersion = "v0.3.5"
 	t.Cleanup(func() { config.ProVersion = "" })
-	Setup(cfg)
-	buf.Reset()
-	log.Logger = log.Logger.Output(&buf)
-	log.Info().Msg("started")
-	for _, field := range []string{`"version":"v0.13.2"`, `"pro_version":"v0.3.5"`} {
-		if strings.Count(buf.String(), field) != 1 {
-			t.Errorf("agentrq-pro's log %s should carry %s once", buf.String(), field)
+	for licensed, want := range map[bool]int{true: 1, false: 0} {
+		Setup(cfg, licensed)
+		buf.Reset()
+		log.Logger = log.Logger.Output(&buf)
+		log.Info().Msg("started")
+		if got := strings.Count(buf.String(), `"pro_version":"v0.3.5"`); got != want {
+			t.Errorf("licensed %v: log %s carries pro_version %d times, want %d", licensed, buf.String(), got, want)
+		}
+		if strings.Count(buf.String(), `"version":"v0.13.2"`) != 1 {
+			t.Errorf("licensed %v: log %s should carry agentrq's version once", licensed, buf.String())
 		}
 	}
 }
