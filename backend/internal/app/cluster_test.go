@@ -158,7 +158,9 @@ func TestCheckClusterNamesWhatIsMissing(t *testing.T) {
 		{name: "no port", env: map[string]string{"AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5"}, want: "cluster.internalAddr"},
 		{name: "no trusted proxies", env: map[string]string{"AGENTRQ_TRUSTED_PROXIES": " "}, want: "network.trustedProxies (AGENTRQ_TRUSTED_PROXIES)"},
 		{name: "the public port", env: map[string]string{"PORT": "3000", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:3000"}, want: "cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must not use the public port (3000)"},
-		{name: "ssl on", env: map[string]string{"AGENTRQ_SSL_ENABLED": "true"}, want: "cluster: ssl.enabled (AGENTRQ_SSL_ENABLED) must be off in cluster mode: TLS is terminated in front of the instances, which obtain no certificates"},
+		{name: "ssl on", env: map[string]string{"AGENTRQ_SSL_ENABLED": "true"}, want: "cluster: ssl.enabled (AGENTRQ_SSL_ENABLED, or /admin/config once stored) must be off in cluster mode: TLS is terminated in front of the instances, which obtain no certificates"},
+		{name: "ssl stored on", change: map[string][]byte{"ssl": []byte(`{"enabled":true}`)}, want: "or /admin/config once stored) must be off in cluster mode"},
+		{name: "a leftover proxy URL is ignored", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://proxy.internal:9091"}},
 		{name: "443 and 80 are not the public port", env: map[string]string{"PORT": "3000", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:443"}},
 		{name: "a 32-byte secret is enough", env: map[string]string{"AGENTRQ_CLUSTER_SECRET": strings.Repeat("s", 32), "AGENTRQ_CLUSTER_SECRET_PREVIOUS": strings.Repeat("p", 32)}},
 		{name: "store name in any case", change: map[string][]byte{"hooks": []byte(`{"storage":" S3 "}`)}},
@@ -639,5 +641,30 @@ func TestSSLWithClusterModeOffIsUnchanged(t *testing.T) {
 	a := newTestApp(t, func(cfg *Config) { cfg.SSL.Enabled = true })
 	if a.cluster != nil {
 		t.Error("ssl with cluster mode off built a cluster node")
+	}
+}
+
+// The auth cookie is Secure in cluster mode unless app.cookieSecure says
+// otherwise: ssl is off there because TLS is terminated in front of the
+// instances, not because the site is plain http.
+func TestTheCookieIsSecureInClusterMode(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		ssl, cluster bool
+		set          string
+		want         bool
+	}{
+		{name: "plain"},
+		{name: "ssl", ssl: true, want: true},
+		{name: "cluster mode", cluster: true, want: true},
+		{name: "cluster mode, set off", cluster: true, set: " No ", want: false},
+		{name: "set on", set: "yes", want: true},
+		{name: "ssl, set off", ssl: true, set: "0"},
+	} {
+		var cfg Config
+		cfg.SSL.Enabled, cfg.Cluster.Enabled, cfg.App.CookieSecure = tc.ssl, tc.cluster, tc.set
+		if got := effectiveCookieSecure(cfg); got != tc.want {
+			t.Errorf("%s: secure = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

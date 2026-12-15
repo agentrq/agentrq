@@ -101,7 +101,7 @@ func checkCluster(cfg Config, c config.Service) error {
 	case cfg.SSL.Enabled:
 		// Each instance would renew the same certificate on its own, with no
 		// shared lock, and overwrite the others' copy in S3.
-		return errors.New("cluster: ssl.enabled (AGENTRQ_SSL_ENABLED) must be off in cluster mode: TLS is terminated in front of the instances, which obtain no certificates")
+		return errors.New("cluster: ssl.enabled (AGENTRQ_SSL_ENABLED, or /admin/config once stored) must be off in cluster mode: TLS is terminated in front of the instances, which obtain no certificates")
 	case strings.TrimSpace(cfg.Network.TrustedProxies) == "":
 		// The owned set believes the proxy's stamp only from a trusted peer.
 		return errors.New("cluster: network.trustedProxies (AGENTRQ_TRUSTED_PROXIES) must name the cluster proxy's addresses")

@@ -40,10 +40,15 @@ serves, and the signed calls it accepts.
   through the database (below). `TestAClusterInstanceDialsOnlyPostgresAndS3`
   records every connection the process opens while the cluster paths run: a
   new outgoing call fails it, so put it behind the database instead.
+  `AGENTRQ_CLUSTER_PROXY_URL` is no longer read: an instance that still sets
+  it starts as if it were unset.
 - **`ssl.enabled` is refused in cluster mode**: TLS is terminated in front of
   the instances. Each would otherwise renew the same certificate on its own,
   with no shared lock, and overwrite the others' copy in S3. With it off,
-  the internal address must avoid only `app.port`.
+  the internal address must avoid only `app.port`. `ssl` is a stored block:
+  once a server has started with it on, turn it off on `/admin/config`, since
+  the env var no longer wins. With `app.cookieSecure` unset, the auth cookie
+  is Secure in cluster mode, as it is with `ssl` on.
 - **Ping** (`GET /internal/v1/ping`) answers `{"instanceId","protocol"}`.
 - **Membership** (`app/cluster_members.go`), on Postgres only: a database
   handed to `New` that is not Postgres, in tests, runs without it.
