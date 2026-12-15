@@ -10,12 +10,10 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusterconnections"
@@ -30,7 +28,6 @@ import (
 	handlerslack "github.com/agentrq/agentrq/backend/internal/handler/slack"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
-	"github.com/agentrq/agentrq/backend/internal/service/clusterclient"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
@@ -53,9 +50,6 @@ type ClusterConfig struct {
 	// UpstreamAddr is the host:port the cluster proxy sends this instance's
 	// public traffic to, as the live list of instances names it.
 	UpstreamAddr string `yaml:"upstreamAddr"`
-	// ProxyURL is the cluster proxy's internal base URL, through which this
-	// instance's calls reach an account's owner.
-	ProxyURL string `yaml:"proxyUrl"`
 	// Secret signs and verifies internal calls; SecretPrevious also
 	// verifies, while a secret is rotated.
 	Secret         string `yaml:"secret"`
@@ -104,6 +98,10 @@ func checkCluster(cfg Config, c config.Service) error {
 		return fmt.Errorf("cluster: cluster.secret (AGENTRQ_CLUSTER_SECRET) must be at least %d bytes", clusterauth.MinSecretBytes)
 	case cl.SecretPrevious != "" && len(cl.SecretPrevious) < clusterauth.MinSecretBytes:
 		return fmt.Errorf("cluster: cluster.secretPrevious (AGENTRQ_CLUSTER_SECRET_PREVIOUS) must be at least %d bytes when set", clusterauth.MinSecretBytes)
+	case cfg.SSL.Enabled:
+		// Each instance would renew the same certificate on its own, with no
+		// shared lock, and overwrite the others' copy in S3.
+		return errors.New("cluster: ssl.enabled (AGENTRQ_SSL_ENABLED, or /admin/config once stored) must be off in cluster mode: TLS is terminated in front of the instances, which obtain no certificates")
 	case strings.TrimSpace(cfg.Network.TrustedProxies) == "":
 		// The owned set believes the proxy's stamp only from a trusted peer.
 		return errors.New("cluster: network.trustedProxies (AGENTRQ_TRUSTED_PROXIES) must name the cluster proxy's addresses")
@@ -115,20 +113,10 @@ func checkCluster(cfg Config, c config.Service) error {
 	if err != nil {
 		return fmt.Errorf("cluster: cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must be a host:port: %q", cl.InternalAddr)
 	}
-	// The public server listens on every interface: a port it uses would put
+	// The public server listens on every interface: its port would put
 	// /internal/v1/* on the public address.
-	public := []string{strconv.Itoa(cfg.App.Port)}
-	if cfg.SSL.Enabled {
-		public = append(public, "80", "443")
-	}
-	if slices.Contains(public, port) {
-		return fmt.Errorf("cluster: cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must not use a public port (%s): %q", strings.Join(public, ", "), cl.InternalAddr)
-	}
-	// No path, query or fragment: the client signs /internal/v1/route as the
-	// target, so anything before it would differ from what is sent.
-	if u, err := url.Parse(cl.ProxyURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
-		strings.TrimSuffix(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		return fmt.Errorf("cluster: cluster.proxyUrl (AGENTRQ_CLUSTER_PROXY_URL) must be an http(s) URL with no path, such as http://proxy:9091: %q", cl.ProxyURL)
+	if public := strconv.Itoa(cfg.App.Port); port == public {
+		return fmt.Errorf("cluster: cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must not use the public port (%s): %q", public, cl.InternalAddr)
 	}
 	return nil
 }
@@ -150,14 +138,12 @@ func clusterPostgres(c config.Service) (clusterPostgresConfig, error) {
 }
 
 // clusterNode is what cluster mode adds to an instance: the internal
-// listener, the owned accounts and the client for the proxy. Nil when
+// listener, the owned accounts, the notifier and membership. Nil when
 // cluster mode is off.
 type clusterNode struct {
 	internal *fiber.App
 	listener net.Listener
 	owned    ownedaccounts.Controller
-	// proxy sends calls through the cluster proxy to an account's owner.
-	proxy clusterclient.Service
 	// record wraps the public router, so it sees every request.
 	record func(http.Handler) http.Handler
 	// routes is the internal group, behind the signature check.
@@ -209,7 +195,6 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 	})
 	m.ownedSize(owned.Len)
 
-	proxy := clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth, Observe: m.proxyCall})
 	notify = newClusterNotifier(cl.InstanceID, owned, m, store, bus.Deliver)
 	notify.claimed = held.claimedAway
 	bus.Forward(notify)
@@ -218,7 +203,6 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 		internal:   fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024}),
 		listener:   ln,
 		owned:      owned,
-		proxy:      proxy,
 		metrics:    m,
 		notify:     notify,
 		held:       held,
@@ -407,7 +391,6 @@ func (n *clusterNode) shutdown(ctx context.Context) error {
 // hookLabelReads).
 type clusterMetrics struct {
 	refusals       *prometheus.CounterVec
-	proxyCalls     *prometheus.HistogramVec
 	streamCounts   *prometheus.CounterVec
 	slack          *prometheus.CounterVec
 	releases       prometheus.Counter
@@ -439,11 +422,6 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Name: "agentrq_cluster_internal_refusals_total",
 		Help: "Internal calls refused, by reason: protocol, missing, time, skew, signature.",
 	}, []string{"reason"})
-	m.proxyCalls = prometheus.NewHistogramVec(prometheus.HistogramOpts{
-		Name:    "agentrq_cluster_proxy_call_seconds",
-		Help:    "Calls through the cluster proxy to an account's owner, by result: ok, refused, transport.",
-		Buckets: prometheus.DefBuckets,
-	}, []string{"result"})
 	m.streamCounts = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "agentrq_cluster_stream_counts_total",
 		Help: "Agent stream counts in the shared database, by op and result: write, this instance's every 15 s; prune, after each write, of counts not written for 10 min; read, every instance's for admin stats; delete, this instance's at shutdown; each ok or error.",
@@ -531,7 +509,7 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Name: "agentrq_cluster_notify_listening",
 		Help: "1 while the notification listener is connected and listening, else 0.",
 	})
-	registerer.MustRegister(m.refusals, m.proxyCalls, m.streamCounts, m.slack, m.releases, m.claims, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.notices, m.swepts, m.connects, m.listener,
+	registerer.MustRegister(m.refusals, m.streamCounts, m.slack, m.releases, m.claims, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.notices, m.swepts, m.connects, m.listener,
 		m.heartbeats, m.lockHolder, m.publishes, m.fences, m.fencedGauge)
 	return m
 }
@@ -674,12 +652,6 @@ const daemonAccountHeader = "X-AgentRQ-User-Id"
 func (m *clusterMetrics) refused(reason clusterauth.Reason) {
 	if m.refusals != nil {
 		m.refusals.WithLabelValues(string(reason)).Inc()
-	}
-}
-
-func (m *clusterMetrics) proxyCall(result string, took time.Duration) {
-	if m.proxyCalls != nil {
-		m.proxyCalls.WithLabelValues(result).Observe(took.Seconds())
 	}
 }
 
