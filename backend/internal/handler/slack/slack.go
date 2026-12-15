@@ -112,6 +112,11 @@ func eventsHandler(svc slacksvc.Service, ctrl slackctrl.Controller, events Event
 		// event id: only the first delivery runs it, and the others are
 		// answered as if they had. A claim that fails is answered 503, for
 		// Slack to send the event again.
+		//
+		// This is at most once, not exactly once: a process that stops after
+		// the claim and before the run below loses the event, as Slack's retry
+		// of it finds the claim and is not run. The run was already after the
+		// answer, in a goroutine, so that window is not new.
 		if events != nil {
 			first, err := events.Claim(r.Context(), mapper.FromSlackEventRequestToEntity(r.Header, body))
 			if err != nil {

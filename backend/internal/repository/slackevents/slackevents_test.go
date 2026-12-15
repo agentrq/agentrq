@@ -93,16 +93,24 @@ func TestSlackEventsAClaimIsWonOnce(t *testing.T) {
 	})
 }
 
-// Deliveries of one event racing on several connections, as on several
+// reopen is a second connection pool on db's database, as another
+// instance has.
+func reopen(t *testing.T, db *gorm.DB) *gorm.DB {
+	t.Helper()
+	return open(t, db.Dialector)
+}
+
+// Deliveries of one event racing on two connection pools, as on two
 // instances: exactly one wins.
 func TestSlackEventsConcurrentClaimsHaveOneWinner(t *testing.T) {
 	onBoth(t, func(t *testing.T, db *gorm.DB) {
-		r := New(gormConn{db})
+		instances := []Repository{New(gormConn{db}), New(gormConn{reopen(t, db)})}
 		const racers = 16
 		var wg sync.WaitGroup
 		wins := make(chan bool, racers)
 		start := make(chan struct{})
-		for range racers {
+		for i := range racers {
+			r := instances[i%2]
 			wg.Add(1)
 			go func() {
 				defer wg.Done()

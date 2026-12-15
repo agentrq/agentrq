@@ -133,8 +133,9 @@ func TestARetriedSlackEventRunsOnce(t *testing.T) {
 // the database: one runs it.
 func TestConcurrentDeliveriesOfOneSlackEventRunOnce(t *testing.T) {
 	claimDBs(t, func(t *testing.T, db *gorm.DB) {
-		// Two handlers on one database, as two instances.
-		a, b := onceFixture(db), onceFixture(db)
+		// Two handlers, each with its own connection pool on one database,
+		// as two instances.
+		a, b := onceFixture(db), onceFixture(openDB(t, db.Dialector))
 		const deliveries = 8
 		var wg sync.WaitGroup
 		start := make(chan struct{})
