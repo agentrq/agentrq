@@ -16,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/repository/clusternotices"
 	"github.com/agentrq/agentrq/backend/internal/service/pglisten"
@@ -93,6 +92,15 @@ var DefaultTimings = Timings{
 	SweepAge:    5 * time.Minute,
 }
 
+// Owned is the owned set, as the notifier reads it: the accounts the
+// cluster proxy sends here. A port, wired in app, so no controller imports
+// another.
+type Owned interface {
+	Owns(account int64) bool
+	// Release drops an account another instance claimed.
+	Release(account int64)
+}
+
 // Metrics is what the notifier counts.
 type Metrics interface {
 	Notice(kind, result string)
@@ -131,7 +139,7 @@ type Controller interface {
 type Params struct {
 	// Origin is this instance's id, which its notifications carry.
 	Origin string
-	Owned  ownedaccounts.Controller
+	Owned  Owned
 	// Metrics counts; it must not be nil.
 	Metrics    Metrics
 	Repository clusternotices.Repository
@@ -149,7 +157,7 @@ type Params struct {
 
 type controller struct {
 	origin  string
-	owned   ownedaccounts.Controller
+	owned   Owned
 	metrics Metrics
 	repo    clusternotices.Repository
 	t       Timings

@@ -31,9 +31,15 @@ func FromClusterMemberListRowModelToClusterMemberListEntity(r *model.ClusterMemb
 	if r == nil {
 		return nil
 	}
-	l := &entity.ClusterMemberList{Epoch: r.Epoch, EffectiveAt: r.EffectiveAt}
-	for _, m := range r.Members {
-		l.Members = append(l.Members, entity.ClusterMember(m))
+	return &entity.ClusterMemberList{Epoch: r.Epoch, EffectiveAt: r.EffectiveAt, Members: FromClusterStoredMembersModelToClusterMembersEntity(r.Members)}
+}
+
+// FromClusterStoredMembersModelToClusterMembersEntity is a list's members as
+// the controller compares them; nil for none.
+func FromClusterStoredMembersModelToClusterMembersEntity(ms []model.ClusterStoredMember) []entity.ClusterMember {
+	var out []entity.ClusterMember
+	for _, m := range ms {
+		out = append(out, entity.ClusterMember(m))
 	}
-	return l
+	return out
 }

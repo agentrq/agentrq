@@ -15,7 +15,6 @@ import (
 	"slices"
 	"sync/atomic"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -32,6 +31,16 @@ type MCP interface {
 	RemoveAccount(userID string) int
 }
 
+// Owned is the owned set, as letting go changes it. A port, wired in app,
+// so no controller imports another.
+type Owned interface {
+	Release(account int64)
+	// Fence empties the set and keeps it empty until Unfence, and returns
+	// the accounts it dropped.
+	Fence() []int64
+	Unfence()
+}
+
 // Metrics counts releases.
 type Metrics interface {
 	Released(links, servers int)
@@ -41,7 +50,7 @@ type Metrics interface {
 type Params struct {
 	ACP   ACP
 	MCP   MCP
-	Owned ownedaccounts.Controller
+	Owned Owned
 	// Forget drops what the notifier knows of an account that left the
 	// owned set, so joining it again fences it again.
 	Forget  func(account int64)

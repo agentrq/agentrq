@@ -13,7 +13,9 @@ serves, and the signed calls it accepts.
   `clusternotices`; the rules in `controller/clustermembers` (beats, lock,
   fencing), `clusternotify` (offer, owner-only apply, join fence) and
   `clusteraccounts` (release, claim, fence sweep); `service/pglisten`,
-  `clusteraddr` and `clustermetrics` have types of their own.
+  `clusteraddr` and `clustermetrics` have types of their own. A controller
+  never imports another: it declares the small port it needs (`Owned`,
+  `Fencer`, `Metrics`), and `app` wires it.
   `backend/.golangci.yml` enforces the layers and bans `errors.New` there:
   an error is a `const ErrX err`, and keeps its text, which operators read.
   Start and stop order is in `clusterNode.serve`/`shutdown`: fencing depends
@@ -82,7 +84,7 @@ serves, and the signed calls it accepts.
   id, and a later one fences this instance, so two never flap. A separate
   read before the first beat would let twins starting together both pass.
 - **Ping** (`GET /internal/v1/ping`) answers `{"instanceId","protocol"}`.
-- **Membership** (`app/cluster_members.go`), on Postgres only: a database
+- **Membership** (`controller/clustermembers`), on Postgres only: a database
   handed to `New` that is not Postgres, in tests, runs without it.
   - Every second each instance upserts its row in the UNLOGGED
     `cluster_instances` (`cluster.upstreamAddr`, `internalAddr`, `last_seen`
@@ -164,8 +166,9 @@ serves, and the signed calls it accepts.
     `{"account":"<key>","acpLinks":<n>,"mcpServers":<n>}`, both `0` for an
     account that held nothing, sent once the links have torn down (within
     `releaseWait`, 10 s): a caller's timeout must be longer.
-  - Known gap: MCP servers are matched by their workspace's owner, so a
-    teammate's server for a team workspace is not released with the teammate.
+  - MCP servers are matched by their workspace's owner, and that is every
+    server: each `Manager.Get` follows an owner-only `CheckWorkspaceAccess`,
+    so a server's user is always its workspace's owner.
 - **Once per account, not once per instance.** Off, the git sync retries
   every failed account at start; on, it retries none, and an account's
   failed sync is queued when it joins the owned set (`GitSyncJoined`, one

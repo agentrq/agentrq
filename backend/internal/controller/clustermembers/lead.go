@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	membersrepo "github.com/agentrq/agentrq/backend/internal/repository/clustermembers"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -95,7 +96,7 @@ func (ms *membership) publish(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if slices.Equal(published, live) {
+			if slices.Equal(mapper.FromClusterStoredMembersModelToClusterMembersEntity(published), mapper.FromClusterStoredMembersModelToClusterMembersEntity(live)) {
 				return nil
 			}
 		}

@@ -36,6 +36,8 @@ linters:
               desc: "a controller never calls a handler"
             - pkg: github.com/agentrq/agentrq/backend/internal/app
               desc: "a controller never reaches into the wiring"
+            - pkg: github.com/agentrq/agentrq/backend/internal/controller
+              desc: "a controller reaches another through a small port of its own, wired in app"
             - pkg: database/sql
               desc: "a controller runs no SQL: use a repository"
             - pkg: github.com/jackc/pgx/v5

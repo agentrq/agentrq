@@ -35,3 +35,14 @@ func TestFromClusterMemberListsModelToClusterMembersEntity(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// Members map one for one, in order; none is nil, as a list read compares.
+func TestFromClusterStoredMembersModelToClusterMembersEntity(t *testing.T) {
+	got := FromClusterStoredMembersModelToClusterMembersEntity([]model.ClusterStoredMember{{ID: "b", UpstreamAddr: "b:1", InternalAddr: "b:2"}, {ID: "a"}})
+	if !reflect.DeepEqual(got, []entity.ClusterMember{{ID: "b", UpstreamAddr: "b:1", InternalAddr: "b:2"}, {ID: "a"}}) {
+		t.Errorf("%+v", got)
+	}
+	if got := FromClusterStoredMembersModelToClusterMembersEntity([]model.ClusterStoredMember{}); got != nil {
+		t.Errorf("no members = %#v", got)
+	}
+}
