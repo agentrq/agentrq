@@ -196,6 +196,7 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 	m.ownedSize(owned.Len)
 
 	notify = newClusterNotifier(cl.InstanceID, owned, m, store, bus.Deliver)
+	notify.claimed = held.claimedAway
 	bus.Forward(notify)
 
 	n := &clusterNode{
@@ -323,15 +324,28 @@ func (n *clusterNode) homeSlack(slack slacksvc.Service, repo base.Repository) fu
 // new owner, and forget, so joining it again fences it again.
 func releaseAccount(held clusterHeld, owned ownedaccounts.Controller, forget func(account int64), m *clusterMetrics) internalapi.ReleaseFunc {
 	return func(_ context.Context, account int64) (int, int) {
-		userID := monoflake.ID(account).String()
-		links := held.acp.CloseAccount(userID, "the account moved to another instance")
-		servers := held.mcp.RemoveAccount(userID)
+		links, servers := held.letGo(account)
 		owned.Release(account)
 		forget(account)
 		m.released(links, servers)
 		zlog.Info().Int64("account", account).Int("acp_links", links).Int("mcp_servers", servers).Msg("[cluster] released an account")
 		return links, servers
 	}
+}
+
+// letGo ends the native ACP links of an account that moved to another
+// instance, as at shutdown, and stops its MCP workspace servers, and returns
+// how many of each it ended.
+func (h clusterHeld) letGo(account int64) (links, servers int) {
+	userID := monoflake.ID(account).String()
+	return h.acp.CloseAccount(userID, "the account moved to another instance"), h.mcp.RemoveAccount(userID)
+}
+
+// claimedAway lets go of an account another instance claimed, as a release
+// does, once the notifier dropped it from the owned set and forgot it.
+func (h clusterHeld) claimedAway(account int64) {
+	links, servers := h.letGo(account)
+	zlog.Info().Int64("account", account).Int("acp_links", links).Int("mcp_servers", servers).Msg("[cluster] let go of an account another instance claimed")
 }
 
 // serve answers on the internal listener, and sends and receives events,
@@ -380,6 +394,7 @@ type clusterMetrics struct {
 	streamCounts   *prometheus.CounterVec
 	slack          *prometheus.CounterVec
 	releases       prometheus.Counter
+	claims         prometheus.Counter
 	releasedHeld   *prometheus.CounterVec
 	gitSyncJoins   *prometheus.CounterVec
 	labelReads     *prometheus.CounterVec
@@ -423,6 +438,10 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	m.releases = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "agentrq_cluster_releases_total",
 		Help: "Accounts the cluster proxy released from this instance, those that held nothing included.",
+	})
+	m.claims = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "agentrq_cluster_accounts_claimed_away_total",
+		Help: "Accounts this instance let go of because another instance started serving them before the cluster proxy released them here. The proxy releases first, so this stays at zero; a rising count means a release was skipped.",
 	})
 	m.releasedHeld = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "agentrq_cluster_released_total",
@@ -490,7 +509,7 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Name: "agentrq_cluster_notify_listening",
 		Help: "1 while the notification listener is connected and listening, else 0.",
 	})
-	registerer.MustRegister(m.refusals, m.streamCounts, m.slack, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.notices, m.swepts, m.connects, m.listener,
+	registerer.MustRegister(m.refusals, m.streamCounts, m.slack, m.releases, m.claims, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.notices, m.swepts, m.connects, m.listener,
 		m.heartbeats, m.lockHolder, m.publishes, m.fences, m.fencedGauge)
 	return m
 }
@@ -662,6 +681,14 @@ func (m *clusterMetrics) slackStep(step string) func(path, result string) {
 			path = "other"
 		}
 		m.slack.WithLabelValues(path, step, result).Inc()
+	}
+}
+
+// claimedAway counts an account another instance claimed before the cluster
+// proxy released it here.
+func (m *clusterMetrics) claimedAway() {
+	if m.claims != nil {
+		m.claims.Inc()
 	}
 }
 

@@ -219,7 +219,13 @@ serves, and the signed calls it accepts.
   commit order). A release forgets the account, so it is fenced again on
   rejoining. A notice for an account with no fence back for 5 s sends
   another, and any fence since the join admits. Never apply a notice by
-  ownership alone.
+  ownership alone. Another instance's fence for an admitted account is a
+  claim, as the proxy may skip a release: the listener drops the account
+  before its next notice, then lets go as a release does (`claimedAway`,
+  `agentrq_cluster_accounts_claimed_away_total`, zero when nothing skips).
+  **Whatever a release forgets, a claim forgets too.** A fence no longer
+  awaited (admitted, released or claimed since) is never sent, or it would
+  claim for an instance that let go.
 - **At most once, never twice.** The listener has a pgx connection of its
   own, not the pool. It creates the table if missing, then `LISTEN`s, and
   reconnects with backoff (250 ms doubling to 15 s). After 30 s with no

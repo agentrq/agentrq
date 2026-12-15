@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
+	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
@@ -31,7 +33,8 @@ func newNotifyNode(t *testing.T, id string, bus *eventbus.Bus, store notifyStore
 	t.Helper()
 	block := clusterBlock("127.0.0.1:0")
 	block.InstanceID = id
-	n, err := newClusterNode(block, testClients(t), clusterHeld{}, newClusterMetrics(prometheus.NewRegistry()), nil, bus, store)
+	held := clusterHeld{acp: acpv1.NewHub(), mcp: mcp.NewManager(func(int64, string) *mcp.WorkspaceServer { return &mcp.WorkspaceServer{} })}
+	n, err := newClusterNode(block, testClients(t), held, newClusterMetrics(prometheus.NewRegistry()), nil, bus, store)
 	if err != nil {
 		t.Fatal(err)
 	}

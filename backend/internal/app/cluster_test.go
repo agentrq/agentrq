@@ -477,6 +477,7 @@ func TestClusterModeOn(t *testing.T) {
 		`kind="event",result="dropped_overflow"} 0`,
 		`agentrq_cluster_notify_listening{app_version=`,
 		`agentrq_cluster_released_total{app_version=`,
+		`agentrq_cluster_accounts_claimed_away_total{app_version=`,
 		`kind="acp_link"} 0`,
 		`kind="mcp_server"} 0`,
 	} {
