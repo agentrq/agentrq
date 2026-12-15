@@ -250,21 +250,22 @@ s3:
 # Cluster mode: one of several instances behind the cluster proxy, which
 # sends each account to one instance. Off by default, and off nothing of it runs. On, it
 # needs postgres, s3 for every store above, MONOFLAKE_NODE, and
-# network.trustedProxies naming the proxy; the instance
+# network.trustedProxies naming the proxy, and ssl off: TLS is terminated in
+# front of the instances, which obtain no certificates; app.cookieSecure,
+# left unset, is then on. The instance
 # id and the internal address differ per instance, so this block is read from
 # env vars only and never stored. internalAddr is a private host:port, on no
 # port the public server uses, serving
 # /internal/v1/* to the proxy, every call signed with the shared secret (32
 # bytes at least); secretPrevious also verifies while the secret is rotated.
-# proxyUrl is the proxy's internal base URL. upstreamAddr is the host:port the
-# proxy sends this instance's public traffic to, published in the live list of
-# instances the instances keep in Postgres.
+# upstreamAddr is the host:port the proxy sends this instance's public
+# traffic to, published in the live list of instances the instances keep in
+# Postgres.
 cluster:
   enabled: ${AGENTRQ_CLUSTER_ENABLED:false}
   instanceId: "${AGENTRQ_INSTANCE_ID:}"
   internalAddr: "${AGENTRQ_CLUSTER_INTERNAL_ADDR:}"
   upstreamAddr: "${AGENTRQ_CLUSTER_UPSTREAM_ADDR:}"
-  proxyUrl: "${AGENTRQ_CLUSTER_PROXY_URL:}"
   secret: "${AGENTRQ_CLUSTER_SECRET:}"
   secretPrevious: "${AGENTRQ_CLUSTER_SECRET_PREVIOUS:}"
 

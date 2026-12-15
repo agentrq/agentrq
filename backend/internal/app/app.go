@@ -326,14 +326,7 @@ func New(cfg Config) (*App, error) {
 		}
 	}
 
-	// Compute effective cookie Secure flag: explicit config wins, otherwise follow SSL.
-	cookieSecure := cfg.SSL.Enabled
-	switch strings.ToLower(strings.TrimSpace(cfg.App.CookieSecure)) {
-	case "true", "1", "yes":
-		cookieSecure = true
-	case "false", "0", "no":
-		cookieSecure = false
-	}
+	cookieSecure := effectiveCookieSecure(cfg)
 
 	appCtx, appCancel := context.WithCancel(context.Background())
 	// cancelOnErr holds the cancel func until the App takes ownership at successful return.
@@ -1518,4 +1511,17 @@ func checkLimits(cfg Config) error {
 		return fmt.Errorf("teams.maxSkillsPerWorkspace: %d is negative", cfg.Teams.MaxSkillsPerWorkspace)
 	}
 	return nil
+}
+
+// effectiveCookieSecure is the auth cookie's Secure flag: app.cookieSecure
+// when set, otherwise on with ssl, and on in cluster mode, where ssl is
+// refused because TLS is terminated in front of the instances.
+func effectiveCookieSecure(cfg Config) bool {
+	switch strings.ToLower(strings.TrimSpace(cfg.App.CookieSecure)) {
+	case "true", "1", "yes":
+		return true
+	case "false", "0", "no":
+		return false
+	}
+	return cfg.SSL.Enabled || cfg.Cluster.Enabled
 }
