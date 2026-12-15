@@ -179,6 +179,7 @@ import { lostTeam, sameSharedName, sharedNameOf, useTeamMode } from '../composab
 import { useToasts } from '../composables/useToasts';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
 import { useEventBus } from '../useEventBus';
+import { useStreamReconnect } from '../composables/useStreamReconnect';
 
 const props = defineProps({
   // The one team workspace to show; else the route's ?workspace=, with a picker.
@@ -300,12 +301,17 @@ const files = computed(() => [...(skill.value?.files || [])].sort((a, b) => {
 }));
 const dirty = computed(() => !!editor.value && editor.value.content !== editor.value.original);
 
+// Reads overlap (a change, the stream reopening): only the latest may write.
+let skillSeq = 0;
+
 async function loadSkill() {
+  const mine = ++skillSeq;
   skillError.value = '';
   try {
-    skill.value = (await getTeamWorkspaceSkill(teamId.value, current.value.id, openId.value))?.skill || null;
+    const res = await getTeamWorkspaceSkill(teamId.value, current.value.id, openId.value);
+    if (mine === skillSeq) skill.value = res?.skill || null;
   } catch (err) {
-    skillError.value = err.message;
+    if (mine === skillSeq) skillError.value = err.message;
   }
 }
 
@@ -396,6 +402,11 @@ function changedElsewhere(event) {
     closeSkill();
     return;
   }
+  refresh();
+}
+
+// Read what is shown again: the open skill, unless it is being edited, or the list.
+function refresh() {
   if (openId.value) {
     if (!dirty.value) loadSkill();
     return;
@@ -403,14 +414,15 @@ function changedElsewhere(event) {
   loadSkills({ quiet: true });
 }
 
-const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false });
+const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false });
+useStreamReconnect(isConnected, refresh);
 
 onMounted(() => {
   onEvent(changedElsewhere);
   connect();
 });
 onUnmounted(() => disconnect());
-onWebMCPChange(() => (openId.value ? (!dirty.value && loadSkill()) : loadSkills({ quiet: true })));
+onWebMCPChange(refresh);
 
 watch(teamId, async () => {
   groups.value = null;

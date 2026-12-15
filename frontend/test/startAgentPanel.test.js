@@ -18,7 +18,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createApp, h } from 'vue'
+import { createApp, h, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { useWorkspaceStore } from '../src/stores/workspaceStore'
 
@@ -26,16 +26,18 @@ const push = vi.fn()
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 
 // The account's stream, with a way to deliver a machine event to the panel.
-const stream = { handler: null, connected: 0, disconnected: 0 }
+const stream = { handler: null, connected: 0, disconnected: 0, isConnected: ref(false) }
 vi.mock('../src/useEventBus', () => ({
   useEventBus: () => ({
     connect: () => stream.connected++,
     disconnect: () => stream.disconnected++,
     onEvent: (fn) => { stream.handler = fn },
+    isConnected: stream.isConnected,
   }),
 }))
 
 let machines = []
+const fetchMachines = vi.fn(() => Promise.resolve({ machines }))
 const LOCAL_AGENTS = [{ id: 'local-acp', name: 'Local' }]
 let acpAgents = LOCAL_AGENTS
 let modelsAnswer = { agent: '', models: [] }
@@ -43,7 +45,7 @@ let modelsAnswer = { agent: '', models: [] }
 let agentsGate = null
 const launchAgent = vi.fn(() => Promise.resolve({ session: { id: 'sess-9' } }))
 vi.mock('../src/api', () => ({
-  fetchMachines: () => Promise.resolve({ machines }),
+  fetchMachines: (...args) => fetchMachines(...args),
   launchAgent: (...args) => launchAgent(...args),
   fetchAcpAgents: () => agentsGate ?? Promise.resolve({ agents: acpAgents }),
   fetchAcpModels: () => Promise.resolve(modelsAnswer),
@@ -124,6 +126,8 @@ describe('StartAgentPanel', () => {
   beforeEach(() => {
     localStorage.clear()
     agentsGate = null
+    stream.isConnected.value = false
+    fetchMachines.mockImplementation(() => Promise.resolve({ machines }))
   })
 
   // The workspace page folds its own introduction away while the form is open.
@@ -155,6 +159,56 @@ describe('StartAgentPanel', () => {
     expect(el.textContent.trim()).toBe('')
     expect(availability.at(-1)).toBe(false)
     expect(noMachine.at(-1)).toBe(true)
+  })
+
+  // Nothing replays a machine coming online while the stream was down.
+  it('reads the machines again when the stream reconnects', async () => {
+    const { app, text, noMachine, availability } = await mount({ workspace: WORKSPACE }, [
+      { id: 'x', name: 'off', enabled: true, online: false },
+    ])
+    stream.isConnected.value = true
+    await settle()
+    expect(noMachine.at(-1)).toBe(true)
+    expect(text()).not.toContain('workshop-pi')
+
+    machines = [ONLINE]
+    stream.isConnected.value = false
+    await settle()
+    stream.isConnected.value = true
+    await settle()
+    expect(noMachine.at(-1)).toBe(false)
+    expect(availability.at(-1)).toBe(true)
+    expect(text()).toContain('Start Claude Code on workshop-pi')
+    app.unmount()
+  })
+
+  // The re-read's answer predates the machine coming back while it is in
+  // flight: written last, it would offer nothing until the next event.
+  it('keeps a machine that comes back while it re-reads, and reads again', async () => {
+    const DOWN = { id: 'm1', name: 'workshop-pi', enabled: true, online: false }
+    const { app, text, offline } = await mount({ workspace: WORKSPACE }, [DOWN])
+    stream.isConnected.value = true
+    await settle()
+
+    let answer
+    fetchMachines.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    stream.isConnected.value = false
+    await settle()
+    stream.isConnected.value = true
+    await settle()
+    const stale = answer
+
+    machines = [ONLINE]
+    fetchMachines.mockImplementation(() => Promise.resolve({ machines }))
+    stream.handler({ type: 'machine.updated', payload: { id: 'm1', version: '0.9.5', online: true } })
+    await settle()
+    expect(text()).toContain('Start Claude Code on workshop-pi')
+
+    stale({ machines: [DOWN] })
+    await settle()
+    expect(offline.at(-1)).toBeNull()
+    expect(text()).toContain('Start Claude Code on workshop-pi')
+    app.unmount()
   })
 
   // After a restart the machine is down, not missing: the page names it to

@@ -12,6 +12,7 @@
 
 import { ref, computed } from 'vue'
 import * as api from '../api'
+import { freshReads } from './useStreamReconnect'
 
 /**
  * The palette xterm renders with in dark mode.
@@ -353,6 +354,7 @@ export function useTerminalView(deps = {}) {
   const status = ref('connecting')
   const viewers = ref([])
   const self = ref(0)
+  const reads = freshReads()
 
   /**
    * Which entry in the viewer list is us comes from the server rather than by
@@ -418,7 +420,7 @@ export function useTerminalView(deps = {}) {
   async function load() {
     loading.value = true
     try {
-      const data = await getSession(sessionId)
+      const data = await reads.read(() => getSession(sessionId))
       session.value = data?.session ?? session.value
     } catch {
       // Deliberately nothing. A session that cannot be read is one that is not
@@ -442,6 +444,7 @@ export function useTerminalView(deps = {}) {
     const payload = event.payload
     if (!payload?.id || payload.id !== sessionId) return
     session.value = { ...(session.value ?? {}), ...payload }
+    reads.changed()
   }
 
   /** A presence announcement, which arrives as a control frame. */

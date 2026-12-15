@@ -35,6 +35,7 @@ vi.mock('../src/useEventBus', () => ({
     connect: () => { connected.value = true; },
     disconnect: () => { connected.value = false; },
     onEvent: (fn) => { handlers.add(fn); return () => handlers.delete(fn); },
+    isConnected: connected,
   }),
 }));
 const emit = (event) => handlers.forEach((fn) => fn(event));
@@ -451,6 +452,24 @@ describe('the workspaces page', () => {
     app.unmount();
     app = null;
     expect(connected.value).toBe(false);
+  });
+
+  it('fetches the overview again when the stream reconnects, not when it first opens', async () => {
+    fetchWorkspaces.mockResolvedValue({ workspaces });
+    await mountComponent(WorkspaceView);
+    expect(fetchTaskOverview).toHaveBeenCalledTimes(1);
+    await openTab('Detailed');
+    expect(text(card('landing'))).not.toContain('task 9');
+
+    // A run that started while the stream was down.
+    fetchTaskOverview.mockResolvedValue({ workspaces: [{ workspaceId: 'l', counts: { scheduled: 1 }, tasks: [task('9', 'cron', { workspaceId: 'l', cronSchedule: '0 9 * * *' })] }] });
+    connected.value = false;
+    await settle();
+    expect(text(card('landing'))).not.toContain('task 9');
+    connected.value = true;
+    await settle();
+    expect(fetchTaskOverview).toHaveBeenCalledTimes(2);
+    expect(text(card('landing'))).toContain('task 9');
   });
 
   it('shows two columns on a page too narrow for three', async () => {

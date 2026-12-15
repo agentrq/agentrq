@@ -184,6 +184,7 @@ import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/f
 import { useRoute, useRouter } from 'vue-router';
 import { fetchTasks, fetchGlobalTasks, fetchTeamTasks, updateTaskStatus, updateTaskOrder, moveTask, updateTaskAssignee, sendPermissionVerdict } from '../api';
 import { useEventBus } from '../useEventBus';
+import { freshReads, useStreamReconnect } from '../composables/useStreamReconnect';
 import { useToasts } from '../composables/useToasts';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { menuItemsFor, parseSelection } from '../composables/useTaskContextMenu';
@@ -401,6 +402,10 @@ async function paintFromCache() {
   if (shouldPaintCache(tasks.value, cached)) tasks.value = cached;
 }
 
+// A live event that lands while a column is being read is newer than the
+// column's answer: the read is done again rather than undo it.
+const reads = freshReads();
+
 async function loadColumn(colId, isLoadMore = false) {
   try {
     const col = columnById[colId];
@@ -409,9 +414,9 @@ async function loadColumn(colId, isLoadMore = false) {
     let res;
     if (isTeamMode.value) {
       const { workspace = '', member = '' } = route.query;
-      res = await fetchTeamTasks(teamId.value, { ...query, workspace, member });
+      res = await reads.read(() => fetchTeamTasks(teamId.value, { ...query, workspace, member }));
     } else {
-      res = isGlobal.value ? await fetchGlobalTasks(query) : await fetchTasks(workspaceId.value, query);
+      res = await reads.read(() => (isGlobal.value ? fetchGlobalTasks(query) : fetchTasks(workspaceId.value, query)));
       // Write-through, same as the other lists: what the server just returned is
       // what the local copy should hold. A teammate's tasks are never in it.
       cacheTasks(sharedCache(), res.tasks || []);
@@ -436,8 +441,12 @@ async function loadAll() {
   // replaces its own tasks as the server answers for it.
   await paintFromCache();
   if (tasks.value.length > 0) loading.value = false;
-  await Promise.all(columns.value.map(c => loadColumn(c.id)));
+  await loadColumns();
   loading.value = false;
+}
+
+function loadColumns() {
+  return Promise.all(columns.value.map(c => loadColumn(c.id)));
 }
 
 // ---- Drag & drop ----
@@ -667,7 +676,8 @@ async function onMoveConfirm(destinationWorkspaceId) {
 }
 
 // ---- Live updates ----
-const { connect, disconnect, events } = useEventBus(workspaceId);
+const { connect, disconnect, events, isConnected } = useEventBus(workspaceId);
+useStreamReconnect(isConnected, loadColumns);
 
 watch(() => events.value.length, (newLen, oldLen) => {
   if (newLen <= oldLen) return;
@@ -678,6 +688,7 @@ watch(() => events.value.length, (newLen, oldLen) => {
     if (!ev) return;
     if (ev.type === 'task.deleted') {
       removeTask(ev.payload?.id);
+      reads.changed();
       return;
     }
     if (['task.created', 'task.updated', 'status.updated', 'respond.ack'].includes(ev.type)) {
@@ -687,12 +698,14 @@ watch(() => events.value.length, (newLen, oldLen) => {
       // A task moved out of the board's workspace or member filter leaves it.
       if (isTeamMode.value && !inTeamFilter(t, route.query)) {
         removeTask(t.id);
+        reads.changed();
         return;
       }
       const existing = tasks.value.find(x => String(x.id) === String(t.id));
       if (existing && existing.updatedAt && t.updatedAt &&
           new Date(existing.updatedAt).getTime() > new Date(t.updatedAt).getTime()) return;
       upsert(t);
+      reads.changed();
     }
   });
 });

@@ -8,20 +8,23 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { createApp, h } from 'vue'
+import { createApp, h, ref } from 'vue'
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: {} }),
   useRouter: () => ({ push: vi.fn() }),
 }))
+const connected = ref(false)
+const stream = { handler: null }
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent() {} }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent(fn) { stream.handler = fn }, isConnected: connected }),
 }))
 
 let machines = []
+const fetchMachines = vi.fn(() => Promise.resolve({ machines }))
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
-  fetchMachines: () => Promise.resolve({ machines }),
+  fetchMachines: (...args) => fetchMachines(...args),
   createEnrolmentCode: () => Promise.resolve({ code: 'ABCD-EFGH' }),
   serverOrigin: () => Promise.resolve('https://agentrq.example'),
 }))
@@ -41,6 +44,8 @@ async function mount() {
 }
 
 afterEach(() => {
+  connected.value = false
+  fetchMachines.mockImplementation(() => Promise.resolve({ machines }))
   app?.unmount()
   document.body.innerHTML = ''
 })
@@ -119,5 +124,54 @@ describe('MachinesView: no machine yet', () => {
     await settle()
     expect(el.textContent).toContain('No machines yet')
     expect(el.textContent).toContain('Add your first machine')
+  })
+})
+
+// Nothing replays a machine event sent while the stream was down.
+describe('MachinesView: the stream reconnecting', () => {
+  it('reads the machines again', async () => {
+    machines = [{ ...base, id: 'm1', name: 'box' }]
+    const el = await mount()
+    connected.value = true
+    await settle()
+
+    machines = [...machines, { ...base, id: 'm2', name: 'spare-laptop' }]
+    connected.value = false
+    await settle()
+    expect(el.textContent).not.toContain('spare-laptop')
+    connected.value = true
+    await settle()
+    expect(el.textContent).toContain('spare-laptop')
+  })
+
+  // The re-read's answer predates a session that starts while it is in flight:
+  // written over it, the card would count one agent too few for good.
+  it('keeps a live change that lands while it re-reads, and reads again', async () => {
+    machines = [{ ...base, id: 'm1', name: 'box', sessions: 0 }]
+    const el = await mount()
+    connected.value = true
+    await settle()
+    const agents = () => el.querySelector('p.tabular-nums').parentElement.textContent.replace(/\s+/g, '')
+    expect(agents()).toBe('0agents')
+
+    let answer
+    fetchMachines.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    connected.value = false
+    await settle()
+    connected.value = true
+    await settle()
+    const asked = fetchMachines.mock.calls.length
+
+    stream.handler({ type: 'session.updated', payload: { id: 's1', machineId: 'm1', status: 'running' } })
+    await settle()
+    expect(agents()).toBe('1agent')
+
+    const stale = machines
+    machines = [{ ...base, id: 'm1', name: 'box', sessions: 1 }]
+    fetchMachines.mockImplementation(() => Promise.resolve({ machines }))
+    answer({ machines: stale })
+    await settle()
+    expect(agents()).toBe('1agent')
+    expect(fetchMachines).toHaveBeenCalledTimes(asked + 1)
   })
 })

@@ -24,8 +24,9 @@ vi.mock('vue-router', () => ({
 }))
 
 const events = ref([])
+const isConnected = ref(false)
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events, isConnected }),
 }))
 
 vi.mock('../src/composables/useCachedTasks', () => ({
@@ -136,6 +137,7 @@ describe('KanbanBoardView', () => {
     document.body.innerHTML = ''
     localStorage.clear()
     events.value = []
+    isConnected.value = false
     route.params = { id: 'ws1' }
     push.mockClear()
     updateTaskStatus.mockReset()
@@ -221,6 +223,62 @@ describe('KanbanBoardView', () => {
       expect(inColumn('Not Started', 'Task n1')).toBe(true)
       expect(inColumn('Scheduled', 'Task c1')).toBe(true)
     })
+  })
+
+  // Nothing replays what was sent while the stream was down: a task a
+  // schedule started meanwhile is on the board only if the board is read again.
+  it('re-reads its tasks when the stream reconnects', async () => {
+    const { el, card } = await mount()
+    isConnected.value = true
+    await settle()
+    const firstLoad = fetchTasks.mock.calls.length
+
+    byStatus.notstarted = [...byStatus.notstarted, task('cron-run', 'notstarted')]
+    isConnected.value = false
+    await settle()
+    isConnected.value = true
+    await settle()
+
+    expect(fetchTasks.mock.calls.length).toBe(firstLoad * 2)
+    expect(card('Task cron-run')).toBeDefined()
+    expect(el.textContent).toContain('Task cron-run')
+  })
+
+  // The re-read's answer holds what the server had before a live event that
+  // lands while it is in flight: written over the event, it would put the task
+  // back where it was, and nothing would move it again.
+  it('keeps a live change that lands while it re-reads, and reads again', async () => {
+    byStatus.notstarted = [...byStatus.notstarted, task('job', 'notstarted', { sortOrder: 400 })]
+    const { inColumn } = await mount()
+    expect(inColumn('Not Started', 'Task job')).toBe(true)
+    isConnected.value = true
+    await settle()
+
+    const held = []
+    fetchTasks.mockImplementation((_ws, { status }) => new Promise((resolve) => held.push({ status, resolve })))
+    isConnected.value = false
+    await settle()
+    isConnected.value = true
+    await settle()
+    const asked = held.length
+    expect(asked).toBeGreaterThan(0)
+
+    const started = task('job', 'ongoing', { sortOrder: 400, updatedAt: '2026-09-28T09:00:00Z' })
+    events.value = [...events.value, { type: 'task.updated', payload: started }]
+    await settle()
+    expect(inColumn('Ongoing', 'Task job')).toBe(true)
+
+    // The server now has the change; the held answers predate it.
+    const before = { ...byStatus }
+    byStatus = { ...byStatus, notstarted: byStatus.notstarted.filter((t) => t.id !== 'job'), ongoing: [...byStatus.ongoing, started] }
+    fetchTasks.mockImplementation((_ws, { status }) => Promise.resolve({ tasks: byStatus[status] || [] }))
+    held.forEach(({ status, resolve }) => resolve({ tasks: before[status] || [] }))
+    await settle()
+
+    expect(inColumn('Ongoing', 'Task job')).toBe(true)
+    expect(inColumn('Not Started', 'Task job')).toBe(false)
+    // Each overtaken column asked once more.
+    expect(fetchTasks.mock.calls.length).toBeGreaterThanOrEqual(asked * 2)
   })
 
   it('lists Done with the most recently finished task first', async () => {

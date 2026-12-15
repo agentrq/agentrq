@@ -206,6 +206,7 @@ import { useFormat } from '../composables/useFormat';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import { useTooltipStore } from '../stores/tooltipStore';
 import { useEventBus } from '../useEventBus';
+import { useStreamReconnect } from '../composables/useStreamReconnect';
 import { useNarrowLayout } from '../composables/useNarrowLayout';
 import { coalesce, filterWorkspaceGroups, groupWorkspaces, indexOverview, splitIntoColumns, workspaceMatches } from '../composables/useWorkspaceOverview';
 import WorkspaceOverviewCard from '../components/WorkspaceOverviewCard.vue';
@@ -335,7 +336,8 @@ function openTask(task) {
 // renders. The tasks on the cards are not in any store, so this view follows
 // the user's stream for them, as the task list does, and fetches the overview
 // again on any task change; a burst of changes costs two fetches (coalesce).
-const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false });
+const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false });
+useStreamReconnect(isConnected, loadOverview);
 onEvent((event) => {
   if (event.type === 'task.created' || event.type === 'task.updated' || event.type === 'task.deleted') {
     loadOverview();
