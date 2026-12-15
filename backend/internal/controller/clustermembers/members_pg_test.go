@@ -164,10 +164,13 @@ func TestListFollowsTheLiveSet(t *testing.T) {
 		}
 	}
 	// Epochs run from 1 without a gap, so the newest is how many were
-	// published.
-	if n, last := a.metrics.published()+b.metrics.published()+c.metrics.published()+d.metrics.published(), after[len(after)-1].Epoch; int64(n) != last {
-		t.Errorf("publishes counted %v, lists %d", n, last)
-	}
+	// published. A publish is counted just after its commit, and under load
+	// a late beat can publish another list: the two agree once quiet, and
+	// a list counted twice or never would never let them.
+	waitFor(t, "every list counted once", func() bool {
+		n := a.metrics.published() + b.metrics.published() + c.metrics.published() + d.metrics.published()
+		return int64(n) == lastEpoch(t, db)
+	})
 	if ok, _ := a.metrics.heartbeats(); ok < 10 {
 		t.Errorf("a's beats counted %v", ok)
 	}
