@@ -179,6 +179,7 @@ import { lostTeam, sameSharedName, sharedNameOf, useTeamMode } from '../composab
 import { useToasts } from '../composables/useToasts';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
 import { useEventBus } from '../useEventBus';
+import { useStreamReconnect } from '../composables/useStreamReconnect';
 
 const props = defineProps({
   // The one team workspace to show; else the route's ?workspace=, with a picker.
@@ -396,6 +397,11 @@ function changedElsewhere(event) {
     closeSkill();
     return;
   }
+  refresh();
+}
+
+// Read what is shown again: the open skill, unless it is being edited, or the list.
+function refresh() {
   if (openId.value) {
     if (!dirty.value) loadSkill();
     return;
@@ -403,14 +409,15 @@ function changedElsewhere(event) {
   loadSkills({ quiet: true });
 }
 
-const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false });
+const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false });
+useStreamReconnect(isConnected, refresh);
 
 onMounted(() => {
   onEvent(changedElsewhere);
   connect();
 });
 onUnmounted(() => disconnect());
-onWebMCPChange(() => (openId.value ? (!dirty.value && loadSkill()) : loadSkills({ quiet: true })));
+onWebMCPChange(refresh);
 
 watch(teamId, async () => {
   groups.value = null;

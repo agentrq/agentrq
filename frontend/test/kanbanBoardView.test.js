@@ -24,8 +24,9 @@ vi.mock('vue-router', () => ({
 }))
 
 const events = ref([])
+const isConnected = ref(false)
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events, isConnected }),
 }))
 
 vi.mock('../src/composables/useCachedTasks', () => ({
@@ -136,6 +137,7 @@ describe('KanbanBoardView', () => {
     document.body.innerHTML = ''
     localStorage.clear()
     events.value = []
+    isConnected.value = false
     route.params = { id: 'ws1' }
     push.mockClear()
     updateTaskStatus.mockReset()
@@ -221,6 +223,25 @@ describe('KanbanBoardView', () => {
       expect(inColumn('Not Started', 'Task n1')).toBe(true)
       expect(inColumn('Scheduled', 'Task c1')).toBe(true)
     })
+  })
+
+  // Nothing replays what was sent while the stream was down: a task a
+  // schedule started meanwhile is on the board only if the board is read again.
+  it('re-reads its tasks when the stream reconnects', async () => {
+    const { el, card } = await mount()
+    isConnected.value = true
+    await settle()
+    const firstLoad = fetchTasks.mock.calls.length
+
+    byStatus.notstarted = [...byStatus.notstarted, task('cron-run', 'notstarted')]
+    isConnected.value = false
+    await settle()
+    isConnected.value = true
+    await settle()
+
+    expect(fetchTasks.mock.calls.length).toBe(firstLoad * 2)
+    expect(card('Task cron-run')).toBeDefined()
+    expect(el.textContent).toContain('Task cron-run')
   })
 
   it('lists Done with the most recently finished task first', async () => {

@@ -23,6 +23,7 @@ import {
   offlineLabel,
 } from '../composables/useMachineFormat'
 import { useEventBus } from '../useEventBus'
+import { useStreamReconnect } from '../composables/useStreamReconnect'
 import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import {
@@ -52,7 +53,8 @@ const {
   handleEvent,
 } = useMachines({ onEnrolled: (id) => router.push(`/machines/${id}#info`) })
 
-const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false })
+const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false })
+useStreamReconnect(isConnected, () => load({ quiet: true }))
 
 // The browser's OS picks which tab opens and nothing else. You are usually
 // setting up a machine other than the one you are looking at — a build box, a

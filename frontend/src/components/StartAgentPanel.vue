@@ -32,6 +32,7 @@ import { launchFolderNote } from '../composables/useAgentLaunch'
 import { useLaunchPicker } from '../composables/useAgentPicker'
 import { useWorkspaceStore } from '../stores/workspaceStore'
 import { useEventBus } from '../useEventBus'
+import { useStreamReconnect } from '../composables/useStreamReconnect'
 
 // It sits in the workspace's empty state, folded until asked for.
 const props = defineProps({
@@ -90,7 +91,8 @@ const open = ref(false)
 const started = ref(null)
 
 // Machine events ride the account's stream, not the workspace's.
-const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false })
+const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false })
+useStreamReconnect(isConnected, launcher.load)
 onMounted(() => {
   launcher.load()
   onEvent(launcher.handleEvent)

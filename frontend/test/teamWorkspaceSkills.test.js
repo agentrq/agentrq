@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createApp, h, nextTick } from 'vue';
+import { createApp, h, nextTick, ref } from 'vue';
 import { createPinia } from 'pinia';
 import { createMemoryHistory, createRouter } from 'vue-router';
 
@@ -44,8 +44,10 @@ vi.mock('../src/api', () => api);
 
 // The stream, by hand: each handler a component registers, to send events to.
 const stream = vi.hoisted(() => ({ handlers: new Set(), connected: 0 }));
+const connected = ref(false);
 vi.mock('../src/useEventBus', () => ({
   useEventBus: () => ({
+    isConnected: connected,
     connect: () => { stream.connected += 1; },
     disconnect: () => {},
     onEvent: (fn) => { stream.handlers.add(fn); return () => stream.handlers.delete(fn); },
@@ -117,6 +119,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   stream.handlers.clear();
   stream.connected = 0;
+  connected.value = false;
   toasts.value = [];
 });
 afterEach(() => {
@@ -528,6 +531,19 @@ describe("the team's Skills page", () => {
     await send({ type: 'team.skill.deleted', teamId: 'tm1', payload: { id: 's1' } });
     expect($('[data-test=tws-skill]')).toBe(null);
     expect(toastText()).toContain('deploy was deleted');
+  });
+
+  it('reads the list again when the stream reconnects', async () => {
+    await mount(SkillsView, { path: '/teams/tm1/skills' });
+    connected.value = true;
+    await settle();
+    expect(api.listTeamWorkspaceSkills).toHaveBeenCalledTimes(1);
+
+    connected.value = false;
+    await settle();
+    connected.value = true;
+    await settle();
+    expect(api.listTeamWorkspaceSkills).toHaveBeenCalledTimes(2);
   });
 
   it('keeps unsaved edits when a teammate changes the open skill', async () => {

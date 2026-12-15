@@ -18,7 +18,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createApp, h } from 'vue'
+import { createApp, h, ref } from 'vue'
 
 const push = vi.fn()
 vi.mock('vue-router', () => ({
@@ -29,8 +29,9 @@ vi.mock('vue-router', () => ({
 // The page opens a live stream on mount. Nothing here is about the stream, and
 // a real EventSource in jsdom is a connection that never resolves.
 const stream = { handler: null }
+const connected = ref(false)
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: (fn) => { stream.handler = fn } }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: (fn) => { stream.handler = fn }, isConnected: connected }),
 }))
 
 const MACHINE = {
@@ -52,13 +53,14 @@ const SESSIONS = [
   { id: 'sess-1', kind: 'claude-code', status: 'running', workspaceId: 'ws9', workspaceName: 'Billing' },
 ]
 
+const getMachine = vi.fn(() => Promise.resolve({ machine: MACHINE }))
 let launchResult = { session: { id: 'sess-9', kind: 'claude-code', status: 'starting' } }
 const launchAgent = vi.fn(() => Promise.resolve(launchResult))
 let modelsAnswer = { agent: '', models: [] }
 const recordTelemetry = vi.fn()
 
 vi.mock('../src/api', () => ({
-  getMachine: () => Promise.resolve({ machine: MACHINE }),
+  getMachine: (...args) => getMachine(...args),
   fetchMachineSessions: () => Promise.resolve({ sessions: SESSIONS }),
   fetchWorkspaces: () => Promise.resolve({ workspaces }),
   launchAgent: (...args) => launchAgent(...args),
@@ -477,5 +479,22 @@ describe('MachineDetailView: an offline machine', () => {
     } finally {
       Object.assign(MACHINE, { online: true, enabled: true })
     }
+  })
+})
+
+// Nothing replays a machine event sent while the stream was down.
+describe('MachineDetailView: the stream reconnecting', () => {
+  it('reads the machine again', async () => {
+    const { el } = await mount()
+    connected.value = true
+    await settle()
+    const before = getMachine.mock.calls.length
+
+    connected.value = false
+    await settle()
+    connected.value = true
+    await settle()
+    expect(getMachine.mock.calls.length).toBeGreaterThan(before)
+    expect(el.textContent).toContain('workshop-pi')
   })
 })

@@ -8,14 +8,15 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { createApp, h } from 'vue'
+import { createApp, h, ref } from 'vue'
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: {} }),
   useRouter: () => ({ push: vi.fn() }),
 }))
+const connected = ref(false)
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent() {} }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent() {}, isConnected: connected }),
 }))
 
 let machines = []
@@ -41,6 +42,7 @@ async function mount() {
 }
 
 afterEach(() => {
+  connected.value = false
   app?.unmount()
   document.body.innerHTML = ''
 })
@@ -119,5 +121,23 @@ describe('MachinesView: no machine yet', () => {
     await settle()
     expect(el.textContent).toContain('No machines yet')
     expect(el.textContent).toContain('Add your first machine')
+  })
+})
+
+// Nothing replays a machine event sent while the stream was down.
+describe('MachinesView: the stream reconnecting', () => {
+  it('reads the machines again', async () => {
+    machines = [{ ...base, id: 'm1', name: 'box' }]
+    const el = await mount()
+    connected.value = true
+    await settle()
+
+    machines = [...machines, { ...base, id: 'm2', name: 'spare-laptop' }]
+    connected.value = false
+    await settle()
+    expect(el.textContent).not.toContain('spare-laptop')
+    connected.value = true
+    await settle()
+    expect(el.textContent).toContain('spare-laptop')
   })
 })

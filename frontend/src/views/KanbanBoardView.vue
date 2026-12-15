@@ -184,6 +184,7 @@ import { CHAT_DANGER_BUTTON, CHAT_PRIMARY_BUTTON, COUNT_BADGE } from '../utils/f
 import { useRoute, useRouter } from 'vue-router';
 import { fetchTasks, fetchGlobalTasks, fetchTeamTasks, updateTaskStatus, updateTaskOrder, moveTask, updateTaskAssignee, sendPermissionVerdict } from '../api';
 import { useEventBus } from '../useEventBus';
+import { useStreamReconnect } from '../composables/useStreamReconnect';
 import { useToasts } from '../composables/useToasts';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { menuItemsFor, parseSelection } from '../composables/useTaskContextMenu';
@@ -436,8 +437,12 @@ async function loadAll() {
   // replaces its own tasks as the server answers for it.
   await paintFromCache();
   if (tasks.value.length > 0) loading.value = false;
-  await Promise.all(columns.value.map(c => loadColumn(c.id)));
+  await loadColumns();
   loading.value = false;
+}
+
+function loadColumns() {
+  return Promise.all(columns.value.map(c => loadColumn(c.id)));
 }
 
 // ---- Drag & drop ----
@@ -667,7 +672,8 @@ async function onMoveConfirm(destinationWorkspaceId) {
 }
 
 // ---- Live updates ----
-const { connect, disconnect, events } = useEventBus(workspaceId);
+const { connect, disconnect, events, isConnected } = useEventBus(workspaceId);
+useStreamReconnect(isConnected, loadColumns);
 
 watch(() => events.value.length, (newLen, oldLen) => {
   if (newLen <= oldLen) return;

@@ -129,6 +129,7 @@ import { useToasts } from '../composables/useToasts';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useEventBus } from '../useEventBus';
+import { useStreamReconnect } from '../composables/useStreamReconnect';
 import GiveSkillModal from './GiveSkillModal.vue';
 import SkillCard from './SkillCard.vue';
 import SkillImportForm from './SkillImportForm.vue';
@@ -232,7 +233,8 @@ async function give(teamWorkspaceId) {
 
 // A teammate's change to a team skill, or another tab's, reads both again:
 // a skill given away leaves your list as it joins the team's.
-const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false });
+const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false });
+useStreamReconnect(isConnected, reloadAll);
 const TEAM_SKILL_EVENT = /^team\.skill\./;
 
 // ── Turning a skill on or off ───────────────────────────────────────────────

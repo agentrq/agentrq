@@ -29,6 +29,7 @@ import { usePanoA2ui } from '../composables/usePanoA2ui'
 import { useWorkspaceStore } from '../stores/workspaceStore'
 import { useTeamStore } from '../stores/teamStore'
 import { useEventBus } from '../useEventBus'
+import { useStreamReconnect } from '../composables/useStreamReconnect'
 import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import DeleteModal from '../components/DeleteModal.vue'
@@ -47,15 +48,10 @@ const { teams } = storeToRefs(useTeamStore())
 const { notifySuccess, notifyError } = useToasts()
 const onImageClick = usePanoImageClick(api.serverOrigin)
 const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false })
-// The stream reopening (a drop, or the app back from the background) means
-// changes may have been missed, a task's status on an item among them, and
-// nothing replays them: read the doc again, never over an edit. Not on the
-// first open, which follows the load that just read it.
-let streamOpened = false
-watch(isConnected, (now) => {
-  if (!now) return
-  if (streamOpened && !editing.value && !deleting) load({ quiet: true })
-  streamOpened = true
+// Changes missed while the stream was down, a task's status on an item among
+// them: read the doc again, never over an edit.
+useStreamReconnect(isConnected, () => {
+  if (!editing.value && !deleting) load({ quiet: true })
 })
 
 const commentText = ref('')

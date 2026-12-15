@@ -42,6 +42,7 @@ import {
 import { SERVE_COMMAND } from '../composables/useDaemonInstall'
 import CopyField from '../components/CopyField.vue'
 import { useEventBus } from '../useEventBus'
+import { useStreamReconnect } from '../composables/useStreamReconnect'
 import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
 import DeleteModal from '../components/DeleteModal.vue'
@@ -70,7 +71,8 @@ const { machine, sessions, liveSessions, canControl, updating, loading, error, b
 const restarter = useSessionRestart()
 const { session: restarting, countdown: restartIn } = restarter
 
-const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false })
+const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false })
+useStreamReconnect(isConnected, () => detail.load({ quiet: true }))
 
 const showDelete = ref(false)
 const showRestart = ref(false)

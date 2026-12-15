@@ -24,6 +24,7 @@ import {
   terminalPath,
 } from '../composables/useTerminalView'
 import { useEventBus } from '../useEventBus'
+import { useStreamReconnect } from '../composables/useStreamReconnect'
 import { useToasts } from '../composables/useToasts'
 import { killSession } from '../api'
 import { useSessionRestart, canRestart, restartLabel, sessionConfirm } from '../composables/useSessionRestart'
@@ -46,7 +47,8 @@ function onStatus(next) {
   view.status.value = next
 }
 
-const { connect, disconnect, onEvent } = useEventBus(undefined, { buffer: false })
+const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false })
+useStreamReconnect(isConnected, view.load)
 
 const TONES = {
   good: 'bg-emerald-500',

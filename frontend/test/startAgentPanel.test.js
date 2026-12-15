@@ -18,7 +18,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createApp, h } from 'vue'
+import { createApp, h, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { useWorkspaceStore } from '../src/stores/workspaceStore'
 
@@ -26,12 +26,13 @@ const push = vi.fn()
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 
 // The account's stream, with a way to deliver a machine event to the panel.
-const stream = { handler: null, connected: 0, disconnected: 0 }
+const stream = { handler: null, connected: 0, disconnected: 0, isConnected: ref(false) }
 vi.mock('../src/useEventBus', () => ({
   useEventBus: () => ({
     connect: () => stream.connected++,
     disconnect: () => stream.disconnected++,
     onEvent: (fn) => { stream.handler = fn },
+    isConnected: stream.isConnected,
   }),
 }))
 
@@ -124,6 +125,7 @@ describe('StartAgentPanel', () => {
   beforeEach(() => {
     localStorage.clear()
     agentsGate = null
+    stream.isConnected.value = false
   })
 
   // The workspace page folds its own introduction away while the form is open.
@@ -155,6 +157,25 @@ describe('StartAgentPanel', () => {
     expect(el.textContent.trim()).toBe('')
     expect(availability.at(-1)).toBe(false)
     expect(noMachine.at(-1)).toBe(true)
+  })
+
+  // Nothing replays a machine coming online while the stream was down.
+  it('reads the machines again when the stream reconnects', async () => {
+    const { app, noMachine, availability } = await mount({ workspace: WORKSPACE }, [
+      { id: 'x', name: 'off', enabled: true, online: false },
+    ])
+    stream.isConnected.value = true
+    await settle()
+    expect(noMachine.at(-1)).toBe(true)
+
+    machines = [ONLINE]
+    stream.isConnected.value = false
+    await settle()
+    stream.isConnected.value = true
+    await settle()
+    expect(noMachine.at(-1)).toBe(false)
+    expect(availability.at(-1)).toBe(true)
+    app.unmount()
   })
 
   // After a restart the machine is down, not missing: the page names it to

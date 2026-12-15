@@ -68,8 +68,9 @@ const api = vi.hoisted(() => ({
   disconnectGitHub: vi.fn(),
 }));
 vi.mock('../src/api', () => api);
+const connected = ref(false);
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect: () => {}, disconnect: () => {}, onEvent: () => () => {} }),
+  useEventBus: () => ({ connect: () => {}, disconnect: () => {}, onEvent: () => () => {}, isConnected: connected }),
 }));
 
 const { default: SkillsPanel } = await import('../src/components/SkillsPanel.vue');
@@ -115,6 +116,7 @@ beforeEach(() => {
   while (apps.length) apps.pop().unmount();
   document.body.innerHTML = '';
   vi.clearAllMocks();
+  connected.value = false;
   api.fetchWorkspaces.mockImplementation(() => Promise.resolve({ workspaces: WORKSPACES }));
   api.searchSkills.mockImplementation(() => Promise.resolve({ skills: accountView() }));
   api.searchWorkspaceSkills.mockImplementation(() => Promise.resolve({ skills: SKILLS }));
@@ -122,6 +124,22 @@ beforeEach(() => {
 });
 
 describe('the Skills tab', () => {
+  // Nothing replays a skill change sent while the stream was down.
+  it('reads the skills again when the stream reconnects', async () => {
+    await mount();
+    connected.value = true;
+    await settle();
+    expect(api.searchWorkspaceSkills).toHaveBeenCalledTimes(1);
+    expect(api.listWorkspaceTeamSkills).toHaveBeenCalledTimes(1);
+
+    connected.value = false;
+    await settle();
+    connected.value = true;
+    await settle();
+    expect(api.searchWorkspaceSkills).toHaveBeenCalledTimes(2);
+    expect(api.listWorkspaceTeamSkills).toHaveBeenCalledTimes(2);
+  });
+
   it('lays every skill of the account out as cards, each leading to its own page', async () => {
     const el = await mount();
     expect(api.searchWorkspaceSkills).toHaveBeenCalledWith('ws1');

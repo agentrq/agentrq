@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createApp, h } from 'vue'
+import { createApp, h, ref } from 'vue'
 
 const push = vi.fn()
 vi.mock('vue-router', () => ({
@@ -18,8 +18,9 @@ vi.mock('vue-router', () => ({
 }))
 
 let streamHandler
+const connected = ref(false)
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: (fn) => (streamHandler = fn) }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: (fn) => (streamHandler = fn), isConnected: connected }),
 }))
 
 // xterm needs a real canvas; nothing here is about the terminal itself.
@@ -81,6 +82,7 @@ beforeEach(() => {
   step = () => Promise.resolve()
 })
 afterEach(() => {
+  connected.value = false
   app?.unmount()
   document.body.innerHTML = ''
 })
@@ -220,5 +222,22 @@ describe('SessionTerminalView: Restart and Stop are icons', () => {
     await restartConfirmed()
     await settle()
     expect(iconButton(RESTART).title).toBe('Restarting in 10')
+  })
+})
+
+// Nothing replays a session event sent while the stream was down.
+describe('SessionTerminalView: the stream reconnecting', () => {
+  it('reads the session again, and sees it ended meanwhile', async () => {
+    await mount()
+    connected.value = true
+    await settle()
+    expect(iconButton(STOP)).toBeTruthy()
+
+    session = { ...session, status: 'exited' }
+    connected.value = false
+    await settle()
+    connected.value = true
+    await settle()
+    expect(iconButton(STOP)).toBeNull()
   })
 })

@@ -52,6 +52,7 @@ export default defineConfig({
         'src/composables/useSelectionQuote.js',
         'src/composables/useChatMinimap.js',
         'src/composables/useStreamToasts.js',
+        'src/composables/useStreamReconnect.js',
         'src/composables/useToastSilence.js',
         'src/components/ToastSilence.vue',
         'src/composables/useHiddenTabNotifications.js',

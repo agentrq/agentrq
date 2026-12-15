@@ -226,6 +226,7 @@ import { buildTaskGroups, pendingOnHuman } from '../composables/useTaskGroups';
 import { orderForStep } from '../composables/useKanbanOrder';
 import { taskDotClass } from '../composables/useTaskStatusStyle';
 import { useEventBus } from '../useEventBus';
+import { useStreamReconnect } from '../composables/useStreamReconnect';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useViewport } from '../composables/useViewport';
 import { useNarrowLayout } from '../composables/useNarrowLayout';
@@ -288,7 +289,8 @@ function openSearch() {
 
 
 // Setup Global Event Bus
-const { connect, disconnect, events } = useEventBus();
+const { connect, disconnect, events, isConnected } = useEventBus();
+useStreamReconnect(isConnected, () => fetchInitial());
 
 watch(events, (newEvents) => {
   if (newEvents.length === 0) return;

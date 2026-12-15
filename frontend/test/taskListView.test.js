@@ -23,8 +23,9 @@ vi.mock('vue-router', () => ({
 }))
 
 const busEvents = ref([])
+const busConnected = ref(false)
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events: busEvents }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent: () => () => {}, events: busEvents, isConnected: busConnected }),
 }))
 
 vi.mock('../src/composables/useCachedTasks', () => ({
@@ -116,6 +117,7 @@ beforeEach(() => {
   route.query = {}
   route.path = '/tasks/notstarted'
   busEvents.value = []
+  busConnected.value = false
   fetchGlobalTasks.mockImplementation(byPage)
   readAllCachedTasks.mockImplementation(async () => [])
   pages = [
@@ -337,6 +339,26 @@ describe('the sidebar task list', () => {
     answers[0]({ tasks: pages[1] })
     await settle()
     expect(rows(el)).toHaveLength(10)
+  })
+})
+
+describe('the sidebar task list, when the stream reconnects', () => {
+  // Nothing replays what was sent while the stream was down: a task a
+  // schedule started meanwhile is on the list only if the list is read again.
+  it('re-reads its tasks when the stream reconnects', async () => {
+    const el = await mount(TaskListView)
+    busConnected.value = true
+    await settle()
+    expect(fetchGlobalTasks).toHaveBeenCalledTimes(1)
+
+    pages = [[task('cron-run'), ...pages[0]], pages[1]]
+    busConnected.value = false
+    await settle()
+    busConnected.value = true
+    await settle()
+
+    expect(fetchGlobalTasks).toHaveBeenCalledTimes(2)
+    expect(rows(el)).toContain('task cron-run')
   })
 })
 

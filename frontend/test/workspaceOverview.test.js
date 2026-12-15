@@ -35,6 +35,7 @@ vi.mock('../src/useEventBus', () => ({
     connect: () => { connected.value = true; },
     disconnect: () => { connected.value = false; },
     onEvent: (fn) => { handlers.add(fn); return () => handlers.delete(fn); },
+    isConnected: connected,
   }),
 }));
 const emit = (event) => handlers.forEach((fn) => fn(event));
@@ -451,6 +452,18 @@ describe('the workspaces page', () => {
     app.unmount();
     app = null;
     expect(connected.value).toBe(false);
+  });
+
+  it('fetches the overview again when the stream reconnects, not when it first opens', async () => {
+    fetchWorkspaces.mockResolvedValue({ workspaces });
+    await mountComponent(WorkspaceView);
+    expect(fetchTaskOverview).toHaveBeenCalledTimes(1);
+
+    connected.value = false;
+    await settle();
+    connected.value = true;
+    await settle();
+    expect(fetchTaskOverview).toHaveBeenCalledTimes(2);
   });
 
   it('shows two columns on a page too narrow for three', async () => {
