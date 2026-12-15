@@ -117,6 +117,7 @@ jobs:
           go test ./internal/repository/nodelease/ ./internal/controller/nodelease/
           go test ./internal/repository/clustermembers/ ./internal/controller/clustermembers/
           go test ./internal/repository/clusternotices/ ./internal/service/pglisten/ ./internal/controller/clusternotify/
+          go test ./internal/repository/slackevents/ ./internal/controller/slackevents/ ./internal/handler/slack/
           go test ./internal/repository/base/ -run 'TaskChanges|CountNewMessages|StatusChanges|EditMessage|AnswerCard'
         working-directory: backend
         env:

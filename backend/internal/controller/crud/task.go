@@ -945,7 +945,11 @@ func (c *controller) UpdateTaskBody(ctx context.Context, req entity.UpdateTaskBo
 
 func (c *controller) ReplyToTask(ctx context.Context, req entity.ReplyToTaskRequest) (*entity.ReplyToTaskResponse, error) {
 	uid := monoflake.IDFromBase62(req.UserID).Int64()
-	if c.limiter != nil && !c.limiter.AllowMessage(uid) {
+	// A reply from Slack skips the per-person limit: Slack signs and caps its
+	// own events, and a reply refused after Slack's event was acknowledged is
+	// lost without a trace, as Slack never sends it again. Only the Slack
+	// controller sets this origin, after Slack's signature was checked.
+	if entity.GetOrigin(ctx) != entity.OriginSlack && c.limiter != nil && !c.limiter.AllowMessage(uid) {
 		return nil, fmt.Errorf("rate limit exceeded")
 	}
 
