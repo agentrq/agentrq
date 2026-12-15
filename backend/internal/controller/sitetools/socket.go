@@ -6,7 +6,6 @@ package sitetools
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -19,6 +18,18 @@ import (
 	"github.com/rs/zerolog/log"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+)
+
+type err string
+
+func (e err) Error() string { return string(e) }
+
+const (
+	errSocketClosed    err = "sitetools: socket closed"
+	errNoSuchWorkspace err = "no such workspace"
+	errShareNotSaved   err = "could not save the share; try again"
+	errNotAnOrigin     err = "not an origin: want https://host[:port] or http://localhost[:port]"
+	errInsecureSite    err = "only https sites, and http://localhost, can be shared"
 )
 
 // Store is where shares live, narrowed for tests.
@@ -79,7 +90,7 @@ func (c *wsConn) Send(f Frame) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return errors.New("sitetools: socket closed")
+		return errSocketClosed
 	}
 	_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
 	return c.ws.WriteJSON(f)
@@ -89,7 +100,7 @@ func (c *wsConn) ping() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return errors.New("sitetools: socket closed")
+		return errSocketClosed
 	}
 	return c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeWait))
 }
@@ -235,7 +246,7 @@ func (s *socket) announce(ctx context.Context, f Frame) error {
 		return errTryAgain(err)
 	}
 	if !owns || workspaceID == 0 {
-		return errors.New("no such workspace")
+		return errNoSuchWorkspace
 	}
 	if err := ValidateTools(f.Tools); err != nil {
 		return err
@@ -265,7 +276,7 @@ func (s *socket) refuse(origin string, err error) {
 // errTryAgain logs a storage failure and tells the browser only to retry.
 func errTryAgain(err error) error {
 	log.Warn().Err(err).Msg("[sitetools] store")
-	return errors.New("could not save the share; try again")
+	return errShareNotSaved
 }
 
 // checkOrigin accepts an origin as `new URL(url).origin` spells it:
@@ -273,10 +284,10 @@ func errTryAgain(err error) error {
 func checkOrigin(origin string) error {
 	u, err := url.Parse(origin)
 	if err != nil || u.Hostname() == "" || origin != u.Scheme+"://"+u.Host || u.Host != strings.ToLower(u.Host) {
-		return errors.New("not an origin: want https://host[:port] or http://localhost[:port]")
+		return errNotAnOrigin
 	}
 	if u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "localhost") {
-		return errors.New("only https sites, and http://localhost, can be shared")
+		return errInsecureSite
 	}
 	return nil
 }

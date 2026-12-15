@@ -17,6 +17,8 @@ import (
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
+const errSocketClosed err = "machine: socket closed"
+
 // wsConn adapts a WebSocket to [Conn].
 //
 // The write mutex is not optional: gorilla permits one concurrent writer, and
@@ -39,7 +41,7 @@ func (c *wsConn) Send(f wire.Frame) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return errors.New("machine: socket closed")
+		return errSocketClosed
 	}
 	_ = c.ws.SetWriteDeadline(time.Now().Add(writeWait))
 	return c.ws.WriteMessage(websocket.BinaryMessage, b)

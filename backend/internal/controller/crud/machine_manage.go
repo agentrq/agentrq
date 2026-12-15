@@ -7,7 +7,6 @@ package crud
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 	"unicode/utf8"
@@ -291,7 +290,7 @@ func (c *controller) RecordMachineCommand(ctx context.Context, req entity.Record
 // One error, because the caller does the same thing in either case: reload the
 // machine and look again. Telling them apart would only matter to somebody
 // guessing version numbers.
-var ErrNoUpdateOffered = errors.New("that machine has not offered that update")
+const ErrNoUpdateOffered err = "that machine has not offered that update"
 
 // RecordMachineVersion stores what a daemon says it is running.
 func (c *controller) RecordMachineVersion(ctx context.Context, req entity.RecordMachineVersionRequest) error {

@@ -6,7 +6,6 @@ package mcp
 
 import (
 	"context"
-	"errors"
 	"slices"
 
 	"github.com/mustafaturan/monoflake"
@@ -16,11 +15,17 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
 
+// effortErr is a type of its own, so ErrEffortSetNotDelivered stays a
+// different error from the mode's and the model's of the same text.
+type effortErr string
+
+func (e effortErr) Error() string { return string(e) }
+
 // Reasons a reasoning level cannot be selected.
-var (
-	ErrEffortSelectUnsupported = errors.New("the connected agent does not support choosing a reasoning level")
-	ErrEffortNotOffered        = errors.New("the connected agent does not offer that reasoning level")
-	ErrEffortSetNotDelivered   = errors.New("the connected agent could not be reached")
+const (
+	ErrEffortSelectUnsupported effortErr = "the connected agent does not support choosing a reasoning level"
+	ErrEffortNotOffered        effortErr = "the connected agent does not offer that reasoning level"
+	ErrEffortSetNotDelivered   effortErr = "the connected agent could not be reached"
 )
 
 // HandleAgentEffort records a session's reasoning level, keyed by transport

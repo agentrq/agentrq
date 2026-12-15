@@ -2063,7 +2063,7 @@ func (ps *WorkspaceServer) handleElicit(ctx context.Context, req *mcp.CallToolRe
 }
 
 // errAskCancelled is askHuman's caller going away before the human answered.
-var errAskCancelled = errors.New("request cancelled")
+const errAskCancelled err = "request cancelled"
 
 // askHuman posts message to the task as an elicitation and waits for the
 // human's answer. A timeout is the answer "cancel", not an error; the error
@@ -2745,7 +2745,7 @@ var extensionNameRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // ErrBadDecider is returned when a verdict claims to come from something that
 // could not be an extension.
-var ErrBadDecider = errors.New("decidedBy must be an extension name")
+const ErrBadDecider err = "decidedBy must be an extension name"
 
 // ErrExtensionCannotRemember is returned when a verdict from an extension asks
 // for a standing rule.
@@ -2756,7 +2756,7 @@ var ErrBadDecider = errors.New("decidedBy must be an extension name")
 // standing instruction, and an extension quietly authoring those would build
 // itself a permission that outlives the review it was granted — and outlives
 // the extension, since the rules stay behind when it is uninstalled.
-var ErrExtensionCannotRemember = errors.New("an extension may answer a request, not write a standing rule")
+const ErrExtensionCannotRemember err = "an extension may answer a request, not write a standing rule"
 
 // SendPermissionVerdict hands a human decision to the agent that asked for it.
 //

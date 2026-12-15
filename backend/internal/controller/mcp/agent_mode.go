@@ -6,7 +6,6 @@ package mcp
 
 import (
 	"context"
-	"errors"
 	"slices"
 
 	"github.com/mustafaturan/monoflake"
@@ -16,10 +15,14 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
 
-var (
-	ErrModeSelectUnsupported = errors.New("the connected agent does not offer a choice of mode")
-	ErrModeNotOffered        = errors.New("the connected agent does not offer that mode")
-	ErrModeSetNotDelivered   = errors.New("the connected agent could not be reached")
+type err string
+
+func (e err) Error() string { return string(e) }
+
+const (
+	ErrModeSelectUnsupported err = "the connected agent does not offer a choice of mode"
+	ErrModeNotOffered        err = "the connected agent does not offer that mode"
+	ErrModeSetNotDelivered   err = "the connected agent could not be reached"
 )
 
 // HandleAgentMode keeps the modes a session offers, and tells the workspace's

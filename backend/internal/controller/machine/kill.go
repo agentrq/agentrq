@@ -6,7 +6,6 @@ package machine
 
 import (
 	"encoding/json"
-	"errors"
 
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -14,11 +13,11 @@ import (
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
-var (
+const (
 	// ErrNoConnections is KillSession's answer on a server holding no daemon sockets.
-	ErrNoConnections = errors.New("machine connections are not available on this server")
+	ErrNoConnections err = "machine connections are not available on this server"
 	// ErrUnreachable is KillSession's answer when the kill could not be sent.
-	ErrUnreachable = errors.New("could not reach that machine")
+	ErrUnreachable err = "could not reach that machine"
 )
 
 // KillSession asks the daemon holding a session to kill it. It returns once

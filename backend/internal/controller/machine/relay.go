@@ -6,13 +6,14 @@ package machine
 
 import (
 	"encoding/json"
-	"errors"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/agentrq/agentrq/daemon/wire"
 )
+
+const errViewerInput err = "machine: a viewer may only send input or a resize"
 
 // Viewer is one browser watching a session.
 type Viewer interface {
@@ -25,9 +26,9 @@ type Viewer interface {
 }
 
 // Errors from attaching a viewer.
-var (
-	ErrSessionNotHere = errors.New("machine: that session's machine is held by another instance")
-	ErrRateExceeded   = errors.New("machine: session output rate exceeded")
+const (
+	ErrSessionNotHere err = "machine: that session's machine is held by another instance"
+	ErrRateExceeded   err = "machine: session output rate exceeded"
 )
 
 // RateLimit bounds one session's output through the relay.
@@ -253,7 +254,7 @@ func (r *Relay) FromViewer(sessionID uint64, v Viewer, f wire.Frame) error {
 		}
 		return r.resize(machineID, sessionID, size)
 	default:
-		return errors.New("machine: a viewer may only send input or a resize")
+		return errViewerInput
 	}
 	return r.registry.Send(machineID, f)
 }

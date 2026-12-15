@@ -26,6 +26,10 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
+type err string
+
+func (e err) Error() string { return string(e) }
+
 // mcpServerName is the entry written into .mcp.json and what `server:<name>`
 // refers to on the command line.
 //
@@ -535,7 +539,7 @@ func launchAction(kind string) (entity.Action, bool) {
 
 // ErrNoClaudeTerminal is a workspace with no Claude Code running in a terminal
 // to type a switch into.
-var ErrNoClaudeTerminal = errors.New("no Claude Code is running in a terminal for this workspace")
+const ErrNoClaudeTerminal err = "no Claude Code is running in a terminal for this workspace"
 
 // claudeModelID is what Claude Code's /model takes: an alias or a model id,
 // with a context suffix such as [1m]. It is typed into a terminal, so nothing

@@ -6,7 +6,6 @@ package machine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -33,10 +32,10 @@ type Conn interface {
 // It does not mean the machine is offline: another backend instance may hold
 // it. The caller checks the stored pairing and relays, and only then decides
 // the machine is really gone.
-var ErrNotConnected = errors.New("machine: not connected to this instance")
+const ErrNotConnected err = "machine: not connected to this instance"
 
 // ErrRequestTimeout is [Registry.Ask] giving up on a reply.
-var ErrRequestTimeout = errors.New("machine: no reply from the daemon before the deadline")
+const ErrRequestTimeout err = "machine: no reply from the daemon before the deadline"
 
 // Registry is the machines whose sockets this process holds.
 //

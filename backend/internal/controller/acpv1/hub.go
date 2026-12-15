@@ -6,7 +6,6 @@ package acpv1
 
 import (
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -15,7 +14,7 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-var errTooManyConnections = errors.New("too many agent connections")
+const errTooManyConnections err = "too many agent connections"
 
 // Hub is the set of logical connections this process holds. Maps keyed by
 // id, workspace and user give O(1) admission, lookup and removal; a

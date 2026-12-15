@@ -13,7 +13,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -28,6 +27,14 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
+)
+
+type err string
+
+func (e err) Error() string { return string(e) }
+
+const (
+	errNotJSONObject err = "not a JSON object"
 )
 
 var (
@@ -309,7 +316,7 @@ func decodeObject(raw []byte) (map[string]any, error) {
 		return nil, err
 	}
 	if block == nil {
-		return nil, errors.New("not a JSON object")
+		return nil, errNotJSONObject
 	}
 	return block, nil
 }

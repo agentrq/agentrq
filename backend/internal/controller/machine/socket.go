@@ -15,6 +15,10 @@ import (
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
+type err string
+
+func (e err) Error() string { return string(e) }
+
 // Authenticator turns a presented machine token into the machine it belongs
 // to, or refuses.
 //
@@ -39,11 +43,11 @@ type Identity struct {
 }
 
 // Errors from authenticating a socket.
-var (
-	ErrUnknownToken    = errors.New("machine: unknown token")
-	ErrMachineDisabled = errors.New("machine: disabled")
-	ErrNoToken         = errors.New("machine: no token presented")
-	ErrHeaderMismatch  = errors.New("machine: header does not match the token")
+const (
+	ErrUnknownToken    err = "machine: unknown token"
+	ErrMachineDisabled err = "machine: disabled"
+	ErrNoToken         err = "machine: no token presented"
+	ErrHeaderMismatch  err = "machine: header does not match the token"
 )
 
 // BearerToken pulls the token out of an Authorization header.
