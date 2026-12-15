@@ -5,7 +5,8 @@
 /**
  * The links a task's description and conversation mention, sorted into what
  * they point at: a pull or merge request, an issue, a GitHub Actions run or
- * GitLab pipeline, a Pano doc, another task, or anywhere else.
+ * GitLab pipeline, a Pano doc, another task, an add-on's page such as a
+ * team's project, or anywhere else.
  *
  * Links are read with marked's own lexer, so they are exactly the links the
  * messages render: a URL inside code is not one, and a bare URL ends where the
@@ -15,6 +16,7 @@
 import { marked } from 'marked';
 
 import '../utils/markedAutolinks';
+import { textLinkers } from '../utils/textLinks';
 import { GITHUB_MARK } from '../utils/githubConnect';
 
 // The GitLab mark, from Simple Icons (CC0).
@@ -33,6 +35,8 @@ export const LINK_GROUPS = [
   { kind: 'run', label: 'Actions' },
   { kind: 'pano', label: 'Pano' },
   { kind: 'task', label: 'Tasks' },
+  // Only an add-on's pages are of this kind (a team's project).
+  { kind: 'project', label: 'Projects' },
   { kind: 'external', label: 'External' },
 ];
 
@@ -62,7 +66,8 @@ export function linksInText(text) {
   if (!text) return [];
   const links = [];
   marked.walkTokens(marked.lexer(String(text)), (token) => {
-    if (token.type === 'link') links.push({ href: token.href, text: token.text });
+    // Bare text an add-on linked is listed by its page's name, when it has one.
+    if (token.type === 'link') links.push({ href: token.href, text: (token.appLink && token.title) || token.text });
   });
   return links;
 }
@@ -78,10 +83,12 @@ function cardTexts(card) {
 
 function messageLinks(message) {
   const card = message.metadata?.messages;
+  // What the add-ons can link changes as their data arrives: a message is read again then.
+  const linkers = textLinkers();
   const cached = linksByMessage.get(message);
-  if (cached && cached.text === message.text && cached.card === card) return cached.links;
+  if (cached && cached.text === message.text && cached.card === card && cached.linkers === linkers) return cached.links;
   const links = [message.text, ...cardTexts(card)].flatMap(linksInText);
-  linksByMessage.set(message, { text: message.text, card, links });
+  linksByMessage.set(message, { text: message.text, card, linkers, links });
   return links;
 }
 

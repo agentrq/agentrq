@@ -38,6 +38,8 @@ const connectWebMCP = vi.hoisted(() => vi.fn(async () => ({})))
 vi.mock('../src/composables/useWebMCP', async (importOriginal) => ({ ...(await importOriginal()), connectWebMCP }))
 
 const { default: App } = await import('../src/App.vue')
+const { setTextLinks } = await import('../src/utils/textLinks')
+const { renderMarkdown } = await import('../src/utils/markdown')
 const api = await import('../src/api')
 const { boards } = await import('./addOnFixture.js')
 
@@ -45,6 +47,7 @@ let app, el
 afterEach(() => {
   app?.unmount()
   el?.remove()
+  setTextLinks([])
 })
 
 describe('WebMCP, once signed in', () => {
@@ -67,5 +70,7 @@ describe('WebMCP, once signed in', () => {
     expect(given.api.fetchUser).toBe(api.fetchUser)
     expect(given.api.listBoards).toBe(boards.api.listBoards)
     expect(given.addOns).toEqual([boards])
+    // Bare text the add-ons that are on recognise links to its page.
+    expect(renderMarkdown('B-7')).toContain('href="/teams/t1/boards/B-7"')
   })
 })

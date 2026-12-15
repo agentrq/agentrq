@@ -13,6 +13,9 @@
  */
 import { marked, Tokenizer } from 'marked';
 
+// Bare text an add-on links (an issue key), read by the same lexer.
+import './textLinks';
+
 const TRAILING_PUNCTUATION = /[?!.,:*_~]+$/;
 
 /**

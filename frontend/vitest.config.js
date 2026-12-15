@@ -222,6 +222,7 @@ export default defineConfig({
         'src/composables/useUntitledTaskTitles.js',
         'src/composables/useTaskRename.js',
         'src/utils/markdown.js',
+        'src/utils/textLinks.js',
         'src/utils/insertAtCursor.js',
         'src/utils/pasteFiles.js',
         'src/utils/boardReturn.js',
