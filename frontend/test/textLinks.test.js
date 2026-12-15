@@ -26,7 +26,7 @@ const issues = {
 // A project's id, linked with its name as the tooltip.
 const projects = {
   pattern: /[0-9A-Za-z]{11}/,
-  resolve: (m) => (m[0] === '0kP3aRt7Qwz' ? { to: '/teams/tm1/projects/0kP3aRt7Qwz', title: 'Routing' } : null),
+  resolve: (m) => (m[0] === '0kP3aRt7Qwz' ? { to: '/teams/tm1/projects/0kP3aRt7Qwz', title: 'Website' } : null),
 };
 
 afterEach(() => setTextLinks([]));
@@ -55,7 +55,7 @@ describe('bare text an add-on links', () => {
     setTextLinks([projects]);
     const [a] = anchors(renderMarkdown('Project 0kP3aRt7Qwz is on track'));
     expect(a.getAttribute('href')).toBe('/teams/tm1/projects/0kP3aRt7Qwz');
-    expect(a.getAttribute('title')).toBe('Routing');
+    expect(a.getAttribute('title')).toBe('Website');
   });
 
   it('leaves text the add-on does not know, and text inside a word, code, a link or a URL', () => {
@@ -155,12 +155,12 @@ describe('in a task\'s Links panel', () => {
     setTextLinks([issues, projects]);
     expect(linksInText('ENG-42 in 0kP3aRt7Qwz')).toEqual([
       { href: '/teams/tm1/issues/ENG-42', text: 'ENG-42' },
-      { href: '/teams/tm1/projects/0kP3aRt7Qwz', text: 'Routing' },
+      { href: '/teams/tm1/projects/0kP3aRt7Qwz', text: 'Website' },
     ]);
     const { groups } = taskLinks({ messages: [{ text: 'ENG-42 in 0kP3aRt7Qwz' }] }, { origin, linkPaths });
     expect(groups.map((g) => [g.label, g.links.map((l) => [l.label, l.to])])).toEqual([
       ['Issues', [['ENG-42', '/teams/tm1/issues/ENG-42']]],
-      ['Projects', [['Routing', '/teams/tm1/projects/0kP3aRt7Qwz']]],
+      ['Projects', [['Website', '/teams/tm1/projects/0kP3aRt7Qwz']]],
     ]);
   });
 

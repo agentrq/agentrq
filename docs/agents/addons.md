@@ -80,3 +80,5 @@ on `/admin/config`. Nothing is registered yet.
 - **A `textLinks` link is a relative path marked `data-app-link`, which
   `App.vue` hands to the router.** An absolute URL breaks the desktop app,
   and any other relative link is drawn as dead text on purpose.
+- **A `linkPaths` entry's `mark` names a key of `LINK_MARKS`**, never a
+  path of its own: the panel draws only the marks core holds.
