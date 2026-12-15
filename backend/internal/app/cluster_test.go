@@ -141,10 +141,10 @@ func TestCheckClusterNamesWhatIsMissing(t *testing.T) {
 	}{
 		{name: "sqlite", change: map[string][]byte{"postgres": []byte(`{"enabled":false}`)}, want: "postgres.enabled (AGENTRQ_POSTGRES_ENABLED) must be true, SQLite cannot run cluster mode"},
 		{name: "no dsn", change: map[string][]byte{"postgres": []byte(`{"enabled":true,"dsn":" "}`)}, want: "postgres.dsn must be set"},
-		{name: "local artifacts", change: map[string][]byte{"artifacts": []byte(`{"storage":"local"}`)}, want: "artifacts.storage (AGENTRQ_ARTIFACTS_STORAGE) must be s3"},
-		{name: "local skills", change: map[string][]byte{"skills": []byte(`{"storage":"local"}`)}, want: "skills.storage (AGENTRQ_SKILLS_STORAGE)"},
-		{name: "local pano", change: map[string][]byte{"pano": []byte(`{"storage":""}`)}, want: "pano.storage (AGENTRQ_PANO_STORAGE)"},
-		{name: "local hooks", change: map[string][]byte{"hooks": []byte(`{"storage":"local"}`)}, want: "hooks.storage (AGENTRQ_HOOKS_STORAGE)"},
+		{name: "local artifacts", change: map[string][]byte{"artifacts": []byte(`{"storage":"local"}`)}, want: "artifacts.storage must be s3: set it on /admin/config, Storage, Artifacts (AGENTRQ_ARTIFACTS_STORAGE counts only on a new server's first start)"},
+		{name: "local skills", change: map[string][]byte{"skills": []byte(`{"storage":"local"}`)}, want: "skills.storage must be s3: set it on /admin/config, Features, Skills (AGENTRQ_SKILLS_STORAGE"},
+		{name: "local pano", change: map[string][]byte{"pano": []byte(`{"storage":""}`)}, want: "pano.storage must be s3: set it on /admin/config, Features, Pano (AGENTRQ_PANO_STORAGE"},
+		{name: "local hooks", change: map[string][]byte{"hooks": []byte(`{"storage":"local"}`)}, want: "hooks.storage must be s3: set it on /admin/config, Features, Hooks (AGENTRQ_HOOKS_STORAGE"},
 		{name: "no bucket", change: map[string][]byte{"s3": []byte(`{"endpoint":"http://127.0.0.1:1","bucket":""}`)}, want: "s3.endpoint and s3.bucket"},
 		{name: "no node: one is leased", env: map[string]string{"MONOFLAKE_NODE": ""}},
 		{name: "the highest node", env: map[string]string{"MONOFLAKE_NODE": "1023"}},
@@ -158,10 +158,10 @@ func TestCheckClusterNamesWhatIsMissing(t *testing.T) {
 		{name: "a port-only internal address on the public port", env: map[string]string{"PORT": "3000", "AGENTRQ_CLUSTER_INTERNAL_ADDR": ":3000"}, want: "must not use the public port (3000)"},
 		{name: "an upstream address without a port", env: map[string]string{"AGENTRQ_CLUSTER_UPSTREAM_ADDR": "10.0.0.5:"}, want: "cluster.upstreamAddr (AGENTRQ_CLUSTER_UPSTREAM_ADDR)"},
 		{name: "no port", env: map[string]string{"AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5"}, want: "cluster.internalAddr"},
-		{name: "no trusted proxies", env: map[string]string{"AGENTRQ_TRUSTED_PROXIES": " "}, want: "network.trustedProxies (AGENTRQ_TRUSTED_PROXIES)"},
+		{name: "no trusted proxies", env: map[string]string{"AGENTRQ_TRUSTED_PROXIES": " "}, want: "network.trustedProxies must name the cluster proxy's addresses: set it on /admin/config, Security, Network"},
 		{name: "the public port", env: map[string]string{"PORT": "3000", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:3000"}, want: "cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must not use the public port (3000)"},
-		{name: "ssl on", env: map[string]string{"AGENTRQ_SSL_ENABLED": "true"}, want: "cluster: ssl.enabled (AGENTRQ_SSL_ENABLED, or /admin/config once stored) must be off in cluster mode: TLS is terminated in front of the instances, which obtain no certificates"},
-		{name: "ssl stored on", change: map[string][]byte{"ssl": []byte(`{"enabled":true}`)}, want: "or /admin/config once stored) must be off in cluster mode"},
+		{name: "ssl on", env: map[string]string{"AGENTRQ_SSL_ENABLED": "true"}, want: "cluster: ssl.enabled must be off, as TLS is terminated in front of the instances, which obtain no certificates: turn it off on /admin/config, Security, SSL (AGENTRQ_SSL_ENABLED counts only on a new server's first start)"},
+		{name: "ssl stored on", change: map[string][]byte{"ssl": []byte(`{"enabled":true}`)}, want: "ssl.enabled must be off"},
 		{name: "no instance id: it defaults from the node", env: map[string]string{"AGENTRQ_INSTANCE_ID": " "}},
 		{name: "port-only addresses: the host is detected at startup", env: map[string]string{"AGENTRQ_CLUSTER_UPSTREAM_ADDR": ":8080", "AGENTRQ_CLUSTER_INTERNAL_ADDR": ":9090"}},
 		{name: "a leftover proxy URL is ignored", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://proxy.internal:9091"}},
@@ -179,6 +179,41 @@ func TestCheckClusterNamesWhatIsMissing(t *testing.T) {
 			}
 			if err == nil || !strings.HasPrefix(err.Error(), "cluster: ") || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// A refusal for a stored setting says where on /admin/config it is changed,
+// and that its env var counts only on a new server's first start.
+func TestCheckClusterStoredSettingsPointToAdminConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		env    map[string]string
+		change map[string][]byte
+		is     error
+		tab    string
+		envVar string
+	}{
+		{name: "trusted proxies", env: map[string]string{"AGENTRQ_TRUSTED_PROXIES": ""}, is: ErrClusterNeedsTrustedProxies, tab: "Security, Network", envVar: "AGENTRQ_TRUSTED_PROXIES"},
+		{name: "artifacts", change: map[string][]byte{"artifacts": []byte(`{"storage":"local"}`)}, is: ErrClusterStorageNotS3, tab: "Storage, Artifacts", envVar: "AGENTRQ_ARTIFACTS_STORAGE"},
+		{name: "skills", change: map[string][]byte{"skills": []byte(`{"storage":"local"}`)}, is: ErrClusterStorageNotS3, tab: "Features, Skills", envVar: "AGENTRQ_SKILLS_STORAGE"},
+		{name: "pano", change: map[string][]byte{"pano": []byte(`{"storage":"local"}`)}, is: ErrClusterStorageNotS3, tab: "Features, Pano", envVar: "AGENTRQ_PANO_STORAGE"},
+		{name: "hooks", change: map[string][]byte{"hooks": []byte(`{"storage":"local"}`)}, is: ErrClusterStorageNotS3, tab: "Features, Hooks", envVar: "AGENTRQ_HOOKS_STORAGE"},
+		{name: "bucket", change: map[string][]byte{"s3": []byte(`{"endpoint":"","bucket":""}`)}, is: ErrClusterNeedsBucket, tab: "Storage, S3", envVar: "AGENTRQ_S3_BUCKET"},
+		{name: "ssl", change: map[string][]byte{"ssl": []byte(`{"enabled":true}`)}, is: ErrClusterSSL, tab: "Security, SSL", envVar: "AGENTRQ_SSL_ENABLED"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkClusterWith(t, tc.env, tc.change)
+			if !errors.Is(err, tc.is) {
+				t.Fatalf("err = %v, want %v", err, tc.is)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, "/admin/config, "+tc.tab+" (") {
+				t.Errorf("err = %q, want it to name /admin/config, %s", msg, tc.tab)
+			}
+			if !strings.Contains(msg, tc.envVar) || !strings.HasSuffix(msg, "only on a new server's first start)") {
+				t.Errorf("err = %q, want %s to count only on a first start", msg, tc.envVar)
 			}
 		})
 	}

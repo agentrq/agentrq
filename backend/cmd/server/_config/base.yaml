@@ -252,7 +252,9 @@ s3:
 # needs postgres, s3 for every store above, and
 # network.trustedProxies naming the proxy, and ssl off: TLS is terminated in
 # front of the instances, which obtain no certificates; app.cookieSecure,
-# left unset, is then on. The instance
+# left unset, is then on. Those network, ssl, s3 and store settings are
+# stored blocks: their env vars count only on a server's first start, and
+# after that they are changed on /admin/config. The instance
 # id and the internal address differ per instance, so this block is read from
 # env vars only and never stored. internalAddr is a private host:port, on no
 # port the public server uses, serving
