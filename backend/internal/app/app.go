@@ -277,6 +277,9 @@ type (
 		cancel     context.CancelFunc
 		// cluster is nil unless cluster mode is on.
 		cluster *clusterNode
+		// lease holds the node number in cluster mode on Postgres; nil
+		// otherwise.
+		lease *nodeLease
 	}
 )
 
@@ -366,8 +369,27 @@ func New(cfg Config) (*App, error) {
 	}
 
 	// ── Core Services ──────────────────────────────────────────────────────────
-	idgenNode := idgenNodeFor(cfg.Idgen.Node, net.Interfaces)
+	// In cluster mode the node number is held in the database, leased when
+	// idgen.node is unset; off, it is configured or derived, as ever.
+	var lease *nodeLease
+	if cfg.Cluster.Enabled {
+		if lease, err = leaseClusterNode(appCtx, db, cfg.Cluster, cfg.Idgen.Node); err != nil {
+			return nil, err
+		}
+	}
+	var idgenNode uint16
+	if lease != nil {
+		idgenNode = lease.node
+		defer func() {
+			if cancelOnErr != nil {
+				lease.release(context.Background())
+			}
+		}()
+	} else {
+		idgenNode = idgenNodeFor(cfg.Idgen.Node, net.Interfaces)
+	}
 	// One id for every reader: the cluster, paired machines, site tools.
+	// From the leased node in cluster mode, so a host keeps its id.
 	processID := processInstanceID(cfg.Cluster, idgenNode)
 	if cfg.Cluster.Enabled {
 		cfg.Cluster.InstanceID = processID
@@ -375,6 +397,9 @@ func New(cfg Config) (*App, error) {
 	ids, err := idgen.New(idgenNode)
 	if err != nil {
 		return nil, fmt.Errorf("idgen: %w", err)
+	}
+	if lease != nil {
+		ids = lease.mint(ids)
 	}
 	repo := base.New(db)
 	taskAgentCtrl, err := startTaskAgents(appCtx, repo)
@@ -470,6 +495,7 @@ func New(cfg Config) (*App, error) {
 	var clusterStats *clusterMetrics
 	if cfg.Cluster.Enabled {
 		clusterStats = newClusterMetrics(metricsRegisterer)
+		clusterStats.nodeLease(lease)
 	}
 	tokenSvc := auth.NewTokenService(auth.TokenConfig{
 		APISecret: cfg.Auth.APIJWTSecret,
@@ -1082,7 +1108,7 @@ func New(cfg Config) (*App, error) {
 	}
 
 	cancelOnErr = nil // App takes ownership; defer must not cancel.
-	return &App{cluster: cluster, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, probes: probes, memq: mqSvc, gitQueue: gitQueue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
+	return &App{cluster: cluster, lease: lease, server: serverSvc, bus: bus, pubsub: pubsubSvc, telemetry: telemetryCtrl, taskAgents: taskAgentCtrl, acpV1Hub: acpV1Hub, taskListeners: taskListeners, probes: probes, memq: mqSvc, gitQueue: gitQueue, addOns: addOns, db: ownDB, drainDelay: cfg.App.DrainDelay, cancel: appCancel}, nil
 }
 
 // instanceID names this backend process for the (machineId, instanceId)
@@ -1412,6 +1438,10 @@ func (a *App) Shutdown(ctx context.Context) error {
 	}
 	if a.taskAgents != nil {
 		a.taskAgents.Close()
+	}
+	// Last before the database: nothing mints an id after it.
+	if a.lease != nil {
+		a.lease.release(ctx)
 	}
 	sentry.Flush(sentryFlushTimeout)
 	if a.db != nil {

@@ -24,6 +24,8 @@ func clusterNodeOn(t *testing.T, instanceID string, db dbconn.DBConn) *App {
 	a, err := New(testConfig(t, clusterOn(t, "127.0.0.1:0"), func(cfg *Config) {
 		cfg.Auth.RootAccessToken = testRootToken
 		cfg.Cluster.InstanceID = instanceID
+		// Each leases its node number: one set would be the same on both.
+		cfg.Idgen.Node = 0
 		if db != nil {
 			cfg.DB = db
 		}

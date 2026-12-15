@@ -360,18 +360,19 @@ func onPostgres(t *testing.T, dsn string, overlay map[string][]byte) func(*Confi
 	}
 }
 
-// With cluster mode off, an app on Postgres opens no listener connection
-// and makes no notice table.
+// With cluster mode off, an app on Postgres opens no listener connection,
+// makes no notice table and holds no node lease: its node is configured or
+// derived, as ever.
 func TestPGClusterModeOffListensToNothing(t *testing.T) {
 	dsn := freshPostgres(t)
 	db := openPostgres(t, dsn)
 	a := newTestApp(t, onPostgres(t, dsn, map[string][]byte{}))
-	if a.cluster != nil || a.bus.Forwarding() {
+	if a.cluster != nil || a.bus.Forwarding() || a.lease != nil {
 		t.Fatal("cluster mode off built the cluster node")
 	}
 	time.Sleep(300 * time.Millisecond)
-	if n := listeners(t, db); n != 0 || noticeTable(t, db) {
-		t.Errorf("%d listeners, notice table %v", n, noticeTable(t, db))
+	if n := listeners(t, db); n != 0 || noticeTable(t, db) || leaseTableExists(t, db) {
+		t.Errorf("%d listeners, notice table %v, lease table %v", n, noticeTable(t, db), leaseTableExists(t, db))
 	}
 }
 

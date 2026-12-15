@@ -249,7 +249,7 @@ s3:
 
 # Cluster mode: one of several instances behind the cluster proxy, which
 # sends each account to one instance. Off by default, and off nothing of it runs. On, it
-# needs postgres, s3 for every store above, MONOFLAKE_NODE, and
+# needs postgres, s3 for every store above, and
 # network.trustedProxies naming the proxy, and ssl off: TLS is terminated in
 # front of the instances, which obtain no certificates; app.cookieSecure,
 # left unset, is then on. The instance
@@ -264,8 +264,8 @@ s3:
 # the address this instance reaches the postgres.dsn hosts from, found at
 # startup (instances run with host networking). Set the full host:port
 # when that is loopback, as with Postgres on the same host. instanceId,
-# unset, is node-<MONOFLAKE_NODE>; a start under the id of another live
-# instance is refused.
+# unset, is node-<node>, the node held in the database (see idgen); a start
+# under the id of another live instance is refused.
 cluster:
   enabled: ${AGENTRQ_CLUSTER_ENABLED:false}
   instanceId: "${AGENTRQ_INSTANCE_ID:}"
@@ -279,5 +279,14 @@ cluster:
 # paired to an instance, so the same value has to be right for both reasons.
 # Unset, it is derived from the MAC address (a hash mod 1024), which can still
 # collide: set it per instance (1-1023) to be sure. 1024 or more stops startup.
+# In cluster mode, unset, each instance leases a free number (1-1023) from
+# Postgres instead, so every host runs the same config. The lease is renewed
+# every 3 s and lapses after 30 s; a restart of the same host (by
+# cluster.instanceId, else the host name) gets its number back, and another
+# host reuses one only 10 minutes after it lapsed. An instance that loses its
+# lease, or cannot renew it for 25 s, stops minting ids and exits, as another
+# may then hold the number. With all 1023 held, a new instance does not
+# start. A set number is registered too, and refused while another live
+# instance holds it; leasing never takes it.
 idgen:
   node: ${MONOFLAKE_NODE:}

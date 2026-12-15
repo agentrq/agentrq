@@ -44,7 +44,8 @@ import (
 type ClusterConfig struct {
 	Enabled bool `yaml:"enabled"`
 	// InstanceID names this instance to the cluster proxy: AGENTRQ_INSTANCE_ID.
-	// Unset, it is "node-<idgen.node>", which already differs per instance.
+	// Unset, it is "node-<node>", the node held in the database, which
+	// differs per live instance and stays with a host across restarts.
 	InstanceID string `yaml:"instanceId"`
 	// InternalAddr is the private host:port /internal/v1/* is served on.
 	// Either address may be a port alone: the host is then detected at
@@ -93,8 +94,9 @@ func checkCluster(cfg Config, c config.Service) error {
 		return errors.New("cluster: s3.endpoint and s3.bucket (AGENTRQ_S3_ENDPOINT, AGENTRQ_S3_BUCKET) must be set, for avatars and sign-in icons")
 	}
 	switch {
-	case cfg.Idgen.Node == 0:
-		return errors.New("cluster: idgen.node (MONOFLAKE_NODE) must be set, and differ on every instance")
+	case cfg.Idgen.Node > leaseMaxNode:
+		// Unset, the instance leases one; set, it must fit monoflake's 10 bits.
+		return fmt.Errorf("cluster: idgen.node (MONOFLAKE_NODE) must be %d-%d, or unset to lease one: %d", leaseMinNode, leaseMaxNode, cfg.Idgen.Node)
 	case len(cl.Secret) < clusterauth.MinSecretBytes:
 		return fmt.Errorf("cluster: cluster.secret (AGENTRQ_CLUSTER_SECRET) must be at least %d bytes", clusterauth.MinSecretBytes)
 	case cl.SecretPrevious != "" && len(cl.SecretPrevious) < clusterauth.MinSecretBytes:
@@ -304,7 +306,15 @@ var streamCountEvery = clusterconnections.WriteEvery
 // migrateClusterSchema creates the tables only cluster mode uses, under the
 // migration lock like every other: off, the schema has none of them.
 func migrateClusterSchema(conn *gorm.DB) error {
-	return conn.AutoMigrate(&model.ClusterStreamCount{})
+	if err := conn.AutoMigrate(&model.ClusterStreamCount{}); err != nil {
+		return err
+	}
+	// Created only when missing, as AutoMigrate does: CREATE TABLE IF NOT
+	// EXISTS needs CREATE on the schema even when the table is there.
+	if conn.Migrator().HasTable(nodeLeaseTable) {
+		return nil
+	}
+	return conn.Exec(sqlLeaseTable).Error
 }
 
 // homeSlack runs each Slack request on its account's owner only, which
@@ -519,6 +529,24 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	registerer.MustRegister(m.refusals, m.streamCounts, m.slack, m.releases, m.claims, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.notices, m.swepts, m.connects, m.listener,
 		m.heartbeats, m.lockHolder, m.publishes, m.fences, m.fencedGauge)
 	return m
+}
+
+// nodeLease exports the lease's node number and its failed renewals; with
+// no lease, or no registerer, nothing.
+func (m *clusterMetrics) nodeLease(l *nodeLease) {
+	if l == nil || m.registerer == nil {
+		return
+	}
+	m.registerer.MustRegister(
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "agentrq_cluster_node",
+			Help: "The idgen node number this instance holds in the database, leased or configured.",
+		}, func() float64 { return float64(l.node) }),
+		prometheus.NewCounterFunc(prometheus.CounterOpts{
+			Name: "agentrq_cluster_node_lease_renewals_failed_total",
+			Help: "Renewals of this instance's node lease that failed. They are retried every 3 s; failing for 25 s, or finding the number held by another instance, the instance exits.",
+		}, func() float64 { return float64(l.failures.Load()) }),
+	)
 }
 
 func (m *clusterMetrics) notice(kind, result string) {

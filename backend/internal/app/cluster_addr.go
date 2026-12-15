@@ -148,8 +148,8 @@ func (d clusterAddrDetector) source(ctx context.Context, host, target string) (n
 
 // processInstanceID names this process to the cluster, paired machines and
 // site tools alike: in cluster mode cluster.instanceId when set, else
-// instanceID's, from the node, which cluster mode demands be set and differ
-// on every instance.
+// instanceID's, from the node, which in cluster mode is held in the database,
+// leased or configured, so no two live instances share it.
 func processInstanceID(cl ClusterConfig, idgenNode uint16) string {
 	if id := strings.TrimSpace(cl.InstanceID); cl.Enabled && id != "" {
 		return id
