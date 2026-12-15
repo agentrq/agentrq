@@ -228,3 +228,55 @@ func TestPGAnInstanceClaimsAnAccountBack(t *testing.T) {
 	nothingMore(t, thirdCh)
 	nothingMore(t, ownerCh)
 }
+
+// A fence queued before the account was admitted, released or claimed is
+// never sent: another instance would take it for a claim by one that let go.
+func TestAFenceNoLongerAwaitedIsNeverSent(t *testing.T) {
+	n := newNotifyNode(t, "agentrq-owner", eventbus.New(), sqliteStore(t))
+	queuedFence := func() entity.ClusterNotice {
+		t.Helper()
+		select {
+		case f := <-n.notify.queues[notifyQueue(testEventAccount)]:
+			return f
+		default:
+			t.Fatal("no fence was queued")
+			return entity.ClusterNotice{}
+		}
+	}
+	sent := func() float64 {
+		return noticeCount(n, entity.ClusterNoticeFence, notifyDroppedFailed) + noticeCount(n, entity.ClusterNoticeFence, notifyPublished)
+	}
+
+	n.owned.Record(testEventAccount)
+	awaited := queuedFence()
+	n.notify.publish(awaited)
+	if sent() != 1 {
+		t.Fatal("an awaited fence was not sent")
+	}
+
+	n.notify.publish(entity.ClusterNotice{ID: "other", Origin: n.notify.origin, Account: testEventAccount, Kind: entity.ClusterNoticeFence})
+	n.owned.Release(testEventAccount)
+	n.notify.forget(testEventAccount)
+	n.notify.publish(awaited)
+	if sent() != 1 {
+		t.Error("a fence not awaited, or one for an account let go of, was sent")
+	}
+}
+
+// What a claim ends is not ended once the account joined again: it is the
+// new join's.
+func TestAClaimLetsGoOnlyOfAnAccountNotJoinedAgain(t *testing.T) {
+	n := newNotifyNode(t, "agentrq-owner", eventbus.New(), unreachableStore)
+	var let []int64
+	n.notify.claimed = func(account int64) { let = append(let, account) }
+	n.owned.Record(testEventAccount)
+	n.notify.letGo(testEventAccount)
+	if len(let) != 0 {
+		t.Fatal("let go of an account joined again")
+	}
+	n.owned.Release(testEventAccount)
+	n.notify.letGo(testEventAccount)
+	if len(let) != 1 || let[0] != testEventAccount {
+		t.Errorf("let go of %v", let)
+	}
+}

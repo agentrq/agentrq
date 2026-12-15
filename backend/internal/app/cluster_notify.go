@@ -247,6 +247,9 @@ func (f *clusterNotifier) work(queue chan entity.ClusterNotice) {
 // publish notifies every instance of n, on the pool and in no transaction
 // of a caller's: inline, or, too large, as the row its body is written to.
 func (f *clusterNotifier) publish(n entity.ClusterNotice) {
+	if n.Kind == entity.ClusterNoticeFence && !f.awaits(n) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(f.ctx, notifyCallTimeout)
 	defer cancel()
 	db := f.store.DB.Conn(ctx).WithContext(ctx)
@@ -366,6 +369,20 @@ func (f *clusterNotifier) sendFence(account int64) {
 	w.at = time.Now()
 }
 
+// awaits is whether admit still waits for fence n: one queued before the
+// account was admitted, released or claimed is never sent, as another
+// instance would take it for a claim by an instance that let go.
+func (f *clusterNotifier) awaits(n entity.ClusterNotice) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	w := f.fencing[n.Account]
+	if w == nil {
+		return false
+	}
+	_, ok := w.ids[n.ID]
+	return ok
+}
+
 // fenced admits the account a fence came back for, if it is one sent since
 // the account last joined and the account is still owned here. Another
 // instance's fence is a claim: see claimedAway.
@@ -392,7 +409,10 @@ func (f *clusterNotifier) fenced(n entity.ClusterNotice) {
 
 // claimedAway lets go of an account another instance fenced after this one
 // was admitted to it: that instance joined the account later, so the cluster
-// proxy sends it there now, and the proxy may skip a release. Only an
+// proxy sends it there now, and the proxy may skip a release. A retried
+// fence counts too, though its sender may be the older holder whose own
+// fence was lost: that costs one move, undone by the next request here,
+// where ignoring it would leave both applying the account's notices. Only an
 // admitted account: a fence received before this instance's own came back
 // may have been committed before this instance joined. The account leaves
 // the owned set here, in the listener, before the next notice: those
@@ -408,7 +428,16 @@ func (f *clusterNotifier) claimedAway(n entity.ClusterNotice) {
 	delete(f.fencing, n.Account)
 	f.metrics.claimedAway()
 	zlog.Debug().Int64("account", n.Account).Str("by", n.Origin).Msg("[cluster] another instance claimed an account")
-	go f.claimed(n.Account)
+	go f.letGo(n.Account)
+}
+
+// letGo lets go of what this instance holds for an account claimed away,
+// unless it joined the account again since: what it holds then is the new
+// join's.
+func (f *clusterNotifier) letGo(account int64) {
+	if !f.owned.Owns(account) {
+		f.claimed(account)
+	}
 }
 
 // forget drops what admit knows of an account this instance let go of, once
