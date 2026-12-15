@@ -38,6 +38,9 @@
  *   lists: a link to this server whose path (team included) `pattern`
  *   matches goes in the group `kind` (one of useTaskLinks' LINK_GROUPS),
  *   keyed by its captures and named by the last one, unless it has a title.
+ * - `textLinks`: `[{ pattern, resolve, load? }]`, bare text in messages
+ *   and docs it links to a page of the app, such as an issue key: see
+ *   src/utils/textLinks.js. Installed once the add-ons on are known.
  * - `webmcp(kit)`: what it adds to the WebMCP catalogue, given its building
  *   blocks, see `addOnWebMCP` below.
  */
@@ -144,6 +147,11 @@ export function shortcutGroups(addOns) {
 /** Their pages a task's Links panel lists. */
 export function linkPaths(addOns) {
   return addOns.flatMap((a) => a.linkPaths ?? [])
+}
+
+/** Their linkers of bare text, for src/utils/textLinks.js's `setTextLinks`. */
+export function textLinks(addOns) {
+  return addOns.flatMap((a) => a.textLinks ?? [])
 }
 
 /**

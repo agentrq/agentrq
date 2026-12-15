@@ -9,6 +9,7 @@ import './markedAutolinks';
 
 import { COPY_KIND_ATTR, COPY_KIND_CODE, COPY_TEXT_ATTR, FILE_LINK_ATTR, filePathFromUrl } from '../composables/useMarkdownLinks';
 import { MEMORY_LINK_ATTR, memoryLinkTarget } from '../composables/useMemories';
+import { APP_LINK_ATTR } from './textLinks';
 import { SKILL_LINK_ATTR, inlineCodeFileMatch, skillLinkTarget, skillUri } from '../composables/useSkills';
 
 function escapeHtml(text) {
@@ -57,6 +58,13 @@ marked.use({
   renderer: {
     link(token) {
       const href = token.href;
+
+      // Bare text an add-on recognised (an issue key): a page of the app,
+      // which the app's router opens in either build.
+      if (token.appLink) {
+        const title = token.title ? ` title="${escapeHtml(token.title)}"` : '';
+        return `<a class="md-app-link" href="${escapeHtml(href)}" ${APP_LINK_ATTR}=""${title}>${this.parser.parseInline(token.tokens)}</a>`;
+      }
 
       // Inside a skill, a relative link or a skill:// URI opens another of its
       // files, which the viewer answers rather than the browser.
@@ -135,6 +143,8 @@ const COPY_ICON =
  */
 function addCopyButtons(fragment) {
   for (const anchor of fragment.querySelectorAll('a')) {
+    // A page of the app is named by the text itself, which is what to copy.
+    if (anchor.hasAttribute(APP_LINK_ATTR)) continue;
     // A local file link has no href by then; the useful thing to copy is the
     // path it names, not the URL form of it. A memory link has no href either,
     // and what is worth copying is the name.

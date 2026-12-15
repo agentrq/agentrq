@@ -14,7 +14,7 @@ const fetchUser = vi.fn()
 vi.mock('../src/api', () => ({ fetchUser: () => fetchUser() }))
 
 const {
-  addOnApi, addOnIsOn, addOnWebMCP, addOnsOn, adminConfig, linkPaths, onAddOns, registeredAddOns, shortcutGroups, teamPageRoutes,
+  addOnApi, addOnIsOn, addOnWebMCP, addOnsOn, adminConfig, linkPaths, textLinks, onAddOns, registeredAddOns, shortcutGroups, teamPageRoutes,
   teamSections, teamSettingsParts, triggerTargets, useAddOns, workspaceSettingsTabs,
 } = await import('../src/addons')
 const { SHORTCUT_SCOPES } = await import('../src/composables/useKeyboardShortcuts')
@@ -87,6 +87,7 @@ const boards = {
   shortcutGroups: [{ scope: 'boards', title: 'On boards', shortcuts: [{ id: 'new-board', key: 'b', label: 'New board' }] }],
   triggerTargets: [{ kind: 'board', label: 'board', makes: 'card', Icon }],
   linkPaths: [{ kind: 'issue', pattern: /^\/teams\/([^/]+)\/boards\/([^/]+)\/?$/ }],
+  textLinks: [{ pattern: /BRD-\d+/, resolve: () => null }],
   webmcp: (kit) => ({
     teamPages: ['boards'],
     teamReads: (api) => ({ boards: () => api.listBoards() }),
@@ -110,6 +111,8 @@ describe('add-on slots', () => {
     expect(triggerTargets([])).toEqual([])
     expect(linkPaths([notes, boards])).toEqual(boards.linkPaths)
     expect(linkPaths([])).toEqual([])
+    expect(textLinks([notes, boards])).toEqual(boards.textLinks)
+    expect(textLinks([])).toEqual([])
   })
 
   it('reads every bundled add-on\'s admin config, on or off', () => {

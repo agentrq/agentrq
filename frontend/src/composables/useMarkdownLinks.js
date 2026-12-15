@@ -20,6 +20,7 @@
  * without the markdown differing.
  */
 import { classifyLink } from './useTaskLinks';
+import { APP_LINK_ATTR } from '../utils/textLinks';
 
 /** Where `renderMarkdown` parks the URL, and what the click handler looks for. */
 export const FILE_LINK_ATTR = 'data-file-url';
@@ -280,13 +281,34 @@ export function serverLinkFromEvent(event, origin) {
   return link?.kind === 'pano' || link?.kind === 'task' ? link.to : '';
 }
 
-// The URL a plain primary click on a link in rendered content asked for, or null.
-function messageLinkFromEvent(event) {
+/**
+ * The in-app path a click on bare text an add-on linked (an issue key) asked
+ * for, or '' when the click is not one. Followed by the router in both
+ * builds: the browser would load the whole app again, and the desktop app has
+ * nowhere else to go.
+ *
+ * @param {MouseEvent} event
+ * @returns {string}
+ */
+export function appLinkFromEvent(event) {
+  const anchor = messageAnchorFromEvent(event);
+  return anchor?.hasAttribute(APP_LINK_ATTR) ? anchor.getAttribute('href') : '';
+}
+
+// The anchor a plain primary click on a link in rendered content was on, or null.
+function messageAnchorFromEvent(event) {
   if (event?.type !== 'click' || event.defaultPrevented) return null;
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return null;
 
   const anchor = event.target?.closest?.('a[href]');
   if (!anchor || anchor.hasAttribute('download') || !anchor.closest(`${MESSAGE_CONTENT_SELECTOR}, ${MESSAGE_LINKS_SELECTOR}`)) return null;
+  return anchor;
+}
+
+// The URL a plain primary click on a link in rendered content asked for, or null.
+function messageLinkFromEvent(event) {
+  const anchor = messageAnchorFromEvent(event);
+  if (!anchor) return null;
 
   try {
     return new URL(anchor.getAttribute('href'), globalThis.location?.href);

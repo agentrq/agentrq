@@ -63,10 +63,10 @@ async function mount(platform, origin) {
 }
 
 /** A link in rendered message content, clicked; whether the click was taken. */
-function clickMessageLink(href) {
+function clickMessageLink(href, attrs = '') {
   const body = document.createElement('div')
   body.className = 'md-body'
-  body.innerHTML = `<a href="${href}">doc</a>`
+  body.innerHTML = `<a href="${href}" ${attrs}>doc</a>`
   el.querySelector('#app').appendChild(body)
   const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
   body.querySelector('a').dispatchEvent(event)
@@ -100,4 +100,15 @@ describe('a full link to the server in the desktop app', () => {
     expect(router.push).not.toHaveBeenCalled()
     expect(api.serverOrigin).not.toHaveBeenCalled()
   })
+})
+
+describe('bare text an add-on linked', () => {
+  for (const platform of ['web', 'desktop']) {
+    it(`opens its page in the app, in the ${platform} build`, async () => {
+      await mount(platform, async () => 'https://app.agentrq.com')
+      expect(clickMessageLink('/teams/tm1/issues/ENG-42', 'data-app-link')).toBe(true)
+      expect(router.push).toHaveBeenCalledWith('/teams/tm1/issues/ENG-42')
+      expect(sidePanel.open).not.toHaveBeenCalled()
+    })
+  }
 })
