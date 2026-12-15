@@ -30,10 +30,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/skillimport"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	errClientRequired      err = "gitlabApp: clientId and clientSecret are required"
 	errNoAuthorizationCode err = "GitLab did not send an authorization code; choose Connect GitLab beside a skill import to start again"

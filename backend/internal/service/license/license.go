@@ -24,10 +24,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	errNegativeLimit err = "the license key has a negative limit"
 )

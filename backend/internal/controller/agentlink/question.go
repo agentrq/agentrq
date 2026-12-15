@@ -8,10 +8,6 @@ import (
 	"time"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 // Question is something a native agent asks the human, exactly as the elicit
 // tool would: a form to fill in, or a link to visit and confirm.
 type Question struct {

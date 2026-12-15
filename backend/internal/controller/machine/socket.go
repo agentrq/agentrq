@@ -15,10 +15,6 @@ import (
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 // Authenticator turns a presented machine token into the machine it belongs
 // to, or refuses.
 //

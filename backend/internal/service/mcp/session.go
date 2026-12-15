@@ -17,10 +17,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	errSessionClosed err = "session is closed"
 	errMissingParams err = `missing required "params"`

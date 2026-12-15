@@ -17,10 +17,6 @@ import (
 	"gorm.io/gorm"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 type (
 	Params struct {
 		Config config.Service

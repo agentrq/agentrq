@@ -15,12 +15,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
 
-// effortErr is a type of its own, so ErrEffortSetNotDelivered stays a
-// different error from the mode's and the model's of the same text.
-type effortErr string
-
-func (e effortErr) Error() string { return string(e) }
-
 // Reasons a reasoning level cannot be selected.
 const (
 	ErrEffortSelectUnsupported effortErr = "the connected agent does not support choosing a reasoning level"

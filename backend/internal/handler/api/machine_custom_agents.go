@@ -21,10 +21,6 @@ import (
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	_routePathMachineCustomAgents = "/machines/:id/custom-agents"
 	_routePathMachineCustomAgent  = "/machines/:id/custom-agents/:agentId"

@@ -27,10 +27,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	errNoDescription       err = "frontmatter needs a description"
 	errNoFrontmatter       err = "SKILL.md must start with YAML frontmatter"

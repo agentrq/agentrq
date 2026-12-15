@@ -35,10 +35,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	// MaxImportBytes caps the skill content one import keeps.
 	MaxImportBytes = 2 * 1024 * 1024

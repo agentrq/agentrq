@@ -19,10 +19,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	errLaunchNotReady err = "agent launch not ready"
 )

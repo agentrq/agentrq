@@ -13,10 +13,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 type (
 	// Actor enum for mapping human and agent actions
 	Actor int

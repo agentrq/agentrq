@@ -22,10 +22,6 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	errNoAgents err = "registry lists no agents"
 )

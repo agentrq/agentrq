@@ -34,10 +34,6 @@ import (
 	"gorm.io/gorm/schema"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 // AddOn is what an add-on gives the server.
 type AddOn struct {
 	// Name is the add-on's name: lower case letters and digits, starting

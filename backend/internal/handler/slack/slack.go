@@ -21,10 +21,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	errParseForm          err = "failed to parse form"
 	errInvalidInteraction err = "invalid interaction payload"

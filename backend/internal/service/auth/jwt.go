@@ -13,10 +13,6 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	errNotRefreshToken           err = "not a refresh token"
 	errInvalidClientRegistration err = "invalid client registration token"

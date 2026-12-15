@@ -35,10 +35,6 @@ import (
 	"github.com/mustafaturan/monoflake"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	errNoDomain            err = "SSL enabled but domain is not set in config"
 	errCertificateNotReady err = "certificate not ready yet"

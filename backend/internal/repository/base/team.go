@@ -18,10 +18,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	// ErrAlreadyTeamMember is an address whose account is already in the team.
 	ErrAlreadyTeamMember err = "an account with the address is already in the team"

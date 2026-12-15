@@ -26,10 +26,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 // mcpServerName is the entry written into .mcp.json and what `server:<name>`
 // refers to on the command line.
 //

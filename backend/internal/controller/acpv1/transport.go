@@ -16,10 +16,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 // bridgeSubprotocol names the control protocol this endpoint shares with
 // acp-gateway's native mode. A change to the control frames is a new name.
 const bridgeSubprotocol = "agentrq.bridge.1"

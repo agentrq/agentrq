@@ -29,10 +29,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	errNotJSONObject err = "not a JSON object"
 )

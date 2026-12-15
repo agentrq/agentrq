@@ -25,10 +25,6 @@ import (
 	"github.com/mustafaturan/monoflake"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	errForkNameTooLong err = "the fork's name is longer than 128 characters"
 	errBodyRequired    err = "body is required"

@@ -13,10 +13,6 @@ import (
 	"golang.org/x/net/idna"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 // The reasons a redirect_uri is refused, worded for whoever reads the 400.
 const (
 	ErrRedirectMissing       err = "invalid redirect_uri: required unless the client registered exactly one"

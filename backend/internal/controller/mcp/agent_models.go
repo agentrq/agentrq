@@ -15,12 +15,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
 
-// modelErr is a type of its own, so ErrModelSetNotDelivered stays a
-// different error from the mode's and the effort's of the same text.
-type modelErr string
-
-func (e modelErr) Error() string { return string(e) }
-
 // Reasons a model cannot be selected, so the handler can say which it was
 // rather than answering every refusal the same way.
 const (

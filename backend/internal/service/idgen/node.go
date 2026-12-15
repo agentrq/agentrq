@@ -11,10 +11,6 @@ import (
 	"github.com/cespare/xxhash/v2"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 // MaxNodes is how many node ids monoflake tells apart: it keeps 10 bits.
 const MaxNodes = 1024
 

@@ -17,10 +17,6 @@ import (
 	"gorm.io/datatypes"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 // followUpMetadata marks a message as a follow-up. Not a "type": a typed
 // message leaves the conversation the supervisor and the page read.
 var followUpMetadata = datatypes.JSON(`{"followUp":true}`)

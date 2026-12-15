@@ -15,10 +15,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	ErrModeSelectUnsupported err = "the connected agent does not offer a choice of mode"
 	ErrModeNotOffered        err = "the connected agent does not offer that mode"

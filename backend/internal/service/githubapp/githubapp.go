@@ -34,10 +34,6 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	errAppID               err = "githubApp.appId: must be the app's numeric ID"
 	errSlug                err = "githubApp.slug: must be the app's name in its URL, github.com/apps/<slug>"

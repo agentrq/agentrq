@@ -34,10 +34,6 @@ import (
 	"unicode/utf8"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	// Folder is the part of the branch a push writes.
 	Folder = ".agentrq"

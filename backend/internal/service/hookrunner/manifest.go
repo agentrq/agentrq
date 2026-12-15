@@ -12,10 +12,6 @@ import (
 	"strings"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	errVersionLength err = "version must be 1 to 32 characters"
 	errNoSecretInput err = "must declare a required secret input, which the hook checks"

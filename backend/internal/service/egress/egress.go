@@ -22,10 +22,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 // Settings are the proxies in effect: HTTPSProxy carries https targets,
 // HTTPProxy plain http ones, and NoProxy lists the hosts reached directly.
 type Settings struct {

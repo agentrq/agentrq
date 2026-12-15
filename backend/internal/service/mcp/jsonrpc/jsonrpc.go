@@ -14,10 +14,6 @@ import (
 	"strconv"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	errEmptyBatch err = "empty batch"
 )

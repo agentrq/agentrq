@@ -20,10 +20,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 // Memory is the workspace's memory, for its agent. Scoped to the
 // workspace and its owner here, so the tools themselves only ever name a
 // memory — an agent cannot reach another workspace's notes by asking for them.
