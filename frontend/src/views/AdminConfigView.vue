@@ -12,7 +12,7 @@
           <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Config</h1>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
             The server's settings, kept in its database. A change takes effect when the server restarts.
-            The database, the node id, the root access token and the encryption key stay in env vars.
+            The database, the node id, cluster mode, the root access token and the encryption key stay in env vars.
           </p>
         </div>
       </div>
@@ -68,6 +68,8 @@
             </header>
             <!-- The license is chosen from its editions, and takes effect at once. -->
             <AdminLicensePanel v-if="current.key === 'license'" :block="current.value" @saved="licenseSaved" />
+            <!-- Cluster mode is set in env vars on each instance: shown, never edited. -->
+            <AdminClusterPanel v-else-if="current.key === CLUSTER" :status="cluster" :error="clusterError" @retry="loadCluster" />
             <template v-else>
               <AdminConfigFields :fields="drafts[current.key]" :original="current.value" :path="current.key" />
               <StickyActions>
@@ -101,12 +103,13 @@ import LoadingState from '../components/LoadingState.vue'
 import AdminConfigFields from '../components/AdminConfigFields.vue'
 import StickyActions from '../components/StickyActions.vue'
 import AdminLicensePanel from '../components/AdminLicensePanel.vue'
+import AdminClusterPanel from '../components/AdminClusterPanel.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
 import { FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
 import { adminConfig } from '../addons'
 import { useToasts } from '../composables/useToasts'
-import { fetchAdminConfigurations, updateAdminConfiguration } from '../api'
+import { fetchAdminCluster, fetchAdminConfigurations, updateAdminConfiguration } from '../api'
 
 const router = useRouter()
 const { addToast } = useToasts()
@@ -116,9 +119,18 @@ const active = ref('')
 const error = ref('')
 const busy = ref(false)
 
+/**
+ * Cluster mode's tab, shown only when the server answers for it: off, its
+ * route is absent and the tab is not there. Never a stored block.
+ */
+const CLUSTER = 'cluster'
+const cluster = ref(null)
+const clusterError = ref('')
+const clusterShown = ref(false)
+
 /** The names a block is known by, where its key does not read as one. */
 const TITLES = {
-  ddos: 'DDoS', mcp: 'MCP', pubsub: 'Pub/Sub', ratelimit: 'Rate limit',
+  cluster: 'Cluster mode', ddos: 'DDoS', mcp: 'MCP', pubsub: 'Pub/Sub', ratelimit: 'Rate limit',
   prometheus: 'Prometheus', s3: 'S3', sentry: 'Sentry', sentryFrontend: 'Sentry (frontend)', smtp: 'SMTP', ssl: 'SSL', webPush: 'Web push', githubApp: 'GitHub App', gitlabApp: 'GitLab app',
 }
 
@@ -143,7 +155,7 @@ function title(key) {
  */
 const CATEGORIES = [
   ['License', ['license']],
-  ['General', ['app']],
+  ['General', ['app', CLUSTER]],
   ['Security', ['auth', 'network', 'ssl', 'ddos', 'ratelimit']],
   ['Messaging', ['smtp', 'slack', 'webPush']],
   ['Storage', ['storage', 's3', 'artifacts']],
@@ -154,6 +166,7 @@ const CATEGORIES = [
 
 const groups = computed(() => {
   const byKey = new Map(blocks.value.map((b) => [b.key, b]))
+  if (clusterShown.value) byKey.set(CLUSTER, { key: CLUSTER })
   const named = new Set(CATEGORIES.flatMap(([, keys]) => keys))
   const out = CATEGORIES.map(([name, keys]) => ({ name, blocks: keys.filter((k) => byKey.has(k)).map((k) => byKey.get(k)) }))
   out.push({ name: 'Add-ons', blocks: blocks.value.filter((b) => b.addon && !named.has(b.key)) })
@@ -165,13 +178,13 @@ const navTabs = computed(() =>
   groups.value.flatMap((g) => g.blocks.map((b) => ({ id: b.key, label: title(b.key), group: g.name, dirty: dirty(b.key) }))),
 )
 
-const current = computed(() => blocks.value?.find((b) => b.key === active.value))
+const current = computed(() => (active.value === CLUSTER && clusterShown.value ? { key: CLUSTER } : blocks.value?.find((b) => b.key === active.value)))
 
 // The server's base URL as stored, for the callback URLs sign-in providers
 // need; the page's own origin until the config has loaded.
 provide('configBaseUrl', computed(() => blocks.value?.find((b) => b.key === 'app')?.value?.baseUrl || ''))
 const stored = (key) => blocks.value.find((b) => b.key === key).value
-const dirty = (key) => JSON.stringify(drafts[key]) !== JSON.stringify(stored(key))
+const dirty = (key) => key !== CLUSTER && JSON.stringify(drafts[key]) !== JSON.stringify(stored(key))
 const copy = (v) => JSON.parse(JSON.stringify(v))
 
 function reset(key) {
@@ -197,8 +210,24 @@ async function act(fn) {
   }
 }
 
+/**
+ * Reads cluster mode apart from the page's own calls: off is a 404, which
+ * hides the tab and is no error; a failed read keeps the tab, saying so.
+ */
+async function loadCluster() {
+  clusterError.value = ''
+  try {
+    const status = await fetchAdminCluster()
+    clusterShown.value = Boolean(status)
+    cluster.value = status || null
+  } catch (err) {
+    clusterShown.value = true
+    clusterError.value = err.message
+  }
+}
+
 async function load() {
-  const list = await act(fetchAdminConfigurations)
+  const [list] = await Promise.all([act(fetchAdminConfigurations), loadCluster()])
   if (!list) {
     if (error.value) blocks.value = []
     return

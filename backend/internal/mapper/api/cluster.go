@@ -168,3 +168,28 @@ func FromClusterSlackAccountToHTTPResponse(account int64) []byte {
 	b, _ := json.Marshal(out)
 	return b
 }
+
+// FromClusterStatusResponseEntityToHTTPResponse answers GET
+// /admin/v1/cluster. Lists are never null.
+func FromClusterStatusResponseEntityToHTTPResponse(s *entity.ClusterStatus) []byte {
+	out := view.AdminCluster{
+		Self:      view.AdminClusterSelf{InstanceID: s.Self.InstanceID, UpstreamAddr: s.Self.UpstreamAddr, InternalAddr: s.Self.InternalAddr, StartedAt: clusterTime(s.Self.StartedAt)},
+		Instances: make([]view.AdminClusterInstance, 0, len(s.Instances)),
+		Settings: view.AdminClusterSettings{SecretSet: s.Settings.SecretSet, SecretPreviousSet: s.Settings.SecretPreviousSet,
+			TrustedProxies: append([]string{}, s.Settings.TrustedProxies...), Stores: make([]view.AdminClusterStore, 0, len(s.Settings.Stores))},
+	}
+	if l := s.Self.Lease; l != nil {
+		out.Self.Node = &view.AdminClusterNode{Number: l.Node, Holder: l.Holder, Pinned: l.Pinned}
+	}
+	if !s.Now.IsZero() {
+		out.Now = clusterTime(s.Now)
+	}
+	for _, i := range s.Instances {
+		out.Instances = append(out.Instances, view.AdminClusterInstance{ID: i.ID, UpstreamAddr: i.UpstreamAddr, StartedAt: clusterTime(i.StartedAt), LastSeen: clusterTime(i.LastSeen), Draining: i.Draining, Self: i.Self})
+	}
+	for _, st := range s.Settings.Stores {
+		out.Settings.Stores = append(out.Settings.Stores, view.AdminClusterStore{Name: st.Name, Storage: st.Storage})
+	}
+	b, _ := json.Marshal(out)
+	return b
+}

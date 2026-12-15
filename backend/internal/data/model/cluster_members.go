@@ -40,3 +40,20 @@ type ClusterMemberLists struct {
 	Current *ClusterMemberListRow
 	Next    *ClusterMemberListRow
 }
+
+// ClusterInstanceSeen is one instance's latest beat, as the read of the
+// live instances decodes it.
+type ClusterInstanceSeen struct {
+	InstanceID   string    `json:"id"`
+	UpstreamAddr string    `json:"upstreamAddr"`
+	StartedAt    time.Time `json:"startedAt"`
+	LastSeen     time.Time `json:"lastSeen"`
+	Draining     bool      `json:"draining"`
+}
+
+// ClusterInstancesSeen is one read of the live instances: the database's
+// clock, and the instances ordered by id.
+type ClusterInstancesSeen struct {
+	Now       time.Time
+	Instances []ClusterInstanceSeen
+}

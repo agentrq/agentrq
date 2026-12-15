@@ -96,6 +96,9 @@ type Controller interface {
 	// Members reads the database's clock, the list in force and the one
 	// waiting, in one statement.
 	Members(ctx context.Context) (entity.ClusterMembers, error)
+	// Instances reads the instances that beat within the live window,
+	// draining ones too, and the database's clock.
+	Instances(ctx context.Context) (entity.ClusterInstances, error)
 	// Start beats, reads the lists and leads until Stop.
 	Start()
 	// Stop ends the loops and lets go of the lock at once, so another
@@ -215,4 +218,11 @@ func (ms *membership) Members(ctx context.Context) (entity.ClusterMembers, error
 	defer cancel()
 	v, err := ms.repo.View(ctx)
 	return mapper.FromClusterMemberListsModelToClusterMembersEntity(v), err
+}
+
+func (ms *membership) Instances(ctx context.Context) (entity.ClusterInstances, error) {
+	ctx, cancel := context.WithTimeout(ctx, ms.t.Tick)
+	defer cancel()
+	v, err := ms.repo.Instances(ctx, ms.t.Live)
+	return mapper.FromClusterInstancesSeenModelToClusterInstancesEntity(v), err
 }

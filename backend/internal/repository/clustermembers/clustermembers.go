@@ -11,6 +11,7 @@ package clustermembers
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strconv"
 	"time"
 
@@ -43,6 +44,9 @@ type Repository interface {
 	// View reads the database's clock, the list in force and the one
 	// waiting, in one statement.
 	View(ctx context.Context) (model.ClusterMemberLists, error)
+	// Instances reads the instances that beat within live, draining ones
+	// too, and the database's clock.
+	Instances(ctx context.Context, live time.Duration) (model.ClusterInstancesSeen, error)
 	// TryLock tries the members lock on a session of its own, which holds
 	// it while it lives, and ends once quiet for quiet. Lock is nil, and the
 	// session back in the pool, when another session holds it.
@@ -104,4 +108,16 @@ func (r *repository) TryLock(ctx context.Context, quiet time.Duration) (Lock, er
 		return nil, nil
 	}
 	return &lock{conn: conn}, nil
+}
+
+func (r *repository) Instances(ctx context.Context, live time.Duration) (model.ClusterInstancesSeen, error) {
+	var (
+		v    model.ClusterInstancesSeen
+		body []byte
+	)
+	if err := r.db.QueryRowContext(ctx, sqlMembersInstances, live.Seconds()).Scan(&v.Now, &body); err != nil {
+		return v, err
+	}
+	// Postgres built the body: it always decodes.
+	return v, json.Unmarshal(body, &v.Instances)
 }

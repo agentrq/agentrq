@@ -442,3 +442,38 @@ func TestDrop(t *testing.T) {
 	l.Drop()
 	waitFor(t, time.Second, "the lock let go", func() bool { return len(lockHolders(t, pool.DB)) == 0 })
 }
+
+// Instances lists every instance that beat within the live window, draining
+// ones too, ordered by id, with the database's clock; none is an empty list.
+func TestInstances(t *testing.T) {
+	pool, r := migrated(t)
+	ctx := context.Background()
+	v, err := r.Instances(ctx, 3*time.Second)
+	if err != nil || len(v.Instances) != 0 || v.Now.IsZero() {
+		t.Fatalf("none: %+v, %v", v, err)
+	}
+	exec(t, pool.DB, `INSERT INTO cluster_instances (instance_id, upstream_addr, internal_addr, started_at, last_seen, draining) VALUES
+('x2', 'x2:8080', 'x2:9090', now() - interval '1 hour', now() - interval '1 second', true),
+('x1', 'x1:8080', 'x1:9090', now() - interval '2 hours', now(), false),
+('x3', 'x3:8080', 'x3:9090', now() - interval '3 hours', now() - interval '1 minute', false)`)
+	if v, err = r.Instances(ctx, 3*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Instances) != 2 {
+		t.Fatalf("instances %+v", v.Instances)
+	}
+	x1, x2 := v.Instances[0], v.Instances[1]
+	if x1.InstanceID != "x1" || x1.UpstreamAddr != "x1:8080" || x1.Draining || x2.InstanceID != "x2" || !x2.Draining {
+		t.Errorf("instances %+v", v.Instances)
+	}
+	if d := v.Now.Sub(x1.StartedAt); d < 2*time.Hour || d > 2*time.Hour+time.Second {
+		t.Errorf("x1 started %s ago", d)
+	}
+	if d := v.Now.Sub(x2.LastSeen); d < time.Second || d > 2*time.Second {
+		t.Errorf("x2 last seen %s ago", d)
+	}
+	pool.failQuery.Store(true)
+	if _, err := r.Instances(ctx, time.Second); err == nil {
+		t.Error("a failed read answered")
+	}
+}

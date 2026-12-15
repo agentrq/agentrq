@@ -84,6 +84,7 @@ func (h *handler) registerAdminRoutes(root fiber.Router) {
 	r.Get("/stats", h.getAdminStats())
 	h.registerAdminHookRoutes(r)
 	h.registerAdminConfigRoutes(r)
+	h.registerAdminClusterRoutes(r)
 }
 
 // adminMiddleware refuses a request without an admin session.

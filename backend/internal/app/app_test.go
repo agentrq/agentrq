@@ -439,6 +439,14 @@ func TestTheAppServesItsWebBuild(t *testing.T) {
 		{"/workspaces/1/tasks", http.StatusOK, `<script src="/assets/app.js">`},
 		{"/assets/app.js", http.StatusOK, "console.log(1)"},
 		{"/assets/missing.js", http.StatusNotFound, "Not Found"},
+		// The admin pages are the app's too; its API under /admin/v1/ never
+		// answers with the shell: unsigned, the session check refuses first,
+		// and signed in a missing route is a 404 (TestAdminClusterIsNotFoundWhenOff).
+		{"/admin", http.StatusOK, "window.__AGENTRQ_BASE_PATH__"},
+		{"/admin/config", http.StatusOK, "window.__AGENTRQ_BASE_PATH__"},
+		{"/admin/stats", http.StatusOK, "window.__AGENTRQ_BASE_PATH__"},
+		{"/admin/config?tab=cluster", http.StatusOK, "window.__AGENTRQ_BASE_PATH__"},
+		{"/admin/v1/missing", http.StatusUnauthorized, `{"error":"admin session required"}`},
 	} {
 		req := httptest.NewRequest(http.MethodGet, "http://localhost"+tc.path, nil)
 		rr := httptest.NewRecorder()

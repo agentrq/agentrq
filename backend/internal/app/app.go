@@ -31,6 +31,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/claudeterminal"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusteraccounts"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusterconnections"
+	"github.com/agentrq/agentrq/backend/internal/controller/clusterstatus"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	eventctrl "github.com/agentrq/agentrq/backend/internal/controller/event"
 	"github.com/agentrq/agentrq/backend/internal/controller/forkmerge"
@@ -289,6 +290,7 @@ type (
 )
 
 func New(cfg Config) (*App, error) {
+	startedAt := time.Now()
 	if err := checkJWTSecrets(cfg); err != nil {
 		return nil, err
 	}
@@ -877,10 +879,19 @@ func New(cfg Config) (*App, error) {
 		clusterConns = streamCounts
 	}
 
+	// Cluster mode only: the admin's read-only view of it. The live list
+	// is joined further down, so its read is bound late.
+	var cluster *clusterNode
+	var clusterState clusterstatus.Controller
+	if cfg.Cluster.Enabled {
+		clusterState = newClusterStatus(cfg, lease, startedAt, func(ctx context.Context) (entity.ClusterInstances, error) { return cluster.instances(ctx) })
+	}
+
 	// API Handler
 	apiGroup := fiberApp.Group("/api/v1")
 	if _, err := handlerapi.New(handlerapi.Params{
 		ClusterConns:     clusterConns,
+		ClusterStatus:    clusterState,
 		Crud:             crudCtrl,
 		Auth:             authSvc,
 		GithubAuth:       githubAuthSvc,
@@ -923,7 +934,10 @@ func New(cfg Config) (*App, error) {
 	// SPA Fallback
 	fiberApp.Get("/*", func(c fiber.Ctx) error {
 		path := c.Path()
-		if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/mcp") || strings.HasPrefix(path, "/.well-known/") {
+		// /admin/v1/ is the operator's API, as /api/ is the users': a route
+		// it lacks, such as cluster mode's view with cluster mode off, is
+		// not found, never the app shell.
+		if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/admin/v1/") || strings.HasPrefix(path, "/mcp") || strings.HasPrefix(path, "/.well-known/") {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Not Found"})
 		}
 		// A missing static asset is a genuine 404 rather than the app shell:
@@ -1039,7 +1053,6 @@ func New(cfg Config) (*App, error) {
 	finalRouter = ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)(finalRouter)
 	finalRouter = clients.Middleware(finalRouter)
 	// Cluster mode only: off, there is no listener, set or middleware.
-	var cluster *clusterNode
 	if cfg.Cluster.Enabled {
 		// checkCluster read the block already.
 		pg, _ := clusterPostgres(cfg.ConfigSvc)

@@ -1804,6 +1804,17 @@ export async function fetchAdminConfigurations() {
   return (await res.json()).configurations;
 }
 
+// Cluster mode as it is in effect on the instance that answers; false when
+// cluster mode is off, as the route is then absent, and null once the admin
+// session has ended.
+export async function fetchAdminCluster() {
+  const res = await fetch(`${ADMIN_BASE_URL}/cluster`);
+  if (res.status === 401) return null;
+  if (res.status === 404) return false;
+  if (!res.ok) throw await responseError(res, 'Failed to read cluster mode');
+  return res.json();
+}
+
 // The server's license: its edition, how its key stands and what the key
 // grants, and whether an admin has yet to choose one; null once the admin
 // session has ended.

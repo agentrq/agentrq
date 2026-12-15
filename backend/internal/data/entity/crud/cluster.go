@@ -113,3 +113,63 @@ type ClusterNodeLease struct {
 	// Pinned is true for a number idgen.node set, false for a leased one.
 	Pinned bool
 }
+
+// ClusterInstance is a live instance as its latest beat has it.
+type ClusterInstance struct {
+	ID           string
+	UpstreamAddr string
+	StartedAt    time.Time
+	LastSeen     time.Time
+	// Draining is true once it is shutting down: the next list leaves it out.
+	Draining bool
+}
+
+// ClusterInstances are the instances that beat within the live window,
+// ordered by id, and the database's clock they were read at.
+type ClusterInstances struct {
+	Now       time.Time
+	Instances []ClusterInstance
+}
+
+// ClusterStatus is cluster mode as it is in effect on this instance, for
+// the admin's read-only view.
+type ClusterStatus struct {
+	Self ClusterSelf
+	// Now is the database's clock, which LastSeen is measured against; zero
+	// when the instances could not be read.
+	Now       time.Time
+	Instances []ClusterInstanceStatus
+	Settings  ClusterSettings
+}
+
+// ClusterSelf is this instance, as it was set up at start.
+type ClusterSelf struct {
+	InstanceID   string
+	UpstreamAddr string
+	InternalAddr string
+	StartedAt    time.Time
+	// Lease is nil when this instance holds no node in the database.
+	Lease *ClusterNodeLease
+}
+
+// ClusterInstanceStatus is a live instance, marked when it is this one.
+type ClusterInstanceStatus struct {
+	ClusterInstance
+	Self bool
+}
+
+// ClusterSettings are the settings in effect. The secrets are only said
+// to be set or not: never their value, length or a mask.
+type ClusterSettings struct {
+	SecretSet         bool
+	SecretPreviousSet bool
+	TrustedProxies    []string
+	// Stores are the blob stores cluster mode keeps in S3, in order.
+	Stores []ClusterStore
+}
+
+// ClusterStore is one blob store and the storage it is on.
+type ClusterStore struct {
+	Name    string
+	Storage string
+}

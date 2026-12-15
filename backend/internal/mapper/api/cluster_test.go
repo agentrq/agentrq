@@ -120,3 +120,29 @@ func TestFromClusterMembersToHTTPResponse(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+// The admin's cluster view: every field camelCase, times in UTC, a lease
+// as its node, lists never null.
+func TestFromClusterStatusResponseEntityToHTTPResponse(t *testing.T) {
+	at := time.Date(2026, 12, 15, 9, 0, 0, 0, time.FixedZone("PST", -8*3600))
+	full := &entity.ClusterStatus{
+		Self: entity.ClusterSelf{InstanceID: "x1", UpstreamAddr: "10.0.0.1:8080", InternalAddr: "10.0.0.1:9090", StartedAt: at,
+			Lease: &entity.ClusterNodeLease{Node: 7, Holder: "host-a", Pinned: true}},
+		Now:       at,
+		Instances: []entity.ClusterInstanceStatus{{ClusterInstance: entity.ClusterInstance{ID: "x1", UpstreamAddr: "10.0.0.1:8080", StartedAt: at, LastSeen: at, Draining: true}, Self: true}},
+		Settings:  entity.ClusterSettings{SecretSet: true, TrustedProxies: []string{"10.0.0.9"}, Stores: []entity.ClusterStore{{Name: "hooks", Storage: "s3"}}},
+	}
+	want := `{"self":{"instanceId":"x1","upstreamAddr":"10.0.0.1:8080","internalAddr":"10.0.0.1:9090","startedAt":"2026-12-15T17:00:00Z",` +
+		`"node":{"number":7,"holder":"host-a","pinned":true}},"now":"2026-12-15T17:00:00Z",` +
+		`"instances":[{"id":"x1","upstreamAddr":"10.0.0.1:8080","startedAt":"2026-12-15T17:00:00Z","lastSeen":"2026-12-15T17:00:00Z","draining":true,"self":true}],` +
+		`"settings":{"secretSet":true,"secretPreviousSet":false,"trustedProxies":["10.0.0.9"],"stores":[{"name":"hooks","storage":"s3"}]}}`
+	if got := string(FromClusterStatusResponseEntityToHTTPResponse(full)); got != want {
+		t.Errorf("full\n got %s\nwant %s", got, want)
+	}
+	bare := &entity.ClusterStatus{Self: entity.ClusterSelf{InstanceID: "x1", StartedAt: at}}
+	want = `{"self":{"instanceId":"x1","upstreamAddr":"","internalAddr":"","startedAt":"2026-12-15T17:00:00Z","node":null},"now":"",` +
+		`"instances":[],"settings":{"secretSet":false,"secretPreviousSet":false,"trustedProxies":[],"stores":[]}}`
+	if got := string(FromClusterStatusResponseEntityToHTTPResponse(bare)); got != want {
+		t.Errorf("bare\n got %s\nwant %s", got, want)
+	}
+}
