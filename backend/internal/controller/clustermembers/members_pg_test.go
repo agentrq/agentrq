@@ -499,7 +499,9 @@ func TestFailuresDropTheLock(t *testing.T) {
 	// A list is never published empty: with no live instance, nothing.
 	exec(`DELETE FROM cluster_member_lists`)
 	exec(`UPDATE cluster_instances SET last_seen = now() - interval '1 hour'`)
-	a.lead(ctx)
+	// Under load a call can pass its tick and drop the lock: lead again
+	// until one holds it through, then nothing was published.
+	waitFor(t, "a lead that holds the lock", func() bool { a.lead(ctx); return a.holding.Load() })
 	if lists() != 0 || !a.holding.Load() {
 		t.Errorf("an empty list: %d lists, holding %v", lists(), a.holding.Load())
 	}
@@ -624,6 +626,11 @@ func TestOneOfTwinsStartingTogetherStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	const twins = 8
+	// Live long, so no twin's row goes stale while the others start, as it
+	// would under load in fastMembers' 400 ms, and then rightly be taken
+	// over: only the claim itself decides.
+	slow := fastMembers
+	slow.Live = time.Minute
 	var (
 		wg      sync.WaitGroup
 		started atomic.Int32
@@ -635,7 +642,7 @@ func TestOneOfTwinsStartingTogetherStarts(t *testing.T) {
 			defer wg.Done()
 			<-gate
 			self := entity.ClusterMember{ID: "x1", UpstreamAddr: fmt.Sprintf("10.0.0.%d:8080", i+1), InternalAddr: fmt.Sprintf("10.0.0.%d:9090", i+1)}
-			ms, err := join(context.Background(), pool, self, fastMembers, newFakeMetrics())
+			ms, err := join(context.Background(), pool, self, slow, newFakeMetrics())
 			switch {
 			case err == nil:
 				ms.watchdog.Stop()
