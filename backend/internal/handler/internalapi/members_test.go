@@ -97,20 +97,20 @@ func TestNoMembersRouteWithoutMembers(t *testing.T) {
 	}
 }
 
-// Fenced, the instance answers ping, members, the Slack lookup and release, and
-// refuses every owner's work.
+// Fenced, the instance answers ping, members, the Slack lookup and release,
+// and refuses every other route: any other is an owner's work.
 func TestAFencedInstanceRefusesOwnerOnlyWork(t *testing.T) {
 	auth := clusterauth.New(clusterauth.Params{Secret: "internalapi-test-secret-0123456789ab", From: "proxy:0"})
 	fenced := true
-	delivered, applied := 0, 0
+	worked := 0
 	app := fiber.New()
 	_, routes := New(Params{
 		Router: app, Auth: auth, InstanceID: "a",
 		Release: func(context.Context, int64) (int, int) { return 0, 0 },
-		Deliver: func(entity.ClusterDeliverRequest) { delivered++ },
 		Fenced:  func() bool { return fenced },
 	})
-	CRUD(routes, func(entity.ClusterCRUDRequest) { applied++ })
+	// An owner's work, as a later route would be.
+	routes.Post("/work", func(c fiber.Ctx) error { worked++; return c.SendStatus(http.StatusNoContent) })
 	Members(routes, func(context.Context) (entity.ClusterMembers, error) { return entity.ClusterMembers{}, nil })
 
 	for _, path := range []string{Prefix + "/ping", MembersPath} {
@@ -126,26 +126,21 @@ func TestAFencedInstanceRefusesOwnerOnlyWork(t *testing.T) {
 	if code, _ := call(t, app, auth, http.MethodPost, SlackAccountPath, ""); code != http.StatusNotFound {
 		t.Errorf("fenced slack lookup = %d", code)
 	}
-	for _, path := range []string{DeliverPath, CRUDPath, Prefix + "/slack/events"} {
-		if code, body := call(t, app, auth, http.MethodPost, path, "42"); code != http.StatusServiceUnavailable || body != `{"error":"cluster_fenced"}` {
-			t.Errorf("fenced %s = %d %s", path, code, body)
-		}
+	if code, body := call(t, app, auth, http.MethodPost, Prefix+"/work", "42"); code != http.StatusServiceUnavailable || body != `{"error":"cluster_fenced"}` {
+		t.Errorf("fenced work = %d %s", code, body)
 	}
-	if delivered != 0 || applied != 0 {
-		t.Errorf("fenced: delivered %d, applied %d", delivered, applied)
+	if worked != 0 {
+		t.Errorf("fenced: worked %d", worked)
 	}
 
-	// Unfenced, the same calls reach their routes, which judge the bodies.
+	// Unfenced, the same call reaches its route.
 	fenced = false
-	if code, _ := call(t, app, auth, http.MethodPost, DeliverPath, "42"); code != http.StatusBadRequest {
-		t.Errorf("unfenced deliver = %d", code)
-	}
-	if code, _ := call(t, app, auth, http.MethodPost, CRUDPath, "42"); code != http.StatusBadRequest {
-		t.Errorf("unfenced crud = %d", code)
+	if code, _ := call(t, app, auth, http.MethodPost, Prefix+"/work", "42"); code != http.StatusNoContent || worked != 1 {
+		t.Errorf("unfenced work = %d, worked %d", code, worked)
 	}
 	// An unsigned call is refused before the fence is asked.
 	fenced = true
-	if code, _ := call(t, app, nil, http.MethodPost, DeliverPath, "42"); code != http.StatusBadRequest {
+	if code, _ := call(t, app, nil, http.MethodPost, Prefix+"/work", "42"); code != http.StatusBadRequest {
 		t.Errorf("unsigned while fenced = %d", code)
 	}
 }

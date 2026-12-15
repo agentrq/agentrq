@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,30 +26,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// onPostgres runs the app on dsn's database, migrated as the server
-// migrates it at start.
-func onPostgres(t *testing.T, dsn string) func(*Config) {
-	return func(cfg *Config) {
-		svc, err := config.Overlay(cfg.ConfigSvc, map[string][]byte{
-			"postgres": []byte(`{"enabled":true,"dsn":` + strconv.Quote(dsn) + `}`),
-			"sqlite":   []byte(`{"enabled":false}`),
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		db, err := openMigratedDatabase(svc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { db.Close(context.Background()) })
-		cfg.DB = db
-	}
-}
+// sqliteOff leaves Postgres the only database.
+var sqliteOff = map[string][]byte{"sqlite": []byte(`{"enabled":false}`)}
 
 // clusterOnPostgres is cluster mode on dsn's database.
 func clusterOnPostgres(t *testing.T, dsn, addr string) func(*Config) {
 	return func(cfg *Config) {
-		onPostgres(t, dsn)(cfg)
+		onPostgres(t, dsn, sqliteOff)(cfg)
 		db := cfg.DB
 		clusterOn(t, addr)(cfg)
 		cfg.DB = db
@@ -75,7 +59,7 @@ func internalCall(t *testing.T, signer clusterauth.Service, addr, method, path, 
 // In cluster mode on Postgres, an instance starts fenced, serves once a
 // list in force names it, answers the list to the cluster proxy, and
 // fences again when a list in force leaves it out: its owned set empties,
-// and it applies no event another instance sends.
+// and it serves no request the proxy stamped with an account.
 func TestClusterMembersInTheApp(t *testing.T) {
 	dsn := freshPostgres(t)
 	a := newTestApp(t, clusterOnPostgres(t, dsn, freeAddr(t)))
@@ -87,7 +71,17 @@ func TestClusterMembersInTheApp(t *testing.T) {
 	waitMembers(t, 5*time.Second, "the internal listener", func() bool { return listening(addr) })
 	signer := clusterauth.New(clusterauth.Params{Secret: testClusterSecret, From: "proxy:0"})
 	account, _ := strconv.ParseInt(testClusterAccount, 10, 64)
-	deliver := []byte(`{"account":"` + testClusterAccount + `","event":{"type":"x"}}`)
+	// stamped is the status of a public request the proxy stamped with the
+	// account, as the record wrap answers it.
+	stamped := func() (int, string) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/workspaces", nil)
+		r.RemoteAddr = "127.0.0.1:40000"
+		r.Header.Set(clusterauth.HeaderAccount, testClusterAccount)
+		w := httptest.NewRecorder()
+		n.record(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })).ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
 
 	// Fenced from the start: nothing recorded, no event applied.
 	if !n.fenced.Load() {
@@ -97,8 +91,8 @@ func TestClusterMembersInTheApp(t *testing.T) {
 	if n.owned.Owns(account) {
 		t.Error("a fenced instance recorded an account")
 	}
-	if code, body := internalCall(t, signer, addr, http.MethodPost, "/internal/v1/deliver", testClusterAccount, deliver); code != http.StatusServiceUnavailable || body != `{"error":"cluster_fenced"}` {
-		t.Errorf("deliver while fenced = %d %s", code, body)
+	if code, body := stamped(); code != http.StatusServiceUnavailable || body != `{"error":"cluster_fenced"}` {
+		t.Errorf("a stamped request while fenced = %d %s", code, body)
 	}
 
 	// Listed and in force, it serves.
@@ -130,12 +124,8 @@ func TestClusterMembersInTheApp(t *testing.T) {
 	if code, _ := internalCall(t, other, addr, http.MethodGet, "/internal/v1/members", "", nil); code != http.StatusUnauthorized {
 		t.Errorf("wrongly signed members = %d", code)
 	}
-	n.owned.Record(account)
-	if !n.owned.Owns(account) {
-		t.Fatal("a serving instance did not record an account")
-	}
-	if code, _ := internalCall(t, signer, addr, http.MethodPost, "/internal/v1/deliver", testClusterAccount, deliver); code != http.StatusNoContent {
-		t.Errorf("deliver while serving = %d", code)
+	if code, _ := stamped(); code != http.StatusNoContent || !n.owned.Owns(account) {
+		t.Fatalf("a serving instance: stamped request %d, owns %v", code, n.owned.Owns(account))
 	}
 
 	// A list in force without it: fenced within a tick.
@@ -151,8 +141,8 @@ VALUES (1000, '[{"id": "elsewhere", "upstreamAddr": "e:1", "internalAddr": "e:2"
 	if n.owned.Owns(account) || n.owned.Len() != 0 {
 		t.Error("a fenced instance still owns its account")
 	}
-	if code, body := internalCall(t, signer, addr, http.MethodPost, "/internal/v1/deliver", testClusterAccount, deliver); code != http.StatusServiceUnavailable || body != `{"error":"cluster_fenced"}` {
-		t.Errorf("deliver once fenced = %d %s", code, body)
+	if code, _ := stamped(); code != http.StatusServiceUnavailable || n.owned.Owns(account) {
+		t.Errorf("a stamped request once fenced = %d", code)
 	}
 	if got := testutil.ToFloat64(n.metrics.fences.WithLabelValues(fenceNotListed)); got != 1 {
 		t.Errorf("fences{not_listed} = %v", got)
@@ -171,7 +161,7 @@ VALUES (1000, '[{"id": "elsewhere", "upstreamAddr": "e:1", "internalAddr": "e:2"
 // Off, the app on Postgres keeps no live list: no table, no node.
 func TestClusterMembersOffTouchesNothing(t *testing.T) {
 	dsn := freshPostgres(t)
-	a := newTestApp(t, onPostgres(t, dsn))
+	a := newTestApp(t, onPostgres(t, dsn, sqliteOff))
 	if a.cluster != nil {
 		t.Fatal("cluster mode off built a node")
 	}
@@ -201,7 +191,7 @@ func TestClusterMembersTablesRefusedStopsTheStart(t *testing.T) {
 	})
 	cfg := testConfig(t, func(cfg *Config) {
 		// Migrated by the owner; run by a role that may not create tables.
-		onPostgres(t, dsn)(cfg)
+		onPostgres(t, dsn, sqliteOff)(cfg)
 		// Cluster mode's other tables exist, so only membership's are refused.
 		if err := migrateClusterSchema(openPostgres(t, dsn)); err != nil {
 			t.Fatal(err)
@@ -270,11 +260,21 @@ func TestClusterMembersJoinFailures(t *testing.T) {
 func TestClusterFenceSweepsEverythingHeld(t *testing.T) {
 	workspaces := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer { return &mcp.WorkspaceServer{} })
 	workspaces.Get(1, "u1")
-	n := &clusterNode{metrics: newClusterMetrics(nil), owned: ownedaccounts.New(nil), held: clusterHeld{acp: acpv1.NewHub(), mcp: workspaces}}
+	owned := ownedaccounts.New(nil)
+	m := newClusterMetrics(nil)
+	n := &clusterNode{metrics: m, owned: owned, held: clusterHeld{acp: acpv1.NewHub(), mcp: workspaces},
+		notify: newClusterNotifier("a", owned, m, notifyStore{}, nil)}
+	// An account owned and admitted: the fence forgets it, as a release does,
+	// so recorded again it waits for a fence of its own.
+	owned.Record(42)
+	n.notify.admitted[42] = struct{}{}
 	n.sweeping.Store(true)
 	n.fence()
 	if len(workspaces.Accounts()) != 1 || !n.fenced.Load() {
 		t.Fatal("a second sweep started while one runs")
+	}
+	if _, ok := n.notify.admitted[42]; ok || owned.Owns(42) {
+		t.Error("a fenced account is still admitted or owned")
 	}
 	n.sweeping.Store(false)
 	n.fence()

@@ -5,7 +5,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,13 +35,20 @@ const (
 // clusterReady is what cluster mode needs besides its own block: Postgres
 // named in the config, every store in S3, and the bucket.
 var clusterReady = map[string][]byte{
-	"postgres":  []byte(`{"enabled":true}`),
+	"postgres":  []byte(`{"enabled":true,"dsn":"` + testUnreachableDSN + `"}`),
 	"artifacts": []byte(`{"storage":"s3"}`),
 	"skills":    []byte(`{"storage":"s3"}`),
 	"pano":      []byte(`{"storage":"s3"}`),
 	"hooks":     []byte(`{"storage":"s3"}`),
 	"s3":        []byte(`{"endpoint":"http://127.0.0.1:1","bucket":"b","accessKey":"k","secretAccessKey":"s"}`),
 }
+
+// testUnreachableDSN names a Postgres nobody listens on: a node built on it
+// keeps trying to connect its listener, and notifies nothing.
+const testUnreachableDSN = "host=127.0.0.1 port=1 user=agentrq dbname=agentrq sslmode=disable connect_timeout=1"
+
+// unreachableStore is a notifier's store with no database behind it.
+var unreachableStore = notifyStore{DSN: testUnreachableDSN}
 
 func clusterBlock(addr string) ClusterConfig {
 	return ClusterConfig{Enabled: true, InstanceID: "agentrq-0", InternalAddr: addr, UpstreamAddr: "127.0.0.1:8080", ProxyURL: "http://127.0.0.1:1", Secret: testClusterSecret}
@@ -135,7 +141,8 @@ func TestCheckClusterNamesWhatIsMissing(t *testing.T) {
 		change map[string][]byte
 		want   string
 	}{
-		{name: "sqlite", change: map[string][]byte{"postgres": []byte(`{"enabled":false}`)}, want: "postgres.enabled (AGENTRQ_POSTGRES_ENABLED)"},
+		{name: "sqlite", change: map[string][]byte{"postgres": []byte(`{"enabled":false}`)}, want: "postgres.enabled (AGENTRQ_POSTGRES_ENABLED) must be true, SQLite cannot run cluster mode"},
+		{name: "no dsn", change: map[string][]byte{"postgres": []byte(`{"enabled":true,"dsn":" "}`)}, want: "postgres.dsn must be set"},
 		{name: "local artifacts", change: map[string][]byte{"artifacts": []byte(`{"storage":"local"}`)}, want: "artifacts.storage (AGENTRQ_ARTIFACTS_STORAGE) must be s3"},
 		{name: "local skills", change: map[string][]byte{"skills": []byte(`{"storage":"local"}`)}, want: "skills.storage (AGENTRQ_SKILLS_STORAGE)"},
 		{name: "local pano", change: map[string][]byte{"pano": []byte(`{"storage":""}`)}, want: "pano.storage (AGENTRQ_PANO_STORAGE)"},
@@ -392,16 +399,6 @@ func TestClusterModeOn(t *testing.T) {
 		t.Errorf("unsigned ping = %d %q", code, body)
 	}
 
-	// A forwarded event is delivered here.
-	deliver := []byte(`{"account":"` + testClusterAccount + `","event":{"type":"x"}}`)
-	req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/internal/v1/deliver", bytes.NewReader(deliver))
-	req.Header = signer.Sign(context.Background(), http.MethodPost, "/internal/v1/deliver", testClusterAccount, deliver)
-	if res, err := http.DefaultClient.Do(req); err != nil || res.StatusCode != http.StatusNoContent {
-		t.Errorf("deliver = %v %v", res, err)
-	} else {
-		res.Body.Close()
-	}
-
 	// Admin stats sum the counts in the database: this instance wrote its
 	// own as it started.
 	if got, want := adminStats(t, a), `{"mcpConnections":0,"machines":0,"users":[],`+
@@ -429,7 +426,7 @@ func TestClusterModeOn(t *testing.T) {
 		t.Error("a Fiber route did not record the account")
 	}
 	// Anyone but the proxy is not believed.
-	req = httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/workspaces", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/workspaces", nil)
 	req.RemoteAddr = "198.51.100.7:40000"
 	req.Header.Set(clusterauth.HeaderAccount, "99")
 	// Naming the proxy in the forwarding headers does not make it the proxy.
@@ -486,8 +483,10 @@ func TestClusterModeOn(t *testing.T) {
 		`op="write",result="ok"} 1`,
 		`op="read",result="ok"} 1`,
 		`op="delete",result="error"} 0`,
-		`result="delivered"} 1`,
-		`result="dropped_overflow"} 0`,
+		`agentrq_cluster_notify_total{app_version=`,
+		`kind="crud",result="applied"} 0`,
+		`kind="event",result="dropped_overflow"} 0`,
+		`agentrq_cluster_notify_listening{app_version=`,
 		`agentrq_cluster_released_total{app_version=`,
 		`kind="acp_link"} 0`,
 		`kind="mcp_server"} 0`,
@@ -504,7 +503,7 @@ func TestClusterModeOn(t *testing.T) {
 	}
 
 	// The client for the proxy is built, and counts what it does.
-	if _, err := a.cluster.proxy.Route(context.Background(), clusterclient.Request{Account: testClusterAccount, Path: "/internal/v1/deliver"}); err == nil {
+	if _, err := a.cluster.proxy.Route(context.Background(), clusterclient.Request{Account: testClusterAccount, Path: "/internal/v1/slack/events"}); err == nil {
 		t.Error("a call to a proxy that is not there succeeded")
 	}
 
@@ -575,7 +574,7 @@ func TestAFailedStartReleasesTheInternalAddress(t *testing.T) {
 // A listener that cannot serve is logged, not a panic.
 func TestAnInternalListenerThatCannotServeReturns(t *testing.T) {
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, newClusterMetrics(nil), nil, eventbus.New())
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, newClusterMetrics(nil), nil, eventbus.New(), unreachableStore)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +598,7 @@ func (brokenListener) Accept() (net.Conn, error) { return nil, errors.New("accep
 // fail the shutdown: it is logged, and the rest of the shutdown goes on.
 func TestShutdownGoesOnPastASlowInternalCall(t *testing.T) {
 	clients, _ := clientip.New("", "")
-	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, newClusterMetrics(nil), nil, eventbus.New())
+	n, err := newClusterNode(clusterBlock("127.0.0.1:0"), clients, clusterHeld{}, newClusterMetrics(nil), nil, eventbus.New(), unreachableStore)
 	if err != nil {
 		t.Fatal(err)
 	}
