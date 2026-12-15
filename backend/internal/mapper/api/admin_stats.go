@@ -23,8 +23,8 @@ func FromAdminStatsToHTTPResponse(mcpConnections, machines map[string]int) []byt
 }
 
 // FromClusterAdminStatsToHTTPResponse is FromAdminStatsToHTTPResponse in
-// cluster mode, with the MCP connections counted on every instance that
-// answered, and which those were.
+// cluster mode, with the MCP connections counted on every instance with a
+// fresh count, and which those were.
 func FromClusterAdminStatsToHTTPResponse(connections entity.ClusterConnections, machines map[string]int) []byte {
 	out := adminStats(connections.ByUser, machines)
 	out.Cluster = &view.AdminStatsCluster{Instances: connections.Instances, Missing: connections.Missing, Partial: connections.Partial}

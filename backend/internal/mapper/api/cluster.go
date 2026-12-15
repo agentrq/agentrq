@@ -13,7 +13,6 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 )
 
 // FromClusterPingToHTTPResponse is the answer to an internal ping.
@@ -32,50 +31,6 @@ func FromClusterReleaseToHTTPResponse(account int64, acpLinks, mcpServers int) [
 func FromClusterErrorToHTTPResponse(code string) []byte {
 	b, _ := json.Marshal(view.ClusterError{Error: code})
 	return b
-}
-
-// FromClusterConnectionsToHTTPResponse answers GET /internal/v1/connections
-// with byUser, the streams by base62 user id, keyed by the account's decimal
-// id as protocol 1 writes every account key.
-func FromClusterConnectionsToHTTPResponse(instanceID string, byUser map[string]int) []byte {
-	out := view.ClusterConnections{Instance: instanceID, ByAccount: make(map[string]int, len(byUser))}
-	for userID, n := range byUser {
-		// A key that is no user id names no account: never send it as "0".
-		if account := monoflake.IDFromBase62(userID).Int64(); account > 0 {
-			out.ByAccount[strconv.FormatInt(account, 10)] += n
-		}
-	}
-	b, _ := json.Marshal(out)
-	return b
-}
-
-// FromClusterFanoutHTTPResponseToClusterConnectionsEntity reads
-// the cluster proxy's fan-out answer, its decimal account keys back to base62 user
-// ids. Nil if the answer cannot be read, lacks byAccount or instances, or
-// names an account that is not a positive decimal id. Partial is set when it
-// names a missing instance.
-func FromClusterFanoutHTTPResponseToClusterConnectionsEntity(body []byte) *entity.ClusterConnections {
-	var in view.ClusterFanoutConnections
-	if err := json.Unmarshal(body, &in); err != nil || in.ByAccount == nil || in.Instances == nil {
-		return nil
-	}
-	out := &entity.ClusterConnections{
-		ByUser:    make(map[string]int, len(in.ByAccount)),
-		Instances: in.Instances,
-		Missing:   in.Missing,
-		Partial:   len(in.Missing) > 0,
-	}
-	for key, n := range in.ByAccount {
-		account, ok := parseClusterID(key)
-		if !ok {
-			return nil
-		}
-		out.ByUser[monoflake.ID(account).String()] += n
-	}
-	if out.Missing == nil {
-		out.Missing = []string{}
-	}
-	return out
 }
 
 // parseClusterID reads an id as the protocol writes it: a positive int64 in

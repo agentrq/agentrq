@@ -13,7 +13,7 @@ type (
 		Machines       int              `json:"machines"`
 		Users          []UserAdminStats `json:"users"`
 		// Cluster is set in cluster mode only: MCP connections are then
-		// counted on every instance that answered.
+		// counted on every instance with a fresh count.
 		Cluster *AdminStatsCluster `json:"cluster,omitempty"`
 	}
 
@@ -22,7 +22,8 @@ type (
 	AdminStatsCluster struct {
 		Instances []string `json:"instances"`
 		Missing   []string `json:"missing"`
-		// Partial is true when an instance, or the proxy, did not answer.
+		// Partial is true when an instance's count is stale, or the counts
+		// could not be read.
 		Partial bool `json:"partial"`
 	}
 
