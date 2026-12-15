@@ -66,6 +66,12 @@ ELSE false END`
 	sqlMembersNewest = `SELECT members, effective_at > now() FROM cluster_member_lists ORDER BY epoch DESC LIMIT 1`
 	sqlMembersLive   = `SELECT instance_id, upstream_addr, internal_addr FROM cluster_instances
 WHERE NOT draining AND last_seen >= now() - make_interval(secs => $1) ORDER BY instance_id`
+	// Every instance that beat within the live window ($1), draining or
+	// not, and the database's clock: one row even when none did.
+	sqlMembersInstances = `SELECT now(), COALESCE(jsonb_agg(jsonb_build_object(
+	'id', instance_id, 'upstreamAddr', upstream_addr, 'startedAt', started_at, 'lastSeen', last_seen, 'draining', draining
+) ORDER BY instance_id), '[]'::jsonb)
+FROM cluster_instances WHERE last_seen >= now() - make_interval(secs => $1)`
 	sqlMembersPublish = `INSERT INTO cluster_member_lists (epoch, members, effective_at, published_at)
 SELECT COALESCE(max(epoch), 0) + 1, $1::jsonb, now() + make_interval(secs => $2), now() FROM cluster_member_lists
 RETURNING epoch, effective_at`

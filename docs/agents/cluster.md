@@ -25,6 +25,11 @@ serves, and the signed calls it accepts.
   row would give every instance the same ones. A new requirement goes in
   `checkCluster`, which runs in `New` and in `checkConfig`, so an admin save
   (say, skills back to local) cannot stop the next start.
+- **The admin's view is read-only, and only in cluster mode**:
+  `GET /admin/v1/cluster` (`controller/clusterstatus`) is registered inside
+  the same `if`; off, it is a 404 and the config page hides its tab. Only
+  whether each secret is set goes into the controller, so no value, length
+  or mask can reach the view.
 - **`/internal/v1/*` is served only on the internal listener**, a second Fiber
   app on `cluster.internalAddr`, never on the public router. The verify
   middleware in `handler/internalapi` runs before every route there. A new

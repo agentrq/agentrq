@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/nodelease"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 )
@@ -65,6 +66,18 @@ const (
 // clusterBlobStores are the stores that must all be in S3: another instance
 // reads what this one writes.
 var clusterBlobStores = []string{"artifacts", "skills", "pano", "hooks"}
+
+// clusterStores is the storage each of clusterBlobStores is on, which
+// checkCluster has read already.
+func clusterStores(c config.Service) []entity.ClusterStore {
+	out := make([]entity.ClusterStore, 0, len(clusterBlobStores))
+	for _, section := range clusterBlobStores {
+		var store BlobStorageConfig
+		_ = c.Populate(section, &store)
+		out = append(out, entity.ClusterStore{Name: section, Storage: strings.ToLower(strings.TrimSpace(store.Storage))})
+	}
+	return out
+}
 
 // checkCluster refuses cluster mode without what several instances need,
 // naming the missing setting.

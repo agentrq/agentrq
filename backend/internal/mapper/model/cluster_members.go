@@ -43,3 +43,13 @@ func FromClusterStoredMembersModelToClusterMembersEntity(ms []model.ClusterStore
 	}
 	return out
 }
+
+// FromClusterInstancesSeenModelToClusterInstancesEntity is a read of the
+// live instances; nil Instances for none.
+func FromClusterInstancesSeenModelToClusterInstancesEntity(v model.ClusterInstancesSeen) entity.ClusterInstances {
+	out := entity.ClusterInstances{Now: v.Now}
+	for _, i := range v.Instances {
+		out.Instances = append(out.Instances, entity.ClusterInstance{ID: i.InstanceID, UpstreamAddr: i.UpstreamAddr, StartedAt: i.StartedAt, LastSeen: i.LastSeen, Draining: i.Draining})
+	}
+	return out
+}

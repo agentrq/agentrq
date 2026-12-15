@@ -302,6 +302,16 @@ var adminTokens = map[*App]string{}
 // stats.
 func adminStats(t *testing.T, a *App) string {
 	t.Helper()
+	code, body := adminGet(t, a, "/admin/v1/stats")
+	if code != http.StatusOK {
+		t.Fatalf("admin stats = %d %s", code, body)
+	}
+	return body
+}
+
+// adminGet signs in as the operator, once per app, and reads path.
+func adminGet(t *testing.T, a *App, path string) (int, string) {
+	t.Helper()
 	serve := func(req *http.Request) (int, []byte) {
 		req.RemoteAddr = "192.0.2.1:40000"
 		rec := httptest.NewRecorder()
@@ -319,13 +329,10 @@ func adminStats(t *testing.T, a *App) string {
 		adminTokens[a] = out.Token
 		t.Cleanup(func() { delete(adminTokens, a) })
 	}
-	stats := httptest.NewRequest(http.MethodGet, "http://localhost/admin/v1/stats", nil)
-	stats.Header.Set("Authorization", "Bearer "+adminTokens[a])
-	code, body := serve(stats)
-	if code != http.StatusOK {
-		t.Fatalf("admin stats = %d %s", code, body)
-	}
-	return string(body)
+	req := httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil)
+	req.Header.Set("Authorization", "Bearer "+adminTokens[a])
+	code, body := serve(req)
+	return code, string(body)
 }
 
 // proxiedGet sends a request as the trusted proxy would: from 127.0.0.1,

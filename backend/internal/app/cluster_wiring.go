@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/clusterconnections"
 	"github.com/agentrq/agentrq/backend/internal/controller/clustermembers"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusternotify"
+	"github.com/agentrq/agentrq/backend/internal/controller/clusterstatus"
 	"github.com/agentrq/agentrq/backend/internal/controller/nodelease"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -156,4 +158,20 @@ func (n *clusterNode) homeSlack(slack slacksvc.Service, repo base.Repository) fu
 		Observe:    n.metrics.SlackStep(clustermetrics.SlackLookup),
 	})
 	return handlerslack.Owner(handlerslack.OwnerParams{SlackSvc: slack, Accounts: accounts, Stamped: clusteraccount.Stamped, Observe: n.metrics.SlackStep(clustermetrics.SlackOwner)})
+}
+
+// newClusterStatus is the admin's read-only view of cluster mode on this
+// instance, started at startedAt. Of the secrets, only whether each is set
+// goes in.
+func newClusterStatus(cfg Config, lease nodelease.Controller, startedAt time.Time, instances clusterstatus.Instances) clusterstatus.Controller {
+	cl := cfg.Cluster
+	return clusterstatus.New(clusterstatus.Params{
+		Self:              entity.ClusterSelf{InstanceID: cl.InstanceID, UpstreamAddr: cl.UpstreamAddr, InternalAddr: cl.InternalAddr, StartedAt: startedAt},
+		Instances:         instances,
+		SecretSet:         cl.Secret != "",
+		SecretPreviousSet: cl.SecretPrevious != "",
+		TrustedProxies:    cfg.Network.TrustedProxies,
+		Stores:            clusterStores(cfg.ConfigSvc),
+		Lease:             lease,
+	})
 }

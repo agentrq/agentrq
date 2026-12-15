@@ -163,6 +163,15 @@ func (n *clusterNode) joinMembers(ctx context.Context, repo membersrepo.Reposito
 	return nil
 }
 
+// instances reads the live instances; none before the node joins the
+// live list, or without one.
+func (n *clusterNode) instances(ctx context.Context) (entity.ClusterInstances, error) {
+	if n == nil || n.members == nil {
+		return entity.ClusterInstances{}, nil
+	}
+	return n.members.Instances(ctx)
+}
+
 // drain marks this instance draining in the live list, so the next list
 // leaves it out. Nothing without membership.
 func (n *clusterNode) drain(ctx context.Context) {

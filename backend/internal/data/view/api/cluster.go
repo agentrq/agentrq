@@ -91,3 +91,58 @@ type (
 		InternalAddr string `json:"internalAddr"`
 	}
 )
+
+// AdminCluster answers GET /admin/v1/cluster: cluster mode as it is in
+// effect on the instance that answers. Times are RFC 3339 in UTC.
+type AdminCluster struct {
+	Self AdminClusterSelf `json:"self"`
+	// Now is the database's clock, which lastSeen is measured against;
+	// empty when there is no live list.
+	Now       string                 `json:"now"`
+	Instances []AdminClusterInstance `json:"instances"`
+	Settings  AdminClusterSettings   `json:"settings"`
+}
+
+// AdminClusterSelf is the instance that answers.
+type AdminClusterSelf struct {
+	InstanceID   string `json:"instanceId"`
+	UpstreamAddr string `json:"upstreamAddr"`
+	InternalAddr string `json:"internalAddr"`
+	StartedAt    string `json:"startedAt"`
+	// Node is null when the instance holds no node in the database.
+	Node *AdminClusterNode `json:"node"`
+}
+
+// AdminClusterNode is the id-generator node the instance holds.
+type AdminClusterNode struct {
+	Number uint16 `json:"number"`
+	Holder string `json:"holder"`
+	// Pinned is true for a node idgen.node set, false for a leased one.
+	Pinned bool `json:"pinned"`
+}
+
+// AdminClusterInstance is one live instance.
+type AdminClusterInstance struct {
+	ID           string `json:"id"`
+	UpstreamAddr string `json:"upstreamAddr"`
+	StartedAt    string `json:"startedAt"`
+	LastSeen     string `json:"lastSeen"`
+	Draining     bool   `json:"draining"`
+	// Self marks the instance that answers.
+	Self bool `json:"self"`
+}
+
+// AdminClusterSettings are the settings in effect. A secret is only said
+// to be set: never its value, length or a mask.
+type AdminClusterSettings struct {
+	SecretSet         bool                `json:"secretSet"`
+	SecretPreviousSet bool                `json:"secretPreviousSet"`
+	TrustedProxies    []string            `json:"trustedProxies"`
+	Stores            []AdminClusterStore `json:"stores"`
+}
+
+// AdminClusterStore is one blob store and the storage it is on.
+type AdminClusterStore struct {
+	Name    string `json:"name"`
+	Storage string `json:"storage"`
+}

@@ -46,3 +46,18 @@ func TestFromClusterStoredMembersModelToClusterMembersEntity(t *testing.T) {
 		t.Errorf("no members = %#v", got)
 	}
 }
+
+// Instances map one for one, in order; none is nil.
+func TestFromClusterInstancesSeenModelToClusterInstancesEntity(t *testing.T) {
+	now := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	got := FromClusterInstancesSeenModelToClusterInstancesEntity(model.ClusterInstancesSeen{Now: now, Instances: []model.ClusterInstanceSeen{
+		{InstanceID: "x1", UpstreamAddr: "x1:8080", StartedAt: now.Add(-time.Hour), LastSeen: now, Draining: true}, {InstanceID: "x2"}}})
+	want := entity.ClusterInstances{Now: now, Instances: []entity.ClusterInstance{
+		{ID: "x1", UpstreamAddr: "x1:8080", StartedAt: now.Add(-time.Hour), LastSeen: now, Draining: true}, {ID: "x2"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v", got)
+	}
+	if got := FromClusterInstancesSeenModelToClusterInstancesEntity(model.ClusterInstancesSeen{Now: now}); got.Instances != nil || !got.Now.Equal(now) {
+		t.Errorf("none = %#v", got)
+	}
+}

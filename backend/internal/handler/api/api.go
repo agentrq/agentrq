@@ -24,6 +24,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusterconnections"
+	"github.com/agentrq/agentrq/backend/internal/controller/clusterstatus"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	hookctrl "github.com/agentrq/agentrq/backend/internal/controller/hook"
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
@@ -54,6 +55,9 @@ type (
 		// ClusterConns counts agent streams on every instance; nil
 		// unless cluster mode is on, when admin stats count this one.
 		ClusterConns clusterconnections.Controller
+		// ClusterStatus is cluster mode as it is in effect here, for the
+		// admin; nil unless cluster mode is on, when its route is absent.
+		ClusterStatus clusterstatus.Controller
 		// MachineRegistry is the daemon sockets this process holds. Needed here
 		// because revoking a machine has to close its socket, and only the
 		// process holding it can do that — the database change alone leaves a
@@ -138,6 +142,7 @@ type (
 		tokenSvc         auth.TokenService
 		mcpManager       mcpManager
 		clusterConns     clusterconnections.Controller
+		clusterStatus    clusterstatus.Controller
 		machineRegistry  *machinectrl.Registry
 		acpLookups       *machinectrl.LookupCache
 		acpRegistry      acpregistry.Controller
@@ -197,6 +202,7 @@ func New(p Params) (Handler, error) {
 		tokenSvc:         p.TokenSvc,
 		mcpManager:       liveMCPManager{p.MCPManager},
 		clusterConns:     p.ClusterConns,
+		clusterStatus:    p.ClusterStatus,
 		machineRegistry:  p.MachineRegistry,
 		acpLookups:       machinectrl.NewLookupCache(machinectrl.LookupCacheTTL),
 		acpRegistry:      acpregistry.New(acpregistry.URL, http.DefaultClient, mapper.FromAcpRegistryAgentsEntityToHTTPResponse),

@@ -702,3 +702,29 @@ func TestATakenIDFencesAndNeverFlaps(t *testing.T) {
 		t.Errorf("the row is %q, %v: b was displaced", upstream, err)
 	}
 }
+
+// Instances lists the instances that beat within Live, draining ones too,
+// with the database's clock.
+func TestInstancesAnswersTheLiveBeats(t *testing.T) {
+	dsn := freshPostgres(t)
+	a := newMember(t, dsn, "a", fastMembers)
+	ctx := context.Background()
+	if err := a.beat(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.pool.Exec(`INSERT INTO cluster_instances (instance_id, upstream_addr, internal_addr, started_at, last_seen, draining) VALUES
+('b', 'b:8080', 'b:9090', now(), now(), true), ('old', 'old:8080', 'old:9090', now(), now() - interval '1 hour', false)`); err != nil {
+		t.Fatal(err)
+	}
+	v, err := a.Instances(ctx)
+	if err != nil || v.Now.IsZero() || len(v.Instances) != 2 {
+		t.Fatalf("%+v, %v", v, err)
+	}
+	if got := v.Instances; got[0].ID != "a" || got[0].UpstreamAddr != "a:8080" || got[0].Draining || got[1].ID != "b" || !got[1].Draining {
+		t.Errorf("%+v", got)
+	}
+	a.pool.failQuery.Store(true)
+	if _, err := a.Instances(ctx); err == nil {
+		t.Error("a failed read answered")
+	}
+}

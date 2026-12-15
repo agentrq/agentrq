@@ -40,6 +40,8 @@ function serve(replies) {
   vi.stubGlobal('fetch', vi.fn((url, init = {}) => {
     // The layout's license check is every admin page's, not this one's.
     if (url === '/admin/v1/license') return Promise.resolve(new Response(JSON.stringify({ status: 'notNeeded' }), { status: 200 }))
+    // Cluster mode is off here; its tab has tests of its own.
+    if (url === '/admin/v1/cluster') return Promise.resolve(new Response(JSON.stringify({ error: 'Not Found' }), { status: 404 }))
     seen.push({ url, init })
     const key = `${init.method || 'GET'} ${url}`
     const [body, status] = replies[key]?.shift() ?? [{ error: { message: 'not found' } }, 404]
