@@ -174,8 +174,10 @@ serves, and the signed calls it accepts.
 - **A daemon connect without `X-AgentRQ-User-Id` is 401**, before the
   handler, as the proxy answers it: served here, the machine would register
   on an instance its owner's pages never reach. Off, it is served as before.
-- **Node leases** (`app/cluster_lease.go`), on Postgres only: every host
-  runs the same config, so `idgen.node` (`MONOFLAKE_NODE`) is optional.
+- **Node leases** (`controller/nodelease` on `repository/nodelease`; `app`
+  only claims before `idgen.New`, starts, and releases at shutdown), on
+  Postgres only: every host runs the same config, so `idgen.node`
+  (`MONOFLAKE_NODE`) is optional.
   - Unset, the instance leases a number from the logged
     `cluster_node_leases` before `idgen.New`; set, it registers exactly that
     one, `pinned`, and is refused while another holder has it live or in
@@ -183,10 +185,10 @@ serves, and the signed calls it accepts.
     a leased one never collide.
   - **A number is always 1-1023, checked three times**: the pick reads only
     `generate_series(1, 1023)`, the column has a `CHECK`, and
-    `checkLeasedNode` refuses anything else before `idgen.New`. Never let
+    `nodelease.CheckNode` refuses anything else before `idgen.New`. Never let
     0 or 1024+ through: monoflake keeps 10 bits, so 1025 mints node 1's ids.
     All 1023 held stops the start; nothing wraps or is reused early.
-  - Claims run in one transaction under `pg_advisory_xact_lock(leaseLockKey)`,
+  - Claims run in one transaction under `pg_advisory_xact_lock(lockKey)`,
     and the claim's `ON CONFLICT … WHERE` refuses a live row and another
     holder's row until `expires_at` + 10 min (database clock). The holder is
     `cluster.instanceId`, else the host name: a restart gets its number back

@@ -38,6 +38,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/loginicon"
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	"github.com/agentrq/agentrq/backend/internal/controller/nodelease"
 	"github.com/agentrq/agentrq/backend/internal/controller/notification"
 	"github.com/agentrq/agentrq/backend/internal/controller/pub"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
@@ -279,7 +280,7 @@ type (
 		cluster *clusterNode
 		// lease holds the node number in cluster mode on Postgres; nil
 		// otherwise.
-		lease *nodeLease
+		lease nodelease.Controller
 	}
 )
 
@@ -371,7 +372,7 @@ func New(cfg Config) (*App, error) {
 	// ── Core Services ──────────────────────────────────────────────────────────
 	// In cluster mode the node number is held in the database, leased when
 	// idgen.node is unset; off, it is configured or derived, as ever.
-	var lease *nodeLease
+	var lease nodelease.Controller
 	if cfg.Cluster.Enabled {
 		if lease, err = leaseClusterNode(appCtx, db, cfg.Cluster, cfg.Idgen.Node); err != nil {
 			return nil, err
@@ -379,10 +380,10 @@ func New(cfg Config) (*App, error) {
 	}
 	var idgenNode uint16
 	if lease != nil {
-		idgenNode = lease.node
+		idgenNode = lease.Lease().Node
 		defer func() {
 			if cancelOnErr != nil {
-				lease.release(context.Background())
+				lease.Release(context.Background())
 			}
 		}()
 	} else {
@@ -399,7 +400,7 @@ func New(cfg Config) (*App, error) {
 		return nil, fmt.Errorf("idgen: %w", err)
 	}
 	if lease != nil {
-		ids = lease.mint(ids)
+		ids = lease.Mint(ids)
 	}
 	repo := base.New(db)
 	taskAgentCtrl, err := startTaskAgents(appCtx, repo)
@@ -1441,7 +1442,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	}
 	// Last before the database: nothing mints an id after it.
 	if a.lease != nil {
-		a.lease.release(ctx)
+		a.lease.Release(ctx)
 	}
 	sentry.Flush(sentryFlushTimeout)
 	if a.db != nil {

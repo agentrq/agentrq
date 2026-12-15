@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusterconnections"
 	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
+	"github.com/agentrq/agentrq/backend/internal/controller/nodelease"
 	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -27,6 +29,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/handler/internalapi"
 	handlerslack "github.com/agentrq/agentrq/backend/internal/handler/slack"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
+	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
+	leaserepo "github.com/agentrq/agentrq/backend/internal/repository/nodelease"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
@@ -94,9 +98,9 @@ func checkCluster(cfg Config, c config.Service) error {
 		return errors.New("cluster: s3.endpoint and s3.bucket (AGENTRQ_S3_ENDPOINT, AGENTRQ_S3_BUCKET) must be set, for avatars and sign-in icons")
 	}
 	switch {
-	case cfg.Idgen.Node > leaseMaxNode:
+	case cfg.Idgen.Node > nodelease.MaxNode:
 		// Unset, the instance leases one; set, it must fit monoflake's 10 bits.
-		return fmt.Errorf("cluster: idgen.node (MONOFLAKE_NODE) must be %d-%d, or unset to lease one: %d", leaseMinNode, leaseMaxNode, cfg.Idgen.Node)
+		return fmt.Errorf("%w: %d", nodelease.ErrConfiguredNode, cfg.Idgen.Node)
 	case len(cl.Secret) < clusterauth.MinSecretBytes:
 		return fmt.Errorf("cluster: cluster.secret (AGENTRQ_CLUSTER_SECRET) must be at least %d bytes", clusterauth.MinSecretBytes)
 	case cl.SecretPrevious != "" && len(cl.SecretPrevious) < clusterauth.MinSecretBytes:
@@ -309,12 +313,36 @@ func migrateClusterSchema(conn *gorm.DB) error {
 	if err := conn.AutoMigrate(&model.ClusterStreamCount{}); err != nil {
 		return err
 	}
-	// Created only when missing, as AutoMigrate does: CREATE TABLE IF NOT
-	// EXISTS needs CREATE on the schema even when the table is there.
-	if conn.Migrator().HasTable(nodeLeaseTable) {
-		return nil
+	return leaserepo.Migrate(conn)
+}
+
+// leaseHostname is os.Hostname; a var so a test can fail it.
+var leaseHostname = os.Hostname
+
+// leaseClusterNode holds this instance's node number in db, configured when
+// set, else leased, and starts renewing it. checkCluster demands Postgres,
+// so only a database handed to New, in tests, can be another, and that runs
+// without a lease, on the configured or derived node: nil.
+func leaseClusterNode(ctx context.Context, db dbconn.DBConn, cl ClusterConfig, configured uint16) (nodelease.Controller, error) {
+	conn := db.Conn(ctx)
+	if conn.Name() != "postgres" {
+		zlog.Warn().Msg("[cluster] the database is not Postgres: this instance leases no node number")
+		return nil, nil
 	}
-	return conn.Exec(sqlLeaseTable).Error
+	repo, err := leaserepo.Open(conn)
+	if err != nil {
+		return nil, err
+	}
+	holder, err := nodelease.Holder(cl.InstanceID, leaseHostname)
+	if err != nil {
+		return nil, err
+	}
+	l := nodelease.New(nodelease.Params{Repository: repo, Holder: holder})
+	if _, err := l.Claim(ctx, configured); err != nil {
+		return nil, err
+	}
+	l.Start()
+	return l, nil
 }
 
 // homeSlack runs each Slack request on its account's owner only, which
@@ -533,7 +561,7 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 
 // nodeLease exports the lease's node number and its failed renewals; with
 // no lease, or no registerer, nothing.
-func (m *clusterMetrics) nodeLease(l *nodeLease) {
+func (m *clusterMetrics) nodeLease(l nodelease.Controller) {
 	if l == nil || m.registerer == nil {
 		return
 	}
@@ -541,11 +569,11 @@ func (m *clusterMetrics) nodeLease(l *nodeLease) {
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "agentrq_cluster_node",
 			Help: "The idgen node number this instance holds in the database, leased or configured.",
-		}, func() float64 { return float64(l.node) }),
+		}, func() float64 { return float64(l.Lease().Node) }),
 		prometheus.NewCounterFunc(prometheus.CounterOpts{
 			Name: "agentrq_cluster_node_lease_renewals_failed_total",
 			Help: "Renewals of this instance's node lease that failed. They are retried every 3 s; failing for 25 s, or finding the number held by another instance, the instance exits.",
-		}, func() float64 { return float64(l.failures.Load()) }),
+		}, func() float64 { return float64(l.Failures()) }),
 	)
 }
 
