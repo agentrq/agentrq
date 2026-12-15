@@ -51,20 +51,25 @@ serves, and the signed calls it accepts.
   is Secure in cluster mode, as it is with `ssl` on.
 - **An address may be a port alone** (`:8080`). Instances run with host
   networking on private hosts, in no DNS, so at startup the host is the
-  source address the kernel picks to reach the first Postgres host of
-  `postgres.dsn` (`clusterAddrDetector`: a UDP connect, which sends
-  nothing). Loopback, link-local or unspecified, a unix socket, or a name
+  source address the kernel picks to reach Postgres (`clusterAddrDetector`:
+  a UDP connect, which sends nothing). It checks every address the driver
+  may fall over to, in its order and with its own lookup (PGHOST and PGPORT
+  included), and they must all leave from one address: the driver may dial
+  any of them. Loopback, link-local or unspecified, a unix socket, or a name
   that does not resolve stops the start: set the full host:port, as when
   Postgres is on the instance's own host. A full host:port is never
   touched, and the internal listener binds exactly what is advertised,
-  never every interface. Detection runs in `New` only: `checkCluster`, run
-  on an admin save too, must not do DNS.
+  never every interface (`newClusterNode` refuses a port alone). Detection
+  runs in `New` only: `checkCluster`, run on an admin save too, must not do
+  DNS. Never wrap the DSN parser's error: it may quote the password.
 - **The instance id defaults to `node-<idgen.node>`** (`processInstanceID`),
   the node cluster mode already demands be unique. The cluster, paired
-  machines and site tools all read that one id. A start under the id of a
-  live row at other addresses is refused before the first beat
-  (`refuseLiveTwin`), as the beats upsert on the id; the same addresses
-  are a restart.
+  machines and site tools all read that one id; with cluster mode off it is
+  `instanceID`'s, as before. Every beat takes the row only when it holds
+  this instance's addresses or is stale, in one statement: a first beat
+  that changes no row stops the start, as another live instance has the
+  id, and a later one fences this instance, so two never flap. A separate
+  read before the first beat would let twins starting together both pass.
 - **Ping** (`GET /internal/v1/ping`) answers `{"instanceId","protocol"}`.
 - **Membership** (`app/cluster_members.go`), on Postgres only: a database
   handed to `New` that is not Postgres, in tests, runs without it.

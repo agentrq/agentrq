@@ -6,8 +6,8 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
+	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 )
 
 // fakeUDP is a connected UDP socket that only says its source address.
@@ -31,18 +31,22 @@ func (fakeUDP) Close() error          { return nil }
 // routedDetector resolves names from hosts and routes every dial from
 // source, recording what it was asked.
 type routedDetector struct {
-	hosts    map[string][]net.IPAddr
-	source   net.Addr
-	dialErr  error
-	resolved []string
-	dialed   []string
+	hosts  map[string][]string
+	source net.Addr
+	// sources routes some addresses from elsewhere than source.
+	sources map[string]net.Addr
+	dialErr error
+	dialed  []string
 }
 
 func (r *routedDetector) detector() clusterAddrDetector {
 	return clusterAddrDetector{
-		resolve: func(_ context.Context, host string) ([]net.IPAddr, error) {
-			r.resolved = append(r.resolved, host)
+		resolve: func(_ context.Context, host string) ([]string, error) {
 			addrs, ok := r.hosts[host]
+			if !ok && net.ParseIP(host) != nil {
+				// An address resolves to itself, as with the real lookup.
+				return []string{host}, nil
+			}
 			if !ok {
 				return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 			}
@@ -53,6 +57,9 @@ func (r *routedDetector) detector() clusterAddrDetector {
 			if r.dialErr != nil {
 				return nil, r.dialErr
 			}
+			if src, ok := r.sources[address]; ok {
+				return fakeUDP{local: src}, nil
+			}
 			return fakeUDP{local: r.source}, nil
 		},
 	}
@@ -60,54 +67,53 @@ func (r *routedDetector) detector() clusterAddrDetector {
 
 func udpFrom(ip string) net.Addr { return &net.UDPAddr{IP: net.ParseIP(ip), Port: 40000} }
 
-func ipAddrs(ips ...string) []net.IPAddr {
-	var out []net.IPAddr
-	for _, ip := range ips {
-		out = append(out, net.IPAddr{IP: net.ParseIP(ip)})
-	}
-	return out
-}
-
-// The address is the source of the route to the first Postgres host, in
-// either DSN form, a name resolved first.
-func TestDetectReadsThePostgresHostFromTheDSN(t *testing.T) {
-	t.Setenv("PGHOST", "")
-	t.Setenv("PGPORT", "")
+// The address is the source of the routes to every address the driver may
+// dial, in its order: each host of the DSN, in either form or from PGHOST
+// and PGPORT, then each address a name resolves to.
+func TestDetectDialsWhatTheDriverDials(t *testing.T) {
 	for _, tc := range []struct {
-		name, dsn            string
-		host, resolved, dial string
+		name, dsn, pghost, pgport string
+		hosts, dial               string
 	}{
-		{name: "url", host: "db.internal", dsn: "postgres://agentrq:pw@db.internal:6543/agentrq?sslmode=disable", resolved: "db.internal", dial: "udp 10.0.0.9:6543"},
-		{name: "key=value", host: "10.0.0.9", dsn: "host=10.0.0.9 port=5433 user=agentrq dbname=agentrq sslmode=disable", dial: "udp 10.0.0.9:5433"},
-		{name: "key=value, a name", host: "db.internal", dsn: "host=db.internal user=agentrq sslmode=disable", resolved: "db.internal", dial: "udp 10.0.0.9:5432"},
-		{name: "url, several hosts", host: "db.internal", dsn: "postgres://agentrq@db.internal:5432,db2.internal:5433/agentrq?sslmode=disable", resolved: "db.internal", dial: "udp 10.0.0.9:5432"},
-		{name: "key=value, several hosts", host: "db.internal", dsn: "host=db.internal,db2.internal port=6000,6001 user=agentrq sslmode=disable", resolved: "db.internal", dial: "udp 10.0.0.9:6000"},
-		{name: "ipv6", host: "fd00::9", dsn: "host=fd00::9 port=5432 user=agentrq sslmode=disable", dial: "udp [fd00::9]:5432"},
+		{name: "url", dsn: "postgres://agentrq:pw@db.internal:6543/agentrq?sslmode=disable", hosts: "db.internal", dial: "udp 10.0.0.9:6543,udp 10.0.0.10:6543"},
+		{name: "key=value", dsn: "host=10.0.0.9 port=5433 user=agentrq dbname=agentrq sslmode=disable", hosts: "10.0.0.9", dial: "udp 10.0.0.9:5433"},
+		{name: "key=value, a name", dsn: "host=db.internal user=agentrq sslmode=disable", hosts: "db.internal", dial: "udp 10.0.0.9:5432,udp 10.0.0.10:5432"},
+		{name: "url, several hosts", dsn: "postgres://agentrq@db.internal:5432,db2.internal:5433/agentrq?sslmode=disable", hosts: "db.internal, db2.internal", dial: "udp 10.0.0.9:5432,udp 10.0.0.10:5432,udp 10.0.0.20:5433"},
+		{name: "key=value, several hosts", dsn: "host=db.internal,db2.internal port=6000,6001 user=agentrq sslmode=disable", hosts: "db.internal, db2.internal", dial: "udp 10.0.0.9:6000,udp 10.0.0.10:6000,udp 10.0.0.20:6001"},
+		{name: "sslmode=prefer tries a host twice, dialed once", dsn: "host=10.0.0.9 user=agentrq", hosts: "10.0.0.9", dial: "udp 10.0.0.9:5432"},
+		{name: "ipv6", dsn: "host=fd00::9 port=5432 user=agentrq sslmode=disable", hosts: "fd00::9", dial: "udp [fd00::9]:5432"},
+		{name: "ipv6 url", dsn: "postgres://agentrq@[fd00::9]:5432/agentrq?sslmode=disable", hosts: "fd00::9", dial: "udp [fd00::9]:5432"},
+		{name: "PGHOST and PGPORT", dsn: "user=agentrq sslmode=disable", pghost: "db2.internal", pgport: "7000", hosts: "db2.internal", dial: "udp 10.0.0.20:7000"},
+		{name: "the DSN wins over PGHOST", dsn: "host=10.0.0.9 user=agentrq sslmode=disable", pghost: "db2.internal", pgport: "7000", hosts: "10.0.0.9", dial: "udp 10.0.0.9:7000"},
+		{name: "a lookup naming the port", dsn: "host=srv.internal user=agentrq sslmode=disable", hosts: "srv.internal", dial: "udp 10.0.0.30:6432"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := &routedDetector{hosts: map[string][]net.IPAddr{"db.internal": ipAddrs("10.0.0.9", "10.0.0.10"), "db2.internal": ipAddrs("10.0.0.20")}, source: udpFrom("10.0.0.5")}
-			ip, host, err := r.detector().detect(context.Background(), tc.dsn)
+			t.Setenv("PGHOST", tc.pghost)
+			t.Setenv("PGPORT", tc.pgport)
+			r := &routedDetector{hosts: map[string][]string{
+				"db.internal": {"10.0.0.9", "10.0.0.10"}, "db2.internal": {"10.0.0.20"},
+				"10.0.0.9": {"10.0.0.9"}, "fd00::9": {"fd00::9"}, "srv.internal": {"10.0.0.30:6432"},
+			}, source: udpFrom("10.0.0.5")}
+			ip, hosts, err := r.detector().detect(context.Background(), tc.dsn)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !ip.Equal(net.ParseIP("10.0.0.5")) {
 				t.Errorf("ip = %s", ip)
 			}
-			if host != tc.host {
-				t.Errorf("host = %q, want %q", host, tc.host)
+			if hosts != tc.hosts {
+				t.Errorf("hosts = %q, want %q", hosts, tc.hosts)
 			}
-			if got := strings.Join(r.resolved, ","); got != tc.resolved {
-				t.Errorf("resolved %q, want %q", got, tc.resolved)
-			}
-			if len(r.dialed) != 1 || r.dialed[0] != tc.dial {
-				t.Errorf("dialed %q, want %q", r.dialed, tc.dial)
+			if got := strings.Join(r.dialed, ","); got != tc.dial {
+				t.Errorf("dialed %q, want %q", got, tc.dial)
 			}
 		})
 	}
 }
 
 // Every address that cannot be advertised, and every way to fail finding
-// one, is refused.
+// one, is refused, for any address the driver may dial and not only the
+// first.
 func TestDetectRefusesWhatCannotBeAdvertised(t *testing.T) {
 	t.Setenv("PGHOST", "")
 	t.Setenv("PGPORT", "")
@@ -115,11 +121,13 @@ func TestDetectRefusesWhatCannotBeAdvertised(t *testing.T) {
 	for _, tc := range []struct {
 		name, dsn string
 		source    net.Addr
+		sources   map[string]net.Addr
 		dialErr   error
 		want      string
 	}{
 		{name: "unix socket", dsn: "host=/var/run/postgresql user=agentrq", want: "unix socket /var/run/postgresql"},
 		{name: "unix socket url", dsn: "postgres:///agentrq?host=/tmp", want: "unix socket /tmp"},
+		{name: "a unix socket after a host", dsn: "host=10.0.0.9,/var/run/postgresql user=agentrq sslmode=disable", source: udpFrom("10.0.0.5"), want: "unix socket /var/run/postgresql"},
 		{name: "loopback", dsn: dsn, source: udpFrom("127.0.0.1"), want: "over loopback (127.0.0.1)"},
 		{name: "ipv6 loopback", dsn: dsn, source: udpFrom("::1"), want: "over loopback (::1)"},
 		{name: "link-local", dsn: dsn, source: udpFrom("169.254.10.2"), want: "link-local address (169.254.10.2)"},
@@ -127,15 +135,24 @@ func TestDetectRefusesWhatCannotBeAdvertised(t *testing.T) {
 		{name: "unspecified", dsn: dsn, source: udpFrom("0.0.0.0"), want: "no source address (0.0.0.0)"},
 		{name: "not ip", dsn: dsn, source: &net.UnixAddr{Name: "x", Net: "unix"}, want: "has no IP source address"},
 		{name: "unresolvable", dsn: "host=nowhere.internal user=agentrq sslmode=disable", want: "the Postgres host nowhere.internal cannot be resolved"},
+		{name: "a second host unresolvable", dsn: "host=10.0.0.9,nowhere.internal user=agentrq sslmode=disable", source: udpFrom("10.0.0.5"), want: "the Postgres host nowhere.internal cannot be resolved"},
 		{name: "no address", dsn: "host=empty.internal user=agentrq sslmode=disable", want: "cannot be resolved: no address"},
 		{name: "no route", dsn: dsn, dialErr: errors.New("network is unreachable"), want: "no route to the Postgres host 10.0.0.9: network is unreachable"},
-		{name: "unreadable dsn", dsn: "postgres://%zz", want: "postgres.dsn cannot be read"},
+		{name: "a second address over loopback", dsn: "host=db.internal user=agentrq sslmode=disable", source: udpFrom("10.0.0.5"), sources: map[string]net.Addr{"127.0.0.1:5432": udpFrom("127.0.0.1")}, want: "over loopback (127.0.0.1)"},
+		{name: "hosts reached from different addresses", dsn: "host=10.0.0.9,10.1.0.9 user=agentrq sslmode=disable", source: udpFrom("10.0.0.5"), sources: map[string]net.Addr{"10.1.0.9:5432": udpFrom("10.1.0.5")}, want: "leave from different addresses (10.0.0.5, and 10.1.0.5 for 10.1.0.9:5432)"},
+		{name: "unreadable dsn", dsn: "postgres://agentrq:s3cret@%zz", want: "postgres.dsn cannot be parsed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := &routedDetector{hosts: map[string][]net.IPAddr{"empty.internal": nil}, source: tc.source, dialErr: tc.dialErr}
+			r := &routedDetector{hosts: map[string][]string{
+				"empty.internal": nil, "db.internal": {"10.0.0.9", "127.0.0.1"},
+				"10.0.0.9": {"10.0.0.9"}, "10.1.0.9": {"10.1.0.9"},
+			}, source: tc.source, sources: tc.sources, dialErr: tc.dialErr}
 			ip, _, err := r.detector().detect(context.Background(), tc.dsn)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("ip = %v, err = %v, want %q", ip, err, tc.want)
+			}
+			if strings.Contains(err.Error(), "s3cret") {
+				t.Errorf("the error shows the password: %v", err)
 			}
 		})
 	}
@@ -206,8 +223,7 @@ func TestTheRealDetectorRefusesALoopbackPostgres(t *testing.T) {
 	}
 }
 
-// In cluster mode the instance id defaults from the node; one set wins;
-// off, cluster.instanceId is not read.
+// In cluster mode the instance id defaults from the node, and one set wins.
 func TestProcessInstanceID(t *testing.T) {
 	t.Setenv("AGENTRQ_INSTANCE_ID", "")
 	for _, tc := range []struct {
@@ -217,15 +233,45 @@ func TestProcessInstanceID(t *testing.T) {
 		{cl: ClusterConfig{Enabled: true}, want: "node-7"},
 		{cl: ClusterConfig{Enabled: true, InstanceID: "  "}, want: "node-7"},
 		{cl: ClusterConfig{Enabled: true, InstanceID: " agentrq-3 "}, want: "agentrq-3"},
-		{cl: ClusterConfig{InstanceID: "agentrq-3"}, want: "node-7"},
 	} {
 		if got := processInstanceID(tc.cl, 7); got != tc.want {
 			t.Errorf("%+v: %q, want %q", tc.cl, got, tc.want)
 		}
 	}
-	t.Setenv("AGENTRQ_INSTANCE_ID", "from-env")
-	if got := processInstanceID(ClusterConfig{}, 7); got != "from-env" {
-		t.Errorf("off, with the env var: %q", got)
+}
+
+// Cluster mode off, the id paired machines and site tools read is exactly
+// what it was, instanceID(node), for every AGENTRQ_INSTANCE_ID and node:
+// the env var when set, else node-<node>; cluster.instanceId is not read.
+func TestProcessInstanceIDOffIsUnchanged(t *testing.T) {
+	for _, env := range []string{"", "  ", "from-env", " padded "} {
+		for _, node := range []uint16{0, 1, 7, 1023} {
+			for _, set := range []string{"", "agentrq-3"} {
+				t.Setenv("AGENTRQ_INSTANCE_ID", env)
+				want := fmt.Sprintf("node-%d", node)
+				if v := strings.TrimSpace(env); v != "" {
+					want = v
+				}
+				cl := ClusterConfig{InstanceID: set, InternalAddr: ":9090", UpstreamAddr: ":8080"}
+				if got := processInstanceID(cl, node); got != want || got != instanceID(node) {
+					t.Errorf("env %q, node %d, instanceId %q: %q, want %q", env, node, set, got, want)
+				}
+			}
+		}
+	}
+}
+
+// The internal listener refuses a port alone rather than bind every
+// interface, should one ever reach it.
+func TestTheInternalListenerNeverBindsEveryInterface(t *testing.T) {
+	for _, addr := range []string{":0", ":9090"} {
+		n, err := newClusterNode(clusterBlock(addr), testClients(t), clusterHeld{}, newClusterMetrics(nil), nil, eventbus.New(), unreachableStore)
+		if err == nil {
+			_ = n.listener.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), "the internal listener never binds every interface") {
+			t.Errorf("%s: %v", addr, err)
+		}
 	}
 }
 
@@ -305,7 +351,7 @@ func TestClusterModeRefusesToDetectOverLoopback(t *testing.T) {
 // failingDetector fails the test if anything detects.
 func failingDetector(t *testing.T) clusterAddrDetector {
 	return clusterAddrDetector{
-		resolve: func(context.Context, string) ([]net.IPAddr, error) {
+		resolve: func(context.Context, string) ([]string, error) {
 			t.Error("resolved a name with cluster mode off")
 			return nil, errors.New("off")
 		},
@@ -313,19 +359,6 @@ func failingDetector(t *testing.T) clusterAddrDetector {
 			t.Error("detected an address with cluster mode off")
 			return nil, errors.New("off")
 		},
-	}
-}
-
-// The duplicate check's read failing stops the start.
-func TestRefuseLiveTwinNamesAFailedRead(t *testing.T) {
-	db, err := sql.Open("pgx", testUnreachableDSN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	err = refuseLiveTwin(context.Background(), db, entity.ClusterMember{ID: "x1", UpstreamAddr: "x1:8080", InternalAddr: "x1:9090"}, time.Second)
-	if err == nil || !strings.HasPrefix(err.Error(), "cluster: read the live instances: ") {
-		t.Errorf("err = %v", err)
 	}
 }
 

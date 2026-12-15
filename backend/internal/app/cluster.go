@@ -183,6 +183,10 @@ type clusterHeld struct {
 // instance sent here. held is what release lets go of; onJoin runs when an
 // account joins the owned set.
 func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHeld, m *clusterMetrics, onJoin func(account int64), bus *eventbus.Bus, store notifyStore) (*clusterNode, error) {
+	if portOnly(cl.InternalAddr) {
+		// New fills a port alone in first; bound as is, it is every interface.
+		return nil, fmt.Errorf("cluster: cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) %q has no host: the internal listener never binds every interface", cl.InternalAddr)
+	}
 	ln, err := net.Listen("tcp", cl.InternalAddr)
 	if err != nil {
 		return nil, fmt.Errorf("cluster: listen on cluster.internalAddr: %w", err)
