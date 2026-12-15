@@ -26,46 +26,6 @@ func TestClusterResponses(t *testing.T) {
 	}
 }
 
-// Streams by base62 user id go out by decimal account key, and two ids of
-// one account are summed.
-func TestFromClusterConnectionsToHTTPResponse(t *testing.T) {
-	got := string(FromClusterConnectionsToHTTPResponse("agentrq-0", map[string]int{"0Zdhll2UkRl": 2, "Zdhll2UkRl": 1, "00000000007": 4}))
-	if got != `{"instance":"agentrq-0","byAccount":{"482467435371298817":3,"7":4}}` {
-		t.Errorf("connections = %s", got)
-	}
-	if got := string(FromClusterConnectionsToHTTPResponse("agentrq-0", nil)); got != `{"instance":"agentrq-0","byAccount":{}}` {
-		t.Errorf("none = %s", got)
-	}
-	// A key that is no user id is left out, never sent as account "0".
-	if got := string(FromClusterConnectionsToHTTPResponse("agentrq-0", map[string]int{"": 1, "00000000007": 2})); got != `{"instance":"agentrq-0","byAccount":{"7":2}}` {
-		t.Errorf("a bad key = %s", got)
-	}
-}
-
-func TestFromClusterFanoutHTTPResponseToClusterConnectionsEntity(t *testing.T) {
-	got := FromClusterFanoutHTTPResponseToClusterConnectionsEntity([]byte(`{"byAccount":{"482467435371298817":3,"7":1},"instances":["a","b"],"missing":["c"]}`))
-	if got == nil || !reflect.DeepEqual(*got, entity.ClusterConnections{
-		ByUser:    map[string]int{"0Zdhll2UkRl": 3, "00000000007": 1},
-		Instances: []string{"a", "b"},
-		Missing:   []string{"c"},
-		Partial:   true,
-	}) {
-		t.Errorf("fan-out = %+v", got)
-	}
-	// A missing list the proxy leaves out is empty, not null; none missing
-	// is whole.
-	got = FromClusterFanoutHTTPResponseToClusterConnectionsEntity([]byte(`{"byAccount":{},"instances":[]}`))
-	if got == nil || got.Partial || got.Instances == nil || got.Missing == nil || len(got.ByUser) != 0 {
-		t.Errorf("empty fan-out = %+v", got)
-	}
-	// What is not a fan-out answer is unreadable, not a whole count of zero.
-	for _, body := range []string{`not json`, `{}`, `null`, `{"instances":["a"]}`, `{"byAccount":{}}`, `{"byAccount":{"alice":1},"instances":["a"]}`, `{"byAccount":{"0":1},"instances":["a"]}`, `{"byAccount":{"-7":1},"instances":["a"]}`, `{"byAccount":{"+7":1},"instances":["a"]}`} {
-		if got := FromClusterFanoutHTTPResponseToClusterConnectionsEntity([]byte(body)); got != nil {
-			t.Errorf("%s = %+v, want nil", body, got)
-		}
-	}
-}
-
 func TestClusterDeliverBody(t *testing.T) {
 	if got := string(FromClusterDeliverRequestEntityToHTTPRequest(entity.ClusterDeliverRequest{Account: 9, WorkspaceID: 42, Event: []byte(`{"type":"x"}`)})); got != `{"account":"9","workspaceId":"42","event":{"type":"x"}}` {
 		t.Errorf("with a workspace = %s", got)

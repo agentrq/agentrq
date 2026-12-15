@@ -359,6 +359,11 @@ func New(cfg Config) (*App, error) {
 		}
 		ownDB = db
 	}
+	if cfg.Cluster.Enabled {
+		if err := withMigrationLock(db.Conn(context.Background()), migrateClusterSchema); err != nil {
+			return nil, fmt.Errorf("migrate cluster tables: %w", err)
+		}
+	}
 
 	// ── Core Services ──────────────────────────────────────────────────────────
 	idgenNode := idgenNodeFor(cfg.Idgen.Node, net.Interfaces)
@@ -830,8 +835,10 @@ func New(cfg Config) (*App, error) {
 
 	// Cluster mode only: admin stats count the streams on every instance.
 	var clusterConns clusterconnections.Controller
+	var streamCounts *clusterconnections.Counts
 	if cfg.Cluster.Enabled {
-		clusterConns = newClusterConnections(cfg.Cluster, mcpManager.ConnectionsByUser, clusterStats)
+		streamCounts = newClusterConnections(cfg.Cluster, repo, mcpManager.ConnectionsByUser, clusterStats)
+		clusterConns = streamCounts
 	}
 
 	// API Handler
@@ -1006,6 +1013,7 @@ func New(cfg Config) (*App, error) {
 				_ = cluster.listener.Close()
 			}
 		}()
+		cluster.counts = streamCounts
 		// Outside clients.Middleware, so it sees the proxy's own address.
 		finalRouter = cluster.record(finalRouter)
 	}

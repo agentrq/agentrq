@@ -22,6 +22,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clusteraccount"
 	"github.com/agentrq/agentrq/backend/internal/handler/internalapi"
@@ -36,6 +37,7 @@ import (
 	"github.com/mustafaturan/monoflake"
 	"github.com/prometheus/client_golang/prometheus"
 	zlog "github.com/rs/zerolog/log"
+	"gorm.io/gorm"
 )
 
 // ClusterConfig runs this instance as one of several behind the cluster proxy. Off
@@ -142,7 +144,10 @@ type clusterNode struct {
 	events *eventForwarder
 	// crud sends CRUD events for accounts owned elsewhere to their owner;
 	// nil until homeCRUD.
-	crud       *crudForwarder
+	crud *crudForwarder
+	// counts writes this instance's agent streams to the database; nil
+	// until New sets it.
+	counts     *clusterconnections.Counts
 	instanceID string
 }
 
@@ -176,7 +181,6 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 			bus.Deliver(rq.WorkspaceID, monoflake.ID(rq.Account).String(), rq.Event)
 			m.event(eventDelivered)
 		},
-		Connections: held.mcp.ConnectionsByUser,
 	})
 
 	return &clusterNode{
@@ -192,17 +196,28 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 	}, nil
 }
 
-// newClusterConnections counts the agent streams on every instance through
-// the cluster proxy's fan-out, signed as this instance, falling back to
-// local's count. Each fan-out is counted by result in m.
-func newClusterConnections(cl ClusterConfig, local func() map[string]int, m *clusterMetrics) clusterconnections.Controller {
-	auth := clusterauth.New(clusterauth.Params{Secret: cl.Secret, Previous: cl.SecretPrevious, From: cl.InstanceID})
+// newClusterConnections counts the agent streams on every instance from
+// the counts each writes to the database, and writes this instance's,
+// local's, once the node serves. Each write, prune, read and delete is counted by
+// result in m.
+func newClusterConnections(cl ClusterConfig, store clusterconnections.Store, local func() map[string]int, m *clusterMetrics) *clusterconnections.Counts {
 	return clusterconnections.New(clusterconnections.Params{
 		InstanceID: cl.InstanceID,
-		Proxy:      clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth}),
+		Store:      store,
 		Local:      local,
-		Observe:    m.fanoutCall,
+		Observe:    m.streamCount,
+		Every:      streamCountEvery,
 	})
+}
+
+// streamCountEvery is how often an instance writes its count; a var so a
+// test need not wait.
+var streamCountEvery = clusterconnections.WriteEvery
+
+// migrateClusterSchema creates the tables only cluster mode uses, under the
+// migration lock like every other: off, the schema has none of them.
+func migrateClusterSchema(conn *gorm.DB) error {
+	return conn.AutoMigrate(&model.ClusterStreamCount{})
 }
 
 // homeSlack runs each Slack request on its account's owner only, which
@@ -242,6 +257,9 @@ func releaseAccount(held clusterHeld, owned ownedaccounts.Controller, m *cluster
 // serve answers on the internal listener, and forwards events, until
 // shutdown.
 func (n *clusterNode) serve() {
+	if n.counts != nil {
+		n.counts.Start()
+	}
 	n.events.start()
 	if n.crud != nil {
 		n.crud.start()
@@ -265,6 +283,11 @@ func (n *clusterNode) shutdown(ctx context.Context) error {
 	if n.crud != nil {
 		n.crud.stop()
 	}
+	if n.counts != nil {
+		// After the listener: the row goes once this instance serves no
+		// more.
+		n.counts.Stop(ctx)
+	}
 	return err
 }
 
@@ -275,7 +298,7 @@ func (n *clusterNode) shutdown(ctx context.Context) error {
 type clusterMetrics struct {
 	refusals       *prometheus.CounterVec
 	proxyCalls     *prometheus.HistogramVec
-	fanoutCalls    *prometheus.HistogramVec
+	streamCounts   *prometheus.CounterVec
 	slack          *prometheus.CounterVec
 	releases       prometheus.Counter
 	releasedHeld   *prometheus.CounterVec
@@ -303,11 +326,15 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Help:    "Calls through the cluster proxy to an account's owner, by result: ok, refused, transport.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"result"})
-	m.fanoutCalls = prometheus.NewHistogramVec(prometheus.HistogramOpts{
-		Name:    "agentrq_cluster_fanout_call_seconds",
-		Help:    "Connection counts asked of every instance through the cluster proxy, by result: ok, partial, refused, invalid, transport.",
-		Buckets: prometheus.DefBuckets,
-	}, []string{"result"})
+	m.streamCounts = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_stream_counts_total",
+		Help: "Agent stream counts in the shared database, by op and result: write, this instance's every 15 s; prune, after each write, of counts not written for 10 min; read, every instance's for admin stats; delete, this instance's at shutdown; each ok or error.",
+	}, []string{"op", "result"})
+	for _, op := range []string{clusterconnections.OpWrite, clusterconnections.OpPrune, clusterconnections.OpRead, clusterconnections.OpDelete} {
+		for _, result := range []string{clusterconnections.ResultOK, clusterconnections.ResultError} {
+			m.streamCounts.WithLabelValues(op, result)
+		}
+	}
 	m.slack = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "agentrq_cluster_slack_requests_total",
 		Help: "Slack requests, by path, step and result. Step lookup, the cluster proxy asking which account a request acts for: account, none, unsigned, invalid, error. Step owner, a request on the public Slack routes: handled (its account the stamped one), none (it acts for no account), mismatch and unstamped (refused with 503, nothing run), unsigned, invalid, error.",
@@ -346,7 +373,7 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 	for _, result := range []string{crudForwarded, crudApplied, crudDroppedSelf, crudDroppedOverflow, crudDroppedFailed} {
 		m.crudEvents.WithLabelValues(result)
 	}
-	registerer.MustRegister(m.refusals, m.proxyCalls, m.fanoutCalls, m.slack, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.events, m.crudEvents)
+	registerer.MustRegister(m.refusals, m.proxyCalls, m.streamCounts, m.slack, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.events, m.crudEvents)
 	return m
 }
 
@@ -433,9 +460,9 @@ func (m *clusterMetrics) proxyCall(result string, took time.Duration) {
 	}
 }
 
-func (m *clusterMetrics) fanoutCall(result string, took time.Duration) {
-	if m.fanoutCalls != nil {
-		m.fanoutCalls.WithLabelValues(result).Observe(took.Seconds())
+func (m *clusterMetrics) streamCount(op, result string) {
+	if m.streamCounts != nil {
+		m.streamCounts.WithLabelValues(op, result).Inc()
 	}
 }
 
