@@ -505,8 +505,10 @@ func TestANewOwnerAppliesOnlyWhatFollowsItsFence(t *testing.T) {
 	if !isAdmitted(n, testEventAccount) {
 		t.Error("an earlier fence of the same join did not admit the account")
 	}
-	// Admitted, a join sends no fence.
+	// Admitted, a join sends no fence, and a fence coming back twice
+	// changes nothing.
 	n.notify.join(testEventAccount)
+	n.notify.receive(fenceOf(first.ID, "agentrq-owner"))
 	if queued(n) != 0 {
 		t.Errorf("%d fences queued for an admitted account", queued(n))
 	}
