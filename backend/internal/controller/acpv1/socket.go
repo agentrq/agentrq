@@ -7,6 +7,7 @@ package acpv1
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
@@ -130,6 +131,9 @@ func (h *Handler) start(c *connection, ws *websocket.Conn) {
 	}()
 }
 
+// errHeaderTooLong follows the name of a header longer than parseMeta keeps.
+const errHeaderTooLong err = "is too long"
+
 // parseMeta reads the bridge's transport headers (spec §5.1). Every value is
 // cloned: header strings must not outlive the request they came in.
 func parseMeta(h http.Header) (bridgeMeta, error) {
@@ -149,7 +153,7 @@ func parseMeta(h http.Header) (bridgeMeta, error) {
 	} {
 		v := strings.TrimSpace(h.Get(f.name))
 		if len(v) > f.max {
-			return m, errors.New(f.name + " is too long")
+			return m, fmt.Errorf("%s %w", f.name, errHeaderTooLong)
 		}
 		*f.to = strings.Clone(v)
 	}

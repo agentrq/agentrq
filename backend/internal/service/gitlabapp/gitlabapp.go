@@ -19,7 +19,6 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,6 +28,13 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/service/skillimport"
+)
+
+const (
+	errClientRequired      err = "gitlabApp: clientId and clientSecret are required"
+	errNoAuthorizationCode err = "GitLab did not send an authorization code; choose Connect GitLab beside a skill import to start again"
+	errUnreadableToken     err = "GitLab sent a token that could not be read"
+	errUnreadableAnswer    err = "GitLab sent an answer that could not be read"
 )
 
 const (
@@ -45,15 +51,15 @@ const (
 	CallbackPath = "/gitlab/callback"
 )
 
-var (
+const (
 	// ErrDisabled is any call while the application is not configured.
-	ErrDisabled = errors.New("connecting GitLab is not configured on this server")
+	ErrDisabled err = "connecting GitLab is not configured on this server"
 	// ErrInvalidState is a connect whose state was not made for this
 	// account, or is too old.
-	ErrInvalidState = errors.New("this GitLab connection link has expired or was started by another account; choose Connect GitLab beside a skill import to start again")
+	ErrInvalidState err = "this GitLab connection link has expired or was started by another account; choose Connect GitLab beside a skill import to start again"
 	// ErrRevoked is a refresh GitLab refused: the person revoked the
 	// application, or the token was used up.
-	ErrRevoked = errors.New("GitLab no longer accepts this connection")
+	ErrRevoked err = "GitLab no longer accepts this connection"
 )
 
 type (
@@ -125,7 +131,7 @@ func Check(cfg Config) error {
 		return nil
 	}
 	if strings.TrimSpace(cfg.ClientID) == "" || strings.TrimSpace(cfg.ClientSecret) == "" {
-		return errors.New("gitlabApp: clientId and clientSecret are required")
+		return errClientRequired
 	}
 	return nil
 }
@@ -210,7 +216,7 @@ func (s *service) Exchange(ctx context.Context, code string) (Token, error) {
 		return Token{}, ErrDisabled
 	}
 	if code == "" {
-		return Token{}, errors.New("GitLab did not send an authorization code; choose Connect GitLab beside a skill import to start again")
+		return Token{}, errNoAuthorizationCode
 	}
 	t, status, err := s.token(ctx, url.Values{"grant_type": {"authorization_code"}, "code": {code}})
 	if err == nil && status != http.StatusOK {
@@ -255,7 +261,7 @@ func (s *service) token(ctx context.Context, form url.Values) (Token, int, error
 		Scope        string `json:"scope"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&body); err != nil || body.AccessToken == "" || body.RefreshToken == "" {
-		return Token{}, 0, errors.New("GitLab sent a token that could not be read")
+		return Token{}, 0, errUnreadableToken
 	}
 	if body.ExpiresIn <= 0 {
 		// GitLab grants two hours; one it does not state is renewed soon.
@@ -324,7 +330,7 @@ func (s *service) get(ctx context.Context, p, accessToken string, out any) (int,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out) != nil {
-		return 0, errors.New("GitLab sent an answer that could not be read")
+		return 0, errUnreadableAnswer
 	}
 	return resp.StatusCode, nil
 }

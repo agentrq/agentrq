@@ -6,7 +6,6 @@ package mcp
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -28,10 +27,10 @@ import (
 
 // ErrWorkspaceArchived is what a native agent is told when it writes to an
 // archived workspace — the same words the MCP tools answer with.
-var ErrWorkspaceArchived = errors.New("workspace is archived and read-only")
+const ErrWorkspaceArchived err = "workspace is archived and read-only"
 
 // ErrBadQuestion is a question that cannot be put to a human as asked.
-var ErrBadQuestion = errors.New("a question needs a message, and a form schema or a url")
+const ErrBadQuestion err = "a question needs a message, and a form schema or a url"
 
 // HandlePermissionRequest relays a native agent's permission request through
 // the same path a gateway's permission_request notification takes.

@@ -6,7 +6,6 @@ package acpv1
 
 import (
 	"encoding/json"
-	"errors"
 	"strings"
 )
 
@@ -105,7 +104,7 @@ type initializeResponse struct {
 	AgentInfo         *implementation
 }
 
-var errNoProtocolVersion = errors.New("initialize answer has no protocolVersion")
+const errNoProtocolVersion err = "initialize answer has no protocolVersion"
 
 func (r *initializeResponse) decode(raw []byte) error {
 	var wire struct {

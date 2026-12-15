@@ -6,7 +6,6 @@ package crud
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -32,7 +31,7 @@ type MachineController interface {
 // are different facts, and telling them apart lets someone with a stolen code
 // learn whether it was ever real. The person who just typed it does not need
 // the distinction either: in all three cases they fetch a new code.
-var ErrEnrolmentRejected = errors.New("enrolment rejected")
+const ErrEnrolmentRejected err = "enrolment rejected"
 
 // CreateEnrolmentCode issues a short-lived, single-use code.
 //

@@ -535,7 +535,7 @@ func launchAction(kind string) (entity.Action, bool) {
 
 // ErrNoClaudeTerminal is a workspace with no Claude Code running in a terminal
 // to type a switch into.
-var ErrNoClaudeTerminal = errors.New("no Claude Code is running in a terminal for this workspace")
+const ErrNoClaudeTerminal err = "no Claude Code is running in a terminal for this workspace"
 
 // claudeModelID is what Claude Code's /model takes: an alias or a model id,
 // with a context suffix such as [1m]. It is typed into a terminal, so nothing

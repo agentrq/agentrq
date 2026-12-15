@@ -9,12 +9,14 @@
 // nothing of ours.
 package dataerr
 
-import "errors"
+type err string
+
+func (e err) Error() string { return string(e) }
 
 // ErrNotFound is a row that is not there, or not the caller's:
 // base.ErrNotFound and entity.ErrNotFound.
-var ErrNotFound = errors.New("not found")
+const ErrNotFound err = "not found"
 
 // ErrVersionConflict is a write made on a version of a doc or memory that
 // has since changed: base.ErrVersionConflict and entity.ErrVersionConflict.
-var ErrVersionConflict = errors.New("version conflict")
+const ErrVersionConflict err = "version conflict"

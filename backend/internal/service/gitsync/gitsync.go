@@ -54,19 +54,21 @@ const (
 	maxTreePages = 50
 )
 
-var (
+const (
 	// ErrInvalidTarget is a repository or branch name a push refuses.
-	ErrInvalidTarget = errors.New("invalid repository or branch")
+	ErrInvalidTarget err = "invalid repository or branch"
 	// ErrNotFound is a repository the token cannot see.
-	ErrNotFound = errors.New("the repository was not found, or the connection cannot see it")
+	ErrNotFound err = "the repository was not found, or the connection cannot see it"
 	// ErrDenied is a repository the token cannot write to.
-	ErrDenied = errors.New("the connection cannot write to this repository")
+	ErrDenied err = "the connection cannot write to this repository"
 	// errEmpty is a GitHub repository with no commit yet, which its git
 	// data API refuses until a first commit is made another way.
-	errEmpty = errors.New("the repository has no commits yet")
+	errEmpty err = "the repository has no commits yet"
 	// errMoved is a branch another push moved meanwhile.
-	errMoved = errors.New("the branch moved during the push")
+	errMoved err = "the branch moved during the push"
+)
 
+var (
 	idPattern     = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	repoPattern   = regexp.MustCompile(`^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+$`)
 	branchPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./-]*$`)

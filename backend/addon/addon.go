@@ -19,7 +19,6 @@ package addon
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/mail"
@@ -202,7 +201,7 @@ var (
 // ErrNotLicensed is what Build answers, wrapped with the reason, when the
 // server's license does not cover the add-on: the server starts without it
 // and logs why, where any other error from Build stops the start.
-var ErrNotLicensed = errors.New("not licensed")
+const ErrNotLicensed err = "not licensed"
 
 var (
 	namePattern      = regexp.MustCompile(`^[a-z][a-z0-9]{0,30}$`)

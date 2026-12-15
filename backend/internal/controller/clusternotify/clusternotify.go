@@ -22,10 +22,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 // ErrSubscribeCRUD is the CRUD topic refusing the notifier's subscription.
 const ErrSubscribeCRUD err = "cluster: subscribe the CRUD notifier"
 

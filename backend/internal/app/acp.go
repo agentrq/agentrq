@@ -17,10 +17,10 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 )
 
-var (
-	errACPUnauthorized = errors.New("not a workspace access token")
-	errACPForbidden    = errors.New("no access to this workspace")
-	errACPArchived     = errors.New("workspace is archived")
+const (
+	errACPUnauthorized err = "not a workspace access token"
+	errACPForbidden    err = "no access to this workspace"
+	errACPArchived     err = "workspace is archived"
 )
 
 // acpWorkspaces is what the token check needs from the CRUD controller.

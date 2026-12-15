@@ -27,7 +27,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var (
+const (
 	// ErrNotFound is a row that is not there, or not the caller's. It is
 	// entity.ErrNotFound too, the same value, which is what handlers test for.
 	ErrNotFound = dataerr.ErrNotFound
@@ -35,10 +35,10 @@ var (
 	// since changed. It is entity.ErrVersionConflict too, the same value.
 	ErrVersionConflict = dataerr.ErrVersionConflict
 	// ErrMemoryTooLarge is a memory over model.MaxMemoryContentBytes.
-	ErrMemoryTooLarge = errors.New("memory too large")
+	ErrMemoryTooLarge err = "memory too large"
 	// ErrLeaseLost is a write to a hook delivery that another worker has
 	// claimed since.
-	ErrLeaseLost = errors.New("another worker claimed the delivery")
+	ErrLeaseLost err = "another worker claimed the delivery"
 )
 
 type Repository interface {

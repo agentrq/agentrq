@@ -37,10 +37,10 @@ type Memory struct{ c Controller }
 func (c Controller) Memory() Memory { return Memory{c: c} }
 
 // errTeammateMemoryReadOnly refuses a write to another member's memory.
-var errTeammateMemoryReadOnly = errors.New("a teammate's memory is read-only: save to your own memory instead")
+const errTeammateMemoryReadOnly err = "a teammate's memory is read-only: save to your own memory instead"
 
 // errNotTeammate is a workspace id no team of this workspace lets it read.
-var errNotTeammate = errors.New("no team this workspace is shared with has that workspace: load memory.md for the ones it has")
+const errNotTeammate err = "no team this workspace is shared with has that workspace: load memory.md for the ones it has"
 
 // teamIndexHeader starts a team workspace's memory index.
 const teamIndexHeader = "This is a shared team memory for this workspace, each user's agent built its own memory:"

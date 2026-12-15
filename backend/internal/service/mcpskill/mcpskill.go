@@ -12,7 +12,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -26,6 +25,12 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 	"gopkg.in/yaml.v3"
+)
+
+const (
+	errNoDescription       err = "frontmatter needs a description"
+	errNoFrontmatter       err = "SKILL.md must start with YAML frontmatter"
+	errUnclosedFrontmatter err = "SKILL.md frontmatter has no closing ---"
 )
 
 // Extension is the MCP Skills extension (SEP-2640): the server lists its
@@ -255,7 +260,7 @@ func (s *Set) loadSkill(fsys fs.FS, root, name string) (Entry, error) {
 		return entry, fmt.Errorf("frontmatter name must be %q", name)
 	}
 	if d, _ := entry.Frontmatter["description"].(string); d == "" {
-		return entry, errors.New("frontmatter needs a description")
+		return entry, errNoDescription
 	}
 	entry.Resources = append(entry.Resources, s.add(entry.URI, main))
 	err = fs.WalkDir(fsys, path.Join(root, name), func(p string, d fs.DirEntry, err error) error {
@@ -283,11 +288,11 @@ func (s *Set) add(uri string, body []byte) Resource {
 func frontmatter(body []byte) (map[string]any, error) {
 	rest, ok := bytes.CutPrefix(body, []byte("---\n"))
 	if !ok {
-		return nil, errors.New("SKILL.md must start with YAML frontmatter")
+		return nil, errNoFrontmatter
 	}
 	block, _, ok := bytes.Cut(rest, []byte("\n---\n"))
 	if !ok {
-		return nil, errors.New("SKILL.md frontmatter has no closing ---")
+		return nil, errUnclosedFrontmatter
 	}
 	fields := map[string]any{}
 	if err := yaml.Unmarshal(block, &fields); err != nil {

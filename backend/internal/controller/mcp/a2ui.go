@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sync"
 
@@ -21,6 +20,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
+
+const errUIResourceNoText err = "ui's resource has no text: its text is the JSON array of A2UI messages"
 
 // MessageTypeA2UI marks a message that carries a card drawn with A2UI.
 const MessageTypeA2UI = "a2ui"
@@ -279,7 +280,7 @@ func replyUI(ui json.RawMessage) (json.RawMessage, bool, error) {
 	if len(r.Resource.Blob) > 0 {
 		return r.Resource.Blob, true, nil
 	}
-	return nil, false, errors.New("ui's resource has no text: its text is the JSON array of A2UI messages")
+	return nil, false, errUIResourceNoText
 }
 
 // emitA2UIComponents counts a card, stored as metadata, that draws a Chart or

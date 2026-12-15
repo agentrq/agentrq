@@ -9,7 +9,6 @@ package acpregistry
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +20,10 @@ import (
 	zlog "github.com/rs/zerolog/log"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+)
+
+const (
+	errNoAgents err = "registry lists no agents"
 )
 
 const (
@@ -43,7 +46,7 @@ const (
 
 // ErrUnavailable is a load with nothing to serve: the first fetch failed, or
 // one is held off after a failure.
-var ErrUnavailable = errors.New("acp registry unavailable")
+const ErrUnavailable err = "acp registry unavailable"
 
 // Encode turns the agents into the response a load serves.
 type Encode func([]entity.AcpRegistryAgent) []byte
@@ -221,7 +224,7 @@ func parse(raw []byte) ([]entity.AcpRegistryAgent, error) {
 		})
 	}
 	if len(agents) == 0 {
-		return nil, errors.New("registry lists no agents")
+		return nil, errNoAgents
 	}
 	sort.SliceStable(agents, func(i, j int) bool {
 		return strings.ToLower(agents[i].Name) < strings.ToLower(agents[j].Name)

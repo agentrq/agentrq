@@ -32,13 +32,13 @@ type rpcError struct {
 
 func (e *rpcError) Error() string { return fmt.Sprintf("acp error %d: %s", e.Code, e.Message) }
 
-var (
+const (
 	// errPeerClosed is what every waiting call gets when the connection ends.
-	errPeerClosed = errors.New("bridge disconnected")
+	errPeerClosed err = "bridge disconnected"
 	// errTooManyCalls refuses a call past maxPendingCalls.
-	errTooManyCalls = errors.New("too many requests waiting for the agent")
+	errTooManyCalls err = "too many requests waiting for the agent"
 	// errCancelledByAgent marks a request the agent withdrew.
-	errCancelledByAgent = errors.New("the agent withdrew the request")
+	errCancelledByAgent err = "the agent withdrew the request"
 )
 
 // rpcHandler is the engine, as the peer sees it.

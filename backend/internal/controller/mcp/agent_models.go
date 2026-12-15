@@ -6,7 +6,6 @@ package mcp
 
 import (
 	"context"
-	"errors"
 	"slices"
 
 	"github.com/mustafaturan/monoflake"
@@ -18,17 +17,17 @@ import (
 
 // Reasons a model cannot be selected, so the handler can say which it was
 // rather than answering every refusal the same way.
-var (
+const (
 	// ErrModelSelectUnsupported means nothing connected will act on a
 	// selection: no models reported, none of the reporting sessions still
 	// holding a stream, or a gateway too old to have said it can set one.
-	ErrModelSelectUnsupported = errors.New("the connected agent does not support choosing a model")
+	ErrModelSelectUnsupported modelErr = "the connected agent does not support choosing a model"
 	// ErrModelNotOffered means the agent is selectable but was asked for a
 	// model it never advertised.
-	ErrModelNotOffered = errors.New("the connected agent does not offer that model")
+	ErrModelNotOffered modelErr = "the connected agent does not offer that model"
 	// ErrModelSetNotDelivered means the session that offered the choice could
 	// not be reached to be told of it.
-	ErrModelSetNotDelivered = errors.New("the connected agent could not be reached")
+	ErrModelSetNotDelivered modelErr = "the connected agent could not be reached"
 )
 
 // HandleAgentModels records the models a session reports it can switch between.

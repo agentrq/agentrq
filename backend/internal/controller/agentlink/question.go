@@ -5,7 +5,6 @@
 package agentlink
 
 import (
-	"errors"
 	"time"
 )
 
@@ -28,4 +27,4 @@ type Answer struct {
 // ErrQuestionCompleted is the cause a question's context is cancelled with
 // when the agent finished what it asked by itself — a login it completed while
 // the card was open. AskHuman then closes the card and answers "accept".
-var ErrQuestionCompleted = errors.New("the agent completed the question itself")
+const ErrQuestionCompleted err = "the agent completed the question itself"

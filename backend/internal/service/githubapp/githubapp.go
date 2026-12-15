@@ -22,7 +22,6 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -36,6 +35,14 @@ import (
 )
 
 const (
+	errAppID               err = "githubApp.appId: must be the app's numeric ID"
+	errSlug                err = "githubApp.slug: must be the app's name in its URL, github.com/apps/<slug>"
+	errClientRequired      err = "githubApp: clientId and clientSecret are required"
+	errNotRSAKey           err = "not a PEM-encoded RSA private key"
+	errNoAuthorizationCode err = "GitHub did not send an authorization code; turn on \"Request user authorization (OAuth) during installation\" in the GitHub App's settings"
+)
+
+const (
 	requestTimeout = 30 * time.Second
 	// stateTTL is how long a connect may take, choosing repositories on
 	// GitHub included.
@@ -44,17 +51,19 @@ const (
 	maxPages = 10
 )
 
-var (
+const (
 	// ErrDisabled is any call while the app is not configured.
-	ErrDisabled = errors.New("the GitHub App is not configured on this server")
+	ErrDisabled err = "the GitHub App is not configured on this server"
 	// ErrInvalidState is a connect whose state was not made for this account,
 	// or is too old.
-	ErrInvalidState = errors.New("this GitHub connection link has expired or was started by another account; choose Connect GitHub beside a skill import to start again")
+	ErrInvalidState err = "this GitHub connection link has expired or was started by another account; choose Connect GitHub beside a skill import to start again"
 	// ErrInstallationGone is an installation GitHub no longer has.
-	ErrInstallationGone = errors.New("the GitHub App is no longer installed there")
+	ErrInstallationGone err = "the GitHub App is no longer installed there"
 	// ErrRepoNotCovered is a repository the installation was not given.
-	ErrRepoNotCovered = errors.New("the GitHub App installation cannot read this repository")
+	ErrRepoNotCovered err = "the GitHub App installation cannot read this repository"
+)
 
+var (
 	slugPattern = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 	repoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 	pemParts    = regexp.MustCompile(`(?s)^(-----BEGIN [A-Z ]+-----)(.*?)(-----END [A-Z ]+-----)$`)
@@ -122,13 +131,13 @@ func Check(cfg Config) error {
 		return nil
 	}
 	if _, err := strconv.ParseInt(strings.TrimSpace(cfg.AppID), 10, 64); err != nil {
-		return errors.New("githubApp.appId: must be the app's numeric ID")
+		return errAppID
 	}
 	if !slugPattern.MatchString(cfg.Slug) {
-		return errors.New("githubApp.slug: must be the app's name in its URL, github.com/apps/<slug>")
+		return errSlug
 	}
 	if cfg.ClientID == "" || cfg.ClientSecret == "" {
-		return errors.New("githubApp: clientId and clientSecret are required")
+		return errClientRequired
 	}
 	if _, err := parseKey(cfg.PrivateKey); err != nil {
 		return fmt.Errorf("githubApp.privateKey: %w", err)
@@ -145,7 +154,7 @@ func parseKey(pem string) (*rsa.PrivateKey, error) {
 	}
 	key, err := jwt.ParseRSAPrivateKeyFromPEM([]byte(pem))
 	if err != nil {
-		return nil, errors.New("not a PEM-encoded RSA private key")
+		return nil, errNotRSAKey
 	}
 	return key, nil
 }
@@ -256,7 +265,7 @@ func (s *service) UserInstallations(ctx context.Context, code string) ([]Install
 // used once, to list their installations, and then dropped.
 func (s *service) exchange(ctx context.Context, code string) (string, error) {
 	if code == "" {
-		return "", errors.New("GitHub did not send an authorization code; turn on \"Request user authorization (OAuth) during installation\" in the GitHub App's settings")
+		return "", errNoAuthorizationCode
 	}
 	form := url.Values{"client_id": {s.cfg.ClientID}, "client_secret": {s.cfg.ClientSecret}, "code": {code}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.webBase+"/login/oauth/access_token", strings.NewReader(form.Encode()))

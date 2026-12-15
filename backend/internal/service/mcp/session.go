@@ -17,6 +17,11 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 )
 
+const (
+	errSessionClosed err = "session is closed"
+	errMissingParams err = `missing required "params"`
+)
+
 // Methods and notifications the server receives or sends.
 const (
 	methodInitialize                = "initialize"
@@ -197,7 +202,7 @@ func (ss *ServerSession) Notify(ctx context.Context, method string, params any) 
 		return err
 	}
 	if ss.isClosed() {
-		return errors.New("session is closed")
+		return errSessionClosed
 	}
 	return ss.out.send(ctx, msg)
 }
@@ -222,7 +227,7 @@ func (ss *ServerSession) call(ctx context.Context, method string, params any) (j
 	ss.mu.Lock()
 	if ss.closed {
 		ss.mu.Unlock()
-		return nil, errors.New("session is closed")
+		return nil, errSessionClosed
 	}
 	ss.calls[id] = ch
 	ss.mu.Unlock()
@@ -317,7 +322,7 @@ func (ss *ServerSession) cancelRequest(raw any) {
 	}
 }
 
-var errCancelledByClient = errors.New("request cancelled by the client")
+const errCancelledByClient err = "request cancelled by the client"
 
 // errRejected is a message the transport could not deliver. It does not
 // break the session.
@@ -643,7 +648,7 @@ func initializeMethod() methodInfo {
 			}
 		}
 		if p == nil {
-			return nil, errors.New(`missing required "params"`)
+			return nil, errMissingParams
 		}
 		return p, nil
 	}

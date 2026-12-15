@@ -6,7 +6,6 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -51,7 +50,7 @@ const (
 
 // ErrDisabled is returned when postgres.enabled is false: the only case in
 // which the app may run on SQLite instead.
-var ErrDisabled = errors.New("postgres repository is not enabled")
+const ErrDisabled err = "postgres repository is not enabled"
 
 var (
 	openDB = func(dsn string) (*gorm.DB, error) {

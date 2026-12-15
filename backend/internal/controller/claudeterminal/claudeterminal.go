@@ -9,7 +9,6 @@ package claudeterminal
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/mustafaturan/monoflake"
@@ -18,6 +17,10 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlaunch"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+)
+
+const (
+	errLaunchNotReady err = "agent launch not ready"
 )
 
 // Sessions lists a workspace's sessions that have not finished.
@@ -69,7 +72,7 @@ const clearCommand = "/clear\r"
 
 // errNoClaudeCode is a workspace with no Claude Code in a terminal to type
 // into: no agent at all, or only others.
-var errNoClaudeCode = errors.New("no Claude Code session for this workspace")
+const errNoClaudeCode err = "no Claude Code session for this workspace"
 
 // Clear types /clear into the workspace's Claude Code. Only Claude Code is
 // asked: /clear is its command, and typing it at another agent, which may be
@@ -109,7 +112,7 @@ func (c Terminal) Prepare(ctx context.Context, prep entity.TerminalPrep) error {
 	}
 	opts := c.Options()
 	if opts == nil {
-		return unlessTyped(typed, errors.New("agent launch not ready"))
+		return unlessTyped(typed, errLaunchNotReady)
 	}
 	var switches []agentlaunch.ClaudeOptionRequest
 	ids := agentlaunch.ClaudeOptionRequest{UserID: monoflake.ID(c.userID).String(), WorkspaceID: monoflake.ID(c.workspaceID).String()}

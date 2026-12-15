@@ -115,20 +115,21 @@ func (r *ring) after(received int64) ([][]byte, bool) {
 	return append([][]byte(nil), r.frames[start:]...), true
 }
 
-var (
-	errGraceExpired = errors.New("the bridge did not come back within the grace window")
-	errBridgeBye    = errors.New("the bridge shut down")
-	errReplaced     = errors.New("the bridge started over on a new connection")
+const (
+	errGraceExpired err = "the bridge did not come back within the grace window"
+	errBridgeBye    err = "the bridge shut down"
+	errReplaced     err = "the bridge started over on a new connection"
 	// errServerShutdown ends every connection when this server goes away:
 	// the bridge reconnects to the next one, so nothing it held is over.
-	errServerShutdown = errors.New("the server is shutting down")
+	errServerShutdown err = "the server is shutting down"
 	// errAccountReleased ends an account's connections when the account
 	// moves to another instance, which carries its tasks on: like a
 	// shutdown, nothing it held is over, and nothing is said in its tasks.
-	errAccountReleased = errors.New("the account moved to another instance")
-	errNotResumable    = errors.New("too much was sent while the bridge was away to resume")
-	errSlowBridge      = errors.New("the bridge stopped reading")
-	errNewSocket       = errors.New("the bridge resumed on a new socket")
+	errAccountReleased err = "the account moved to another instance"
+	errNotResumable    err = "too much was sent while the bridge was away to resume"
+	errSlowBridge      err = "the bridge stopped reading"
+	errNewSocket       err = "the bridge resumed on a new socket"
+	errTextFramesOnly  err = "text frames only"
 )
 
 // engine is the ACP side of one connection (Task 5). run returns when the
@@ -352,7 +353,7 @@ func (c *connection) reader(ws *websocket.Conn) {
 		_ = ws.SetReadDeadline(time.Now().Add(c.timing.pong))
 		switch {
 		case kind != websocket.TextMessage:
-			c.closeSocket(ws, websocket.CloseUnsupportedData, "text frames only")
+			c.closeSocket(ws, websocket.CloseUnsupportedData, errTextFramesOnly)
 			return
 		case isControl(frame):
 			c.handleControl(frame)
@@ -500,9 +501,9 @@ func (c *connection) expireGrace(gen int) {
 	c.endLocked(errGraceExpired)
 }
 
-func (c *connection) closeSocket(ws *websocket.Conn, code int, text string) {
-	_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, text), time.Now().Add(writeWait))
-	c.detach(ws, errors.New(text))
+func (c *connection) closeSocket(ws *websocket.Conn, code int, reason error) {
+	_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason.Error()), time.Now().Add(writeWait))
+	c.detach(ws, reason)
 }
 
 // setStateLocked records the attached state and wakes dispatchState, which

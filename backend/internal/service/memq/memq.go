@@ -79,8 +79,6 @@ type (
 		failedJobs          int32
 		workers             int32
 	}
-
-	err string
 )
 
 const (
@@ -89,10 +87,6 @@ const (
 	ErrInvalidTaskHandler err = "invalid task handler"
 	ErrQueueClosed        err = "queue is closed"
 )
-
-func (e err) Error() string {
-	return string(e)
-}
 
 func New(p Params) (Service, error) {
 	s := &service{

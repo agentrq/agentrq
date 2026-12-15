@@ -7,7 +7,6 @@ package crud
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"time"
 
@@ -23,11 +22,11 @@ import (
 var followUpMetadata = datatypes.JSON(`{"followUp":true}`)
 
 // Why FollowUpTask refuses.
-var (
-	errFollowUpText     = errors.New("text is required")
-	errFollowUpAssignee = errors.New("the task is assigned to the human: a follow-up is for the agent's tasks; reply instead")
-	errFollowUpCron     = errors.New("the task is a schedule: follow up one of its runs instead")
-	errRateLimited      = errors.New("rate limit exceeded")
+const (
+	errFollowUpText     err = "text is required"
+	errFollowUpAssignee err = "the task is assigned to the human: a follow-up is for the agent's tasks; reply instead"
+	errFollowUpCron     err = "the task is a schedule: follow up one of its runs instead"
+	errRateLimited      err = "rate limit exceeded"
 )
 
 // IsFollowUp says whether a message is a follow-up FollowUpTask posted, from

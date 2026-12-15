@@ -5,7 +5,6 @@
 package oauthconsent
 
 import (
-	"errors"
 	"net"
 	"net/url"
 	"strings"
@@ -15,17 +14,17 @@ import (
 )
 
 // The reasons a redirect_uri is refused, worded for whoever reads the 400.
-var (
-	ErrRedirectMissing       = errors.New("invalid redirect_uri: required unless the client registered exactly one")
-	ErrRedirectNotRegistered = errors.New("invalid redirect_uri: not registered for this client_id")
-	ErrRedirectMalformed     = errors.New("invalid redirect_uri")
-	ErrRedirectFragment      = errors.New("invalid redirect_uri: must not contain a fragment")
-	ErrRedirectUserinfo      = errors.New("invalid redirect_uri: must not contain a user name or password")
-	ErrRedirectHost          = errors.New("invalid redirect_uri: host is not a valid hostname")
-	ErrRedirectRelative      = errors.New("invalid redirect_uri: relative path must start with /")
-	ErrRedirectScheme        = errors.New("invalid redirect_uri: unrecognized custom scheme; register the redirect_uri to use it")
-	ErrRedirectInsecure      = errors.New("invalid redirect_uri: https required for non-localhost")
-	ErrRedirectHostMismatch  = errors.New("invalid redirect_uri: host mismatch")
+const (
+	ErrRedirectMissing       err = "invalid redirect_uri: required unless the client registered exactly one"
+	ErrRedirectNotRegistered err = "invalid redirect_uri: not registered for this client_id"
+	ErrRedirectMalformed     err = "invalid redirect_uri"
+	ErrRedirectFragment      err = "invalid redirect_uri: must not contain a fragment"
+	ErrRedirectUserinfo      err = "invalid redirect_uri: must not contain a user name or password"
+	ErrRedirectHost          err = "invalid redirect_uri: host is not a valid hostname"
+	ErrRedirectRelative      err = "invalid redirect_uri: relative path must start with /"
+	ErrRedirectScheme        err = "invalid redirect_uri: unrecognized custom scheme; register the redirect_uri to use it"
+	ErrRedirectInsecure      err = "invalid redirect_uri: https required for non-localhost"
+	ErrRedirectHostMismatch  err = "invalid redirect_uri: host mismatch"
 )
 
 // CheckRedirectURI decides where an authorization response may go, and

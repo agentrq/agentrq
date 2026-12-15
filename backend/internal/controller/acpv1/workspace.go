@@ -6,7 +6,6 @@ package acpv1
 
 import (
 	"context"
-	"errors"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/agentlink"
 )
@@ -16,10 +15,10 @@ type TokenAuth interface {
 	WorkspaceForToken(ctx context.Context, token string) (workspaceID int64, userID string, err error)
 }
 
-var (
-	ErrUnauthorized = errors.New("not a workspace access token")
-	ErrForbidden    = errors.New("no access to this workspace")
-	ErrArchived     = errors.New("workspace is archived")
+const (
+	ErrUnauthorized err = "not a workspace access token"
+	ErrForbidden    err = "no access to this workspace"
+	ErrArchived     err = "workspace is archived"
 )
 
 // Workspace is the part of the workspace server this package uses, in

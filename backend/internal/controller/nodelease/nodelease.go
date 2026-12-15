@@ -34,10 +34,6 @@ const (
 	MaxNode = idgen.MaxNodes - 1
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	// ErrLeaseExpired is NextID refusing: the lease could have lapsed.
 	ErrLeaseExpired err = "idgen: this instance's node lease could have expired: refusing to mint an id"

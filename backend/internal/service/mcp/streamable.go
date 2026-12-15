@@ -26,6 +26,11 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 )
 
+const (
+	errMissingMethodHeader err = "missing required Mcp-Method header"
+	errStreamClosed        err = "stream not connected or already closed"
+)
+
 // The Streamable HTTP transport. A POST carries client messages and is
 // answered with an SSE stream of the responses, or 202 when it carried no
 // call. A stateful session's GET is the stream the server pushes on, and its
@@ -768,7 +773,7 @@ func checkStandardHeaders(header http.Header, msg jsonrpc.Message) error {
 	}
 	method := header.Get(headerMethod)
 	if method == "" {
-		return errors.New("missing required Mcp-Method header")
+		return errMissingMethodHeader
 	}
 	if method != r.Method {
 		return fmt.Errorf("header mismatch: Mcp-Method header value '%s' does not match body value '%s'", method, r.Method)
@@ -982,7 +987,7 @@ func (s *httpSession) send(ctx context.Context, msg jsonrpc.Message) error {
 		return fmt.Errorf("%w: write to closed stream", errRejected)
 	}
 	if closed && !isResponse {
-		return errors.New("session is closed")
+		return errSessionClosed
 	}
 	status := 0
 	if isResponse && st.modern {
@@ -1128,7 +1133,7 @@ func (st *stream) write(data []byte, answers jsonrpc.ID, status int) error {
 	}
 	defer st.finishIfDone()
 	if st.w == nil || st.closed {
-		return errors.New("stream not connected or already closed")
+		return errStreamClosed
 	}
 	if status != 0 && !st.started {
 		st.started = true

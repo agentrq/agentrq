@@ -56,12 +56,14 @@ const (
 	rawParallel = 8
 )
 
-var (
+const (
 	// ErrInvalidURL is a URL that is not a GitHub or GitLab repository link.
-	ErrInvalidURL = errors.New("invalid repository URL")
+	ErrInvalidURL err = "invalid repository URL"
 	// ErrNotFound is a repository or ref the host does not serve.
-	ErrNotFound = errors.New("repository not found")
+	ErrNotFound err = "repository not found"
+)
 
+var (
 	segmentPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 	// hostPattern is a host name with an optional port, and nothing else.
 	hostPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$`)
@@ -523,7 +525,7 @@ func (s *service) commitSHA(ctx context.Context, repo, ref string) string {
 }
 
 // errTooLarge is returned by limitedReader once its budget is spent.
-var errTooLarge = errors.New("too large")
+const errTooLarge err = "too large"
 
 type limitedReader struct {
 	r    io.Reader

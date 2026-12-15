@@ -9,7 +9,6 @@ package slack
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,6 +19,11 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 	zlog "github.com/rs/zerolog/log"
+)
+
+const (
+	errParseForm          err = "failed to parse form"
+	errInvalidInteraction err = "invalid interaction payload"
 )
 
 // Params holds the dependencies for the Slack HTTP handler.
@@ -296,7 +300,7 @@ func readInteraction(r *http.Request, body []byte) (interaction, error) {
 	// Reconstruct request body for form parsing
 	r.Body = io.NopCloser(strings.NewReader(string(body)))
 	if err := r.ParseForm(); err != nil {
-		return in, errors.New("failed to parse form")
+		return in, errParseForm
 	}
 	payloadStr := r.FormValue("payload")
 	if payloadStr == "" {
@@ -304,7 +308,7 @@ func readInteraction(r *http.Request, body []byte) (interaction, error) {
 		payloadStr = string(body)
 	}
 	if err := json.Unmarshal([]byte(payloadStr), &in); err != nil {
-		return in, errors.New("invalid interaction payload")
+		return in, errInvalidInteraction
 	}
 	return in, nil
 }
@@ -320,7 +324,7 @@ func readCommand(r *http.Request, body []byte) (slashCommand, error) {
 	// Reconstruct request body for form parsing
 	r.Body = io.NopCloser(strings.NewReader(string(body)))
 	if err := r.ParseForm(); err != nil {
-		return slashCommand{}, errors.New("failed to parse form")
+		return slashCommand{}, errParseForm
 	}
 	return slashCommand{command: r.FormValue("command"), text: r.FormValue("text"), channelID: r.FormValue("channel_id")}, nil
 }

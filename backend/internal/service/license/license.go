@@ -24,6 +24,10 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
+const (
+	errNegativeLimit err = "the license key has a negative limit"
+)
+
 // Edition is what the server runs under.
 type Edition string
 
@@ -105,11 +109,11 @@ type (
 	}
 )
 
-var (
+const (
 	// ErrNoKey is a licensed edition without a key.
-	ErrNoKey = errors.New("no license key")
+	ErrNoKey err = "no license key"
 	// ErrNotCurrent is a genuine key that has ended, or not begun.
-	ErrNotCurrent = errors.New("the license key is not current")
+	ErrNotCurrent err = "the license key is not current"
 )
 
 // publicKey verifies license keys; its private key never leaves Contextual,
@@ -148,7 +152,7 @@ func Verify(token string, now time.Time) (*Key, error) {
 		return nil, fmt.Errorf("the license key is not genuine: %w", err)
 	}
 	if c.License.MaxUsers < 0 || c.License.MaxRunningAgentsPerUser < 0 {
-		return nil, errors.New("the license key has a negative limit")
+		return nil, errNegativeLimit
 	}
 	k := &Key{
 		Type: c.License.Type, ServerName: c.License.ServerName, AddOns: c.License.AddOns, Subject: c.Subject,

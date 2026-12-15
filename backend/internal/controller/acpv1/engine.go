@@ -18,15 +18,20 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-var (
-	errInitTimeout     = errors.New("the agent did not answer initialize")
-	errVersion         = errors.New("the agent speaks another ACP version")
-	errAuthUnavailable = errors.New("the agent needs a login AgentRQ cannot run")
-	errProcessExited   = errors.New("the agent process exited")
-	errNoSessionID     = errors.New("the agent opened a session with no id")
+const (
+	errInitTimeout     err = "the agent did not answer initialize"
+	errVersion         err = "the agent speaks another ACP version"
+	errAuthUnavailable err = "the agent needs a login AgentRQ cannot run"
+	errProcessExited   err = "the agent process exited"
+	errNoSessionID     err = "the agent opened a session with no id"
 	// errNoSessionToCarryOn is a cut turn whose session could not be taken up
 	// again: a new one would know nothing of what the agent was doing.
-	errNoSessionToCarryOn = errors.New("the cut turn's session could not be taken up again")
+	errNoSessionToCarryOn err = "the cut turn's session could not be taken up again"
+
+	// What refuse tells the bridge, ahead of the detail.
+	errUnreadableInitialize err = "the agent's initialize answer could not be read"
+	errSpeaksACP            err = "this agent speaks ACP"
+	errNeedsTerminalLogin   err = "the agent needs a terminal login"
 )
 
 // maxStderrLines is how much of the agent's stderr is kept for the log line
@@ -178,12 +183,11 @@ func (e *engineV1) handshake() error {
 	}
 	var r initializeResponse
 	if err := r.decode(raw); err != nil {
-		e.refuse("protocol_error", "the agent's initialize answer could not be read: "+err.Error(), websocket.ClosePolicyViolation)
+		e.refuse("protocol_error", fmt.Errorf("%w: %w", errUnreadableInitialize, err), websocket.ClosePolicyViolation)
 		return err
 	}
 	if r.ProtocolVersion != ProtocolVersion {
-		msg := fmt.Sprintf("this agent speaks ACP v%d; start it with --acp-version %d", r.ProtocolVersion, r.ProtocolVersion)
-		e.refuse("version_mismatch", msg, closeVersion)
+		e.refuse("version_mismatch", fmt.Errorf("%w v%d; start it with --acp-version %d", errSpeaksACP, r.ProtocolVersion, r.ProtocolVersion), closeVersion)
 		return errVersion
 	}
 	e.caps, e.authMethods = r.AgentCapabilities, r.AuthMethods
@@ -201,9 +205,9 @@ func (e *engineV1) handshake() error {
 // refuse tells the bridge why with an error frame, then closes with code. The
 // close frame carries only the error code: a close reason is capped at 123
 // bytes, and the message is often longer.
-func (e *engineV1) refuse(errCode, message string, code int) {
-	e.c.Control(control{Kind: "error", Error: errCode, Message: message})
-	e.c.endWith(code, errCode, errors.New(message))
+func (e *engineV1) refuse(errCode string, reason error, code int) {
+	e.c.Control(control{Kind: "error", Error: errCode, Message: reason.Error()})
+	e.c.endWith(code, errCode, reason)
 }
 
 // openIdleSession opens the session the first task adopts, which is also how
@@ -229,7 +233,7 @@ func (e *engineV1) openIdleSession() error {
 	select {
 	case err := <-result:
 		if errors.Is(err, errAuthUnavailable) {
-			e.refuse("auth_required", e.loginInstructions(), closeAuthRequired)
+			e.refuse("auth_required", e.loginRequired(), closeAuthRequired)
 			return err
 		}
 		if err != nil {
@@ -242,13 +246,12 @@ func (e *engineV1) openIdleSession() error {
 	}
 }
 
-func (e *engineV1) loginInstructions() string {
+func (e *engineV1) loginRequired() error {
 	agent := e.c.Meta().Agent
 	if agent == "" {
 		agent = "<agent>"
 	}
-	return "the agent needs a terminal login: run npx -y @agentrq/acp-gateway@latest --login --agent " + agent +
-		" on this machine, then start it again"
+	return fmt.Errorf("%w: run npx -y @agentrq/acp-gateway@latest --login --agent %s on this machine, then start it again", errNeedsTerminalLogin, agent)
 }
 
 // attach makes the agent visible: the link first, then everything it reported

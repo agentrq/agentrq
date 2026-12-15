@@ -5,7 +5,6 @@
 package idgen
 
 import (
-	"errors"
 	"fmt"
 	"net"
 
@@ -16,7 +15,7 @@ import (
 const MaxNodes = 1024
 
 // ErrNoMAC is [NodeFromMAC] finding no interface to derive a node id from.
-var ErrNoMAC = errors.New("idgen: no network interface with a MAC address")
+const ErrNoMAC err = "idgen: no network interface with a MAC address"
 
 // NodeFromMAC derives a node id from this machine's MAC address, for an
 // instance whose node id is not configured.

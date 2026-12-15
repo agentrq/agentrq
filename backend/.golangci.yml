@@ -1,7 +1,8 @@
-# Layer rules, checked in CI by the "Lint layers" job. Only the linters
-# below run: the rest of golangci-lint's defaults find old issues this file
-# is not about. Scoped to cluster mode's packages for now, which follow the
-# rules in full; widen the globs as other areas are moved into the layers.
+# Layer rules and the errors.New ban, checked in CI by the "Lint layers"
+# job. Only the linters below run: the rest of golangci-lint's defaults find
+# old issues this file is not about. The layer rules are scoped to cluster
+# mode's packages for now, which follow them in full; widen the globs as
+# other areas are moved into the layers.
 version: "2"
 
 linters:
@@ -84,8 +85,7 @@ linters:
 
   exclusions:
     rules:
-      # The errors.New ban covers cluster mode's packages for now.
-      - linters: [forbidigo]
-        path-except: 'internal/(app/cluster[a-z_]*\.go|controller/(cluster[a-z]*|ownedaccounts|nodelease)/|service/(cluster[a-z]*|pglisten)/|repository/(cluster[a-z]*|nodelease)/|handler/api/middleware/(clusteraccount|daemonaccount)/)'
+      # The errors.New ban covers all of the backend's own code, apart from
+      # its tests.
       - linters: [forbidigo]
         path: _test\.go

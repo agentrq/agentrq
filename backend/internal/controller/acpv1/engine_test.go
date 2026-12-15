@@ -714,7 +714,7 @@ func TestEngine(t *testing.T) {
 		if code := a.closeCode(); code != closeVersion {
 			t.Fatalf("socket closed with %d, want 4002", code)
 		}
-		if ctl := a.controlOf("error"); ctl.Error != "version_mismatch" || !strings.Contains(ctl.Message, "--acp-version 2") {
+		if ctl := a.controlOf("error"); ctl.Error != "version_mismatch" || ctl.Message != "this agent speaks ACP v2; start it with --acp-version 2" {
 			t.Fatalf("got %+v, want a version_mismatch naming --acp-version 2", ctl)
 		}
 	})
@@ -725,8 +725,8 @@ func TestEngine(t *testing.T) {
 		if code := a.closeCode(); code != websocket.ClosePolicyViolation {
 			t.Fatalf("socket closed with %d, want 1008", code)
 		}
-		if ctl := a.controlOf("error"); ctl.Error != "protocol_error" {
-			t.Fatalf("got %+v, want a protocol_error", ctl)
+		if ctl := a.controlOf("error"); ctl.Error != "protocol_error" || !strings.HasPrefix(ctl.Message, "the agent's initialize answer could not be read: ") {
+			t.Fatalf("got %+v, want a protocol_error saying the answer could not be read", ctl)
 		}
 	})
 
@@ -903,7 +903,7 @@ func TestEngine(t *testing.T) {
 			t.Fatalf("socket closed with %d, want 4003", code)
 		}
 		ctl := a.controlOf("error")
-		if ctl.Error != "auth_required" || !strings.Contains(ctl.Message, "npx -y @agentrq/acp-gateway@latest --login --agent example-agent") {
+		if ctl.Error != "auth_required" || ctl.Message != "the agent needs a terminal login: run npx -y @agentrq/acp-gateway@latest --login --agent example-agent on this machine, then start it again" {
 			t.Fatalf("got %+v, want auth_required naming the login command", ctl)
 		}
 	})

@@ -18,10 +18,6 @@ import (
 	"gorm.io/gorm"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	// ErrNoPool is a database whose pool cannot be had.
 	ErrNoPool err = "cluster: the node lease pool"

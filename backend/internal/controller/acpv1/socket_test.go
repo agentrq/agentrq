@@ -312,8 +312,18 @@ func TestSocket(t *testing.T) {
 		ws := dial(t, srv, "")
 		readFrame(t, ws)
 		_ = ws.WriteMessage(websocket.BinaryMessage, []byte{1, 2, 3})
-		if code := closeCodeOf(t, ws); code != websocket.CloseUnsupportedData {
-			t.Fatalf("the socket closed with %d, want 1003", code)
+		_ = ws.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var ce *websocket.CloseError
+		for {
+			if _, _, err := ws.ReadMessage(); err != nil {
+				if !errors.As(err, &ce) {
+					t.Fatalf("the socket failed with %v, want a close frame", err)
+				}
+				break
+			}
+		}
+		if ce.Code != websocket.CloseUnsupportedData || ce.Text != "text frames only" {
+			t.Fatalf("the socket closed with %d %q, want 1003 \"text frames only\"", ce.Code, ce.Text)
 		}
 	})
 

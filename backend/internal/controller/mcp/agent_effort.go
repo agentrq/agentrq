@@ -6,7 +6,6 @@ package mcp
 
 import (
 	"context"
-	"errors"
 	"slices"
 
 	"github.com/mustafaturan/monoflake"
@@ -17,10 +16,10 @@ import (
 )
 
 // Reasons a reasoning level cannot be selected.
-var (
-	ErrEffortSelectUnsupported = errors.New("the connected agent does not support choosing a reasoning level")
-	ErrEffortNotOffered        = errors.New("the connected agent does not offer that reasoning level")
-	ErrEffortSetNotDelivered   = errors.New("the connected agent could not be reached")
+const (
+	ErrEffortSelectUnsupported effortErr = "the connected agent does not support choosing a reasoning level"
+	ErrEffortNotOffered        effortErr = "the connected agent does not offer that reasoning level"
+	ErrEffortSetNotDelivered   effortErr = "the connected agent could not be reached"
 )
 
 // HandleAgentEffort records a session's reasoning level, keyed by transport

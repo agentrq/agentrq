@@ -18,24 +18,24 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-var (
+const (
 	// ErrAlreadyTeamMember is an address whose account is already in the team.
-	ErrAlreadyTeamMember = errors.New("an account with the address is already in the team")
+	ErrAlreadyTeamMember err = "an account with the address is already in the team"
 	// ErrInvitationCapReached is a team that created its most invitations in
 	// the window.
-	ErrInvitationCapReached = errors.New("the team's invitation cap is reached")
+	ErrInvitationCapReached err = "the team's invitation cap is reached"
 	// ErrUserInvitationCapReached is an inviter who created their most
 	// invitations in the window, across every team.
-	ErrUserInvitationCapReached = errors.New("the inviter's invitation cap is reached")
+	ErrUserInvitationCapReached err = "the inviter's invitation cap is reached"
 	// ErrTeamCapReached is an account already in the most teams one account
 	// may be in.
-	ErrTeamCapReached = errors.New("the account's team cap is reached")
+	ErrTeamCapReached err = "the account's team cap is reached"
 	// ErrInvitationPending is an address the team already has a pending
 	// invitation for.
-	ErrInvitationPending = errors.New("a pending invitation for the address exists")
+	ErrInvitationPending err = "a pending invitation for the address exists"
 	// ErrInvitationNotPending is an invitation already accepted, revoked or
 	// expired, or one whose inviter has left the team.
-	ErrInvitationNotPending = errors.New("invitation no longer pending")
+	ErrInvitationNotPending err = "invitation no longer pending"
 )
 
 // TeamVersionConflict is a team change made from a version another change

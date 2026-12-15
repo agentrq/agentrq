@@ -5,6 +5,7 @@
 package auth
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -715,5 +716,16 @@ func TestMCPTokenLifetimes(t *testing.T) {
 		if claims.Subject != "user-1" || !slices.Equal(claims.Audience, tc.audience) {
 			t.Errorf("%s token is for %s %v, want user-1 %v", name, claims.Subject, claims.Audience, tc.audience)
 		}
+	}
+}
+
+func TestASessionCheckRefusesARefreshToken(t *testing.T) {
+	s := NewTokenService(TokenConfig{APISecret: "api-secret", MCPSecret: "mcp-secret"})
+	refresh, err := s.CreateRefreshToken("u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ValidateSessionToken(refresh); !errors.Is(err, errNotSessionToken) {
+		t.Fatalf("ValidateSessionToken(refresh) = %v, want %v", err, errNotSessionToken)
 	}
 }

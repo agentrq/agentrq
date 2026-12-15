@@ -17,10 +17,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 // ErrList prefixes a list whose members cannot be decoded, with its epoch:
 // "list 3: ...".
 const ErrList err = "list"
