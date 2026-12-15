@@ -511,9 +511,29 @@ func TestRunServesTheLocalCertificateOverTLS(t *testing.T) {
 		t.Fatalf("TLS handshake: %v", err)
 	}
 	names := conn.ConnectionState().PeerCertificates[0].DNSNames
+	curve := conn.ConnectionState().CurveID
 	conn.Close()
 	if strings.Join(names, ",") != strings.Join(testDomains, ",") {
 		t.Errorf("served %v", names)
+	}
+	// Go's default key exchange, post-quantum hybrid included (#1895).
+	if curve != tls.X25519MLKEM768 {
+		t.Errorf("negotiated %v, want X25519MLKEM768", curve)
+	}
+	// Clients limited to one classic curve, or to TLS 1.2, still connect.
+	for _, cfg := range []*tls.Config{
+		{CurvePreferences: []tls.CurveID{tls.CurveP256}},
+		{CurvePreferences: []tls.CurveID{tls.CurveP521}},
+		{CurvePreferences: []tls.CurveID{tls.X25519}},
+		{MaxVersion: tls.VersionTLS12},
+	} {
+		cfg.ServerName, cfg.InsecureSkipVerify = "app.example.com", true
+		c, err := tls.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port), cfg)
+		if err != nil {
+			t.Errorf("curves %v, max version %x: %v", cfg.CurvePreferences, cfg.MaxVersion, err)
+			continue
+		}
+		c.Close()
 	}
 
 	// Plain HTTP redirects to HTTPS, for the app's own hosts only.
