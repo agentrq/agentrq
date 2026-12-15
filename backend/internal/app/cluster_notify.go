@@ -116,8 +116,12 @@ type clusterNotifier struct {
 	// apply runs a CRUD event's in-memory consumers; homeCRUD sets it, and
 	// the topic it reads, before start.
 	apply func(context.Context, entity.CRUDEvent)
-	topic pubsub.Service
-	sub   *pubsub.SubscribeResponse
+	// claimed lets go of what this instance holds for an account another
+	// instance claimed, once it left the owned set; the node sets it before
+	// start.
+	claimed func(account int64)
+	topic   pubsub.Service
+	sub     *pubsub.SubscribeResponse
 	// queues are the workers' queues, picked by notifyQueue.
 	queues [notifyWorkers]chan entity.ClusterNotice
 	// recent is read and written by the listener alone.
@@ -134,8 +138,9 @@ type clusterNotifier struct {
 func newClusterNotifier(origin string, owned ownedaccounts.Controller, m *clusterMetrics, store notifyStore, deliver func(int64, string, []byte)) *clusterNotifier {
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &clusterNotifier{origin: origin, owned: owned, metrics: m, store: store, deliver: deliver,
-		apply:  func(context.Context, entity.CRUDEvent) {},
-		recent: newRecentIDs(notifyRecentIDs), admitted: map[int64]struct{}{}, fencing: map[int64]*fenceWait{}, ctx: ctx, cancel: cancel}
+		apply:   func(context.Context, entity.CRUDEvent) {},
+		claimed: func(int64) {},
+		recent:  newRecentIDs(notifyRecentIDs), admitted: map[int64]struct{}{}, fencing: map[int64]*fenceWait{}, ctx: ctx, cancel: cancel}
 	for i := range f.queues {
 		f.queues[i] = make(chan entity.ClusterNotice, notifyQueueSize)
 	}
@@ -362,14 +367,15 @@ func (f *clusterNotifier) sendFence(account int64) {
 }
 
 // fenced admits the account a fence came back for, if it is one sent since
-// the account last joined and the account is still owned here. Another instance's fence
-// is not for this one.
+// the account last joined and the account is still owned here. Another
+// instance's fence is a claim: see claimedAway.
 func (f *clusterNotifier) fenced(n entity.ClusterNotice) {
-	if n.Origin != f.origin {
-		return
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if n.Origin != f.origin {
+		f.claimedAway(n)
+		return
+	}
 	w := f.fencing[n.Account]
 	if w == nil {
 		return
@@ -382,6 +388,27 @@ func (f *clusterNotifier) fenced(n entity.ClusterNotice) {
 		f.admitted[n.Account] = struct{}{}
 		f.metrics.notice(n.Kind, notifyApplied)
 	}
+}
+
+// claimedAway lets go of an account another instance fenced after this one
+// was admitted to it: that instance joined the account later, so the cluster
+// proxy sends it there now, and the proxy may skip a release. Only an
+// admitted account: a fence received before this instance's own came back
+// may have been committed before this instance joined. The account leaves
+// the owned set here, in the listener, before the next notice: those
+// committed before the claim were applied here, as the claimer drops them
+// behind its fence, and those after it are the claimer's alone. What this
+// instance holds for it goes after, as on a release. Under mu.
+func (f *clusterNotifier) claimedAway(n entity.ClusterNotice) {
+	if _, ok := f.admitted[n.Account]; !ok || !f.owned.Owns(n.Account) {
+		return
+	}
+	f.owned.Release(n.Account)
+	delete(f.admitted, n.Account)
+	delete(f.fencing, n.Account)
+	f.metrics.claimedAway()
+	zlog.Debug().Int64("account", n.Account).Str("by", n.Origin).Msg("[cluster] another instance claimed an account")
+	go f.claimed(n.Account)
 }
 
 // forget drops what admit knows of an account this instance let go of, once
