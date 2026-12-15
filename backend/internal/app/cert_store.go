@@ -5,13 +5,14 @@
 package app
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/server"
 )
+
+const errNoCertificateBucket err = "ssl.s3.bucket is required when ssl.s3.enabled is true"
 
 var newCertS3 = s3.NewFromConfig
 
@@ -23,7 +24,7 @@ func newCertStore(cfg s3.Config) (server.CertStore, error) {
 		return nil, nil
 	}
 	if strings.TrimSpace(cfg.Bucket) == "" {
-		return nil, errors.New("ssl.s3.bucket is required when ssl.s3.enabled is true")
+		return nil, errNoCertificateBucket
 	}
 	client, err := newCertS3(cfg)
 	if err != nil {

@@ -34,6 +34,8 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/smtp"
 )
 
+const errNotSealed err = "not a sealed secret"
+
 // addOnRepo is what an add-on's host reads.
 type addOnRepo interface {
 	SystemGetUser(ctx context.Context, id int64) (model.User, error)
@@ -433,7 +435,7 @@ func (s addOnServices) seal(plain string) (string, error) {
 func (s addOnServices) open(stored string) (string, error) {
 	nonce, sealed, ok := strings.Cut(stored, ":")
 	if !ok {
-		return "", errors.New("not a sealed secret")
+		return "", errNotSealed
 	}
 	return security.Decrypt(sealed, s.tokenKey, nonce)
 }

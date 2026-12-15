@@ -6,7 +6,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
@@ -21,6 +20,12 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/server"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
+)
+
+const (
+	errNoDatabase  err = "neither postgres nor sqlite must be enabled in config"
+	errNoAPISecret err = "auth: API JWT secret must be configured"
+	errNoMCPSecret err = "auth: MCP JWT secret must be configured"
 )
 
 // coreBlocks are the blocks the server reads itself, each with where in cfg
@@ -108,7 +113,7 @@ func openMigratedDatabase(c config.Service) (dbconn.DBConn, error) {
 		return nil, err
 	}
 	if db == nil {
-		return nil, errors.New("neither postgres nor sqlite must be enabled in config")
+		return nil, errNoDatabase
 	}
 	if err := withMigrationLock(db.Conn(context.Background()), migrateSchema); err != nil {
 		db.Close(context.Background())
@@ -193,10 +198,10 @@ func noStorage() (storage.Service, error) { return nil, nil }
 // checkJWTSecrets refuses a config missing either signing key.
 func checkJWTSecrets(cfg Config) error {
 	if cfg.Auth.APIJWTSecret == "" {
-		return errors.New("auth: API JWT secret must be configured")
+		return errNoAPISecret
 	}
 	if cfg.Auth.MCPJWTSecret == "" {
-		return errors.New("auth: MCP JWT secret must be configured")
+		return errNoMCPSecret
 	}
 	return nil
 }

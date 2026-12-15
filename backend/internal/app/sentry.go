@@ -5,7 +5,7 @@
 package app
 
 import (
-	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -30,7 +30,13 @@ const sentryFlushTimeout = 2 * time.Second
 var sentryTransport sentry.Transport
 
 // errSentryDSNRequired refuses Sentry turned on with nowhere to send.
-var errSentryDSNRequired = errors.New("sentry.dsn: required when sentry is enabled")
+const errSentryDSNRequired err = "sentry.dsn: required when sentry is enabled"
+
+// What checkSentry refuses, between the block's name and its detail.
+const (
+	errDSNRequiredWhen err = "dsn: required when"
+	errDSNInvalid      err = "dsn"
+)
 
 // checkSentry refuses an enabled config, of the block named, without a DSN
 // Sentry can parse.
@@ -39,10 +45,10 @@ func checkSentry(block string, c SentryConfig) error {
 		return nil
 	}
 	if c.DSN == "" {
-		return errors.New(block + ".dsn: required when " + block + " is enabled")
+		return fmt.Errorf("%s.%w %s is enabled", block, errDSNRequiredWhen, block)
 	}
 	if _, err := sentry.NewDsn(c.DSN); err != nil {
-		return errors.New(block + ".dsn: " + err.Error())
+		return fmt.Errorf("%s.%w: %w", block, errDSNInvalid, err)
 	}
 	return nil
 }
@@ -74,7 +80,7 @@ func startSentry(c SentryConfig, cfgSvc config.Service) error {
 		AttachStacktrace: true,
 		Transport:        sentryTransport,
 	}); err != nil {
-		return errors.New("sentry.dsn: " + err.Error())
+		return fmt.Errorf("sentry.%w: %w", errDSNInvalid, err)
 	}
 	return nil
 }
