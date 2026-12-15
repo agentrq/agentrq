@@ -17,7 +17,7 @@
  * the same way `startAgentPanel.test.js` does, so it costs no new dependency.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, h, ref } from 'vue'
 
 const push = vi.fn()
@@ -87,6 +87,14 @@ const { default: MachineDetailView } = await import('../src/views/MachineDetailV
 // said out loud, since this page renders no error of its own.
 const { useToasts } = await import('../src/composables/useToasts')
 
+// Every page mounted is unmounted after its test: the stream mock is shared, so
+// a page left mounted would read again on the next test's reconnect.
+const apps = []
+afterEach(() => {
+  while (apps.length) apps.pop().unmount()
+  connected.value = false
+})
+
 /** Let the page's own load() and the launch resolve. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 
@@ -94,6 +102,7 @@ async function mount() {
   const el = document.createElement('div')
   document.body.appendChild(el)
   const app = createApp({ render: () => h(MachineDetailView) })
+  apps.push(app)
   // A blocker renders its fix as a link; the real router is mocked away.
   app.component('RouterLink', {
     props: ['to'],
@@ -484,17 +493,53 @@ describe('MachineDetailView: an offline machine', () => {
 
 // Nothing replays a machine event sent while the stream was down.
 describe('MachineDetailView: the stream reconnecting', () => {
-  it('reads the machine again', async () => {
+  const offline = { ...MACHINE, online: false, lastSeenAt: new Date(Date.now() - 10 * 60_000).toISOString() }
+  const panel = (el) => el.querySelector('[data-test=machine-offline]')
+
+  afterEach(() => {
+    getMachine.mockImplementation(() => Promise.resolve({ machine: MACHINE }))
+  })
+
+  it('reads the machine again, and shows it back online', async () => {
+    getMachine.mockImplementation(() => Promise.resolve({ machine: offline }))
     const { el } = await mount()
     connected.value = true
     await settle()
-    const before = getMachine.mock.calls.length
+    expect(panel(el)).not.toBeNull()
 
+    getMachine.mockImplementation(() => Promise.resolve({ machine: MACHINE }))
+    connected.value = false
+    await settle()
+    expect(panel(el)).not.toBeNull()
+    connected.value = true
+    await settle()
+    expect(panel(el)).toBeNull()
+  })
+
+  // The re-read's answer predates an event that lands while it is in flight:
+  // written over it, the machine would show offline again until the next read.
+  it('keeps a live update that lands while it re-reads, and reads again', async () => {
+    getMachine.mockImplementation(() => Promise.resolve({ machine: offline }))
+    const { el } = await mount()
+    connected.value = true
+    await settle()
+
+    let answer
+    getMachine.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
     connected.value = false
     await settle()
     connected.value = true
     await settle()
-    expect(getMachine.mock.calls.length).toBeGreaterThan(before)
-    expect(el.textContent).toContain('workshop-pi')
+    const asked = getMachine.mock.calls.length
+
+    stream.handler({ type: 'machine.updated', payload: { id: 'm1', version: '0.9.5', online: true } })
+    await settle()
+    expect(panel(el)).toBeNull()
+
+    getMachine.mockImplementation(() => Promise.resolve({ machine: { ...MACHINE, version: '0.9.5' } }))
+    answer({ machine: offline })
+    await settle()
+    expect(panel(el)).toBeNull()
+    expect(getMachine).toHaveBeenCalledTimes(asked + 1)
   })
 })

@@ -35,6 +35,7 @@ import {
 import { launchTerminalSize } from './useLaunchTerminalSize'
 import { applyMachineEvent } from './useMachines'
 import { needsServe } from './useMachineFormat'
+import { freshReads } from './useStreamReconnect'
 
 /**
  * The machines that could take a session right now.
@@ -114,6 +115,7 @@ export function useWorkspaceAgentLaunch(deps = {}) {
   const loaded = ref(false)
   const error = ref('')
   const launching = ref(false)
+  const reads = freshReads()
 
   const machineId = ref('')
   const kind = ref(KINDS[0].id)
@@ -199,7 +201,7 @@ export function useWorkspaceAgentLaunch(deps = {}) {
     loading.value = true
     error.value = ''
     try {
-      const data = await fetchMachines()
+      const data = await reads.read(fetchMachines)
       machines.value = data?.machines ?? []
       if (!machineId.value) {
         const start = launchStart(workspace?.value?.id, launchableMachines(machines.value))
@@ -225,6 +227,7 @@ export function useWorkspaceAgentLaunch(deps = {}) {
     const id = event?.type === 'machine.updated' ? event.payload?.id : ''
     if (!id || !loaded.value) return
     const known = machines.value.find((m) => m.id === id)
+    reads.changed()
     if (!known || (event.payload.online && !known.online)) return load()
     machines.value = applyMachineEvent(machines.value, event)
   }

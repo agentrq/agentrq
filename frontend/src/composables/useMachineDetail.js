@@ -13,6 +13,7 @@
 import { ref, computed } from 'vue'
 import * as api from '../api'
 import { isSessionLive } from './useMachineFormat'
+import { freshReads } from './useStreamReconnect'
 
 /**
  * What an update to this machine will destroy, in words.
@@ -88,6 +89,7 @@ export function useMachineDetail(deps = {}) {
   const loading = ref(true)
   const error = ref('')
   const busy = ref(false)
+  const reads = freshReads()
 
   const liveSessions = computed(() => sessions.value.filter((s) => isSessionLive(s.status)))
 
@@ -99,7 +101,7 @@ export function useMachineDetail(deps = {}) {
     if (!quiet) loading.value = true
     error.value = ''
     try {
-      const [m, s] = await Promise.all([getMachine(machineId), fetchMachineSessions(machineId)])
+      const [m, s] = await reads.read(() => Promise.all([getMachine(machineId), fetchMachineSessions(machineId)]))
       machine.value = m?.machine ?? null
       sessions.value = s?.sessions ?? []
     } catch (e) {
@@ -216,6 +218,7 @@ export function useMachineDetail(deps = {}) {
       const payload = event.payload
       if (!payload?.id || payload.id !== machine.value?.id) return
       machine.value = { ...machine.value, ...payload }
+      reads.changed()
       return
     }
     if (event?.type !== 'session.updated') return
@@ -231,6 +234,7 @@ export function useMachineDetail(deps = {}) {
     if (isSessionLive(payload.status) === false && payload.status) {
       if (index !== -1) {
         sessions.value = sessions.value.filter((s) => s.id !== payload.id)
+        reads.changed()
       }
       return
     }
@@ -242,12 +246,14 @@ export function useMachineDetail(deps = {}) {
       // appeared while somebody was watching should still appear.
       if (payload.machineId === machine.value?.id) {
         sessions.value = [payload, ...sessions.value]
+        reads.changed()
       }
       return
     }
     const next = sessions.value.slice()
     next[index] = { ...next[index], ...payload }
     sessions.value = next
+    reads.changed()
   }
 
   return {

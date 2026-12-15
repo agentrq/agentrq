@@ -301,12 +301,17 @@ const files = computed(() => [...(skill.value?.files || [])].sort((a, b) => {
 }));
 const dirty = computed(() => !!editor.value && editor.value.content !== editor.value.original);
 
+// Reads overlap (a change, the stream reopening): only the latest may write.
+let skillSeq = 0;
+
 async function loadSkill() {
+  const mine = ++skillSeq;
   skillError.value = '';
   try {
-    skill.value = (await getTeamWorkspaceSkill(teamId.value, current.value.id, openId.value))?.skill || null;
+    const res = await getTeamWorkspaceSkill(teamId.value, current.value.id, openId.value);
+    if (mine === skillSeq) skill.value = res?.skill || null;
   } catch (err) {
-    skillError.value = err.message;
+    if (mine === skillSeq) skillError.value = err.message;
   }
 }
 

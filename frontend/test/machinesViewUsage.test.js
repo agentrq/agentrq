@@ -15,14 +15,16 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }))
 const connected = ref(false)
+const stream = { handler: null }
 vi.mock('../src/useEventBus', () => ({
-  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent() {}, isConnected: connected }),
+  useEventBus: () => ({ connect() {}, disconnect() {}, onEvent(fn) { stream.handler = fn }, isConnected: connected }),
 }))
 
 let machines = []
+const fetchMachines = vi.fn(() => Promise.resolve({ machines }))
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal()),
-  fetchMachines: () => Promise.resolve({ machines }),
+  fetchMachines: (...args) => fetchMachines(...args),
   createEnrolmentCode: () => Promise.resolve({ code: 'ABCD-EFGH' }),
   serverOrigin: () => Promise.resolve('https://agentrq.example'),
 }))
@@ -43,6 +45,7 @@ async function mount() {
 
 afterEach(() => {
   connected.value = false
+  fetchMachines.mockImplementation(() => Promise.resolve({ machines }))
   app?.unmount()
   document.body.innerHTML = ''
 })
@@ -139,5 +142,36 @@ describe('MachinesView: the stream reconnecting', () => {
     connected.value = true
     await settle()
     expect(el.textContent).toContain('spare-laptop')
+  })
+
+  // The re-read's answer predates a session that starts while it is in flight:
+  // written over it, the card would count one agent too few for good.
+  it('keeps a live change that lands while it re-reads, and reads again', async () => {
+    machines = [{ ...base, id: 'm1', name: 'box', sessions: 0 }]
+    const el = await mount()
+    connected.value = true
+    await settle()
+    const agents = () => el.querySelector('p.tabular-nums').parentElement.textContent.replace(/\s+/g, '')
+    expect(agents()).toBe('0agents')
+
+    let answer
+    fetchMachines.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    connected.value = false
+    await settle()
+    connected.value = true
+    await settle()
+    const asked = fetchMachines.mock.calls.length
+
+    stream.handler({ type: 'session.updated', payload: { id: 's1', machineId: 'm1', status: 'running' } })
+    await settle()
+    expect(agents()).toBe('1agent')
+
+    const stale = machines
+    machines = [{ ...base, id: 'm1', name: 'box', sessions: 1 }]
+    fetchMachines.mockImplementation(() => Promise.resolve({ machines }))
+    answer({ machines: stale })
+    await settle()
+    expect(agents()).toBe('1agent')
+    expect(fetchMachines).toHaveBeenCalledTimes(asked + 1)
   })
 })

@@ -538,12 +538,72 @@ describe("the team's Skills page", () => {
     connected.value = true;
     await settle();
     expect(api.listTeamWorkspaceSkills).toHaveBeenCalledTimes(1);
+    expect($$('[data-test=tws-row]')).toHaveLength(1);
+
+    api.listTeamWorkspaceSkills.mockResolvedValue({ skills: [deploy, { ...deploy, id: 's2', name: 'review' }] });
+    connected.value = false;
+    await settle();
+    expect($$('[data-test=tws-row]')).toHaveLength(1);
+    connected.value = true;
+    await settle();
+    expect(api.listTeamWorkspaceSkills).toHaveBeenCalledTimes(2);
+    expect($$('[data-test=tws-row]')).toHaveLength(2);
+  });
+
+  // Two reads of the open skill overlap (the stream reopening, a teammate's
+  // change): the older answer, or its failure, arriving last must not win.
+  it('shows the latest read of the open skill when two overlap', async () => {
+    await mount(SkillsView, { path: '/teams/tm1/skills' });
+    await click($('[data-test=tws-open]'));
+    connected.value = true;
+    await settle();
+
+    const answers = [];
+    api.getTeamWorkspaceSkill.mockImplementation(() => new Promise((resolve, reject) => answers.push({ resolve, reject })));
+    connected.value = false;
+    await settle();
+    connected.value = true;
+    await settle();
+    await send({ type: 'team.skill.updated', teamId: 'tm1', payload: { id: 's1' } });
+    expect(answers).toHaveLength(2);
+
+    const more = [...files, { path: 'notes.md', sizeBytes: 5, version: 1 }];
+    answers[1].resolve({ skill: { ...deploy, files: more } });
+    await settle();
+    answers[0].resolve({ skill: { ...deploy, files } });
+    await settle();
+    expect($$('[data-test=tws-file-open]').map(text)).toEqual(['SKILL.md', 'notes.md', 'scripts/run.sh']);
 
     connected.value = false;
     await settle();
     connected.value = true;
     await settle();
-    expect(api.listTeamWorkspaceSkills).toHaveBeenCalledTimes(2);
+    await send({ type: 'team.skill.updated', teamId: 'tm1', payload: { id: 's1' } });
+    answers[3].resolve({ skill: { ...deploy, files: more } });
+    await settle();
+    answers[2].reject(failure(500, 'older read failed'));
+    await settle();
+    expect($('[data-test=tws-skill-error]')).toBe(null);
+    expect($$('[data-test=tws-file-open]').map(text)).toEqual(['SKILL.md', 'notes.md', 'scripts/run.sh']);
+  });
+
+  it("says why the open skill could not be read again, and shows none the server no longer has", async () => {
+    await mount(SkillsView, { path: '/teams/tm1/skills' });
+    await click($('[data-test=tws-open]'));
+    connected.value = true;
+    await settle();
+
+    api.getTeamWorkspaceSkill.mockRejectedValueOnce(failure(500, 'the server is restarting'));
+    connected.value = false;
+    await settle();
+    connected.value = true;
+    await settle();
+    expect(text($('[data-test=tws-skill-error]'))).toBe('the server is restarting');
+
+    api.getTeamWorkspaceSkill.mockResolvedValueOnce({});
+    await send({ type: 'team.skill.updated', teamId: 'tm1', payload: { id: 's1' } });
+    expect($('[data-test=tws-skill-error]')).toBe(null);
+    expect($$('[data-test=tws-file-open]')).toHaveLength(0);
   });
 
   it('keeps unsaved edits when a teammate changes the open skill', async () => {

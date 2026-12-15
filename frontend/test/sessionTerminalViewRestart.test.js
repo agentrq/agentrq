@@ -33,10 +33,11 @@ vi.mock('../src/composables/useSessionRestart', async (importOriginal) => {
 })
 
 let session
+const getSession = vi.fn(() => Promise.resolve({ session }))
 const killSession = vi.fn()
 const launchAgent = vi.fn()
 vi.mock('../src/api', () => ({
-  getSession: () => Promise.resolve({ session }),
+  getSession: (...a) => getSession(...a),
   killSession: (...a) => killSession(...a),
   launchAgent: (...a) => launchAgent(...a),
   recordTelemetry: vi.fn(),
@@ -80,6 +81,7 @@ beforeEach(() => {
   killSession.mockReset().mockResolvedValue(true)
   launchAgent.mockReset().mockResolvedValue({ session: { id: 'sess-2' } })
   step = () => Promise.resolve()
+  getSession.mockReset().mockImplementation(() => Promise.resolve({ session }))
 })
 afterEach(() => {
   connected.value = false
@@ -239,5 +241,33 @@ describe('SessionTerminalView: the stream reconnecting', () => {
     connected.value = true
     await settle()
     expect(iconButton(STOP)).toBeNull()
+  })
+
+  // The re-read's answer predates the session ending while it is in flight:
+  // written over that, the page would offer to stop an agent long gone.
+  it('keeps an end that lands while it re-reads, and reads again', async () => {
+    await mount()
+    connected.value = true
+    await settle()
+
+    let answer
+    getSession.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+    connected.value = false
+    await settle()
+    connected.value = true
+    await settle()
+    const asked = getSession.mock.calls.length
+
+    streamHandler({ type: 'session.updated', payload: { id: 'sess-1', status: 'exited' } })
+    await settle()
+    expect(iconButton(STOP)).toBeNull()
+
+    const stale = session
+    session = { ...session, status: 'exited' }
+    getSession.mockImplementation(() => Promise.resolve({ session }))
+    answer({ session: stale })
+    await settle()
+    expect(iconButton(STOP)).toBeNull()
+    expect(getSession).toHaveBeenCalledTimes(asked + 1)
   })
 })

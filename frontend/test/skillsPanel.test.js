@@ -126,18 +126,26 @@ beforeEach(() => {
 describe('the Skills tab', () => {
   // Nothing replays a skill change sent while the stream was down.
   it('reads the skills again when the stream reconnects', async () => {
-    await mount();
+    const el = await mount();
     connected.value = true;
     await settle();
     expect(api.searchWorkspaceSkills).toHaveBeenCalledTimes(1);
     expect(api.listWorkspaceTeamSkills).toHaveBeenCalledTimes(1);
 
+    expect(card(el, 'shipping')).toBeUndefined();
+
+    // A skill added while the stream was down.
+    api.searchWorkspaceSkills.mockImplementation(() => Promise.resolve({
+      skills: [...SKILLS, { name: 'shipping', description: 'Use when shipping.', totalBytes: 10, sourceType: 'manual', enabled: true, workspaceEnabled: true, workspaceIds: ['ws1'] }],
+    }));
     connected.value = false;
     await settle();
+    expect(card(el, 'shipping')).toBeUndefined();
     connected.value = true;
     await settle();
     expect(api.searchWorkspaceSkills).toHaveBeenCalledTimes(2);
     expect(api.listWorkspaceTeamSkills).toHaveBeenCalledTimes(2);
+    expect(card(el, 'shipping')).toBeDefined();
   });
 
   it('lays every skill of the account out as cards, each leading to its own page', async () => {

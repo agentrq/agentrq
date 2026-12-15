@@ -24,3 +24,28 @@ export function useStreamReconnect(isConnected, reread) {
     opened = true
   })
 }
+
+/**
+ * Reads that a live event can overtake.
+ *
+ * An answer holds what the server had when the read was sent, so an event
+ * applied while it was in flight is newer, and writing the answer over it
+ * would roll the view back. Call `changed()` for each event the view applies;
+ * `read(fetch)` fetches again until no event came in meanwhile, which costs
+ * at most one request per event.
+ */
+export function freshReads() {
+  let changes = 0
+  return {
+    changed() {
+      changes += 1
+    },
+    async read(fetch) {
+      for (;;) {
+        const seen = changes
+        const answer = await fetch()
+        if (seen === changes) return answer
+      }
+    },
+  }
+}

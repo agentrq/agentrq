@@ -13,6 +13,7 @@
 
 import { ref, computed } from 'vue'
 import * as api from '../api'
+import { freshReads } from './useStreamReconnect'
 
 /**
  * Fold a live update into a machine.
@@ -86,6 +87,7 @@ export function useMachines(deps = {}) {
   const loading = ref(true)
   const error = ref('')
   const enrolmentCode = ref(null)
+  const reads = freshReads()
   const origin = ref('')
 
   // Which sessions this page believes are live, so a session event can step
@@ -112,7 +114,7 @@ export function useMachines(deps = {}) {
     if (!quiet) loading.value = true
     error.value = ''
     try {
-      const data = await fetchMachines()
+      const data = await reads.read(fetchMachines)
       machines.value = data?.machines ?? []
     } catch (e) {
       error.value = e?.message || 'Failed to load machines'
@@ -186,6 +188,7 @@ export function useMachines(deps = {}) {
         return checkEnrolled(id)
       }
       machines.value = applyMachineEvent(machines.value, event)
+      reads.changed()
       return
     }
     if (event?.type === 'session.updated') {
@@ -197,7 +200,9 @@ export function useMachines(deps = {}) {
       if (!id) return
 
       const wasLive = liveSessions.has(id)
-      machines.value = applySessionEventToMachines(machines.value, event, wasLive)
+      const next = applySessionEventToMachines(machines.value, event, wasLive)
+      if (next !== machines.value) reads.changed()
+      machines.value = next
 
       if (event.payload?.status === 'starting' || event.payload?.status === 'running') {
         liveSessions.add(id)
