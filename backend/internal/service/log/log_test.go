@@ -18,6 +18,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
+	"github.com/agentrq/agentrq/backend/internal/service/config"
 	configmocks "github.com/agentrq/agentrq/backend/internal/service/mocks/config"
 )
 
@@ -45,11 +46,26 @@ func TestSetupStampsEveryLine(t *testing.T) {
 			t.Errorf("log %s should carry %s once", line, field)
 		}
 	}
+	if strings.Contains(line, "pro_version") {
+		t.Errorf("log %s should carry no pro_version outside agentrq-pro", line)
+	}
 	var entry struct{ Time string }
 	if err := json.Unmarshal([]byte(line), &entry); err != nil {
 		t.Fatalf("log %s: %v", line, err)
 	}
 	if ts, err := time.Parse(time.RFC3339, entry.Time); err != nil || ts.Location() != time.UTC {
 		t.Errorf("time %q is not UTC (%v)", entry.Time, err)
+	}
+
+	config.ProVersion = "v0.3.5"
+	t.Cleanup(func() { config.ProVersion = "" })
+	Setup(cfg)
+	buf.Reset()
+	log.Logger = log.Logger.Output(&buf)
+	log.Info().Msg("started")
+	for _, field := range []string{`"version":"v0.13.2"`, `"pro_version":"v0.3.5"`} {
+		if strings.Count(buf.String(), field) != 1 {
+			t.Errorf("agentrq-pro's log %s should carry %s once", buf.String(), field)
+		}
 	}
 }
