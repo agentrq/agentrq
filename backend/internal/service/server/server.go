@@ -315,11 +315,8 @@ func (s *service) Run() error {
 			return s.currCert, nil
 		},
 		MinVersion: tls.VersionTLS12,
-		CurvePreferences: []tls.CurveID{
-			tls.CurveP521,
-			tls.CurveP384,
-			tls.CurveP256,
-		},
+		// No CurvePreferences: a list replaces Go's default, which keeps the
+		// NIST curves and adds X25519 and the post-quantum hybrids.
 		NextProtos: []string{"h2", "http/1.1"},
 	}
 
