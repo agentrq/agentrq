@@ -196,6 +196,32 @@ describe('TaskLinksPanel', () => {
     expect(lane.querySelector('[data-testid="task-links-title"]').className).toContain('truncate')
   })
 
+  it('titles a marked issue first mentioned by its bare URL from a later titled link', async () => {
+    fetchUser.mockResolvedValue({ addons: ['boards'] })
+    const url = `${window.location.origin}/teams/tm1/boards/B-7`
+    const { q } = mount({ body: url, messages: [{ text: `[Login fails](${url})` }] })
+    await settle()
+    q('task-links-toggle').click()
+    await settle()
+    const chips = q('task-links-issue').querySelectorAll('a')
+    expect(chips).toHaveLength(1)
+    expect(chips[0].querySelector('[data-testid="task-links-code"]').textContent).toBe('B-7')
+    expect(chips[0].querySelector('[data-testid="task-links-name"]').textContent).toBe('Login fails')
+  })
+
+  it('titles a marked project first mentioned by its bare URL from a later titled link', async () => {
+    fetchUser.mockResolvedValue({ addons: ['boards'] })
+    const url = `${window.location.origin}/teams/tm1/lanes/0kP3aRt7Qwz`
+    const { q } = mount({ body: url, messages: [{ text: `[Website](${url})` }] })
+    await settle()
+    q('task-links-toggle').click()
+    await settle()
+    const chips = q('task-links-project').querySelectorAll('a')
+    expect(chips).toHaveLength(1)
+    expect(chips[0].querySelector('[data-testid="task-links-code"]')).toBeNull()
+    expect(chips[0].querySelector('[data-testid="task-links-title"]').textContent).toBe('Website')
+  })
+
   it('lists an add-on\'s page as any other while the add-on is off', async () => {
     const { q } = mount({ body: `${window.location.origin}/teams/tm1/boards/B-42`, messages: [] })
     await settle()

@@ -238,7 +238,9 @@ export function taskLinks(task, { origin, taskId, panoDocs = [], linkPaths = [] 
     if (listed) {
       // A bare mention came first: a later one's title replaces the name made up for it.
       if (titled && !listed.titled) {
-        listed.entry.label = found.label;
+        // A marked chip draws `code` and `name`, not `label`.
+        const { label, code, name } = found;
+        Object.assign(listed.entry, found.mark ? { label, code, name } : { label });
         listed.titled = true;
       }
       continue;
