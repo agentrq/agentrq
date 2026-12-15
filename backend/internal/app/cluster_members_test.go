@@ -40,6 +40,8 @@ var errFlaky = errors.New("flaky: refused")
 type flakyDB struct {
 	*sql.DB
 	failExec, failQuery, failBegin, failConn atomic.Bool
+	// oldServer makes the server version read say Postgres 13.
+	oldServer atomic.Bool
 }
 
 func (f *flakyDB) ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error) {
@@ -54,6 +56,9 @@ func (f *flakyDB) QueryRowContext(ctx context.Context, q string, args ...any) *s
 		done, cancel := context.WithCancel(ctx)
 		cancel()
 		return f.DB.QueryRowContext(done, q, args...)
+	}
+	if q == sqlMembersServerVersion && f.oldServer.Load() {
+		return f.DB.QueryRowContext(ctx, `SELECT 130022`)
 	}
 	return f.DB.QueryRowContext(ctx, q, args...)
 }
@@ -784,6 +789,11 @@ func TestMembersTablesFailures(t *testing.T) {
 		t.Errorf("no version: %v", err)
 	}
 	pool.failQuery.Store(false)
+	pool.oldServer.Store(true)
+	if _, err := newMembership(context.Background(), pool, self, fastMembers, m, func() {}, func() {}); err == nil || !strings.Contains(err.Error(), "Postgres 14 or later") {
+		t.Errorf("Postgres 13 started: %v", err)
+	}
+	pool.oldServer.Store(false)
 	if err := membersServerSupported(130022); err == nil || !strings.Contains(err.Error(), "Postgres 14 or later") {
 		t.Errorf("Postgres 13: %v", err)
 	}
