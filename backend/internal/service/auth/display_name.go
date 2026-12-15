@@ -5,7 +5,6 @@
 package auth
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -17,7 +16,7 @@ import (
 const DisplayNameMaxRunes = 80
 
 // ErrInvalidDisplayName is wrapped by every error ValidateDisplayName returns.
-var ErrInvalidDisplayName = errors.New("invalid name")
+const ErrInvalidDisplayName err = "invalid name"
 
 // ValidateDisplayName checks a name before the consent page shows it — a
 // client's self-declared RFC 7591 "client_name", or a workspace's name — and

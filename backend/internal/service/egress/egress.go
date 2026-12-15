@@ -13,7 +13,6 @@
 package egress
 
 import (
-	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -22,6 +21,10 @@ import (
 
 	zlog "github.com/rs/zerolog/log"
 )
+
+type err string
+
+func (e err) Error() string { return string(e) }
 
 // Settings are the proxies in effect: HTTPSProxy carries https targets,
 // HTTPProxy plain http ones, and NoProxy lists the hosts reached directly.
@@ -33,7 +36,7 @@ type Settings struct {
 
 // ErrBadProxy is a proxy setting that cannot be used. Its message never
 // repeats the setting, which may hold a password.
-var ErrBadProxy = errors.New("unusable proxy setting")
+const ErrBadProxy err = "unusable proxy setting"
 
 // Setup reads HTTPS_PROXY and HTTP_PROXY, upper case first as net/http has
 // it, and NO_PROXY; when neither name of one is set, ALL_PROXY (which net/http

@@ -7,10 +7,18 @@ package hookrunner
 import (
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
+)
+
+type err string
+
+func (e err) Error() string { return string(e) }
+
+const (
+	errVersionLength err = "version must be 1 to 32 characters"
+	errNoSecretInput err = "must declare a required secret input, which the hook checks"
 )
 
 // ABIVersion is the contract between the server and a hook: a WASI preview1
@@ -103,7 +111,7 @@ func (m Manifest) validate() error {
 	case !hookNameRe.MatchString(m.Name):
 		return fmt.Errorf("name %q must be lowercase letters, digits and -, starting with a letter, at most 64", m.Name)
 	case m.Version == "" || len(m.Version) > 32:
-		return errors.New("version must be 1 to 32 characters")
+		return errVersionLength
 	case len(m.Description) > maxTextSize:
 		return fmt.Errorf("description is over %d bytes", maxTextSize)
 	case m.Icon != "" && !validIcon(m.Icon):
@@ -128,7 +136,7 @@ func (m Manifest) validate() error {
 	// The URL's id is guessable; a secret the hook checks is what keeps a
 	// stranger from firing the account's events.
 	if !secret {
-		return errors.New("must declare a required secret input, which the hook checks")
+		return errNoSecretInput
 	}
 	clear(seen)
 	for _, e := range m.Events {

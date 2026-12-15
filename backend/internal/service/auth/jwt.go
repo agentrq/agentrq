@@ -6,12 +6,27 @@ package auth
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+)
+
+type err string
+
+func (e err) Error() string { return string(e) }
+
+const (
+	errNotRefreshToken           err = "not a refresh token"
+	errInvalidClientRegistration err = "invalid client registration token"
+	errConsentForAnotherRequest  err = "consent token was issued for a different authorization request"
+	errNotTerminalTicket         err = "not a terminal ticket"
+	errTicketForAnotherSession   err = "terminal ticket is for another session"
+	errNotBrowserTicket          err = "not a browser ticket"
+	errInvalidStateToken         err = "invalid state token"
+	errNotSessionToken           err = "not a session token"
+	errInvalidToken              err = "invalid token"
 )
 
 type ctxKey uint8
@@ -267,7 +282,7 @@ func (s *tokenService) ValidateRefreshToken(tokenStr string) (*Claims, error) {
 		return nil, err
 	}
 	if !HasAudience(claims, RefreshHumanAudience) {
-		return nil, errors.New("not a refresh token")
+		return nil, errNotRefreshToken
 	}
 	return claims, nil
 }
@@ -376,7 +391,7 @@ func (s *tokenService) ValidateClientRegistrationToken(tokenStr string) (*Client
 
 	claims, ok := token.Claims.(*ClientRegistrationClaims)
 	if !ok || !token.Valid {
-		return nil, errors.New("invalid client registration token")
+		return nil, errInvalidClientRegistration
 	}
 	return claims, nil
 }
@@ -411,7 +426,7 @@ func (s *tokenService) ValidateOAuthConsentToken(tokenStr, userID string, consen
 	}
 
 	if token.Claims.(*OAuthConsentClaims).OAuthConsent != consent {
-		return errors.New("consent token was issued for a different authorization request")
+		return errConsentForAnotherRequest
 	}
 	return nil
 }
@@ -471,10 +486,10 @@ func (s *tokenService) ValidateTerminalTicket(tokenStr, sessionID string) (*Clai
 		return nil, err
 	}
 	if !HasAudience(claims, TerminalTicketAudience) {
-		return nil, errors.New("not a terminal ticket")
+		return nil, errNotTerminalTicket
 	}
 	if sessionID == "" || !HasAudience(claims, sessionID) {
-		return nil, errors.New("terminal ticket is for another session")
+		return nil, errTicketForAnotherSession
 	}
 	return claims, nil
 }
@@ -500,7 +515,7 @@ func (s *tokenService) ValidateBrowserTicket(tokenStr string) (*Claims, error) {
 		return nil, err
 	}
 	if !HasAudience(claims, BrowserTicketAudience) {
-		return nil, errors.New("not a browser ticket")
+		return nil, errNotBrowserTicket
 	}
 	return claims, nil
 }
@@ -533,7 +548,7 @@ func (s *tokenService) ValidateOAuthStateToken(tokenStr, provider string) (strin
 
 	claims, ok := token.Claims.(*StateClaims)
 	if !ok || !token.Valid {
-		return "", errors.New("invalid state token")
+		return "", errInvalidStateToken
 	}
 	return claims.RedirectURL, nil
 }
@@ -547,7 +562,7 @@ func (s *tokenService) ValidateSessionToken(tokenStr string) (*Claims, error) {
 		return nil, err
 	}
 	if !HasAudience(claims, ActorHumanAudience) {
-		return nil, errors.New("not a session token")
+		return nil, errNotSessionToken
 	}
 	return claims, nil
 }
@@ -575,5 +590,5 @@ func (s *tokenService) validate(secret []byte, tokenStr string) (*Claims, error)
 		return claims, nil
 	}
 
-	return nil, errors.New("invalid token")
+	return nil, errInvalidToken
 }

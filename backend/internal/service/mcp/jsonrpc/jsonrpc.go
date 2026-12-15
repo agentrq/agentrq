@@ -14,6 +14,14 @@ import (
 	"strconv"
 )
 
+type err string
+
+func (e err) Error() string { return string(e) }
+
+const (
+	errEmptyBatch err = "empty batch"
+)
+
 // Standard JSON-RPC 2.0 error codes.
 const (
 	CodeParseError     = -32700
@@ -50,7 +58,7 @@ var (
 )
 
 // ErrNotHandled is a method nobody serves. It answers as ErrMethodNotFound.
-var ErrNotHandled = errors.New("JSON RPC not handled")
+const ErrNotHandled err = "JSON RPC not handled"
 
 // ToWire is the error object err is sent as: itself when it is one, otherwise
 // its message with the code of the *Error it wraps, if any (0 if none).
@@ -246,7 +254,7 @@ func DecodeBatch(data []byte) (msgs []Message, isBatch bool, err error) {
 	var raws []json.RawMessage
 	if json.Unmarshal(data, &raws) == nil {
 		if len(raws) == 0 {
-			return nil, true, errors.New("empty batch")
+			return nil, true, errEmptyBatch
 		}
 		for _, raw := range raws {
 			msg, err := Decode(raw)

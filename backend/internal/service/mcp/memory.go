@@ -7,7 +7,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"iter"
@@ -18,6 +17,8 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 )
+
+const errConnectionClosed err = "connection closed"
 
 // An in-process transport, and a client to drive a server over it: how a
 // server lists its own tools, and how tests talk to one without HTTP.
@@ -82,14 +83,14 @@ func (c *memConn) Write(ctx context.Context, msg jsonrpc.Message) error {
 	// A closed pipe takes nothing, even with room in its buffer.
 	select {
 	case <-c.t.closed:
-		return errors.New("connection closed")
+		return errConnectionClosed
 	default:
 	}
 	select {
 	case c.t.out <- decoded:
 		return nil
 	case <-c.t.closed:
-		return errors.New("connection closed")
+		return errConnectionClosed
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -366,7 +367,7 @@ func (cs *ClientSession) call(ctx context.Context, method string, params, result
 		}
 		return json.Unmarshal(resp.Result, result)
 	case <-cs.done:
-		return errors.New("connection closed")
+		return errConnectionClosed
 	case <-ctx.Done():
 		return ctx.Err()
 	}

@@ -5,10 +5,14 @@
 package mcp
 
 import (
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
+)
+
+const (
+	errCloseWithNoOpen err = "'}' with no '{'"
+	errOpenWithNoClose err = "'{' with no '}'"
 )
 
 // A resource template's URI template is RFC 6570 level 1: literal text and
@@ -33,12 +37,12 @@ func compileURITemplate(template string) (*regexp.Regexp, error) {
 			break
 		}
 		if rest[i] == '}' {
-			return nil, errors.New("'}' with no '{'")
+			return nil, errCloseWithNoOpen
 		}
 		b.WriteString(regexp.QuoteMeta(rest[:i]))
 		end := strings.IndexAny(rest[i+1:], "{}")
 		if end < 0 || rest[i+1+end] != '}' {
-			return nil, errors.New("'{' with no '}'")
+			return nil, errOpenWithNoClose
 		}
 		name := rest[i+1 : i+1+end]
 		if !varName.MatchString(name) {

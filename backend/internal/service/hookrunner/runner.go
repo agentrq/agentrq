@@ -76,7 +76,7 @@ func invalidModule(format string, a ...any) error {
 	return &InvalidModuleError{msg: fmt.Sprintf(format, a...)}
 }
 
-var errOutputTooLarge = errors.New("output too large")
+const errOutputTooLarge err = "output too large"
 
 type service struct {
 	rt             wazero.Runtime

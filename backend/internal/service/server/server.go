@@ -13,7 +13,6 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"fmt"
 	mathrand "math/rand/v2"
 	"net"
@@ -34,6 +33,16 @@ import (
 	"github.com/go-acme/lego/v4/providers/dns/cloudflare"
 	"github.com/go-acme/lego/v4/registration"
 	"github.com/mustafaturan/monoflake"
+)
+
+type err string
+
+func (e err) Error() string { return string(e) }
+
+const (
+	errNoDomain            err = "SSL enabled but domain is not set in config"
+	errCertificateNotReady err = "certificate not ready yet"
+	errCertificateStale    err = "certificate in the bucket is expiring or does not cover every domain"
 )
 
 type (
@@ -228,7 +237,7 @@ func (s *service) Run() error {
 	// ── SSL / HTTPS via Lego + Cloudflare DNS-01 ──────────────────────────
 	domain := strings.ToLower(s.cfg.Domain)
 	if domain == "" {
-		return errors.New("SSL enabled but domain is not set in config")
+		return errNoDomain
 	}
 	email := s.cfg.LetsencryptEmail
 	if email == "" {
@@ -294,7 +303,7 @@ func (s *service) Run() error {
 			s.certMu.RLock()
 			defer s.certMu.RUnlock()
 			if s.currCert == nil {
-				return nil, errors.New("certificate not ready yet")
+				return nil, errCertificateNotReady
 			}
 
 			// Ensure requested host is in our allowed list
@@ -461,7 +470,7 @@ func (s *service) restoreCertificate(ctx context.Context, certPath, keyPath stri
 		return err
 	}
 	if !s.certificateUsable(&cert, domains) {
-		return errors.New("certificate in the bucket is expiring or does not cover every domain")
+		return errCertificateStale
 	}
 	return s.installCertificate(certPath, keyPath, certPEM, keyPEM)
 }

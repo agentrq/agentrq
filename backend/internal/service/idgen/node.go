@@ -5,18 +5,21 @@
 package idgen
 
 import (
-	"errors"
 	"fmt"
 	"net"
 
 	"github.com/cespare/xxhash/v2"
 )
 
+type err string
+
+func (e err) Error() string { return string(e) }
+
 // MaxNodes is how many node ids monoflake tells apart: it keeps 10 bits.
 const MaxNodes = 1024
 
 // ErrNoMAC is [NodeFromMAC] finding no interface to derive a node id from.
-var ErrNoMAC = errors.New("idgen: no network interface with a MAC address")
+const ErrNoMAC err = "idgen: no network interface with a MAC address"
 
 // NodeFromMAC derives a node id from this machine's MAC address, for an
 // instance whose node id is not configured.
