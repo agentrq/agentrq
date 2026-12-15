@@ -26,6 +26,12 @@ const (
 	ErrMissingAppConfig err = "[config] app configuration must be provided in " + _configPath + "/<>.yaml file"
 )
 
+// ProVersion is the agentrq-pro release this server was built as, empty in a
+// plain AgentRQ build. agentrq-pro's Dockerfile sets it by this name with
+// -ldflags -X, which ignores a name it can't find: never rename or move it
+// here alone.
+var ProVersion string
+
 type (
 	// Service is a config service
 	Service interface {
