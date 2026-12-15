@@ -2,7 +2,7 @@
 
 Several instances behind the cluster proxy, which sends each account's
 requests to one instance. This note covers only the instance's side: what it
-serves, and the signed calls it accepts and makes.
+serves, and the signed calls it accepts.
 
 - **Off, nothing of it runs.** Every piece is built inside
   `if cfg.Cluster.Enabled` in `app.New` (`app/cluster.go`): no listener, no
@@ -35,10 +35,15 @@ serves, and the signed calls it accepts and makes.
   address**, so its middleware wraps *outside* `clientip`, which rewrites
   `RemoteAddr` to the client. It wraps the whole router, so the mux routes
   (SSE, WebSockets) are recorded as well as Fiber's.
-- **Calls to another instance** go through `service/clusterclient`, signed and
-  sent to the cluster proxy's `cluster.proxyUrl`, which hands each to the
-  account's owner. It never uses `HTTPS_PROXY` and never follows a redirect:
-  either would carry a signed internal call somewhere else.
+- **An instance dials only Postgres and S3**: never another instance, never
+  the cluster proxy, which alone calls instances. What crosses instances goes
+  through the database (below). `TestAClusterInstanceDialsOnlyPostgresAndS3`
+  records every connection the process opens while the cluster paths run: a
+  new outgoing call fails it, so put it behind the database instead.
+- **`ssl.enabled` is refused in cluster mode**: TLS is terminated in front of
+  the instances. Each would otherwise renew the same certificate on its own,
+  with no shared lock, and overwrite the others' copy in S3. With it off,
+  the internal address must avoid only `app.port`.
 - **Ping** (`GET /internal/v1/ping`) answers `{"instanceId","protocol"}`.
 - **Membership** (`app/cluster_members.go`), on Postgres only: a database
   handed to `New` that is not Postgres, in tests, runs without it.

@@ -21,7 +21,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
-	"github.com/agentrq/agentrq/backend/internal/service/clusterclient"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/gofiber/fiber/v3"
@@ -51,7 +50,7 @@ const testUnreachableDSN = "host=127.0.0.1 port=1 user=agentrq dbname=agentrq ss
 var unreachableStore = notifyStore{DSN: testUnreachableDSN}
 
 func clusterBlock(addr string) ClusterConfig {
-	return ClusterConfig{Enabled: true, InstanceID: "agentrq-0", InternalAddr: addr, UpstreamAddr: "127.0.0.1:8080", ProxyURL: "http://127.0.0.1:1", Secret: testClusterSecret}
+	return ClusterConfig{Enabled: true, InstanceID: "agentrq-0", InternalAddr: addr, UpstreamAddr: "127.0.0.1:8080", Secret: testClusterSecret}
 }
 
 func freeAddr(t *testing.T) string {
@@ -105,14 +104,13 @@ func TestClusterModeReadsItsEnvVars(t *testing.T) {
 	t.Setenv("AGENTRQ_INSTANCE_ID", "agentrq-3")
 	t.Setenv("AGENTRQ_CLUSTER_INTERNAL_ADDR", "10.0.0.5:9090")
 	t.Setenv("AGENTRQ_CLUSTER_UPSTREAM_ADDR", "10.0.0.5:8080")
-	t.Setenv("AGENTRQ_CLUSTER_PROXY_URL", "http://proxy.internal:9091")
 	t.Setenv("AGENTRQ_CLUSTER_SECRET", testClusterSecret)
 	t.Setenv("AGENTRQ_CLUSTER_SECRET_PREVIOUS", testClusterSecret+"-old")
 	cfg, err := LoadConfig(bundledConfig(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ClusterConfig{Enabled: true, InstanceID: "agentrq-3", InternalAddr: "10.0.0.5:9090", UpstreamAddr: "10.0.0.5:8080", ProxyURL: "http://proxy.internal:9091", Secret: testClusterSecret, SecretPrevious: testClusterSecret + "-old"}
+	want := ClusterConfig{Enabled: true, InstanceID: "agentrq-3", InternalAddr: "10.0.0.5:9090", UpstreamAddr: "10.0.0.5:8080", Secret: testClusterSecret, SecretPrevious: testClusterSecret + "-old"}
 	if cfg.Cluster != want {
 		t.Errorf("cluster = %+v", cfg.Cluster)
 	}
@@ -159,20 +157,10 @@ func TestCheckClusterNamesWhatIsMissing(t *testing.T) {
 		{name: "an upstream address without a port", env: map[string]string{"AGENTRQ_CLUSTER_UPSTREAM_ADDR": "10.0.0.5:"}, want: "cluster.upstreamAddr (AGENTRQ_CLUSTER_UPSTREAM_ADDR)"},
 		{name: "no port", env: map[string]string{"AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5"}, want: "cluster.internalAddr"},
 		{name: "no trusted proxies", env: map[string]string{"AGENTRQ_TRUSTED_PROXIES": " "}, want: "network.trustedProxies (AGENTRQ_TRUSTED_PROXIES)"},
-		{name: "the public port", env: map[string]string{"PORT": "3000", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:3000"}, want: "cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must not use a public port (3000)"},
-		{name: "the TLS port", env: map[string]string{"PORT": "3000", "AGENTRQ_SSL_ENABLED": "true", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:443"}, want: "must not use a public port (3000, 80, 443)"},
-		{name: "the plain port of TLS", env: map[string]string{"PORT": "3000", "AGENTRQ_SSL_ENABLED": "true", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:80"}, want: "must not use a public port"},
-		{name: "443 without TLS", env: map[string]string{"PORT": "3000", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:443"}},
-		{name: "no proxy", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": ""}, want: "cluster.proxyUrl (AGENTRQ_CLUSTER_PROXY_URL)"},
-		{name: "proxy not http", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "proxy.internal:9091"}, want: "cluster.proxyUrl"},
-		{name: "proxy not a URL", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://bad\x7f"}, want: "cluster.proxyUrl"},
+		{name: "the public port", env: map[string]string{"PORT": "3000", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:3000"}, want: "cluster.internalAddr (AGENTRQ_CLUSTER_INTERNAL_ADDR) must not use the public port (3000)"},
+		{name: "ssl on", env: map[string]string{"AGENTRQ_SSL_ENABLED": "true"}, want: "cluster: ssl.enabled (AGENTRQ_SSL_ENABLED) must be off in cluster mode: TLS is terminated in front of the instances, which obtain no certificates"},
+		{name: "443 and 80 are not the public port", env: map[string]string{"PORT": "3000", "AGENTRQ_CLUSTER_INTERNAL_ADDR": "10.0.0.5:443"}},
 		{name: "a 32-byte secret is enough", env: map[string]string{"AGENTRQ_CLUSTER_SECRET": strings.Repeat("s", 32), "AGENTRQ_CLUSTER_SECRET_PREVIOUS": strings.Repeat("p", 32)}},
-		{name: "proxy with a path", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://proxy.internal:9091/base"}, want: "cluster.proxyUrl (AGENTRQ_CLUSTER_PROXY_URL) must be an http(s) URL with no path"},
-		{name: "proxy with a query", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://proxy.internal:9091?x=1"}, want: "cluster.proxyUrl"},
-		{name: "proxy with a fragment", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://proxy.internal:9091#x"}, want: "cluster.proxyUrl"},
-		{name: "proxy with credentials", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://u:p@proxy.internal:9091"}, want: "cluster.proxyUrl"},
-		{name: "proxy with a trailing slash", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "http://proxy.internal:9091/"}},
-		{name: "https proxy", env: map[string]string{"AGENTRQ_CLUSTER_PROXY_URL": "https://proxy.internal"}},
 		{name: "store name in any case", change: map[string][]byte{"hooks": []byte(`{"storage":" S3 "}`)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -200,7 +188,6 @@ func checkClusterWith(t *testing.T, env map[string]string, change map[string][]b
 	t.Setenv("AGENTRQ_INSTANCE_ID", "agentrq-0")
 	t.Setenv("AGENTRQ_CLUSTER_INTERNAL_ADDR", "10.0.0.5:9090")
 	t.Setenv("AGENTRQ_CLUSTER_UPSTREAM_ADDR", "10.0.0.5:8080")
-	t.Setenv("AGENTRQ_CLUSTER_PROXY_URL", "http://proxy.internal:9091")
 	t.Setenv("AGENTRQ_CLUSTER_SECRET", testClusterSecret)
 	t.Setenv("AGENTRQ_TRUSTED_PROXIES", "10.0.0.2")
 	for k, v := range env {
@@ -502,11 +489,6 @@ func TestClusterModeOn(t *testing.T) {
 		t.Errorf("releases not exported as 2")
 	}
 
-	// The client for the proxy is built, and counts what it does.
-	if _, err := a.cluster.proxy.Route(context.Background(), clusterclient.Request{Account: testClusterAccount, Path: "/internal/v1/slack/events"}); err == nil {
-		t.Error("a call to a proxy that is not there succeeded")
-	}
-
 	if err := a.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +502,6 @@ func TestClusterModeOn(t *testing.T) {
 func TestClusterMetricsWithoutPrometheus(t *testing.T) {
 	m := newClusterMetrics(nil)
 	m.refused(clusterauth.ReasonSkew)
-	m.proxyCall("ok", time.Second)
 	m.slackStep(slackOwner)("/slack/events", "handled")
 	m.released(1, 1)
 	m.ownedSize(func() int { t.Error("read the size with no registry"); return 0 })
@@ -634,5 +615,29 @@ func TestShutdownGoesOnPastASlowInternalCall(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "drain http,cancel app context" {
 		t.Errorf("steps %v", got)
+	}
+}
+
+// With cluster mode off, ssl on is as it was: the config passes, the
+// cluster block left as cluster mode would refuse it included, and a single
+// instance starts with no cluster node.
+func TestSSLWithClusterModeOffIsUnchanged(t *testing.T) {
+	setConfigEnv(t)
+	t.Setenv("AGENTRQ_SSL_ENABLED", "true")
+	t.Setenv("AGENTRQ_CLUSTER_INTERNAL_ADDR", "10.0.0.5:443")
+	svc := bundledConfig(t)
+	cfg, err := LoadConfig(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.SSL.Enabled || cfg.Cluster.Enabled {
+		t.Fatalf("ssl %v, cluster %v", cfg.SSL.Enabled, cfg.Cluster.Enabled)
+	}
+	if err := checkConfig(svc); err != nil {
+		t.Errorf("ssl with cluster mode off refused: %v", err)
+	}
+	a := newTestApp(t, func(cfg *Config) { cfg.SSL.Enabled = true })
+	if a.cluster != nil {
+		t.Error("ssl with cluster mode off built a cluster node")
 	}
 }
