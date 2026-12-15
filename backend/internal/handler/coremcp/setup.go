@@ -89,7 +89,7 @@ func serverManifest(endpoint string) []byte {
 		Description: serverDescription,
 		WebsiteURL:  serverWebsiteURL,
 		Repository:  manifestRepo{URL: "https://github.com/agentrq/agentrq", Source: "github"},
-		Icons:       []manifestIcon{{Src: "https://agentrq.com/favicon.svg", MIMEType: "image/svg+xml", Sizes: []string{"any"}}},
+		Icons:       []manifestIcon{{Src: "https://agentrq.com/agentrq.png", MIMEType: "image/png", Sizes: []string{"512x512"}}},
 		Version:     config.Release(),
 		Remotes:     []manifestRemote{{Type: "streamable-http", URL: endpoint}},
 	}, "", "  ")

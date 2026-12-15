@@ -10,9 +10,9 @@
   },
   "icons": [
     {
-      "src": "https://agentrq.com/favicon.svg",
-      "mimeType": "image/svg+xml",
-      "sizes": ["any"]
+      "src": "https://agentrq.com/agentrq.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
     }
   ],
   "version": "0.25.2",
