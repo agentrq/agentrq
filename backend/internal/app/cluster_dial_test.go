@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/agentrq/agentrq/backend/addon"
+	"github.com/agentrq/agentrq/backend/internal/controller/clusternotify"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/handler/internalapi"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
@@ -319,7 +320,7 @@ ON CONFLICT (instance_id) DO UPDATE SET last_seen = now()`, peerPublic.addr(), p
 
 	// Heartbeats, and the members route: listed beside the other instance.
 	waitMembers(t, 20*time.Second, "a list in force naming both", func() bool {
-		if n.fenced.Load() {
+		if n.accounts.Fenced() {
 			return false
 		}
 		_, body := proxyCall(t, internal, http.MethodGet, "/internal/v1/members", "", nil)
@@ -331,8 +332,8 @@ ON CONFLICT (instance_id) DO UPDATE SET last_seen = now()`, peerPublic.addr(), p
 	elsewhere := testEventAccount + 5
 	a.bus.Publish(7, monoflake.ID(elsewhere).String(), eventbus.Event{Type: "task.updated", Payload: map[string]string{"id": "x"}})
 	waitUntil(t, "the event published", func() bool {
-		return noticeCount(n, entity.ClusterNoticeEvent, notifyPublished) == 1 &&
-			noticeCount(n, entity.ClusterNoticeEvent, notifyDroppedSelf) == 1
+		return noticeCount(a, entity.ClusterNoticeEvent, clusternotify.Published) == 1 &&
+			noticeCount(a, entity.ClusterNoticeEvent, clusternotify.DroppedSelf) == 1
 	})
 
 	// The Slack lookup.
@@ -361,7 +362,7 @@ ON CONFLICT (instance_id) DO UPDATE SET last_seen = now()`, peerPublic.addr(), p
 VALUES (1000, jsonb_build_array(jsonb_build_object('id', 'agentrq-1', 'upstreamAddr', $1::text, 'internalAddr', $2::text)), now(), now())`, peerPublic.addr(), peerInternal.addr()); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, "the fence", func() bool { return n.fenced.Load() })
+	waitUntil(t, "the fence", func() bool { return n.accounts.Fenced() })
 	// A tick or two fenced: the sweep runs again on each.
 	time.Sleep(2 * time.Second)
 

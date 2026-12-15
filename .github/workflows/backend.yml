@@ -56,6 +56,16 @@ jobs:
         run: go build ./...
         working-directory: backend
 
+      - name: Lint layers
+        # Only the layer rules in backend/.golangci.yml: depguard and the
+        # errors.New ban. After the mocks, which the tests it type-checks
+        # import.
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+          working-directory: backend
+          args: ./...
+
       - name: Test
         run: go test ./internal/...
         working-directory: backend
@@ -105,6 +115,8 @@ jobs:
         run: |
           go test ./internal/app/
           go test ./internal/repository/nodelease/ ./internal/controller/nodelease/
+          go test ./internal/repository/clustermembers/ ./internal/controller/clustermembers/
+          go test ./internal/repository/clusternotices/ ./internal/service/pglisten/ ./internal/controller/clusternotify/
           go test ./internal/repository/base/ -run 'TaskChanges|CountNewMessages|StatusChanges|EditMessage|AnswerCard'
         working-directory: backend
         env:

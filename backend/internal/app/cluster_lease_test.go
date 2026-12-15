@@ -31,14 +31,14 @@ func (heldNode) Failures() int64                { return 1 }
 // The lease's metrics: the node held, and failed renewals; none without a
 // lease or a registry.
 func TestNodeLeaseMetrics(t *testing.T) {
-	newClusterMetrics(nil).nodeLease(heldNode{})
+	clusterNodeLeaseMetrics(newClusterMetrics(nil), heldNode{})
 	reg := prometheus.NewRegistry()
 	m := newClusterMetrics(reg)
-	m.nodeLease(nil)
+	clusterNodeLeaseMetrics(m, nil)
 	if n, _ := testutil.GatherAndCount(reg, "agentrq_cluster_node"); n != 0 {
 		t.Fatalf("%d node gauges with no lease", n)
 	}
-	m.nodeLease(heldNode{})
+	clusterNodeLeaseMetrics(m, heldNode{})
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(`
 # HELP agentrq_cluster_node The idgen node number this instance holds in the database, leased or configured.
 # TYPE agentrq_cluster_node gauge

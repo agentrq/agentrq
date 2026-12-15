@@ -6,7 +6,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/livestream"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -20,12 +19,7 @@ import (
 // an account owned here. Every other consumer runs where the event was made,
 // once.
 func (n *clusterNode) homeCRUD(topic pubsub.Service, apply func(context.Context, entity.CRUDEvent)) error {
-	sub, err := topic.Subscribe(context.Background(), pubsub.SubscribeRequest{PubSubID: entity.PubSubTopicCRUD})
-	if err != nil {
-		return fmt.Errorf("cluster: subscribe the CRUD notifier: %w", err)
-	}
-	n.notify.topic, n.notify.sub, n.notify.apply = topic, sub, apply
-	return nil
+	return n.notify.HomeCRUD(topic, apply)
 }
 
 // supervisorListens is the supervisor's listens to tasks, as

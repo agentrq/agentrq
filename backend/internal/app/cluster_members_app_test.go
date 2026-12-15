@@ -16,12 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentrq/agentrq/backend/internal/controller/acpv1"
-	"github.com/agentrq/agentrq/backend/internal/controller/mcp"
-	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
+	"github.com/agentrq/agentrq/backend/internal/controller/clustermembers"
+	membersrepo "github.com/agentrq/agentrq/backend/internal/repository/clustermembers"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -84,7 +82,7 @@ func TestClusterMembersInTheApp(t *testing.T) {
 	}
 
 	// Fenced from the start: nothing recorded, no event applied.
-	if !n.fenced.Load() {
+	if !n.accounts.Fenced() {
 		t.Fatal("a new instance serves before a list names it")
 	}
 	n.owned.Record(account)
@@ -96,7 +94,7 @@ func TestClusterMembersInTheApp(t *testing.T) {
 	}
 
 	// Listed and in force, it serves.
-	waitMembers(t, 9*time.Second, "serving", func() bool { return !n.fenced.Load() })
+	waitMembers(t, 9*time.Second, "serving", func() bool { return !n.accounts.Fenced() })
 	code, body := internalCall(t, signer, addr, http.MethodGet, "/internal/v1/members", "", nil)
 	var got struct {
 		Now     time.Time `json:"now"`
@@ -137,14 +135,14 @@ func TestClusterMembersInTheApp(t *testing.T) {
 VALUES (1000, '[{"id": "elsewhere", "upstreamAddr": "e:1", "internalAddr": "e:2"}]', now(), now())`); err != nil {
 		t.Fatal(err)
 	}
-	waitMembers(t, 2*time.Second, "fenced", func() bool { return n.fenced.Load() })
+	waitMembers(t, 2*time.Second, "fenced", func() bool { return n.accounts.Fenced() })
 	if n.owned.Owns(account) || n.owned.Len() != 0 {
 		t.Error("a fenced instance still owns its account")
 	}
 	if code, _ := stamped(); code != http.StatusServiceUnavailable || n.owned.Owns(account) {
 		t.Errorf("a stamped request once fenced = %d", code)
 	}
-	if got := testutil.ToFloat64(n.metrics.fences.WithLabelValues(fenceNotListed)); got != 1 {
+	if got := clusterMetric(a, "agentrq_cluster_fences_total", `reason="`+clustermembers.FenceNotListed+`"`); got != 1 {
 		t.Errorf("fences{not_listed} = %v", got)
 	}
 	// Its accounts' held state is let go of in the background.
@@ -247,40 +245,17 @@ func TestClusterMembersJoinFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { unreachable.Close() })
-	if err := n.joinMembers(context.Background(), &flakyDB{DB: unreachable}, "a:1", "a:2", fastMembers); err == nil || n.members != nil {
+	if err := n.joinMembers(context.Background(), membersrepo.New(unreachable), "a:1", "a:2", clustermembers.Timings{}); err == nil || n.members != nil {
 		t.Errorf("no database: %v", err)
 	}
 	// Without membership a node drains nothing.
 	n.drain(context.Background())
 }
 
-// A fence lets go of every account's links and servers here, whether or
-// not the owned set named the account, and a sweep already running is not
-// started twice.
-func TestClusterFenceSweepsEverythingHeld(t *testing.T) {
-	workspaces := mcp.NewManager(func(workspaceID int64, userID string) *mcp.WorkspaceServer { return &mcp.WorkspaceServer{} })
-	workspaces.Get(1, "u1")
-	owned := ownedaccounts.New(nil)
-	m := newClusterMetrics(nil)
-	n := &clusterNode{metrics: m, owned: owned, held: clusterHeld{acp: acpv1.NewHub(), mcp: workspaces},
-		notify: newClusterNotifier("a", owned, m, notifyStore{}, nil)}
-	// An account owned and admitted: the fence forgets it, as a release does,
-	// so recorded again it waits for a fence of its own.
-	owned.Record(42)
-	n.notify.admitted[42] = struct{}{}
-	n.sweeping.Store(true)
-	n.fence()
-	if len(workspaces.Accounts()) != 1 || !n.fenced.Load() {
-		t.Fatal("a second sweep started while one runs")
-	}
-	if _, ok := n.notify.admitted[42]; ok || owned.Owns(42) {
-		t.Error("a fenced account is still admitted or owned")
-	}
-	n.sweeping.Store(false)
-	n.fence()
-	waitMembers(t, time.Second, "the sweep", func() bool { return len(workspaces.Accounts()) == 0 && !n.sweeping.Load() })
-	n.unfence()
-	if n.fenced.Load() {
-		t.Error("still fenced")
+// The membership tables are made under the lock migrations take, so a
+// start never migrates and creates them at once.
+func TestClusterMembersTablesUseTheMigrationLock(t *testing.T) {
+	if membersrepo.MigrationLockKey != migrationLockKey {
+		t.Errorf("the members tables lock %d, migrations %d", membersrepo.MigrationLockKey, migrationLockKey)
 	}
 }

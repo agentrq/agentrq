@@ -1,0 +1,91 @@
+# Layer rules, checked in CI by the "Lint layers" job. Only the linters
+# below run: the rest of golangci-lint's defaults find old issues this file
+# is not about. Scoped to cluster mode's packages for now, which follow the
+# rules in full; widen the globs as other areas are moved into the layers.
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - depguard
+    - forbidigo
+  settings:
+    depguard:
+      rules:
+        cluster-app-wires-only:
+          # internal/app wires cluster mode: it builds, starts and stops the
+          # pieces, and never runs SQL itself.
+          files:
+            - "**/internal/app/cluster*.go"
+            - "!$test"
+          deny:
+            - pkg: database/sql
+              desc: "SQL belongs in a repository (repository/cluster*)"
+            - pkg: github.com/jackc/pgx/v5
+              desc: "Postgres belongs in a repository or a service"
+        cluster-controllers:
+          # A controller works on entities, and is called by handlers, never
+          # the other way round.
+          files:
+            - "**/internal/controller/cluster*/**"
+            - "**/internal/controller/ownedaccounts/**"
+            - "**/internal/controller/nodelease/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq/backend/internal/handler
+              desc: "a controller never calls a handler"
+            - pkg: github.com/agentrq/agentrq/backend/internal/app
+              desc: "a controller never reaches into the wiring"
+            - pkg: github.com/agentrq/agentrq/backend/internal/controller
+              desc: "a controller reaches another through a small port of its own, wired in app"
+            - pkg: database/sql
+              desc: "a controller runs no SQL: use a repository"
+            - pkg: github.com/jackc/pgx/v5
+              desc: "a controller runs no SQL: use a repository or service"
+        cluster-services:
+          # A service has types of its own only.
+          files:
+            - "**/internal/service/cluster*/**"
+            - "**/internal/service/pglisten/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq/backend/internal/controller
+              desc: "a service never calls a controller"
+            - pkg: github.com/agentrq/agentrq/backend/internal/repository
+              desc: "a service never calls a repository"
+            - pkg: github.com/agentrq/agentrq/backend/internal/data
+              desc: "a service has types of its own only"
+            - pkg: github.com/agentrq/agentrq/backend/internal/handler
+              desc: "a service never calls a handler"
+            - pkg: github.com/agentrq/agentrq/backend/internal/app
+              desc: "a service never reaches into the wiring"
+        cluster-repositories:
+          # A repository takes and returns models and primitives.
+          files:
+            - "**/internal/repository/cluster*/**"
+            - "**/internal/repository/nodelease/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/agentrq/agentrq/backend/internal/data/entity
+              desc: "a repository works on models, never entities"
+            - pkg: github.com/agentrq/agentrq/backend/internal/controller
+              desc: "a repository never calls a controller"
+            - pkg: github.com/agentrq/agentrq/backend/internal/handler
+              desc: "a repository never calls a handler"
+            - pkg: github.com/agentrq/agentrq/backend/internal/service
+              desc: "a repository never calls a service"
+            - pkg: github.com/agentrq/agentrq/backend/internal/app
+              desc: "a repository never reaches into the wiring"
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^errors\.New$
+          msg: "errors are constants: type err string; const ErrX err = \"...\", and fmt.Errorf(\"%w: ...\", ErrX, v) for detail"
+
+  exclusions:
+    rules:
+      # The errors.New ban covers cluster mode's packages for now.
+      - linters: [forbidigo]
+        path-except: 'internal/(app/cluster[a-z_]*\.go|controller/(cluster[a-z]*|ownedaccounts|nodelease)/|service/(cluster[a-z]*|pglisten)/|repository/(cluster[a-z]*|nodelease)/|handler/api/middleware/(clusteraccount|daemonaccount)/)'
+      - linters: [forbidigo]
+        path: _test\.go
