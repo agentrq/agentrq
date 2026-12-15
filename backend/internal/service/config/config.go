@@ -27,8 +27,6 @@ const (
 )
 
 type (
-	err string
-
 	// Service is a config service
 	Service interface {
 		Populate(key string, cfg any) error
@@ -286,8 +284,4 @@ func mergeMaps(a, b map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
-}
-
-func (e err) Error() string {
-	return string(e)
 }

@@ -24,10 +24,6 @@ import (
 	membersrepo "github.com/agentrq/agentrq/backend/internal/repository/clustermembers"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	// ErrInstanceIDTaken is a beat that changed no row: another live
 	// instance beats under this id, at other addresses.

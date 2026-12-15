@@ -37,10 +37,6 @@ type ClusterConfig struct {
 	SecretPrevious string `yaml:"secretPrevious"`
 }
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 // The settings cluster mode refuses to start without, as operators read
 // them. Detail, such as the value refused, follows the constant.
 const (

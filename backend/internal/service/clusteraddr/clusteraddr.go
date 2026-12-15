@@ -21,10 +21,6 @@ import (
 	zlog "github.com/rs/zerolog/log"
 )
 
-type err string
-
-func (e err) Error() string { return string(e) }
-
 const (
 	// ErrDSNUnparsable is a DSN the driver cannot read. The parser's own
 	// error is never wrapped: it may quote the DSN, password and all.
