@@ -566,7 +566,8 @@ import { fetchUser, fetchWorkspaces, API_BASE_URL, TELEMETRY_UI_COPY_CODE, TELEM
 // The whole module, because the WebMCP catalogue mirrors it function for
 // function — naming each one here would be a second list to keep in step.
 import * as api from './api'
-import { addOnApi, addOnsOn } from './addons'
+import { addOnApi, addOnsOn, textLinks } from './addons'
+import { setTextLinks } from './utils/textLinks'
 import { useToasts } from './composables/useToasts'
 import { useEventBus } from './useEventBus'
 import { duplicateNotice, profileDisplay } from './composables/useProfileDisplay'
@@ -583,6 +584,7 @@ import {
   fileLinkFromEvent,
   panelLinkFromEvent,
   serverLinkFromEvent,
+  appLinkFromEvent,
   followFileLink,
   writeClipboard,
 } from './composables/useMarkdownLinks'
@@ -714,6 +716,14 @@ async function onMarkdownLinkActivate(event) {
     // Only a copy that worked: a refused clipboard is a failure to count, not
     // a use of the feature.
     if (copied.tone !== 'error') recordUiAction(code ? TELEMETRY_UI_COPY_CODE : TELEMETRY_UI_COPY_LINK, route)
+    return
+  }
+
+  // Bare text an add-on linked (an issue key) is a page of the app.
+  const appLink = appLinkFromEvent(event)
+  if (appLink) {
+    event.preventDefault()
+    router.push(appLink)
     return
   }
 
@@ -1321,6 +1331,8 @@ const loadUser = async () => {
     if (user.value?.id) {
       teamStore.load()
       loadTimeFormat()
+      // Bare text the add-ons that are on recognise, such as an issue key, links to its page.
+      setTextLinks(textLinks(addOnsOn(user.value)))
       const db = await connectCache(user.value.id)
       startRetentionSweep(db)
       offerWebMCPTools()

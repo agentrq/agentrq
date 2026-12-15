@@ -77,3 +77,6 @@ on `/admin/config`. Nothing is registered yet.
 - **`LicenseURL` must be https**: the admin page puts it in an `href`. So
   does a `mailto:` of `LicenseEmail` and `LicenseSubject`, which is why the
   email must be a bare address and the subject one line.
+- **A `textLinks` link is a relative path marked `data-app-link`, which
+  `App.vue` hands to the router.** An absolute URL breaks the desktop app,
+  and any other relative link is drawn as dead text on purpose.

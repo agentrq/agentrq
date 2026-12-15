@@ -91,6 +91,8 @@ export const boards = {
   triggerTargets: [board],
   // A board's page, listed with a task's issues.
   linkPaths: [{ kind: 'issue', pattern: /^\/teams\/([^/]+)\/boards\/(B-\d+)\/?$/ }],
+  // A bare card number, B-1 on board t1's page.
+  textLinks: [{ pattern: /B-\d+/, resolve: (m) => ({ to: `/teams/t1/boards/${m[0]}` }) }],
   webmcp: (kit) => ({
     teamPages: ['boards'],
     teamReads: (api) => ({ boards: ({ teamId }) => api.listBoards(teamId) }),
