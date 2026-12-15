@@ -142,22 +142,31 @@ func TestListFollowsTheLiveSet(t *testing.T) {
 
 	// Every list read before is still there as it was, the numbers follow
 	// one another, and each took effect Lead after its publication.
+	// A lock that changed hands, as a publish past its tick under load
+	// makes it, has its new holder clean up at once: the lists before the
+	// one in force go, never that one or a later one.
 	after := readLists(t, db)
-	for i, l := range before {
-		if after[i] != l {
-			t.Errorf("list %d changed: %+v, then %+v", l.Epoch, l, after[i])
+	first := after[0].Epoch
+	if cur := inForce(t, a); cur == nil || cur.Epoch < first {
+		t.Fatalf("the cleanup took the list in force: in force %v, lists from %d", cur, first)
+	}
+	for _, l := range before {
+		if l.Epoch >= first && after[l.Epoch-first] != l {
+			t.Errorf("list %d changed: %+v, then %+v", l.Epoch, l, after[l.Epoch-first])
 		}
 	}
 	for i, l := range after {
-		if l.Epoch != int64(i+1) || l.EffectiveAt.Sub(l.Published) != fastMembers.Lead {
+		if l.Epoch != first+int64(i) || l.EffectiveAt.Sub(l.Published) != fastMembers.Lead {
 			t.Errorf("list %d: %+v", i, l)
 		}
 		if i > 0 && !l.Published.After(after[i-1].EffectiveAt) && !l.Published.Equal(after[i-1].EffectiveAt) {
 			t.Errorf("list %d published while %d waited", l.Epoch, after[i-1].Epoch)
 		}
 	}
-	if n := a.metrics.published() + b.metrics.published() + c.metrics.published() + d.metrics.published(); n != len(after) {
-		t.Errorf("publishes counted %v, lists %d", n, len(after))
+	// Epochs run from 1 without a gap, so the newest is how many were
+	// published.
+	if n, last := a.metrics.published()+b.metrics.published()+c.metrics.published()+d.metrics.published(), after[len(after)-1].Epoch; int64(n) != last {
+		t.Errorf("publishes counted %v, lists %d", n, last)
 	}
 	if ok, _ := a.metrics.heartbeats(); ok < 10 {
 		t.Errorf("a's beats counted %v", ok)

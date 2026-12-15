@@ -350,7 +350,12 @@ func TestPGAListenerThatCannotSetUpRetries(t *testing.T) {
 // it after it joined and drops it, until its own fence comes back. From then
 // on, the new owner alone applies what is made for the account.
 func TestPGAHandoffNeverAppliesANoticeTwice(t *testing.T) {
-	pc := newPGCluster(t)
+	gate := &heldFences{origin: "agentrq-third", held: make(chan struct{}), let: make(chan struct{})}
+	pc := newPGCluster(t, func(p *Params) {
+		if p.Origin == gate.origin {
+			gate.Repository, p.Repository = p.Repository, gate
+		}
+	})
 	user := monoflake.ID(testEventAccount).String()
 	ownerCh := pc.owner.bus.Subscribe(0, user)
 	thirdCh := pc.third.bus.Subscribe(0, user)
@@ -366,8 +371,18 @@ func TestPGAHandoffNeverAppliesANoticeTwice(t *testing.T) {
 	pc.owner.owned.Release(testEventAccount)
 	pc.owner.Forget(testEventAccount)
 	pc.third.owned.Record(testEventAccount)
-	// The new owner's listener, behind, receives the notice only now.
+	// The new owner's listener, behind, receives the notice only now, before
+	// its own fence: one connection receives in commit order, and late was
+	// committed before the fence was sent. The gate holds the fence until
+	// then, or under load it could come back first, an order no listener
+	// sees.
+	select {
+	case <-gate.held:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the new owner sent no fence")
+	}
 	pc.third.receive(late)
+	close(gate.let)
 	nothingMore(t, thirdCh)
 	if got := pc.third.m.notice(entity.ClusterNoticeEvent, DroppedFenced); got != 1 {
 		t.Errorf("the new owner dropped %v notices behind its fence", got)
@@ -383,4 +398,25 @@ func TestPGAHandoffNeverAppliesANoticeTwice(t *testing.T) {
 	if got := pc.owner.m.notice(entity.ClusterNoticeEvent, Applied); got != 1 {
 		t.Errorf("the old owner applied %v", got)
 	}
+}
+
+// heldFences is a repository whose Notify holds origin's fences, once one
+// is held, until let is closed: a fence still on its way.
+type heldFences struct {
+	clusternotices.Repository
+	origin    string
+	held, let chan struct{}
+	once      sync.Once
+}
+
+func (r *heldFences) Notify(ctx context.Context, payload string) error {
+	if n := mapper.FromJSONToClusterNoticeEntity([]byte(payload)); n != nil && n.Kind == entity.ClusterNoticeFence && n.Origin == r.origin {
+		r.once.Do(func() { close(r.held) })
+		select {
+		case <-r.let:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return r.Repository.Notify(ctx, payload)
 }
