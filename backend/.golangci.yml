@@ -31,6 +31,7 @@ linters:
             - "**/internal/controller/cluster*/**"
             - "**/internal/controller/ownedaccounts/**"
             - "**/internal/controller/nodelease/**"
+            - "**/internal/controller/slackevents/**"
             - "!$test"
           deny:
             - pkg: github.com/agentrq/agentrq/backend/internal/handler
@@ -65,6 +66,7 @@ linters:
           files:
             - "**/internal/repository/cluster*/**"
             - "**/internal/repository/nodelease/**"
+            - "**/internal/repository/slackevents/**"
             - "!$test"
           deny:
             - pkg: github.com/agentrq/agentrq/backend/internal/data/entity

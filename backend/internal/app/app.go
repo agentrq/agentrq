@@ -46,6 +46,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/siteshare"
 	"github.com/agentrq/agentrq/backend/internal/controller/sitetools"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
+	"github.com/agentrq/agentrq/backend/internal/controller/slackevents"
 	"github.com/agentrq/agentrq/backend/internal/controller/taskagent"
 	"github.com/agentrq/agentrq/backend/internal/controller/team"
 	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
@@ -64,6 +65,7 @@ import (
 	handlerslack "github.com/agentrq/agentrq/backend/internal/handler/slack"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
+	slackeventsrepo "github.com/agentrq/agentrq/backend/internal/repository/slackevents"
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/cleanup"
@@ -1067,8 +1069,11 @@ func New(cfg Config) (*App, error) {
 			return nil, err
 		}
 	}
+	slackEvents := slackevents.New(slackevents.Params{Repository: slackeventsrepo.New(db)})
+	slackEvents.Start(appCtx)
 	handlerslack.New(handlerslack.Params{
 		SlackCtrl: slackCtrl,
+		Events:    slackEvents,
 		SlackSvc:  slackSvc,
 		TokenSvc:  tokenSvc,
 		BaseURL:   cfg.App.BaseURL,

@@ -16,6 +16,8 @@ import (
 	"strings"
 
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 	zlog "github.com/rs/zerolog/log"
@@ -33,10 +35,20 @@ type Params struct {
 	TokenSvc  auth.TokenService
 	BaseURL   string
 	Mux       *http.ServeMux
+	// Events, if set, claims each event before it runs, so a retry of one
+	// already run is answered and not run again. Nil, every delivery runs.
+	Events EventClaimer
 	// Wrap, if set, wraps the handler of each signed path (events, commands,
 	// interactions): cluster mode's Owner. Nil, the handlers are served as
 	// they are.
 	Wrap func(path string, h http.Handler) http.Handler
+}
+
+// EventClaimer claims a Slack event's delivery: slackevents.Controller.
+type EventClaimer interface {
+	// Claim reports whether delivery is the first of its event, the one to
+	// run it.
+	Claim(ctx context.Context, delivery entity.SlackEventDelivery) (bool, error)
 }
 
 // The paths Slack signs its requests to.
@@ -57,14 +69,14 @@ func New(p Params) {
 	if wrap == nil {
 		wrap = func(_ string, h http.Handler) http.Handler { return h }
 	}
-	p.Mux.Handle(PathEvents, wrap(PathEvents, eventsHandler(p.SlackSvc, p.SlackCtrl)))
+	p.Mux.Handle(PathEvents, wrap(PathEvents, eventsHandler(p.SlackSvc, p.SlackCtrl, p.Events)))
 	p.Mux.Handle(PathInteractions, wrap(PathInteractions, interactionsHandler(p.SlackSvc, p.SlackCtrl)))
 	p.Mux.Handle("/slack/oauth/callback", oauthCallbackHandler(p.SlackSvc, p.SlackCtrl, p.TokenSvc, p.BaseURL))
 	p.Mux.Handle(PathCommands, wrap(PathCommands, commandHandler(p.SlackSvc, p.SlackCtrl)))
 }
 
 // eventsHandler handles Slack Events API payloads.
-func eventsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.Handler {
+func eventsHandler(svc slacksvc.Service, ctrl slackctrl.Controller, events EventClaimer) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -94,6 +106,23 @@ func eventsHandler(svc slacksvc.Service, ctrl slackctrl.Controller) http.Handler
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]string{"challenge": payload.Challenge})
 			return
+		}
+
+		// Slack sends an event again when its answer is late, with the same
+		// event id: only the first delivery runs it, and the others are
+		// answered as if they had. A claim that fails is answered 503, for
+		// Slack to send the event again.
+		if events != nil {
+			first, err := events.Claim(r.Context(), mapper.FromSlackEventRequestToEntity(r.Header, body))
+			if err != nil {
+				zlog.Error().Err(err).Msg("[slack/events] claiming the event failed")
+				http.Error(w, "try again", http.StatusServiceUnavailable)
+				return
+			}
+			if !first {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 		}
 
 		// ACK immediately — Slack requires a response within 3 seconds
