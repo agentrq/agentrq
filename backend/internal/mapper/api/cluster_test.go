@@ -7,6 +7,7 @@ package api
 import (
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -26,95 +27,49 @@ func TestClusterResponses(t *testing.T) {
 	}
 }
 
-func TestClusterDeliverBody(t *testing.T) {
-	if got := string(FromClusterDeliverRequestEntityToHTTPRequest(entity.ClusterDeliverRequest{Account: 9, WorkspaceID: 42, Event: []byte(`{"type":"x"}`)})); got != `{"account":"9","workspaceId":"42","event":{"type":"x"}}` {
-		t.Errorf("with a workspace = %s", got)
-	}
-	if got := string(FromClusterDeliverRequestEntityToHTTPRequest(entity.ClusterDeliverRequest{Account: 9, Event: []byte(`{"type":"x"}`)})); got != `{"account":"9","event":{"type":"x"}}` {
-		t.Errorf("without = %s", got)
-	}
-}
-
-func TestClusterDeliverRequest(t *testing.T) {
-	read := func(body string) *entity.ClusterDeliverRequest {
-		t.Helper()
-		var got *entity.ClusterDeliverRequest
-		app := fiber.New()
-		app.Post("/", func(c fiber.Ctx) error {
-			got = FromHTTPRequestToClusterDeliverRequestEntity(c)
-			return nil
-		})
-		if _, err := app.Test(httptest.NewRequest("POST", "/", strings.NewReader(body))); err != nil {
-			t.Fatal(err)
-		}
-		return got
-	}
-	got := read("{\"account\":\"9\",\"workspaceId\":\"42\",\"event\":{ \"type\" :\n \"x\" }}")
-	if got == nil || got.Account != 9 || got.WorkspaceID != 42 || string(got.Event) != `{"type":"x"}` {
-		t.Errorf("a whole body = %+v", got)
-	}
-	if got := read(`{"account":"9","event":{"type":"x"}}`); got == nil || got.WorkspaceID != 0 {
-		t.Errorf("no workspace = %+v", got)
-	}
-	for name, body := range map[string]string{
-		"no account":       `{"event":{}}`,
-		"signed account":   `{"account":"+9","event":{}}`,
-		"zero account":     `{"account":"0","event":{}}`,
-		"not json":         `{`,
-		"bad workspace":    `{"account":"9","workspaceId":"-1","event":{}}`,
-		"no event":         `{"account":"9"}`,
-		"event not object": `{"account":"9","event":"x"}`,
+// Each kind of notice goes out with only its own fields, and reads back
+// as it was.
+func TestClusterNoticeRoundTrip(t *testing.T) {
+	for want, body := range map[*entity.ClusterNotice]string{
+		{ID: "x1", Origin: "agentrq-1", Account: 9, Kind: entity.ClusterNoticeEvent, WorkspaceID: 42, Event: []byte(`{"type":"x"}`)}:                                                                                                        `{"id":"x1","origin":"agentrq-1","account":"9","kind":"event","workspaceId":"42","event":{"type":"x"}}`,
+		{ID: "x2", Origin: "agentrq-1", Account: 9, Kind: entity.ClusterNoticeEvent, Event: []byte(`{"type":"x"}`)}:                                                                                                                         `{"id":"x2","origin":"agentrq-1","account":"9","kind":"event","event":{"type":"x"}}`,
+		{ID: "x3", Origin: "agentrq-1", Account: 9, Kind: entity.ClusterNoticeCRUD, CRUD: entity.CRUDEvent{Action: entity.ActionTaskAllowAllCommandsToggle, WorkspaceID: 42, UserID: 9, ResourceType: entity.ResourceTask, ResourceID: 77}}: `{"id":"x3","origin":"agentrq-1","account":"9","kind":"crud","workspaceId":"42","action":23,"resourceType":3,"resourceId":"77"}`,
+		{ID: "x4", Origin: "agentrq-1", Account: 9, Kind: entity.ClusterNoticeCRUD, CRUD: entity.CRUDEvent{Action: entity.ActionMessageCreate, UserID: 9, ResourceType: entity.ResourceMessage, ResourceID: 5}}:                             `{"id":"x4","origin":"agentrq-1","account":"9","kind":"crud","action":` + strconv.Itoa(int(entity.ActionMessageCreate)) + `,"resourceType":` + strconv.Itoa(int(entity.ResourceMessage)) + `,"resourceId":"5"}`,
+		{ID: "x6", Origin: "agentrq-1", Account: 9, Kind: entity.ClusterNoticeFence}:                                                                                                                                                        `{"id":"x6","origin":"agentrq-1","account":"9","kind":"fence"}`,
+		{ID: "x5", Origin: "agentrq-1", Account: 9, Kind: entity.ClusterNoticeCRUD, Row: 12}:                                                                                                                                                `{"id":"x5","origin":"agentrq-1","account":"9","kind":"crud","row":"12"}`,
 	} {
-		if got := read(body); got != nil {
-			t.Errorf("%s = %+v", name, got)
+		if got := string(FromClusterNoticeEntityToJSON(*want)); got != body {
+			t.Errorf("%s: sent %s, want %s", want.ID, got, body)
 		}
+		if got := FromJSONToClusterNoticeEntity([]byte(body)); got == nil || !reflect.DeepEqual(*got, *want) {
+			t.Errorf("%s: read %+v", want.ID, got)
+		}
+	}
+	// An event is read compact: it goes out as one SSE data line.
+	if got := FromJSONToClusterNoticeEntity([]byte(`{"id":"n","origin":"a","account":"9","kind":"event","event":{ "type" : "x" }}`)); got == nil || string(got.Event) != `{"type":"x"}` {
+		t.Errorf("an event with spaces = %+v", got)
 	}
 }
 
-func TestClusterCRUDBody(t *testing.T) {
-	ev := entity.CRUDEvent{Action: entity.ActionTaskAllowAllCommandsToggle, WorkspaceID: 42, UserID: 9, ResourceType: entity.ResourceTask, ResourceID: 77, Actor: entity.ActorHuman}
-	if got := string(FromClusterCRUDRequestEntityToHTTPRequest(entity.ClusterCRUDRequest{Origin: "agentrq-1", Event: ev})); got != `{"account":"9","origin":"agentrq-1","action":23,"workspaceId":"42","resourceType":3,"resourceId":"77"}` {
-		t.Errorf("with a workspace = %s", got)
-	}
-	ev.WorkspaceID = 0
-	if got := string(FromClusterCRUDRequestEntityToHTTPRequest(entity.ClusterCRUDRequest{Origin: "agentrq-1", Event: ev})); got != `{"account":"9","origin":"agentrq-1","action":23,"resourceType":3,"resourceId":"77"}` {
-		t.Errorf("without = %s", got)
-	}
-}
-
-func TestClusterCRUDRequest(t *testing.T) {
-	read := func(body string) *entity.ClusterCRUDRequest {
-		t.Helper()
-		var got *entity.ClusterCRUDRequest
-		app := fiber.New()
-		app.Post("/", func(c fiber.Ctx) error {
-			got = FromHTTPRequestToClusterCRUDRequestEntity(c)
-			return nil
-		})
-		if _, err := app.Test(httptest.NewRequest("POST", "/", strings.NewReader(body))); err != nil {
-			t.Fatal(err)
-		}
-		return got
-	}
-	got := read(`{"account":"9","origin":"agentrq-1","action":23,"workspaceId":"42","resourceType":3,"resourceId":"77"}`)
-	want := entity.ClusterCRUDRequest{Origin: "agentrq-1", Event: entity.CRUDEvent{Action: entity.ActionTaskAllowAllCommandsToggle, WorkspaceID: 42, UserID: 9, ResourceType: entity.ResourceTask, ResourceID: 77}}
-	if got == nil || *got != want {
-		t.Errorf("a whole body = %+v", got)
-	}
-	if got := read(`{"account":"9","origin":"a","action":1,"resourceType":3,"resourceId":"77"}`); got == nil || got.Event.WorkspaceID != 0 {
-		t.Errorf("no workspace = %+v", got)
-	}
+func TestClusterNoticeRefusesWhatItCannotRead(t *testing.T) {
 	for name, body := range map[string]string{
 		"not json":          `{`,
-		"no account":        `{"origin":"a","action":1,"resourceType":3,"resourceId":"77"}`,
-		"no origin":         `{"account":"9","action":1,"resourceType":3,"resourceId":"77"}`,
-		"no action":         `{"account":"9","origin":"a","resourceType":3,"resourceId":"77"}`,
-		"no resource type":  `{"account":"9","origin":"a","action":1,"resourceId":"77"}`,
-		"no resource":       `{"account":"9","origin":"a","action":1,"resourceType":3}`,
-		"bad workspace":     `{"account":"9","origin":"a","action":1,"workspaceId":"x","resourceType":3,"resourceId":"77"}`,
-		"negative resource": `{"account":"9","origin":"a","action":1,"resourceType":3,"resourceId":"-77"}`,
+		"no id":             `{"origin":"a","account":"9","kind":"event","event":{}}`,
+		"no origin":         `{"id":"n","account":"9","kind":"event","event":{}}`,
+		"no account":        `{"id":"n","origin":"a","kind":"event","event":{}}`,
+		"account zero":      `{"id":"n","origin":"a","account":"0","kind":"event","event":{}}`,
+		"signed account":    `{"id":"n","origin":"a","account":"+9","kind":"event","event":{}}`,
+		"unknown kind":      `{"id":"n","origin":"a","account":"9","kind":"slack","event":{}}`,
+		"bad row":           `{"id":"n","origin":"a","account":"9","kind":"event","row":"x"}`,
+		"bad workspace":     `{"id":"n","origin":"a","account":"9","kind":"event","workspaceId":"x","event":{}}`,
+		"no event":          `{"id":"n","origin":"a","account":"9","kind":"event"}`,
+		"an array event":    `{"id":"n","origin":"a","account":"9","kind":"event","event":[1]}`,
+		"no action":         `{"id":"n","origin":"a","account":"9","kind":"crud","resourceType":3,"resourceId":"77"}`,
+		"no resource type":  `{"id":"n","origin":"a","account":"9","kind":"crud","action":1,"resourceId":"77"}`,
+		"no resource":       `{"id":"n","origin":"a","account":"9","kind":"crud","action":1,"resourceType":3}`,
+		"negative resource": `{"id":"n","origin":"a","account":"9","kind":"crud","action":1,"resourceType":3,"resourceId":"-77"}`,
 	} {
-		if got := read(body); got != nil {
+		if got := FromJSONToClusterNoticeEntity([]byte(body)); got != nil {
 			t.Errorf("%s = %+v", name, got)
 		}
 	}

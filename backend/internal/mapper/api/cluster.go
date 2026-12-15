@@ -33,43 +33,6 @@ func FromClusterErrorToHTTPResponse(code string) []byte {
 	return b
 }
 
-// FromClusterDeliverRequestEntityToHTTPRequest is the body this instance
-// sends to have an event delivered at the account's owner.
-func FromClusterDeliverRequestEntityToHTTPRequest(rq entity.ClusterDeliverRequest) []byte {
-	body := view.ClusterDeliver{Account: strconv.FormatInt(rq.Account, 10), Event: rq.Event}
-	if rq.WorkspaceID != 0 {
-		body.WorkspaceID = strconv.FormatInt(rq.WorkspaceID, 10)
-	}
-	b, _ := json.Marshal(body)
-	return b
-}
-
-// FromHTTPRequestToClusterDeliverRequestEntity reads a delivered event's
-// body: the account, the event a JSON object. Nil if any of it is missing or
-// malformed. The handler checks the account against the signed one.
-func FromHTTPRequestToClusterDeliverRequestEntity(c fiber.Ctx) *entity.ClusterDeliverRequest {
-	var body view.ClusterDeliver
-	if err := json.Unmarshal(c.Body(), &body); err != nil {
-		return nil
-	}
-	account, ok := parseClusterID(body.Account)
-	if !ok {
-		return nil
-	}
-	var workspaceID int64
-	if body.WorkspaceID != "" {
-		if workspaceID, ok = parseClusterID(body.WorkspaceID); !ok {
-			return nil
-		}
-	}
-	// Compact, an event is one line: it is sent as one SSE data line.
-	var event bytes.Buffer
-	if json.Compact(&event, body.Event) != nil || event.Len() == 0 || event.Bytes()[0] != '{' {
-		return nil
-	}
-	return &entity.ClusterDeliverRequest{Account: account, WorkspaceID: workspaceID, Event: event.Bytes()}
-}
-
 // parseClusterID reads an id as the protocol writes it: a positive int64 in
 // decimal, with no sign.
 func parseClusterID(s string) (int64, bool) {
@@ -77,40 +40,57 @@ func parseClusterID(s string) (int64, bool) {
 	return n, err == nil && n > 0 && s[0] != '+'
 }
 
-// FromClusterCRUDRequestEntityToHTTPRequest is the body this instance sends
-// to have a CRUD event's in-memory consumers run at the account's owner.
-func FromClusterCRUDRequestEntityToHTTPRequest(rq entity.ClusterCRUDRequest) []byte {
-	ev := rq.Event
-	body := view.ClusterCRUD{
-		Account:      strconv.FormatInt(ev.UserID, 10),
-		Origin:       rq.Origin,
-		Action:       int(ev.Action),
-		ResourceType: int(ev.ResourceType),
-		ResourceID:   strconv.FormatInt(ev.ResourceID, 10),
-	}
-	if ev.WorkspaceID != 0 {
-		body.WorkspaceID = strconv.FormatInt(ev.WorkspaceID, 10)
+// FromClusterNoticeEntityToJSON is the notification sent for n.
+func FromClusterNoticeEntityToJSON(n entity.ClusterNotice) []byte {
+	body := view.ClusterNotice{ID: n.ID, Origin: n.Origin, Account: strconv.FormatInt(n.Account, 10), Kind: n.Kind}
+	switch {
+	case n.Row != 0:
+		body.Row = strconv.FormatInt(n.Row, 10)
+	case n.Kind == entity.ClusterNoticeFence:
+		// A fence is its header alone.
+	case n.Kind == entity.ClusterNoticeEvent:
+		body.WorkspaceID = formatClusterID(n.WorkspaceID)
+		body.Event = n.Event
+	default:
+		body.WorkspaceID = formatClusterID(n.CRUD.WorkspaceID)
+		body.Action = int(n.CRUD.Action)
+		body.ResourceType = int(n.CRUD.ResourceType)
+		body.ResourceID = strconv.FormatInt(n.CRUD.ResourceID, 10)
 	}
 	b, _ := json.Marshal(body)
 	return b
 }
 
-// FromHTTPRequestToClusterCRUDRequestEntity reads a forwarded CRUD event's
-// body: the account, the instance that made it, the resource and the
-// action. Nil if any of it is missing or malformed. The handler checks the
-// account against the signed one.
-func FromHTTPRequestToClusterCRUDRequestEntity(c fiber.Ctx) *entity.ClusterCRUDRequest {
-	var body view.ClusterCRUD
-	if err := json.Unmarshal(c.Body(), &body); err != nil {
+// formatClusterID writes an optional id: empty for none.
+func formatClusterID(id int64) string {
+	if id == 0 {
+		return ""
+	}
+	return strconv.FormatInt(id, 10)
+}
+
+// FromJSONToClusterNoticeEntity reads a notification: its id, origin,
+// account and kind, then either the row its body waits in, or the body
+// itself, an event a JSON object, a CRUD event its codes and ids; a fence has
+// none. Nil if any of it is missing or malformed.
+func FromJSONToClusterNoticeEntity(b []byte) *entity.ClusterNotice {
+	var body view.ClusterNotice
+	if err := json.Unmarshal(b, &body); err != nil || body.ID == "" || body.Origin == "" {
 		return nil
 	}
 	account, ok := parseClusterID(body.Account)
-	if !ok || body.Origin == "" || body.Action <= 0 || body.ResourceType <= 0 {
+	if !ok || (body.Kind != entity.ClusterNoticeEvent && body.Kind != entity.ClusterNoticeCRUD && body.Kind != entity.ClusterNoticeFence) {
 		return nil
 	}
-	resourceID, ok := parseClusterID(body.ResourceID)
-	if !ok {
-		return nil
+	n := &entity.ClusterNotice{ID: body.ID, Origin: body.Origin, Account: account, Kind: body.Kind}
+	if body.Kind == entity.ClusterNoticeFence {
+		return n
+	}
+	if body.Row != "" {
+		if n.Row, ok = parseClusterID(body.Row); !ok {
+			return nil
+		}
+		return n
 	}
 	var workspaceID int64
 	if body.WorkspaceID != "" {
@@ -118,13 +98,27 @@ func FromHTTPRequestToClusterCRUDRequestEntity(c fiber.Ctx) *entity.ClusterCRUDR
 			return nil
 		}
 	}
-	return &entity.ClusterCRUDRequest{Origin: body.Origin, Event: entity.CRUDEvent{
+	if body.Kind == entity.ClusterNoticeEvent {
+		// Compact, an event is one line: it is sent as one SSE data line.
+		var event bytes.Buffer
+		if json.Compact(&event, body.Event) != nil || event.Len() == 0 || event.Bytes()[0] != '{' {
+			return nil
+		}
+		n.WorkspaceID, n.Event = workspaceID, event.Bytes()
+		return n
+	}
+	resourceID, ok := parseClusterID(body.ResourceID)
+	if !ok || body.Action <= 0 || body.ResourceType <= 0 {
+		return nil
+	}
+	n.CRUD = entity.CRUDEvent{
 		Action:       entity.Action(body.Action),
 		WorkspaceID:  workspaceID,
 		UserID:       account,
 		ResourceType: entity.ResourceType(body.ResourceType),
 		ResourceID:   resourceID,
-	}}
+	}
+	return n
 }
 
 // FromHTTPRequestToClusterSlackAccountRequestEntity reads the request the

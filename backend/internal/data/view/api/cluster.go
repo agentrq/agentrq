@@ -14,27 +14,23 @@ type (
 		Protocol   string `json:"protocol"`
 	}
 
-	// ClusterDeliver is the body of POST /internal/v1/deliver: a live event
-	// for Account, in decimal, which must be the signed X-AgentRQ-Account.
-	// WorkspaceID, in decimal, is the workspace stream it is also for; empty
-	// for none.
-	ClusterDeliver struct {
-		Account     string          `json:"account"`
-		WorkspaceID string          `json:"workspaceId,omitempty"`
-		Event       json.RawMessage `json:"event"`
-	}
-
-	// ClusterCRUD is the body of POST /internal/v1/crud: a CRUD event for
-	// Account, in decimal, which must be the signed X-AgentRQ-Account. Origin
-	// is the instance that made it. Ids are decimal; action and resourceType
-	// are the event's own codes.
-	ClusterCRUD struct {
-		Account      string `json:"account"`
-		Origin       string `json:"origin"`
-		Action       int    `json:"action"`
-		WorkspaceID  string `json:"workspaceId,omitempty"`
-		ResourceType int    `json:"resourceType"`
-		ResourceID   string `json:"resourceId"`
+	// ClusterNotice is a notification instances send each other through
+	// the shared database: an event for Account, in decimal, made on Origin
+	// and applied only by the account's owner. ID is unique to it. Kind is
+	// "event", with Event and WorkspaceID, or "crud", with the CRUD event's
+	// codes and decimal ids. Row, in decimal, says the whole notice waits in
+	// that row instead, too large to send inline.
+	ClusterNotice struct {
+		ID           string          `json:"id"`
+		Origin       string          `json:"origin"`
+		Account      string          `json:"account"`
+		Kind         string          `json:"kind"`
+		Row          string          `json:"row,omitempty"`
+		WorkspaceID  string          `json:"workspaceId,omitempty"`
+		Event        json.RawMessage `json:"event,omitempty"`
+		Action       int             `json:"action,omitempty"`
+		ResourceType int             `json:"resourceType,omitempty"`
+		ResourceID   string          `json:"resourceId,omitempty"`
 	}
 
 	// ClusterRelease answers the cluster proxy's POST

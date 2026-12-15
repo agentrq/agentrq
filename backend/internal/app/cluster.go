@@ -69,14 +69,15 @@ func checkCluster(cfg Config, c config.Service) error {
 	if !cl.Enabled {
 		return nil
 	}
-	var pg struct {
-		Enabled bool `yaml:"enabled"`
-	}
-	if err := c.Populate("postgres", &pg); err != nil {
-		return fmt.Errorf("cluster: postgres: %w", err)
+	pg, err := clusterPostgres(c)
+	if err != nil {
+		return err
 	}
 	if !pg.Enabled {
-		return errors.New("cluster: postgres.enabled (AGENTRQ_POSTGRES_ENABLED) must be true: SQLite is one instance's file")
+		return errors.New("cluster: postgres.enabled (AGENTRQ_POSTGRES_ENABLED) must be true, SQLite cannot run cluster mode: it is one instance's file, and instances send each other events through Postgres")
+	}
+	if strings.TrimSpace(pg.DSN) == "" {
+		return errors.New("cluster: postgres.dsn must be set: instances send each other events through Postgres")
 	}
 	for _, section := range clusterBlobStores {
 		var store BlobStorageConfig
@@ -125,6 +126,22 @@ func checkCluster(cfg Config, c config.Service) error {
 	return nil
 }
 
+// clusterPostgresConfig is what cluster mode reads of the postgres block.
+type clusterPostgresConfig struct {
+	Enabled bool   `yaml:"enabled"`
+	DSN     string `yaml:"dsn"`
+}
+
+// clusterPostgres reads the postgres block: the database every instance
+// shares, and the notification listener connects to on its own.
+func clusterPostgres(c config.Service) (clusterPostgresConfig, error) {
+	var pg clusterPostgresConfig
+	if err := c.Populate("postgres", &pg); err != nil {
+		return pg, fmt.Errorf("cluster: postgres: %w", err)
+	}
+	return pg, nil
+}
+
 // clusterNode is what cluster mode adds to an instance: the internal
 // listener, the owned accounts and the client for the proxy. Nil when
 // cluster mode is off.
@@ -139,12 +156,9 @@ type clusterNode struct {
 	// routes is the internal group, behind the signature check.
 	routes  fiber.Router
 	metrics *clusterMetrics
-	// events sends the bus's events for accounts owned elsewhere to their
-	// owner.
-	events *eventForwarder
-	// crud sends CRUD events for accounts owned elsewhere to their owner;
-	// nil until homeCRUD.
-	crud *crudForwarder
+	// notify sends the events made here for accounts owned elsewhere to
+	// their owner, and applies those sent here for accounts owned here.
+	notify *clusterNotifier
 	// counts writes this instance's agent streams to the database; nil
 	// until New sets it.
 	counts     *clusterconnections.Counts
@@ -159,29 +173,32 @@ type clusterHeld struct {
 }
 
 // newClusterNode binds the internal address, so a taken port stops startup,
-// and builds the rest, counting on m: from then on bus forwards what it
-// has no subscriber for, and delivers what is forwarded here. held is what
-// release lets go of; onJoin runs when an account joins the owned set.
-func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHeld, m *clusterMetrics, onJoin func(account int64), bus *eventbus.Bus) (*clusterNode, error) {
+// and builds the rest, counting on m: from then on bus hands the notifier,
+// on store, what it has no subscriber for, and delivers what another
+// instance sent here. held is what release lets go of; onJoin runs when an
+// account joins the owned set.
+func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHeld, m *clusterMetrics, onJoin func(account int64), bus *eventbus.Bus, store notifyStore) (*clusterNode, error) {
 	ln, err := net.Listen("tcp", cl.InternalAddr)
 	if err != nil {
 		return nil, fmt.Errorf("cluster: listen on cluster.internalAddr: %w", err)
 	}
 	auth := clusterauth.New(clusterauth.Params{Secret: cl.Secret, Previous: cl.SecretPrevious, From: cl.InstanceID})
-	owned := ownedaccounts.New(onJoin)
+	// Set before any account can join: only a proxied request records one.
+	var notify *clusterNotifier
+	owned := ownedaccounts.New(func(account int64) {
+		notify.join(account)
+		if onJoin != nil {
+			onJoin(account)
+		}
+	})
 	m.ownedSize(owned.Len)
 
 	proxy := clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth, Observe: m.proxyCall})
-	events := newEventForwarder(owned, proxy, m)
-	bus.Forward(events)
+	notify = newClusterNotifier(cl.InstanceID, owned, m, store, bus.Deliver)
+	bus.Forward(notify)
 
 	internal := fiber.New(fiber.Config{BodyLimit: 4 * 1024 * 1024})
-	_, routes := internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused, Release: releaseAccount(held, owned, m),
-		Deliver: func(rq entity.ClusterDeliverRequest) {
-			bus.Deliver(rq.WorkspaceID, monoflake.ID(rq.Account).String(), rq.Event)
-			m.event(eventDelivered)
-		},
-	})
+	_, routes := internalapi.New(internalapi.Params{Router: internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused, Release: releaseAccount(held, owned, notify.forget, m)})
 
 	return &clusterNode{
 		internal:   internal,
@@ -191,7 +208,7 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 		record:     clusteraccount.New(owned, clients.Trusted),
 		routes:     routes,
 		metrics:    m,
-		events:     events,
+		notify:     notify,
 		instanceID: cl.InstanceID,
 	}, nil
 }
@@ -240,30 +257,28 @@ func (n *clusterNode) homeSlack(slack slacksvc.Service, repo base.Repository) fu
 // releaseAccount lets go of an account that moved to another instance: its
 // native ACP links end as at shutdown, so no task is left blocked or told the
 // connection was lost; its MCP workspace servers stop, so none polls or offers
-// tasks here; and it leaves the owned set, so its events are forwarded to the
-// new owner.
-func releaseAccount(held clusterHeld, owned ownedaccounts.Controller, m *clusterMetrics) internalapi.ReleaseFunc {
+// tasks here; and it leaves the owned set, so the events made for it here go to the
+// new owner, and forget, so joining it again fences it again.
+func releaseAccount(held clusterHeld, owned ownedaccounts.Controller, forget func(account int64), m *clusterMetrics) internalapi.ReleaseFunc {
 	return func(_ context.Context, account int64) (int, int) {
 		userID := monoflake.ID(account).String()
 		links := held.acp.CloseAccount(userID, "the account moved to another instance")
 		servers := held.mcp.RemoveAccount(userID)
 		owned.Release(account)
+		forget(account)
 		m.released(links, servers)
 		zlog.Info().Int64("account", account).Int("acp_links", links).Int("mcp_servers", servers).Msg("[cluster] released an account")
 		return links, servers
 	}
 }
 
-// serve answers on the internal listener, and forwards events, until
-// shutdown.
+// serve answers on the internal listener, and sends and receives events,
+// until shutdown.
 func (n *clusterNode) serve() {
 	if n.counts != nil {
 		n.counts.Start()
 	}
-	n.events.start()
-	if n.crud != nil {
-		n.crud.start()
-	}
+	n.notify.start()
 	go n.listen()
 }
 
@@ -279,10 +294,7 @@ func (n *clusterNode) listen() {
 func (n *clusterNode) shutdown(ctx context.Context) error {
 	err := n.internal.ShutdownWithContext(ctx)
 	_ = n.listener.Close()
-	n.events.stop()
-	if n.crud != nil {
-		n.crud.stop()
-	}
+	n.notify.stop()
 	if n.counts != nil {
 		// After the listener: the row goes once this instance serves no
 		// more.
@@ -305,8 +317,10 @@ type clusterMetrics struct {
 	gitSyncJoins   *prometheus.CounterVec
 	labelReads     *prometheus.CounterVec
 	daemonRefusals prometheus.Counter
-	events         *prometheus.CounterVec
-	crudEvents     *prometheus.CounterVec
+	notices        *prometheus.CounterVec
+	swepts         prometheus.Counter
+	connects       *prometheus.CounterVec
+	listener       prometheus.Gauge
 	registerer     prometheus.Registerer
 }
 
@@ -359,33 +373,63 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Name: "agentrq_cluster_daemon_refusals_total",
 		Help: "agentrqd connects refused for naming no account (no X-AgentRQ-User-Id).",
 	})
-	m.events = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "agentrq_cluster_events_total",
-		Help: "Live events for accounts owned elsewhere, by result: forwarded; delivered here from another instance; dropped_overflow, the queue full; dropped_failed, the proxy call failed.",
-	}, []string{"result"})
-	for _, result := range []string{eventForwarded, eventDelivered, eventDroppedOverflow, eventDroppedFailed} {
-		m.events.WithLabelValues(result)
+	m.notices = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_notify_total",
+		Help: "Notifications of events for accounts owned elsewhere, by kind (event, crud; fence, an instance's own after joining an account) and result: published; applied here, the account's owner (a fence: came back); ignored_not_owner; dropped_self, made here; dropped_fenced, owned here but maybe applied by its previous owner; dropped_duplicate, an id already applied; dropped_overflow, the queue full; dropped_failed, a statement failed or a notification could not be read; oversize, sent through the notice table.",
+	}, []string{"kind", "result"})
+	for _, kind := range []string{entity.ClusterNoticeEvent, entity.ClusterNoticeCRUD} {
+		for _, result := range []string{notifyPublished, notifyApplied, notifyIgnoredNotOwner, notifyDroppedSelf, notifyDroppedFenced, notifyDroppedDuplicate, notifyDroppedOverflow, notifyDroppedFailed, notifyOversize} {
+			m.notices.WithLabelValues(kind, result)
+		}
 	}
-	m.crudEvents = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "agentrq_cluster_crud_events_total",
-		Help: "CRUD events for accounts owned elsewhere, whose in-memory consumers run on the owner, by result: forwarded; applied here from another instance; dropped_self, made here; dropped_overflow, the queue full; dropped_failed, the proxy call failed.",
-	}, []string{"result"})
-	for _, result := range []string{crudForwarded, crudApplied, crudDroppedSelf, crudDroppedOverflow, crudDroppedFailed} {
-		m.crudEvents.WithLabelValues(result)
+	for _, result := range []string{notifyPublished, notifyApplied, notifyDroppedOverflow, notifyDroppedFailed} {
+		m.notices.WithLabelValues(entity.ClusterNoticeFence, result)
 	}
-	registerer.MustRegister(m.refusals, m.proxyCalls, m.streamCounts, m.slack, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.events, m.crudEvents)
+	m.swepts = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "agentrq_cluster_notify_swept_total",
+		Help: "Large notifications' bodies deleted unread after their time.",
+	})
+	m.connects = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_notify_listener_connects_total",
+		Help: "Connections the notification listener made, by result: ok, listening; error. Notifications sent between a lost connection and the next are never applied.",
+	}, []string{"result"})
+	m.listener = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "agentrq_cluster_notify_listening",
+		Help: "1 while the notification listener is connected and listening, else 0.",
+	})
+	registerer.MustRegister(m.refusals, m.proxyCalls, m.streamCounts, m.slack, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.notices, m.swepts, m.connects, m.listener)
 	return m
 }
 
-func (m *clusterMetrics) event(result string) {
-	if m.events != nil {
-		m.events.WithLabelValues(result).Inc()
+func (m *clusterMetrics) notice(kind, result string) {
+	if m.notices != nil {
+		m.notices.WithLabelValues(kind, result).Inc()
 	}
 }
 
-func (m *clusterMetrics) crudEvent(result string) {
-	if m.crudEvents != nil {
-		m.crudEvents.WithLabelValues(result).Inc()
+func (m *clusterMetrics) swept(rows int64) {
+	if m.swepts != nil {
+		m.swepts.Add(float64(rows))
+	}
+}
+
+func (m *clusterMetrics) listenerConnect(ok bool) {
+	if m.connects != nil {
+		result := "error"
+		if ok {
+			result = "ok"
+		}
+		m.connects.WithLabelValues(result).Inc()
+	}
+}
+
+func (m *clusterMetrics) listening(on bool) {
+	if m.listener != nil {
+		v := 0.0
+		if on {
+			v = 1
+		}
+		m.listener.Set(v)
 	}
 }
 
