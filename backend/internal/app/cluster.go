@@ -23,18 +23,22 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/ownedaccounts"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clusteraccount"
 	"github.com/agentrq/agentrq/backend/internal/handler/internalapi"
+	handlerslack "github.com/agentrq/agentrq/backend/internal/handler/slack"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterauth"
 	"github.com/agentrq/agentrq/backend/internal/service/clusterclient"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	slacksvc "github.com/agentrq/agentrq/backend/internal/service/slack"
 	"github.com/gofiber/fiber/v3"
 	"github.com/mustafaturan/monoflake"
 	"github.com/prometheus/client_golang/prometheus"
 	zlog "github.com/rs/zerolog/log"
+	"gorm.io/gorm"
 )
 
 // ClusterConfig runs this instance as one of several behind the cluster proxy. Off
@@ -153,8 +157,11 @@ type clusterNode struct {
 	members *membership
 	// fenced is set while this instance is out of the list in force:
 	// it then owns no account and does no owner's work.
-	fenced     atomic.Bool
-	held       clusterHeld
+	fenced atomic.Bool
+	held   clusterHeld
+	// counts writes this instance's agent streams to the database; nil
+	// until New sets it.
+	counts     *clusterconnections.Counts
 	instanceID string
 }
 
@@ -187,19 +194,18 @@ func newClusterNode(cl ClusterConfig, clients *clientip.Resolver, held clusterHe
 		listener:   ln,
 		owned:      owned,
 		proxy:      proxy,
-		record:     clusteraccount.New(owned, clients.Trusted),
 		metrics:    m,
 		events:     events,
 		held:       held,
 		instanceID: cl.InstanceID,
 	}
+	n.record = clusteraccount.New(owned, clients.Trusted, n.fenced.Load)
 	_, n.routes = internalapi.New(internalapi.Params{Router: n.internal, Auth: auth, InstanceID: cl.InstanceID, OnRefuse: m.refused, Release: releaseAccount(held, owned, m),
 		Deliver: func(rq entity.ClusterDeliverRequest) {
 			bus.Deliver(rq.WorkspaceID, monoflake.ID(rq.Account).String(), rq.Event)
 			m.event(eventDelivered)
 		},
-		Connections: held.mcp.ConnectionsByUser,
-		Fenced:      n.fenced.Load,
+		Fenced: n.fenced.Load,
 	})
 	return n, nil
 }
@@ -251,26 +257,45 @@ func (n *clusterNode) drain(ctx context.Context) {
 	}
 }
 
-// newClusterConnections counts the agent streams on every instance through
-// the cluster proxy's fan-out, signed as this instance, falling back to
-// local's count. Each fan-out is counted by result in m.
-func newClusterConnections(cl ClusterConfig, local func() map[string]int, m *clusterMetrics) clusterconnections.Controller {
-	auth := clusterauth.New(clusterauth.Params{Secret: cl.Secret, Previous: cl.SecretPrevious, From: cl.InstanceID})
+// newClusterConnections counts the agent streams on every instance from
+// the counts each writes to the database, and writes this instance's,
+// local's, once the node serves. Each write, prune, read and delete is counted by
+// result in m.
+func newClusterConnections(cl ClusterConfig, store clusterconnections.Store, local func() map[string]int, m *clusterMetrics) *clusterconnections.Counts {
 	return clusterconnections.New(clusterconnections.Params{
 		InstanceID: cl.InstanceID,
-		Proxy:      clusterclient.New(clusterclient.Params{ProxyURL: cl.ProxyURL, Auth: auth}),
+		Store:      store,
 		Local:      local,
-		Observe:    m.fanoutCall,
+		Observe:    m.streamCount,
+		Every:      streamCountEvery,
 	})
 }
 
-// homeSlack runs Slack's calls on each account's owner: Slack's requests
-// reach any instance, and the owner holds the account's workspace servers
-// and caps. It serves the calls re-sent here with inner, and returns the
-// controller the public Slack routes use, which re-sends the others.
-func (n *clusterNode) homeSlack(inner slackctrl.Controller, repo base.Repository) slackctrl.Controller {
-	internalapi.Slack(internalapi.SlackParams{Routes: n.routes, Ctrl: inner, Accounts: slackctrl.Accounts{Repository: repo}, Observe: n.metrics.slackCall})
-	return slackctrl.Home(inner, slackctrl.HomeParams{Repository: repo, Owns: n.owned.Owns, Proxy: n.proxy, Observe: n.metrics.slackCall})
+// streamCountEvery is how often an instance writes its count; a var so a
+// test need not wait.
+var streamCountEvery = clusterconnections.WriteEvery
+
+// migrateClusterSchema creates the tables only cluster mode uses, under the
+// migration lock like every other: off, the schema has none of them.
+func migrateClusterSchema(conn *gorm.DB) error {
+	return conn.AutoMigrate(&model.ClusterStreamCount{})
+}
+
+// homeSlack runs each Slack request on its account's owner only, which
+// holds the account's workspace servers and caps. Slack's requests carry no
+// AgentRQ credential, so the cluster proxy first asks an instance, on the
+// internal route served here, which account a request acts for, then sends
+// it to that account's owner stamped with it. It returns the public Slack
+// routes' wrap, which runs a request only on the stamped account's owner.
+func (n *clusterNode) homeSlack(slack slacksvc.Service, repo base.Repository) func(string, http.Handler) http.Handler {
+	accounts := slackctrl.Accounts{Repository: repo}
+	internalapi.Slack(internalapi.SlackParams{
+		Routes:     n.routes,
+		Lookup:     handlerslack.Lookup{SlackSvc: slack, Accounts: accounts},
+		Unreadable: handlerslack.ErrUnreadable,
+		Observe:    n.metrics.slackStep(slackLookup),
+	})
+	return handlerslack.Owner(handlerslack.OwnerParams{SlackSvc: slack, Accounts: accounts, Stamped: clusteraccount.Stamped, Observe: n.metrics.slackStep(slackOwner)})
 }
 
 // releaseAccount lets go of an account that moved to another instance: its
@@ -293,6 +318,9 @@ func releaseAccount(held clusterHeld, owned ownedaccounts.Controller, m *cluster
 // serve answers on the internal listener, and forwards events, until
 // shutdown.
 func (n *clusterNode) serve() {
+	if n.counts != nil {
+		n.counts.Start()
+	}
 	if n.members != nil {
 		n.members.start()
 	}
@@ -322,6 +350,11 @@ func (n *clusterNode) shutdown(ctx context.Context) error {
 	if n.crud != nil {
 		n.crud.stop()
 	}
+	if n.counts != nil {
+		// After the listener: the row goes once this instance serves no
+		// more.
+		n.counts.Stop(ctx)
+	}
 	return err
 }
 
@@ -332,8 +365,8 @@ func (n *clusterNode) shutdown(ctx context.Context) error {
 type clusterMetrics struct {
 	refusals       *prometheus.CounterVec
 	proxyCalls     *prometheus.HistogramVec
-	fanoutCalls    *prometheus.HistogramVec
-	slackCalls     *prometheus.CounterVec
+	streamCounts   *prometheus.CounterVec
+	slack          *prometheus.CounterVec
 	releases       prometheus.Counter
 	releasedHeld   *prometheus.CounterVec
 	gitSyncJoins   *prometheus.CounterVec
@@ -365,15 +398,19 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Help:    "Calls through the cluster proxy to an account's owner, by result: ok, refused, transport.",
 		Buckets: prometheus.DefBuckets,
 	}, []string{"result"})
-	m.fanoutCalls = prometheus.NewHistogramVec(prometheus.HistogramOpts{
-		Name:    "agentrq_cluster_fanout_call_seconds",
-		Help:    "Connection counts asked of every instance through the cluster proxy, by result: ok, partial, refused, invalid, transport.",
-		Buckets: prometheus.DefBuckets,
-	}, []string{"result"})
-	m.slackCalls = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "agentrq_cluster_slack_calls_total",
-		Help: "Slack calls, by path and where they ran: local, forwarded (re-sent to the owner), received (re-sent here), refused (re-sent here for another account than the signed one).",
-	}, []string{"path", "where"})
+	m.streamCounts = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_stream_counts_total",
+		Help: "Agent stream counts in the shared database, by op and result: write, this instance's every 15 s; prune, after each write, of counts not written for 10 min; read, every instance's for admin stats; delete, this instance's at shutdown; each ok or error.",
+	}, []string{"op", "result"})
+	for _, op := range []string{clusterconnections.OpWrite, clusterconnections.OpPrune, clusterconnections.OpRead, clusterconnections.OpDelete} {
+		for _, result := range []string{clusterconnections.ResultOK, clusterconnections.ResultError} {
+			m.streamCounts.WithLabelValues(op, result)
+		}
+	}
+	m.slack = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "agentrq_cluster_slack_requests_total",
+		Help: "Slack requests, by path, step and result. Step lookup, the cluster proxy asking which account a request acts for: account, none, unsigned, invalid, error. Step owner, a request on the public Slack routes: handled (its account the stamped one), none (it acts for no account), mismatch and unstamped (refused with 503, nothing run), unsigned, invalid, error.",
+	}, []string{"path", "step", "result"})
 	m.releases = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "agentrq_cluster_releases_total",
 		Help: "Accounts the cluster proxy released from this instance, those that held nothing included.",
@@ -434,7 +471,7 @@ func newClusterMetrics(registerer prometheus.Registerer) *clusterMetrics {
 		Name: "agentrq_cluster_fenced",
 		Help: "1 while this instance is fenced and serves no account, else 0.",
 	})
-	registerer.MustRegister(m.refusals, m.proxyCalls, m.fanoutCalls, m.slackCalls, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.events, m.crudEvents,
+	registerer.MustRegister(m.refusals, m.proxyCalls, m.streamCounts, m.slack, m.releases, m.releasedHeld, m.gitSyncJoins, m.labelReads, m.daemonRefusals, m.events, m.crudEvents,
 		m.heartbeats, m.lockHolder, m.publishes, m.fences, m.fencedGauge)
 	return m
 }
@@ -566,15 +603,32 @@ func (m *clusterMetrics) proxyCall(result string, took time.Duration) {
 	}
 }
 
-func (m *clusterMetrics) fanoutCall(result string, took time.Duration) {
-	if m.fanoutCalls != nil {
-		m.fanoutCalls.WithLabelValues(result).Observe(took.Seconds())
+func (m *clusterMetrics) streamCount(op, result string) {
+	if m.streamCounts != nil {
+		m.streamCounts.WithLabelValues(op, result).Inc()
 	}
 }
 
-func (m *clusterMetrics) slackCall(path, where string) {
-	if m.slackCalls != nil {
-		m.slackCalls.WithLabelValues(path, where).Inc()
+// The steps a Slack request is counted at: the cluster proxy's lookup of
+// its account, and its check on the owner.
+const (
+	slackLookup = "lookup"
+	slackOwner  = "owner"
+)
+
+// slackStep counts Slack requests at step, by path and result. A path the
+// public routes do not serve is counted as other.
+func (m *clusterMetrics) slackStep(step string) func(path, result string) {
+	return func(path, result string) {
+		if m.slack == nil {
+			return
+		}
+		switch path {
+		case handlerslack.PathEvents, handlerslack.PathCommands, handlerslack.PathInteractions:
+		default:
+			path = "other"
+		}
+		m.slack.WithLabelValues(path, step, result).Inc()
 	}
 }
 

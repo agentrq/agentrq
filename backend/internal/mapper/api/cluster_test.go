@@ -27,46 +27,6 @@ func TestClusterResponses(t *testing.T) {
 	}
 }
 
-// Streams by base62 user id go out by decimal account key, and two ids of
-// one account are summed.
-func TestFromClusterConnectionsToHTTPResponse(t *testing.T) {
-	got := string(FromClusterConnectionsToHTTPResponse("agentrq-0", map[string]int{"0Zdhll2UkRl": 2, "Zdhll2UkRl": 1, "00000000007": 4}))
-	if got != `{"instance":"agentrq-0","byAccount":{"482467435371298817":3,"7":4}}` {
-		t.Errorf("connections = %s", got)
-	}
-	if got := string(FromClusterConnectionsToHTTPResponse("agentrq-0", nil)); got != `{"instance":"agentrq-0","byAccount":{}}` {
-		t.Errorf("none = %s", got)
-	}
-	// A key that is no user id is left out, never sent as account "0".
-	if got := string(FromClusterConnectionsToHTTPResponse("agentrq-0", map[string]int{"": 1, "00000000007": 2})); got != `{"instance":"agentrq-0","byAccount":{"7":2}}` {
-		t.Errorf("a bad key = %s", got)
-	}
-}
-
-func TestFromClusterFanoutHTTPResponseToClusterConnectionsEntity(t *testing.T) {
-	got := FromClusterFanoutHTTPResponseToClusterConnectionsEntity([]byte(`{"byAccount":{"482467435371298817":3,"7":1},"instances":["a","b"],"missing":["c"]}`))
-	if got == nil || !reflect.DeepEqual(*got, entity.ClusterConnections{
-		ByUser:    map[string]int{"0Zdhll2UkRl": 3, "00000000007": 1},
-		Instances: []string{"a", "b"},
-		Missing:   []string{"c"},
-		Partial:   true,
-	}) {
-		t.Errorf("fan-out = %+v", got)
-	}
-	// A missing list the proxy leaves out is empty, not null; none missing
-	// is whole.
-	got = FromClusterFanoutHTTPResponseToClusterConnectionsEntity([]byte(`{"byAccount":{},"instances":[]}`))
-	if got == nil || got.Partial || got.Instances == nil || got.Missing == nil || len(got.ByUser) != 0 {
-		t.Errorf("empty fan-out = %+v", got)
-	}
-	// What is not a fan-out answer is unreadable, not a whole count of zero.
-	for _, body := range []string{`not json`, `{}`, `null`, `{"instances":["a"]}`, `{"byAccount":{}}`, `{"byAccount":{"alice":1},"instances":["a"]}`, `{"byAccount":{"0":1},"instances":["a"]}`, `{"byAccount":{"-7":1},"instances":["a"]}`, `{"byAccount":{"+7":1},"instances":["a"]}`} {
-		if got := FromClusterFanoutHTTPResponseToClusterConnectionsEntity([]byte(body)); got != nil {
-			t.Errorf("%s = %+v, want nil", body, got)
-		}
-	}
-}
-
 func TestClusterDeliverBody(t *testing.T) {
 	if got := string(FromClusterDeliverRequestEntityToHTTPRequest(entity.ClusterDeliverRequest{Account: 9, WorkspaceID: 42, Event: []byte(`{"type":"x"}`)})); got != `{"account":"9","workspaceId":"42","event":{"type":"x"}}` {
 		t.Errorf("with a workspace = %s", got)
@@ -158,6 +118,39 @@ func TestClusterCRUDRequest(t *testing.T) {
 		if got := read(body); got != nil {
 			t.Errorf("%s = %+v", name, got)
 		}
+	}
+}
+
+func TestClusterSlackAccount(t *testing.T) {
+	read := func(body string) *entity.ClusterSlackAccountRequest {
+		t.Helper()
+		var got *entity.ClusterSlackAccountRequest
+		app := fiber.New()
+		app.Post("/", func(c fiber.Ctx) error {
+			got = FromHTTPRequestToClusterSlackAccountRequestEntity(c)
+			return nil
+		})
+		if _, err := app.Test(httptest.NewRequest("POST", "/", strings.NewReader(body))); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	got := read(`{"path":"/slack/commands","contentType":"application/x-www-form-urlencoded","timestamp":"1700000000","signature":"v0=ab","body":"Y29tbWFuZD0lMkZ0"}`)
+	want := &entity.ClusterSlackAccountRequest{Path: "/slack/commands", ContentType: "application/x-www-form-urlencoded", Timestamp: "1700000000", Signature: "v0=ab", Body: []byte("command=%2Ft")}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("a whole body = %+v", got)
+	}
+	if got := read(`{`); got != nil {
+		t.Errorf("not JSON = %+v", got)
+	}
+	if got := read(`{"body":"not base64!"}`); got != nil {
+		t.Errorf("not base64 = %+v", got)
+	}
+	if got := string(FromClusterSlackAccountToHTTPResponse(482467435371298817)); got != `{"account":"482467435371298817"}` {
+		t.Errorf("an account = %s", got)
+	}
+	if got := string(FromClusterSlackAccountToHTTPResponse(0)); got != `{"account":""}` {
+		t.Errorf("no account = %s", got)
 	}
 }
 

@@ -359,6 +359,11 @@ func New(cfg Config) (*App, error) {
 		}
 		ownDB = db
 	}
+	if cfg.Cluster.Enabled {
+		if err := withMigrationLock(db.Conn(context.Background()), migrateClusterSchema); err != nil {
+			return nil, fmt.Errorf("migrate cluster tables: %w", err)
+		}
+	}
 
 	// ── Core Services ──────────────────────────────────────────────────────────
 	idgenNode := idgenNodeFor(cfg.Idgen.Node, net.Interfaces)
@@ -830,8 +835,10 @@ func New(cfg Config) (*App, error) {
 
 	// Cluster mode only: admin stats count the streams on every instance.
 	var clusterConns clusterconnections.Controller
+	var streamCounts *clusterconnections.Counts
 	if cfg.Cluster.Enabled {
-		clusterConns = newClusterConnections(cfg.Cluster, mcpManager.ConnectionsByUser, clusterStats)
+		streamCounts = newClusterConnections(cfg.Cluster, repo, mcpManager.ConnectionsByUser, clusterStats)
+		clusterConns = streamCounts
 	}
 
 	// API Handler
@@ -1006,6 +1013,7 @@ func New(cfg Config) (*App, error) {
 				_ = cluster.listener.Close()
 			}
 		}()
+		cluster.counts = streamCounts
 		// Outside clients.Middleware, so it sees the proxy's own address.
 		finalRouter = cluster.record(finalRouter)
 		if err := joinClusterMembers(appCtx, cluster, db, cfg.Cluster); err != nil {
@@ -1013,22 +1021,23 @@ func New(cfg Config) (*App, error) {
 		}
 	}
 
-	// Slack Webhook Handler, after the cluster node: in cluster mode a call
-	// for an account owned elsewhere is re-sent to its owner.
-	inboundSlack := slackCtrl
+	// Slack Webhook Handler, after the cluster node: in cluster mode a
+	// request runs only on its account's owner.
+	var slackOwner func(string, http.Handler) http.Handler
 	if cluster != nil {
-		inboundSlack = cluster.homeSlack(slackCtrl, repo)
+		slackOwner = cluster.homeSlack(slackSvc, repo)
 		// The CRUD consumers that hold memory run on the account's owner too.
 		if err := cluster.homeCRUD(pubsubSvc, crudInMemory(repo, taskListeners, mcpManager)); err != nil {
 			return nil, err
 		}
 	}
 	handlerslack.New(handlerslack.Params{
-		SlackCtrl: inboundSlack,
+		SlackCtrl: slackCtrl,
 		SlackSvc:  slackSvc,
 		TokenSvc:  tokenSvc,
 		BaseURL:   cfg.App.BaseURL,
 		Mux:       mux,
+		Wrap:      slackOwner,
 	})
 	if cfg.Sentry.Enabled {
 		finalRouter = reportPanics(finalRouter)

@@ -48,7 +48,10 @@ serves, and the signed calls it accepts and makes.
     6 s the list without it is in force before it stops serving. A failed
     beat is counted, never fatal.
   - One instance holds `pg_try_advisory_lock(membersLockKey)` on a session of
-    its own. It reads the live set (a beat within 3 s, not draining) and
+    its own, which gets, with the lock only, `idle_session_timeout`,
+    `idle_in_transaction_session_timeout` and `tcp_user_timeout` of three
+    ticks: a holder cut off mid-transaction must not keep the lock for hours.
+    A session that misses the lock goes back to the pool untouched. It reads the live set (a beat within 3 s, not draining) and
     inserts a list into the logged `cluster_member_lists`, both **on that
     session**: a session that lost the lock is dead, so it can never write.
     A list gets `epoch` n+1 and `effective_at` = `now()` + 5 s. It is never
@@ -62,31 +65,40 @@ serves, and the signed calls it accepts and makes.
     `{"epoch","effectiveAt","members":[{"id","upstreamAddr","internalAddr"}]}`,
     or `null`. A failed read is `503` `{"error":"cluster_members_unavailable"}`.
   - **Fencing.** An instance starts fenced. It is unfenced once a list in
-    force names it. It fences when the list in force leaves it out, at that
-    list's `effectiveAt` (a timer armed from the `next` it read, never late),
-    or 3 s after its last beat landed. Fenced, it empties the owned set,
-    refuses `Record`, lets go of its accounts' ACP links and MCP servers, and
-    answers every internal route but ping, connections, members and release
-    with `503` `{"error":"cluster_fenced"}`. **New owner-only work, an event
-    consumer included, must check `clusterNode.fenced`.**
-- **Slack runs on the account's owner**: its requests carry no AgentRQ
-  credential, so in cluster mode `slackctrl.Home` finds the account before
-  anything touches `MCPManager` or spends a cap, and re-sends a call owned
-  elsewhere to `/internal/v1/slack/*`, which runs the *unwrapped* controller,
-  so nothing is re-sent twice. Slack's signature is checked where Slack's
-  request lands, before any re-send; the owner trusts the signed cluster
-  call, but finds the call's account again and refuses one that is not the
-  signed `X-AgentRQ-Account` (`400 cluster_account_mismatch`). A slash
-  command waits at most 2.5 s for the owner, lookups included, inside Slack's
-  3 s; past it the owner may still create the task, so the reply never says
-  to try again.
-  The routes are `POST /internal/v1/slack/` + `events` (Slack's event
-  payload), `commands` (`{"channelId","text"}`, answered `200` with Slack's
-  reply `{"text","ephemeral","error"?}`), `approvals` and `permissions` (a
-  button press, `{"actionId","channelId","messageTs","userId","userName"}`).
-  All but `commands` answer `202` at once; a bad body is `400`. Each call is
-  counted in `agentrq_cluster_slack_calls_total{path, where}`, `where` being
-  `local`, `forwarded`, `received` or `refused`.
+    force names it. Timers armed from the `next` it read switch it at that
+    list's `effectiveAt`: a fence never late (less the read's time), an
+    unfence never early, so an old owner stops before a new one starts. It
+    also fences 3 s after its last beat landed, which disarms an unfence.
+    Fenced, it empties the owned set, refuses `Record`, lets go of its
+    accounts' ACP links and MCP servers, refuses a public request the proxy
+    stamped with an account, and answers every internal route but ping,
+    members, the Slack lookup and release, with `503`
+    `{"error":"cluster_fenced"}`. **New owner-only work, an event consumer
+    included, must check `clusterNode.fenced`, and whatever a release
+    forgets per account, `releaseHeld` must forget too.**
+- **A Slack request runs on its account's owner only, and no instance
+  re-sends one.** Slack's requests carry no AgentRQ credential, so the
+  cluster proxy first asks an instance `POST /internal/v1/slack/account`
+  (`{"path","contentType","timestamp","signature","body"}`, the body Slack's
+  raw bytes in standard base64). It verifies Slack's signature over the raw
+  body first (a bare `401`), then finds the account with
+  `handlerslack.Account`, the same reading the public handlers and
+  `slackctrl.Accounts` do: `200 {"account":"<decimal>"}`, or `""` for a
+  request that touches no account (`url_verification`, an unknown channel,
+  thread or command). An unreadable body is `400 cluster_slack_invalid`; a
+  failed or late lookup (500 ms) is a bare `503`, **never `""`**, which
+  would send it to any instance.
+- **On the public `/slack/events`, `/commands`, `/interactions`**,
+  `handlerslack.Owner` (cluster mode's `Params.Wrap`) runs a request only if
+  its account is the `X-AgentRQ-Account` a *trusted* proxy stamped, read
+  from the request's context (`clusteraccount.Stamped`: by then `clientip`
+  has rewritten the peer), or if it acts for none. Another account's stamp
+  or none, or its own lookup failing or passing 500 ms, is a bare `503`
+  before the handler, so nothing runs. Slack retries an event, but never a
+  command or a button press: those show Slack's error. Off, `Wrap` is nil and the handlers are registered as they are.
+  `/slack/oauth/callback` carries the person's session and is never wrapped.
+  Both steps count in `agentrq_cluster_slack_requests_total{path, step,
+  result}`.
 - **Release** (`POST /internal/v1/accounts/{id}/release`, `{id}` equal to the
   signed `X-AgentRQ-Account`) ends the account's ACP links with
   `errAccountReleased`: teardown then blocks no idle task, and a cut turn gets
@@ -134,19 +146,27 @@ serves, and the signed calls it accepts and makes.
 - **Counts across instances never fail.** `/pub/stats` re-reads its totals
   every 30 s in cluster mode with telemetry stored, since every instance
   writes them; a read only raises a total, as the database lags this
-  instance by its unflushed telemetry. The internal
-  listener serves `GET /internal/v1/connections`, signed and with no account:
-  `{"instance":"<AGENTRQ_INSTANCE_ID>","byAccount":{"<account key>":<streams>}}`.
-  Admin stats read the cluster proxy's `GET /internal/v1/fanout/connections`
-  (`controller/clusterconnections`), which answers
-  `{"byAccount":{...},"instances":[...],"missing":[...]}`, the streams of the
-  instances that answered summed by account. A proxy failure, or a missing
-  instance, still shows what was counted, with `cluster.partial` set; the
-  `cluster` object is absent off cluster mode, so the existing fields keep
-  their shape. Fan-outs are counted in `agentrq_cluster_fanout_call_seconds`
-  by result.
-- **Account keys are decimal on the wire, base62 in `ConnectionsByUser`**:
-  the mapper converts both ways; a raw user id on the wire names no account.
+  instance by its unflushed telemetry.
+- **Agent stream counts go through Postgres, never another instance or the
+  cluster proxy**: instances share only the database and S3. Each writes its
+  own row of `cluster_stream_counts` at start and every 15 s, off any
+  request, and deletes it at shutdown (`controller/clusterconnections`).
+  Admin stats sum the rows written in the last 45 s; an older one is listed
+  in `cluster.missing`, with `cluster.partial` set, and an unreadable
+  database answers this instance's own count, partial. **Age is the
+  database's clock, never an instance's**: `updated_at` is
+  `CURRENT_TIMESTAMP`, and a read judges it by the database's now, as
+  instances' clocks may disagree. A row 10 min old is an instance gone
+  without a clean shutdown: left out, and pruned after each write, or it
+  stays missing for good. The shutdown delete has its own timeout, since the
+  drain may have spent shutdown's. A failed write, prune, read or delete is
+  counted in `agentrq_cluster_stream_counts_total{op, result}`, never fatal.
+  The `cluster` object is absent off cluster mode.
+- **The table exists only in cluster mode**: `New` migrates it, under the
+  migration lock, outside `model.Migrated`. Off, nothing writes or ticks.
+- **Account keys are decimal in the row, base62 in `ConnectionsByUser`**:
+  the mapper converts both ways, and a key that is no user id is left out,
+  never stored as account `0`.
 - **Events for an account owned elsewhere**: `Bus.publish` hands an event
   for a user with no account stream here to the forwarder `Bus.Forward`
   set; one for an account in the owned set is dropped, as off, since it has

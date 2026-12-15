@@ -32,7 +32,12 @@ func TestOnlyATrustedProxysAccountIsRecorded(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			owned := ownedaccounts.New(nil)
 			served := false
-			h := New(owned, resolver.Trusted)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served = true }))
+			var stamped int64
+			var isStamped bool
+			h := New(owned, resolver.Trusted, func() bool { return false })(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				served = true
+				stamped, isStamped = Stamped(r)
+			}))
 			r := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream", nil)
 			r.RemoteAddr = tc.remote
 			if tc.account != "" {
@@ -45,6 +50,47 @@ func TestOnlyATrustedProxysAccountIsRecorded(t *testing.T) {
 			if owned.Owns(42) != tc.want || (tc.want != (owned.Len() == 1)) {
 				t.Errorf("owns 42 = %v, len %d", owned.Owns(42), owned.Len())
 			}
+			// The handler sees the stamp only when the set took it.
+			if isStamped != tc.want || (tc.want && stamped != 42) {
+				t.Errorf("Stamped = %d, %v", stamped, isStamped)
+			}
 		})
+	}
+}
+
+// Fenced, a request a trusted proxy stamped is refused before it is served
+// or recorded; one stamped by anyone else, or not at all, is served.
+func TestAFencedInstanceRefusesStampedRequests(t *testing.T) {
+	resolver, err := clientip.New("10.0.0.0/8", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned := ownedaccounts.New(nil)
+	served := 0
+	h := New(owned, resolver.Trusted, func() bool { return true })(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served++ }))
+	for _, tc := range []struct {
+		remote, account string
+		want            int
+	}{
+		{"10.1.2.3:5555", "42", http.StatusServiceUnavailable},
+		{"203.0.113.9:5555", "42", http.StatusOK},
+		{"10.1.2.3:5555", "", http.StatusOK},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream", nil)
+		r.RemoteAddr = tc.remote
+		if tc.account != "" {
+			r.Header.Set("X-AgentRQ-Account", tc.account)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%s %q = %d, want %d", tc.remote, tc.account, w.Code, tc.want)
+		}
+		if tc.want == http.StatusServiceUnavailable && (w.Body.String() != `{"error":"cluster_fenced"}` || w.Header().Get("Content-Type") != "application/json") {
+			t.Errorf("the refusal = %s %q", w.Body.String(), w.Header().Get("Content-Type"))
+		}
+	}
+	if served != 2 || owned.Len() != 0 {
+		t.Errorf("served %d, owned %d", served, owned.Len())
 	}
 }

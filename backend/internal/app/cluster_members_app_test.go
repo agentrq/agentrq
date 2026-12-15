@@ -199,6 +199,10 @@ func TestClusterMembersTablesRefusedStopsTheStart(t *testing.T) {
 	cfg := testConfig(t, func(cfg *Config) {
 		// Migrated by the owner; run by a role that may not create tables.
 		onPostgres(t, dsn)(cfg)
+		// Cluster mode's other tables exist, so only membership's are refused.
+		if err := migrateClusterSchema(openPostgres(t, dsn)); err != nil {
+			t.Fatal(err)
+		}
 		for _, q := range []string{
 			`CREATE ROLE ` + role + ` LOGIN PASSWORD 'members'`,
 			`GRANT ALL ON ALL TABLES IN SCHEMA public TO ` + role,

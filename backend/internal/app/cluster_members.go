@@ -66,10 +66,17 @@ cur AS (SELECT l.epoch, l.members, l.effective_at FROM cluster_member_lists l, c
 nxt AS (SELECT l.epoch, l.members, l.effective_at FROM cluster_member_lists l, clock WHERE l.effective_at > clock.t ORDER BY l.epoch LIMIT 1)
 SELECT clock.t, cur.epoch, cur.members, cur.effective_at, nxt.epoch, nxt.members, nxt.effective_at
 FROM clock LEFT JOIN cur ON true LEFT JOIN nxt ON true`
-	sqlMembersIdleTimeout = `SELECT set_config('idle_session_timeout', $1, false)`
-	sqlMembersTryLock     = `SELECT pg_try_advisory_lock($1)`
-	sqlMembersNewest      = `SELECT members, effective_at > now() FROM cluster_member_lists ORDER BY epoch DESC LIMIT 1`
-	sqlMembersLive        = `SELECT instance_id, upstream_addr, internal_addr FROM cluster_instances
+	// The lock, and only with it the timeouts that end its session, and so
+	// the lock, once the holder goes quiet: idle, idle in a transaction, or
+	// not acknowledging what the server sends. A session that does not get
+	// the lock is left as it was, and goes back to the pool.
+	sqlMembersTryLock = `SELECT CASE WHEN pg_try_advisory_lock($1) THEN
+	set_config('idle_session_timeout', $2, false) IS NOT NULL AND
+	set_config('idle_in_transaction_session_timeout', $2, false) IS NOT NULL AND
+	set_config('tcp_user_timeout', $2, false) IS NOT NULL
+ELSE false END`
+	sqlMembersNewest = `SELECT members, effective_at > now() FROM cluster_member_lists ORDER BY epoch DESC LIMIT 1`
+	sqlMembersLive   = `SELECT instance_id, upstream_addr, internal_addr FROM cluster_instances
 WHERE NOT draining AND last_seen >= now() - make_interval(secs => $1) ORDER BY instance_id`
 	sqlMembersPublish = `INSERT INTO cluster_member_lists (epoch, members, effective_at, published_at)
 SELECT COALESCE(max(epoch), 0) + 1, $1::jsonb, now() + make_interval(secs => $2), now() FROM cluster_member_lists
@@ -154,8 +161,9 @@ type membership struct {
 	fenced atomic.Bool
 
 	mu sync.Mutex
-	// armed is the epoch of the waiting list that leaves this instance out,
-	// whose switch timer will fence it; 0 for none.
+	// armed is the epoch of the waiting list whose switch timer will fence
+	// this instance, as it leaves it out, or unfence it, as it names it
+	// while the list in force does not; 0 for none.
 	armed    int64
 	switchAt *time.Timer
 	watchdog *time.Timer
@@ -325,20 +333,21 @@ func readMembers(b []byte) ([]storedMember, error) {
 }
 
 // judge fences this instance when the list in force leaves it out, and
-// unfences it when it names it. When the waiting list leaves it out, a
-// timer fences it at that list's time: its distance from the database's
-// now, less took, the read's own time, so it fires at the switch or just
-// before, never after.
+// unfences it when it names it. When the waiting list changes that, a timer
+// does it at that list's time, measured from the database's now: one that
+// fences fires at the switch or before it, less took, the read's own time;
+// one that unfences fires at the switch or after it, never before. So an
+// account's old owner always stops before its new one starts.
 func (ms *membership) judge(v entity.ClusterMembers, took time.Duration) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
-	if !v.Current.Has(ms.self.ID) {
-		ms.disarmLocked()
+	listed := v.Current.Has(ms.self.ID)
+	if listed {
+		ms.unfenceLocked()
+	} else {
 		ms.fenceLocked(fenceNotListed)
-		return
 	}
-	ms.unfenceLocked()
-	if v.Next == nil || v.Next.Has(ms.self.ID) {
+	if v.Next == nil || v.Next.Has(ms.self.ID) == listed {
 		ms.disarmLocked()
 		return
 	}
@@ -348,12 +357,21 @@ func (ms *membership) judge(v entity.ClusterMembers, took time.Duration) {
 	ms.disarmLocked()
 	epoch := v.Next.Epoch
 	ms.armed = epoch
-	ms.switchAt = time.AfterFunc(max(v.Next.EffectiveAt.Sub(v.Now)-took, 0), func() {
+	wait := v.Next.EffectiveAt.Sub(v.Now)
+	if listed {
+		wait -= took
+	}
+	ms.switchAt = time.AfterFunc(max(wait, 0), func() {
 		ms.mu.Lock()
 		defer ms.mu.Unlock()
-		if ms.armed == epoch {
-			ms.armed = 0
+		if ms.armed != epoch {
+			return
+		}
+		ms.armed = 0
+		if listed {
 			ms.fenceLocked(fenceNotListed)
+		} else {
+			ms.unfenceLocked()
 		}
 	})
 }
@@ -365,9 +383,13 @@ func (ms *membership) disarmLocked() {
 	ms.armed, ms.switchAt = 0, nil
 }
 
+// fence is the heartbeat watchdog's: it also disarms a switch, so a timer
+// armed to unfence never does while the beats fail. Only a read after a
+// beat that lands unfences again.
 func (ms *membership) fence(reason string) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
+	ms.disarmLocked()
 	ms.fenceLocked(reason)
 }
 
@@ -412,8 +434,11 @@ func (ms *membership) lead(ctx context.Context) {
 }
 
 // acquire tries the lock on a session of its own, which holds it while it
-// lives. The server ends the session, and the lock, once it idles past
-// three ticks, so a holder cut off from the database cannot keep it.
+// lives. The server ends the session, and the lock, once it goes quiet for
+// three ticks, idle or mid-transaction, so a holder cut off from the
+// database cannot keep it. A session that did not get the lock goes back to
+// the pool, so trying opens no connection; one whose try failed is closed,
+// as it may hold the lock.
 func (ms *membership) acquire(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, ms.t.Tick)
 	defer cancel()
@@ -421,11 +446,13 @@ func (ms *membership) acquire(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	// Best effort: a server without the setting still locks.
-	_, _ = conn.ExecContext(ctx, sqlMembersIdleTimeout, strconv.FormatInt((3*ms.t.Tick).Milliseconds(), 10))
 	var got bool
-	if err := conn.QueryRowContext(ctx, sqlMembersTryLock, membersLockKey).Scan(&got); err != nil || !got {
+	if err := conn.QueryRowContext(ctx, sqlMembersTryLock, membersLockKey, strconv.FormatInt((3*ms.t.Tick).Milliseconds(), 10)).Scan(&got); err != nil {
 		discard(conn)
+		return false
+	}
+	if !got {
+		_ = conn.Close()
 		return false
 	}
 	ms.lock = conn

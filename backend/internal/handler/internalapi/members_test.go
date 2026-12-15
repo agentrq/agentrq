@@ -97,7 +97,7 @@ func TestNoMembersRouteWithoutMembers(t *testing.T) {
 	}
 }
 
-// Fenced, the instance answers ping, connections, members and release, and
+// Fenced, the instance answers ping, members, the Slack lookup and release, and
 // refuses every owner's work.
 func TestAFencedInstanceRefusesOwnerOnlyWork(t *testing.T) {
 	auth := clusterauth.New(clusterauth.Params{Secret: "internalapi-test-secret-0123456789ab", From: "proxy:0"})
@@ -106,21 +106,25 @@ func TestAFencedInstanceRefusesOwnerOnlyWork(t *testing.T) {
 	app := fiber.New()
 	_, routes := New(Params{
 		Router: app, Auth: auth, InstanceID: "a",
-		Connections: func() map[string]int { return nil },
-		Release:     func(context.Context, int64) (int, int) { return 0, 0 },
-		Deliver:     func(entity.ClusterDeliverRequest) { delivered++ },
-		Fenced:      func() bool { return fenced },
+		Release: func(context.Context, int64) (int, int) { return 0, 0 },
+		Deliver: func(entity.ClusterDeliverRequest) { delivered++ },
+		Fenced:  func() bool { return fenced },
 	})
 	CRUD(routes, func(entity.ClusterCRUDRequest) { applied++ })
 	Members(routes, func(context.Context) (entity.ClusterMembers, error) { return entity.ClusterMembers{}, nil })
 
-	for _, path := range []string{Prefix + "/ping", Prefix + "/connections", MembersPath} {
+	for _, path := range []string{Prefix + "/ping", MembersPath} {
 		if code, _ := call(t, app, auth, http.MethodGet, path, ""); code != http.StatusOK {
 			t.Errorf("fenced %s = %d", path, code)
 		}
 	}
 	if code, _ := call(t, app, auth, http.MethodPost, Prefix+"/accounts/42/release", "42"); code != http.StatusOK {
 		t.Errorf("fenced release = %d", code)
+	}
+	// The Slack lookup any instance answers passes the fence: here no route
+	// serves it, so it is not found rather than refused.
+	if code, _ := call(t, app, auth, http.MethodPost, SlackAccountPath, ""); code != http.StatusNotFound {
+		t.Errorf("fenced slack lookup = %d", code)
 	}
 	for _, path := range []string{DeliverPath, CRUDPath, Prefix + "/slack/events"} {
 		if code, body := call(t, app, auth, http.MethodPost, path, "42"); code != http.StatusServiceUnavailable || body != `{"error":"cluster_fenced"}` {

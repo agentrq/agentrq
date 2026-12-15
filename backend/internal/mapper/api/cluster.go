@@ -6,6 +6,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"strconv"
 	"time"
@@ -13,7 +14,6 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	view "github.com/agentrq/agentrq/backend/internal/data/view/api"
 	"github.com/gofiber/fiber/v3"
-	"github.com/mustafaturan/monoflake"
 )
 
 // FromClusterPingToHTTPResponse is the answer to an internal ping.
@@ -53,50 +53,6 @@ func clusterTime(t time.Time) string {
 func FromClusterErrorToHTTPResponse(code string) []byte {
 	b, _ := json.Marshal(view.ClusterError{Error: code})
 	return b
-}
-
-// FromClusterConnectionsToHTTPResponse answers GET /internal/v1/connections
-// with byUser, the streams by base62 user id, keyed by the account's decimal
-// id as protocol 1 writes every account key.
-func FromClusterConnectionsToHTTPResponse(instanceID string, byUser map[string]int) []byte {
-	out := view.ClusterConnections{Instance: instanceID, ByAccount: make(map[string]int, len(byUser))}
-	for userID, n := range byUser {
-		// A key that is no user id names no account: never send it as "0".
-		if account := monoflake.IDFromBase62(userID).Int64(); account > 0 {
-			out.ByAccount[strconv.FormatInt(account, 10)] += n
-		}
-	}
-	b, _ := json.Marshal(out)
-	return b
-}
-
-// FromClusterFanoutHTTPResponseToClusterConnectionsEntity reads
-// the cluster proxy's fan-out answer, its decimal account keys back to base62 user
-// ids. Nil if the answer cannot be read, lacks byAccount or instances, or
-// names an account that is not a positive decimal id. Partial is set when it
-// names a missing instance.
-func FromClusterFanoutHTTPResponseToClusterConnectionsEntity(body []byte) *entity.ClusterConnections {
-	var in view.ClusterFanoutConnections
-	if err := json.Unmarshal(body, &in); err != nil || in.ByAccount == nil || in.Instances == nil {
-		return nil
-	}
-	out := &entity.ClusterConnections{
-		ByUser:    make(map[string]int, len(in.ByAccount)),
-		Instances: in.Instances,
-		Missing:   in.Missing,
-		Partial:   len(in.Missing) > 0,
-	}
-	for key, n := range in.ByAccount {
-		account, ok := parseClusterID(key)
-		if !ok {
-			return nil
-		}
-		out.ByUser[monoflake.ID(account).String()] += n
-	}
-	if out.Missing == nil {
-		out.Missing = []string{}
-	}
-	return out
 }
 
 // FromClusterDeliverRequestEntityToHTTPRequest is the body this instance
@@ -191,4 +147,30 @@ func FromHTTPRequestToClusterCRUDRequestEntity(c fiber.Ctx) *entity.ClusterCRUDR
 		ResourceType: entity.ResourceType(body.ResourceType),
 		ResourceID:   resourceID,
 	}}
+}
+
+// FromHTTPRequestToClusterSlackAccountRequestEntity reads the request the
+// cluster proxy asks the account of. Nil if the body is not JSON or Slack's
+// body not standard base64; the handler checks the rest.
+func FromHTTPRequestToClusterSlackAccountRequestEntity(c fiber.Ctx) *entity.ClusterSlackAccountRequest {
+	var in view.ClusterSlackAccount
+	if err := json.Unmarshal(c.Body(), &in); err != nil {
+		return nil
+	}
+	body, err := base64.StdEncoding.DecodeString(in.Body)
+	if err != nil {
+		return nil
+	}
+	return &entity.ClusterSlackAccountRequest{Path: in.Path, ContentType: in.ContentType, Timestamp: in.Timestamp, Signature: in.Signature, Body: body}
+}
+
+// FromClusterSlackAccountToHTTPResponse answers it: account in decimal, or
+// empty for none.
+func FromClusterSlackAccountToHTTPResponse(account int64) []byte {
+	out := view.ClusterSlackAccountAnswer{}
+	if account > 0 {
+		out.Account = strconv.FormatInt(account, 10)
+	}
+	b, _ := json.Marshal(out)
+	return b
 }

@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -612,14 +613,48 @@ func TestMembersJudgeUsesTheDatabaseClock(t *testing.T) {
 		t.Errorf("a replaced timer fenced: %v, armed %d", ms.fenced.Load(), ms.armed)
 	}
 
-	// No list in force, or one without it, fences at once, and disarms.
+	// No list in force, or one without it, fences at once; a waiting list
+	// that names it arms its unfence.
 	ms.judge(entity.ClusterMembers{Now: dbNow, Next: list(9, dbNow.Add(time.Hour), "a")}, 0)
-	if !ms.fenced.Load() || ms.armed != 0 {
+	if !ms.fenced.Load() || ms.armed != 9 {
 		t.Errorf("no list in force: fenced %v, armed %d", ms.fenced.Load(), ms.armed)
 	}
 	ms.judge(entity.ClusterMembers{Now: dbNow, Current: list(9, dbNow, "b")}, 0)
 	if f, _ := count(); f != 2 {
 		t.Errorf("a fenced instance fenced again: %d", f)
+	}
+}
+
+// A fenced instance that the waiting list names serves from that list's
+// time, measured from the database's now, never before it, whatever the
+// read took; the heartbeat watchdog disarms it.
+func TestMembersUnfenceAtTheSwitch(t *testing.T) {
+	ms := &membership{self: entity.ClusterMember{ID: "a"}, metrics: newClusterMetrics(prometheus.NewRegistry()), onFence: func() {}, onUnfence: func() {}}
+	ms.fenced.Store(true)
+	armedNow := func() int64 { ms.mu.Lock(); defer ms.mu.Unlock(); return ms.armed }
+	dbNow := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+	cur := &entity.ClusterMemberList{Epoch: 1, EffectiveAt: dbNow, Members: []entity.ClusterMember{{ID: "b"}}}
+	next := func(epoch int64, in time.Duration) *entity.ClusterMemberList {
+		return &entity.ClusterMemberList{Epoch: epoch, EffectiveAt: dbNow.Add(in), Members: []entity.ClusterMember{{ID: "a"}, {ID: "b"}}}
+	}
+	armed := time.Now()
+	// The read took 100 ms: the unfence still waits the whole 300.
+	ms.judge(entity.ClusterMembers{Now: dbNow, Current: cur, Next: next(2, 300*time.Millisecond)}, 100*time.Millisecond)
+	if !ms.fenced.Load() || armedNow() != 2 {
+		t.Fatalf("fenced %v, armed %d", ms.fenced.Load(), armedNow())
+	}
+	waitMembers(t, time.Second, "the switch", func() bool { return !ms.fenced.Load() })
+	if took := time.Since(armed); took < 300*time.Millisecond {
+		t.Errorf("unfenced %s after the read, before the switch", took)
+	}
+
+	// Armed again, the watchdog fences and disarms it: it never unfences.
+	ms.fence(fenceHeartbeat)
+	ms.judge(entity.ClusterMembers{Now: dbNow, Current: cur, Next: next(3, 100*time.Millisecond)}, 0)
+	ms.fence(fenceHeartbeat)
+	time.Sleep(200 * time.Millisecond)
+	if !ms.fenced.Load() || armedNow() != 0 {
+		t.Errorf("unfenced while the beats fail: fenced %v, armed %d", ms.fenced.Load(), armedNow())
 	}
 }
 
@@ -774,4 +809,65 @@ func TestMembersTablesFailures(t *testing.T) {
 	if !ms.fenced.Load() {
 		t.Error("unfenced on a failed read")
 	}
+}
+
+// The lock's session carries the timeouts that end it once the holder goes
+// quiet, mid-transaction included; a session that misses the lock goes back
+// to the pool untouched; and one whose try fails is closed, as it may hold
+// the lock.
+func TestMembersLockSession(t *testing.T) {
+	dsn := freshPostgres(t)
+	ctx := context.Background()
+	a := newMember(t, dsn, "a", fastMembers)
+	if !a.acquire(ctx) {
+		t.Fatal("no lock")
+	}
+	for _, name := range []string{"idle_session_timeout", "idle_in_transaction_session_timeout", "tcp_user_timeout"} {
+		var got string
+		if err := a.lock.QueryRowContext(ctx, `SELECT setting FROM pg_settings WHERE name = $1`, name).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != "150" {
+			t.Errorf("%s = %s", name, got)
+		}
+	}
+
+	// b misses the lock: its session is pooled again, with no timeout set.
+	b := newMember(t, dsn, "b", fastMembers)
+	b.pool.SetMaxOpenConns(1)
+	var pid int
+	if err := b.pool.QueryRow(`SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if b.acquire(ctx) {
+		t.Fatal("two holders")
+	}
+	var again int
+	var idle string
+	if err := b.pool.QueryRow(`SELECT pg_backend_pid(), current_setting('idle_session_timeout')`).Scan(&again, &idle); err != nil {
+		t.Fatal(err)
+	}
+	if again != pid || idle != "0" {
+		t.Errorf("the missed try's session: pid %d then %d, idle_session_timeout %s", pid, again, idle)
+	}
+	a.dropLock(nil)
+
+	// A role that may not set the timeouts takes the lock, then fails: the
+	// session is closed, and the lock with it.
+	role := fmt.Sprintf("members_%d", time.Now().UnixNano())
+	admin := a.pool.DB
+	for _, q := range []string{
+		`CREATE ROLE ` + role + ` LOGIN PASSWORD 'p'`,
+		`REVOKE EXECUTE ON FUNCTION pg_catalog.set_config(text, text, boolean) FROM PUBLIC`,
+	} {
+		if _, err := admin.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _, _ = admin.Exec(`DROP ROLE IF EXISTS ` + role) })
+	limited := &membership{db: membersPool(t, dsn+" user="+role+" password=p"), t: fastMembers, metrics: newClusterMetrics(nil)}
+	if limited.acquire(ctx) || limited.holding.Load() {
+		t.Error("held without its timeouts")
+	}
+	waitMembers(t, time.Second, "the lock let go", func() bool { n, _ := lockHolders(t, admin); return n == 0 })
 }
