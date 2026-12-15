@@ -161,11 +161,39 @@ describe('TaskLinksPanel', () => {
     expect(q('task-links-summary').textContent).toBe('· Crash on save · agentrq#1447')
     q('task-links-toggle').click()
     await settle()
-    const [board] = q('task-links-issue').querySelectorAll('a')
+    const [board, issue] = q('task-links-issue').querySelectorAll('a')
     expect(board.getAttribute('data-to')).toBe('/teams/tm1/boards/B-42')
-    expect(board.textContent.trim()).toBe('Crash on save')
+    // Like the GitHub issue beside it: the mark, the key, then its title muted and cut first.
+    expect(board.querySelector('[data-testid="task-links-agentrq"]')).not.toBeNull()
+    expect(issue.querySelector('[data-testid="task-links-github"]')).not.toBeNull()
+    expect(board.querySelector('[data-testid="task-links-code"]').textContent).toBe('B-42')
+    const name = board.querySelector('[data-testid="task-links-name"]')
+    expect(name.textContent).toBe('Crash on save')
+    expect(name.className).toContain('truncate')
+    expect(name.className).toContain('text-gray-400')
+    expect(board.querySelector('[data-testid="task-links-title"]')).toBeNull()
     board.click()
     expect(state.followed).toBe(1)
+  })
+
+  it('shows a marked page with no title by its key alone, and one by an opaque id by its title', async () => {
+    fetchUser.mockResolvedValue({ addons: ['boards'] })
+    const { q, state } = mount({ body: `${window.location.origin}/teams/tm1/boards/B-7`, messages: [] })
+    await settle()
+    q('task-links-toggle').click()
+    await settle()
+    const chip = q('task-links-issue').querySelector('a')
+    expect(chip.querySelector('[data-testid="task-links-code"]').textContent).toBe('B-7')
+    expect(chip.querySelector('[data-testid="task-links-name"]')).toBeNull()
+    expect(chip.textContent.trim()).toBe('B-7')
+    // An opaque id says nothing, so the title leads, cut when long.
+    state.task = { body: `[Website](${window.location.origin}/teams/tm1/lanes/0kP3aRt7Qwz)`, messages: [] }
+    await settle()
+    const lane = q('task-links-project').querySelector('a')
+    expect(lane.querySelector('[data-testid="task-links-agentrq"]')).not.toBeNull()
+    expect(lane.querySelector('[data-testid="task-links-code"]')).toBeNull()
+    expect(lane.querySelector('[data-testid="task-links-title"]').textContent).toBe('Website')
+    expect(lane.querySelector('[data-testid="task-links-title"]').className).toContain('truncate')
   })
 
   it('lists an add-on\'s page as any other while the add-on is off', async () => {

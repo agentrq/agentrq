@@ -22,8 +22,12 @@ import { GITHUB_MARK } from '../utils/githubConnect';
 // The GitLab mark, from Simple Icons (CC0).
 const GITLAB_MARK = 'm23.6004 9.5927-.0337-.0862L20.3.9814a.851.851 0 0 0-.3362-.405.8748.8748 0 0 0-.9997.0539.8748.8748 0 0 0-.29.4399l-2.2055 6.748H7.5375l-2.2057-6.748a.8573.8573 0 0 0-.29-.4412.8748.8748 0 0 0-.9997-.0537.8585.8585 0 0 0-.3362.4049L.4332 9.5015l-.0325.0862a6.0657 6.0657 0 0 0 2.0119 7.0105l.0113.0087.03.0213 4.976 3.7264 2.462 1.8633 1.4995 1.1321a1.0085 1.0085 0 0 0 1.2197 0l1.4995-1.1321 2.4619-1.8633 5.006-3.7489.0125-.01a6.0682 6.0682 0 0 0 2.0094-7.003z';
 
-/** The host's mark a numbered link (`classifyLink`'s `mark`) is drawn with, as a 24-unit path. */
-export const LINK_MARKS = { github: GITHUB_MARK, gitlab: GITLAB_MARK };
+// The app's own mark, for an add-on's page: the A in a hexagon, as in the
+// sidebar, filled with the A cut out so it still reads at 12px.
+const AGENTRQ_MARK = 'M21.9 16.4V7.6a2.2 2.2 0 0 0-1.1-1.903l-7.7-4.4a2.2 2.2 0 0 0-2.2 0l-7.7 4.4A2.2 2.2 0 0 0 2.1 7.6v8.8a2.2 2.2 0 0 0 1.1 1.903l7.7 4.4a2.2 2.2 0 0 0 2.2 0l7.7-4.4A2.2 2.2 0 0 0 21.9 16.4zM10.6 6.5h2.8l3.8 11h-2.6l-.898-2.6h-3.404L9.4 17.5H6.8zM12 9.97l-.942 2.73h1.884z';
+
+/** The mark a link (`classifyLink`'s `mark`) is drawn with, as a 24-unit fill path. */
+export const LINK_MARKS = { github: GITHUB_MARK, gitlab: GITLAB_MARK, agentrq: AGENTRQ_MARK };
 
 /** The chain a link without a host's mark is drawn with, as a 24-unit stroke path. */
 export const LINK_ICON = 'M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1';
@@ -49,6 +53,8 @@ const GITLAB_KINDS = { merge_requests: 'pr', issues: 'issue', work_items: 'issue
 // A teammate's task in team mode is the same task (TEAM_PREFIX drops the team).
 const TASK_PATHS = [/^\/workspaces\/([^/]+)\/tasks\/([^/]+)\/?$/, /^\/tasks\/[^/]+\/([^/]+)\/([^/]+)\/?$/];
 const PANO_PATH = /^\/pano\/([^/]+)\/?$/;
+// An id that names nothing to a reader, unlike a key such as `ENG-12`.
+const OPAQUE_ID = /^[0-9A-Za-z]{10,}$/;
 // A page under a team (`/teams/<id>/pano/<doc>`) is the same page as without it.
 const TEAM_PREFIX = /^\/teams\/[^/]+(?=\/)/;
 
@@ -181,9 +187,15 @@ export function classifyLink(link, origin, linkPaths = []) {
       }
     }
     // An add-on's path keeps its team, so it is read before the prefix is dropped.
-    for (const { kind, pattern } of linkPaths) {
+    for (const { kind, pattern, mark } of linkPaths) {
       const page = url.pathname.match(pattern);
-      if (page) return { kind, key: page.slice(1).join('/'), to, label: text || page.at(-1) };
+      if (!page) continue;
+      const id = page.at(-1);
+      const found = { kind, key: page.slice(1).join('/'), to, label: text || id };
+      // Drawn with a mark, it leads with its key (`ENG-12`), its title after;
+      // an opaque id (a project's) gives way to the title (`code` empty).
+      if (mark) Object.assign(found, { mark, code: text && OPAQUE_ID.test(id) ? '' : id, name: text === id ? '' : text });
+      return found;
     }
     const pano = path.match(PANO_PATH);
     if (pano && pano[1] !== 'new' && pano[1] !== 'chat') {
