@@ -6,16 +6,19 @@ package app
 
 import (
 	"context"
-	"errors"
+
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/internal/controller/clusternotify"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
-	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	mock_repo "github.com/agentrq/agentrq/backend/internal/service/mocks/repository"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
+	"github.com/golang/mock/gomock"
 )
 
 const (
@@ -24,40 +27,6 @@ const (
 	testCRUDMessage   = int64(51)
 	testCRUDDelegator = int64(61)
 )
-
-// fakeTopic is the CRUD topic: one subscriber at a time, and a count of
-// everything published to it.
-type fakeTopic struct {
-	pubsub.Service
-	fail      bool
-	mu        sync.Mutex
-	events    chan any
-	published atomic.Int32
-}
-
-func (f *fakeTopic) Subscribe(_ context.Context, req pubsub.SubscribeRequest) (*pubsub.SubscribeResponse, error) {
-	if f.fail || req.PubSubID != entity.PubSubTopicCRUD {
-		return nil, errors.New("pubsub not found")
-	}
-	f.events = make(chan any)
-	return &pubsub.SubscribeResponse{ID: 1, Events: f.events}, nil
-}
-
-func (f *fakeTopic) Unsubscribe(context.Context, pubsub.UnsubscribeRequest) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.events != nil {
-		close(f.events)
-		f.events = nil
-	}
-	return nil
-}
-
-// publish hands ev to the subscriber, as the topic does.
-func (f *fakeTopic) publish(ev any) {
-	f.published.Add(1)
-	f.events <- ev
-}
 
 // fakeListens is the supervisor's listens, always on.
 type fakeListens struct {
@@ -94,14 +63,6 @@ func testCRUDAccount() int64 {
 	return account
 }
 
-// A CRUD topic that cannot be read stops the start.
-func TestACRUDTopicItCannotReadStopsTheStart(t *testing.T) {
-	n := newNotifyNode(t, "agentrq-0", eventbus.New(), unreachableStore)
-	if err := n.homeCRUD(&fakeTopic{fail: true}, nil); err == nil || n.notify.sub != nil {
-		t.Errorf("err %v, subscription %v", err, n.notify.sub)
-	}
-}
-
 // In a cluster-mode app, a CRUD event made for an account owned elsewhere
 // reaches the notifier from the topic; on a database that is no Postgres it
 // cannot be sent, and is counted.
@@ -117,7 +78,7 @@ func TestClusterModeSendsCRUDEventsFromTheTopic(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the notification", func() bool {
-		return noticeCount(a.cluster, entity.ClusterNoticeCRUD, notifyDroppedFailed) == 1
+		return noticeCount(a, entity.ClusterNoticeCRUD, clusternotify.DroppedFailed) == 1
 	})
 }
 
@@ -128,4 +89,25 @@ func testClients(t *testing.T) *clientip.Resolver {
 		t.Fatal(err)
 	}
 	return clients
+}
+
+// The consumers that hold state in memory, as the owner runs them for a
+// CRUD event another instance sent: a task's allow-all switched, and a
+// message in it, tell the supervisor's listens of the task both times, and
+// the allow-all answers the task once.
+func TestCRUDInMemoryRunsTheListensAndAllowAll(t *testing.T) {
+	repo := mock_repo.NewMockRepository(gomock.NewController(t))
+	repo.EXPECT().SystemGetTask(gomock.Any(), testCRUDTask).Return(model.Task{ID: testCRUDTask, WorkspaceID: testCRUDWorkspace, CreatedByWorkspaceID: testCRUDDelegator}, nil).AnyTimes()
+	repo.EXPECT().SystemGetMessage(gomock.Any(), testCRUDMessage).Return(model.Message{ID: testCRUDMessage, TaskID: testCRUDTask}, nil).AnyTimes()
+	listens, allower := &fakeListens{}, &fakeAllower{}
+	apply := crudInMemory(repo, listens, allower)
+	apply(context.Background(), entity.CRUDEvent{Action: entity.ActionTaskAllowAllCommandsToggle, WorkspaceID: testCRUDWorkspace, UserID: testCRUDAccount(), ResourceType: entity.ResourceTask, ResourceID: testCRUDTask})
+	apply(context.Background(), entity.CRUDEvent{Action: entity.ActionMessageCreate, WorkspaceID: testCRUDWorkspace, UserID: testCRUDAccount(), ResourceType: entity.ResourceMessage, ResourceID: testCRUDMessage})
+	want := [3]int64{testCRUDWorkspace, testCRUDTask, testCRUDDelegator}
+	if got := listens.all(); len(got) != 2 || got[0] != want || got[1] != want {
+		t.Errorf("the listens were told %v", got)
+	}
+	if allower.allowed.Load() != 1 {
+		t.Errorf("allow-all answered %d times", allower.allowed.Load())
+	}
 }

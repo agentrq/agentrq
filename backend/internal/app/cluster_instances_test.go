@@ -6,7 +6,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -16,9 +15,9 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/machine"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
+	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/daemonaccount"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
-	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/agentrq/agentrq/backend/internal/service/clustermetrics"
 )
 
 const testDaemonToken = "cluster-test-machine-token"
@@ -45,7 +44,7 @@ func daemonConnect(t *testing.T, a *App, account string) (int, string) {
 	req.RemoteAddr = "127.0.0.1:40000"
 	req.Header.Set("Authorization", "Bearer "+testDaemonToken)
 	if account != "" {
-		req.Header.Set(daemonAccountHeader, account)
+		req.Header.Set(daemonaccount.Header, account)
 	}
 	rec := httptest.NewRecorder()
 	a.server.(http.Handler).ServeHTTP(rec, req)
@@ -111,64 +110,22 @@ func TestClusterModeRefusesADaemonConnectNamingNoAccount(t *testing.T) {
 	}
 }
 
-// Each piece counts under its result, and with cluster mode off (no
-// metrics) the daemon guard and the hook label reads are not there.
-func TestClusterMetricsOfTheOncePerAccountFixes(t *testing.T) {
-	var off *clusterMetrics
+// With cluster mode off (no metrics) the daemon guard and the hook label
+// reads are not there; on, even without prometheus, the guard refuses.
+func TestTheDaemonGuardOnlyInClusterMode(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	rec := httptest.NewRecorder()
-	off.requireDaemonAccount(next).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/daemon/connect", nil))
+	requireDaemonAccount(nil, next).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/daemon/connect", nil))
 	if rec.Code != http.StatusTeapot {
 		t.Errorf("cluster mode off, a connect naming no account = %d, want it served", rec.Code)
 	}
-	if off.hookLabelReads() != nil {
+	var off *clustermetrics.Metrics
+	if off.HookLabelReads() != nil {
 		t.Error("cluster mode off reads hook labels")
 	}
-
-	reg := prometheus.NewRegistry()
-	m := newClusterMetrics(reg)
-	read := m.hookLabelReads()
-	read("known")
-	read("known")
-	read("error")
-	if got := testutil.ToFloat64(m.labelReads.WithLabelValues("known")); got != 2 {
-		t.Errorf("known label reads %v, want 2", got)
-	}
-
-	done := make(chan struct{}, 3)
-	results := map[int64]struct {
-		queued bool
-		err    error
-	}{1: {true, nil}, 2: {false, nil}, 3: {false, errors.New("db down")}}
-	join := m.gitSyncOnJoin(context.Background(), func(_ context.Context, account int64) (bool, error) {
-		defer func() { done <- struct{}{} }()
-		r := results[account]
-		return r.queued, r.err
-	})
-	for account := range results {
-		join(account)
-	}
-	for range results {
-		<-done
-	}
-	for result, want := range map[string]float64{"queued": 1, "clean": 1, "error": 1} {
-		for deadline := time.Now().Add(5 * time.Second); testutil.ToFloat64(m.gitSyncJoins.WithLabelValues(result)) != want && time.Now().Before(deadline); {
-			time.Sleep(5 * time.Millisecond)
-		}
-		if got := testutil.ToFloat64(m.gitSyncJoins.WithLabelValues(result)); got != want {
-			t.Errorf("git sync joins %s = %v, want %v", result, got, want)
-		}
-	}
-
-	// Without prometheus each counts nothing, and still guards.
-	bare := newClusterMetrics(nil)
-	bare.hookLabelReads()("known")
 	rec = httptest.NewRecorder()
-	bare.requireDaemonAccount(next).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/daemon/connect", nil))
+	requireDaemonAccount(newClusterMetrics(nil), next).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/daemon/connect", nil))
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("without prometheus a connect naming no account = %d, want 401", rec.Code)
 	}
-	ran := make(chan struct{})
-	bare.gitSyncOnJoin(context.Background(), func(context.Context, int64) (bool, error) { defer close(ran); return true, nil })(1)
-	<-ran
 }

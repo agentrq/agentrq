@@ -8,6 +8,16 @@ serves, and the signed calls it accepts.
   `if cfg.Cluster.Enabled` in `app.New` (`app/cluster.go`): no listener, no
   route, no middleware, no goroutine. Keep new cluster code behind the same
   `if`, and test its off path.
+- **`app` only wires cluster mode**: config, `checkCluster`, building,
+  starting and stopping. SQL lives in `repository/clustermembers` and
+  `clusternotices`; the rules in `controller/clustermembers` (beats, lock,
+  fencing), `clusternotify` (offer, owner-only apply, join fence) and
+  `clusteraccounts` (release, claim, fence sweep); `service/pglisten`,
+  `clusteraddr` and `clustermetrics` have types of their own.
+  `backend/.golangci.yml` enforces the layers and bans `errors.New` there:
+  an error is a `const ErrX err`, and keeps its text, which operators read.
+  Start and stop order is in `clusterNode.serve`/`shutdown`: fencing depends
+  on it.
 - **The `cluster` block is env-only** (`envOnlyBlocks`): the instance id and
   internal address differ per instance, and the stored config is shared, so a
   row would give every instance the same ones. A new requirement goes in
@@ -110,7 +120,7 @@ serves, and the signed calls it accepts.
     stamped with an account, and answers every internal route but ping,
     members, the Slack lookup and release, with `503`
     `{"error":"cluster_fenced"}`. **New owner-only work, an event consumer
-    included, must check `clusterNode.fenced`, and whatever a release
+    included, must check `clusteraccounts.Controller.Fenced`, and whatever a release
     forgets per account, a fence must forget too.**
 - **A Slack request runs on its account's owner only, and no instance
   re-sends one.** Slack's requests carry no AgentRQ credential, so the
@@ -206,7 +216,7 @@ serves, and the signed calls it accepts.
 - **Metrics** are `agentrq_cluster_*` (membership: `heartbeats_total`,
   `members_lock_held`, `member_lists_published_total`, `fences_total`,
   `fenced`; the lease: `node`, `node_lease_renewals_failed_total`), built in `newClusterMetrics`, which
-  `New` calls only in cluster mode: a nil `*clusterMetrics` is how a piece
+  `New` calls only in cluster mode: a nil `*clustermetrics.Metrics` is how a piece
   built before the node knows cluster mode is off.
 - **Counts across instances never fail.** `/pub/stats` re-reads its totals
   every 30 s in cluster mode with telemetry stored, since every instance
@@ -234,7 +244,7 @@ serves, and the signed calls it accepts.
   never stored as account `0`.
 - **Events for an account owned elsewhere go through Postgres LISTEN/NOTIFY,
   never through an internal call**, and exactly one instance applies each:
-  the account's owner (`app/cluster_notify.go`). Cluster mode therefore needs
+  the account's owner (`controller/clusternotify`). Cluster mode therefore needs
   Postgres; `checkCluster` refuses SQLite. Two kinds share one channel,
   `agentrq_cluster`:
   - `event`: `Bus.publish` hands the notifier (`Bus.Forward`) an event for a

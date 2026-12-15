@@ -505,16 +505,6 @@ func TestClusterModeOn(t *testing.T) {
 	}
 }
 
-// Without prometheus, cluster mode counts nothing and needs no registry.
-func TestClusterMetricsWithoutPrometheus(t *testing.T) {
-	m := newClusterMetrics(nil)
-	m.refused(clusterauth.ReasonSkew)
-	m.slackStep(slackOwner)("/slack/events", "handled")
-	m.released(1, 1)
-	m.ownedSize(func() int { t.Error("read the size with no registry"); return 0 })
-	m.streamCount("write", "ok")
-}
-
 // A taken internal address stops the start.
 func TestATakenInternalAddressStopsTheStart(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

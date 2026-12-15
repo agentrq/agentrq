@@ -29,6 +29,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/agentworkspace"
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
 	"github.com/agentrq/agentrq/backend/internal/controller/claudeterminal"
+	"github.com/agentrq/agentrq/backend/internal/controller/clusteraccounts"
 	"github.com/agentrq/agentrq/backend/internal/controller/clusterconnections"
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	eventctrl "github.com/agentrq/agentrq/backend/internal/controller/event"
@@ -66,6 +67,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/a2ui"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/cleanup"
+	"github.com/agentrq/agentrq/backend/internal/service/clustermetrics"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
@@ -349,7 +351,7 @@ func New(cfg Config) (*App, error) {
 	if cfg.Cluster.Enabled {
 		// checkCluster read the block already.
 		pg, _ := clusterPostgres(cfg.ConfigSvc)
-		if err := clusterAddrs.fill(appCtx, &cfg.Cluster, pg.DSN); err != nil {
+		if err := fillClusterAddrs(appCtx, &cfg.Cluster, pg.DSN); err != nil {
 			return nil, err
 		}
 	}
@@ -493,10 +495,10 @@ func New(cfg Config) (*App, error) {
 	// Cluster mode's metrics, nil with it off: the pieces built before the
 	// cluster node (the daemon guard, hook labels read on a miss) are then
 	// not there at all.
-	var clusterStats *clusterMetrics
+	var clusterStats *clustermetrics.Metrics
 	if cfg.Cluster.Enabled {
 		clusterStats = newClusterMetrics(metricsRegisterer)
-		clusterStats.nodeLease(lease)
+		clusterNodeLeaseMetrics(clusterStats, lease)
 	}
 	tokenSvc := auth.NewTokenService(auth.TokenConfig{
 		APISecret: cfg.Auth.APIJWTSecret,
@@ -566,7 +568,7 @@ func New(cfg Config) (*App, error) {
 		TokenKey:          cfg.Auth.WorkspaceTokenKey,
 		BaseURL:           cfg.App.BaseURL,
 		DeliveryRetention: hookSettings.DeliveryRetention,
-		OnLabelRead:       clusterStats.hookLabelReads(),
+		OnLabelRead:       clusterStats.HookLabelReads(),
 	})
 	hookCtrl.Start(appCtx)
 	teamCtrl := team.New(team.Params{
@@ -977,7 +979,7 @@ func New(cfg Config) (*App, error) {
 	// same structural reason: Fiber is mounted here through an adaptor that
 	// synthesises a fasthttp context, and a WebSocket upgrade needs to hijack
 	// the real connection, which a synthesised context has none of.
-	mux.Handle("/api/v1/daemon/connect", clusterStats.requireDaemonAccount(&machine.Handler{
+	mux.Handle("/api/v1/daemon/connect", requireDaemonAccount(clusterStats, &machine.Handler{
 		Registry: machineRegistry,
 		Auth:     machine.StoreAuthenticator{Store: repo},
 		DecodeID: func(s string) int64 { return monoflake.IDFromBase62(s).Int64() },
@@ -1039,7 +1041,7 @@ func New(cfg Config) (*App, error) {
 	if cfg.Cluster.Enabled {
 		// checkCluster read the block already.
 		pg, _ := clusterPostgres(cfg.ConfigSvc)
-		if cluster, err = newClusterNode(cfg.Cluster, clients, clusterHeld{acp: acpV1Hub, mcp: mcpManager}, clusterStats, clusterStats.gitSyncOnJoin(appCtx, crudCtrl.GitSyncJoined), bus, notifyStore{DSN: pg.DSN, DB: db}); err != nil {
+		if cluster, err = newClusterNode(cfg.Cluster, clients, clusterHeld{acp: acpV1Hub, mcp: mcpManager}, clusterStats, clusteraccounts.GitSyncOnJoin(appCtx, crudCtrl.GitSyncJoined, clusterStats.GitSyncJoin), bus, notifyStore{DSN: pg.DSN, DB: db}); err != nil {
 			return nil, err
 		}
 		defer func() {

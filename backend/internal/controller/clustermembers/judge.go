@@ -1,0 +1,93 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+package clustermembers
+
+import (
+	"time"
+
+	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	zlog "github.com/rs/zerolog/log"
+)
+
+// judge fences this instance when the list in force leaves it out, and
+// unfences it when it names it. When the waiting list changes that, a timer
+// does it at that list's time, measured from the database's now: one that
+// fences fires at the switch or before it, less took, the read's own time;
+// one that unfences fires at the switch or after it, never before. So an
+// account's old owner always stops before its new one starts.
+func (ms *membership) judge(v entity.ClusterMembers, took time.Duration) {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	listed := v.Current.Has(ms.self)
+	if listed {
+		ms.unfenceLocked()
+	} else {
+		ms.fenceLocked(FenceNotListed)
+	}
+	if v.Next == nil || v.Next.Has(ms.self) == listed {
+		ms.disarmLocked()
+		return
+	}
+	if ms.armed == v.Next.Epoch {
+		return
+	}
+	ms.disarmLocked()
+	epoch := v.Next.Epoch
+	ms.armed = epoch
+	wait := v.Next.EffectiveAt.Sub(v.Now)
+	if listed {
+		wait -= took
+	}
+	ms.switchAt = time.AfterFunc(max(wait, 0), func() {
+		ms.mu.Lock()
+		defer ms.mu.Unlock()
+		if ms.armed != epoch {
+			return
+		}
+		ms.armed = 0
+		if listed {
+			ms.fenceLocked(FenceNotListed)
+		} else {
+			ms.unfenceLocked()
+		}
+	})
+}
+
+func (ms *membership) disarmLocked() {
+	if ms.switchAt != nil {
+		ms.switchAt.Stop()
+	}
+	ms.armed, ms.switchAt = 0, nil
+}
+
+// fence is the heartbeat watchdog's: it also disarms a switch, so a timer
+// armed to unfence never does while the beats fail. Only a read after a
+// beat that lands unfences again.
+func (ms *membership) fence(reason string) {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	ms.disarmLocked()
+	ms.fenceLocked(reason)
+}
+
+func (ms *membership) fenceLocked(reason string) {
+	if ms.fenced.Load() {
+		return
+	}
+	ms.fenced.Store(true)
+	ms.fencer.Fence()
+	ms.metrics.Fence(reason)
+	zlog.Warn().Str("reason", reason).Str("instance", ms.self.ID).Msg("[cluster] fenced: this instance stops serving its accounts")
+}
+
+func (ms *membership) unfenceLocked() {
+	if !ms.fenced.Load() {
+		return
+	}
+	ms.fenced.Store(false)
+	ms.fencer.Unfence()
+	ms.metrics.FencedNow(false)
+	zlog.Info().Str("instance", ms.self.ID).Msg("[cluster] in the list in force: this instance serves its accounts")
+}

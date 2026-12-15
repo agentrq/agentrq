@@ -13,7 +13,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/clusterconnections"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
-	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 // clusterNodeOn starts an instance in cluster mode named instanceID, on db
@@ -97,8 +96,7 @@ func TestClusterStreamCountsAcrossInstances(t *testing.T) {
 				`"cluster":{"instances":["agentrq-0"],"missing":[],"partial":false}}`; got != want {
 				t.Errorf("after the shutdown = %s, want %s", got, want)
 			}
-			m := b.cluster.metrics.streamCounts
-			if got := testutil.ToFloat64(m.WithLabelValues("delete", "ok")); got != 1 {
+			if got := streamCountMetric(b, "delete", "ok"); got != 1 {
 				t.Errorf("deletes counted = %v", got)
 			}
 		})
@@ -128,28 +126,27 @@ func TestClusterStreamCountFailuresAreCounted(t *testing.T) {
 			setDB(t)
 			db := clusterDB(t)
 			a := clusterNodeOn(t, "agentrq-0", db)
-			m := a.cluster.metrics.streamCounts
 			if err := db.Conn(context.Background()).Migrator().DropTable(&model.ClusterStreamCount{}); err != nil {
 				t.Fatal(err)
 			}
 			deadline := time.Now().Add(5 * time.Second)
-			for testutil.ToFloat64(m.WithLabelValues("write", "error")) < 2 && time.Now().Before(deadline) {
+			for streamCountMetric(a, "write", "error") < 2 && time.Now().Before(deadline) {
 				time.Sleep(10 * time.Millisecond)
 			}
-			if got := testutil.ToFloat64(m.WithLabelValues("write", "error")); got < 2 {
+			if got := streamCountMetric(a, "write", "error"); got < 2 {
 				t.Fatalf("failed writes counted = %v, want the ticks to go on", got)
 			}
 			if got, want := adminStats(t, a), `{"mcpConnections":0,"machines":0,"users":[],`+
 				`"cluster":{"instances":["agentrq-0"],"missing":[],"partial":true}}`; got != want {
 				t.Errorf("admin stats = %s, want %s", got, want)
 			}
-			if got := testutil.ToFloat64(m.WithLabelValues("read", "error")); got != 1 {
+			if got := streamCountMetric(a, "read", "error"); got != 1 {
 				t.Errorf("failed reads counted = %v", got)
 			}
 			if err := a.Shutdown(context.Background()); err != nil {
 				t.Fatalf("shutdown = %v", err)
 			}
-			if got := testutil.ToFloat64(m.WithLabelValues("delete", "error")); got != 1 {
+			if got := streamCountMetric(a, "delete", "error"); got != 1 {
 				t.Errorf("failed deletes counted = %v", got)
 			}
 		})
@@ -166,4 +163,10 @@ func TestAClusterTableThatCannotBeMadeStopsTheStart(t *testing.T) {
 	if err == nil || !strings.HasPrefix(err.Error(), "migrate cluster tables: ") {
 		t.Errorf("err = %v", err)
 	}
+}
+
+// streamCountMetric is agentrq_cluster_stream_counts_total for op and
+// result on a.
+func streamCountMetric(a *App, op, result string) float64 {
+	return clusterMetric(a, "agentrq_cluster_stream_counts_total", `op="`+op+`"`, `result="`+result+`"`)
 }
