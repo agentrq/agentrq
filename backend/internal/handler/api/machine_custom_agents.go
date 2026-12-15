@@ -21,6 +21,10 @@ import (
 	"github.com/agentrq/agentrq/daemon/wire"
 )
 
+type err string
+
+func (e err) Error() string { return string(e) }
+
 const (
 	_routePathMachineCustomAgents = "/machines/:id/custom-agents"
 	_routePathMachineCustomAgent  = "/machines/:id/custom-agents/:agentId"
@@ -32,7 +36,7 @@ const (
 
 // errCustomAgentsReply is a machine's answer this server cannot read as its
 // custom agents: an error frame, another op, or a body that does not decode.
-var errCustomAgentsReply = errors.New("machine: unreadable custom agents reply")
+const errCustomAgentsReply err = "machine: unreadable custom agents reply"
 
 // A machine's custom ACP agents live on the machine, in agentrqd's own file:
 // these routes only relay the machine page to it, and store nothing. A launch

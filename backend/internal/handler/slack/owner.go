@@ -29,7 +29,7 @@ type AccountFinder interface {
 
 // ErrUnreadable is a request Account cannot read: an unknown path, a body
 // its handler would refuse, or buttons of more than one account.
-var ErrUnreadable = errors.New("slack: unreadable request")
+const ErrUnreadable err = "slack: unreadable request"
 
 // Account finds the account a request Slack signed to path acts for,
 // reading contentType and body as path's handler does: 0 when it acts for

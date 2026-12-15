@@ -6,12 +6,13 @@ package coremcp
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	mcpevent "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 )
+
+const errNewWorkspaceName err = "new-workspace: the \"name\" argument is required"
 
 // registerPrompts adds ready-made prompt templates for the workflows the
 // supervisor exists for: standing up new workspaces and machines, and
@@ -55,7 +56,7 @@ func (s *WorkspaceServer) promptNewWorkspace(ctx context.Context, req *mcp.GetPr
 	s.emitTelemetry(ctx, mcpevent.ActionMCPMethodCall, "prompt:new-workspace", 0)
 	name := req.Params.Arguments["name"]
 	if name == "" {
-		return nil, errors.New("new-workspace: the \"name\" argument is required")
+		return nil, errNewWorkspaceName
 	}
 	purpose := req.Params.Arguments["purpose"]
 

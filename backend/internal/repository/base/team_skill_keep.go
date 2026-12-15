@@ -20,7 +20,7 @@ import (
 
 // ErrTeamSkillsChanged is a copy of the team skills a person is losing that
 // no longer matches them, or their own skills' names: plan it again.
-var ErrTeamSkillsChanged = errors.New("the team skills to keep changed")
+const ErrTeamSkillsChanged err = "the team skills to keep changed"
 
 // TeamSkillsLeaving names the shares about to end: every one of a team's,
 // with UserID one member's, with WorkspaceID one workspace's.

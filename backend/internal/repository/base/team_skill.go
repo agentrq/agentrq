@@ -6,7 +6,6 @@ package base
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
@@ -16,12 +15,12 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 )
 
-var (
+const (
 	// ErrTeamSkillCap is a new team skill in a team workspace that holds as
 	// many as it may.
-	ErrTeamSkillCap = errors.New("team workspace skill cap reached")
+	ErrTeamSkillCap err = "team workspace skill cap reached"
 	// ErrTeamSkillOff is a write to a team skill the workspace is opted out of.
-	ErrTeamSkillOff = errors.New("team skill off in this workspace")
+	ErrTeamSkillOff err = "team skill off in this workspace"
 )
 
 // TeamSkillRow is a team workspace's skill as one workspace, or a member,

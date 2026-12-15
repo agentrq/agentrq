@@ -6,7 +6,6 @@ package postgres
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -17,6 +16,10 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
+
+type err string
+
+func (e err) Error() string { return string(e) }
 
 type (
 	Params struct {
@@ -51,7 +54,7 @@ const (
 
 // ErrDisabled is returned when postgres.enabled is false: the only case in
 // which the app may run on SQLite instead.
-var ErrDisabled = errors.New("postgres repository is not enabled")
+const ErrDisabled err = "postgres repository is not enabled"
 
 var (
 	openDB = func(dsn string) (*gorm.DB, error) {

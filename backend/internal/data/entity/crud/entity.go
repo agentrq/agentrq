@@ -7,12 +7,15 @@ package crud
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
 
 	"github.com/agentrq/agentrq/backend/internal/data/attribution"
 	"github.com/agentrq/agentrq/backend/internal/data/dataerr"
 )
+
+type err string
+
+func (e err) Error() string { return string(e) }
 
 type (
 	// Actor enum for mapping human and agent actions
@@ -3101,45 +3104,45 @@ const (
 // Why a fork, or a merge, was refused. Each one reaches the caller wrapped in a
 // ForkError carrying the sentence to show, and the HTTP mapper answers with
 // that sentence rather than the generic message it gives unknown errors.
-var (
+const (
 	// ErrHasForks: a parent cannot be deleted or archived while it has forks,
 	// or they would be left pointing at nothing.
-	ErrHasForks = errors.New("workspace has forks")
+	ErrHasForks err = "workspace has forks"
 	// ErrForkOfFork: forks are one level deep, and the supervisor workspace
 	// is never forked.
-	ErrForkOfFork = errors.New("workspace cannot be forked")
+	ErrForkOfFork err = "workspace cannot be forked"
 	// ErrForkUnfinished: a merge is refused while any of the fork's tasks
 	// is not finished.
-	ErrForkUnfinished = errors.New("fork has unfinished tasks")
+	ErrForkUnfinished err = "fork has unfinished tasks"
 	// ErrForkNoDelete: merging is the only way out of a fork, so none of its
 	// tasks can be lost with it.
-	ErrForkNoDelete = errors.New("fork cannot be deleted")
+	ErrForkNoDelete err = "fork cannot be deleted"
 	// ErrForkInherited: a fork's settings are its parent's.
-	ErrForkInherited = errors.New("setting is inherited")
+	ErrForkInherited err = "setting is inherited"
 	// ErrNotAFork: only a fork can be merged.
-	ErrNotAFork = errors.New("workspace is not a fork")
+	ErrNotAFork err = "workspace is not a fork"
 	// ErrForkAgentRunning: a merge is refused while the fork's agent cannot
 	// be stopped, or it would keep working, token on disk, for a workspace
 	// that is gone.
-	ErrForkAgentRunning = errors.New("fork's agent is still running")
+	ErrForkAgentRunning err = "fork's agent is still running"
 )
 
 // Why an agent launch was refused. Each one reaches the caller wrapped in a
 // LaunchError carrying the sentence to show, for the web launch form and the
 // supervisor's launchAgent alike.
-var (
+const (
 	// ErrLaunchInvalid: the request names no workspace or machine.
-	ErrLaunchInvalid = errors.New("invalid launch request")
+	ErrLaunchInvalid err = "invalid launch request"
 	// ErrLaunchBusy: the workspace already has an agent, or the machine
 	// cannot take this one as asked.
-	ErrLaunchBusy = errors.New("agent cannot be launched now")
+	ErrLaunchBusy err = "agent cannot be launched now"
 	// ErrLaunchNoFolder: the workspace has no folder to run in, and one is
 	// never guessed.
-	ErrLaunchNoFolder = errors.New("workspace has no working directory")
+	ErrLaunchNoFolder err = "workspace has no working directory"
 	// ErrLaunchUnavailable: this server holds no machine connections.
-	ErrLaunchUnavailable = errors.New("machine connections are not available")
+	ErrLaunchUnavailable err = "machine connections are not available"
 	// ErrLaunchUnreachable: the start request could not be sent.
-	ErrLaunchUnreachable = errors.New("machine could not be reached")
+	ErrLaunchUnreachable err = "machine could not be reached"
 )
 
 // LaunchError is one of the ErrLaunch* kinds above with the sentence a person
@@ -3204,27 +3207,27 @@ var ErrVersionConflict = dataerr.ErrVersionConflict
 
 // ErrInvalidAssignee is a task given to neither "human" nor "agent": every
 // caller but the REST API fills in a default, so an empty one is refused too.
-var ErrInvalidAssignee = errors.New("assignee must be human or agent")
+const ErrInvalidAssignee err = "assignee must be human or agent"
 
 // ErrTaskTitleLocked refuses a rename past TaskTitleEditWindow. Its text is
 // shown to the person as it is.
-var ErrTaskTitleLocked = errors.New("a task can only be renamed in the first 7 days after it was created")
+const ErrTaskTitleLocked err = "a task can only be renamed in the first 7 days after it was created"
 
 // ErrTaskStarted refuses a new body for a task that has started: its body is
 // then the brief its agent works from.
-var ErrTaskStarted = errors.New("only a not started task's body can be changed")
+const ErrTaskStarted err = "only a not started task's body can be changed"
 
 // ErrAnotherTaskOngoing refuses a task a second ongoing place in its workspace.
 // Its text is shown to the person as it is.
-var ErrAnotherTaskOngoing = errors.New("another task is already ongoing in this workspace")
+const ErrAnotherTaskOngoing err = "another task is already ongoing in this workspace"
 
 // ErrTaskNotEditable refuses an edit of a task that is neither scheduled nor
 // not started. Its text is shown to the person as it is.
-var ErrTaskNotEditable = errors.New("only chronic or not started tasks can be edited")
+const ErrTaskNotEditable err = "only chronic or not started tasks can be edited"
 
 // ErrSlackNotAuthorized refuses a workspace a Slack channel before the account
 // has authorized Slack. Its text is shown to the person as it is.
-var ErrSlackNotAuthorized = errors.New("Slack integration must be authorized first")
+const ErrSlackNotAuthorized err = "Slack integration must be authorized first"
 
 // ForkError is one of the Err* kinds above with the sentence a person sees.
 type ForkError struct {

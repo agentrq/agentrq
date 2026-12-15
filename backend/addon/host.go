@@ -5,14 +5,13 @@
 package addon
 
 import (
-	"errors"
 	"slices"
 	"time"
 )
 
 // ErrNotFound is what Host answers for a workspace or resource that is not
 // there, or no longer is.
-var ErrNotFound = errors.New("not found")
+const ErrNotFound err = "not found"
 
 // Refusal is what Host answers, as a *Refusal, for a change the server
 // refused for a reason a person should read: an account's limit, a

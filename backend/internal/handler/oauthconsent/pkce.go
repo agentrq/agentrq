@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"errors"
 	"regexp"
 )
 
@@ -16,9 +15,9 @@ import (
 // "plain" is refused: it protects nothing a stolen code does not already give.
 const PKCEMethod = "S256"
 
-var (
-	ErrCodeChallengeMethod    = errors.New("invalid_request: code_challenge_method must be S256")
-	ErrCodeChallengeMalformed = errors.New("invalid_request: code_challenge must be the base64url SHA-256 of the code_verifier")
+const (
+	ErrCodeChallengeMethod    err = "invalid_request: code_challenge_method must be S256"
+	ErrCodeChallengeMalformed err = "invalid_request: code_challenge must be the base64url SHA-256 of the code_verifier"
 )
 
 // An S256 challenge is 32 bytes in unpadded base64url; a verifier is 43 to

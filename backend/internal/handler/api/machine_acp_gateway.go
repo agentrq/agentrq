@@ -23,7 +23,7 @@ const _routePathMachineAcpGateway = "/machines/:id/acp-gateway"
 // errAcpGatewayReply is a machine's answer this server cannot read as its
 // acp-gateway setting: an error frame, another op, or a body that does not
 // decode.
-var errAcpGatewayReply = errors.New("machine: unreadable acp-gateway reply")
+const errAcpGatewayReply err = "machine: unreadable acp-gateway reply"
 
 // The acp-gateway program an account runs on a machine lives on the machine,
 // in agentrqd's own file, as custom agents do: these routes only relay the

@@ -6,7 +6,6 @@ package coremcp
 
 import (
 	"context"
-	"errors"
 
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 
@@ -15,6 +14,8 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/mcphint"
 )
+
+const errNoSupervisorWorkspace err = "this account has no supervisor workspace to write the Pano as"
 
 func (s *WorkspaceServer) registerPanoTools() {
 	mcp.AddTool(s.server, &mcp.Tool{Name: "pano", Description: mcpevent.PanoToolDescription, Annotations: mcphint.Overwrite("Read and write Pano docs"), InputSchema: mcpevent.ActionInputSchema[mcpevent.PanoParams](mcpevent.PanoActions(nil, "", 0))}, s.handlePano)
@@ -37,5 +38,5 @@ func (s *WorkspaceServer) handlePano(ctx context.Context, req *mcp.CallToolReque
 			return mcpevent.RunPano(entity.WithAgentWorkspace(ctx, w.ID), s.pano, userID, w.ID, args), nil, nil
 		}
 	}
-	return errorResponse(errors.New("this account has no supervisor workspace to write the Pano as")), nil, nil
+	return errorResponse(errNoSupervisorWorkspace), nil, nil
 }

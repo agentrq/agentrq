@@ -7,7 +7,6 @@ package coremcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -24,6 +23,15 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/skill"
 	"github.com/mustafaturan/monoflake"
+)
+
+type err string
+
+func (e err) Error() string { return string(e) }
+
+const (
+	errForkNameTooLong err = "the fork's name is longer than 128 characters"
+	errBodyRequired    err = "body is required"
 )
 
 type WorkspaceServer struct {
@@ -175,9 +183,9 @@ func textResponse(text string) *mcp.CallToolResult {
 	}
 }
 
-var errTitleRequired = errors.New("title is required")
+const errTitleRequired err = "title is required"
 
-var errSinceRequired = errors.New("since is required: an RFC3339 time, like 2026-10-26T09:00:00Z, or the now of your last changes call")
+const errSinceRequired err = "since is required: an RFC3339 time, like 2026-10-26T09:00:00Z, or the now of your last changes call"
 
 func errorResponse(err error) *mcp.CallToolResult {
 	return &mcp.CallToolResult{
@@ -536,7 +544,7 @@ func (s *WorkspaceServer) handleForkWorkspace(ctx context.Context, req *mcp.Call
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "forkWorkspace", parseID(args.WorkspaceID))
 	rq := apiMapper.FromMCPToForkWorkspaceRequestEntity(parseID(args.WorkspaceID), args.Name)
 	if rq == nil {
-		return errorResponse(errors.New("the fork's name is longer than 128 characters")), nil, nil
+		return errorResponse(errForkNameTooLong), nil, nil
 	}
 	rq.UserID = getUserID(ctx)
 	res, err := s.crud.ForkWorkspace(ctx, *rq)
@@ -916,7 +924,7 @@ func (s *WorkspaceServer) handleUpdateTaskAllowAll(ctx context.Context, req *mcp
 func (s *WorkspaceServer) handleUpdateTaskBody(ctx context.Context, req *mcp.CallToolRequest, args UpdateTaskBodyParams) (*mcp.CallToolResult, any, error) {
 	s.emitTelemetry(ctx, mcpevent.ActionMCPToolCall, "updateTaskBody", parseID(args.WorkspaceID))
 	if args.Body == "" {
-		return errorResponse(errors.New("body is required")), nil, nil
+		return errorResponse(errBodyRequired), nil, nil
 	}
 	res, err := s.crud.UpdateTaskBody(ctx, entity.UpdateTaskBodyRequest{
 		UserID:      getUserID(ctx),

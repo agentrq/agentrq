@@ -7,7 +7,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -42,7 +41,7 @@ const acpGatewayAskTimeout = 50 * time.Second
 
 // errNoWorkingDirectory is a models lookup for a workspace with no folder to
 // run the gateway in.
-var errNoWorkingDirectory = errors.New("workspace has no working directory")
+const errNoWorkingDirectory err = "workspace has no working directory"
 
 func (h *handler) registerAgentLaunchRoutes() {
 	h.router.Post(_routePathAgentLaunch, h.launchAgent())

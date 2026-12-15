@@ -19,7 +19,6 @@ package addon
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/mail"
@@ -34,6 +33,10 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
 )
+
+type err string
+
+func (e err) Error() string { return string(e) }
 
 // AddOn is what an add-on gives the server.
 type AddOn struct {
@@ -202,7 +205,7 @@ var (
 // ErrNotLicensed is what Build answers, wrapped with the reason, when the
 // server's license does not cover the add-on: the server starts without it
 // and logs why, where any other error from Build stops the start.
-var ErrNotLicensed = errors.New("not licensed")
+const ErrNotLicensed err = "not licensed"
 
 var (
 	namePattern      = regexp.MustCompile(`^[a-z][a-z0-9]{0,30}$`)

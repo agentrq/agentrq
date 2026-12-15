@@ -14,7 +14,7 @@ import (
 )
 
 // ErrPresetExists is a preset saved under a name the workspace already has.
-var ErrPresetExists = errors.New("preset exists")
+const ErrPresetExists err = "preset exists"
 
 // ListPresets returns a workspace's presets, ordered by name.
 func (r *repository) ListPresets(ctx context.Context, userID, workspaceID int64) ([]model.Preset, error) {
