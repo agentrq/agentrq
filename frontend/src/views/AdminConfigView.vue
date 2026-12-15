@@ -12,7 +12,7 @@
           <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Config</h1>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
             The server's settings, kept in its database. A change takes effect when the server restarts.
-            The database, the node id, the root access token and the encryption key stay in env vars.
+            The database, the node id, cluster mode, the root access token and the encryption key stay in env vars.
           </p>
         </div>
       </div>

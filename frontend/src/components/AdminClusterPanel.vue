@@ -66,7 +66,7 @@
 
       <section data-test="cluster-settings" class="py-6 last:pb-0" aria-labelledby="cluster-settings-title">
         <h3 id="cluster-settings-title" class="text-sm/6 font-semibold text-gray-900 dark:text-white">Settings in effect</h3>
-        <p class="text-xs/5 text-gray-500 dark:text-zinc-400">A secret only shows whether it is set. Trusted proxies and the stores come from this config's own blocks.</p>
+        <p class="text-xs/5 text-gray-500 dark:text-zinc-400">A secret shows only whether it is set. Trusted proxies and the stores are changed in their own tabs.</p>
         <dl class="mt-3 grid gap-x-8 gap-y-3 @xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <template v-for="row in settingRows" :key="row.label">
             <dt class="text-xs/6 font-semibold text-gray-500 dark:text-zinc-400">{{ row.label }}</dt>
