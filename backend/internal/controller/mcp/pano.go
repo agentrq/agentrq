@@ -25,6 +25,15 @@ import (
 const PanoCLIHint = " Prefer the shell to save tokens: `npx -y @agentrq/agentrq-ws@latest pano save [id --version N] --title T --markdown @doc.md --file chart.png` " +
 	"prints only the id; `pano read <id> --out DIR` writes the markdown and its files there; see `pano --help`."
 
+// panoCLIDetails says, in the help of each action that moves a doc's files,
+// how agentrq-ws moves them through disk. Like PanoCLIHint, it is for the
+// workspace server only.
+var panoCLIDetails = map[string]string{
+	"save":   "Send the markdown and its files from the shell instead wherever npx is available: `npx -y @agentrq/agentrq-ws@latest pano save [id --version N] --title T --markdown @doc.md --file chart.png`. Inline, a file's base64 fills your context.",
+	"read":   "To download the doc's files, use the shell wherever npx is available: `npx -y @agentrq/agentrq-ws@latest pano read <id> --out DIR` writes the markdown and its files there.",
+	"attach": "Send the files from the shell instead wherever npx is available: `npx -y @agentrq/agentrq-ws@latest pano attach <id> --file notes.txt`. Inline, a file's base64 fills your context.",
+}
+
 // PanoToolDescription is the pano tool's description, on both servers. With
 // PanoCLIHint it must stay within the 2048 bytes Claude Code keeps.
 var PanoToolDescription = "Read and write the Pano: markdown docs shared by every workspace of this account. " +
@@ -357,11 +366,27 @@ func PanoActions(pano crud.PanoController, userID string, workspaceID int64) []T
 	}
 }
 
+// panoActions are PanoActions as this workspace's agent sees them: with
+// agentrq-ws in the help of those that move files.
+func (ps *WorkspaceServer) panoActions() []ToolAction {
+	actions := PanoActions(ps.pano, ps.userID, ps.contentID())
+	for i, a := range actions {
+		if details, ok := panoCLIDetails[a.Name]; ok {
+			actions[i] = a.WithDetails(details)
+		}
+	}
+	return actions
+}
+
 // RunPano does one pano tool call for the account userID, as the workspace
-// workspaceID: what both MCP servers' pano tools run.
+// workspaceID: what CoreMCP's pano tool runs.
 func RunPano(ctx context.Context, pano crud.PanoController, userID string, workspaceID int64, p PanoParams) *mcp.CallToolResult {
+	return runPano(ctx, PanoActions(pano, userID, workspaceID), p)
+}
+
+func runPano(ctx context.Context, actions []ToolAction, p PanoParams) *mcp.CallToolResult {
 	ctx = entity.WithOrigin(ctx, entity.OriginMCP)
-	res, _, _ := RunAction(ctx, nil, "pano", PanoActions(pano, userID, workspaceID), p.Action, p.Payload)
+	res, _, _ := RunAction(ctx, nil, "pano", actions, p.Action, p.Payload)
 	return res
 }
 
@@ -373,5 +398,5 @@ func (ps *WorkspaceServer) handlePano(ctx context.Context, req *mcp.CallToolRequ
 	// A doc this agent writes is linked to its own task: the fork's, for a
 	// fork, though the doc's author is the parent.
 	ctx = entity.WithAgentWorkspace(ctx, ps.workspaceID)
-	return RunPano(ctx, ps.pano, ps.userID, ps.contentID(), params), nil, nil
+	return runPano(ctx, ps.panoActions(), params), nil, nil
 }

@@ -273,7 +273,7 @@ type CreateTaskParams struct {
 	Title        string            `json:"title" jsonschema:"Short title of the task"`
 	Body         string            `json:"body" jsonschema:"Detailed description of the task or action needed"`
 	Assignee     string            `json:"assignee,omitempty" jsonschema:"Who should complete the task: 'human' or 'agent'. Default is 'agent'."`
-	Attachments  []AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional attachments: {id, filename, mimeType, data (base64) or textContent (plain text)}. For an image, use the shell instead: npx -y @agentrq/agentrq-ws@latest task create <title> --body @brief.md --attach a.png"`
+	Attachments  []AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional attachments: {id, filename, mimeType, data (base64) or textContent (plain text)}. Send files from the shell instead wherever npx is available: npx -y @agentrq/agentrq-ws@latest task create <title> --body @brief.md --attach a.png"`
 	CronSchedule string            `json:"cronSchedule,omitempty" jsonschema:"Optional cron schedule (5-field format: minute hour dom month dow). For RECURRING tasks (dom and month use wildcards) the minimum granularity is hourly — the minute field must be a single integer 0-59, not a wildcard or step (e.g. '30 * * * *'). For ONE-TIME tasks (fixed dom and month, e.g. '30 14 25 4 *') any fixed minute value 0-59 is accepted, enabling minute-level precision."`
 	EventID      string            `json:"eventId,omitempty" jsonschema:"Optional event ID (base62) — when this task completes the named event is published automatically."`
 	// ClearContext is unlisted: workspaces start tasks on a clean slate by
@@ -309,7 +309,7 @@ type UpdateTaskStatusParams struct {
 type ReplyParams struct {
 	TaskID      string            `json:"taskId" jsonschema:"The task to reply in (base62): the chat_id it arrived with."`
 	Text        string            `json:"text" jsonschema:"The message text to send"`
-	Attachments []AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional attachments to include in the reply: {id, filename, mimeType, data (base64) or textContent (plain text)}. For an image, use the shell instead, as above."`
+	Attachments []AttachmentParam `json:"attachments,omitempty" jsonschema:"Optional attachments to include in the reply: {id, filename, mimeType, data (base64) or textContent (plain text)}. Send files from the shell instead wherever npx is available, as above."`
 	UI          json.RawMessage   `json:"ui,omitempty" jsonschema:"Optional card: a JSON array of A2UI v1.0 messages (basic catalog, one surface): createSurface, then updateComponents with a component whose id is root. A surfaceId is 1 to 64 letters, digits, '_' or '-': no dots, so a version reads release-v1-2-3. text stays required, the fallback wherever cards are not shown. Media (Image, Video, AudioPlayer) only as attachment:<filename> of a file in attachments. Without createSurface it updates the task's newest card with that surfaceId in place, and text replaces its text; deleteSurface drops the card. Also taken as A2UI's MCP binding: an embedded resource {type: resource, resource: {mimeType: application/a2ui+json, text}} whose text is that array."`
 
 	// viaResource is set when ui came as an embedded resource, to count it.
@@ -625,7 +625,7 @@ func NewWorkspaceServer(
 		Name:        "pano",
 		Description: PanoToolDescription + PanoCLIHint,
 		Annotations: mcphint.Overwrite("Read and write Pano docs"),
-		InputSchema: ActionInputSchema[PanoParams](PanoActions(ps.pano, ps.userID, ps.contentID())),
+		InputSchema: ActionInputSchema[PanoParams](ps.panoActions()),
 	}, ps.handlePano)
 
 	mcp.AddTool(mcpSrv, &mcp.Tool{

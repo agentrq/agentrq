@@ -135,7 +135,7 @@ func (ps *WorkspaceServer) tools() []ActionTool {
 		{Name: "skills", Summary: "The skills this workspace can use.", Actions: ps.skillsActions()},
 		{Name: "workspace", Summary: "This workspace, and publishing its events.", Actions: ps.workspaceActions()},
 		{Name: "siteTools", Summary: "Websites the human shared from Chrome, and their tools.", Actions: ps.siteToolsActions()},
-		{Name: "pano", Summary: "Markdown docs every workspace of the account shares.", Actions: PanoActions(ps.pano, ps.userID, ps.contentID())},
+		{Name: "pano", Summary: "Markdown docs every workspace of the account shares.", Actions: ps.panoActions()},
 	}, ps.addOnActionTools...)
 }
 
