@@ -6,6 +6,7 @@ import { timeFormat } from '../src/composables/useTimeFormat';
 import { useToasts } from '../src/composables/useToasts';
 import { describe, it, expect, vi } from 'vitest';
 import { reactive } from 'vue';
+import { renderMarkdown } from '../src/utils/markdown';
 
 import {
   PANO_CHAT_DEFAULT_WIDTH,
@@ -26,6 +27,7 @@ import {
   linkPanoFiles,
   copyPanoImage,
   onPanoImageClick,
+  panoHtmlFile,
   panoImageHref,
   panoImageButtons,
   panoImagePng,
@@ -243,6 +245,17 @@ describe('pointing links at the doc\'s files', () => {
     expect(panoImageHref(null, 'https://srv')).toBe('');
   });
 
+  it('previews a clicked HTML file, unless the click asks for a new tab', () => {
+    const holder = document.createElement('div');
+    holder.innerHTML = '<a href="/s/1"><b>report</b></a><a href="/s/2">log</a><a href="/s/3">other</a><p>t</p>';
+    const [report, log, other] = holder.querySelectorAll('a');
+    const files = [{ id: '1', url: '/s/1', mimeType: 'text/html' }, { id: '2', url: '/s/2', mimeType: 'text/plain' }];
+    expect(panoHtmlFile({ target: report.firstChild }, files)).toBe(files[0]);
+    expect(panoHtmlFile({ target: report })).toBe(null);
+    for (const target of [log, other, holder.querySelector('p'), null]) expect(panoHtmlFile({ target }, files)).toBe(null);
+    for (const key of ['ctrlKey', 'metaKey', 'shiftKey']) expect(panoHtmlFile({ target: report, [key]: true }, files)).toBe(null);
+  });
+
   it('opens a clicked image in a new window, and leaves any other click alone', async () => {
     const holder = document.createElement('div');
     holder.innerHTML = '<img src="/storage/a"><a href="x"><img src="c"></a><img src="data:image/png;base64,AA"><p>t</p>';
@@ -410,6 +423,14 @@ describe('pointing links at the doc\'s files', () => {
     expect([...holder.querySelectorAll('a')].map((el) => el.getAttribute('href'))).toEqual([
       'https://x/storage/ab', '%E0%A4%A', 'nourl.txt', '', 'https://elsewhere/x',
     ]);
+  });
+
+  it('makes a relative link naming a file of the doc a link again, and no other', () => {
+    const html = renderMarkdown('[the **log**](a%20b.txt) and [gone](missing.txt)');
+    const holder = document.createElement('div');
+    holder.innerHTML = linkPanoFiles(html, files);
+    expect(holder.querySelector('a').outerHTML).toBe('<a href="https://x/storage/ab" target="_blank" rel="noopener">the <strong>log</strong></a>');
+    expect(holder.querySelector('.md-dead-link').textContent).toBe('gone');
   });
 
   it('links a file named by an undecodable target', () => {

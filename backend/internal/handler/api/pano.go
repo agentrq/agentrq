@@ -23,6 +23,7 @@ func (h *handler) registerPanoRoutes() {
 	r.Delete("/:id", h.deletePanoDoc())
 	r.Post("/:id/comments", h.addPanoComment())
 	r.Post("/:id/attachments", h.attachPanoFiles())
+	r.Get("/:id/files/:fileId", h.getPanoFile())
 }
 
 func sendPanoError(c fiber.Ctx, err error) error {
@@ -61,6 +62,29 @@ func (h *handler) getPanoDoc() fiber.Handler {
 			return sendPanoError(c, err)
 		}
 		return c.Send(mapper.FromPanoDocEntityToHTTPResponse(rs.Doc))
+	}
+}
+
+// getPanoFile serves a file of the account's own doc, linked or attached,
+// sandboxed as a task's attachment is.
+func (h *handler) getPanoFile() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set(_headerContentType, _mimeJSON)
+		rq := mapper.FromHTTPRequestToGetPanoFileRequestEntity(c)
+		if rq == nil {
+			c.Status(http.StatusUnprocessableEntity)
+			return c.Send(_invalidPayload)
+		}
+		rq.UserID = c.Locals("user_id").(string)
+
+		ctx, cancel := newContext(c)
+		defer cancel()
+		rs, err := h.crud.GetPanoFile(ctx, *rq)
+		if err != nil {
+			return sendPanoError(c, err)
+		}
+		c.Set(fiber.HeaderContentDisposition, contentDisposition(sandboxFile(c, rs.MimeType), rs.Filename))
+		return c.Send(rs.Data)
 	}
 }
 

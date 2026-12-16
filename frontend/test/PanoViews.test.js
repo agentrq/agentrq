@@ -34,6 +34,7 @@ const api = vi.hoisted(() => ({
   fetchWorkspaceSession: vi.fn(),
   listPanoShares: vi.fn(),
   serverOrigin: vi.fn(async () => 'https://srv'),
+  getPanoFileUrl: (docId, fileId) => `/api/v1/pano/${docId}/files/${fileId}`,
 }));
 vi.mock('../src/api', () => api);
 
@@ -888,10 +889,37 @@ describe('a doc', () => {
       expect(bus.connect).toHaveBeenCalled();
     });
 
+    it('shows an HTML file in the sandboxed preview, from the note or either list, read by the signed-in route', async () => {
+      const page = (id) => ({ id, filename: `${id}.html`, mimeType: 'text/html', url: `https://x/storage/${id}`, size: 9 });
+      api.getPanoDoc.mockResolvedValueOnce({ doc: { ...DOC, markdown: '[the report](f2.html)', files: [page('f2')], attachments: [page('a2')] } });
+      vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+      try {
+        const { el } = await mount('/pano/d1');
+        const frame = () => el.querySelector('iframe[title="HTML preview"]');
+        const linked = [...el.querySelectorAll('a[href="https://x/storage/f2"]')];
+        expect(linked).toHaveLength(2);
+        for (const [link, src] of [[linked[0], 'f2'], [linked[1], 'f2'], [$(el, 'pano-attachments').querySelector('a'), 'a2']]) {
+          link.click();
+          await settle();
+          expect(frame().getAttribute('sandbox')).toBe('allow-scripts');
+          expect(fetch).toHaveBeenLastCalledWith(`/api/v1/pano/d1/files/${src}`);
+          expect(el.querySelector('[aria-label="Open in browser"]').getAttribute('href')).toBe(`https://x/storage/${src}`);
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+          await settle();
+          expect(frame()).toBeNull();
+        }
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('says when there is nothing linked, attached or said yet, and no to-task for an agent\'s doc', async () => {
       api.getPanoDoc.mockResolvedValueOnce({ doc: { ...DOC, createdByWorkspaceId: 'ws2', files: [], attachments: undefined, comments: [] } });
       const { el } = await mount('/pano/d1');
       expect(text(el)).not.toContain('Linked files');
+      $(el, 'pano-body').click();
+      await settle();
+      expect(el.querySelector('iframe')).toBeNull();
       expect(text(el)).toContain('No attachments.');
       expect(text(el)).toContain('No comments yet.');
       expect(text($(el, 'pano-meta'))).toMatch(/^By ops/);

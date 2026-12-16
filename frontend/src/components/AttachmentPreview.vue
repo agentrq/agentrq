@@ -11,12 +11,13 @@
  */
 import { ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { downloadAttachment, isInlineImage } from '../composables/useAttachmentDownload'
+import { downloadAttachment, isHtmlFile, isInlineImage } from '../composables/useAttachmentDownload'
 import { useEscapeKey } from '../composables/useEscapeKey'
 import { useToasts } from '../composables/useToasts'
 import { recordUiAction } from '../composables/useUiTelemetry'
 import { writeClipboard } from '../composables/useMarkdownLinks'
 import { TELEMETRY_UI_COPY_LINK } from '../api'
+import HtmlPageFrame from './HtmlPageFrame.vue'
 
 const props = defineProps({
   attachment: { type: Object, default: null },
@@ -80,6 +81,7 @@ async function copyLink() {
           </div>
           <audio controls autoplay :src="src" class="w-[min(400px,70vw)]" />
         </div>
+        <HtmlPageFrame v-else-if="isHtmlFile(attachment)" :key="src" :src="src" class="w-[80vw] h-[75vh]" />
         <iframe v-else-if="attachment.mimeType?.includes('pdf')" :src="src" class="w-[80vw] h-[75vh]" frameborder="0"></iframe>
         <div v-else class="p-8 @min-[40rem]:p-20 flex flex-col items-center gap-4 min-w-0">
           <svg class="w-24 h-24 text-white/20" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1"><path d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>

@@ -3983,6 +3983,32 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/TeamVersionConflict' }
 
+  /pano/{id}/files/{fileId}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+      - name: fileId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Pano]
+      summary: Download a file of a Pano doc, linked or attached
+      description: The raw bytes, sandboxed as a task's attachment is.
+      responses:
+        '200':
+          description: OK
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/InvalidPayload' }
+
   /pano/{id}/shares:
     parameters:
       - name: id

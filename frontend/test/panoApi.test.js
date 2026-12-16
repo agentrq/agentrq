@@ -11,6 +11,7 @@ import {
   createTask,
   deletePanoDoc,
   getPanoDoc,
+  getPanoFileUrl,
   listPanoDocs,
   updatePanoDoc,
 } from '../src/api';
@@ -73,6 +74,10 @@ describe('the Pano API', () => {
       ['/api/v1/pano/d1/attachments', 'POST', { files: [{ filename: 'x' }] }],
       ['/api/v1/pano/d1/attachments', 'POST', { files: [] }],
     ]);
+  });
+
+  it('names the signed-in route to a doc\'s file', () => {
+    expect(getPanoFileUrl('d1', 'a/b')).toBe('/api/v1/pano/d1/files/a%2Fb');
   });
 
   it('passes the server\'s refusal on, with its status', async () => {

@@ -26,6 +26,12 @@ const INLINE_IMAGES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/we
 /** Whether an attachment is drawn as an image rather than offered as a file. */
 export const isInlineImage = (att) => INLINE_IMAGES.has(String(att?.mimeType || '').trim().toLowerCase())
 
+/** Whether an attachment is a web page, by its type or, sent without one, its name. */
+export const isHtmlFile = (att) => {
+  const type = String(att?.mimeType || '').split(';')[0].trim().toLowerCase()
+  return type === 'text/html' || ((!type || type === 'application/octet-stream') && /\.html?$/i.test(att?.filename || ''))
+}
+
 /** Long enough for the browser to start reading the blob before it goes. */
 export const REVOKE_DELAY_MS = 40_000
 

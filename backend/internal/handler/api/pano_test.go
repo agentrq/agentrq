@@ -57,6 +57,11 @@ func (p *panoCrud) GetPanoDoc(_ context.Context, rq entity.GetPanoDocRequest) (*
 	return &entity.GetPanoDocResponse{Doc: testPanoDoc()}, p.err
 }
 
+func (p *panoCrud) GetPanoFile(_ context.Context, rq entity.GetPanoFileRequest) (*entity.GetAttachmentResponse, error) {
+	p.saw = rq
+	return &entity.GetAttachmentResponse{Data: []byte("<p>hi</p>"), Filename: "report.html", MimeType: "text/html"}, p.err
+}
+
 func (p *panoCrud) SavePanoDoc(_ context.Context, rq entity.SavePanoDocRequest) (*entity.SavePanoDocResponse, error) {
 	p.saw = rq
 	return &entity.SavePanoDocResponse{Doc: entity.PanoDoc{ID: 7, Title: rq.Title, Markdown: rq.Markdown, Files: []entity.PanoFile{}}}, p.err
@@ -130,6 +135,8 @@ func TestPanoRoutes(t *testing.T) {
 				`{"id":"` + monoflake.ID(14).String() + `","body":"Agreed."`,
 				`"tasks":[{"taskId":"` + monoflake.ID(15).String() + `","workspaceId":"` + panoWS + `","status":"ongoing"}]`,
 			}},
+		{"a doc's file is read", http.MethodGet, "/pano/" + panoDoc + "/files/" + monoflake.ID(11).String(), "", 200,
+			entity.GetPanoFileRequest{UserID: "user-1", DocID: 7, FileID: 11}, []string{"<p>hi</p>"}},
 		{"the person creates a doc with a linked file", http.MethodPost, "/pano",
 			`{"title":"Plan","markdown":"![c](c.png)","files":[{"filename":"c.png","mimeType":"image/png","data":"` + data + `"}]}`, 201,
 			entity.SavePanoDocRequest{UserID: "user-1", Title: "Plan", Markdown: "![c](c.png)", Files: []entity.PanoUpload{{Filename: "c.png", MimeType: "image/png", Data: data}}},
@@ -169,6 +176,8 @@ func TestPanoRoutes(t *testing.T) {
 func TestPanoRoutes_RefuseAnInvalidRequest(t *testing.T) {
 	for _, tc := range []struct{ name, method, path, body string }{
 		{"a doc is read by the zero id", http.MethodGet, "/pano/00000000000", ""},
+		{"a file is read of the zero doc", http.MethodGet, "/pano/00000000000/files/" + monoflake.ID(11).String(), ""},
+		{"a file is read by the zero id", http.MethodGet, "/pano/" + panoDoc + "/files/00000000000", ""},
 		{"a doc is created from a body that is not JSON", http.MethodPost, "/pano", "{"},
 		{"a doc is replaced by the zero id", http.MethodPut, "/pano/00000000000", `{"title":"t","markdown":"m"}`},
 		{"a doc is deleted by the zero id", http.MethodDelete, "/pano/00000000000", ""},
@@ -200,6 +209,7 @@ func TestPanoRoutes_PassOnTheControllersError(t *testing.T) {
 	}{
 		{"listing", http.MethodGet, "/pano", ""},
 		{"reading", http.MethodGet, "/pano/" + panoDoc, ""},
+		{"reading a file", http.MethodGet, "/pano/" + panoDoc + "/files/" + monoflake.ID(11).String(), ""},
 		{"saving", http.MethodPut, "/pano/" + panoDoc, `{"title":"","markdown":"m"}`},
 		{"deleting", http.MethodDelete, "/pano/" + panoDoc, ""},
 		{"commenting", http.MethodPost, "/pano/" + panoDoc + "/comments", `{"body":"b"}`},
@@ -222,6 +232,28 @@ func TestPanoRoutes_PassOnTheControllersError(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An HTML file is only ever a download from its own address: the page shows
+// it in a sandboxed frame it posts the bytes into.
+func TestPanoFile_HTMLIsADownload(t *testing.T) {
+	app := fiber.New()
+	app.Use(func(ctx fiber.Ctx) error {
+		ctx.Locals("user_id", "user-1")
+		return ctx.Next()
+	})
+	(&handler{crud: &panoCrud{}, router: app}).registerPanoRoutes()
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/pano/"+panoDoc+"/files/"+monoflake.ID(11).String(), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"Content-Type": "application/octet-stream", "X-Content-Type-Options": "nosniff", "Content-Disposition": "attachment;", "Content-Security-Policy": "; sandbox",
+	} {
+		if got := res.Header.Get(name); !strings.Contains(got, want) {
+			t.Errorf("%s = %q, want it to contain %q", name, got, want)
+		}
 	}
 }
 

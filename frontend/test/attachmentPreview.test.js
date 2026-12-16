@@ -96,6 +96,16 @@ describe('what it draws', () => {
     expect(el.querySelector(tag).getAttribute('src')).toBe(SRC)
   })
 
+  it('shows an HTML file in the sandbox, never at its own address', () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+    mount(file('text/html', { filename: 'report.html' }))
+    expect(fetch).toHaveBeenCalledWith(SRC)
+    const frame = el.querySelector('iframe')
+    expect(frame.getAttribute('src')).toBe('/drawers/html.html')
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    vi.unstubAllGlobals()
+  })
+
   it('names any other file, with its type', () => {
     mount(file('text/csv', { filename: 'owners.csv' }))
     expect(el.querySelector('p.break-all').textContent).toBe('owners.csv')

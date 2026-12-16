@@ -152,6 +152,7 @@ export default defineConfig({
         'src/components/TaskSwipeRow.vue',
         'src/components/TaskAttachmentChips.vue',
         'src/components/AttachmentPreview.vue',
+        'src/components/HtmlPageFrame.vue',
         'src/components/TaskOptionsTools.vue',
         'src/components/PanoTaskButton.vue',
         'src/components/NewTaskButton.vue',

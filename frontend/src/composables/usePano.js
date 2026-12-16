@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 import { computed, ref, watch } from 'vue'
+import { isHtmlFile } from './useAttachmentDownload'
 import { clampWidth } from './useSidePanel'
 import { useTaskOptions } from './useTaskOptions'
 import { useClearContext } from './useClearContext'
@@ -132,7 +133,9 @@ function linkTarget(value) {
 
 /**
  * Rendered markdown with its links and images to the doc's linked files
- * pointed at their public links, which is how the server names them.
+ * pointed at their public links, which is how the server names them. Markdown
+ * renders a relative link as text, since no page of the app is there: one that
+ * names a file of the doc is a link again.
  */
 export function linkPanoFiles(html, files = []) {
   if (!files.length) return html
@@ -144,6 +147,16 @@ export function linkPanoFiles(html, files = []) {
       const url = urls.get(linkTarget(el.getAttribute(attr)))
       if (url) el.setAttribute(attr, url)
     }
+  }
+  for (const text of holder.querySelectorAll('.md-dead-link[title]')) {
+    const url = urls.get(linkTarget(text.getAttribute('title')))
+    if (!url) continue
+    const link = document.createElement('a')
+    link.href = url
+    link.target = '_blank'
+    link.rel = 'noopener'
+    link.append(...text.childNodes)
+    text.replaceWith(link)
   }
   return holder.innerHTML
 }
@@ -273,6 +286,33 @@ export function usePanoImageClick(serverOrigin) {
   const notify = { success: notifySuccess, error: notifyError, info: notifyInfo }
   const copyText = (text) => writeClipboard(text, { bridge: window.agentrq?.clipboard, clipboard: navigator.clipboard })
   return (event) => onPanoImageClick(event, { serverOrigin, copyText, notify })
+}
+
+/**
+ * The doc's HTML file a click asks for, or null: such a file opens in the
+ * page's preview, where its link would only download it. A click asking for a
+ * new tab keeps the link's own behaviour.
+ */
+export function panoHtmlFile(event, files = []) {
+  if (event.ctrlKey || event.metaKey || event.shiftKey) return null
+  const href = event.target?.closest?.('a[href]')?.getAttribute('href')
+  return (href && files.find((f) => f.url === href && isHtmlFile(f))) || null
+}
+
+/**
+ * The HTML file a doc page is previewing, and the click handler that picks it,
+ * for the body and the file lists alike. `files` are all the doc's.
+ */
+export function usePanoHtmlPreview(files) {
+  const previewed = ref(null)
+  const onFileClick = (event) => {
+    const file = panoHtmlFile(event, files())
+    if (!file) return false
+    event.preventDefault()
+    previewed.value = file
+    return true
+  }
+  return { previewed, onFileClick }
 }
 
 /** A date the way the Pano shows one: "Oct 13, 14:05", on the account's clock. */

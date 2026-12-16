@@ -1281,6 +1281,12 @@ export async function setWorkspaceSkillEnabled(workspaceId, name, enabled) {
 const panoPath = (id) => `${API_BASE_URL}/pano${id ? `/${encodeURIComponent(id)}` : ''}`;
 const panoError = skillError;
 
+// The signed-in route to a doc's file: its public link may be on another
+// origin, where the page cannot read it.
+export function getPanoFileUrl(docId, fileId) {
+  return `${panoPath(docId)}/files/${encodeURIComponent(fileId)}`;
+}
+
 export async function listPanoDocs() {
   const res = await apiFetch(panoPath());
   if (!res.ok) throw await panoError(res, 'Failed to fetch the Pano');

@@ -26,6 +26,16 @@ func FromHTTPRequestToGetPanoDocRequestEntity(c fiber.Ctx) *entity.GetPanoDocReq
 	return &entity.GetPanoDocRequest{ID: id, IncludeComments: true, IncludeAttachments: true}
 }
 
+// FromHTTPRequestToGetPanoFileRequestEntity reads the doc and file ids from
+// the path; nil when either is not one.
+func FromHTTPRequestToGetPanoFileRequestEntity(c fiber.Ctx) *entity.GetPanoFileRequest {
+	docID, fileID := panoDocID(c), monoflake.IDFromBase62(c.Params("fileId")).Int64()
+	if docID == 0 || fileID == 0 {
+		return nil
+	}
+	return &entity.GetPanoFileRequest{DocID: docID, FileID: fileID}
+}
+
 // FromHTTPRequestToSavePanoDocRequestEntity reads a new doc, or with an id in
 // the path a doc's new version.
 func FromHTTPRequestToSavePanoDocRequestEntity(c fiber.Ctx) *entity.SavePanoDocRequest {
