@@ -188,6 +188,37 @@ describe('full screen', () => {
     expect(panel().classList.contains('pt-10')).toBe(true)
   })
 
+  describe('on a phone', () => {
+    const size = { width: window.innerWidth, height: window.innerHeight }
+    const turn = (width, height) => Object.assign(window, { innerWidth: width, innerHeight: height })
+    afterEach(() => turn(size.width, size.height))
+
+    it.each([[390, 844], [844, 390]])('opens in full screen at %i by %i, uncounted, and its button closes it', (width, height) => {
+      turn(width, height)
+      mount(file('text/html'))
+      expect(panel().classList.contains('h-full')).toBe(true)
+      expect(button('Full screen')).toBeNull()
+      expect(button('Exit full screen')).toBeNull()
+      expect(recordTelemetry).not.toHaveBeenCalled()
+      button('Close').click()
+      expect(closed).toBe(1)
+    })
+
+    it('closes on Escape at once', () => {
+      turn(390, 844)
+      mount(file('image/png'))
+      escape()
+      expect(closed).toBe(1)
+    })
+
+    it('keeps a file with nothing to enlarge in its box', () => {
+      turn(390, 844)
+      mount(file('text/csv'))
+      expect(panel().classList.contains('h-full')).toBe(false)
+      expect(button('Close')).not.toBeNull()
+    })
+  })
+
   it('is not offered for a file with nothing to enlarge', () => {
     mount(file('audio/mpeg'))
     expect(button('Full screen')).toBeNull()

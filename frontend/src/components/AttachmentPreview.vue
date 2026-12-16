@@ -9,11 +9,13 @@
  * One attachment, previewed over the page or enlarged to all of it, with
  * Download, Open in browser and Copy link. Draws nothing while `attachment` is
  * null; Escape leaves full screen, then closes it, and the backdrop closes it.
+ * On a phone it opens in full screen, and leaving that closes it.
  */
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { downloadAttachment, isHtmlFile, isInlineImage } from '../composables/useAttachmentDownload'
 import { useEscapeKey } from '../composables/useEscapeKey'
+import { isNarrowWidth } from '../composables/useNarrowLayout'
 import { useToasts } from '../composables/useToasts'
 import { recordUiAction } from '../composables/useUiTelemetry'
 import { writeClipboard } from '../composables/useMarkdownLinks'
@@ -42,16 +44,27 @@ const canEnlarge = computed(() => {
   const type = props.attachment?.mimeType || ''
   return isInlineImage(props.attachment) || isHtmlFile(props.attachment) || type.startsWith('video/') || type.includes('pdf')
 })
-watch(() => props.attachment, () => { full.value = false })
+// Asked of the window, which the preview covers: a phone's, either way up.
+const isPhone = () => isNarrowWidth(window.innerWidth) || isNarrowWidth(window.innerHeight, 500)
+const openedFull = ref(false)
+watch(() => props.attachment, () => { full.value = openedFull.value = canEnlarge.value && isPhone() }, { immediate: true })
+
+const leaveLabel = computed(() => (openedFull.value ? 'Close' : 'Exit full screen'))
+
+function leaveFull() {
+  if (openedFull.value) emit('close')
+  else full.value = false
+}
 
 function toggleFull() {
-  full.value = !full.value
-  if (full.value) recordUiAction(TELEMETRY_UI_ATTACHMENT_FULL_SCREEN, route)
+  if (full.value) return leaveFull()
+  full.value = true
+  recordUiAction(TELEMETRY_UI_ATTACHMENT_FULL_SCREEN, route)
 }
 
 useEscapeKey(() => {
   if (!props.attachment) return false
-  if (full.value) full.value = false
+  if (full.value) leaveFull()
   else emit('close')
 })
 
@@ -145,10 +158,10 @@ async function copyLink() {
           <span class="hidden @min-[40rem]:inline">{{ copied === attachment.id ? 'Copied' : 'Copy link' }}</span>
         </button>
         <button v-if="canEnlarge" type="button" @click="toggleFull"
-                :title="full ? 'Exit full screen (Esc)' : 'Full screen'" :aria-label="full ? 'Exit full screen' : 'Full screen'"
+                :title="full ? `${leaveLabel} (Esc)` : 'Full screen'" :aria-label="full ? leaveLabel : 'Full screen'"
                 class="shrink-0 flex items-center justify-center gap-2 @min-[40rem]:min-w-[9.5rem] px-3 @min-[40rem]:px-4 py-2 rounded-sm border border-zinc-700 text-white text-[10px] font-semibold hover:bg-zinc-800 transition-all">
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="full ? 'M20 10h-6V4M4 14h6v6M14 10l7-7M3 21l7-7' : 'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7'" /></svg>
-          <span class="hidden @min-[40rem]:inline">{{ full ? 'Exit full screen' : 'Full screen' }}</span>
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="openedFull ? 'M6 18L18 6M6 6l12 12' : full ? 'M20 10h-6V4M4 14h6v6M14 10l7-7M3 21l7-7' : 'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7'" /></svg>
+          <span class="hidden @min-[40rem]:inline">{{ full ? leaveLabel : 'Full screen' }}</span>
         </button>
       </div>
     </div>

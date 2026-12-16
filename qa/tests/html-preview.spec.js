@@ -101,3 +101,18 @@ test('an HTML file linked from a Pano doc opens in the same sandbox', async ({ p
   await page.screenshot({ path: test.info().outputPath('pano-preview.png') })
   expect(traffic.failures, 'API calls the page made that failed').toEqual([])
 })
+
+test('on a phone the preview opens in full screen, and one tap closes it', async ({ page, workspace, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const task = await createTask(page, workspace.id, unique('a report on a phone'), 'notstarted', {
+    attachments: [{ id: 'qa-report', filename: 'report.html', mimeType: 'text/html', data: base64(report(`${baseURL}/leak`)) }],
+  })
+  await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
+  await page.getByText('report.html', { exact: true }).first().click()
+  await expectSandboxed(page)
+  const frame = page.locator('iframe[title="HTML preview"]')
+  expect((await frame.boundingBox()).width, 'the file, as wide as the phone').toBe(390)
+  await page.screenshot({ path: test.info().outputPath('phone.png') })
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(frame).toHaveCount(0)
+})
