@@ -116,3 +116,19 @@ test('on a phone the preview opens in full screen, and one tap closes it', async
   await page.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(frame).toHaveCount(0)
 })
+
+test('a very long file name leaves every button of the preview on screen, and some of itself', async ({ page, workspace }) => {
+  const filename = `${'quarterly-engineering-and-infrastructure-report-'.repeat(4)}final.html`
+  const task = await createTask(page, workspace.id, unique('a long file name'), 'notstarted', {
+    attachments: [{ id: 'qa-long', filename, mimeType: 'text/html', data: base64('<h1>Report</h1>') }],
+  })
+  for (const width of [390, 800, 1400]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
+    await page.getByText(filename, { exact: true }).first().click()
+    const panel = page.getByTestId('preview-panel')
+    await expect(panel.getByRole('link', { name: 'Download' })).toBeInViewport({ ratio: 1 })
+    await expect(panel.getByRole('button').last()).toBeInViewport({ ratio: 1 })
+    expect((await panel.getByText(filename, { exact: true }).boundingBox()).width, `the name at ${width}px`).toBeGreaterThan(100)
+  }
+})

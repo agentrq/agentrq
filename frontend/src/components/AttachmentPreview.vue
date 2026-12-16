@@ -129,39 +129,40 @@ async function copyLink() {
           <p class="text-[9px] font-semibold text-zinc-400 truncate">{{ attachment.mimeType }}</p>
         </div>
         <div class="w-px h-8 bg-zinc-700 shrink-0"></div>
+        <!-- Icons alone until the labels fit beside a long name, which they would squeeze to nothing. -->
         <!-- The public link when there is one; previews above stay on the signed-in
              route, which the desktop app's CSP allows and the attachment cache serves.
              A click saves from that route instead, so the file keeps its name and type. -->
         <a :href="publicLink || src" :download="attachment.filename"
            :target="publicLink ? '_blank' : undefined" :rel="publicLink ? 'noopener noreferrer' : undefined" @click.prevent="download"
            :title="downloading ? 'Downloading…' : 'Download'" aria-label="Download" :aria-busy="downloading"
-           class="shrink-0 flex items-center justify-center gap-2 @min-[40rem]:min-w-[8.5rem] px-3 @min-[40rem]:px-4 py-2 rounded-sm bg-white text-black text-[10px] font-semibold hover:bg-gray-100 transition-all"
+           class="shrink-0 flex items-center justify-center gap-2 @min-[56rem]:min-w-[8.5rem] px-3 @min-[56rem]:px-4 py-2 rounded-sm bg-white text-black text-[10px] font-semibold hover:bg-gray-100 transition-all"
            :class="{ 'cursor-wait': downloading }">
           <svg v-if="downloading" class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 12a8 8 0 018-8v8H4z" /></svg>
           <svg v-else class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
-          <span class="hidden @min-[40rem]:inline">{{ downloading ? 'Downloading…' : 'Download' }}</span>
+          <span class="hidden @min-[56rem]:inline">{{ downloading ? 'Downloading…' : 'Download' }}</span>
         </a>
         <!-- The public link, never the signed-in route: in the desktop app that route is
              on app:// and would open in-app, not in the browser. -->
         <a v-if="publicLink" :href="publicLink" target="_blank" rel="noopener noreferrer"
            title="Open in browser" aria-label="Open in browser"
-           class="shrink-0 flex items-center justify-center gap-2 px-3 @min-[40rem]:px-4 py-2 rounded-sm border border-zinc-700 text-white text-[10px] font-semibold hover:bg-zinc-800 transition-all">
+           class="shrink-0 flex items-center justify-center gap-2 px-3 @min-[56rem]:px-4 py-2 rounded-sm border border-zinc-700 text-white text-[10px] font-semibold hover:bg-zinc-800 transition-all">
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
-          <span class="hidden @min-[40rem]:inline">Open in browser</span>
+          <span class="hidden @min-[56rem]:inline">Open in browser</span>
         </a>
         <!-- Only a public link is worth sharing: the signed-in route opens for nobody else. -->
         <button v-if="publicLink" type="button" @click="copyLink"
                 :title="copied === attachment.id ? 'Copied' : 'Copy link'" :aria-label="copied === attachment.id ? 'Copied' : 'Copy link'"
-                class="shrink-0 flex items-center justify-center gap-2 @min-[40rem]:min-w-[7.5rem] px-3 @min-[40rem]:px-4 py-2 rounded-sm border border-zinc-700 text-white text-[10px] font-semibold hover:bg-zinc-800 transition-all">
+                class="shrink-0 flex items-center justify-center gap-2 @min-[56rem]:min-w-[7.5rem] px-3 @min-[56rem]:px-4 py-2 rounded-sm border border-zinc-700 text-white text-[10px] font-semibold hover:bg-zinc-800 transition-all">
           <svg v-if="copied !== attachment.id" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
           <svg v-else class="w-4 h-4 text-green-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path d="M5 13l4 4L19 7"/></svg>
-          <span class="hidden @min-[40rem]:inline">{{ copied === attachment.id ? 'Copied' : 'Copy link' }}</span>
+          <span class="hidden @min-[56rem]:inline">{{ copied === attachment.id ? 'Copied' : 'Copy link' }}</span>
         </button>
         <button v-if="canEnlarge" type="button" @click="toggleFull"
                 :title="full ? `${leaveLabel} (Esc)` : 'Full screen'" :aria-label="full ? leaveLabel : 'Full screen'"
-                class="shrink-0 flex items-center justify-center gap-2 @min-[40rem]:min-w-[9.5rem] px-3 @min-[40rem]:px-4 py-2 rounded-sm border border-zinc-700 text-white text-[10px] font-semibold hover:bg-zinc-800 transition-all">
+                class="shrink-0 flex items-center justify-center gap-2 @min-[56rem]:min-w-[9.5rem] px-3 @min-[56rem]:px-4 py-2 rounded-sm border border-zinc-700 text-white text-[10px] font-semibold hover:bg-zinc-800 transition-all">
           <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="openedFull ? 'M6 18L18 6M6 6l12 12' : full ? 'M20 10h-6V4M4 14h6v6M14 10l7-7M3 21l7-7' : 'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7'" /></svg>
-          <span class="hidden @min-[40rem]:inline">{{ full ? leaveLabel : 'Full screen' }}</span>
+          <span class="hidden @min-[56rem]:inline">{{ full ? leaveLabel : 'Full screen' }}</span>
         </button>
       </div>
     </div>
