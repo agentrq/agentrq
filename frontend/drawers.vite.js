@@ -10,6 +10,8 @@
  * separate bundle with mermaid or KaTeX inside, so neither is in the app's own
  * bundle, and it is fetched only when a frame draws that format. In dev the
  * same files are built on first request.
+ *
+ * `html.html`, the frame an HTML attachment is shown in, is written beside them.
  */
 import { build } from 'vite';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
@@ -18,6 +20,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { BUILT_IN_DRAWERS, frameDocument } from './src/drawers/builtIn.js';
+import { htmlPageDocument } from './src/drawers/htmlPage.js';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -80,6 +83,10 @@ export function drawersPlugin() {
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const match = /\/drawers\/([a-z]+)\.(html|js)(?:\?.*)?$/.exec(req.url ?? '');
+        if (match?.[1] === 'html' && match[2] === 'html') {
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          return res.end(htmlPageDocument());
+        }
         if (!match || !BUILT_IN_DRAWERS.includes(match[1])) return next();
         try {
           const html = match[2] === 'html';
@@ -94,6 +101,7 @@ export function drawersPlugin() {
     async writeBundle() {
       const dir = join(outDir, 'drawers');
       await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, 'html.html'), htmlPageDocument());
       for (const format of BUILT_IN_DRAWERS) {
         await writeFile(join(dir, `${format}.html`), frameDocument(format));
         await writeFile(join(dir, `${format}.js`), await bundled(format));

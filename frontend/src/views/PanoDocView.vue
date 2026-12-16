@@ -17,7 +17,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import * as api from '../api'
 import {
-  usePanoDoc, panoAuthor, panoColor, panoDate, expiresLabel, linkPanoFiles, usePanoImageClick, panoImageButtons, formatFileSize, isOwnPanoDoc,
+  usePanoDoc, panoAuthor, panoColor, panoDate, expiresLabel, linkPanoFiles, usePanoHtmlPreview, usePanoImageClick, panoImageButtons, formatFileSize, isOwnPanoDoc,
   panoCheckable, panoCheckboxIndex, formatMarkdown, panoAssignees, panoRelatedTasks, panoLinkedTasks, panoItemMenus, panoMentions,
   mentionQuery, mentionMatches, taskMentionQuery, taskMentionMatches, insertMention, commentMentions, PANO_COLORS, PANO_TASK_STATUSES,
 } from '../composables/usePano'
@@ -32,6 +32,7 @@ import { useEventBus } from '../useEventBus'
 import { useStreamReconnect } from '../composables/useStreamReconnect'
 import { useToasts } from '../composables/useToasts'
 import { onWebMCPChange } from '../composables/useWebMCPChanges'
+import AttachmentPreview from '../components/AttachmentPreview.vue'
 import DeleteModal from '../components/DeleteModal.vue'
 import PanoSharing from '../components/PanoSharing.vue'
 
@@ -47,6 +48,8 @@ const { workspaces } = storeToRefs(useWorkspaceStore())
 const { teams } = storeToRefs(useTeamStore())
 const { notifySuccess, notifyError } = useToasts()
 const onImageClick = usePanoImageClick(api.serverOrigin)
+const { previewed, onFileClick } = usePanoHtmlPreview(() => [doc.value.files, doc.value.attachments].flatMap((list) => list ?? []))
+const previewedSrc = computed(() => (previewed.value ? api.getPanoFileUrl(id, previewed.value.id) : ''))
 const { connect, disconnect, onEvent, isConnected } = useEventBus(undefined, { buffer: false })
 // Changes missed while the stream was down, a task's status on an item among
 // them: read the doc again, never over an edit.
@@ -184,7 +187,7 @@ async function format(kind) {
 // By the time a click is handled the box shows its new state; preventing the
 // default puts it back until the save comes through.
 async function onBodyClick(event) {
-  if (onImageClick(event)) return
+  if (onFileClick(event) || onImageClick(event)) return
   const chip = event.target.closest('[data-pano-task]')
   if (chip) {
     event.preventDefault()
@@ -519,7 +522,7 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
             <PanoSharing :doc-id="doc.id" :title="doc.title" />
           </section>
 
-          <section v-if="doc.files?.length" class="space-y-2">
+          <section v-if="doc.files?.length" class="space-y-2" @click="onFileClick">
             <h3 :class="section">Linked files</h3>
             <ul class="space-y-1">
               <li v-for="f in doc.files" :key="f.id" class="flex items-center gap-2 text-[12px] min-w-0">
@@ -536,7 +539,7 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
               <input ref="attachInput" type="file" multiple class="hidden" data-test="pano-attach-input" @change="onAttach" />
             </div>
             <p v-if="!doc.attachments?.length" class="text-[11px] text-gray-400 dark:text-zinc-500">No attachments.</p>
-            <ul v-else data-test="pano-attachments" class="space-y-1">
+            <ul v-else data-test="pano-attachments" class="space-y-1" @click="onFileClick">
               <li v-for="f in doc.attachments" :key="f.id" class="flex items-center gap-2 text-[12px] min-w-0">
                 <a :href="f.url" target="_blank" rel="noopener" class="min-w-0 truncate font-mono text-gray-700 dark:text-zinc-300 underline decoration-dotted underline-offset-2">{{ f.filename }}</a>
                 <span class="shrink-0 text-[10px] text-gray-400 dark:text-zinc-500">{{ formatFileSize(f.size) }} · {{ panoAuthor(f.workspaceId, workspaces) }}</span>
@@ -589,6 +592,9 @@ const trash = 'm14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022
         </aside>
       </div>
     </div>
+
+    <AttachmentPreview :attachment="previewed" :src="previewedSrc"
+      :public-link="previewed?.url" @close="previewed = null" />
 
     <DeleteModal
       :show="pendingDelete"

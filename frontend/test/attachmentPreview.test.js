@@ -9,6 +9,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, h, ref, nextTick } from 'vue'
+import { createPinia } from 'pinia'
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ path: '/workspaces/ws1/tasks/t1/instances', params: { id: 'ws1', taskId: 't1' } }),
@@ -28,6 +29,7 @@ vi.mock('../src/composables/useAttachmentDownload', async (importOriginal) => ({
 
 const { default: AttachmentPreview } = await import('../src/components/AttachmentPreview.vue')
 const { useToasts } = await import('../src/composables/useToasts')
+const { usePlatformStore } = await import('../src/stores/platformStore')
 
 const SRC = '/api/v1/workspaces/ws1/tasks/t1/attachments/a1'
 const LINK = 'https://agentrq.example/storage/a1'
@@ -35,6 +37,7 @@ const file = (mimeType, extra = {}) => ({ id: 'a1', filename: 'f.bin', mimeType,
 
 let app
 let el
+let pinia
 let closed
 const attachment = ref(null)
 const publicLink = ref('')
@@ -51,6 +54,8 @@ function mount(att, link = LINK) {
       onClose: () => { closed++; attachment.value = null },
     }),
   })
+  pinia = createPinia()
+  app.use(pinia)
   app.mount(el)
 }
 
@@ -96,6 +101,16 @@ describe('what it draws', () => {
     expect(el.querySelector(tag).getAttribute('src')).toBe(SRC)
   })
 
+  it('shows an HTML file in the sandbox, never at its own address', () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+    mount(file('text/html', { filename: 'report.html' }))
+    expect(fetch).toHaveBeenCalledWith(SRC)
+    const frame = el.querySelector('iframe')
+    expect(frame.getAttribute('src')).toBe('/drawers/html.html')
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    vi.unstubAllGlobals()
+  })
+
   it('names any other file, with its type', () => {
     mount(file('text/csv', { filename: 'owners.csv' }))
     expect(el.querySelector('p.break-all').textContent).toBe('owners.csv')
@@ -115,6 +130,31 @@ describe('what it draws', () => {
     expect(button('Download').getAttribute('href')).toBe(LINK)
     expect(button('Download').getAttribute('target')).toBe('_blank')
     expect(button('Open in browser').getAttribute('href')).toBe(LINK)
+  })
+})
+
+describe('full screen', () => {
+  const panel = () => el.querySelector('[data-test=preview-panel]')
+
+  it.each([
+    ['image/png', 'img'],
+    ['video/mp4', 'video'],
+    ['application/pdf', 'iframe'],
+    ['text/html', 'iframe'],
+  ])('fills the window with a %s', (mime, tag) => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+    mount(file(mime))
+    expect(panel().classList.contains('inset-0')).toBe(true)
+    expect([...el.querySelector(tag).classList]).toEqual(expect.arrayContaining(['w-full', 'h-full']))
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps clear of the Mac app title bar', async () => {
+    mount(file('image/png'))
+    expect(panel().classList.contains('pt-10')).toBe(false)
+    usePlatformStore(pinia).setPlatform('desktop', 'darwin')
+    await nextTick()
+    expect(panel().classList.contains('pt-10')).toBe(true)
   })
 })
 
@@ -225,13 +265,9 @@ describe('closing', () => {
     expect(closed).toBe(1)
   })
 
-  it('closes from the backdrop and the close button', async () => {
+  it('closes from its button', () => {
     mount(file('text/csv'))
-    el.querySelector('.backdrop-blur-sm').click()
+    button('Close').click()
     expect(closed).toBe(1)
-    attachment.value = file('text/csv')
-    await nextTick()
-    el.querySelector('button.rounded-full').click()
-    expect(closed).toBe(2)
   })
 })

@@ -284,6 +284,26 @@ describe('a doc shared with the team', () => {
     }
   });
 
+  it('shows an HTML file in the sandboxed preview, by its team link and with no public one', async () => {
+    const url = '/api/v1/teams/tm1/pano/d1/files/f2';
+    api.getTeamPanoDoc.mockResolvedValue({ doc: { ...DOC, markdown: '[report](report.html)', files: [{ id: 'f2', filename: 'report.html', mimeType: 'text/html', url, size: 9 }] } });
+    await mount(TeamPanoDocView, { path: '/teams/tm1/pano/d1' });
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    try {
+      for (const list of ['team-pano-body', 'team-pano-files']) {
+        await click($(`[data-test=${list}] a`));
+        expect($('iframe').getAttribute('sandbox')).toBe('allow-scripts');
+        expect(fetch).toHaveBeenLastCalledWith(url);
+        expect($('[aria-label="Copy link"]')).toBe(null);
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+        await flush();
+        expect($('iframe')).toBe(null);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('draws an a2ui block as a card, its media by the team link', async () => {
     const card = '```a2ui\n' + JSON.stringify([
       { version: '1.0', createSurface: { surfaceId: 's', catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json' } },

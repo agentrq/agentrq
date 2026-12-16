@@ -27,7 +27,7 @@
           </p>
           <PanoProgress :doc="doc" class="mt-4 max-w-sm" />
           <div class="my-5 border-t border-black/10"></div>
-          <div ref="bodyEl" data-test="team-pano-body" class="md-body text-[14px] break-words [&_img]:max-w-full [&_img]:rounded [&_img]:cursor-zoom-in [&_a_img]:cursor-pointer" v-html="body" @click="onImageClick"></div>
+          <div ref="bodyEl" data-test="team-pano-body" class="md-body text-[14px] break-words [&_img]:max-w-full [&_img]:rounded [&_img]:cursor-zoom-in [&_a_img]:cursor-pointer" v-html="body" @click="onFileClick($event) || onImageClick($event)"></div>
         </article>
 
         <aside class="space-y-6 min-w-0">
@@ -36,7 +36,7 @@
             <dt class="text-gray-400 dark:text-zinc-500">Expires</dt><dd class="text-gray-700 dark:text-zinc-300">{{ expiresLabel(doc.expiresAt) }}</dd>
           </dl>
 
-          <section v-for="list in fileLists" :key="list.title" :data-test="list.test" class="space-y-2">
+          <section v-for="list in fileLists" :key="list.title" :data-test="list.test" class="space-y-2" @click="onFileClick">
             <h3 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest">{{ list.title }}</h3>
             <ul class="space-y-1">
               <li v-for="f in list.files" :key="f.id" class="flex items-center gap-2 text-[12px] min-w-0">
@@ -48,6 +48,7 @@
         </aside>
       </div>
     </div>
+    <AttachmentPreview :attachment="previewed" :src="previewed?.url" @close="previewed = null" />
   </div>
 </template>
 
@@ -55,12 +56,13 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getTeamPanoDoc, serverOrigin, teamFileUrl } from '../api';
-import { usePanoImageClick, expiresLabel, formatFileSize, linkPanoFiles, panoImageButtons, panoAssignees, panoColor, panoDate } from '../composables/usePano';
+import { usePanoHtmlPreview, usePanoImageClick, expiresLabel, formatFileSize, linkPanoFiles, panoImageButtons, panoAssignees, panoColor, panoDate } from '../composables/usePano';
 import { renderMarkdown } from '../utils/markdown';
 import { usePanoA2ui } from '../composables/usePanoA2ui';
 import { lostTeam, useTeamMode } from '../composables/useTeamMode';
 import { useToasts } from '../composables/useToasts';
 import { onWebMCPChange } from '../composables/useWebMCPChanges';
+import AttachmentPreview from '../components/AttachmentPreview.vue';
 import OwnerAvatar from '../components/OwnerAvatar.vue';
 import PanoProgress from '../components/PanoProgress.vue';
 
@@ -78,6 +80,7 @@ const error = ref('');
 const withTeamUrls = (files = []) => files.map((f) => ({ ...f, url: teamFileUrl(f) }));
 const files = computed(() => withTeamUrls(doc.value.files));
 const attachments = computed(() => withTeamUrls(doc.value.attachments));
+const { previewed, onFileClick } = usePanoHtmlPreview(() => [...files.value, ...attachments.value]);
 const fileLists = computed(() => [
   { title: 'Linked files', test: 'team-pano-files', files: files.value },
   { title: 'Attachments', test: 'team-pano-attachments', files: attachments.value },

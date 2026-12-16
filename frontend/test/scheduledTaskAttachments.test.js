@@ -66,7 +66,7 @@ describe('a scheduled task with attachments', () => {
     chip(el, 'shot.png').closest('div.cursor-pointer').click()
     await settle()
     expect(el.querySelector('[aria-label="Open in browser"]').getAttribute('href')).toBe('https://agentrq.example/storage/a1')
-    el.querySelector('.backdrop-blur-sm').click()
+    el.querySelector('[aria-label="Close"]').click()
     await settle()
     expect(el.querySelector('[aria-label="Download"]')).toBeNull()
   })

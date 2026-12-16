@@ -22,6 +22,11 @@ func TestFromHTTPRequestToPanoDocIDRequestEntities(t *testing.T) {
 		{"a doc", doc, ``, &entity.DeletePanoDocRequest{ID: 40}},
 		{"doc 0", "/pano/0", ``, nil},
 	})
+	checkRequest(t, "/pano/:id/files/:fileId", FromHTTPRequestToGetPanoFileRequestEntity, []requestCase[entity.GetPanoFileRequest]{
+		{"a file", doc + "/files/" + b62(50), ``, &entity.GetPanoFileRequest{DocID: 40, FileID: 50}},
+		{"doc 0", "/pano/0/files/" + b62(50), ``, nil},
+		{"file 0", doc + "/files/0", ``, nil},
+	})
 	checkRequest(t, "/pano/:id/comments", FromHTTPRequestToAddPanoCommentRequestEntity, []requestCase[entity.AddPanoCommentRequest]{
 		{"a comment", doc + "/comments", `{"body":"Looks right"}`, &entity.AddPanoCommentRequest{ID: 40, Body: "Looks right"}},
 		{"doc 0", "/pano/0/comments", `{"body":"x"}`, nil},
