@@ -63,17 +63,6 @@ test('an HTML attachment of a task is shown in a sandbox it cannot reach out of'
   await expect(file.getByRole('heading', { name: 'Weekly report' }), 'the file, after a link out of it').toBeVisible()
   await file.locator('#toc').click()
   await expect(file.getByRole('heading', { name: 'The end' })).toBeInViewport()
-  // Full screen fills the window without loading the file again, so it stays
-  // scrolled where it was; Escape goes back to the preview, then closes it.
-  const frame = page.locator('iframe[title="HTML preview"]')
-  await page.getByRole('button', { name: 'Full screen' }).click()
-  const { width, height } = page.viewportSize()
-  await expect.poll(async () => (await frame.boundingBox()).width, { message: 'the file, as wide as the window' }).toBe(width)
-  expect((await frame.boundingBox()).height).toBeGreaterThan(height * 0.85)
-  await expect(file.getByRole('heading', { name: 'The end' })).toBeInViewport()
-  await page.screenshot({ path: test.info().outputPath('full-screen-scrolled.png') })
-  await page.keyboard.press('Escape')
-  await expect.poll(async () => (await frame.boundingBox()).width, { message: 'the file, back in the preview' }).toBeLessThan(width)
 
   // Last, since a browser may leave its own "blocked" page in the file's place.
   await file.getByRole('heading', { name: 'The end' }).dblclick()
@@ -102,19 +91,23 @@ test('an HTML file linked from a Pano doc opens in the same sandbox', async ({ p
   expect(traffic.failures, 'API calls the page made that failed').toEqual([])
 })
 
-test('on a phone the preview opens in full screen, and one tap closes it', async ({ page, workspace, baseURL }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
-  const task = await createTask(page, workspace.id, unique('a report on a phone'), 'notstarted', {
+test('the preview opens in full screen at every size, and one click closes it', async ({ page, workspace, baseURL }) => {
+  const task = await createTask(page, workspace.id, unique('a report in full screen'), 'notstarted', {
     attachments: [{ id: 'qa-report', filename: 'report.html', mimeType: 'text/html', data: base64(report(`${baseURL}/leak`)) }],
   })
-  await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
-  await page.getByText('report.html', { exact: true }).first().click()
-  await expectSandboxed(page)
-  const frame = page.locator('iframe[title="HTML preview"]')
-  expect((await frame.boundingBox()).width, 'the file, as wide as the phone').toBe(390)
-  await page.screenshot({ path: test.info().outputPath('phone.png') })
-  await page.getByRole('button', { name: 'Close', exact: true }).click()
-  await expect(frame).toHaveCount(0)
+  for (const [name, width, height] of [['phone', 390, 844], ['tablet', 800, 1000], ['desktop', 1400, 900]]) {
+    await page.setViewportSize({ width, height })
+    await page.goto(`/workspaces/${workspace.id}/tasks/${task.id}`)
+    await page.getByText('report.html', { exact: true }).first().click()
+    await expectSandboxed(page)
+    const frame = page.locator('iframe[title="HTML preview"]')
+    const box = await frame.boundingBox()
+    expect([box.x, box.y, box.width], `the file on a ${name}`).toEqual([0, 0, width])
+    expect(box.height, `the file on a ${name}`).toBeGreaterThan(height - 80)
+    await page.screenshot({ path: test.info().outputPath(`${name}.png`) })
+    await page.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(frame).toHaveCount(0)
+  }
 })
 
 test('a very long file name leaves every button of the preview on screen, and some of itself', async ({ page, workspace }) => {

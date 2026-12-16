@@ -623,8 +623,6 @@ func crudActionID(a entity.Action) (uint8, bool) {
 		action = model.ActionIDUIToolActivityVisibility
 	case entity.ActionSessionAsking:
 		action = model.ActionIDSessionAsking
-	case entity.ActionUIAttachmentFullScreen:
-		action = model.ActionIDUIAttachmentFullScreen
 	case entity.ActionUIIssueReport:
 		action = model.ActionIDUIIssueReport
 	case entity.ActionAgentModeSelect:

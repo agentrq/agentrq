@@ -135,96 +135,26 @@ describe('what it draws', () => {
 
 describe('full screen', () => {
   const panel = () => el.querySelector('[data-test=preview-panel]')
-  beforeEach(() => vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {}))))
-  afterEach(() => vi.unstubAllGlobals())
 
   it.each([
     ['image/png', 'img'],
     ['video/mp4', 'video'],
     ['application/pdf', 'iframe'],
     ['text/html', 'iframe'],
-  ])('enlarges a %s in place, counts it, and Escape goes back before it closes', async (mime, tag) => {
+  ])('fills the window with a %s', (mime, tag) => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
     mount(file(mime))
-    const media = el.querySelector(tag)
-    expect(media.classList.contains('h-full')).toBe(false)
-    button('Full screen').click()
-    await nextTick()
-    expect(el.querySelector(tag), 'the same element, so nothing loads again').toBe(media)
-    expect(media.classList.contains('h-full')).toBe(true)
-    expect(panel().classList.contains('h-full')).toBe(true)
-    expect(button('Close')).toBeNull()
-    expect(recordTelemetry).toHaveBeenCalledWith('ui_attachment_full_screen', 'ws1')
-
-    expect(escape().defaultPrevented).toBe(true)
-    await nextTick()
-    expect(closed).toBe(0)
-    expect(media.classList.contains('h-full')).toBe(false)
-    expect(recordTelemetry).toHaveBeenCalledTimes(1)
-    escape()
-    expect(closed).toBe(1)
-  })
-
-  it('goes back from its button, and starts the next file at the normal size', async () => {
-    mount(file('image/png'))
-    button('Full screen').click()
-    await nextTick()
-    button('Exit full screen').click()
-    await nextTick()
-    button('Full screen').click()
-    await nextTick()
-    attachment.value = file('image/png', { id: 'a2' })
-    await nextTick()
-    await nextTick()
-    expect(button('Full screen')).not.toBeNull()
-    button('Close').click()
-    expect(closed).toBe(1)
+    expect(panel().classList.contains('inset-0')).toBe(true)
+    expect([...el.querySelector(tag).classList]).toEqual(expect.arrayContaining(['w-full', 'h-full']))
+    vi.unstubAllGlobals()
   })
 
   it('keeps clear of the Mac app title bar', async () => {
     mount(file('image/png'))
+    expect(panel().classList.contains('pt-10')).toBe(false)
     usePlatformStore(pinia).setPlatform('desktop', 'darwin')
-    button('Full screen').click()
     await nextTick()
     expect(panel().classList.contains('pt-10')).toBe(true)
-  })
-
-  describe('on a phone', () => {
-    const size = { width: window.innerWidth, height: window.innerHeight }
-    const turn = (width, height) => Object.assign(window, { innerWidth: width, innerHeight: height })
-    afterEach(() => turn(size.width, size.height))
-
-    it.each([[390, 844], [844, 390]])('opens in full screen at %i by %i, uncounted, and its button closes it', (width, height) => {
-      turn(width, height)
-      mount(file('text/html'))
-      expect(panel().classList.contains('h-full')).toBe(true)
-      expect(button('Full screen')).toBeNull()
-      expect(button('Exit full screen')).toBeNull()
-      expect(recordTelemetry).not.toHaveBeenCalled()
-      button('Close').click()
-      expect(closed).toBe(1)
-    })
-
-    it('closes on Escape at once', () => {
-      turn(390, 844)
-      mount(file('image/png'))
-      escape()
-      expect(closed).toBe(1)
-    })
-
-    it('keeps a file with nothing to enlarge in its box', () => {
-      turn(390, 844)
-      mount(file('text/csv'))
-      expect(panel().classList.contains('h-full')).toBe(false)
-      expect(button('Close')).not.toBeNull()
-    })
-  })
-
-  it('is not offered for a file with nothing to enlarge', () => {
-    mount(file('audio/mpeg'))
-    expect(button('Full screen')).toBeNull()
-    app.unmount()
-    mount(file(undefined))
-    expect(button('Full screen')).toBeNull()
   })
 })
 
@@ -335,13 +265,9 @@ describe('closing', () => {
     expect(closed).toBe(1)
   })
 
-  it('closes from the backdrop and the close button', async () => {
+  it('closes from its button', () => {
     mount(file('text/csv'))
-    el.querySelector('.backdrop-blur-sm').click()
+    button('Close').click()
     expect(closed).toBe(1)
-    attachment.value = file('text/csv')
-    await nextTick()
-    el.querySelector('button.rounded-full').click()
-    expect(closed).toBe(2)
   })
 })
