@@ -291,3 +291,21 @@ func TestRunPano_ReadsAMissingSection(t *testing.T) {
 		t.Errorf("RunPano answered %q (error %v), want the error %q", text, isErr, want)
 	}
 }
+
+// The workspace server's help moves a doc's files with agentrq-ws; CoreMCP's
+// never names it, since agentrq-ws reaches only a workspace.
+func TestPanoHelp_NamesAgentrqWSOnTheWorkspaceServerOnly(t *testing.T) {
+	ps := &WorkspaceServer{userID: "user-1", workspaceID: 100, pano: &fakePano{}}
+	for _, action := range []string{"save", "read", "attach", "edit", "comment", "delete"} {
+		help := PanoParams{Action: "help", Payload: map[string]any{"topic": action}}
+		workspace, _ := call(runPano(context.Background(), ps.panoActions(), help), nil, nil)
+		_, movesFiles := panoCLIDetails[action]
+		if got := strings.Contains(workspace, "agentrq-ws@latest pano "+action); got != movesFiles {
+			t.Errorf("%s: the workspace server's help names agentrq-ws = %v, want %v: %s", action, got, movesFiles, workspace)
+		}
+		core, _ := call(RunPano(context.Background(), ps.pano, "user-1", 100, help), nil, nil)
+		if strings.Contains(core, "agentrq-ws") {
+			t.Errorf("%s: CoreMCP's help names agentrq-ws: %s", action, core)
+		}
+	}
+}
