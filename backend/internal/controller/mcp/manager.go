@@ -19,13 +19,25 @@ type Manager struct {
 	mu      sync.RWMutex
 	servers map[int64]*WorkspaceServer
 	newFn   func(workspaceID int64, userID string) *WorkspaceServer
+
+	stopping     chan struct{} // closed by CloseQuestions
+	stoppingOnce sync.Once
 }
 
 func NewManager(newFn func(workspaceID int64, userID string) *WorkspaceServer) *Manager {
 	return &Manager{
 		servers: make(map[int64]*WorkspaceServer),
 		newFn:   newFn,
+
+		stopping: make(chan struct{}),
 	}
+}
+
+// CloseQuestions closes every question an agent here is waiting on, and
+// refuses new ones, as the server shuts down. Left waiting, they would hold
+// the drain to its deadline and stay pending, for an agent that is gone.
+func (m *Manager) CloseQuestions() {
+	m.stoppingOnce.Do(func() { close(m.stopping) })
 }
 
 // Get returns an existing server or creates one lazily.
@@ -44,6 +56,9 @@ func (m *Manager) Get(workspaceID int64, userID string) *WorkspaceServer {
 		return srv
 	}
 	srv = m.newFn(workspaceID, userID)
+	if srv != nil {
+		srv.stopping = m.stopping
+	}
 	m.servers[workspaceID] = srv
 	return srv
 }

@@ -692,8 +692,9 @@ func (h *StreamableHTTPHandler) servePOST(w http.ResponseWriter, req *http.Reque
 
 	// A listen ends when its client goes, so its handler runs on the
 	// request's context. Any other call runs on, past a dropped connection,
-	// unless the client cancels it.
-	callCtx := context.WithoutCancel(ctx)
+	// unless the client cancels it; one that waits for the caller's sake
+	// watches CallerGone.
+	callCtx := withCallerGone(context.WithoutCancel(ctx), ctx.Done())
 	if p.listen {
 		callCtx = ctx
 	}
@@ -736,6 +737,20 @@ func (h *StreamableHTTPHandler) servePOST(w http.ResponseWriter, req *http.Reque
 			st.keepalive()
 		}
 	}
+}
+
+type callerGoneKey struct{}
+
+func withCallerGone(ctx context.Context, gone <-chan struct{}) context.Context {
+	return context.WithValue(ctx, callerGoneKey{}, gone)
+}
+
+// CallerGone is closed once the connection a call came in on is gone. Streams
+// are not resumed, so the call's answer can no longer reach its client. It is
+// nil, which never closes, for a call that came in any other way.
+func CallerGone(ctx context.Context) <-chan struct{} {
+	gone, _ := ctx.Value(callerGoneKey{}).(<-chan struct{})
+	return gone
 }
 
 // establish gives a session that initialized its id, and keeps it.

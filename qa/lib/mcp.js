@@ -22,7 +22,7 @@ export async function workspaceToken(page, workspaceId) {
  * origin. Resolves to the status, the session id the response names, and the
  * JSON-RPC message the body carried (SSE or plain JSON), if any.
  */
-export async function mcpPost(origin, workspaceId, token, body, { session, version = '2025-06-18', headers = {} } = {}) {
+export async function mcpPost(origin, workspaceId, token, body, { session, version = '2025-06-18', headers = {}, signal } = {}) {
   const res = await fetch(`${origin}/mcp/${workspaceId}`, {
     method: 'POST',
     headers: {
@@ -34,6 +34,7 @@ export async function mcpPost(origin, workspaceId, token, body, { session, versi
       ...headers,
     },
     body: JSON.stringify(body),
+    signal,
   })
   const text = await res.text()
   let message = null

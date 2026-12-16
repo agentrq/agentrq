@@ -271,7 +271,9 @@ status, since the poller and every count read the status.
 
 **A question nobody waits for must not stay pending**, or its buttons can only
 fail and the task needs input for good. `askHuman` closes it however the wait
-ends. An answer that finds no waiter closes it only past its `expiresAt`, since
+ends: also when the caller's connection drops (`mcp.CallerGone`, since a call's
+context outlives its POST) and when the server shuts down (`CloseQuestions`).
+A new wait on the human must watch both. An answer that finds no waiter closes it only past its `expiresAt`, since
 until then the agent may be waiting on another instance.
 
 

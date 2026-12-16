@@ -1010,6 +1010,37 @@ func TestStreamableCallsInFlight(t *testing.T) {
 		close(release)
 	})
 
+	t.Run("a call learns that its caller went", func(t *testing.T) {
+		if CallerGone(context.Background()) != nil {
+			t.Fatal("a call with no connection has one to lose")
+		}
+		waiting, gone := make(chan struct{}), make(chan error, 1)
+		srv := shServer(nil)
+		AddTool(srv, &Tool{Name: "watch"}, func(ctx context.Context, _ *CallToolRequest, _ shEchoIn) (*CallToolResult, any, error) {
+			close(waiting)
+			<-CallerGone(ctx)
+			gone <- ctx.Err()
+			return &CallToolResult{}, nil, nil
+		})
+		hs := httptest.NewServer(shHandler(srv, nil))
+		t.Cleanup(hs.Close)
+		resp, _ := shPost(t, hs.URL, shInit(1, "2025-11-25", "c"))
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		call := shPostAsync(ctx, hs.URL, shCall(9, "watch", ""), "Mcp-Session-Id", resp.Header.Get("Mcp-Session-Id"))
+		<-waiting
+		cancel()
+		<-call
+		select {
+		case err := <-gone:
+			if err != nil {
+				t.Fatalf("the call's own context ended too: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the call never learned that its caller went")
+		}
+	})
+
 	t.Run("a long call keeps its POST alive", func(t *testing.T) {
 		release := make(chan struct{})
 		srv := shServer(release)
