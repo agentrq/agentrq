@@ -135,14 +135,19 @@ SELECT n, 'other-' || n, 'token-' || n, now() + interval '1 hour' FROM generate_
 // by the database's clock; a release marks the row released and lapsed.
 func TestPGLeaseClaimRenewRelease(t *testing.T) {
 	d := newLeaseDB(t)
-	a, node := claimNode(t, d, "host-a", 0, fastLease)
+	// Renew is also each try's timeout, and nothing here runs the loop: at
+	// 50 ms a slow runner's renewal timed out, which renew forgives, and
+	// expires_at stayed put.
+	tm := fastLease
+	tm.Renew = 10 * time.Second
+	a, node := claimNode(t, d, "host-a", 0, tm)
 	if node != 1 {
 		t.Fatalf("first claim = %d, want 1", node)
 	}
 	if r := readLeaseRow(t, d, 1); r.holder != "host-a" || r.token != a.token || !r.live || r.released || r.pinned {
 		t.Fatalf("row = %+v", r)
 	}
-	if _, node := claimNode(t, d, "host-b", 0, fastLease); node != 2 {
+	if _, node := claimNode(t, d, "host-b", 0, tm); node != 2 {
 		t.Errorf("second claim = %d, want 2", node)
 	}
 
@@ -151,6 +156,9 @@ func TestPGLeaseClaimRenewRelease(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if !a.renew(context.Background()) {
 		t.Fatal("a renewal stopped the lease")
+	}
+	if n := a.failures.Load(); n != 0 {
+		t.Fatalf("%d renewals failed", n)
 	}
 	_ = d.db.QueryRow(`SELECT expires_at FROM cluster_node_leases WHERE node = 1`).Scan(&after)
 	if !after.After(before) {
