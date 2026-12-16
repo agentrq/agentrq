@@ -63,6 +63,19 @@ test('an HTML attachment of a task is shown in a sandbox it cannot reach out of'
   await expect(file.getByRole('heading', { name: 'Weekly report' }), 'the file, after a link out of it').toBeVisible()
   await file.locator('#toc').click()
   await expect(file.getByRole('heading', { name: 'The end' })).toBeInViewport()
+  // Full screen fills the window without loading the file again, so it stays
+  // scrolled where it was; Escape goes back to the preview, then closes it.
+  const frame = page.locator('iframe[title="HTML preview"]')
+  await page.getByRole('button', { name: 'Full screen' }).click()
+  const { width, height } = page.viewportSize()
+  await expect.poll(async () => (await frame.boundingBox()).width, { message: 'the file, as wide as the window' }).toBe(width)
+  expect((await frame.boundingBox()).height).toBeGreaterThan(height * 0.85)
+  await expect(file.getByRole('heading', { name: 'The end' })).toBeInViewport()
+  await page.screenshot({ path: test.info().outputPath('full-screen-scrolled.png') })
+  await page.keyboard.press('Escape')
+  await expect.poll(async () => (await frame.boundingBox()).width, { message: 'the file, back in the preview' }).toBeLessThan(width)
+
+  // Last, since a browser may leave its own "blocked" page in the file's place.
   await file.getByRole('heading', { name: 'The end' }).dblclick()
   await page.waitForTimeout(500)
   expect(await leaks(), 'requests the file got out').toEqual([])

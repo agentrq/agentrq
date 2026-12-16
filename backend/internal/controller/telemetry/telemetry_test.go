@@ -606,6 +606,7 @@ func TestUIActionsPersistWithDistinctIDs(t *testing.T) {
 		{entity.ActionACPV1TurnStreamed, model.ActionIDACPV1TurnStreamed, "acp v1 turn streamed"},
 		{entity.ActionSessionAsking, model.ActionIDSessionAsking, "session asking"},
 		{entity.ActionUIIssueReport, model.ActionIDUIIssueReport, "ui issue report"},
+		{entity.ActionUIAttachmentFullScreen, model.ActionIDUIAttachmentFullScreen, "ui attachment full screen"},
 		{entity.ActionTeamInviteEmailSent, model.ActionIDTeamInviteEmailSent, "team invite email sent"},
 		{entity.ActionTeamInviteEmailFailed, model.ActionIDTeamInviteEmailFailed, "team invite email failed"},
 		{entity.ActionTeamInviteRevoke, model.ActionIDTeamInviteRevoke, "team invite revoke"},

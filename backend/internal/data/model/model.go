@@ -1092,6 +1092,8 @@ const (
 	// An add-on's own action; which one is on Prometheus only, as its
 	// sub-action. Emitted by the backend.
 	ActionIDAddOn
+	// An attachment's preview enlarged to the whole screen; browser-reported.
+	ActionIDUIAttachmentFullScreen
 )
 
 // SubActionID names which tool, resource or prompt an ActionIDMCPToolCall,

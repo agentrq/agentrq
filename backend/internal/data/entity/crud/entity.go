@@ -2133,6 +2133,8 @@ const (
 	// An add-on's own action, under the sub-action <add-on>.<action> the
 	// add-on lists; emitted by the backend, through the add-on's Host.Count.
 	ActionAddOn Action = 176
+	// An attachment's preview enlarged to the whole screen; browser-reported.
+	ActionUIAttachmentFullScreen Action = 177
 )
 
 // HookReceiveOutcomes are how a request to a hook URL ends: the sub-actions
@@ -2220,6 +2222,8 @@ func ClientReportableAction(name string) (Action, bool) {
 		return ActionUIToolActivityInspect, true
 	case "ui_tool_activity_visibility":
 		return ActionUIToolActivityVisibility, true
+	case "ui_attachment_full_screen":
+		return ActionUIAttachmentFullScreen, true
 	case "ui_issue_report":
 		return ActionUIIssueReport, true
 	}
@@ -2514,6 +2518,8 @@ func (a Action) String() string {
 		return "ui_tool_activity_visibility"
 	case ActionSessionAsking:
 		return "session_asking"
+	case ActionUIAttachmentFullScreen:
+		return "ui_attachment_full_screen"
 	case ActionUIIssueReport:
 		return "ui_issue_report"
 	case ActionAgentModeSelect:

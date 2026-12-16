@@ -9,6 +9,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, h, ref, nextTick } from 'vue'
+import { createPinia } from 'pinia'
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ path: '/workspaces/ws1/tasks/t1/instances', params: { id: 'ws1', taskId: 't1' } }),
@@ -28,6 +29,7 @@ vi.mock('../src/composables/useAttachmentDownload', async (importOriginal) => ({
 
 const { default: AttachmentPreview } = await import('../src/components/AttachmentPreview.vue')
 const { useToasts } = await import('../src/composables/useToasts')
+const { usePlatformStore } = await import('../src/stores/platformStore')
 
 const SRC = '/api/v1/workspaces/ws1/tasks/t1/attachments/a1'
 const LINK = 'https://agentrq.example/storage/a1'
@@ -35,6 +37,7 @@ const file = (mimeType, extra = {}) => ({ id: 'a1', filename: 'f.bin', mimeType,
 
 let app
 let el
+let pinia
 let closed
 const attachment = ref(null)
 const publicLink = ref('')
@@ -51,6 +54,8 @@ function mount(att, link = LINK) {
       onClose: () => { closed++; attachment.value = null },
     }),
   })
+  pinia = createPinia()
+  app.use(pinia)
   app.mount(el)
 }
 
@@ -125,6 +130,70 @@ describe('what it draws', () => {
     expect(button('Download').getAttribute('href')).toBe(LINK)
     expect(button('Download').getAttribute('target')).toBe('_blank')
     expect(button('Open in browser').getAttribute('href')).toBe(LINK)
+  })
+})
+
+describe('full screen', () => {
+  const panel = () => el.querySelector('[data-test=preview-panel]')
+  beforeEach(() => vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {}))))
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([
+    ['image/png', 'img'],
+    ['video/mp4', 'video'],
+    ['application/pdf', 'iframe'],
+    ['text/html', 'iframe'],
+  ])('enlarges a %s in place, counts it, and Escape goes back before it closes', async (mime, tag) => {
+    mount(file(mime))
+    const media = el.querySelector(tag)
+    expect(media.classList.contains('h-full')).toBe(false)
+    button('Full screen').click()
+    await nextTick()
+    expect(el.querySelector(tag), 'the same element, so nothing loads again').toBe(media)
+    expect(media.classList.contains('h-full')).toBe(true)
+    expect(panel().classList.contains('h-full')).toBe(true)
+    expect(button('Close')).toBeNull()
+    expect(recordTelemetry).toHaveBeenCalledWith('ui_attachment_full_screen', 'ws1')
+
+    expect(escape().defaultPrevented).toBe(true)
+    await nextTick()
+    expect(closed).toBe(0)
+    expect(media.classList.contains('h-full')).toBe(false)
+    expect(recordTelemetry).toHaveBeenCalledTimes(1)
+    escape()
+    expect(closed).toBe(1)
+  })
+
+  it('goes back from its button, and starts the next file at the normal size', async () => {
+    mount(file('image/png'))
+    button('Full screen').click()
+    await nextTick()
+    button('Exit full screen').click()
+    await nextTick()
+    button('Full screen').click()
+    await nextTick()
+    attachment.value = file('image/png', { id: 'a2' })
+    await nextTick()
+    await nextTick()
+    expect(button('Full screen')).not.toBeNull()
+    button('Close').click()
+    expect(closed).toBe(1)
+  })
+
+  it('keeps clear of the Mac app title bar', async () => {
+    mount(file('image/png'))
+    usePlatformStore(pinia).setPlatform('desktop', 'darwin')
+    button('Full screen').click()
+    await nextTick()
+    expect(panel().classList.contains('pt-10')).toBe(true)
+  })
+
+  it('is not offered for a file with nothing to enlarge', () => {
+    mount(file('audio/mpeg'))
+    expect(button('Full screen')).toBeNull()
+    app.unmount()
+    mount(file(undefined))
+    expect(button('Full screen')).toBeNull()
   })
 })
 

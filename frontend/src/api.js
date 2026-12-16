@@ -1714,6 +1714,8 @@ export const TELEMETRY_UI_TOOL_ACTIVITY_INSPECT = 'ui_tool_activity_inspect';
 export const TELEMETRY_UI_TOOL_ACTIVITY_VISIBILITY = 'ui_tool_activity_visibility';
 // An issue report handed on to GitHub: the server never sees it go.
 export const TELEMETRY_UI_ISSUE_REPORT = 'ui_issue_report';
+// An attachment's preview enlarged to the whole screen.
+export const TELEMETRY_UI_ATTACHMENT_FULL_SCREEN = 'ui_attachment_full_screen';
 
 // Records one local-AI feature use. Never throws and never blocks the caller:
 // a metric is not worth failing a user's click over, so a rejected or
