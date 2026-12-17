@@ -33,7 +33,9 @@ const (
 	// Protocol is the version this instance signs its calls with.
 	Protocol = "1"
 	// ProtocolV2 is also accepted. It changes how a public request's account
-	// is read, never a call's headers, signature or endpoints.
+	// is read, never a call's headers, signature or endpoints. The signature
+	// does not cover the version, so nothing may trust a call more, or handle
+	// it differently, for the version it names.
 	ProtocolV2 = "2"
 	// MaxSkew is how far a call's time may be from now, either way.
 	MaxSkew = 60 * time.Second

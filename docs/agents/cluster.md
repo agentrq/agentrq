@@ -40,7 +40,8 @@ serves, and the signed calls it accepts.
   `X-AgentRQ-Cluster-Time` (unix seconds) and `X-AgentRQ-Cluster-Signature`:
   `v1=` and the hex HMAC-SHA256, under the shared secret, of `Canonical`, in
   both protocols. **An instance accepts a new protocol a release before the
-  cluster proxy sends it**, or every call is refused. A call in another
+  cluster proxy sends it**, or every call is refused. The signature does not
+  cover the version, so never branch on it beyond ping's echo. A call in another
   protocol is `400` `{"error":"cluster_protocol_unsupported"}`;
   a missing header, a time that is not unix seconds or is more than 60 s off,
   or a signature no secret (`secret`, then `secretPrevious`) makes is a bare
