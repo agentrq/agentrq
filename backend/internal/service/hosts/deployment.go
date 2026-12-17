@@ -8,6 +8,7 @@
 package hosts
 
 import (
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -46,6 +47,24 @@ func (d Deployment) hostsOf(service string) []string {
 
 // AppURL is the web app's.
 func (d Deployment) AppURL() string { return d.BaseURL }
+
+// AppOrigins are the origins the web app's links may start with: BaseURL's,
+// then each of its hosts'. They are lowercase and have no path.
+func (d Deployment) AppOrigins() []string {
+	var origins []string
+	if u, err := url.Parse(d.BaseURL); err == nil && u.Host != "" {
+		origins = append(origins, strings.ToLower(u.Scheme+"://"+u.Host))
+	}
+	if !d.hasMCPHosts() {
+		return origins
+	}
+	for _, h := range d.hostsOf("app") {
+		if o := d.scheme() + h; !slices.Contains(origins, o) {
+			origins = append(origins, o)
+		}
+	}
+	return origins
+}
 
 // DefaultAppURL is the web app's at its region's host, for a deployment in a
 // region that was given no BaseURL; none for any other.
