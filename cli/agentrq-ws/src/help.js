@@ -6,7 +6,7 @@ import { VERSION } from './version.js'
 
 export const GLOBAL_OPTIONS = {
   json: { type: 'boolean', description: 'Print the raw JSON result instead of text' },
-  server: { type: 'string', description: 'Which server in .mcp.json to use' },
+  server: { type: 'string', description: 'Which server in .mcp.json to use (default: agentrq-workspace)' },
   config: { type: 'string', description: 'Path to an .mcp.json (default: nearest one upwards)' },
   help: { type: 'boolean', short: 'h', description: 'Show help for a command' },
   version: { type: 'boolean', short: 'V', description: 'Print the version' },
@@ -58,6 +58,9 @@ export function mainHelp() {
 Drives the workspace named by the .mcp.json in the current directory (or the
 nearest one above it), using the same tools an agent would, without spending an
 agent's tokens to do it.
+
+A supervisor's folder also names the account's server, agentrq: commands use
+agentrq-workspace there unless you pass --server agentrq.
 
 Usage: agentrq-ws <command> [options]
 

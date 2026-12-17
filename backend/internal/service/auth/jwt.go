@@ -133,6 +133,7 @@ type TokenConfig struct {
 
 type Claims struct {
 	jwt.RegisteredClaims
+	WorkspaceClaims
 	Email   string `json:"email,omitempty"`
 	Name    string `json:"name,omitempty"`
 	Picture string `json:"picture,omitempty"`
@@ -301,11 +302,14 @@ func (s *tokenService) CreateSupervisorToken(userID, resource, tokenType string)
 // CreateSupervisorLaunchToken mints the supervisor token agentrqd writes for
 // the agent it launches in workspaceID (base62), the supervisor workspace.
 func (s *tokenService) CreateSupervisorLaunchToken(userID, workspaceID string) (string, error) {
-	claims := Claims{RegisteredClaims: jwt.RegisteredClaims{
-		Subject:   userID,
-		ExpiresAt: jwt.NewNumericDate(time.Now().Add(SupervisorLaunchTokenTTL)),
-		Audience:  jwt.ClaimStrings{SupervisorResource, SupervisorLaunchToken, launchWorkspacePrefix + workspaceID},
-	}}
+	claims := Claims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			Subject:   userID,
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(SupervisorLaunchTokenTTL)),
+			Audience:  jwt.ClaimStrings{SupervisorResource, SupervisorLaunchToken, launchWorkspacePrefix + workspaceID},
+		},
+		WorkspaceClaims: workspaceClaims(workspaceID),
+	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.mcpSecret)
 }
 
@@ -315,6 +319,7 @@ func (s *tokenService) createMCPToken(userID, workspaceID, tokenType string, ttl
 			Subject:   userID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(ttl)),
 		},
+		WorkspaceClaims: workspaceClaims(workspaceID),
 	}
 
 	if workspaceID != "" {
@@ -433,7 +438,8 @@ func (s *tokenService) CreateOAuthCodeToken(userID, workspaceID, codeChallenge s
 			Subject:   userID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(2 * time.Minute)), // 2 minutes short lived
 		},
-		CodeChallenge: codeChallenge,
+		WorkspaceClaims: workspaceClaims(workspaceID),
+		CodeChallenge:   codeChallenge,
 	}
 
 	if workspaceID != "" {

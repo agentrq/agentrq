@@ -129,6 +129,12 @@ comes from the agent, and the database checks only that the task exists, so
 every agent write to a task goes through `Controller.task` (`controller/agenttask`) first. Without
 it, any workspace's token could post into any task.
 
+A token names its workspace twice, in `wid` and in the audience, and one where
+they disagree is refused while it is parsed. Keep both: an instance still on
+older code during a rolling deploy reads only the audience. Read it with
+`auth.WorkspaceOf`, which also takes tokens minted before `wid`; it answers for
+a supervisor launch token too, so still check the token's type.
+
 ## Workspace memory
 
 `memory.load` / `memory.save` (`memory.go`) give agents notes that outlive a task.
