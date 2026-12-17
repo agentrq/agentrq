@@ -264,22 +264,27 @@ const LISTS = {
   },
 }
 
+/** path at the web app's address base. */
+const join = (base, path) => `${base.replace(/\/+$/, '')}${path}`
+
+/** The web app's address, as the provider reaches it. */
+const appBase = () => baseUrl.value || window.location.origin
+
 /** A path on this server, as the provider reaches it. */
-const at = (path) => `${(baseUrl.value || window.location.origin).replace(/\/+$/, '')}${path}`
+const at = (path) => join(appBase(), path)
 
 /**
  * A sign-in provider's callback URL at each address a sign-in finishes at: in
  * the home region a second one, where desktop apps and extensions sign in.
  */
 const signInCallbacks = (path, hint) => {
-  const [first, ...more] = signInUrls.value.length ? signInUrls.value : [baseUrl.value || window.location.origin]
-  const url = (base) => `${base.replace(/\/+$/, '')}${path}`
+  const [first, ...more] = signInUrls.value.length ? signInUrls.value : [appBase()]
   return [
-    { label: 'Callback URL', hint, url: url(first) },
+    { label: 'Callback URL', hint, url: join(first, path) },
     ...more.map((base) => ({
       label: `Callback URL at ${new URL(base).host}`,
       hint: 'Add this one too: this region also signs people in at this address, where desktop apps and browser extensions start.',
-      url: url(base),
+      url: join(base, path),
     })),
   ]
 }
