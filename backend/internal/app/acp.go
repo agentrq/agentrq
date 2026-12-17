@@ -43,17 +43,11 @@ func (a acpTokenAuth) resolve(ctx context.Context, token string) (int64, string,
 	if err != nil || claims.Subject == "" || len(claims.Audience) != 2 || !auth.HasAudience(claims, "access") {
 		return 0, "", errACPUnauthorized
 	}
-	var workspaceID int64
-	for _, aud := range claims.Audience {
-		// Only a workspace id spelled exactly as AgentRQ spells one; the
-		// supervisor's "coremcp" decodes to a number too.
-		if id := monoflake.IDFromBase62(aud).Int64(); aud != "access" && aud != "coremcp" && id > 0 && monoflake.ID(id).String() == aud {
-			workspaceID = id
-		}
-	}
-	if workspaceID == 0 {
+	workspace, err := auth.WorkspaceOf(claims)
+	if err != nil {
 		return 0, "", errACPUnauthorized
 	}
+	workspaceID := monoflake.IDFromBase62(workspace).Int64()
 	if ok, err := a.workspaces.CheckWorkspaceAccess(ctx, workspaceID, claims.Subject); err != nil || !ok {
 		return 0, "", errACPForbidden
 	}
