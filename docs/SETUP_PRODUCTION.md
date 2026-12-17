@@ -253,8 +253,8 @@ In a private window:
 1. Open `https://app.example.com/signup`. The page asks for a region, and
    offers each one in the list.
 2. Choose a region that is not home. The browser moves to that region's
-   `/signup`, with the region already chosen. Sign up there. The account's
-   **Settings** page shows its region.
+   `/signup`, with the region already chosen. Sign up there. **Settings**,
+   **Profile**, shows the account's region.
 3. Open `https://app.example.com/login` and sign in as the same person. The
    home region has no account for them: its sign-in page says so, and offers
    to create one there or to sign in to each other region.
