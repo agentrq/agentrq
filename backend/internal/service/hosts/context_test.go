@@ -11,8 +11,8 @@ import (
 
 func TestKindOwn(t *testing.T) {
 	for k, want := range map[Kind]bool{
-		NotOurs: false, Unchecked: false,
-		Domain: true, App: true, CoreMCP: true, GoneMCP: true, Allowed: true, OtherRegion: true,
+		NotOurs: false, Unchecked: false, GoneMCP: false, Allowed: false, OtherRegion: false,
+		Domain: true, App: true, CoreMCP: true,
 	} {
 		if k.Own() != want {
 			t.Errorf("Kind %d Own() = %v, want %v", k, !want, want)
@@ -30,19 +30,21 @@ func TestOwnHostMark(t *testing.T) {
 	}
 }
 
-func TestOwnPort(t *testing.T) {
+func TestProxied(t *testing.T) {
 	for _, tt := range []struct {
-		baseURL, host string
-		want          bool
+		domain, baseURL, host string
+		want                  bool
 	}{
-		{"https://app.example.com", "mcp.example.com", true},
-		{"https://app.example.com", "mcp.example.com:9999", false},
-		{"https://app.example.com:8443", "app.example.com:8443", true},
-		{"https://app.example.com:8443", "mcp.example.com", true},
-		{"https://app.example.com:8443", "app.example.com:2026", false},
+		{"example.com", "https://app.example.com", "mcp.example.com", true},
+		{"example.com", "https://app.example.com", "mcp.example.com:9999", false},
+		{"example.com", "https://app.example.com:8443", "app.example.com:8443", true},
+		{"example.com", "https://app.example.com:8443", "mcp.example.com", true},
+		{"example.com", "https://app.example.com:8443", "app.example.com:2026", false},
+		{"localhost", "http://localhost:2026", "mcp.localhost", false},
+		{"", "", "mcp.example.com", false},
 	} {
-		if got := (Deployment{Domain: "example.com", BaseURL: tt.baseURL}).OwnPort(tt.host); got != tt.want {
-			t.Errorf("BaseURL %s, Host %s: OwnPort %v, want %v", tt.baseURL, tt.host, got, tt.want)
+		if got := (Deployment{Domain: tt.domain, BaseURL: tt.baseURL}).Proxied(tt.host); got != tt.want {
+			t.Errorf("domain %q, BaseURL %s, Host %s: Proxied %v, want %v", tt.domain, tt.baseURL, tt.host, got, tt.want)
 		}
 	}
 }

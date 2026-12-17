@@ -10,22 +10,23 @@ import (
 	"strings"
 )
 
-// Own says a host of this kind is one of the deployment's names, under DNS
-// its operator controls: never a loopback or tunnel host, nor any host on a
-// server with no domain set.
-func (k Kind) Own() bool { return k != NotOurs && k != Unchecked }
+// Own says a host of this kind names the deployment itself, under DNS its
+// operator controls: the domain, the app's or the MCP host. Never a loopback
+// or tunnel host, nor an allowed host, which a wildcard may give to others.
+func (k Kind) Own() bool { return k == Domain || k == App || k == CoreMCP }
 
-// OwnPort says host, as a request names it, has no port or BaseURL's: what a
-// reverse proxy in front of the deployment passes on. Any other port is not
+// Proxied says a reverse proxy in front of the deployment may bring host, one
+// of its own, in over loopback: the deployment has names of its own, which a
+// local one has not, and host has no port or BaseURL's. Any other port is not
 // how the deployment is reached.
-func (d Deployment) OwnPort(host string) bool {
+func (d Deployment) Proxied(host string) bool {
 	_, port, _ := strings.Cut(host, ":")
-	return port == "" || ":"+port == d.basePort()
+	return d.hasMCPHosts() && (port == "" || ":"+port == d.basePort())
 }
 
 type ownHostKey struct{}
 
-// WithOwnHost marks a request whose host Classify found Own, at OwnPort.
+// WithOwnHost marks a request whose host Classify found Own, and Proxied.
 func WithOwnHost(ctx context.Context) context.Context {
 	return context.WithValue(ctx, ownHostKey{}, true)
 }

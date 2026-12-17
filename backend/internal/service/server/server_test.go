@@ -239,8 +239,10 @@ func TestCertificateFolderPerRegion(t *testing.T) {
 }
 
 // Only a request at one of the deployment's own hosts, at no port or
-// BaseURL's, reaches the router marked: a reverse proxy may bring it in over loopback. A server with no
-// domain marks none, and a rebinding host never reaches the router.
+// BaseURL's, reaches the router marked: a reverse proxy may bring it in over
+// loopback. A server with no domain or a local one marks none, nor an allowed
+// host, which a wildcard may give to others; a rebinding host never reaches
+// the router.
 func TestServeHTTPMarksTheDeploymentsOwnHosts(t *testing.T) {
 	var reached, own bool
 	router := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -264,9 +266,15 @@ func TestServeHTTPMarksTheDeploymentsOwnHosts(t *testing.T) {
 		{"example.com", "[::1]:2026", false, false},
 		{"", "evil.example", true, false},
 		{"", "mcp.example.com", true, false},
+		{"localhost", "mcp.localhost", true, false},
+		{"localhost", "app.localhost", true, false},
+		{"example.com", "tenant.example.com", true, false},
+		{"example.com", "x.ngrok-free.app", true, false},
 	} {
 		reached, own = false, false
-		s, err := New(Params{Config: Config{Config: onDomain(tt.domain)}, Router: router})
+		cfg := onDomain(tt.domain)
+		cfg.AllowedHosts = []string{"*.example.com"}
+		s, err := New(Params{Config: Config{Config: cfg}, Router: router})
 		if err != nil {
 			t.Fatal(err)
 		}

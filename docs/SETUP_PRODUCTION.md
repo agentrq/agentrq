@@ -660,12 +660,13 @@ server {
 }
 ```
 
-Keep `proxy_set_header Host $host`. A request that reaches the server over
-loopback, as from nginx on the same host, is served under `localhost` or one of
-the server's own names, and refused under any other with `403 Forbidden:
-invalid Host header`: that stops a web page from reaching a server that only
-listens on localhost by DNS rebinding. With no domain set, only `localhost` is
-served over loopback.
+Keep `proxy_set_header Host $host`. The agents' MCP endpoints serve a request
+that reaches them over loopback, as from nginx on the same host, only under
+`localhost` or the server's own names: the domain and its app and MCP hosts,
+with no port or the base URL's. Under any other host, an allowed host
+included, they answer `403 Forbidden: invalid Host header`. That stops a web
+page from reaching a server that only listens on localhost by DNS rebinding.
+With no domain set, only `localhost` is served over loopback.
 
 ### Client addresses
 
