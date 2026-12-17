@@ -356,16 +356,16 @@
             <span v-if="!isCollapsed || isMobileMenuOpen" class="flex-1 text-left leading-4">Report an issue</span>
           </button>
 
-          <!-- Docs, a row like the nav's own, with the version beside it -->
-          <a href="https://agentrq.com/docs" target="_blank" rel="noopener noreferrer"
-             @mouseenter="(isCollapsed && !isMobileMenuOpen) && showTooltip($event, 'Docs')" @mouseleave="hideTooltip"
+          <!-- Guidelines, a row like the nav's own, with the version beside it -->
+          <a href="https://agentrq.com/guidelines/" target="_blank" rel="noopener noreferrer"
+             @mouseenter="(isCollapsed && !isMobileMenuOpen) && showTooltip($event, 'Guidelines')" @mouseleave="hideTooltip"
              class="flex items-center gap-2.5 px-2 py-1.5 text-xs rounded-md text-gray-400 dark:text-zinc-600 hover:bg-gray-200 dark:hover:bg-zinc-800 hover:text-gray-900 dark:hover:text-white transition-colors"
              :class="(isCollapsed && !isMobileMenuOpen) ? 'justify-center' : ''">
             <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
             </svg>
             <template v-if="!isCollapsed || isMobileMenuOpen">
-              <span class="flex-1 leading-4">Docs</span>
+              <span class="flex-1 leading-4">Guidelines</span>
               <span class="text-[10px] leading-4 text-gray-400 dark:text-zinc-600 font-mono">v{{ appVersion }}</span>
             </template>
           </a>
