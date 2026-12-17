@@ -600,6 +600,21 @@ func TestConsentPagePicksAWorkspace(t *testing.T) {
 	}
 }
 
+// The ID comes first: a long team name is cut at its end, and two workspaces
+// of one name are told apart by the ID alone.
+func TestConsentPageShowsTheIDBeforeTheTeams(t *testing.T) {
+	var o outcome
+	req := newRequest(&o)
+	req.PickWorkspace = true
+	req.Workspaces = []Workspace{{ID: "ws-a", Name: "Docs", Teams: "Acme", ShowID: true}}
+	body := showPage(t, newTokens(), req).Body.String()
+	for _, want := range []string{`<small>ws-a · Acme</small>`, `title="Docs · ws-a · Acme"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page does not show %q", want)
+		}
+	}
+}
+
 func TestConsentPageSearchesALongList(t *testing.T) {
 	var o outcome
 	var issued string

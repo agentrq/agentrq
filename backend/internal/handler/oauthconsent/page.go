@@ -167,7 +167,7 @@ button:focus-visible { outline: 3px solid var(--muted); outline-offset: 2px; }
         {{if .Filter}}<label class="find" hidden><input type="search" placeholder="Find a workspace or team" aria-label="Find a workspace or team" autocomplete="off" data-test="consent-find"></label>{{end}}
         <div class="list">
         {{range .Workspaces}}
-        <label class="ws" title="{{.Name}}{{if .Teams}} · {{.Teams}}{{end}}" data-test="consent-workspace"><input type="radio" name="workspace" value="{{.ID}}" required{{if .Checked}} checked{{end}}><strong>{{.Name}}</strong>{{if or .Teams .ShowID}}<small>{{.Teams}}{{if .ShowID}}{{if .Teams}} · {{end}}{{.ID}}{{end}}</small>{{end}}</label>
+        <label class="ws" title="{{.Name}}{{if .ShowID}} · {{.ID}}{{end}}{{if .Teams}} · {{.Teams}}{{end}}" data-test="consent-workspace"><input type="radio" name="workspace" value="{{.ID}}" required{{if .Checked}} checked{{end}}><strong>{{.Name}}</strong>{{if or .Teams .ShowID}}<small>{{if .ShowID}}{{.ID}}{{if .Teams}} · {{end}}{{end}}{{.Teams}}</small>{{end}}</label>
         {{end}}
         <p class="none" role="status" hidden data-test="consent-no-match">No workspace matches.</p>
         </div>

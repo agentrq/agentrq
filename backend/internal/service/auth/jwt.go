@@ -173,7 +173,8 @@ type ClientRegistrationClaims struct {
 // field must match when Allow is posted, so an approval for one app, redirect
 // or workspace cannot be spent on another.
 type OAuthConsent struct {
-	// Resource is the base62 workspace ID, or "coremcp" for the supervisor.
+	// Resource is the base62 workspace ID, "coremcp" for the supervisor, or
+	// "mcp/workspace" where the person chooses the workspace.
 	Resource    string `json:"res"`
 	ClientID    string `json:"cid"`
 	RedirectURI string `json:"ruri"`

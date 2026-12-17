@@ -344,6 +344,31 @@ func TestStaticApprovalIsNotAWorkspacePagesApproval(t *testing.T) {
 	}
 }
 
+// The approval names the page it was given on, which is no workspace's.
+func TestStaticApprovalNamesTheStaticURL(t *testing.T) {
+	page := httptest.NewRecorder()
+	staticMux(staticTokens, newPickCrud()).ServeHTTP(page, staticAuthorize(true))
+	consent := auth.OAuthConsent{Resource: "mcp/workspace", RedirectURI: "cursor://callback", State: "s1"}
+	if err := staticTokens.ValidateOAuthConsentToken(oauthconsenttest.Token(page.Body.String()), monoflake.IDFromBase62("user123").String(), consent); err != nil {
+		t.Errorf("the approval is not for %+v: %v", consent, err)
+	}
+}
+
+// A request that will be refused is refused before the person signs in for it.
+func TestStaticBadRequestIsRefusedBeforeSigningIn(t *testing.T) {
+	for param, value := range map[string]string{"redirect_uri": "javascript:alert(1)", "code_challenge_method": "plain"} {
+		req := staticAuthorize(false)
+		q := req.URL.Query()
+		q.Set(param, value)
+		req.URL.RawQuery = q.Encode()
+		w := httptest.NewRecorder()
+		staticMux(staticTokens, newPickCrud()).ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
+			t.Errorf("%s=%s answered %d to %q, want 400", param, value, w.Code, w.Header().Get("Location"))
+		}
+	}
+}
+
 func TestStaticConsentReportsAFailedListing(t *testing.T) {
 	crud := newPickCrud()
 	crud.listErr = errors.New("database down")
