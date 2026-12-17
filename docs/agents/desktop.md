@@ -41,6 +41,9 @@ drift apart silently.
 - **Never make a `file:` URL followable.** Message bodies are agent-written.
   Rendered markdown strips the href and parks the URL in `data-file-url`
   (`frontend/src/utils/markdown.js`); clicking it is a bridge request.
+- **Another region is another server: move the profile, never leave.** The
+  sign-in page moves to a region with `connection.save(appUrl)`; a link to its
+  address would open the browser, where the app's session is not.
 - **Copying goes through the shell on desktop.** `navigator.clipboard.writeText`
   throws in a window that is not frontmost, so `writeClipboard` prefers
   `window.agentrq.clipboard`.

@@ -56,22 +56,36 @@ func (d Deployment) AppURL() string { return d.BaseURL }
 // path.
 func (d Deployment) AppOrigins() []string {
 	var origins []string
-	port := ""
 	if u, err := url.Parse(d.BaseURL); err == nil && u.Host != "" {
 		origins = append(origins, strings.ToLower(u.Scheme+"://"+u.Host))
-		if p := u.Port(); p != "" {
-			port = ":" + p
-		}
 	}
 	if !d.hasMCPHosts() {
 		return origins
 	}
 	for _, h := range d.hostsOf("app") {
-		if o := d.scheme() + h + port; !slices.Contains(origins, o) {
+		if o := d.scheme() + h + d.basePort(); !slices.Contains(origins, o) {
 			origins = append(origins, o)
 		}
 	}
 	return origins
+}
+
+// OwnAppURL is the web app's at its region's own host, at BaseURL's port and
+// with the base path: in the home region, not the host with no region, which
+// another region may answer at later. BaseURL without regions.
+func (d Deployment) OwnAppURL() string {
+	if d.Region == "" || !d.hasMCPHosts() {
+		return d.AppURL()
+	}
+	return d.scheme() + strings.ToLower(d.host("app")) + d.basePort() + d.BasePath
+}
+
+// basePort is BaseURL's port as ":port", or none.
+func (d Deployment) basePort() string {
+	if u, err := url.Parse(d.BaseURL); err == nil && u.Port() != "" {
+		return ":" + u.Port()
+	}
+	return ""
 }
 
 // LicenseDomain is the domain, lowercase, that one license key names for every

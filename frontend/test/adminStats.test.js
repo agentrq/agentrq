@@ -8,6 +8,7 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { createApp, h, nextTick } from 'vue'
 
 const replace = vi.fn()
@@ -25,6 +26,9 @@ import { useAdminStats } from '../src/composables/useAdminStats'
 import LoginView from '../src/views/LoginView.vue'
 import AdminStatsView from '../src/views/AdminStatsView.vue'
 import { timeFormat } from '../src/composables/useTimeFormat'
+
+// LoginView reads the platform store.
+setActivePinia(createPinia())
 
 const SOME = {
   mcpConnections: 4,

@@ -8,7 +8,8 @@
      workspace's: the clock times are shown with, toasts silenced on this
      device for a while, the presets every workspace
      offers, the GitHub and GitLab accounts skills are imported from (a tab
-     only when the admin set up either), and who the account is, with the
+     only when the admin set up either), and who the account is, with its
+     region on a server with regions and the
      download of all its data. The tab is the route's ?tab=, so a link opens
      one. Each change applies at once; there is no Save. -->
 <template>
@@ -61,6 +62,14 @@
                 </div>
               </div>
               <p :class="['-mt-4', HELP]">As your sign-in provider gives them.</p>
+
+              <div v-if="user?.region" class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div class="space-y-2 min-w-0">
+                  <label for="profile-region" :class="LABEL">Region</label>
+                  <input id="profile-region" data-test="profile-region" :value="user.region.name" :title="user.region.name" type="text" readonly :class="READONLY_FIELD" aria-describedby="profile-region-help" />
+                  <p id="profile-region-help" :class="HELP">Your account and its data stay in this region. They can't be moved to another.</p>
+                </div>
+              </div>
 
               <section class="pt-6 border-t border-gray-100 dark:border-zinc-800/50 space-y-3">
                 <h2 class="text-[10px] font-bold text-gray-400 dark:text-zinc-500 uppercase tracking-widest">Your Data</h2>

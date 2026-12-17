@@ -20,6 +20,8 @@ const props = defineProps({
   regions: { type: Array, required: true },
   legend: { type: String, default: 'Choose your region' },
   error: { type: String, default: '' },
+  // What choosing means here; the sign-up's, unless another is given.
+  help: { type: String, default: "Your account and its data stay in the region you choose. You can't move them to another one later." },
 })
 
 const options = computed(() => props.regions.map((r) => ({ value: r.id, label: r.name, test: `region-${r.id}` })))
@@ -28,6 +30,6 @@ const options = computed(() => props.regions.map((r) => ({ value: r.id, label: r
 <template>
   <div class="space-y-4">
     <ChoiceCards v-model="picked" :legend="legend" :options="options" :error="error" columns="" />
-    <p :class="HELP">Your account and its data stay in the region you choose. You can't move them to another one later.</p>
+    <p :class="HELP">{{ help }}</p>
   </div>
 </template>

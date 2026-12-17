@@ -25,6 +25,10 @@
       li { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
       li span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
       li span:nth-child(2) { color: GrayText; }
+      fieldset { margin: 16px 0 0; padding: 0; border: 0; min-width: 0; }
+      legend { font-weight: 600; margin-bottom: 4px; padding: 0; }
+      #regions label { padding: 2px 0; font-weight: 400; }
+      #regions label input { accent-color: currentColor; }
       [hidden] { display: none !important; }
     </style>
   </head>
@@ -36,6 +40,11 @@
         <button type="submit">Save</button>
         <button type="button" id="reset">Use app.agentrq.com</button>
       </div>
+      <fieldset id="region" hidden>
+        <legend>Region</legend>
+        <div id="regions"></div>
+        <p class="hint">Choose the region your account is in. The popup then opens that region's address.</p>
+      </fieldset>
       <p id="status" role="status"></p>
     </form>
     <section>

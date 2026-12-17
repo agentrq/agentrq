@@ -236,6 +236,7 @@ export default defineConfig({
         'src/utils/missionTemplates.js',
         'src/utils/loginRedirect.js',
         'src/utils/regions.js',
+        'src/composables/useServerOrigins.js',
         'src/utils/publicStats.js',
         'src/utils/hooks.js',
         'src/utils/circuitBreaker.js',

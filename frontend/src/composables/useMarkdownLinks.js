@@ -271,14 +271,44 @@ export function panelLinkFromEvent(event) {
  * as the task's Links panel recognises them.
  *
  * @param {MouseEvent} event
- * @param {string} origin the server's origin, from `serverOrigin()`
+ * @param {string|string[]} origin the server's origin, from `serverOrigin()`,
+ *   or every origin of it (`ownOrigins`)
  * @returns {string}
  */
 export function serverLinkFromEvent(event, origin) {
   const url = messageLinkFromEvent(event);
-  if (!url || !origin) return '';
-  const link = classifyLink({ href: url.href }, origin);
+  const origins = [].concat(origin).filter(Boolean);
+  if (!url || !origins.length) return '';
+  const link = classifyLink({ href: url.href }, origins);
   return link?.kind === 'pano' || link?.kind === 'task' ? link.to : '';
+}
+
+/**
+ * Moves a click on a full link to another of this server's origins onto the
+ * page's own, and says whether it did. In the home region the app answers at
+ * its region's host and at the one with no region, and the session cookie
+ * belongs to one host alone: at the other the link would show the sign-in
+ * page. Only the address changes, so a Cmd/Ctrl-click still opens a new tab.
+ * Never AgentRQ's own sign-in, which works at either.
+ *
+ * @param {MouseEvent} event
+ * @param {string[]} origins this server's (`ownOrigins`)
+ * @param {string} [here] the page's origin
+ * @returns {boolean}
+ */
+export function rehomeServerLink(event, origins, here = globalThis.location?.origin) {
+  if (event?.type !== 'click' || event.defaultPrevented || event.button !== 0) return false;
+  const anchor = event.target?.closest?.('a[href]');
+  if (!anchor?.closest(`${MESSAGE_CONTENT_SELECTOR}, ${MESSAGE_LINKS_SELECTOR}`)) return false;
+  let url;
+  try {
+    url = new URL(anchor.getAttribute('href'), here);
+  } catch {
+    return false;
+  }
+  if (url.origin === here || !origins.includes(url.origin) || url.pathname.startsWith(SIGN_IN_PATH)) return false;
+  anchor.setAttribute('href', here + url.pathname + url.search + url.hash);
+  return true;
 }
 
 /**

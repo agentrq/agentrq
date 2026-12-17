@@ -181,6 +181,23 @@ func TestRegionAppURL(t *testing.T) {
 	}
 }
 
+func TestOwnAppURL(t *testing.T) {
+	for _, tt := range []struct {
+		name, want string
+		d          Deployment
+	}{
+		{"home, at the host with no region", "https://us.app.example.com", Deployment{Domain: "example.com", BaseURL: "https://app.example.com", Region: "us", Home: true}},
+		{"at its port and base path", "https://eu.app.example.com:8443/base", Deployment{Domain: "Example.com", BaseURL: "https://EU.app.example.com:8443/base", BasePath: "/base", Region: "eu"}},
+		{"over http", "http://eu.app.example.com", Deployment{Domain: "example.com", BaseURL: "http://web.example.com", Region: "eu"}},
+		{"no regions", "https://web.example.com", Deployment{Domain: "example.com", BaseURL: "https://web.example.com"}},
+		{"a region on localhost", "http://localhost:3000", Deployment{Domain: "localhost", BaseURL: "http://localhost:3000", Region: "us"}},
+	} {
+		if got := tt.d.OwnAppURL(); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestOwnHosts(t *testing.T) {
 	for _, tt := range []struct {
 		d    Deployment

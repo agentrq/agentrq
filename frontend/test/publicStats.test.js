@@ -9,8 +9,12 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { createApp, h, nextTick } from 'vue'
 import { publicStats, formatCount, followPublicStats, PUBLIC_STATS } from '../src/utils/publicStats'
+
+// LoginView reads the platform store.
+setActivePinia(createPinia())
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ query: {} }),

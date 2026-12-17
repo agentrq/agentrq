@@ -2,6 +2,7 @@
 // This notice may not be modified or removed.
 
 import { ALL_SITES, DEFAULT_SERVER_URL, getServerUrl, normalizeServerUrl, originPattern, setServerUrl } from './settings.js'
+import { listRegions } from './regions.js'
 import { listShares, unshare } from './shares.js'
 import { listWorkspaces } from './workspaces.js'
 
@@ -34,7 +35,32 @@ export async function initOptions(doc, chrome, fetchImpl) {
       await chrome.permissions.remove({ origins: [originPattern(before)] })
     }
     say('Saved. The popup now shows this server.')
+    await showRegions()
+    return true
   }
+
+  // The server's regions, each a choice of the address to save; hidden for a
+  // server with none. The one shown checked is the server's own region.
+  const region = doc.getElementById('region')
+  const regionList = doc.getElementById('regions')
+  let shown = 0
+  const showRegions = async () => {
+    const asked = ++shown
+    const { current, regions } = await listRegions(fetchImpl, await getServerUrl(chrome))
+    if (asked !== shown) return
+    region.hidden = regions.length === 0
+    regionList.replaceChildren(
+      ...regions.map((r) => {
+        const radio = item('input', { type: 'radio', name: 'region', value: r.id, checked: r.id === current })
+        // A refused save puts the check back where it was.
+        radio.addEventListener('change', async () => (await save(r.appUrl)) || showRegions())
+        const label = item('label', { className: 'check' })
+        label.append(radio, item('span', { textContent: r.name }))
+        return label
+      }),
+    )
+  }
+  const item = (tag, props) => Object.assign(doc.createElement(tag), props)
 
   input.value = await getServerUrl(chrome)
   doc.getElementById('form').addEventListener('submit', (event) => {
@@ -60,7 +86,6 @@ export async function initOptions(doc, chrome, fetchImpl) {
   // The shared websites, with the name of the workspace each is shared with.
   const list = doc.getElementById('shares')
   let names = new Map()
-  const item = (tag, props) => Object.assign(doc.createElement(tag), props)
   const showShares = async () => {
     const shares = Object.entries(await listShares(chrome))
     doc.getElementById('none').hidden = shares.length > 0
@@ -86,4 +111,6 @@ export async function initOptions(doc, chrome, fetchImpl) {
     },
     () => {},
   )
+  // Last: a server slow to answer must not hold up the shares above.
+  await showRegions()
 }

@@ -67,6 +67,7 @@
 
       <p class="mt-6 text-center text-xs text-gray-500 dark:text-zinc-500 leading-relaxed">
         Point this at the AgentRQ server you run — on this machine, your network, or a hosted instance.
+        If it has regions, you choose yours when you sign in.
       </p>
 
       <div class="mt-8 flex items-center justify-between pt-6 border-t border-gray-100 dark:border-zinc-800 text-[11px] font-bold text-gray-500 dark:text-zinc-500">

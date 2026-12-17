@@ -136,8 +136,10 @@ taken. `us` and `eu` below are examples.
 | Agents' MCP (workspaces) | `https://mcp.example.com/mcp/workspace` | `https://us.mcp.example.com/mcp/workspace` |
 
 One region is the **home region**. It also answers at `app.example.com` and
-`mcp.example.com`, so links, desktop apps and machines set up before the
-regions keep working there. Make exactly one region home: the others refuse
+`mcp.example.com`, so links and machines set up before the regions keep
+working there. A desktop app or the Chrome extension needs the region's own
+address, where the session is: see
+[Integrations under regions](#integrations-under-regions). Make exactly one region home: the others refuse
 those two names. A server that ran before you added regions becomes the home
 region.
 
@@ -251,7 +253,8 @@ In a private window:
 1. Open `https://app.example.com/signup`. The page asks for a region, and
    offers each one in the list.
 2. Choose a region that is not home. The browser moves to that region's
-   `/signup`, with the region already chosen. Sign up there.
+   `/signup`, with the region already chosen. Sign up there. The account's
+   **Settings** page shows its region.
 3. Open `https://app.example.com/login` and sign in as the same person. The
    home region has no account for them: its sign-in page says so, and offers
    to create one there or to sign in to each other region.
@@ -330,9 +333,14 @@ below stands for any domain that is not on the internet.
   on that region's `/admin/config`.
 - **Hooks** and **invitations** give out links at the region's app host:
   nothing to set.
-- **The desktop app** and **machines** connect to the person's region:
-  `https://<region>.app.example.com`. The home region's address works only for
-  accounts in the home region.
+- **The desktop app** connects to the person's region,
+  `https://<region>.app.example.com`, in the home region too: a profile left at
+  `app.example.com` never sees the session. On a server with regions its
+  sign-in page shows the region, and **Change** moves the profile to another.
+- **The Chrome extension**: Options, **Region**, lists the server's regions;
+  choosing one saves that region's address.
+- **Machines** enroll with the command their region's web app gives, which
+  names the region's address.
 - **Agents** are given their region's MCP URLs when they are started from a
   workspace's page.
 
