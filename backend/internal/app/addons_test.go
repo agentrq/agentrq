@@ -26,6 +26,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 )
 
 // probeItem is the probe add-on's table.
@@ -391,10 +392,13 @@ func (w *workspaces) GetWorkspace(_ context.Context, rq entity.GetWorkspaceReque
 func TestAddOnHost(t *testing.T) {
 	w := &workspaces{}
 	cfg := Config{ConfigSvc: bundledConfig(t)}
-	cfg.App.BaseURL = "https://app.example"
-	h, err := (&addOnServices{cfg: cfg, workspaces: w, storageDir: t.TempDir()}).host(addon.AddOn{Name: "probe"})
-	if err != nil || h.Config == nil || h.Origin != "https://app.example" {
+	d := hosts.Deployment{Domain: "Example.com", BaseURL: "https://us.app.example.com", Region: "us", Home: true}
+	h, err := (&addOnServices{cfg: cfg, deployment: d, workspaces: w, storageDir: t.TempDir()}).host(addon.AddOn{Name: "probe"})
+	if err != nil || h.Config == nil {
 		t.Errorf("host %+v, %v", h, err)
+	}
+	if want := []string{"https://us.app.example.com", "https://app.example.com"}; h.Origin != want[0] || !slices.Equal(h.Origins, want) || h.Domain != "example.com" {
+		t.Errorf("origin %q, origins %q, domain %q", h.Origin, h.Origins, h.Domain)
 	}
 	if err := h.CanOpenWorkspace(context.Background(), "u1", 7); err != nil || w.got.ID != 7 || w.got.UserID != "u1" {
 		t.Errorf("an open workspace: %v, asked %+v", err, w.got)

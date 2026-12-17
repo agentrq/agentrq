@@ -28,6 +28,7 @@ import (
 	modelmapper "github.com/agentrq/agentrq/backend/internal/mapper/model"
 	"github.com/agentrq/agentrq/backend/internal/service/egress"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
@@ -56,9 +57,11 @@ type addOnPubSub interface {
 
 // addOnServices are the server's services each add-on's host is made of.
 type addOnServices struct {
-	cfg    Config
-	db     func(context.Context) *gorm.DB
-	nextID func() int64
+	cfg Config
+	// deployment is where the server is served.
+	deployment hosts.Deployment
+	db         func(context.Context) *gorm.DB
+	nextID     func() int64
 	// workspaces is the controller, read only once a host's function runs:
 	// it is made after the add-ons, from their parts.
 	workspaces crud.Controller
@@ -87,7 +90,10 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		return addon.Host{}, err
 	}
 	return addon.Host{
-		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID, Origin: s.cfg.App.BaseURL,
+		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID,
+		Origin:         s.deployment.AppURL(),
+		Origins:        s.deployment.AppOrigins(),
+		Domain:         s.deployment.LicenseDomain(),
 		LicenseKey:     licenseKey(s.cfg.LicenseSvc),
 		LicenseEdition: licenseEdition(s.cfg.LicenseSvc),
 		UserID:         signedInUserID,

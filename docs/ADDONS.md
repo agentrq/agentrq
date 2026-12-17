@@ -48,8 +48,18 @@ func init() {
   signed-in `/api/v1`, after the server's own, so a path the server already
   serves stays the server's; and work started and stopped with the server.
 - `Host` gives:
-  - `Config`, `DB`, `NextID` (ids unique across instances) and `Origin`, the
-    web app's.
+  - `Config`, `DB` and `NextID` (ids unique across instances).
+  - `Origin`, the web app's address: start the add-on's links with it.
+  - `Origins`, the origins of this server's web app, `Origin`'s first.
+    Recognize a link to this server by them, not by `Origin` alone: in the
+    home region the app answers with and without the region in its host. A
+    link is the server's when its origin is one of them and its path starts
+    with `Origin`'s path. Another region's origin is never among them, and
+    neither are the extra hosts in `app.allowedHosts`.
+  - `Domain`, the server's domain, the same in every region; empty on a local
+    server. Accept a license key that names it or the host of one of
+    `Origins`, so one key covers every region and a key for the app's own
+    host still holds.
   - `Events`, the server's events under their public names (`task.created`,
     `message.created`, …; `addon.EventTypes()` lists them), each with its
     workspace, a fork's own. Read the channel without pause: an event the

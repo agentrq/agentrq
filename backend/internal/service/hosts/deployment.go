@@ -8,6 +8,7 @@
 package hosts
 
 import (
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -46,6 +47,38 @@ func (d Deployment) hostsOf(service string) []string {
 
 // AppURL is the web app's.
 func (d Deployment) AppURL() string { return d.BaseURL }
+
+// AppOrigins are the origins the web app's links may start with: BaseURL's,
+// then each of its hosts', at BaseURL's port. They are lowercase and have no
+// path.
+func (d Deployment) AppOrigins() []string {
+	var origins []string
+	port := ""
+	if u, err := url.Parse(d.BaseURL); err == nil && u.Host != "" {
+		origins = append(origins, strings.ToLower(u.Scheme+"://"+u.Host))
+		if p := u.Port(); p != "" {
+			port = ":" + p
+		}
+	}
+	if !d.hasMCPHosts() {
+		return origins
+	}
+	for _, h := range d.hostsOf("app") {
+		if o := d.scheme() + h + port; !slices.Contains(origins, o) {
+			origins = append(origins, o)
+		}
+	}
+	return origins
+}
+
+// LicenseDomain is the domain, lowercase, that one license key names for every
+// region; none for a local domain, which no key names.
+func (d Deployment) LicenseDomain() string {
+	if !d.hasMCPHosts() {
+		return ""
+	}
+	return strings.ToLower(d.Domain)
+}
 
 // DefaultAppURL is the web app's at its region's host, for a deployment in a
 // region that was given no BaseURL; none for any other.

@@ -38,6 +38,8 @@ on `/admin/config`. Nothing is registered yet.
   the files beside it register the add-ons.
 - **An add-on's route checks a workspace id with `Host.CanOpenWorkspace`**,
   core's own check. The signed-in middleware says only who the user is.
+- **`Host.Origins` and `Host.Domain` come from the one `hosts.Deployment`.** An
+  add-on that licenses by `Origin`'s host turns off when its region changes it.
 - **The server says which are on** in `GET /auth/user`'s `addons`, and the app
   shows only those: a bundle may hold an add-on the server does not run.
 - **`Host.Events` is the CRUD bus under public names, never the bus itself.**
