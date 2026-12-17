@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
@@ -44,6 +45,16 @@ func hostsConfig(cfg Config, d hosts.Deployment) hosts.Config {
 		c.Regions = append(c.Regions, r.ID)
 	}
 	return c
+}
+
+// tokenRegion is the region the server at c mints tokens for, and where those
+// of the other regions are to be used.
+func tokenRegion(c hosts.Config) auth.Region {
+	r := auth.Region{ID: c.Region, Home: c.Home, Others: map[string]auth.RegionURLs{}}
+	for id, d := range c.OtherRegions() {
+		r.Others[id] = auth.RegionURLs{App: d.AppURL(), CoreMCP: d.CoreMCPURL(), WorkspaceMCP: d.WorkspaceMCPURL()}
+	}
+	return r
 }
 
 // newLicense is the license of the server at d.

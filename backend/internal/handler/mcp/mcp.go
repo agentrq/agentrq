@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -373,6 +374,9 @@ func (h *handler) streamableHandler() http.Handler {
 		}
 		userID := h.identifyUser(r.Context(), workspaceID, token)
 		if userID == "" {
+			if _, err := h.tokenSvc.ValidateToken(token); refuseOtherRegion(w, err) {
+				return
+			}
 			challengeUnauthorized(w, oauthIdentityFor(r, workspaceID), msgUnauthorized)
 			return
 		}
@@ -401,6 +405,17 @@ func logCall(r *http.Request) {
 
 func refuseForbidden(w http.ResponseWriter) {
 	sendJSONRPCError(w, "situational security: forbidden", jsonrpc.CodeInvalidRequest, http.StatusForbidden)
+}
+
+// refuseOtherRegion answers a token of another region with that region's URL,
+// and reports whether it did. Not a challenge: signing in again here would not
+// make it the right URL.
+func refuseOtherRegion(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, auth.ErrOtherRegion) {
+		return false
+	}
+	sendJSONRPCError(w, err.Error(), jsonrpc.CodeInvalidRequest, http.StatusForbidden)
+	return true
 }
 
 // serveWorkspace hands a request whose token was checked to the workspace
@@ -718,6 +733,11 @@ func (h *handler) oauthTokenHandler(bound func(*http.Request) int64) http.Handle
 		}
 
 		claims, err := h.tokenSvc.ValidateToken(tokenStr)
+		if errors.Is(err, auth.ErrOtherRegion) {
+			w.WriteHeader(http.StatusUnauthorized)
+			json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant", "error_description": err.Error()})
+			return
+		}
 		if err != nil || claims == nil {
 			http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 			return

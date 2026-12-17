@@ -123,6 +123,11 @@ pano, with its CLI hint, is the one nearest it.
 
 ## A workspace token reaches that workspace and nothing else
 
+A token also works only in the region that minted it (`rgn`; none is the home
+region's): regions may share keys, and their ids can collide. Read every new
+kind through `tokenService.validate`, and answer `auth.ErrOtherRegion` with its
+own text, which names the right URL, not with a challenge.
+
 The workspace MCP endpoint takes only `[<workspace>, access]` tokens, because
 every token shares one signing secret and only the audience scopes it. A task ID
 comes from the agent, and the database checks only that the task exists, so

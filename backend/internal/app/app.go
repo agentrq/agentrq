@@ -515,6 +515,7 @@ func New(cfg Config) (*App, error) {
 	tokenSvc := auth.NewTokenService(auth.TokenConfig{
 		APISecret: cfg.Auth.APIJWTSecret,
 		MCPSecret: cfg.Auth.MCPJWTSecret,
+		Region:    tokenRegion(hostsConfig(cfg, deployment)),
 	})
 
 	rateLimiter := svclimit.New()

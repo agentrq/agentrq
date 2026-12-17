@@ -7,6 +7,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/mustafaturan/monoflake"
@@ -40,6 +41,9 @@ type acpTokenAuth struct {
 
 func (a acpTokenAuth) resolve(ctx context.Context, token string) (int64, string, error) {
 	claims, err := a.tokens.ValidateToken(token)
+	if errors.Is(err, auth.ErrOtherRegion) {
+		return 0, "", err
+	}
 	if err != nil || claims.Subject == "" || len(claims.Audience) != 2 || !auth.HasAudience(claims, "access") {
 		return 0, "", errACPUnauthorized
 	}
@@ -71,6 +75,8 @@ func (a acpV1Auth) WorkspaceForToken(ctx context.Context, token string) (int64, 
 		return 0, "", acpv1.ErrForbidden
 	case errors.Is(err, errACPArchived):
 		return 0, "", acpv1.ErrArchived
+	case errors.Is(err, auth.ErrOtherRegion):
+		return 0, "", fmt.Errorf("%w: %w", acpv1.ErrOtherRegion, err)
 	case err != nil:
 		return 0, "", acpv1.ErrUnauthorized
 	}

@@ -293,3 +293,33 @@ func TestReturnURL(t *testing.T) {
 		}
 	}
 }
+
+func TestOtherRegions(t *testing.T) {
+	regions := []string{"us", "eu", "ap"}
+	for _, tt := range []struct {
+		name string
+		c    Config
+		want map[string]string // each one's CoreMCP URL
+	}{
+		{"home", Config{Deployment: Deployment{Domain: "example.com", Secure: true, Region: "us", Home: true}, Regions: regions},
+			map[string]string{"eu": "https://eu.mcp.example.com/mcp", "ap": "https://ap.mcp.example.com/mcp"}},
+		{"not home", Config{Deployment: Deployment{Domain: "example.com", BaseURL: "https://x.org", Region: "eu"}, Regions: regions},
+			map[string]string{"us": "https://us.mcp.example.com/mcp", "ap": "https://ap.mcp.example.com/mcp", "": "https://mcp.example.com/mcp"}},
+		{"no list yet, over http", Config{Deployment: Deployment{Domain: "example.com", Region: "eu"}}, map[string]string{"": "http://mcp.example.com/mcp"}},
+		{"no region", Config{Deployment: Deployment{Domain: "example.com"}, Regions: regions}, nil},
+		{"a local domain", Config{Deployment: Deployment{Domain: "localhost", Region: "eu"}, Regions: regions}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.c.OtherRegions()
+			if len(got) != len(tt.want) {
+				t.Errorf("got %d regions, want %d", len(got), len(tt.want))
+			}
+			for id, core := range tt.want {
+				app := strings.TrimSuffix(strings.Replace(core, "mcp.", "app.", 1), "/mcp")
+				if d := got[id]; d.CoreMCPURL() != core || d.AppURL() != app {
+					t.Errorf("%q is at %q and %q, want %q and %q", id, d.CoreMCPURL(), d.AppURL(), core, app)
+				}
+			}
+		})
+	}
+}

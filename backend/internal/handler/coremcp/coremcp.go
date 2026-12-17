@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -459,6 +460,12 @@ func (h *handler) streamableHandler() http.Handler {
 		}
 
 		claims, err := h.tokenSvc.ValidateToken(queryToken)
+		// Not a challenge: signing in again here would not make it the right
+		// URL.
+		if errors.Is(err, auth.ErrOtherRegion) {
+			sendJSONRPCError(w, err.Error(), -32000, http.StatusForbidden)
+			return
+		}
 		if err != nil || claims == nil {
 			h.challengeUnauthorized(w, r, "unauthorized")
 			return
@@ -686,6 +693,11 @@ func (h *handler) oauthTokenHandler() http.Handler {
 		}
 
 		claims, err := h.tokenSvc.ValidateToken(tokenStr)
+		if errors.Is(err, auth.ErrOtherRegion) {
+			w.WriteHeader(http.StatusUnauthorized)
+			json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant", "error_description": err.Error()})
+			return
+		}
 		if err != nil || claims == nil {
 			http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 			return

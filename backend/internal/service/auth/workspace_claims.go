@@ -32,11 +32,12 @@ type WorkspaceClaims struct {
 
 // workspaceClaims are the claims of a token minted for id, which may also be
 // the supervisor's resource: that is no workspace, so it gets no wid.
-func workspaceClaims(id string) WorkspaceClaims {
-	if !isWorkspaceID(id) {
-		return WorkspaceClaims{}
+func (s *tokenService) workspaceClaims(id string) WorkspaceClaims {
+	claims := WorkspaceClaims{Region: s.region.ID}
+	if isWorkspaceID(id) {
+		claims.WorkspaceID = id
 	}
-	return WorkspaceClaims{WorkspaceID: id}
+	return claims
 }
 
 // Validate is called by the jwt parser, so no reader can skip the check.

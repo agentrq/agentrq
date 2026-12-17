@@ -45,6 +45,9 @@ func (h *handler) staticHandler() http.Handler {
 			return
 		}
 		claims, err := h.tokenSvc.ValidateToken(token)
+		if refuseOtherRegion(w, err) {
+			return
+		}
 		if err != nil {
 			challengeUnauthorized(w, id, msgUnauthorized)
 			return

@@ -95,15 +95,41 @@ func New(cfg Config) (Service, error) {
 		proxyDomain: strings.ToLower(cfg.ProxyDomain),
 		app:         cfg.hostsOf("app"),
 		mcp:         cfg.hostsOf("mcp"),
+		others:      cfg.others(),
 		allowed:     allowed,
-	}
-	if cfg.Region != "" {
-		s.others = slices.DeleteFunc(slices.Clone(cfg.Regions), func(id string) bool { return id == cfg.Region })
 	}
 	if u, err := url.Parse(cfg.BaseURL); err == nil && s.Classify(u.Host).Kind == OtherRegion {
 		return nil, fmt.Errorf("app.baseUrl: %q %w", cfg.BaseURL, ErrBaseURLRegion)
 	}
 	return s, nil
+}
+
+// others are the ids of the other regions; none on a server in no region.
+func (c Config) others() []string {
+	if c.Region == "" {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(c.Regions), func(id string) bool { return id == c.Region })
+}
+
+// OtherRegions are the deployments of the other regions by id, with the home
+// region's, at the domain's own names, also at "" unless this is it. None on a
+// local domain, where a region has no host of its own.
+func (c Config) OtherRegions() map[string]Deployment {
+	if c.Region == "" || !c.hasMCPHosts() {
+		return nil
+	}
+	ids := c.others()
+	if !c.Home {
+		ids = append(ids, "")
+	}
+	others := make(map[string]Deployment, len(ids))
+	for _, id := range ids {
+		d := Deployment{Domain: c.Domain, Secure: c.scheme() == "https://", Region: id}
+		d.BaseURL = d.scheme() + d.host("app")
+		others[id] = d
+	}
+	return others
 }
 
 func (s *service) Classify(host string) Match {
