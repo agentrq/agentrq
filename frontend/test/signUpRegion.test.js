@@ -8,10 +8,14 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { createApp } from 'vue'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import LoginView from '../src/views/LoginView.vue'
 import { lastRegion, readRegions } from '../src/utils/regions'
+
+// LoginView reads the platform store.
+setActivePinia(createPinia())
 
 const US = { id: 'us', name: 'United States', appUrl: 'https://us.app.test' }
 const EU = { id: 'eu', name: 'Europe', appUrl: 'https://eu.app.test' }
@@ -207,6 +211,26 @@ describe('the sign-in page with regions', () => {
     }
     expect(el.querySelector('input[type=password]')).not.toBeNull()
   })
+
+  // The browser has an address bar: another region is a link like any other,
+  // and the desktop app's move is never offered or resumed.
+  it('leaves the move to another region to the desktop app', async () => {
+    sessionStorage.setItem('agentrq:region-page', '/signup?region=eu')
+    const el = await open('/login?error=noAccountInRegion&chooseRegion=1')
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(sessionStorage.getItem('agentrq:region-page')).toBe('/signup?region=eu')
+    expect(el.querySelector('[data-test="sign-in-region"]')).toBeNull()
+    expect(el.querySelector('[data-test="region-chooser"]')).toBeNull()
+
+    const link = el.querySelector('[data-test="no-account"] a[href^="https://eu"]')
+    // Added after the app's own handler, so it runs after it: it reads what the
+    // app did, then stops jsdom navigating.
+    let preventedByApp
+    link.addEventListener('click', (e) => { preventedByApp = e.defaultPrevented; e.preventDefault() }, { once: true })
+    link.dispatchEvent(new MouseEvent('click', { cancelable: true }))
+    expect(preventedByApp).toBe(false)
+    sessionStorage.clear()
+  })
 })
 
 describe('without regions', () => {
@@ -245,5 +269,133 @@ describe('RegionChooser', () => {
     await settle()
     expect(picked.value).toBe('eu')
     expect(el.querySelector('[data-test="field-error"]')).toBeNull()
+  })
+})
+
+// The desktop app talks to one region's address and has no address bar: it
+// moves its profile to another region through the shell, which reloads it.
+describe('in the desktop app', () => {
+  let save
+  let locked
+  beforeEach(async () => {
+    setActivePinia(createPinia())
+    const { usePlatformStore } = await import('../src/stores/platformStore')
+    usePlatformStore().setPlatform('desktop')
+    save = vi.fn(async () => ({ ok: true }))
+    locked = false
+    window.agentrq = { connection: { save, get: async () => ({ configured: true, locked }) } }
+    sessionStorage.clear()
+  })
+  afterEach(() => {
+    delete window.agentrq
+    setActivePinia(createPinia())
+  })
+
+  it('says which region it signs in to, and moves to another with Change', async () => {
+    const el = await open('/login')
+    const row = el.querySelector('[data-test="sign-in-region"]')
+    expect(text(row)).toBe('Region: United StatesChange')
+    expect(row.querySelector('a').getAttribute('aria-label')).toBe('Change region')
+
+    row.querySelector('a').click()
+    await settle()
+    await settle()
+    expect(router.currentRoute.value.fullPath).toBe('/login?chooseRegion=1')
+    expect(text(el.querySelector('legend'))).toBe("Choose your account's region")
+    expect(text(el.querySelector('[data-test="region-chooser"] p'))).toBe('Your account is in the region you signed up in.')
+    expect(picked(el)).toBe(undefined)
+
+    await choose(el, 'us')
+    expect(router.currentRoute.value.fullPath).toBe('/login')
+    expect(save).not.toHaveBeenCalled()
+
+    await router.push('/login?chooseRegion=1')
+    await settle()
+    await choose(el, 'eu')
+    expect(save).toHaveBeenCalledWith('https://eu.app.test')
+    expect(sessionStorage.getItem('agentrq:region-page')).toBe('/login')
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('asks for a region before moving', async () => {
+    const el = await open('/login?chooseRegion=1')
+    await choose(el)
+    expect(text(el.querySelector('[data-test="field-error"]'))).toBe('Choose a region to continue.')
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('signs up in another region by moving there, and opens its sign-up page after', async () => {
+    const el = await open('/signup')
+    await choose(el, 'eu')
+    expect(save).toHaveBeenCalledWith('https://eu.app.test')
+    expect(sessionStorage.getItem('agentrq:region-page')).toBe('/signup?region=eu')
+    expect(assign).not.toHaveBeenCalled()
+
+    // The shell reloads the window at its start page, which sends it here.
+    app.unmount()
+    const after = await open('/login', { regions: [US, EU], region: 'eu', githubLoginEnabled: true })
+    await settle()
+    expect(router.currentRoute.value.fullPath).toBe('/signup?region=eu')
+    expect(sessionStorage.getItem('agentrq:region-page')).toBeNull()
+    expect(text(after.querySelector('[data-test="sign-up-region"]'))).toBe('Region: EuropeChange')
+  })
+
+  it('opens no page it was not sent to', async () => {
+    sessionStorage.setItem('agentrq:region-page', 'https://elsewhere.test/login')
+    await open('/login')
+    expect(router.currentRoute.value.fullPath).toBe('/login')
+    expect(sessionStorage.getItem('agentrq:region-page')).toBeNull()
+  })
+
+  it('follows the other regions\' links by moving, not by leaving for the browser', async () => {
+    const el = await open('/login?error=noAccountInRegion')
+    const link = el.querySelector('[data-test="no-account"] a[href^="https://eu"]')
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+    link.dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(true)
+    await settle()
+    expect(save).toHaveBeenCalledWith('https://eu.app.test')
+
+    app.unmount()
+    document.cookie = 'agentrq_region=eu'
+    const last = await open('/login')
+    last.querySelector('[data-test="last-region"] a').click()
+    await settle()
+    expect(save).toHaveBeenLastCalledWith('https://eu.app.test')
+  })
+
+  it('says why the shell refused a move, and stays', async () => {
+    save.mockResolvedValueOnce({ ok: false, reason: 'Server is pinned by AGENTRQ_SERVER_URL' })
+    save.mockResolvedValueOnce({ ok: false })
+    save.mockRejectedValueOnce(new Error('the shell is gone'))
+    const el = await open('/signup')
+    for (const reason of ['Server is pinned by AGENTRQ_SERVER_URL', 'Could not open Europe.', 'the shell is gone']) {
+      await choose(el, 'eu')
+      expect(text(el.querySelector('[data-test="move-error"]'))).toBe(reason)
+      expect(el.querySelector('[data-test="move-error"]').getAttribute('role')).toBe('alert')
+      expect(sessionStorage.getItem('agentrq:region-page')).toBeNull()
+    }
+  })
+
+  it('offers no other region on a server it is pinned to', async () => {
+    locked = true
+    const el = await open('/login?error=noAccountInRegion')
+    expect(el.querySelector('[data-test="sign-in-region"]')).toBeNull()
+    expect([...el.querySelectorAll('[data-test="no-account"] p')].map(text)).toEqual(['No account in United States', 'Create one, or sign in with another account.'])
+    app.unmount()
+    const signup = await open('/signup')
+    expect(signup.querySelectorAll('[data-test="region-chooser"] input').length).toBe(1)
+  })
+
+  it('takes a shell that cannot say whether it is pinned as not pinned', async () => {
+    window.agentrq.connection.get = async () => { throw new Error('no answer') }
+    const el = await open('/login')
+    expect(el.querySelector('[data-test="sign-in-region"]')).not.toBeNull()
+  })
+
+  it('shows no region row without regions, nor on the operator\'s page', async () => {
+    expect((await open('/login', { regions: [], region: '' })).querySelector('[data-test="sign-in-region"]')).toBeNull()
+    app.unmount()
+    expect((await open('/admin/login')).querySelector('[data-test="sign-in-region"]')).toBeNull()
   })
 })

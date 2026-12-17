@@ -24,11 +24,12 @@ function harness(over = {}) {
   const fetchMachines = vi.fn().mockResolvedValue({ machines: [machine()] })
   const createEnrolmentCode = vi.fn().mockResolvedValue({ code: 'ABCD-EFGH', expiresAt: 'later' })
   const serverOrigin = vi.fn().mockResolvedValue('https://agentrq.example')
+  const fetchUser = vi.fn().mockResolvedValue({ id: 'u1', appOrigins: ['https://agentrq.example'] })
   return {
     fetchMachines,
     createEnrolmentCode,
     serverOrigin,
-    m: useMachines({ fetchMachines, createEnrolmentCode, serverOrigin, ...over }),
+    m: useMachines({ fetchMachines, createEnrolmentCode, serverOrigin, fetchUser, ...over }),
   }
 }
 
@@ -215,6 +216,23 @@ describe('useMachines', () => {
     expect(h.serverOrigin).toHaveBeenCalled()
     h.m.dismissCode()
     expect(h.m.enrolCommand.value).toBe('')
+  })
+
+  // At the home region's address with no region, the daemon still gets the
+  // region's own, which is the account's wherever the bare one points later.
+  it('enrols with the region\'s own address in a region', async () => {
+    const h = harness({
+      serverOrigin: vi.fn().mockResolvedValue('https://app.example.com'),
+      fetchUser: vi.fn().mockResolvedValue({ region: { id: 'us', name: 'United States', appUrl: 'https://us.app.example.com/team' } }),
+    })
+    await h.m.requestCode()
+    expect(h.m.enrolCommand.value).toBe('agentrqd enroll --server https://us.app.example.com --code ABCD-EFGH')
+  })
+
+  it('enrols with the server it talks to when the user can\'t be read', async () => {
+    const h = harness({ fetchUser: vi.fn().mockRejectedValue(new Error('offline')) })
+    await h.m.requestCode()
+    expect(h.m.enrolCommand.value).toBe('agentrqd enroll --server https://agentrq.example --code ABCD-EFGH')
   })
 
   it('still shows the code when the address could not be resolved', async () => {

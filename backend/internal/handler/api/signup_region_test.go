@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -165,5 +166,56 @@ func TestASignInRemembersTheRegion(t *testing.T) {
 	app, _ = regionApp("", nil, nil)
 	if got := regionHint(regionGet(t, app, http.MethodPost, "/auth/root/login", `{"rootToken":"s3cret"}`)); got != nil {
 		t.Errorf("without regions: hint cookie = %+v", got)
+	}
+}
+
+// The user names the region the account is in and the app's own origins; with
+// no regions, only the origins.
+func TestAuthenticatedUserNamesItsRegionAndOrigins(t *testing.T) {
+	home := hosts.Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com", Region: "us", Home: true}
+	for _, tc := range []struct {
+		name    string
+		regions regionctrl.Controller
+		d       hosts.Deployment
+		want    []string
+		absent  string
+	}{
+		{"home region", usAndEU, home, []string{
+			`"appOrigins":["https://us.app.example.com","https://app.example.com"]`,
+			`"region":{"id":"us","name":"United States","appUrl":"https://us.app.example.com"}`,
+		}, ""},
+		// A machine enrolled at the host with no region would follow it to
+		// whichever region is home later.
+		{"home region at the host with no region", usAndEU, hosts.Deployment{Domain: "example.com", BaseURL: "https://app.example.com", Region: "us", Home: true}, []string{
+			`"appOrigins":["https://app.example.com","https://us.app.example.com"]`,
+			`"region":{"id":"us","name":"United States","appUrl":"https://us.app.example.com"}`,
+		}, ""},
+		{"a region not listed first", fixedRegions{regions: entity.Regions{Current: "eu", List: usAndEU.regions.List}}, hosts.Deployment{Domain: "example.com", BaseURL: "https://eu.app.example.com", Region: "eu"}, []string{
+			`"appOrigins":["https://eu.app.example.com"]`,
+			`"region":{"id":"eu","name":"Europe","appUrl":"https://eu.app.example.com"}`,
+		}, ""},
+		{"a region before its list is saved", fixedRegions{regions: entity.Regions{Current: "us"}}, home, []string{`"appOrigins":["https://us.app.example.com","https://app.example.com"]`}, `"region"`},
+		{"no regions", nil, hosts.Deployment{BaseURL: "http://localhost:3000"}, []string{`"appOrigins":["http://localhost:3000"]`}, `"region"`},
+		{"no origins", nil, hosts.Deployment{}, []string{`"appOrigins":[]`}, `"region"`},
+	} {
+		h := &handler{regions: tc.regions, deployment: tc.d}
+		app := fiber.New()
+		app.Get("/auth/user", func(c fiber.Ctx) error {
+			c.Locals("user_id", "u1")
+			return h.getAuthenticatedUser()(c)
+		})
+		res, err := app.Test(httptest.NewRequest(http.MethodGet, "/auth/user", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		for _, w := range tc.want {
+			if !strings.Contains(string(body), w) {
+				t.Errorf("%s: %s lacks %s", tc.name, body, w)
+			}
+		}
+		if tc.absent != "" && strings.Contains(string(body), tc.absent) {
+			t.Errorf("%s: %s has %s", tc.name, body, tc.absent)
+		}
 	}
 }

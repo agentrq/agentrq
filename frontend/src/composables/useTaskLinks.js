@@ -143,13 +143,15 @@ export function pathTitle(pathname) {
  * address, a local file, a memory).
  *
  * @param {{ href: string, text?: string }} link
- * @param {string} origin this server's origin; a relative link is resolved against it
+ * @param {string|string[]} origin this server's origin, or every origin of it
+ *   (useServerOrigins); a relative link is resolved against the first
  * @param {Array<{ kind: string, pattern: RegExp }>} linkPaths the add-ons' pages of this server, as src/addons.js's `linkPaths` gives them
  */
 export function classifyLink(link, origin, linkPaths = []) {
+  const origins = [].concat(origin);
   let url;
   try {
-    url = new URL(link.href, origin);
+    url = new URL(link.href, origins[0]);
   } catch {
     return null;
   }
@@ -177,7 +179,7 @@ export function classifyLink(link, origin, linkPaths = []) {
     return { kind, key: `${url.host}/${owner}/${repo}${sigil}${number}`, href: url.href, mark: 'gitlab', owner, repo, number, sigil, label: `${repo}${sigil}${number}` };
   }
 
-  if (url.origin === origin) {
+  if (origins.includes(url.origin)) {
     const to = url.pathname + url.search + url.hash;
     const path = url.pathname.replace(TEAM_PREFIX, '');
     for (const pattern of TASK_PATHS) {
@@ -216,7 +218,7 @@ export function classifyLink(link, origin, linkPaths = []) {
  * Pano links, by their title, whether or not the conversation mentions them.
  *
  * @param {{ body?: string, messages?: Array<{ text?: string }> }} task
- * @param {{ origin: string, taskId?: string, panoDocs?: Array<{ id: string, title: string }>, linkPaths?: Array<{ kind: string, pattern: RegExp }> }} context
+ * @param {{ origin: string|string[], taskId?: string, panoDocs?: Array<{ id: string, title: string }>, linkPaths?: Array<{ kind: string, pattern: RegExp }> }} context
  * @returns {{ total: number, groups: Array<{ kind: string, label: string, links: object[] }> }}
  */
 export function taskLinks(task, { origin, taskId, panoDocs = [], linkPaths = [] }) {

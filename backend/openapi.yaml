@@ -5170,6 +5170,22 @@ components:
           type: array
           items: { type: string }
           description: The names of the server's add-ons that are on, which the web app shows.
+        appOrigins:
+          type: array
+          items: { type: string }
+          description: >-
+            Every origin this server's web app is served at, lowercase, the
+            one it hands out first. A link at any of them is a page of the
+            app; another region's origin is never among them.
+        region:
+          type: object
+          description: The region the account is in. Absent on a server with no regions.
+          properties:
+            id: { type: string }
+            name: { type: string }
+            appUrl:
+              type: string
+              description: The web app's address in the region.
 
     Workspace:
       type: object

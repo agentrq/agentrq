@@ -9,6 +9,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { createApp, h } from 'vue'
 import { loginRedirect, providerLoginUrl, loginErrorMessage } from '../src/utils/loginRedirect'
 
@@ -96,6 +97,9 @@ const push = vi.fn()
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push }) }))
 
 const { default: LoginView } = await import('../src/views/LoginView.vue')
+
+// LoginView reads the platform store.
+setActivePinia(createPinia())
 
 const settle = () => new Promise((r) => setTimeout(r, 0))
 let app

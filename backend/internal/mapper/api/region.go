@@ -14,7 +14,12 @@ import (
 func FromRegionEntitiesToViews(es []entity.Region, appURL func(id string) string) []view.Region {
 	out := make([]view.Region, len(es))
 	for i, e := range es {
-		out[i] = view.Region{ID: e.ID, Name: e.Name, AppURL: appURL(e.ID)}
+		out[i] = FromRegionEntityToView(e, appURL)
 	}
 	return out
+}
+
+// FromRegionEntityToView is one region, with appURL its web app's address.
+func FromRegionEntityToView(e entity.Region, appURL func(id string) string) view.Region {
+	return view.Region{ID: e.ID, Name: e.Name, AppURL: appURL(e.ID)}
 }

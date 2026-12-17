@@ -34,3 +34,34 @@ export function readRegions(config) {
 export function lastRegion(cookies = document.cookie) {
   return /(?:^|;\s*)agentrq_region=([a-z0-9-]+)/.exec(cookies)?.[1] ?? ''
 }
+
+/**
+ * The origins a link to a page of this server may start with: the one the app
+ * talks to first, then every one the server says its web app is served at
+ * (the region's and, in the home region, the one with no region). Never
+ * another region's, whose accounts are not this one's.
+ *
+ * @param {string} serverOrigin from `serverOrigin()`
+ * @param {{ appOrigins?: string[] }|null} [user] from `fetchUser()`
+ * @returns {string[]}
+ */
+export function ownOrigins(serverOrigin, user) {
+  const listed = Array.isArray(user?.appOrigins) ? user.appOrigins : []
+  return [...new Set([serverOrigin, ...listed].filter(Boolean))]
+}
+
+/**
+ * The origin a machine is enrolled with: its region's own app address, which
+ * the daemon keeps, else the one the app talks to.
+ *
+ * @param {string} serverOrigin from `serverOrigin()`
+ * @param {{ region?: Region }|null} [user] from `fetchUser()`
+ * @returns {string}
+ */
+export function enrolOrigin(serverOrigin, user) {
+  try {
+    return new URL(user.region.appUrl).origin
+  } catch {
+    return serverOrigin
+  }
+}
