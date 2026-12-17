@@ -2823,13 +2823,22 @@ type (
 
 	// RecordOAuthConsentRequest counts a person allowing (Allowed) or
 	// denying an app on the OAuth consent page. WorkspaceID is 0 for the
-	// supervisor, which is granted the whole account.
+	// supervisor, which is granted the whole account, and for a deny where
+	// the page offered a choice of workspaces: none was chosen.
 	RecordOAuthConsentRequest struct {
 		UserID      int64
 		WorkspaceID int64
 		Allowed     bool
 		// ReadOnly is an allow with Read only chosen, on the supervisor's page.
 		ReadOnly bool
+	}
+
+	// ConsentWorkspace is a workspace offered on the OAuth consent page, with
+	// the names of the teams it is shared with.
+	ConsentWorkspace struct {
+		ID    int64
+		Name  string
+		Teams []string
 	}
 
 	// RecordACPV1Request counts a native ACP v1 connection coming up, (Turn)

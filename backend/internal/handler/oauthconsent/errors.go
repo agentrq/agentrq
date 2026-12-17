@@ -4,6 +4,10 @@
 
 package oauthconsent
 
+// ErrWorkspaceRefused is what Issue returns for a workspace the person may no
+// longer grant.
+const ErrWorkspaceRefused err = "you no longer have access to that workspace"
+
 type err string
 
 func (e err) Error() string { return string(e) }

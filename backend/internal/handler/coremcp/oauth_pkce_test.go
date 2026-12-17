@@ -6,6 +6,7 @@ package coremcp
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -135,5 +136,37 @@ func TestSupervisorMetadata_AdvertisesS256(t *testing.T) {
 	}
 	if len(doc.Methods) != 1 || doc.Methods[0] != "S256" {
 		t.Errorf("code_challenge_methods_supported = %v, want [S256]", doc.Methods)
+	}
+}
+
+// A code is spent by its first redemption, and only by one that would work.
+func TestSupervisorCodeIsRedeemedOnce(t *testing.T) {
+	h := pkceHandler()
+	code, w := supervisorCode(t, h, pkceChallenge, "S256")
+	if code == "" {
+		t.Fatalf("no code: %d %s", w.Code, w.Body)
+	}
+	redeem := func(verifier string) int {
+		form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "code_verifier": {verifier}}
+		req := httptest.NewRequest(http.MethodPost, "/mcp/oauth2/token", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		h.oauthTokenHandler().ServeHTTP(w, req)
+		return w.Code
+	}
+	if got := redeem("wrong"); got != http.StatusUnauthorized {
+		t.Errorf("a wrong verifier answered %d, want 401", got)
+	}
+	recorder := h.crud.(*consentRecorder)
+	recorder.redeemErr = errors.New("database down")
+	if got := redeem(pkceVerifier); got != http.StatusInternalServerError {
+		t.Errorf("a failed redemption answered %d, want 500", got)
+	}
+	recorder.redeemErr = nil
+	if got := redeem(pkceVerifier); got != http.StatusOK {
+		t.Errorf("the first redemption answered %d, want 200", got)
+	}
+	if got := redeem(pkceVerifier); got != http.StatusUnauthorized {
+		t.Errorf("the second redemption answered %d, want 401", got)
 	}
 }
