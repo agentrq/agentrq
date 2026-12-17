@@ -326,23 +326,12 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 
+	cfg.App.BasePath = normalBasePath(cfg.App.BasePath)
 	// The names and URLs this server is served at.
 	deployment := newDeployment(cfg)
 	cfg.App.BaseURL = deployment.BaseURL
 	if cfg.LicenseSvc == nil {
 		cfg.LicenseSvc = newLicense(cfg, deployment)
-	}
-
-	// Normalize base path: strip trailing slash, ensure leading slash if non-empty.
-	cfg.App.BasePath = strings.TrimSuffix(cfg.App.BasePath, "/")
-	if cfg.App.BasePath != "" {
-		if !strings.HasPrefix(cfg.App.BasePath, "/") {
-			cfg.App.BasePath = "/" + cfg.App.BasePath
-		}
-		// Disallow ambiguous absolute-URL-like prefixes.
-		if strings.HasPrefix(cfg.App.BasePath, "//") || strings.HasPrefix(cfg.App.BasePath, "/\\") {
-			cfg.App.BasePath = ""
-		}
 	}
 
 	appCtx, appCancel := context.WithCancel(context.Background())
@@ -562,6 +551,7 @@ func New(cfg Config) (*App, error) {
 		MemoryPeers:        teamview.MemoryPeersFor(repo),
 		AddOns:             addOnCrud(addOns),
 		License:            cfg.LicenseSvc,
+		Region:             deployment.Region,
 	})
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.

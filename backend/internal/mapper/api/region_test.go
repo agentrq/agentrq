@@ -13,10 +13,10 @@ import (
 
 func TestFromRegionEntitiesToViews(t *testing.T) {
 	for want, es := range map[string][]entity.Region{
-		`[]`:                            nil,
-		`[{"id":"us","name":"States"}]`: {{ID: "us", Name: "States"}},
+		`[]`: nil,
+		`[{"id":"us","name":"States","appUrl":"https://us.test"}]`: {{ID: "us", Name: "States"}},
 	} {
-		if got, _ := json.Marshal(FromRegionEntitiesToViews(es)); string(got) != want {
+		if got, _ := json.Marshal(FromRegionEntitiesToViews(es, func(id string) string { return "https://" + id + ".test" })); string(got) != want {
 			t.Errorf("got %s, want %s", got, want)
 		}
 	}

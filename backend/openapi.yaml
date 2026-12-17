@@ -84,6 +84,9 @@ paths:
                       properties:
                         id: { type: string }
                         name: { type: string }
+                        appUrl:
+                          type: string
+                          description: The web app's address there. Empty when regions have no hosts, as on localhost.
                   region:
                     type: string
                     description: The id of the region this deployment is in. Empty when there are no regions.
@@ -132,6 +135,14 @@ paths:
           required: false
           schema: { type: string }
           description: Where to land after login. Sanitized server-side.
+        - name: region
+          in: query
+          required: false
+          schema: { type: string }
+          description: >-
+            Sign up in this region, when it is this deployment's own. Without
+            it, in a region, someone with no account is sent back to the login
+            page instead of being given one.
       responses:
         '302': { description: Redirect to Google }
 
@@ -149,7 +160,7 @@ paths:
           schema: { type: string }
       responses:
         '302':
-          description: Session cookies set, then redirect.
+          description: Session cookies set, then redirect. A state that is missing, expired or for another provider signs nobody in and redirects to the login page with `error=signInExpired`.
 
   /auth/github/login:
     get:
@@ -161,6 +172,14 @@ paths:
           in: query
           required: false
           schema: { type: string }
+        - name: region
+          in: query
+          required: false
+          schema: { type: string }
+          description: >-
+            Sign up in this region, when it is this deployment's own. Without
+            it, in a region, someone with no account is sent back to the login
+            page instead of being given one.
       responses:
         '302': { description: Redirect to GitHub }
         '403':
@@ -183,7 +202,7 @@ paths:
           schema: { type: string }
       responses:
         '302':
-          description: Session cookies set, then redirect.
+          description: Session cookies set, then redirect. A state that is missing, expired or for another provider signs nobody in and redirects to the login page with `error=signInExpired`.
 
   /auth/oauth2/{id}/login:
     get:
@@ -199,6 +218,14 @@ paths:
           in: query
           required: false
           schema: { type: string }
+        - name: region
+          in: query
+          required: false
+          schema: { type: string }
+          description: >-
+            Sign up in this region, when it is this deployment's own. Without
+            it, in a region, someone with no account is sent back to the login
+            page instead of being given one.
       responses:
         '302': { description: Redirect to the provider }
         '404':

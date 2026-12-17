@@ -46,7 +46,7 @@ func (h *handler) oauth2Login() fiber.Handler {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "no such sign-in provider"})
 		}
 		redirectURL := h.sanitizeRedirectURL(c.Query("redirect_url", h.basePath+"/"))
-		state, err := h.tokenSvc.CreateOAuthStateToken(redirectURL, oauth2State(p.ID))
+		state, err := h.startSignIn(c, redirectURL, oauth2State(p.ID))
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to generate state"})
 		}
@@ -63,7 +63,7 @@ func (h *handler) oauth2Callback() fiber.Handler {
 		if !ok {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "no such sign-in provider"})
 		}
-		redirectURL, err := h.tokenSvc.ValidateOAuthStateToken(c.Query("state"), oauth2State(p.ID))
+		started, err := h.startedSignIn(c.Query("state"), oauth2State(p.ID))
 		if err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid state"})
 		}
@@ -80,10 +80,14 @@ func (h *handler) oauth2Callback() fiber.Handler {
 		}
 
 		dbUser, err := h.crud.FindOrCreateUser(ctx, entity.FindOrCreateUserRequest{
-			Email:   user.Email,
-			Name:    user.Name,
-			Picture: user.Picture,
+			Email:        user.Email,
+			Name:         user.Name,
+			Picture:      user.Picture,
+			SignUpRegion: started.signUpRegion,
 		})
+		if errors.Is(err, entity.ErrNoAccountInRegion) {
+			return h.refuseNoAccount(c, started)
+		}
 		if errors.Is(err, entity.ErrLicenseUserLimit) {
 			return h.refuseSignIn(c, "licenseUserLimit")
 		}
@@ -100,7 +104,7 @@ func (h *handler) oauth2Callback() fiber.Handler {
 		}
 
 		h.signIn(c, tokenString, dbUser.User.ID)
-		return c.Redirect().Status(fiber.StatusFound).To(h.sanitizeRedirectURL(redirectURL))
+		return c.Redirect().Status(fiber.StatusFound).To(h.sanitizeRedirectURL(started.redirectURL))
 	}
 }
 

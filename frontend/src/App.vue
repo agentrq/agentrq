@@ -1397,6 +1397,7 @@ watch(() => route.fullPath, (fullPath) => {
   const path = mePath(route.path);
   if (path === '/') document.title = 'Workspaces | AgentRQ';
   else if (path === '/login') document.title = 'Login | AgentRQ';
+  else if (path === '/signup') document.title = 'Sign up | AgentRQ';
   else if (path === '/admin/login') document.title = 'Admin | AgentRQ';
   else if (path === '/admin/stats') document.title = 'Admin stats | AgentRQ';
   else if (path === '/admin/hooks') document.title = 'Admin hooks | AgentRQ';

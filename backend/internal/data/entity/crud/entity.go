@@ -1013,6 +1013,10 @@ type (
 		// Root is the server's root administrator, whom the license's
 		// account limit never keeps out: it is how a full server is run.
 		Root bool
+		// SignUpRegion is the region the person chose to sign up in, empty
+		// for a plain sign-in. On a server in a region, only its own makes
+		// an account.
+		SignUpRegion string
 	}
 
 	FindOrCreateUserResponse struct {

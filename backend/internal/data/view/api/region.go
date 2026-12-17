@@ -8,4 +8,7 @@ package api
 type Region struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// AppURL is the web app's there; empty when regions have no hosts, as on
+	// localhost.
+	AppURL string `json:"appUrl"`
 }

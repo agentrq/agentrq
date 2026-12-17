@@ -435,6 +435,7 @@ func (h *handler) issueSession(c fiber.Ctx, accessToken, userID string) {
 // the sign-in. A refresh calls issueSession alone: renewing is no sign-in.
 func (h *handler) signIn(c fiber.Ctx, accessToken string, userID int64) {
 	h.issueSession(c, accessToken, monoflake.ID(userID).String())
+	h.rememberRegion(c)
 	h.crud.RecordSignIn(c.Context(), entity.RecordSignInRequest{UserID: userID})
 }
 
@@ -578,10 +579,7 @@ func (h *handler) authMiddleware() fiber.Handler {
 
 func (h *handler) authConfig() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		var regions entity.Regions
-		if h.regions != nil {
-			regions = h.regions.Regions()
-		}
+		regions := h.currentRegions()
 		return c.JSON(fiber.Map{
 			"rootLoginEnabled":   h.rootLoginEnabled,
 			"githubLoginEnabled": h.githubClientID != "",
@@ -590,7 +588,7 @@ func (h *handler) authConfig() fiber.Handler {
 			// Never null, so the login page can read it as a list.
 			"allowedRedirectDomains": append([]string{}, h.redirectDomains...),
 			// The regions there are, and this server's own: [] and "" with none.
-			"regions": mapper.FromRegionEntitiesToViews(regions.List),
+			"regions": mapper.FromRegionEntitiesToViews(regions.List, h.deployment.RegionAppURL),
 			"region":  regions.Current,
 		})
 	}
@@ -652,7 +650,7 @@ func (h *handler) googleLogin() fiber.Handler {
 			defaultRedirect = h.basePath + "/"
 		}
 		redirectURL := h.sanitizeRedirectURL(c.Query("redirect_url", defaultRedirect))
-		state, err := h.tokenSvc.CreateOAuthStateToken(redirectURL, "google")
+		state, err := h.startSignIn(c, redirectURL, "google")
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to generate state"})
 		}
@@ -665,6 +663,13 @@ func (h *handler) googleCallback() fiber.Handler {
 		code := c.Query("code")
 		ctx, cancel := newContext(c)
 		defer cancel()
+
+		// Only a sign-in this server started, or anyone could finish theirs in
+		// someone else's browser and sign them in as themselves.
+		started, err := h.startedSignIn(c.Query("state"), "google")
+		if err != nil {
+			return h.refuseSignIn(c, "signInExpired")
+		}
 
 		user, err := h.auth.Exchange(ctx, code)
 		if errors.Is(err, auth.ErrEmailNotVerified) {
@@ -687,10 +692,14 @@ func (h *handler) googleCallback() fiber.Handler {
 
 		// Find or create user in DB
 		dbUser, err := h.crud.FindOrCreateUser(ctx, entity.FindOrCreateUserRequest{
-			Email:   user.Email,
-			Name:    user.Name,
-			Picture: user.Picture,
+			Email:        user.Email,
+			Name:         user.Name,
+			Picture:      user.Picture,
+			SignUpRegion: started.signUpRegion,
 		})
+		if errors.Is(err, entity.ErrNoAccountInRegion) {
+			return h.refuseNoAccount(c, started)
+		}
 		if errors.Is(err, entity.ErrLicenseUserLimit) {
 			return h.refuseSignIn(c, "licenseUserLimit")
 		}
@@ -717,17 +726,7 @@ func (h *handler) googleCallback() fiber.Handler {
 
 		h.signIn(c, tokenString, dbUser.User.ID)
 
-		redirectURL := "/"
-		if h.basePath != "" {
-			redirectURL = h.basePath + "/"
-		}
-		if stateToken := c.Query("state"); stateToken != "" {
-			if rurl, err := h.tokenSvc.ValidateOAuthStateToken(stateToken, "google"); err == nil {
-				redirectURL = h.sanitizeRedirectURL(rurl)
-			}
-		}
-
-		return c.Redirect().Status(fiber.StatusFound).To(redirectURL)
+		return c.Redirect().Status(fiber.StatusFound).To(h.sanitizeRedirectURL(started.redirectURL))
 	}
 }
 
@@ -741,7 +740,7 @@ func (h *handler) githubLogin() fiber.Handler {
 			defaultRedirect = h.basePath + "/"
 		}
 		redirectURL := h.sanitizeRedirectURL(c.Query("redirect_url", defaultRedirect))
-		state, err := h.tokenSvc.CreateOAuthStateToken(redirectURL, "github")
+		state, err := h.startSignIn(c, redirectURL, "github")
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to generate state"})
 		}
@@ -754,6 +753,13 @@ func (h *handler) githubCallback() fiber.Handler {
 		code := c.Query("code")
 		ctx, cancel := newContext(c)
 		defer cancel()
+
+		// Only a sign-in this server started, or anyone could finish theirs in
+		// someone else's browser and sign them in as themselves.
+		started, err := h.startedSignIn(c.Query("state"), "github")
+		if err != nil {
+			return h.refuseSignIn(c, "signInExpired")
+		}
 
 		user, err := h.githubAuth.Exchange(ctx, code)
 		if errors.Is(err, auth.ErrEmailNotVerified) {
@@ -770,10 +776,14 @@ func (h *handler) githubCallback() fiber.Handler {
 		zlog.Info().Str("id", user.ID).Str("email", user.Email).Str("name", user.Name).Msg("GitHub OAuth code exchanged")
 
 		dbUser, err := h.crud.FindOrCreateUser(ctx, entity.FindOrCreateUserRequest{
-			Email:   user.Email,
-			Name:    user.Name,
-			Picture: user.Picture,
+			Email:        user.Email,
+			Name:         user.Name,
+			Picture:      user.Picture,
+			SignUpRegion: started.signUpRegion,
 		})
+		if errors.Is(err, entity.ErrNoAccountInRegion) {
+			return h.refuseNoAccount(c, started)
+		}
 		if errors.Is(err, entity.ErrLicenseUserLimit) {
 			return h.refuseSignIn(c, "licenseUserLimit")
 		}
@@ -798,17 +808,7 @@ func (h *handler) githubCallback() fiber.Handler {
 
 		h.signIn(c, tokenString, dbUser.User.ID)
 
-		redirectURL := "/"
-		if h.basePath != "" {
-			redirectURL = h.basePath + "/"
-		}
-		if stateToken := c.Query("state"); stateToken != "" {
-			if rurl, err := h.tokenSvc.ValidateOAuthStateToken(stateToken, "github"); err == nil {
-				redirectURL = h.sanitizeRedirectURL(rurl)
-			}
-		}
-
-		return c.Redirect().Status(fiber.StatusFound).To(redirectURL)
+		return c.Redirect().Status(fiber.StatusFound).To(h.sanitizeRedirectURL(started.redirectURL))
 	}
 }
 
