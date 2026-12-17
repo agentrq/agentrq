@@ -155,6 +155,7 @@ type Claims struct {
 type StateClaims struct {
 	jwt.RegisteredClaims
 	RedirectURL string `json:"rurl,omitempty"`
+	Region      string `json:"rgn,omitempty"`
 }
 
 // DynamicClientAudience marks a token minted by the RFC 7591 dynamic client
@@ -187,6 +188,7 @@ type OAuthConsent struct {
 type OAuthConsentClaims struct {
 	jwt.RegisteredClaims
 	OAuthConsent
+	Region string `json:"rgn,omitempty"`
 }
 
 // MCPSession is what an MCP session id records: the revision the client asked
@@ -422,6 +424,7 @@ func (s *tokenService) CreateOAuthConsentToken(userID string, consent OAuthConse
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(OAuthConsentTTL)),
 		},
 		OAuthConsent: consent,
+		Region:       s.region.ID,
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -441,7 +444,8 @@ func (s *tokenService) ValidateOAuthConsentToken(tokenStr, userID string, consen
 		return err
 	}
 
-	if token.Claims.(*OAuthConsentClaims).OAuthConsent != consent {
+	claims := token.Claims.(*OAuthConsentClaims)
+	if claims.OAuthConsent != consent || !s.region.accepts(claims.Region) {
 		return errConsentForAnotherRequest
 	}
 	return nil
@@ -552,6 +556,7 @@ func (s *tokenService) CreateOAuthStateToken(redirectURL, provider string) (stri
 			NotBefore: jwt.NewNumericDate(now.Add(-2 * time.Second)),
 		},
 		RedirectURL: redirectURL,
+		Region:      s.region.ID,
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString(s.apiSecret)
@@ -569,7 +574,7 @@ func (s *tokenService) ValidateOAuthStateToken(tokenStr, provider string) (strin
 	}
 
 	claims, ok := token.Claims.(*StateClaims)
-	if !ok || !token.Valid {
+	if !ok || !token.Valid || !s.region.accepts(claims.Region) {
 		return "", errInvalidStateToken
 	}
 	return claims.RedirectURL, nil

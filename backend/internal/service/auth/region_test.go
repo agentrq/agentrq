@@ -88,7 +88,9 @@ func TestATokenWorksOnlyInItsRegion(t *testing.T) {
 				wantRefused(t, err, "(us): use "+k.url)
 			}
 			_, err = k.read(none, tok)
-			wantRefused(t, err, "(us), which this server has no address for")
+			if !errors.Is(err, ErrUnknownRegion) || errors.Is(err, ErrOtherRegion) {
+				t.Errorf("with no regions: err = %v, want ErrUnknownRegion", err)
+			}
 		})
 	}
 }
@@ -123,7 +125,7 @@ func TestAnUnverifiedRegionIsOnlyAHint(t *testing.T) {
 		"not a token":      "a.b.c",
 		"nothing readable": "",
 	} {
-		if claims, err := eu.ValidateToken(tok); err == nil || errors.Is(err, ErrOtherRegion) || claims != nil {
+		if claims, err := eu.ValidateToken(tok); err == nil || errors.Is(err, ErrOtherRegion) || errors.Is(err, ErrUnknownRegion) || claims != nil {
 			t.Errorf("%s: = %v, %v; want the plain refusal", name, claims, err)
 		}
 	}
@@ -150,5 +152,55 @@ func TestAnInvalidTokenOfThisRegionIsJustInvalid(t *testing.T) {
 	tok := sign(t, us.mcpSecret, Claims{RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Hour))}, WorkspaceClaims: WorkspaceClaims{Region: "us"}})
 	if _, err := us.ValidateToken(tok); !errors.Is(err, jwt.ErrTokenExpired) {
 		t.Errorf("err = %v, want expired", err)
+	}
+}
+
+// Home takes a token that names no region, and still none that names another.
+func TestTheHomeRegionRefusesAnotherRegionsToken(t *testing.T) {
+	eu, us := regionTokens(euRegion, "one"), regionTokens(usRegion, "one")
+	for name, k := range tokenKinds {
+		tok, err := k.mint(eu)
+		if err != nil {
+			t.Fatal(err)
+		}
+		claims, err := k.read(us, tok)
+		if claims != nil {
+			t.Errorf("%s: gave claims", name)
+		}
+		wantRefused(t, err, "(eu): use "+strings.Replace(k.url, "us.", "eu.", 1))
+	}
+}
+
+// A sign-in or a consent started in one region is not finished in another.
+func TestStateAndConsentWorkOnlyInTheirRegion(t *testing.T) {
+	us, eu, none := regionTokens(usRegion, "one"), regionTokens(euRegion, "one"), regionTokens(Region{}, "one")
+	consent := OAuthConsent{State: "s"}
+	for _, c := range []struct {
+		name     string
+		from, at *tokenService
+		ok       bool
+	}{
+		{"us in us", us, us, true},
+		{"us in eu", us, eu, false},
+		{"eu in home", eu, us, false},
+		{"none in home", none, us, true},
+		{"none in eu", none, eu, false},
+		{"none in none", none, none, true},
+		{"us in none", us, none, false},
+	} {
+		state, err := c.from.CreateOAuthStateToken("/r", "slack")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.at.ValidateOAuthStateToken(state, "slack"); (err == nil) != c.ok {
+			t.Errorf("state, %s: err = %v", c.name, err)
+		}
+		page, err := c.from.CreateOAuthConsentToken("u", consent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.at.ValidateOAuthConsentToken(page, "u", consent); (err == nil) != c.ok {
+			t.Errorf("consent, %s: err = %v", c.name, err)
+		}
 	}
 }

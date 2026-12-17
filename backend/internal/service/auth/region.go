@@ -11,9 +11,14 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// ErrOtherRegion is a token minted in another region. The whole error is
-// written for whoever sent the token: it says which URL to use.
-const ErrOtherRegion err = "this token is from another region"
+const (
+	// ErrOtherRegion is a token minted in another region. The whole error is
+	// written for whoever sent the token: it says which URL to use.
+	ErrOtherRegion err = "this token is from another region"
+	// ErrUnknownRegion is one minted in a region this server has no address
+	// for. Apart from ErrOtherRegion, as signing in again here is its remedy.
+	ErrUnknownRegion err = "this token is from a region this server does not know"
+)
 
 type (
 	// Region is the region tokens are minted for and accepted in. Empty, the
@@ -32,19 +37,24 @@ type (
 	RegionURLs struct{ App, CoreMCP, WorkspaceMCP string }
 )
 
+// accepts is whether a token that names region id is this region's.
+func (r Region) accepts(id string) bool {
+	return id == r.ID || id == "" && r.Home
+}
+
 // check refuses a token minted in another region.
 func (r Region) check(claims *Claims) error {
 	id := RegionOf(claims)
-	if id == r.ID || id == "" && r.Home {
+	if r.accepts(id) {
 		return nil
+	}
+	urls, ok := r.Others[id]
+	if !ok {
+		return ErrUnknownRegion
 	}
 	name := id
 	if name == "" {
 		name = "the home one, as it names none"
-	}
-	urls, ok := r.Others[id]
-	if !ok {
-		return fmt.Errorf("%w (%s), which this server has no address for", ErrOtherRegion, name)
 	}
 	return fmt.Errorf("%w (%s): use %s", ErrOtherRegion, name, urls.of(claims))
 }

@@ -46,3 +46,21 @@ func TestASupervisorTokenOfAnotherRegionIsToldItsURL(t *testing.T) {
 		t.Errorf("refresh = %d %s", w.Code, w.Body)
 	}
 }
+
+// With no URL to name, signing in again here is the remedy: a challenge.
+func TestASupervisorTokenOfAnUnknownRegionIsChallenged(t *testing.T) {
+	tokens := func(id string) auth.TokenService {
+		return auth.NewTokenService(auth.TokenConfig{APISecret: "region-api", MCPSecret: "region-mcp", Region: auth.Region{ID: id}})
+	}
+	token, err := tokens("eu").CreateSupervisorToken("user-1", resourceSupervisor, "access")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := supervisorStreamHandler()
+	h.tokenSvc = tokens("us")
+	w := httptest.NewRecorder()
+	h.streamableHandler().ServeHTTP(w, supervisorStreamRequest(token))
+	if w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") == "" {
+		t.Errorf("= %d %s, want a challenge", w.Code, w.Body)
+	}
+}

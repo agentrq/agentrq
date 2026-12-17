@@ -126,7 +126,8 @@ pano, with its CLI hint, is the one nearest it.
 A token also works only in the region that minted it (`rgn`; none is the home
 region's): regions may share keys, and their ids can collide. Read every new
 kind through `tokenService.validate`, and answer `auth.ErrOtherRegion` with its
-own text, which names the right URL, not with a challenge.
+own text, which names the right URL, not with a challenge. A region with no
+known URL is `ErrUnknownRegion`, which is challenged like any bad token.
 
 The workspace MCP endpoint takes only `[<workspace>, access]` tokens, because
 every token shares one signing secret and only the audience scopes it. A task ID

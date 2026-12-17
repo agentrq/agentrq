@@ -47,3 +47,19 @@ func TestATokenOfAnotherRegionIsToldItsURL(t *testing.T) {
 		t.Error("a workspace server was opened for a token of another region")
 	}
 }
+
+// With no URL to name, signing in again here is the remedy: a challenge.
+func TestATokenOfAnUnknownRegionIsChallenged(t *testing.T) {
+	tokens := func(id string) auth.TokenService {
+		return auth.NewTokenService(auth.TokenConfig{APISecret: "region-api", MCPSecret: "region-mcp", Region: auth.Region{ID: id}})
+	}
+	token, err := tokens("eu").CreateMCPToken(streamUser, streamWorkspaceID, "access")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux, served := streamRouter(t, tokens("us"), &accessCrud{allowed: true})
+	w := serveStatic(mux, "http://localhost"+staticPath, token, initializeBody)
+	if w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") == "" || served.Load() != 0 {
+		t.Errorf("= %d %s, want a challenge", w.Code, w.Body)
+	}
+}
