@@ -30,7 +30,7 @@ export const CONFIG_HELP = {
 
   regions: 'Separate deployments of the server, each with its own database, that a person chooses between when they sign up. With none listed, nobody is asked to choose.',
   'regions.list': 'Enter the same list on every region\'s server. It must include the region this server is in.',
-  'regions.list.id': 'Names the region in its host names, such as us: 2 to 20 lowercase letters, digits or -, starting with a letter. app, mcp, www, api, admin and any id ending in mcp are taken.',
+  'regions.list.id': 'Names the region in its host names, such as us: 2 to 20 lowercase letters, digits or -, starting with a letter and not ending in -. app, mcp, www, api, admin and any id ending in mcp are taken.',
   'regions.list.name': 'What people see when they choose a region, such as United States. Up to 40 characters.',
 
   auth: 'How people sign in to the web app.',
