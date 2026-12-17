@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 /**
- * The sidebar's Report an issue row, above Docs, opens the dialog that fills
+ * The sidebar's Report an issue row, above Guidelines, opens the dialog that fills
  * GitHub's new-issue form, and handing it on is counted.
  */
 
@@ -39,7 +39,7 @@ afterEach(() => {
 })
 
 describe('Report an issue in the sidebar', () => {
-  it('sits above Docs and opens the dialog, which counts the report handed on', async () => {
+  it('sits above Guidelines and opens the dialog, which counts the report handed on', async () => {
     vi.stubGlobal('open', vi.fn())
     setActivePinia(createPinia())
     el = document.createElement('div')
@@ -55,8 +55,8 @@ describe('Report an issue in the sidebar', () => {
     await nextTick()
 
     const row = el.querySelector('[data-test=report-issue]')
-    const docs = el.querySelector('a[href="https://agentrq.com/docs"]')
-    expect(row.compareDocumentPosition(docs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const guidelines = el.querySelector('a[href="https://agentrq.com/guidelines/"]')
+    expect(row.compareDocumentPosition(guidelines) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(el.querySelector('[data-test=report-issue-modal]')).toBeNull()
 
     row.click()
