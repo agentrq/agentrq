@@ -218,6 +218,33 @@ docker-compose restart postgres
    - Network: `<your-ip>:2026`
    - Domain: `your-domain.com`
 
+### Agents Get `403 Forbidden: invalid Host header`
+
+A proxy on the same host reaches the server over loopback (`localhost` or
+`127.0.0.1`), and the MCP endpoints refuse that for any other host name.
+Proxy to the host's own network address instead. See
+[the nginx example](SETUP_PRODUCTION.md#reverse-proxy-setup-nginx-example).
+
+### Regions
+
+- **The server stops at start, naming `app.baseUrl`**: the base URL is another
+  region's host, `app.<domain>` included in a region that is not home. Leave
+  `AGENTRQ_BASE_URL` unset, or set it to the region's own app host. The value
+  is stored at the first start, and a stored value wins over the env var, so
+  once it is stored, delete the stored `app` settings and start again: they
+  are copied from the env vars once more.
+
+  ```sql
+  DELETE FROM _app_configurations WHERE config_key = 'app';
+  ```
+- **A host answers that it belongs to another region**: DNS or the proxy sends
+  that name to the wrong region's server. See
+  [Regions](SETUP_PRODUCTION.md#regions-optional).
+- **A token is refused as "from another region"**: the agent, machine or
+  desktop app uses another region's address. Use the one the message names.
+- **The sign-in page offers no region**: the list is saved, but the server
+  has not restarted since.
+
 ## Getting Help
 
 1. **Collect debug info**:

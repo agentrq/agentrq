@@ -137,9 +137,9 @@ taken. `us` and `eu` below are examples.
 
 One region is the **home region**. It also answers at `app.example.com` and
 `mcp.example.com`, so links, desktop apps and machines set up before the
-regions keep working there. Make the region your server already ran as before
-the home region, and make exactly one region home: the others refuse those two
-names.
+regions keep working there. Make exactly one region home: the others refuse
+those two names. A server that ran before you added regions becomes the home
+region.
 
 A server asked for another region's host refuses, with a message that names
 its own. A token, too, works only in the region that issued it; used
@@ -180,7 +180,11 @@ AGENTRQ_REGION_HOME=true       # in the home region only; false elsewhere
   own database and its own storage. `scripts/setup.sh production` asks for the
   region, and generates fresh secrets on each run.
 - **`AGENTRQ_REGION` can't change once the region has accounts.** The server
-  then refuses to start under another one.
+  then refuses to start under another one. A server that ran with no region
+  can be given one, and its accounts stay with it: make it the home region.
+  Its base URL was stored at its first start and wins over the env var, so
+  change it on `/admin/config`, **App** tab, to `https://us.app.example.com`
+  after the restart.
 - One license key covers every region: it names the domain.
 
 ### 3. Certificates
@@ -229,10 +233,12 @@ there shows that region's callback URL for each provider.
 Start each region's server, then on each region sign in to its admin pages, at
 `https://<region>.app.example.com/admin/login`, with that region's root access
 token (`AGENTRQ_AUTH_ROOT_ACCESS_TOKEN`). The admin sign-in is allowed once
-every 10 minutes per address, so keep that browser window open. List every region, with an id and the name people see, either on the
-setup's second step, **Regions**, or later on `/admin/config`'s **Regions**
-tab. Enter the same list in every region, its own included. Save takes effect
-at the next restart, so restart each region's server.
+every 10 minutes per address, so keep that browser window open.
+
+List every region, with an id and the name people see: on the setup's second
+step, **Regions**, after the license, or later on `/admin/config`'s **Regions**
+tab. Enter the same list in every region, its own included. A save takes
+effect at the next restart, so restart each region's server.
 
 Until the list is saved, the region's server already answers at its own hosts,
 but its sign-in page offers no choice of region.
@@ -246,8 +252,8 @@ In a private window:
 2. Choose a region that is not home. The browser moves to that region's
    `/signup`, with the region already chosen. Sign up there.
 3. Open `https://app.example.com/login` and sign in as the same person. The
-   home region has no account for them: the page says so and links to the
-   region they signed up in.
+   home region has no account for them: its sign-in page says so, and offers
+   to create one there or to sign in to each other region.
 
 On a region with a list, a sign-in creates no account: only a sign-up that
 chose this region does. The root administrator is the exception. A cookie,
@@ -267,7 +273,7 @@ below stands for any domain that is not on the internet.
    ```
 
 2. In one directory per region, run `bash scripts/setup.sh production` with
-   domain `example.test`: region `us`, home, in one, and `eu`, not home, in the
+   domain `example.test`, leaving the Google prompts empty: region `us`, home, in one, and `eu`, not home, in the
    other. In each `.env`, set a port of its own and leave TLS to nginx:
 
    ```env
@@ -283,7 +289,10 @@ below stands for any domain that is not on the internet.
      -subj /CN=example.test -addext "subjectAltName=DNS:app.example.test,DNS:mcp.example.test,DNS:us.app.example.test,DNS:us.mcp.example.test,DNS:eu.app.example.test,DNS:eu.mcp.example.test"
    ```
 
-4. Give nginx one `server` block per region:
+4. Give nginx one `server` block per region. Proxy to the machine's own
+   network address, such as `192.168.1.5` (`hostname -I` shows it), not to
+   `127.0.0.1` or `localhost`: the agents' MCP endpoints refuse a request that
+   reached the server over loopback for any host but `localhost`.
 
    ```nginx
    server {
@@ -292,7 +301,7 @@ below stands for any domain that is not on the internet.
        ssl_certificate     /path/to/cert.pem;
        ssl_certificate_key /path/to/key.pem;
        location / {
-           proxy_pass http://127.0.0.1:3101;      # 3102 in the eu block
+           proxy_pass http://192.168.1.5:3101;    # this machine's address; 3102 in the eu block
            proxy_http_version 1.1;
            proxy_set_header Upgrade $http_upgrade;
            proxy_set_header Connection "upgrade";
@@ -638,6 +647,11 @@ server {
     }
 }
 ```
+
+When nginx runs on the same host as the server, and reaches it over loopback,
+proxy to the host's own network address instead of `localhost`: the agents'
+MCP endpoints refuse a request that reached the server over loopback for any
+host but `localhost`, and answer `403 Forbidden: invalid Host header`.
 
 ### Client addresses
 
