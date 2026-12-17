@@ -78,6 +78,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/gitlabapp"
 	"github.com/agentrq/agentrq/backend/internal/service/gitsync"
 	"github.com/agentrq/agentrq/backend/internal/service/hookrunner"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/image"
 	"github.com/agentrq/agentrq/backend/internal/service/kv"
@@ -844,6 +845,9 @@ func New(cfg Config) (*App, error) {
 	// One fork merge for REST and CoreMCP, so both stop the fork's agent first.
 	forkMerger := &forkmerge.Merger{Crud: crudCtrl, Machines: machineRegistry, Servers: mcpManager, Bus: bus}
 
+	// The names and URLs this server is served at.
+	deployment := hosts.Deployment{Domain: cfg.App.Domain, BaseURL: cfg.App.BaseURL, Secure: cookieSecure}
+
 	// One agent launch for REST and CoreMCP, so both keep every gate.
 	launcher = newLauncher(cfg, cookieSecure, crudCtrl, mcpManager, machineRegistry, tokenSvc)
 
@@ -856,12 +860,12 @@ func New(cfg Config) (*App, error) {
 		Agents:     mcpManager,
 		Notifier:   mcpManager,
 		TokenSvc:   tokenSvc,
-		BaseURL:    cfg.App.BaseURL,
+		BaseURL:    deployment.AppURL(),
 		Domain:     cfg.App.Domain,
 		Mux:        mux,
 		PubSub:     pubsubSvc,
 		Public:     cfg.Web,
-		MCPURL:     launcher.URLs.Core(),
+		MCPURL:     deployment.CoreMCPURL(),
 
 		OpenAIAppsChallenge: cfg.MCP.OpenAIAppsChallenge,
 		TaskListeners:       taskListeners,
@@ -875,7 +879,7 @@ func New(cfg Config) (*App, error) {
 		MCPManager: mcpManager,
 		Crud:       crudCtrl,
 		TokenSvc:   tokenSvc,
-		BaseURL:    cfg.App.BaseURL,
+		BaseURL:    deployment.AppURL(),
 		Mux:        mux,
 	}); err != nil {
 		return nil, fmt.Errorf("mcp handler: %w", err)
@@ -912,8 +916,8 @@ func New(cfg Config) (*App, error) {
 		ForkMerger:       forkMerger,
 		Launcher:         launcher,
 		ACPModeAsks:      acpv1.ModeAsks,
-		BaseURL:          cfg.App.BaseURL,
-		MCPBaseURL:       cfg.App.BaseURL,
+		BaseURL:          deployment.AppURL(),
+		MCPBaseURL:       deployment.AppURL(),
 		Domain:           cfg.App.Domain,
 		CookieSecure:     cookieSecure,
 		BasePath:         cfg.App.BasePath,
@@ -1047,7 +1051,7 @@ func New(cfg Config) (*App, error) {
 		auth:       acpTokenAuth{tokens: tokenSvc, workspaces: crudCtrl},
 		counter:    crudCtrl,
 		workspaces: mcpManager,
-		mcpURL:     launcher.URLs.Workspace,
+		mcpURL:     deployment.WorkspaceMCPURL,
 		appVersion: strings.TrimPrefix(cfg.ConfigSvc.Version(), "v"),
 	})
 
@@ -1059,7 +1063,7 @@ func New(cfg Config) (*App, error) {
 
 	var finalRouter = publicFilesFirst(mux, fiberHandler)
 	// Inside the throttles, so a locked server still counts what it refuses.
-	finalRouter = licenselock.New(cfg.LicenseSvc, handlercoremcp.Host(cfg.App.Domain))(finalRouter)
+	finalRouter = licenselock.New(cfg.LicenseSvc, deployment.CoreMCPHost())(finalRouter)
 	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc)(finalRouter)
 	finalRouter = ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)(finalRouter)
 	finalRouter = clients.Middleware(finalRouter)

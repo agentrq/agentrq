@@ -49,6 +49,7 @@ linters:
           files:
             - "**/internal/service/cluster*/**"
             - "**/internal/service/pglisten/**"
+            - "**/internal/service/hosts/**"
             - "!$test"
           deny:
             - pkg: github.com/agentrq/agentrq/backend/internal/controller

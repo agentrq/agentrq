@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +26,7 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/mustafaturan/monoflake"
@@ -150,16 +150,7 @@ func workspaceIDFromParam(r *http.Request) int64 {
 		return monoflake.IDFromBase62(idStr).Int64()
 	}
 
-	// Try extracting from subdomain: {workspaceID}.mcp.{domain}
-	parts := strings.Split(r.Host, ".")
-	if len(parts) >= 3 && parts[1] == "mcp" {
-		// Subdomain is in base36 for case-insensitive DNS compatibility
-		if id, err := strconv.ParseInt(parts[0], 36, 64); err == nil {
-			return id
-		}
-	}
-
-	return 0
+	return hosts.WorkspaceID(r.Host)
 }
 
 func getTokenVal(r *http.Request) string {
@@ -187,17 +178,18 @@ type oauthIdentity struct {
 	prmURL string
 }
 
+// requestOrigin is the origin r was addressed at.
+func requestOrigin(r *http.Request) string {
+	return hosts.Origin(r.Host, r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https")
+}
+
 func oauthIdentityFor(r *http.Request, workspaceID int64) oauthIdentity {
-	proto := "https://"
-	if r.TLS == nil && r.Header.Get("X-Forwarded-Proto") != "https" && !strings.Contains(r.Host, "mcp.") {
-		proto = "http://"
-	}
-	baseURL := proto + r.Host
+	baseURL := requestOrigin(r)
 
 	// On a workspace subdomain the workspace *is* the origin, so both the
 	// issuer and the resource sit at the root and the well-known suffixes
 	// need no path component.
-	if strings.Contains(r.Host, ".mcp.") {
+	if hosts.IsWorkspaceMCP(r.Host) {
 		return oauthIdentity{
 			baseURL:  baseURL,
 			issuer:   baseURL,
@@ -594,13 +586,8 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 
 		if userID == "" {
 			// Not signed in: to the login page, then back here.
-			proto := "https://"
-			if r.TLS == nil && r.Header.Get("X-Forwarded-Proto") != "https" && !strings.Contains(r.Host, "mcp.") {
-				proto = "http://"
-			}
-
 			returnPath := r.URL.Path
-			if strings.Contains(r.Host, ".mcp.") {
+			if hosts.IsWorkspaceMCP(r.Host) {
 				prefix := "/mcp/" + monoflake.ID(workspaceID).String()
 				if strings.HasPrefix(returnPath, prefix) {
 					returnPath = strings.TrimPrefix(returnPath, prefix)
@@ -615,7 +602,7 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 				returnQuery = "?" + r.URL.RawQuery
 			}
 
-			returnURL := proto + r.Host + returnPath + returnQuery
+			returnURL := requestOrigin(r) + returnPath + returnQuery
 			http.Redirect(w, r, oauthconsent.LoginURL(h.baseURL, returnURL), http.StatusFound)
 			return
 		}

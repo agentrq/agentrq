@@ -13,13 +13,12 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/daemon/wire"
 	"github.com/mustafaturan/monoflake"
@@ -627,34 +626,19 @@ func (l *Launcher) markSessionFailed(machineID int64, sessionID, reason string) 
 	}
 }
 
-// masked reports whether each MCP server gets its own host under the domain.
-func (u URLs) masked() bool {
-	return u.Domain != "" && !strings.HasPrefix(u.Domain, "localhost") && !strings.HasPrefix(u.Domain, "127.0.0.1")
-}
-
-func (u URLs) proto() string {
-	if u.Secure {
-		return "https"
-	}
-	return "http"
+// deployment is where the URLs point, whose names the hosts service builds.
+func (u URLs) deployment() hosts.Deployment {
+	return hosts.Deployment{Domain: u.Domain, BaseURL: u.Base, Secure: u.Secure}
 }
 
 // Workspace is a workspace's own MCP server.
 func (u URLs) Workspace(workspaceID int64) string {
-	if u.masked() {
-		// Subdomain based URLs use base36 for better compatibility (case-insensitive subdomains)
-		id36 := strings.ToLower(strconv.FormatInt(workspaceID, 36))
-		return fmt.Sprintf("%s://%s.mcp.%s", u.proto(), id36, u.Domain)
-	}
-	return fmt.Sprintf("%s/mcp/%s", u.Base, monoflake.ID(workspaceID).String())
+	return u.deployment().WorkspaceMCPURL(workspaceID)
 }
 
 // Core is the account-wide server, templated from the same host as the
 // per-workspace one and by the same rule, so the two never disagree about
 // which deployment they mean.
 func (u URLs) Core() string {
-	if u.masked() {
-		return fmt.Sprintf("%s://mcp.%s/mcp", u.proto(), u.Domain)
-	}
-	return u.Base + "/mcp"
+	return u.deployment().CoreMCPURL()
 }

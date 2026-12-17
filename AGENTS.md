@@ -146,6 +146,9 @@ area they belong to — while adding a route, or a single API call.
 - **SQL text is constant; values go through `?`.** Never paste request input
   into a query, an ORDER BY, a column or a table name. A test in the
   repository fails on SQL built at run time outside a short reviewed list.
+- **Host names are built and matched only in `service/hosts`**: the app's, the
+  MCP servers', and the certificate's. A copy elsewhere is missed when the
+  names change, and its requests are refused or sent to the wrong server.
 - **REST routes go on Fiber**, under `/api/v1`. The stdlib `mux` in `app.go` is
   only for SSE, pub-stats and the WebSockets (daemon, terminal, browser,
   native ACP), and it **takes precedence for
