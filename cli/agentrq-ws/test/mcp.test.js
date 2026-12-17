@@ -176,6 +176,19 @@ test('no error shows the token in the URL', async () => {
   await assert.rejects(call(async () => response(`<p>${url}</p>`)), hidden)
 })
 
+test('no error shows the token of a URL a page quotes escaped', async () => {
+  const url = 'https://mcp.test/mcp/workspace?x=1&token=se.cr-et_1'
+  const twice = encodeURIComponent(encodeURIComponent(url))
+  for (const quoted of [encodeURIComponent(url), twice, url.replace('&', '&amp;'), url.replace('&', '\\u0026')]) {
+    const fetchImpl = async () => response(`<a href="/login?next=${quoted}">Sign in</a>`)
+    await assert.rejects(() => new McpClient({ url, fetchImpl }).callTool('getWorkspace'), (err) => {
+      assert.doesNotMatch(err.message, /se\.cr-et_1/)
+      assert.match(err.message, /REDACTED/)
+      return true
+    })
+  }
+})
+
 test('a dropped session is re-established and the call retried', async () => {
   // The server pings sessions over the SSE GET stream and a CLI never opens
   // one, so a session can vanish underneath a slow command. That must not

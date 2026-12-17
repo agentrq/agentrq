@@ -15,9 +15,12 @@ export class UserError extends Error {
   }
 }
 
-/** Hide the value of every `token` query parameter in a text. */
+/**
+ * Hide the value of every `token` query parameter in a text, also where a page
+ * quotes the URL escaped (`%3Ftoken%3D`, `&amp;token=`).
+ */
 export function redactToken(text) {
-  return String(text).replace(/([?&]token=)[^&#\s]+/gi, '$1REDACTED')
+  return String(text).replace(/(token(?:=|%(?:25)*3D))[^&#\s]+/gi, '$1REDACTED')
 }
 
 /**
