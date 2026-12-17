@@ -132,8 +132,18 @@ func teamNames(names []string) string {
 	return strings.Join(shown, ", ")
 }
 
-// displayName is name if the consent page may show it, else instead.
+// joiners are invisible, and ordinary in names: they build some emoji, and
+// Persian and Indic words. They reorder nothing, so they are dropped rather
+// than have the whole name refused.
+var joiners = strings.NewReplacer("\u200c", "", "\u200d", "")
+
+// displayName is name if the consent page may show it, cut if too long, else
+// instead.
 func displayName(name, instead string) string {
+	name = joiners.Replace(name)
+	if runes := []rune(name); len(runes) > auth.DisplayNameMaxRunes {
+		name = string(runes[:auth.DisplayNameMaxRunes-1]) + "…"
+	}
 	if valid, err := auth.ValidateDisplayName(name); err == nil && valid != "" {
 		return valid
 	}

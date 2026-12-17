@@ -34,6 +34,7 @@ func (m *mockTokenSvc) ValidateToken(tokenStr string) (*auth.Claims, error) {
 	if tokenStr == "valid-auth-cookie" || tokenStr == m.validCode || tokenStr == "valid-refresh-token" {
 		return &auth.Claims{
 			RegisteredClaims: jwt.RegisteredClaims{
+				ID:       "code-" + tokenStr,
 				Subject:  monoflake.IDFromBase62("user123").String(),
 				Audience: jwt.ClaimStrings{monoflake.ID(monoflake.IDFromBase62("12345").Int64()).String(), "authorization_code"},
 			},
@@ -113,7 +114,21 @@ func (m *mockRepo) SystemGetWorkspace(ctx context.Context, id int64) (model.Work
 
 type mockCrud struct {
 	crud.Controller
-	consents []entity.RecordOAuthConsentRequest
+	consents  []entity.RecordOAuthConsentRequest
+	redeemed  map[string]bool
+	redeemErr error
+}
+
+// RedeemOAuthCode spends each code once, as the real one does.
+func (c *mockCrud) RedeemOAuthCode(_ context.Context, codeID string) (bool, error) {
+	if c.redeemErr != nil || codeID == "" || c.redeemed[codeID] {
+		return false, c.redeemErr
+	}
+	if c.redeemed == nil {
+		c.redeemed = map[string]bool{}
+	}
+	c.redeemed[codeID] = true
+	return true, nil
 }
 
 func (m *mockCrud) RecordOAuthConsent(ctx context.Context, req entity.RecordOAuthConsentRequest) {

@@ -62,7 +62,7 @@ The authorization code grant, with a person in the loop:
    returns `error=access_denied`.
 4. `POST` `grant_type=authorization_code&code=…&code_verifier=…` to
    `/oauth2/token` under the same path. A code issued without a challenge is
-   redeemed without a verifier.
+   redeemed without a verifier. A code works once, for two minutes.
 
 The response carries `access_token`, `refresh_token`, `token_type` `bearer`,
 `expires_in` and `scope`. To renew, `POST`

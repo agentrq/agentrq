@@ -738,6 +738,20 @@ func (h *handler) oauthTokenHandler() http.Handler {
 
 		userID := claims.Subject
 
+		// RFC 6749 §4.1.2: a code is used once. Last, so that a request refused
+		// above does not spend it.
+		if grantType == "authorization_code" {
+			first, err := h.crud.RedeemOAuthCode(r.Context(), claims.ID)
+			if err != nil {
+				http.Error(w, `{"error": "server_error"}`, http.StatusInternalServerError)
+				return
+			}
+			if !first {
+				http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
+				return
+			}
+		}
+
 		accessToken, err := h.tokenSvc.CreateSupervisorToken(userID, resource, "access")
 		if err != nil {
 			http.Error(w, `{"error": "server_error"}`, http.StatusInternalServerError)

@@ -145,7 +145,9 @@ shares `serveWorkspace` with `/mcp/{id}`, so a check added there covers both.
 - **It is registered on the `mcp.` host by name too.** A pattern with a host
   beats one without, so CoreMCP's catch-all there would take it.
 - **A supervisor token gets a 403 naming `/mcp`, not the 401 challenge**, which
-  would send the client to sign in again for the wrong URL.
+  would send the client to sign in again for the wrong URL. A token whose
+  workspace is gone does get the challenge: a bare 403 would leave the client
+  stuck, never offered the picker again.
 - The trailing slash is `/{$}`: a subtree pattern conflicts with
   `/mcp/{workspaceID}/oauth2/…` and panics at start.
 
@@ -310,7 +312,8 @@ Both servers' `/oauth2/authorize` issue a code only from `oauthconsent.Serve`,
 after Allow, and `Serve` re-checks the redirect_uri itself rather than trust
 its caller. The page is backend-rendered so no WebMCP tool can press Allow,
 and every value on it is validated first (`auth.ValidateDisplayName`, ASCII
-hosts), not cleaned at display.
+hosts), not cleaned at display. A workspace's name is cut to fit and loses
+its invisible joiners before that, so an ordinary name is not refused.
 
 On `/mcp/workspace` the person picks the workspace on the page
 (`handler/mcp/static_oauth.go`). It offers only what `CheckWorkspaceAccess`
@@ -328,6 +331,9 @@ sets the choice the page opens with, and is never refused either.
 
 PKCE is S256 only and optional: a code issued without a challenge is redeemed
 without a verifier, so clients that never sent PKCE keep signing in.
+
+A code is redeemed once, on any instance: `RedeemOAuthCode` writes its `jti` to
+a shared table, after every other check, so a refused request does not spend it.
 
 A signed-out person goes to the app's `/login` (`oauthconsent.LoginURL`), never
 a provider's login route: that one provider would be their only way in, which

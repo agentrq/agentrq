@@ -7,6 +7,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -80,8 +81,14 @@ func TestStaticURLSignsInToTheChosenWorkspace(t *testing.T) {
 	post := httptest.NewRequest(http.MethodPost, "/mcp/workspace/oauth2/token", strings.NewReader(form.Encode()))
 	post.Host = get.Host
 	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	replay := post.Clone(ctx)
+	replay.Body = io.NopCloser(strings.NewReader(form.Encode()))
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, post)
+	again := httptest.NewRecorder()
+	if h.ServeHTTP(again, replay); again.Code != http.StatusUnauthorized {
+		t.Errorf("the code worked twice: %d", again.Code)
+	}
 	var got struct {
 		AccessToken string `json:"access_token"`
 	}

@@ -99,13 +99,14 @@ h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; font-weight: 900; lett
 .find input:focus-visible { outline: 2px solid var(--muted); outline-offset: 1px; }
 .list { position: relative; max-height: 252px; overflow-y: auto; padding: 8px; }
 .list.filtered { height: 252px; }
-.ws { display: flex; gap: 12px; align-items: center; min-height: 44px; padding: 4px 8px; border-radius: 10px; cursor: pointer; }
+.ws { display: flex; gap: 12px; align-items: center; min-height: 44px; padding: 10px 8px; border-radius: 10px; cursor: pointer; }
 .ws:hover { background: var(--card); }
 .ws:has(input:checked) { background: var(--card); box-shadow: inset 0 0 0 1px var(--text); }
 .ws:has(input:focus-visible) { box-shadow: inset 0 0 0 2px var(--muted); }
 .ws input { margin: 0; accent-color: var(--primary); flex: none; outline: none; }
-.ws strong, .ws small { overflow-x: clip; text-overflow: ellipsis; white-space: nowrap; text-box: trim-both cap alphabetic; }
-.ws strong { flex: 1 1 auto; min-width: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.ws small { overflow-x: clip; text-overflow: ellipsis; white-space: nowrap; text-box: trim-both cap alphabetic; }
+/* Wrapped, not cut: two names may differ only at the end. */
+.ws strong { flex: 1 1 auto; min-width: 0; font-size: 14px; line-height: 1.35; font-weight: 600; color: var(--text); overflow-wrap: anywhere; text-box: trim-both cap alphabetic; }
 .ws small { flex: 0 1 auto; min-width: 0; max-width: 45%; font-size: 12px; color: var(--muted); text-align: right; }
 .ws[hidden] { display: none; }
 .none { margin: 0; padding: 12px 8px; font-size: 13px; line-height: 1.5; color: var(--muted); }

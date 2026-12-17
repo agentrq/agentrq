@@ -405,13 +405,40 @@ func TestTokenEndpointRefusesAnotherWorkspacesGrant(t *testing.T) {
 	refresh := granted(t, exchange(mux, "/mcp/"+b62(pickA)+"/oauth2/token", codeForm(code)), pickA)
 
 	for name, form := range map[string]url.Values{
-		"code":    codeForm(code),
+		"code":    codeForm(pickedCode(t, mux, pickA)),
 		"refresh": {"grant_type": {"refresh_token"}, "refresh_token": {refresh}},
 	} {
 		if w := exchange(mux, "/mcp/"+b62(pickB)+"/oauth2/token", form); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "invalid_grant") {
 			t.Errorf("%s: answered %d %q, want 401 invalid_grant", name, w.Code, w.Body.String())
 		}
 	}
+}
+
+// A code is spent by its first redemption, at either URL, and only by one that
+// would work.
+func TestWorkspaceCodeIsRedeemedOnce(t *testing.T) {
+	crud := newPickCrud()
+	mux := staticMux(staticTokens, crud)
+	form := codeForm(pickedCode(t, mux, pickA))
+	static, own, other := "/mcp/workspace/oauth2/token", "/mcp/"+b62(pickA)+"/oauth2/token", "/mcp/"+b62(pickB)+"/oauth2/token"
+
+	if w := exchange(mux, other, form); w.Code != http.StatusUnauthorized {
+		t.Errorf("another workspace's URL answered %d, want 401", w.Code)
+	}
+	crud.redeemErr = errors.New("database down")
+	if w := exchange(mux, static, form); w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "server_error") {
+		t.Errorf("a failed redemption answered %d %q, want 500 server_error", w.Code, w.Body)
+	}
+	crud.redeemErr = nil
+	refresh := granted(t, exchange(mux, static, form), pickA)
+	for _, path := range []string{static, own} {
+		if w := exchange(mux, path, form); w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "invalid_grant") {
+			t.Errorf("%s: a spent code answered %d %q, want 401 invalid_grant", path, w.Code, w.Body)
+		}
+	}
+	again := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}
+	granted(t, exchange(mux, static, again), pickA)
+	granted(t, exchange(mux, static, again), pickA)
 }
 
 // A supervisor's grant is for the account; here it would become a workspace
@@ -462,12 +489,18 @@ func TestConsentWorkspacesShowsNamesThatTellThemApart(t *testing.T) {
 		{ID: pickB, Name: " docs "},
 		{ID: pickOther, Name: "Approved by\nyour admin"},
 		{ID: pickOther + 1},
+		{ID: pickOther + 2, Name: strings.Repeat("ü", 90)},
+		{ID: pickOther + 3, Name: "\u0645\u06cc\u200c\u062e \U0001f469\u200d\U0001f4bb"},
+		{ID: pickOther + 4, Name: "evil\u202ename"},
 	})
 	want := []oauthconsent.Workspace{
 		{ID: b62(pickA), Name: "Docs", Teams: "Acme, a team", ShowID: true},
 		{ID: b62(pickB), Name: "docs", ShowID: true},
 		{ID: b62(pickOther), Name: "Workspace " + b62(pickOther)},
 		{ID: b62(pickOther + 1), Name: "Workspace " + b62(pickOther+1)},
+		{ID: b62(pickOther + 2), Name: strings.Repeat("ü", 79) + "…"},
+		{ID: b62(pickOther + 3), Name: "\u0645\u06cc\u062e \U0001f469\U0001f4bb"},
+		{ID: b62(pickOther + 4), Name: "Workspace " + b62(pickOther+4)},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("shows %+v, want %+v", got, want)

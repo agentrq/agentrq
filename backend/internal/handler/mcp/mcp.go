@@ -381,7 +381,7 @@ func (h *handler) streamableHandler() http.Handler {
 			// It lapsed since the check above, which did identify the user.
 			claims = &auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: userID}}
 		}
-		h.serveWorkspace(w, r, workspaceID, claims)
+		h.serveWorkspace(w, r, workspaceID, claims, refuseForbidden)
 	})
 }
 
@@ -399,13 +399,23 @@ func logCall(r *http.Request) {
 	ev.Msg("MCP call")
 }
 
+func refuseForbidden(w http.ResponseWriter) {
+	sendJSONRPCError(w, "situational security: forbidden", jsonrpc.CodeInvalidRequest, http.StatusForbidden)
+}
+
 // serveWorkspace hands a request whose token was checked to the workspace
 // server, once its user is found to still reach the workspace: GET (the push
 // stream), POST (messages) and DELETE, through its Streamable HTTP handler.
-func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims) {
+// noAccess answers a user who no longer does.
+func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims, noAccess func(http.ResponseWriter)) {
 	userID := claims.Subject
-	if ok, err := h.crud.CheckWorkspaceAccess(r.Context(), workspaceID, userID); err != nil || !ok {
-		sendJSONRPCError(w, "situational security: forbidden", jsonrpc.CodeInvalidRequest, http.StatusForbidden)
+	ok, err := h.crud.CheckWorkspaceAccess(r.Context(), workspaceID, userID)
+	if err != nil {
+		refuseForbidden(w)
+		return
+	}
+	if !ok {
+		noAccess(w)
 		return
 	}
 
@@ -763,6 +773,20 @@ func (h *handler) oauthTokenHandler(bound func(*http.Request) int64) http.Handle
 		if !allowed {
 			http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 			return
+		}
+
+		// RFC 6749 §4.1.2: a code is used once. Last, so that a request refused
+		// above does not spend it.
+		if grantType == "authorization_code" {
+			first, err := h.crud.RedeemOAuthCode(r.Context(), claims.ID)
+			if err != nil {
+				http.Error(w, `{"error": "server_error"}`, http.StatusInternalServerError)
+				return
+			}
+			if !first {
+				http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
+				return
+			}
 		}
 
 		accessToken, err := h.tokenSvc.CreateMCPToken(userID, workspaceIDBase62, "access")

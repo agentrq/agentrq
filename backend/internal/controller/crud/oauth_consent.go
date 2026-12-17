@@ -6,8 +6,10 @@ package crud
 
 import (
 	"context"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
+	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -18,6 +20,21 @@ type OAuthConsentController interface {
 	// ones CheckWorkspaceAccess allows, less the archived, most recently
 	// active first.
 	ListConsentWorkspaces(ctx context.Context, userID string) ([]entity.ConsentWorkspace, error)
+	// RedeemOAuthCode reports whether the authorization code with this ID is
+	// redeemed for the first time, on any instance. One with no ID never is.
+	RedeemOAuthCode(ctx context.Context, codeID string) (bool, error)
+}
+
+// keepRedeemedCodes outlasts an authorization code, which lives two minutes,
+// with room for clocks that differ between instances.
+const keepRedeemedCodes = time.Hour
+
+func (c *controller) RedeemOAuthCode(ctx context.Context, codeID string) (bool, error) {
+	if codeID == "" {
+		return false, nil
+	}
+	now := time.Now()
+	return c.repository.RedeemOAuthCode(ctx, model.OAuthCodeRedemption{CodeID: codeID, RedeemedAt: now}, now.Add(-keepRedeemedCodes))
 }
 
 func (c *controller) ListConsentWorkspaces(ctx context.Context, userID string) ([]entity.ConsentWorkspace, error) {

@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -46,11 +47,33 @@ func TestStatic_TheWorkspaceIsTheTokens(t *testing.T) {
 
 	for _, url := range []string{"http://localhost/mcp/workspace", "http://localhost/mcp/workspace/", "http://mcp.example.com/mcp/workspace", "http://mcp.example.com/mcp/workspace/"} {
 		crud.seen = nil
-		if w := serveStatic(mux, url, mintWorkspaceToken(t, streamWorkspaceID, "access"), initializeBody); w.Code != http.StatusForbidden {
-			t.Errorf("%s = %d, want the refused access check's 403", url, w.Code)
+		if w := serveStatic(mux, url, mintWorkspaceToken(t, streamWorkspaceID, "access"), initializeBody); w.Code != http.StatusUnauthorized {
+			t.Errorf("%s = %d, want the refused access check's 401", url, w.Code)
 		}
 		if len(crud.seen) != 1 || crud.seen[0] != streamWorkspace {
 			t.Errorf("%s checked access to %v, want only %d", url, crud.seen, streamWorkspace)
+		}
+	}
+}
+
+// A client whose workspace is gone is sent to sign in again, where the person
+// can choose another; a failed check says nothing about the workspace.
+func TestStatic_AGoneWorkspaceIsAChallenge(t *testing.T) {
+	const own = "http://localhost/mcp/" + "workspace"
+	for name, c := range map[string]struct {
+		crud      *accessCrud
+		url, says string
+		status    int
+		challenge bool
+	}{
+		"gone":                 {&accessCrud{}, own, msgWorkspaceGone, http.StatusUnauthorized, true},
+		"a failed check":       {&accessCrud{err: errors.New("database down")}, own, "forbidden", http.StatusForbidden, false},
+		"gone, on the old URL": {&accessCrud{}, "http://localhost/mcp/" + streamWorkspaceID, "forbidden", http.StatusForbidden, false},
+	} {
+		mux, _ := streamRouter(t, streamTokens, c.crud)
+		w := serveStatic(mux, c.url, mintWorkspaceToken(t, streamWorkspaceID, "access"), initializeBody)
+		if w.Code != c.status || !strings.Contains(w.Body.String(), c.says) || (w.Header().Get("WWW-Authenticate") != "") != c.challenge {
+			t.Errorf("%s: = %d %s, challenge %q", name, w.Code, w.Body, w.Header().Get("WWW-Authenticate"))
 		}
 	}
 }

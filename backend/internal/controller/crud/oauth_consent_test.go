@@ -9,6 +9,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/data/model"
@@ -51,5 +52,30 @@ func TestListConsentWorkspacesFailures(t *testing.T) {
 		if got, err := c.ListConsentWorkspaces(context.Background(), monoflake.ID(42).String()); !errors.Is(err, down) || got != nil {
 			t.Errorf("answered %+v, %v, want the failure", got, err)
 		}
+	}
+}
+
+type redeemRepo struct {
+	base.Repository
+	got     []model.OAuthCodeRedemption
+	expired time.Time
+}
+
+func (r *redeemRepo) RedeemOAuthCode(_ context.Context, redemption model.OAuthCodeRedemption, expired time.Time) (bool, error) {
+	r.got, r.expired = append(r.got, redemption), expired
+	return true, nil
+}
+
+func TestRedeemOAuthCode(t *testing.T) {
+	repo := &redeemRepo{}
+	c := &controller{repository: repo}
+	if first, err := c.RedeemOAuthCode(context.Background(), ""); first || err != nil || len(repo.got) != 0 {
+		t.Errorf("a code with no ID: %v, %v, stored %v", first, err, repo.got)
+	}
+	if first, err := c.RedeemOAuthCode(context.Background(), "code-1"); !first || err != nil {
+		t.Errorf("= %v, %v", first, err)
+	}
+	if len(repo.got) != 1 || repo.got[0].CodeID != "code-1" || time.Since(repo.got[0].RedeemedAt) > time.Minute || repo.got[0].RedeemedAt.Sub(repo.expired) != keepRedeemedCodes {
+		t.Errorf("stored %+v, expiring those before %v", repo.got, repo.expired)
 	}
 }
