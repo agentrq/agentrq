@@ -60,11 +60,10 @@ export const CONFIG_HELP = {
   'network.clientIpHeader': 'The header a trusted proxy puts the client\'s address in: X-Real-IP, X-Forwarded-For (read from the right) or CF-Connecting-IP.',
 
   ssl: 'HTTPS certificates the server obtains and renews on its own.',
-  'ssl.enabled': 'Serves HTTPS with certificates obtained and renewed automatically. Off when a proxy in front ends HTTPS.',
+  'ssl.enabled': 'Serves HTTPS with certificates obtained and renewed automatically, which needs port 80 open to the internet. Off when a proxy in front ends HTTPS.',
   'ssl.cacheDir': 'The folder certificates are kept in on each instance.',
   'ssl.letsencryptEmail': 'The contact address for the certificate account, which is told about renewal problems.',
-  'ssl.cloudflareApiToken': 'A Cloudflare API token that proves you own the domain through DNS when a certificate is obtained.',
-  'ssl.s3': 'A private bucket certificates are shared through, so several instances use one certificate instead of each obtaining its own. Separate from the S3 section.',
+  'ssl.s3': 'A private bucket certificates are shared through, so several instances use one certificate instead of each obtaining its own. Needed with several instances behind a load balancer. Separate from the S3 section.',
   'ssl.s3.enabled': 'Looks for a certificate in the bucket before obtaining one, and saves each new one there.',
   'ssl.s3.endpoint': 'The address of the S3-compatible store.',
   'ssl.s3.accessKey': 'The access key for the bucket.',
