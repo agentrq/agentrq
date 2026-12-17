@@ -4,6 +4,10 @@
 
 package crud
 
+// ErrNoAccountInRegion is a sign-in by someone with no account on this
+// region's server, who did not choose to sign up in it.
+const ErrNoAccountInRegion err = "there is no account for you in this region"
+
 type (
 	// Region is one a person can choose, by the id in its host names.
 	Region struct {

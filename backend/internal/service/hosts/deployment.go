@@ -56,6 +56,16 @@ func (d Deployment) DefaultAppURL() string {
 	return d.scheme() + d.host("app")
 }
 
+// RegionAppURL is the web app's in a region, this one's included; none where
+// regions have no hosts of their own.
+func (d Deployment) RegionAppURL(region string) string {
+	if region == d.Region {
+		return d.AppURL()
+	}
+	d.Region = region
+	return d.DefaultAppURL()
+}
+
 // OwnHosts are the hosts of the app and CoreMCP; none for a local domain.
 func (d Deployment) OwnHosts() []string {
 	if !d.hasMCPHosts() {

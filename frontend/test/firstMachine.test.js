@@ -18,6 +18,7 @@ describe('firstMachineLanding', () => {
     expect(await firstMachineLanding(HOME, OPENING, none())).toBe('/machines')
     expect(await firstMachineLanding(HOME, SIGN_IN, none())).toBe('/machines')
     expect(await firstMachineLanding(HOME, SIGN_IN, vi.fn().mockResolvedValue(null))).toBe('/machines')
+    expect(await firstMachineLanding(HOME, { path: '/signup', matched: [{}] }, none())).toBe('/machines')
   })
 
   it('leaves an account with a machine on the page it asked for', async () => {

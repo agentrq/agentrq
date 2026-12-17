@@ -538,6 +538,10 @@ func New(cfg Config) (*App, error) {
 	telemetryCtrl := telemetry.New(telemetryParams(cfg.Telemetry, db, pubsubSvc, metricsRegisterer, addOnToolLabels(addOns)))
 	startTelemetry(appCtx, telemetryCtrl)
 	base.SetHooks(addOnHooks(addon.Registered()))
+	var ownRegion string
+	if cfg.RegionCtrl != nil {
+		ownRegion = cfg.RegionCtrl.Regions().Current
+	}
 	crudCtrl := crud.New(crud.Params{
 		IDGen:            ids,
 		Repository:       repo,
@@ -561,6 +565,7 @@ func New(cfg Config) (*App, error) {
 		MemoryPeers:        teamview.MemoryPeersFor(repo),
 		AddOns:             addOnCrud(addOns),
 		License:            cfg.LicenseSvc,
+		Region:             ownRegion,
 	})
 	// Its workers stop with the app context; what is still queued then
 	// stays on disk, and is pushed after the next start.

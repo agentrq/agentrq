@@ -10,7 +10,7 @@
  * than on a page of workspaces none of which can start.
  *
  * Only on arrival: the home page as the first page the app opens, or straight
- * from the sign-in page. Going there later is a choice and is left alone. A
+ * from the sign-in or sign-up page. Going there later is a choice and is left alone. A
  * failed read is not "no machines", so it keeps the page that was asked for.
  */
 
@@ -18,7 +18,7 @@ import * as api from '../api'
 
 export async function firstMachineLanding(to, from, fetchMachines = api.fetchMachines) {
   if (to.path !== '/') return undefined
-  if (from.matched.length > 0 && from.path !== '/login') return undefined
+  if (from.matched.length > 0 && from.path !== '/login' && from.path !== '/signup') return undefined
   try {
     const machines = (await fetchMachines())?.machines ?? []
     return machines.length === 0 ? '/machines' : undefined

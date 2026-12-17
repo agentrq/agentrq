@@ -76,6 +76,9 @@ type (
 		AddOns AddOns
 		// License limits the accounts a sign-in may create; nil, none.
 		License license.Limiter
+		// Region is the one this server is in, where an account is made only
+		// for who chose it; empty without regions.
+		Region string
 	}
 
 	// TaskAgentNames is the part of the taskagent controller a task's
@@ -128,6 +131,7 @@ type (
 		pubsub     pubsub.Service
 		limiter    ratelimit.Limiter
 		license    license.Limiter
+		region     string
 
 		skillStorage storage.Service
 		panoStorage  storage.Service
@@ -196,6 +200,7 @@ func New(p Params) Controller {
 		memoryPeers:      p.MemoryPeers,
 		addOns:           p.AddOns,
 		license:          p.License,
+		region:           p.Region,
 	}
 }
 

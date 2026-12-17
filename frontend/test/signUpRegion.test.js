@@ -1,0 +1,213 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
+
+/**
+ * Signing up and in on a server with regions: the region is chosen before any
+ * provider is offered, and someone with no account here is shown the others.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp } from 'vue'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import LoginView from '../src/views/LoginView.vue'
+import { lastRegion, readRegions } from '../src/utils/regions'
+
+const US = { id: 'us', name: 'United States', appUrl: 'https://us.app.test' }
+const EU = { id: 'eu', name: 'Europe', appUrl: 'https://eu.app.test' }
+const inUS = { regions: [US, EU], region: 'us', githubLoginEnabled: true }
+
+describe('readRegions', () => {
+  it('is empty without regions', () => {
+    const none = { current: null, all: [], others: [] }
+    expect(readRegions(undefined)).toEqual(none)
+    expect(readRegions({ regions: [], region: '' })).toEqual(none)
+    expect(readRegions({ regions: [EU], region: 'us' })).toEqual(none)
+  })
+
+  it('leaves out another region that has no address', () => {
+    const own = { ...US, appUrl: '' }
+    expect(readRegions({ regions: [own, EU, { id: 'ap', name: 'Asia', appUrl: '' }], region: 'us' }))
+      .toEqual({ current: own, all: [own, EU], others: [EU] })
+  })
+})
+
+describe('lastRegion', () => {
+  it('reads the hint among other cookies', () => {
+    expect(lastRegion('a=b; agentrq_region=eu-1; c=d')).toBe('eu-1')
+    expect(lastRegion('agentrq_region=us')).toBe('us')
+  })
+
+  it.each(['', 'not_agentrq_region=eu', 'agentrq_region=<b>'])('is empty for %j', (cookies) => {
+    expect(lastRegion(cookies)).toBe('')
+  })
+})
+
+const settle = () => new Promise((r) => setTimeout(r, 0))
+const text = (el) => el?.textContent.replace(/\s+/g, ' ').trim()
+const providers = (el) => [...el.querySelectorAll('a[href*="/auth/"]')].map((a) => a.getAttribute('href'))
+const picked = (el) => el.querySelector('input:checked')?.value
+let app
+let router
+let assign
+
+async function open(path, config = inUS) {
+  vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ json: () => Promise.resolve(config) })))
+  router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/login', component: LoginView },
+      { path: '/signup', component: LoginView, props: { signUp: true } },
+      { path: '/admin/login', component: LoginView, props: { admin: true } },
+    ],
+  })
+  await router.push(path)
+  const el = document.body.appendChild(document.createElement('div'))
+  app = createApp(RouterView)
+  app.use(router)
+  app.mount(el)
+  await settle()
+  return el
+}
+
+async function choose(el, id) {
+  if (id) {
+    const input = el.querySelector(`[data-test="region-${id}"] input`)
+    input.checked = true
+    input.dispatchEvent(new Event('change'))
+    await settle()
+  }
+  el.querySelector('[data-test="region-chooser"]').dispatchEvent(new Event('submit', { cancelable: true }))
+  await settle()
+  await settle()
+}
+
+beforeEach(() => {
+  document.body.innerHTML = ''
+  vi.stubGlobal('EventSource', class { close() {} })
+  assign = vi.fn()
+  vi.stubGlobal('location', { origin: 'https://us.app.test', assign })
+})
+afterEach(() => {
+  app?.unmount()
+  document.cookie = 'agentrq_region=; max-age=0'
+  vi.unstubAllGlobals()
+})
+
+describe('the sign-up page with regions', () => {
+  it('asks for the region before it offers a provider, and picks none itself', async () => {
+    const el = await open('/signup')
+    expect(text(el.querySelector('legend'))).toBe('Choose your region')
+    expect(providers(el)).toEqual([])
+    expect(picked(el)).toBeUndefined()
+
+    await choose(el)
+    expect(text(el.querySelector('[data-test="field-error"]'))).toBe('Choose a region to continue.')
+    await choose(el, 'us')
+    expect(el.querySelector('[data-test="field-error"]')).toBeNull()
+  })
+
+  it('signs up here through every provider, and returns where the person was going', async () => {
+    const back = encodeURIComponent('https://us.app.test/invite')
+    const el = await open(`/signup?redirect_url=${back}`, { ...inUS, oauth2Providers: [{ id: 'okta', name: 'Okta', iconUrl: '' }] })
+    await choose(el, 'us')
+    expect(text(el.querySelector('[data-test="sign-up-region"]'))).toContain('Region: United States')
+    expect(providers(el)).toEqual(['google', 'github', 'oauth2/okta'].map((p) => `/api/v1/auth/${p}/login?redirect_url=${back}&region=us`))
+    expect(document.activeElement).toBe(el.querySelector('a[href*="/auth/"]'))
+    expect(assign).not.toHaveBeenCalled()
+  })
+
+  it('lets the choice be changed, keeping it picked', async () => {
+    const el = await open('/signup?region=us')
+    el.querySelector('[aria-label="Change region"]').click()
+    await settle()
+    await settle()
+    expect(router.currentRoute.value.fullPath).toBe('/signup')
+    expect(picked(el)).toBe('us')
+    expect(document.activeElement).toBe(el.querySelector('input:checked'))
+  })
+
+  it("opens another region's own sign-up page", async () => {
+    const el = await open('/signup')
+    await choose(el, 'eu')
+    expect(assign).toHaveBeenCalledWith('https://eu.app.test/signup?region=eu')
+    expect(providers(el)).toEqual([])
+  })
+
+  it('starts on the region last used, or the one in the address', async () => {
+    document.cookie = 'agentrq_region=eu'
+    expect(picked(await open('/signup'))).toBe('eu')
+    app.unmount()
+    document.cookie = 'agentrq_region=gone'
+    expect(picked(await open('/signup'))).toBeUndefined()
+    app.unmount()
+    expect(picked(await open('/signup?region=eu'))).toBe('eu')
+  })
+})
+
+describe('the sign-in page with regions', () => {
+  it('makes no account, and links to the page that does', async () => {
+    const el = await open('/login?redirect_url=/invite')
+    expect(providers(el).every((href) => !href.includes('region='))).toBe(true)
+    const link = el.querySelector('[data-test="other-page"] a')
+    expect(text(link)).toBe('Create an account')
+    expect(link.getAttribute('href')).toBe('/signup?redirect_url=https://us.app.test/invite')
+  })
+
+  it('sends someone with no account here to the other regions', async () => {
+    const el = await open('/login?error=noAccountInRegion')
+    const panel = el.querySelector('[data-test="no-account"]')
+    expect([...panel.querySelectorAll('p')].map(text)).toEqual(['No account in United States', 'If your account is in another region, sign in there.'])
+    expect(text(panel.querySelector('li'))).toBe('Sign in to Europe')
+    expect([...panel.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['https://eu.app.test/login'])
+
+    el.querySelector('[data-test="other-page"] a').click()
+    await settle()
+    await settle()
+    expect(el.querySelector('[data-test="no-account"]')).toBeNull()
+    expect(el.querySelector('[data-test="region-chooser"]')).not.toBeNull()
+  })
+
+  it('names no other region when there is none', async () => {
+    const el = await open('/login?error=noAccountInRegion', { regions: [US], region: 'us' })
+    expect([...el.querySelectorAll('[data-test="no-account"] p')].map(text)).toEqual(['No account in United States', 'Create one, or sign in with another account.'])
+  })
+
+  it('offers the region last used when it is another one', async () => {
+    document.cookie = 'agentrq_region=eu'
+    const el = await open('/login')
+    const line = el.querySelector('[data-test="last-region"]')
+    expect(text(line)).toBe('You last used Europe. Sign in there')
+    expect(line.querySelector('a').getAttribute('href')).toBe('https://eu.app.test/login')
+    app.unmount()
+    document.cookie = 'agentrq_region=us'
+    expect((await open('/login')).querySelector('[data-test="last-region"]')).toBeNull()
+  })
+
+  it("leaves the operator's page alone", async () => {
+    document.cookie = 'agentrq_region=eu'
+    const el = await open('/admin/login?error=noAccountInRegion')
+    for (const part of ['no-account', 'last-region', 'other-page', 'sign-up-region']) {
+      expect(el.querySelector(`[data-test="${part}"]`)).toBeNull()
+    }
+    expect(el.querySelector('input[type=password]')).not.toBeNull()
+  })
+})
+
+describe('without regions', () => {
+  it('signs up straight away', async () => {
+    const el = await open('/signup', { regions: [], region: '' })
+    expect(el.querySelector('[data-test="region-chooser"]')).toBeNull()
+    expect(providers(el)).toEqual(['/api/v1/auth/google/login'])
+    expect(text(el.querySelector('[data-test="other-page"]'))).toBe('Already have an account? Sign in')
+  })
+
+  it('leaves the sign-in page as it was', async () => {
+    document.cookie = 'agentrq_region=eu'
+    const el = await open('/login?error=noAccountInRegion', { regions: [], region: '' })
+    for (const part of ['no-account', 'last-region', 'other-page']) {
+      expect(el.querySelector(`[data-test="${part}"]`)).toBeNull()
+    }
+    expect(el.querySelector('[role=alert]')).toBeNull()
+  })
+})

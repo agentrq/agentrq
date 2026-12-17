@@ -145,6 +145,7 @@ export const routes = [
   { path: '/workflows/:id', component: () => import('./views/WorkflowDetailView.vue'), meta: { remount: true } },
 
   { path: '/login', component: () => import('./views/LoginView.vue'), meta: { public: true } },
+  { path: '/signup', component: () => import('./views/LoginView.vue'), props: { signUp: true }, meta: { public: true } },
   // Public, so the guard lets it through while everything else is refused.
   { path: LOCKED_PATH, component: () => import('./views/LicenseLockedView.vue'), meta: { public: true } }
 ]

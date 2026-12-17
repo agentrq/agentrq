@@ -90,6 +90,9 @@ type authPathCrud struct {
 	err error
 	// sawEmail is the email the last FindOrCreateUser was asked for.
 	sawEmail string
+	// sawSignUpRegion and sawRoot are what it was asked for with it.
+	sawSignUpRegion string
+	sawRoot         bool
 	// signIns is every sign-in and sign-out counted.
 	signIns []entity.RecordSignInRequest
 }
@@ -99,7 +102,7 @@ func (m *authPathCrud) RecordSignIn(_ context.Context, req entity.RecordSignInRe
 }
 
 func (m *authPathCrud) FindOrCreateUser(_ context.Context, req entity.FindOrCreateUserRequest) (*entity.FindOrCreateUserResponse, error) {
-	m.sawEmail = req.Email
+	m.sawEmail, m.sawSignUpRegion, m.sawRoot = req.Email, req.SignUpRegion, req.Root
 	if m.err != nil {
 		return nil, m.err
 	}
