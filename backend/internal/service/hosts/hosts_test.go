@@ -378,6 +378,7 @@ func TestSignInOrigin(t *testing.T) {
 		{"home: anyone's", home, "app.example.com.evil.test", ""},
 		{"another region", Deployment{Domain: "example.com", BaseURL: "https://eu.app.example.com", Region: "eu"}, "eu.app.example.com", ""},
 		{"no regions", Deployment{Domain: "example.com", BaseURL: "https://app.example.com"}, "app.example.com", ""},
+		{"no regions, home set", Deployment{Domain: "example.com", BaseURL: "https://app.example.com", Home: true}, "app.example.com", ""},
 	} {
 		if got := tt.d.SignInOrigin(tt.host); got != tt.want {
 			t.Errorf("%s: SignInOrigin(%q) = %q, want %q", tt.name, tt.host, got, tt.want)
@@ -397,6 +398,8 @@ func TestSignInURLs(t *testing.T) {
 			[]string{"https://app.example.com", "https://us.app.example.com"}},
 		{"another region", Deployment{Domain: "example.com", BaseURL: "https://eu.app.example.com", Region: "eu"}, []string{"https://eu.app.example.com"}},
 		{"no regions", Deployment{Domain: "example.com", BaseURL: "https://app.example.com"}, []string{"https://app.example.com"}},
+		{"no regions, home set", Deployment{Domain: "example.com", BaseURL: "https://agentrq.example.org", Home: true}, []string{"https://agentrq.example.org"}},
+		{"another region at an address of its own", Deployment{Domain: "example.com", BaseURL: "https://agentrq.example.eu", Region: "eu"}, []string{"https://agentrq.example.eu"}},
 	} {
 		if got := tt.d.SignInURLs(); !slices.Equal(got, tt.want) {
 			t.Errorf("%s: SignInURLs() = %q, want %q", tt.name, got, tt.want)

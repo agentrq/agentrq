@@ -422,6 +422,7 @@ func TestProvidersSendTheCallbackTheyWereGiven(t *testing.T) {
 	}{
 		{"google", NewGoogle("cid", "secret", "https://us.app.example.com/cb"), googleToken, googleUser, `{"id":"g-1","email":"g@example.com","verified_email":true}`},
 		{"github", NewGitHub("cid", "secret", "https://us.app.example.com/cb"), githubToken, githubUser, `{"id":42,"login":"octo","email":"octo@example.com"}`},
+		{"oauth2", NewOAuth2(validProvider(), "https://us.app.example.com/cb"), "gitlab.example/oauth/token", "gitlab.example/oauth/userinfo", `{"sub":"o-1","email":"o@example.com","email_verified":true}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			u, err := url.Parse(tt.svc.GetAuthURL("st", at))
