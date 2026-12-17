@@ -6,6 +6,7 @@ package supervisor
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -257,6 +258,16 @@ func TestTrustThatCannotBePassedOnSaysWhy(t *testing.T) {
 	mkdirs(t, filepath.Join(marker, "in the way"))
 	if agents, err := inheritTrust(nil, home, from, top, top); err == nil || agents != nil {
 		t.Errorf("a folder where the marker goes: %v, %v", agents, err)
+	}
+}
+
+func TestTrustIsNotPassedOnThroughADotDotPath(t *testing.T) {
+	home := trustHome(t)
+	from, top := forkFolders(t, home)
+	for _, pair := range [][2]string{{dotDotDir(t), top}, {from, dotDotDir(t)}} {
+		if agents, err := inheritTrust(nil, home, pair[0], pair[1], pair[1]); !errors.Is(err, ErrBadFork) || agents != nil {
+			t.Errorf("%v: %v, %v", pair, agents, err)
+		}
 	}
 }
 

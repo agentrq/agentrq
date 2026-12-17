@@ -66,6 +66,10 @@ func (s *Supervisor) passOnTrust(sess *Session, fork *wire.ForkSpec, forks strin
 func inheritTrust(env []string, home, from, dir, top string) (agents []string, err error) {
 	// Both agents look a folder up by its real path.
 	from, dir, top = realPath(from), realPath(dir), realPath(top)
+	// The launch refused ".." as it was sent; a link can still lead to one.
+	if strings.Contains(from, "..") || strings.Contains(dir, "..") {
+		return nil, fmt.Errorf("%w: from=%q dir=%q contains \"..\"", ErrBadFork, from, dir)
+	}
 	cursor, cursorErr := inheritCursorTrust(env, home, from, dir, top)
 	if cursor {
 		agents = append(agents, "Cursor")
