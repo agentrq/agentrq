@@ -223,7 +223,7 @@ docker compose restart postgres
 A proxy on the same host reaches the server over loopback (`localhost` or
 `127.0.0.1`), and the MCP endpoints refuse that for any other host name.
 Proxy to the host's own network address instead. See
-[the nginx example](SETUP_PRODUCTION.md#reverse-proxy-setup-nginx-example).
+[Behind a load balancer or proxy](SETUP_PRODUCTION.md#behind-a-load-balancer-or-proxy).
 
 ### Regions
 

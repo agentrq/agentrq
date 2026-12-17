@@ -8,7 +8,7 @@
 - [ ] Google OAuth2 credentials created
 - [ ] PostgreSQL database (external or Docker Compose service)
 - [ ] Backup strategy planned
-- [ ] SSL/TLS ready (Let's Encrypt automatic or manual)
+- [ ] Ports 80 and 443 of the server reachable from the internet (it obtains its own certificate)
 
 ## Production Setup
 
@@ -66,6 +66,9 @@ docker compose --profile postgres up -d
 
 ### 3. Configure TLS/SSL
 
+The server serves HTTP and HTTPS itself, and obtains and renews its own
+certificate from Let's Encrypt. Nothing needs to run in front of it.
+
 Edit `.env`:
 ```env
 PORT=80
@@ -75,7 +78,29 @@ AGENTRQ_DOMAIN=your-domain.com
 AGENTRQ_BASE_URL=https://app.your-domain.com
 ```
 
-**Important**: `app.<domain>` and `mcp.<domain>` must both point at this server, with ports 80 and 443 publicly accessible. Let's Encrypt checks each name over port 80 (HTTP-01), when the certificate is first obtained and at every renewal. With another `PORT`, forward public port 80 to it. The server does not start when it can't listen on `PORT`. No DNS provider token is needed: `AGENTRQ_SSL_CLOUDFLARE_API_TOKEN` is no longer used.
+- **DNS.** Point `app.your-domain.com` and `mcp.your-domain.com` at this
+  server. With [regions](#regions-optional), each region's own names instead.
+  The certificate names exactly these hosts: no wildcard record or wildcard
+  certificate is needed.
+- **Ports 80 and 443**, both reachable from the internet. HTTPS is served on
+  443. `PORT` serves plain HTTP: it answers Let's Encrypt, which checks each
+  name over port 80 (HTTP-01) when the certificate is first obtained and at
+  every renewal, and redirects everything else to HTTPS. With another `PORT`,
+  forward public port 80 to it. The server does not start when it can't listen
+  on `PORT` or on 443.
+- **With Docker Compose, publish 443 too.** `docker-compose.yml` publishes only
+  `PORT`, so add 443 to the `agentrq` service's `ports`:
+
+  ```yaml
+  ports:
+    - "${PORT:-2026}:${PORT:-2026}"
+    - "443:443"
+  ```
+
+  Keep Docker's default bridge network. With `network_mode: host`, the image's
+  user may not bind ports below 1024, and the server does not start.
+- No DNS provider token is needed: `AGENTRQ_SSL_CLOUDFLARE_API_TOKEN` is no
+  longer used.
 
 **Old workspace URLs.** Workspaces once had a host each, `<id>.mcp.<domain>`. Every workspace is now at `https://mcp.<domain>/mcp/workspace`. The built-in certificate does not name the old hosts, so an agent still on one fails at the TLS handshake. Behind a proxy that still answers TLS for them and passes the host on, it gets a 410 that names the new URL. Either way, start the agent again from its workspace's page to give it the new URL.
 
@@ -173,7 +198,7 @@ AGENTRQ_REGION_HOME=true       # in the home region only; false elsewhere
 - **Leave `AGENTRQ_BASE_URL` unset**, and the server uses its region's app
   host. A base URL at another region's host, `app.example.com` in a region
   that is not home included, stops the server at start.
-- **Behind a proxy that ends TLS, set `AGENTRQ_COOKIE_SECURE=true`**, or the
+- **Behind a load balancer that ends TLS, set `AGENTRQ_COOKIE_SECURE=true`**, or the
   server hands out `http://` addresses. With `AGENTRQ_SSL_ENABLED=true` it
   already uses `https://`.
 - **Give each region secrets of its own** (`AGENTRQ_AUTH_JWT_SECRET`,
@@ -197,19 +222,14 @@ each of those names must reach that region from the internet, as above. When
 regions share one certificate bucket, each region keeps its certificate in a
 folder of its own, so their renewals do not overwrite each other.
 
-Behind your own proxy, its certificate must name the same hosts.
+Behind a load balancer that ends TLS, its certificate must name the same hosts.
 
-### 4. Proxy
+### 4. Ports
 
-Each region's proxy serves that region's names. For nginx, change
-`server_name` in [the example below](#reverse-proxy-setup-nginx-example):
-
-```nginx
-# the home region, us
-server_name us.app.example.com us.mcp.example.com app.example.com mcp.example.com;
-# region eu
-server_name eu.app.example.com eu.mcp.example.com;
-```
+Each region's server answers on ports 80 and 443 for its own names, as in
+[step 3 of the setup](#3-configure-tlsssl), and refuses another region's. With
+a load balancer in front of a region, send that region's names to it, port 80
+included, since Let's Encrypt checks it there.
 
 ### 5. Sign-in providers
 
@@ -269,59 +289,52 @@ region the person last signed up in, and the sign-up page starts on it.
 ### Trying regions on one machine
 
 To try two regions before giving them public DNS, run both on one machine,
-behind one nginx that ends TLS with a certificate of your own. `example.test`
-below stands for any domain that is not on the internet.
+each serving TLS itself with a certificate of your own, and each on a loopback
+address of its own, since both need port 443. `example.test` below stands for
+any domain that is not on the internet.
 
-1. Name the six hosts in `/etc/hosts`:
+1. Name the six hosts in `/etc/hosts`, the us region's (the home region's) at
+   `127.0.0.2` and eu's at `127.0.0.3`:
 
    ```
-   127.0.0.1 app.example.test mcp.example.test us.app.example.test us.mcp.example.test eu.app.example.test eu.mcp.example.test
+   127.0.0.2 app.example.test mcp.example.test us.app.example.test us.mcp.example.test
+   127.0.0.3 eu.app.example.test eu.mcp.example.test
    ```
 
-2. In one directory per region, copy `docker-compose.yml` from this
-   repository and run `bash scripts/setup.sh production` there, with
-   domain `example.test`, leaving the Google prompts empty: region `us`, home, in one, and `eu`, not home, in the
-   other. In each `.env`, set a port of its own and leave TLS to nginx:
+   Linux answers on every `127.x.x.x` address. On macOS, add the two first:
+   `sudo ifconfig lo0 alias 127.0.0.2 up` and the same for `127.0.0.3`.
 
-   ```env
-   PORT=3101                    # 3102 in eu
-   AGENTRQ_SSL_ENABLED=false
-   AGENTRQ_COOKIE_SECURE=true
-   ```
+2. In two directories, `us` and `eu`, copy `docker-compose.yml` from this
+   repository and run `bash scripts/setup.sh production` in each, with
+   domain `example.test`, leaving the Google prompts empty: region `us`, home,
+   in one, and `eu`, not home, in the other. It turns on the server's own TLS,
+   with `PORT=80`.
 
-3. Make one certificate for the six names:
+3. Make one certificate for the six names, and put it in each directory's
+   `certs/`, where the server looks for its certificate before it asks Let's
+   Encrypt. It is used while it is valid for more than 30 days, so give it 90:
 
    ```bash
-   openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout key.pem -out cert.pem \
+   openssl req -x509 -newkey rsa:2048 -nodes -days 90 -keyout key.pem -out cert.pem \
      -subj /CN=example.test -addext "subjectAltName=DNS:app.example.test,DNS:mcp.example.test,DNS:us.app.example.test,DNS:us.mcp.example.test,DNS:eu.app.example.test,DNS:eu.mcp.example.test"
+   for r in us eu; do
+     mkdir -p $r/certs && cp cert.pem $r/certs/combined.crt && cp key.pem $r/certs/combined.key
+     chmod 0777 $r/certs && chmod 0644 $r/certs/combined.*
+   done
    ```
 
-4. Give nginx one `server` block per region. Proxy to the machine's own
-   network address, such as `192.168.1.5` (`hostname -I` shows it), not to
-   `127.0.0.1` or `localhost`: the agents' MCP endpoints refuse a request that
-   reached the server over loopback for any host but `localhost`.
+4. In each copy of `docker-compose.yml`, publish the ports on the region's own
+   address, and in the eu copy rename the container, since Docker refuses a
+   second container named `agentrq`:
 
-   ```nginx
-   server {
-       listen 443 ssl;
-       server_name us.app.example.test us.mcp.example.test app.example.test mcp.example.test;
-       ssl_certificate     /path/to/cert.pem;
-       ssl_certificate_key /path/to/key.pem;
-       location / {
-           proxy_pass http://192.168.1.5:3101;    # this machine's address; 3102 in the eu block
-           proxy_http_version 1.1;
-           proxy_set_header Upgrade $http_upgrade;
-           proxy_set_header Connection "upgrade";
-           proxy_set_header Host $host;
-           proxy_set_header X-Forwarded-Proto https;
-       }
-   }
+   ```yaml
+   container_name: agentrq-eu     # eu only
+   ports:
+     - "127.0.0.3:80:80"          # 127.0.0.2 in us
+     - "127.0.0.3:443:443"
    ```
 
-5. Both copies of `docker-compose.yml` name the container `agentrq`, and
-   Docker refuses a second container by that name: in the eu directory's copy,
-   change `container_name: agentrq` to `container_name: agentrq-eu`. Then
-   start each region with `docker compose up -d` from its own directory, and
+5. Start each region with `docker compose up -d` from its own directory, and
    follow steps 5 to 7 above. The browser warns about the certificate until
    you trust `cert.pem`. Google refuses a callback on a domain that is not on
    the internet: sign in with GitHub, or with a provider added on
@@ -388,7 +401,7 @@ cp .env .env.backup
 
 ### 5. Network Security
 
-- Place behind a reverse proxy (Nginx, Traefik, Cloudflare)
+- The server ends TLS itself and needs nothing in front. A load balancer or CDN is optional, and then see [Behind a load balancer or proxy](#behind-a-load-balancer-or-proxy)
 - Rate limiting is on by default: 1200 requests per minute per address, 600 per user
 - DDoS protection is on by default: more than 200 requests in a second blocks an address for a minute
 - Behind a proxy, set `AGENTRQ_TRUSTED_PROXIES` (see [Client addresses](#client-addresses))
@@ -632,41 +645,28 @@ The server refuses to start on a negative value.
 
 The server always serves `/api/acp/v1`, the only way acp-gateway connects.
 
-`/api/acp/v1` is a WebSocket, so a reverse proxy in front of the server must:
+`/api/acp/v1` is a WebSocket, so a load balancer or proxy in front of the server must:
 
-- pass `Upgrade` and `Connection` for `/api/acp/`. The `location /` block below already does.
+- pass `Upgrade` and `Connection` for `/api/acp/`.
 - keep its read timeout above 25 seconds, since the server pings an idle socket every 25 seconds.
 - with more than one instance, send a gateway back to the same instance. A dropped connection resumes without loss only on the instance that holds it. On another instance the gateway starts over with a fresh connection, and its agent restarts.
 
-## Reverse Proxy Setup (Nginx Example)
+## Behind a Load Balancer or Proxy
 
-```nginx
-server {
-    listen 80;
-    server_name app.your-domain.com mcp.your-domain.com;
+The server needs nothing in front of it: it serves HTTPS itself (see
+[Configure TLS/SSL](#3-configure-tlsssl)). When you put a load balancer, CDN or
+reverse proxy in front all the same, it must:
 
-    location / {
-        proxy_pass http://localhost:2026;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-
-        # Increase timeouts for long-running connections
-        proxy_connect_timeout 60s;
-        proxy_send_timeout 60s;
-        proxy_read_timeout 60s;
-    }
-}
-```
-
-When nginx runs on the same host as the server, and reaches it over loopback,
-proxy to the host's own network address instead of `localhost`: the agents'
-MCP endpoints refuse a request that reached the server over loopback for any
-host but `localhost`, and answer `403 Forbidden: invalid Host header`.
+- pass the request's own `Host` on, `app.<domain>` or `mcp.<domain>`. The
+  server answers only its own hosts.
+- pass WebSockets (`Upgrade` and `Connection`), with a read timeout above 25
+  seconds, as for [native ACP](#native-acp).
+- with SSL off on the server, since the proxy ends TLS, set
+  `AGENTRQ_COOKIE_SECURE=true`, or the server hands out `http://` addresses.
+- reach the server at the host's own network address, not over loopback
+  (`localhost` or `127.0.0.1`), when it runs on the same host: the agents' MCP
+  endpoints refuse a request that reached the server over loopback for any
+  host but `localhost`, and answer `403 Forbidden: invalid Host header`.
 
 ### Client addresses
 
@@ -676,14 +676,14 @@ Behind a proxy, list the address the proxy connects from, or every client behind
 
 | Proxy | `AGENTRQ_TRUSTED_PROXIES` | `AGENTRQ_CLIENT_IP_HEADER` |
 |---|---|---|
-| nginx on the same host, server not in Docker | `127.0.0.1,::1` | `X-Real-IP` |
-| nginx on the Docker host, server in docker-compose | `172.16.0.0/12` (Docker's bridge networks) | `X-Real-IP` |
+| A proxy on the same host, server not in Docker | the address it connects from: `127.0.0.1,::1` over loopback, else the host's own | `X-Real-IP` or `X-Forwarded-For`, whichever it sets |
+| A proxy on the Docker host, server in docker-compose | `172.16.0.0/12` (Docker's bridge networks) | `X-Real-IP` or `X-Forwarded-For`, whichever it sets |
 | Cloudflare, proxied | [Cloudflare's ranges](https://www.cloudflare.com/ips/) | `CF-Connecting-IP` |
 | AWS ALB, Caddy, Traefik | the proxy's subnet | `X-Forwarded-For` |
 
 `X-Forwarded-For` is read from the right: the client is the first entry that is not a trusted proxy, since the client writes the leftmost entries itself.
 
-With no proxy, make sure the server sees the real client. Rootless Docker, `userland-proxy`, or `"iptables": false` show every client as Docker's gateway, so all of them share one limit. Use `network_mode: host`, or put a proxy in front.
+With no proxy, the usual case, make sure the server sees the real client. Rootless Docker, `userland-proxy`, or `"iptables": false` show every client as Docker's gateway, so all of them share one limit. Use Docker with its default iptables rules, or put a load balancer in front. `network_mode: host` does not suit the server's own TLS, since the image's user may not bind ports 80 and 443 there.
 
 ## Troubleshooting
 
