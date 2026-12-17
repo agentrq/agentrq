@@ -44,13 +44,8 @@ func TestClassify(t *testing.T) {
 		{"app", full, "App.Example.com:3000", Match{Kind: App, Host: "app.example.com"}},
 		{"core MCP", full, "MCP.example.com", Match{Kind: CoreMCP, Host: "mcp.example.com"}},
 
-		{"workspace", full, "qglj.mcp.example.com", Match{Kind: WorkspaceMCP, Host: "qglj.mcp.example.com", Label: "qglj", WorkspaceID: 1234567}},
-		{"workspace, upper case and port", full, "QGLJ.mcp.example.com:443", Match{Kind: WorkspaceMCP, Host: "qglj.mcp.example.com", Label: "qglj", WorkspaceID: 1234567}},
-		{"bad base36", full, "not-an-id.mcp.example.com", Match{Kind: BadWorkspaceMCP, Host: "not-an-id.mcp.example.com", Label: "not-an-id"}},
-		{"two labels", full, "a.b.mcp.example.com", Match{Kind: BadWorkspaceMCP, Host: "a.b.mcp.example.com", Label: "a.b"}},
-		{"no label", full, ".mcp.example.com", Match{Kind: BadWorkspaceMCP, Host: ".mcp.example.com"}},
-		{"base36 past int64", full, "zzzzzzzzzzzzzz.mcp.example.com", Match{Kind: BadWorkspaceMCP, Host: "zzzzzzzzzzzzzz.mcp.example.com", Label: "zzzzzzzzzzzzzz"}},
-		{"another domain's workspace", full, "1.mcp.example.org", Match{Host: "1.mcp.example.org"}},
+		{"under the MCP host", domainOnly, "qglj.mcp.example.com", Match{Kind: GoneMCP, Host: "qglj.mcp.example.com"}},
+		{"under the MCP host, whatever a wildcard allows", full, "qglj.mcp.example.com", Match{Kind: GoneMCP, Host: "qglj.mcp.example.com"}},
 
 		{"allowed IP", full, "192.168.1.5:3000", Match{Kind: Allowed, Host: "192.168.1.5"}},
 		{"allowed name", full, "agentrq.internal", Match{Kind: Allowed, Host: "agentrq.internal"}},
@@ -64,20 +59,18 @@ func TestClassify(t *testing.T) {
 		{"home: own core MCP", home, "us.mcp.example.com", Match{Kind: CoreMCP, Host: "us.mcp.example.com"}},
 		{"home: the app with no region", home, "app.example.com", Match{Kind: App, Host: "app.example.com"}},
 		{"home: core MCP with no region", home, "mcp.example.com", Match{Kind: CoreMCP, Host: "mcp.example.com"}},
-		{"home: workspace", home, "qglj.us.mcp.example.com", Match{Kind: WorkspaceMCP, Host: "qglj.us.mcp.example.com", Label: "qglj", WorkspaceID: 1234567}},
-		{"home: workspace with no region", home, "qglj.mcp.example.com", Match{Kind: WorkspaceMCP, Host: "qglj.mcp.example.com", Label: "qglj", WorkspaceID: 1234567}},
+		{"home: under its core MCP", home, "qglj.us.mcp.example.com", Match{Kind: GoneMCP, Host: "qglj.us.mcp.example.com"}},
 		{"home: another region's app", home, "eu.app.example.com", Match{Kind: OtherRegion, Host: "eu.app.example.com", Region: "eu", OwnHost: "us.app.example.com"}},
-		{"home: another region's core MCP, not workspace eu", home, "eu.mcp.example.com", Match{Kind: OtherRegion, Host: "eu.mcp.example.com", Region: "eu", OwnHost: "us.mcp.example.com"}},
-		{"home: another region's workspace", home, "qglj.eu.mcp.example.com", Match{Kind: OtherRegion, Host: "qglj.eu.mcp.example.com", Region: "eu", OwnHost: "us.mcp.example.com"}},
+		{"home: another region's core MCP, never an allowed host", home, "eu.mcp.example.com", Match{Kind: OtherRegion, Host: "eu.mcp.example.com", Region: "eu", OwnHost: "us.mcp.example.com"}},
 		{"home: an allowed host", home, "docs.example.com", Match{Kind: Allowed, Host: "docs.example.com"}},
 
 		{"not home: own app", region, "eu.app.example.com", Match{Kind: App, Host: "eu.app.example.com"}},
 		{"not home: own core MCP", region, "eu.mcp.example.com", Match{Kind: CoreMCP, Host: "eu.mcp.example.com"}},
-		{"not home: own workspace", region, "qglj.eu.mcp.example.com", Match{Kind: WorkspaceMCP, Host: "qglj.eu.mcp.example.com", Label: "qglj", WorkspaceID: 1234567}},
+		{"not home: under its core MCP", region, "qglj.eu.mcp.example.com", Match{Kind: GoneMCP, Host: "qglj.eu.mcp.example.com"}},
 		{"not home: the home's app", region, "us.app.example.com", Match{Kind: OtherRegion, Host: "us.app.example.com", Region: "us", OwnHost: "eu.app.example.com"}},
 		{"not home: the app with no region", region, "app.example.com", Match{Kind: OtherRegion, Host: "app.example.com", OwnHost: "eu.app.example.com"}},
 		{"not home: core MCP with no region", region, "mcp.example.com", Match{Kind: OtherRegion, Host: "mcp.example.com", OwnHost: "eu.mcp.example.com"}},
-		{"not home: workspace with no region", region, "qglj.mcp.example.com", Match{Kind: OtherRegion, Host: "qglj.mcp.example.com", OwnHost: "eu.mcp.example.com"}},
+		{"not home: under core MCP with no region", region, "qglj.mcp.example.com", Match{Kind: GoneMCP, Host: "qglj.mcp.example.com"}},
 		{"not home: the bare domain", region, "example.com", Match{Kind: Domain, Host: "example.com"}},
 
 		{"a region not listed", unlisted, "eu.app.example.com", Match{Host: "eu.app.example.com"}},
@@ -155,21 +148,6 @@ func TestOwnHosts(t *testing.T) {
 	}
 }
 
-// us.mcp.example.com has a workspace host's shape, and is CoreMCP's.
-func TestIsWorkspaceMCPInARegion(t *testing.T) {
-	d := Deployment{Domain: "example.com", Region: "us", Home: true}
-	for host, want := range map[string]bool{
-		"us.mcp.example.com:443":  false,
-		"mcp.example.com":         false,
-		"qglj.us.mcp.example.com": true,
-		"qglj.mcp.example.com":    true,
-	} {
-		if got := d.IsWorkspaceMCP(host); got != want {
-			t.Errorf("IsWorkspaceMCP(%q) = %v", host, got)
-		}
-	}
-}
-
 func TestURLs(t *testing.T) {
 	for _, tt := range []struct {
 		d                          Deployment
@@ -201,14 +179,13 @@ func TestURLs(t *testing.T) {
 
 func TestCertificateNames(t *testing.T) {
 	d := Deployment{Domain: "Example.com"}
-	if got, want := d.CertNames(), []string{"app.example.com", "mcp.example.com", "*.mcp.example.com"}; !slices.Equal(got, want) {
+	if got, want := d.CertNames(), []string{"app.example.com", "mcp.example.com"}; !slices.Equal(got, want) {
 		t.Errorf("CertNames = %q, want %q", got, want)
 	}
 	for host, want := range map[string]bool{
 		"APP.example.com":           true,
 		"mcp.example.com":           true,
-		"1.mcp.example.com":         true,
-		"not-an-id.mcp.example.com": true,
+		"1.mcp.example.com":         false,
 		"example.com":               false,
 		"docs.example.com":          false,
 		"evilapp.example.com":       false,
@@ -227,10 +204,10 @@ func TestCertificateNamesInARegion(t *testing.T) {
 		want    []string
 		covered map[string]bool
 	}{
-		{false, []string{"us.app.example.com", "us.mcp.example.com", "*.us.mcp.example.com"}, map[string]bool{
-			"us.app.example.com": true, "US.mcp.example.com": true, "app.example.com": false, "mcp.example.com": false, "eu.app.example.com": false,
+		{false, []string{"us.app.example.com", "us.mcp.example.com"}, map[string]bool{
+			"us.app.example.com": true, "US.mcp.example.com": true, "app.example.com": false, "mcp.example.com": false, "eu.app.example.com": false, "1.us.mcp.example.com": false,
 		}},
-		{true, []string{"us.app.example.com", "app.example.com", "mcp.example.com", "*.us.mcp.example.com", "*.mcp.example.com"}, map[string]bool{
+		{true, []string{"us.app.example.com", "app.example.com", "us.mcp.example.com", "mcp.example.com"}, map[string]bool{
 			"us.app.example.com": true, "us.mcp.example.com": true, "app.example.com": true, "mcp.example.com": true, "eu.app.example.com": false,
 		}},
 	} {
@@ -249,26 +226,17 @@ func TestCertificateNamesInARegion(t *testing.T) {
 // What a request's host looks like, whatever the configured domain.
 func TestRequestHost(t *testing.T) {
 	for _, tt := range []struct {
-		host           string
-		mcp, workspace bool
-		id             int64
-		origin         string
+		host   string
+		mcp    bool
+		origin string
 	}{
-		{"app.example.com", false, false, 0, "http://app.example.com"},
-		{"localhost:3000", false, false, 0, "http://localhost:3000"},
-		{"mcp.example.com", true, false, 0, "https://mcp.example.com"},
-		{"qglj.mcp.example.com:443", true, true, 1234567, "https://qglj.mcp.example.com:443"},
-		{"zz!.mcp.example.com", true, true, 0, "https://zz!.mcp.example.com"},
-		{"1.mcp", false, false, 0, "http://1.mcp"},
+		{"app.example.com", false, "http://app.example.com"},
+		{"localhost:3000", false, "http://localhost:3000"},
+		{"mcp.example.com", true, "https://mcp.example.com"},
+		{"us.mcp.example.com:443", true, "https://us.mcp.example.com:443"},
 	} {
 		if got := IsMCP(tt.host); got != tt.mcp {
 			t.Errorf("IsMCP(%q) = %v", tt.host, got)
-		}
-		if got := IsWorkspaceMCP(tt.host); got != tt.workspace {
-			t.Errorf("IsWorkspaceMCP(%q) = %v", tt.host, got)
-		}
-		if got := WorkspaceID(tt.host); got != tt.id {
-			t.Errorf("WorkspaceID(%q) = %d, want %d", tt.host, got, tt.id)
 		}
 		if got := Origin(tt.host, false); got != tt.origin {
 			t.Errorf("Origin(%q) = %q, want %q", tt.host, got, tt.origin)

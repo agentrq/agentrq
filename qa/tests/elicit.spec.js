@@ -48,8 +48,8 @@ async function askOverHTTP(page, workspace, signal) {
   const task = await createTask(page, workspace.id, unique('a task with a question'))
   const origin = `http://localhost:${apiPort}`
   const token = await workspaceToken(page, workspace.id)
-  const session = await openSession(origin, workspace.id, token)
-  const asked = mcpPost(origin, workspace.id, token, {
+  const session = await openSession(origin, token)
+  const asked = mcpPost(origin, token, {
     jsonrpc: '2.0', id: 2, method: 'tools/call',
     params: { name: 'task', arguments: { action: 'elicit', payload: { taskId: task.id, message: 'Open the link.', mode: 'url', url: 'https://example.com/', timeoutSeconds: 3600 } } },
   }, { session, signal }).catch((err) => err)

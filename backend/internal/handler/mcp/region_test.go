@@ -32,18 +32,16 @@ func TestATokenOfAnotherRegionIsToldItsURL(t *testing.T) {
 	}
 	mux, served := streamRouter(t, us, &accessCrud{allowed: true})
 
-	for _, path := range []string{"/mcp/workspace", "/mcp/" + streamWorkspaceID} {
-		w := serveStatic(mux, "http://localhost"+path, mint("access"), initializeBody)
-		var got struct{ Error struct{ Message string } }
-		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusForbidden || got.Error.Message != want || w.Header().Get("WWW-Authenticate") != "" {
-			t.Errorf("%s = %d %s, challenge %q", path, w.Code, w.Body, w.Header().Get("WWW-Authenticate"))
-		}
+	w := serveStatic(mux, "http://localhost"+staticPath, mint("access"), initializeBody)
+	var got struct{ Error struct{ Message string } }
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusForbidden || got.Error.Message != want || w.Header().Get("WWW-Authenticate") != "" {
+		t.Errorf("%d %s, challenge %q", w.Code, w.Body, w.Header().Get("WWW-Authenticate"))
+	}
 
-		w = exchange(mux, path+"/oauth2/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {mint("refresh")}})
-		var grant map[string]string
-		if err := json.Unmarshal(w.Body.Bytes(), &grant); err != nil || w.Code != http.StatusUnauthorized || grant["error"] != "invalid_grant" || grant["error_description"] != want {
-			t.Errorf("%s refresh = %d %s", path, w.Code, w.Body)
-		}
+	w = exchange(mux, staticPath+"/oauth2/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {mint("refresh")}})
+	var grant map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &grant); err != nil || w.Code != http.StatusUnauthorized || grant["error"] != "invalid_grant" || grant["error_description"] != want {
+		t.Errorf("refresh = %d %s", w.Code, w.Body)
 	}
 	if served.Load() != 0 {
 		t.Error("a workspace server was opened for a token of another region")

@@ -18,12 +18,12 @@ export async function workspaceToken(page, workspaceId) {
 }
 
 /**
- * Posts one JSON-RPC message to a workspace's MCP endpoint on the backend at
- * origin. Resolves to the status, the session id the response names, and the
+ * Posts one JSON-RPC message to the MCP endpoint of the token's workspace, on
+ * the backend at origin. Resolves to the status, the session id the response names, and the
  * JSON-RPC message the body carried (SSE or plain JSON), if any.
  */
-export async function mcpPost(origin, workspaceId, token, body, { session, version = '2025-06-18', headers = {}, signal } = {}) {
-  const res = await fetch(`${origin}/mcp/${workspaceId}`, {
+export async function mcpPost(origin, token, body, { session, version = '2025-06-18', headers = {}, signal } = {}) {
+  const res = await fetch(`${origin}/mcp/workspace`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -48,13 +48,13 @@ export async function mcpPost(origin, workspaceId, token, body, { session, versi
 }
 
 /** Initializes a session the way an agent's client does, and returns its id. */
-export async function openSession(origin, workspaceId, token, version = '2025-06-18') {
-  const init = await mcpPost(origin, workspaceId, token, {
+export async function openSession(origin, token, version = '2025-06-18') {
+  const init = await mcpPost(origin, token, {
     jsonrpc: '2.0', id: 1, method: 'initialize',
     params: { protocolVersion: version, capabilities: {}, clientInfo: { name: 'agentrq-qa', version: '0' } },
   }, { version })
   if (init.status !== 200 || !init.session) throw new Error(`initialize answered ${init.status}: ${init.text}`)
-  await mcpPost(origin, workspaceId, token, { jsonrpc: '2.0', method: 'notifications/initialized' }, { session: init.session, version })
+  await mcpPost(origin, token, { jsonrpc: '2.0', method: 'notifications/initialized' }, { session: init.session, version })
   return init.session
 }
 
@@ -62,9 +62,9 @@ export async function openSession(origin, workspaceId, token, version = '2025-06
  * Opens the session's push stream and resolves once its headers are in, to
  * the status and a function reading the next SSE data line within ms.
  */
-export async function openStream(origin, workspaceId, token, session) {
+export async function openStream(origin, token, session) {
   const controller = new AbortController()
-  const res = await fetch(`${origin}/mcp/${workspaceId}`, {
+  const res = await fetch(`${origin}/mcp/workspace`, {
     headers: { Accept: 'text/event-stream', Authorization: `Bearer ${token}`, 'Mcp-Session-Id': session },
     signal: controller.signal,
   })

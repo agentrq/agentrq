@@ -141,7 +141,7 @@ export function unique(prefix) {
 // response's text.
 export async function agentSession(page, workspaceId, { client = 'agentrq-qa' } = {}) {
   const { token } = await expectOk(await page.request.get(`${API}/workspaces/${workspaceId}/token`), 'reading the workspace token')
-  const url = `/mcp/${workspaceId}?token=${encodeURIComponent(token)}`
+  const url = `/mcp/workspace?token=${encodeURIComponent(token)}`
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }
   const rpc = async (body, session, timeout) => {
     const res = await page.request.post(url, { headers: session ? { ...headers, 'mcp-session-id': session } : headers, data: body, timeout })

@@ -53,7 +53,7 @@ func startProcess(t *testing.T, tokens auth.TokenService) *process {
 // status, the session id header and the JSON-RPC message the body carried.
 func (p *process) post(t *testing.T, token, session, body string) (int, string, map[string]any) {
 	t.Helper()
-	req, _ := http.NewRequest(http.MethodPost, p.server.URL+"/mcp/"+streamWorkspaceID, strings.NewReader(body))
+	req, _ := http.NewRequest(http.MethodPost, p.server.URL+"/mcp/workspace", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -80,7 +80,7 @@ func (p *process) get(t *testing.T, token, session string) *http.Response {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, p.server.URL+"/mcp/"+streamWorkspaceID, nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, p.server.URL+"/mcp/workspace", nil)
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Mcp-Session-Id", session)
@@ -223,7 +223,7 @@ func TestSession_DeletedIsGone(t *testing.T) {
 	p := startProcess(t, streamTokens)
 	session := initialize(t, p, token)
 
-	req, _ := http.NewRequest(http.MethodDelete, p.server.URL+"/mcp/"+streamWorkspaceID, nil)
+	req, _ := http.NewRequest(http.MethodDelete, p.server.URL+"/mcp/workspace", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Mcp-Session-Id", session)
 	resp, err := http.DefaultClient.Do(req)
