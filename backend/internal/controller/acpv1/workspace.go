@@ -19,6 +19,8 @@ const (
 	ErrUnauthorized err = "not a workspace access token"
 	ErrForbidden    err = "no access to this workspace"
 	ErrArchived     err = "workspace is archived"
+	// ErrOtherRegion wraps what tells the caller which URL to use instead.
+	ErrOtherRegion err = "wrong region"
 )
 
 // Workspace is the part of the workspace server this package uses, in

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -311,6 +312,17 @@ func logCall(r *http.Request) {
 	ev.Msg("MCP call")
 }
 
+// refuseOtherRegion answers a token of another region with that region's URL,
+// and reports whether it did. Not a challenge: signing in again here would not
+// make it the right URL.
+func refuseOtherRegion(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, auth.ErrOtherRegion) {
+		return false
+	}
+	sendJSONRPCError(w, err.Error(), jsonrpc.CodeInvalidRequest, http.StatusForbidden)
+	return true
+}
+
 // serveWorkspace hands a request whose token was checked to the workspace
 // server, once its user is found to still reach the workspace: GET (the push
 // stream), POST (messages) and DELETE, through its Streamable HTTP handler.
@@ -511,6 +523,11 @@ func (h *handler) oauthTokenHandler() http.Handler {
 		}
 
 		claims, err := h.tokenSvc.ValidateToken(tokenStr)
+		if errors.Is(err, auth.ErrOtherRegion) {
+			w.WriteHeader(http.StatusUnauthorized)
+			json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant", "error_description": err.Error()})
+			return
+		}
 		if err != nil || claims == nil {
 			http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 			return

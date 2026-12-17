@@ -560,6 +560,9 @@ func (h *handler) authMiddleware() fiber.Handler {
 		}
 
 		claims, err := h.tokenSvc.ValidateSessionToken(tokenStr)
+		if errors.Is(err, auth.ErrOtherRegion) {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": err.Error()})
+		}
 		if err != nil {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
 		}
