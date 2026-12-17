@@ -21,7 +21,7 @@ export const CONFIG_HELP = {
   'app.port': 'The port each instance listens on for HTTP. 3000 by default.',
   'app.sslPort': 'The port each instance listens on for HTTPS when SSL is on.',
   'app.baseUrl': 'The public address of the web app, such as https://agentrq.example.com. Links in emails, sign-in redirects and agent setup commands are built from it.',
-  'app.domain': 'The domain the app is served on, such as agentrq.example.com. Requests for other hosts are refused, and each workspace\'s MCP server is reached at a subdomain under mcp.<domain>.',
+  'app.domain': 'The domain the app is served on, such as agentrq.example.com. Requests for other hosts are refused, and agents reach the MCP servers at mcp.<domain>.',
   'app.basePath': 'A path prefix when a proxy serves the app under a subpath, such as /agentrq. Empty serves it at the root.',
   'app.cookieSecure': 'true sends the sign-in cookie only over HTTPS, false sends it over HTTP too. Empty follows the SSL setting.',
   'app.proxyDomain': 'Another host a reverse proxy reaches the app at, such as example.com. It is accepted like the domain.',

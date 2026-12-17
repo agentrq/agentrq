@@ -420,8 +420,8 @@ export function createToolCatalogue({ api, navigate, currentPage, addOns = [] })
       name: 'resetWorkspaceId',
       description:
         "Give a workspace a new id, which revokes every MCP token issued for it. Only for a token " +
-        'that leaked: its MCP URL and the links to it and its tasks change, and every agent connected ' +
-        'with the old URL stops working until it is started again.',
+        'that leaked: every agent connected with one stops working until it is started again, and the ' +
+        'links to the workspace and its tasks change. Its MCP URL stays the same.',
       properties: { workspaceId: WORKSPACE_ID },
       required: ['workspaceId'],
       destructive: true,

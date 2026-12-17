@@ -867,6 +867,8 @@ func New(cfg Config) (*App, error) {
 		Public:     cfg.Web,
 		MCPURL:     deployment.CoreMCPURL(),
 
+		WorkspaceMCPURL: deployment.WorkspaceMCPURL(),
+
 		OpenAIAppsChallenge: cfg.MCP.OpenAIAppsChallenge,
 		TaskListeners:       taskListeners,
 		AddOns:              addOnSupervisorParts(addOns, taskAgentCtrl.Register),
@@ -1048,12 +1050,13 @@ func New(cfg Config) (*App, error) {
 	// Native ACP v1, for acp-gateway in native mode.
 	acpV1Hub := acpv1.NewHub()
 	mountACP(mux, acpDeps{
-		hub:        acpV1Hub,
-		auth:       acpTokenAuth{tokens: tokenSvc, workspaces: crudCtrl},
-		counter:    crudCtrl,
-		workspaces: mcpManager,
-		mcpURL:     deployment.WorkspaceMCPURL,
-		appVersion: strings.TrimPrefix(cfg.ConfigSvc.Version(), "v"),
+		hub:         acpV1Hub,
+		auth:        acpTokenAuth{tokens: tokenSvc, workspaces: crudCtrl},
+		counter:     crudCtrl,
+		workspaces:  mcpManager,
+		mcpURL:      deployment.WorkspaceMCPURL(),
+		coreMCPHost: deployment.CoreMCPHost(),
+		appVersion:  strings.TrimPrefix(cfg.ConfigSvc.Version(), "v"),
 	})
 
 	mux.Handle("/pub/stats", pubStatsHandler(pubStatsCtrl))

@@ -54,6 +54,8 @@ type Params struct {
 	Public fs.FS
 	// MCPURL is this server's public endpoint, which its manifest names.
 	MCPURL string
+	// WorkspaceMCPURL is the endpoint every workspace's agent connects to.
+	WorkspaceMCPURL string
 	// OpenAIAppsChallenge is OpenAI's domain verification token for a plugin
 	// submission; empty serves none.
 	OpenAIAppsChallenge string
@@ -111,6 +113,7 @@ func New(p Params) (Handler, error) {
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
 	srv.notifier = p.Notifier
+	srv.workspaceMCPURL = p.WorkspaceMCPURL
 	if p.Pano != nil {
 		srv.pano = p.Pano
 	}

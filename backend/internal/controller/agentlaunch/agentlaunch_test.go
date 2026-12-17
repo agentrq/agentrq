@@ -253,7 +253,7 @@ func TestLaunch_StartsTheAgentAndCountsIt(t *testing.T) {
 		start.SessionID != 9 || start.Cols != 120 || start.Rows != 40 || start.Fork != nil {
 		t.Errorf("start = %+v", start)
 	}
-	if want := "https://agentrq.example/mcp/" + workspace1 + "?token=tok-" + workspace1; start.MCPURL != want {
+	if want := "https://agentrq.example/mcp/workspace?token=tok-" + workspace1; start.MCPURL != want {
 		t.Errorf("mcpUrl = %q, want %q", start.MCPURL, want)
 	}
 	if start.CoreMCPURL != "" {
@@ -710,20 +710,19 @@ func TestKindsAreAllCounted(t *testing.T) {
 }
 
 func TestURLsFollowTheDeployment(t *testing.T) {
-	id := int64(1234567)
 	cases := []struct {
 		urls      URLs
 		workspace string
 		core      string
 	}{
-		{URLs{Base: "https://agentrq.com", Domain: "agentrq.com", Secure: true}, "https://qglj.mcp.agentrq.com", "https://mcp.agentrq.com/mcp"},
-		{URLs{Base: "http://agentrq.test", Domain: "agentrq.test"}, "http://qglj.mcp.agentrq.test", "http://mcp.agentrq.test/mcp"},
-		{URLs{Base: "http://localhost:3000"}, "http://localhost:3000/mcp/" + monoflake.ID(id).String(), "http://localhost:3000/mcp"},
-		{URLs{Base: "http://localhost:3000", Domain: "localhost"}, "http://localhost:3000/mcp/" + monoflake.ID(id).String(), "http://localhost:3000/mcp"},
-		{URLs{Base: "http://127.0.0.1:3000", Domain: "127.0.0.1"}, "http://127.0.0.1:3000/mcp/" + monoflake.ID(id).String(), "http://127.0.0.1:3000/mcp"},
+		{URLs{Base: "https://agentrq.com", Domain: "agentrq.com", Secure: true}, "https://mcp.agentrq.com/mcp/workspace", "https://mcp.agentrq.com/mcp"},
+		{URLs{Base: "http://agentrq.test", Domain: "agentrq.test"}, "http://mcp.agentrq.test/mcp/workspace", "http://mcp.agentrq.test/mcp"},
+		{URLs{Base: "http://localhost:3000"}, "http://localhost:3000/mcp/workspace", "http://localhost:3000/mcp"},
+		{URLs{Base: "http://localhost:3000", Domain: "localhost"}, "http://localhost:3000/mcp/workspace", "http://localhost:3000/mcp"},
+		{URLs{Base: "http://127.0.0.1:3000", Domain: "127.0.0.1"}, "http://127.0.0.1:3000/mcp/workspace", "http://127.0.0.1:3000/mcp"},
 	}
 	for _, tc := range cases {
-		if got := tc.urls.Workspace(id); got != tc.workspace {
+		if got := tc.urls.Workspace(); got != tc.workspace {
 			t.Errorf("%+v: workspace = %q, want %q", tc.urls, got, tc.workspace)
 		}
 		if got := tc.urls.Core(); got != tc.core {

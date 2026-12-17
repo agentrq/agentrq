@@ -100,15 +100,21 @@ type acpDeps struct {
 	auth       acpTokenAuth
 	counter    acpCounter
 	workspaces *mcp.Manager
-	mcpURL     func(workspaceID int64) string
-	appVersion string
+	mcpURL     string
+	// coreMCPHost is CoreMCP's own host, none on a local domain.
+	coreMCPHost string
+	appVersion  string
 }
+
+const acpV1Path = "/api/acp/v1"
 
 // mountACP serves native ACP v1 at exactly /api/acp/v1, for acp-gateway in
 // native mode. It is on the stdlib mux for the same hijacking reason as the
 // other sockets, and never also a Fiber route: the mux would shadow it.
+// The gateway calls it at the origin of mcpURL, whose host CoreMCP takes every
+// path of, so it is also registered there by name, which wins.
 func mountACP(mux *http.ServeMux, d acpDeps) {
-	mux.Handle("/api/acp/v1", &acpv1.Handler{
+	h := &acpv1.Handler{
 		Hub:  d.hub,
 		Auth: acpV1Auth{d.auth},
 		NewEngine: acpv1.NewEngineFactory(acpv1.EngineDeps{
@@ -124,5 +130,9 @@ func mountACP(mux *http.ServeMux, d acpDeps) {
 			OnStreamed:    countACPV1(d.counter, entity.RecordACPV1Request{Streamed: true}),
 			OnModeSelect:  countACPV1(d.counter, entity.RecordACPV1Request{ModeSelect: true}),
 		}),
-	})
+	}
+	mux.Handle(acpV1Path, h)
+	if d.coreMCPHost != "" {
+		mux.Handle(d.coreMCPHost+acpV1Path, h)
+	}
 }

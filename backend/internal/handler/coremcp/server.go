@@ -17,7 +17,6 @@ import (
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	apiMapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
-	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcphint"
 	"github.com/agentrq/agentrq/backend/internal/service/mcpskill"
@@ -41,9 +40,11 @@ type WorkspaceServer struct {
 	agents       AgentPresence
 	notifier     TaskNotifier
 	baseURL      string
-	pubsub       pubsub.Service
-	listeners    *TaskListeners
-	skills       *mcpskill.Set
+	// workspaceMCPURL is the mcpUrl each workspace is answered with.
+	workspaceMCPURL string
+	pubsub          pubsub.Service
+	listeners       *TaskListeners
+	skills          *mcpskill.Set
 	// addOns are the add-ons' parts, and addOnTools their tools as help
 	// lists them.
 	addOns     AddOns
@@ -223,14 +224,6 @@ func parseID(str interface{}) int64 {
 		return 0
 	}
 	return monoflake.IDFromBase62(s).Int64()
-}
-
-func (s *WorkspaceServer) mcpURL(workspaceID int64) string {
-	if s.baseURL == "" {
-		return ""
-	}
-	// No domain: this server names a workspace by its path on every deployment.
-	return hosts.Deployment{BaseURL: s.baseURL}.WorkspaceMCPURL(workspaceID)
 }
 
 // ── Params Structs ────────────────────────────────────────────────────────────
@@ -501,7 +494,7 @@ func (s *WorkspaceServer) handleListWorkspaces(ctx context.Context, req *mcp.Cal
 	if !args.IncludeDetails {
 		return textResponse(string(apiMapper.FromListWorkspacesResponseEntityToMCPSummaryResponse(res))), nil, nil
 	}
-	b := apiMapper.FromListWorkspacesResponseEntityToMCPResponse(res, s.mcpURL)
+	b := apiMapper.FromListWorkspacesResponseEntityToMCPResponse(res, s.workspaceMCPURL)
 	return textResponse(string(b)), nil, nil
 }
 
@@ -534,7 +527,7 @@ func (s *WorkspaceServer) handleCreateWorkspace(ctx context.Context, req *mcp.Ca
 		return errorResponse(err), nil, nil
 	}
 
-	b := apiMapper.FromCreateWorkspaceResponseEntityToMCPResponse(res, s.mcpURL(res.Workspace.ID))
+	b := apiMapper.FromCreateWorkspaceResponseEntityToMCPResponse(res, s.workspaceMCPURL)
 	return textResponse(string(b)), nil, nil
 }
 
@@ -550,7 +543,7 @@ func (s *WorkspaceServer) handleForkWorkspace(ctx context.Context, req *mcp.Call
 		return errorResponse(err), nil, nil
 	}
 
-	b := apiMapper.FromForkWorkspaceResponseEntityToMCPResponse(res, s.mcpURL(res.Workspace.ID))
+	b := apiMapper.FromForkWorkspaceResponseEntityToMCPResponse(res, s.workspaceMCPURL)
 	return textResponse(string(b)), nil, nil
 }
 
@@ -584,7 +577,7 @@ func (s *WorkspaceServer) handleGetWorkspace(ctx context.Context, req *mcp.CallT
 	}
 	s.fillAgent(&res.Workspace, activity, time.Now())
 
-	b := apiMapper.FromGetWorkspaceResponseEntityToMCPResponse(res, s.mcpURL(res.Workspace.ID))
+	b := apiMapper.FromGetWorkspaceResponseEntityToMCPResponse(res, s.workspaceMCPURL)
 	return textResponse(string(b)), nil, nil
 }
 
@@ -625,7 +618,7 @@ func (s *WorkspaceServer) handleUpdateWorkspace(ctx context.Context, req *mcp.Ca
 		return errorResponse(err), nil, nil
 	}
 
-	b := apiMapper.FromUpdateWorkspaceResponseEntityToMCPResponse(&res.Workspace, s.mcpURL(res.Workspace.ID))
+	b := apiMapper.FromUpdateWorkspaceResponseEntityToMCPResponse(&res.Workspace, s.workspaceMCPURL)
 	return textResponse(string(b)), nil, nil
 }
 

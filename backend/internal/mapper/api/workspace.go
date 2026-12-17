@@ -70,19 +70,19 @@ func FromGetWorkspaceResponseEntityToMCPResponse(rs *entity.GetWorkspaceResponse
 	return payload
 }
 
-func FromListWorkspacesResponseEntityToHTTPResponse(rs *entity.ListWorkspacesResponse, mcpURLFn func(int64) string) []byte {
+func FromListWorkspacesResponseEntityToHTTPResponse(rs *entity.ListWorkspacesResponse, mcpURL string) []byte {
 	workspaces := make([]view.Workspace, len(rs.Workspaces))
 	for i, p := range rs.Workspaces {
-		workspaces[i] = fromEntityWorkspaceToView(p, mcpURLFn(p.ID))
+		workspaces[i] = fromEntityWorkspaceToView(p, mcpURL)
 	}
 	payload, _ := json.Marshal(view.ListWorkspacesResponse{Workspaces: workspaces})
 	return payload
 }
 
-func FromListWorkspacesResponseEntityToMCPResponse(rs *entity.ListWorkspacesResponse, mcpURLFn func(int64) string) []byte {
+func FromListWorkspacesResponseEntityToMCPResponse(rs *entity.ListWorkspacesResponse, mcpURL string) []byte {
 	workspaces := make([]view.Workspace, len(rs.Workspaces))
 	for i, p := range rs.Workspaces {
-		w := fromEntityWorkspaceToView(p, mcpURLFn(p.ID))
+		w := fromEntityWorkspaceToView(p, mcpURL)
 		w.Icon = ""
 		workspaces[i] = w
 	}
