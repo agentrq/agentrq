@@ -67,7 +67,7 @@ type (
 		Classify(host string) Match
 		AppURL() string
 		CoreMCPURL() string
-		WorkspaceMCPURL(workspaceID int64) string
+		WorkspaceMCPURL() string
 		CoreMCPHosts() []string
 		CertNames() []string
 		CertCovers(host string) bool

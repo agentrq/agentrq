@@ -309,8 +309,8 @@ func newContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
 	return withLocals(ctx), cancel
 }
 
-func (h *handler) mcpURL(workspaceID int64) string {
-	return h.deployment.WorkspaceMCPURL(workspaceID)
+func (h *handler) mcpURL() string {
+	return h.deployment.WorkspaceMCPURL()
 }
 
 // coreMCPURL is the account-wide server, given to the supervisor's agent.
@@ -1112,7 +1112,7 @@ func (h *handler) createWorkspace() fiber.Handler {
 		h.enrichWorkspaceSlack(ctx, &rs.Workspace)
 
 		c.Status(http.StatusCreated)
-		return c.Send(mapper.FromCreateWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL(rs.Workspace.ID)))
+		return c.Send(mapper.FromCreateWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
 	}
 }
 
@@ -1145,7 +1145,7 @@ func (h *handler) getWorkspace() fiber.Handler {
 		h.enrichWorkspaceSlack(ctx, &rs.Workspace)
 
 		c.Status(http.StatusOK)
-		return c.Send(mapper.FromGetWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL(rs.Workspace.ID)))
+		return c.Send(mapper.FromGetWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
 	}
 }
 
@@ -1169,7 +1169,7 @@ func (h *handler) ensureSupervisorWorkspace() fiber.Handler {
 		rs.Workspace.AgentConnected = h.mcpManager.IsAgentConnected(rs.Workspace.ID)
 
 		c.Status(http.StatusOK)
-		return c.Send(mapper.FromGetWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL(rs.Workspace.ID)))
+		return c.Send(mapper.FromGetWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
 	}
 }
 
@@ -1202,7 +1202,7 @@ func (h *handler) listWorkspaces() fiber.Handler {
 		}
 
 		c.Status(http.StatusOK)
-		return c.Send(mapper.FromListWorkspacesResponseEntityToHTTPResponse(rs, h.mcpURL))
+		return c.Send(mapper.FromListWorkspacesResponseEntityToHTTPResponse(rs, h.mcpURL()))
 	}
 }
 
@@ -1308,7 +1308,7 @@ func (h *handler) forkWorkspace() fiber.Handler {
 		}
 		h.enrichWorkspaceSlack(ctx, &rs.Workspace)
 		c.Status(http.StatusCreated)
-		return c.Send(mapper.FromForkWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL(rs.Workspace.ID)))
+		return c.Send(mapper.FromForkWorkspaceResponseEntityToHTTPResponse(rs, h.mcpURL()))
 	}
 }
 
@@ -1405,7 +1405,7 @@ func (h *handler) updateWorkspace() fiber.Handler {
 		h.enrichWorkspaceSlack(ctx, &rs.Workspace)
 
 		c.Status(http.StatusOK)
-		return c.Send(mapper.FromUpdateWorkspaceResponseEntityToHTTPResponse(&rs.Workspace, h.mcpURL(rq.Workspace.ID)))
+		return c.Send(mapper.FromUpdateWorkspaceResponseEntityToHTTPResponse(&rs.Workspace, h.mcpURL()))
 	}
 }
 

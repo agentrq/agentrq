@@ -331,7 +331,7 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 	}
 	// The token is a query parameter in the URL, which is why this value
 	// travels in a frame and never in an argv or a log line.
-	start.MCPURL = l.URLs.WorkspaceMCPURL(workspaceID) + "?token=" + token
+	start.MCPURL = l.URLs.WorkspaceMCPURL() + "?token=" + token
 
 	// The supervisor workspace works across every other one, so its agent
 	// gets the account-wide server as well, with a token of its own. Decided

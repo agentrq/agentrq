@@ -91,6 +91,10 @@ func TestAServerInARegion(t *testing.T) {
 		if rec := get("https://" + host + "/mcp/workspace"); rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Header().Get("WWW-Authenticate"), want) {
 			t.Errorf("%s: /mcp/workspace = %d %q", host, rec.Code, rec.Header().Get("WWW-Authenticate"))
 		}
+		// Native ACP's own refusal, not CoreMCP's JSON-RPC one.
+		if rec := get("https://" + host + acpV1Path); rec.Code != http.StatusUnauthorized || strings.Contains(rec.Body.String(), "jsonrpc") {
+			t.Errorf("%s: native ACP = %d %q", host, rec.Code, rec.Body.String())
+		}
 		if body := get("https://" + host + "/.well-known/oauth-protected-resource/mcp/workspace").Body.String(); !strings.Contains(body, `"resource":"https://`+host+`/mcp/workspace"`) {
 			t.Errorf("%s: the static URL's protected resource = %s", host, body)
 		}

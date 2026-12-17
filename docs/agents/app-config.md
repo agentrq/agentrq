@@ -22,6 +22,8 @@
   address** (`newDeployment`). The one `hosts.Deployment` it builds goes to
   everything that names a host or a URL: never build another, or it misses the
   region. A base URL at another region's host stops the start.
+- **`AGENTRQ_REGION` alone puts the server at its region's hosts**, list or no
+  list: the list is entered in the web app, which must answer there first.
 - **In a region the session cookie is the app host's alone**, or every region
   would be sent the others' sessions. So the MCP hosts never see it, and
   `server.authorizeOnApp` sends an OAuth authorize there on to the app's host.

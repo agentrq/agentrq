@@ -109,6 +109,7 @@ func New(p Params) (Handler, error) {
 	srv.launcher = p.Launcher
 	srv.agents = p.Agents
 	srv.notifier = p.Notifier
+	srv.workspaceMCPURL = p.Deployment.WorkspaceMCPURL()
 	if p.Pano != nil {
 		srv.pano = p.Pano
 	}

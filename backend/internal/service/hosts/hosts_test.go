@@ -175,13 +175,14 @@ func TestURLs(t *testing.T) {
 		d                          Deployment
 		app, core, workspace, host string
 	}{
-		{Deployment{Domain: "example.com", BaseURL: "https://app.example.com", Secure: true}, "https://app.example.com", "https://mcp.example.com/mcp", "https://qglj.mcp.example.com", "mcp.example.com"},
-		{Deployment{Domain: "example.com", BaseURL: "http://example.com"}, "http://example.com", "http://mcp.example.com/mcp", "http://qglj.mcp.example.com", "mcp.example.com"},
-		{Deployment{BaseURL: "http://localhost:3000"}, "http://localhost:3000", "http://localhost:3000/mcp", "http://localhost:3000/mcp/00000005BAN", ""},
-		{Deployment{Domain: "localhost", BaseURL: "http://localhost:3000"}, "http://localhost:3000", "http://localhost:3000/mcp", "http://localhost:3000/mcp/00000005BAN", ""},
-		{Deployment{Domain: "127.0.0.1", BaseURL: "http://127.0.0.1:3000"}, "http://127.0.0.1:3000", "http://127.0.0.1:3000/mcp", "http://127.0.0.1:3000/mcp/00000005BAN", ""},
-		{Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com", Secure: true, Region: "us"}, "https://us.app.example.com", "https://us.mcp.example.com/mcp", "https://qglj.us.mcp.example.com", "us.mcp.example.com"},
-		{Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com", Secure: true, Region: "us", Home: true}, "https://us.app.example.com", "https://us.mcp.example.com/mcp", "https://qglj.us.mcp.example.com", "us.mcp.example.com mcp.example.com"},
+		{Deployment{Domain: "example.com", BaseURL: "https://app.example.com", Secure: true}, "https://app.example.com", "https://mcp.example.com/mcp", "https://mcp.example.com/mcp/workspace", "mcp.example.com"},
+		{Deployment{Domain: "example.com", BaseURL: "https://example.com"}, "https://example.com", "https://mcp.example.com/mcp", "https://mcp.example.com/mcp/workspace", "mcp.example.com"},
+		{Deployment{Domain: "example.com", BaseURL: "http://example.com"}, "http://example.com", "http://mcp.example.com/mcp", "http://mcp.example.com/mcp/workspace", "mcp.example.com"},
+		{Deployment{BaseURL: "http://localhost:3000"}, "http://localhost:3000", "http://localhost:3000/mcp", "http://localhost:3000/mcp/workspace", ""},
+		{Deployment{Domain: "localhost", BaseURL: "http://localhost:3000"}, "http://localhost:3000", "http://localhost:3000/mcp", "http://localhost:3000/mcp/workspace", ""},
+		{Deployment{Domain: "127.0.0.1", BaseURL: "http://127.0.0.1:3000"}, "http://127.0.0.1:3000", "http://127.0.0.1:3000/mcp", "http://127.0.0.1:3000/mcp/workspace", ""},
+		{Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com", Secure: true, Region: "us"}, "https://us.app.example.com", "https://us.mcp.example.com/mcp", "https://us.mcp.example.com/mcp/workspace", "us.mcp.example.com"},
+		{Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com", Secure: true, Region: "us", Home: true}, "https://us.app.example.com", "https://us.mcp.example.com/mcp", "https://us.mcp.example.com/mcp/workspace", "us.mcp.example.com mcp.example.com"},
 	} {
 		if got := tt.d.AppURL(); got != tt.app {
 			t.Errorf("%+v: AppURL = %q, want %q", tt.d, got, tt.app)
@@ -189,7 +190,7 @@ func TestURLs(t *testing.T) {
 		if got := tt.d.CoreMCPURL(); got != tt.core {
 			t.Errorf("%+v: CoreMCPURL = %q, want %q", tt.d, got, tt.core)
 		}
-		if got := tt.d.WorkspaceMCPURL(1234567); got != tt.workspace {
+		if got := tt.d.WorkspaceMCPURL(); got != tt.workspace {
 			t.Errorf("%+v: WorkspaceMCPURL = %q, want %q", tt.d, got, tt.workspace)
 		}
 		if got := strings.Join(tt.d.CoreMCPHosts(), " "); got != tt.host {

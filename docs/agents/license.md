@@ -31,7 +31,8 @@
   lower case, since Fiber routes `/API/` as `/api/`, and `/slack/` is locked
   too: users work there.
 - **In a region a key may name the domain instead of the app's host**, so one
-  key covers every region (`newLicense`).
+  key covers every region, or any of the server's own hosts: one from before
+  the regions names `app.{domain}` (`licenseNames`).
 - **An expired key gets its grace only if it held**: edition and server are
   checked first, and a key not begun yet locks, whatever its end.
 - **The root administrator is never kept out by the account limit**

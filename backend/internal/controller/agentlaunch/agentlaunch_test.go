@@ -253,7 +253,7 @@ func TestLaunch_StartsTheAgentAndCountsIt(t *testing.T) {
 		start.SessionID != 9 || start.Cols != 120 || start.Rows != 40 || start.Fork != nil {
 		t.Errorf("start = %+v", start)
 	}
-	if want := "https://agentrq.example/mcp/" + workspace1 + "?token=tok-" + workspace1; start.MCPURL != want {
+	if want := "https://agentrq.example/mcp/workspace?token=tok-" + workspace1; start.MCPURL != want {
 		t.Errorf("mcpUrl = %q, want %q", start.MCPURL, want)
 	}
 	if start.CoreMCPURL != "" {
