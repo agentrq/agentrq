@@ -6,6 +6,7 @@ package api
 
 import (
 	"encoding/json"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"io"
 	"net/http/httptest"
 	"reflect"
@@ -127,6 +128,29 @@ func TestAuthConfig_ListsAllowedRedirectDomains(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got["allowedRedirectDomains"], tt.want) {
 			t.Errorf("allowedRedirectDomains = %#v, want %#v", got["allowedRedirectDomains"], tt.want)
+		}
+	}
+}
+
+// A sign-in an MCP client started returns to the server's own MCP host with
+// nothing set in auth.allowedRedirectDomains.
+func TestOwnHostsAreAllowedRedirects(t *testing.T) {
+	d := hosts.Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com", Region: "us", Home: true}
+	got := withOwnHosts([]string{"docs.example.com", "app.example.com"}, d)
+	if want := []string{"docs.example.com", "app.example.com", "us.app.example.com", "us.mcp.example.com", "mcp.example.com"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("withOwnHosts = %q, want %q", got, want)
+	}
+	set, err := redirectHosts(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &handler{baseURL: d.BaseURL, redirectHosts: set}
+	for url, want := range map[string]string{
+		"https://us.mcp.example.com/a": "https://us.mcp.example.com/a",
+		"https://eu.mcp.example.com/a": "/",
+	} {
+		if got := h.sanitizeRedirectURL(url); got != want {
+			t.Errorf("sanitizeRedirectURL(%q) = %q, want %q", url, got, want)
 		}
 	}
 }

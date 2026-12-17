@@ -160,7 +160,7 @@ func (h *handler) adminLogin() fiber.Handler {
 		}
 		expiresAt := time.Now().Add(_adminSessionTTL)
 		token := h.adminToken(expiresAt)
-		c.Cookie(h.sessionCookie(c, _adminCookie, token, expiresAt, h.adminCookiePath()))
+		h.setSession(c, _adminCookie, token, expiresAt, h.adminCookiePath())
 		return c.JSON(fiber.Map{"token": token})
 	}
 }
@@ -168,7 +168,7 @@ func (h *handler) adminLogin() fiber.Handler {
 // adminLogout ends the admin session in this browser.
 func (h *handler) adminLogout() fiber.Handler {
 	return func(c fiber.Ctx) error {
-		c.Cookie(h.sessionCookie(c, _adminCookie, "", time.Now().Add(-time.Hour), h.adminCookiePath()))
+		h.setSession(c, _adminCookie, "", time.Now().Add(-time.Hour), h.adminCookiePath())
 		return c.JSON(fiber.Map{"status": "ok"})
 	}
 }

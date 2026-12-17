@@ -39,6 +39,7 @@ import (
 	mapper "github.com/agentrq/agentrq/backend/internal/mapper/api"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 	"github.com/gofiber/fiber/v3"
@@ -74,9 +75,11 @@ type (
 		// ACPModeAsks says whether a session mode an agent lists, by its id
 		// and name, still asks before a tool runs: the native ACP engine's
 		// rule, which only app may import. Nil keeps every mode.
-		ACPModeAsks      func(id, name string) bool
-		BaseURL          string
-		MCPBaseURL       string
+		ACPModeAsks func(id, name string) bool
+		BaseURL     string
+		// Deployment builds the MCP server URLs, and has the hosts a sign-in
+		// may always return to.
+		Deployment       hosts.Deployment
 		Domain           string
 		CookieSecure     bool
 		BasePath         string
@@ -154,7 +157,7 @@ type (
 		launcher         agentLauncher
 		acpModeAsks      func(id, name string) bool
 		baseURL          string
-		mcpBaseURL       string
+		deployment       hosts.Deployment
 		domain           string
 		cookieSecure     bool
 		basePath         string
@@ -215,13 +218,13 @@ func New(p Params) (Handler, error) {
 		launcher:         p.Launcher,
 		acpModeAsks:      p.ACPModeAsks,
 		baseURL:          p.BaseURL,
-		mcpBaseURL:       p.MCPBaseURL,
+		deployment:       p.Deployment,
 		domain:           p.Domain,
 		cookieSecure:     p.CookieSecure,
 		basePath:         p.BasePath,
 		rootLoginEnabled: p.RootLoginEnabled,
 		rootToken:        p.RootToken,
-		redirectDomains:  p.RedirectDomains,
+		redirectDomains:  withOwnHosts(p.RedirectDomains, p.Deployment),
 		router:           p.Router,
 		slackCtrl:        p.SlackCtrl,
 		pushCtrl:         p.PushCtrl,
@@ -236,11 +239,10 @@ func New(p Params) (Handler, error) {
 		oauth2Logins:     p.OAuth2Logins,
 		sentry:           newSentryRelay(p.Sentry),
 	}
-	hosts, err := redirectHosts(p.RedirectDomains)
-	if err != nil {
+	var err error
+	if h.redirectHosts, err = redirectHosts(h.redirectDomains); err != nil {
 		return nil, err
 	}
-	h.redirectHosts = hosts
 
 	h.registerPublicAuthRoutes()
 	// Enrolment cannot be authenticated: a daemon enrolling for the first time
@@ -308,16 +310,12 @@ func newContext(c fiber.Ctx) (context.Context, context.CancelFunc) {
 }
 
 func (h *handler) mcpURL(workspaceID int64) string {
-	return h.mcpURLs().Workspace(workspaceID)
+	return h.deployment.WorkspaceMCPURL(workspaceID)
 }
 
 // coreMCPURL is the account-wide server, given to the supervisor's agent.
 func (h *handler) coreMCPURL() string {
-	return h.mcpURLs().Core()
-}
-
-func (h *handler) mcpURLs() agentlaunch.URLs {
-	return agentlaunch.URLs{Base: h.mcpBaseURL, Domain: h.domain, Secure: h.cookieSecure}
+	return h.deployment.CoreMCPURL()
 }
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
@@ -356,7 +354,8 @@ func (h *handler) refreshCookiePath() string {
 }
 
 // sessionCookie applies the settings every session cookie shares, for the
-// host c was addressed at.
+// host c was addressed at. In a region it is that host's alone: every region
+// is under the domain, and each would be sent the others' sessions.
 func (h *handler) sessionCookie(c fiber.Ctx, name, value string, expires time.Time, path string) *fiber.Cookie {
 	cookie := &fiber.Cookie{
 		Name:     name,
@@ -369,10 +368,28 @@ func (h *handler) sessionCookie(c fiber.Ctx, name, value string, expires time.Ti
 	}
 	// An IP or a host:port is no cookie domain, and Fiber drops a cookie that
 	// names one, so the sign-in would never stick: those get a host-only cookie.
-	if h.domain != "" && !strings.HasPrefix(h.domain, "localhost") && !strings.Contains(h.domain, ":") && net.ParseIP(h.domain) == nil && h.cookieHostInDomain(c) {
+	if h.deployment.Region == "" && h.cookieDomain() && h.cookieHostInDomain(c) {
 		cookie.Domain = "." + h.domain
 	}
 	return cookie
+}
+
+// cookieDomain reports whether the domain can be a cookie's.
+func (h *handler) cookieDomain() bool {
+	return h.domain != "" && !strings.HasPrefix(h.domain, "localhost") && !strings.Contains(h.domain, ":") && net.ParseIP(h.domain) == nil
+}
+
+// setSession sets a session cookie. In a region it also removes the one the
+// server set for the whole domain before it had regions: a browser would send
+// both, that one first.
+func (h *handler) setSession(c fiber.Ctx, name, value string, expires time.Time, path string) {
+	c.Cookie(h.sessionCookie(c, name, value, expires, path))
+	if h.deployment.Region != "" && h.cookieDomain() && h.cookieHostInDomain(c) {
+		// Added, as Fiber keeps one cookie of each name.
+		c.Response().Header.Add(fiber.HeaderSetCookie, (&http.Cookie{
+			Name: name, Path: path, Domain: h.domain, MaxAge: -1, HttpOnly: true, Secure: h.cookieSecure, SameSite: http.SameSiteLaxMode,
+		}).String())
+	}
 }
 
 // cookieHostInDomain reports whether a cookie for the domain sticks on the
@@ -396,7 +413,7 @@ func (h *handler) cookieHostInDomain(c fiber.Ctx) bool {
 // leave that provider's users signed out after a day with nothing to show why.
 func (h *handler) issueSession(c fiber.Ctx, accessToken, userID string) {
 	now := time.Now()
-	c.Cookie(h.sessionCookie(c, _accessCookie, accessToken, now.Add(_accessTokenTTL), "/"))
+	h.setSession(c, _accessCookie, accessToken, now.Add(_accessTokenTTL), "/")
 
 	refreshToken, err := h.tokenSvc.CreateRefreshToken(userID)
 	if err != nil {
@@ -407,7 +424,7 @@ func (h *handler) issueSession(c fiber.Ctx, accessToken, userID string) {
 		zlog.Error().Err(err).Msg("Failed to mint refresh token; session will not survive expiry")
 		return
 	}
-	c.Cookie(h.sessionCookie(c, _refreshCookie, refreshToken, now.Add(auth.RefreshTokenTTL), h.refreshCookiePath()))
+	h.setSession(c, _refreshCookie, refreshToken, now.Add(auth.RefreshTokenTTL), h.refreshCookiePath())
 }
 
 // signIn starts the session of a person who has just signed in, and counts
@@ -422,8 +439,8 @@ func (h *handler) signIn(c fiber.Ctx, accessToken string, userID int64) {
 // session renewable after signing out.
 func (h *handler) clearSession(c fiber.Ctx) {
 	expired := time.Now().Add(-1 * time.Hour)
-	c.Cookie(h.sessionCookie(c, _accessCookie, "", expired, "/"))
-	c.Cookie(h.sessionCookie(c, _refreshCookie, "", expired, h.refreshCookiePath()))
+	h.setSession(c, _accessCookie, "", expired, "/")
+	h.setSession(c, _refreshCookie, "", expired, h.refreshCookiePath())
 }
 
 // refreshSession exchanges a valid refresh cookie for a fresh session.

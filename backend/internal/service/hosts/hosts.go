@@ -5,6 +5,9 @@
 package hosts
 
 import (
+	"fmt"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -31,6 +34,8 @@ const (
 	BadWorkspaceMCP
 	// Allowed is one of app.allowedHosts.
 	Allowed
+	// OtherRegion is a host of another region's server.
+	OtherRegion
 )
 
 type (
@@ -41,6 +46,8 @@ type (
 		// AllowedHosts are other hosts the web app is served at, like the
 		// domain; *.example.com allows each subdomain.
 		AllowedHosts []string
+		// Regions are the ids of every region, this one's included.
+		Regions []string
 	}
 
 	// Match is what Classify found. Host is lowercase and has no port.
@@ -49,6 +56,10 @@ type (
 		Host        string
 		Label       string
 		WorkspaceID int64
+		// For OtherRegion: whose host it is, empty for the home region's,
+		// and this server's host for the same service.
+		Region  string
+		OwnHost string
 	}
 
 	Service interface {
@@ -57,7 +68,7 @@ type (
 		AppURL() string
 		CoreMCPURL() string
 		WorkspaceMCPURL(workspaceID int64) string
-		CoreMCPHost() string
+		CoreMCPHosts() []string
 		CertNames() []string
 		CertCovers(host string) bool
 	}
@@ -65,50 +76,104 @@ type (
 	service struct {
 		Deployment
 		domain, proxyDomain string
-		app, mcp            string
+		app, mcp            []string
+		others              []string // the other regions' ids
 		allowed             hostMatcher
 	}
 )
 
-// New refuses an allowed host that is not a host name.
+// New refuses an allowed host that is not a host name, and a BaseURL at
+// another region's host.
 func New(cfg Config) (Service, error) {
 	allowed, err := newHostMatcher(cfg.AllowedHosts)
 	if err != nil {
 		return nil, err
 	}
-	return &service{
+	s := &service{
 		Deployment:  cfg.Deployment,
 		domain:      strings.ToLower(cfg.Domain),
 		proxyDomain: strings.ToLower(cfg.ProxyDomain),
-		app:         strings.ToLower(cfg.host("app")),
-		mcp:         strings.ToLower(cfg.host("mcp")),
+		app:         cfg.hostsOf("app"),
+		mcp:         cfg.hostsOf("mcp"),
 		allowed:     allowed,
-	}, nil
+	}
+	if cfg.Region != "" {
+		s.others = slices.DeleteFunc(slices.Clone(cfg.Regions), func(id string) bool { return id == cfg.Region })
+	}
+	if u, err := url.Parse(cfg.BaseURL); err == nil && s.Classify(u.Host).Kind == OtherRegion {
+		return nil, fmt.Errorf("app.baseUrl: %q %w", cfg.BaseURL, ErrBaseURLRegion)
+	}
+	return s, nil
 }
 
 func (s *service) Classify(host string) Match {
 	m := Match{Host: Name(host)}
+	mcp, isWorkspace := s.workspaceOf(m.Host)
 	switch {
 	case s.domain == "" || isLoopback(m.Host) || isTunnel(m.Host):
 		m.Kind = Unchecked
 	case m.Host == s.domain || s.proxyDomain != "" && m.Host == s.proxyDomain:
 		m.Kind = Domain
-	case m.Host == s.mcp:
+	// Before this server's own: in the home region eu.mcp.{domain} also looks
+	// like a workspace's host.
+	case s.inOtherRegion(&m):
+	case slices.Contains(s.mcp, m.Host):
 		m.Kind = CoreMCP
-	case strings.HasSuffix(m.Host, "."+s.mcp):
-		m.Label = strings.TrimSuffix(m.Host, "."+s.mcp)
+	case isWorkspace:
+		m.Label = strings.TrimSuffix(m.Host, "."+mcp)
 		m.Kind = BadWorkspaceMCP
 		if id, ok := parseWorkspaceLabel(m.Label); ok {
 			m.Kind, m.WorkspaceID = WorkspaceMCP, id
 		}
-	case m.Host == s.app:
+	case slices.Contains(s.app, m.Host):
 		m.Kind = App
+	case s.isHomeRegions(&m):
 	// Last, so a wildcard over the domain never takes an MCP host from its
 	// routing.
 	case s.allowed.match(m.Host):
 		m.Kind = Allowed
 	}
 	return m
+}
+
+// workspaceOf is the MCP host that host, a workspace's, is under.
+func (s *service) workspaceOf(host string) (string, bool) {
+	for _, mcp := range s.mcp {
+		if strings.HasSuffix(host, "."+mcp) {
+			return mcp, true
+		}
+	}
+	return "", false
+}
+
+// inOtherRegion fills m for a host that names another region.
+func (s *service) inOtherRegion(m *Match) bool {
+	for _, id := range s.others {
+		if s.fillOther(m, id, id+".app."+s.domain, id+".mcp."+s.domain) {
+			return true
+		}
+	}
+	return false
+}
+
+// isHomeRegions fills m for a host with no region, on a server that is not
+// the home region's.
+func (s *service) isHomeRegions(m *Match) bool {
+	return s.Region != "" && !s.Home && s.fillOther(m, "", "app."+s.domain, "mcp."+s.domain)
+}
+
+func (s *service) fillOther(m *Match, region, app, mcp string) bool {
+	var own string
+	switch {
+	case m.Host == app:
+		own = s.app[0]
+	case m.Host == mcp || strings.HasSuffix(m.Host, "."+mcp):
+		own = s.mcp[0]
+	default:
+		return false
+	}
+	m.Kind, m.Region, m.OwnHost = OtherRegion, region, own
+	return true
 }
 
 // Name is a request's host in lower case and without its port.

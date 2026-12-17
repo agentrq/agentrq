@@ -18,6 +18,13 @@
   `_server_regions` keeps the one it last ran as, and both a start and a save
   compare with it. It is recorded once the
   server listens, never by a save or a failed start, or a typo is permanent.
+- **In a region, `app.baseUrl` left at its default is the region's own app
+  address** (`newDeployment`). The one `hosts.Deployment` it builds goes to
+  everything that names a host or a URL: never build another, or it misses the
+  region. A base URL at another region's host stops the start.
+- **In a region the session cookie is the app host's alone**, or every region
+  would be sent the others' sessions. So the MCP hosts never see it, and
+  `server.authorizeOnApp` sends an OAuth authorize there on to the app's host.
 - The outbound proxy (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`) is
   the environment's, not config: no `AGENTRQ_` name, no row. The SDKs read
   those names themselves, and net/http only once per process, so

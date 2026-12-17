@@ -14,6 +14,9 @@ type AppConfiguration struct {
 	// Env is the block's settings set in env vars, to show and never to
 	// change; nil for most blocks.
 	Env map[string]any
+	// AppURL is the web app's address with the config as stored, for the
+	// blocks that decide it: app.baseUrl, or its default. Empty for others.
+	AppURL string
 	// AddOn is the add-on that reads the block; nil for the server's own.
 	AddOn *AppConfigurationAddOn
 }

@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1328,5 +1329,38 @@ func TestSetAgentModel_StillSucceedsWhenTheCountFails(t *testing.T) {
 	}
 	if srv.modelCalls != 1 {
 		t.Errorf("asked the agent %d times, want exactly 1", srv.modelCalls)
+	}
+}
+
+// Every region is under the domain, so in one a session is its host's alone,
+// and the one set for the whole domain before is removed: a browser would
+// send both.
+func TestSessionCookiesInARegion(t *testing.T) {
+	h := &handler{domain: "agentrq.com", cookieSecure: true, deployment: hosts.Deployment{Domain: "agentrq.com", Region: "us"}}
+	app := fiber.New()
+	app.Get("/", func(c fiber.Ctx) error {
+		h.setSession(c, "at", "v", time.Now().Add(time.Hour), "/")
+		h.setSession(c, "rt", "w", time.Now().Add(time.Hour), "/refresh")
+		return nil
+	})
+	for host, want := range map[string]int{"us.app.agentrq.com": 4, "agentrq.internal": 2} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Host = host
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cookies := res.Cookies()
+		if len(cookies) != want {
+			t.Fatalf("%s: cookies = %v, want %d", host, cookies, want)
+		}
+		for _, c := range cookies {
+			path := map[string]string{"at": "/", "rt": "/refresh"}[c.Name]
+			kept := c.Domain == "" && c.Value != "" && c.MaxAge >= 0
+			removed := c.Domain == "agentrq.com" && c.Value == "" && c.MaxAge < 0
+			if c.Path != path || !c.HttpOnly || !c.Secure || !kept && !removed {
+				t.Errorf("%s: cookie %v", host, c)
+			}
+		}
 	}
 }

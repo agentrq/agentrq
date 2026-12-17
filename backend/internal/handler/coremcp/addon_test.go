@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -176,7 +177,7 @@ func TestSetupToolsFor(t *testing.T) {
 		t.Errorf("setup tools %v", tools)
 	}
 	mux := http.NewServeMux()
-	if _, err := New(Params{Mux: mux, TokenSvc: codeTokenSvc{}, BaseURL: "https://agentrq.com", Domain: "agentrq.com", MCPURL: setupEndpoint, AddOns: boardsAddOns()}); err != nil {
+	if _, err := New(Params{Mux: mux, TokenSvc: codeTokenSvc{}, Deployment: hosts.Deployment{Domain: "agentrq.com", BaseURL: "https://agentrq.com", Secure: true}, AddOns: boardsAddOns()}); err != nil {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()

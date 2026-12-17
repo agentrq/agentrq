@@ -224,18 +224,22 @@ type Service interface {
 type service struct {
 	cfg    atomic.Pointer[Config]
 	server string
-	now    func() time.Time
+	// also is another name a key may give this server; empty for none.
+	also string
+	now  func() time.Time
 }
 
-// New is the license of the server at origin, the web app's URL.
-func New(c Config, origin string, now func() time.Time) Service {
+// New is the license of the server at origin, the web app's URL. also is
+// another name its key may give: in a region the domain, so one key covers
+// every region.
+func New(c Config, origin, also string, now func() time.Time) Service {
 	if now == nil {
 		now = time.Now
 	}
 	if qaBuild {
 		zlog.Warn().Msg("[license] a QA build (-tags agentrq_qa): license keys are verified with the published QA key, so anyone can sign one. Never run it for real use")
 	}
-	s := &service{server: hostOf(origin), now: now}
+	s := &service{server: hostOf(origin), also: also, now: now}
 	s.cfg.Store(&c)
 	return s
 }
@@ -288,7 +292,7 @@ func (s *service) status(now time.Time) State {
 	switch {
 	case k.Type != string(c.Edition):
 		st.Status, st.Reason = StatusInvalid, fmt.Sprintf("the license key is for the %q edition, not %q", k.Type, c.Edition)
-	case !strings.EqualFold(k.ServerName, s.server):
+	case !strings.EqualFold(k.ServerName, s.server) && (s.also == "" || !strings.EqualFold(k.ServerName, s.also)):
 		st.Status, st.Reason = StatusOtherServer, fmt.Sprintf("the license key is for %q, and this server is %q", k.ServerName, s.server)
 	case err == nil:
 		st.Status = StatusOK

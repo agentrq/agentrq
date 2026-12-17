@@ -326,12 +326,11 @@ func New(cfg Config) (*App, error) {
 		return nil, err
 	}
 
-	cfg.App.BaseURL = strings.TrimSuffix(cfg.App.BaseURL, "/")
-	if cfg.App.BaseURL == "" {
-		cfg.App.BaseURL = fmt.Sprintf("http://localhost:%d", cfg.App.Port)
-	}
+	// The names and URLs this server is served at.
+	deployment := newDeployment(cfg)
+	cfg.App.BaseURL = deployment.BaseURL
 	if cfg.LicenseSvc == nil {
-		cfg.LicenseSvc = license.New(cfg.License, cfg.App.BaseURL, nil)
+		cfg.LicenseSvc = newLicense(cfg, deployment)
 	}
 
 	// Normalize base path: strip trailing slash, ensure leading slash if non-empty.
@@ -345,8 +344,6 @@ func New(cfg Config) (*App, error) {
 			cfg.App.BasePath = ""
 		}
 	}
-
-	cookieSecure := effectiveCookieSecure(cfg)
 
 	appCtx, appCancel := context.WithCancel(context.Background())
 	// cancelOnErr holds the cancel func until the App takes ownership at successful return.
@@ -845,11 +842,8 @@ func New(cfg Config) (*App, error) {
 	// One fork merge for REST and CoreMCP, so both stop the fork's agent first.
 	forkMerger := &forkmerge.Merger{Crud: crudCtrl, Machines: machineRegistry, Servers: mcpManager, Bus: bus}
 
-	// The names and URLs this server is served at.
-	deployment := hosts.Deployment{Domain: cfg.App.Domain, BaseURL: cfg.App.BaseURL, Secure: cookieSecure}
-
 	// One agent launch for REST and CoreMCP, so both keep every gate.
-	launcher = newLauncher(cfg, cookieSecure, crudCtrl, mcpManager, machineRegistry, tokenSvc)
+	launcher = newLauncher(cfg, deployment, crudCtrl, mcpManager, machineRegistry, tokenSvc)
 
 	// CoreMCP Handler
 	if _, err := handlercoremcp.New(handlercoremcp.Params{
@@ -860,12 +854,10 @@ func New(cfg Config) (*App, error) {
 		Agents:     mcpManager,
 		Notifier:   mcpManager,
 		TokenSvc:   tokenSvc,
-		BaseURL:    deployment.AppURL(),
-		Domain:     cfg.App.Domain,
+		Deployment: deployment,
 		Mux:        mux,
 		PubSub:     pubsubSvc,
 		Public:     cfg.Web,
-		MCPURL:     deployment.CoreMCPURL(),
 
 		OpenAIAppsChallenge: cfg.MCP.OpenAIAppsChallenge,
 		TaskListeners:       taskListeners,
@@ -917,9 +909,9 @@ func New(cfg Config) (*App, error) {
 		Launcher:         launcher,
 		ACPModeAsks:      acpv1.ModeAsks,
 		BaseURL:          deployment.AppURL(),
-		MCPBaseURL:       deployment.AppURL(),
+		Deployment:       deployment,
 		Domain:           cfg.App.Domain,
-		CookieSecure:     cookieSecure,
+		CookieSecure:     deployment.Secure,
 		BasePath:         cfg.App.BasePath,
 		RootLoginEnabled: cfg.Auth.RootLoginEnabled,
 		RootToken:        cfg.Auth.RootAccessToken,
@@ -1063,7 +1055,7 @@ func New(cfg Config) (*App, error) {
 
 	var finalRouter = publicFilesFirst(mux, fiberHandler)
 	// Inside the throttles, so a locked server still counts what it refuses.
-	finalRouter = licenselock.New(cfg.LicenseSvc, deployment.CoreMCPHost())(finalRouter)
+	finalRouter = licenselock.New(cfg.LicenseSvc, deployment.CoreMCPHosts())(finalRouter)
 	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc)(finalRouter)
 	finalRouter = ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)(finalRouter)
 	finalRouter = clients.Middleware(finalRouter)
@@ -1116,12 +1108,10 @@ func New(cfg Config) (*App, error) {
 
 	serverSvc, err := server.New(server.Params{
 		Config: server.Config{
+			Config:             hostsConfig(cfg, deployment),
 			Port:               cfg.App.Port,
 			SSLPort:            cfg.App.SSLPort,
 			SSLEnabled:         cfg.SSL.Enabled,
-			Domain:             cfg.App.Domain,
-			ProxyDomain:        cfg.App.ProxyDomain,
-			AllowedHosts:       cfg.App.AllowedHosts,
 			SSLCacheDir:        cfg.SSL.CacheDir,
 			LetsencryptEmail:   cfg.SSL.LetsencryptEmail,
 			CloudflareAPIToken: cfg.SSL.CloudflareAPIToken,
@@ -1158,14 +1148,14 @@ func New(cfg Config) (*App, error) {
 // restart, leaving stale pairings that point at an instance id nothing will
 // ever answer to again.
 // newLauncher builds the agent launch, giving agents the same MCP addresses
-// the API hands out: the same base, domain and scheme.
-func newLauncher(cfg Config, secure bool, c agentlaunch.Crud, agents agentlaunch.Agents, machines *machine.Registry, tokens agentlaunch.Tokens) *agentlaunch.Launcher {
+// the API hands out.
+func newLauncher(cfg Config, d hosts.Deployment, c agentlaunch.Crud, agents agentlaunch.Agents, machines *machine.Registry, tokens agentlaunch.Tokens) *agentlaunch.Launcher {
 	return &agentlaunch.Launcher{
 		Crud:     c,
 		Agents:   agents,
 		Machines: machines,
 		Tokens:   tokens,
-		URLs:     agentlaunch.URLs{Base: cfg.App.BaseURL, Domain: cfg.App.Domain, Secure: secure},
+		URLs:     d,
 		// Only v1 exists on this server yet; v2 stays off.
 		ACPEnabled: func(v string) bool { return v == "1" },
 		License:    cfg.LicenseSvc,

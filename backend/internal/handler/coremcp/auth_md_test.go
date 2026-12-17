@@ -5,6 +5,7 @@
 package coremcp
 
 import (
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,7 +20,7 @@ func newPublicMux(t *testing.T) *http.ServeMux {
 	t.Helper()
 	mux := http.NewServeMux()
 	public := fstest.MapFS{"robots.txt": {Data: []byte("User-agent: *")}}
-	if _, err := New(Params{Mux: mux, BaseURL: "https://app.agentrq.com", Domain: "agentrq.com", Public: public}); err != nil {
+	if _, err := New(Params{Mux: mux, Deployment: hosts.Deployment{Domain: "agentrq.com", BaseURL: "https://app.agentrq.com", Secure: true}, Public: public}); err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	return mux

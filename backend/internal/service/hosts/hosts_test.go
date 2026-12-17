@@ -7,6 +7,7 @@ package hosts
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -17,7 +18,10 @@ func TestClassify(t *testing.T) {
 		AllowedHosts: []string{"192.168.1.5", "AgentRQ.internal", "*.corp.test", "*.example.com"},
 	}
 	domainOnly := Config{Deployment: Deployment{Domain: "example.com"}}
-	region := Config{Deployment: Deployment{Domain: "example.com", Region: "us"}}
+	ids := []string{"us", "eu"}
+	home := Config{Deployment: Deployment{Domain: "example.com", BaseURL: "https://app.example.com", Region: "us", Home: true}, Regions: ids, AllowedHosts: []string{"*.example.com"}}
+	region := Config{Deployment: Deployment{Domain: "Example.com", BaseURL: "https://eu.app.example.com", Region: "eu"}, Regions: ids, AllowedHosts: []string{"*.example.com"}}
+	unlisted := Config{Deployment: Deployment{Domain: "example.com", Region: "us"}}
 	for _, tt := range []struct {
 		name string
 		cfg  Config
@@ -56,9 +60,28 @@ func TestClassify(t *testing.T) {
 		{"a longer name", full, "evilcorp.test", Match{Host: "evilcorp.test"}},
 		{"not allowed", domainOnly, "docs.example.com", Match{Host: "docs.example.com"}},
 
-		{"region's app", region, "us.app.example.com", Match{Kind: App, Host: "us.app.example.com"}},
-		{"region's core MCP", region, "us.mcp.example.com", Match{Kind: CoreMCP, Host: "us.mcp.example.com"}},
-		{"another region's app", region, "eu.app.example.com", Match{Host: "eu.app.example.com"}},
+		{"home: own app", home, "US.app.example.com:443", Match{Kind: App, Host: "us.app.example.com"}},
+		{"home: own core MCP", home, "us.mcp.example.com", Match{Kind: CoreMCP, Host: "us.mcp.example.com"}},
+		{"home: the app with no region", home, "app.example.com", Match{Kind: App, Host: "app.example.com"}},
+		{"home: core MCP with no region", home, "mcp.example.com", Match{Kind: CoreMCP, Host: "mcp.example.com"}},
+		{"home: workspace", home, "qglj.us.mcp.example.com", Match{Kind: WorkspaceMCP, Host: "qglj.us.mcp.example.com", Label: "qglj", WorkspaceID: 1234567}},
+		{"home: workspace with no region", home, "qglj.mcp.example.com", Match{Kind: WorkspaceMCP, Host: "qglj.mcp.example.com", Label: "qglj", WorkspaceID: 1234567}},
+		{"home: another region's app", home, "eu.app.example.com", Match{Kind: OtherRegion, Host: "eu.app.example.com", Region: "eu", OwnHost: "us.app.example.com"}},
+		{"home: another region's core MCP, not workspace eu", home, "eu.mcp.example.com", Match{Kind: OtherRegion, Host: "eu.mcp.example.com", Region: "eu", OwnHost: "us.mcp.example.com"}},
+		{"home: another region's workspace", home, "qglj.eu.mcp.example.com", Match{Kind: OtherRegion, Host: "qglj.eu.mcp.example.com", Region: "eu", OwnHost: "us.mcp.example.com"}},
+		{"home: an allowed host", home, "docs.example.com", Match{Kind: Allowed, Host: "docs.example.com"}},
+
+		{"not home: own app", region, "eu.app.example.com", Match{Kind: App, Host: "eu.app.example.com"}},
+		{"not home: own core MCP", region, "eu.mcp.example.com", Match{Kind: CoreMCP, Host: "eu.mcp.example.com"}},
+		{"not home: own workspace", region, "qglj.eu.mcp.example.com", Match{Kind: WorkspaceMCP, Host: "qglj.eu.mcp.example.com", Label: "qglj", WorkspaceID: 1234567}},
+		{"not home: the home's app", region, "us.app.example.com", Match{Kind: OtherRegion, Host: "us.app.example.com", Region: "us", OwnHost: "eu.app.example.com"}},
+		{"not home: the app with no region", region, "app.example.com", Match{Kind: OtherRegion, Host: "app.example.com", OwnHost: "eu.app.example.com"}},
+		{"not home: core MCP with no region", region, "mcp.example.com", Match{Kind: OtherRegion, Host: "mcp.example.com", OwnHost: "eu.mcp.example.com"}},
+		{"not home: workspace with no region", region, "qglj.mcp.example.com", Match{Kind: OtherRegion, Host: "qglj.mcp.example.com", OwnHost: "eu.mcp.example.com"}},
+		{"not home: the bare domain", region, "example.com", Match{Kind: Domain, Host: "example.com"}},
+
+		{"a region not listed", unlisted, "eu.app.example.com", Match{Host: "eu.app.example.com"}},
+		{"regions of a server in none", Config{Deployment: Deployment{Domain: "example.com"}, Regions: ids}, "eu.app.example.com", Match{Host: "eu.app.example.com"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s, err := New(tt.cfg)
@@ -83,6 +106,70 @@ func TestNewRefusesABadAllowedHost(t *testing.T) {
 	}
 }
 
+// Sign-ins would come back to the other region's server.
+func TestNewRefusesAnotherRegionsBaseURL(t *testing.T) {
+	for base, refused := range map[string]bool{
+		"https://us.app.example.com": true,
+		"https://app.example.com":    true,
+		"https://eu.app.example.com": false,
+		"https://other.test":         false,
+		"":                           false,
+		"://bad":                     false,
+	} {
+		_, err := New(Config{Deployment: Deployment{Domain: "example.com", BaseURL: base, Region: "eu"}, Regions: []string{"us", "eu"}})
+		if errors.Is(err, ErrBaseURLRegion) != refused {
+			t.Errorf("base %q: err = %v, want refused: %v", base, err, refused)
+		}
+	}
+}
+
+func TestDefaultAppURL(t *testing.T) {
+	for _, tt := range []struct {
+		d    Deployment
+		want string
+	}{
+		{Deployment{Domain: "example.com", Region: "us", Home: true, Secure: true}, "https://us.app.example.com"},
+		{Deployment{Domain: "example.com", Region: "us"}, "http://us.app.example.com"},
+		{Deployment{Domain: "example.com"}, ""},
+		{Deployment{Domain: "localhost", Region: "us"}, ""},
+	} {
+		if got := tt.d.DefaultAppURL(); got != tt.want {
+			t.Errorf("%+v: DefaultAppURL = %q, want %q", tt.d, got, tt.want)
+		}
+	}
+}
+
+func TestOwnHosts(t *testing.T) {
+	for _, tt := range []struct {
+		d    Deployment
+		want []string
+	}{
+		{Deployment{Domain: "Example.com"}, []string{"app.example.com", "mcp.example.com"}},
+		{Deployment{Domain: "example.com", Region: "eu"}, []string{"eu.app.example.com", "eu.mcp.example.com"}},
+		{Deployment{Domain: "example.com", Region: "us", Home: true}, []string{"us.app.example.com", "app.example.com", "us.mcp.example.com", "mcp.example.com"}},
+		{Deployment{Domain: "localhost"}, nil},
+	} {
+		if got := tt.d.OwnHosts(); !slices.Equal(got, tt.want) {
+			t.Errorf("%+v: OwnHosts = %q, want %q", tt.d, got, tt.want)
+		}
+	}
+}
+
+// us.mcp.example.com has a workspace host's shape, and is CoreMCP's.
+func TestIsWorkspaceMCPInARegion(t *testing.T) {
+	d := Deployment{Domain: "example.com", Region: "us", Home: true}
+	for host, want := range map[string]bool{
+		"us.mcp.example.com:443":  false,
+		"mcp.example.com":         false,
+		"qglj.us.mcp.example.com": true,
+		"qglj.mcp.example.com":    true,
+	} {
+		if got := d.IsWorkspaceMCP(host); got != want {
+			t.Errorf("IsWorkspaceMCP(%q) = %v", host, got)
+		}
+	}
+}
+
 func TestURLs(t *testing.T) {
 	for _, tt := range []struct {
 		d                          Deployment
@@ -94,6 +181,7 @@ func TestURLs(t *testing.T) {
 		{Deployment{Domain: "localhost", BaseURL: "http://localhost:3000"}, "http://localhost:3000", "http://localhost:3000/mcp", "http://localhost:3000/mcp/00000005BAN", ""},
 		{Deployment{Domain: "127.0.0.1", BaseURL: "http://127.0.0.1:3000"}, "http://127.0.0.1:3000", "http://127.0.0.1:3000/mcp", "http://127.0.0.1:3000/mcp/00000005BAN", ""},
 		{Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com", Secure: true, Region: "us"}, "https://us.app.example.com", "https://us.mcp.example.com/mcp", "https://qglj.us.mcp.example.com", "us.mcp.example.com"},
+		{Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com", Secure: true, Region: "us", Home: true}, "https://us.app.example.com", "https://us.mcp.example.com/mcp", "https://qglj.us.mcp.example.com", "us.mcp.example.com mcp.example.com"},
 	} {
 		if got := tt.d.AppURL(); got != tt.app {
 			t.Errorf("%+v: AppURL = %q, want %q", tt.d, got, tt.app)
@@ -104,8 +192,8 @@ func TestURLs(t *testing.T) {
 		if got := tt.d.WorkspaceMCPURL(1234567); got != tt.workspace {
 			t.Errorf("%+v: WorkspaceMCPURL = %q, want %q", tt.d, got, tt.workspace)
 		}
-		if got := tt.d.CoreMCPHost(); got != tt.host {
-			t.Errorf("%+v: CoreMCPHost = %q, want %q", tt.d, got, tt.host)
+		if got := strings.Join(tt.d.CoreMCPHosts(), " "); got != tt.host {
+			t.Errorf("%+v: CoreMCPHosts = %q, want %q", tt.d, got, tt.host)
 		}
 	}
 }
@@ -128,6 +216,31 @@ func TestCertificateNames(t *testing.T) {
 	} {
 		if got := d.CertCovers(host); got != want {
 			t.Errorf("CertCovers(%q) = %v, want %v", host, got, want)
+		}
+	}
+}
+
+func TestCertificateNamesInARegion(t *testing.T) {
+	for _, tt := range []struct {
+		home    bool
+		want    []string
+		covered map[string]bool
+	}{
+		{false, []string{"us.app.example.com", "us.mcp.example.com", "*.us.mcp.example.com"}, map[string]bool{
+			"us.app.example.com": true, "US.mcp.example.com": true, "app.example.com": false, "mcp.example.com": false, "eu.app.example.com": false,
+		}},
+		{true, []string{"us.app.example.com", "app.example.com", "us.mcp.example.com", "mcp.example.com", "*.us.mcp.example.com", "*.mcp.example.com"}, map[string]bool{
+			"us.app.example.com": true, "us.mcp.example.com": true, "app.example.com": true, "mcp.example.com": true, "eu.app.example.com": false,
+		}},
+	} {
+		d := Deployment{Domain: "example.com", Region: "us", Home: tt.home}
+		if got := d.CertNames(); !slices.Equal(got, tt.want) {
+			t.Errorf("home %v: CertNames = %q, want %q", tt.home, got, tt.want)
+		}
+		for host, want := range tt.covered {
+			if got := d.CertCovers(host); got != want {
+				t.Errorf("home %v: CertCovers(%q) = %v", tt.home, host, got)
+			}
 		}
 	}
 }

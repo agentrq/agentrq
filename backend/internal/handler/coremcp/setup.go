@@ -164,7 +164,7 @@ func (h *handler) serveSetupPage(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("Vary", "Accept, Authorization")
 	// The template is fixed and the data plain strings, so it cannot fail.
 	_ = setupTemplate.Execute(w, setupPageData{
-		Endpoint: oauthIdentityFor(r).resource,
+		Endpoint: h.oauthIdentityFor(r).resource,
 		Logo:     logo,
 		Tools:    setupToolsFor(h.addOns),
 	})

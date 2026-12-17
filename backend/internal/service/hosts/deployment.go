@@ -8,6 +8,7 @@
 package hosts
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,6 +24,9 @@ type Deployment struct {
 	// Region comes before each host name, as in us.app.example.com. Empty,
 	// the names are the domain's own.
 	Region string
+	// Home is whether this is the region that also answers at the domain's
+	// own names, those with no region.
+	Home bool
 }
 
 // host is the host of one service of the deployment, app or mcp.
@@ -33,8 +37,35 @@ func (d Deployment) host(service string) string {
 	return service + "." + d.Domain
 }
 
+// hostsOf are every host of one service of the deployment, the one handed out
+// first.
+func (d Deployment) hostsOf(service string) []string {
+	names := []string{strings.ToLower(d.host(service))}
+	if d.Region != "" && d.Home {
+		names = append(names, strings.ToLower(service+"."+d.Domain))
+	}
+	return names
+}
+
 // AppURL is the web app's.
 func (d Deployment) AppURL() string { return d.BaseURL }
+
+// DefaultAppURL is the web app's at its region's host, for a deployment in a
+// region that was given no BaseURL; none for any other.
+func (d Deployment) DefaultAppURL() string {
+	if d.Region == "" || !d.hasMCPHosts() {
+		return ""
+	}
+	return d.scheme() + d.host("app")
+}
+
+// OwnHosts are the hosts of the app and CoreMCP; none for a local domain.
+func (d Deployment) OwnHosts() []string {
+	if !d.hasMCPHosts() {
+		return nil
+	}
+	return append(d.hostsOf("app"), d.hostsOf("mcp")...)
+}
 
 // CoreMCPURL is the account-wide MCP server's.
 func (d Deployment) CoreMCPURL() string {
@@ -54,20 +85,29 @@ func (d Deployment) WorkspaceMCPURL(workspaceID int64) string {
 	return d.BaseURL + "/mcp/" + monoflake.ID(workspaceID).String()
 }
 
-// CoreMCPHost is the host CoreMCP answers on at every path; none for a local
-// domain, which serves it at /mcp only.
-func (d Deployment) CoreMCPHost() string {
+// CoreMCPHosts are the hosts CoreMCP answers on at every path; none for a
+// local domain, which serves it at /mcp only.
+func (d Deployment) CoreMCPHosts() []string {
 	if d.Domain == "" || d.Domain == "localhost" || d.Domain == "127.0.0.1" {
-		return ""
+		return nil
 	}
-	return d.host("mcp")
+	return d.hostsOf("mcp")
+}
+
+// IsWorkspaceMCP reports whether host looks like a workspace's MCP host, and
+// is not CoreMCP's in a region, which has the same shape.
+func (d Deployment) IsWorkspaceMCP(host string) bool {
+	return IsWorkspaceMCP(host) && !slices.Contains(d.CoreMCPHosts(), Name(host))
 }
 
 // CertNames are the names the certificate covers: the app, CoreMCP and every
 // workspace's MCP host.
 func (d Deployment) CertNames() []string {
-	mcp := strings.ToLower(d.host("mcp"))
-	return []string{strings.ToLower(d.host("app")), mcp, "*." + mcp}
+	names := append(d.hostsOf("app"), d.hostsOf("mcp")...)
+	for _, mcp := range d.hostsOf("mcp") {
+		names = append(names, "*."+mcp)
+	}
+	return names
 }
 
 // CertCovers reports whether host, without a port, is served over TLS here.
@@ -75,8 +115,9 @@ func (d Deployment) CertNames() []string {
 // request after the handshake or the redirect is what gets told so.
 func (d Deployment) CertCovers(host string) bool {
 	host = strings.ToLower(host)
-	mcp := strings.ToLower(d.host("mcp"))
-	return host == strings.ToLower(d.host("app")) || host == mcp || strings.HasSuffix(host, "."+mcp)
+	return slices.Contains(d.hostsOf("app"), host) || slices.ContainsFunc(d.hostsOf("mcp"), func(mcp string) bool {
+		return host == mcp || strings.HasSuffix(host, "."+mcp)
+	})
 }
 
 // hasMCPHosts reports whether each MCP server gets a host of its own.

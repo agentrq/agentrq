@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -21,7 +22,7 @@ func TestServeHTTP(t *testing.T) {
 	})
 
 	cfg := Config{
-		Domain: "example.com",
+		Config: onDomain("example.com"),
 	}
 	s, _ := New(Params{Config: cfg, Router: mockRouter})
 
@@ -180,7 +181,7 @@ func TestServeHTTPAnswersProbesBeforeTheHostCheck(t *testing.T) {
 		fmt.Fprintf(w, "probe:%s", r.URL.Path)
 	})
 	s, _ := New(Params{
-		Config: Config{Domain: "example.com"},
+		Config: Config{Config: onDomain("example.com")},
 		Router: router,
 		Probes: map[string]http.Handler{"/healthz": probe, "/readyz": probe},
 	})
@@ -194,6 +195,82 @@ func TestServeHTTPAnswersProbesBeforeTheHostCheck(t *testing.T) {
 		s.(*service).ServeHTTP(rr, httptest.NewRequest("GET", "http://10.0.0.7:8080"+path, nil))
 		if rr.Body.String() != want {
 			t.Errorf("%s = %q, want %q", path, rr.Body.String(), want)
+		}
+	}
+}
+
+// onDomain is the hosts of a server on domain, in no region.
+func onDomain(domain string) hosts.Config {
+	return hosts.Config{Deployment: hosts.Deployment{Domain: domain}}
+}
+
+// Two servers of one domain: each serves its own hosts and refuses the
+// other's, naming its own.
+func TestServeHTTPInARegion(t *testing.T) {
+	server := func(region string, home bool) http.Handler {
+		s, err := New(Params{
+			Config: Config{Config: hosts.Config{
+				Deployment: hosts.Deployment{Domain: "example.com", BaseURL: "https://" + region + ".app.example.com", Region: region, Home: home},
+				Regions:    []string{"us", "eu"},
+			}},
+			Router: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, r.URL.Path) }),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.(http.Handler)
+	}
+	us, eu := server("us", true), server("eu", false)
+	const query = "?client_id=a&state=b%20c"
+	for _, tt := range []struct {
+		to        http.Handler
+		url       string
+		code      int
+		body, loc string
+	}{
+		{us, "https://us.app.example.com/x", 200, "/x", ""},
+		{us, "https://app.example.com/x", 200, "/x", ""},
+		{us, "https://us.mcp.example.com/mcp", 200, "/mcp", ""},
+		{us, "https://mcp.example.com/mcp", 200, "/mcp", ""},
+		{eu, "https://eu.app.example.com/x", 200, "/x", ""},
+		{us, "https://eu.mcp.example.com/mcp", 421, "Host eu.mcp.example.com belongs to region eu. This server is region us: use us.mcp.example.com", ""},
+		{eu, "https://us.app.example.com/x", 421, "Host us.app.example.com belongs to region us. This server is region eu: use eu.app.example.com", ""},
+		{eu, "https://app.example.com/x", 421, "Host app.example.com belongs to the home region. This server is region eu: use eu.app.example.com", ""},
+
+		// The session cookie is the app host's, so authorizing goes on there.
+		{eu, "https://eu.mcp.example.com/oauth2/authorize" + query, 302, "", "https://eu.app.example.com/mcp/oauth2/authorize" + query},
+		{us, "https://mcp.example.com/mcp/workspace/oauth2/authorize" + query, 302, "", "https://us.app.example.com/mcp/workspace/oauth2/authorize" + query},
+		{us, "https://1.mcp.example.com/oauth2/authorize", 302, "", "https://us.app.example.com/mcp/" + monoflake.ID(1).String() + "/oauth2/authorize"},
+		{eu, "https://eu.app.example.com/mcp/oauth2/authorize", 200, "/mcp/oauth2/authorize", ""},
+		{eu, "https://eu.mcp.example.com/oauth2/token", 200, "/oauth2/token", ""},
+	} {
+		rec := httptest.NewRecorder()
+		tt.to.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.url, nil))
+		if rec.Code != tt.code || rec.Header().Get("Location") != tt.loc || tt.body != "" && rec.Body.String() != tt.body {
+			t.Errorf("%s: %d %q, location %q", tt.url, rec.Code, rec.Body, rec.Header().Get("Location"))
+		}
+	}
+}
+
+// With no region the cookie reaches the MCP host, which shows its own page.
+func TestAuthorizeStaysOnTheMCPHostWithNoRegion(t *testing.T) {
+	s, err := New(Params{Config: Config{Config: onDomain("example.com")}, Router: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, r.URL.Path) })})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	s.(http.Handler).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://mcp.example.com/oauth2/authorize", nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "/oauth2/authorize" {
+		t.Errorf("%d %q", rec.Code, rec.Body)
+	}
+}
+
+// Regions may share a certificate bucket, with certificates for other names.
+func TestCertificateFolderPerRegion(t *testing.T) {
+	for region, want := range map[string]string{"": "certs/example.com", "eu": "certs/eu.example.com"} {
+		s := &service{cfg: Config{Config: hosts.Config{Deployment: hosts.Deployment{Domain: "Example.com", Region: region}}}}
+		if got := s.certStoreNamespace(); got != want {
+			t.Errorf("region %q: %q, want %q", region, got, want)
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -19,6 +20,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/agentrq/agentrq/backend/internal/service/region"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 )
 
@@ -709,5 +711,49 @@ regions:
 	}
 	if want := `{"list":[{"id":"us","name":"US"}]}`; string(saved.Value) != want || saved.Env["current"] != "us" || plainRows(t, db)["regions"] != want {
 		t.Fatalf("saved = %s, env %v", saved.Value, saved.Env)
+	}
+}
+
+// The address sign-in providers are given follows every block that decides
+// it, as stored, and only those blocks carry it.
+func TestTheAppURLFollowsTheStoredConfig(t *testing.T) {
+	ctx := context.Background()
+	yaml := baseYAML + "\nregions:\n  current: us\n  home: true\n  list: []\n"
+	c, err := New(Params{DB: dbConn{testDB(t)}, Base: testBase(t, yaml), Key: testKey, Check: func(config.Service) error { return nil }, AppURL: func(c config.Service) string {
+		var r region.Config
+		if err := c.Populate("regions", &r); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("https://%d.example", len(r.List))
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	urls := func() map[string]string {
+		t.Helper()
+		blocks, err := c.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, b := range blocks {
+			if b.AppURL != "" {
+				out[b.Key] = b.AppURL
+			}
+		}
+		return out
+	}
+	if got := urls(); got["regions"] != "https://0.example" || got["smtp"] != "" {
+		t.Fatalf("before: %v", got)
+	}
+	saved, err := c.Update(ctx, entity.UpdateAppConfigurationRequest{Key: "regions", Value: json.RawMessage(`{"list":[{"id":"us","name":"US"}]}`)})
+	if err != nil || saved.AppURL != "https://1.example" {
+		t.Fatalf("saved: %+v, %v", saved, err)
+	}
+	if got := urls(); got["regions"] != "https://1.example" {
+		t.Fatalf("after: %v", got)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	mathrand "math/rand/v2"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,14 +43,11 @@ const (
 
 type (
 	Config struct {
-		Port        int
-		SSLPort     int
-		SSLEnabled  bool
-		Domain      string
-		ProxyDomain string
-		// AllowedHosts are other hosts the web app is served at, like
-		// the domain; *.example.com allows each subdomain.
-		AllowedHosts       []string
+		// The hosts the server answers for.
+		hosts.Config
+		Port               int
+		SSLPort            int
+		SSLEnabled         bool
 		SSLCacheDir        string
 		LetsencryptEmail   string
 		CloudflareAPIToken string
@@ -117,11 +115,7 @@ func (u *legoUser) GetRegistration() *registration.Resource { return u.Registrat
 func (u *legoUser) GetPrivateKey() crypto.PrivateKey        { return u.key }
 
 func New(p Params) (Service, error) {
-	h, err := hosts.New(hosts.Config{
-		Deployment:   hosts.Deployment{Domain: p.Config.Domain},
-		ProxyDomain:  p.Config.ProxyDomain,
-		AllowedHosts: p.Config.AllowedHosts,
-	})
+	h, err := hosts.New(p.Config.Config)
 	if err != nil {
 		return nil, err
 	}
@@ -138,10 +132,8 @@ func New(p Params) (Service, error) {
 	}, nil
 }
 
-// deployment is the domain's names, which the certificate is for.
-func (s *service) deployment() hosts.Deployment {
-	return hosts.Deployment{Domain: s.cfg.Domain}
-}
+// deployment has the names the certificate is for.
+func (s *service) deployment() hosts.Deployment { return s.cfg.Deployment }
 
 func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if probe, ok := s.probes[r.URL.Path]; ok {
@@ -164,10 +156,19 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Msg("http request")
 	}()
 
-	switch m := s.hosts.Classify(r.Host); m.Kind {
+	m := s.hosts.Classify(r.Host)
+	switch m.Kind {
 	case hosts.NotOurs:
 		sw.WriteHeader(http.StatusNotFound)
 		fmt.Fprintf(sw, "Host %s not allowed", m.Host)
+		return
+	case hosts.OtherRegion:
+		owner := "the home region"
+		if m.Region != "" {
+			owner = "region " + m.Region
+		}
+		sw.WriteHeader(http.StatusMisdirectedRequest)
+		fmt.Fprintf(sw, "Host %s belongs to %s. This server is region %s: use %s", m.Host, owner, s.cfg.Region, m.OwnHost)
 		return
 	case hosts.BadWorkspaceMCP:
 		sw.WriteHeader(http.StatusBadRequest)
@@ -188,6 +189,11 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if target, ok := s.authorizeOnApp(m.Kind, r); ok {
+		http.Redirect(sw, r, target, http.StatusFound)
+		return
+	}
+
 	if isEventStream(r) {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
@@ -197,6 +203,24 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	s.router.ServeHTTP(sw, r)
 }
+
+// authorizeOnApp is where an OAuth authorization opened on an MCP host goes on
+// in a region: the app's host, the only one the session cookie is sent to
+// there. The web app's host serves every authorize page by its path, where
+// CoreMCP's is under /mcp.
+func (s *service) authorizeOnApp(kind hosts.Kind, r *http.Request) (string, bool) {
+	if s.cfg.Region == "" || kind != hosts.CoreMCP && kind != hosts.WorkspaceMCP || !strings.HasSuffix(r.URL.Path, authorizePath) {
+		return "", false
+	}
+	target := url.URL{Path: r.URL.Path, RawQuery: r.URL.RawQuery}
+	if target.Path == authorizePath {
+		target.Path = "/mcp" + authorizePath
+	}
+	return s.hosts.AppURL() + target.String(), true
+}
+
+// authorizePath ends the path of every OAuth authorize page.
+const authorizePath = "/oauth2/authorize"
 
 // isEventStream reports whether r opens a long-lived event stream: the web
 // app's live updates, or an agent's MCP stream. Each is a GET that accepts
@@ -355,7 +379,7 @@ func (s *service) loadCertificate(certPath, keyPath string) error {
 }
 
 func (s *service) manageCertificates(certPath, keyPath string) {
-	domains := certDomains(strings.ToLower(s.cfg.Domain))
+	domains := certDomains(s.deployment())
 	for {
 		s.refreshCertificate(context.Background(), certPath, keyPath, domains)
 		time.Sleep(certCheckInterval())
@@ -376,9 +400,7 @@ func certCheckInterval() time.Duration {
 
 // certDomains are the names the certificate covers: the app, CoreMCP and
 // every workspace's MCP subdomain.
-func certDomains(domain string) []string {
-	return hosts.Deployment{Domain: domain}.CertNames()
-}
+func certDomains(d hosts.Deployment) []string { return d.CertNames() }
 
 // refreshCertificate makes sure a usable certificate is served: the one on
 // disk, else the one in the certificate bucket, else a new one from the CA,
@@ -464,8 +486,14 @@ func (s *service) storeCertificate(ctx context.Context, certPEM, keyPEM []byte) 
 	return err
 }
 
+// certStoreNamespace is a folder of each region's own, as their certificates
+// cover different names and would replace each other.
 func (s *service) certStoreNamespace() string {
-	return certNamespace + "/" + strings.ToLower(s.cfg.Domain)
+	folder := strings.ToLower(s.cfg.Domain)
+	if s.cfg.Region != "" {
+		folder = s.cfg.Region + "." + folder
+	}
+	return certNamespace + "/" + folder
 }
 
 // installCertificate writes the pair to disk and serves it. A pair that does

@@ -18,10 +18,10 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
 	"github.com/agentrq/agentrq/backend/internal/service/gitlabapp"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
 	"github.com/agentrq/agentrq/backend/internal/service/region"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
-	"github.com/agentrq/agentrq/backend/internal/service/server"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
 )
 
@@ -79,7 +79,7 @@ func Load(cfgSvc config.Service) (Config, error) {
 	regions := regionctrl.New(regionrepo.New(db))
 	check := func(next config.Service) error { return checkStoredConfig(next, regions) }
 	stored, err := appconfig.New(appconfig.Params{
-		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.WorkspaceTokenKey, Check: check, AddOns: addOnBlocks(),
+		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.WorkspaceTokenKey, Check: check, AddOns: addOnBlocks(), AppURL: appURL,
 		Saved: func(key string, next config.Service) { licenseSaved(lic, key, next) },
 	})
 	if err == nil {
@@ -99,7 +99,7 @@ func Load(cfgSvc config.Service) (Config, error) {
 	cfg.DB = db
 	cfg.AppConfig = stored
 	cfg.RegionCtrl = regions
-	lic = license.New(cfg.License, cfg.App.BaseURL, nil)
+	lic = newLicense(cfg, newDeployment(cfg))
 	cfg.LicenseSvc = lic
 	return cfg, nil
 }
@@ -189,7 +189,7 @@ func checkConfig(c config.Service) error {
 	if err := gitlabapp.Check(cfg.GitLabApp); err != nil {
 		return err
 	}
-	if err := server.CheckAllowedHosts(cfg.App.AllowedHosts); err != nil {
+	if _, err := hosts.New(hostsConfig(cfg, newDeployment(cfg))); err != nil {
 		return err
 	}
 	if cfg.App.DrainDelay < 0 {

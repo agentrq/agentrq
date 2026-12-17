@@ -78,7 +78,8 @@ type (
 		Agents   Agents
 		Machines *machinectrl.Registry
 		Tokens   Tokens
-		URLs     URLs
+		// URLs builds the MCP server addresses an agent is given.
+		URLs hosts.Deployment
 		// ACPEnabled says whether this server offers native ACP of a version
 		// ("1"). Nil offers none.
 		ACPEnabled func(version string) bool
@@ -132,18 +133,6 @@ type (
 		UserID      string
 		WorkspaceID string
 		Agent       string
-	}
-
-	// URLs builds the MCP server addresses an agent is given, for the
-	// deployment this server runs as.
-	URLs struct {
-		// Base is the server's own address, used as is on a local deployment.
-		Base string
-		// Domain, when it is a real one, moves each server to its own host
-		// under mcp.<Domain>.
-		Domain string
-		// Secure picks https over http for those hosts.
-		Secure bool
 	}
 )
 
@@ -342,7 +331,7 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 	}
 	// The token is a query parameter in the URL, which is why this value
 	// travels in a frame and never in an argv or a log line.
-	start.MCPURL = l.URLs.Workspace(workspaceID) + "?token=" + token
+	start.MCPURL = l.URLs.WorkspaceMCPURL(workspaceID) + "?token=" + token
 
 	// The supervisor workspace works across every other one, so its agent
 	// gets the account-wide server as well, with a token of its own. Decided
@@ -354,7 +343,7 @@ func (l *Launcher) Launch(ctx context.Context, rq Request) (*entity.CreateSessio
 			zlog.Error().Err(err).Msg("[launch] mint supervisor token")
 			return nil, err
 		}
-		start.CoreMCPURL = l.URLs.Core() + "?token=" + coreToken
+		start.CoreMCPURL = l.URLs.CoreMCPURL() + "?token=" + coreToken
 	}
 
 	session, err := l.Crud.CreateSession(ctx, entity.CreateSessionRequest{
@@ -624,21 +613,4 @@ func (l *Launcher) markSessionFailed(machineID int64, sessionID, reason string) 
 	}); err != nil {
 		zlog.Error().Err(err).Str("session", sessionID).Msg("[launch] could not record the failure")
 	}
-}
-
-// deployment is where the URLs point, whose names the hosts service builds.
-func (u URLs) deployment() hosts.Deployment {
-	return hosts.Deployment{Domain: u.Domain, BaseURL: u.Base, Secure: u.Secure}
-}
-
-// Workspace is a workspace's own MCP server.
-func (u URLs) Workspace(workspaceID int64) string {
-	return u.deployment().WorkspaceMCPURL(workspaceID)
-}
-
-// Core is the account-wide server, templated from the same host as the
-// per-workspace one and by the same rule, so the two never disagree about
-// which deployment they mean.
-func (u URLs) Core() string {
-	return u.deployment().CoreMCPURL()
 }

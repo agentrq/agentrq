@@ -145,7 +145,7 @@ func TestServiceState(t *testing.T) {
 	ctx := context.Background()
 	clock := now
 	valid := sign(t, priv, grant{typ: "commercial", server: "App.Example", users: 4, agents: 1, expires: now.Add(time.Hour)})
-	s := New(Config{}, "https://app.example:8443/x", func() time.Time { return clock })
+	s := New(Config{}, "https://app.example:8443/x", "", func() time.Time { return clock })
 
 	if st := s.State(ctx); st.Status != StatusUnset || s.Limits(ctx) != (Limits{}) {
 		t.Fatalf("unset: %+v", st)
@@ -181,7 +181,7 @@ func TestServiceState(t *testing.T) {
 }
 
 func TestNewDefaultsAndHost(t *testing.T) {
-	if New(Config{}, "", nil).(*service).now == nil {
+	if New(Config{}, "", "", nil).(*service).now == nil {
 		t.Fatal("no clock")
 	}
 	if hostOf("://bad") != "" || hostOf("https://h.example/p") != "h.example" {
@@ -195,9 +195,28 @@ func TestLimitsOf(t *testing.T) {
 		t.Fatal("no license has limits")
 	}
 	priv := testKey(t)
-	s := New(Config{Edition: Commercial, Key: sign(t, priv, grant{typ: "commercial", server: "a.example", users: 3})}, "https://a.example", func() time.Time { return now })
+	s := New(Config{Edition: Commercial, Key: sign(t, priv, grant{typ: "commercial", server: "a.example", users: 3})}, "https://a.example", "", func() time.Time { return now })
 	if LimitsOf(ctx, s).MaxUsers != 3 {
 		t.Fatal("the key's limits")
+	}
+}
+
+// In a region one key, naming the domain, covers every region's server.
+func TestAKeyMayNameTheDomain(t *testing.T) {
+	priv := testKey(t)
+	for named, want := range map[string]Status{
+		"example.com":        StatusOK,
+		"us.app.example.com": StatusOK,
+		"eu.app.example.com": StatusOtherServer,
+	} {
+		c := Config{Edition: Commercial, Key: sign(t, priv, grant{typ: "commercial", server: named})}
+		clock := func() time.Time { return now }
+		if st := New(c, "https://us.app.example.com", "example.com", clock).State(context.Background()); st.Status != want {
+			t.Errorf("a key for %s: %s, want %s", named, st.Status, want)
+		}
+		if st := New(c, "https://us.app.example.com", "", clock).State(context.Background()); (st.Status == StatusOK) != (named == "us.app.example.com") {
+			t.Errorf("a key for %s with no other name: %s", named, st.Status)
+		}
 	}
 }
 
@@ -206,7 +225,7 @@ func TestServiceLocks(t *testing.T) {
 	ctx := context.Background()
 	clock := now.Add(2 * time.Hour)
 	s := New(Config{Edition: Commercial, Key: sign(t, priv, grant{typ: "commercial", server: "a.example", users: 4, expires: now.Add(time.Hour)})},
-		"https://a.example", func() time.Time { return clock })
+		"https://a.example", "", func() time.Time { return clock })
 
 	st := s.State(ctx)
 	if st.Status != StatusExpired || st.Locked || !st.GraceEnds.Equal(now.Add(time.Hour+Grace)) || s.Limits(ctx).MaxUsers != 4 {
@@ -247,7 +266,7 @@ func TestNewWarnsOnAQABuild(t *testing.T) {
 	real := qaBuild
 	t.Cleanup(func() { qaBuild = real })
 	qaBuild = true
-	if New(Config{}, "", nil) == nil {
+	if New(Config{}, "", "", nil) == nil {
 		t.Fatal("no service")
 	}
 }

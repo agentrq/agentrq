@@ -17,7 +17,7 @@ func TestLicenseSavedTakesTheLicenseBlockAtOnce(t *testing.T) {
 	setConfigEnv(t)
 	base := bundledConfig(t)
 	ctx := context.Background()
-	lic := license.New(license.Config{}, "https://a.example", nil)
+	lic := license.New(license.Config{}, "https://a.example", "", nil)
 
 	next, _ := config.Overlay(base, map[string][]byte{"license": []byte(`{"edition":"agplv3","key":"k"}`)})
 	licenseSaved(lic, "smtp", next)
@@ -36,7 +36,7 @@ func TestAddOnsGetTheServersLicenseKey(t *testing.T) {
 		t.Fatal("a key or edition without a license")
 	}
 	s := &addOnServices{storageDir: t.TempDir()}
-	s.cfg.LicenseSvc = license.New(license.Config{Edition: license.Commercial, Key: " jwt "}, "", nil)
+	s.cfg.LicenseSvc = license.New(license.Config{Edition: license.Commercial, Key: " jwt "}, "", "", nil)
 	h, err := s.host(addon.AddOn{Name: "notes"})
 	if err != nil || h.LicenseKey != "jwt" || h.LicenseEdition != "commercial" {
 		t.Fatalf("key %q, edition %q, %v", h.LicenseKey, h.LicenseEdition, err)
