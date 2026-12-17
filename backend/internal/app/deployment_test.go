@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,7 +30,8 @@ func TestNewDeployment(t *testing.T) {
 		wantRegion    string
 		wantHomeNames bool
 	}{
-		{"no regions", "https://app.example.com/", "example.com", region.Config{Current: "us", Home: true}, "https://app.example.com", "", false},
+		{"no regions", "https://app.example.com/", "example.com", region.Config{}, "https://app.example.com", "", false},
+		{"region, its list not saved yet", defaultBaseURL, "example.com", region.Config{Current: "eu"}, "https://eu.app.example.com", "eu", false},
 		{"no regions, the default", defaultBaseURL, "example.com", region.Config{}, defaultBaseURL, "", false},
 		{"nothing set", "", "localhost", region.Config{}, "http://localhost:4000", "", false},
 		{"region, the default", defaultBaseURL, "example.com", regionConfig("eu", false), "https://eu.app.example.com", "eu", false},
@@ -45,6 +47,21 @@ func TestNewDeployment(t *testing.T) {
 				t.Errorf("newDeployment = %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+func TestLicenseNames(t *testing.T) {
+	d := hosts.Deployment{Domain: "example.com"}
+	if got := licenseNames(d); got != nil {
+		t.Errorf("no region: %q", got)
+	}
+	d.Region = "us"
+	if got := licenseNames(d); !slices.Contains(got, "example.com") || slices.Contains(got, "app.example.com") {
+		t.Errorf("a region that is not home: %q", got)
+	}
+	d.Home = true
+	if got := licenseNames(d); !slices.Contains(got, "example.com") || !slices.Contains(got, "app.example.com") {
+		t.Errorf("the home region: %q", got)
 	}
 }
 

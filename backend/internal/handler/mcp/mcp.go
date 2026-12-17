@@ -656,7 +656,7 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request, retur
 			returnQuery = "?" + r.URL.RawQuery
 		}
 
-		returnURL := requestOrigin(r) + returnPath + returnQuery
+		returnURL := hosts.ReturnURL(requestOrigin(r), h.baseURL, r.Host, returnPath+returnQuery)
 		http.Redirect(w, r, oauthconsent.LoginURL(h.baseURL, returnURL), http.StatusFound)
 		return oauthconsent.Request{}, "", false
 	}

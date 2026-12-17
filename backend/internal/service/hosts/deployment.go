@@ -101,10 +101,17 @@ func (d Deployment) IsWorkspaceMCP(host string) bool {
 }
 
 // CertNames are the names the certificate covers: the app, CoreMCP and every
-// workspace's MCP host.
+// workspace's MCP host. The home region's us.mcp.{domain} is left to
+// *.mcp.{domain}: a CA refuses a name a wildcard in the same request covers.
 func (d Deployment) CertNames() []string {
-	names := append(d.hostsOf("app"), d.hostsOf("mcp")...)
-	for _, mcp := range d.hostsOf("mcp") {
+	names, mcps := d.hostsOf("app"), d.hostsOf("mcp")
+	for _, mcp := range mcps {
+		_, parent, _ := strings.Cut(mcp, ".")
+		if !slices.Contains(mcps, parent) {
+			names = append(names, mcp)
+		}
+	}
+	for _, mcp := range mcps {
 		names = append(names, "*."+mcp)
 	}
 	return names

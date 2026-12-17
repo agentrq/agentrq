@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -224,15 +225,15 @@ type Service interface {
 type service struct {
 	cfg    atomic.Pointer[Config]
 	server string
-	// also is another name a key may give this server; empty for none.
-	also string
+	// also are the other names a key may give this server.
+	also []string
 	now  func() time.Time
 }
 
-// New is the license of the server at origin, the web app's URL. also is
-// another name its key may give: in a region the domain, so one key covers
+// New is the license of the server at origin, the web app's URL. also are
+// the other names its key may give: in a region the domain, so one key covers
 // every region.
-func New(c Config, origin, also string, now func() time.Time) Service {
+func New(c Config, origin string, also []string, now func() time.Time) Service {
 	if now == nil {
 		now = time.Now
 	}
@@ -292,7 +293,7 @@ func (s *service) status(now time.Time) State {
 	switch {
 	case k.Type != string(c.Edition):
 		st.Status, st.Reason = StatusInvalid, fmt.Sprintf("the license key is for the %q edition, not %q", k.Type, c.Edition)
-	case !strings.EqualFold(k.ServerName, s.server) && (s.also == "" || !strings.EqualFold(k.ServerName, s.also)):
+	case !strings.EqualFold(k.ServerName, s.server) && !slices.ContainsFunc(s.also, func(name string) bool { return strings.EqualFold(k.ServerName, name) }):
 		st.Status, st.Reason = StatusOtherServer, fmt.Sprintf("the license key is for %q, and this server is %q", k.ServerName, s.server)
 	case err == nil:
 		st.Status = StatusOK

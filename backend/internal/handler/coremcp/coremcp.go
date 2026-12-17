@@ -623,7 +623,7 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 		}
 
 		if userID == "" {
-			returnURL := requestOrigin(r) + r.URL.Path
+			returnURL := hosts.ReturnURL(requestOrigin(r), h.baseURL, r.Host, r.URL.Path)
 			if r.URL.RawQuery != "" {
 				returnURL += "?" + r.URL.RawQuery
 			}

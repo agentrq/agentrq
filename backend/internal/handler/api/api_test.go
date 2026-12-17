@@ -1364,3 +1364,29 @@ func TestSessionCookiesInARegion(t *testing.T) {
 		}
 	}
 }
+
+// With no region a session is the whole domain's, and the one a region set for
+// this host alone is removed: signing out would otherwise leave it working.
+func TestSessionCookiesAfterARegion(t *testing.T) {
+	h := &handler{domain: "agentrq.com", cookieSecure: true, deployment: hosts.Deployment{Domain: "agentrq.com"}}
+	app := fiber.New()
+	app.Get("/", func(c fiber.Ctx) error { h.clearSession(c); return nil })
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "app.agentrq.com"
+	res, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := map[string]bool{}
+	for _, c := range res.Cookies() {
+		if c.Value != "" {
+			t.Errorf("cookie %v is kept", c)
+		}
+		gone[c.Name+"@"+c.Domain] = true
+	}
+	for _, want := range []string{"at@", "rt@", "at@.agentrq.com", "rt@.agentrq.com"} {
+		if !gone[want] {
+			t.Errorf("%s is not removed: %v", want, gone)
+		}
+	}
+}

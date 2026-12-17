@@ -22,7 +22,9 @@ const defaultBaseURL = "http://localhost:3000"
 // the region's own address.
 func newDeployment(cfg Config) hosts.Deployment {
 	d := hosts.Deployment{Domain: cfg.App.Domain, BaseURL: strings.TrimSuffix(cfg.App.BaseURL, "/"), Secure: effectiveCookieSecure(cfg)}
-	if cfg.Regions.Enabled() {
+	// Also before the list of regions is saved: the admin enters it in the web
+	// app, at the region's own address.
+	if cfg.Regions.Current != "" {
 		d.Region, d.Home = cfg.Regions.Current, cfg.Regions.Home
 	}
 	if url := d.DefaultAppURL(); url != "" && (d.BaseURL == "" || d.BaseURL == defaultBaseURL) {
@@ -44,14 +46,20 @@ func hostsConfig(cfg Config, d hosts.Deployment) hosts.Config {
 	return c
 }
 
-// newLicense is the license of the server at d. In a region its key may name
-// the domain instead of the region's host.
+// newLicense is the license of the server at d.
 func newLicense(cfg Config, d hosts.Deployment) license.Service {
-	var domain string
-	if d.Region != "" {
-		domain = d.Domain
+	return license.New(cfg.License, d.AppURL(), licenseNames(d), nil)
+}
+
+// licenseNames are the names a key may give the server at d besides its own
+// address. In a region, its hosts and the domain: one key covers every region,
+// and one from before the regions, for the app's host with none, still holds in
+// the home region.
+func licenseNames(d hosts.Deployment) []string {
+	if d.Region == "" {
+		return nil
 	}
-	return license.New(cfg.License, d.AppURL(), domain, nil)
+	return append(d.OwnHosts(), d.Domain)
 }
 
 // appURL is the web app's address under c, a config that loads.

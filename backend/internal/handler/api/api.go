@@ -379,15 +379,19 @@ func (h *handler) cookieDomain() bool {
 	return h.domain != "" && !strings.HasPrefix(h.domain, "localhost") && !strings.Contains(h.domain, ":") && net.ParseIP(h.domain) == nil
 }
 
-// setSession sets a session cookie. In a region it also removes the one the
-// server set for the whole domain before it had regions: a browser would send
-// both, that one first.
+// setSession sets a session cookie, and removes the one of the other scope: the
+// whole domain's in a region, this host's alone with none. A server that gained
+// or left a region set that one before, and a browser would send both.
 func (h *handler) setSession(c fiber.Ctx, name, value string, expires time.Time, path string) {
 	c.Cookie(h.sessionCookie(c, name, value, expires, path))
-	if h.deployment.Region != "" && h.cookieDomain() && h.cookieHostInDomain(c) {
+	if h.cookieDomain() && h.cookieHostInDomain(c) {
+		var domain string
+		if h.deployment.Region != "" {
+			domain = h.domain
+		}
 		// Added, as Fiber keeps one cookie of each name.
 		c.Response().Header.Add(fiber.HeaderSetCookie, (&http.Cookie{
-			Name: name, Path: path, Domain: h.domain, MaxAge: -1, HttpOnly: true, Secure: h.cookieSecure, SameSite: http.SameSiteLaxMode,
+			Name: name, Path: path, Domain: domain, MaxAge: -1, HttpOnly: true, Secure: h.cookieSecure, SameSite: http.SameSiteLaxMode,
 		}).String())
 	}
 }

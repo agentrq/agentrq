@@ -229,7 +229,7 @@ func TestCertificateNamesInARegion(t *testing.T) {
 		{false, []string{"us.app.example.com", "us.mcp.example.com", "*.us.mcp.example.com"}, map[string]bool{
 			"us.app.example.com": true, "US.mcp.example.com": true, "app.example.com": false, "mcp.example.com": false, "eu.app.example.com": false,
 		}},
-		{true, []string{"us.app.example.com", "app.example.com", "us.mcp.example.com", "mcp.example.com", "*.us.mcp.example.com", "*.mcp.example.com"}, map[string]bool{
+		{true, []string{"us.app.example.com", "app.example.com", "mcp.example.com", "*.us.mcp.example.com", "*.mcp.example.com"}, map[string]bool{
 			"us.app.example.com": true, "us.mcp.example.com": true, "app.example.com": true, "mcp.example.com": true, "eu.app.example.com": false,
 		}},
 	} {
@@ -274,6 +274,21 @@ func TestRequestHost(t *testing.T) {
 		}
 		if got, want := Origin(tt.host, true), "https://"+tt.host; got != want {
 			t.Errorf("Origin(%q) over https = %q, want %q", tt.host, got, want)
+		}
+	}
+}
+
+func TestReturnURL(t *testing.T) {
+	const base, path = "https://us.app.example.com/abc", "/mcp/oauth2/authorize?a=b"
+	for _, tt := range []struct{ origin, base, host, want string }{
+		{"http://US.app.example.com", base, "US.app.example.com", base + path},
+		{"https://mcp.example.com", base, "mcp.example.com", "https://mcp.example.com" + path},
+		{"http://localhost:3000", "http://localhost:3000", "localhost:3000", "http://localhost:3000" + path},
+		{"http://localhost:5173", "http://localhost:3000", "localhost:5173", "http://localhost:5173" + path},
+		{"https://h", "%zz", "h", "https://h" + path},
+	} {
+		if got := ReturnURL(tt.origin, tt.base, tt.host, path); got != tt.want {
+			t.Errorf("ReturnURL(%q, %q) = %q, want %q", tt.origin, tt.base, got, tt.want)
 		}
 	}
 }
