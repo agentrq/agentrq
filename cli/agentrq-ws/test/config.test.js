@@ -65,6 +65,12 @@ test('selectServer prefers the agentrq server among several', () => {
   assert.equal(selectServer({ postgres: {}, 'agentrq-workspace': {} }), 'agentrq-workspace')
 })
 
+test('selectServer takes the workspace in a supervisor folder, and the account server by name', () => {
+  const servers = { agentrq: {}, 'agentrq-workspace': {} }
+  assert.equal(selectServer(servers), 'agentrq-workspace')
+  assert.equal(selectServer(servers, 'agentrq'), 'agentrq')
+})
+
 test('selectServer refuses to guess between equally plausible servers', () => {
   // Connecting to the wrong workspace would act on the wrong data, so this is
   // an error that lists the options rather than a coin flip.
@@ -122,6 +128,16 @@ test('resolveServer reports invalid JSON', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agentrq-ws-test-'))
   writeFileSync(join(dir, CONFIG_FILENAME), '{ not json')
   assert.throws(() => resolveServer({ cwd: dir, env: {} }), /is not valid JSON/)
+})
+
+test('resolveServer does not quote the token of a malformed config', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentrq-ws-test-'))
+  writeFileSync(join(dir, CONFIG_FILENAME), '{"url":h?token=SECRET}')
+  assert.throws(() => resolveServer({ cwd: dir, env: {} }), (err) => {
+    assert.match(err.message, /is not valid JSON: Unexpected token/)
+    assert.doesNotMatch(err.message, /SE/)
+    return true
+  })
 })
 
 test('resolveServer refuses a stdio server', () => {
