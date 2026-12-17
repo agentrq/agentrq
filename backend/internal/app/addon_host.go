@@ -93,7 +93,7 @@ func (s *addOnServices) host(a addon.AddOn) (addon.Host, error) {
 		Config: s.cfg.ConfigSvc, DB: s.db, NextID: s.nextID,
 		Origin:         s.deployment.AppURL(),
 		Origins:        s.deployment.AppOrigins(),
-		Domain:         strings.ToLower(s.deployment.Domain),
+		Domain:         s.deployment.LicenseDomain(),
 		LicenseKey:     licenseKey(s.cfg.LicenseSvc),
 		LicenseEdition: licenseEdition(s.cfg.LicenseSvc),
 		UserID:         signedInUserID,

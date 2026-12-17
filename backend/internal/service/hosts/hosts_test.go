@@ -131,9 +131,18 @@ func TestAppOrigins(t *testing.T) {
 		{"local", Deployment{Domain: "localhost", BaseURL: "http://localhost:3000"}, []string{"http://localhost:3000"}},
 		{"no domain", Deployment{BaseURL: "http://10.0.0.5:3000"}, []string{"http://10.0.0.5:3000"}},
 		{"a base URL with no host", Deployment{Domain: "example.com", BaseURL: "/agentrq", Secure: true}, []string{"https://app.example.com"}},
+		{"a port", Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com:8443", Region: "us", Home: true}, []string{"https://us.app.example.com:8443", "https://app.example.com:8443"}},
 	} {
 		if got := tt.d.AppOrigins(); !slices.Equal(got, tt.want) {
 			t.Errorf("%s: AppOrigins = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestLicenseDomain(t *testing.T) {
+	for d, want := range map[string]string{"Example.com": "example.com", "localhost": "", "localhost:3000": "", "127.0.0.1": "", "": ""} {
+		if got := (Deployment{Domain: d}).LicenseDomain(); got != want {
+			t.Errorf("%q: LicenseDomain = %q, want %q", d, got, want)
 		}
 	}
 }
