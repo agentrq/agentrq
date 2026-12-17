@@ -249,9 +249,9 @@ throw** — so a refused extension shows a sentence rather than becoming an
 unhandled rejection somewhere in the host.
 
 `workspaceId` says which workspace you mean. On the **workspace** surface that is
-all it is: the per-workspace server has one endpoint per workspace, so the host
-turns it into a URL and keeps it out of the arguments — those tools take no such
-parameter and the server refuses one outright. On the **supervisor** surface it
+all it is: every workspace shares one URL and the token says which one is meant,
+so the host picks that workspace's token and keeps the id out of the arguments —
+those tools take no such parameter and the server refuses one outright. On the **supervisor** surface it
 stays, because there it genuinely is an argument.
 
 **The supervisor needs your authorisation.** Its endpoint wants a token whose

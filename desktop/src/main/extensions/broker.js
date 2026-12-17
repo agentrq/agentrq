@@ -28,9 +28,10 @@
  * ## `workspaceId` is addressing, not an argument
  *
  * An extension names the workspace it means, and on the **workspace** surface
- * that is all it is: the per-workspace server has one endpoint per workspace,
- * so the workspace is in the URL and the tools take no such parameter. Passing
- * it through was refused by the server outright —
+ * that is all it is: every workspace shares one URL, `/mcp/workspace`, and the
+ * token says which one is meant, so the tools take no such parameter. The
+ * caller picks the token and the session by this id. Passing it through was
+ * refused by the server outright —
  * `unexpected additional properties ["workspaceId"]` — which is a schema error
  * an extension author would have no way to explain, because they were doing the
  * only thing the broker's shape allowed.
@@ -58,7 +59,7 @@ export const SCOPE = {
 
 const deny = (reason) => ({ ok: false, reason })
 
-/** Everything but the addressing, for a server that already knows where it is. */
+/** Everything but the addressing, for a server whose token names the workspace. */
 function withoutWorkspaceId(args) {
   const { workspaceId, ...rest } = args
   return rest
@@ -150,7 +151,8 @@ export function permitsWorkspace(grant, workspaceId) {
 
 /**
  * @param {object} deps
- * @param {(args: object) => Promise<any>} deps.callWorkspace  Given { workspaceId, tool, args }.
+ * @param {(args: object) => Promise<any>} deps.callWorkspace  Given { workspaceId, tool, args };
+ *   keeps a token and a session per workspaceId, since the URL is shared.
  * @param {(args: object) => Promise<any>} deps.callSupervisor Given { tool, args }.
  * @param {(entry: object) => void} [deps.record]  Audit, for attribution.
  * @param {{warn: Function}} [deps.logger]
@@ -206,8 +208,8 @@ export function createBroker({ callWorkspace, callSupervisor, record = () => {},
         const { tool, args } = currentCall(surface, named, given)
         const workspaceId = args.workspaceId ?? args.payload?.workspaceId ?? ''
         // Kept for the supervisor, where it is a real parameter; removed for the
-        // workspace server, whose endpoint already names the workspace and whose
-        // tools reject it. See the note at the top of this file.
+        // workspace server, where the token names the workspace and the tools
+        // reject it. See the note at the top of this file.
         const toolArgs = argsFor(surface, tool, args, workspaceId)
 
         const allowed = permits(grant, { surface, tool, action: args.action, workspaceId })

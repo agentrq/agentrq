@@ -66,7 +66,7 @@ function fakeServer(over = {}) {
 const build = (over = {}, options = {}) => {
   const server = fakeServer(over)
   const client = createMcpClient({
-    endpoint: () => 'http://localhost:3000/mcp/ws1',
+    endpoint: () => 'http://localhost:3000/mcp/workspace',
     headers: async () => ({ authorization: 'Bearer secret' }),
     fetchImpl: server.fetchImpl,
     ...options,
@@ -296,7 +296,7 @@ describe('callTool', () => {
   // an exception surfaces as a broken promise inside somebody else's apply.
   it('answers with a refusal when the network itself fails', async () => {
     const client = createMcpClient({
-      endpoint: () => 'http://localhost:3000/mcp/ws1',
+      endpoint: () => 'http://localhost:3000/mcp/workspace',
       fetchImpl: async () => {
         throw new Error('ECONNREFUSED')
       },
@@ -313,7 +313,7 @@ describe('callTool', () => {
 
   it('has something to say about a failure that carried no message', async () => {
     const client = createMcpClient({
-      endpoint: () => 'http://localhost:3000/mcp/ws1',
+      endpoint: () => 'http://localhost:3000/mcp/workspace',
       fetchImpl: async () => {
         throw new Error('')
       },
@@ -378,6 +378,39 @@ describe('callTool', () => {
 
     expect((await client.callTool('listWorkspaces', {})).ok).toBe(true)
     expect(server.requests[0].headers.authorization).toBeUndefined()
+  })
+
+  // Every workspace shares one URL: a client each keeps the sessions apart, and
+  // one that loses its session leaves the other's alone.
+  it('keeps two workspaces at one URL apart by token and session', async () => {
+    const owner = new Map()
+    const server = fakeServer()
+    const fetchImpl = async (url, init) => {
+      const { authorization, 'mcp-session-id': session } = init.headers
+      if (session && owner.get(session) !== authorization) {
+        return { status: 404, ok: false, headers: { get: () => '' }, text: async () => '' }
+      }
+      const response = await server.fetchImpl(url, init)
+      const opened = response.headers.get('mcp-session-id')
+      if (opened) owner.set(opened, authorization)
+      return response
+    }
+    const clientFor = (token) =>
+      createMcpClient({
+        endpoint: () => 'http://localhost:3000/mcp/workspace',
+        headers: async () => ({ authorization: `Bearer ${token}` }),
+        fetchImpl,
+      })
+    const [one, two] = [clientFor('one'), clientFor('two')]
+
+    expect((await one.callTool('workspace', { action: 'get' })).ok).toBe(true)
+    expect((await two.callTool('workspace', { action: 'get' })).ok).toBe(true)
+    expect([one.session(), two.session()]).toEqual(['sess-1', 'sess-2'])
+
+    owner.delete('sess-1')
+    expect((await one.callTool('workspace', { action: 'get' })).ok).toBe(true)
+    expect((await two.callTool('workspace', { action: 'get' })).ok).toBe(true)
+    expect([one.session(), two.session()]).toEqual(['sess-3', 'sess-2'])
   })
 
   it('reads the endpoint each time, because a profile can change it', async () => {

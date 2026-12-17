@@ -164,7 +164,7 @@ describe('createBroker', () => {
   /**
    * Found against a real server, which is the only place it could be.
    *
-   * The per-workspace endpoint already names the workspace, so its tools take
+   * The token already names the workspace, so the workspace server's tools take
    * no `workspaceId` — and the server validates strictly, refusing the whole
    * call with `unexpected additional properties ["workspaceId"]`. An extension
    * author would have had no way to explain that: they were doing the only
@@ -183,6 +183,23 @@ describe('createBroker', () => {
     expect(callWorkspace.mock.calls[0][0].args).toEqual({ action: 'get', payload: { taskId: 't1' } })
     // And is still what decided the call was allowed, and where it goes.
     expect(callWorkspace.mock.calls[0][0].workspaceId).toBe('ws1')
+  })
+
+  // Every workspace shares one URL, so this id is all that tells the caller
+  // whose token to send.
+  it('tells the caller which of two workspaces each call is for', async () => {
+    const callWorkspace = vi.fn(async ({ workspaceId }) => ({ from: workspaceId }))
+    const { broker } = build({ callWorkspace })
+    broker.setGrant('linear', grant({ workspaces: ['ws1', 'ws2'] }))
+    const client = broker.clientFor('linear')
+    const get = (workspaceId) => client.workspace('task', { workspaceId, action: 'get', payload: { taskId: 't1' } })
+
+    expect(await Promise.all([get('ws1'), get('ws2')])).toEqual([
+      { ok: true, result: { from: 'ws1' } },
+      { ok: true, result: { from: 'ws2' } },
+    ])
+    expect((await get('ws3')).ok).toBe(false)
+    expect(callWorkspace).toHaveBeenCalledTimes(2)
   })
 
   // One endpoint for the whole account, so there it is a real argument:
@@ -217,9 +234,8 @@ describe('createBroker', () => {
     const result = await broker.clientFor('linear').workspace('getTask', { workspaceId: 'ws1', taskId: 't1' })
 
     expect(result).toEqual({ ok: true, result: { id: 't1' } })
-    // The workspace goes to the *caller*, which turns it into an endpoint, and
-    // not to the tool — the per-workspace server has no such parameter and
-    // refuses one. See the note at the top of broker.js.
+    // The workspace goes to the *caller*, which picks its token by it, and not
+    // to the tool — the workspace server has no such parameter and refuses one. See the note at the top of broker.js.
     // Called by its old name, as an extension written before `task` does, and
     // made as the action it became.
     expect(callWorkspace).toHaveBeenCalledWith({
