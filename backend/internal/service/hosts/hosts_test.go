@@ -141,6 +141,7 @@ func TestRegionAppURL(t *testing.T) {
 		{"its own, at the base URL", "us", "https://web.example.com", us},
 		{"another's", "eu", "https://eu.app.example.com", us},
 		{"another's, over http", "eu", "http://eu.app.example.com", Deployment{Domain: "example.com", BaseURL: "http://us.app.example.com", Region: "us"}},
+		{"another's, under the base path", "eu", "https://eu.app.example.com/base", Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com/base", BasePath: "/base", Region: "us"}},
 		{"another's, on localhost", "eu", "", Deployment{Domain: "localhost", BaseURL: "http://localhost:3000", Region: "us"}},
 	} {
 		if got := tt.d.RegionAppURL(tt.region); got != tt.want {

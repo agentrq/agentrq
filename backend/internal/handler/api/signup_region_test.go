@@ -163,16 +163,3 @@ func TestASignInRemembersTheRegion(t *testing.T) {
 		t.Errorf("without regions: hint cookie = %+v", got)
 	}
 }
-
-func TestRegionAppURLsShareTheBasePath(t *testing.T) {
-	h := &handler{basePath: "/base", deployment: hosts.Deployment{Domain: "example.com", BaseURL: "https://us.app.example.com/base", Region: "us"}}
-	for region, want := range map[string]string{"us": "https://us.app.example.com/base", "eu": "https://eu.app.example.com/base"} {
-		if got := h.regionAppURL(region); got != want {
-			t.Errorf("%s: %q, want %q", region, got, want)
-		}
-	}
-	h.deployment = hosts.Deployment{Domain: "localhost", BaseURL: "http://localhost:3000/base", Region: "us"}
-	if got := h.regionAppURL("eu"); got != "" {
-		t.Errorf("on localhost: %q, want none", got)
-	}
-}

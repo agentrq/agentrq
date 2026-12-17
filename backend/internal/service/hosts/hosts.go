@@ -120,8 +120,8 @@ func (c Config) OtherRegions() map[string]Deployment {
 	}
 	others := make(map[string]Deployment, len(ids))
 	for _, id := range ids {
-		d := Deployment{Domain: c.Domain, Secure: c.scheme() == "https://", Region: id}
-		d.BaseURL = d.scheme() + d.host("app")
+		d := Deployment{Domain: c.Domain, Secure: c.scheme() == "https://", Region: id, BasePath: c.BasePath}
+		d.BaseURL = d.appHostURL()
 		others[id] = d
 	}
 	return others

@@ -588,7 +588,7 @@ func (h *handler) authConfig() fiber.Handler {
 			// Never null, so the login page can read it as a list.
 			"allowedRedirectDomains": append([]string{}, h.redirectDomains...),
 			// The regions there are, and this server's own: [] and "" with none.
-			"regions": mapper.FromRegionEntitiesToViews(regions.List, h.regionAppURL),
+			"regions": mapper.FromRegionEntitiesToViews(regions.List, h.deployment.RegionAppURL),
 			"region":  regions.Current,
 		})
 	}

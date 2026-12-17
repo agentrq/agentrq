@@ -36,16 +36,6 @@ func (h *handler) currentRegions() entity.Regions {
 	return h.regions.Regions()
 }
 
-// regionAppURL is the web app's in a region. Every region is served under the
-// same base path, which this server's own address has already.
-func (h *handler) regionAppURL(id string) string {
-	u := h.deployment.RegionAppURL(id)
-	if u == "" || id == h.deployment.Region {
-		return u
-	}
-	return u + h.basePath
-}
-
 // signUpState names the provider of a state token whose person chose to sign
 // up in region, apart from that of a plain sign-in with it.
 func signUpState(region, provider string) string { return "signUp:" + region + ":" + provider }
