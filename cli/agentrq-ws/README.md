@@ -52,7 +52,7 @@ Node 20.6 or newer.
 | `reply <taskId> <text>` | Send a message to a task; `--ui @card.json` adds an A2UI v1.0 card, the text its fallback |
 | `attachment get <id> --task <taskId>` | Download an attachment to a file |
 | `memory load [name]` | Read a workspace memory (defaults to the index); its version goes to stderr |
-| `memory save [name] --content … [--version N]` | Replace a workspace memory; `--version` is the one `memory load` printed, required to change one that exists |
+| `memory save [name] --content … [--version N]` | Replace a workspace memory; `--version` is the one `memory load` printed, required to change one that exists. In a workspace shared with a team, name your index in full: `<workspaceId>/memory.md` |
 | `memory delete [name]` | Delete a workspace memory |
 | `skill search [q]` | Find the skills this workspace can use, by name or description; `--limit`/`--offset` page |
 | `skill load <uri>` | Read a skill file (`skill://<name>` reads its `SKILL.md`) |
