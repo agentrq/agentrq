@@ -20,9 +20,9 @@ import (
 const staticResource = "mcp/workspace"
 
 // mountStaticOAuth serves the static URL's metadata and OAuth endpoints. On
-// coreMCPHost CoreMCP answers every path not named here, so they are registered
-// for that host too.
-func (h *handler) mountStaticOAuth(mux *http.ServeMux, coreMCPHost string) {
+// each of coreMCPHosts CoreMCP answers every path not named here, so they are
+// registered for those hosts too.
+func (h *handler) mountStaticOAuth(mux *http.ServeMux, coreMCPHosts []string) {
 	resource := corsWrapper(h.staticProtectedResourceHandler())
 	metadata := corsWrapper(h.staticMetadataHandler())
 	routes := map[string]http.Handler{
@@ -35,9 +35,8 @@ func (h *handler) mountStaticOAuth(mux *http.ServeMux, coreMCPHost string) {
 		staticPath + "/oauth2/register":                        corsWrapper(h.oauthRegisterHandler()),
 	}
 	for path, handler := range routes {
-		mux.Handle(path, handler)
-		if coreMCPHost != "" {
-			mux.Handle(coreMCPHost+path, handler)
+		for _, host := range append([]string{""}, coreMCPHosts...) {
+			mux.Handle(host+path, handler)
 		}
 	}
 }

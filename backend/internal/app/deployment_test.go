@@ -74,6 +74,9 @@ func TestAServerInARegion(t *testing.T) {
 		if rec := get("https://" + host + "/mcp/workspace"); rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Header().Get("WWW-Authenticate"), want) {
 			t.Errorf("%s: /mcp/workspace = %d %q", host, rec.Code, rec.Header().Get("WWW-Authenticate"))
 		}
+		if body := get("https://" + host + "/.well-known/oauth-protected-resource/mcp/workspace").Body.String(); !strings.Contains(body, `"resource":"https://`+host+`/mcp/workspace"`) {
+			t.Errorf("%s: the static URL's protected resource = %s", host, body)
+		}
 	}
 	if rec := get("https://eu.app.example.com/"); rec.Code != http.StatusMisdirectedRequest {
 		t.Errorf("another region's host = %d", rec.Code)
@@ -88,6 +91,13 @@ func TestAServerInARegion(t *testing.T) {
 	}
 	if login := get(onApp).Header().Get("Location"); !strings.HasPrefix(login, "https://us.app.example.com/login?redirect_url=https%3A%2F%2Fus.app.example.com%2Fmcp%2Foauth2%2Fauthorize") {
 		t.Errorf("the login is at %q", login)
+	}
+	onApp = get("https://us.mcp.example.com/mcp/workspace" + request).Header().Get("Location")
+	if onApp != "https://us.app.example.com/mcp/workspace"+request {
+		t.Fatalf("the static URL's authorize goes on at %q", onApp)
+	}
+	if login := get(onApp).Header().Get("Location"); !strings.HasPrefix(login, "https://us.app.example.com/login?redirect_url=https%3A%2F%2Fus.app.example.com%2Fmcp%2Fworkspace%2Foauth2%2Fauthorize") {
+		t.Errorf("the static URL's login is at %q", login)
 	}
 }
 

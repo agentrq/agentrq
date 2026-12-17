@@ -145,7 +145,7 @@ func New(p Params) (Handler, error) {
 	p.Mux.Handle("/mcp/{workspaceID}/oauth2/token", corsWrapper(h.oauthTokenHandler(workspaceIDFromParam)))
 	p.Mux.Handle("/mcp/{workspaceID}/oauth2/register", corsWrapper(h.oauthRegisterHandler()))
 
-	h.mountStaticOAuth(p.Mux, p.CoreMCPHost)
+	h.mountStaticOAuth(p.Mux, p.CoreMCPHosts)
 
 	return h, nil
 }
