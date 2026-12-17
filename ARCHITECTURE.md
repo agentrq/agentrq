@@ -62,7 +62,7 @@ The coremcp exposes a broad, cross-workspace tool surface. Every tool takes two 
 
 | Tool | Description |
 |------|-------------|
-| `workspace(action, payload?)` | The account's workspaces. `list(includeArchived?)`: List all user-accessible workspaces; each result includes the workspace's `mcpURL` (the per-workspace MCP endpoint URL); `create(name, description?, ...)`: Create a new workspace; `get(id)`: Get a single workspace by ID (with `mcpURL`); `update(id, ...)`: Update workspace metadata; `stats(id, range)`: Task statistics for a workspace; `fork(id)`: a fork with its own queue and agent; `mergeFork(id, deleteFolder?)`: merge a fork back into its parent |
+| `workspace(action, payload?)` | The account's workspaces. `list(includeArchived?)`: List all user-accessible workspaces; each result includes `mcpURL`, where a workspace's agent connects (the same URL for every workspace); `create(name, description?, ...)`: Create a new workspace; `get(id)`: Get a single workspace by ID (with `mcpURL`); `update(id, ...)`: Update workspace metadata; `stats(id, range)`: Task statistics for a workspace; `fork(id)`: a fork with its own queue and agent; `mergeFork(id, deleteFolder?)`: merge a fork back into its parent |
 | `task(action, payload?)` | Every task operation, in **any** workspace by ID. Actions: `list(workspaceId, filter?, status?, limit?)`, `listAll(filter?, status?, limit?)`, `create(workspaceId, title, body?, assignee?, cronSchedule?)`, `get(workspaceId, taskId)`, `messages(workspaceId, taskId, since?)`, `changes(since, workspaceId?, createdByWorkspaceId?)` (only the tasks changed after `since`, with `now` for the next call), `reply(workspaceId, taskId, text)`, `respond(workspaceId, taskId, action)` (allow/deny a permission request), `updateStatus`, `updateSortingOrder`, `updateAssignee`, `updateAllowAll`, `updateBody` (a not started task's description), `updateSchedule` (a cron task template), `delete` (with its messages and attachments — the only way to retire a schedule rather than leave it behind), `getAttachment(workspaceId, taskId, attachmentId)`; `help` prints each action's payload |
 | `memory(action, payload?)` | A workspace's memory, read-only: `list(workspaceId)`, `get(workspaceId, name)` |
 | `skills(action, payload?)` | The account's skills as a workspace sees them, read-only: `search(workspaceId, q?)`, `get(workspaceId, uri)` |
@@ -126,7 +126,7 @@ The coordination flow looks like this:
 ```
 Supervisor Agent
 └── MCP Session → coremcp (/mcp)                [OAuth2, user-scoped]
-                  ├── workspace list()           → discovers all workspaces + their mcpURL
+                  ├── workspace list()           → discovers all workspaces
                   ├── task create(workspaceId=B)  → assigns task to coding agent
                   ├── task create(workspaceId=C)  → assigns task to docs agent
                   ├── task create(workspaceId=D)  → assigns task to publishing agent
@@ -138,7 +138,7 @@ Worker Agents (one per workspace, each with its own MCP session)
 └── MCP Session → /mcp/{workspaceD}             [workspace token, isolated]
 ```
 
-The supervisor never touches per-workspace MCP endpoints. It sees everything through the coremcp and uses `task.create(workspaceId, ...)` to delegate subtasks to specialist agents. Each worker agent is entirely isolated within its own workspace MCP server and is unaware of the broader pipeline.
+The supervisor never connects to another workspace's MCP server. It sees everything through the coremcp and uses `task.create(workspaceId, ...)` to delegate subtasks to specialist agents. Each worker agent is entirely isolated within its own workspace MCP server and is unaware of the broader pipeline.
 
 ### Step-by-Step: Supervisor Spawning a Cross-Workspace Workflow
 
@@ -146,7 +146,7 @@ The supervisor never touches per-workspace MCP endpoints. It sees everything thr
 
 2. **Supervisor picks up task**: The supervisor, connected to `coremcp`, receives the task via the AgentRQ workspace MCP server it also runs in. It calls `task.updateStatus(workspaceId, taskId, "ongoing")`.
 
-3. **Supervisor discovers workspaces**: Supervisor calls `workspace.list` on coremcp. The response includes each workspace's ID, name, description, and `mcpURL` — the URL the specialist worker agent in that workspace is connected to.
+3. **Supervisor discovers workspaces**: Supervisor calls `workspace.list` on coremcp. The response includes each workspace's ID, name and description.
 
 4. **Supervisor creates subtasks**: For each specialist workspace (coding, docs, publishing), the supervisor calls `task.create(workspaceId="...", title="...", body="...", assignee="agent")` on coremcp. Each call creates a task in the target workspace and returns its ID.
 

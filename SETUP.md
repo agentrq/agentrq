@@ -279,33 +279,20 @@ Once configured, users visiting the site will be prompted to allow notifications
 
 ---
 
-## Connecting Claude Code / MCP Clients
+## Starting an Agent
 
-After setup, sign into your AgentRQ instance, create a workspace, and copy the MCP token. Then configure `.mcp.json`:
+Agents run on a **machine**: a computer running `agentrqd`, the AgentRQ daemon. Sign in to your AgentRQ instance and create a workspace. Then open **Machines**, click **Add machine**, and run the two commands it shows on the computer that should run the agent, as yourself (never root). The enroll command already names your server:
 
-```json
-{
-  "mcpServers": {
-    "agentrq-workspace": {
-      "type": "http",
-      "url": "https://WORKSPACE_ID.mcp.your-domain.com/mcp?token=YOUR_TOKEN"
-    }
-  }
-}
+```bash
+curl -fsSL https://agentrq.com/install-agentrqd.sh | sh
+agentrqd enroll --server https://your-agentrq-server --code ABCD-EFGH
 ```
 
-For local dev (no TLS):
+The code works once and expires in minutes. When the machine is online, start the agent from the workspace's page. `agentrqd` writes the agent's MCP config into its working directory, so there is nothing to copy.
 
-```json
-{
-  "mcpServers": {
-    "agentrq-workspace": {
-      "type": "http",
-      "url": "http://WORKSPACE_ID.mcp.localhost:2026/mcp?token=YOUR_TOKEN"
-    }
-  }
-}
-```
+Every workspace has the same MCP URL, `https://mcp.your-domain.com/mcp/workspace` (`http://localhost:2026/mcp/workspace` for local dev), and the token says which workspace the agent works in.
+
+See [docs/DAEMON.md](docs/DAEMON.md) for Windows, running at boot, and what enrolling a machine allows.
 
 ---
 
