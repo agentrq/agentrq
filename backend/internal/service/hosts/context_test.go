@@ -29,3 +29,20 @@ func TestOwnHostMark(t *testing.T) {
 		t.Fatal("a marked request is not the deployment's own")
 	}
 }
+
+func TestOwnPort(t *testing.T) {
+	for _, tt := range []struct {
+		baseURL, host string
+		want          bool
+	}{
+		{"https://app.example.com", "mcp.example.com", true},
+		{"https://app.example.com", "mcp.example.com:9999", false},
+		{"https://app.example.com:8443", "app.example.com:8443", true},
+		{"https://app.example.com:8443", "mcp.example.com", true},
+		{"https://app.example.com:8443", "app.example.com:2026", false},
+	} {
+		if got := (Deployment{Domain: "example.com", BaseURL: tt.baseURL}).OwnPort(tt.host); got != tt.want {
+			t.Errorf("BaseURL %s, Host %s: OwnPort %v, want %v", tt.baseURL, tt.host, got, tt.want)
+		}
+	}
+}

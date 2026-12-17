@@ -238,8 +238,8 @@ func TestCertificateFolderPerRegion(t *testing.T) {
 	}
 }
 
-// Only a request at one of the deployment's own hosts reaches the router
-// marked: a reverse proxy may bring it in over loopback. A server with no
+// Only a request at one of the deployment's own hosts, at no port or
+// BaseURL's, reaches the router marked: a reverse proxy may bring it in over loopback. A server with no
 // domain marks none, and a rebinding host never reaches the router.
 func TestServeHTTPMarksTheDeploymentsOwnHosts(t *testing.T) {
 	var reached, own bool
@@ -254,7 +254,14 @@ func TestServeHTTPMarksTheDeploymentsOwnHosts(t *testing.T) {
 		{"example.com", "app.example.com", true, true},
 		{"example.com", "example.com", true, true},
 		{"example.com", "localhost:2026", true, false},
+		{"example.com", "mcp.example.com:9999", true, false},
 		{"example.com", "evil.example", false, false},
+		{"example.com", "mcp.example.com.evil.example", false, false},
+		{"example.com", "evilexample.com", false, false},
+		{"example.com", "mcp.example.com.", false, false},
+		{"example.com", "127.0.0.2", false, false},
+		{"example.com", "192.168.1.5", false, false},
+		{"example.com", "[::1]:2026", false, false},
 		{"", "evil.example", true, false},
 		{"", "mcp.example.com", true, false},
 	} {

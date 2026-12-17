@@ -167,7 +167,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if m.Kind.Own() {
+	if m.Kind.Own() && s.deployment().OwnPort(r.Host) {
 		r = r.WithContext(hosts.WithOwnHost(r.Context()))
 	}
 
