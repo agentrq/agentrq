@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
 // Package clusterauth signs and verifies the internal calls between agentrq
-// instances and the cluster proxy, protocol v1. testdata/hmac_vectors.json
-// pins the signature, so a change here is a protocol change.
+// instances and the cluster proxy, protocols v1 and v2, which sign alike.
+// testdata/hmac_vectors.json and hmac_vectors_v2.json pin the signature, so a
+// change here is a protocol change.
 package clusterauth
 
 import (
@@ -29,8 +30,11 @@ const (
 )
 
 const (
-	// Protocol is the only version this instance speaks.
+	// Protocol is the version this instance signs its calls with.
 	Protocol = "1"
+	// ProtocolV2 is also accepted. It changes how a public request's account
+	// is read, never a call's headers, signature or endpoints.
+	ProtocolV2 = "2"
 	// MaxSkew is how far a call's time may be from now, either way.
 	MaxSkew = 60 * time.Second
 	// MinSecretBytes is the shortest secret that signs or verifies.
@@ -48,7 +52,7 @@ type Reason string
 
 const (
 	// ReasonProtocol: the protocol header is absent or names a version
-	// other than 1.
+	// other than 1 and 2.
 	ReasonProtocol Reason = "protocol"
 	// ReasonMissing: a required header is absent.
 	ReasonMissing Reason = "missing"
@@ -153,7 +157,7 @@ func (s *service) Sign(_ context.Context, method, target, account string, body [
 
 func (s *service) Verify(_ context.Context, method, target string, header http.Header, body []byte) error {
 	// No protocol header is a protocol this side does not know.
-	if header.Get(HeaderProtocol) != Protocol {
+	if p := header.Get(HeaderProtocol); p != Protocol && p != ProtocolV2 {
 		return &Refusal{Status: http.StatusBadRequest, Reason: ReasonProtocol}
 	}
 	from, ts, sig := header.Get(HeaderFrom), header.Get(HeaderTime), header.Get(HeaderSignature)

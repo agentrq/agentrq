@@ -35,19 +35,22 @@ serves, and the signed calls it accepts.
   middleware in `handler/internalapi` runs before every route there. A new
   route goes on the group `internalapi.New` returns.
 - **Every internal call is signed, both ways** (`service/clusterauth`). It
-  carries `X-AgentRQ-Cluster-Protocol: 1`, `X-AgentRQ-From-Instance`,
+  carries `X-AgentRQ-Cluster-Protocol` (`1` or `2`), `X-AgentRQ-From-Instance`,
   `X-AgentRQ-Account` (empty on a call about no one account),
   `X-AgentRQ-Cluster-Time` (unix seconds) and `X-AgentRQ-Cluster-Signature`:
-  `v1=` and the hex HMAC-SHA256, under the shared secret, of `Canonical`. A
-  call in another protocol is `400` `{"error":"cluster_protocol_unsupported"}`;
+  `v1=` and the hex HMAC-SHA256, under the shared secret, of `Canonical`, in
+  both protocols. **An instance accepts a new protocol a release before the
+  cluster proxy sends it**, or every call is refused. A call in another
+  protocol is `400` `{"error":"cluster_protocol_unsupported"}`;
   a missing header, a time that is not unix seconds or is more than 60 s off,
   or a signature no secret (`secret`, then `secretPrevious`) makes is a bare
   `401`. Every refusal is counted by reason in
   `agentrq_cluster_internal_refusals_total`.
 - **The signature covers the raw target**: verify `c.OriginalURL()` and
   `c.BodyRaw()`, never a parsed path, decoded query or decompressed body.
-  `service/clusterauth/testdata/hmac_vectors.json` pins the signing:
-  changing it, or the signing, is a protocol change.
+  `hmac_vectors.json` and `hmac_vectors_v2.json` in
+  `service/clusterauth/testdata` pin the signing: changing one, or the
+  signing, is a protocol change, and a new protocol gets a file of its own.
 - **The owned set records `X-AgentRQ-Account` from a trusted proxy's own
   address**, so its middleware wraps *outside* `clientip`, which rewrites
   `RemoteAddr` to the client. It wraps the whole router, so the mux routes
@@ -88,7 +91,8 @@ serves, and the signed calls it accepts.
   that changes no row stops the start, as another live instance has the
   id, and a later one fences this instance, so two never flap. A separate
   read before the first beat would let twins starting together both pass.
-- **Ping** (`GET /internal/v1/ping`) answers `{"instanceId","protocol"}`.
+- **Ping** (`GET /internal/v1/ping`) answers `{"instanceId","protocol"}`, the protocol
+  being the call's own.
 - **Membership** (`controller/clustermembers`), on Postgres only: a database
   handed to `New` that is not Postgres, in tests, runs without it.
   - Every second each instance upserts its row in the UNLOGGED
