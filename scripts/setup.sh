@@ -101,7 +101,7 @@ fi
 
 # Determine base URL
 if [ "$ENV_TYPE" = "production" ]; then
-    BASE_URL="https://$DOMAIN"
+    BASE_URL="https://app.$DOMAIN"
     SSL_ENABLED="true"
     PORT="80"
 else
@@ -196,7 +196,7 @@ else
     echo -e "     ${GREEN}docker-compose up -d${NC}"
     echo ""
     echo "  3. Wait for Let's Encrypt certificate provisioning"
-    echo "  4. Visit: https://$DOMAIN"
+    echo "  4. Visit: https://app.$DOMAIN"
 fi
 
 echo ""

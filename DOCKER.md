@@ -32,7 +32,7 @@ Open **http://localhost:2026** in your browser.
 
 | Variable | Description |
 |---|---|
-| `AGENTRQ_BASE_URL` | Full public URL (e.g. `http://localhost:2026` or `https://your-domain.com`) |
+| `AGENTRQ_BASE_URL` | Full public URL (e.g. `http://localhost:2026` or `https://app.your-domain.com`) |
 | `AGENTRQ_DOMAIN` | Domain without protocol (e.g. `localhost` or `your-domain.com`) |
 | `AGENTRQ_BASE_PATH` | Base path prefix when behind a reverse proxy (e.g., `/abc/def`) |
 | `AGENTRQ_PROXY_DOMAIN` | Public domain name of the reverse proxy (e.g., `example.com`) |
@@ -157,7 +157,7 @@ docker run -d \
   agentrq/agentrq:latest
 ```
 
-Set `AGENTRQ_SSL_ENABLED=true`, `AGENTRQ_BASE_URL=https://your-domain.com`, and `AGENTRQ_SSL_LETSENCRYPT_EMAIL=you@example.com` in your `.env`.
+Set `AGENTRQ_SSL_ENABLED=true`, `AGENTRQ_DOMAIN=your-domain.com`, `AGENTRQ_BASE_URL=https://app.your-domain.com`, and `AGENTRQ_SSL_LETSENCRYPT_EMAIL=you@example.com` in your `.env`.
 
 ## Reverse Proxy (Path constraint & TLS termination)
 

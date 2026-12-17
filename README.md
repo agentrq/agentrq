@@ -180,9 +180,9 @@ A board of markdown docs that every workspace of your account shares. An agent p
 
 ### Isolated Workspaces
 
-Each workspace is its own world: one project or mission, with its own MCP server address and token, its own task queue, memory and settings — which commands are auto-allowed, how long a message waits before it is sent — and its own folder on every machine that runs it. An agent connects with one workspace's token and sees that workspace alone: its tasks, its memory, its permission requests. Nothing crosses between workspaces by accident; when work should cross, it does so on purpose, through a Pano doc, an event, or the supervisor workspace.
+Each workspace is its own world: one project or mission, with its own access token, its own task queue, memory and settings — which commands are auto-allowed, how long a message waits before it is sent — and its own folder on every machine that runs it. An agent connects with one workspace's token and sees that workspace alone: its tasks, its memory, its permission requests. Nothing crosses between workspaces by accident; when work should cross, it does so on purpose, through a Pano doc, an event, or the supervisor workspace.
 
-<img src="docs/assets/readme/isolated-workspaces.svg" width="1200" alt="AgentRQ isolated workspaces: api, web and docs each have their own MCP server and token, folder, tasks, memory and settings. claude, codex and agy connect with their own workspace's token and take only its tasks; codex saves a memory and it lands in web alone, and codex sees web and nothing else. agy asks to push in docs and you allow it there, then all six tasks are done and the agents celebrate." />
+<img src="docs/assets/readme/isolated-workspaces.svg" width="1200" alt="AgentRQ isolated workspaces: api, web and docs each have their own token, folder, tasks, memory and settings. claude, codex and agy connect with their own workspace's token and take only its tasks; codex saves a memory and it lands in web alone, and codex sees web and nothing else. agy asks to push in docs and you allow it there, then all six tasks are done and the agents celebrate." />
 
 </td>
 </tr>
@@ -541,7 +541,7 @@ When you first run Claude with this server, it will provide a link to authentica
 
 ## 🧩 Official Extensions
 
-AgentRQ provides official extensions for major AI agent CLI tools to simplify setup and integration with its supervisor MCP. The sub agents MCPs should use their own workspace specific MCP server URLs.
+AgentRQ provides official extensions for major AI agent CLI tools to simplify setup and integration with its supervisor MCP. Workspace agents connect to one MCP URL, the same for every workspace, each with its own workspace's token.
 
 ### 🍊 Claude Code
 Plugins for Claude Code are published from this repository's own marketplace, each with a skill and pre-configured MCP access:
@@ -589,7 +589,7 @@ npx @deepseek-ai/dsh plugin --profile agentrq-<workspace> add @agentrq/dsh-plugi
 npx @deepseek-ai/dsh --profile agentrq-<workspace>
 ```
 
-A dsh profile serves one workspace and carries its own endpoint, so run one profile per workspace and switching workspaces is switching profiles. Delivery, startup catch-up, and reconnect behavior are configurable; see the [plugin README](plugins/deepseek-harness/README.md).
+A dsh profile serves one workspace and carries that workspace's token, so run one profile per workspace and switching workspaces is switching profiles. Delivery, startup catch-up, and reconnect behavior are configurable; see the [plugin README](plugins/deepseek-harness/README.md).
 
 ## 🔌 Integrations
 
