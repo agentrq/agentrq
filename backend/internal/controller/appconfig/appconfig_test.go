@@ -656,3 +656,40 @@ func TestUpdateTellsSavedOfTheBlock(t *testing.T) {
 		t.Fatalf("saved %q with %d, want memory with 7", key, size)
 	}
 }
+
+// The admin sees which region the server is in, which a save can't change,
+// and no other block's env vars.
+func TestTheOwnRegionIsShownAndNeverStored(t *testing.T) {
+	db := testDB(t)
+	c := newTestController(t, db, testBase(t, baseYAML+`
+regions:
+  current: us
+  home: true
+  list: []
+`), nil)
+	if _, err := c.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := plainRows(t, db)["regions"]; got != `{"list":[]}` {
+		t.Fatalf("stored = %s", got)
+	}
+	blocks, err := c.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range blocks {
+		if b.Key != "regions" && b.Env != nil {
+			t.Errorf("%s shows its env vars: %v", b.Key, b.Env)
+		}
+		if b.Key == "regions" && (b.Env["current"] != "us" || b.Env["home"] != true || len(b.Env) != 2) {
+			t.Errorf("regions env = %v", b.Env)
+		}
+	}
+	saved, err := c.Update(context.Background(), entity.UpdateAppConfigurationRequest{Key: "regions", Value: json.RawMessage(`{"current":"eu","home":false,"list":[{"id":"us","name":"US"}]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"list":[{"id":"us","name":"US"}]}`; string(saved.Value) != want || saved.Env["current"] != "us" || plainRows(t, db)["regions"] != want {
+		t.Fatalf("saved = %s, env %v", saved.Value, saved.Env)
+	}
+}

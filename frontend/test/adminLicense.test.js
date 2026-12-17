@@ -9,12 +9,13 @@
  */
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { createApp, h, nextTick } from 'vue'
+import { createApp, h, nextTick, reactive } from 'vue'
 
 const replace = vi.fn()
-const route = { path: '/admin/stats', query: {} }
+const push = vi.fn((to) => Object.assign(route, { query: {}, ...to }))
+const route = reactive({ path: '/admin/stats', query: {} })
 vi.mock('vue-router', () => ({
-  useRouter: () => ({ replace, push: vi.fn() }),
+  useRouter: () => ({ replace, push }),
   useRoute: () => route,
 }))
 
@@ -83,7 +84,8 @@ afterEach(() => {
   document.body.innerHTML = ''
   vi.unstubAllGlobals()
   replace.mockClear()
-  route.path = '/admin/stats'
+  push.mockClear()
+  Object.assign(route, { path: '/admin/stats', query: {} })
   useToasts().toasts.value = []
 })
 
@@ -241,7 +243,7 @@ describe('AdminLayout', () => {
 })
 
 describe('AdminSetupView', () => {
-  it('saves the license, then opens the admin pages', async () => {
+  it('saves the license, then asks for the regions', async () => {
     route.path = '/admin/setup'
     serve({
       [`GET ${LICENSE}`]: [[{ status: 'unset', setupRequired: true }, 200], [{ status: 'unset', setupRequired: true }, 200], [{ status: 'notNeeded' }, 200]],
@@ -253,8 +255,19 @@ describe('AdminSetupView', () => {
     expect(q(el, 'license-cancel')).toBeNull()
     q(el, 'license-save').click()
     await settle()
+    await nextTick()
+    expect(push).toHaveBeenCalledWith({ path: '/admin/setup', query: { step: 'regions' } })
+    expect(replace).not.toHaveBeenCalled()
+    // The next step says it was saved; a toast would cover its button.
+    expect(useToasts().toasts.value).toEqual([])
+    expect(q(el, 'setup-step').textContent).toBe('Setup · step 2 of 2')
+    // Not told which region it is in, the server can't list any: one way on.
+    expect(q(el, 'region-own').textContent).toContain('set AGENTRQ_REGION')
+    expect(q(el, 'config-list')).toBeNull()
+    expect(q(el, 'setup-save')).toBeNull()
+    expect(q(el, 'setup-skip').textContent.trim()).toBe('Continue without regions')
+    q(el, 'setup-skip').click()
     expect(replace).toHaveBeenCalledWith('/admin/stats')
-    expect(useToasts().toasts.value.map((t) => t.message)).toEqual(['Saved the license.'])
   })
 
   it('starts empty without a stored block, signs in again, and says what failed', async () => {

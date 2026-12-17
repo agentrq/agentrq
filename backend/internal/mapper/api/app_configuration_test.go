@@ -28,3 +28,13 @@ func TestAppConfigurationViews(t *testing.T) {
 		t.Errorf("one = %s", one)
 	}
 }
+
+func TestAppConfigurationEnvIsSentOnlyWhereSet(t *testing.T) {
+	got := string(FromAppConfigurationEntityToHTTPResponse(&entity.AppConfiguration{Key: "regions", Value: json.RawMessage(`{}`), Env: map[string]any{"current": "us"}}))
+	if want := `{"key":"regions","value":{},"env":{"current":"us"}}`; got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+	if got := string(FromAppConfigurationEntityToHTTPResponse(&entity.AppConfiguration{Key: "smtp", Value: json.RawMessage(`{}`)})); got != `{"key":"smtp","value":{}}` {
+		t.Fatalf("a block with none: %s", got)
+	}
+}

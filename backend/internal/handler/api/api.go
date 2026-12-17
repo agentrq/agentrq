@@ -30,6 +30,7 @@ import (
 	machinectrl "github.com/agentrq/agentrq/backend/internal/controller/machine"
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
 	pushctrl "github.com/agentrq/agentrq/backend/internal/controller/push"
+	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	slackctrl "github.com/agentrq/agentrq/backend/internal/controller/slack"
 	teamctrl "github.com/agentrq/agentrq/backend/internal/controller/team"
 	"github.com/agentrq/agentrq/backend/internal/controller/teamview"
@@ -103,6 +104,8 @@ type (
 		// License is the server's license, which the admin pages show; nil,
 		// they show none.
 		License license.Service
+		// Regions are those a person can choose; nil, there are none.
+		Regions regionctrl.Controller
 		// LoginIcons keeps sign-in providers' icons; nil, the admin page
 		// cannot upload one.
 		LoginIcons loginicon.Controller
@@ -169,6 +172,7 @@ type (
 		addOns           []string
 		appConfig        appconfig.Controller
 		license          license.Service
+		regions          regionctrl.Controller
 		loginIcons       loginicon.Controller
 		oauth2Logins     []OAuth2Login
 		sentry           sentryRelay
@@ -227,6 +231,7 @@ func New(p Params) (Handler, error) {
 		addOns:           p.AddOns,
 		appConfig:        p.AppConfig,
 		license:          p.License,
+		regions:          p.Regions,
 		loginIcons:       p.LoginIcons,
 		oauth2Logins:     p.OAuth2Logins,
 		sentry:           newSentryRelay(p.Sentry),
@@ -549,6 +554,10 @@ func (h *handler) authMiddleware() fiber.Handler {
 
 func (h *handler) authConfig() fiber.Handler {
 	return func(c fiber.Ctx) error {
+		var regions entity.Regions
+		if h.regions != nil {
+			regions = h.regions.Regions()
+		}
 		return c.JSON(fiber.Map{
 			"rootLoginEnabled":   h.rootLoginEnabled,
 			"githubLoginEnabled": h.githubClientID != "",
@@ -556,6 +565,9 @@ func (h *handler) authConfig() fiber.Handler {
 			"basePath":           h.basePath,
 			// Never null, so the login page can read it as a list.
 			"allowedRedirectDomains": append([]string{}, h.redirectDomains...),
+			// The regions there are, and this server's own: [] and "" with none.
+			"regions": mapper.FromRegionEntitiesToViews(regions.List),
+			"region":  regions.Current,
 		})
 	}
 }

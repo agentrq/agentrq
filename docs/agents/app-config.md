@@ -12,7 +12,12 @@
   startup check goes in `checkConfig` too, or an admin save can stop the next
   start.
 - Env-only, never stored: `postgres`, `sqlite`, `idgen` (`envOnlyBlocks`) and
-  `auth.rootAccessToken`, `auth.workspaceTokenKey` (`envOnlyFields`).
+  `auth.rootAccessToken`, `auth.workspaceTokenKey`, `regions.current`,
+  `regions.home` (`envOnlyFields`). The admin pages show the last two
+  (`shownEnvFields`); never add a secret to those.
+- **A server with accounts can't change its region** (`controller/region`):
+  `_server_regions` keeps the one it last ran as, and both a start and a save
+  compare with it. A start records it; a save must not, as it has not run yet.
 - The outbound proxy (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`) is
   the environment's, not config: no `AGENTRQ_` name, no row. The SDKs read
   those names themselves, and net/http only once per process, so

@@ -1112,7 +1112,11 @@ const closeOverlaysOnEscape = (e) => {
 // Handled per event rather than by watching the buffer. Reacting to a
 // transition means seeing every event, and a watcher only ever showed the
 // handler the last one in the flush.
-const { connect, disconnect, isConnected, onEvent } = useEventBus(undefined, { buffer: false, isPublicPage: () => isLoginPage.value })
+//
+// Until the first route has loaded its page it has no meta: a signed-out
+// stream then leaves the login to the auth guard, or a reloaded admin page
+// would be taken to the users' login.
+const { connect, disconnect, isConnected, onEvent } = useEventBus(undefined, { buffer: false, isPublicPage: () => isLoginPage.value || !route.matched.length })
 
 // A stream toast names the workspace it happened in, as the card's eyebrow.
 // Held back while this device has silenced its kind, for the account or the workspace.

@@ -28,6 +28,11 @@ export const CONFIG_HELP = {
   'app.allowedHosts': 'Other hosts the web app is served at, comma separated, such as 192.168.1.5 or agentrq.internal. *.example.com allows every subdomain of example.com. Each is accepted like the domain; empty allows none.',
   'app.drainDelay': 'On shutdown, how long an instance keeps serving with its readiness check failing, so a load balancer stops sending it traffic first. Such as 10s; 0s stops at once.',
 
+  regions: 'Separate deployments of the server, each with its own database, that a person chooses between when they sign up. With none listed, there are no regions and nothing changes.',
+  'regions.list': 'Enter the same list on every region\'s server. It must include the region this server is in.',
+  'regions.list.id': 'Names the region in its host names, such as us: 2 to 20 lowercase letters, digits or -, starting with a letter. app, mcp, www, api and admin are taken.',
+  'regions.list.name': 'What people see when they choose a region, such as United States. Up to 40 characters.',
+
   auth: 'How people sign in to the web app.',
   'auth.apiJwtSecret': 'The key a person\'s session tokens, terminal and browser tickets and sign-in state are signed with. Required. Changing it signs everyone out.',
   'auth.mcpJwtSecret': 'The key agents\' and MCP clients\' tokens, OAuth codes and client ids are signed with. Required. Changing it invalidates every token agents and MCP clients hold, so each needs a new one.',

@@ -39,8 +39,12 @@ var (
 	// address must differ on every instance while the database is shared.
 	envOnlyBlocks = []string{"cluster", "idgen", "postgres", "sqlite"}
 	// envOnlyFields stay in env vars too: the key the rows are encrypted
-	// with, and the root token the admin pages are signed in with.
-	envOnlyFields = map[string][]string{"auth": {"rootAccessToken", "workspaceTokenKey"}}
+	// with, the root token the admin pages are signed in with, and which of
+	// the regions this server is in, which differs where the list is the same.
+	envOnlyFields = map[string][]string{"auth": {"rootAccessToken", "workspaceTokenKey"}, "regions": {"current", "home"}}
+	// shownEnvFields are those of envOnlyFields the admin pages show, never
+	// a secret.
+	shownEnvFields = map[string][]string{"regions": {"current", "home"}}
 )
 
 // SecretMask stands in for a secret that is set: a secret is never sent out,
@@ -155,7 +159,7 @@ func (c *controller) List(ctx context.Context) ([]entity.AppConfiguration, error
 	out := make([]entity.AppConfiguration, 0, len(stored))
 	for _, key := range c.keys() {
 		if val, ok := stored[key]; ok {
-			out = append(out, entity.AppConfiguration{Key: key, Value: masked(val), AddOn: c.addOn(key)})
+			out = append(out, entity.AppConfiguration{Key: key, Value: masked(val), Env: c.env(key), AddOn: c.addOn(key)})
 		}
 	}
 	return out, nil
@@ -195,7 +199,7 @@ func (c *controller) Update(ctx context.Context, rq entity.UpdateAppConfiguratio
 	if c.saved != nil {
 		c.saved(rq.Key, next)
 	}
-	return &entity.AppConfiguration{Key: rq.Key, Value: masked(val), AddOn: c.addOn(rq.Key)}, nil
+	return &entity.AppConfiguration{Key: rq.Key, Value: masked(val), Env: c.env(rq.Key), AddOn: c.addOn(rq.Key)}, nil
 }
 
 // keepSecrets gives each secret in old that block sends back as the mask, or
@@ -344,6 +348,23 @@ func strip(key string, block map[string]any) map[string]any {
 		delete(block, f)
 	}
 	return block
+}
+
+// env is the block's settings the admin pages show but can't change, as set in
+// env vars; nil for a block with none.
+func (c *controller) env(key string) map[string]any {
+	fields := shownEnvFields[key]
+	if fields == nil {
+		return nil
+	}
+	block := map[string]any{}
+	// Load has read every block from base already.
+	_ = c.base.Populate(key, &block)
+	out := make(map[string]any, len(fields))
+	for _, f := range fields {
+		out[f] = block[f]
+	}
+	return out
 }
 
 // addOn is the add-on that reads a block; nil for the server's own.

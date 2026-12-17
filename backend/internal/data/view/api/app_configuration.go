@@ -12,6 +12,9 @@ type (
 	AppConfiguration struct {
 		Key   string          `json:"key"`
 		Value json.RawMessage `json:"value"`
+		// Env is the block's settings set in env vars, which a save can't
+		// change; absent for most blocks.
+		Env map[string]any `json:"env,omitempty"`
 		// AddOn is the add-on that reads the block; absent for the server's
 		// own.
 		AddOn *AppConfigurationAddOn `json:"addon,omitempty"`

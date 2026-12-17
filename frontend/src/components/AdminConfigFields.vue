@@ -39,7 +39,7 @@
 
         <fieldset v-else-if="isList(key, fields[key])" data-test="config-list" class="py-6 first:pt-0 last:pb-0">
           <legend class="float-left w-full">
-            <span class="text-sm/6 font-semibold text-gray-900 dark:text-white">{{ label(key) }}</span>
+            <span class="text-sm/6 font-semibold text-gray-900 dark:text-white">{{ list(key).label || label(key) }}</span>
             <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}</span>
           </legend>
           <p v-if="help(key)" data-test="config-help" class="clear-both text-xs/5 text-gray-500 dark:text-zinc-400">{{ help(key) }}</p>
@@ -55,7 +55,7 @@
               </div>
               <AdminConfigFields :fields="item" :original="storedItem(key, item)" :path="`${path}.${key}.${i}`" />
             </div>
-            <button type="button" data-test="config-list-add" @click="fields[key].push(list(key).item())"
+            <button type="button" data-test="config-list-add" @click="fields[key].push(list(key).item(fields[key]))"
               class="self-start rounded-lg border border-dashed border-gray-300 dark:border-white/15 px-3 py-2 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/5">
               Add {{ list(key).noun }}
             </button>
@@ -236,13 +236,22 @@ const orderedKeys = computed(() => {
 
 /**
  * The lists of blocks the page edits, such as sign-in providers: what one is
- * called, and a new one's settings. A list not named here is edited comma
+ * called, a new one's settings given those there are, and the list's own name
+ * where its key does not read as one. A list not named here is edited comma
  * separated, like any other.
  */
 // The server's app.baseUrl, as stored, which a callback URL starts with.
 const baseUrl = inject('configBaseUrl', { value: '' })
 
+// The server's own region, which its list of regions must include.
+const ownRegion = inject('configOwnRegion', { value: '' })
+
 const LISTS = {
+  'regions.list': {
+    noun: 'region',
+    label: 'Regions',
+    item: (regions) => ({ id: regions.some((r) => r.id === ownRegion.value) ? '' : ownRegion.value, name: '' }),
+  },
   'auth.oauth2Providers': {
     noun: 'provider',
     item: () => ({
