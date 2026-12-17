@@ -324,7 +324,7 @@ func TestOAuthLogin(t *testing.T) {
 		auth func(h *handler, svc auth.Service)
 	}
 	providers := []provider{
-		{"google", "/auth/google/login", func(h *handler, svc auth.Service) { h.auth = svc }},
+		{"google", "/auth/google/login", func(h *handler, svc auth.Service) { h.auth = svc; h.googleClientID = "g-client" }},
 		{"github", "/auth/github/login", func(h *handler, svc auth.Service) { h.githubAuth = svc; h.githubClientID = "gh-client" }},
 	}
 	for _, p := range providers {

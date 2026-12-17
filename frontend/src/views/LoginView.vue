@@ -115,7 +115,11 @@
 
             <p v-if="!admin && signInError" role="alert" class="p-4 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/30 rounded-2xl text-sm text-red-600 dark:text-red-400 font-medium text-center">{{ signInError }}</p>
 
-            <a v-if="!admin && !rootLoginEnabled" :href="providerLoginUrl(`${API_BASE_URL}/auth/google/login`, redirect, signUpRegion?.id)"
+            <p v-if="noSignIn" data-test="no-sign-in" class="p-4 border border-gray-200 dark:border-zinc-700 rounded-2xl text-sm text-gray-500 dark:text-zinc-400 text-center">
+              No way to sign in is set up on this server yet. Its admin adds one on the Config page, under Auth.
+            </p>
+
+            <a v-if="!admin && !rootLoginEnabled && googleLoginEnabled" :href="providerLoginUrl(`${API_BASE_URL}/auth/google/login`, redirect, signUpRegion?.id)"
               class="w-full py-4 px-6 bg-white dark:bg-zinc-800 text-gray-700 dark:text-zinc-200 font-bold rounded-2xl border border-gray-200 dark:border-zinc-700 hover:bg-gray-50 dark:hover:bg-zinc-700 flex items-center justify-center gap-3 transform active:scale-[0.98] transition-all shadow-sm">
               <svg width="20" height="20" viewBox="0 0 24 24">
                 <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
@@ -222,11 +226,15 @@ const allowedRedirectDomains = ref([])
 const redirect = computed(() => loginRedirect(rawRedirect, window.location.origin, allowedRedirectDomains.value))
 const rootLoginEnabled = ref(false)
 const githubLoginEnabled = ref(false)
+// Shown unless the server says Google has no client: an older one says nothing.
+const googleLoginEnabled = ref(true)
 // Sign-in providers the operator added, each { id, name, iconUrl }.
 const oauth2Providers = ref([])
 // Icons that failed to load, such as in the desktop app, show a key instead.
 const brokenIcons = reactive(new Set())
 const loadingConfig = ref(true)
+// A server with no provider and no root sign-in: nothing to offer but why.
+const noSignIn = computed(() => !props.admin && !rootLoginEnabled.value && !googleLoginEnabled.value && !githubLoginEnabled.value && !oauth2Providers.value.length)
 
 // The desktop app is one profile at one server's address: another region is
 // reached by moving the profile there, never by leaving for the browser.
@@ -337,6 +345,9 @@ onMounted(async () => {
     }
     if (data && typeof data.githubLoginEnabled === 'boolean') {
       githubLoginEnabled.value = data.githubLoginEnabled
+    }
+    if (data && typeof data.googleLoginEnabled === 'boolean') {
+      googleLoginEnabled.value = data.googleLoginEnabled
     }
     if (data && Array.isArray(data.oauth2Providers)) {
       oauth2Providers.value = data.oauth2Providers

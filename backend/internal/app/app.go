@@ -910,6 +910,7 @@ func New(cfg Config) (*App, error) {
 		RedirectDomains:  cfg.Auth.AllowedRedirectDomains,
 		Sentry:           frontendSentry(cfg.SentryFrontend, cfg.ConfigSvc),
 		GithubClientID:   cfg.Auth.GitHub.ClientID,
+		GoogleClientID:   cfg.Auth.Google.ClientID,
 		Router:           apiGroup,
 		Root:             fiberApp,
 		SlackCtrl:        slackCtrl,

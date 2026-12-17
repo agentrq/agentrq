@@ -42,7 +42,7 @@ func regionApp(basePath string, regions regionctrl.Controller, crudErr error) (*
 	}
 	return authPathApp(&handler{
 		tokenSvc: &authPathTokens{}, crud: ctrl, basePath: basePath, regions: regions,
-		auth: provider, githubAuth: provider, githubClientID: "id",
+		auth: provider, googleClientID: "id", githubAuth: provider, githubClientID: "id",
 		oauth2Logins:     []OAuth2Login{{ID: "gitlab", Name: "GitLab", Service: provider}},
 		rootLoginEnabled: true, rootToken: "s3cret",
 		domain: "example.com", cookieSecure: true,

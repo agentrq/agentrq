@@ -178,3 +178,41 @@ func TestAuthConfigListsOAuth2Providers(t *testing.T) {
 		t.Errorf("oauth2Providers = %s, want %s", got, want)
 	}
 }
+
+// Google is offered only with a client ID: without one its sign-in could
+// only fail at Google, so the page shows no button and the route refuses.
+func TestGoogleLoginNeedsAClientID(t *testing.T) {
+	config := func(h *handler) map[string]any {
+		app := fiber.New()
+		app.Get("/auth/config", h.authConfig())
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/auth/config", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	if got := config(&handler{})["googleLoginEnabled"]; got != false {
+		t.Errorf("googleLoginEnabled without a client ID = %v, want false", got)
+	}
+	if got := config(&handler{googleClientID: "g"})["googleLoginEnabled"]; got != true {
+		t.Errorf("googleLoginEnabled with a client ID = %v, want true", got)
+	}
+
+	// Everything else a sign-in needs is there, so only the missing client
+	// stops it.
+	for clientID, want := range map[string]int{"": http.StatusForbidden, "id": http.StatusFound} {
+		h := &handler{tokenSvc: &authPathTokens{}, auth: &mockAuthService{}, googleClientID: clientID}
+		app := authPathApp(h)
+		resp := regionGet(t, app, http.MethodGet, "/auth/google/login", "")
+		if resp.StatusCode != want {
+			t.Errorf("client %q: status = %d, want %d", clientID, resp.StatusCode, want)
+		}
+		if loc := resp.Header.Get("Location"); (loc != "") != (want == http.StatusFound) {
+			t.Errorf("client %q: sent to %q", clientID, loc)
+		}
+	}
+}

@@ -399,3 +399,27 @@ describe('in the desktop app', () => {
     expect((await open('/admin/login')).querySelector('[data-test="sign-in-region"]')).toBeNull()
   })
 })
+
+// Google is offered only by a server that has a client for it; an older
+// server says nothing, and keeps its button.
+describe('the sign-in providers', () => {
+  it('leaves Google out when the server has no client for it', async () => {
+    const google = (el) => providers(el).filter((h) => h.includes('/auth/google/'))
+    expect(google(await open('/login', { githubLoginEnabled: true, googleLoginEnabled: false }))).toEqual([])
+    app.unmount()
+    expect(google(await open('/login', { githubLoginEnabled: false, googleLoginEnabled: true })).length).toBe(1)
+    app.unmount()
+    expect(google(await open('/login', {})).length).toBe(1)
+  })
+
+  it('says so when the server offers no way to sign in', async () => {
+    const el = await open('/login', { googleLoginEnabled: false, githubLoginEnabled: false, oauth2Providers: [] })
+    expect(text(el.querySelector('[data-test="no-sign-in"]'))).toBe('No way to sign in is set up on this server yet. Its admin adds one on the Config page, under Auth.')
+    app.unmount()
+    for (const config of [{ googleLoginEnabled: false, rootLoginEnabled: true }, { googleLoginEnabled: false, oauth2Providers: [{ id: 'acme', name: 'Acme' }] }, {}]) {
+      expect((await open('/login', config)).querySelector('[data-test="no-sign-in"]')).toBeNull()
+      app.unmount()
+    }
+    expect((await open('/admin/login', { googleLoginEnabled: false })).querySelector('[data-test="no-sign-in"]')).toBeNull()
+  })
+})
