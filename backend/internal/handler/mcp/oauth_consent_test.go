@@ -56,7 +56,7 @@ func TestAuthorize_SignedInPersonIsAskedFirst(t *testing.T) {
 	for _, want := range []string{
 		`data-test="consent-client">Claude Code<`,
 		"Unverified name",
-		"Work as the agent of the workspace “Release notes”",
+		"Work as the agent of the workspace you choose",
 		"an app on this computer (localhost:3118)",
 	} {
 		if !strings.Contains(body, want) {
@@ -72,7 +72,7 @@ func TestAuthorize_AllowIsCountedForTheWorkspace(t *testing.T) {
 	mux, crud := consentRouter(registeredClaudeCode())
 	req := authorizeRequest("registered-client", "http://localhost:3118/callback")
 
-	w := oauthconsenttest.Allow(mux, req)
+	w := oauthconsenttest.AllowWorkspace(mux, req, mockWorkspace)
 
 	if w.Code != http.StatusFound {
 		t.Fatalf("Allow answered %d, want 302: %s", w.Code, w.Body.String())
@@ -85,9 +85,9 @@ func TestAuthorize_AllowIsCountedForTheWorkspace(t *testing.T) {
 		t.Fatalf("Allow recorded %+v, want one consent", crud.consents)
 	}
 	got := crud.consents[0]
-	wantUser := monoflake.IDFromBase62("user123").Int64()
-	if !got.Allowed || got.UserID != wantUser || got.WorkspaceID != workspaceIDFromParam(req) {
-		t.Errorf("Allow recorded %+v, want allowed by user %d for workspace %d", got, wantUser, workspaceIDFromParam(req))
+	wantUser, wantWorkspace := monoflake.IDFromBase62("user123").Int64(), monoflake.IDFromBase62(mockWorkspace).Int64()
+	if !got.Allowed || got.UserID != wantUser || got.WorkspaceID != wantWorkspace {
+		t.Errorf("Allow recorded %+v, want allowed by user %d for workspace %d", got, wantUser, wantWorkspace)
 	}
 }
 
@@ -121,7 +121,7 @@ func TestAuthorize_ApprovalCannotBeRedirectedElsewhere(t *testing.T) {
 	token := oauthconsenttest.Token(page.Body.String())
 
 	w := oauthconsenttest.Post(mux, authorizeRequest("registered-client", "http://localhost:3118/other"),
-		url.Values{"consent": {token}, "decision": {"allow"}})
+		url.Values{"consent": {token}, "decision": {"allow"}, "workspace": {mockWorkspace}})
 
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("an approval for one redirect, posted for another, answered %d (%s), want 400", w.Code, w.Header().Get("Location"))
@@ -135,8 +135,7 @@ func TestRegister_ClientName(t *testing.T) {
 	register := func(t *testing.T, tokenSvc *bindingTokenSvc, body string) (*httptest.ResponseRecorder, map[string]any) {
 		t.Helper()
 		mux, _ := consentRouter(tokenSvc)
-		req := httptest.NewRequest("POST", "/mcp/12345/oauth2/register", strings.NewReader(body))
-		req.SetPathValue("workspaceID", "12345")
+		req := httptest.NewRequest("POST", "/mcp/workspace/oauth2/register", strings.NewReader(body))
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
 		var out map[string]any
@@ -186,20 +185,6 @@ func TestRegister_ClientName(t *testing.T) {
 	}
 }
 
-func TestConsentWorkspaceName(t *testing.T) {
-	for name, want := range map[string]string{
-		"Release notes":           "the workspace “Release notes”",
-		"  Release   notes ":      "the workspace “Release notes”",
-		"":                        "workspace 4kc",
-		"Release notes‮":          "workspace 4kc",
-		"Approved by\nyour admin": "workspace 4kc",
-	} {
-		if got := consentWorkspaceName(name, "4kc"); got != want {
-			t.Errorf("consentWorkspaceName(%q) returned %q, want %q", name, got, want)
-		}
-	}
-}
-
 // A client that registered one address may leave redirect_uri out (RFC 6749
 // §3.1.2.3); the page then names that address, and the code goes there.
 func TestAuthorize_OnlyRegisteredAddressIsTheDefault(t *testing.T) {
@@ -208,7 +193,7 @@ func TestAuthorize_OnlyRegisteredAddressIsTheDefault(t *testing.T) {
 		registeredURIs:     []string{"https://client.example.com/callback"},
 	})
 
-	w := oauthconsenttest.Allow(mux, authorizeRequest("registered-client", ""))
+	w := oauthconsenttest.AllowWorkspace(mux, authorizeRequest("registered-client", ""), mockWorkspace)
 
 	if w.Code != http.StatusFound || !strings.HasPrefix(w.Header().Get("Location"), "https://client.example.com/callback?") {
 		t.Errorf("Allow with no redirect_uri answered %d to %q, want the one registered address", w.Code, w.Header().Get("Location"))

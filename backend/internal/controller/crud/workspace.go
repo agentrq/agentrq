@@ -591,11 +591,3 @@ func (c *controller) GetDetailedUserStats(ctx context.Context, req entity.GetUse
 	}
 	return &out, nil
 }
-
-func (c *controller) SystemGetWorkspace(ctx context.Context, id int64) (entity.Workspace, error) {
-	m, err := c.repository.SystemGetWorkspace(ctx, id)
-	if err != nil {
-		return entity.Workspace{}, err
-	}
-	return modelMapper.FromWorkspaceModelToWorkspaceEntity(m), nil
-}

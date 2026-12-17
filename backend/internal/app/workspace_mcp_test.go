@@ -195,7 +195,7 @@ func connectPinAgent(t *testing.T, a *App, userID, workspaceID int64, clientName
 	if err != nil {
 		t.Fatal(err)
 	}
-	ag := &pinAgent{t: t, handler: a.server.(http.Handler), path: "/mcp/" + monoflake.ID(workspaceID).String(), token: token}
+	ag := &pinAgent{t: t, handler: a.server.(http.Handler), path: "/mcp/workspace", token: token}
 	ag.initialized = ag.call("initialize", map[string]any{
 		"protocolVersion": "2025-06-18",
 		"capabilities":    map[string]any{},

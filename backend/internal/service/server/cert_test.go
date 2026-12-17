@@ -465,7 +465,7 @@ func TestManageCertificatesChecksAtOnce(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the certificate manager did not check at start")
 	}
-	if got := obtainer.requests[0].Domains; strings.Join(got, ",") != "app.example.com,mcp.example.com,*.mcp.example.com" {
+	if got := obtainer.requests[0].Domains; strings.Join(got, ",") != "app.example.com,mcp.example.com" {
 		t.Errorf("asked for %v", got)
 	}
 }
