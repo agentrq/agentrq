@@ -142,6 +142,15 @@ func checkStoredConfig(c config.Service, regions regionctrl.Controller) error {
 	return regions.Check(context.Background(), cfg)
 }
 
+// recordRegion is what remembers the server's region once it listens; nil with
+// no controller.
+func recordRegion(ctx context.Context, regions regionctrl.Controller) func() error {
+	if regions == nil {
+		return nil
+	}
+	return func() error { return regions.Record(ctx) }
+}
+
 // checkConfig refuses a config New would refuse to start with, short of
 // connecting to anything, so a block the operator saves cannot keep the
 // server from starting again.

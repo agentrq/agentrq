@@ -73,17 +73,55 @@ func TestStart(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := New(&tc.store)
 			err := c.Start(context.Background(), tc.config)
+			if err == nil {
+				err = c.Record(context.Background())
+			}
 			if !errors.Is(err, tc.want) || tc.store.recorded != tc.recorded {
 				t.Fatalf("Start = %v, recorded %q; want %v, %q", err, tc.store.recorded, tc.want, tc.recorded)
 			}
 			want := entity.Regions{}
-			if tc.want == nil {
+			if tc.want == nil || tc.store.recordErr != nil {
 				want = entity.Regions{Current: tc.config.Current, List: []entity.Region{{ID: "us", Name: "United States"}, {ID: "eu", Name: "Europe"}}}
 			}
 			if got := c.Regions(); !reflect.DeepEqual(got, want) {
 				t.Errorf("Regions = %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+// A server with no regions forgets the one it was in while nobody has an
+// account: those who sign up from then on never belonged to it.
+func TestRecordWithoutRegions(t *testing.T) {
+	failing := errors.New("db down")
+	for name, tc := range map[string]struct {
+		store    store
+		want     error
+		recorded string
+	}{
+		"never in one":                       {store{}, nil, ""},
+		"no accounts":                        {store{recorded: "us"}, nil, ""},
+		"accounts keep theirs":               {store{recorded: "us", accounts: true}, nil, "us"},
+		"the recorded region cannot be read": {store{recorded: "us", readErr: failing}, failing, "us"},
+		"the accounts cannot be read":        {store{recorded: "us", accountErr: failing}, failing, "us"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := New(&tc.store)
+			if err := c.Start(context.Background(), region.Config{Current: "eu"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Record(context.Background()); !errors.Is(err, tc.want) || tc.store.recorded != tc.recorded {
+				t.Fatalf("Record = %v, recorded %q; want %v, %q", err, tc.store.recorded, tc.want, tc.recorded)
+			}
+		})
+	}
+}
+
+// Starting checks, and leaves recording to once the server listens.
+func TestStartRecordsNothing(t *testing.T) {
+	s := &store{}
+	if err := New(s).Start(context.Background(), in("us")); err != nil || s.recorded != "" {
+		t.Fatalf("Start = %v, recorded %q", err, s.recorded)
 	}
 }
 

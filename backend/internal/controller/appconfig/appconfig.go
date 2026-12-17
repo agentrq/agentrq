@@ -26,6 +26,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
+	"github.com/agentrq/agentrq/backend/internal/service/region"
 	"github.com/agentrq/agentrq/backend/internal/service/security"
 )
 
@@ -42,9 +43,6 @@ var (
 	// with, the root token the admin pages are signed in with, and which of
 	// the regions this server is in, which differs where the list is the same.
 	envOnlyFields = map[string][]string{"auth": {"rootAccessToken", "workspaceTokenKey"}, "regions": {"current", "home"}}
-	// shownEnvFields are those of envOnlyFields the admin pages show, never
-	// a secret.
-	shownEnvFields = map[string][]string{"regions": {"current", "home"}}
 )
 
 // SecretMask stands in for a secret that is set: a secret is never sent out,
@@ -353,18 +351,14 @@ func strip(key string, block map[string]any) map[string]any {
 // env is the block's settings the admin pages show but can't change, as set in
 // env vars; nil for a block with none.
 func (c *controller) env(key string) map[string]any {
-	fields := shownEnvFields[key]
-	if fields == nil {
+	if key != "regions" {
 		return nil
 	}
-	block := map[string]any{}
-	// Load has read every block from base already.
-	_ = c.base.Populate(key, &block)
-	out := make(map[string]any, len(fields))
-	for _, f := range fields {
-		out[f] = block[f]
-	}
-	return out
+	// Typed, so home: no reads as the server reads it. Load has read every
+	// block from base already.
+	var r region.Config
+	_ = c.base.Populate(key, &r)
+	return map[string]any{"current": r.Current, "home": r.Home}
 }
 
 // addOn is the add-on that reads a block; nil for the server's own.

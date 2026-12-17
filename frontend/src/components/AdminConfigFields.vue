@@ -37,7 +37,7 @@
           </div>
         </fieldset>
 
-        <fieldset v-else-if="isList(key, fields[key])" data-test="config-list" class="py-6 first:pt-0 last:pb-0">
+        <fieldset v-else-if="isList(key, fields[key])" data-test="config-list" class="min-w-0 py-6 first:pt-0 last:pb-0">
           <legend class="float-left w-full">
             <span class="text-sm/6 font-semibold text-gray-900 dark:text-white">{{ list(key).label || label(key) }}</span>
             <span class="ml-2 text-[10px] font-mono text-gray-400 dark:text-zinc-500">{{ path }}.{{ key }}</span>
@@ -49,14 +49,14 @@
               <div class="mb-5 flex items-center justify-between gap-4">
                 <span class="min-w-0 truncate text-sm/6 font-semibold text-gray-900 dark:text-white">{{ item.name || `New ${list(key).noun}` }}</span>
                 <button type="button" data-test="config-list-remove" @click="fields[key].splice(i, 1)"
-                  :class="['shrink-0', CHAT_DANGER_BUTTON]">
+                  :aria-label="`Remove ${item.name || `new ${list(key).noun}`}`" :class="['shrink-0 pointer-coarse:min-h-11', CHAT_DANGER_BUTTON]">
                   Remove
                 </button>
               </div>
               <AdminConfigFields :fields="item" :original="storedItem(key, item)" :path="`${path}.${key}.${i}`" />
             </div>
             <button type="button" data-test="config-list-add" @click="fields[key].push(list(key).item(fields[key]))"
-              class="self-start rounded-lg border border-dashed border-gray-300 dark:border-white/15 px-3 py-2 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/5">
+              class="self-start pointer-coarse:min-h-11 rounded-lg border border-dashed border-gray-300 dark:border-white/15 px-3 py-2 text-[11px] font-black uppercase tracking-widest text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-white/5">
               Add {{ list(key).noun }}
             </button>
           </div>

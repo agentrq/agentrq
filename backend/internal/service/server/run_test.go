@@ -88,6 +88,37 @@ func TestRunServesPlainHTTP(t *testing.T) {
 	shutdown(t, s, done)
 }
 
+// Listening runs once the port is bound, never when it is taken, and its
+// error stops the server and frees the port.
+func TestRunListening(t *testing.T) {
+	busy, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	called := 0
+	failing := errors.New("not recorded")
+	run := func(port int) error {
+		svc, err := New(Params{Config: Config{Port: port}, Listening: func() error { called++; return failing }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc.Run()
+	}
+	if err := run(busy.Addr().(*net.TCPAddr).Port); err == nil || called != 0 {
+		t.Fatalf("Run on a taken port = %v, Listening called %d times", err, called)
+	}
+	port := freePort(t)
+	if err := run(port); !errors.Is(err, failing) || called != 1 {
+		t.Fatalf("Run = %v, Listening called %d times", err, called)
+	}
+	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		t.Fatalf("the port was not freed: %v", err)
+	}
+	ln.Close()
+}
+
 func TestRunSSLSetupFailures(t *testing.T) {
 	t.Run("no domain", func(t *testing.T) {
 		s := &service{cfg: Config{SSLEnabled: true}}

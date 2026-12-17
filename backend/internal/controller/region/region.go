@@ -29,9 +29,11 @@ type (
 	Controller interface {
 		// Check refuses regions the server could not start with.
 		Check(ctx context.Context, c region.Config) error
-		// Start runs the server in c's regions, once they pass Check, and
-		// remembers its own.
+		// Start runs the server in c's regions, once they pass Check.
 		Start(ctx context.Context, c region.Config) error
+		// Record remembers the region the server started in. Called once it
+		// listens: a start that failed must not fix a mistaken region.
+		Record(ctx context.Context) error
 		// Regions are those the server started with.
 		Regions() entity.Regions
 	}
@@ -70,14 +72,27 @@ func (c *controller) Start(ctx context.Context, cfg region.Config) error {
 	if !cfg.Enabled() {
 		return nil
 	}
-	if err := c.store.Record(ctx, cfg.Current); err != nil {
-		return err
-	}
 	c.regions = entity.Regions{Current: cfg.Current, List: make([]entity.Region, len(cfg.List))}
 	for i, r := range cfg.List {
 		c.regions.List[i] = entity.Region{ID: r.ID, Name: r.Name}
 	}
 	return nil
+}
+
+func (c *controller) Record(ctx context.Context) error {
+	if c.regions.Current == "" {
+		// With no regions and no accounts, the last one is forgotten: those
+		// who sign up from here on never belonged to it.
+		was, err := c.store.Recorded(ctx)
+		if err != nil || was == "" {
+			return err
+		}
+		has, err := c.store.HasAccounts(ctx)
+		if err != nil || has {
+			return err
+		}
+	}
+	return c.store.Record(ctx, c.regions.Current)
 }
 
 func (c *controller) Regions() entity.Regions { return c.regions }

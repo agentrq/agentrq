@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
@@ -42,6 +43,10 @@ func TestRegionsAcrossStarts(t *testing.T) {
 				t.Helper()
 				cfg, err := start(own)
 				if err != nil {
+					t.Fatal(err)
+				}
+				// As the server does once it listens.
+				if err := recordRegion(ctx, cfg.RegionCtrl)(); err != nil {
 					t.Fatal(err)
 				}
 				return cfg
@@ -77,6 +82,17 @@ func TestRegionsAcrossStarts(t *testing.T) {
 			}
 			if err := save(cfg, `[{"id":"eu","name":"Europe"}]`); err == nil || !strings.Contains(err.Error(), region.ErrNotListed.Error()) {
 				t.Fatalf("a list without the own region: %v", err)
+			}
+			cfg.DB.Close(ctx)
+
+			// A start that failed before it listened fixes nothing.
+			cfg, err := start("eu")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var row model.ServerRegion
+			if err := cfg.DB.Conn(ctx).First(&row).Error; err != nil || row.RegionID != "us" {
+				t.Fatalf("recorded %q (%v) before the server listened, want us", row.RegionID, err)
 			}
 			cfg.DB.Close(ctx)
 
@@ -119,15 +135,42 @@ func TestAuthConfigTellsTheRegions(t *testing.T) {
 	}
 }
 
-type memoryRegions struct{}
+// The region is recorded by the server itself, once it listens.
+func TestTheServerRecordsItsRegionOnceItListens(t *testing.T) {
+	recorded := make(memoryRegions, 1)
+	a := newTestApp(t, func(c *Config) {
+		c.App.Port = 0
+		c.RegionCtrl = startRegions(t, recorded)
+	})
+	if len(recorded) != 0 {
+		t.Fatal("recorded before the server listened")
+	}
+	go func() { _ = a.Run() }()
+	select {
+	case id := <-recorded:
+		if id != "us" {
+			t.Fatalf("recorded %q", id)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the region was never recorded")
+	}
+}
 
-func (memoryRegions) Recorded(context.Context) (string, error)  { return "", nil }
-func (memoryRegions) Record(context.Context, string) error      { return nil }
-func (memoryRegions) HasAccounts(context.Context) (bool, error) { return false, nil }
+// memoryRegions receives each region recorded.
+type memoryRegions chan string
+
+func (memoryRegions) Recorded(context.Context) (string, error)    { return "", nil }
+func (m memoryRegions) Record(_ context.Context, id string) error { m <- id; return nil }
+func (memoryRegions) HasAccounts(context.Context) (bool, error)   { return false, nil }
 
 func startedRegions(t *testing.T) regionctrl.Controller {
 	t.Helper()
-	c := regionctrl.New(memoryRegions{})
+	return startRegions(t, make(memoryRegions, 1))
+}
+
+func startRegions(t *testing.T, store memoryRegions) regionctrl.Controller {
+	t.Helper()
+	c := regionctrl.New(store)
 	if err := c.Start(context.Background(), region.Config{Current: "us", List: []region.Region{{ID: "us", Name: "United States"}}}); err != nil {
 		t.Fatal(err)
 	}

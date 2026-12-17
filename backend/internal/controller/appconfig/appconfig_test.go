@@ -657,6 +657,24 @@ func TestUpdateTellsSavedOfTheBlock(t *testing.T) {
 	}
 }
 
+// home reads as the server reads it: no is false, never a word the page would
+// take for yes.
+func TestTheHomeRegionIsShownAsABoolean(t *testing.T) {
+	for word, want := range map[string]bool{"no": false, "off": false, "yes": true} {
+		c := newTestController(t, testDB(t), testBase(t, baseYAML+"\nregions:\n  current: eu\n  home: "+word+"\n  list: []\n"), nil)
+		if _, err := c.Load(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := c.Update(context.Background(), entity.UpdateAppConfigurationRequest{Key: "regions", Value: json.RawMessage(`{"list":[]}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.Env["home"] != want {
+			t.Errorf("home: %s is shown as %#v", word, saved.Env["home"])
+		}
+	}
+}
+
 // The admin sees which region the server is in, which a save can't change,
 // and no other block's env vars.
 func TestTheOwnRegionIsShownAndNeverStored(t *testing.T) {

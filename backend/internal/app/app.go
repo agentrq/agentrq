@@ -1125,6 +1125,7 @@ func New(cfg Config) (*App, error) {
 		Router:    finalRouter,
 		Probes:    map[string]http.Handler{health.LivePath: probes, health.ReadyPath: probes},
 		CertStore: certStore,
+		Listening: recordRegion(appCtx, cfg.RegionCtrl),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("server service: %w", err)

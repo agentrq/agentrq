@@ -67,6 +67,9 @@ type (
 		// through: a certificate missing on disk is looked for there
 		// before one is obtained, and a new one is saved to it.
 		CertStore CertStore
+		// Listening, when set, runs once the port is bound and before any
+		// request is served; its error stops the server.
+		Listening func() error
 	}
 
 	// CertStore is the part of the S3 service certificates need.
@@ -92,6 +95,7 @@ type (
 		acmesrv *http.Server
 		// certStore is nil when no certificate bucket is configured.
 		certStore CertStore
+		listening func() error
 		// obtainer is built on the first certificate request.
 		obtainer certObtainer
 		// streams ends every long-lived event stream when Shutdown starts.
@@ -127,6 +131,7 @@ func New(p Params) (Service, error) {
 		router:      p.Router,
 		probes:      p.Probes,
 		certStore:   p.CertStore,
+		listening:   p.Listening,
 	}, nil
 }
 
@@ -227,7 +232,11 @@ func (s *service) Run() error {
 			Addr:    addr,
 			Handler: s,
 		}
-		return s.server.ListenAndServe()
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			return fmt.Errorf("listen: %w", err)
+		}
+		return s.serve(ln)
 	}
 
 	// ── SSL / HTTPS via Lego + Cloudflare DNS-01 ──────────────────────────
@@ -333,6 +342,17 @@ func (s *service) Run() error {
 	zlog.Info().Str("addr", sslAddr).Str("domain", domain).Msg("starting secure unified server")
 	s.server = &http.Server{
 		Handler: s,
+	}
+	return s.serve(ln)
+}
+
+// serve answers requests on ln, once the server has been told it listens.
+func (s *service) serve(ln net.Listener) error {
+	if s.listening != nil {
+		if err := s.listening(); err != nil {
+			ln.Close()
+			return err
+		}
 	}
 	return s.server.Serve(ln)
 }
