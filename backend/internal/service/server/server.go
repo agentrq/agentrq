@@ -31,7 +31,6 @@ import (
 	"github.com/go-acme/lego/v4/lego"
 	"github.com/go-acme/lego/v4/providers/dns/cloudflare"
 	"github.com/go-acme/lego/v4/registration"
-	"github.com/mustafaturan/monoflake"
 )
 
 const (
@@ -164,28 +163,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Msg("http request")
 	}()
 
-	switch m := s.hosts.Classify(r.Host); m.Kind {
-	case hosts.NotOurs:
+	if m := s.hosts.Classify(r.Host); m.Kind == hosts.NotOurs {
 		sw.WriteHeader(http.StatusNotFound)
 		fmt.Fprintf(sw, "Host %s not allowed", m.Host)
 		return
-	case hosts.BadWorkspaceMCP:
-		sw.WriteHeader(http.StatusBadRequest)
-		fmt.Fprintf(sw, "Invalid workspace ID in subdomain: %s", m.Label)
-		return
-	case hosts.WorkspaceMCP:
-		// Map it back to the base62 system for internal routing
-		workspaceID := monoflake.ID(m.WorkspaceID).String()
-
-		// acp-gateway reaches native ACP on the workspace's own MCP host;
-		// its token names the workspace, so the path is left as it is.
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/api/acp/"):
-		case r.URL.Path == "/" || r.URL.Path == "":
-			r.URL.Path = "/mcp/" + workspaceID
-		default:
-			r.URL.Path = "/mcp/" + workspaceID + r.URL.Path
-		}
 	}
 
 	if isEventStream(r) {
@@ -374,8 +355,7 @@ func certCheckInterval() time.Duration {
 	return certCheckEvery + certCheckJitterMin + mathrand.N(certCheckJitterMax-certCheckJitterMin+1)
 }
 
-// certDomains are the names the certificate covers: the app, CoreMCP and
-// every workspace's MCP subdomain.
+// certDomains are the names the certificate covers.
 func certDomains(domain string) []string {
 	return hosts.Deployment{Domain: domain}.CertNames()
 }

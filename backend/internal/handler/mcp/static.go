@@ -13,15 +13,13 @@ import (
 )
 
 // staticPath is the one MCP URL every workspace shares: the token names the
-// workspace. staticSegment is its last part, which also reads as base62.
-const (
-	staticSegment = "workspace"
-	staticPath    = "/mcp/" + staticSegment
-)
+// workspace.
+const staticPath = "/mcp/workspace"
 
 const (
 	msgUseSupervisor = "this token is for the supervisor MCP server: use /mcp, not " + staticPath
 	msgWorkspaceGone = "this token's workspace is gone, or no longer yours: sign in again and choose another"
+	msgURLGone       = "workspaces no longer have an MCP URL of their own: use " + staticPath + ", with the same token"
 )
 
 // mountStatic serves staticPath on every host. CoreMCP takes every path of its
@@ -64,10 +62,22 @@ func (h *handler) staticHandler() http.Handler {
 			challengeUnauthorized(w, id, msgUnauthorized)
 			return
 		}
-		// A challenge, unlike on a workspace's own URL: signing in again lets
-		// the person choose another workspace.
-		h.serveWorkspace(w, r, monoflake.IDFromBase62(workspace).Int64(), claims, func(w http.ResponseWriter) {
-			challengeUnauthorized(w, id, msgWorkspaceGone)
-		})
+		h.serveWorkspace(w, r, monoflake.IDFromBase62(workspace).Int64(), claims)
 	})
+}
+
+// mountGone answers the URLs each workspace had of its own, and their OAuth
+// endpoints, which agents started before the one URL still call.
+func mountGone(mux *http.ServeMux, coreMCPHost string) {
+	gone := corsWrapper(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sendJSONRPCError(w, msgURLGone, jsonrpc.CodeInvalidRequest, http.StatusGone)
+	}))
+	hosts := []string{""}
+	if coreMCPHost != "" {
+		hosts = append(hosts, coreMCPHost)
+	}
+	for _, host := range hosts {
+		mux.Handle(host+"/mcp/{workspaceID}", gone)
+		mux.Handle(host+"/mcp/{workspaceID}/{rest...}", gone)
+	}
 }

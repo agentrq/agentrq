@@ -15,13 +15,15 @@ import (
 
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
-	"github.com/agentrq/agentrq/backend/internal/data/model"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent/oauthconsenttest"
-	"github.com/agentrq/agentrq/backend/internal/repository/base"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/mustafaturan/monoflake"
 )
+
+// mockWorkspace is the one workspace mockCrud offers, which mockTokenSvc's
+// tokens are for.
+var mockWorkspace = monoflake.IDFromBase62("12345").String()
 
 type mockTokenSvc struct {
 	auth.TokenService
@@ -36,7 +38,7 @@ func (m *mockTokenSvc) ValidateToken(tokenStr string) (*auth.Claims, error) {
 			RegisteredClaims: jwt.RegisteredClaims{
 				ID:       "code-" + tokenStr,
 				Subject:  monoflake.IDFromBase62("user123").String(),
-				Audience: jwt.ClaimStrings{monoflake.ID(monoflake.IDFromBase62("12345").Int64()).String(), "authorization_code"},
+				Audience: jwt.ClaimStrings{mockWorkspace, "authorization_code"},
 			},
 		}, nil
 	}
@@ -102,16 +104,6 @@ func (m *mockTokenSvc) CreateClientRegistrationToken(redirectURIs []string, clie
 	return "mocked-client-id-" + strings.Join(redirectURIs, ","), nil
 }
 
-type mockRepo struct {
-	base.Repository
-}
-
-func (m *mockRepo) SystemGetWorkspace(ctx context.Context, id int64) (model.Workspace, error) {
-	return model.Workspace{
-		UserID: int64(monoflake.IDFromBase62("user123").Int64()),
-	}, nil
-}
-
 type mockCrud struct {
 	crud.Controller
 	consents  []entity.RecordOAuthConsentRequest
@@ -135,12 +127,8 @@ func (m *mockCrud) RecordOAuthConsent(ctx context.Context, req entity.RecordOAut
 	m.consents = append(m.consents, req)
 }
 
-func (m *mockCrud) SystemGetWorkspace(ctx context.Context, id int64) (entity.Workspace, error) {
-	return entity.Workspace{
-		ID:     id,
-		Name:   "Release notes",
-		UserID: int64(monoflake.IDFromBase62("user123").Int64()),
-	}, nil
+func (m *mockCrud) ListConsentWorkspaces(context.Context, string) ([]entity.ConsentWorkspace, error) {
+	return []entity.ConsentWorkspace{{ID: monoflake.IDFromBase62(mockWorkspace).Int64(), Name: "Release notes"}}, nil
 }
 
 func (m *mockCrud) CheckWorkspaceAccess(ctx context.Context, id int64, userID string) (bool, error) {
@@ -164,9 +152,8 @@ func setupTestRouter() (*http.ServeMux, *mockTokenSvc) {
 func TestOAuthMetadataHandler(t *testing.T) {
 	mux, _ := setupTestRouter()
 
-	req := httptest.NewRequest("GET", "/mcp/12345/.well-known/oauth-authorization-server", nil)
-	req.SetPathValue("workspaceID", "12345")
-	req.Host = "12345.mcp.agentrq.com"
+	req := httptest.NewRequest("GET", "/mcp/workspace/.well-known/oauth-authorization-server", nil)
+	req.Host = "mcp.agentrq.com"
 	req.Header.Set("X-Forwarded-Proto", "https")
 
 	w := httptest.NewRecorder()
@@ -181,28 +168,16 @@ func TestOAuthMetadataHandler(t *testing.T) {
 		t.Fatalf("Failed to parse response body: %v", err)
 	}
 
-	if meta["issuer"] != "https://12345.mcp.agentrq.com" {
+	if meta["issuer"] != "https://mcp.agentrq.com/mcp/workspace" {
 		t.Errorf("Unexpected issuer: %v", meta["issuer"])
-	}
-}
-
-func TestWorkspaceIDFromSubdomain(t *testing.T) {
-	req := httptest.NewRequest("GET", "/.well-known/oauth-authorization-server", nil)
-	// '1j' in base36 is 1*36 + 19 = 55
-	req.Host = "1j.mcp.agentrq.com"
-
-	id := workspaceIDFromParam(req)
-	if id != 55 {
-		t.Errorf("Expected workspace ID 55, got %d", id)
 	}
 }
 
 func TestOAuthAuthorizeHandler_Unauthenticated(t *testing.T) {
 	mux, _ := setupTestRouter()
 
-	req := httptest.NewRequest("GET", "/mcp/12345/oauth2/authorize?client_id=test&redirect_uri=https://agentrq.com/callback&state=somestate", nil)
-	req.SetPathValue("workspaceID", "12345")
-	req.Host = "12345.mcp.agentrq.com"
+	req := httptest.NewRequest("GET", "/mcp/workspace/oauth2/authorize?client_id=test&redirect_uri=https://agentrq.com/callback&state=somestate", nil)
+	req.Host = "mcp.agentrq.com"
 
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, req)
@@ -220,7 +195,7 @@ func TestOAuthAuthorizeHandler_Unauthenticated(t *testing.T) {
 	if got := loc.Scheme + "://" + loc.Host + loc.Path; got != "https://agentrq.com/login" {
 		t.Errorf("Expected the login page, got %s", loc)
 	}
-	back := "https://12345.mcp.agentrq.com/mcp/12345/oauth2/authorize?client_id=test&redirect_uri=https://agentrq.com/callback&state=somestate"
+	back := "https://mcp.agentrq.com/mcp/workspace/oauth2/authorize?client_id=test&redirect_uri=https://agentrq.com/callback&state=somestate"
 	if got := loc.Query().Get("redirect_url"); got != back {
 		t.Errorf("Expected redirect_url %q, got %q", back, got)
 	}
@@ -229,12 +204,11 @@ func TestOAuthAuthorizeHandler_Unauthenticated(t *testing.T) {
 func TestOAuthAuthorizeHandler_Authenticated(t *testing.T) {
 	mux, _ := setupTestRouter()
 
-	req := httptest.NewRequest("GET", "/mcp/12345/oauth2/authorize?client_id=test&redirect_uri=https://agentrq.com/callback&state=somestate", nil)
-	req.SetPathValue("workspaceID", "12345")
-	req.Host = "12345.mcp.agentrq.com"
+	req := httptest.NewRequest("GET", "/mcp/workspace/oauth2/authorize?client_id=test&redirect_uri=https://agentrq.com/callback&state=somestate", nil)
+	req.Host = "mcp.agentrq.com"
 	req.AddCookie(&http.Cookie{Name: "at", Value: "valid-auth-cookie"})
 
-	w := oauthconsenttest.Allow(mux, req)
+	w := oauthconsenttest.AllowWorkspace(mux, req, mockWorkspace)
 
 	if w.Code != http.StatusFound {
 		t.Fatalf("Expected 302 Found, got %d", w.Code)
@@ -259,12 +233,11 @@ func TestOAuthAuthorizeHandler_Authenticated(t *testing.T) {
 func TestOAuthAuthorizeHandler_AnUnknownScopeIsStillGranted(t *testing.T) {
 	mux, _ := setupTestRouter()
 
-	req := httptest.NewRequest("GET", "/mcp/12345/oauth2/authorize?client_id=test&redirect_uri=https://agentrq.com/callback&state=somestate&scope=openid+offline_access", nil)
-	req.SetPathValue("workspaceID", "12345")
-	req.Host = "12345.mcp.agentrq.com"
+	req := httptest.NewRequest("GET", "/mcp/workspace/oauth2/authorize?client_id=test&redirect_uri=https://agentrq.com/callback&state=somestate&scope=openid+offline_access", nil)
+	req.Host = "mcp.agentrq.com"
 	req.AddCookie(&http.Cookie{Name: "at", Value: "valid-auth-cookie"})
 
-	w := oauthconsenttest.Allow(mux, req)
+	w := oauthconsenttest.AllowWorkspace(mux, req, mockWorkspace)
 
 	loc, _ := url.Parse(w.Header().Get("Location"))
 	if w.Code != http.StatusFound || loc.Query().Get("code") == "" {
@@ -340,12 +313,11 @@ func TestOAuthAuthorizeHandler_OpenRedirect(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest("GET", "/mcp/12345/oauth2/authorize?client_id=test&redirect_uri="+url.QueryEscape(tt.redirectURI), nil)
-			req.SetPathValue("workspaceID", "12345")
-			req.Host = "12345.mcp.agentrq.com"
+			req := httptest.NewRequest("GET", "/mcp/workspace/oauth2/authorize?client_id=test&redirect_uri="+url.QueryEscape(tt.redirectURI), nil)
+			req.Host = "mcp.agentrq.com"
 			req.AddCookie(&http.Cookie{Name: "at", Value: "valid-auth-cookie"})
 
-			w := oauthconsenttest.Allow(mux, req)
+			w := oauthconsenttest.AllowWorkspace(mux, req, mockWorkspace)
 
 			if w.Code != tt.expectedCode {
 				t.Errorf("Expected status %d, got %d", tt.expectedCode, w.Code)
@@ -365,8 +337,7 @@ func TestOAuthTokenHandler(t *testing.T) {
 		"code":       {mockSvc.validCode},
 	}
 
-	req := httptest.NewRequest("POST", "/mcp/12345/oauth2/token", strings.NewReader(formData.Encode()))
-	req.SetPathValue("workspaceID", "12345")
+	req := httptest.NewRequest("POST", "/mcp/workspace/oauth2/token", strings.NewReader(formData.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	w := httptest.NewRecorder()

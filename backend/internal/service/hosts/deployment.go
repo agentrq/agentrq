@@ -7,7 +7,10 @@
 // built from the domain.
 package hosts
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Deployment is where this server is served: its names and URLs.
 type Deployment struct {
@@ -52,23 +55,17 @@ func (d Deployment) CoreMCPHost() string {
 	return d.host("mcp")
 }
 
-// CertNames are the names the certificate covers: the app, CoreMCP and every
-// workspace's MCP host.
+// CertNames are the names the certificate covers: the app's and the MCP host.
 func (d Deployment) CertNames() []string {
-	mcp := strings.ToLower(d.host("mcp"))
-	return []string{strings.ToLower(d.host("app")), mcp, "*." + mcp}
+	return []string{strings.ToLower(d.host("app")), strings.ToLower(d.host("mcp"))}
 }
 
 // CertCovers reports whether host, without a port, is served over TLS here.
-// Unlike Classify it takes a workspace host whose id does not parse: the
-// request after the handshake or the redirect is what gets told so.
 func (d Deployment) CertCovers(host string) bool {
-	host = strings.ToLower(host)
-	mcp := strings.ToLower(d.host("mcp"))
-	return host == strings.ToLower(d.host("app")) || host == mcp || strings.HasSuffix(host, "."+mcp)
+	return slices.Contains(d.CertNames(), strings.ToLower(host))
 }
 
-// hasMCPHosts reports whether each MCP server gets a host of its own.
+// hasMCPHosts reports whether the MCP servers get a host of their own.
 func (d Deployment) hasMCPHosts() bool {
 	return d.Domain != "" && !strings.HasPrefix(d.Domain, "localhost") && !strings.HasPrefix(d.Domain, "127.0.0.1")
 }

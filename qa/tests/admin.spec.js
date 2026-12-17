@@ -14,7 +14,7 @@ const LOGIN = '/auth/admin/login'
 // a response nobody reads can be collected, and its stream closed with it.
 async function openAgentStream(page, workspaceId) {
   const { token } = await (await page.request.get(`/api/v1/workspaces/${workspaceId}/token`)).json()
-  const url = `http://localhost:${apiPort}/mcp/${workspaceId}?token=${encodeURIComponent(token)}`
+  const url = `http://localhost:${apiPort}/mcp/workspace?token=${encodeURIComponent(token)}`
   const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }
   const init = await fetch(url, {
     method: 'POST', headers,

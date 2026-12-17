@@ -17,7 +17,6 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent/oauthconsenttest"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/mustafaturan/monoflake"
 )
 
 // bindingTokenSvc extends the shared mock with a client registration whose
@@ -70,10 +69,9 @@ func setupBindingRouter(tokenSvc auth.TokenService, cimd auth.CIMDResolver) *htt
 }
 
 func authorizeRequest(clientID, redirectURI string) *http.Request {
-	req := httptest.NewRequest("GET", "/mcp/12345/oauth2/authorize?client_id="+url.QueryEscape(clientID)+
+	req := httptest.NewRequest("GET", "/mcp/workspace/oauth2/authorize?client_id="+url.QueryEscape(clientID)+
 		"&redirect_uri="+url.QueryEscape(redirectURI), nil)
-	req.SetPathValue("workspaceID", "12345")
-	req.Host = "12345.mcp.agentrq.com"
+	req.Host = "mcp.agentrq.com"
 	req.AddCookie(&http.Cookie{Name: "at", Value: "valid-auth-cookie"})
 	return req
 }
@@ -89,7 +87,7 @@ func TestAuthorize_DCRRegisteredRedirectURIIsEnforced(t *testing.T) {
 	mux := setupBindingRouter(tokenSvc, &fakeCIMD{})
 
 	t.Run("registered redirect_uri is allowed", func(t *testing.T) {
-		w := oauthconsenttest.Allow(mux, authorizeRequest("registered-client", "cursor://callback"))
+		w := oauthconsenttest.AllowWorkspace(mux, authorizeRequest("registered-client", "cursor://callback"), mockWorkspace)
 		if w.Code != http.StatusFound {
 			t.Fatalf("expected 302 for a registered redirect_uri, got %d", w.Code)
 		}
@@ -98,14 +96,14 @@ func TestAuthorize_DCRRegisteredRedirectURIIsEnforced(t *testing.T) {
 	// Without binding, this custom-scheme URI would sail through the
 	// same-origin heuristic, which only inspects http/https redirects.
 	t.Run("unregistered custom-scheme redirect_uri is rejected", func(t *testing.T) {
-		w := oauthconsenttest.Allow(mux, authorizeRequest("registered-client", "attacker://callback"))
+		w := oauthconsenttest.AllowWorkspace(mux, authorizeRequest("registered-client", "attacker://callback"), mockWorkspace)
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 for an unregistered redirect_uri, got %d", w.Code)
 		}
 	})
 
 	t.Run("unregistered https redirect_uri is rejected", func(t *testing.T) {
-		w := oauthconsenttest.Allow(mux, authorizeRequest("registered-client", "https://agentrq.com/callback"))
+		w := oauthconsenttest.AllowWorkspace(mux, authorizeRequest("registered-client", "https://agentrq.com/callback"), mockWorkspace)
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 for an unregistered redirect_uri, got %d", w.Code)
 		}
@@ -140,7 +138,7 @@ func TestAuthorize_UnregisteredCustomSchemes(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			w := oauthconsenttest.Allow(mux, authorizeRequest(tt.clientID, tt.redirectURI))
+			w := oauthconsenttest.AllowWorkspace(mux, authorizeRequest(tt.clientID, tt.redirectURI), mockWorkspace)
 			if w.Code != tt.wantStatus {
 				t.Errorf("redirect_uri %q: got %d, want %d", tt.redirectURI, w.Code, tt.wantStatus)
 			}
@@ -157,7 +155,7 @@ func TestAuthorize_RegisteredClientMayUseAnyScheme(t *testing.T) {
 	}
 	mux := setupBindingRouter(tokenSvc, &fakeCIMD{})
 
-	w := oauthconsenttest.Allow(mux, authorizeRequest("registered-client", "someneweditor://callback"))
+	w := oauthconsenttest.AllowWorkspace(mux, authorizeRequest("registered-client", "someneweditor://callback"), mockWorkspace)
 	if w.Code != http.StatusFound {
 		t.Fatalf("a registered redirect_uri must be honored regardless of scheme, got %d", w.Code)
 	}
@@ -180,7 +178,7 @@ func TestAuthorize_CIMDRedirectURIIsEnforced(t *testing.T) {
 	mux := setupBindingRouter(&bindingTokenSvc{}, cimd)
 
 	t.Run("redirect_uri published in the document is allowed", func(t *testing.T) {
-		w := oauthconsenttest.Allow(mux, authorizeRequest(clientID, "https://client.example.com/callback"))
+		w := oauthconsenttest.AllowWorkspace(mux, authorizeRequest(clientID, "https://client.example.com/callback"), mockWorkspace)
 		if w.Code != http.StatusFound {
 			t.Fatalf("expected 302 for a published redirect_uri, got %d", w.Code)
 		}
@@ -190,7 +188,7 @@ func TestAuthorize_CIMDRedirectURIIsEnforced(t *testing.T) {
 	})
 
 	t.Run("redirect_uri absent from the document is rejected", func(t *testing.T) {
-		w := oauthconsenttest.Allow(mux, authorizeRequest(clientID, "https://evil.example.com/callback"))
+		w := oauthconsenttest.AllowWorkspace(mux, authorizeRequest(clientID, "https://evil.example.com/callback"), mockWorkspace)
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 for an unpublished redirect_uri, got %d", w.Code)
 		}
@@ -203,7 +201,7 @@ func TestAuthorize_CIMDResolutionFailureAborts(t *testing.T) {
 	cimd := &fakeCIMD{err: fmt.Errorf("fetch failed")}
 	mux := setupBindingRouter(&bindingTokenSvc{}, cimd)
 
-	w := oauthconsenttest.Allow(mux, authorizeRequest("https://client.example.com/oauth-client", "https://client.example.com/callback"))
+	w := oauthconsenttest.AllowWorkspace(mux, authorizeRequest("https://client.example.com/oauth-client", "https://client.example.com/callback"), mockWorkspace)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 when the metadata document cannot be resolved, got %d", w.Code)
 	}
@@ -216,9 +214,8 @@ func TestRegister_RFC7591(t *testing.T) {
 
 	t.Run("valid registration returns a client_id and no-store", func(t *testing.T) {
 		body := strings.NewReader(`{"redirect_uris":["https://client.example.com/callback"],"client_name":"Test"}`)
-		req := httptest.NewRequest("POST", "/mcp/12345/oauth2/register", body)
-		req.SetPathValue("workspaceID", "12345")
-		req.Host = "12345.mcp.agentrq.com"
+		req := httptest.NewRequest("POST", "/mcp/workspace/oauth2/register", body)
+		req.Host = "mcp.agentrq.com"
 
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
@@ -245,9 +242,8 @@ func TestRegister_RFC7591(t *testing.T) {
 
 	t.Run("malformed redirect_uris is rejected with invalid_redirect_uri", func(t *testing.T) {
 		body := strings.NewReader(`{"redirect_uris":"not-an-array"}`)
-		req := httptest.NewRequest("POST", "/mcp/12345/oauth2/register", body)
-		req.SetPathValue("workspaceID", "12345")
-		req.Host = "12345.mcp.agentrq.com"
+		req := httptest.NewRequest("POST", "/mcp/workspace/oauth2/register", body)
+		req.Host = "mcp.agentrq.com"
 
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
@@ -265,9 +261,8 @@ func TestRegister_RFC7591(t *testing.T) {
 	})
 
 	t.Run("malformed JSON is rejected with invalid_client_metadata", func(t *testing.T) {
-		req := httptest.NewRequest("POST", "/mcp/12345/oauth2/register", strings.NewReader(`{oops`))
-		req.SetPathValue("workspaceID", "12345")
-		req.Host = "12345.mcp.agentrq.com"
+		req := httptest.NewRequest("POST", "/mcp/workspace/oauth2/register", strings.NewReader(`{oops`))
+		req.Host = "mcp.agentrq.com"
 
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
@@ -290,7 +285,7 @@ func TestRegister_RFC7591(t *testing.T) {
 func TestMetadata_RFC8414IssuerAndWellKnownPath(t *testing.T) {
 	mux := setupBindingRouter(&bindingTokenSvc{}, &fakeCIMD{})
 
-	req := httptest.NewRequest("GET", "/.well-known/oauth-authorization-server/mcp/12345", nil)
+	req := httptest.NewRequest("GET", "/.well-known/oauth-authorization-server/mcp/workspace", nil)
 	req.Host = "agentrq.com"
 	req.Header.Set("X-Forwarded-Proto", "https")
 
@@ -306,9 +301,7 @@ func TestMetadata_RFC8414IssuerAndWellKnownPath(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 
-	// Without the workspace segment every workspace would claim the same
-	// issuer identity.
-	wantIssuer := "https://agentrq.com/mcp/" + monoflake.IDFromBase62("12345").String()
+	wantIssuer := "https://agentrq.com/mcp/workspace"
 	if meta["issuer"] != wantIssuer {
 		t.Errorf("issuer = %v, want %s", meta["issuer"], wantIssuer)
 	}
@@ -334,8 +327,7 @@ func TestMetadata_RFC8414IssuerAndWellKnownPath(t *testing.T) {
 func TestProtectedResource_AdvertisesIssuerPerRFC9728(t *testing.T) {
 	mux := setupBindingRouter(&bindingTokenSvc{}, &fakeCIMD{})
 
-	req := httptest.NewRequest("GET", "/.well-known/oauth-protected-resource/mcp/12345", nil)
-	req.SetPathValue("workspaceID", "12345")
+	req := httptest.NewRequest("GET", "/.well-known/oauth-protected-resource/mcp/workspace", nil)
 	req.Host = "agentrq.com"
 	req.Header.Set("X-Forwarded-Proto", "https")
 
@@ -360,7 +352,7 @@ func TestProtectedResource_AdvertisesIssuerPerRFC9728(t *testing.T) {
 		t.Fatalf("authorization_servers = %v, want a single-entry array", doc["authorization_servers"])
 	}
 	issuer, _ := servers[0].(string)
-	wantIssuer := "https://agentrq.com/mcp/" + monoflake.IDFromBase62("12345").String()
+	wantIssuer := "https://agentrq.com/mcp/workspace"
 	if issuer != wantIssuer {
 		t.Errorf("authorization_servers[0] = %q, want issuer %q", issuer, wantIssuer)
 	}
@@ -394,8 +386,7 @@ func TestProtectedResource_AdvertisesIssuerPerRFC9728(t *testing.T) {
 func TestUnauthorized_AdvertisesResourceMetadataChallenge(t *testing.T) {
 	mux := setupBindingRouter(&bindingTokenSvc{}, &fakeCIMD{})
 
-	req := httptest.NewRequest("POST", "/mcp/12345", nil)
-	req.SetPathValue("workspaceID", "12345")
+	req := httptest.NewRequest("POST", "/mcp/workspace", nil)
 	req.Host = "agentrq.com"
 	req.Header.Set("X-Forwarded-Proto", "https")
 
@@ -407,8 +398,8 @@ func TestUnauthorized_AdvertisesResourceMetadataChallenge(t *testing.T) {
 	}
 
 	challenge := w.Header().Get("WWW-Authenticate")
-	wsPath := "/mcp/" + monoflake.IDFromBase62("12345").String()
-	wantMetadata := `resource_metadata="https://agentrq.com/.well-known/oauth-protected-resource` + wsPath + `"`
+	const path = "/.well-known/oauth-protected-resource/mcp/workspace"
+	const wantMetadata = `resource_metadata="https://agentrq.com` + path + `"`
 	if !strings.Contains(challenge, wantMetadata) {
 		t.Errorf("WWW-Authenticate = %q, want it to contain %s", challenge, wantMetadata)
 	}
@@ -420,7 +411,7 @@ func TestUnauthorized_AdvertisesResourceMetadataChallenge(t *testing.T) {
 	}
 
 	// The advertised metadata URL must resolve.
-	followReq := httptest.NewRequest("GET", "/.well-known/oauth-protected-resource"+wsPath, nil)
+	followReq := httptest.NewRequest("GET", path, nil)
 	followReq.Host = "agentrq.com"
 	followW := httptest.NewRecorder()
 	mux.ServeHTTP(followW, followReq)
@@ -454,7 +445,7 @@ func TestAuthorize_LoopbackRedirectURIIgnoresPort(t *testing.T) {
 	}
 	for _, redirectURI := range allowed {
 		t.Run("allowed "+redirectURI, func(t *testing.T) {
-			w := oauthconsenttest.Allow(mux, authorizeRequest(claudeCodeClientID, redirectURI))
+			w := oauthconsenttest.AllowWorkspace(mux, authorizeRequest(claudeCodeClientID, redirectURI), mockWorkspace)
 			if w.Code != http.StatusFound {
 				t.Errorf("expected 302 for loopback redirect_uri %q, got %d: %s",
 					redirectURI, w.Code, strings.TrimSpace(w.Body.String()))
@@ -472,7 +463,7 @@ func TestAuthorize_LoopbackRedirectURIIgnoresPort(t *testing.T) {
 	}
 	for _, redirectURI := range rejected {
 		t.Run("rejected "+redirectURI, func(t *testing.T) {
-			w := oauthconsenttest.Allow(mux, authorizeRequest(claudeCodeClientID, redirectURI))
+			w := oauthconsenttest.AllowWorkspace(mux, authorizeRequest(claudeCodeClientID, redirectURI), mockWorkspace)
 			if w.Code != http.StatusBadRequest {
 				t.Errorf("expected 400 for %q, got %d", redirectURI, w.Code)
 			}

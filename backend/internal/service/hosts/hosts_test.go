@@ -40,13 +40,8 @@ func TestClassify(t *testing.T) {
 		{"app", full, "App.Example.com:3000", Match{Kind: App, Host: "app.example.com"}},
 		{"core MCP", full, "MCP.example.com", Match{Kind: CoreMCP, Host: "mcp.example.com"}},
 
-		{"workspace", full, "qglj.mcp.example.com", Match{Kind: WorkspaceMCP, Host: "qglj.mcp.example.com", Label: "qglj", WorkspaceID: 1234567}},
-		{"workspace, upper case and port", full, "QGLJ.mcp.example.com:443", Match{Kind: WorkspaceMCP, Host: "qglj.mcp.example.com", Label: "qglj", WorkspaceID: 1234567}},
-		{"bad base36", full, "not-an-id.mcp.example.com", Match{Kind: BadWorkspaceMCP, Host: "not-an-id.mcp.example.com", Label: "not-an-id"}},
-		{"two labels", full, "a.b.mcp.example.com", Match{Kind: BadWorkspaceMCP, Host: "a.b.mcp.example.com", Label: "a.b"}},
-		{"no label", full, ".mcp.example.com", Match{Kind: BadWorkspaceMCP, Host: ".mcp.example.com"}},
-		{"base36 past int64", full, "zzzzzzzzzzzzzz.mcp.example.com", Match{Kind: BadWorkspaceMCP, Host: "zzzzzzzzzzzzzz.mcp.example.com", Label: "zzzzzzzzzzzzzz"}},
-		{"another domain's workspace", full, "1.mcp.example.org", Match{Host: "1.mcp.example.org"}},
+		{"under the MCP host", domainOnly, "qglj.mcp.example.com", Match{Host: "qglj.mcp.example.com"}},
+		{"under the MCP host, by a wildcard", full, "qglj.mcp.example.com", Match{Kind: Allowed, Host: "qglj.mcp.example.com"}},
 
 		{"allowed IP", full, "192.168.1.5:3000", Match{Kind: Allowed, Host: "192.168.1.5"}},
 		{"allowed name", full, "agentrq.internal", Match{Kind: Allowed, Host: "agentrq.internal"}},
@@ -113,14 +108,13 @@ func TestURLs(t *testing.T) {
 
 func TestCertificateNames(t *testing.T) {
 	d := Deployment{Domain: "Example.com"}
-	if got, want := d.CertNames(), []string{"app.example.com", "mcp.example.com", "*.mcp.example.com"}; !slices.Equal(got, want) {
+	if got, want := d.CertNames(), []string{"app.example.com", "mcp.example.com"}; !slices.Equal(got, want) {
 		t.Errorf("CertNames = %q, want %q", got, want)
 	}
 	for host, want := range map[string]bool{
 		"APP.example.com":           true,
 		"mcp.example.com":           true,
-		"1.mcp.example.com":         true,
-		"not-an-id.mcp.example.com": true,
+		"1.mcp.example.com":         false,
 		"example.com":               false,
 		"docs.example.com":          false,
 		"evilapp.example.com":       false,
@@ -136,26 +130,17 @@ func TestCertificateNames(t *testing.T) {
 // What a request's host looks like, whatever the configured domain.
 func TestRequestHost(t *testing.T) {
 	for _, tt := range []struct {
-		host           string
-		mcp, workspace bool
-		id             int64
-		origin         string
+		host   string
+		mcp    bool
+		origin string
 	}{
-		{"app.example.com", false, false, 0, "http://app.example.com"},
-		{"localhost:3000", false, false, 0, "http://localhost:3000"},
-		{"mcp.example.com", true, false, 0, "https://mcp.example.com"},
-		{"qglj.mcp.example.com:443", true, true, 1234567, "https://qglj.mcp.example.com:443"},
-		{"zz!.mcp.example.com", true, true, 0, "https://zz!.mcp.example.com"},
-		{"1.mcp", false, false, 0, "http://1.mcp"},
+		{"app.example.com", false, "http://app.example.com"},
+		{"localhost:3000", false, "http://localhost:3000"},
+		{"mcp.example.com", true, "https://mcp.example.com"},
+		{"us.mcp.example.com:443", true, "https://us.mcp.example.com:443"},
 	} {
 		if got := IsMCP(tt.host); got != tt.mcp {
 			t.Errorf("IsMCP(%q) = %v", tt.host, got)
-		}
-		if got := IsWorkspaceMCP(tt.host); got != tt.workspace {
-			t.Errorf("IsWorkspaceMCP(%q) = %v", tt.host, got)
-		}
-		if got := WorkspaceID(tt.host); got != tt.id {
-			t.Errorf("WorkspaceID(%q) = %d, want %d", tt.host, got, tt.id)
 		}
 		if got := Origin(tt.host, false); got != tt.origin {
 			t.Errorf("Origin(%q) = %q, want %q", tt.host, got, tt.origin)

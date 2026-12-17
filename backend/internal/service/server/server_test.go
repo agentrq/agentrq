@@ -9,10 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"testing"
-
-	"github.com/mustafaturan/monoflake"
 )
 
 func TestServeHTTP(t *testing.T) {
@@ -40,32 +37,11 @@ func TestServeHTTP(t *testing.T) {
 			wantBody:   "path:/api/tasks",
 		},
 		{
-			name:       "MCPSubdomain",
-			host:       "1.mcp.example.com", // 1 in base36 is 1
-			path:       "/some/path",
-			wantStatus: http.StatusOK,
-			wantBody:   "path:/mcp/" + monoflake.ID(1).String(),
-		},
-		{
-			name:       "MCPSubdomainLargerID",
-			host:       strconv.FormatInt(123456789, 36) + ".mcp.example.com",
-			path:       "/",
-			wantStatus: http.StatusOK,
-			wantBody:   "path:/mcp/" + monoflake.ID(123456789).String(),
-		},
-		{
-			name:       "MCPSubdomainNativeACP",
+			name:       "WorkspaceSubdomain",
 			host:       "1.mcp.example.com",
-			path:       "/api/acp/v1",
-			wantStatus: http.StatusOK,
-			wantBody:   "path:/api/acp/v1",
-		},
-		{
-			name:       "InvalidIDSubdomain",
-			host:       "invalid!.mcp.example.com",
 			path:       "/",
-			wantStatus: http.StatusBadRequest,
-			wantBody:   "Invalid workspace ID",
+			wantStatus: http.StatusNotFound,
+			wantBody:   "Host 1.mcp.example.com not allowed",
 		},
 		{
 			name:       "UnauthorizedHost",

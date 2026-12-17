@@ -4,10 +4,7 @@
 
 package hosts
 
-import (
-	"strconv"
-	"strings"
-)
+import "strings"
 
 // Kind is what a request's host is to this server.
 type Kind int
@@ -24,11 +21,6 @@ const (
 	App
 	// CoreMCP is the account-wide MCP server's host.
 	CoreMCP
-	// WorkspaceMCP is the MCP host of the workspace in Match.WorkspaceID.
-	WorkspaceMCP
-	// BadWorkspaceMCP is a workspace's MCP host whose id, Match.Label, does
-	// not parse.
-	BadWorkspaceMCP
 	// Allowed is one of app.allowedHosts.
 	Allowed
 )
@@ -45,10 +37,8 @@ type (
 
 	// Match is what Classify found. Host is lowercase and has no port.
 	Match struct {
-		Kind        Kind
-		Host        string
-		Label       string
-		WorkspaceID int64
+		Kind Kind
+		Host string
 	}
 
 	Service interface {
@@ -95,15 +85,9 @@ func (s *service) Classify(host string) Match {
 		m.Kind = Domain
 	case m.Host == s.mcp:
 		m.Kind = CoreMCP
-	case strings.HasSuffix(m.Host, "."+s.mcp):
-		m.Label = strings.TrimSuffix(m.Host, "."+s.mcp)
-		m.Kind = BadWorkspaceMCP
-		if id, ok := parseWorkspaceLabel(m.Label); ok {
-			m.Kind, m.WorkspaceID = WorkspaceMCP, id
-		}
 	case m.Host == s.app:
 		m.Kind = App
-	// Last, so a wildcard over the domain never takes an MCP host from its
+	// Last, so a wildcard over the domain never takes the MCP host from its
 	// routing.
 	case s.allowed.match(m.Host):
 		m.Kind = Allowed
@@ -122,9 +106,4 @@ func isLoopback(host string) bool { return host == "localhost" || host == "127.0
 
 func isTunnel(host string) bool {
 	return strings.HasSuffix(host, ".ngrok-free.app") || strings.HasSuffix(host, ".ngrok.io")
-}
-
-func parseWorkspaceLabel(label string) (int64, bool) {
-	id, err := strconv.ParseInt(label, 36, 64)
-	return id, err == nil
 }

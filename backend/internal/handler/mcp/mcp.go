@@ -2,8 +2,8 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-AgentRQ-Commercial
 
-// Package mcp serves the per-workspace MCP endpoint and its OAuth endpoints
-// on the stdlib mux.
+// Package mcp serves the workspaces' MCP endpoint, one URL for all of them, and
+// its OAuth endpoints on the stdlib mux.
 package mcp
 
 import (
@@ -23,12 +23,10 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/controller/crud"
 
 	mcpctrl "github.com/agentrq/agentrq/backend/internal/controller/mcp"
-	entity "github.com/agentrq/agentrq/backend/internal/data/entity/crud"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp/jsonrpc"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/mustafaturan/monoflake"
 )
 
@@ -77,8 +75,8 @@ type Params struct {
 	// network-backed resolver is used when nil.
 	CIMD    auth.CIMDResolver
 	BaseURL string
-	// CoreMCPHost is the host CoreMCP answers on at every path but
-	// /mcp/workspace; none on a local domain.
+	// CoreMCPHost is the host CoreMCP answers on at every path not registered
+	// there by name; none on a local domain.
 	CoreMCPHost string
 	Mux         *http.ServeMux
 }
@@ -122,46 +120,11 @@ func New(p Params) (Handler, error) {
 		baseURL:    p.BaseURL,
 	}
 
-	// Mount the unified Streamable HTTP endpoint natively.
-	// We handle both exact and trailing slash versions to be robust.
-	p.Mux.Handle("/mcp/{workspaceID}", corsWrapper(h.streamableHandler()))
-
 	h.mountStatic(p.Mux, p.CoreMCPHost)
-
-	// discovery endpoints (path-based)
-	p.Mux.Handle("/mcp/{workspaceID}/.well-known/oauth-authorization-server", corsWrapper(h.oauthMetadataHandler()))
-	// RFC 8414 §3.1: the well-known suffix MUST be inserted between the host
-	// and any path component of the issuer, not appended after it. This
-	// server's issuer for a given workspace is {baseURL}/mcp/{workspaceID},
-	// so the discovery URL a strictly-compliant client actually computes is
-	// this one — the path-suffixed route above exists only for backward
-	// compatibility with clients that resolve it via oauth-protected-resource.
-	p.Mux.Handle("/.well-known/oauth-authorization-server/mcp/{workspaceID}", corsWrapper(h.oauthMetadataHandler()))
-	p.Mux.Handle("/mcp/{workspaceID}/.well-known/oauth-protected-resource", corsWrapper(h.oauthProtectedResourceHandler()))
-	p.Mux.Handle("/.well-known/oauth-protected-resource/mcp/{workspaceID}", corsWrapper(h.oauthProtectedResourceHandler()))
-
-	// OAuth2 endpoints (path-based)
-	p.Mux.Handle("/mcp/{workspaceID}/oauth2/authorize", h.oauthAuthorizeHandler())
-	p.Mux.Handle("/mcp/{workspaceID}/oauth2/token", corsWrapper(h.oauthTokenHandler(workspaceIDFromParam)))
-	p.Mux.Handle("/mcp/{workspaceID}/oauth2/register", corsWrapper(h.oauthRegisterHandler()))
-
 	h.mountStaticOAuth(p.Mux, p.CoreMCPHost)
+	mountGone(p.Mux, p.CoreMCPHost)
 
 	return h, nil
-}
-
-// workspaceIDFromParam parses the base62 workspace ID from the route or base36 from host.
-func workspaceIDFromParam(r *http.Request) int64 {
-	idStr := r.PathValue("workspaceID")
-	if idStr == staticSegment {
-		// It reads as base62, but names the URL every workspace shares.
-		return 0
-	}
-	if idStr != "" {
-		return monoflake.IDFromBase62(idStr).Int64()
-	}
-
-	return hosts.WorkspaceID(r.Host)
 }
 
 func getTokenVal(r *http.Request) string {
@@ -175,10 +138,10 @@ func getTokenVal(r *http.Request) string {
 	return ""
 }
 
-// oauthIdentity holds the URLs that identify this workspace's OAuth resource
-// and authorization server. Every handler derives them here so the issuer that
-// oauthMetadataHandler publishes can never drift from the one
-// oauthProtectedResourceHandler points clients at.
+// oauthIdentity holds the URLs that identify the OAuth resource and its
+// authorization server. Every handler derives them in staticIdentity, so the
+// issuer one metadata document publishes can never drift from the one the
+// other points clients at.
 type oauthIdentity struct {
 	baseURL string
 	// issuer is the authorization server's issuer identifier (RFC 8414 §2).
@@ -192,28 +155,6 @@ type oauthIdentity struct {
 // requestOrigin is the origin r was addressed at.
 func requestOrigin(r *http.Request) string {
 	return hosts.Origin(r.Host, r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https")
-}
-
-func oauthIdentityFor(r *http.Request, workspaceID int64) oauthIdentity {
-	baseURL := requestOrigin(r)
-
-	// On a workspace subdomain the workspace *is* the origin, so both the
-	// issuer and the resource sit at the root and the well-known suffixes
-	// need no path component.
-	if hosts.IsWorkspaceMCP(r.Host) {
-		return oauthIdentity{
-			baseURL:  baseURL,
-			issuer:   baseURL,
-			resource: baseURL,
-			prmURL:   baseURL + "/.well-known/oauth-protected-resource",
-		}
-	}
-
-	// Path-based routing: every workspace shares one host, so the workspace
-	// path segment has to be part of both identifiers or all workspaces would
-	// claim the same identity. RFC 8414 §3.1 and RFC 9728 §3.1 both insert the
-	// well-known suffix between the host and that path component.
-	return pathIdentity(baseURL, "/mcp/"+monoflake.ID(workspaceID).String())
 }
 
 // pathIdentity is the identity of the MCP endpoint at path on baseURL.
@@ -356,35 +297,6 @@ func (h *handler) oauthRegisterHandler() http.Handler {
 	})
 }
 
-// streamableHandler serves the workspace the path or the host names.
-func (h *handler) streamableHandler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		workspaceID := workspaceIDFromParam(r)
-		if workspaceID == 0 {
-			sendJSONRPCError(w, "invalid workspace id", jsonrpc.CodeInvalidParams, http.StatusBadRequest)
-			return
-		}
-		logCall(r)
-
-		token := getTokenVal(r)
-		if token == "" {
-			challengeUnauthorized(w, oauthIdentityFor(r, workspaceID), msgTokenRequired)
-			return
-		}
-		userID := h.identifyUser(r.Context(), workspaceID, token)
-		if userID == "" {
-			challengeUnauthorized(w, oauthIdentityFor(r, workspaceID), msgUnauthorized)
-			return
-		}
-		claims, err := h.tokenSvc.ValidateToken(token)
-		if err != nil || claims == nil {
-			// It lapsed since the check above, which did identify the user.
-			claims = &auth.Claims{RegisteredClaims: jwt.RegisteredClaims{Subject: userID}}
-		}
-		h.serveWorkspace(w, r, workspaceID, claims, refuseForbidden)
-	})
-}
-
 // logCall logs an MCP call with its headers, the credentials left out: a browser
 // sends its session cookie here too.
 func logCall(r *http.Request) {
@@ -399,23 +311,20 @@ func logCall(r *http.Request) {
 	ev.Msg("MCP call")
 }
 
-func refuseForbidden(w http.ResponseWriter) {
-	sendJSONRPCError(w, "situational security: forbidden", jsonrpc.CodeInvalidRequest, http.StatusForbidden)
-}
-
 // serveWorkspace hands a request whose token was checked to the workspace
 // server, once its user is found to still reach the workspace: GET (the push
 // stream), POST (messages) and DELETE, through its Streamable HTTP handler.
-// noAccess answers a user who no longer does.
-func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims, noAccess func(http.ResponseWriter)) {
+func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspaceID int64, claims *auth.Claims) {
 	userID := claims.Subject
 	ok, err := h.crud.CheckWorkspaceAccess(r.Context(), workspaceID, userID)
 	if err != nil {
-		refuseForbidden(w)
+		sendJSONRPCError(w, "situational security: forbidden", jsonrpc.CodeInvalidRequest, http.StatusForbidden)
 		return
 	}
 	if !ok {
-		noAccess(w)
+		// A challenge: signing in again lets the person choose another
+		// workspace.
+		challengeUnauthorized(w, staticIdentity(r), msgWorkspaceGone)
 		return
 	}
 
@@ -440,37 +349,6 @@ func (h *handler) serveWorkspace(w http.ResponseWriter, r *http.Request, workspa
 	srv.Handler().ServeHTTP(w, r.WithContext(ctx))
 }
 
-func (h *handler) identifyUser(ctx context.Context, workspaceID int64, tokenStr string) string {
-	if tokenStr == "" {
-		return ""
-	}
-
-	// Only an access token minted for this workspace. Every MCP token is
-	// signed with the same secret, so the audience is what tells a workspace's
-	// agent apart from another workspace's, the supervisor or a refresh token.
-	claims, err := h.tokenSvc.ValidateToken(tokenStr)
-	if err != nil {
-		return ""
-	}
-	if !auth.HasAudience(claims, monoflake.ID(workspaceID).String()) || !auth.HasAudience(claims, "access") {
-		return ""
-	}
-	return claims.Subject
-}
-
-func (h *handler) oauthProtectedResourceHandler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		workspaceID := workspaceIDFromParam(r)
-		if workspaceID == 0 {
-			http.Error(w, "workspace not found", http.StatusNotFound)
-			return
-		}
-
-		writeProtectedResource(w, oauthIdentityFor(r, workspaceID))
-	})
-}
-
 // writeProtectedResource answers with id's RFC 9728 metadata.
 func writeProtectedResource(w http.ResponseWriter, id oauthIdentity) {
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -486,29 +364,9 @@ func writeProtectedResource(w http.ResponseWriter, id oauthIdentity) {
 	})
 }
 
-func (h *handler) oauthMetadataHandler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		workspaceID := workspaceIDFromParam(r)
-		if workspaceID == 0 {
-			http.Error(w, "workspace not found", http.StatusNotFound)
-			return
-		}
-
-		// issuer MUST identify this specific workspace's authorization
-		// server (RFC 8414 §3.3: "the issuer value returned MUST be
-		// identical to the issuer value... used to construct the URL").
-		// Every workspace shares the same baseURL/host in the path-based
-		// (non-subdomain) case, so the workspace path segment has to be part
-		// of the issuer or every workspace would claim the same identity.
-		h.writeServerMetadata(w, oauthIdentityFor(r, workspaceID))
-	})
-}
-
 // writeServerMetadata answers with id's RFC 8414 metadata.
 func (h *handler) writeServerMetadata(w http.ResponseWriter, id oauthIdentity) {
-	// The OAuth endpoints hang off the issuer, which already carries the
-	// workspace path segment (or is the subdomain root).
+	// The OAuth endpoints hang off the issuer, which carries the path.
 	metadata := map[string]interface{}{
 		"issuer":                   id.issuer,
 		"authorization_endpoint":   id.issuer + "/oauth2/authorize",
@@ -529,7 +387,7 @@ func (h *handler) writeServerMetadata(w http.ResponseWriter, id oauthIdentity) {
 		"token_endpoint_auth_methods_supported": []string{"none"},
 		// See draft-ietf-oauth-client-id-metadata-document §6: a client_id
 		// that is itself an https URL is resolved as a client metadata
-		// document (oauthAuthorizeHandler's CIMDResolver backs this).
+		// document (authorizeRequest's CIMDResolver backs this).
 		"client_id_metadata_document_supported": true,
 		"code_challenge_methods_supported":      []string{oauthconsent.PKCEMethod},
 		"logo_uri":                              h.baseURL + "/agentrq.png",
@@ -539,63 +397,10 @@ func (h *handler) writeServerMetadata(w http.ResponseWriter, id oauthIdentity) {
 	importJson.Encode(metadata)
 }
 
-func (h *handler) oauthAuthorizeHandler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		workspaceID := workspaceIDFromParam(r)
-
-		workspace, err := h.crud.SystemGetWorkspace(r.Context(), workspaceID)
-		if err != nil {
-			http.Error(w, "workspace not found", http.StatusNotFound)
-			return
-		}
-
-		// The server strips a workspace host's path prefix on the way in, so
-		// the way back leaves it out.
-		returnPath := r.URL.Path
-		if hosts.IsWorkspaceMCP(r.Host) {
-			prefix := "/mcp/" + monoflake.ID(workspaceID).String()
-			if strings.HasPrefix(returnPath, prefix) {
-				returnPath = strings.TrimPrefix(returnPath, prefix)
-				if returnPath == "" {
-					returnPath = "/"
-				}
-			}
-		}
-
-		req, codeChallenge, ok := h.authorizeRequest(w, r, returnPath)
-		if !ok {
-			return
-		}
-
-		if monoflake.ID(workspace.UserID).String() != req.UserID {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-
-		// Being signed in is not consent: the person sees who is asking and
-		// for what, and the code is issued only when they press Allow.
-		workspaceIDBase62 := monoflake.ID(workspaceID).String()
-		req.Resource = workspaceIDBase62
-		req.Access = consentAccess(consentWorkspaceName(workspace.Name, workspaceIDBase62))
-		req.Issue = func(string) (string, error) {
-			return h.tokenSvc.CreateOAuthCodeToken(req.UserID, workspaceIDBase62, codeChallenge)
-		}
-		req.Decided = func(allowed bool, _ string) {
-			h.crud.RecordOAuthConsent(r.Context(), entity.RecordOAuthConsentRequest{
-				UserID:      workspace.UserID,
-				WorkspaceID: workspaceID,
-				Allowed:     allowed,
-			})
-		}
-		oauthconsent.Serve(w, r, h.tokenSvc, req)
-	})
-}
-
 // authorizeRequest checks what an authorize request says about its client, and
 // who is signed in, and answers the request itself when that does not hold or
-// nobody is: then ok is false. returnPath is where the person comes back to
-// after signing in. The caller adds what is being granted.
-func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request, returnPath string) (req oauthconsent.Request, codeChallenge string, ok bool) {
+// nobody is: then ok is false. The caller adds what is being granted.
+func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request) (req oauthconsent.Request, codeChallenge string, ok bool) {
 	// Is the person signed in?
 	var userID, email string
 	if cookie, err := r.Cookie("at"); err == nil && cookie.Value != "" {
@@ -656,7 +461,7 @@ func (h *handler) authorizeRequest(w http.ResponseWriter, r *http.Request, retur
 			returnQuery = "?" + r.URL.RawQuery
 		}
 
-		returnURL := requestOrigin(r) + returnPath + returnQuery
+		returnURL := requestOrigin(r) + r.URL.Path + returnQuery
 		http.Redirect(w, r, oauthconsent.LoginURL(h.baseURL, returnURL), http.StatusFound)
 		return oauthconsent.Request{}, "", false
 	}
@@ -677,21 +482,9 @@ func consentAccess(workspace string) string {
 	return "Work as the agent of " + workspace + ": create and update its tasks, message you, change its memory and skills, and use the websites you shared with it."
 }
 
-// consentWorkspaceName names the workspace on the consent page. Its name is
-// shown only if it passes the same check as a client's: a supervisor agent
-// can name workspaces, so the name could otherwise be made to mislead. One
-// that fails, or is empty, is named by its ID.
-func consentWorkspaceName(name, workspaceIDBase62 string) string {
-	if valid := displayName(name, ""); valid != "" {
-		return "the workspace “" + valid + "”"
-	}
-	return "workspace " + workspaceIDBase62
-}
-
 // oauthTokenHandler redeems a code or a refresh token for the workspace it was
-// issued for, whatever else the request says. bound is the workspace the URL
-// names, which the token must be for; nil on the static URL, which names none.
-func (h *handler) oauthTokenHandler(bound func(*http.Request) int64) http.Handler {
+// issued for, whatever else the request says.
+func (h *handler) oauthTokenHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		// RFC 6749 §5.1: token responses MUST NOT be cached.
@@ -758,7 +551,7 @@ func (h *handler) oauthTokenHandler(bound func(*http.Request) int64) http.Handle
 		// A supervisor's token names no workspace, so it is refused here.
 		userID := claims.Subject
 		workspaceIDBase62, err := auth.WorkspaceOf(claims)
-		if err != nil || bound != nil && monoflake.ID(bound(r)).String() != workspaceIDBase62 {
+		if err != nil {
 			http.Error(w, `{"error": "invalid_grant"}`, http.StatusUnauthorized)
 			return
 		}

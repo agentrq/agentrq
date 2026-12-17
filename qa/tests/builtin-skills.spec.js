@@ -17,7 +17,7 @@ const skillURI = 'skill://agentrq/SKILL.md'
 
 test('an agent reads the workspace skill and every reference it links, over MCP', async ({ page, workspace }) => {
   const token = await workspaceToken(page, workspace.id)
-  const init = await mcpPost(origin, workspace.id, token, {
+  const init = await mcpPost(origin, token, {
     jsonrpc: '2.0', id: 1, method: 'initialize',
     params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'agentrq-qa', version: '0' } },
   })
@@ -25,10 +25,10 @@ test('an agent reads the workspace skill and every reference it links, over MCP'
   expect(init.message.result.capabilities.extensions, 'the Skills extension is advertised')
     .toEqual({ 'io.modelcontextprotocol/skills': { directoryRead: true } })
   const session = init.session
-  await mcpPost(origin, workspace.id, token, { jsonrpc: '2.0', method: 'notifications/initialized' }, { session })
+  await mcpPost(origin, token, { jsonrpc: '2.0', method: 'notifications/initialized' }, { session })
   let id = 1
   const rpc = async (method, params) => {
-    const res = await mcpPost(origin, workspace.id, token, { jsonrpc: '2.0', id: ++id, method, params }, { session })
+    const res = await mcpPost(origin, token, { jsonrpc: '2.0', id: ++id, method, params }, { session })
     expect(res.status, `${method} ${JSON.stringify(params)}`).toBe(200)
     expect(res.message.error, `${method} ${JSON.stringify(params)}`).toBeUndefined()
     return res.message.result

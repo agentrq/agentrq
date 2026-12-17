@@ -223,20 +223,14 @@ func requestOrigin(r *http.Request) string {
 func oauthIdentityFor(r *http.Request) oauthIdentity {
 	baseURL := requestOrigin(r)
 
-	// On a workspace subdomain the resource is the origin root; otherwise the
-	// core MCP endpoint lives under /mcp. The authorization server is the
-	// origin either way, so its RFC 8414 well-known URL needs no path segment.
-	id := oauthIdentity{
+	// The authorization server is the origin, so its RFC 8414 well-known URL
+	// needs no path segment.
+	return oauthIdentity{
 		baseURL:  baseURL,
 		issuer:   baseURL,
 		resource: baseURL + "/mcp",
 		prmURL:   baseURL + "/.well-known/oauth-protected-resource/mcp",
 	}
-	if hosts.IsWorkspaceMCP(r.Host) {
-		id.resource = baseURL
-		id.prmURL = baseURL + "/.well-known/oauth-protected-resource"
-	}
-	return id
 }
 
 // oauthScope is everything the supervisor MCP server offers, and
