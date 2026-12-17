@@ -81,7 +81,7 @@ func (d Deployment) CertCovers(host string) bool {
 
 // hasMCPHosts reports whether each MCP server gets a host of its own.
 func (d Deployment) hasMCPHosts() bool {
-	return d.Domain != "" && !isLoopback(d.Domain)
+	return d.Domain != "" && !strings.HasPrefix(d.Domain, "localhost") && !strings.HasPrefix(d.Domain, "127.0.0.1")
 }
 
 func (d Deployment) scheme() string {

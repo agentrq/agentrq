@@ -27,6 +27,8 @@ func TestClassify(t *testing.T) {
 		{"no domain", Config{}, "Anything.test:80", Match{Kind: Unchecked, Host: "anything.test"}},
 		{"localhost", full, "localhost:3000", Match{Kind: Unchecked, Host: "localhost"}},
 		{"loopback", full, "127.0.0.1:3000", Match{Kind: Unchecked, Host: "127.0.0.1"}},
+		{"a name starting with localhost", full, "localhost.evil.test:3000", Match{Host: "localhost.evil.test"}},
+		{"a name starting with the loopback address", full, "127.0.0.1.evil.test", Match{Host: "127.0.0.1.evil.test"}},
 		{"ngrok free", full, "ab-1.ngrok-free.app", Match{Kind: Unchecked, Host: "ab-1.ngrok-free.app"}},
 		{"ngrok", full, "ab1.ngrok.io", Match{Kind: Unchecked, Host: "ab1.ngrok.io"}},
 		{"ngrok's own name", full, "ngrok.io", Match{Host: "ngrok.io"}},

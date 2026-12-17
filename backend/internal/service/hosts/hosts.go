@@ -117,9 +117,8 @@ func Name(host string) string {
 	return host
 }
 
-func isLoopback(host string) bool {
-	return strings.HasPrefix(host, "localhost") || strings.HasPrefix(host, "127.0.0.1")
-}
+// isLoopback matches whole names: localhost.example.org is anybody's.
+func isLoopback(host string) bool { return host == "localhost" || host == "127.0.0.1" }
 
 func isTunnel(host string) bool {
 	return strings.HasSuffix(host, ".ngrok-free.app") || strings.HasSuffix(host, ".ngrok.io")
