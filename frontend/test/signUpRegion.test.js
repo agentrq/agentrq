@@ -100,6 +100,7 @@ describe('the sign-up page with regions', () => {
     expect(text(el.querySelector('legend'))).toBe('Choose your region')
     expect(providers(el)).toEqual([])
     expect(picked(el)).toBeUndefined()
+    expect(document.activeElement).toBe(document.body)
 
     await choose(el)
     expect(text(el.querySelector('[data-test="field-error"]'))).toBe('Choose a region to continue.')

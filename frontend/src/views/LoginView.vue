@@ -236,10 +236,10 @@ function continueInRegion() {
   else window.location.assign(`${picked.appUrl}/signup?region=${picked.id}`)
 }
 
-// Choosing and Change replace the control that had the focus.
+// Choosing, Change and the other page each replace the control that had the
+// focus. Not on arrival, where a focused radio would look like a chosen one.
 const step = useTemplateRef('step')
-watch(choosingRegion, async () => {
-  if (loadingConfig.value) return
+watch(() => route.fullPath, async () => {
   await nextTick()
   step.value?.querySelector('input:checked, input, a[href*="/auth/"]')?.focus()
 })
