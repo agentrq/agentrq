@@ -121,7 +121,7 @@ database, file storage, certificate and secrets. Nothing is shared or copied
 between regions. A person chooses a region when they sign up, and their account
 stays there: it can't move to another region later. Use regions to keep each
 person's data in the place they chose. Without regions, skip this section:
-nothing in it applies.
+nothing in it applies. Regions need a release of AgentRQ newer than v0.26.5.
 
 Region ids are 2 to 20 lowercase letters, digits or `-`, start with a letter,
 and don't end in `-` or `mcp`. `app`, `mcp`, `www`, `api` and `admin` are
@@ -142,7 +142,7 @@ those two names. A server that ran before you added regions becomes the home
 region.
 
 A server asked for another region's host refuses, with a message that names
-its own. A token, too, works only in the region that issued it; used
+its own once the regions are listed (step 6). A token, too, works only in the region that issued it; used
 elsewhere, it is refused with the URL to use instead.
 
 ### 1. DNS
@@ -240,8 +240,9 @@ step, **Regions**, after the license, or later on `/admin/config`'s **Regions**
 tab. Enter the same list in every region, its own included. A save takes
 effect at the next restart, so restart each region's server.
 
-Until the list is saved, the region's server already answers at its own hosts,
-but its sign-in page offers no choice of region.
+Until the list is saved and the server restarted, the region's server already
+answers at its own hosts, but it creates no account: only the root
+administrator can sign in, and everyone else's sign-up is refused.
 
 ### 7. Check
 
@@ -255,7 +256,7 @@ In a private window:
    home region has no account for them: its sign-in page says so, and offers
    to create one there or to sign in to each other region.
 
-On a region with a list, a sign-in creates no account: only a sign-up that
+In a region, a sign-in creates no account: only a sign-up that
 chose this region does. The root administrator is the exception. A cookie,
 `agentrq_region`, set on the whole domain and holding no secret, remembers the
 region the person last signed up in, and the sign-up page starts on it.
@@ -272,7 +273,8 @@ below stands for any domain that is not on the internet.
    127.0.0.1 app.example.test mcp.example.test us.app.example.test us.mcp.example.test eu.app.example.test eu.mcp.example.test
    ```
 
-2. In one directory per region, run `bash scripts/setup.sh production` with
+2. In one directory per region, copy `docker-compose.yml` from this
+   repository and run `bash scripts/setup.sh production` there, with
    domain `example.test`, leaving the Google prompts empty: region `us`, home, in one, and `eu`, not home, in the
    other. In each `.env`, set a port of its own and leave TLS to nginx:
 
@@ -311,7 +313,10 @@ below stands for any domain that is not on the internet.
    }
    ```
 
-5. Start each region's server from its own directory, with its own `.env`, and
+5. Both copies of `docker-compose.yml` name the container `agentrq`, and
+   Docker refuses a second container by that name: in the eu directory's copy,
+   change `container_name: agentrq` to `container_name: agentrq-eu`. Then
+   start each region with `docker compose up -d` from its own directory, and
    follow steps 5 to 7 above. The browser warns about the certificate until
    you trust `cert.pem`. Google refuses a callback on a domain that is not on
    the internet: sign in with GitHub, or with a provider added on

@@ -233,7 +233,7 @@ else
     if [ -n "$REGION" ]; then
         echo "  5. Sign in to $BASE_URL/admin/login with AGENTRQ_AUTH_ROOT_ACCESS_TOKEN"
         echo "     from .env, and list every region on the setup's Regions step."
-        echo "     Enter the same list in every region."
+        echo "     Enter the same list in every region, then restart each region's server."
     fi
 fi
 

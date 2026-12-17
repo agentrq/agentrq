@@ -242,8 +242,9 @@ Proxy to the host's own network address instead. See
   [Regions](SETUP_PRODUCTION.md#regions-optional).
 - **A token is refused as "from another region"**: the agent, machine or
   desktop app uses another region's address. Use the one the message names.
-- **The sign-in page offers no region**: the list is saved, but the server
-  has not restarted since.
+- **The sign-in page offers no region, and signing up is refused**: the list
+  is not saved, or the server has not restarted since. Until then a region
+  creates no account but the root administrator's.
 
 ## Getting Help
 
