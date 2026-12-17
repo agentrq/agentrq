@@ -502,6 +502,11 @@ func (s *Supervisor) Start(ctx context.Context, profile string, req Request) (*S
 		}
 	}
 
+	// Claude Code asks about a folder in the terminal; a gateway's agent cannot.
+	if req.Fork != nil && req.Kind == KindACPGateway {
+		s.passOnTrust(sess, req.Fork, forks)
+	}
+
 	// The agent outlives the request that asked for it, so the context that
 	// asked must not own it.
 	//
