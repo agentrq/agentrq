@@ -235,7 +235,8 @@ describe('createBroker', () => {
 
     expect(result).toEqual({ ok: true, result: { id: 't1' } })
     // The workspace goes to the *caller*, which picks its token by it, and not
-    // to the tool — the workspace server has no such parameter and refuses one. See the note at the top of broker.js.
+    // to the tool — the workspace server has no such parameter and refuses one.
+    // See the note at the top of broker.js.
     // Called by its old name, as an extension written before `task` does, and
     // made as the action it became.
     expect(callWorkspace).toHaveBeenCalledWith({
