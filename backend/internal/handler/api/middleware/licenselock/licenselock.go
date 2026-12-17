@@ -35,7 +35,7 @@ func Message(st license.State) string {
 }
 
 // New wraps next; a nil lic locks nothing. mcpHost is the host CoreMCP
-// answers on at every path (coremcp.Host), none on a local domain.
+// answers on at every path (hosts.Deployment.CoreMCPHost), none on a local domain.
 func New(lic Stater, mcpHost string) func(http.Handler) http.Handler {
 	mcpHost = strings.ToLower(mcpHost)
 	return func(next http.Handler) http.Handler {

@@ -54,3 +54,20 @@ test('the config page keeps Cancel and Save at the bottom of the window', async 
   await expect(page.getByTestId('sticky-actions').getByRole('button', { name: 'Cancel' })).toBeDisabled()
   await page.screenshot({ path: test.info().outputPath('config-actions-license.png') })
 })
+
+// A server told of no region of its own can list none: the tab says how to,
+// with nothing to save.
+test('the Regions tab says how to use regions on a server with none', async ({ page }) => {
+  await page.setExtraHTTPHeaders({ 'X-Real-IP': clientAddress() })
+  await page.goto('/admin/login')
+  await page.getByPlaceholder('Paste access token...').fill(rootToken)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page).toHaveURL(/\/admin\/stats$/)
+  expect(await (await page.request.get('/api/v1/auth/config')).json()).toMatchObject({ regions: [], region: '' })
+
+  await page.goto('/admin/config')
+  await page.locator('#config-tab-regions').click()
+  await expect(page.getByTestId('region-own')).toContainText('set AGENTRQ_REGION')
+  await expect(page.getByTestId('config-list-add')).toHaveCount(0)
+  await expect(page.getByTestId('config-save')).toHaveCount(0)
+})

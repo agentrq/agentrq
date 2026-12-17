@@ -57,9 +57,15 @@ type vector struct {
 	Reason string `json:"reason"`
 }
 
-func loadVectors(t *testing.T) vectorFile {
+// The vector file of each protocol accepted.
+var vectorFiles = map[string]string{
+	Protocol:   "testdata/hmac_vectors.json",
+	ProtocolV2: "testdata/hmac_vectors_v2.json",
+}
+
+func loadVectors(t *testing.T, file string) vectorFile {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/hmac_vectors.json")
+	raw, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,20 +77,31 @@ func loadVectors(t *testing.T) vectorFile {
 }
 
 // The constants the file states are the ones this package runs with.
-func TestTheVectorFileStatesThisPackagesConstants(t *testing.T) {
-	f := loadVectors(t)
-	if f.Protocol != Protocol || time.Duration(f.MaxSkewSeconds)*time.Second != MaxSkew || f.MinSecretBytes != MinSecretBytes {
-		t.Errorf("file says protocol %q, skew %ds, secret %d bytes", f.Protocol, f.MaxSkewSeconds, f.MinSecretBytes)
-	}
-	if len(f.Vectors) < 20 {
-		t.Errorf("only %d vectors", len(f.Vectors))
+func TestTheVectorFilesStateThisPackagesConstants(t *testing.T) {
+	for protocol, file := range vectorFiles {
+		f := loadVectors(t, file)
+		if f.Protocol != protocol || time.Duration(f.MaxSkewSeconds)*time.Second != MaxSkew || f.MinSecretBytes != MinSecretBytes {
+			t.Errorf("%s says protocol %q, skew %ds, secret %d bytes", file, f.Protocol, f.MaxSkewSeconds, f.MinSecretBytes)
+		}
+		if len(f.Vectors) < 20 {
+			t.Errorf("%s: only %d vectors", file, len(f.Vectors))
+		}
 	}
 }
 
 func TestEveryVector(t *testing.T) {
+	for protocol, file := range vectorFiles {
+		t.Run("v"+protocol, func(t *testing.T) { runVectors(t, protocol, loadVectors(t, file).Vectors) })
+	}
+}
+
+func runVectors(t *testing.T, protocol string, vectors []vector) {
 	ctx := context.Background()
-	for _, v := range loadVectors(t).Vectors {
+	for _, v := range vectors {
 		t.Run(v.Name, func(t *testing.T) {
+			if protocol == Protocol && v.Name == "unknown_protocol" {
+				t.Skip("the frozen v1 file's unknown protocol is 2, known now; the v2 file's is 3")
+			}
 			now := func() time.Time { return time.Unix(v.Now, 0) }
 			s := v.Signed
 			// The signing side: the canonical string, the body hash and

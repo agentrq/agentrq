@@ -22,6 +22,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/handler/authmd"
 	"github.com/agentrq/agentrq/backend/internal/handler/oauthconsent"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/pubsub"
 	"github.com/mustafaturan/monoflake"
 	zlog "github.com/rs/zerolog/log"
@@ -211,12 +212,13 @@ type oauthIdentity struct {
 	prmURL string
 }
 
+// requestOrigin is the origin r was addressed at.
+func requestOrigin(r *http.Request) string {
+	return hosts.Origin(r.Host, r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https")
+}
+
 func oauthIdentityFor(r *http.Request) oauthIdentity {
-	proto := "https://"
-	if r.TLS == nil && r.Header.Get("X-Forwarded-Proto") != "https" && !strings.Contains(r.Host, "mcp.") {
-		proto = "http://"
-	}
-	baseURL := proto + r.Host
+	baseURL := requestOrigin(r)
 
 	// On a workspace subdomain the resource is the origin root; otherwise the
 	// core MCP endpoint lives under /mcp. The authorization server is the
@@ -227,7 +229,7 @@ func oauthIdentityFor(r *http.Request) oauthIdentity {
 		resource: baseURL + "/mcp",
 		prmURL:   baseURL + "/.well-known/oauth-protected-resource/mcp",
 	}
-	if strings.Contains(r.Host, ".mcp.") {
+	if hosts.IsWorkspaceMCP(r.Host) {
 		id.resource = baseURL
 		id.prmURL = baseURL + "/.well-known/oauth-protected-resource"
 	}
@@ -513,11 +515,9 @@ func (h *handler) oauthMetadataHandler() http.Handler {
 		id := oauthIdentityFor(r)
 		baseURL := id.baseURL
 
-		pathPrefix := ""
-		if !strings.Contains(r.Host, "mcp.") {
-			pathPrefix = "/mcp"
-		} else if strings.Contains(r.Host, ".mcp.") {
-			// If it's a workspace subdomain, endpoints are at the root
+		// On an MCP host the endpoints are at the root.
+		pathPrefix := "/mcp"
+		if hosts.IsMCP(r.Host) {
 			pathPrefix = ""
 		}
 
@@ -629,12 +629,7 @@ func (h *handler) oauthAuthorizeHandler() http.Handler {
 		}
 
 		if userID == "" {
-			proto := "https://"
-			if r.TLS == nil && r.Header.Get("X-Forwarded-Proto") != "https" && !strings.Contains(r.Host, "mcp.") {
-				proto = "http://"
-			}
-
-			returnURL := proto + r.Host + r.URL.Path
+			returnURL := requestOrigin(r) + r.URL.Path
 			if r.URL.RawQuery != "" {
 				returnURL += "?" + r.URL.RawQuery
 			}
@@ -761,11 +756,8 @@ func (h *handler) oauthTokenHandler() http.Handler {
 	})
 }
 
-// Host is the host CoreMCP answers on at every path, "mcp." and the domain;
-// none for a local domain, which serves it at /mcp only.
+// Host is the host CoreMCP answers on at every path; none for a local domain,
+// which serves it at /mcp only.
 func Host(domain string) string {
-	if domain == "localhost" || domain == "127.0.0.1" || domain == "" {
-		return ""
-	}
-	return "mcp." + domain
+	return hosts.Deployment{Domain: domain}.CoreMCPHost()
 }

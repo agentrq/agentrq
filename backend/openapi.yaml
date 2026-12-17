@@ -76,6 +76,17 @@ paths:
                   basePath:
                     type: string
                     description: Path prefix the app is served under, if any.
+                  regions:
+                    type: array
+                    description: The regions a person can choose between, each a separate deployment. Empty when there are none.
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                  region:
+                    type: string
+                    description: The id of the region this deployment is in. Empty when there are no regions.
 
   /sentry:
     get:

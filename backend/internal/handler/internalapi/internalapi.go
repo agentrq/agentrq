@@ -89,7 +89,7 @@ func New(p Params) (*Handler, fiber.Router) {
 	return h, group
 }
 
-// Verify refuses a call that is not signed by the proxy, per protocol v1: an
+// Verify refuses a call that is not signed by the proxy, per protocol v1 or v2: an
 // unknown protocol is a 400 that says so, anything else a 401 that says
 // nothing.
 func (h *Handler) Verify(c fiber.Ctx) error {
@@ -143,10 +143,11 @@ func Members(routes fiber.Router, members MembersFunc) {
 	})
 }
 
-// Ping answers which instance the proxy reached.
+// Ping answers which instance the proxy reached, in the protocol of the call,
+// which Verify has accepted.
 func (h *Handler) Ping(c fiber.Ctx) error {
 	c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
-	return c.Send(mapper.FromClusterPingToHTTPResponse(h.instanceID, clusterauth.Protocol))
+	return c.Send(mapper.FromClusterPingToHTTPResponse(h.instanceID, c.Get(clusterauth.HeaderProtocol)))
 }
 
 // Release lets go of the account the path names, which must be the one the

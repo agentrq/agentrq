@@ -7,7 +7,7 @@
 <template>
   <!-- Bleeds over its card's padding, so the bar is the card's whole bottom edge. -->
   <div data-test="sticky-actions"
-    class="sticky bottom-0 z-10 mt-auto -mx-4 -mb-4 sm:-mx-8 sm:-mb-8 px-4 sm:px-8 py-3 flex items-center justify-end gap-2 border-t border-gray-100 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-sm rounded-b-sm">
+    class="sticky bottom-0 z-10 mt-auto -mx-4 -mb-4 sm:-mx-8 sm:-mb-8 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-end gap-2 border-t border-gray-100 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-sm rounded-b-sm">
     <slot />
   </div>
 </template>

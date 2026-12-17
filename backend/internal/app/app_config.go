@@ -9,14 +9,17 @@ import (
 	"fmt"
 
 	"github.com/agentrq/agentrq/backend/internal/controller/appconfig"
+	regionctrl "github.com/agentrq/agentrq/backend/internal/controller/region"
 	"github.com/agentrq/agentrq/backend/internal/handler/api/middleware/clientip"
 	"github.com/agentrq/agentrq/backend/internal/repository/dbconn"
+	regionrepo "github.com/agentrq/agentrq/backend/internal/repository/region"
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/cleanup"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/githubapp"
 	"github.com/agentrq/agentrq/backend/internal/service/gitlabapp"
 	"github.com/agentrq/agentrq/backend/internal/service/license"
+	"github.com/agentrq/agentrq/backend/internal/service/region"
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/server"
 	"github.com/agentrq/agentrq/backend/internal/service/storage"
@@ -34,7 +37,7 @@ func coreBlocks(cfg *Config) map[string]any {
 	return map[string]any{
 		"app": &cfg.App, "auth": &cfg.Auth, "smtp": &cfg.SMTP, "ssl": &cfg.SSL, "slack": &cfg.Slack, "githubApp": &cfg.GitHubApp, "gitlabApp": &cfg.GitLabApp,
 		"license": &cfg.License, "webPush": &cfg.WebPush, "network": &cfg.Network, "storage": &cfg.Storage, "memory": &cfg.Memory,
-		"skills": &cfg.Skills, "pano": &cfg.Pano, "hooks": &cfg.Hooks, "machines": &cfg.Machines, "account": &cfg.Account, "teams": &cfg.Teams, "mcp": &cfg.MCP,
+		"skills": &cfg.Skills, "pano": &cfg.Pano, "hooks": &cfg.Hooks, "machines": &cfg.Machines, "account": &cfg.Account, "regions": &cfg.Regions, "teams": &cfg.Teams, "mcp": &cfg.MCP,
 		"idgen": &cfg.Idgen, "ddos": &cfg.Ddos, "ratelimit": &cfg.Ratelimit, "sentry": &cfg.Sentry,
 		"sentryFrontend": &cfg.SentryFrontend,
 		"prometheus":     &cfg.Prometheus, "telemetry": &cfg.Telemetry, "cluster": &cfg.Cluster,
@@ -73,8 +76,10 @@ func Load(cfgSvc config.Service) (Config, error) {
 	// The license takes an admin's save at once: the setup step comes
 	// before anything else, and must not wait for a restart.
 	var lic license.Service
+	regions := regionctrl.New(regionrepo.New(db))
+	check := func(next config.Service) error { return checkStoredConfig(next, regions) }
 	stored, err := appconfig.New(appconfig.Params{
-		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.WorkspaceTokenKey, Check: checkConfig, AddOns: addOnBlocks(),
+		DB: db, Base: cfgSvc, Key: yamlCfg.Auth.WorkspaceTokenKey, Check: check, AddOns: addOnBlocks(),
 		Saved: func(key string, next config.Service) { licenseSaved(lic, key, next) },
 	})
 	if err == nil {
@@ -84,12 +89,16 @@ func Load(cfgSvc config.Service) (Config, error) {
 	if err == nil {
 		cfg, err = LoadConfig(cfgSvc)
 	}
+	if err == nil {
+		err = regions.Start(context.Background(), cfg.Regions)
+	}
 	if err != nil {
 		db.Close(context.Background())
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
 	cfg.DB = db
 	cfg.AppConfig = stored
+	cfg.RegionCtrl = regions
 	lic = license.New(cfg.License, cfg.App.BaseURL, nil)
 	cfg.LicenseSvc = lic
 	return cfg, nil
@@ -122,6 +131,26 @@ func openMigratedDatabase(c config.Service) (dbconn.DBConn, error) {
 	return db, nil
 }
 
+// checkStoredConfig is checkConfig, and then refuses regions the database's
+// accounts rule out.
+func checkStoredConfig(c config.Service, regions regionctrl.Controller) error {
+	if err := checkConfig(c); err != nil {
+		return err
+	}
+	var cfg region.Config
+	_ = c.Populate("regions", &cfg) // checkConfig has read it
+	return regions.Check(context.Background(), cfg)
+}
+
+// recordRegion is what remembers the server's region once it listens; nil with
+// no controller.
+func recordRegion(ctx context.Context, regions regionctrl.Controller) func() error {
+	if regions == nil {
+		return nil
+	}
+	return func() error { return regions.Record(ctx) }
+}
+
 // checkConfig refuses a config New would refuse to start with, short of
 // connecting to anything, so a block the operator saves cannot keep the
 // server from starting again.
@@ -143,6 +172,9 @@ func checkConfig(c config.Service) error {
 		return err
 	}
 	if err := license.Check(cfg.License); err != nil {
+		return err
+	}
+	if err := region.Check(cfg.Regions); err != nil {
 		return err
 	}
 	if err := auth.CheckOAuth2Providers(cfg.Auth.OAuth2Providers); err != nil {

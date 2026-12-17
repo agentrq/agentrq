@@ -13,6 +13,7 @@ func Migrated() []any {
 		&Message{},
 		&Telemetry{},
 		&AppConfiguration{},
+		&ServerRegion{},
 		&MCPClient{},
 		&Agent{},
 		&AgentModel{},
