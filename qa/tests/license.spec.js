@@ -40,6 +40,11 @@ test('an admin chooses the license before anything else, and a licensed edition 
   await page.getByTestId('license-edition-agplv3').click()
   await expect(page.getByTestId('license-key')).toHaveCount(0)
   await page.getByTestId('license-save').click()
+  // The regions come next; a server told of no region of its own has none.
+  await expect(page).toHaveURL(/\/admin\/setup\?step=regions$/)
+  await expect(page.getByRole('heading', { name: 'Regions (optional)' })).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath('license-regions.png'), fullPage: true })
+  await page.getByTestId('setup-skip').click()
   await expect(page).toHaveURL(/\/admin\/stats$/)
   expect(await (await page.request.get(LICENSE)).json()).toMatchObject({ edition: 'agplv3', setupRequired: false, status: 'notNeeded' })
 

@@ -23,18 +23,21 @@ vi.mock('vue-router', () => ({
 
 // The shell's stream: what it registers is the handler under test, and
 // whether it is connected, which a reconnect turns back on.
-const stream = vi.hoisted(() => ({ handler: null, connected: null }))
+const stream = vi.hoisted(() => ({ handler: null, connected: null, isPublicPage: null }))
 vi.mock('../src/useEventBus', async () => {
   const { ref } = await import('vue')
   stream.connected = ref(false)
   return {
-    useEventBus: () => ({
-      connect() {},
-      disconnect() {},
-      isConnected: stream.connected,
-      events: ref([]),
-      onEvent: (fn) => { stream.handler = fn },
-    }),
+    useEventBus: (_path, { isPublicPage } = {}) => {
+      stream.isPublicPage = isPublicPage
+      return {
+        connect() {},
+        disconnect() {},
+        isConnected: stream.connected,
+        events: ref([]),
+        onEvent: (fn) => { stream.handler = fn },
+      }
+    },
   }
 })
 
@@ -96,5 +99,22 @@ describe('the app shell and a question waiting in a terminal', () => {
     await vi.waitFor(() => expect(store.workspaces).toHaveLength(2))
     expect(store.getWorkspace('w1').agentAsking).toBe(true)
     expect(store.getWorkspace('w2').agentAsking).toBeUndefined()
+  })
+})
+
+// A reloaded admin page has no route until its code has loaded, and the
+// stream's 401 may come first: the auth guard decides then, not the stream.
+describe('the app shell and a signed-out stream', () => {
+  it('leaves for the login only from a loaded page that needs a user', () => {
+    mountShell()
+    expect(stream.isPublicPage()).toBe(true)
+    route.matched = [{ path: '/tasks' }]
+    expect(stream.isPublicPage()).toBe(false)
+    app.unmount()
+    route.meta = { public: true }
+    mountShell()
+    expect(stream.isPublicPage()).toBe(true)
+    route.matched = []
+    route.meta = {}
   })
 })

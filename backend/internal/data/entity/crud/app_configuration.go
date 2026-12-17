@@ -11,6 +11,9 @@ import "encoding/json"
 type AppConfiguration struct {
 	Key   string
 	Value json.RawMessage
+	// Env is the block's settings set in env vars, to show and never to
+	// change; nil for most blocks.
+	Env map[string]any
 	// AddOn is the add-on that reads the block; nil for the server's own.
 	AddOn *AppConfigurationAddOn
 }

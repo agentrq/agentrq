@@ -12,7 +12,7 @@
           <h1 class="text-lg md:text-2xl font-black text-gray-800 dark:text-zinc-200 truncate leading-tight">Config</h1>
           <p class="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
             The server's settings, kept in its database. A change takes effect when the server restarts.
-            The database, the node id, cluster mode, the root access token and the encryption key stay in env vars.
+            The database, the node id, cluster mode, this server's own region, the root access token and the encryption key stay in env vars.
           </p>
         </div>
       </div>
@@ -71,13 +71,15 @@
             <!-- Cluster mode is set in env vars on each instance: shown, never edited. -->
             <AdminClusterPanel v-else-if="current.key === CLUSTER" :status="cluster" :error="clusterError" @retry="loadCluster" />
             <template v-else>
-              <AdminConfigFields :fields="drafts[current.key]" :original="current.value" :path="current.key" />
-              <StickyActions>
+              <AdminRegionFields v-if="current.key === REGIONS" :fields="drafts.regions" :original="current.value" :env="current.env" />
+              <AdminConfigFields v-else :fields="drafts[current.key]" :original="current.value" :path="current.key" />
+              <StickyActions v-if="current.key !== REGIONS || current.env?.current">
+                <p v-if="missingRegion" data-test="region-missing" role="status" :class="[ERROR, ACTIONS_MESSAGE]">{{ missingRegion }}</p>
                 <button type="button" data-test="config-reset" :disabled="busy || !dirty(current.key)" @click="reset(current.key)"
                   :class="SECONDARY_BUTTON">
                   Cancel
                 </button>
-                <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key)" @click="save(current.key)"
+                <button type="button" data-test="config-save" :disabled="busy || !dirty(current.key) || Boolean(missingRegion)" @click="save(current.key)"
                   :class="PRIMARY_BUTTON">
                   Save
                 </button>
@@ -103,10 +105,12 @@ import LoadingState from '../components/LoadingState.vue'
 import AdminConfigFields from '../components/AdminConfigFields.vue'
 import StickyActions from '../components/StickyActions.vue'
 import AdminLicensePanel from '../components/AdminLicensePanel.vue'
+import AdminRegionFields from '../components/AdminRegionFields.vue'
 import AdminClusterPanel from '../components/AdminClusterPanel.vue'
 import SettingsTabs from '../components/SettingsTabs.vue'
-import { FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
+import { ERROR, FIELD, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../utils/formStyles'
 import { CONFIG_HELP } from '../utils/adminConfigHelp'
+import { ACTIONS_MESSAGE, missingOwnRegion } from '../utils/adminRegions'
 import { adminConfig } from '../addons'
 import { useToasts } from '../composables/useToasts'
 import { fetchAdminCluster, fetchAdminConfigurations, updateAdminConfiguration } from '../api'
@@ -127,6 +131,9 @@ const CLUSTER = 'cluster'
 const cluster = ref(null)
 const clusterError = ref('')
 const clusterShown = ref(false)
+
+/** The regions block, whose tab also says which region this server is in. */
+const REGIONS = 'regions'
 
 /** The names a block is known by, where its key does not read as one. */
 const TITLES = {
@@ -155,7 +162,7 @@ function title(key) {
  */
 const CATEGORIES = [
   ['License', ['license']],
-  ['General', ['app', CLUSTER]],
+  ['General', ['app', REGIONS, CLUSTER]],
   ['Security', ['auth', 'network', 'ssl', 'ddos', 'ratelimit']],
   ['Messaging', ['smtp', 'slack', 'webPush']],
   ['Storage', ['storage', 's3', 'artifacts']],
@@ -179,6 +186,9 @@ const navTabs = computed(() =>
 )
 
 const current = computed(() => (active.value === CLUSTER && clusterShown.value ? { key: CLUSTER } : blocks.value?.find((b) => b.key === active.value)))
+
+// A list without the server's own region would be refused.
+const missingRegion = computed(() => (current.value.key === REGIONS ? missingOwnRegion(drafts.regions.list, current.value.env?.current) : ''))
 
 // The server's base URL as stored, for the callback URLs sign-in providers
 // need; the page's own origin until the config has loaded.
