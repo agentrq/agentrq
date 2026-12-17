@@ -128,10 +128,9 @@ type (
 		// Regions are those a person can choose, and the one this server is in.
 		Regions region.Config `yaml:"regions"`
 		SSL     struct {
-			Enabled            bool   `yaml:"enabled"`
-			CacheDir           string `yaml:"cacheDir"`
-			LetsencryptEmail   string `yaml:"letsencryptEmail"`
-			CloudflareAPIToken string `yaml:"cloudflareApiToken"`
+			Enabled          bool   `yaml:"enabled"`
+			CacheDir         string `yaml:"cacheDir"`
+			LetsencryptEmail string `yaml:"letsencryptEmail"`
 			// S3 is an optional bucket certificates are shared through.
 			S3 s3.Config `yaml:"s3"`
 		} `yaml:"ssl"`
@@ -321,6 +320,7 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("network.trustedProxies: %w", err)
 	}
+	warnCloudflareToken()
 	certStore, err := newCertStore(cfg.SSL.S3)
 	if err != nil {
 		return nil, err
@@ -515,6 +515,7 @@ func New(cfg Config) (*App, error) {
 	tokenSvc := auth.NewTokenService(auth.TokenConfig{
 		APISecret: cfg.Auth.APIJWTSecret,
 		MCPSecret: cfg.Auth.MCPJWTSecret,
+		Region:    tokenRegion(hostsConfig(cfg, deployment)),
 	})
 
 	rateLimiter := svclimit.New()
@@ -1059,7 +1060,8 @@ func New(cfg Config) (*App, error) {
 	// Inside the throttles, so a locked server still counts what it refuses.
 	finalRouter = licenselock.New(cfg.LicenseSvc, deployment.CoreMCPHosts())(finalRouter)
 	finalRouter = ratelimit.New(cfg.Ratelimit.Enabled, cfg.Ratelimit.MaxPerIP, cfg.Ratelimit.MaxPerUser, cfg.Ratelimit.Window, tokenSvc)(finalRouter)
-	finalRouter = ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)(finalRouter)
+	floodGuard := ddos.New(cfg.Ddos.Enabled, cfg.Ddos.MaxRequestsPerSecond, cfg.Ddos.BlockDuration)
+	finalRouter = floodGuard(finalRouter)
 	finalRouter = clients.Middleware(finalRouter)
 	// Cluster mode only: off, there is no listener, set or middleware.
 	if cfg.Cluster.Enabled {
@@ -1110,18 +1112,18 @@ func New(cfg Config) (*App, error) {
 
 	serverSvc, err := server.New(server.Params{
 		Config: server.Config{
-			Config:             hostsConfig(cfg, deployment),
-			Port:               cfg.App.Port,
-			SSLPort:            cfg.App.SSLPort,
-			SSLEnabled:         cfg.SSL.Enabled,
-			SSLCacheDir:        cfg.SSL.CacheDir,
-			LetsencryptEmail:   cfg.SSL.LetsencryptEmail,
-			CloudflareAPIToken: cfg.SSL.CloudflareAPIToken,
+			Config:           hostsConfig(cfg, deployment),
+			Port:             cfg.App.Port,
+			SSLPort:          cfg.App.SSLPort,
+			SSLEnabled:       cfg.SSL.Enabled,
+			SSLCacheDir:      cfg.SSL.CacheDir,
+			LetsencryptEmail: cfg.SSL.LetsencryptEmail,
 		},
-		Router:    finalRouter,
-		Probes:    map[string]http.Handler{health.LivePath: probes, health.ReadyPath: probes},
-		CertStore: certStore,
-		Listening: recordRegion(appCtx, cfg.RegionCtrl),
+		Router:        finalRouter,
+		HTTPPortGuard: func(h http.Handler) http.Handler { return clients.Middleware(floodGuard(h)) },
+		Probes:        map[string]http.Handler{health.LivePath: probes, health.ReadyPath: probes},
+		CertStore:     certStore,
+		Listening:     recordRegion(appCtx, cfg.RegionCtrl),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("server service: %w", err)

@@ -6,13 +6,27 @@ package app
 
 import (
 	"fmt"
+	"os"
 	"strings"
+
+	zlog "github.com/rs/zerolog/log"
 
 	"github.com/agentrq/agentrq/backend/internal/service/s3"
 	"github.com/agentrq/agentrq/backend/internal/service/server"
 )
 
 const errNoCertificateBucket err = "ssl.s3.bucket is required when ssl.s3.enabled is true"
+
+// cloudflareTokenEnv set ssl.cloudflareApiToken, which no longer exists:
+// certificates are obtained by HTTP-01.
+const cloudflareTokenEnv = "AGENTRQ_SSL_CLOUDFLARE_API_TOKEN"
+
+// warnCloudflareToken tells an operator who still sets the token that it can go.
+func warnCloudflareToken() {
+	if os.Getenv(cloudflareTokenEnv) != "" {
+		zlog.Warn().Msg(cloudflareTokenEnv + " is no longer used and can be removed: certificates are obtained by HTTP-01, over port 80")
+	}
+}
 
 var newCertS3 = s3.NewFromConfig
 

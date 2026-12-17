@@ -104,10 +104,11 @@ func (h *handler) adminCookiePath() string {
 // adminKey signs admin tokens. Derived from the root access token rather than
 // the JWT secrets, so a user token can never verify as an admin one, and
 // rotating the root token ends every admin session. Stateless, so any
-// instance can check a token another issued.
+// instance can check a token another issued. The region is in it because
+// regions may share the root token, and a session is for one of them.
 func (h *handler) adminKey() []byte {
 	mac := hmac.New(sha256.New, []byte(h.rootToken))
-	mac.Write([]byte(_adminAudience))
+	mac.Write([]byte(_adminAudience + h.deployment.Region))
 	return mac.Sum(nil)
 }
 

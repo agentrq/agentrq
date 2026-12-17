@@ -7,6 +7,7 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -137,6 +138,7 @@ func LaunchWorkspaceID(claims *Claims) string {
 type TokenConfig struct {
 	APISecret string
 	MCPSecret string
+	Region    Region
 }
 
 type Claims struct {
@@ -153,6 +155,7 @@ type Claims struct {
 type StateClaims struct {
 	jwt.RegisteredClaims
 	RedirectURL string `json:"rurl,omitempty"`
+	Region      string `json:"rgn,omitempty"`
 }
 
 // DynamicClientAudience marks a token minted by the RFC 7591 dynamic client
@@ -185,6 +188,7 @@ type OAuthConsent struct {
 type OAuthConsentClaims struct {
 	jwt.RegisteredClaims
 	OAuthConsent
+	Region string `json:"rgn,omitempty"`
 }
 
 // MCPSession is what an MCP session id records: the revision the client asked
@@ -227,6 +231,7 @@ type tokenService struct {
 	// rather than being it, so a session id never verifies as a token and no
 	// token verifies as a session id.
 	sessionKey []byte
+	region     Region
 }
 
 func NewTokenService(cfg TokenConfig) TokenService {
@@ -239,6 +244,7 @@ func NewTokenService(cfg TokenConfig) TokenService {
 		apiSecret:  []byte(cfg.APISecret),
 		mcpSecret:  []byte(cfg.MCPSecret),
 		sessionKey: deriveKey([]byte(cfg.MCPSecret), mcpSessionKeyLabel),
+		region:     cfg.Region,
 	}
 }
 
@@ -249,9 +255,10 @@ func (s *tokenService) CreateToken(userID, email, name, picture string) (string,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * time.Hour)),
 			Audience:  jwt.ClaimStrings{ActorHumanAudience},
 		},
-		Email:   email,
-		Name:    name,
-		Picture: picture,
+		WorkspaceClaims: WorkspaceClaims{Region: s.region.ID},
+		Email:           email,
+		Name:            name,
+		Picture:         picture,
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -271,6 +278,7 @@ func (s *tokenService) CreateRefreshToken(userID string) (string, error) {
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(RefreshTokenTTL)),
 			Audience:  jwt.ClaimStrings{RefreshHumanAudience},
 		},
+		WorkspaceClaims: WorkspaceClaims{Region: s.region.ID},
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -317,7 +325,7 @@ func (s *tokenService) CreateSupervisorLaunchToken(userID, workspaceID string) (
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(SupervisorLaunchTokenTTL)),
 			Audience:  jwt.ClaimStrings{SupervisorResource, SupervisorLaunchToken, launchWorkspacePrefix + workspaceID},
 		},
-		WorkspaceClaims: workspaceClaims(workspaceID),
+		WorkspaceClaims: s.workspaceClaims(workspaceID),
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.mcpSecret)
 }
@@ -328,7 +336,7 @@ func (s *tokenService) createMCPToken(userID, workspaceID, tokenType string, ttl
 			Subject:   userID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(ttl)),
 		},
-		WorkspaceClaims: workspaceClaims(workspaceID),
+		WorkspaceClaims: s.workspaceClaims(workspaceID),
 	}
 
 	if workspaceID != "" {
@@ -416,6 +424,7 @@ func (s *tokenService) CreateOAuthConsentToken(userID string, consent OAuthConse
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(OAuthConsentTTL)),
 		},
 		OAuthConsent: consent,
+		Region:       s.region.ID,
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -435,7 +444,8 @@ func (s *tokenService) ValidateOAuthConsentToken(tokenStr, userID string, consen
 		return err
 	}
 
-	if token.Claims.(*OAuthConsentClaims).OAuthConsent != consent {
+	claims := token.Claims.(*OAuthConsentClaims)
+	if claims.OAuthConsent != consent || !s.region.accepts(claims.Region) {
 		return errConsentForAnotherRequest
 	}
 	return nil
@@ -450,7 +460,7 @@ func (s *tokenService) CreateOAuthCodeToken(userID, workspaceID, codeChallenge s
 			Subject:   userID,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(2 * time.Minute)), // 2 minutes short lived
 		},
-		WorkspaceClaims: workspaceClaims(workspaceID),
+		WorkspaceClaims: s.workspaceClaims(workspaceID),
 		CodeChallenge:   codeChallenge,
 	}
 
@@ -478,6 +488,7 @@ func (s *tokenService) CreateTerminalTicket(userID, sessionID string) (string, e
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(TerminalTicketTTL)),
 			Audience:  jwt.ClaimStrings{sessionID, TerminalTicketAudience},
 		},
+		WorkspaceClaims: WorkspaceClaims{Region: s.region.ID},
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -517,6 +528,7 @@ func (s *tokenService) CreateBrowserTicket(userID string) (string, error) {
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(BrowserTicketTTL)),
 			Audience:  jwt.ClaimStrings{BrowserTicketAudience},
 		},
+		WorkspaceClaims: WorkspaceClaims{Region: s.region.ID},
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.apiSecret)
 }
@@ -544,6 +556,7 @@ func (s *tokenService) CreateOAuthStateToken(redirectURL, provider string) (stri
 			NotBefore: jwt.NewNumericDate(now.Add(-2 * time.Second)),
 		},
 		RedirectURL: redirectURL,
+		Region:      s.region.ID,
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString(s.apiSecret)
@@ -561,7 +574,7 @@ func (s *tokenService) ValidateOAuthStateToken(tokenStr, provider string) (strin
 	}
 
 	claims, ok := token.Claims.(*StateClaims)
-	if !ok || !token.Valid {
+	if !ok || !token.Valid || !s.region.accepts(claims.Region) {
 		return "", errInvalidStateToken
 	}
 	return claims.RedirectURL, nil
@@ -587,6 +600,8 @@ func (s *tokenService) ValidateToken(tokenStr string) (*Claims, error) {
 	return s.validate(s.mcpSecret, tokenStr)
 }
 
+// validate checks a token's signature and its region, so every kind of token is
+// refused in another region.
 func (s *tokenService) validate(secret []byte, tokenStr string) (*Claims, error) {
 	token, err := jwt.ParseWithClaims(tokenStr, &Claims{}, func(token *jwt.Token) (interface{}, error) {
 		// Validate the signing method to prevent algorithm confusion attacks
@@ -596,11 +611,19 @@ func (s *tokenService) validate(secret []byte, tokenStr string) (*Claims, error)
 		return secret, nil
 	})
 
+	if errors.Is(err, jwt.ErrTokenSignatureInvalid) {
+		if hint := s.region.hint(tokenStr); hint != nil {
+			return nil, hint
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 
 	if claims, ok := token.Claims.(*Claims); ok && token.Valid {
+		if err := s.region.check(claims); err != nil {
+			return nil, err
+		}
 		return claims, nil
 	}
 

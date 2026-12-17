@@ -169,7 +169,7 @@ func TestMismatchedWorkspace_IsRefused(t *testing.T) {
 }
 
 func TestRegionOf(t *testing.T) {
-	svc := sessionTokens()
+	svc := regionTokens(euRegion, "one")
 	tok := sign(t, svc.mcpSecret, jwt.MapClaims{"sub": "u", "aud": []string{wsA, "access"}, "wid": wsA, "rgn": "eu"})
 	claims, err := svc.ValidateToken(tok)
 	if err != nil {
