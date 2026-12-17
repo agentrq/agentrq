@@ -68,8 +68,7 @@
           </div>
 
           <form v-else-if="choosingRegion" data-test="region-chooser" class="space-y-4" novalidate @submit.prevent="continueInRegion">
-            <ChoiceCards v-model="pickedRegion" legend="Choose your region" :options="regionOptions" :error="regionError" columns="" />
-            <p :class="HELP">Your account and its data stay in the region you choose. You can't move them to another one later.</p>
+            <RegionChooser v-model="pickedRegion" :regions="regions.all" :error="regionError" />
             <button type="submit" :class="SUBMIT">Continue</button>
           </form>
 
@@ -182,8 +181,7 @@
 import { ref, reactive, computed, nextTick, onMounted, onUnmounted, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { API_BASE_URL, adminLogin } from '../api'
-import ChoiceCards from '../components/ChoiceCards.vue'
-import { HELP } from '../utils/formStyles'
+import RegionChooser from '../components/RegionChooser.vue'
 import { loginRedirect, providerLoginUrl, loginErrorMessage, NO_ACCOUNT_IN_REGION } from '../utils/loginRedirect'
 import { readRegions, lastRegion } from '../utils/regions'
 import { PUBLIC_STATS, formatCount, followPublicStats } from '../utils/publicStats'
@@ -218,7 +216,6 @@ const regions = ref(readRegions({}))
 // another region's page can send someone here with it made.
 const signUpRegion = computed(() => (props.signUp && regions.value.current && route.query.region === regions.value.current.id ? regions.value.current : null))
 const choosingRegion = computed(() => props.signUp && !!regions.value.current && !signUpRegion.value)
-const regionOptions = computed(() => regions.value.all.map((r) => ({ value: r.id, label: r.name, test: `region-${r.id}` })))
 const pickedRegion = ref('')
 const regionError = ref('')
 watch(pickedRegion, () => { regionError.value = '' })

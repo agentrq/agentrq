@@ -212,3 +212,24 @@ describe('without regions', () => {
     expect(el.querySelector('[role=alert]')).toBeNull()
   })
 })
+
+describe('RegionChooser', () => {
+  it('offers each region by name, picking none itself, and reports the id chosen', async () => {
+    const { default: RegionChooser } = await import('../src/components/RegionChooser.vue')
+    const { h, ref } = await import('vue')
+    const picked = ref('')
+    const el = document.body.appendChild(document.createElement('div'))
+    app = createApp(() => h(RegionChooser, { regions: [US, EU], modelValue: picked.value, 'onUpdate:modelValue': (v) => { picked.value = v }, error: picked.value ? '' : 'Pick one.' }))
+    app.mount(el)
+    expect(text(el.querySelector('legend'))).toBe('Choose your region')
+    expect([...el.querySelectorAll('label')].map(text)).toEqual(['United States', 'Europe'])
+    expect(picked.value).toBe('')
+    expect(text(el.querySelector('[data-test="field-error"]'))).toBe('Pick one.')
+    const input = el.querySelector('[data-test="region-eu"] input')
+    input.checked = true
+    input.dispatchEvent(new Event('change'))
+    await settle()
+    expect(picked.value).toBe('eu')
+    expect(el.querySelector('[data-test="field-error"]')).toBeNull()
+  })
+})
