@@ -26,6 +26,7 @@ func (codeTokenSvc) ValidateToken(tokenStr string) (*auth.Claims, error) {
 	if tokenStr == "auth-code" {
 		return &auth.Claims{RegisteredClaims: jwt.RegisteredClaims{
 			Subject:  "user-1",
+			ID:       "code-1",
 			Audience: jwt.ClaimStrings{"coremcp", "authorization_code"},
 		}}, nil
 	}
@@ -69,7 +70,7 @@ func TestSupervisorUnauthorized_ChallengeNamesTheScope(t *testing.T) {
 }
 
 func TestSupervisorToken_GrantsTheSupervisorScope(t *testing.T) {
-	h := &handler{tokenSvc: codeTokenSvc{}}
+	h := &handler{tokenSvc: codeTokenSvc{}, crud: &consentRecorder{}}
 	// A scope the server does not have is answered with the one it does,
 	// never refused: clients send defaults such as offline_access unasked.
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {"auth-code"}, "scope": {"openid offline_access"}}

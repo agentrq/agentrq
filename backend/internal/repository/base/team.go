@@ -882,6 +882,27 @@ func (r *repository) ListWorkspaceShares(ctx context.Context, workspaceID, userI
 	return rows, err
 }
 
+// WorkspaceTeamName is a team a workspace is shared with.
+type WorkspaceTeamName struct {
+	WorkspaceID int64
+	TeamID      int64
+	TeamName    string
+}
+
+// ListWorkspaceTeamNames lists the teams each of the user's workspaces is
+// shared with, a fork's being its parent's, by team name.
+func (r *repository) ListWorkspaceTeamNames(ctx context.Context, userID int64) ([]WorkspaceTeamName, error) {
+	rows := []WorkspaceTeamName{}
+	err := r.conn(ctx).Model(&model.Workspace{}).
+		Distinct("workspaces.id AS workspace_id, teams.id AS team_id, teams.name AS team_name").
+		Joins(sharedWorkspace).
+		Joins("JOIN teams ON teams.id = workspace_shares.team_id").
+		Where("workspaces.user_id = ? AND workspaces.archived_at IS NULL", userID).
+		Order("team_name ASC, team_id ASC").
+		Scan(&rows).Error
+	return rows, err
+}
+
 // DeleteWorkspaceShare unshares the owner's workspace from a team, from
 // version, and returns the new version; ErrNotFound when the owner is not
 // in the team or it was not shared there.

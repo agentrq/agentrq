@@ -12,11 +12,15 @@ that connect to one of AgentRQ's two MCP servers on a person's behalf:
 
 | Server | Endpoint | Scope | What it can do |
 |---|---|---|---|
-| Workspace | `{{BASE}}/mcp/{workspaceId}` | `mcp` | Act inside one workspace: its tasks, messages, memory and skills |
+| Workspace | `{{BASE}}/mcp/workspace` | `mcp` | Act inside one workspace, which the person chooses: its tasks, messages, memory and skills |
+| Workspace, by ID | `{{BASE}}/mcp/{workspaceId}` | `mcp` | The same, in the workspace the URL names |
 | Supervisor | `{{BASE}}/mcp` | `supervisor-mcp` | Act across every workspace on the account |
 | Supervisor, read only | `{{BASE}}/mcp` | `supervisor-mcp:read` | See every workspace on the account, and change nothing |
 
 `{workspaceId}` is the workspace's base62 ID, shown in the AgentRQ web app.
+`/mcp/workspace` is the same URL for every workspace: the token says which one
+it is for. Where a table or path below has `{workspaceId}`, `workspace` goes in
+its place.
 
 ## Discovery
 
@@ -53,15 +57,18 @@ The authorization code grant, with a person in the loop:
    PKCE's `code_challenge` with `code_challenge_method=S256` (only S256).
 2. If they are not signed in, they sign in to AgentRQ first.
 3. They see a consent page naming the client and what it will be able to do,
-   and press Allow or Deny. Allow returns `code` to the `redirect_uri`; Deny
+   and press Allow or Deny. On `/mcp/workspace` they also choose the
+   workspace, from their own. Allow returns `code` to the `redirect_uri`; Deny
    returns `error=access_denied`.
 4. `POST` `grant_type=authorization_code&code=…&code_verifier=…` to
    `/oauth2/token` under the same path. A code issued without a challenge is
-   redeemed without a verifier.
+   redeemed without a verifier. A code works once, for two minutes.
 
 The response carries `access_token`, `refresh_token`, `token_type` `bearer`,
 `expires_in` and `scope`. To renew, `POST`
-`grant_type=refresh_token&refresh_token=…` to the same endpoint.
+`grant_type=refresh_token&refresh_token=…` to the same endpoint. A refresh
+keeps the workspace; to work in another, start again at step 1. A grant for a
+workspace the person no longer has is refused with `invalid_grant`.
 
 How long a credential lasts:
 
