@@ -20,7 +20,7 @@ export const CONFIG_HELP = {
   app: 'Where the server listens and the addresses people and agents reach it at.',
   'app.port': 'The port each instance listens on for HTTP. 3000 by default.',
   'app.sslPort': 'The port each instance listens on for HTTPS when SSL is on.',
-  'app.baseUrl': 'The public address of the web app, such as https://agentrq.example.com. Links in emails, sign-in redirects and agent setup commands are built from it.',
+  'app.baseUrl': 'The public address of the web app, such as https://agentrq.example.com. Links in emails, sign-in redirects and agent setup commands are built from it. With regions, leave it empty to use this region\'s own address.',
   'app.domain': 'The domain the app is served on, such as agentrq.example.com. Requests for other hosts are refused, and agents reach the MCP servers at mcp.<domain>.',
   'app.basePath': 'A path prefix when a proxy serves the app under a subpath, such as /agentrq. Empty serves it at the root.',
   'app.cookieSecure': 'true sends the sign-in cookie only over HTTPS, false sends it over HTTP too. Empty follows the SSL setting.',
@@ -28,9 +28,9 @@ export const CONFIG_HELP = {
   'app.allowedHosts': 'Other hosts the web app is served at, comma separated, such as 192.168.1.5 or agentrq.internal. *.example.com allows every subdomain of example.com. Each is accepted like the domain; empty allows none.',
   'app.drainDelay': 'On shutdown, how long an instance keeps serving with its readiness check failing, so a load balancer stops sending it traffic first. Such as 10s; 0s stops at once.',
 
-  regions: 'Separate deployments of the server, each with its own database, that a person chooses between when they sign up. With none listed, there are no regions and nothing changes.',
+  regions: 'Separate deployments of the server, each with its own database, that a person chooses between when they sign up. With none listed, nobody is asked to choose.',
   'regions.list': 'Enter the same list on every region\'s server. It must include the region this server is in.',
-  'regions.list.id': 'Names the region in its host names, such as us: 2 to 20 lowercase letters, digits or -, starting with a letter. app, mcp, www, api and admin are taken.',
+  'regions.list.id': 'Names the region in its host names, such as us: 2 to 20 lowercase letters, digits or -, starting with a letter. app, mcp, www, api, admin and any id ending in mcp are taken.',
   'regions.list.name': 'What people see when they choose a region, such as United States. Up to 40 characters.',
 
   auth: 'How people sign in to the web app.',

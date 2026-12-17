@@ -5,10 +5,10 @@
 package server
 
 import (
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/mustafaturan/monoflake"
@@ -45,18 +45,8 @@ func TestAllowedHostsUnmarshalYAML(t *testing.T) {
 	}
 }
 
-// A port, scheme, path or misplaced wildcard stops startup.
-func TestCheckAllowedHosts(t *testing.T) {
-	if err := CheckAllowedHosts([]string{"192.168.1.5", "Agentrq.Internal", "*.example.com"}); err != nil {
-		t.Errorf("valid hosts: %v", err)
-	}
-	for _, bad := range []string{"https://example.com", "example.com:8080", "example.com/x", "user@example.com", "*", "*.", "*.com", "a.*.example.com", "[::1]", "exa mple.com"} {
-		err := CheckAllowedHosts([]string{bad})
-		if err == nil || !strings.HasPrefix(err.Error(), "app.allowedHosts: ") {
-			t.Errorf("%q: err = %v", bad, err)
-		}
-	}
-	if _, err := New(Params{Config: Config{AllowedHosts: []string{"https://example.com"}}}); err == nil {
+func TestNewRefusesABadAllowedHost(t *testing.T) {
+	if _, err := New(Params{Config: Config{Config: hosts.Config{AllowedHosts: []string{"https://example.com"}}}}); err == nil {
 		t.Error("New took a bad allowed host")
 	}
 }
@@ -69,7 +59,10 @@ func TestServeHTTPAllowedHosts(t *testing.T) {
 		_, _ = w.Write([]byte("path:" + r.URL.Path))
 	})
 	s, err := New(Params{
-		Config: Config{Domain: "example.com", AllowedHosts: []string{"192.168.1.5", "AgentRQ.internal", "*.corp.test", "*.example.com"}},
+		Config: Config{Config: hosts.Config{
+			Deployment:   hosts.Deployment{Domain: "example.com"},
+			AllowedHosts: []string{"192.168.1.5", "AgentRQ.internal", "*.corp.test", "*.example.com"},
+		}},
 		Router: router,
 	})
 	if err != nil {

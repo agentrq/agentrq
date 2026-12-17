@@ -43,7 +43,7 @@ func serveStatic(mux http.Handler, url, token, body string) *httptest.ResponseRe
 func TestStatic_TheWorkspaceIsTheTokens(t *testing.T) {
 	crud := &seenCrud{}
 	mux := http.NewServeMux()
-	New(Params{TokenSvc: streamTokens, Crud: crud, CIMD: &fakeCIMD{}, Mux: mux, CoreMCPHost: "mcp.example.com"})
+	New(Params{TokenSvc: streamTokens, Crud: crud, CIMD: &fakeCIMD{}, Mux: mux, CoreMCPHosts: []string{"mcp.example.com"}})
 
 	for _, url := range []string{"http://localhost/mcp/workspace", "http://localhost/mcp/workspace/", "http://mcp.example.com/mcp/workspace", "http://mcp.example.com/mcp/workspace/"} {
 		crud.seen = nil

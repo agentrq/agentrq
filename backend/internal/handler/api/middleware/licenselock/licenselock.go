@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/agentrq/agentrq/backend/internal/service/license"
@@ -34,16 +35,16 @@ func Message(st license.State) string {
 	return "This server's license is not valid. Ask the server's admin."
 }
 
-// New wraps next; a nil lic locks nothing. mcpHost is the host CoreMCP
-// answers on at every path (hosts.Deployment.CoreMCPHost), none on a local domain.
-func New(lic Stater, mcpHost string) func(http.Handler) http.Handler {
-	mcpHost = strings.ToLower(mcpHost)
+// New wraps next; a nil lic locks nothing. mcpHosts are the hosts CoreMCP
+// answers on at every path (hosts.Deployment.CoreMCPHosts), none on a local
+// domain.
+func New(lic Stater, mcpHosts []string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if lic == nil {
 			return next
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !guarded(r, mcpHost) {
+			if !guarded(r, mcpHosts) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -72,10 +73,10 @@ func New(lic Stater, mcpHost string) func(http.Handler) http.Handler {
 // work too; and the agents' MCP servers, which include every path on
 // CoreMCP's own host: it serves MCP at "/", which the paths alone would let
 // through. The path is compared in lower case, as Fiber routes it.
-func guarded(r *http.Request, mcpHost string) bool {
+func guarded(r *http.Request, mcpHosts []string) bool {
 	path := strings.ToLower(r.URL.Path)
 	switch {
-	case mcpHost != "" && hostOf(r.Host) == mcpHost:
+	case slices.Contains(mcpHosts, hostOf(r.Host)):
 		return true
 	case strings.HasPrefix(path, "/api/v1/auth/"):
 		return false

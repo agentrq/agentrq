@@ -4,7 +4,10 @@
 
 package hosts
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
 // The MCP handlers describe themselves at the host a request came in on, by
 // its shape alone: behind a proxy or a tunnel it need not be under the
@@ -28,6 +31,16 @@ func WorkspaceID(host string) int64 {
 		return id
 	}
 	return 0
+}
+
+// ReturnURL is the address of path, with its query, for a person to come back
+// to after signing in. At the web app's own host it starts with baseURL, whose
+// base path the proxy in front took off the request; at any other it is origin.
+func ReturnURL(origin, baseURL, host, path string) string {
+	if u, err := url.Parse(baseURL); err == nil && strings.EqualFold(u.Host, host) {
+		origin = baseURL
+	}
+	return origin + path
 }
 
 // Origin is the origin a request was addressed at. secure is whether it

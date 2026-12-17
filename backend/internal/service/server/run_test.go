@@ -133,7 +133,7 @@ func TestRunSSLSetupFailures(t *testing.T) {
 		if err := os.WriteFile(file, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
-		s := &service{cfg: Config{SSLEnabled: true, Domain: "example.com", SSLCacheDir: filepath.Join(file, "certs")}}
+		s := &service{cfg: Config{SSLEnabled: true, Config: onDomain("example.com"), SSLCacheDir: filepath.Join(file, "certs")}}
 		err := s.Run()
 		if err == nil || !strings.Contains(err.Error(), "failed to create ssl cache dir") {
 			t.Fatalf("Run = %v, want the cache dir failure", err)
@@ -172,7 +172,7 @@ func TestRunSSLPortTaken(t *testing.T) {
 
 	obtained := make(chan struct{}, 1)
 	s := &service{
-		cfg:      Config{SSLEnabled: true, Port: port, SSLPort: port, Domain: "example.com", SSLCacheDir: t.TempDir()},
+		cfg:      Config{SSLEnabled: true, Port: port, SSLPort: port, Config: onDomain("example.com"), SSLCacheDir: t.TempDir()},
 		obtainer: &fakeObtainer{err: errors.New("CA unavailable"), called: obtained},
 	}
 
@@ -203,7 +203,7 @@ func TestRunSSLDefaultsToPort443(t *testing.T) {
 
 	obtained := make(chan struct{}, 1)
 	s := &service{
-		cfg:      Config{SSLEnabled: true, Port: freePort(t), Domain: "example.com", SSLCacheDir: t.TempDir()},
+		cfg:      Config{SSLEnabled: true, Port: freePort(t), Config: onDomain("example.com"), SSLCacheDir: t.TempDir()},
 		obtainer: &fakeObtainer{err: errors.New("CA unavailable"), called: obtained},
 	}
 	err := s.Run()
@@ -234,7 +234,7 @@ func TestRunTLSRefusesUnknownHostsAndAMissingCertificate(t *testing.T) {
 
 	port := freePort(t)
 	s := &service{
-		cfg:      Config{SSLEnabled: true, Port: freePort(t), SSLPort: port, Domain: "example.com", SSLCacheDir: dir},
+		cfg:      Config{SSLEnabled: true, Port: freePort(t), SSLPort: port, Config: onDomain("example.com"), SSLCacheDir: dir},
 		router:   http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") }),
 		obtainer: &fakeObtainer{err: errors.New("the CA must not be asked")},
 	}

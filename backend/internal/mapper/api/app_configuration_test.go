@@ -16,10 +16,10 @@ import (
 func TestAppConfigurationViews(t *testing.T) {
 	notes := &entity.AppConfigurationAddOn{Name: "notes", License: "PolyForm Noncommercial License 1.0.0", LicenseURL: "https://polyformproject.org/licenses/noncommercial/1.0.0", LicenseEmail: "hi@example.com", LicenseSubject: "Commercial License for Notes Add-on"}
 	list := FromAppConfigurationEntitiesToHTTPResponse([]entity.AppConfiguration{
-		{Key: "smtp", Value: json.RawMessage(`{"host":"mail"}`)},
+		{Key: "smtp", Value: json.RawMessage(`{"host":"mail"}`), AppURL: "https://app.example"},
 		{Key: "notes", Value: json.RawMessage(`{"enabled":false}`), AddOn: notes},
 	})
-	want := `{"configurations":[{"key":"smtp","value":{"host":"mail"}},{"key":"notes","value":{"enabled":false},"addon":{"name":"notes","license":"PolyForm Noncommercial License 1.0.0","licenseUrl":"https://polyformproject.org/licenses/noncommercial/1.0.0","licenseEmail":"hi@example.com","licenseSubject":"Commercial License for Notes Add-on"}}]}`
+	want := `{"configurations":[{"key":"smtp","value":{"host":"mail"},"appUrl":"https://app.example"},{"key":"notes","value":{"enabled":false},"addon":{"name":"notes","license":"PolyForm Noncommercial License 1.0.0","licenseUrl":"https://polyformproject.org/licenses/noncommercial/1.0.0","licenseEmail":"hi@example.com","licenseSubject":"Commercial License for Notes Add-on"}}]}`
 	if string(list) != want {
 		t.Errorf("list = %s", list)
 	}
