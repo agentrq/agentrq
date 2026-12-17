@@ -237,3 +237,35 @@ func TestCertificateFolderPerRegion(t *testing.T) {
 		}
 	}
 }
+
+// Only a request at one of the deployment's own hosts reaches the router
+// marked: a reverse proxy may bring it in over loopback. A server with no
+// domain marks none, and a rebinding host never reaches the router.
+func TestServeHTTPMarksTheDeploymentsOwnHosts(t *testing.T) {
+	var reached, own bool
+	router := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		reached, own = true, hosts.IsOwnHost(r)
+	})
+	for _, tt := range []struct {
+		domain, host       string
+		wantReach, wantOwn bool
+	}{
+		{"example.com", "mcp.example.com", true, true},
+		{"example.com", "app.example.com", true, true},
+		{"example.com", "example.com", true, true},
+		{"example.com", "localhost:2026", true, false},
+		{"example.com", "evil.example", false, false},
+		{"", "evil.example", true, false},
+		{"", "mcp.example.com", true, false},
+	} {
+		reached, own = false, false
+		s, err := New(Params{Config: Config{Config: onDomain(tt.domain)}, Router: router})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.(*service).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "http://"+tt.host+"/mcp/workspace", nil))
+		if reached != tt.wantReach || own != tt.wantOwn {
+			t.Errorf("domain %q, Host %s: reached %v own %v, want %v %v", tt.domain, tt.host, reached, own, tt.wantReach, tt.wantOwn)
+		}
+	}
+}

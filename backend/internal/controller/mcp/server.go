@@ -36,6 +36,7 @@ import (
 	"github.com/agentrq/agentrq/backend/internal/service/auth"
 	"github.com/agentrq/agentrq/backend/internal/service/config"
 	"github.com/agentrq/agentrq/backend/internal/service/eventbus"
+	"github.com/agentrq/agentrq/backend/internal/service/hosts"
 	"github.com/agentrq/agentrq/backend/internal/service/idgen"
 	"github.com/agentrq/agentrq/backend/internal/service/mcp"
 	"github.com/agentrq/agentrq/backend/internal/service/mcphint"
@@ -654,6 +655,7 @@ func NewWorkspaceServer(
 
 	streamOpts := &mcp.StreamableHTTPOptions{
 		CrossOriginProtection: cp,
+		TrustedHost:           hosts.IsOwnHost,
 		OnStreamOpen:          ps.deliverHeldVerdicts,
 		OnResume: func(r *http.Request, _ *mcp.ServerSession) {
 			ps.emitTelemetry(r.Context(), ActionMCPReconnect, "reconnect", clientIdentityFromHTTPRequest(r))

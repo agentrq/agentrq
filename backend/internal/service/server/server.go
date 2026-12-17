@@ -167,6 +167,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if m.Kind.Own() {
+		r = r.WithContext(hosts.WithOwnHost(r.Context()))
+	}
+
 	if isEventStream(r) {
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()

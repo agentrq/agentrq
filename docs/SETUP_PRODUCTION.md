@@ -296,10 +296,7 @@ below stands for any domain that is not on the internet.
      -subj /CN=example.test -addext "subjectAltName=DNS:app.example.test,DNS:mcp.example.test,DNS:us.app.example.test,DNS:us.mcp.example.test,DNS:eu.app.example.test,DNS:eu.mcp.example.test"
    ```
 
-4. Give nginx one `server` block per region. Proxy to the machine's own
-   network address, such as `192.168.1.5` (`hostname -I` shows it), not to
-   `127.0.0.1` or `localhost`: the agents' MCP endpoints refuse a request that
-   reached the server over loopback for any host but `localhost`.
+4. Give nginx one `server` block per region.
 
    ```nginx
    server {
@@ -308,7 +305,7 @@ below stands for any domain that is not on the internet.
        ssl_certificate     /path/to/cert.pem;
        ssl_certificate_key /path/to/key.pem;
        location / {
-           proxy_pass http://192.168.1.5:3101;    # this machine's address; 3102 in the eu block
+           proxy_pass http://127.0.0.1:3101;    # 3102 in the eu block
            proxy_http_version 1.1;
            proxy_set_header Upgrade $http_upgrade;
            proxy_set_header Connection "upgrade";
@@ -663,10 +660,12 @@ server {
 }
 ```
 
-When nginx runs on the same host as the server, and reaches it over loopback,
-proxy to the host's own network address instead of `localhost`: the agents'
-MCP endpoints refuse a request that reached the server over loopback for any
-host but `localhost`, and answer `403 Forbidden: invalid Host header`.
+Keep `proxy_set_header Host $host`. A request that reaches the server over
+loopback, as from nginx on the same host, is served under `localhost` or one of
+the server's own names, and refused under any other with `403 Forbidden:
+invalid Host header`: that stops a web page from reaching a server that only
+listens on localhost by DNS rebinding. With no domain set, only `localhost` is
+served over loopback.
 
 ### Client addresses
 
